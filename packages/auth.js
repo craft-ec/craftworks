@@ -126,9 +126,12 @@ export async function start(ctx) {
   // A BUILD READY TO BE ASKED for `did` (null: an account the login could not name): registered here, or registered
   // again from the archive when the machine allows it (`gather`: the retirement walk's, B6). Marked IN USE first (B3).
   async function reach(prior, did, { gather = false } = {}) {
+    // (Nothing to ask there — not on the node, nothing kept: no mark, no ask. 10-31, fy: every walk marked every one
+    // of ~160 builds in use, a call to the identity each — 13k page→delegate messages an hour.)
+    if (!["UNREGISTERED", "LISTS", "CANNOT_SAY", "SILENT"].includes(at(prior).s)) return false;
     await ctx.optional("auth: in use", id.using(prior), () => null);
     markedHere.add(prior);
-    if (at(prior).s !== "UNREGISTERED") return ["LISTS", "CANNOT_SAY", "SILENT"].includes(at(prior).s);
+    if (at(prior).s !== "UNREGISTERED") return true;
     const archived = (await id.archived()).has(prior);
     if (!move(prior, "revive", { did, gather, archived })) return false;
     if (!(await id.registerPrior(prior)).registered) return false;
@@ -153,7 +156,10 @@ export async function start(ctx) {
     // 10-18, a channel unreadable after the PIN).
     const one = async prior => {
       // (Reached and asked only as the machine allows: B1, B6.)
-      if (!(await reach(prior, did, { gather: true })) || !move(prior, "pin", { did, gather: true, movedFrom: prior === movedFrom })) return { missing: true };
+      // (Asked only as the machine allows — B1, B6 — and marked in use only then.)
+      const may = { did, gather: true, movedFrom: prior === movedFrom };
+      if (["LISTS", "CANNOT_SAY", "SILENT"].includes(at(prior).s) && !move(prior, "pin", may)) return { missing: true };
+      if (!(await reach(prior, did, { gather: true })) || !move(prior, "pin", may)) return { missing: true };
       const accounts = accountsAt(prior);
       const r = await id.retireFrom(prior, pin).catch(e => ({ said: e.message }));
       if (r.retired) move(prior, "retired", { accounts, witnessed: r.witnessed ?? 0 });
