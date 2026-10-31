@@ -83,6 +83,13 @@ pub fn channel_name(_did: &[u8; 32]) -> String {
 /// round is not in flight.
 pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     let mut out = Vec::new();
+    // (The deadline only: a change begins a member's round as it is notified.)
+    let w = identity::upkeep_wakeups(h);
+    let last = h.get_secret(PASS_AT).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+    if last.is_some_and(|l| w.saturating_sub(l) < crate::rekey_round::EVERY) {
+        return out;
+    }
+    let _ = h.set_secret(PASS_AT, &w.to_le_bytes());
     for member in identity::upkeep_members(h) {
         // (Why a member's round does not start, SAID each wake-up.) NOT KEPT OUT OF A PAGE's WAY (as a space's follower is
         // not): a page and the node reconciling at once merge, and only the lowest placed device resolves heads — waiting
@@ -139,8 +146,46 @@ fn drive<H: Host>(h: &mut H, r: Round) -> Vec<Io> {
             (Vec::new(), Vec::new())
         }
     };
+    // (Every contract this member's round reads, kept: a change to one of them starts the round — `notified`.)
+    watch(h, &r.member, &want);
     let name = round_of(&r.member);
     reads::go(h, &name, r, out, want)
+}
+
+/// THE CONTRACTS each member's round reads (`watch`), and the wake-up of the last pass: a round begins when one of THEIRS
+/// changes (`notified`), or as the deadline — `rekey_round::EVERY` wake-ups with none (10-31, fz: a round for every
+/// member on EVERY wake-up, five accounts, cost the build ~1.7 s a minute of a 0.6 s budget — its wake-ups were then
+/// skipped, and a kick waited behind them for 15 minutes).
+const WATCH: &[u8] = b"identity_account_tree/watch/";
+const PASS_AT: &[u8] = b"identity_account_tree/pass-at";
+const WATCH_MAX: usize = 256;
+fn watched<H: Host>(h: &H, member: &[u8; 32]) -> Vec<[u8; 32]> {
+    h.get_secret(&[WATCH, &member[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn watch<H: Host>(h: &mut H, member: &[u8; 32], ids: &[[u8; 32]]) {
+    let mut all = watched(h, member);
+    let before = all.len();
+    for id in ids {
+        if !all.contains(id) {
+            all.push(*id);
+        }
+    }
+    if all.len() > WATCH_MAX {
+        all.drain(..all.len() - WATCH_MAX);
+    }
+    if all.len() != before {
+        let _ = h.set_secret(&[WATCH, &member[..]].concat(), &bincode::serialize(&all).expect("ids encode"));
+    }
+}
+/// A SUBSCRIBED contract CHANGED: the rounds of the members who read it, begun now (each one not already waiting).
+pub fn notified<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
+    let mut out = Vec::new();
+    for member in identity::upkeep_members(h) {
+        if !identity::upkeep_retired(h, &member) && watched(h, &member).contains(id) && !reads::busy(h, &round_of(&member)) && identity::upkeep_account(h, &member).is_some() && identity::upkeep_device_seed(h, &member).is_some() {
+            out.extend(start(h, member));
+        }
+    }
+    out
 }
 
 /// A CHANNEL's rows from its state (its tree's blocks, once flushed, each fetched once): `Err(want)` — read these first.

@@ -286,7 +286,9 @@ mod entry {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *n.contract_id;
                     // (A change: the follower's pass now — `upkeep::notified`.)
-                    let io = crate::upkeep::notified(&mut c);
+                    let mut io = crate::upkeep::notified(&mut c);
+                    // (…and the account rounds that read it.)
+                    io.extend(crate::account_round::notified(&mut c, &id));
                     traced(&mut c, format!("NOTIFIED {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), n.new_state.as_ref().len()), &io);
                     Ok(send(&c, io))
                 }

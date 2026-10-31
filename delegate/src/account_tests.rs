@@ -310,3 +310,21 @@ fn the_node_adopts_a_rotated_data_key_from_the_channel() {
     run(&mut w);
     assert_eq!(identity::upkeep_account(&w.h, &w.member).map(|(_, d)| d), Some(new), "the new seed kept");
 }
+
+/// CHANGE-DRIVEN (10-31, fz: a round for every member on every wake-up cost the build ~1.7 s a minute of a 0.6 s
+/// budget): a wake-up inside the deadline starts no round; a change to a contract the round READ starts it at once;
+/// a change to any other contract does not. CONTROL: the first wake-up (no pass yet) starts it.
+#[test]
+fn an_account_round_runs_on_a_change_to_its_contracts_or_the_deadline() {
+    let mut w = world(true);
+    let first = account_round::woke(&mut w.h);
+    assert!(!first.is_empty(), "control: the first wake-up starts the round");
+    let read: Vec<[u8; 32]> = first.iter().filter_map(|io| if let Io::Get { id, .. } = io { Some(*id) } else { None }).collect();
+    assert!(!read.is_empty(), "control: the round reads contracts");
+    // (Its reads answered nothing: the round is waiting. Dropped, as a stalled round is, so only the gate decides.)
+    identity::upkeep_set_clock(&mut w.h, 0);
+    w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
+    assert!(account_round::woke(&mut w.h).is_empty(), "inside the deadline, a wake-up starts nothing");
+    assert!(account_round::notified(&mut w.h, &[0xEE; 32]).is_empty(), "a change to a contract it never read starts nothing");
+    assert!(!account_round::notified(&mut w.h, &read[0]).is_empty(), "a change to a contract it read starts it at once");
+}

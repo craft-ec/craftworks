@@ -139,7 +139,9 @@ try {
     // (LOGIN IS THE NODE'S: whoever is logged in there from an earlier run logs out first — else the unlock below
     // tests that account, not this one.)
     for (const [n, u, pin, did] of [["A", KA, st.pins.a, st.aDid], ["B", KB, st.pins.b, st.bDid]]) {
-      if (await u.f.getByRole("button", { name: "Log out" }).count()) {
+      // (LOGGED IN decided by auth, once it has started — 10-31, k86-mls: the button looked for before auth started missed a
+  // session an earlier run left in a build registered again.)
+  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
         await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
         await u.p.waitForTimeout(10000);
         await u.p.goto("about:blank");
