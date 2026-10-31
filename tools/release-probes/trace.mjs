@@ -4,6 +4,7 @@
 // again in every new frame (a reload makes one). A failure is READ from these files, never re-run behind a filter.
 import fs from "node:fs";
 import path from "node:path";
+import { execFileSync } from "node:child_process";
 
 export function traceDir(probeUrl) {
   const probe = path.basename(new URL(probeUrl).pathname, ".mjs");
@@ -38,4 +39,36 @@ export async function nodeTrace(u, label, dir) {
   const lines = await u.ev(async () => (await (await app.require("auth")).identity.upkeepTrace())?.trace?.lines ?? null).catch(e => [`ERR ${e.message}`]);
   fs.writeFileSync(path.join(dir, `node-${label}.trace`), (lines ?? ["(no trace answered)"]).join("\n") + "\n");
   return lines?.length ?? 0;
+}
+
+// WAITED ON A CONDITION, never a clock (owner 10-30: "put and get is fast — what is the wait for?"): `check` asked every
+// half second until it gives something; past `ms`, an error naming what was waited for.
+export async function until(what, check, ms = 120000) {
+  for (const end = Date.now() + ms; ; ) {
+    const v = await Promise.resolve().then(check).catch(() => null);
+    if (v) return v;
+    if (Date.now() > end) throw new Error(`not within ${ms / 1000} s: ${what}`);
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+// A PAGE SETTLED: its app loaded and its login check answered (logged in, or the login dialog to ask) — what every
+// probe step after a load needs, and all it needs.
+export const pageReady = (p, ms = 180000) =>
+  until("the page settled", () => p.frames().find(f => f !== p.mainFrame() && f.url() !== "about:srcdoc")?.evaluate(async () => {
+    if (!globalThis.app?.require) return false;
+    await (await app.require("auth")).check.strict();
+    return true;
+  }), ms);
+
+// THE NODE's TRACE WITH NO PAGE (`tools/node-io` `node_trace`: the identity's `UpkeepTrace` over the node's local socket)
+// — what a probe reads while every page is closed, never a page opened to ask. Its lines, or [] (and why, said).
+export function nodeTraceRaw(port) {
+  const tree = new URL("../..", import.meta.url).pathname;
+  try {
+    const out = execFileSync("cargo", ["run", "-q", "--manifest-path", `${tree}tools/node-io/Cargo.toml`, "--example", "node_trace", "--", `ws://127.0.0.1:${port}/v1/contract/command?encodingProtocol=native`, `${tree}packages/build/identity.wasm`], { encoding: "utf8", timeout: 300000, stdio: ["ignore", "pipe", "pipe"] });
+    return out.split("\n").filter(Boolean);
+  } catch (e) {
+    console.log("node trace not read:", String(e.stderr || e.message).slice(0, 200));
+    return [];
+  }
 }

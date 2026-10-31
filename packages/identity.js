@@ -30,6 +30,26 @@ export async function start(ctx) {
   }
   const node = await ctx.require("node");
   const { core, glue, ask } = node;
+  // THE ARCHIVED BUILDS (`identity-archive`, published with each release): the earlier builds whose code this release
+  // carries — the ones a page may unregister from its node and register again when an account they hold logs in.
+  // None from a release without it.
+  let archive = null;
+  const archived = () =>
+    (archive ??= ctx
+      .optional("identity: the archive", ctx.require("identity-archive").then(b => new Set(JSON.parse(new TextDecoder().decode(b)))), () => new Set())
+      .then(s => (s.size || (archive = null), s)));
+  // AN EARLIER BUILD REGISTERED AGAIN from its archived code (its secrets were kept on the node's disk). `{ registered }`
+  // or what the node said.
+  async function registerPrior(prior) {
+    const t = performance.now();
+    const code = await ctx.optional("identity: archived build", ctx.require(`identity-wasm@${prior.split(":")[1]}`), () => null);
+    if (!code) return { said: "its code is not in this release" };
+    // (Matched by ITS key: every frame from the node meets every waiter, and an unregister is answered the same way.)
+    const key = prior.split(":")[0];
+    const reg = await ctx.optional("identity: register an earlier build", ask(core.frames_register_prior(prior, code), s => s.kind === "registered" && s.delegate === key, "registering an earlier identity build", 180000), () => ({ kind: "silent" }));
+    ctx.log("identity: earlier build", { what: `${prior.slice(0, 12)}… registered again: ${reg.kind} after ${((performance.now() - t) / 1000).toFixed(1)} s` });
+    return reg.kind === "registered" ? { registered: true } : { said: reg.said ?? reg.kind };
+  }
   // Registering compiles the delegate on the node (2.9 MB): a slow node takes a minute — the owner's answered at 64 s
   // (10-13) while the page had given up at 30 s and failed. Waited for as long as it takes, up to 3 minutes.
   // REGISTERED ONLY WHEN THE NODE LACKS THIS BUILD (owner 10-25: a page waited 22 s on every load while the node
@@ -314,7 +334,30 @@ export async function start(ctx) {
       if (kept) keysChanged(space)();
       return { kept, there: e.length };
     },
-    handoverFrom: async (prior, pin) => (await askPrior(prior, core.frames_handover_from(prior, pin), "the member")) ?? { missing: true },
+    // UNREGISTER an earlier build from this node (`core.frames_unregister_prior`: every build stays registered and wakes
+    // every minute, and all of them share one node-wide wake-up budget — 10-30, fz: 41 builds starved the current
+    // one). Its secrets stay on the node's disk. `{ gone }`, or what the node said.
+    unregisterPrior: async prior => {
+      const s = await ctx.optional("identity: unregister", ask(
+        core.frames_unregister_prior(prior),
+        // (The node answers an unregister as it answers a registration: an empty delegate response naming the key —
+        // measured 10-30 on fw, `Registered(<key>)`. Matched by that key alone: every frame meets every waiter.)
+        s => s.kind === "registered" && s.delegate === prior.split(":")[0],
+        "unregistering an earlier identity build",
+        30000,
+      ), () => ({ kind: "silent" }));
+      const r = s.kind === "registered" ? { gone: true } : { said: "no answer in 30 s" };
+      ctx.log("identity: earlier build", { what: `${prior.slice(0, 12)}… unregistered: ${r.gone ? "yes" : `no (${r.said})`}` });
+      return r;
+    },
+    // (`revive`: an archived build not on this node is registered again first — the account logging in may be there.)
+    handoverFrom: async (prior, pin, { revive = false } = {}) => {
+      const h = (await askPrior(prior, core.frames_handover_from(prior, pin), "the member")) ?? { missing: true };
+      if (!revive || !h.missing || !(await archived()).has(prior) || !(await registerPrior(prior)).registered) return h;
+      return (await askPrior(prior, core.frames_handover_from(prior, pin), "the member")) ?? { missing: true };
+    },
+    archived,
+    registerPrior,
     // The account's NAMES seed an earlier build keeps (K8.7: not the data seed after a rotation), or null — a build from
     // before answers nothing it can read, and holds one seed.
     namesFrom: async (prior, pin) => {

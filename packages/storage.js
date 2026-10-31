@@ -1181,7 +1181,13 @@ export async function start(ctx) {
         // New devices: the directory lists them, AND the account's group holds them (`writers`) — either can come
         // second, so both are watched (fx 10-26: the directory changed before the group took the second device in;
         // nothing checked again when it did, and its rows were never read).
-        watch: fn => (watchDirectory(fn), ctx.background("storage: keys watch", ctx.require("keys").then(k => k.onChange(fn)))),
+        // (And the MEMBERS table — whose rows `membership.writers` reads: a device's credential arriving there is a writer
+        // NOW; 10-30, k87-rot: fy's row arrived after fx's pins table checked its writers, and nothing checked again.)
+        watch: fn => (
+          watchDirectory(fn),
+          ctx.background("storage: keys watch", ctx.require("keys").then(k => k.onChange(fn))),
+          ctx.background("storage: members watch", ctx.require("space").then(s => table(s.tables.members)).then(t => t.onChange(fn)))
+        ),
         catalogOf,
       };
     return {

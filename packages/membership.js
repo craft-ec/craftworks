@@ -23,18 +23,17 @@ export async function start(ctx) {
   const MEMBERS = space.tables.members;
   const bytes = (await ctx.require("node")).bytes;
 
-  // WHO BELONGS: gathered from the members feeds, then the rule of the space's governance.
-  // (Kept for the directory's devices as they were when gathered: a device listed since is gathered — fx 10-26, a
-  // second device's rows never read on the first: its answer, gathered before the second was listed, was kept for good.)
-  let cache = null;
-  let cachedFor = "";
+  // WHO BELONGS: gathered from the members feeds, then the rule of the space's governance — AS THEY ARE NOW, every
+  // time: the feeds are followed (held here, read without a network ask), so nothing is kept to go stale. (10-30,
+  // k87-rot: the answer gathered before fy's membership row arrived was kept — "group 1039aeee" — and fx never read fy's
+  // feed though its row was there; 10-26 the same with a second device listed later.)
+  let said = "";
   async function writers() {
-    const listed = (await storage.nodes()).slice().sort().join(",");
-    if (listed !== cachedFor) (cache = null), (cachedFor = listed);
-    return (cache ??= gather().catch(e => {
-      cache = null;
-      throw e;
-    }));
+    const w = await gather();
+    // (Each CHANGE of who writes, said — what a table reads is seen where it is decided.)
+    const now = w.map(o => o.slice(0, 8)).sort().join(",");
+    if (now !== said) ctx.log("members", { what: `writers now: ${(said = now) || "none"}` });
+    return w;
   }
   async function gather() {
     const sp = await space.account.strict();
@@ -85,7 +84,6 @@ export async function start(ctx) {
       n += 1;
     }
     if (n) {
-      cache = null;
       ctx.log("members", { what: `${n} node credential(s) told in this node's members feed` });
     }
   }
@@ -128,7 +126,6 @@ export async function start(ctx) {
     await (await storage.table(MEMBERS)).put(`x/${node}`, JSON.stringify({ epoch: st.epoch, at: Date.now() }));
     // Its writing in every SPACE: recorded as departed, where it stood (`moderation.retire`, owner 10-16).
     await ctx.background("membership: moderation.retire", (await ctx.require("moderation")).retire());
-    cache = null;
     ctx.log("members", { what: `${node.slice(0, 12)}… removed at epoch ${st.epoch}: told in this node's members feed` });
     // …then the new data key to the devices that stay, the account's shared tables moved to it, the page loaded again.
     await keys.rotateData(seq, seed);

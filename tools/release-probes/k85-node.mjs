@@ -5,7 +5,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -26,7 +26,7 @@ async function open(port, hash = "#/settings") {
   const allow = setInterval(() => p.evaluate(() => [...(document.getElementById("__freenet_perm_overlay")?.querySelectorAll("button") ?? [])].find(b => b.innerText.trim() === "Allow")?.click()).catch(() => {}), 2000);
   p.on("close", () => clearInterval(allow));
   await p.goto(site(port) + hash);
-  await p.waitForTimeout(25000);
+  await pageReady(p);
   const fr = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
   const want = await wantV(port);
   for (let end = Date.now() + 300000; ; ) {
@@ -36,7 +36,7 @@ async function open(port, hash = "#/settings") {
     say(`  page on ${port} runs ${v ?? "nothing yet"}, waiting for ${want}`);
     await p.goto("about:blank");
     await p.goto(site(port) + hash);
-    await p.waitForTimeout(20000);
+    await pageReady(p);
   }
   return { ctx, p, port, f: p.frameLocator("#app"), ev: (fn, arg) => fr().evaluate(fn, arg) };
 }
@@ -44,17 +44,16 @@ async function register(u, pin, handle) {
   // LOGIN IS THE NODE'S: whoever is logged in there from before logs out first.
   if (await u.f.getByRole("button", { name: "Log out" }).count()) {
     await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-    await u.p.waitForTimeout(10000);
+    await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/chat");
-    await u.p.waitForTimeout(25000);
+    await pageReady(u.p);
   }
   const dlg = u.f.locator(".auth-dialog");
   await dlg.locator("[data-tab=register]").click();
   await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
   await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
   await dlg.locator('[data-panel=register] button:has-text("Next")').click();
-  await u.p.waitForTimeout(5000);
   await dlg.locator("input[name=kept]").check({ timeout: 60000 }).catch(async e => { say("register: the words step did not show — the dialog says:", JSON.stringify((await dlg.innerText().catch(() => "?")).slice(0, 600))); throw e; });
   await dlg.locator('button:has-text("Create my account")').click();
   // Logged in (the account known), not a fixed wait: registration waits on the identity build up to 180 s.
@@ -62,7 +61,6 @@ async function register(u, pin, handle) {
     await u.p.waitForTimeout(5000);
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
-  await u.p.waitForTimeout(10000);
   await u.ev(async () => (await app.require("directory")).publish()).catch(e => say(handle, "card publish:", e.message));
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
@@ -89,18 +87,18 @@ const tree = u => u.ev(async () => {
 const a1 = await step("fx: the account's tree", tree(A), 300000);
 check("fx makes the tree", a1.placed && a1.gens.length >= 1, a1);
 await step("fx writes", A.ev(async () => (await (await app.require("storage")).table("pins")).put("k85n", "from fx")));
-// fx's page hands upkeep its mandate (its upkeep job), then CLOSES.
-await A.p.waitForTimeout(70000);
+// fx's NODE knows the member (enlisted as its session opened — its account round runs), then the page CLOSES.
+await until("fx's node running the account's round for it", () => A.ev(async () => (await (await app.require("auth")).identity.upkeepStatus())?.upkeep?.accountTree ?? null), 180000).catch(e => say(e.message));
 await A.p.goto("about:blank");
 say("fx's page closed");
 // fy by the WORDS: writes its leaf; nobody with a page open can add it.
 const F = await open(17692);
 if (await F.f.getByRole("button", { name: "Log out" }).count()) {
   await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-  await F.p.waitForTimeout(10000);
+  await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");
   await F.p.goto(site(17692) + "#/settings");
-  await F.p.waitForTimeout(25000);
+  await pageReady(F.p);
 }
 const dlg = F.f.locator(".auth-dialog");
 await dlg.locator("[data-tab=login]").click();
@@ -118,7 +116,7 @@ say("fy first:", JSON.stringify(f1).slice(0, 300));
 let f2 = null;
 const t0 = Date.now();
 for (let i = 0; i < 30 && !f2?.placed; i++) {
-  await F.p.waitForTimeout(20000);
+  await F.p.waitForTimeout(5000);
   f2 = await step("fy reconciles", tree(F), 120000).catch(e => ({ ERR: e.message }));
 }
 check("fx's NODE places fy with every fx page closed", !!f2?.placed && f2?.members === 2, { ...f2, after_s: Math.round((Date.now() - t0) / 1000) });

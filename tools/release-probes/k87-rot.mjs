@@ -8,7 +8,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -27,7 +27,7 @@ async function open(port, hash = "#/settings") {
   const p = await ctx.newPage();
   await traced(p, `${port}-${++pageN}`, TRACE);
   await p.goto(site(port) + hash);
-  await p.waitForTimeout(25000);
+  await pageReady(p);
   const fr = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
   // THE VERSION JUST PUBLISHED, on every page (as the upgrade gate): fx's manifest's hash — a node serves the version
   // before until the new one's pieces arrive (10-28: fy ran an older groups package than fx in one run).
@@ -39,7 +39,7 @@ async function open(port, hash = "#/settings") {
     say(`  page on ${port} runs ${v ?? "nothing yet"}, waiting for ${want}`);
     await p.goto("about:blank");
     await p.goto(site(port) + hash);
-    await p.waitForTimeout(20000);
+    await pageReady(p);
   }
   return { ctx, p, port, f: p.frameLocator("#app"), ev: (fn, arg) => fr().evaluate(fn, arg) };
 }
@@ -47,17 +47,16 @@ async function register(u, pin, handle) {
   // LOGIN IS THE NODE'S: whoever is logged in there from before logs out first.
   if (await u.f.getByRole("button", { name: "Log out" }).count()) {
     await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-    await u.p.waitForTimeout(10000);
+    await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/chat");
-    await u.p.waitForTimeout(25000);
+    await pageReady(u.p);
   }
   const dlg = u.f.locator(".auth-dialog");
   await dlg.locator("[data-tab=register]").click();
   await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
   await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
   await dlg.locator('[data-panel=register] button:has-text("Next")').click();
-  await u.p.waitForTimeout(5000);
   await dlg.locator("input[name=kept]").check({ timeout: 60000 }).catch(async e => { say("register: the words step did not show — the dialog says:", JSON.stringify((await dlg.innerText().catch(() => "?")).slice(0, 600))); throw e; });
   await dlg.locator('button:has-text("Create my account")').click();
   // Logged in (the account known), not a fixed wait: registration waits on the identity build up to 180 s.
@@ -65,7 +64,6 @@ async function register(u, pin, handle) {
     await u.p.waitForTimeout(5000);
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
-  await u.p.waitForTimeout(10000);
   await u.ev(async () => (await app.require("directory")).publish()).catch(e => say(handle, "card publish:", e.message));
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
@@ -102,10 +100,10 @@ A.p.on("console", m => /pins|not saved|sealed|tables|directory|k85/i.test(m.text
 F.p.on("console", m => /pins|not saved|sealed|tables|directory|k85/i.test(m.text()) && logs.F.push(m.text().slice(0, 200)));
 if (await F.f.getByRole("button", { name: "Log out" }).count()) {
   await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-  await F.p.waitForTimeout(10000);
+  await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");
   await F.p.goto(site(17692) + "#/settings");
-  await F.p.waitForTimeout(25000);
+  await pageReady(F.p);
 }
 const dlg = F.f.locator(".auth-dialog");
 await dlg.locator("[data-tab=login]").click();
@@ -189,8 +187,7 @@ say("fy before:", JSON.stringify(await facts(F)));
 const fxNode = await A.ev(async () => (await (await app.require("membership")).nodes())?.find(n => n.me)?.key);
 const fxIndex = await F.ev(async k => (await (await app.require("membership")).nodes())?.find(n => n.key === k)?.index, fxNode);
 await step("fy removes fx", F.ev(async ([i, w]) => { const W = (await app.require("node")).glue.CraftworksCore.entropy_of(w); await (await app.require("membership")).remove(i, W); return true; }, [fxIndex, words]), 300000).catch(e => say("remove (the page loads again):", e.message.slice(0, 120)));
-await F.p.waitForTimeout(45000);
-const after = await facts(F);
+const after = await until("fy's rotation finished (its key log, its card)", async () => { const f = await facts(F); return f?.head && f.head === f.session && f.seq >= 1 && f.cardMember && f.was >= 1 ? f : null; }, 300000).catch(async () => facts(F));
 say("fy after:", JSON.stringify(after));
 check("the key log's data key rotated and fy holds it", after.head && after.head === after.session && after.seq >= 1, after);
 check("fy's card at the new address names a member and keeps the replaced one", after.cardMember && after.was >= 1, after);

@@ -1402,7 +1402,16 @@ fn open<H: Host>(h: &mut H, app: &[u8; 32], a: &Member) -> Answer {
     let m = a.public();
     // SERVED BY UPKEEP FROM ITS FIRST SESSION, on its home site (10-30, k87-three: a page logged in and closed before its
     // upkeep job handed anything over — the node never knew the member, and adopted nothing with the page closed).
-    if a.home == *app && upkeep_site(h, app) && !upkeep_enlist(h, &m) {
+    // (Said in the node's trace either way — 10-30, k87-three: a session's member the node never served, and nothing
+    // said whether it was ever enlisted.)
+    let short = m[..6].iter().map(|b| format!("{b:02x}")).collect::<String>();
+    if a.home != *app {
+        upkeep_trace(h, &[format!("session [{short}]: not enlisted — another app's session (its home is another site)")]);
+    } else if !upkeep_site(h, app) {
+        upkeep_trace(h, &[format!("session [{short}]: not enlisted — this site is not the node's upkeep site")]);
+    } else if upkeep_enlist(h, &m) {
+        upkeep_trace(h, &[format!("session [{short}]: enlisted for upkeep")]);
+    } else {
         return Answer::Refused(Why::NotSaved);
     }
     for sp in std::iter::once(None).chain(spaces_of(h, &m).into_iter().map(Some)) {
@@ -2320,6 +2329,9 @@ pub fn serve_answer<H: Host>(h: &mut H, id: u32, choice: &[u8]) -> Option<Vec<u8
 /// id 0.
 pub fn serve_bytes<H: Host>(h: &mut H, payload: &[u8], app: Option<[u8; 32]>) -> Out {
     Out::Answer(match (decode_request(payload), app) {
+        // THE NODE's DEBUG TRACE to a client with no app origin — a tool on the node's own (local) socket: read-only lines
+        // of what the node did (10-30: read without a page, whose opening would itself change what is traced).
+        (Some((id, Request::UpkeepTrace)), None) => encode_answer(id, &serve(h, Request::UpkeepTrace, [0; 32])),
         (Some((id, _)), None) => encode_answer(id, &Answer::Refused(Why::NotAttested)),
         (None, _) => encode_answer(0, &Answer::Refused(Why::Unreadable)),
         (Some((id, Request::Grant { tables })), Some(app)) => match grant(h, id, &tables, app) {

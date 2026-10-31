@@ -4,7 +4,7 @@
 // files: their feeds change while closed (raw GETs from B's page), then C, reopened, reads (no reconcile) B out and the
 // file under the new salt.   node k90-kick-closed.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, nodeTrace } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, nodeTrace, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -26,7 +26,7 @@ async function open(port, hash = "#/settings") {
   const allow = setInterval(() => p.evaluate(() => [...(document.getElementById("__freenet_perm_overlay")?.querySelectorAll("button") ?? [])].find(x => x.innerText.trim() === "Allow")?.click()).catch(() => {}), 2000);
   p.on("close", () => clearInterval(allow));
   await p.goto(site(port) + hash);
-  await p.waitForTimeout(25000);
+  await pageReady(p);
   const fr = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
   // THE VERSION JUST PUBLISHED, on every page (as the upgrade gate): fx's manifest's hash — a node serves the version
   // before until the new one's pieces arrive (10-28: fy ran an older groups package than fx in one run).
@@ -38,7 +38,7 @@ async function open(port, hash = "#/settings") {
     say(`  page on ${port} runs ${v ?? "nothing yet"}, waiting for ${want}`);
     await p.goto("about:blank");
     await p.goto(site(port) + hash);
-    await p.waitForTimeout(20000);
+    await pageReady(p);
   }
   return { ctx, p, port, f: p.frameLocator("#app"), ev: (fn, arg) => fr().evaluate(fn, arg) };
 }
@@ -46,17 +46,16 @@ async function register(u, pin, handle) {
   // LOGIN IS THE NODE'S: whoever is logged in there from before logs out first.
   if (await u.f.getByRole("button", { name: "Log out" }).count()) {
     await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-    await u.p.waitForTimeout(10000);
+    await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/chat");
-    await u.p.waitForTimeout(25000);
+    await pageReady(u.p);
   }
   const dlg = u.f.locator(".auth-dialog");
   await dlg.locator("[data-tab=register]").click();
   await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
   await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
   await dlg.locator('[data-panel=register] button:has-text("Next")').click();
-  await u.p.waitForTimeout(5000);
   await dlg.locator("input[name=kept]").check({ timeout: 60000 }).catch(async e => { say("register: the words step did not show — the dialog says:", JSON.stringify((await dlg.innerText().catch(() => "?")).slice(0, 600))); throw e; });
   await dlg.locator('button:has-text("Create my account")').click();
   // Logged in (the account known), not a fixed wait: registration waits on the identity build up to 180 s.
@@ -64,7 +63,6 @@ async function register(u, pin, handle) {
     await u.p.waitForTimeout(5000);
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
-  await u.p.waitForTimeout(10000);
   // (NOT logged in after it: what the dialog says and the page's own auth trace — 10-29, two registrations failed.)
   if (!(await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false))) {
     say(handle, "registration did not finish — the dialog:", JSON.stringify((await u.f.locator(".auth-dialog").innerText().catch(() => "?")).slice(0, 500)));
@@ -160,7 +158,7 @@ for (let end = Date.now() + 900000; Date.now() < end; ) {
 }
 // C REOPENED: what the nodes wrote, read (merged, no reconcile of its own first).
 await C.p.goto(site(17691) + "#/settings");
-await wait(25000);
+await pageReady(C.p);
 const tK = await treeOf(C, false);
 check("B is out of the space's tree (read by C, no reconcile)", !!tK?.members && !tK.members.includes(tB?.me) && tK.members.includes(tA?.me) && tK.members.includes(tC?.me), { tK, b: tB?.me });
 const f1 = await filesOf(C);
@@ -178,7 +176,7 @@ const cNode = await nodeOf(C);
 say("C's node:", JSON.stringify(cNode));
 const tReopenA = Date.now();
 await A.p.goto(site(17693) + "#/settings");
-await wait(25000);
+await pageReady(A.p);
 const aNode = await nodeOf(A);
 say("A's node:", JSON.stringify(aNode));
 say("node traces:", "A (fz)", await nodeTrace(A, "A-fz", TRACE), "line(s); C (fx)", await nodeTrace(C, "C-fx", TRACE), "line(s)");
@@ -192,7 +190,7 @@ check("a NODE re-keyed the space's files (files-rekeyed, after the kick)", decid
 // A's PAGE did no key change after the kick (its whole trace, on file).
 const fsm = await import("node:fs");
 const aTrace = (() => { try { return fsm.readFileSync(`${TRACE}/17693-1.trace`, "utf8"); } catch { return ""; } })();
-const tag = String(spHex ?? "").slice(0, 12), hhmmss = new Date(tKick).toISOString().slice(11, 19);
+const tag = String(spHex ?? "").slice(0, 12), hhmmss = new Date(tClosed).toISOString().slice(11, 19); // (from the page CLOSED: while open it may reconcile — 10-30, a kick of 8 s)
 const reopened = new Date(tReopenA).toISOString().slice(11, 19);
 const pageAfter = aTrace.split("\n").filter(l => l.slice(0, 8) >= hhmmss && l.slice(0, 8) < reopened && l.includes(tag) && /keys-reconciled|keys-tree-entered/.test(l));
 check("A's page made no key change after the kick (its trace)", pageAfter.length === 0, pageAfter.slice(0, 3));

@@ -8,7 +8,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, nodeTrace } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, nodeTrace, pageReady, until, nodeTraceRaw } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -30,7 +30,7 @@ async function open(port, hash = "#/settings") {
   const allow = setInterval(() => p.evaluate(() => [...(document.getElementById("__freenet_perm_overlay")?.querySelectorAll("button") ?? [])].find(x => x.innerText.trim() === "Allow")?.click()).catch(() => {}), 2000);
   p.on("close", () => clearInterval(allow));
   await p.goto(site(port) + hash);
-  await p.waitForTimeout(25000);
+  await pageReady(p);
   const fr = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
   // THE VERSION JUST PUBLISHED, on every page (as the upgrade gate): fx's manifest's hash — a node serves the version
   // before until the new one's pieces arrive (10-28: fy ran an older groups package than fx in one run).
@@ -42,7 +42,7 @@ async function open(port, hash = "#/settings") {
     say(`  page on ${port} runs ${v ?? "nothing yet"}, waiting for ${want}`);
     await p.goto("about:blank");
     await p.goto(site(port) + hash);
-    await p.waitForTimeout(20000);
+    await pageReady(p);
   }
   return { ctx, p, port, f: p.frameLocator("#app"), ev: (fn, arg) => fr().evaluate(fn, arg) };
 }
@@ -50,17 +50,16 @@ async function register(u, pin, handle) {
   // LOGIN IS THE NODE'S: whoever is logged in there from before logs out first.
   if (await u.f.getByRole("button", { name: "Log out" }).count()) {
     await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-    await u.p.waitForTimeout(10000);
+    await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/chat");
-    await u.p.waitForTimeout(25000);
+    await pageReady(u.p);
   }
   const dlg = u.f.locator(".auth-dialog");
   await dlg.locator("[data-tab=register]").click();
   await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
   await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
   await dlg.locator('[data-panel=register] button:has-text("Next")').click();
-  await u.p.waitForTimeout(5000);
   await dlg.locator("input[name=kept]").check({ timeout: 60000 }).catch(async e => { say("register: the words step did not show — the dialog says:", JSON.stringify((await dlg.innerText().catch(() => "?")).slice(0, 600))); throw e; });
   await dlg.locator('button:has-text("Create my account")').click();
   // Logged in (the account known), not a fixed wait: registration waits on the identity build up to 180 s.
@@ -68,7 +67,6 @@ async function register(u, pin, handle) {
     await u.p.waitForTimeout(5000);
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
-  await u.p.waitForTimeout(10000);
   await u.ev(async () => (await app.require("directory")).publish()).catch(e => say(handle, "card publish:", e.message));
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
@@ -101,10 +99,10 @@ await step("fx writes", A.ev(async () => (await (await app.require("storage")).t
 async function wordsLogin(u, pin) {
   if (await u.f.getByRole("button", { name: "Log out" }).count()) {
     await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-    await u.p.waitForTimeout(10000);
+    await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/settings");
-    await u.p.waitForTimeout(25000);
+    await pageReady(u.p);
   }
   const d = u.f.locator(".auth-dialog");
   await d.locator("[data-tab=login]").click();
@@ -123,10 +121,10 @@ A.p.on("console", m => /pins|not saved|sealed|tables|directory|k85/i.test(m.text
 F.p.on("console", m => /pins|not saved|sealed|tables|directory|k85/i.test(m.text()) && logs.F.push(m.text().slice(0, 200)));
 if (await F.f.getByRole("button", { name: "Log out" }).count()) {
   await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-  await F.p.waitForTimeout(10000);
+  await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");
   await F.p.goto(site(17692) + "#/settings");
-  await F.p.waitForTimeout(25000);
+  await pageReady(F.p);
 }
 const dlg = F.f.locator(".auth-dialog");
 await dlg.locator("[data-tab=login]").click();
@@ -222,14 +220,19 @@ const facts = u => u.ev(async () => {
   return { session: String(s.data).slice(0, 12), head: String(d?.data).slice(0, 12), seq: d?.seq, devices: d?.devices?.length, cardMember: !!card?.beekem, was: (card?.was ?? []).length };
 }).catch(e => ({ ERR: e.message }));
 say("fy before:", JSON.stringify(await facts(F)));
+// fz's earlier builds UNREGISTERED before its page closes (its login's sweep; what it did, said).
+say("fz's sweep:", JSON.stringify(await Z.ev(async () => (await app.require("auth")).sweep()).catch(e => "ERR " + e.message)));
+// The node's trace KEEPS lines across runs (its last 3000): only those stamped with a wake-up AFTER this point count.
+const wakeOf = l => Number(/^w(\d+) /.exec(l)?.[1] ?? -1);
+const wBefore = Math.max(-1, ...nodeTraceRaw(17693).map(wakeOf));
+say("fz's node: wake-up", wBefore, "before its page closed");
 // fz's PAGE CLOSED before the removal: its NODE must adopt the new key by itself.
 await Z.p.goto("about:blank");
 // THE REMOVAL: fy removes fx with the words — its page loads again on the new key.
 const fxNode = await A.ev(async () => (await (await app.require("membership")).nodes())?.find(n => n.me)?.key);
 const fxIndex = await F.ev(async k => (await (await app.require("membership")).nodes())?.find(n => n.key === k)?.index, fxNode);
 await step("fy removes fx", F.ev(async ([i, w]) => { const W = (await app.require("node")).glue.CraftworksCore.entropy_of(w); await (await app.require("membership")).remove(i, W); return true; }, [fxIndex, words]), 300000).catch(e => say("remove (the page loads again):", e.message.slice(0, 120)));
-await F.p.waitForTimeout(45000);
-const after = await facts(F);
+const after = await until("fy's rotation finished (its key log, its card)", async () => { const f = await facts(F); return f?.head && f.head === f.session && f.seq >= 1 && f.cardMember && f.was >= 1 ? f : null; }, 300000).catch(async () => facts(F));
 say("fy after:", JSON.stringify(after));
 check("the key log's data key rotated and fy holds it", after.head && after.head === after.session && after.seq >= 1, after);
 check("fy's card at the new address names a member and keeps the replaced one", after.cardMember && after.was >= 1, after);
@@ -245,9 +248,11 @@ const rows = await board(F, ["rot-after", "written after the rotation"]);
 check("fy reads the space's rows before and after", Array.isArray(rows) && rows.includes("rot-before") && rows.includes("rot-after"), rows);
 // fz: its NODE adopted the new key with its page closed? (Up to 8 minutes of wake-ups.) Then its page opened again.
 await step("fy writes after the removal", F.ev(async () => (await (await app.require("storage")).table("pins")).put("k87after", "from fy after the rotation")), 60000).catch(e => say("fy write:", e.message));
-// fz's PAGE stays CLOSED for 8 minutes (its node's wake-ups), THEN opened, its log watched: a page that finds its
-// session already on the new key adopted nothing itself — fz's NODE did.
-await new Promise(r => setTimeout(r, 480000));
+// fz's PAGE stays CLOSED until fz's NODE says it adopted the new key — read from its own trace with no page
+// (`nodeTraceRaw`; 10-30: was a flat 8 minutes), deadline 10 min — THEN opened, its log watched: a page that finds its
+// session already on the new key adopted nothing itself.
+const adopted = await until("fz's node adopting the new data key (its trace)", () => nodeTraceRaw(17693).find(l => wakeOf(l) > wBefore && /account \[[0-9a-f]+\]: the account's data key moved .*new seed kept/.test(l)), 600000).catch(e => (say(e.message), null));
+say("fz's node:", adopted ?? "no adoption in its trace");
 const Z2ctx = await b.newContext();
 const Z2p = await Z2ctx.newPage();
 await traced(Z2p, `17693-${++pageN}`, TRACE);
@@ -255,14 +260,16 @@ const zlog = [];
 Z2p.on("console", m => /account keys|data key/i.test(m.text()) && zlog.push(m.text().slice(0, 200)));
 const zallow = setInterval(() => Z2p.evaluate(() => [...(document.getElementById("__freenet_perm_overlay")?.querySelectorAll("button") ?? [])].find(x => x.innerText.trim() === "Allow")?.click()).catch(() => {}), 2000);
 await Z2p.goto(site(17693) + "#/settings");
-await Z2p.waitForTimeout(45000);
+await pageReady(Z2p);
 const Z2 = { p: Z2p, port: 17693, ev: (fn, arg) => Z2p.frames().find(x => x !== Z2p.mainFrame() && x.url() !== "about:srcdoc").evaluate(fn, arg) };
 const zNode = await step("fz's node", Z2.ev(async () => (await (await app.require("auth")).identity.upkeepStatus())?.upkeep?.accountTree ?? null), 60000).catch(e => "ERR " + e.message);
 say("fz's node account round:", JSON.stringify(zNode));
 // (The node's OWN record of the window, always: every request, answer and decision — read, never guessed.)
 say("fz node trace:", await nodeTrace(Z2, "fz", TRACE), "line(s)");
 check("fz's NODE adopted the new data key with its page closed", /adopted by the node/.test(String(zNode)), zNode);
-const zf = await facts(Z2);
+// (Waited for, not read once: the reopened page reads the account's devices log as it starts — 10-31, read at once it
+// answered "head undefined" while the session already held the new key.)
+const zf = await until("fz's page reading the new data key", async () => { const f = await facts(Z2); return f?.head && f.head === f.session && f.seq >= 1 ? f : null; }, 120000).catch(async () => facts(Z2));
 say("fz after:", JSON.stringify(zf));
 check("fz holds the new data key", zf.head && zf.head === zf.session && zf.seq >= 1, zf);
 const zRead = await step("fz reads fy's row after", Z2.ev(async () => { for (let i = 0; i < 24; i++) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k87after")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }), 200000).catch(e => e.message);

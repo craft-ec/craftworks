@@ -3,7 +3,7 @@
 // A removes B. Every step bounded; each answer read from the app's own state.
 //   node share.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
@@ -22,7 +22,7 @@ async function open(port, hash = "#/settings") {
   const allow = setInterval(() => p.evaluate(() => [...(document.getElementById("__freenet_perm_overlay")?.querySelectorAll("button") ?? [])].find(x => x.innerText.trim() === "Allow")?.click()).catch(() => {}), 2000);
   p.on("close", () => clearInterval(allow));
   await p.goto(site(port) + hash);
-  await p.waitForTimeout(25000);
+  await pageReady(p);
   const fr = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
   const want = await wantV(port);
   for (let end = Date.now() + 300000; ; ) {
@@ -32,7 +32,7 @@ async function open(port, hash = "#/settings") {
     say(`  page on ${port} runs ${v ?? "nothing yet"}, waiting for ${want}`);
     await p.goto("about:blank");
     await p.goto(site(port) + hash);
-    await p.waitForTimeout(20000);
+    await pageReady(p);
   }
   return { p, port, f: p.frameLocator("#app"), ev: (fn, arg) => fr().evaluate(fn, arg) };
 }
@@ -43,21 +43,19 @@ async function register(u, pin) {
     await u.p.waitForTimeout(8000);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/settings");
-    await u.p.waitForTimeout(25000);
+    await pageReady(u.p);
   }
   const dlg = u.f.locator(".auth-dialog");
   await dlg.locator("[data-tab=register]").click();
   await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
   await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
   await dlg.locator('[data-panel=register] button:has-text("Next")').click();
-  await u.p.waitForTimeout(5000);
   await dlg.locator("input[name=kept]").check({ timeout: 60000 }).catch(async e => { say("register: the words step did not show — the dialog says:", JSON.stringify((await dlg.innerText().catch(() => "?")).slice(0, 600))); throw e; });
   await dlg.locator('button:has-text("Create my account")').click();
   for (let i = 0; i < 48; i++) {
     await u.p.waitForTimeout(5000);
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
-  await u.p.waitForTimeout(10000);
   await u.ev(async () => (await app.require("directory")).publish()).catch(e => say("card publish:", e.message));
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }

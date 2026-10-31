@@ -181,6 +181,10 @@ export async function start(ctx) {
         "keys-gathered": { from: "*" },
         "keys-not-read": { from: "*" },
         "epochs-kept": { from: "*" },
+        // Archived (this release carries its code): unregistered from the node — its wake-ups stop, its secrets stay
+        // on disk, and a login of an account it holds registers it again.
+        unregistered: { from: "*", to: "UNREGISTERED" },
+        "kept-registered": { from: "*" },
       },
     },
     // A BACKGROUND JOB (upkeep, sync, the usage flush, keeping): runs every `every` ms only while what it NEEDS holds;

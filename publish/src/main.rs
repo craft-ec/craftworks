@@ -170,14 +170,26 @@ async fn put_all(
     // package's n, any k of which rebuild it, so a refusal is a missing piece like an unanswered one: tried again
     // next round, and the package is judged by the k it needs, never by one peer.
     let mut refused: std::collections::HashMap<String, &Piece> = Default::default();
+    // AT MOST `WINDOW` PUTs IN FLIGHT: the next sent as each is answered (10-31, fx: 2,350 pieces sent at once — the
+    // release's 63 archived identity builds — left the node's contract queue full, 2,263 unanswered on every try, and
+    // the node serving nothing for 3 minutes after).
+    const WINDOW: usize = 64;
     for attempt in 1..=TRIES {
         owed.extend(refused.drain());
-        for p in owed.values() {
-            stream += 1;
-            for f in wire::frame_put(p.contract.clone(), WrappedState::new(p.state.clone()), stream).map_err(|e| anyhow::anyhow!(e))? {
-                queue.send(f).context("the sender stopped")?;
+        let mut todo: Vec<&Piece> = owed.values().copied().collect();
+        let mut in_flight = 0usize;
+        let mut send_next = |todo: &mut Vec<&Piece>, in_flight: &mut usize, stream: &mut u32| -> Result<()> {
+            while *in_flight < WINDOW {
+                let Some(p) = todo.pop() else { break };
+                *stream += 1;
+                for f in wire::frame_put(p.contract.clone(), WrappedState::new(p.state.clone()), *stream).map_err(|e| anyhow::anyhow!(e))? {
+                    queue.send(f).context("the sender stopped")?;
+                }
+                *in_flight += 1;
             }
-        }
+            Ok(())
+        };
+        send_next(&mut todo, &mut in_flight, &mut stream)?;
         let asked = t0.elapsed();
         while !owed.is_empty() {
             let since = Duration::from_millis(last_sent.load(Ordering::Relaxed)).max(asked);
@@ -188,13 +200,18 @@ async fn put_all(
                 Ok(Some(Err(e))) => bail!("the pieces' connection: {e}"),
                 Ok(Some(Ok(Message::Binary(b)))) => match wire::unframe(&mut r, &b) {
                     wire::Incoming::Ack(wire::AckKind::Put(key)) => {
-                        owed.remove(&key);
+                        if owed.remove(&key).is_some() {
+                            in_flight = in_flight.saturating_sub(1);
+                            send_next(&mut todo, &mut in_flight, &mut stream)?;
+                        }
                     }
                     wire::Incoming::PutFailed { key, said } | wire::Incoming::PutFailedByText { key, said } if owed.contains_key(&key) => {
                         eprintln!("piece {key} refused: {said}");
                         if let Some(p) = owed.remove(&key) {
                             refused.insert(key, p);
                         }
+                        in_flight = in_flight.saturating_sub(1);
+                        send_next(&mut todo, &mut in_flight, &mut stream)?;
                     }
                     _ => {}
                 },
@@ -664,6 +681,43 @@ async fn main() -> Result<()> {
         // report to it — the health bag is public, only support (tools/health-watch, its secret) reads a report.
         ("support-config", "bytes", std::env::var("SUPPORT_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/support-config.json"))),
     ];
+    // THE BUILD ARCHIVE (IDENTITY_ARCHIVE, a directory of `<code hash>.wasm`, outside the tree: 3.3 MB a build): every
+    // build of the history whose code is there is published as its own package (`identity-wasm@<code hash>`), and
+    // `identity-archive` lists them — so a page can UNREGISTER an earlier build nobody on its node uses and register it
+    // again when an account it holds logs in (10-30, fz: 41 registered builds, each woken every minute, spent the
+    // node's one wake-up budget and starved the current build). This build is put into the archive first. A package
+    // is its bytes' hash: one already up is not sent again.
+    let mut packages: Vec<(String, &str, PathBuf)> = packages.into_iter().map(|(n, k, p)| (n.to_string(), k, p)).collect();
+    // (Unset: the one archive this machine keeps, ~/dev/craftworks-assets/identity-archive, when it is there.)
+    let archive_dir = std::env::var("IDENTITY_ARCHIVE").ok().map(PathBuf::from).or_else(|| {
+        let d = PathBuf::from(std::env::var("HOME").ok()?).join("dev/craftworks-assets/identity-archive");
+        d.is_dir().then_some(d)
+    });
+    if let Some(dir) = archive_dir {
+        std::fs::create_dir_all(&dir).context("IDENTITY_ARCHIVE")?;
+        let this = read(&built.join("identity.wasm"))?;
+        let this_id = delegate_id(&this);
+        let file_of = |id: &str| dir.join(format!("{}.wasm", id.split(':').nth(1).unwrap_or(id)));
+        if !file_of(&this_id).exists() {
+            std::fs::write(file_of(&this_id), &this).context("archiving this identity build")?;
+        }
+        let history: Vec<String> = std::fs::read_to_string(contracts.join("identity-history")).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(String::from).collect();
+        let mut archived = Vec::new();
+        for id in &history {
+            let f = file_of(id);
+            // Only code that IS that build (its name recomputed from its bytes).
+            if f.exists() && delegate_id(&read(&f)?) == *id {
+                packages.push((format!("identity-wasm@{}", id.split(':').nth(1).unwrap_or(id)), "bytes", f));
+                archived.push(serde_json::Value::from(id.as_str()));
+            }
+        }
+        let list = built.join("identity-archive.json");
+        std::fs::write(&list, serde_json::to_vec(&archived)?).context("writing identity-archive.json")?;
+        println!("identity archive: {} of {} builds in the history archived", archived.len(), history.len());
+        packages.push(("identity-archive".to_string(), "bytes", list));
+    } else {
+        println!("identity archive: none (IDENTITY_ARCHIVE unset, ~/dev/craftworks-assets/identity-archive absent) — no earlier build can be unregistered by this release's pages");
+    }
     let mut entries = Vec::new();
     // WHAT IS ALREADY UP: the piece addresses the live manifest names (PUBLISHED_MANIFEST, the app site's own
     // manifest.json as the node serves it). A package whose pieces are all there is not sent again.
@@ -801,7 +855,7 @@ async fn main() -> Result<()> {
     // Each page's NEEDS: every package its code could ask for — its own, the layout's and the theme, and, through
     // them, every package name any of them mentions (a name in a string: over-counting costs a few small reads; missing
     // one would only cost a read later). The loader asks for them all at once when the page opens.
-    let names: Vec<&str> = packages.iter().map(|(n, _, _)| *n).collect();
+    let names: Vec<&str> = packages.iter().map(|(n, _, _)| n.as_str()).collect();
     let mentions = |src: &str| -> Vec<&str> { names.iter().copied().filter(|n| src.contains(&format!("\"{n}\""))).collect() };
     // The app's PAGES (route → its package): the manifest's `pages`, and where each page's needs start.
     // ACCESS, as any website's routes: every page is PUBLIC (opened by anyone; what each shows is the access rules' —

@@ -17,3 +17,6 @@ anyhow = "1"
 craftworks-data = { path = "../../data" }
 hex = "0.4"
 bs58 = "0.5"
+
+[dev-dependencies]
+craftworks-identity = { path = "../../identity" }

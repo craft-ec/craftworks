@@ -5,7 +5,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -24,7 +24,7 @@ async function open(port, hash = "#/settings") {
   const p = await ctx.newPage();
   await traced(p, `${port}-${++pageN}`, TRACE);
   await p.goto(site(port) + hash);
-  await p.waitForTimeout(25000);
+  await pageReady(p);
   const fr = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
   const want = target ?? (await wantV(port));
   for (let end = Date.now() + 300000; ; ) {
@@ -34,7 +34,7 @@ async function open(port, hash = "#/settings") {
     say(`  page on ${port} runs ${v ?? "nothing yet"}, waiting for ${want}`);
     await p.goto("about:blank");
     await p.goto(site(port) + hash);
-    await p.waitForTimeout(20000);
+    await pageReady(p);
   }
   return { ctx, p, port, f: p.frameLocator("#app"), ev: (fn, arg) => fr().evaluate(fn, arg) };
 }
@@ -53,17 +53,16 @@ async function register(u, pin, handle) {
   // LOGIN IS THE NODE'S: whoever is logged in there from before logs out first.
   if (await u.f.getByRole("button", { name: "Log out" }).count()) {
     await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-    await u.p.waitForTimeout(10000);
+    await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await u.p.goto("about:blank");
     await u.p.goto(site(u.port) + "#/chat");
-    await u.p.waitForTimeout(25000);
+    await pageReady(u.p);
   }
   const dlg = u.f.locator(".auth-dialog");
   await dlg.locator("[data-tab=register]").click();
   await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
   await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
   await dlg.locator('[data-panel=register] button:has-text("Next")').click();
-  await u.p.waitForTimeout(5000);
   await dlg.locator("input[name=kept]").check({ timeout: 60000 }).catch(async e => { say("register: the words step did not show — the dialog says:", JSON.stringify((await dlg.innerText().catch(() => "?")).slice(0, 600))); throw e; });
   await dlg.locator('button:has-text("Create my account")').click();
   // Logged in (the account known), not a fixed wait: registration waits on the identity build up to 180 s.
@@ -71,7 +70,6 @@ async function register(u, pin, handle) {
     await u.p.waitForTimeout(5000);
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
-  await u.p.waitForTimeout(10000);
   // (NOT logged in after it — an old build logs little to the trace: what the page SHOWS, kept — 10-30, v446 on fx.)
   if (!(await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false))) {
     const shot = `${process.env.OUT ?? "/tmp"}/k86-mls-${handle}-register.png`;
@@ -104,7 +102,7 @@ async function unlockAs(u, port, pin, did) {
   if ((await u.ev(async () => (await (await app.require("space")).account())?.id ?? null).catch(() => null)) === did) return true;
   if (await u.f.getByRole("button", { name: "Log out" }).count()) {
     await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-    await u.p.waitForTimeout(10000);
+    await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
     await pinned(u, port);
   }
   const r = await u.ev(async ([pin, did]) => (await app.require("auth")).unlock(pin, did).then(x => JSON.stringify(x).slice(0, 120), e => "ERR " + e.message), [pin, did]).catch(e => e.message);
@@ -132,7 +130,7 @@ async function pinned(u, port, hash = "#/settings") {
     await (await u.p.context().newCDPSession(u.p)).send("Network.clearBrowserCache").catch(() => {});
     await u.p.goto("about:blank");
     await u.p.goto(site(port) + hash);
-    await u.p.waitForTimeout(25000);
+    await pageReady(u.p);
     const v = await fr()?.evaluate(() => app.siteV).catch(() => null);
     if (!target || v === target) return;
     if (Date.now() > end) throw new Error(`the page on ${port} runs ${v ?? "nothing"}, not the build just published (${target})`);
@@ -170,10 +168,10 @@ const BP = 17694;
 const F = await open(BP);
 if (await F.f.getByRole("button", { name: "Log out" }).count()) {
   await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-  await F.p.waitForTimeout(10000);
+  await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");
   await F.p.goto(site(BP) + "#/settings");
-  await F.p.waitForTimeout(25000);
+  await pageReady(F.p);
 }
 const dlg = F.f.locator(".auth-dialog");
 await clearPerm(F);

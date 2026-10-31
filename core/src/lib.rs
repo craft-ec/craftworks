@@ -252,6 +252,35 @@ impl Core {
         self.frames_identity_at(key, req)
     }
 
+    /// UNREGISTER an earlier build from the node (its key and code hash, as `frames_prior` names one): a build every
+    /// account on the node has left still wakes every minute, and every build's wake-ups share ONE node-wide budget
+    /// (freenet: 100 ms a second, 30 s burst) — measured 10-30 on fz, 41 builds at a mean 670 ms a wake-up starved
+    /// every build, the current one woken 2 times in 10 minutes. Sent from the page (the app's own connection), so
+    /// the node also drops the build's background record (64 per app). Its secrets stay on the node's disk.
+    pub fn frames_unregister_prior(&mut self, prior: &str) -> Result<Vec<Vec<u8>>, String> {
+        let b32 = |s: &str| -> Result<[u8; 32], String> {
+            bs58::decode(s).into_vec().ok().and_then(|v| v.try_into().ok()).ok_or_else(|| format!("not a 32-byte base58 id: {s}"))
+        };
+        let (k, c) = prior.split_once(':').ok_or("an earlier build is <key>:<code hash>")?;
+        let key = freenet_stdlib::prelude::DelegateKey::new(b32(k)?, freenet_stdlib::prelude::CodeHash::new(b32(c)?));
+        if key == wire::delegate_from_code(&self.identity).1 {
+            return Err("this build is never unregistered by itself".into());
+        }
+        let s = self.stream();
+        wire::frame_unregister_delegate(key, s)
+    }
+
+    /// REGISTER an earlier build again from its archived code (`identity-wasm@<code hash>`): an account it holds is
+    /// logging in. Refused unless the code IS that build (its `<key>:<code hash>` recomputed from the bytes).
+    pub fn frames_register_prior(&mut self, prior: &str, code: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+        let (d, key) = wire::delegate_from_code(code);
+        if format!("{}:{}", key.encode(), key.code_hash().encode()) != prior {
+            return Err(format!("the archived code is not the build {prior}"));
+        }
+        let s = self.stream();
+        wire::frame_register_delegate(d, s)
+    }
+
     pub fn frames_handover(
         &mut self,
         prior: &str,
@@ -1017,6 +1046,12 @@ mod js {
         /// The accounts this build holds (`Accounts`), and an earlier build's (`<key>:<code hash>`).
         pub fn frames_accounts(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::Accounts)
+        }
+        pub fn frames_register_prior(&mut self, prior: &str, code: &[u8]) -> Result<js_sys::Array, JsValue> {
+            self.0.frames_register_prior(prior, code).map(frames).map_err(err)
+        }
+        pub fn frames_unregister_prior(&mut self, prior: &str) -> Result<js_sys::Array, JsValue> {
+            self.0.frames_unregister_prior(prior).map(frames).map_err(err)
         }
         pub fn frames_accounts_from(&mut self, prior: &str) -> Result<js_sys::Array, JsValue> {
             let (id, f) = self.0.frames_prior(prior, &Request::Accounts).map_err(err)?;
