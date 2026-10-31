@@ -29,7 +29,7 @@ export async function start(ctx) {
       fresh: made === a.unlocked.did,
     };
     ctx.log("logged in", { what: `${current.did.slice(0, 24)}… member ${current.member.slice(0, 12)}…` });
-    if (life.state("session", "me").s !== "OPEN") life.transition("session", "me", "open", { fresh: current.fresh });
+    if (life.state("session", "me").s !== "OPEN") life.transition("session", "me", "open", { fresh: current.fresh, did: current.did });
     announce();
     return current;
   };
@@ -75,8 +75,10 @@ export async function start(ctx) {
         retireEarlier(pin, r.movedFrom ?? null, did ?? glue.did_of(hexBytes(r.unlocked.did))).catch(e => ctx.log("earlier build", { what: `not finished: ${e?.message ?? e}` })),
         new Promise(res => (timer = setTimeout(() => (ctx.log("earlier build", { what: "still working after 120 s: the rest left" }), res()), 120_000))),
       ]).finally(() => clearTimeout(timer));
-      // Its moves kept before the login reloads the page.
-      await life.keepNow().catch(e => ctx.log("earlier build", { what: `moves not kept: ${e?.message ?? e}` }));
+      // Its moves KEPT before the login reloads the page — waited on (the journal is writable once the account's keys are
+      // in step, seconds after a handover), bounded: 10-31, gate: kept once and refused, the reload lost the retirement.
+      const keepBy = Date.now() + 60_000;
+      while (!(await ctx.optional("auth: moves kept", life.keepNow(), () => false)) && Date.now() < keepBy) await new Promise(r => setTimeout(r, 2000));
     }
     return r;
   }

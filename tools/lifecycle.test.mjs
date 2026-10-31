@@ -2,7 +2,7 @@
 // that say no refuse, one report per move — run with no node and no page:   node --test tools/lifecycle.test.mjs
 // `LIFECYCLE_JS`: another copy of the file to test (the negative control: one whose `create` guard is removed lets a
 // words login make a second group, and fails).
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -39,22 +39,24 @@ fault.reportTo(() => {});
 const L = await lifeMod.start(ctx);
 const tick = () => new Promise(r => setTimeout(r, 0));
 
-test("a registration makes the group only on a channel answered absent", async () => {
+// (K8.6 — the account on its tree alone: a REGISTRATION credentials a new account's first device, a WORDS LOGIN opens
+// the generations' escrows and writes its credential; neither joins or makes an MLS group. These two tested the MLS-era
+// table — "a channel answered absent", "its info" — and failed once it changed; 10-31, rewritten to the table as it is.)
+test("only a registration credentials a new account's first device", () => {
   L.transition("account", "a", "login", { fresh: true });
-  assert.throws(() => L.transition("account", "a", "create", { fresh: true, channel: "unknown" }), e => e.kind === "refused");
+  assert.throws(() => L.transition("account", "a", "walk", { fresh: true }), e => e.kind === "refused");
   assert.equal(L.state("account", "a").s, "CONFIRMING_CHANNEL", "a refused move leaves the state as it was");
-  L.transition("account", "a", "create", { fresh: true, channel: "absent" });
-  L.transition("account", "a", "made", { epoch: 0 });
+  L.transition("account", "a", "create", { fresh: true });
+  L.transition("account", "a", "made", {});
   assert.equal(L.state("account", "a").s, "MEMBER");
 });
 
-test("a words login never makes a group — it walks a channel read with its info, or fails", () => {
+test("a words login never makes an account's first device — it opens the escrows and writes its credential", () => {
   L.transition("account", "b", "login", { fresh: false });
-  assert.throws(() => L.transition("account", "b", "create", { fresh: false, channel: "absent" }), e => e.kind === "refused");
-  assert.throws(() => L.transition("account", "b", "walk", { fresh: false, channel: "present", info: false }), e => e.kind === "refused");
-  L.transition("account", "b", "walk", { fresh: false, channel: "present", info: true });
-  L.transition("account", "b", "join", { epoch: 3 });
-  L.transition("account", "b", "joined", { epoch: 4 });
+  assert.throws(() => L.transition("account", "b", "create", { fresh: false }), e => e.kind === "refused");
+  L.transition("account", "b", "walk", { fresh: false });
+  L.transition("account", "b", "join", {});
+  L.transition("account", "b", "joined", {});
   assert.equal(L.state("account", "b").s, "MEMBER");
 });
 
@@ -272,3 +274,15 @@ test("a step never replaces what a build's state says (B1 after a step)", () => 
   assert.throws(() => L.transition("build", "step-keeps", "pin", { did: "did:b" }), /names other accounts/);
   assert.deepEqual(L.state("build", "step-keeps").detail.accounts, ["did:a"]);
 });
+
+// A MOVE NOT KEPT YET IS NEVER DROPPED (10-31, gate: a refused journal write dropped a login's retirement): with nothing
+// to write to (no storage here), the move stays owed — `keepNow` says so, every time.
+test("a journal write that fails keeps the moves owed", async () => {
+  L.transition("build", "owed", "lists", { accounts: ["did:a"] });
+  assert.equal(await L.keepNow(), false, "not kept: owed");
+  assert.equal(await L.keepNow(), false, "still owed, not dropped");
+});
+
+// THE FILE ENDS when its tests have: a job's interval and the journal's retry are a page's timers, alive as long as the
+// page (10-31: `node --test` never exited, its tests long passed). Their result stands as the exit status.
+after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 0));

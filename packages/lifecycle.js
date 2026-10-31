@@ -243,6 +243,30 @@ const MACHINES = {
   let capSaid = null;
   const pending = [];
   let flushing = null;
+  // OWED MOVES SURVIVE A RELOAD (every path that loads the page again — a login, a key change, an update): kept in this
+  // tab's session storage as the page goes, taken back as it starts, written with the next flush (10-31: a reload with
+  // a login's moves owed lost its retirement). Ids and states only — never content (as the journal itself).
+  // (Each kept WITH ITS ACCOUNT, taken back only when THAT account's session opens again — never written into another
+  // account's journal after a logout or a switch; another account opening drops them.)
+  const OWED = "craftworks.lifecycle.owed";
+  let owner = null; // the DID of the session open now (`session` machine, its "open" move)
+  let back = null;
+  try {
+    back = JSON.parse(sessionStorage.getItem(OWED) ?? "null");
+    sessionStorage.removeItem(OWED);
+  } catch {}
+  const adopt = did => {
+    owner = did ?? null;
+    if (back?.did && Array.isArray(back.moves) && back.did === owner) pending.unshift(...back.moves.slice(-DAY_CAP));
+    back = null;
+  };
+  const keepOwed = () => {
+    try {
+      if (pending.length && owner) sessionStorage.setItem(OWED, JSON.stringify({ did: owner, moves: pending.slice(-DAY_CAP) }));
+      else sessionStorage.removeItem(OWED);
+    } catch {}
+  };
+  if (typeof addEventListener === "function") addEventListener("pagehide", keepOwed);
   async function flush() {
     flushing = null;
     const batch = pending.splice(0);
@@ -276,10 +300,17 @@ const MACHINES = {
         });
         for (const e of fresh.slice(0, Math.max(0, room))) await t.put(`${e.at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, JSON.stringify({ ...e, device }), false);
       }
+      retryMs = 3000;
     } catch (e) {
-      ctx.log("lifecycle", { what: `${batch.length} move(s) not kept in the journal: ${e?.message ?? e}` });
+      // NOT KEPT YET is never DROPPED: the batch goes back in front, tried again (3 s, doubling to 30 s) — 10-31, gate: a
+      // write refused while the account's keys came in step dropped 109 moves, a retirement among them.
+      pending.unshift(...batch);
+      ctx.log("lifecycle", { what: `${batch.length} move(s) not kept in the journal yet (tried again in ${retryMs / 1000} s): ${e?.message ?? e}` });
+      flushing ??= setTimeout(flush, retryMs);
+      retryMs = Math.min(retryMs * 2, 30000);
     }
   }
+  let retryMs = 3000;
   // THE OLD MOVES out of the private items' table (`journal`, before 10-20): only rows shaped as a move (its machine,
   // event and time — never an item's), 64 a visit, so the private table holds private items alone again.
   async function clearOldMoves() {
@@ -299,9 +330,12 @@ const MACHINES = {
   }
   // THE JOURNAL WRITTEN NOW (not 3 s later): before what reloads the page — a login loads it again as soon as the
   // unlock returns, and the moves of its last 3 s were lost (10-18, fx: a login's `build` moves never in the journal).
+  // `true` once nothing is owed (the moves kept), else false — the caller decides whether to wait on it.
   async function keepNow() {
     clearTimeout(flushing);
+    flushing = null;
     await flush();
+    return pending.length === 0;
   }
   // The journal's moves (`machine`; `key`: one process's), oldest first.
   // `fresh`: the table read again from the network first (a guard deciding by it — never a short read).
@@ -405,6 +439,9 @@ const MACHINES = {
     // only by a move into it. 10-31, k91: a step's detail replaced a build's account list, and it was kept as "cannot
     // say".)
     states.set(`${machine}|${key}`, { s: to, since: Date.now(), event, detail: ev.to ? detail : at(machine, key).detail });
+    // (Whose session is open: owed moves are kept, and taken back, as that account's.)
+    if (machine === "session" && to === "OPEN" && from !== "OPEN") adopt(detail.did);
+    if (machine === "session" && to !== "OPEN") owner = null;
     if (m.journal) {
       pending.push({ m: machine, key: String(key), from, to, event, at: Date.now(), v: String(ctx.shaOf?.(machine === "group" ? "keys" : "lifecycle") ?? "").slice(0, 12), ...detail });
       flushing ??= setTimeout(flush, 3000);
