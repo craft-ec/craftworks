@@ -12,6 +12,8 @@ bash "$here/../previous-site.sh" "http://127.0.0.1:$PORT/v1/contract/web/$SITE" 
 (cd "$TREE" && PUBLISHED_MANIFEST="$OUT/previous/manifest.json" PREVIOUS_SITE="$OUT/previous" CRAFTWORKS_TOKEN=off lockf -t 600 /tmp/craftworks-realnet.lock \
   ./target/debug/publish-craftworks "ws://127.0.0.1:$PORT/v1/contract/command?encodingProtocol=native" . > "$OUT/pub.log" 2>&1)
 rc=$?
+# (PUB_LOG=<file>: the publisher's whole log kept — what it sent, what was up already, what went unanswered.)
+[ -n "${PUB_LOG:-}" ] && cp "$OUT/pub.log" "$PUB_LOG"
 echo "PUBLISH=$rc $(grep -E '^site craftworks' "$OUT/pub.log")"
 [ "$rc" = 0 ] || { tail -2 "$OUT/pub.log"; exit 1; }
 rm -rf "$OUT"

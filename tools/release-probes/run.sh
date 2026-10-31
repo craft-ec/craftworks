@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # THE RELEASE PROBES on the private nodes fx/fy/fz (17691/17692/17693): every state that writes, on the candidate
 # (decided 10-29: tested on the nodes, not an offline harness). Run with the candidate published to fx and fy.
-#   MLS_OLD=<built v446 tree> NODE_LOGS="fx=<dir> fy=<dir> fz=<dir>" tools/release-probes/run.sh [probe …]
+#   MLS_OLD=<built v446 tree> PARKED_OLD=<built tree of the build before> NODE_LOGS="fx=<dir> fy=<dir> fz=<dir>" tools/release-probes/run.sh [probe …]
 # Every run keeps each page's WHOLE trace and the nodes' logs for its window in <OUT>/<probe>-trace/ — read, never re-run.
 # k86-mls publishes MLS_OLD then this tree to fx, and the candidate again after it. Every probe page waits until it runs
 # the build its node serves. Before a run: the nodes propagate (a publish via fx reached fy and fz in 34 s after a
@@ -11,14 +11,18 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; tree="$(cd "$here/../.." && pwd)"
 CHROME=${CHROME:-$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell | tail -1)}; export CHROME
 OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-probes}; mkdir -p "$OUT"
-ALL="k86-reg k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k90-kick-closed k86-mls"
+ALL="k86-reg k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k90-kick-closed k91-parked k86-mls"
 PROBES=${*:-$ALL}
 pass=0; fail=0
 for p in $PROBES; do
   [ -f "$here/$p.mjs" ] || { echo "$p: NO SUCH PROBE"; fail=$((fail + 1)); continue; }
   for port in 17691 17692 17693 17694; do perl -e 'alarm 120; exec @ARGV' node "$here/logout.mjs" "$port" > /dev/null 2>&1; done
   t0=$(date +%s); since=$(date -u +%FT%T)
-  if [ "$p" = k86-mls ]; then
+  if [ "$p" = k91-parked ]; then
+    # (OLD: a built tree whose identity build lists its accounts — the release before; k91 ends on this tree.)
+    [ -n "${PARKED_OLD:-}" ] || { echo "$p: FAIL (PARKED_OLD — a built tree of the build before — not given)"; fail=$((fail + 1)); continue; }
+    OLD="$PARKED_OLD" NEW="$tree" perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "r$RANDOM" > "$OUT/$p.log" 2>&1
+  elif [ "$p" = k86-mls ]; then
     [ -n "${MLS_OLD:-}" ] || { echo "$p: FAIL (MLS_OLD — a built v446 tree — not given)"; fail=$((fail + 1)); continue; }
     OLD="$MLS_OLD" NEW="$tree" perl -e 'alarm 5400; exec @ARGV' node "$here/$p.mjs" "r$RANDOM" > "$OUT/$p.log" 2>&1
   else

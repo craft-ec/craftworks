@@ -351,6 +351,12 @@ pub enum Request {
     /// the build holding the account chosen (10-30, measured on fy: one login asked ~30 earlier builds with its PIN,
     /// each holding another account counting a wrong try, most locked). Answered `Accounts`. (Appended LAST.)
     Accounts,
+    /// AN EARLIER BUILD's ACCOUNTS, kept here before a page UNREGISTERS it (`prior`: its `<key>:<code hash>`; replaced
+    /// for that build): the login still lists them, and the build is registered again when one is chosen (10-31).
+    /// Answered `Parked`. (Appended LAST.)
+    Park { prior: String, dids: Vec<[u8; 32]> },
+    /// The earlier builds' accounts kept (`Park`), each with its build. Answered `Parked`. (Appended LAST.)
+    ParkedAccounts,
 }
 
 /// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
@@ -483,6 +489,8 @@ pub enum Answer {
     Trace { lines: Vec<String> },
     /// The accounts held (`Accounts`): their DIDs. (Appended LAST: indices kept.)
     Accounts { dids: Vec<[u8; 32]> },
+    /// The earlier builds' accounts kept (`Park`, `ParkedAccounts`): each build with its DIDs. (Appended LAST.)
+    Parked { builds: Vec<(String, Vec<[u8; 32]>)> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -944,6 +952,19 @@ fn note_account<H: Host>(h: &mut H, did: &[u8; 32]) -> bool {
     }
     all.push(*did);
     h.set_secret(ACCOUNTS, &bincode::serialize(&all).expect("dids encode"))
+}
+/// The ACCOUNTS of earlier builds unregistered from this node (`Request::Park`): `(build, DIDs)`, one entry a build.
+pub const PARKED: &[u8] = b"identity_parked";
+pub fn parked<H: Host>(h: &H) -> Vec<(String, Vec<[u8; 32]>)> {
+    h.get_secret(PARKED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn park<H: Host>(h: &mut H, prior: String, dids: Vec<[u8; 32]>) -> bool {
+    let mut all = parked(h);
+    all.retain(|(p, _)| *p != prior);
+    if !dids.is_empty() {
+        all.push((prior, dids));
+    }
+    h.set_secret(PARKED, &bincode::serialize(&all).expect("parked encode"))
 }
 /// `SESSION ‖ app contract id` → the public key of the member it opened (empty: closed).
 pub const SESSION: &[u8] = b"identity_session/";
@@ -1874,6 +1895,14 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
         }
         Request::UpkeepStatus => upkeep_status(h, session(h, &app).map(|a| a.public()).as_ref()),
         Request::Accounts => Accounts { dids: accounts(h) },
+        Request::Park { prior, dids } => {
+            if park(h, prior, dids) {
+                Parked { builds: parked(h) }
+            } else {
+                Refused(Why::NotSaved)
+            }
+        }
+        Request::ParkedAccounts => Parked { builds: parked(h) },
         Request::UpkeepTrace => Trace { lines: h.get_secret(UPKEEP_TRACE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default() },
         Request::TokenSign { message } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };

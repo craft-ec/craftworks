@@ -1260,3 +1260,18 @@ fn a_member_is_upkept_from_its_first_session() {
     let Answer::Unlocked { public, .. } = serve(&mut m, Request::Provision { seed: [7; 32], did: [8; 32], pin: "123456".into(), data: vec![] }, APP) else { panic!("unlocked") };
     assert_eq!(upkeep_members(&m), vec![public], "enlisted as its session opened");
 }
+
+#[test]
+fn an_unregistered_builds_accounts_are_kept_listed_by_build() {
+    let mut m = provisioned(APP);
+    assert_eq!(serve(&mut m, Request::ParkedAccounts, APP), Answer::Parked { builds: vec![] });
+    let (a, b) = ([1u8; 32], [2u8; 32]);
+    serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: vec![a] }, APP);
+    serve(&mut m, Request::Park { prior: "k2:c2".into(), dids: vec![a, b] }, APP);
+    // Parked again (the build listed again, swept again): replaced, never a second entry.
+    let got = serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: vec![b] }, APP);
+    assert_eq!(got, Answer::Parked { builds: vec![("k2:c2".into(), vec![a, b]), ("k1:c1".into(), vec![b])] });
+    // A build that lists no account: its entry gone.
+    serve(&mut m, Request::Park { prior: "k2:c2".into(), dids: vec![] }, APP);
+    assert_eq!(serve(&mut m, Request::ParkedAccounts, APP), Answer::Parked { builds: vec![("k1:c1".into(), vec![b])] });
+}

@@ -260,6 +260,10 @@ export async function start(ctx) {
     // THE ACCOUNTS a build holds (no PIN): this one's, and an earlier build's (null: a build from before the question).
     accounts: () => call(core.frames_accounts(), "the accounts on this node"),
     accountsFrom: prior => askPrior(prior, core.frames_accounts_from(prior), "its accounts"),
+    // AN EARLIER BUILD's ACCOUNTS kept HERE before it is unregistered (the login lists them; choosing one registers it
+    // again), and the ones kept: `[{ prior, accounts }]`.
+    park: (prior, dids) => call(core.frames_park(prior, dids), "keeping an earlier build's accounts"),
+    parkedAccounts: () => call(core.frames_parked_accounts(), "the earlier builds' accounts kept here"),
     upkeepCodes: (bag, tail, idlog, sealed, piece, block, devices) => call(core.frames_upkeep_codes(bag, tail, idlog, sealed, piece, block, devices), "handing upkeep the contracts"),
     upkeepMandate: (me, spaces) => call(core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
     // The groups this page loaded (space ids, hex): no longer reported as moved.

@@ -109,25 +109,43 @@ async fn not_served_within(ws: &str, pieces: &[&Piece], wait: Duration) -> Resul
     }
     let (mut c, _) = tokio_tungstenite::connect_async(ws).await.context("the served check's connection")?;
     let mut r = wire::Reassembler::new();
-    for (i, p) in pieces.iter().enumerate() {
-        let id = ContractInstanceId::from_base58(&p.address).map_err(|e| anyhow::anyhow!("{}: {e}", p.address))?;
-        for f in wire::frame_get(id, false, 1 + i as u32).map_err(|e| anyhow::anyhow!(e))? {
-            c.send(Message::Binary(f.into())).await?;
+    // AT MOST `WINDOW` GETs IN FLIGHT, the next asked as each is answered (10-31: thousands asked at once — every piece
+    // of the archived builds — would flood the node as the PUTs did); `wait` counted from the LAST answer.
+    const WINDOW: usize = 64;
+    let mut next = 0usize;
+    let mut in_flight = 0usize;
+    let mut until = Instant::now() + wait;
+    loop {
+        while in_flight < WINDOW && next < pieces.len() {
+            let p = pieces[next];
+            let id = ContractInstanceId::from_base58(&p.address).map_err(|e| anyhow::anyhow!("{}: {e}", p.address))?;
+            for f in wire::frame_get(id, false, 1 + next as u32).map_err(|e| anyhow::anyhow!(e))? {
+                c.send(Message::Binary(f.into())).await?;
+            }
+            next += 1;
+            in_flight += 1;
         }
-    }
-    let until = Instant::now() + wait;
-    while !owed.is_empty() {
+        if owed.is_empty() || in_flight == 0 {
+            break;
+        }
         let Some(left) = until.checked_duration_since(Instant::now()) else { break };
         match tokio::time::timeout(left, c.next()).await {
             Err(_) | Ok(None) => break,
             Ok(Some(Err(e))) => bail!("the served check's connection: {e}"),
-            Ok(Some(Ok(Message::Binary(b)))) => {
-                if let wire::Incoming::Got { id, state } = wire::unframe(&mut r, &b) {
+            Ok(Some(Ok(Message::Binary(b)))) => match wire::unframe(&mut r, &b) {
+                wire::Incoming::Got { id, state } => {
                     if !state.is_empty() {
                         owed.remove(&ContractInstanceId::new(id).encode());
                     }
+                    in_flight = in_flight.saturating_sub(1);
+                    until = Instant::now() + wait;
                 }
-            }
+                wire::Incoming::GetFailed { .. } => {
+                    in_flight = in_flight.saturating_sub(1);
+                    until = Instant::now() + wait;
+                }
+                _ => {}
+            },
             Ok(Some(Ok(_))) => {}
         }
     }
@@ -722,15 +740,24 @@ async fn main() -> Result<()> {
     // WHAT IS ALREADY UP: the piece addresses the live manifest names (PUBLISHED_MANIFEST, the app site's own
     // manifest.json as the node serves it). A package whose pieces are all there is not sent again.
     let published: std::collections::HashSet<String> = match std::env::var("PUBLISHED_MANIFEST") {
-        Ok(f) => match std::fs::read(&f).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) {
-            // By the package's own hash: its pieces are a function of its bytes, so a live package with the same hash
-            // has every one of them up already.
-            Some(m) => m["packages"]
-                .as_object()
-                .map(|p| p.values().filter_map(|v| v["sha256"].as_str().map(String::from)).collect())
-                .unwrap_or_default(),
-            None => Default::default(),
-        },
+        // BY ITS PIECES' ADDRESSES (the entries `p/<sha16>.json` beside the manifest, as `previous-site.sh` keeps them):
+        // a package is up only when every piece it is cut into is one the live site names — the same bytes under
+        // another file name, or placed elsewhere, are other pieces (10-31, k91: an archived build matched by its hash,
+        // then by name and hash, was skipped as up while none of its pieces were, and a page waited on 0 of 35).
+        Ok(f) => {
+            let dir = Path::new(&f).parent().map(|d| d.join("p")).unwrap_or_default();
+            let mut up = std::collections::HashSet::new();
+            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if let Some(v) = std::fs::read(e.path()).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()) {
+                    for p in v["pieces"].as_array().into_iter().flatten() {
+                        if let Some(a) = p["address"].as_str() {
+                            up.insert(a.to_string());
+                        }
+                    }
+                }
+            }
+            up
+        }
         Err(_) => Default::default(),
     };
     // Per package: its name, kind, cut, and whether it is up already (its pieces not sent).
@@ -741,15 +768,36 @@ async fn main() -> Result<()> {
     let mut sources: Vec<(String, String)> = Vec::new();
     for (name, kind, path) in &packages {
         let bytes = read(path)?;
-        let file = path.file_name().and_then(|n| n.to_str()).context("a package file name")?;
+        // (An ARCHIVED build is bundled as `identity.wasm`, the name it was published under as `identity-wasm`: a
+        // package's pieces are its bundle's, NAME included, and one "already published" is matched by its bytes' hash —
+        // 10-31, k91: the archive's copy of the build before, its own file name, was skipped as up while none of its
+        // pieces were, and a page waited on 0 of 35.)
+        let file = if name.starts_with("identity-wasm@") { "identity.wasm" } else { path.file_name().and_then(|n| n.to_str()).context("a package file name")? };
         let cut = cut_package(&webapp_code, file, &bytes)?;
-        let up = published.contains(&cut.sha);
+        let up = !cut.pieces.is_empty() && cut.pieces.iter().all(|p| published.contains(&p.address));
         println!("package {name}: {} B as {} pieces{}", bytes.len(), cut.pieces.len(), if up { " (already published)" } else { "" });
         entries.push(format!(r#"    "{name}": {{ "kind": "{kind}", "sha256": "{}" }}"#, cut.sha));
         if *kind != "bytes" {
             sources.push((name.to_string(), String::from_utf8_lossy(&bytes).into_owned()));
         }
         cuts.push((name.to_string(), kind.to_string(), cut, up));
+    }
+    // "UP" CHECKED ON THE NODE: every piece of a package judged up is asked for (a GET), and a package with any piece
+    // the node does not serve is sent after all — the live entries say where pieces SHOULD be, not that they are (10-31:
+    // a publish wrote entries for an archived build's pieces it had skipped, and the next one took those entries as up).
+    {
+        let up_refs: Vec<&Piece> = cuts.iter().filter(|c| c.3).flat_map(|c| c.2.pieces.iter()).collect();
+        let asked = up_refs.len();
+        let absent = not_served(&ws, &up_refs).await?;
+        drop(up_refs);
+        let mut resent = 0;
+        for c in cuts.iter_mut().filter(|c| c.3) {
+            if c.2.pieces.iter().any(|p| absent.contains(&p.address)) {
+                c.3 = false;
+                resent += 1;
+            }
+        }
+        println!("already up: {} package(s) checked on the node ({} pieces), {resent} not all served — sent", cuts.iter().filter(|c| c.3).count() + resent, asked);
     }
     let sending = |cuts: &Vec<(String, String, Cut, bool)>| -> Vec<(usize, usize)> {
         cuts.iter().enumerate().filter(|(_, c)| !c.3).flat_map(|(i, c)| (0..c.2.pieces.len()).map(move |j| (i, j))).collect()

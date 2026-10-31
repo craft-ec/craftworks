@@ -48,6 +48,7 @@ pub fn answer_json(a: &Answer) -> Value {
         Answer::DataPendingIs { pending } => json!({ "dataPending": pending.map(|(d, seq)| json!({ "data": hex(&d), "seq": seq })) }),
         Answer::Trace { lines } => json!({ "trace": { "lines": lines } }),
         Answer::Accounts { dids } => json!({ "accounts": dids.iter().map(|d| account::did(d)).collect::<Vec<_>>() }),
+        Answer::Parked { builds } => json!({ "parked": builds.iter().map(|(b, dids)| json!({ "prior": b, "accounts": dids.iter().map(|d| account::did(d)).collect::<Vec<_>>() })).collect::<Vec<_>>() }),
         Answer::HandedNames { names, old } => json!({ "handedNames": { "names": names.map(|n| hex(&n)), "old": old.iter().map(|o| hex(o)).collect::<Vec<_>>() } }),
         Answer::Upkeep {
             wakeups,
@@ -1046,6 +1047,14 @@ mod js {
         /// The accounts this build holds (`Accounts`), and an earlier build's (`<key>:<code hash>`).
         pub fn frames_accounts(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::Accounts)
+        }
+        /// An earlier build's accounts kept here before it is unregistered (`dids`: as `accounts` lists them).
+        pub fn frames_park(&mut self, prior: String, dids: Vec<String>) -> Result<js_sys::Array, JsValue> {
+            let dids = dids.iter().map(|d| account::did_bytes(d).ok_or_else(|| JsValue::from_str(&format!("not a DID: {d}")))).collect::<Result<Vec<_>, _>>()?;
+            self.ask(Request::Park { prior, dids })
+        }
+        pub fn frames_parked_accounts(&mut self) -> Result<js_sys::Array, JsValue> {
+            self.ask(Request::ParkedAccounts)
         }
         pub fn frames_register_prior(&mut self, prior: &str, code: &[u8]) -> Result<js_sys::Array, JsValue> {
             self.0.frames_register_prior(prior, code).map(frames).map_err(err)

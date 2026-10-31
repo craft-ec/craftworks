@@ -159,7 +159,9 @@ try {
       say(`4 ${n} unlocks on the NEW build: ${r}; account ${who === did ? "is " + n + "'s" : "WRONG: " + who}`);
       if (who !== did) throw new Error(`${n}'s unlock did not open ${n}'s account`);
     }
-    // THE RECOVERY (in the background after a login): watched until each holds epoch 0 again, its log printed.
+    // THE RECOVERY (after a login): watched until the login RETIRED the old build (its keys gathered on the way), its log
+    // printed. (Was "holds epoch 0 again": a space has had no MLS epochs since K8.6 — its epochs are the tree's
+    // generations — so it waited 300 s per account on every run, gate86 included, for what is never built.)
     // The login's work on the earlier builds: its LIFECYCLE moves (`build`: retired / silent / stopped / keys / epochs),
     // the not-here ones counted — and the member move from the trace.
     const logOf = async u => {
@@ -170,7 +172,7 @@ try {
       return [...moved, ...lines, `(${notHere} build(s) not on this node)`, moves.some(e => e.event === "retired") ? "RETIRED: yes" : "RETIRED: NONE"];
     };
     for (const [n, u] of [["A", KA], ["B", KB]]) {
-      const got = await until(`${n} holds epoch 0 again`, async () => { const d = await deep(u, st.sid); return Array.isArray(d?.epochs) && d.epochs.includes(0) ? d : null; }, 300000, 20000).catch(e => e.message);
+      const got = await until(`${n}'s login retired the old build`, async () => (await u.ev(async () => (await (await app.require("lifecycle")).journal()).filter(e => e.m === "build" && e.event === "retired").map(e => String(e.key).slice(0, 10))).catch(() => [])).join(",") || null, 300000, 5000).catch(e => e.message);
       say(`4b ${n} recovery: ${JSON.stringify(got).slice(0, 200)}\n     ` + (await logOf(u)).join("\n     "));
     }
     const t0 = Date.now();

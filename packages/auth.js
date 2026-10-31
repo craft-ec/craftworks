@@ -93,7 +93,12 @@ export async function start(ctx) {
     // its latest epoch — once a space's epochs were BeeKEM generations, its MLS epochs were left behind: v401 → v403,
     // 10-18, a channel unreadable after the PIN).
     const one = async prior => {
-      const r = await id.retireFrom(prior, pin).catch(e => ({ said: e.message }));
+      let r = await id.retireFrom(prior, pin).catch(e => ({ said: e.message }));
+      // UNREGISTERED here by an earlier login and ARCHIVED: registered again for this member's walk — one build at a
+      // time, the walk ending at the first that does not hold it (10-31, gate: registering every missing build before
+      // the walk took the whole bound, and nothing was retired). Unregistered again by the sweep after.
+      if (r.missing && movedFrom && (await id.archived()).has(prior) && (await id.registerPrior(prior)).registered)
+        r = await id.retireFrom(prior, pin).catch(e => ({ said: e.message }));
       // Each outcome a lifecycle move of the build (reported, journaled): `retired` / `silent` / `not-here` / `stopped`.
       const key = prior.split(":")[0];
       const move = (event, d) => {
@@ -133,13 +138,6 @@ export async function start(ctx) {
     const lists = new Map();
     if (did) for (const prior of ctx.identityPrior) lists.set(prior, (await ctx.optional("auth: accountsFrom", id.accountsFrom(prior), () => null))?.accounts ?? null);
     const holds = prior => !did || !lists.get(prior) || lists.get(prior).includes(did);
-    // JUST MOVED here: the archived builds older than the one it came from that are no longer on this node (an earlier
-    // login unregistered them) registered again first — this member may be there too, with keys only they hold.
-    if (movedFrom && from >= 0) {
-      const archive = await id.archived();
-      for (const prior of ctx.identityPrior.slice(from + 1))
-        if (archive.has(prior) && (await ctx.optional("auth: accountsFrom", id.accountsFrom(prior), () => null))?.missing) await id.registerPrior(prior);
-    }
     for (const prior of (from > 0 ? ctx.identityPrior.slice(from) : ctx.identityPrior).filter(holds)) {
       const r = await one(prior);
       if (r.silent) silent.push(prior);
@@ -178,6 +176,15 @@ export async function start(ctx) {
         // (Only one the node holds: one it does not answers "missing" at once.)
         const a = await ctx.optional("auth: accountsFrom", id.accountsFrom(prior), () => null);
         if (a?.missing) return;
+        // ITS ACCOUNTS KEPT HERE FIRST (the login lists them, and registers it again when one is chosen); not kept:
+        // not unregistered. (A build from before the question lists none: nothing to keep.)
+        if (Array.isArray(a?.accounts)) {
+          const p = await ctx.optional("auth: park", id.park(prior, a.accounts), () => null);
+          if (!p?.parked) {
+            kept.push(`${prior.slice(0, 12)}… (its accounts not kept here: ${JSON.stringify(p)})`);
+            return;
+          }
+        }
         const u = await id.unregisterPrior(prior);
         if (u.gone) gone += 1;
         else kept.push(`${prior.slice(0, 12)}… (${u.said})`);
@@ -205,6 +212,10 @@ export async function start(ctx) {
       const a = await ctx.optional("auth: accountsFrom", id.accountsFrom(prior), () => null);
       for (const did of a?.accounts ?? []) if (!out.has(did)) out.set(did, prior);
     }
+    // …and those of the builds unregistered from this node (kept here when they were): the build registered again
+    // when one is chosen (`handoverFrom`'s `revive`).
+    for (const { prior, accounts: dids } of (await ctx.optional("auth: parked", id.parkedAccounts(), () => null))?.parked ?? [])
+      for (const did of dids) if (!out.has(did)) out.set(did, prior);
     return [...out].map(([did, prior]) => ({ did, prior }));
   }
   async function unlock_(pin, did = null) {
