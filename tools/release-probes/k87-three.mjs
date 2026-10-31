@@ -69,7 +69,9 @@ async function register(u, pin, handle) {
     await u.p.waitForTimeout(5000);
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
-  await u.ev(async () => (await app.require("directory")).publish()).catch(e => say(handle, "card publish:", e.message));
+  // THE CARD WRITTEN, waited for (10-31: written before the account's tree placed this device, it was refused once
+  // and the next step found "no card yet").
+  await until("the card written", () => u.ev(async () => ((await (await app.require("directory")).publish()), true)).catch(e => (say(handle, "card publish:", e.message), null)), 180000).catch(e => say(handle, e.message));
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
 const epochOf = (u, id) => u.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return sp ? (await (await app.require("keys")).group(sp).ready())?.epoch ?? null : null; }, id);
@@ -121,7 +123,7 @@ const F = await open(17692);
 const logs = { A: [], F: [] };
 A.p.on("console", m => /pins|not saved|sealed|tables|directory|k85/i.test(m.text()) && logs.A.push(m.text().slice(0, 200)));
 F.p.on("console", m => /pins|not saved|sealed|tables|directory|k85/i.test(m.text()) && logs.F.push(m.text().slice(0, 200)));
-if (await F.f.getByRole("button", { name: "Log out" }).count()) {
+if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out" }).count())) {
   await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
   await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");

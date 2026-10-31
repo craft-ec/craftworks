@@ -19,7 +19,13 @@ export async function start(ctx) {
     asking ??= ctx.background("login: async", (async () => (await auth.check.strict()) ?? dialog("login"))().then(s => s && location.reload())).finally(() => (asking = null));
   });
 
+  // ONE DIALOG at a time, whichever path asks (`session`, a guest's login-needed): a second asker is given the one open
+  // (10-31, remove-control-bk: two dialogs on one page, each with its own Register tab).
+  let open = null;
   function dialog(tab) {
+    return (open ??= dialogOnce(tab).finally(() => (open = null)));
+  }
+  function dialogOnce(tab) {
     return new Promise(resolve => {
       const box = document.createElement("div");
       box.className = "auth-dialog";

@@ -216,7 +216,11 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   its own sweep: its walk is over by then — 10-31, gate: a sweep held back by its own walk's marks unregistered nothing).
 - **B4** a `SILENT` build is never unregistered (what it holds is unknown).
 - **B5** only an ARCHIVED build is unregistered (its code is there to register it again).
-- **B6** the retirement walk registers again only a build that names the account.
+- **B6** the RETIREMENT walk asks (and registers again) only the build the member moved from and builds naming the
+  account: one that cannot say whom it holds is left to the sweep, which stops its wake-ups — every PIN to it may open
+  nothing and counts a try (10-31, fz: 35 such builds locked by walks; the keys of earlier builds came forward with
+  each handover). The FIND walk (a login for an account no build lists — "another account") is the one walk that asks
+  builds that cannot say: their code answers nothing else; once moved, the account is listed by the current build.
 
 **Events** (the walk's answers and its acts; `—` impossible, `·` nothing):
 

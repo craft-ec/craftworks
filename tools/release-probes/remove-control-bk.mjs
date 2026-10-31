@@ -56,7 +56,9 @@ async function register(u, pin) {
     await u.p.waitForTimeout(5000);
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
-  await u.ev(async () => (await app.require("directory")).publish()).catch(e => say("card publish:", e.message));
+  // THE CARD WRITTEN, waited for (10-31: written before the account's tree placed this device, it was refused once
+  // and the next step found "no card yet").
+  await until("the card written", () => u.ev(async () => ((await (await app.require("directory")).publish()), true)).catch(e => (say("card publish:", e.message), null)), 180000).catch(e => say(e.message));
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
 const bounded = (what, p, ms = 180000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`STALLED: ${what} (${ms / 1000} s)`)), ms))]);

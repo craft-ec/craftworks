@@ -190,7 +190,8 @@ const MACHINES = {
         absent: { from: ["UNKNOWN", "LISTS", "CANNOT_SAY", "SILENT", "ABSENT"], to: "ABSENT" },
         // B1: a PIN only to a build that cannot say whom it holds, or names the account (`did`; null: a login that
         // could not name it — then only one that cannot say).
-        pin: { from: ["LISTS", "CANNOT_SAY", "SILENT", "UNREGISTERED"], guard: (d, at) => pinMay(at, d.did) || "it names other accounts: no PIN there" },
+        // (…and B6: the retirement walk's — `gather` — only to the build it moved from, or one naming the account.)
+        pin: { from: ["LISTS", "CANNOT_SAY", "SILENT", "UNREGISTERED"], guard: (d, at) => (!pinMay(at, d.did) ? "it names other accounts: no PIN there" : d.gather && !d.movedFrom && !names(at, d.did) ? "the retirement walk asks only the build it moved from, or one naming the account" : true) },
         // REGISTERED AGAIN (from the archive): B5's code there, B1 for the PIN it is for, B6 when it is the retirement
         // walk's (`gather`) — then only one naming the account. `revived` once it is: its answer read again.
         revive: { from: ["UNREGISTERED"], guard: (d, at) => (!d.archived ? "its code is not archived" : !pinMay(at, d.did) ? "it names other accounts" : d.gather && !names(at, d.did) ? "the retirement walk registers again only a build naming the account" : true) },
@@ -400,7 +401,10 @@ const MACHINES = {
     const sig = `${event}|${detail.why ?? ""}`;
     if (!ev.to && lastStep.get(`${machine}|${key}`) === sig) return to;
     lastStep.set(`${machine}|${key}`, ev.to ? null : sig);
-    states.set(`${machine}|${key}`, { s: to, since: Date.now(), event, detail });
+    // (A STEP — no `to` — keeps the detail its state was entered with: what a state SAYS, e.g. a build's accounts, is set
+    // only by a move into it. 10-31, k91: a step's detail replaced a build's account list, and it was kept as "cannot
+    // say".)
+    states.set(`${machine}|${key}`, { s: to, since: Date.now(), event, detail: ev.to ? detail : at(machine, key).detail });
     if (m.journal) {
       pending.push({ m: machine, key: String(key), from, to, event, at: Date.now(), v: String(ctx.shaOf?.(machine === "group" ? "keys" : "lifecycle") ?? "").slice(0, 12), ...detail });
       flushing ??= setTimeout(flush, 3000);

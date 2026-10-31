@@ -219,8 +219,13 @@ test("the build machine holds B1–B6 over random sequences", () => {
   let seed = 0x1031;
   const rnd = n => ((seed = (seed * 1103515245 + 12345) >>> 0) % n);
   const DIDS = ["did:a", "did:b", "did:c"];
-  const names = (st, did) => Array.isArray(st.detail?.accounts) && st.detail.accounts.includes(did);
-  const says = st => ["LISTS", "UNREGISTERED", "RETIRED"].includes(st.s) && Array.isArray(st.detail?.accounts);
+  // THE ORACLE's OWN RECORD of each build's accounts, from the moves it made — never the machine's detail (10-31: a step
+  // replaced it, and a test reading it could not see B1 broken).
+  const truth = new Map();
+  const MOVES = new Set(["lists", "cannot-say", "silent", "kept", "absent", "revived", "retired", "unregistered"]);
+  const acc = (key, st) => (["LISTS", "UNREGISTERED", "RETIRED"].includes(st.s) ? truth.get(key) ?? null : null);
+  const names = (key, st, did) => Array.isArray(acc(key, st)) && acc(key, st).includes(did);
+  const says = (key, st) => Array.isArray(acc(key, st));
   let moved = 0;
   for (let run = 0; run < 300; run++) {
     const key = `b${run}`;
@@ -229,7 +234,7 @@ test("the build machine holds B1–B6 over random sequences", () => {
       const did = rnd(4) === 0 ? null : DIDS[rnd(3)];
       const accounts = rnd(3) === 0 ? null : DIDS.filter(() => rnd(2));
       const ev = ["lists", "cannot-say", "silent", "kept", "absent", "pin", "revive", "revived", "retired", "sweep", "unregistered"][rnd(11)];
-      const d = { did, accounts, archived: !!rnd(3), inUse: !rnd(4), kept: !!rnd(4), gather: !!rnd(2) };
+      const d = { did, accounts, archived: !!rnd(3), inUse: !rnd(4), kept: !!rnd(4), gather: !!rnd(2), movedFrom: !rnd(3) };
       let ok = true;
       try {
         L.transition("build", key, ev, d);
@@ -238,13 +243,16 @@ test("the build machine holds B1–B6 over random sequences", () => {
       }
       if (!ok) continue;
       moved += 1;
+      if (MOVES.has(ev)) truth.set(key, ["lists", "kept", "retired", "unregistered"].includes(ev) ? d.accounts : null);
       // B1: a PIN only to one that cannot say whom it holds, or names the account.
-      if (ev === "pin") assert.ok(!says(before) || names(before, did), `PIN to ${JSON.stringify(before)} for ${did}`);
+      if (ev === "pin") assert.ok(!says(key, before) || names(key, before, did), `PIN to ${before.s} ${JSON.stringify(truth.get(key))} for ${did}`);
+      // B6: the retirement walk's PIN only to the build moved from, or one naming the account.
+      if (ev === "pin" && d.gather) assert.ok(d.movedFrom || names(key, before, did), `the retirement walk asked ${before.s} for ${did}`);
       // B5, B1, B6: registered again only archived, only for an account it may hold, the retirement walk only naming it.
       if (ev === "revive") {
         assert.ok(d.archived, "revived without its code archived");
-        assert.ok(!says(before) || names(before, did), `revived for ${did} though it names others`);
-        if (d.gather) assert.ok(names(before, did), "the retirement walk revived one not naming the account");
+        assert.ok(!says(key, before) || names(key, before, did), `revived for ${did} though it names others`);
+        if (d.gather) assert.ok(names(key, before, did), "the retirement walk revived one not naming the account");
       }
       // B3, B4, B5, B2: swept only archived, not in use, kept here, and never a silent (or unknown) one.
       if (ev === "sweep") {
@@ -254,4 +262,13 @@ test("the build machine holds B1–B6 over random sequences", () => {
     }
   }
   assert.ok(moved > 1000, `the sequences moved the machine (${moved} moves)`);
+});
+
+// A STEP KEEPS WHAT ITS STATE SAYS (10-31, k91): a build that lists [a], asked a PIN for a (a step), still refuses a PIN
+// for b — the step's own detail never replaces the build's account list.
+test("a step never replaces what a build's state says (B1 after a step)", () => {
+  L.transition("build", "step-keeps", "lists", { accounts: ["did:a"] });
+  L.transition("build", "step-keeps", "pin", { did: "did:a" });
+  assert.throws(() => L.transition("build", "step-keeps", "pin", { did: "did:b" }), /names other accounts/);
+  assert.deepEqual(L.state("build", "step-keeps").detail.accounts, ["did:a"]);
 });

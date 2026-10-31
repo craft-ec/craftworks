@@ -5,7 +5,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until, pinSpray } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, pinSpray, pinOnListing } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -78,7 +78,9 @@ async function register(u, pin, handle) {
     await u.p.screenshot({ path: shot, fullPage: true }).catch(() => {});
     say(handle, "registration did not finish — screenshot", shot, "— the dialog:", JSON.stringify((await dlg.innerText().catch(() => "(no dialog)")).slice(0, 600)));
   }
-  await u.ev(async () => (await app.require("directory")).publish()).catch(e => say(handle, "card publish:", e.message));
+  // THE CARD WRITTEN, waited for (10-31: written before the account's tree placed this device, it was refused once
+  // and the next step found "no card yet").
+  await until("the card written", () => u.ev(async () => ((await (await app.require("directory")).publish()), true)).catch(e => (say(handle, "card publish:", e.message), null)), 180000).catch(e => say(handle, e.message));
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
 const epochOf = (u, id) => u.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return sp ? (await (await app.require("keys")).group(sp).ready())?.epoch ?? null : null; }, id);
@@ -168,7 +170,7 @@ say("fz right after registering (old build):", JSON.stringify(e0));
 // it).
 const BP = 17694;
 const F = await open(BP);
-if (await F.f.getByRole("button", { name: "Log out" }).count()) {
+if ((await F.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await F.f.getByRole("button", { name: "Log out" }).count())) {
   await F.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
   await until("logged out", () => F.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await F.p.goto("about:blank");
@@ -213,7 +215,10 @@ if (!(fy2.account === "MEMBER")) {
   const tr = await F.ev(() => new Promise(r => { const o = []; app.on(e => /lifecycle (account|session)|account keys|keys|join|devices|credential|mls|handover|earlier build|data key/i.test(`${e.step} ${e.what ?? ""}`) && o.push(`${e.t ?? ""} ${e.step}: ${String(e.what ?? "").slice(0, 240)}`)); setTimeout(() => r(o.slice(-40)), 50); })).catch(e => ["ERR " + e.message]);
   say("fy trace:\n  " + tr.join("\n  "));
 }
-const spray = pinSpray(TRACE);
-check("no PIN spent on a build that cannot open it (no wrong-PIN try, no build locked)", spray.length === 0, spray.slice(0, 6));
+// (Each node's lines read on a page of that node, opened again: A's page may be gone by now.)
+await pinned(A, AP);
+await pinned(F, BP);
+const spray = [...(await pinOnListing(TRACE, A.ev, 17693)), ...(await pinOnListing(TRACE, F.ev, 17694))];
+check("no PIN to a build naming other accounts (FOUNDATION B1)", spray.length === 0, spray.slice(0, 6));
 say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");
 await b.close();

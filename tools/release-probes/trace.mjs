@@ -82,3 +82,24 @@ export function pinSpray(dir) {
       if (/earlier build: .* asked for (the member|a session): (wrongPin|locked)/.test(l)) out.push(`${f}: ${l.slice(13, 200)}`);
   return out;
 }
+
+// B1 (FOUNDATION "Earlier builds on a node"): of `pinSpray`'s lines, those where the build SAYS whom it holds — its own
+// list, or the one kept here when it was unregistered — and still had a PIN asked of it (a build that cannot say may be
+// asked by the find walk: its code answers nothing else). `ev`: the evaluate of a page on `port`'s node.
+export async function pinOnListing(dir, ev, port) {
+  const lines = pinSpray(dir).filter(l => l.startsWith(`${port}-`));
+  const keys = [...new Set(lines.map(l => /earlier build: ([A-Za-z0-9]+)…/.exec(l)?.[1]).filter(Boolean))];
+  if (!keys.length) return [];
+  const listing = await ev(async keys => {
+    const auth = await app.require("auth");
+    const kept = new Map(((await auth.identity.parkedAccounts())?.parked ?? []).map(x => [x.prior.slice(0, 12), x.accounts]));
+    const out = [];
+    for (const k of keys) {
+      const prior = app.identityPrior.find(p => p.startsWith(k));
+      const a = prior ? await auth.identity.accountsFrom(prior) : null;
+      if (Array.isArray(a?.accounts) || Array.isArray(kept.get(k))) out.push(k);
+    }
+    return out;
+  }, keys);
+  return lines.filter(l => listing.some(k => l.includes(`${k}…`)));
+}

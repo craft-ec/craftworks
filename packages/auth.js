@@ -151,7 +151,7 @@ export async function start(ctx) {
     // 10-18, a channel unreadable after the PIN).
     const one = async prior => {
       // (Reached and asked only as the machine allows: B1, B6.)
-      if (!(await reach(prior, did, { gather: true })) || !move(prior, "pin", { did })) return { missing: true };
+      if (!(await reach(prior, did, { gather: true })) || !move(prior, "pin", { did, gather: true, movedFrom: prior === movedFrom })) return { missing: true };
       const accounts = accountsAt(prior);
       const r = await id.retireFrom(prior, pin).catch(e => ({ said: e.message }));
       if (r.retired) move(prior, "retired", { accounts, witnessed: r.witnessed ?? 0 });
@@ -339,12 +339,10 @@ export async function start(ctx) {
       joining.entropy.fill(0);
       joining.data.fill(0);
       joining = null;
-      // (A WORDS LOGIN ends with the sweep too; bounded as a PIN login's walk is.)
-      let timer;
-      await Promise.race([
-        sweep().catch(e => ctx.log("earlier build", { what: `sweep not finished: ${e?.message ?? e}` })),
-        new Promise(res => (timer = setTimeout(() => (ctx.log("earlier build", { what: "sweep still working after 120 s: the rest left" }), res()), 120_000))),
-      ]).finally(() => clearTimeout(timer));
+      // (A WORDS LOGIN or a REGISTRATION sweeps too — in the background: it has no retirement walk to finish before the
+      // page loads again, and nobody waits on it (10-31, remove-control-bk: a registration held 20 s by its sweep, the
+      // page reloaded under the next step). Cut short by the reload, the next login sweeps.)
+      ctx.background("auth: sweep", sweep());
     }
     return r;
   }

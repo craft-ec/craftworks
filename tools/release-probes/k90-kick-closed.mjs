@@ -70,7 +70,9 @@ async function register(u, pin, handle) {
     say(handle, "registration did not finish — the dialog:", JSON.stringify((await u.f.locator(".auth-dialog").innerText().catch(() => "?")).slice(0, 500)));
     say(handle, "its trace:\n  " + (await u.ev(() => new Promise(r => { const o = []; app.on(e => /auth|register|identity|provision|signer|account|login|session|failed|refus/i.test(`${e.step} ${e.what ?? ""}`) && o.push(`${e.t ?? ""} ${e.step}: ${String(e.what ?? "").slice(0, 220)}`)); setTimeout(() => r(o.slice(-40)), 50); })).catch(e => ["ERR " + e.message])).join("\n  "));
   }
-  await u.ev(async () => (await app.require("directory")).publish()).catch(e => say(handle, "card publish:", e.message));
+  // THE CARD WRITTEN, waited for (10-31: written before the account's tree placed this device, it was refused once
+  // and the next step found "no card yet").
+  await until("the card written", () => u.ev(async () => ((await (await app.require("directory")).publish()), true)).catch(e => (say(handle, "card publish:", e.message), null)), 180000).catch(e => say(handle, e.message));
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
 const epochOf = (u, id) => u.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return sp ? (await (await app.require("keys")).group(sp).ready())?.epoch ?? null : null; }, id);
