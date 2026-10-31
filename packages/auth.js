@@ -106,15 +106,26 @@ export async function start(ctx) {
     else if (Array.isArray(a?.accounts)) move(prior, "lists", { accounts: a.accounts });
     else move(prior, "cannot-say", { accounts: null });
   }
-  async function readAll() {
-    const kept = await keptHere();
-    for (const prior of ctx.identityPrior) await read(prior, kept);
-    return kept;
-  }
+  // READ ONCE a login, eight at a time (FOUNDATION: a build not answering costs its 30 s once); the walks move what it read.
+  let readOnce = null;
+  const readAll = () =>
+    (readOnce ??= (async () => {
+      const t = performance.now();
+      const kept = await keptHere();
+      const todo = [...ctx.identityPrior];
+      await Promise.all(Array.from({ length: 8 }, async () => {
+        while (todo.length) await read(todo.shift(), kept);
+      }));
+      ctx.log("earlier build", { what: `${ctx.identityPrior.length} earlier build(s) read in ${((performance.now() - t) / 1000).toFixed(1)} s` });
+      return kept;
+    })().catch(e => ((readOnce = null), Promise.reject(e))));
+  // The builds THIS login marked in use (B3 holds another login's marks, never its own).
+  const markedHere = new Set();
   // A BUILD READY TO BE ASKED for `did` (null: an account the login could not name): registered here, or registered
   // again from the archive when the machine allows it (`gather`: the retirement walk's, B6). Marked IN USE first (B3).
   async function reach(prior, did, { gather = false } = {}) {
     await ctx.optional("auth: in use", id.using(prior), () => null);
+    markedHere.add(prior);
     if (at(prior).s !== "UNREGISTERED") return ["LISTS", "CANNOT_SAY", "SILENT"].includes(at(prior).s);
     const archived = (await id.archived()).has(prior);
     if (!move(prior, "revive", { did, gather, archived })) return false;
@@ -132,6 +143,8 @@ export async function start(ctx) {
   // may have been moved from an older one (a newer build slow to answer), and a key only a newer build got — a space's
   // later epoch — would otherwise be lost (seen: "no key here for epoch 17").
   async function retireEarlier(pin, movedFrom, did = null) {
+    const t0 = performance.now();
+    ctx.log("earlier build", { what: `the retirement walk begins (moved from ${movedFrom ? movedFrom.slice(0, 12) + "…" : "none"})` });
     // One earlier build: retired, its epoch keys this build lacks gathered — the handover's (`epochsOnly`), and every
     // space's MLS epochs asked by number (`epochsFrom`: an earlier build's handover walked only the numbers just below
     // its latest epoch — once a space's epochs were BeeKEM generations, its MLS epochs were left behind: v401 → v403,
@@ -188,6 +201,7 @@ export async function start(ctx) {
         .catch(fault.absentOnly);
     // Keys gathered: what reads with them is read again.
     dispatchEvent(new CustomEvent("craftworks:keys"));
+    ctx.log("earlier build", { what: `the retirement walk ends after ${((performance.now() - t0) / 1000).toFixed(1)} s` });
     await sweep();
   }
   // THE SWEEP (FOUNDATION B2–B5): every earlier build the machine lets go, unregistered — its accounts (or "cannot
@@ -196,7 +210,7 @@ export async function start(ctx) {
   async function sweep() {
     const t = performance.now();
     const archive = await id.archived();
-    const busy = new Set((await ctx.optional("auth: in use", id.inUse(), () => null))?.inUse ?? []);
+    const busy = new Set(((await ctx.optional("auth: in use", id.inUse(), () => null))?.inUse ?? []).filter(p => !markedHere.has(p)));
     await readAll();
     const todo = ctx.identityPrior.filter(p => ["LISTS", "CANNOT_SAY", "RETIRED"].includes(at(p).s));
     let gone = 0;

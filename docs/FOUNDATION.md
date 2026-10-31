@@ -204,13 +204,16 @@ on the node is using: their secrets stay on the node's disk, their code is ARCHI
 (`identity-wasm@<code hash>`, listed by `identity-archive`), and a login of an account one holds registers it again.
 What the node keeps for this is the CURRENT build's, in its delegate: each unregistered build's account list
 (`Request::Park`: its accounts, or that it cannot say), and the builds a login is using now (`Request::Using`, for 10 wake-ups).
+A login READS the builds into the machine ONCE, eight at a time (a build not answering costs its 30 s once, not once
+per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s each), and its walks move what it read.
 
 **Invariants:**
 - **B1** a PIN goes only to a build that cannot say whom it holds (`CANNOT_SAY`, `SILENT`, `UNREGISTERED{cannot say}`), or
   one naming the account (`LISTS`, `UNREGISTERED{accounts}`) (no try
   spent where it opens nothing; 10-30 and 10-31: builds locked by a walk's PIN).
 - **B2** an account a build lists is listed by the login after that build is unregistered (its list kept FIRST).
-- **B3** a build a login is using (`Using`) is never unregistered.
+- **B3** a build ANOTHER login on this node is using (`Using`) is never unregistered (a login's own marks do not hold
+  its own sweep: its walk is over by then — 10-31, gate: a sweep held back by its own walk's marks unregistered nothing).
 - **B4** a `SILENT` build is never unregistered (what it holds is unknown).
 - **B5** only an ARCHIVED build is unregistered (its code is there to register it again).
 - **B6** the retirement walk registers again only a build that names the account.

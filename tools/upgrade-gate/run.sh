@@ -6,7 +6,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 OLD=${OLD:?the live release tree}; NEW=${NEW:?the candidate tree}; FX_LOG=${FX_LOG:?fx log dir}; FY_LOG=${FY_LOG:?fy log dir}
-OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-upgrade}; mkdir -p "$OUT"
+OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-upgrade}; mkdir -p "$OUT"; export OUT
 WS='ws://127.0.0.1:17691/v1/contract/command?encodingProtocol=native'
 CHROME=${CHROME:-$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell | tail -1)}; export CHROME
 # A publish that FAILS stops the gate: a phase run on the site left from before tests nothing (10-19: a candidate too

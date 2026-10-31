@@ -11,11 +11,17 @@ const PIN = { a: `${fresh}1`, b: `${fresh}2`, c: `${fresh}3` };
 const site = port => `http://127.0.0.1:${port}/v1/contract/web/EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ/?fresh=${fresh}`;
 let SID = null;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
+// EVERY PAGE's WHOLE TRACE kept (<OUT>/upgrade-trace/<port>-<n>.trace), as the probes keep theirs: a failure READ, never
+// re-run (10-31, gate 2: B's login retired nothing, and nothing said where its walk was).
+const { traced, traceDir } = await import(new URL("../release-probes/trace.mjs", import.meta.url));
+const TRACE = traceDir(import.meta.url);
+let pageN = 0;
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function open(port, hash = "#/settings") {
   const ctx = await b.newContext();
   const p = await ctx.newPage();
+  await traced(p, `${port}-${++pageN}`, TRACE);
   // THE NODE's BACKGROUND PROMPT ("run … even with its tab closed"): Allow, as the person would — wake-ups need it.
   const allow = setInterval(() => p.evaluate(() => [...(document.getElementById("__freenet_perm_overlay")?.querySelectorAll("button") ?? [])].find(b => b.innerText.trim() === "Allow")?.click()).catch(() => {}), 2000);
   p.on("close", () => clearInterval(allow));
