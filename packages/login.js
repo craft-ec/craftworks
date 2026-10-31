@@ -143,6 +143,9 @@ export async function start(ctx) {
       const on = (form, run) =>
         form.addEventListener("submit", async e => {
           e.preventDefault();
+          // (Every submit said, and one turned away while another runs — 10-31, k88: "Next" left the dialog as it was and
+          // nothing said whether it was even taken.)
+          ctx.log("login", { what: `${form.className || "form"}: submitted${busy ? " — turned away: another is still working" : ""}` });
           if (busy) return;
           say(form, "Working…");
           hold(true);
@@ -152,6 +155,7 @@ export async function start(ctx) {
           } finally {
             hold(false);
           }
+          ctx.log("login", { what: `${form.className || "form"}: ${r?.unlocked ? "logged in" : r ? `said: ${why(r)}` : "next step shown"}` });
           if (r?.unlocked) return done(r);
           if (r) say(form, why(r));
         });

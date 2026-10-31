@@ -453,7 +453,8 @@ const MACHINES = {
       flushing ??= setTimeout(flush, 3000);
     }
     if (!m.quiet?.includes(event)) {
-      ctx.log(`lifecycle ${machine}`, { what: `${String(key).slice(0, 12)}: ${from} → ${to} (${event})` });
+      // (WITH ITS WHY — 10-31: a space's keys "refused / unmapped / not placed" for 10 minutes, and no line said why.)
+      ctx.log(`lifecycle ${machine}`, { what: `${String(key).slice(0, 12)}: ${from} → ${to} (${event})${detail?.why ? ` — ${String(detail.why).slice(0, 240)}` : ""}` });
       report(machine, key, from, to, event, detail);
     }
     dispatchEvent(new CustomEvent("craftworks:lifecycle", { detail: { machine, key, from, to, event } }));
