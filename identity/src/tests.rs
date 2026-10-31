@@ -1266,12 +1266,24 @@ fn an_unregistered_builds_accounts_are_kept_listed_by_build() {
     let mut m = provisioned(APP);
     assert_eq!(serve(&mut m, Request::ParkedAccounts, APP), Answer::Parked { builds: vec![] });
     let (a, b) = ([1u8; 32], [2u8; 32]);
-    serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: vec![a] }, APP);
-    serve(&mut m, Request::Park { prior: "k2:c2".into(), dids: vec![a, b] }, APP);
-    // Parked again (the build listed again, swept again): replaced, never a second entry.
-    let got = serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: vec![b] }, APP);
-    assert_eq!(got, Answer::Parked { builds: vec![("k2:c2".into(), vec![a, b]), ("k1:c1".into(), vec![b])] });
-    // A build that lists no account: its entry gone.
-    serve(&mut m, Request::Park { prior: "k2:c2".into(), dids: vec![] }, APP);
-    assert_eq!(serve(&mut m, Request::ParkedAccounts, APP), Answer::Parked { builds: vec![("k1:c1".into(), vec![b])] });
+    serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: Some(vec![a]) }, APP);
+    serve(&mut m, Request::Park { prior: "k2:c2".into(), dids: None }, APP);
+    // Kept again (swept again): replaced, never a second entry; "cannot say" kept as such (FOUNDATION B1).
+    let got = serve(&mut m, Request::Park { prior: "k1:c1".into(), dids: Some(vec![b]) }, APP);
+    assert_eq!(got, Answer::Parked { builds: vec![("k2:c2".into(), None), ("k1:c1".into(), Some(vec![b]))] });
+}
+
+#[test]
+fn a_build_in_use_by_a_login_is_reported_for_ten_wake_ups() {
+    let mut m = provisioned(APP);
+    let wakeups = |m: &mut Map, n: u64| m.set_secret(UPKEEP_WAKEUPS, &n.to_le_bytes());
+    wakeups(&mut m, 5);
+    assert_eq!(serve(&mut m, Request::InUseBuilds, APP), Answer::InUse { priors: vec![] });
+    assert_eq!(serve(&mut m, Request::Using { prior: "k1:c1".into() }, APP), Answer::InUse { priors: vec!["k1:c1".into()] });
+    wakeups(&mut m, 8);
+    serve(&mut m, Request::Using { prior: "k1:c1".into() }, APP);
+    wakeups(&mut m, 17);
+    assert_eq!(serve(&mut m, Request::InUseBuilds, APP), Answer::InUse { priors: vec!["k1:c1".into()] }, "9 wake-ups after the last mark: in use");
+    wakeups(&mut m, 18);
+    assert_eq!(serve(&mut m, Request::InUseBuilds, APP), Answer::InUse { priors: vec![] }, "10 after: no longer");
 }

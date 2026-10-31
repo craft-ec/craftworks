@@ -180,6 +180,7 @@ Callers: `const st = await t.decided(); if (st.s === "absent") create…; else i
 | **save** (per change) | `EDITING → OWED → PREPARED → SENT → HELD`, `REFUSED{fault}`, `RETRYING` | Every change is saved as it is made (below); `OWED` only on a decided tail (§2 R1); `RETRYING` by §4 POLICY; the page shows "saving…/saved/not saved" from this state, one place |
 | **delete** (per object) | `REQUESTED → HIDDEN → GONE`, `REFUSED{fault}` | one path for items, spaces, devices and files; who may delete is the object's rule (roles), checked in `REQUESTED`; `GONE` only where the network can forget (a tail can hide, not erase — said to the person) |
 | **job** (per background task) | `IDLE → RUNNING → IDLE`, `PAUSED`, `STOPPED` | upkeep, renew, sync, usage flush, heartbeat: each declares the states it needs (e.g. upkeep needs session `OPEN` + account group `MEMBER`) and is `PAUSED` otherwise; `HIDDEN` pauses jobs that only serve the screen |
+| **build** (per EARLIER identity build on this node, as a login reads it) | `UNKNOWN → LISTS{accounts} \| CANNOT_SAY \| SILENT \| ABSENT`, `RETIRED`, `UNREGISTERED{accounts \| cannot say}` | The table below ("Earlier builds on a node"). Every walk over earlier builds (the login's list, its PIN walk, the retirement walk, the sweep) moves this machine and asks only what its state allows — none keeps its own conditions |
 
 A VIEW draws a read that answered before its screen was put in place once it is there (10-23: held data answers in 0 ms, the answer was dropped as if the screen had closed — a space's Board came back after 11–41 s; now ~120 ms). A VIEW never takes away what it shows while a re-read is still arriving (10-23, owner: "if it show the first time, why it hide and show again?"): an arriving read with fewer entries, or a "not yet", leaves the drawn screen until the read answers.
 
@@ -191,6 +192,40 @@ again, by any page or load (10-22: one refused key tree recorded dozens of times
 of the table it writes only — the walk over every open table is the keys' event's (10-22, measured live: a chat send
 waited ~20 s while each table open on the page asked the identity for its key, one after another).
 
+
+### Earlier builds on a node (10-31)
+
+Every identity build a node ever registered wakes every minute, all on ONE node-wide duty budget (freenet 0.2.146:
+100 ms/s across delegates, 10 ms/s each; a wake-up finding either spent is skipped). Its code cannot change, and only
+two things stop it: its member RETIRES it (a login on a newer build, with the PIN), or it is UNREGISTERED. An account
+nobody logs in to again never retires its build — measured 10-30 on fz: 41 such builds, 670 ms a wake-up each,
+starved every build, the current one woken 2 times in 10 minutes. So a login also UNREGISTERS the earlier builds nobody
+on the node is using: their secrets stay on the node's disk, their code is ARCHIVED with every release
+(`identity-wasm@<code hash>`, listed by `identity-archive`), and a login of an account one holds registers it again.
+What the node keeps for this is the CURRENT build's, in its delegate: each unregistered build's account list
+(`Request::Park`: its accounts, or that it cannot say), and the builds a login is using now (`Request::Using`, for 10 wake-ups).
+
+**Invariants:**
+- **B1** a PIN goes only to a build that cannot say whom it holds (`CANNOT_SAY`, `SILENT`, `UNREGISTERED{cannot say}`), or
+  one naming the account (`LISTS`, `UNREGISTERED{accounts}`) (no try
+  spent where it opens nothing; 10-30 and 10-31: builds locked by a walk's PIN).
+- **B2** an account a build lists is listed by the login after that build is unregistered (its list kept FIRST).
+- **B3** a build a login is using (`Using`) is never unregistered.
+- **B4** a `SILENT` build is never unregistered (what it holds is unknown).
+- **B5** only an ARCHIVED build is unregistered (its code is there to register it again).
+- **B6** the retirement walk registers again only a build that names the account.
+
+**Events** (the walk's answers and its acts; `—` impossible, `·` nothing):
+
+| State | answered: lists | answered: cannot say | no answer | missing | PIN asked (B1) | revived | retired | swept |
+|---|---|---|---|---|---|---|---|---|
+| `UNKNOWN` | → `LISTS` | → `CANNOT_SAY` | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | — (asked first) | — | — | — |
+| `LISTS` | · | — | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | only naming the account | — | → `RETIRED` | archived, not in use: list kept → `UNREGISTERED` |
+| `CANNOT_SAY` | — | · | → `SILENT` | kept → `UNREGISTERED`; none → `ABSENT` | yes | — | → `RETIRED` | archived, not in use: "cannot say" kept → `UNREGISTERED` |
+| `SILENT` | → `LISTS` | → `CANNOT_SAY` | · | kept → `UNREGISTERED`; none → `ABSENT` | yes | — | → `RETIRED` | kept (B4) |
+| `RETIRED` | · | · | · | · | — | — | · | archived, not in use: its list (or "cannot say") kept → `UNREGISTERED` |
+| `UNREGISTERED` | — | — | — | · | naming the account, or kept as "cannot say" | archived → the state its answer gives | — | · |
+| `ABSENT` | — | — | — | kept → `UNREGISTERED`; none · | — | — (no list: B1 cannot hold) | — | · |
 
 ### The node's rounds: one table each (10-20)
 

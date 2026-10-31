@@ -21,7 +21,11 @@ export async function start(ctx) {
   // implementation and standard for all lifecycle?"): `progress: { STATE: text | (key, detail) => text }` — said while
   // the process is in that state; `after` (ms): only once it has lasted that long (a quick step never flickers);
   // `ended: { STATE: { text, ms } }` — how it finished, said for `ms`. The page's pill lists every process in progress.
-  const MACHINES = {
+  // A BUILD's accounts as its state says them (`build` machine): the list, or null when it cannot say whom it holds.
+const accountsOf = at => (at.s === "LISTS" || at.s === "UNREGISTERED" || at.s === "RETIRED" ? at.detail?.accounts ?? null : null);
+const names = (at, did) => !!did && Array.isArray(accountsOf(at)) && accountsOf(at).includes(did);
+const pinMay = (at, did) => !Array.isArray(accountsOf(at)) || names(at, did);
+const MACHINES = {
     // THE SESSION (who this page is for). OPEN_KEYLESS: logged in, but the account's keys did not come — it must not
     // write to the card, key packages, welcomes or asks (gated from phase 4), and says "keys not recovered".
     session: {
@@ -170,21 +174,37 @@ export async function start(ctx) {
     // node never ran it: quiet, kept in the journal), STOPPED (it answered, and holds no member on this PIN: the walk
     // ends there). 10-18: which builds a login retired was in no report.
     build: {
+      // FOUNDATION §3 "Earlier builds on a node": every walk over earlier builds (the login's list, its PIN walk, the
+      // retirement walk, the sweep) moves this machine and acts only as it allows. A move's detail `accounts`: the
+      // build's DIDs, or null — it cannot say whom it holds.
       initial: "UNKNOWN",
       journal: true,
-      quiet: ["not-here"],
+      quiet: ["lists", "cannot-say", "absent", "kept", "pin"],
       events: {
-        retired: { from: "*", to: "RETIRED" },
-        silent: { from: "*", to: "SILENT" },
-        "not-here": { from: "*", to: "NOT_HERE" },
-        stopped: { from: "*", to: "STOPPED" },
+        // ITS ANSWER (asked whom it holds).
+        lists: { from: ["UNKNOWN", "LISTS", "SILENT"], to: "LISTS" },
+        "cannot-say": { from: ["UNKNOWN", "CANNOT_SAY", "SILENT"], to: "CANNOT_SAY" },
+        silent: { from: ["UNKNOWN", "LISTS", "CANNOT_SAY", "SILENT"], to: "SILENT" },
+        // NOT ON THIS NODE: unregistered with its accounts kept here (`kept`), or never here / nothing kept (`absent`).
+        kept: { from: ["UNKNOWN", "LISTS", "CANNOT_SAY", "SILENT", "ABSENT", "UNREGISTERED"], to: "UNREGISTERED" },
+        absent: { from: ["UNKNOWN", "LISTS", "CANNOT_SAY", "SILENT", "ABSENT"], to: "ABSENT" },
+        // B1: a PIN only to a build that cannot say whom it holds, or names the account (`did`; null: a login that
+        // could not name it — then only one that cannot say).
+        pin: { from: ["LISTS", "CANNOT_SAY", "SILENT", "UNREGISTERED"], guard: (d, at) => pinMay(at, d.did) || "it names other accounts: no PIN there" },
+        // REGISTERED AGAIN (from the archive): B5's code there, B1 for the PIN it is for, B6 when it is the retirement
+        // walk's (`gather`) — then only one naming the account. `revived` once it is: its answer read again.
+        revive: { from: ["UNREGISTERED"], guard: (d, at) => (!d.archived ? "its code is not archived" : !pinMay(at, d.did) ? "it names other accounts" : d.gather && !names(at, d.did) ? "the retirement walk registers again only a build naming the account" : true) },
+        revived: { from: ["UNREGISTERED"], to: "UNKNOWN" },
+        retired: { from: ["LISTS", "CANNOT_SAY", "SILENT"], to: "RETIRED" },
+        // THE SWEEP: B5 archived, B3 not in use, B4 not silent (its `from`), B2 its accounts (or "cannot say") kept
+        // here first; `unregistered` once the node answered.
+        sweep: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], guard: d => (!d.archived ? "its code is not archived" : d.inUse ? "a login on this node is using it" : !d.kept ? "its accounts were not kept here" : true) },
+        unregistered: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], to: "UNREGISTERED" },
+        // Steps of a retirement (nothing moves).
+        stopped: { from: "*" },
         "keys-gathered": { from: "*" },
         "keys-not-read": { from: "*" },
         "epochs-kept": { from: "*" },
-        // Archived (this release carries its code): unregistered from the node — its wake-ups stop, its secrets stay
-        // on disk, and a login of an account it holds registers it again.
-        unregistered: { from: "*", to: "UNREGISTERED" },
-        "kept-registered": { from: "*" },
       },
     },
     // A BACKGROUND JOB (upkeep, sync, the usage flush, keeping): runs every `every` ms only while what it NEEDS holds;
@@ -371,7 +391,8 @@ export async function start(ctx) {
     if (!ev) throw met("lifecycle", new Fault("bug", `lifecycle: ${machine} has no event "${event}"`, { d: { from } }));
     if (ev.from !== "*" && !ev.from.includes(from))
       throw met("lifecycle", new Fault("bug", `lifecycle: ${machine} ${event} from ${from}`, { message: `${machine}: "${event}" is not allowed from ${from}`, d: { from, event } }));
-    const ok = ev.guard ? ev.guard(detail) : true;
+    // (A guard sees the event's detail and where the key stands — its state and the detail it moved there with.)
+    const ok = ev.guard ? ev.guard(detail, at(machine, key)) : true;
     if (ok !== true) throw met("lifecycle", new Fault("refused", `lifecycle: ${machine} ${event} refused`, { message: `${machine}: ${ok}`, d: { from, event } }));
     const to = ev.to ?? from;
     // ONCE PER CHANGE (the node's record the same: `identity::upkeep_decide`): a STEP — nothing moved — repeating the

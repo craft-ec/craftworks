@@ -354,9 +354,15 @@ pub enum Request {
     /// AN EARLIER BUILD's ACCOUNTS, kept here before a page UNREGISTERS it (`prior`: its `<key>:<code hash>`; replaced
     /// for that build): the login still lists them, and the build is registered again when one is chosen (10-31).
     /// Answered `Parked`. (Appended LAST.)
-    Park { prior: String, dids: Vec<[u8; 32]> },
+    /// (`dids` None: it CANNOT SAY whom it holds — a build from before `Accounts`: a PIN may still go to it, FOUNDATION B1.)
+    Park { prior: String, dids: Option<Vec<[u8; 32]>> },
     /// The earlier builds' accounts kept (`Park`), each with its build. Answered `Parked`. (Appended LAST.)
     ParkedAccounts,
+    /// AN EARLIER BUILD IN USE by a login on this node (`prior`): the sweep leaves it registered for `IN_USE_WAKEUPS`
+    /// wake-ups (FOUNDATION B3). Answered `InUse`. (Appended LAST.)
+    Using { prior: String },
+    /// The earlier builds in use now (`Using`). Answered `InUse`. (Appended LAST.)
+    InUseBuilds,
 }
 
 /// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
@@ -490,7 +496,9 @@ pub enum Answer {
     /// The accounts held (`Accounts`): their DIDs. (Appended LAST: indices kept.)
     Accounts { dids: Vec<[u8; 32]> },
     /// The earlier builds' accounts kept (`Park`, `ParkedAccounts`): each build with its DIDs. (Appended LAST.)
-    Parked { builds: Vec<(String, Vec<[u8; 32]>)> },
+    Parked { builds: Vec<(String, Option<Vec<[u8; 32]>>)> },
+    /// The earlier builds a login is using now (`Using`, `InUseBuilds`). (Appended LAST.)
+    InUse { priors: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -955,16 +963,30 @@ fn note_account<H: Host>(h: &mut H, did: &[u8; 32]) -> bool {
 }
 /// The ACCOUNTS of earlier builds unregistered from this node (`Request::Park`): `(build, DIDs)`, one entry a build.
 pub const PARKED: &[u8] = b"identity_parked";
-pub fn parked<H: Host>(h: &H) -> Vec<(String, Vec<[u8; 32]>)> {
+pub fn parked<H: Host>(h: &H) -> Vec<(String, Option<Vec<[u8; 32]>>)> {
     h.get_secret(PARKED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
-fn park<H: Host>(h: &mut H, prior: String, dids: Vec<[u8; 32]>) -> bool {
+fn park<H: Host>(h: &mut H, prior: String, dids: Option<Vec<[u8; 32]>>) -> bool {
     let mut all = parked(h);
     all.retain(|(p, _)| *p != prior);
-    if !dids.is_empty() {
-        all.push((prior, dids));
-    }
+    all.push((prior, dids));
     h.set_secret(PARKED, &bincode::serialize(&all).expect("parked encode"))
+}
+/// The earlier builds a LOGIN is using (`Request::Using`): `(build, the wake-up it was marked at)`, in use for
+/// `IN_USE_WAKEUPS` wake-ups after.
+pub const IN_USE: &[u8] = b"identity_prior_in_use";
+pub const IN_USE_WAKEUPS: u64 = 10;
+fn in_use<H: Host>(h: &H) -> Vec<String> {
+    let now = upkeep_wakeups(h);
+    let all: Vec<(String, u64)> = h.get_secret(IN_USE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    all.into_iter().filter(|(_, at)| now.saturating_sub(*at) < IN_USE_WAKEUPS).map(|(p, _)| p).collect()
+}
+fn mark_in_use<H: Host>(h: &mut H, prior: String) -> bool {
+    let now = upkeep_wakeups(h);
+    let mut all: Vec<(String, u64)> = h.get_secret(IN_USE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    all.retain(|(p, at)| *p != prior && now.saturating_sub(*at) < IN_USE_WAKEUPS);
+    all.push((prior, now));
+    h.set_secret(IN_USE, &bincode::serialize(&all).expect("in-use encode"))
 }
 /// `SESSION ‖ app contract id` → the public key of the member it opened (empty: closed).
 pub const SESSION: &[u8] = b"identity_session/";
@@ -1903,6 +1925,14 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             }
         }
         Request::ParkedAccounts => Parked { builds: parked(h) },
+        Request::Using { prior } => {
+            if mark_in_use(h, prior) {
+                InUse { priors: in_use(h) }
+            } else {
+                Refused(Why::NotSaved)
+            }
+        }
+        Request::InUseBuilds => InUse { priors: in_use(h) },
         Request::UpkeepTrace => Trace { lines: h.get_secret(UPKEEP_TRACE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default() },
         Request::TokenSign { message } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };

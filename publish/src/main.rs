@@ -742,8 +742,8 @@ async fn main() -> Result<()> {
     let published: std::collections::HashSet<String> = match std::env::var("PUBLISHED_MANIFEST") {
         // BY ITS PIECES' ADDRESSES (the entries `p/<sha16>.json` beside the manifest, as `previous-site.sh` keeps them):
         // a package is up only when every piece it is cut into is one the live site names — the same bytes under
-        // another file name, or placed elsewhere, are other pieces (10-31, k91: an archived build matched by its hash,
-        // then by name and hash, was skipped as up while none of its pieces were, and a page waited on 0 of 35).
+        // another file name, or placed elsewhere, are other pieces (10-31, k91: an archived build matched by its hash
+        // alone was skipped as up while none of its pieces were, and a page waited on 0 of 35).
         Ok(f) => {
             let dir = Path::new(&f).parent().map(|d| d.join("p")).unwrap_or_default();
             let mut up = std::collections::HashSet::new();

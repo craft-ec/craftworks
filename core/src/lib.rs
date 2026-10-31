@@ -48,7 +48,8 @@ pub fn answer_json(a: &Answer) -> Value {
         Answer::DataPendingIs { pending } => json!({ "dataPending": pending.map(|(d, seq)| json!({ "data": hex(&d), "seq": seq })) }),
         Answer::Trace { lines } => json!({ "trace": { "lines": lines } }),
         Answer::Accounts { dids } => json!({ "accounts": dids.iter().map(|d| account::did(d)).collect::<Vec<_>>() }),
-        Answer::Parked { builds } => json!({ "parked": builds.iter().map(|(b, dids)| json!({ "prior": b, "accounts": dids.iter().map(|d| account::did(d)).collect::<Vec<_>>() })).collect::<Vec<_>>() }),
+        Answer::Parked { builds } => json!({ "parked": builds.iter().map(|(b, dids)| json!({ "prior": b, "accounts": dids.as_ref().map(|d| d.iter().map(|x| account::did(x)).collect::<Vec<_>>()) })).collect::<Vec<_>>() }),
+        Answer::InUse { priors } => json!({ "inUse": priors }),
         Answer::HandedNames { names, old } => json!({ "handedNames": { "names": names.map(|n| hex(&n)), "old": old.iter().map(|o| hex(o)).collect::<Vec<_>>() } }),
         Answer::Upkeep {
             wakeups,
@@ -1049,9 +1050,17 @@ mod js {
             self.ask(Request::Accounts)
         }
         /// An earlier build's accounts kept here before it is unregistered (`dids`: as `accounts` lists them).
-        pub fn frames_park(&mut self, prior: String, dids: Vec<String>) -> Result<js_sys::Array, JsValue> {
-            let dids = dids.iter().map(|d| account::did_bytes(d).ok_or_else(|| JsValue::from_str(&format!("not a DID: {d}")))).collect::<Result<Vec<_>, _>>()?;
+        /// (`dids` None: the build cannot say whom it holds — kept as such, FOUNDATION B1.)
+        pub fn frames_park(&mut self, prior: String, dids: Option<Vec<String>>) -> Result<js_sys::Array, JsValue> {
+            let dids = dids.map(|ds| ds.iter().map(|d| account::did_bytes(d).ok_or_else(|| JsValue::from_str(&format!("not a DID: {d}")))).collect::<Result<Vec<_>, _>>()).transpose()?;
             self.ask(Request::Park { prior, dids })
+        }
+        /// An earlier build a login on this node is using now (FOUNDATION B3).
+        pub fn frames_using(&mut self, prior: String) -> Result<js_sys::Array, JsValue> {
+            self.ask(Request::Using { prior })
+        }
+        pub fn frames_in_use(&mut self) -> Result<js_sys::Array, JsValue> {
+            self.ask(Request::InUseBuilds)
         }
         pub fn frames_parked_accounts(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::ParkedAccounts)

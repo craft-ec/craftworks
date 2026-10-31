@@ -222,8 +222,6 @@ const facts = u => u.ev(async () => {
   return { session: String(s.data).slice(0, 12), head: String(d?.data).slice(0, 12), seq: d?.seq, devices: d?.devices?.length, cardMember: !!card?.beekem, was: (card?.was ?? []).length };
 }).catch(e => ({ ERR: e.message }));
 say("fy before:", JSON.stringify(await facts(F)));
-// fz's earlier builds UNREGISTERED before its page closes (its login's sweep; what it did, said).
-say("fz's sweep:", JSON.stringify(await Z.ev(async () => (await app.require("auth")).sweep()).catch(e => "ERR " + e.message)));
 // The node's trace KEEPS lines across runs (its last 3000): only those stamped with a wake-up AFTER this point count.
 const wakeOf = l => Number(/^w(\d+) /.exec(l)?.[1] ?? -1);
 const wBefore = Math.max(-1, ...nodeTraceRaw(17693).map(wakeOf));

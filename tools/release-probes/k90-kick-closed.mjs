@@ -4,7 +4,7 @@
 // files: their feeds change while closed (raw GETs from B's page), then C, reopened, reads (no reconcile) B out and the
 // file under the new salt.   node k90-kick-closed.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, nodeTrace, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, nodeTrace, pageReady, until, nodeTraceRaw } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -155,7 +155,13 @@ for (let end = Date.now() + 900000; Date.now() < end; ) {
   const now = await fp();
   let movedNow = false;
   for (const w of watched) if (now[w.id] && last[w.id] && now[w.id] !== last[w.id]) { changes[w.id] = (changes[w.id] ?? 0) + 1; last[w.id] = now[w.id]; movedNow = true; say("moved:", `${w.who}:${w.app}`, Math.round((Date.now() - tKick) / 1000), "s after the kick"); }
-  if (filesMoved && !movedNow) break;
+  // DONE when A's NODE says it re-keyed this space's files (its trace, read with no page: this run's space is new, so
+  // no line of an earlier run can match) — not when the tables go quiet (10-31: the key change moved them, went
+  // quiet for 10 s, and the files' re-key came on the node's next pass, after the checks).
+  if (nodeTraceRaw(17693).some(l => l.includes(`decided files-rekeyed [${String(sid).slice(0, 12)}]`))) {
+    say("A's node re-keyed the space's files", Math.round((Date.now() - tKick) / 1000), "s after the kick");
+    break;
+  }
   filesMoved ||= watched.some(w => !/keyops$/.test(w.app) && changes[w.id]);
 }
 // C REOPENED: what the nodes wrote, read (merged, no reconcile of its own first).

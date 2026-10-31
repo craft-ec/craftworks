@@ -262,7 +262,11 @@ export async function start(ctx) {
     accountsFrom: prior => askPrior(prior, core.frames_accounts_from(prior), "its accounts"),
     // AN EARLIER BUILD's ACCOUNTS kept HERE before it is unregistered (the login lists them; choosing one registers it
     // again), and the ones kept: `[{ prior, accounts }]`.
+    // (`dids` null: it cannot say whom it holds — kept as such.)
     park: (prior, dids) => call(core.frames_park(prior, dids), "keeping an earlier build's accounts"),
+    // AN EARLIER BUILD IN USE by this login (FOUNDATION B3): the sweep on another page leaves it registered meanwhile.
+    using: prior => call(core.frames_using(prior), "marking an earlier build in use"),
+    inUse: () => call(core.frames_in_use(), "the earlier builds in use"),
     parkedAccounts: () => call(core.frames_parked_accounts(), "the earlier builds' accounts kept here"),
     upkeepCodes: (bag, tail, idlog, sealed, piece, block, devices) => call(core.frames_upkeep_codes(bag, tail, idlog, sealed, piece, block, devices), "handing upkeep the contracts"),
     upkeepMandate: (me, spaces) => call(core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
@@ -354,12 +358,7 @@ export async function start(ctx) {
       ctx.log("identity: earlier build", { what: `${prior.slice(0, 12)}… unregistered: ${r.gone ? "yes" : `no (${r.said})`}` });
       return r;
     },
-    // (`revive`: an archived build not on this node is registered again first — the account logging in may be there.)
-    handoverFrom: async (prior, pin, { revive = false } = {}) => {
-      const h = (await askPrior(prior, core.frames_handover_from(prior, pin), "the member")) ?? { missing: true };
-      if (!revive || !h.missing || !(await archived()).has(prior) || !(await registerPrior(prior)).registered) return h;
-      return (await askPrior(prior, core.frames_handover_from(prior, pin), "the member")) ?? { missing: true };
-    },
+    handoverFrom: async (prior, pin) => (await askPrior(prior, core.frames_handover_from(prior, pin), "the member")) ?? { missing: true },
     archived,
     registerPrior,
     // The account's NAMES seed an earlier build keeps (K8.7: not the data seed after a rotation), or null — a build from

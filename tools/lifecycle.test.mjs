@@ -212,3 +212,46 @@ test("a journal line is logged once per change (logOnce)", () => {
   assert.equal(L.logOnce("t", "k", "b"), true);
   assert.equal(L.logOnce("t", "other", "b"), true, "per key");
 });
+
+// EARLIER BUILDS ON A NODE (FOUNDATION §3, B1–B6) — a MODEL TEST: seeded random sequences of every event the walks send,
+// over the real table; after each, what moved is checked against the invariants, restated here from the document.
+test("the build machine holds B1–B6 over random sequences", () => {
+  let seed = 0x1031;
+  const rnd = n => ((seed = (seed * 1103515245 + 12345) >>> 0) % n);
+  const DIDS = ["did:a", "did:b", "did:c"];
+  const names = (st, did) => Array.isArray(st.detail?.accounts) && st.detail.accounts.includes(did);
+  const says = st => ["LISTS", "UNREGISTERED", "RETIRED"].includes(st.s) && Array.isArray(st.detail?.accounts);
+  let moved = 0;
+  for (let run = 0; run < 300; run++) {
+    const key = `b${run}`;
+    for (let i = 0; i < 40; i++) {
+      const before = L.state("build", key);
+      const did = rnd(4) === 0 ? null : DIDS[rnd(3)];
+      const accounts = rnd(3) === 0 ? null : DIDS.filter(() => rnd(2));
+      const ev = ["lists", "cannot-say", "silent", "kept", "absent", "pin", "revive", "revived", "retired", "sweep", "unregistered"][rnd(11)];
+      const d = { did, accounts, archived: !!rnd(3), inUse: !rnd(4), kept: !!rnd(4), gather: !!rnd(2) };
+      let ok = true;
+      try {
+        L.transition("build", key, ev, d);
+      } catch {
+        ok = false;
+      }
+      if (!ok) continue;
+      moved += 1;
+      // B1: a PIN only to one that cannot say whom it holds, or names the account.
+      if (ev === "pin") assert.ok(!says(before) || names(before, did), `PIN to ${JSON.stringify(before)} for ${did}`);
+      // B5, B1, B6: registered again only archived, only for an account it may hold, the retirement walk only naming it.
+      if (ev === "revive") {
+        assert.ok(d.archived, "revived without its code archived");
+        assert.ok(!says(before) || names(before, did), `revived for ${did} though it names others`);
+        if (d.gather) assert.ok(names(before, did), "the retirement walk revived one not naming the account");
+      }
+      // B3, B4, B5, B2: swept only archived, not in use, kept here, and never a silent (or unknown) one.
+      if (ev === "sweep") {
+        assert.ok(d.archived && !d.inUse && d.kept, `swept with ${JSON.stringify(d)}`);
+        assert.ok(["LISTS", "CANNOT_SAY", "RETIRED"].includes(before.s), `swept from ${before.s}`);
+      }
+    }
+  }
+  assert.ok(moved > 1000, `the sequences moved the machine (${moved} moves)`);
+});

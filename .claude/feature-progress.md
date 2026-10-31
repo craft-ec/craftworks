@@ -3311,3 +3311,22 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
   that device opens v427 (owner asked).
 - Open: K8.2 stashed ("K8.2 removal through BeeKEM (untested)"); navigation re-fetch ("read once, held" standard);
   node keys_round has no short-list/rebuild rule yet (page only).
+
+## v454 KNOWN ISSUES — one list, each with its status (owner 10-31: "why the fuck we are not managing all known issue and
+## let debt pass through?"). Nothing ships with an OPEN row; every row closes by a fix or by a measurement saying why not.
+| # | Issue (measured / found) | Status |
+|---|---|---|
+| 1 | The current build's account rounds ran for every member on every wake-up: ~1.7 s a minute against its 0.6 s budget, wake-ups skipped, a kick waited 15 min (fz, duty charges logged) | FIXED 530bb35 — rounds on a change to the account's contracts or every 10 wake-ups; 0.25 s/min, 0 skips; k90 PASS |
+| 2 | Builds released before 530bb35 still poll every wake-up (their code cannot change); fz with 41 never-retired probe builds starved every build (670 ms a wake-up each) | DESIGNED — only RETIRE (needs the PIN) or UNREGISTER stop an old build waking; an account nobody logs in to never retires. FOUNDATION §3 "Earlier builds on a node": the `build` machine (B1–B6), every walk through it; model test in tools/lifecycle.test.mjs (red with B1's guard removed). Verified by the chain + k91 |
+| 3 | Unregister/archive/re-register/park/in-use mechanism (d3efa69, b01e437): not in the design, every later round fixed its damage | REPLACED — the same act now written into the design first and driven by the one `build` machine (row 2), not conditions spread over the walks |
+| 4 | My earlier runs UNREGISTERED old builds on the test nodes fx/fz (41 on fz, ~30 on fx): their accounts can no longer be handed over there, the nodes no longer "lived in" | FIXED 10-31 — registered back from the archive: fx 65, fy 65, fz 46, fw 8 (every answer `Registered`) |
+| 5 | A login whose account a build did not list in time walked EVERY build with its PIN (k86-mls: tries spent, a build locked) | FIXED (uncommitted) — the PIN goes only to a build that cannot list its accounts, or lists this one; the retire walk gets the account's DID |
+| 6 | Publisher sent every piece at once (2,350 → fx's queue full, the node serving nothing 3 min) and took a package as "up" by its hash (pieces missing: 22 of 220 packages on fx) | FIXED d3efa69/b01e437 — 64 PUTs and GETs in flight; "up" only when the node serves every piece |
+| 7 | Gate 4b waited 300 s per account on every run (gate86 too) for "epoch 0", which no space has since K8.6 | FIXED b01e437 — waits for the login to retire the old build |
+| 8 | Probes decided "logged in" by a button looked for before auth started (k86-mls) | FIXED 530bb35 — by auth, in all probes and the gate |
+| 9 | k90 checked the files' re-key when the tables went quiet, before the node's re-key pass | FIXED (uncommitted) — waits for the node's own `files-rekeyed` |
+| 10 | k87-three matched a node-trace line left by an earlier run | FIXED d3efa69 — only lines after the page closed |
+| 11 | `UpkeepTrace` answered to a client with no app origin (local tools): trace lines readable by anything on the node's socket | OPEN (minor) — all our nodes listen on 127.0.0.1; decide: keep, or require a local-only flag |
+| 12 | #68 member→account binding the member cannot erase | OPEN (from before this release) |
+| 13 | #56 verify the remaining reported breakages after the fixes | OPEN (from before this release) |
+| 14 | `node --test tools/lifecycle.test.mjs` never exits (its tests pass; a job timer keeps the process up) — the same with HEAD's lifecycle.js | OPEN (from before this release) — find the timer left running |

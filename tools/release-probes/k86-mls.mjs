@@ -5,7 +5,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, pinSpray } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -213,5 +213,7 @@ if (!(fy2.account === "MEMBER")) {
   const tr = await F.ev(() => new Promise(r => { const o = []; app.on(e => /lifecycle (account|session)|account keys|keys|join|devices|credential|mls|handover|earlier build|data key/i.test(`${e.step} ${e.what ?? ""}`) && o.push(`${e.t ?? ""} ${e.step}: ${String(e.what ?? "").slice(0, 240)}`)); setTimeout(() => r(o.slice(-40)), 50); })).catch(e => ["ERR " + e.message]);
   say("fy trace:\n  " + tr.join("\n  "));
 }
+const spray = pinSpray(TRACE);
+check("no PIN spent on a build that cannot open it (no wrong-PIN try, no build locked)", spray.length === 0, spray.slice(0, 6));
 say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");
 await b.close();

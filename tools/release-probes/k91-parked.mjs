@@ -8,7 +8,7 @@
 //   OLD=<built tree> NEW=<built tree> node k91-parked.mjs <fresh>
 import { execSync } from "node:child_process";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, pinSpray } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
@@ -118,5 +118,7 @@ check("logged out, the login still lists Y with its build", after.find(a => a.di
 // 5. Y logs in: OLD registered again, Y's member moved; OLD unregistered again.
 check("Y logs in on NEW though its build was unregistered", (await unlockAs(U, PIN.y, Y)) === Y, Y);
 check("OLD unregistered again after Y's login", OLD && !(await holds(U, OLD)), { OLD: OLD?.slice(0, 12) });
+const spray = pinSpray(TRACE);
+check("no PIN spent on a build that cannot open it (no wrong-PIN try, no build locked)", spray.length === 0, spray.slice(0, 6));
 say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");
 await b.close();

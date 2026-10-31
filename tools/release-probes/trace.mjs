@@ -72,3 +72,13 @@ export function nodeTraceRaw(port) {
     return [];
   }
 }
+
+// THE PIN SPENT WHERE IT CANNOT OPEN ANYTHING: every earlier build's answer of a wrong PIN, or of a build locked, in this
+// probe's page traces (10-31, k86-mls: a login's walk asked every build with its PIN, one locked). The lines, each once.
+export function pinSpray(dir) {
+  const out = [];
+  for (const f of fs.readdirSync(dir).filter(f => f.endsWith(".trace")))
+    for (const l of fs.readFileSync(path.join(dir, f), "utf8").split("\n"))
+      if (/earlier build: .* asked for (the member|a session): (wrongPin|locked)/.test(l)) out.push(`${f}: ${l.slice(13, 200)}`);
+  return out;
+}
