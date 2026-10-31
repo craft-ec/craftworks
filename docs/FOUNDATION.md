@@ -220,7 +220,9 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   account: one that cannot say whom it holds is left to the sweep, which stops its wake-ups — every PIN to it may open
   nothing and counts a try (10-31, fz: 35 such builds locked by walks; the keys of earlier builds came forward with
   each handover). The FIND walk (a login for an account no build lists — "another account") is the one walk that asks
-  builds that cannot say: their code answers nothing else; once moved, the account is listed by the current build.
+  builds that cannot say: their code answers nothing else; once moved, the account is listed by the current build. It
+  asks the builds still on the node FIRST and registers one again only after (the build an account last used is the
+  one still registered — 10-31, gate93-2: 35 registered again and asked before the account's own).
 
 **Events** (the walk's answers and its acts; `—` impossible, `·` nothing):
 

@@ -257,7 +257,11 @@ const MACHINES = {
   } catch {}
   const adopt = did => {
     owner = did ?? null;
-    if (back?.did && Array.isArray(back.moves) && back.did === owner) pending.unshift(...back.moves.slice(-DAY_CAP));
+    if (back?.did && Array.isArray(back.moves)) {
+      const same = back.did === owner;
+      if (same) (pending.unshift(...back.moves.slice(-DAY_CAP)), (flushing ??= setTimeout(flush, 3000)));
+      ctx.log("lifecycle", { what: `${back.moves.length} move(s) owed before the page loaded again: ${same ? "taken back" : "another account's — dropped"}` });
+    }
     back = null;
   };
   const keepOwed = () => {
@@ -299,6 +303,8 @@ const MACHINES = {
           return true;
         });
         for (const e of fresh.slice(0, Math.max(0, room))) await t.put(`${e.at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, JSON.stringify({ ...e, device }), false);
+        // (What was kept, said — 10-31, gate93-2: a retirement missing from the journal and nothing said where it went.)
+        ctx.log("lifecycle", { what: `${Math.min(fresh.length, Math.max(0, room))} move(s) kept in the journal of ${day} (${these.length - fresh.length} repeated steps skipped): ${[...new Set(fresh.map(e => `${e.m}:${e.event}`))].slice(0, 12).join(", ")}` });
       }
       retryMs = 3000;
     } catch (e) {

@@ -281,7 +281,11 @@ export async function start(ctx) {
     // about that (10-12: every earlier build of the owner's node was passed over at once, and the login went to the
     // recovery words — a new member without the account's keys).
     let silent = [];
-    for (const prior of ctx.identityPrior) {
+    // THE BUILDS ON THIS NODE FIRST, then those registered again (FOUNDATION B1 note): the build an account last used is
+    // still here (10-31, gate93-2: A's own build answered late, and the walk registered 35 others again — each asked the
+    // PIN — before reaching it).
+    const here = p => !["UNREGISTERED", "ABSENT"].includes(at(p).s);
+    for (const prior of [...ctx.identityPrior.filter(here), ...ctx.identityPrior.filter(p => !here(p))]) {
       const h = await askOnce(prior);
       if (h?.handed) return moveIn(prior, h);
       if (h?.silent) silent.push(prior);
