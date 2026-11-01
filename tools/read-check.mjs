@@ -93,8 +93,8 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
 const rust = dir => readdirSync(join(root, dir)).filter(f => f.endsWith(".rs") && !f.endsWith("tests.rs")).map(f => `${dir}/${f}`);
 const rcode = src => src.split("\n").map(l => (/^\s*\/\//.test(l) ? "" : l.replace(/\/\/.*$/, ""))).join("\n").replace(/#\[cfg\(test\)\]\s*mod \w+\s*\{[\s\S]*$/, "");
 const UNSUBSCRIBED = /subscribe:\s*false/g;
-const UNSUB_HOMES = { "delegate/src/file_io.rs": 2 }; // file pieces: content-addressed, never change
-const UNSUB_NOT_YET = { "delegate/src/table.rs": 10 }; // the follower's feeds (B1)
+const UNSUB_HOMES = { "delegate/src/file_io.rs": 2, "delegate/src/table.rs": 2 }; // file pieces, tree blocks: content-addressed, never change
+const UNSUB_NOT_YET = {};
 const RCLOCK = /saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*[\w:]*(?:EVERY|_MS|STUCK|AGAIN|KEEP)\b|saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*(?:crate::)?\w*::EVERY/g;
 const RCLOCK_HOMES = {
   "identity/src/lib.rs": 2, // an in-use mark is a LEASE: kept IN_USE_WAKEUPS while a login keeps marking it

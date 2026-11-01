@@ -255,8 +255,13 @@ mod entry {
                     let mut c = Ctx(ctx);
                     // (The inbox through the door too: got and followed once, its copy read after.)
                     let mut all: Vec<crate::upkeep::Io> = identity::upkeep_woke(&mut c).map(|id| crate::upkeep::Io::Get { id, subscribe: true }).into_iter().collect();
-                    // (The door's new budget: what waited for it asked.)
-                    all.extend(crate::door::woke(&mut c));
+                    // (The door's new budget: what waited for it asked; a block not there whose backoff is due — the
+                    // rounds that wanted it begin again, R7.)
+                    let door = crate::door::woke(&mut c);
+                    all.extend(door.io);
+                    for id in &door.due {
+                        all.extend(crate::account_round::notified(&mut c, id));
+                    }
                     let now = clock_now(&c);
                     all.extend(crate::upkeep::woke(&mut c, now));
                     // RE-KEYS (a space's files after a removal), side by side with admissions.

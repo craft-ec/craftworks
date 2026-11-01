@@ -271,6 +271,7 @@ fn step<H: Host>(h: &mut H, r: &Round, mut m: KeeperMandate) -> Result<(Vec<Io>,
             let piece = match there(&got, &id) {
                 Err(w) => {
                     set_at(h, &public, &a);
+                    crate::door::content_addressed(h, &[w]);
                     return Ok((out, vec![w]));
                 }
                 Ok(b) => b.unwrap_or_default(),

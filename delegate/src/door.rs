@@ -30,6 +30,8 @@ const LOST: u64 = crate::upkeep::STUCK;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum S {
+    /// Known (content-addressed, said by its round), not asked yet.
+    New,
     /// Asked at this wake-up, not answered yet.
     Asked(u64),
     /// Held (its state in `door/h/<id>`).
@@ -54,6 +56,7 @@ const WANTED: &[u8] = b"door/wanted";
 const ASKED: &[u8] = b"door/asked";
 const HELD_BLOCKS: &[u8] = b"door/blocks";
 const SPENT: &[u8] = b"door/spent";
+const GONE: &[u8] = b"door/gone";
 
 fn key(p: &[u8], id: &[u8; 32]) -> Vec<u8> {
     [p, &id[..]].concat()
@@ -81,6 +84,20 @@ fn spend<H: Host>(h: &mut H, n: u32) {
     h.set_secret(SPENT, &bincode::serialize(&(w, now)).expect("spend encodes"));
 }
 
+/// CONTENT-ADDRESSED ids (tree blocks, file pieces) — never subscribed: said by the round that asks for them, before it
+/// asks.
+pub fn content_addressed<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
+    for id in ids {
+        if entry(h, id).is_none() {
+            put_entry(h, id, Some(Entry { s: S::New, follows: false, subscribed: false, misses: 0 }));
+        }
+    }
+}
+/// The backoff's wait after `misses` answers NOT THERE in a row: 1, 2, 4, then every `AGAIN_MAX` wake-ups.
+fn again_after(misses: u32) -> u64 {
+    (1u64 << misses.saturating_sub(1).min(3)).min(AGAIN_MAX)
+}
+
 /// The held state of `id`, if the door holds it.
 pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
     entry(h, id).filter(|e| e.s == S::Held).and_then(|_| h.get_secret(&key(H, id)))
@@ -101,6 +118,8 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             continue;
         };
         let e = entry(h, &id);
+        // (Content-addressed — its round said so — is never subscribed, whatever it asked.)
+        let subscribe = subscribe && e.is_none_or(|e| e.follows);
         match e.map(|e| e.s) {
             // HELD: answered here while it is current — a contract that can change only once its subscription is taken.
             Some(S::Held) if !subscribe || e.is_some_and(|e| e.subscribed) => {
@@ -110,7 +129,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             // ASKED: its answer is on its way (every round sees it).
             Some(S::Asked(_)) => continue,
             // NOT THERE (content-addressed), not due again yet: answered here.
-            Some(S::Gone { at }) if !subscribe && w < at + (1u64 << e.map_or(1, |e| e.misses).saturating_sub(1).min(3)).min(AGAIN_MAX) => {
+            Some(S::Gone { at }) if !subscribe && w < at + again_after(e.map_or(1, |e| e.misses)) => {
                 here.push(Reply::Got { id, state: None });
                 continue;
             }
@@ -147,6 +166,11 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
         Some(st) => {
             h.set_secret(&key(H, id), st);
             put_entry(h, id, Some(Entry { s: S::Held, misses: 0, ..e }));
+            let mut gone: Vec<[u8; 32]> = list(h, GONE);
+            if gone.contains(id) {
+                gone.retain(|x| x != id);
+                put_list(h, GONE, &gone);
+            }
             if !e.follows {
                 let mut b: Vec<[u8; 32]> = list(h, HELD_BLOCKS);
                 b.retain(|x| x != id);
@@ -164,7 +188,14 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
             h.set_secret(&key(H, id), &[]);
             put_entry(h, id, None);
         }
-        None => put_entry(h, id, Some(Entry { s: S::Gone { at: w }, misses: e.misses + 1, ..e })),
+        None => {
+            put_entry(h, id, Some(Entry { s: S::Gone { at: w }, misses: e.misses + 1, ..e }));
+            let mut gone: Vec<[u8; 32]> = list(h, GONE);
+            if !gone.contains(id) {
+                gone.push(*id);
+                put_list(h, GONE, &gone);
+            }
+        }
     }
     true
 }
@@ -184,8 +215,13 @@ pub fn notified<H: Host>(h: &mut H, id: &[u8; 32], state: &[u8]) {
     }
 }
 
-/// A WAKE-UP: a new budget — the WANTED reads asked (within it), an ask that never came back let go.
-pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
+/// A WAKE-UP: a new budget — the WANTED reads asked (within it), an ask that never came back let go; and the
+/// content-addressed reads NOT THERE whose backoff is due now (`due`: the rounds that wanted them begin again).
+pub struct Woke {
+    pub io: Vec<Io>,
+    pub due: Vec<[u8; 32]>,
+}
+pub fn woke<H: Host>(h: &mut H) -> Woke {
     let w = identity::upkeep_wakeups(h);
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
     asked.retain(|id| match entry(h, id).map(|e| e.s) {
@@ -199,8 +235,12 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     put_list(h, ASKED, &asked);
     let wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
     put_list::<H, ([u8; 32], bool)>(h, WANTED, &[]);
-    let (out, _) = issue(h, wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).collect());
-    out
+    let (io, _) = issue(h, wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).collect());
+    let due = list::<H, [u8; 32]>(h, GONE)
+        .into_iter()
+        .filter(|id| matches!(entry(h, id), Some(Entry { s: S::Gone { at }, misses, .. }) if w == at + again_after(misses)))
+        .collect();
+    Woke { io, due }
 }
 
 #[cfg(test)]
@@ -252,6 +292,23 @@ mod tests {
         assert_eq!(&gaps[1..7], &[1, 2, 4, 8, 8, 8]);
     }
 
+    /// A content-addressed id (said by its round) is never SUBSCRIBED; NOT THERE, the wake-up its backoff is due names it
+    /// (its round begins again) — once, at that wake-up.
+    #[test]
+    fn a_content_addressed_read_is_not_followed_and_its_due_wake_up_names_it() {
+        let mut h = Map::default();
+        content_addressed(&mut h, &[[7; 32]]);
+        assert_eq!(issue(&mut h, vec![get(7, true)]).0, vec![get(7, false)], "never subscribed");
+        assert!(got(&mut h, &[7; 32], None));
+        let due: Vec<u64> = (1..20u64).filter(|w| { wake(&mut h, *w); let d = woke(&mut h).due; if !d.is_empty() { issue(&mut h, vec![get(7, true)]); got(&mut h, &[7; 32], None); } !d.is_empty() }).collect();
+        assert_eq!(&due[..4], &[1, 3, 7, 15], "1, 2, 4, then 8 wake-ups apart");
+        wake(&mut h, 20);
+        issue(&mut h, vec![get(7, true)]);
+        assert!(got(&mut h, &[7; 32], Some(b"b")));
+        wake(&mut h, 23);
+        assert!(woke(&mut h).due.is_empty(), "held: never due again");
+    }
+
     /// A CONTRACT not there is not remembered: asked again (its round asks only when its listing moved).
     #[test]
     fn a_contract_not_there_goes_out_again() {
@@ -272,10 +329,10 @@ mod tests {
         assert_eq!(out.len() as u32, BUDGET / 2, "a GET and its SUBSCRIBE are two");
         assert_eq!(spent(&h), BUDGET);
         wake(&mut h, 2);
-        let again = woke(&mut h);
+        let again = woke(&mut h).io;
         assert_eq!(again.len() as u32, BUDGET / 2, "the next wake-up asks the wanted");
         wake(&mut h, 3);
-        assert_eq!(woke(&mut h).len(), 200 - 2 * (BUDGET as usize / 2));
+        assert_eq!(woke(&mut h).io.len(), 200 - 2 * (BUDGET as usize / 2));
     }
 
     /// An ask that never comes back is let go after LOST wake-ups (asked again when wanted).

@@ -222,7 +222,7 @@ impl Reading {
             card_trees: Vec::new(),
             absent: Vec::new(),
         };
-        (r, vec![Io::Get { id: bag, subscribe: false }])
+        (r, vec![Io::Get { id: bag, subscribe: true }])
     }
 
     /// A read of `tables` whose WRITERS are the DEVICES of the group's `members` (DIDs) — a page writes a space under
@@ -234,10 +234,10 @@ impl Reading {
         for did in members {
             let id = crate::upkeep::id_of(&c.idlog_hash, did);
             r.resolving.push((*did, None, id, None));
-            io.push(Io::Get { id, subscribe: false });
+            io.push(Io::Get { id, subscribe: true });
         }
         if members.is_empty() {
-            io.push(Io::Get { id: r.bag.expect("set"), subscribe: false });
+            io.push(Io::Get { id: r.bag.expect("set"), subscribe: true });
         }
         (r, io)
     }
@@ -251,7 +251,7 @@ impl Reading {
         for did in dids {
             let id = crate::upkeep::id_of(&c.idlog_hash, did);
             self.resolving.push((*did, None, id, None));
-            io.push(Io::Get { id, subscribe: false });
+            io.push(Io::Get { id, subscribe: true });
         }
         io
     }
@@ -277,7 +277,7 @@ impl Reading {
             let log = craftworks_idlog_contract::read(&did, &st).expect("checked");
             let card = data::Open::new(c.tail, &log.head().data, "card").id_bytes();
             self.resolving[at] = (did, Some(st), card, None);
-            return vec![Io::Get { id: card, subscribe: false }];
+            return vec![Io::Get { id: card, subscribe: true }];
         };
         let log = craftworks_idlog_contract::read(&did, &log_state).expect("checked when got");
         let dev = crate::upkeep::id_of(&c.devices_hash, &craftworks_devices_contract::params(&did, &c.idlog_hash));
@@ -361,7 +361,7 @@ impl Reading {
                 let step = craftworks_account::devices_step(&did, Some(&log), card_read.then_some((creds.as_slice(), marked)), None);
                 if step == craftworks_account::DevicesStep::ReadDevices {
                     self.resolving[at] = (did, Some(log_state), dev, Some((creds, card_read, marked)));
-                    return vec![Io::Get { id: dev, subscribe: false }];
+                    return vec![Io::Get { id: dev, subscribe: true }];
                 }
                 step
             }
@@ -384,7 +384,7 @@ impl Reading {
             return Vec::new();
         }
         if self.resolving.is_empty() {
-            vec![Io::Get { id: self.bag.expect("set"), subscribe: false }]
+            vec![Io::Get { id: self.bag.expect("set"), subscribe: true }]
         } else {
             Vec::new()
         }
@@ -551,7 +551,7 @@ impl Reading {
             return Vec::new();
         }
         self.waiting.push((id, i, None));
-        vec![Io::Get { id, subscribe: false }]
+        vec![Io::Get { id, subscribe: true }]
     }
 
     /// An ANSWER: the bag (its writers' catalogs asked), a tail (read on), or a block (read on).

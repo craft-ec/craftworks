@@ -278,7 +278,10 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     let Some(ch) = ch else { return Err("the account's channel is not there".into()) };
     let rows = match open_rows(r, &c, &mut o, &ch)? {
         Ok(rows) => rows,
-        Err(want) => return Ok((Vec::new(), want, None)),
+        Err(want) => {
+            crate::door::content_addressed(h, &want);
+            return Ok((Vec::new(), want, None));
+        }
     };
     let text = |k: &[u8]| String::from_utf8(k.to_vec()).ok();
 
@@ -330,7 +333,10 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
             Some(st2) => {
                 let rows2 = match open_rows(r, &c, &mut o2, &st2)? {
                     Ok(rows) => rows,
-                    Err(want) => return Ok((Vec::new(), want, None)),
+                    Err(want) => {
+                        crate::door::content_addressed(h, &want);
+                        return Ok((Vec::new(), want, None));
+                    }
                 };
                 let ops2: Vec<Vec<u8>> = rows2
                     .iter()
