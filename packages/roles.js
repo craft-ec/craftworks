@@ -260,17 +260,6 @@ export async function start(ctx) {
       replay();
     }
     if (out) pubDeparted.onChange(() => ctx.background("roles: authors", authors()));
-    // (A WRITER LISTED LATER — a new admin's first public act: read from then on, never only those of the first read.)
-    if (out)
-      index.onChange(() =>
-        ctx.background("roles: act writers again", index.pointers(ACTS).then(async ps => {
-          const add = writersOf(ps).filter(w => !actWriters.includes(w));
-          if (!add.length) return;
-          actWriters.push(...add);
-          await pubDeparted.add(add);
-          await authors();
-        })),
-      );
     if (out) {
       await widen();
       group = [...roster].map(did => ({ did }));
