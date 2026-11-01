@@ -141,20 +141,25 @@ export async function start(ctx) {
       { complete },
     );
   }
-  // ONE SPACE of this person's, by id — and "not one of theirs" (null) only once their list is COMPLETE: while a device's
-  // list is still being read (a recovery: its keys just arrived), it waits for the list to change, up to `wait` ms
-  // (10-13: a recovered device's space Home said "Not listed" while the other device's list was still arriving).
+  // ONE SPACE of this person's, by id — and "not one of theirs" (null) only once their list is COMPLETE (R2): while a
+  // device's list is still being read (a recovery: its keys just arrived), it waits for the list to CHANGE, `wait` ms at
+  // most — then, still incomplete, it is STILL ARRIVING (`not-yet`), never "not one of theirs" (10-13: a recovered
+  // device's space Home said "Not listed" while the other device's list was still arriving).
   async function find(id, { wait = 60000 } = {}) {
-    const t0 = Date.now();
+    const end = Date.now() + wait;
+    const t = await (await ctx.require("storage")).table(SPACES);
     for (;;) {
       const l = await mine();
       const sp = l.find(s => s.id === id);
-      if (sp || l.complete || Date.now() - t0 >= wait) return sp ?? null;
-      const t = await (await ctx.require("storage")).table(SPACES);
-      await new Promise(r => {
-        const timer = setTimeout(r, Math.min(5000, wait));
-        t.onChange(() => (clearTimeout(timer), r()));
+      if (sp || l.complete) return sp ?? null;
+      const left = end - Date.now();
+      if (left <= 0) throw new Fault("not-yet", "still arriving", { message: "this person's spaces are still arriving" });
+      // (A wait for the list's change — bounded, never a re-read on a clock.)
+      const moved = await new Promise(r => {
+        const timer = setTimeout(() => r(false), left);
+        t.onChange(() => (clearTimeout(timer), r(true)));
       });
+      if (!moved) throw new Fault("not-yet", "still arriving", { message: "this person's spaces are still arriving" });
     }
   }
 

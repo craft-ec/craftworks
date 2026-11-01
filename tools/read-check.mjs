@@ -60,12 +60,7 @@ const CLOCK_HOMES = {
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
 const CLOCK_NOT_YET = {
-    "items.js": 2, // a find polled 15 s (A4)
-  "storage.js": 2, // an undecided tail not read again within a minute; a forked step polled FORK_WAIT (A4)
-  "app-settings.js": 2, // acts polled 30 s for whole (A4)
-  "space.js": 1, // a made space polled until a wait (A4)
-  "roles.js": 2, // relearn retried by its own backoff for 10 min (A3)
-  "apphost.js": 1, // a click unlocks writes for 2 min (E2)
+    "apphost.js": 1, // a click unlocks writes for 2 min (E2)
 };
 // A READ's OWN TIMER, by name: `card_due` (a card's re-read by clock, A1) — page and node.
 const NAMED = [[/\bcard_due\(/g, {}, "a card read again by a clock (`card_due`): the door follows it (R6)"]];

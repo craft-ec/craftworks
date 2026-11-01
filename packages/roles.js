@@ -262,8 +262,9 @@ export async function start(ctx) {
     const changed = [];
     // A MEMBER's group learned AGAIN (owner 10-07: a fresh load opened a space before its group had caught up — 0
     // members, no apps, no channels, until a reload, and a reload raced the same way): on every change of its acts and
-    // every key handed over, and — while it still has no members — every few seconds (3 s, doubling, to a minute, for
-    // ten minutes). A changed group: the acts replayed (their writers known now) and everyone told.
+    // every key handed over, and — while it still has no members — on every change the door pushes (`craftworks:data`:
+    // what it reads arrived), never on a clock (R5). A changed group: the acts replayed (their writers known now) and
+    // everyone told.
     const sig = () => `${group.map(m => m.did).sort().join(",")}|${[...writers.keys()].sort().join(",")}`;
     let relearning = null;
     const relearn = () =>
@@ -282,10 +283,7 @@ export async function start(ctx) {
       })());
     if (!out) {
       addEventListener("craftworks:keys", () => ctx.background("roles: relearn", relearn()));
-      let wait = 3000;
-      const until = Date.now() + 600000;
-      const again = () => !group.length && Date.now() < until && setTimeout(() => relearn().finally(again), (wait = Math.min(wait * 2, 60000)));
-      if (!group.length) setTimeout(() => relearn().finally(again), wait);
+      addEventListener("craftworks:data", () => !group.length && ctx.background("roles: relearn", relearn()));
     }
     t.onChange(() => {
       replay();

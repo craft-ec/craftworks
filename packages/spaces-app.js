@@ -69,7 +69,13 @@ export async function mount(ctx, el) {
   // page (`server-settings`: overview, capabilities and their rules, members and roles, invites, the moderation log);
   // for a space this person is not in, what joining needs: what it says it is, how many are in it, Join or Request.
   async function one(id, tab, focus) {
-    const sp = await space.find(id);
+    // (Their list still arriving: said — never "Not listed" from a list not read whole, R2.)
+    const sp = await space.find.strict(id).catch(e => {
+      if (e?.kind !== "not-yet") throw e;
+      root.replaceChildren(h("p", { className: "said", textContent: "Your spaces are still arriving…" }));
+      return undefined;
+    });
+    if (sp === undefined) return;
     if (!sp || sp.kind !== "server") return outside(id);
     const host = h("div", { className: "cw-fill" });
     root.replaceChildren(h("p", {}, h("a", { href: "#/spaces", textContent: "← Your spaces" })), host);

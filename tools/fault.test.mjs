@@ -70,6 +70,17 @@ test("never-reported kinds stay out of the reports; met reports by kind", () => 
   assert.equal(reports.length, 1);
 });
 
+test("a failure attempt reported is not reported again where its caller meets it", async () => {
+  reports.length = 0;
+  const bug = await F.attempt("x", "a bug", async () => {
+    throw new Error("boom");
+  }).catch(e => e);
+  assert.equal(reports.length, 1, "attempt reports it");
+  F.met("caller", bug);
+  F.met("page", bug);
+  assert.equal(reports.length, 1, "met after: not again");
+});
+
 test("one failure met in many places is reported once", () => {
   reports.length = 0;
   const e = new Error("tables: its tree is sealed");

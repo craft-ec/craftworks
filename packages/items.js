@@ -810,18 +810,19 @@ export async function start(ctx) {
       // ONE item: through the one read (`roomItems`) — what its room holds at once, its place read from the item's own
       // time on (it, its votes and comments; never the place whole).
       const at = /^t([0-9a-z]{9})/.exec(idOf(ref)) ? parseInt(idOf(ref).slice(1, 10), 36) : 0;
-      const find = async () => (await roomItems(sp, [...TOP], at, { outside: !!outside })).find(x => x.ref === ref) ?? null;
-      const it = await find();
+      const read = () => roomItems(sp, [...TOP], at, { outside: !!outside });
+      const it = (await read()).find(x => x.ref === ref);
       if (it) return it;
       // NOT FOUND YET is not "not there" (R4: nothing from a short read): its room's writers each tried once
       // (`settled` — a writer's feed is found as its space is read: 10-20, a shared document opened at once read as
-      // gone), then looked for again until it shows or 15 s have passed — then "not there".
+      // gone), then read again; its room still arriving, it is STILL ARRIVING (the one read state — the view says so
+      // and draws again as the room moves), never "not there" on a clock.
       const r = await (outside ? outsideRoom(sp) : boardRoom(sp));
       await r.settled;
-      for (const end = Date.now() + 15000; Date.now() < end; await new Promise(x => setTimeout(x, 1000))) {
-        const got = await find();
-        if (got) return got;
-      }
+      const again = await read();
+      const got = again.find(x => x.ref === ref);
+      if (got) return got;
+      if (again.state?.s === "unknown") throw new Fault("not-yet", "still arriving", { message: "the item's room is still arriving" });
       return null;
     }
     // One of THIS person's own: their private items read first (a private note, a post "only you" is among them).

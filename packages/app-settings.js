@@ -204,10 +204,9 @@ export async function start(ctx) {
   // capabilities' rules in the Spaces app.
   // ITS ACTS READ WHOLE before a setting is shown (R4: nothing drawn from a short read — 10-22: a public space's
   // Settings showed every default, "Private — members only" and "Join: Default: Members", its 56 acts still arriving).
-  // Waited for (30 s at most); still arriving then: said, its Save held, and drawn again the moment they are whole.
+  // Still arriving: said, its Save held, and drawn again the moment they are whole (`onChange`) — no wait on a clock (R5).
   async function whole(r, draw) {
     await r.settled;
-    for (const end = Date.now() + 30000; !r.whole() && Date.now() < end; ) await new Promise(t => setTimeout(t, 500));
     const box = h("div", { style: "display:contents" });
     const fill = async () => {
       const el = await draw();

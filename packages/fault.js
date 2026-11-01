@@ -93,7 +93,9 @@ export async function start(ctx) {
           await new Promise(r => setTimeout(r, p.wait?.(n) ?? 0));
           continue;
         }
-        if (p.report !== "never") report(source, Object.assign(f, { d: { ...f.d, tries: n + 1, doing: what } }));
+        // (Reported HERE, once: marked, so whoever meets it after — its caller, the page — does not report it again.)
+        if (p.report !== "never" && !f[REPORTED]) report(source, Object.assign(f, { d: { ...f.d, tries: n + 1, doing: what } }));
+        f[REPORTED] = true;
         throw f;
       }
     }

@@ -59,7 +59,10 @@ const roles = {
 };
 // (A fake capability's reads, read strictly the same: `.strict` as the loader's `ctx.total` gives.)
 const strictly = caps => (Object.values(caps).forEach(c => c && typeof c === "object" && Object.values(c).forEach(f => typeof f === "function" && (f.strict ??= f))), caps);
-const ctx = { log: () => {}, failed: () => {}, total: (w, empty, read) => Object.assign((...a) => Promise.resolve().then(() => read(...a)).catch(() => empty()), { strict: (...a) => Promise.resolve().then(() => read(...a)) }), background: (w, p) => Promise.resolve(p).catch(() => {}), optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)), say: e => String(e?.message ?? e), require: async name => strictly({ items, space, roles })[name] };
+// (Who sees a new page by default — `audience.initialFor`, an input here: a space's members. Missing from this stub since
+// 10-21, the test failed at its first create and nobody saw — 11-01.)
+const audience = { initialFor: async (_kind, sp) => (sp ? "members" : "private") };
+const ctx = { log: () => {}, failed: () => {}, total: (w, empty, read) => Object.assign((...a) => Promise.resolve().then(() => read(...a)).catch(() => empty()), { strict: (...a) => Promise.resolve().then(() => read(...a)) }), background: (w, p) => Promise.resolve(p).catch(() => {}), optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)), say: e => String(e?.message ?? e), require: async name => strictly({ items, space, roles, audience })[name] };
 const S = await W.start(ctx);
 const as = who => (me = `did:craftec:${who}`);
 const spaceAt = { who: "space", space: SP };

@@ -20,7 +20,8 @@ const HISTORY = { days: 7, roots: 200 };
 const retention = new Map(); // space id → days
 const daysFor = sp => Math.min(HISTORY.days, retention.get(sp?.id ?? sp) ?? HISTORY.days);
 export async function start(ctx) {
-  const { Fault } = await ctx.require("fault");
+  const fault = await ctx.require("fault");
+  const { Fault } = fault;
   const auth = await ctx.require("auth");
   // What a space is: its keys and its own tables' names (the account, here).
   const space = await ctx.require("space");
@@ -518,14 +519,17 @@ export async function start(ctx) {
     let stopAbsent = null; // ABSENT and followed: the door asks again until it appears
     let st = { s: "unknown" }; // the read state (FOUNDATION.md §2)
     let deciding = null; // the second, long read of an undecided tail (shared)
-    let longReadAt = 0; // when the last long read ended still undecided (not tried again within a minute)
+    // (UNDECIDED, QUIET: the last long read ended still undecided and nothing of this tail moved since — not read again until it
+    // does; never a minute on a clock, R5.)
+    let undecidedQuiet = false;
+    changed.push(() => (undecidedQuiet = false));
     async function decide() {
       await t.answer();
       if (st.s !== "unknown") return st;
-      if (Date.now() - longReadAt < 60000) return st;
+      if (undecidedQuiet) return st;
       deciding ??= read(WAIT.answer)
         .catch(e => ctx.failed("table not decided", e, `${app}: ${e?.message ?? e}`))
-        .finally(() => ((deciding = null), st.s === "unknown" && (longReadAt = Date.now())));
+        .finally(() => ((deciding = null), st.s === "unknown" && (undecidedQuiet = true)));
       await deciding;
       return st;
     }
@@ -689,31 +693,35 @@ export async function start(ctx) {
     // two fx pages writing one table lost 7 of 97 writes — one try again was all a write had.)
     async function signed(prepare, doing) {
       let past = null;
-      for (let attempt = 0; ; attempt++) {
+      // (Tried again by the one table — `fault.attempt`, its per-call policy: a write that forked, 16 times more, a
+      // moment apart, spread so two pages do not collide again.)
+      const FORKED = { transient: { tries: 17, wait: n => 50 + Math.random() * 250 * Math.min(n + 1, 4) } };
+      return fault.attempt("storage", `${app}: ${doing}`, async () => {
         let p = await prepare();
         if (past != null) p = core.tail_skip(id, past) ?? p;
         try {
           return void (await step(p, doing));
         } catch (e) {
-          if (e.forkedAt == null || attempt >= 16) throw e;
-          // NOT YET SEEN is not NEVER LANDED: the other page's step is on its way to this node. Read again until it
-          // arrives (10-15: going past at once wrote this page's whole state over steps that had landed — two fx pages
-          // writing one table lost 41 of 97 rows, silently).
-          const t0 = Date.now();
-          for (let wait = 250; core.tail_next(id) <= e.forkedAt && Date.now() - t0 < FORK_WAIT; wait = Math.min(wait * 2, 4000)) {
-            await new Promise(r => setTimeout(r, wait));
-            await read(undefined, { again: true });
-          }
-          if (core.tail_next(id) > e.forkedAt) {
-            await new Promise(r => setTimeout(r, 50 + Math.random() * 250 * Math.min(attempt + 1, 4)));
-            continue;
-          }
+          if (e.forkedAt == null) throw e;
+          // NOT YET SEEN is not NEVER LANDED: the other page's step is on its way to this node — WAITED FOR (the tail is
+          // followed: its arrival is a change here), FORK_WAIT at most (10-15: going past at once wrote this page's whole
+          // state over steps that had landed — two fx pages writing one table lost 41 of 97 rows, silently).
+          if (core.tail_next(id) <= e.forkedAt) await arrived(e.forkedAt);
+          if (core.tail_next(id) > e.forkedAt) throw new Fault("transient", `${app}: ${doing}`, { message: `${app}: another page's step arrived: written again on it` });
           if (past != null) throw e;
           if (!answered) throw new Error(`${app}: your node has written this further than it can read back right now — try again in a minute`);
           ctx.log("write", { what: `${app}: the identity signed through step ${e.forkedAt}, the network holds step ${core.tail_next(id) - 1} and nothing past it arrived in ${FORK_WAIT / 1000} s: written past it` });
           past = e.forkedAt;
+          throw new Fault("transient", `${app}: ${doing}`, { message: `${app}: written past step ${past}` });
         }
-      }
+      }, { policy: FORKED });
+    }
+    // The tail moved past `step` — or FORK_WAIT passed (a wait for its change, bounded; never a re-read on a clock).
+    function arrived(step) {
+      return new Promise(r => {
+        const timer = setTimeout(() => (off(), r(false)), FORK_WAIT);
+        const off = t.onChange(() => core.tail_next(id) > step && (clearTimeout(timer), off(), r(true)));
+      });
     }
 
     // ROWS UNDER AN EPOCH WHOSE KEY IS NOT HERE (`unkeyed`: read as absent — right for reading another's history,

@@ -30,8 +30,6 @@ const SLEEP_HOMES = {
   "loader.js": 1, // the busy mark's cap (the machinery)
 };
 const SLEEP_NOT_YET = {
-  "storage.js": 2, // a forked step polled; a jittered retry (A4)
-  "app-settings.js": 1, "items.js": 1, // polled until a deadline (A4)
   "statement.js": 2, // the statement's publish loop: a lifecycle job (§7.4)
 };
 for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
