@@ -153,7 +153,8 @@ mod entry {
         let h8 = |b: &[u8; 32]| b[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
         let mut lines = vec![format!("in {inbound}")];
         lines.extend(io.iter().map(|x| match x {
-            Io::Get { id, subscribe } => format!("out GET {}{}", h8(id), if *subscribe { " +sub" } else { "" }),
+            // (What a round ASKED — the door answers some from its copies: what went OUT is the `door:` line after.)
+            Io::Get { id, subscribe } => format!("ask GET {}{}", h8(id), if *subscribe { " +sub" } else { "" }),
             Io::Put { code, params, state } => format!("out PUT {code:?} params {}B state {}B", params.len(), state.len()),
             Io::Update { id, delta } => format!("out UPDATE {} {}B", h8(id), delta.len()),
         }));
@@ -183,6 +184,14 @@ mod entry {
         let mut io = io;
         for _ in 0..PUMPS {
             let (net, here) = crate::door::issue(c, io);
+            // (WHAT WENT OUT, and what the door answered from its copies — 11-01: the asks alone were traced, a read
+            // answered here looked like a GET to the network.)
+            let h8 = |b: &[u8; 32]| b[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
+            let gets: Vec<String> = net.iter().filter_map(|x| if let crate::upkeep::Io::Get { id, subscribe } = x { Some(format!("{}{}", h8(id), if *subscribe { "+sub" } else { "" })) } else { None }).collect();
+            let held: Vec<String> = here.iter().filter_map(|r| if let crate::upkeep::Reply::Got { id, state } = r { Some(format!("{}{}", h8(id), if state.is_some() { "" } else { "(not there)" })) } else { None }).collect();
+            if !gets.is_empty() || !held.is_empty() {
+                identity::upkeep_trace(c, &[format!("door: out GET [{}]; from its copies [{}]", gets.join(" "), held.join(" "))]);
+            }
             out.extend(send(c, net));
             if here.is_empty() {
                 return out;
