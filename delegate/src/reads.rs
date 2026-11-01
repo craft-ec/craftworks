@@ -112,7 +112,9 @@ pub fn go<H: Host>(h: &mut H, name: &[u8], mut r: Round, out: Vec<Io>, want: Vec
     }
     r.waiting.extend(ask.iter().copied());
     save(h, name, Some(&r));
-    out.into_iter().chain(ask.into_iter().map(|id| Io::Get { id, subscribe: true })).collect()
+    // (FOLLOWED BY INTENT — `door::follows`: a dormant member's contracts are read, not followed.)
+    let subscribe = crate::door::follows(h, &r.member);
+    out.into_iter().chain(ask.into_iter().map(|id| Io::Get { id, subscribe })).collect()
 }
 
 #[cfg(test)]

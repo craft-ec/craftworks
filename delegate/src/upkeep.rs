@@ -258,7 +258,16 @@ fn keep_absent<H: Host>(h: &mut H, space: &[u8; 32], absent: &[([u8; 32], [u8; 3
 }
 /// A space's read of its members' tables (`Reading::of_members`), what it found absent before remembered.
 pub(crate) fn members_read<H: Host>(h: &H, member: &[u8; 32], c: &crate::table::Codes, space: [u8; 32], epochs: std::collections::BTreeMap<u64, [u8; 32]>, dids: &[[u8; 32]], tables: &[&str]) -> (Reading, Vec<Io>) {
-    let (mut reading, io) = Reading::of_members(c, space, epochs, dids, tables);
+    let (mut reading, mut io) = Reading::of_members(c, space, epochs, dids, tables);
+    // (FOLLOWED BY INTENT — `door::follows`: a dormant member's contracts are read, not followed.)
+    reading.follow = crate::door::follows(h, member);
+    if !reading.follow {
+        for x in io.iter_mut() {
+            if let Io::Get { subscribe, .. } = x {
+                *subscribe = false;
+            }
+        }
+    }
     reading.absent = absent_of(h, &space);
     // (The generation written with: the identity's writing mark — never the newest one held.)
     reading.writing = identity::latest_epoch(h, member, space);

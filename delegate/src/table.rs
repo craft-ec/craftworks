@@ -72,6 +72,10 @@ struct Job {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reading {
     space: [u8; 32],
+    /// FOLLOWED (FOUNDATION §3 R7, by intent: `door::follows`): its contracts that can change are got subscribed; a
+    /// dormant member's are read, not followed.
+    #[serde(default = "yes")]
+    pub follow: bool,
     /// The epoch secrets this member holds of the space (every table's epoch keys come from them).
     epochs: BTreeMap<u64, [u8; 32]>,
     /// THE ONE WRITTEN WITH (the identity's writing mark: a clean tree's current generation — FOUNDATION "WHO RECEIVES
@@ -139,6 +143,10 @@ fn listing_hash(state: Option<&[u8]>) -> [u8; 32] {
 
 
 /// A space's table's full name: `x<first 12 hex of its id>-<name>` (`space.tableOf`).
+fn yes() -> bool {
+    true
+}
+
 pub fn table_name(space: &[u8; 32], name: &str) -> String {
     format!("x{}-{name}", &hex(space)[..12])
 }
@@ -201,6 +209,7 @@ impl Reading {
         let bag = crate::upkeep::id_of(&c.bag_hash, &sealed_bag_address(&space, "writers"));
         let r = Reading {
             space,
+            follow: true,
             epochs,
             writing: None,
             writers,
@@ -234,10 +243,10 @@ impl Reading {
         for did in members {
             let id = crate::upkeep::id_of(&c.idlog_hash, did);
             r.resolving.push((*did, None, id, None));
-            io.push(Io::Get { id, subscribe: true });
+            io.push(Io::Get { id, subscribe: r.follow });
         }
         if members.is_empty() {
-            io.push(Io::Get { id: r.bag.expect("set"), subscribe: true });
+            io.push(Io::Get { id: r.bag.expect("set"), subscribe: r.follow });
         }
         (r, io)
     }
@@ -251,7 +260,7 @@ impl Reading {
         for did in dids {
             let id = crate::upkeep::id_of(&c.idlog_hash, did);
             self.resolving.push((*did, None, id, None));
-            io.push(Io::Get { id, subscribe: true });
+            io.push(Io::Get { id, subscribe: self.follow });
         }
         io
     }
@@ -277,7 +286,7 @@ impl Reading {
             let log = craftworks_idlog_contract::read(&did, &st).expect("checked");
             let card = data::Open::new(c.tail, &log.head().data, "card").id_bytes();
             self.resolving[at] = (did, Some(st), card, None);
-            return vec![Io::Get { id: card, subscribe: true }];
+            return vec![Io::Get { id: card, subscribe: self.follow }];
         };
         let log = craftworks_idlog_contract::read(&did, &log_state).expect("checked when got");
         let dev = crate::upkeep::id_of(&c.devices_hash, &craftworks_devices_contract::params(&did, &c.idlog_hash));
@@ -361,7 +370,7 @@ impl Reading {
                 let step = craftworks_account::devices_step(&did, Some(&log), card_read.then_some((creds.as_slice(), marked)), None);
                 if step == craftworks_account::DevicesStep::ReadDevices {
                     self.resolving[at] = (did, Some(log_state), dev, Some((creds, card_read, marked)));
-                    return vec![Io::Get { id: dev, subscribe: true }];
+                    return vec![Io::Get { id: dev, subscribe: self.follow }];
                 }
                 step
             }
@@ -384,7 +393,7 @@ impl Reading {
             return Vec::new();
         }
         if self.resolving.is_empty() {
-            vec![Io::Get { id: self.bag.expect("set"), subscribe: true }]
+            vec![Io::Get { id: self.bag.expect("set"), subscribe: self.follow }]
         } else {
             Vec::new()
         }
@@ -551,7 +560,7 @@ impl Reading {
             return Vec::new();
         }
         self.waiting.push((id, i, None));
-        vec![Io::Get { id, subscribe: true }]
+        vec![Io::Get { id, subscribe: self.follow }]
     }
 
     /// An ANSWER: the bag (its writers' catalogs asked), a tail (read on), or a block (read on).

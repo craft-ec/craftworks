@@ -84,6 +84,17 @@ fn spend<H: Host>(h: &mut H, n: u32) {
     h.set_secret(SPENT, &bincode::serialize(&(w, now)).expect("spend encodes"));
 }
 
+/// FOLLOWED BY INTENT (FOUNDATION §3 R7): a member whose page used this node within `ACTIVE` wake-ups (handed its
+/// mandate over: `upkeep_since_tick`), among the `FOLLOWED_MAX` most recent — their contracts are subscribed; a dormant
+/// member's are read, not followed (a delegate holds at most 256 subscriptions: 16 members, 16 each).
+pub const ACTIVE: u64 = 30 * 24 * 60;
+pub const FOLLOWED_MAX: usize = 16;
+pub fn follows<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    let mut recent: Vec<(u64, [u8; 32])> = identity::upkeep_members(h).into_iter().map(|m| (identity::upkeep_since_tick(h, &m), m)).filter(|(since, _)| *since <= ACTIVE).collect();
+    recent.sort();
+    recent.iter().take(FOLLOWED_MAX).any(|(_, m)| m == member)
+}
+
 /// CONTENT-ADDRESSED ids (tree blocks, file pieces) — never subscribed: said by the round that asks for them, before it
 /// asks.
 pub fn content_addressed<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
@@ -343,6 +354,24 @@ mod tests {
         wake(&mut h, LOST);
         woke(&mut h);
         assert_eq!(issue(&mut h, vec![get(4, false)]).0, vec![get(4, false)]);
+    }
+
+    /// FOLLOWED BY INTENT: the most recent members within ACTIVE, at most FOLLOWED_MAX; one whose page has not used the
+    /// node for longer is not followed.
+    #[test]
+    fn the_most_recent_members_are_followed() {
+        let mut h = Map::default();
+        let m = |i: u8| [i; 32];
+        for i in 0..20u8 {
+            wake(&mut h, u64::from(i));
+            identity::upkeep_set_mandate(&mut h, &m(i), "did", &[]);
+            identity::upkeep_set_tick(&mut h, &m(i));
+        }
+        wake(&mut h, 20);
+        let followed: Vec<u8> = (0..20u8).filter(|i| follows(&h, &m(*i))).collect();
+        assert_eq!(followed, (4..20).collect::<Vec<u8>>(), "the 16 most recent");
+        wake(&mut h, 19 + ACTIVE + 1);
+        assert!(!follows(&h, &m(19)), "dormant past ACTIVE");
     }
 
     /// Writes pass through untouched; an answer the door did not ask is not its own.

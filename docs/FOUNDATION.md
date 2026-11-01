@@ -273,7 +273,7 @@ correlated request/response (an answer moves only the step that asked for it).
   an answer, not a refusal. (Before it, a block, a feed and a card refused were each taken as not there — the block's
   round stopped, the feed decided absent until its listing changed, the card held "no card" ten minutes.)
   FOLLOWED BY INTENT (as the page's, §2): a member is FOLLOWED while their page has used this node recently (its
-  session's handover, `ACTIVE`), the most recent first within the cap; a dormant member's contracts are not followed and
+  session's handover within `door::ACTIVE`, 30 days), the `FOLLOWED_MAX` (16) most recent — 16 subscriptions each of 256; a dormant member's contracts are not followed and
   cost nothing — their page's return (prompted, outside the budget) takes them up again.
 
 **Follow round** (`upkeep::Step`; events: the step's ANSWER — `Got` / `Put ok` / `Put refused` — a STRAY answer, a
