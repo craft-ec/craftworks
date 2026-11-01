@@ -65,7 +65,9 @@ const MACHINES = {
         create: {
           from: ["CONFIRMING_CHANNEL"],
           to: "CREATING",
-          guard: d => !!d.fresh || "only a registration credentials a new account's first device",
+          // (…and only on a channel ANSWERED ABSENT — R1, as the comment above says; 11-01 audit: the guard checked `fresh`
+          // alone, so a registration meeting a channel present or not decided made a second group.)
+          guard: d => (!d.fresh ? "only a registration credentials a new account's first device" : d.channel !== "absent" ? `the account's channel is ${d.channel ?? "not read"}, not absent: nothing is made over it` : true),
         },
         join: { from: ["WALKING"], to: "JOINING" },
         joined: { from: ["JOINING"], to: "MEMBER" },
@@ -85,15 +87,12 @@ const MACHINES = {
       // Steps that are routine (still kept in the journal): not each a health report.
       quiet: [], // (the steps' own: below)
       events: {
+        // (K8.6 — the space's BeeKEM tree: this device placed in it, or not; put out. MLS's ahead / behind / off-branch /
+        // stuck-own-commit gone with MLS, 11-01.)
         held: { from: "*", to: "HELD" },
-        // Ahead of the owner's announcement (it reads: HELD).
-        ahead: { from: "*", to: "HELD" },
-        behind: { from: "*", to: "BEHIND" },
-        "off-branch": { from: "*", to: "OFF_BRANCH" },
         "not-held": { from: "*", to: "NOT_HELD" },
         unreadable: { from: "*", to: "UNREADABLE" },
         removed: { from: "*", to: "REMOVED" },
-        "stuck-own-commit": { from: "*", to: "STUCK" },
         // THE STEPS (a thing done, nothing changed): the one list, page and node (`rules::steps`) — added below.
       },
     },

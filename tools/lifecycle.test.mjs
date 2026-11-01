@@ -64,7 +64,9 @@ test("only a registration credentials a new account's first device", () => {
   L.transition("account", "a", "login", { fresh: true });
   assert.throws(() => L.transition("account", "a", "walk", { fresh: true }), e => e.kind === "refused");
   assert.equal(L.state("account", "a").s, "CONFIRMING_CHANNEL", "a refused move leaves the state as it was");
-  L.transition("account", "a", "create", { fresh: true });
+  // (Only on a channel answered ABSENT — R1: present or not decided, nothing is made over it.)
+  for (const channel of ["present", "unknown", undefined]) assert.throws(() => L.transition("account", "a", "create", { fresh: true, channel }), e => e.kind === "refused", `a channel ${channel}`);
+  L.transition("account", "a", "create", { fresh: true, channel: "absent" });
   L.transition("account", "a", "made", {});
   assert.equal(L.state("account", "a").s, "MEMBER");
 });
@@ -119,9 +121,9 @@ test("become moves only on a change", async () => {
   healths.length = 0;
   L.become("group", "x", "held");
   L.become("group", "x", "held");
-  L.become("group", "x", "behind", { e: 2, oe: 3 });
+  L.become("group", "x", "not-held", {});
   await tick();
-  assert.deepEqual(healths.map(h => h.to), ["UNKNOWN>HELD", "HELD>BEHIND"]);
+  assert.deepEqual(healths.map(h => h.to), ["UNKNOWN>HELD", "HELD>NOT_HELD"]);
 });
 
 test("two ticks at once (a timer and now()) never move the job from a state they did not see", async () => {

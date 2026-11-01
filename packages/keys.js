@@ -321,7 +321,21 @@ export async function start(ctx) {
     const channel = await storage.table(CHANNEL);
     // The CHANNEL as the NETWORK has it (a words login: its escrows), read to a decision first — for a words login read
     // again for up to a minute while it still shows nothing.
-    const chState = (await channel.decided?.())?.s ?? "unknown";
+    let chState = (await channel.decided?.())?.s ?? "unknown";
+    // (A REGISTRATION makes the account's group only on a channel answered ABSENT — R1, the `create` guard: not decided
+    // yet, read again — the one table's tries — before it is judged.)
+    if (fresh && chState !== "absent" && chState !== "present")
+      chState = await ctx.optional("keys: the channel decided", attempt(
+        "account keys",
+        "reading whether the account's channel is there",
+        async n => {
+          if (n) await ctx.background("keys: channel.reread", channel.reread?.());
+          const s = (await channel.decided?.())?.s;
+          if (s !== "absent" && s !== "present") throw new Fault("not-yet", "the account's key channel not decided yet", { d: { state: s ?? "unknown" } });
+          return s;
+        },
+        { policy: { "not-yet": { tries: 7, report: "never" } } },
+      ), () => chState);
     if (!fresh && !channel.rows().length)
       await ctx.optional("keys: attempt", attempt(
         "account keys",

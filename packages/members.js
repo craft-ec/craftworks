@@ -422,6 +422,9 @@ export async function start(ctx) {
         const why = `this account's member ${(typeof m.id === "string" ? m.id : hexOf(m.id)).slice(0, 8)} is not in the tree; it places ${placed.length}: ${names.map(n => n.replace(/^did:craftec:/, "").slice(0, 8)).join(", ")}`;
         life().then(l => l.transition("group", sp.id, "keys-not-placed", { why, placed: placed.length }));
       }
+      // THIS DEVICE's STATE in the space's keys (FOUNDATION §3 `group`, K8.6 — the tree's word): HELD, or NOT HELD —
+      // moved only on a change (`become`). (11-01 audit: no code moved the machine; a member's key state was a string.)
+      if (!A) life().then(l => l.become("group", sp.id, g.placed() ? "held" : "not-held", {}));
       if (g.placed()) {
         const r = g.reconcile(c.cards, c.listedNow, c.ins, c.outs);
         for (const op of r.ops) await send(op);
