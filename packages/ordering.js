@@ -15,10 +15,7 @@
 //   log.from(n)               // [{ position, entry }] in order, from n while contiguous
 //   await log.append(n, hex)  // { ok: true } | { ok: false, taken: true } (someone else wrote n: read, apply, retry)
 //   log.onAppend(fn)
-//
-//   ordering.turn(id, dids, me)    // WHO DOES A THING (no claim, no message): every member ranks the members for `id`
-//                                  // the same way — 0 does it now, k takes it over after k × ordering.TAKEOVER of no
-//                                  // movement (a member away); -1: not among them
+
 export async function start(ctx) {
   const storage = await ctx.require("storage");
   // The core: the one ranking (`turn`) and the one row rule of an ordered log (`rules`).

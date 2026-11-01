@@ -174,7 +174,7 @@ Callers: `const st = await t.decided(); if (st.s === "absent") create…; else i
 | **page** | `BOOTING → RESUMING → RUNNING ⇄ HIDDEN`, `UPDATING` | No shutdown state (see below). `RESUMING` restores what the last page left; `UPDATING` waits for **save** to have nothing owed; `HIDDEN` sends everything owed |
 | **session** | `GUEST → UNLOCKING \| HANDING_OVER \| RECOVERING \| REGISTERING → OPEN \| OPEN_KEYLESS → LOCKED \| REMOVED` | `OPEN_KEYLESS` is derived on every load (logged in, the account's keys not held here) and blocks every write to the card, key packages, welcomes and asks; the page says "keys not recovered" and offers recovery again |
 | **group** (per space's BeeKEM tree, on this device) | `UNKNOWN → HELD ⇄ NOT_HELD`, `UNREADABLE`, `REMOVED`; its steps (`rules::steps`: `keys-reconciled`, `keys-not-placed`, `keys-short`, …) | ONE machine for EVERY group: `HELD` — the tree places this device; `NOT_HELD` — it does not (moved by `members` after each reconcile, on a change only); `REMOVED` — put out by the list (upkeep). Every STEP its keys take (a reconcile and why, a tree made or entered, an operation refused or waiting) a step of this machine — kept in the account's JOURNAL and reported. (MLS's `BEHIND`, `OFF_BRANCH`, `STUCK` gone with MLS, K8.6; the account's group is the **account** machine's) |
-| **member** (per REQUEST, on each decider: a page, or the node — `by`) | `SKIPPED{why} → ADMITTING → WELCOMED`, `KEPT{why}` (sent later), `FAILED{why}` | admitted ONLY with the key the person's REQUEST carries (and only if that key's credential is theirs, by their key log); only the member whose turn it is; never again for the same request — no member re-adds anyone on its own (the loop that drained cards and ran a space to epoch 478). The node's decisions are moves of this machine too (`identity::Decided`, moved by the page's `absorb`) |
+| **member** (per REQUEST, on each decider: a page, or the node — `by`) | `SKIPPED{why} → ADMITTING → WELCOMED`, `KEPT{why}` (sent later), `FAILED{why}` | admitted ONLY with the key the person's REQUEST carries (and only if that key's credential is theirs, by their key log); any member who may (no turns since 10-30, c7f51cb: whoever may acts at once); never again for the same request — no member re-adds anyone on its own (the loop that drained cards and ran a space to epoch 478). The node's decisions are moves of this machine too (`identity::Decided`, moved by the page's `absorb`) |
 | **join** (per REQUEST, on the asking device) | `ASKED → WAITING{why} → MEMBER`, `FAILED{reason} → ASKED (a new request)` | every request carries ITS OWN key package, made by this device for it (its secret kept in the account: any device of it opens the welcome) — the right key to the right invite by construction; one TOLD it is in, BEHIND, OFF the owner's branch or whose welcome did not open asks in again itself with a new key. No key packages on the card. `join` and `member` share the REQUEST's key (`q:<its key's tag>`): every move one health report, so one person's request is read whole from anywhere |
 | **app** (per open app) | `OPENING → OPEN → CLOSED`, `FAILED{fault}` | `OPENING` needs page `RUNNING` and, for login-only apps, session `OPEN`; `CLOSED` ends its scope at once — its changes were already saved as made |
 | **save** (per change) | `EDITING → OWED → PREPARED → SENT → HELD`, `REFUSED{fault}`, `RETRYING` | Every change is saved as it is made (below); `OWED` only on a decided tail (§2 R1); `RETRYING` by §4 POLICY; the page shows "saving…/saved/not saved" from this state, one place |
@@ -347,7 +347,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    |---|---|---|
    | create | a new group | its maker |
    | ENTER / RE-ENTER | an EXTERNAL COMMIT from the group's published info — removing its own old entry in the same commit (`with_removal`) | the LISTED account's own device, by itself, whenever it cannot read (never held, another branch, stuck) — nobody else online, nobody answering |
-   | follow the list OUT | a Remove of every entry whose account is not listed | any member, by turn (`admission::turn`) |
+   | follow the list OUT | a Remove of every entry whose account is not listed | any member who may, at once (`admission::turn` < 0: not one who may) |
    | bring current | apply the commits from the epoch logs | each device |
    A kind supplies only: WHO IS LISTED (below) and WHERE its group info is published. Nothing else differs.
 
@@ -480,10 +480,10 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      the LOWEST placed device makes it; the others write with the newest generation they hold, which every device reads.
    - SAVED PER DEVICE (`g2/account/<member>` in the account's table): its members are devices — a tree saved in one
      shared row handed a second device the first's leaf secrets (fx/fy 10-26; a space's tree is one member's, shared).
-   - UNTIL K8.6, ALSO SEALED FOR THE ACCOUNT's MLS EPOCH (`m/<n>/<epoch>`: each generation under a key from the
-     account's CURRENT MLS epoch — `keys.mlsNow` — written by whoever reconciles, for the epoch it is at): every current
-     device is in that MLS group, so one that comes back unplaced and without the words (offline while another made the
-     tree) opens the generations and reads everything before anyone places it (fx/fy 10-26, the upgrade: PASS).
+   - ALSO SEALED FOR THE ACCOUNT's LAST MLS EPOCH (`m/<n>/<epoch>`: each generation under a key from the account's MLS
+     epoch, frozen since K8.6 — `keys.mlsNow`, read and never followed — written by whoever reconciles and holds it): a
+     device from before the tree that comes back unplaced and without the words opens the generations and reads
+     everything before anyone places it (fx/fy 10-26, the upgrade: PASS).
    - A WORDS LOGIN opens every escrow in the channel BEFORE its walk (`keys.joinOrMake`): every table sealed with a
      generation reads at once (fx 10-26: without it, a device joined through MLS held epoch 0 only, and the account's
      directory, resealed with the generation, did not read).
@@ -502,8 +502,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      node wakes EVERY build of the app it ever registered, every minute, all charged to one node-wide duty budget
      (freenet 0.2.146: 100 ms/s across delegates, 10 ms/s each; a wake-up that finds either spent is skipped). fx 10-27
      with 46 builds woken: the newest build's wake-ups were skipped for ~20 min after registering (its own budget full,
-     so the node-wide one). fx/fy 10-27: a device back with every page of the account closed was placed by the node in 320 s. REQUIRED BEFORE K8.6 (MLS removed): a device that comes back after another
-     made the tree reads through `m/` meanwhile, but is placed only once a placed device reconciles.
+     so the node-wide one). fx/fy 10-27: a device back with every page of the account closed was placed by the node in 320 s. A device that comes back after another made the tree reads through `m/` meanwhile,
+     and is placed once a placed device — or the node, R7 — reconciles.
    MLS REMOVED (K8.6, design 10-27), in three phases, each through the gates:
    (6a) THE ACCOUNT ON ITS TREE ALONE — WHO ITS DEVICES ARE is the devices LIST (`keys.ready`: credentials on the key
    log's current key, `account_devices_now` — no MLS group loaded; `epoch` the key log's `seq`); this device is the
@@ -682,7 +682,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
 | I4 | Churn is bounded: a device enters only while it holds no usable state (never held, another branch, stuck) — entering gives it one, so it cannot repeat; BEHIND reads the logs; history gaps are asked of members, never re-entered | the `group` states (6) |
 | I5 | Every node decides alike from shared data (the acts, the logs) | the replay (2), the lowest valid entry (5) |
 | I6 | Nothing permanent from a short read | a removal only on a whole read of the list (`guards::whole`); an entry is the device's own, from its own read of its own listing |
-| I7 | One actor at a time where one is needed (removals) | `admission::turn` + takeover |
+| I7 | Actors at once agree (removals, re-keys) | no turns (10-30): what two do at once merges — concurrent key changes resolve in the tree, a re-key is the same pieces and salt whoever makes it (`rules::rekey::next_salt`) |
 | I8 | Requests never hang | the request lifecycle (3) |
 
 **THE FLOWS (every one must hold before code):**

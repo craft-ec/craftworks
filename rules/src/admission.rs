@@ -1,11 +1,11 @@
 //! TURNS AND REQUESTS — what the page and the identity delegate share for acting on a group (FOUNDATION "Members and
-//! keys", the design of 10-17): who does a thing first (`turn`), and where a request to join waits (`bag_name`).
+//! keys", the design of 10-17): who may do a thing (`turn`), and where a request to join waits (`bag_name`).
 //! Nobody is let into a group's keys by another member: a listed device enters by itself (`mls::enter`); the list is
 //! decided by the space's acts (`gov`).
 
-/// WHO DOES A THING (no claim, no message): every member ranks `dids` the same way for `id` — 0 does it now, k takes
-/// it over after k × the takeover time; -1: `me` is not among them. FNV-1a over the text (the page's `ordering.turn`
-/// is this function, through the core: one ranking).
+/// WHO MAY DO A THING (no claim, no message): every member ranks `dids` the same way for `id`; -1: `me` is not among
+/// them (not one who may). No turns since 10-30 (c7f51cb): every one who may acts at once — what two do at once merges.
+/// FNV-1a over the text.
 pub fn turn(id: &str, dids: &[String], me: &str) -> i64 {
     let hash = |s: &str| -> u32 {
         let mut h: u32 = 2166136261;

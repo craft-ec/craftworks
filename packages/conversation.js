@@ -647,9 +647,8 @@ export async function start(ctx) {
     return g;
   }
   // AN AUDIENCE KEPT IN STEP — by its maker, and by the space's admins in it too: its maker makes them the group's admins
-  // (so they may add and remove), and an admin acts on a change still due IN ITS TURN (`guards::lapse_turn`, the one
-  // turn rule: the maker first, then one admin at a time — before, every admin at the same 10 minutes, which two pages
-  // committing at once would fork).
+  // (so they may add and remove), and an admin acts on a change still due AT ONCE (no turns since 10-30, c7f51cb: two
+  // committing at once merge in the tree).
   async function keepReaders(sp) {
     const me = await space.me.strict();
     const [groups, roles] = await Promise.all(["groups", "roles"].map(n => ctx.require(n)));
