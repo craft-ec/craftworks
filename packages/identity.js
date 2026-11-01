@@ -156,7 +156,7 @@ export async function start(ctx) {
     if (!(await readKeyLog(did))) throw new Error("the account's key log is not on the network");
     const c = core.remove_device(idlogCode, devicesCode, did, words, keep, newData);
     // THE ROTATION BEGUN (K8.7), kept BEFORE the key log is put: a page stopped midway finishes it on its next load.
-    const pend = await call(core.frames_data_pending(newData, c.seq), "keeping the rotation begun");
+    const pend = await call(() => core.frames_data_pending(newData, c.seq), "keeping the rotation begun");
     if (!pend?.dataPending) throw new Error(`the identity would not keep the rotation: ${pend?.refused ?? JSON.stringify(pend)}`);
     // The LOG first (the re-issued credentials are signed by its new key), then the devices.
     await put(c.log, "the account's key log");
@@ -173,9 +173,22 @@ export async function start(ctx) {
     if (r?.mlsSaved) dispatchEvent(new CustomEvent("craftworks:keys", { detail: space?.length ? { space: node.hex(space) } : {} }));
     return r;
   };
-  const call = async ([id, frames], what, ms) => {
-    const said = await ask(frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
-    return said.answers.find(a => a.id === id).answer;
+  // ONE ASK of this build's delegate, ASKED AGAIN when it is not answered (`make`: its frames, made fresh each try):
+  // a delegate parked on the network refuses what comes while its queue is full, and the page hears nothing (10-31,
+  // k87-three: "keeping the rotation begun" refused on fy, the removal of a device lost). Twice more, 2 s then 4 s
+  // apart. `once`: a request that must never run twice (a PIN counted: unlock, provision).
+  const call = async (make, what, ms, { once = false } = {}) => {
+    for (let n = 0; ; n++) {
+      const [id, frames] = typeof make === "function" ? make() : make;
+      try {
+        const said = await ask(frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
+        return said.answers.find(a => a.id === id).answer;
+      } catch (e) {
+        if (once || n >= 2 || e?.kind !== "transient") throw e;
+        ctx.log("identity", { what: `${what}: no answer — asked again (${n + 1} of 2)` });
+        await new Promise(r => setTimeout(r, 2000 * 2 ** n));
+      }
+    }
   };
   return {
     accountOf,
@@ -192,89 +205,89 @@ export async function start(ctx) {
     onWordsChanged: f => wordsChanged.push(f),
     // A new member on this node: its key minted here and the account's data key, handed to the delegate once, never
     // kept by the page.
-    provision: (seed, did, pin, data) => call(core.frames_provision(seed, did, pin, data), "adding this node"),
-    unlock: pin => call(core.frames_unlock(pin), "unlocking with the PIN"),
-    lock: () => call(core.frames_lock(), "logging out"),
+    provision: (seed, did, pin, data) => call(() => core.frames_provision(seed, did, pin, data), "adding this node", undefined, { once: true }),
+    unlock: pin => call(() => core.frames_unlock(pin), "unlocking with the PIN", undefined, { once: true }),
+    lock: () => call(() => core.frames_lock(), "logging out"),
     // This node's member forgotten (key, PIN, grants, group state, every epoch's secret): for a removed node.
-    forget: () => call(core.frames_forget(), "forgetting this node's member"),
-    who: () => call(core.frames_who(), "asking who is logged in"),
-    sign: (params, seq, valueHash, space = NONE, table = "") => call(core.frames_sign(params, BigInt(seq), valueHash, space ?? NONE, table), "signing"),
+    forget: () => call(() => core.frames_forget(), "forgetting this node's member"),
+    who: () => call(() => core.frames_who(), "asking who is logged in"),
+    sign: (params, seq, valueHash, space = NONE, table = "") => call(() => core.frames_sign(params, BigInt(seq), valueHash, space ?? NONE, table), "signing"),
     // A TOKEN ENTRY signed by this node's member (`TokenSign`: the home site only; a message under the token's entry
     // domain) — the account's device on its token chains (`editions`).
-    tokenSign: message => call(core.frames_token_sign(message), "signing a token entry"),
+    tokenSign: message => call(() => core.frames_token_sign(message), "signing a token entry"),
     // WITNESS (TOKEN §7a): `entry` at (`chain`, `seq`) — never a second entry at a place (the delegate's record).
-    witnessSign: (chain, seq, entry, at) => call(core.frames_witness_sign(chain, seq, entry, at), "witnessing an entry"),
+    witnessSign: (chain, seq, entry, at) => call(() => core.frames_witness_sign(chain, seq, entry, at), "witnessing an entry"),
     // The WITNESS MANDATE: what the delegate needs to witness with no page open (codes, the beacon, the pool; the
     // standing code for the epoch statement it builds — the Block code is the core's own).
-    witnessMandate: (token, idlog, bag, beaconCode, beacon, pool, standing) => call(core.frames_witness_mandate(token, idlog, bag, beaconCode, beacon, pool, standing), "handing the witness round over"),
+    witnessMandate: (token, idlog, bag, beaconCode, beacon, pool, standing) => call(() => core.frames_witness_mandate(token, idlog, bag, beaconCode, beacon, pool, standing), "handing the witness round over"),
     keeperMandate: (standingCode, beaconCode, beacon, epoch, hosted, tokenCode, idlogCode, bagCode, did, publicKey, creds, seat) =>
-      call(core.frames_keeper_mandate(standingCode, beaconCode, beacon, epoch, hosted, tokenCode, idlogCode, bagCode, did, publicKey, creds, seat), "handing the keeper round over"),
+      call(() => core.frames_keeper_mandate(standingCode, beaconCode, beacon, epoch, hosted, tokenCode, idlogCode, bagCode, did, publicKey, creds, seat), "handing the keeper round over"),
     // Leave to write one of the account's tables. The node may ask the person (its own prompt, which waits up to a
     // minute), so this waits longer than any other call.
-    grant: tables => call(core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000),
-    grants: () => call(core.frames_grants(), "listing the apps with access"),
+    grant: tables => call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000),
+    grants: () => call(() => core.frames_grants(), "listing the apps with access"),
     // The key that seals a table (generation 0): only for a site the person allowed that table.
-    tableKey: table => call(core.frames_table_key(table, 0), `the key of “${table}”`),
+    tableKey: table => call(() => core.frames_table_key(table, 0), `the key of “${table}”`),
     // The account's MLS group on this node: its state and the current epoch's secret, kept by the delegate (home only).
     // `space`: a space's id (bytes) — its own group — or none: the account's.
-    mlsSave: (state, epoch, secret, space = NONE) => call(core.frames_mls_save(state, epoch, secret, space), "keeping the group's keys").then(keysChanged(space)),
-    mlsLoad: (space = NONE) => call(core.frames_mls_load(space), "reading the group's keys"),
+    mlsSave: (state, epoch, secret, space = NONE) => call(() => core.frames_mls_save(state, epoch, secret, space), "keeping the group's keys").then(keysChanged(space)),
+    mlsLoad: (space = NONE) => call(() => core.frames_mls_load(space), "reading the group's keys"),
     // The space's EARLIER epochs' secrets held here (below `below`): `[[epoch, secretHex]…]` — for a member let in later.
-    epochSecrets: (space, below) => call(core.frames_epoch_secrets(space, below), "the space's earlier keys").then(r => r?.epochs ?? []),
+    epochSecrets: (space, below) => call(() => core.frames_epoch_secrets(space, below), "the space's earlier keys").then(r => r?.epochs ?? []),
     // (A REFUSAL is an answer here, not a throw: said as a failure — 10-22, a key generation refused and counted as kept.)
     epochKeep: (epoch, secret, space = NONE) =>
-      call(core.frames_epoch_keep(epoch, secret, space), "keeping an earlier epoch's key").then(r =>
+      call(() => core.frames_epoch_keep(epoch, secret, space), "keeping an earlier epoch's key").then(r =>
         r?.refused ? Promise.reject(Object.assign(new Error(`keeping epoch ${epoch}'s key: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : keysChanged(space)(r),
       ),
     // A GENERATION KEPT FOR READING only (the writing mark untouched), and THE ONE TO WRITE WITH (a clean tree's current
     // one: `groups::Group::writable` — FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS").
     epochHold: (epoch, secret, space = NONE) =>
-      call(core.frames_epoch_hold(epoch, secret, space), "keeping a generation's key to read").then(r =>
+      call(() => core.frames_epoch_hold(epoch, secret, space), "keeping a generation's key to read").then(r =>
         r?.refused ? Promise.reject(Object.assign(new Error(`holding epoch ${epoch}'s key: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : r,
       ),
     // (`null`: CLEARED — the tree places one the list puts out: nothing written until it is clean.)
     epochWrite: (epoch, space = NONE) =>
-      call(core.frames_epoch_write(epoch ?? -1, space), "the generation to write with").then(r =>
+      call(() => core.frames_epoch_write(epoch ?? -1, space), "the generation to write with").then(r =>
         r?.refused ? Promise.reject(Object.assign(new Error(`writing with epoch ${epoch}: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : keysChanged(space)(r),
       ),
     // A table's key in an MLS epoch (-1: the newest this node holds).
-    tableKeyAt: (table, epoch = -1, space = NONE) => call(core.frames_table_key_at(table, epoch, space), `the key of “${table}”`),
-    revoke: (app, table) => call(core.frames_revoke(app, table), "removing an app's access"),
+    tableKeyAt: (table, epoch = -1, space = NONE) => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`),
+    revoke: (app, table) => call(() => core.frames_revoke(app, table), "removing an app's access"),
     // The account's INBOX key (its public half, for its card), and opening items sealed to it (the home site only).
-    inboxKey: () => call(core.frames_inbox_key(), "reading the inbox key"),
+    inboxKey: () => call(() => core.frames_inbox_key(), "reading the inbox key"),
     // The DID's member for spaces (the same on every device of the account): its MLS seed and keys, its credential.
-    spaceMember: () => call(core.frames_space_member(), "the account's member for spaces"),
+    spaceMember: () => call(() => core.frames_space_member(), "the account's member for spaces"),
     // THIS DEVICE's member in the account's tree (K8.6): its seed, kept by the identity (`fresh`: drawn here, kept the
     // first time; a device with an account MLS state keeps its signer's).
-    deviceMember: fresh => call(core.frames_device_member(fresh), "this device's member in the account's tree"),
+    deviceMember: fresh => call(() => core.frames_device_member(fresh), "this device's member in the account's tree"),
     // A rotation begun here and not finished: `{ data, seq }` (hex seed), or null.
-    dataPendingRead: async () => (await call(core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
+    dataPendingRead: async () => (await call(() => core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
     // THE ACCOUNT's NEW DATA SEED kept (K8.7: a removal rotated it): `{ unlocked }` with the new data key.
-    dataKeep: data => call(core.frames_data_keep(data), "keeping the account's new data key"),
+    dataKeep: data => call(() => core.frames_data_keep(data), "keeping the account's new data key"),
     // UPKEEP with no page open: the inbox the delegate watches at each wake-up, and what it has done.
     // With it, the page's randomness and time: the delegate has neither of its own.
-    upkeepWatch: inbox => call(core.frames_upkeep_watch(inbox, crypto.getRandomValues(new Uint8Array(32)), Date.now()), "handing upkeep the inbox"),
-    upkeepStatus: () => call(core.frames_upkeep_status(), "upkeep's status"),
+    upkeepWatch: inbox => call(() => core.frames_upkeep_watch(inbox, crypto.getRandomValues(new Uint8Array(32)), Date.now()), "handing upkeep the inbox"),
+    upkeepStatus: () => call(() => core.frames_upkeep_status(), "upkeep's status"),
     // THE NODE's DEBUG TRACE: every request its rounds sent, every answer, every decision (the last 3000 lines).
-    upkeepTrace: () => call(core.frames_upkeep_trace(), "the node's debug trace"),
+    upkeepTrace: () => call(() => core.frames_upkeep_trace(), "the node's debug trace"),
     // THE ACCOUNTS a build holds (no PIN): this one's, and an earlier build's (null: a build from before the question).
-    accounts: () => call(core.frames_accounts(), "the accounts on this node"),
+    accounts: () => call(() => core.frames_accounts(), "the accounts on this node"),
     accountsFrom: prior => askPrior(prior, core.frames_accounts_from(prior), "its accounts"),
     // AN EARLIER BUILD's ACCOUNTS kept HERE before it is unregistered (the login lists them; choosing one registers it
     // again), and the ones kept: `[{ prior, accounts }]`.
     // (`dids` null: it cannot say whom it holds — kept as such.)
-    park: (prior, dids) => call(core.frames_park(prior, dids), "keeping an earlier build's accounts"),
+    park: (prior, dids) => call(() => core.frames_park(prior, dids), "keeping an earlier build's accounts"),
     // AN EARLIER BUILD IN USE by this login (FOUNDATION B3): the sweep on another page leaves it registered meanwhile.
-    using: prior => call(core.frames_using(prior), "marking an earlier build in use"),
-    inUse: () => call(core.frames_in_use(), "the earlier builds in use"),
-    parkedAccounts: () => call(core.frames_parked_accounts(), "the earlier builds' accounts kept here"),
-    upkeepCodes: (bag, tail, idlog, sealed, piece, block, devices) => call(core.frames_upkeep_codes(bag, tail, idlog, sealed, piece, block, devices), "handing upkeep the contracts"),
-    upkeepMandate: (me, spaces) => call(core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
+    using: prior => call(() => core.frames_using(prior), "marking an earlier build in use"),
+    inUse: () => call(() => core.frames_in_use(), "the earlier builds in use"),
+    parkedAccounts: () => call(() => core.frames_parked_accounts(), "the earlier builds' accounts kept here"),
+    upkeepCodes: (bag, tail, idlog, sealed, piece, block, devices) => call(() => core.frames_upkeep_codes(bag, tail, idlog, sealed, piece, block, devices), "handing upkeep the contracts"),
+    upkeepMandate: (me, spaces) => call(() => core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
     // The groups this page loaded (space ids, hex): no longer reported as moved.
-    upkeepAck: groups => call(core.frames_upkeep_ack(JSON.stringify(groups)), "telling upkeep what was loaded"),
+    upkeepAck: groups => call(() => core.frames_upkeep_ack(JSON.stringify(groups)), "telling upkeep what was loaded"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
-    followNow: () => call(core.frames_follow_now(Date.now()), "asking the node to follow now"),
-    inboxOpen: items => call(core.frames_inbox_open(items), "opening the inbox"),
+    followNow: () => call(() => core.frames_follow_now(Date.now()), "asking the node to follow now"),
+    inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),
     publicOf: seed => glue.CraftworksCore.public_of(seed),
     // HANDOVER: ask an earlier build (`<key>:<code hash>`) for the member `pin` opens there. `{ handed }` with its keys,
     // or its refusal, or `{ missing: true }` when this node never ran that build.
@@ -293,9 +306,9 @@ export async function start(ctx) {
       // write — FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS". The MLS state with its newest MLS epoch:
       // generations, 2^24 and up, are not its.)
       const keepGroup = async (mls, epochs, space) => {
-        for (const [e, secret] of epochs) await call(core.frames_epoch_hold(e, bytes(secret), space), "keeping an epoch's key");
+        for (const [e, secret] of epochs) await call(() => core.frames_epoch_hold(e, bytes(secret), space), "keeping an epoch's key");
         const newest = epochs.filter(([e]) => e < 2 ** 24).reduce((a, x) => (!a || x[0] > a[0] ? x : a), null);
-        if (mls && newest && !epochsOnly) await call(core.frames_mls_save(bytes(mls), newest[0], bytes(newest[1]), space), "keeping a group's keys");
+        if (mls && newest && !epochsOnly) await call(() => core.frames_mls_save(bytes(mls), newest[0], bytes(newest[1]), space), "keeping a group's keys");
       };
       const k = (await askPrior(prior, core.frames_handover_keys_from(prior, pin), "the member's keys"))?.handedKeys;
       if (k) await keepGroup(k.mls, k.epochs, NONE);
@@ -307,7 +320,7 @@ export async function start(ctx) {
         // (Its session there first — `DeviceMember` answers the session's member; the PIN opens it, as a retirement does.)
         await askPrior(prior, core.frames_unlock_from(prior, pin), "a session");
         const d = (await askPrior(prior, core.frames_device_member_from(prior, crypto.getRandomValues(new Uint8Array(32))), "this device's member"))?.deviceMember;
-        if (d?.seed) seed = (await call(core.frames_device_seed_keep(bytes(d.seed)), "keeping this device's member"))?.deviceMember ? "kept" : "refused";
+        if (d?.seed) seed = (await call(() => core.frames_device_seed_keep(bytes(d.seed)), "keeping this device's member"))?.deviceMember ? "kept" : "refused";
       }
       const sp = (await askPrior(prior, core.frames_handover_spaces_from(prior, pin), "the member's spaces"))?.handedSpaces ?? [];
       // (A space's epochs only — K8.6: no MLS space group is kept; its tree's generations are among its epochs.)
@@ -328,7 +341,7 @@ export async function start(ctx) {
       // Its WITNESSED PLACES carried here (after it is retired: it signs nothing more), so this build never signs another
       // entry where it did — one key, two builds (a build from before answers nothing it can read: none carried).
       const w = (await askPrior(prior, core.frames_handover_witnessed_from(prior, pin), "the places it witnessed"))?.handedWitnessed ?? [];
-      const kept = w.length ? (await call(core.frames_witnessed_keep(w), "keeping its witnessed places"))?.witnessedKept ?? 0 : 0;
+      const kept = w.length ? (await call(() => core.frames_witnessed_keep(w), "keeping its witnessed places"))?.witnessedKept ?? 0 : 0;
       return { retired: true, witnessed: kept };
     },
     // A space's EPOCH SECRETS an earlier build holds (unlocked there first: `retireFrom`), below `below`, kept here when
@@ -336,9 +349,9 @@ export async function start(ctx) {
     epochsFrom: async (prior, space, below) => {
       const e = (await askPrior(prior, core.frames_epoch_secrets_from(prior, space, below), "a space's earlier keys"))?.epochs;
       if (!Array.isArray(e)) return { said: "no answer" };
-      const here = new Set(((await call(core.frames_epoch_secrets(space, below), "the space's earlier keys"))?.epochs ?? []).map(([n]) => n));
+      const here = new Set(((await call(() => core.frames_epoch_secrets(space, below), "the space's earlier keys"))?.epochs ?? []).map(([n]) => n));
       let kept = 0;
-      for (const [n, s] of e) if (typeof n === "number" && typeof s === "string" && !here.has(n)) (await call(core.frames_epoch_keep(n, node.bytes(s), space), "keeping an earlier epoch's key"), (kept += 1));
+      for (const [n, s] of e) if (typeof n === "number" && typeof s === "string" && !here.has(n)) (await call(() => core.frames_epoch_keep(n, node.bytes(s), space), "keeping an earlier epoch's key"), (kept += 1));
       if (kept) keysChanged(space)();
       return { kept, there: e.length };
     },
@@ -372,6 +385,6 @@ export async function start(ctx) {
       return a?.silent ? { silent: true } : a?.refused ? { refused: a.refused } : (a?.handedNames ?? null);
     },
     // The data seeds an earlier build kept as replaced, kept here (what was sealed to them still opens).
-    dataOldKeep: old => call(core.frames_data_old_keep(old), "keeping the account's replaced data keys"),
+    dataOldKeep: old => call(() => core.frames_data_old_keep(old), "keeping the account's replaced data keys"),
   };
 }

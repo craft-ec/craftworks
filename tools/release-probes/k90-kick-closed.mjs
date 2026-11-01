@@ -171,14 +171,19 @@ await C.p.goto(site(17691) + "#/settings");
 await pageReady(C.p);
 const tK = await treeOf(C, false);
 check("B is out of the space's tree (read by C, no reconcile)", !!tK?.members && !tK.members.includes(tB?.me) && tK.members.includes(tA?.me) && tK.members.includes(tC?.me), { tK, b: tB?.me });
-const f1 = await filesOf(C);
-check("the file is re-keyed under a new salt", f1?.salt > f0?.salt && f1.files.every(f => f.n === f1.salt), { f0, f1 });
+// (C's view WAITED for, not read once: the node's re-key reaches another node over seconds — 10-31: read 11 s after the
+// node's `files-rekeyed`, C held the new salt and a pending row while the file's own row was still on its way.)
+const rekeyed = f => f?.salt > f0?.salt && f.files.filter(x => x.key.startsWith("k/")).every(x => x.n === f.salt);
+const f1 = await until("C reading the file re-keyed", async () => { const f = await filesOf(C); return rekeyed(f) ? f : null; }, 120000).catch(async () => filesOf(C));
+check("the file is re-keyed under a new salt", rekeyed(f1), { f0, f1 });
 // C — on another node — READS the file as it is now (its re-keyed pieces fetched over the network): the bytes A put.
-const readBack = await C.ev(async ref => {
+// (Waited for, bounded: its re-keyed pieces reach C's node over seconds — "not found on the network (yet)" read once.)
+const readOnce = () => C.ev(async ref => {
   const F = await app.require("files");
   const got = new Uint8Array(await (await F.get(await F.current(ref))).arrayBuffer());
   return { size: got.length, same: got.length === 200000 && got.every((x, i) => x === ((i * 31) & 255)), ref: JSON.stringify(await F.current(ref)).slice(0, 120) };
 }, fileRef).catch(e => ({ ERR: e.message }));
+const readBack = await until("C reading the re-keyed file's bytes", async () => { const r = await readOnce(); return r?.same ? r : null; }, 120000).catch(readOnce);
 check("C reads the file's bytes after the re-key (from another node)", readBack?.same === true, readBack);
 // THE NODES' OWN RECORD (always): what each node's rounds decided — the judge of who did it.
 const nodeOf = u => u.ev(async () => (await (await app.require("auth")).identity.upkeepStatus())?.upkeep ?? null).catch(e => ({ ERR: e.message }));
