@@ -54,7 +54,7 @@ const CLOCK_HOMES = {
   "beacon.js": 1, // the beacon's stall: a clock protocol (its height must move within STALE)
   "keep.js": 4, // the keeper's schedule: each holding checked again a DAY on (a keeper's work is by time)
   "blog-press.js": 1, // scheduled posts: due by their time (checked at most once a minute)
-  "storage.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
+  "storage.js": 2, // the reopen event, at most every 30 s (a redraw's pace, not a read); a forked write's step, KNOWN signed, read again until FORK_WAIT
   "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping
   "usage.js": 1, // a view's clock (time on the page)
   "apphost.js": 1, // a gesture's credit: one action's writes, 2 minutes at most (CREDIT_WRITES)

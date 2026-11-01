@@ -716,12 +716,21 @@ export async function start(ctx) {
         }
       }, { policy: FORKED });
     }
-    // The tail moved past `step` — or FORK_WAIT passed (a wait for its change, bounded; never a re-read on a clock).
-    function arrived(step) {
-      return new Promise(r => {
-        const timer = setTimeout(() => (off(), r(false)), FORK_WAIT);
-        const off = t.onChange(() => core.tail_next(id) > step && (clearTimeout(timer), off(), r(true)));
-      });
+    // The tail moved past `step` — or FORK_WAIT passed. The step is KNOWN to exist (the identity signed it): the door's
+    // copy is STALE, so it is read again (`again`: the door asks the node anew), 250 ms doubling to 4 s, woken early by
+    // the tail's change. (11-01: waiting on the push alone, the step did not arrive in time — the page wrote past it, its
+    // tree dropped a branch and rebuilt, and every rebuild forked again: 88 rebuilds in a minute on fy, k87-three.)
+    async function arrived(step) {
+      const end = Date.now() + FORK_WAIT;
+      for (let wait = 250; core.tail_next(id) <= step && Date.now() < end; wait = Math.min(wait * 2, 4000)) {
+        await read(undefined, { again: true });
+        if (core.tail_next(id) > step) return true;
+        await new Promise(r => {
+          const timer = setTimeout(() => (off(), r()), wait);
+          const off = t.onChange(() => (clearTimeout(timer), off(), r()));
+        });
+      }
+      return core.tail_next(id) > step;
     }
 
     // ROWS UNDER AN EPOCH WHOSE KEY IS NOT HERE (`unkeyed`: read as absent — right for reading another's history,
@@ -1402,6 +1411,13 @@ export async function start(ctx) {
         // Wren's page waited on Ivvor's catalog, sealed with a key it lacks, and never opened Ivvor's key operations in
         // Ivvor's New Space — a feed on the network; no tree read, the space unreadable).
         if (!opened.has(o) && (await namedOpen(o))) return void (opened.add(o), take(await theirs(o, null)));
+        // (NOT NAMED YET — the open writers list not read, or naming it later: opened by its name as soon as it does,
+        // whatever its catalog — a newcomer cannot read a catalog sealed with keys it does not hold yet. 11-01, k90:
+        // without this, C's page never read A's key operations and was never placed.)
+        if (opts.public && sp.kind !== "account")
+          notOpened.set(o, async () => {
+            if (!opened.has(o) && (await namedOpen(o))) (opened.add(o), take(await theirs(o, null)));
+          });
         const c = await ctx.optional("storage: scope.catalogOf", scope.catalogOf(o), () => null);
         if (!c) return;
         await c.answer();
