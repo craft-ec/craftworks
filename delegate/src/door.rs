@@ -1,0 +1,299 @@
+//! THE NODE's DOOR (FOUNDATION §3 R7): every read a round makes goes through here — read once, then followed, as the
+//! page's door (§2 R6).
+//!
+//! - A contract that can change (`Io::Get { subscribe: true }`) is GOT and SUBSCRIBED ONCE; its state is HELD; a
+//!   notification's new state replaces it (`notified`). Asked again, a held one is ANSWERED HERE — no GET.
+//! - A content-addressed read (`subscribe: false`: a tree block, a file piece) is held once got; one NOT THERE is
+//!   answered here until the door's one backoff (1, 2, 4, then every 8 wake-ups) is due.
+//! - A contract found NOT THERE is not remembered here: a round asks it again only when its listing moved (§2 R5,
+//!   `upkeep::absent_of`), and that ask goes out.
+//! - A read already asked is not asked twice: its answer reaches every round (R2).
+//! - THE BUDGET: freenet 0.2.146 allows a delegate's unprompted runs 300 network operations a minute, and answers a
+//!   GET it refuses as NOT THERE (`state: None`) — so the door never spends past `BUDGET` a wake-up (a GET and its
+//!   SUBSCRIBE are two); the rest are kept WANTED and asked at the next wake-up (`woke`).
+//!
+//! Kept in the secrets: each id's entry (`door/e/<id>`), each held state (`door/h/<id>`), the wanted ids, the in-flight
+//! ids, the held blocks in order (at most `BLOCKS`: the oldest let go), and this wake-up's spend.
+
+use crate::upkeep::{Io, Reply};
+use craftworks_identity::{self as identity, Host};
+use serde::{Deserialize, Serialize};
+
+/// Operations a WAKE-UP (~60 s): two wake-ups inside one of freenet's minutes still spend under its 300.
+pub const BUDGET: u32 = 140;
+/// Content-addressed states held at most (the oldest let go: read again when wanted).
+pub const BLOCKS: usize = 2048;
+/// A not-there content-addressed read: asked again after 1, 2, 4, then every `AGAIN_MAX` wake-ups.
+pub const AGAIN_MAX: u64 = 8;
+/// An ask unanswered this many wake-ups is let go (asked again when wanted) — `upkeep::STUCK`'s.
+const LOST: u64 = crate::upkeep::STUCK;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum S {
+    /// Asked at this wake-up, not answered yet.
+    Asked(u64),
+    /// Held (its state in `door/h/<id>`).
+    Held,
+    /// Content-addressed, not there: the last answer so at wake-up `at` (how many in a row: `Entry::misses`).
+    Gone { at: u64 },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+struct Entry {
+    s: S,
+    /// A contract that can change (got subscribed).
+    follows: bool,
+    /// Its subscription taken (`subscribed` ok): a held copy is current.
+    subscribed: bool,
+    /// Content-addressed: answers NOT THERE in a row (the backoff's step) — kept across an ask again.
+    misses: u32,
+}
+
+const E: &[u8] = b"door/e/";
+const H: &[u8] = b"door/h/";
+const WANTED: &[u8] = b"door/wanted";
+const ASKED: &[u8] = b"door/asked";
+const HELD_BLOCKS: &[u8] = b"door/blocks";
+const SPENT: &[u8] = b"door/spent";
+
+fn key(p: &[u8], id: &[u8; 32]) -> Vec<u8> {
+    [p, &id[..]].concat()
+}
+fn entry<H: Host>(h: &H, id: &[u8; 32]) -> Option<Entry> {
+    h.get_secret(&key(E, id)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
+fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
+    h.set_secret(&key(E, id), &e.map(|e| bincode::serialize(&e).expect("an entry encodes")).unwrap_or_default());
+}
+fn list<H: Host, T: for<'a> Deserialize<'a>>(h: &H, k: &[u8]) -> Vec<T> {
+    h.get_secret(k).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn put_list<H: Host, T: Serialize>(h: &mut H, k: &[u8], v: &[T]) {
+    h.set_secret(k, &bincode::serialize(v).expect("a list encodes"));
+}
+/// This wake-up's spend: (wake-up, operations).
+fn spent<H: Host>(h: &H) -> u32 {
+    let w = identity::upkeep_wakeups(h);
+    h.get_secret(SPENT).and_then(|b| bincode::deserialize::<(u64, u32)>(&b).ok()).filter(|(at, _)| *at == w).map_or(0, |(_, n)| n)
+}
+fn spend<H: Host>(h: &mut H, n: u32) {
+    let w = identity::upkeep_wakeups(h);
+    let now = spent(h) + n;
+    h.set_secret(SPENT, &bincode::serialize(&(w, now)).expect("spend encodes"));
+}
+
+/// The held state of `id`, if the door holds it.
+pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
+    entry(h, id).filter(|e| e.s == S::Held).and_then(|_| h.get_secret(&key(H, id)))
+}
+
+/// THE ROUNDS' READS, through the door: what goes out (GETs within the budget, a SUBSCRIBE with the first of a contract
+/// that can change) and what is ANSWERED HERE (held, or a content-addressed read not there and not due). Writes pass.
+pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
+    let w = identity::upkeep_wakeups(h);
+    let (mut out, mut here) = (Vec::new(), Vec::new());
+    let mut wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
+    let mut asked: Vec<[u8; 32]> = list(h, ASKED);
+    for x in io {
+        // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'.)
+        let Io::Get { id, subscribe } = x else {
+            spend(h, 1);
+            out.push(x);
+            continue;
+        };
+        let e = entry(h, &id);
+        match e.map(|e| e.s) {
+            // HELD: answered here while it is current — a contract that can change only once its subscription is taken.
+            Some(S::Held) if !subscribe || e.is_some_and(|e| e.subscribed) => {
+                here.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
+                continue;
+            }
+            // ASKED: its answer is on its way (every round sees it).
+            Some(S::Asked(_)) => continue,
+            // NOT THERE (content-addressed), not due again yet: answered here.
+            Some(S::Gone { at }) if !subscribe && w < at + (1u64 << e.map_or(1, |e| e.misses).saturating_sub(1).min(3)).min(AGAIN_MAX) => {
+                here.push(Reply::Got { id, state: None });
+                continue;
+            }
+            _ => {}
+        }
+        let cost = 1 + u32::from(subscribe && !e.is_some_and(|e| e.subscribed));
+        if spent(h) + cost > BUDGET {
+            if !wanted.iter().any(|(x, _)| *x == id) {
+                wanted.push((id, subscribe));
+            }
+            continue;
+        }
+        spend(h, cost);
+        put_entry(h, &id, Some(Entry { s: S::Asked(w), follows: subscribe, subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses) }));
+        if !asked.contains(&id) {
+            asked.push(id);
+        }
+        out.push(Io::Get { id, subscribe: subscribe && !e.is_some_and(|e| e.subscribed) });
+    }
+    put_list(h, WANTED, &wanted);
+    put_list(h, ASKED, &asked);
+    (out, here)
+}
+
+/// A GET ANSWERED (`state`: none — not there): held, or remembered not there (content-addressed only). `false`: not
+/// the door's ask (taken as it is).
+pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
+    let Some(e) = entry(h, id) else { return false };
+    let w = identity::upkeep_wakeups(h);
+    let mut asked: Vec<[u8; 32]> = list(h, ASKED);
+    asked.retain(|x| x != id);
+    put_list(h, ASKED, &asked);
+    match state {
+        Some(st) => {
+            h.set_secret(&key(H, id), st);
+            put_entry(h, id, Some(Entry { s: S::Held, misses: 0, ..e }));
+            if !e.follows {
+                let mut b: Vec<[u8; 32]> = list(h, HELD_BLOCKS);
+                b.retain(|x| x != id);
+                b.push(*id);
+                while b.len() > BLOCKS {
+                    let old = b.remove(0);
+                    h.set_secret(&key(H, &old), &[]);
+                    put_entry(h, &old, None);
+                }
+                put_list(h, HELD_BLOCKS, &b);
+            }
+        }
+        None if e.follows => {
+            // (A contract not there: nothing held — a round asks it again when its listing moved, §2 R5.)
+            h.set_secret(&key(H, id), &[]);
+            put_entry(h, id, None);
+        }
+        None => put_entry(h, id, Some(Entry { s: S::Gone { at: w }, misses: e.misses + 1, ..e })),
+    }
+    true
+}
+
+/// A SUBSCRIPTION's answer: taken (a held copy is now current), or refused (asked again with the next read of it).
+pub fn subscribed<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
+    if let Some(e) = entry(h, id) {
+        put_entry(h, id, Some(Entry { subscribed: ok, ..e }));
+    }
+}
+
+/// A CHANGE pushed: its new state held (a contract the door follows) — the rounds that read it wake on it.
+pub fn notified<H: Host>(h: &mut H, id: &[u8; 32], state: &[u8]) {
+    if entry(h, id).is_some() {
+        h.set_secret(&key(H, id), state);
+        put_entry(h, id, Some(Entry { s: S::Held, follows: true, subscribed: true, misses: 0 }));
+    }
+}
+
+/// A WAKE-UP: a new budget — the WANTED reads asked (within it), an ask that never came back let go.
+pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
+    let w = identity::upkeep_wakeups(h);
+    let mut asked: Vec<[u8; 32]> = list(h, ASKED);
+    asked.retain(|id| match entry(h, id).map(|e| e.s) {
+        Some(S::Asked(at)) if w.saturating_sub(at) >= LOST => {
+            put_entry(h, id, None);
+            false
+        }
+        Some(S::Asked(_)) => true,
+        _ => false,
+    });
+    put_list(h, ASKED, &asked);
+    let wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
+    put_list::<H, ([u8; 32], bool)>(h, WANTED, &[]);
+    let (out, _) = issue(h, wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).collect());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testhost::Map;
+
+    fn wake(h: &mut Map, n: u64) {
+        h.set_secret(identity::UPKEEP_WAKEUPS, &n.to_le_bytes());
+    }
+    fn get(id: u8, subscribe: bool) -> Io {
+        Io::Get { id: [id; 32], subscribe }
+    }
+
+    /// A contract is got and subscribed ONCE; held and subscribed, it is answered here — no second GET.
+    #[test]
+    fn a_followed_contract_is_read_once_then_answered_from_its_copy() {
+        let mut h = Map::default();
+        let (out, here) = issue(&mut h, vec![get(1, true)]);
+        assert_eq!((out, here.len()), (vec![get(1, true)], 0));
+        assert_eq!(issue(&mut h, vec![get(1, true)]), (vec![], vec![]), "asked: not asked twice");
+        assert!(got(&mut h, &[1; 32], Some(b"v1")));
+        // (Its subscription not taken yet: the copy may be old — read again, and subscribed again.)
+        let (out, _) = issue(&mut h, vec![get(1, true)]);
+        assert_eq!(out, vec![get(1, true)], "not subscribed yet: read again, subscribed again");
+        assert!(got(&mut h, &[1; 32], Some(b"v1")));
+        subscribed(&mut h, &[1; 32], true);
+        assert_eq!(issue(&mut h, vec![get(1, true)]), (vec![], vec![Reply::Got { id: [1; 32], state: Some(b"v1".to_vec()) }]));
+        notified(&mut h, &[1; 32], b"v2");
+        assert_eq!(issue(&mut h, vec![get(1, true)]).1, vec![Reply::Got { id: [1; 32], state: Some(b"v2".to_vec()) }], "the push is the copy");
+        assert_eq!(held(&h, &[1; 32]), Some(b"v2".to_vec()));
+    }
+
+    /// A content-addressed read NOT THERE is answered here until the backoff is due: 1, 2, 4, then every 8 wake-ups.
+    #[test]
+    fn a_block_not_there_is_asked_again_backing_off() {
+        let mut h = Map::default();
+        let mut gaps = Vec::new();
+        let mut last = 0;
+        for w in 0..60u64 {
+            wake(&mut h, w);
+            let (out, _) = issue(&mut h, vec![get(2, false)]);
+            if !out.is_empty() {
+                gaps.push(w - last);
+                last = w;
+                assert!(got(&mut h, &[2; 32], None));
+            }
+        }
+        assert_eq!(&gaps[1..7], &[1, 2, 4, 8, 8, 8]);
+    }
+
+    /// A CONTRACT not there is not remembered: asked again (its round asks only when its listing moved).
+    #[test]
+    fn a_contract_not_there_goes_out_again() {
+        let mut h = Map::default();
+        issue(&mut h, vec![get(3, true)]);
+        assert!(got(&mut h, &[3; 32], None));
+        assert_eq!(issue(&mut h, vec![get(3, true)]).0, vec![get(3, true)]);
+    }
+
+    /// THE BUDGET: past it, a read is kept WANTED — never sent to be refused (a refusal reads as "not there") — and
+    /// asked at the next wake-up.
+    #[test]
+    fn past_the_budget_reads_wait_for_the_next_wake_up() {
+        let mut h = Map::default();
+        wake(&mut h, 1);
+        let ids: Vec<Io> = (0..200u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); Io::Get { id, subscribe: true } }).collect();
+        let (out, _) = issue(&mut h, ids);
+        assert_eq!(out.len() as u32, BUDGET / 2, "a GET and its SUBSCRIBE are two");
+        assert_eq!(spent(&h), BUDGET);
+        wake(&mut h, 2);
+        let again = woke(&mut h);
+        assert_eq!(again.len() as u32, BUDGET / 2, "the next wake-up asks the wanted");
+        wake(&mut h, 3);
+        assert_eq!(woke(&mut h).len(), 200 - 2 * (BUDGET as usize / 2));
+    }
+
+    /// An ask that never comes back is let go after LOST wake-ups (asked again when wanted).
+    #[test]
+    fn an_unanswered_ask_is_let_go() {
+        let mut h = Map::default();
+        issue(&mut h, vec![get(4, false)]);
+        wake(&mut h, LOST);
+        woke(&mut h);
+        assert_eq!(issue(&mut h, vec![get(4, false)]).0, vec![get(4, false)]);
+    }
+
+    /// Writes pass through untouched; an answer the door did not ask is not its own.
+    #[test]
+    fn writes_pass_and_strays_are_not_taken() {
+        let mut h = Map::default();
+        let put = Io::Update { id: [5; 32], delta: vec![1] };
+        assert_eq!(issue(&mut h, vec![put.clone()]).0, vec![put]);
+        assert!(!got(&mut h, &[6; 32], Some(b"x")));
+    }
+}

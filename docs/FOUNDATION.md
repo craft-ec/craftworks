@@ -266,7 +266,12 @@ correlated request/response (an answer moves only the step that asked for it).
   WHY (measured 11-01, release98's node traces): freenet 0.2.146 allows a delegate's unprompted runs 300 network
   operations a minute (GET/PUT/UPDATE/SUBSCRIBE; 3000 node-wide) and 256 subscriptions; the rounds re-got every feed
   each pass — fx 595 operations in a minute, 228 refused, and the member those reads were for never placed. Its
-  subscriptions are kept across a restart (freenet re-establishes them at boot).
+  subscriptions are kept across a restart (freenet re-establishes them at boot). A REFUSED GET IS ANSWERED AS "NOT
+  THERE" (freenet 0.2.146 `contract.rs` `admit_unprompted_ops`: `GetContractResponse { state: None }`, the same as a
+  contract nobody made) — so the door SPENDS WITHIN THE BUDGET ITSELF: it counts its operations (a GET and its SUBSCRIBE
+  are two) and asks at most `BUDGET` a minute, the rest kept wanted and asked as the minute rolls over; a "none" is then
+  an answer, not a refusal. (Before it, a block, a feed and a card refused were each taken as not there — the block's
+  round stopped, the feed decided absent until its listing changed, the card held "no card" ten minutes.)
   FOLLOWED BY INTENT (as the page's, §2): a member is FOLLOWED while their page has used this node recently (its
   session's handover, `ACTIVE`), the most recent first within the cap; a dormant member's contracts are not followed and
   cost nothing — their page's return (prompted, outside the budget) takes them up again.

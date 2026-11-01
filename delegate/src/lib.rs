@@ -14,6 +14,7 @@ pub mod witness_statement;
 pub mod keeper_round;
 pub mod account_round;
 pub mod codes;
+pub mod door;
 #[cfg(test)]
 mod table_tests;
 #[cfg(test)]
@@ -159,6 +160,44 @@ mod entry {
         identity::upkeep_trace(c, &lines);
     }
 
+    // A GET's ANSWER to every round (each takes only its own — R2), from the network or from the door's copy.
+    fn answered(c: &mut Ctx, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<crate::upkeep::Io> {
+        if identity::upkeep_inbox(c) == Some(id) {
+            identity::upkeep_read(c, state.as_ref().map(|s| s.len() as u64).unwrap_or(0));
+        }
+        let now = clock_now(c);
+        let reply = crate::upkeep::Reply::Got { id, state };
+        let mut io = crate::witness_round::replied(c, &reply);
+        io.extend(crate::keeper_round::replied(c, &reply));
+        io.extend(crate::account_round::replied(c, &reply));
+        io.extend(crate::upkeep::replied(c, reply, now));
+        io.extend(crate::rekey_round::run_now(c));
+        io
+    }
+    // THROUGH THE DOOR (`door`, FOUNDATION §3 R7): what the rounds ask goes out within the budget; what the door holds
+    // is answered here and the rounds driven on — at most `PUMPS` times (a round that asks again what it was just
+    // answered would never end: said, and left for the next event).
+    const PUMPS: usize = 32;
+    fn pump(c: &mut Ctx, io: Vec<crate::upkeep::Io>) -> Vec<OutboundDelegateMsg> {
+        let mut out = Vec::new();
+        let mut io = io;
+        for _ in 0..PUMPS {
+            let (net, here) = crate::door::issue(c, io);
+            out.extend(send(c, net));
+            if here.is_empty() {
+                return out;
+            }
+            io = Vec::new();
+            for r in here {
+                if let crate::upkeep::Reply::Got { id, state } = r {
+                    io.extend(answered(c, id, state));
+                }
+            }
+        }
+        traced(c, format!("door: answered from its copies {PUMPS} times in one call — left for the next event"), &io);
+        out
+    }
+
     fn reply(answer: Vec<u8>) -> OutboundDelegateMsg {
         OutboundDelegateMsg::ApplicationMessage(ApplicationMessage::new(answer).processed(true))
     }
@@ -192,7 +231,7 @@ mod entry {
                                 let now = clock_now(&c);
                                 let io = crate::upkeep::now(&mut c, member, now);
                                 traced(&mut c, "a page asked: the round now".into(), &io);
-                                out.extend(send(&c, io));
+                                out.extend(pump(&mut c, io));
                             }
                             Ok(out)
                         }
@@ -214,18 +253,12 @@ mod entry {
                 // upkeep round started (admitting askers) when no page runs.
                 InboundDelegateMsg::WakeupFired { .. } => {
                     let mut c = Ctx(ctx);
-                    let mut out = match identity::upkeep_woke(&mut c) {
-                        Some(inbox) => {
-                            let id = ContractInstanceId::new(inbox);
-                            vec![
-                                OutboundDelegateMsg::SubscribeContractRequest(SubscribeContractRequest::new(id)),
-                                OutboundDelegateMsg::GetContractRequest(GetContractRequest::new(id)),
-                            ]
-                        }
-                        None => Vec::new(),
-                    };
+                    // (The inbox through the door too: got and followed once, its copy read after.)
+                    let mut all: Vec<crate::upkeep::Io> = identity::upkeep_woke(&mut c).map(|id| crate::upkeep::Io::Get { id, subscribe: true }).into_iter().collect();
+                    // (The door's new budget: what waited for it asked.)
+                    all.extend(crate::door::woke(&mut c));
                     let now = clock_now(&c);
-                    let mut all = crate::upkeep::woke(&mut c, now);
+                    all.extend(crate::upkeep::woke(&mut c, now));
                     // RE-KEYS (a space's files after a removal), side by side with admissions.
                     all.extend(crate::rekey_round::woke(&mut c));
                     // WITNESSING (TOKEN §7a), by the member's mandate, with no page open.
@@ -235,26 +268,18 @@ mod entry {
                     // THE ACCOUNT's TREE (K8.5): a device added or taken out, with no page of the account open.
                     all.extend(crate::account_round::woke(&mut c));
                     traced(&mut c, "wake-up".into(), &all);
-                    out.extend(send(&c, all));
-                    Ok(out)
+                    Ok(pump(&mut c, all))
                 }
                 // The inbox as the node holds it; anything else, an answer upkeep waits for.
                 InboundDelegateMsg::GetContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *r.contract_id;
-                    if identity::upkeep_inbox(&c) == Some(id) {
-                        identity::upkeep_read(&mut c, r.state.as_ref().map(|s| s.as_ref().len() as u64).unwrap_or(0));
-                    }
-                    let now = clock_now(&c);
-                    let reply = crate::upkeep::Reply::Got { id, state: r.state.map(|s| s.as_ref().to_vec()) };
-                    let mut io = crate::witness_round::replied(&mut c, &reply);
-                    io.extend(crate::keeper_round::replied(&mut c, &reply));
-                    io.extend(crate::account_round::replied(&mut c, &reply));
-                    let got = match &reply { crate::upkeep::Reply::Got { state: Some(st), .. } => format!("{}B", st.len()), _ => "NOT FOUND".into() };
-                    io.extend(crate::upkeep::replied(&mut c, reply, now));
-                    io.extend(crate::rekey_round::run_now(&mut c));
+                    let state = r.state.map(|s| s.as_ref().to_vec());
+                    let got = state.as_ref().map_or("NOT FOUND".to_string(), |st| format!("{}B", st.len()));
+                    crate::door::got(&mut c, &id, state.as_deref());
+                    let io = answered(&mut c, id, state);
                     traced(&mut c, format!("GOT {} {got}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>()), &io);
-                    Ok(send(&c, io))
+                    Ok(pump(&mut c, io))
                 }
                 InboundDelegateMsg::PutContractResponse(r) => {
                     let mut c = Ctx(ctx);
@@ -263,7 +288,7 @@ mod entry {
                     let mut io = crate::upkeep::replied(&mut c, crate::upkeep::Reply::Put { id, ok }, now);
                     io.extend(crate::rekey_round::run_now(&mut c));
                     traced(&mut c, format!("PUT {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), if ok { "ok" } else { "REFUSED" }), &io);
-                    Ok(send(&c, io))
+                    Ok(pump(&mut c, io))
                 }
                 InboundDelegateMsg::UpdateContractResponse(r) => {
                     let mut c = Ctx(ctx);
@@ -272,25 +297,27 @@ mod entry {
                     let mut io = crate::upkeep::replied(&mut c, crate::upkeep::Reply::Updated { id, ok }, now);
                     io.extend(crate::rekey_round::run_now(&mut c));
                     traced(&mut c, format!("UPDATED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), if ok { "ok" } else { "REFUSED" }), &io);
-                    Ok(send(&c, io))
+                    Ok(pump(&mut c, io))
                 }
-                // A SUBSCRIPTION's answer and a SUBSCRIBED contract's change: traced (10-30 — measuring whether the node
-                // tells a delegate of a change at all, before the rounds are driven by it).
+                // A SUBSCRIPTION's answer (the door's copy current once taken) and a SUBSCRIBED contract's change (the
+                // door's copy replaced; the rounds that read it begun) — FOUNDATION §3 R7.
                 InboundDelegateMsg::SubscribeContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *r.contract_id;
+                    crate::door::subscribed(&mut c, &id, r.result.is_ok());
                     traced(&mut c, format!("SUBSCRIBED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), match &r.result { Ok(()) => "ok".to_string(), Err(e) => format!("REFUSED {e}") }), &[]);
                     Ok(Vec::new())
                 }
                 InboundDelegateMsg::ContractNotification(n) => {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *n.contract_id;
+                    crate::door::notified(&mut c, &id, n.new_state.as_ref());
                     // (A change: the follower's pass now — `upkeep::notified`.)
                     let mut io = crate::upkeep::notified(&mut c);
                     // (…and the account rounds that read it.)
                     io.extend(crate::account_round::notified(&mut c, &id));
                     traced(&mut c, format!("NOTIFIED {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), n.new_state.as_ref().len()), &io);
-                    Ok(send(&c, io))
+                    Ok(pump(&mut c, io))
                 }
                 InboundDelegateMsg::Lifecycle(_) => Ok(Vec::new()),
                 _ => Ok(Vec::new()),
