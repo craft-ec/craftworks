@@ -3347,3 +3347,43 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
 | 29 | Node PUTs time out under hours of probe load (fx 1,217/h at 18h, 379/h 2.5 h after a restart; fy 666/h at 20h; 0 in the gate hours); not tracked to delegate churn (fx 88 registrations at 19h, 0 timeouts) nor to our PUT volume (fy: 1.4k→3.6k own PUTs during k87's re-sealing) | OPEN — the chain restarts the four nodes (data kept) before its probes; if failures follow onto fresh nodes, it is ours to find |
 | 30 | A page's call to its identity delegate was REFUSED while the delegate was parked with its queue full (freenet: 8 pending, notifications included) — the page heard nothing for 30 s: k87-three's "keeping the rotation begun" on fy, the removal lost (4 refusals in that minute, fy's log) | FIXED — `call` asks again when unanswered (fresh frames, twice more, 2 s / 4 s); never for a PIN-counting request (unlock, provision) |
 | 31 | k90 read C's view of the re-key once, 11 s after the node's `files-rekeyed` (C held the new salt and a pending row; the file's row and pieces still on their way) | FIXED — C's view and its read of the bytes waited for, bounded (120 s) |
+| 32 | k87-three (release98): fz's account round stopped ("a block of the account's channel is not there") and was tried again only at the 10-wake-up deadline — the removal waited past the probe | FIXED fa0b49b — a stopped round is tried again after 1, 2, 4, then every 8 wake-ups (test `a_stopped_account_round_is_tried_again_backing_off`); release99 to confirm |
+| 33 | k90 (release98): B and C never placed in the space's tree — A's page read their cards before they were written and held "no card" for 10 min (`CARD_ASK_AGAIN_MS`); the probe's "tree places A, B and C" passed on `placed:false` rows | FIXED fa0b49b — the page asks again from 15 s, doubling to 10 min (`members::card_due` misses); `directory.card` re-reads a card not decided present; release99 to confirm. Probe check: OPEN until release99's k90 is read row by row |
+
+## AUDIT 11-01 — every commit 10-24 → 02ee209 against FOUNDATION + CLAUDE.md (4 reviewers, spot-checked)
+
+Why the release never converged: the design names one door per concern; the code keeps second paths beside it, and
+the build checks (read-check, failure-check) match spellings in `packages/*.js` only — Rust, timers, hand caches with a
+time, and short reads all pass. Each probe found one bypass; each fix (mine included, fa0b49b) often added another.
+
+| # | Class | Site at HEAD | Design rule it breaks |
+|---|---|---|---|
+| A1 | clock beside the door | members.js memberRead + rules card_due (CARD_KEEP/ASK_AGAIN/FIRST_AGAIN); conversation.js levelsRead (10 min); items.js pubHeld + where.js spacesHeld (60 s, twice) | R4, R6 |
+| A2 | clock beside the door (node) | account_round.rs AGAIN + PASS_AT; keys_round card_due; upkeep EVERY pass | R5 absent-until-listing-changes (`absent_of` exists, unused here) |
+| A3 | private retry | identity.js `call` (re-sends grant etc.); lifecycle.js journal owed queue + backoff (re-writes kept moves); auth.js unlock 2 s poll defeating it; identity.js 10 s re-register deadline | §4 one POLICY/attempt; §3 save/job |
+| A4 | waits by clock | storage.js write `within(WAIT.ask/answer)` → refused after up to 150 s | R5 nothing decided by a clock |
+| B1 | node not subscribed | table.rs follower GETs all `subscribe:false`; notification re-GETs every feed, `new_state` dropped | §3 follow round, R6 push keeps copy |
+| B2 | absent forever | catalog entry written before the tail (notePlace) → node `absent_of` keyed by an unchanging listing | R5 "a listing names what is there" |
+| B3 | read in case | storage.js gatherOne opens every writer's public table by name; keys.js follows the next MLS epoch log | R5; FOUNDATION :582-588 contradicts :132 |
+| C1 | written twice | account-tree rules members.js ↔ account_round.rs (leaf parse, root writers, resolver, escrow derivations); re-key clean gate file-keys.js ↔ rekey_round (they disagree); MLS bridge members.js ↔ account::mls_bridge_open; waiting_why ↔ diagnose; hasTree ↔ items.opens (hasTree can forget a migrated space); devicesEver ↔ devices_step; build-state lists in auth.js ↔ lifecycle table; contract codes delegate ↔ UpkeepCodes | §3(1) one implementation; one owner per fact |
+| C2 | two writers race | file salt rotated by page AND node, each its own random salt | one writer per row |
+| D1 | short read taken as answer | items.js/roles.js acts-bag `[]` on failure → "not public"; storage.js moveShared/channelAt copy unanswered tails as empty; directory deviceSets `.catch(()=>[])` | ONE READ STATE, R2 |
+| D2 | machine outside its table | create guard ignores chState; group machine states never fired, keyStatus a string; keys.js location.reload ×2, members.js busy counter | §1, §3, R3 |
+| D3 | symptom patch | retirement-walk pre-check only on one path (find walk still marks every build); seed `DeviceMember{fresh}` mints on lookup; sweep after the 120 s race | §3 build B6, §3(5) |
+| E1 | gate passes while broken | read-check scope/patterns; failure-check misses `.catch(e=>…)`; upgrade-gate draw check counts "Could not be read"; k85 "removed reads nothing" passes on ERR; k88 passes on NO SPACE; k90 `rekeyed` `.every` on no file row | gates must be able to fail |
+| E2 | grant hole | framed `mailbox` grant exposes mail.send/prune; one click unlocks writes for 2 min | grants call by call |
+| F1 | dead / stale | directory.card re-read branch (fa0b49b, never runs); keys.js ~200 lines MLS; previous-version fallback (index.js ~previous, lifecycle `previous`, RELEASE PREVIOUS_SITE); served.js hand-edited vs SDK test; storage `opening` map; WRITES_DECLARED; FOUNDATION stale: follow-round table, :176 group row, :466-488 MLS, :481 account round, :177/:664 turns | reconcile in place |
+
+Order of work: E1 first (the checks must fail on every class above, incl. Rust), then A→D by class, each class
+removed onto its existing door in one change, then F1, then the release chain.
+
+### Audit fix progress (11-01)
+- [x] E1 checks: read-check/job-check/failure-check fail on every class (59671e7); gates able to fail (b982a70)
+- [x] A1 page: cards followed, lists/crawl `ctx.held`, lost-block memo gone (71d8c63)
+- [x] Design: FOUNDATION R7 the node's door (measured: freenet 0.2.146 300 ops/min/delegate, 256 subscriptions,
+      subscriptions kept across restart; fx k90 595 ops/min, 228 refused, 75 members served)
+- [ ] N1 node door (`delegate/src/door.rs`): held states, subscribe once, notification replaces + wakes, absent decided
+      (block backoff), refused re-asked next wake-up — at the lib.rs boundary, every round's GETs through it
+- [ ] N2 rounds woken by the door only: EVERY/PASS_AT/AGAIN/card_due (node) gone; account round's change mark when busy
+- [ ] N3 followed by intent: ACTIVE members within the cap
+- [ ] B2 absent keyed on a listing written after the make; B3 reads in case; C*/D*/E2/F1 per the audit table

@@ -256,18 +256,28 @@ correlated request/response (an answer moves only the step that asked for it).
 - **R5 nothing is kept that is not published**: a generation is kept only when its operations can be written from
   here (`upkeep::creates`: a contract made on the node reaches nobody today — the change is a page's).
 - **R6 one record**: every outcome a named step (`rules::steps`), the page's lifecycle the same.
+- **R7 THE NODE's DOOR (11-01) — read once, then followed, as the page's (§2 R6).** Every read a round makes goes
+  through ONE door (`door`): a contract that can change is GOT SUBSCRIBED ONCE and its state HELD; a notification's new
+  state replaces the held copy and WAKES the rounds that read it; a round reads the held copy — no GET. A content-
+  addressed read (a tree block, a file piece) is held once got, never subscribed. NOT THERE: a listed contract is
+  decided absent until its listing (held, followed) changes (§2 R5); a block a head names is asked again on the door's
+  one backoff (1, 2, 4, then every 8 wake-ups) while a round wants it. REFUSED by the node's budget: asked again at the
+  next wake-up. Nothing else runs a round again — no pass every N wake-ups, no round's own retry clock.
+  WHY (measured 11-01, release98's node traces): freenet 0.2.146 allows a delegate's unprompted runs 300 network
+  operations a minute (GET/PUT/UPDATE/SUBSCRIBE; 3000 node-wide) and 256 subscriptions; the rounds re-got every feed
+  each pass — fx 595 operations in a minute, 228 refused, and the member those reads were for never placed. Its
+  subscriptions are kept across a restart (freenet re-establishes them at boot).
+  FOLLOWED BY INTENT (as the page's, §2): a member is FOLLOWED while their page has used this node recently (its
+  session's handover, `ACTIVE`), the most recent first within the cap; a dormant member's contracts are not followed and
+  cost nothing — their page's return (prompted, outside the budget) takes them up again.
 
 **Follow round** (`upkeep::Step`; events: the step's ANSWER — `Got` / `Put ok` / `Put refused` — a STRAY answer, a
 WAKE-UP, a page ASKING):
 
 | State | Got (its own) | Put / Updated (its own) | stray answer | wake-up | page asks |
 |---|---|---|---|---|---|
-| (none) | — | — | nothing | next member's round begins (each in turn) | its round begins |
-| `Acts` (read) | read on; whole → BeeKEM: cards needed → `Acts` (by list); none → reconcile; MLS → `CatchUp` | impossible (asks only GETs) | nothing (R2) | stuck → dropped (R3) | same member: left; other: set aside, its own begins |
-| `CatchUp{epoch}` | log + door both in → an entry applied → `CatchUp{epoch+1}`; none → follow out (`Log`) or done | impossible | nothing | stuck → dropped | as above |
-| `Log` | position taken meanwhile → done (`MOVED_MEANWHILE`); else the commit written → `Commit` | impossible | nothing | stuck → dropped | as above |
-| `Commit` | impossible | ok → held, next epoch's log → `Next`; refused → done (`COMMIT_REFUSED`) | nothing | stuck → dropped | as above |
-| `Next` | impossible | → door announced, done (`COMMIT`) | nothing | stuck → dropped | as above |
+| (none) | — | — | nothing | a REFUSED or due read asked again (R7); a held contract changed meanwhile → its rounds begin | its round begins |
+| `Acts` (read) | read on; whole → cards needed → `Acts` (by list); none → reconcile | impossible (asks only GETs) | nothing (R2) | stuck → dropped (R3) | same member: left; other: set aside, its own begins |
 | `KeyFileRead` | a part kept; whole → checked, kept by its key → next file, or reconcile | impossible | nothing | stuck → dropped | as above |
 | `KeyFileWrite` | impossible | next part / the index / the root; stored → its row and listing → next file, or `Keys` | nothing | stuck → dropped | as above |
 | `Keys{table}` | impossible | all answered → more rows → `Keys`; none → `ListFiles` (files written) or done; refused → done (`KEYS_REFUSED`) | nothing | stuck → dropped | as above |
@@ -277,7 +287,7 @@ WAKE-UP, a page ASKING):
 
 | State | Got (its own) | Put / Updated (its own) | stray answer | wake-up |
 |---|---|---|---|---|
-| (none) | — | — | nothing | due (`EVERY`, or the soonest row's turn) and a member whose page is away → `Reading` |
+| (none) | — | — | nothing | a held contract it reads changed (R7), or a removal's new key generation (`clean_now`) → `Reading` |
 | `Reading` | read on; whole → a new salt (`Writing{Replan}`), a file due → `Recoding`, else done | impossible | nothing | stuck → dropped |
 | `Recoding` | its read (`file_io::FileRead`) on | its write (`file_io::FileWrite`) on; stored → `Writing{Row}`; failed → next file | nothing | stuck → dropped |
 | `Writing{after}` | impossible | all answered → `Replan`: read again; `Row`: old pieces burned, next file; refused → done | nothing | stuck → dropped |
@@ -477,8 +487,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      key) and the devices list (key log, devices contract), merges, reconciles, escrows each new generation (`g/`, `m/`),
      keeps the generations as the account's epochs, and writes its rows to the channel signed with the data key behind
      the same fork guard as every upkeep step (`identity::upkeep_sign_channel`). Its channel is the identity's
-     (`identity::CHANNEL`); every member whose page handed the node its inbox watch is served (an account in no space
-     too), each its OWN round, every wake-up, its page open or not (as a space's follower: concurrent reconciles merge);
+     (`identity::CHANNEL`); every FOLLOWED member (R7: their page used this node recently) is served (an account in no
+     space too), each its OWN round, begun when a contract it read changes (R7), its page open or not (as a space's
+     follower: concurrent reconciles merge);
      how each member's round last went is in the upkeep status (`accountTree`). A RETIRED member (an empty mandate: the
      page moved to a newer build) is never served again, and a build every member left reads nothing at a wake-up: the
      node wakes EVERY build of the app it ever registered, every minute, all charged to one node-wide duty budget
