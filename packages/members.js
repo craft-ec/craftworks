@@ -720,9 +720,9 @@ export async function start(ctx) {
           // (Whom to take out: a device that wrote its leaf here and is no longer current.)
           outs: Object.fromEntries([...leaves.keys()].filter(id => !current.includes(id)).map(id => [id, ZERO])),
           whole: () => !!devices && current.length > 0,
-          // THE MLS BRIDGE OPEN (`account::mls_bridge_open`, the node's rule — from these same devices): every device ever
+          // THE MLS BRIDGE OPEN (`account::mls_bridge_open` — the node's rule itself, through the core): every device ever
           // credentialed current; one out holds the MLS secret, and no `m/` is written.
-          bridge: !!devices && ever.every(e => current.includes(e)),
+          bridge: !!devices && node.core.account_mls_bridge_open(devicesCode, idlogCode, didB),
           owner: null,
         };
       },
