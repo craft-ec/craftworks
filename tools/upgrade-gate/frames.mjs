@@ -19,15 +19,16 @@ for (const [hash, frameOf, read] of PAGES) {
   const errs = [];
   p.on("pageerror", e => errs.push(e.message.slice(0, 160)));
   await p.goto(site + hash, { timeout: 180000, waitUntil: "commit" });
+  // (11-01: a FAULT drawn is not drawn — "Could not be read", "Try again" — nor a placeholder beside other text. Sampled
+  // until the screen is drawn whole, 3 minutes at most: a page draws its header before its feed, so a first sample
+  // with "Loading…" in it is waited past, never failed — release100's gates 1–2 failed Discover's board on it.)
+  const faultOf = t => /Could not|couldn.t|Try again|not be read|failed|Loading…|Still arriving…/i.test(t);
   let text = "";
-  for (let i = 0; i < 36 && !text && !errs.length; i++) {
+  for (let i = 0; i < 36 && (!text || faultOf(text)) && !errs.length; i++) {
     await p.waitForTimeout(5000);
     text = ((await frameOf(p)?.evaluate(read).catch(() => "")) ?? "").replace(/\s+/g, " ").trim();
-    // A placeholder is not drawn (the owner's Discover read "Loading…" when first checked).
-    if (/^(Loading…|Still arriving…)$/.test(text)) text = "";
   }
-  // (11-01: a FAULT drawn is not drawn — "Could not be read", "Try again" — nor a placeholder beside other text.)
-  const fault = /Could not|couldn.t|Try again|not be read|failed|Loading…|Still arriving…/i.test(text);
+  const fault = faultOf(text);
   const ok = !!text && !fault && !errs.length;
   if (!ok) failed += 1;
   console.log(`${ok ? "DRAWS" : "FAILED"} ${hash}: ${JSON.stringify(text.slice(0, 100))}${errs.length ? ` page errors: ${JSON.stringify(errs)}` : ""}`);
