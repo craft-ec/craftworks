@@ -123,6 +123,13 @@ export async function start(ctx) {
     const t = await publicOf(did, CARD);
     await t?.answer?.();
     if (fresh) await ctx.background("directory: t?.reread", t?.reread?.());
+    // (NOT DECIDED PRESENT YET — read before it was written or arrived: read AGAIN before saying null, never held as
+    // the answer — FOUNDATION R4. 10-31, k90: a member's key step asked for two cards every 10 s for 5 minutes and got
+    // the first, empty read each time; the space never placed them.)
+    if (sure && !fresh && t && (t.absent || (await t.decided?.())?.s !== "present")) {
+      await ctx.background("directory: card read again", t.reread?.());
+      await t.answer?.();
+    }
     if (!t || t.absent) return null;
     if (sure && (await t.decided?.())?.s !== "present") return null;
     return { did: typeof did === "string" ? did : glue.did_of(did), ...read(t) };

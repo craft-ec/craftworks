@@ -48,7 +48,7 @@ fn ask_now<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], dids: &[Stri
     h.set_secret(&[ASKED, &member[..], &space[..]].concat(), &bincode::serialize(&all).expect("a list encodes"));
 }
 pub(super) fn asking<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], dids: &[String], now_ms: u64) {
-    let mut all: Vec<(String, u64)> = asked(h, member, space).into_iter().filter(|(d, t)| !dids.contains(d) && !craftworks_rules::members::card_due(Some((*t, false)), now_ms)).collect();
+    let mut all: Vec<(String, u64)> = asked(h, member, space).into_iter().filter(|(d, t)| !dids.contains(d) && !craftworks_rules::members::card_due(Some((*t, false)), u32::MAX, now_ms)).collect();
     all.extend(dids.iter().map(|d| (d.clone(), now_ms)));
     h.set_secret(&[ASKED, &member[..], &space[..]].concat(), &bincode::serialize(&all).expect("a list encodes"));
 }
@@ -66,7 +66,9 @@ pub(crate) fn known<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<
 /// last asked for and none was there.
 pub(super) fn card_due(known: &[Known], asked: &[(String, u64)], did: &str, now_ms: u64) -> bool {
     let last = known.iter().find(|k| k.0 == did).map(|k| (k.3, true)).or_else(|| asked.iter().find(|(d, _)| d == did).map(|(_, t)| (*t, false)));
-    craftworks_rules::members::card_due(last, now_ms)
+    // (The node keeps no count of misses: a card not there is asked again at the full wait — its rounds run at most a
+    // wake-up apart, and re-reading every such card each round is what the wait is for; the page backs off from 15 s.)
+    craftworks_rules::members::card_due(last, u32::MAX, now_ms)
 }
 /// The members their accounts REPLACED (K8.7), as learned from cards — KEPT (a card not read this round: its old member
 /// still authors its history in every fresh merge). `(DID, member id, leaf)`, grow-only.

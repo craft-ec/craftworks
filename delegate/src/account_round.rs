@@ -86,11 +86,15 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     // (The deadline only: a change begins a member's round as it is notified.)
     let w = identity::upkeep_wakeups(h);
     let last = h.get_secret(PASS_AT).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
-    if last.is_some_and(|l| w.saturating_sub(l) < crate::rekey_round::EVERY) {
-        return out;
+    let due = !last.is_some_and(|l| w.saturating_sub(l) < crate::rekey_round::EVERY);
+    if due {
+        let _ = h.set_secret(PASS_AT, &w.to_le_bytes());
     }
-    let _ = h.set_secret(PASS_AT, &w.to_le_bytes());
     for member in identity::upkeep_members(h) {
+        // (Inside the deadline, only a member whose round stopped and is due again.)
+        if !due && !again_of(h, &member).is_some_and(|(at, _)| w >= at) {
+            continue;
+        }
         // (Why a member's round does not start, SAID each wake-up.) NOT KEPT OUT OF A PAGE's WAY (as a space's follower is
         // not): a page and the node reconciling at once merge, and only the lowest placed device resolves heads — waiting
         // for the page to be "away" counted completed wake-ups, which a busy node runs rarely (fx 10-27: 2 in 20 minutes,
@@ -138,9 +142,16 @@ fn drive<H: Host>(h: &mut H, r: Round) -> Vec<Io> {
             // (What the step said of itself — a rotated data key adopted — else what it did.)
             let said = own.unwrap_or_else(|| if !want.is_empty() { format!("reading {} contract(s)", want.len()) } else if out.is_empty() { "in step: nothing to write".into() } else { "wrote to the channel".into() });
             identity::upkeep_account_tree_said(h, &r.member, &said);
+            if out.is_empty() && want.is_empty() {
+                settled(h, &r.member);
+            }
             (out, want)
         }
         Err(why) => {
+            // (STOPPED — a read not there yet, say: tried again SOONER than the deadline, backing off — 1, 2, 4, then every 8
+            // wake-ups. 10-31, k87-three: a rotation's block not on fz yet at its first try waited
+            // the whole 10-wake-up deadline, past the adoption.)
+            stopped(h, &r.member);
             identity::upkeep_account_tree_said(h, &r.member, &format!("stopped: {why}"));
             crate::upkeep::followed(h, &r.member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
             (Vec::new(), Vec::new())
@@ -159,6 +170,21 @@ fn drive<H: Host>(h: &mut H, r: Round) -> Vec<Io> {
 const WATCH: &[u8] = b"identity_account_tree/watch/";
 const PASS_AT: &[u8] = b"identity_account_tree/pass-at";
 const WATCH_MAX: usize = 256;
+/// A member's round that STOPPED: `(the wake-up it is tried again at, how many stops in a row)`.
+const AGAIN: &[u8] = b"identity_account_tree/again/";
+pub(crate) fn again_of<H: Host>(h: &H, member: &[u8; 32]) -> Option<(u64, u32)> {
+    h.get_secret(&[AGAIN, &member[..]].concat()).and_then(|b| bincode::deserialize(&b).ok())
+}
+pub(crate) fn stopped<H: Host>(h: &mut H, member: &[u8; 32]) {
+    let n = again_of(h, member).map_or(0, |(_, n)| n);
+    let at = identity::upkeep_wakeups(h) + (1u64 << n.min(3)).min(crate::rekey_round::EVERY);
+    let _ = h.set_secret(&[AGAIN, &member[..]].concat(), &bincode::serialize(&(at, n + 1)).expect("again encodes"));
+}
+pub(crate) fn settled<H: Host>(h: &mut H, member: &[u8; 32]) {
+    if again_of(h, member).is_some() {
+        let _ = h.set_secret(&[AGAIN, &member[..]].concat(), &[]);
+    }
+}
 fn watched<H: Host>(h: &H, member: &[u8; 32]) -> Vec<[u8; 32]> {
     h.get_secret(&[WATCH, &member[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }

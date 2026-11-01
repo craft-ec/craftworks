@@ -42,12 +42,13 @@ export async function start(ctx) {
   // (Each account's member, as last read: read again by `members::card_due`, the node's too — a reconcile of every
   // space every few minutes read every listed member's card FRESH each time, all of it load on the node for nothing
   // that changed.)
-  const memberRead = new Map(); // did → { at, m }
+  const memberRead = new Map(); // did → { at, m, misses }
   async function memberOf(did) {
     const held = memberRead.get(did);
-    if (held && !glue.card_due(held.at, !held.m.why, Date.now())) return held.m;
+    if (held && !glue.card_due(held.at, !held.m.why, held.misses, Date.now())) return held.m;
     const m = await memberOfNow(did);
-    memberRead.set(did, { at: Date.now(), m });
+    // (Reads in a row that found no card: asked again sooner at first — `members::card_due`.)
+    memberRead.set(did, { at: Date.now(), m, misses: m.why ? (held?.m.why ? held.misses + 1 : 0) : 0 });
     return m;
   }
   async function memberOfNow(did) {

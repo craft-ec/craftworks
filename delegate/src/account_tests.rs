@@ -328,3 +328,23 @@ fn an_account_round_runs_on_a_change_to_its_contracts_or_the_deadline() {
     assert!(account_round::notified(&mut w.h, &[0xEE; 32]).is_empty(), "a change to a contract it never read starts nothing");
     assert!(!account_round::notified(&mut w.h, &read[0]).is_empty(), "a change to a contract it read starts it at once");
 }
+
+/// A STOPPED round (a read not there yet) is tried again sooner than the deadline, backing off — 1, 2, 4, 8 wake-ups,
+/// then the deadline; a round that settles is tried at the deadline again (10-31, k87-three).
+#[test]
+fn a_stopped_account_round_is_tried_again_backing_off() {
+    let mut w = world(true);
+    let at = |w: &mut World, n: u64| w.h.set_secret(identity::UPKEEP_WAKEUPS, &n.to_le_bytes());
+    at(&mut w, 100);
+    let mut gaps = Vec::new();
+    for _ in 0..6 {
+        let now = identity::upkeep_wakeups(&w.h);
+        account_round::stopped(&mut w.h, &w.member);
+        let (next, _) = account_round::again_of(&w.h, &w.member).unwrap();
+        gaps.push(next - now);
+        at(&mut w, next);
+    }
+    assert_eq!(gaps, vec![1, 2, 4, 8, 8, 8], "1, 2, 4, 8 — never past the deadline");
+    account_round::settled(&mut w.h, &w.member);
+    assert!(account_round::again_of(&w.h, &w.member).is_none(), "settled: no early retry pending");
+}
