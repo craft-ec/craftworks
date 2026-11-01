@@ -54,13 +54,14 @@ const CLOCK_HOMES = {
   "beacon.js": 1, // the beacon's stall: a clock protocol (its height must move within STALE)
   "keep.js": 4, // the keeper's schedule: each holding checked again a DAY on (a keeper's work is by time)
   "blog-press.js": 1, // scheduled posts: due by their time (checked at most once a minute)
-  "storage.js": 2, // the reopen event, at most every 30 s (a redraw's pace, not a read); a forked write's step, KNOWN signed, read again until FORK_WAIT
+  "storage.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
   "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping
   "usage.js": 1, // a view's clock (time on the page)
   "apphost.js": 1, // a gesture's credit: one action's writes, 2 minutes at most (CREDIT_WRITES)
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
 const CLOCK_NOT_YET = {
+  "storage.js": 2, // an undecided tail not read again within a minute; a forked write's step polled FORK_WAIT — restored 11-01 (its rework broke k87-three)
   };
 // A READ's OWN TIMER, by name: `card_due` (a card's re-read by clock, A1) — page and node.
 const NAMED = [[/\bcard_due\(/g, {}, "a card read again by a clock (`card_due`): the door follows it (R6)"]];
