@@ -65,7 +65,6 @@ const CLOCK_NOT_YET = {
   "app-settings.js": 2, // acts polled 30 s for whole (A4)
   "space.js": 1, // a made space polled until a wait (A4)
   "roles.js": 2, // relearn retried by its own backoff for 10 min (A3)
-  "auth.js": 2, // unlock polls keepNow 60 s (A3)
   "apphost.js": 1, // a click unlocks writes for 2 min (E2)
 };
 // A READ's OWN TIMER, by name: `card_due` (a card's re-read by clock, A1) — page and node.

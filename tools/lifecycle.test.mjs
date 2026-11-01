@@ -2,7 +2,20 @@
 // that say no refuse, one report per move — run with no node and no page:   node --test tools/lifecycle.test.mjs
 // `LIFECYCLE_JS`: another copy of the file to test (the negative control: one whose `create` guard is removed lets a
 // words login make a second group, and fails).
-import test, { after } from "node:test";
+import nodeTest, { after } from "node:test";
+// (Each test's failure COUNTED here and printed: the file exits by its own count — 11-01, `process.exitCode` was not
+// set yet when `after` forced the exit, so a failing test exited 0.)
+const failures = [];
+const test = (name, fn) =>
+  nodeTest(name, async (...a) => {
+    try {
+      await fn(...a);
+    } catch (e) {
+      failures.push(name);
+      console.error(`FAILED: ${name}\n${e?.stack ?? e}`);
+      throw e;
+    }
+  });
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 
@@ -23,12 +36,17 @@ const stepsRs = readFileSync(new URL("../rules/src/steps.rs", import.meta.url), 
 const stepConsts = Object.fromEntries([...stepsRs.matchAll(/pub const ([A-Z_]+): &str = "([a-z-]+)";/g)].map(m => [m[1], m[2]]));
 const groupSteps = [...stepsRs.matchAll(/\(("?[A-Za-z_-]+"?), (true|false)\)/g)].map(m => [m[1].startsWith('"') ? m[1].slice(1, -1) : stepConsts[m[1]], m[2] === "true"]);
 const healths = [];
+// A JOURNAL's STORE, when a test gives one (`store`): each day's table a map of rows; `failAt`: the put number that
+// throws once (a write refused part-way through a batch). None: the store throws (nothing kept).
+let store = null;
 const ctx = {
   log: () => {},
   background: (w, p) => Promise.resolve(p).catch(() => {}),
   optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
   require: async name => {
     if (name === "fault") return fault;
+    if (name === "storage" && store) return { table: async n => (store.tables[n] ??= { rows: () => [...(store.rows[n] ??= new Map())].map(([key, value]) => ({ key, value })), put: async (k, v) => { if (++store.puts === store.failAt) throw new Error("refused once"); (store.rows[n] ??= new Map()).set(k, v); } }) };
+    if (name === "auth") return { check: async () => ({ member: "dev" }) };
     if (name === "index") return { health: async item => (healths.push(item), true) };
     if (name === "node") return { glue: { group_steps: () => JSON.stringify(groupSteps) } };
     throw new Error(`no ${name}`);
@@ -283,6 +301,20 @@ test("a journal write that fails keeps the moves owed", async () => {
   assert.equal(await L.keepNow(), false, "still owed, not dropped");
 });
 
+test("a batch written again after a failure part-way puts each move once", async () => {
+  // (The moves the tests before left owed — their store threw — kept first, into a store of their own.)
+  store = { tables: {}, rows: {}, puts: 0, failAt: 0 };
+  assert.equal(await L.keepNow(), true, "control: the backlog kept");
+  store = { tables: {}, rows: {}, puts: 0, failAt: 2 };
+  for (const k of ["p1", "p2", "p3"]) L.transition("build", k, "lists", { accounts: ["did:" + k] });
+  // (The first put lands, the second is refused: the batch owed — then written again by the next flush, all three kept.)
+  assert.equal(await L.keepNow(), false, "refused part-way: owed, not dropped");
+  assert.equal(await L.keepNow(), true, "the next flush keeps it");
+  const rows = Object.values(store.rows).flatMap(m => [...m.values()].map(v => JSON.parse(v))).filter(v => ["p1", "p2", "p3"].includes(v.key));
+  assert.deepEqual(rows.map(v => v.key).sort(), ["p1", "p2", "p3"], "each move once — never the first twice");
+  store = null;
+});
+
 // THE FILE ENDS when its tests have: a job's interval and the journal's retry are a page's timers, alive as long as the
 // page (10-31: `node --test` never exited, its tests long passed). Their result stands as the exit status.
-after(() => setTimeout(() => process.exit(process.exitCode ?? 0), 0));
+after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

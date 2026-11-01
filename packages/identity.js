@@ -173,23 +173,20 @@ export async function start(ctx) {
     if (r?.mlsSaved) dispatchEvent(new CustomEvent("craftworks:keys", { detail: space?.length ? { space: node.hex(space) } : {} }));
     return r;
   };
-  // ONE ASK of this build's delegate, ASKED AGAIN when it is not answered (`make`: its frames, made fresh each try):
-  // a delegate parked on the network refuses what comes while its queue is full, and the page hears nothing (10-31,
-  // k87-three: "keeping the rotation begun" refused on fy, the removal of a device lost). Twice more, 2 s then 4 s
-  // apart. `once`: a request that must never run twice (a PIN counted: unlock, provision).
-  const call = async (make, what, ms, { once = false } = {}) => {
-    for (let n = 0; ; n++) {
+  // ONE ASK of this build's delegate, through the one retry table (`fault.attempt`, FOUNDATION §4 — its per-call
+  // policy): not answered (transient), asked again with fresh frames (`make`), twice more, 2 s then 4 s apart — a
+  // delegate parked on the network refuses what comes while its queue is full, and the page hears nothing (10-31,
+  // k87-three: "keeping the rotation begun" refused on fy). `once`: a request that must never run twice — a PIN counted
+  // (unlock, provision), a prompt to the person (grant), a seed made on its first ask (deviceMember).
+  const fault = await ctx.require("fault");
+  const ONCE = { transient: { tries: 1 } };
+  const AGAIN = { transient: { tries: 3, wait: n => 2000 * 2 ** n } };
+  const call = (make, what, ms, { once = false } = {}) =>
+    fault.attempt("identity", what, async () => {
       const [id, frames] = typeof make === "function" ? make() : make;
-      try {
-        const said = await ask(frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
-        return said.answers.find(a => a.id === id).answer;
-      } catch (e) {
-        if (once || n >= 2 || e?.kind !== "transient") throw e;
-        ctx.log("identity", { what: `${what}: no answer — asked again (${n + 1} of 2)` });
-        await new Promise(r => setTimeout(r, 2000 * 2 ** n));
-      }
-    }
-  };
+      const said = await ask(frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
+      return said.answers.find(a => a.id === id).answer;
+    }, { policy: once ? ONCE : AGAIN });
   return {
     accountOf,
     readKeyLog,
@@ -226,7 +223,7 @@ export async function start(ctx) {
       call(() => core.frames_keeper_mandate(standingCode, beaconCode, beacon, epoch, hosted, tokenCode, idlogCode, bagCode, did, publicKey, creds, seat), "handing the keeper round over"),
     // Leave to write one of the account's tables. The node may ask the person (its own prompt, which waits up to a
     // minute), so this waits longer than any other call.
-    grant: tables => call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000),
+    grant: tables => call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true }),
     grants: () => call(() => core.frames_grants(), "listing the apps with access"),
     // The key that seals a table (generation 0): only for a site the person allowed that table.
     tableKey: table => call(() => core.frames_table_key(table, 0), `the key of “${table}”`),
@@ -261,7 +258,7 @@ export async function start(ctx) {
     spaceMember: () => call(() => core.frames_space_member(), "the account's member for spaces"),
     // THIS DEVICE's member in the account's tree (K8.6): its seed, kept by the identity (`fresh`: drawn here, kept the
     // first time; a device with an account MLS state keeps its signer's).
-    deviceMember: fresh => call(() => core.frames_device_member(fresh), "this device's member in the account's tree"),
+    deviceMember: fresh => call(() => core.frames_device_member(fresh), "this device's member in the account's tree", undefined, { once: !!fresh }),
     // A rotation begun here and not finished: `{ data, seq }` (hex seed), or null.
     dataPendingRead: async () => (await call(() => core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
     // THE ACCOUNT's NEW DATA SEED kept (K8.7: a removal rotated it): `{ unlocked }` with the new data key.

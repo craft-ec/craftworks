@@ -14,7 +14,8 @@
 //   life.state("account", "me").s                       // "WALKING"
 //   life.on("account", (key, to, from, event) => …)
 export async function start(ctx) {
-  const { Fault, met } = await ctx.require("fault");
+  const fault = await ctx.require("fault");
+  const { Fault, met } = fault;
 
   // THE MACHINES. `events`: event → { from: [states] | "*", to, guard?(detail) → true | why-not }.
   // PROGRESS, the ONE way a running process shows on the page (owner 10-13: "can the progress bar become one
@@ -276,47 +277,46 @@ const MACHINES = {
     const batch = pending.splice(0);
     if (!batch.length) return;
     try {
-      // (`device`: which of the account's devices made the move — never a move's own fields, e.g. a decider's `by`.)
-      const device = await thisDevice();
-      for (const day of new Set(batch.map(e => dayOf(e.at)))) {
-        const t = await movesOf(day);
-        const room = DAY_CAP - t.rows().length;
-        const these = batch.filter(e => dayOf(e.at) === day);
-        if (room < these.length && capSaid !== day) (capSaid = day), ctx.log("lifecycle", { what: `the journal of ${day} is full (${DAY_CAP} moves): later moves not kept` });
-        // (A BACKGROUND write, never the person's save — said so: a click while it ran made it look like theirs, and its
-        // refusal was shown as "Not saved", 10-20.)
-        // ONCE PER CHANGE ACROSS PAGES: a STEP (nothing moved) the same as the last one recorded for its key — by any page
-        // of this account, any load — is not written again (10-22: a refused key tree re-recorded by every page load,
-        // dozens an hour, identical).
-        const last = new Map();
-        for (const r of [...t.rows()].filter(r => r.value).sort((a, b) => (a.key < b.key ? -1 : 1))) {
-          try {
-            const x = JSON.parse(r.value);
-            last.set(`${x.m}|${x.key}`, x.from === x.to ? `${x.event}|${x.why ?? ""}` : null);
-          } catch {}
-        }
-        const fresh = these.filter(e => {
-          const k = `${e.m}|${e.key}`;
-          const sig = e.from === e.to ? `${e.event}|${e.why ?? ""}` : null;
-          if (sig && last.get(k) === sig) return false;
-          last.set(k, sig);
-          return true;
-        });
-        for (const e of fresh.slice(0, Math.max(0, room))) await t.put(`${e.at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, JSON.stringify({ ...e, device }), false);
-        // (What was kept, said — 10-31, gate93-2: a retirement missing from the journal and nothing said where it went.)
-        ctx.log("lifecycle", { what: `${Math.min(fresh.length, Math.max(0, room))} move(s) kept in the journal of ${day} (${these.length - fresh.length} repeated steps skipped): ${[...new Set(fresh.map(e => `${e.m}:${e.event}`))].slice(0, 12).join(", ")}` });
-      }
-      retryMs = 3000;
-    } catch (e) {
-      // NOT KEPT YET is never DROPPED: the batch goes back in front, tried again (3 s, doubling to 30 s) — 10-31, gate: a
-      // write refused while the account's keys came in step dropped 109 moves, a retirement among them.
+      await fault.attempt("lifecycle", "keeping the journal", () => keep(batch));
+    } catch {
+      // NOT KEPT YET is never DROPPED (10-31, gate: a write refused while the account's keys came in step dropped 109
+      // moves, a retirement among them): back in front — written with the next flush (the next move, `keepNow`, or the
+      // page loaded again: owed moves survive a reload). The tries themselves are the one table's (`fault.attempt`, §4).
       pending.unshift(...batch);
-      ctx.log("lifecycle", { what: `${batch.length} move(s) not kept in the journal yet (tried again in ${retryMs / 1000} s): ${e?.message ?? e}` });
-      flushing ??= setTimeout(flush, retryMs);
-      retryMs = Math.min(retryMs * 2, 30000);
     }
   }
-  let retryMs = 3000;
+  async function keep(batch) {
+    // (`device`: which of the account's devices made the move — never a move's own fields, e.g. a decider's `by`.)
+    const device = await thisDevice();
+    for (const day of new Set(batch.map(e => dayOf(e.at)))) {
+      const t = await movesOf(day);
+      const room = DAY_CAP - t.rows().length;
+      const these = batch.filter(e => dayOf(e.at) === day);
+      if (room < these.length && capSaid !== day) (capSaid = day), ctx.log("lifecycle", { what: `the journal of ${day} is full (${DAY_CAP} moves): later moves not kept` });
+      // (A BACKGROUND write, never the person's save — said so: a click while it ran made it look like theirs, and its
+      // refusal was shown as "Not saved", 10-20.)
+      // ONCE PER CHANGE ACROSS PAGES: a STEP (nothing moved) the same as the last one recorded for its key — by any page
+      // of this account, any load — is not written again (10-22: a refused key tree re-recorded by every page load,
+      // dozens an hour, identical).
+      const last = new Map();
+      for (const r of [...t.rows()].filter(r => r.value).sort((a, b) => (a.key < b.key ? -1 : 1))) {
+        try {
+          const x = JSON.parse(r.value);
+          last.set(`${x.m}|${x.key}`, x.from === x.to ? `${x.event}|${x.why ?? ""}` : null);
+        } catch {}
+      }
+      const fresh = these.filter(e => {
+        const k = `${e.m}|${e.key}`;
+        const sig = e.from === e.to ? `${e.event}|${e.why ?? ""}` : null;
+        if (sig && last.get(k) === sig) return false;
+        last.set(k, sig);
+        return true;
+      });
+      for (const { row, ...e } of fresh.slice(0, Math.max(0, room))) await t.put(row ?? `${e.at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, JSON.stringify({ ...e, device }), false);
+      // (What was kept, said — 10-31, gate93-2: a retirement missing from the journal and nothing said where it went.)
+      ctx.log("lifecycle", { what: `${Math.min(fresh.length, Math.max(0, room))} move(s) kept in the journal of ${day} (${these.length - fresh.length} repeated steps skipped): ${[...new Set(fresh.map(e => `${e.m}:${e.event}`))].slice(0, 12).join(", ")}` });
+    }
+  }
   // THE OLD MOVES out of the private items' table (`journal`, before 10-20): only rows shaped as a move (its machine,
   // event and time — never an item's), 64 a visit, so the private table holds private items alone again.
   async function clearOldMoves() {
@@ -449,7 +449,9 @@ const MACHINES = {
     if (machine === "session" && to === "OPEN" && from !== "OPEN") adopt(detail.did);
     if (machine === "session" && to !== "OPEN") owner = null;
     if (m.journal) {
-      pending.push({ m: machine, key: String(key), from, to, event, at: Date.now(), v: String(ctx.shaOf?.(machine === "group" ? "keys" : "lifecycle") ?? "").slice(0, 12), ...detail });
+      // (Its ROW named as it is made — `row`: a batch written again after a failure puts the same rows, never a second.)
+      const at = Date.now();
+      pending.push({ row: `${at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, m: machine, key: String(key), from, to, event, at, v: String(ctx.shaOf?.(machine === "group" ? "keys" : "lifecycle") ?? "").slice(0, 12), ...detail });
       flushing ??= setTimeout(flush, 3000);
     }
     if (!m.quiet?.includes(event)) {
