@@ -177,7 +177,7 @@ export async function start(ctx) {
   // policy): not answered (transient), asked again with fresh frames (`make`), twice more, 2 s then 4 s apart — a
   // delegate parked on the network refuses what comes while its queue is full, and the page hears nothing (10-31,
   // k87-three: "keeping the rotation begun" refused on fy). `once`: a request that must never run twice — a PIN counted
-  // (unlock, provision), a prompt to the person (grant), a seed made on its first ask (deviceMember).
+  // (unlock, provision), a prompt to the person (grant).
   const fault = await ctx.require("fault");
   const ONCE = { transient: { tries: 1 } };
   const AGAIN = { transient: { tries: 3, wait: n => 2000 * 2 ** n } };
@@ -258,7 +258,9 @@ export async function start(ctx) {
     spaceMember: () => call(() => core.frames_space_member(), "the account's member for spaces"),
     // THIS DEVICE's member in the account's tree (K8.6): its seed, kept by the identity (`fresh`: drawn here, kept the
     // first time; a device with an account MLS state keeps its signer's).
-    deviceMember: fresh => call(() => core.frames_device_member(fresh), "this device's member in the account's tree", undefined, { once: !!fresh }),
+    // (Asked again when unanswered, as before cc9f3f0: a seed kept by the first ask is what the second returns — 11-01,
+    // node check run 4: asked once, a removal's ready() read null while the delegate was busy.)
+    deviceMember: fresh => call(() => core.frames_device_member(fresh), "this device's member in the account's tree"),
     // A rotation begun here and not finished: `{ data, seq }` (hex seed), or null.
     dataPendingRead: async () => (await call(() => core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
     // THE ACCOUNT's NEW DATA SEED kept (K8.7: a removal rotated it): `{ unlocked }` with the new data key.

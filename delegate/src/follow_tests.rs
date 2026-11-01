@@ -761,7 +761,7 @@ fn an_mls_era_space_is_not_followed() {
 
 /// DRIVEN BY CHANGE, NOT THE CLOCK (10-30; FOUNDATION §3 R7, 11-01): after a pass, no wake-up with nothing changed
 /// asks anything — however many go by (no deadline: freenet keeps a delegate's subscriptions across a restart); a
-/// subscribed feed's notification begins a pass at once.
+/// subscribed feed's notification MARKS it, and the next wake-up begins the pass (one a wake-up: the duty budget).
 #[test]
 fn the_follower_runs_on_a_change_never_on_a_wake_up_alone() {
     let b = person(0x52);
@@ -772,7 +772,8 @@ fn the_follower_runs_on_a_change_never_on_a_wake_up_alone() {
         w.h.set_secret(identity::UPKEEP_WAKEUPS, &(at + n).to_le_bytes());
         assert!(upkeep::woke(&mut w.h, NOW).is_empty(), "a quiet wake-up asks nothing ({n} later)");
     }
-    assert!(!upkeep::notified(&mut w.h).is_empty(), "a change begins a pass");
+    assert!(upkeep::notified(&mut w.h).is_empty(), "a change is MARKED, never run in the notification (the duty budget)");
+    assert!(!upkeep::woke(&mut w.h, NOW).is_empty(), "the next wake-up begins the pass");
 }
 
 /// THE CODES WITHOUT A PAGE (10-30): a node no page has handed the contracts' code holds this build's own — the files

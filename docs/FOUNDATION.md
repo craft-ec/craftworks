@@ -258,7 +258,9 @@ correlated request/response (an answer moves only the step that asked for it).
 - **R6 one record**: every outcome a named step (`rules::steps`), the page's lifecycle the same.
 - **R7 THE NODE's DOOR (11-01) — read once, then followed, as the page's (§2 R6).** Every read a round makes goes
   through ONE door (`door`): a contract that can change is GOT SUBSCRIBED ONCE and its state HELD; a notification's new
-  state replaces the held copy and WAKES the rounds that read it; a round reads the held copy — no GET. A content-
+  state replaces the held copy and MARKS the rounds that read it, begun at the next wake-up — one pass a wake-up at most
+  (measured 11-01, node check run 4: a pass begun on every notification spent the delegate's duty budget, 10 ms/s, and
+  freenet skipped every wake-up after for 20 minutes); a round reads the held copy — no GET. A content-
   addressed read (a tree block, a file piece) is held once got, never subscribed. NOT THERE: a block a head names is
   asked again on the door's one backoff (1, 2, 4, then every 8 wake-ups) while a round wants it; a LISTED contract (a
   writer's catalog names it — noted before it is made, §2 R5) the same, `door::RETRIES` times, then decided absent until

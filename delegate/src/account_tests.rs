@@ -315,8 +315,8 @@ fn the_node_adopts_a_rotated_data_key_from_the_channel() {
 /// budget): a wake-up inside the deadline starts no round; a change to a contract the round READ starts it at once;
 /// a change to any other contract does not. CONTROL: the first wake-up (no pass yet) starts it.
 /// AN ACCOUNT ROUND RUNS ON A CHANGE (FOUNDATION §3 R7): once for a member never served here; after, a wake-up begins
-/// nothing — a change to a contract it read begins it at once; a change while its round is out is marked and begins it
-/// again when it ends. (Before, 10-31: every 10 wake-ups whatever changed, and a stopped round on its own backoff.)
+/// nothing — a change to a contract it read is MARKED and the next wake-up begins it (one a wake-up: the duty
+/// budget). (Before, 10-31: every 10 wake-ups whatever changed, and a stopped round on its own backoff.)
 #[test]
 fn an_account_round_runs_on_a_change_to_its_contracts() {
     let mut w = world(true);
@@ -334,6 +334,8 @@ fn an_account_round_runs_on_a_change_to_its_contracts() {
         w.h.set_secret(identity::UPKEEP_WAKEUPS, &(100 + n).to_le_bytes());
         assert!(account_round::woke(&mut w.h).is_empty(), "served, nothing changed: no wake-up begins it (wake-up {n})");
     }
-    assert!(account_round::notified(&mut w.h, &[0xEE; 32]).is_empty(), "a change to a contract it never read begins nothing");
-    assert!(!account_round::notified(&mut w.h, &read[0]).is_empty(), "a change to a contract it read begins it at once");
+    account_round::notified(&mut w.h, &[0xEE; 32]);
+    assert!(account_round::woke(&mut w.h).is_empty(), "a change to a contract it never read: the next wake-up begins nothing");
+    assert!(account_round::notified(&mut w.h, &read[0]).is_empty(), "a change is MARKED, never run in the notification (the duty budget)");
+    assert!(!account_round::woke(&mut w.h).is_empty(), "a change to a contract it read: the next wake-up begins it");
 }

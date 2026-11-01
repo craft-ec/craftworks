@@ -113,11 +113,10 @@ const CHANGED: &[u8] = b"identity_upkeep/changed";
 /// A SUBSCRIBED contract changed (`ContractNotification`): the node is marked changed, and a pass begun now when none
 /// is running.
 pub fn notified<H: Host>(h: &mut H) -> Vec<Io> {
+    // (MARKED, run at the next wake-up — one pass a wake-up at most: 11-01, node check run 4, a pass begun on every
+    // notification spent the delegate's duty budget, and freenet skipped every wake-up after for 20 minutes.)
     h.set_secret(CHANGED, &[1]);
-    if running(h) {
-        return Vec::new();
-    }
-    new_pass(h)
+    Vec::new()
 }
 /// (Tests: what the node's notification of a changed feed marks — the next wake-up's pass.)
 #[cfg(test)]

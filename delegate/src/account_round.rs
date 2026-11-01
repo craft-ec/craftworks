@@ -146,13 +146,7 @@ fn drive<H: Host>(h: &mut H, r: Round) -> Vec<Io> {
     // (Every contract this member's round reads, kept: a change to one of them starts the round — `notified`.)
     watch(h, &r.member, &want);
     let name = round_of(&r.member);
-    let member = r.member;
-    let mut io = reads::go(h, &name, r, out, want);
-    // (Ended, with a change MARKED while it was out: begun again — once per change.)
-    if !reads::busy(h, &name) && changed(h, &member) {
-        io.extend(start(h, member));
-    }
-    io
+    reads::go(h, &name, r, out, want)
 }
 
 /// THE CONTRACTS each member's round reads (`watch`): a round begins when one of THEIRS changes (`notified`), when the
@@ -195,12 +189,8 @@ pub fn notified<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
         if identity::upkeep_retired(h, &member) || !watched(h, &member).contains(id) {
             continue;
         }
-        if reads::busy(h, &round_of(&member)) {
-            // (Its round is out: marked — begun again when it ends.)
-            let _ = h.set_secret(&[CHANGED, &member[..]].concat(), &[1]);
-        } else if identity::upkeep_account(h, &member).is_some() && identity::upkeep_device_seed(h, &member).is_some() {
-            out.extend(start(h, member));
-        }
+        // (MARKED, begun at the next wake-up — one round a wake-up at most: the duty budget, as the follower's.)
+        let _ = h.set_secret(&[CHANGED, &member[..]].concat(), &[1]);
     }
     out
 }
