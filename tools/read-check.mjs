@@ -44,8 +44,88 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   }
   for (const [re, what] of BANNED) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
 }
+// A CLOCK DECIDING A READ (R5: "nothing is decided by a clock"; R6: an absent contract is asked again only by the
+// door): a read's result compared against the time it was read (`Date.now() - x.at`), or a read polled until a deadline
+// (`Date.now() + n` … `Date.now() < end`). Sites per file: HOMES (a clock that is the thing itself, each its reason) and
+// NOT_YET (the 11-01 audit's — it only shrinks: a site fixed lowers its count here, and a count above it fails).
+const CLOCK = /Date\.now\(\)\s*-\s*[\w$.?]+\s*[<>]=?|Date\.now\(\)\s*\+\s*\d|Date\.now\(\)\s*<\s*[\w$.]+/g;
+const CLOCK_HOMES = {
+  "node.js": 3, // the door: a HELD copy's freshness, an ABSENT contract's one backoff, a failed GET's (R6)
+  "beacon.js": 1, // the beacon's stall: a clock protocol (its height must move within STALE)
+  "keep.js": 4, // the keeper's schedule: each holding checked again a DAY on (a keeper's work is by time)
+  "blog-press.js": 1, // scheduled posts: due by their time (checked at most once a minute)
+  "storage.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
+  "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping
+  "usage.js": 1, // a view's clock (time on the page)
+  "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
+};
+const CLOCK_NOT_YET = {
+  "conversation.js": 1, // levelsRead: a card held 10 min (A1)
+  "items.js": 3, // pubHeld 60 s (A1); a find polled 15 s (A4)
+  "where.js": 1, // spacesHeld 60 s (A1)
+  "reputation.js": 1, // a crawl held KEEP (A1)
+  "blocks.js": 1, // a block found lost held LOST_FOR — a failure kept (R4)
+  "storage.js": 2, // an undecided tail not read again within a minute; a forked step polled FORK_WAIT (A4)
+  "app-settings.js": 2, // acts polled 30 s for whole (A4)
+  "space.js": 1, // a made space polled until a wait (A4)
+  "roles.js": 2, // relearn retried by its own backoff for 10 min (A3)
+  "auth.js": 2, // unlock polls keepNow 60 s (A3)
+  "apphost.js": 1, // a click unlocks writes for 2 min (E2)
+};
+// A READ's OWN TIMER, by name: `card_due` (a card's re-read by clock, A1) — page and node.
+const NAMED = [[/\bcard_due\(/g, { "members.js": 1 }, "a card read again by a clock (`card_due`): the door follows it (R6)"]];
+// A PAGE RELOAD to take a change (R3: "No page reload"): only the loader (a new version) and the login/trace tools.
+const RELOAD = /\blocation\.reload\(/g;
+const RELOAD_HOMES = { "loader.js": 1, "trace.js": 1, "auth.js": 1, "login.js": 1, "where.js": 1 }; // a new version; a new session (log in / out)
+const RELOAD_NOT_YET = { "keys.js": 2 }; // a key rotation adopted by reloading (D2)
+const ratchet = (f, hits, homes, notYet, what) => {
+  const allowed = (homes[f] ?? 0) + (notYet[f] ?? 0);
+  if (hits.length > allowed) bad.push(`packages/${f}: ${hits.length} site(s), at most ${allowed} — ${what} (lines ${hits.join(", ")})`);
+  else if (notYet[f] && hits.length < allowed) bad.push(`packages/${f}: ${hits.length} site(s) of ${what} — lower its NOT_YET count to ${Math.max(0, hits.length - (homes[f] ?? 0))}`);
+};
+for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
+  const src = code(readFileSync(join(pkgs, f), "utf8"));
+  const at = re => [...src.matchAll(re)].map(m => lineOf(src, m.index));
+  ratchet(f, at(CLOCK), CLOCK_HOMES, CLOCK_NOT_YET, "a clock deciding a read");
+  for (const [re, notYet, what] of NAMED) ratchet(f, at(re), {}, notYet, what);
+  ratchet(f, at(RELOAD), RELOAD_HOMES, RELOAD_NOT_YET, "a page reload to take a change");
+}
+// THE NODE (delegate, rules, identity — Rust): the same rules. A contract that can change is GOT SUBSCRIBED (its
+// change wakes the round, R6 / §3 follow round); only content-addressed reads (file pieces) are not. A round run again by
+// a wake-up count or a time beside the change (`EVERY`, `_MS`, `STUCK`, `AGAIN`, `KEEP` against a `saturating_sub`) is a
+// clock deciding a read — R5: a listed contract found NOT THERE is asked again when its listing changes (`absent_of`).
+const rust = dir => readdirSync(join(root, dir)).filter(f => f.endsWith(".rs") && !f.endsWith("tests.rs")).map(f => `${dir}/${f}`);
+const rcode = src => src.split("\n").map(l => (/^\s*\/\//.test(l) ? "" : l.replace(/\/\/.*$/, ""))).join("\n").replace(/#\[cfg\(test\)\]\s*mod \w+\s*\{[\s\S]*$/, "");
+const UNSUBSCRIBED = /subscribe:\s*false/g;
+const UNSUB_HOMES = { "delegate/src/file_io.rs": 2 }; // file pieces: content-addressed, never change
+const UNSUB_NOT_YET = { "delegate/src/table.rs": 10 }; // the follower's feeds (B1)
+const RCLOCK = /saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*[\w:]*(?:EVERY|_MS|STUCK|AGAIN|KEEP)\b|saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*(?:crate::)?\w*::EVERY/g;
+const RCLOCK_HOMES = {
+  "identity/src/lib.rs": 2, // an in-use mark is a LEASE: kept IN_USE_WAKEUPS while a login keeps marking it
+  "delegate/src/upkeep.rs": 2, // STUCK: a round whose request the node never answered is let go (a wait's deadline, not a re-read)
+};
+const RCLOCK_NOT_YET = {
+  "delegate/src/account_round.rs": 1, // PASS_AT: every member every EVERY wake-ups (A2)
+  "delegate/src/rekey_round.rs": 1, // a re-key pass every EVERY (A2)
+  "delegate/src/upkeep.rs": 1, // the follow pass every EVERY (A2)
+  "rules/src/members.rs": 2, // card_due: CARD_KEEP_MS / CARD_ASK_AGAIN_MS (A1)
+};
+const RNAMED = [[/\b(again_of|card_due)\(/g, { "delegate/src/account_round.rs": 3, "delegate/src/keys_round.rs": 3, "rules/src/members.rs": 1, "delegate/src/upkeep.rs": 1 }, "a read's own retry clock (`again_of`, `card_due`)"]];
+for (const f of [...rust("delegate/src"), ...rust("rules/src"), ...rust("identity/src")]) {
+  const src = rcode(readFileSync(join(root, f), "utf8"));
+  const at = re => [...src.matchAll(re)].map(m => lineOf(src, m.index));
+  const check = (hits, homes, notYet, what) => {
+    const allowed = (homes[f] ?? 0) + (notYet[f] ?? 0);
+    if (hits.length > allowed) bad.push(`${f}: ${hits.length} site(s), at most ${allowed} — ${what} (lines ${hits.join(", ")})`);
+    else if (notYet[f] && hits.length < allowed) bad.push(`${f}: ${hits.length} site(s) of ${what} — lower its NOT_YET count to ${Math.max(0, hits.length - (homes[f] ?? 0))}`);
+  };
+  check(at(UNSUBSCRIBED), UNSUB_HOMES, UNSUB_NOT_YET, "a changing contract got without following it");
+  check(at(RCLOCK), RCLOCK_HOMES, RCLOCK_NOT_YET, "a round run again by a clock beside its change");
+  for (const [re, notYet, what] of RNAMED) check(at(re), {}, notYet, what);
+}
 if (bad.length) {
   console.error(`read-check: ${bad.length} site(s) read outside the one door\n${bad.join("\n")}`);
   process.exit(1);
 }
-console.log("read-check: ok");
+const left = [CLOCK_NOT_YET, RELOAD_NOT_YET, UNSUB_NOT_YET, RCLOCK_NOT_YET].reduce((n, o) => n + Object.values(o).reduce((a, b) => a + b, 0), 0) + [...NAMED, ...RNAMED].reduce((n, [, o]) => n + Object.values(o).reduce((a, b) => a + b, 0), 0);
+console.log(`read-check: ok (${left} site(s) not yet on the door — the 11-01 audit)`);

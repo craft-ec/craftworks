@@ -18,6 +18,29 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   const hits = [...src.matchAll(/\bsetInterval\(/g)].map(m => src.slice(0, m.index).split("\n").length);
   if (hits.length > (HOMES[f] ?? 0)) bad.push(`packages/${f}: setInterval at line(s) ${hits.join(", ")} — a lifecycle job (background work) or ctx.every (a view's clock)`);
 }
+// A PRIVATE WAIT (§4: "private loops become per-call `policy` overrides" — one retry table, `fault.attempt`): a
+// sleep (`new Promise(r => setTimeout(r, …))`) is the policy's own (fault.js), the door's reconnect (node.js), or a
+// race's deadline (a wait bounded, never a retry). NOT_YET: the 11-01 audit's — it only shrinks.
+const SLEEP = /new Promise\(\(?\w*\)?\s*=>\s*setTimeout\(\s*\w+\s*,/g;
+const SLEEP_HOMES = {
+  "fault.js": 1, // the POLICY's wait between attempts
+  "node.js": 2, // the door's reconnect; its deadline race (`within`)
+  "beacon.js": 2, // the beacon's tick and its stall jitter (a clock protocol)
+  "files.js": 1, // piece rounds (`files::ASK_ROUNDS`, the node's too): pieces are content-addressed, never pushed
+  "loader.js": 1, // the busy mark's cap (the machinery)
+};
+const SLEEP_NOT_YET = {
+  "identity.js": 1, // `call` asks again by its own backoff (A3)
+  "storage.js": 2, // a forked step polled; a jittered retry (A4)
+  "app-settings.js": 1, "items.js": 1, "auth.js": 1, // polled until a deadline (A4, A3)
+};
+for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
+  const src = code(readFileSync(join(pkgs, f), "utf8"));
+  const hits = [...src.matchAll(SLEEP)].map(m => src.slice(0, m.index).split("\n").length);
+  const allowed = (SLEEP_HOMES[f] ?? 0) + (SLEEP_NOT_YET[f] ?? 0);
+  if (hits.length > allowed) bad.push(`packages/${f}: ${hits.length} sleep(s), at most ${allowed} at line(s) ${hits.join(", ")} — a retry is the POLICY's (\`fault.attempt\`), a wait for a read is its event`);
+  else if (SLEEP_NOT_YET[f] && hits.length < allowed) bad.push(`packages/${f}: ${hits.length} sleep(s) — lower its NOT_YET count to ${Math.max(0, hits.length - (SLEEP_HOMES[f] ?? 0))}`);
+}
 if (bad.length) {
   console.error(`job-check: ${bad.length} file(s) with a timer outside a job or a view's clock\n${bad.join("\n")}`);
   process.exit(1);

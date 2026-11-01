@@ -15,6 +15,8 @@ const MACHINERY = new Set(["loader.js", "runtime.js", "frame-runtime.js"]);
 const RULES = [
   [/\bctx\.quiet\b/, "ctx.quiet is retired: ctx.total / ctx.background / ctx.optional"],
   [/\.catch\(\s*(?:\(\s*\)|_\w*)\s*=>/, "a fallback catch: make the read total, or ctx.background / ctx.optional"],
+  // (Named but never used — `.catch(e => [])`: the same fallback, the error dropped. 11-01 audit.)
+  [/\.catch\(\s*\(?\s*(\w+)\s*\)?\s*=>\s*(?:\[\]|null|false|true|undefined|""|\d+|\(\{(?![^\n]*\b\1\b)[^\n]*\}\))\s*\)/, "a fallback catch (its error unused): make the read total, or ctx.background / ctx.optional"],
   // A FAULT SHOWN TO A PERSON is said in its kind's words (`ctx.say`, one wording per kind — FOUNDATION §4), never its
   // raw message (a stack's text, a node's words).
   [/(textContent\s*[:=]|\.append\(|\bsaid?\(|\bfail\()[^;]*\b(e|err|error)\??\.message\b/, "a fault's raw message shown: ctx.say(e) (its kind's words)"],
