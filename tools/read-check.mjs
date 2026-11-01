@@ -101,12 +101,8 @@ const RCLOCK_HOMES = {
   "delegate/src/upkeep.rs": 2, // STUCK: a round whose request the node never answered is let go (a wait's deadline, not a re-read)
 };
 const RCLOCK_NOT_YET = {
-  "delegate/src/account_round.rs": 1, // PASS_AT: every member every EVERY wake-ups (A2)
-  "delegate/src/rekey_round.rs": 1, // a re-key pass every EVERY (A2)
-  "delegate/src/upkeep.rs": 1, // the follow pass every EVERY (A2)
-  "rules/src/members.rs": 2, // card_due: CARD_KEEP_MS / CARD_ASK_AGAIN_MS (A1)
 };
-const RNAMED = [[/\b(again_of|card_due)\(/g, { "delegate/src/account_round.rs": 3, "delegate/src/keys_round.rs": 3, "rules/src/members.rs": 1, "delegate/src/upkeep.rs": 1 }, "a read's own retry clock (`again_of`, `card_due`)"]];
+const RNAMED = [[/\b(again_of|card_due)\(/g, {}, "a read's own retry clock (`again_of`, `card_due`)"]];
 for (const f of [...rust("delegate/src"), ...rust("rules/src"), ...rust("identity/src")]) {
   const src = rcode(readFileSync(join(root, f), "utf8"));
   const at = re => [...src.matchAll(re)].map(m => lineOf(src, m.index));

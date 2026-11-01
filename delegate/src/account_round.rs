@@ -79,20 +79,14 @@ pub fn channel_name(_did: &[u8; 32]) -> String {
     identity::CHANNEL.to_string()
 }
 
-/// A WAKE-UP: a round for EVERY member whose node holds the account's data key and this device's member, and whose own
-/// round is not in flight.
+/// A WAKE-UP: a round for a member NEVER SERVED here, or changed while its round was out — one whose node holds the
+/// account's data key and this device's member, its own round not in flight.
 pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     let mut out = Vec::new();
-    // (The deadline only: a change begins a member's round as it is notified.)
-    let w = identity::upkeep_wakeups(h);
-    let last = h.get_secret(PASS_AT).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
-    let due = !last.is_some_and(|l| w.saturating_sub(l) < crate::rekey_round::EVERY);
-    if due {
-        let _ = h.set_secret(PASS_AT, &w.to_le_bytes());
-    }
     for member in identity::upkeep_members(h) {
-        // (Inside the deadline, only a member whose round stopped and is due again.)
-        if !due && !again_of(h, &member).is_some_and(|(at, _)| w >= at) {
+        // (A wake-up begins only a member NEVER SERVED here, or one changed while its round was out — a change begins
+        // the rest as it is notified, FOUNDATION §3 R7.)
+        if served(h, &member) && !changed(h, &member) {
             continue;
         }
         // (Why a member's round does not start, SAID each wake-up.) NOT KEPT OUT OF A PAGE's WAY (as a space's follower is
@@ -121,6 +115,8 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
 }
 /// A round for `member` begun.
 pub fn start<H: Host>(h: &mut H, member: [u8; 32]) -> Vec<Io> {
+    let _ = h.set_secret(&[SERVED, &member[..]].concat(), &[1]);
+    let _ = h.set_secret(&[CHANGED, &member[..]].concat(), &[]);
     drive(h, Round { member, started: identity::upkeep_wakeups(h), started_ms: identity::upkeep_now_ms(h), ..Round::default() })
 }
 
@@ -142,16 +138,11 @@ fn drive<H: Host>(h: &mut H, r: Round) -> Vec<Io> {
             // (What the step said of itself — a rotated data key adopted — else what it did.)
             let said = own.unwrap_or_else(|| if !want.is_empty() { format!("reading {} contract(s)", want.len()) } else if out.is_empty() { "in step: nothing to write".into() } else { "wrote to the channel".into() });
             identity::upkeep_account_tree_said(h, &r.member, &said);
-            if out.is_empty() && want.is_empty() {
-                settled(h, &r.member);
-            }
             (out, want)
         }
         Err(why) => {
-            // (STOPPED — a read not there yet, say: tried again SOONER than the deadline, backing off — 1, 2, 4, then every 8
-            // wake-ups. 10-31, k87-three: a rotation's block not on fz yet at its first try waited
-            // the whole 10-wake-up deadline, past the adoption.)
-            stopped(h, &r.member);
+            // (STOPPED — a read not there yet, say: begun again when what it read changes, or the door's backoff for a
+            // block it wanted is due — the wake-up names it, R7.)
             identity::upkeep_account_tree_said(h, &r.member, &format!("stopped: {why}"));
             crate::upkeep::followed(h, &r.member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
             (Vec::new(), Vec::new())
@@ -160,30 +151,29 @@ fn drive<H: Host>(h: &mut H, r: Round) -> Vec<Io> {
     // (Every contract this member's round reads, kept: a change to one of them starts the round — `notified`.)
     watch(h, &r.member, &want);
     let name = round_of(&r.member);
-    reads::go(h, &name, r, out, want)
+    let member = r.member;
+    let mut io = reads::go(h, &name, r, out, want);
+    // (Ended, with a change MARKED while it was out: begun again — once per change.)
+    if !reads::busy(h, &name) && changed(h, &member) {
+        io.extend(start(h, member));
+    }
+    io
 }
 
-/// THE CONTRACTS each member's round reads (`watch`), and the wake-up of the last pass: a round begins when one of THEIRS
-/// changes (`notified`), or as the deadline — `rekey_round::EVERY` wake-ups with none (10-31, fz: a round for every
-/// member on EVERY wake-up, five accounts, cost the build ~1.7 s a minute of a 0.6 s budget — its wake-ups were then
-/// skipped, and a kick waited behind them for 15 minutes).
+/// THE CONTRACTS each member's round reads (`watch`): a round begins when one of THEIRS changes (`notified`), when the
+/// door's backoff for a block it wanted is due (the wake-up names it), or once for a member never SERVED here
+/// (FOUNDATION §3 R7). A change while its round is out is MARKED (`CHANGED`) and the round begins again when it ends.
+/// No deadline pass, no retry clock (10-31, fz: a round for every member every wake-up cost ~1.7 s a minute of a 0.6 s
+/// budget; 11-01: re-reading every contract each pass ran past freenet's 300 operations a minute).
 const WATCH: &[u8] = b"identity_account_tree/watch/";
-const PASS_AT: &[u8] = b"identity_account_tree/pass-at";
 const WATCH_MAX: usize = 256;
-/// A member's round that STOPPED: `(the wake-up it is tried again at, how many stops in a row)`.
-const AGAIN: &[u8] = b"identity_account_tree/again/";
-pub(crate) fn again_of<H: Host>(h: &H, member: &[u8; 32]) -> Option<(u64, u32)> {
-    h.get_secret(&[AGAIN, &member[..]].concat()).and_then(|b| bincode::deserialize(&b).ok())
+const SERVED: &[u8] = b"identity_account_tree/served/";
+const CHANGED: &[u8] = b"identity_account_tree/changed/";
+fn served<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    h.get_secret(&[SERVED, &member[..]].concat()).is_some_and(|b| !b.is_empty())
 }
-pub(crate) fn stopped<H: Host>(h: &mut H, member: &[u8; 32]) {
-    let n = again_of(h, member).map_or(0, |(_, n)| n);
-    let at = identity::upkeep_wakeups(h) + (1u64 << n.min(3)).min(crate::rekey_round::EVERY);
-    let _ = h.set_secret(&[AGAIN, &member[..]].concat(), &bincode::serialize(&(at, n + 1)).expect("again encodes"));
-}
-pub(crate) fn settled<H: Host>(h: &mut H, member: &[u8; 32]) {
-    if again_of(h, member).is_some() {
-        let _ = h.set_secret(&[AGAIN, &member[..]].concat(), &[]);
-    }
+fn changed<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    h.get_secret(&[CHANGED, &member[..]].concat()).is_some_and(|b| !b.is_empty())
 }
 fn watched<H: Host>(h: &H, member: &[u8; 32]) -> Vec<[u8; 32]> {
     h.get_secret(&[WATCH, &member[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
@@ -207,7 +197,13 @@ fn watch<H: Host>(h: &mut H, member: &[u8; 32], ids: &[[u8; 32]]) {
 pub fn notified<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
     let mut out = Vec::new();
     for member in identity::upkeep_members(h) {
-        if !identity::upkeep_retired(h, &member) && watched(h, &member).contains(id) && !reads::busy(h, &round_of(&member)) && identity::upkeep_account(h, &member).is_some() && identity::upkeep_device_seed(h, &member).is_some() {
+        if identity::upkeep_retired(h, &member) || !watched(h, &member).contains(id) {
+            continue;
+        }
+        if reads::busy(h, &round_of(&member)) {
+            // (Its round is out: marked — begun again when it ends.)
+            let _ = h.set_secret(&[CHANGED, &member[..]].concat(), &[1]);
+        } else if identity::upkeep_account(h, &member).is_some() && identity::upkeep_device_seed(h, &member).is_some() {
             out.extend(start(h, member));
         }
     }

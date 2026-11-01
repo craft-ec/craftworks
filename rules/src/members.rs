@@ -71,26 +71,6 @@ pub fn keyop_file_ok(key: &str, bytes: &[u8]) -> bool {
     keyop_key(bytes) == key
 }
 
-/// An account's CARD (its group member) as read: kept an hour, then read again — a changed card is seen within it.
-pub const CARD_KEEP_MS: u64 = 3_600_000;
-/// An account with NO card or a refused one (gone; not opened since BeeKEM): asked again after ten minutes — never
-/// every round (fx 10-18: every round re-reading every such card, past the node's per-round cap).
-pub const CARD_ASK_AGAIN_MS: u64 = 600_000;
-/// Whether an account's card is READ now (page and node): never read; or last read `at` (ms, `ok`: a member) longer ago
-/// than the rule for what it read.
-/// A card NOT THERE when asked, asked again SOON at first, backing off — 15 s, 30 s, 1, 2, 4, 8 min — up to
-/// `CARD_ASK_AGAIN_MS` (`misses`: how many reads in a row found none; `u32::MAX`: straight to it). A member just added
-/// has a card written moments ago elsewhere: 10-31, k90 — read once before it arrived, held as "no card" ten minutes,
-/// the space never placed two members who had joined.
-pub const CARD_FIRST_AGAIN_MS: u64 = 15_000;
-pub fn card_due(last: Option<(u64, bool)>, misses: u32, now_ms: u64) -> bool {
-    match last {
-        None => true,
-        Some((at, true)) => now_ms.saturating_sub(at) >= CARD_KEEP_MS,
-        Some((at, false)) => now_ms.saturating_sub(at) >= CARD_FIRST_AGAIN_MS.saturating_mul(1u64 << misses.min(16)).min(CARD_ASK_AGAIN_MS),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -102,17 +82,6 @@ mod tests {
         assert_eq!(keyop_row(r#"{"file":{"r":"x"}}"#), Some(KeyopRow::File(serde_json::json!({ "r": "x" }))));
         assert_eq!(keyop_row("zz"), None);
         assert!(keyop_file_ok(&keyop_key(&op), &op) && !keyop_file_ok(&keyop_key(&op), &[9]));
-    }
-    #[test]
-    fn a_card_is_read_again_by_what_it_read() {
-        use super::*;
-        assert!(card_due(None, 0, 0));
-        assert!(!card_due(Some((0, true)), 0, CARD_KEEP_MS - 1) && card_due(Some((0, true)), 0, CARD_KEEP_MS));
-        // A card not there: 15 s, 30 s, 1 min … backing off to ten minutes.
-        assert!(!card_due(Some((0, false)), 0, 14_999) && card_due(Some((0, false)), 0, 15_000));
-        assert!(!card_due(Some((0, false)), 1, 29_999) && card_due(Some((0, false)), 1, 30_000));
-        assert!(!card_due(Some((0, false)), 9, CARD_ASK_AGAIN_MS - 1) && card_due(Some((0, false)), 9, CARD_ASK_AGAIN_MS));
-        assert!(!card_due(Some((0, false)), u32::MAX, CARD_ASK_AGAIN_MS - 1) && card_due(Some((0, false)), u32::MAX, CARD_ASK_AGAIN_MS));
     }
     use super::*;
 

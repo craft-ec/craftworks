@@ -314,37 +314,26 @@ fn the_node_adopts_a_rotated_data_key_from_the_channel() {
 /// CHANGE-DRIVEN (10-31, fz: a round for every member on every wake-up cost the build ~1.7 s a minute of a 0.6 s
 /// budget): a wake-up inside the deadline starts no round; a change to a contract the round READ starts it at once;
 /// a change to any other contract does not. CONTROL: the first wake-up (no pass yet) starts it.
+/// AN ACCOUNT ROUND RUNS ON A CHANGE (FOUNDATION §3 R7): once for a member never served here; after, a wake-up begins
+/// nothing — a change to a contract it read begins it at once; a change while its round is out is marked and begins it
+/// again when it ends. (Before, 10-31: every 10 wake-ups whatever changed, and a stopped round on its own backoff.)
 #[test]
-fn an_account_round_runs_on_a_change_to_its_contracts_or_the_deadline() {
+fn an_account_round_runs_on_a_change_to_its_contracts() {
     let mut w = world(true);
     let first = account_round::woke(&mut w.h);
-    assert!(!first.is_empty(), "control: the first wake-up starts the round");
+    assert!(!first.is_empty(), "control: the first wake-up serves a member never served");
     let read: Vec<[u8; 32]> = first.iter().filter_map(|io| if let Io::Get { id, .. } = io { Some(*id) } else { None }).collect();
     assert!(!read.is_empty(), "control: the round reads contracts");
-    // (Its reads answered nothing: the round is waiting. Dropped, as a stalled round is, so only the gate decides.)
-    identity::upkeep_set_clock(&mut w.h, 0);
+    // A change while it is out (its reads unanswered): marked, nothing begun now.
+    assert!(account_round::notified(&mut w.h, &read[0]).is_empty(), "its round is out: marked, not begun twice");
+    // (The round dropped, as a stalled one is.)
     w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
-    assert!(account_round::woke(&mut w.h).is_empty(), "inside the deadline, a wake-up starts nothing");
-    assert!(account_round::notified(&mut w.h, &[0xEE; 32]).is_empty(), "a change to a contract it never read starts nothing");
-    assert!(!account_round::notified(&mut w.h, &read[0]).is_empty(), "a change to a contract it read starts it at once");
-}
-
-/// A STOPPED round (a read not there yet) is tried again sooner than the deadline, backing off — 1, 2, 4, 8 wake-ups,
-/// then the deadline; a round that settles is tried at the deadline again (10-31, k87-three).
-#[test]
-fn a_stopped_account_round_is_tried_again_backing_off() {
-    let mut w = world(true);
-    let at = |w: &mut World, n: u64| w.h.set_secret(identity::UPKEEP_WAKEUPS, &n.to_le_bytes());
-    at(&mut w, 100);
-    let mut gaps = Vec::new();
-    for _ in 0..6 {
-        let now = identity::upkeep_wakeups(&w.h);
-        account_round::stopped(&mut w.h, &w.member);
-        let (next, _) = account_round::again_of(&w.h, &w.member).unwrap();
-        gaps.push(next - now);
-        at(&mut w, next);
+    assert!(!account_round::woke(&mut w.h).is_empty(), "the change marked meanwhile: the next wake-up begins it");
+    w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
+    for n in 0..20u64 {
+        w.h.set_secret(identity::UPKEEP_WAKEUPS, &(100 + n).to_le_bytes());
+        assert!(account_round::woke(&mut w.h).is_empty(), "served, nothing changed: no wake-up begins it (wake-up {n})");
     }
-    assert_eq!(gaps, vec![1, 2, 4, 8, 8, 8], "1, 2, 4, 8 — never past the deadline");
-    account_round::settled(&mut w.h, &w.member);
-    assert!(account_round::again_of(&w.h, &w.member).is_none(), "settled: no early retry pending");
+    assert!(account_round::notified(&mut w.h, &[0xEE; 32]).is_empty(), "a change to a contract it never read begins nothing");
+    assert!(!account_round::notified(&mut w.h, &read[0]).is_empty(), "a change to a contract it read begins it at once");
 }

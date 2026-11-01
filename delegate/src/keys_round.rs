@@ -22,35 +22,23 @@ use crate::file_io::{FileRead, FileWrite, Read, Wrote};
 use crate::write::{self, Next};
 use craftworks_identity::unhex32;
 
-/// The most cards a round reads that it has not learned yet (the rest the next round): a round stays under the
-/// node's per-round cap on network operations.
-pub(super) const CARDS_A_ROUND: usize = 8;
-/// What this node LEARNED of a space's members (`member ‖ space` → `[(DID, member id, leaf, ms read)]`): read again by
-/// `members::card_due` (the page's too). (`KNOWN_BEFORE`: kept before with no time — taken as read long ago, so read
-/// again, and used until then.)
+/// The most cards a round reads (the rest the next round): their decoding is the round's duty time.
+pub(crate) const CARDS_A_ROUND: usize = 8;
+/// What this node LEARNED of a space's members (`member ‖ space` → `[(DID, member id, leaf, ms read)]`): the time only
+/// orders the next reads (the longest ago first). (`KNOWN_BEFORE`: kept before with no time — read first.)
 const KNOWN: &[u8] = b"identity_upkeep/beekem-known2/";
 const KNOWN_BEFORE: &[u8] = b"identity_upkeep/beekem-known/";
 
-/// When this node last ASKED for an account's card (`member ‖ space` → `[(DID, ms)]`): one with no card (an account
-/// gone, a key log never made) is asked again by `members::card_due` — never every round.
-const ASKED: &[u8] = b"identity_upkeep/beekem-asked/";
-pub(super) fn asked<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<(String, u64)> {
-    h.get_secret(&[ASKED, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+/// The accounts whose card is READ FIRST next round (`member ‖ space` → `[DID]`): those an operation waits on
+/// (`MergedAll::waiting_cards` — the one who added them read it). (10-29, fz: asked once before the card had its
+/// member, then held "none" ten minutes; the tree never placed them.) No time kept: a card not there is asked again the
+/// next time the space's round runs — on a change (FOUNDATION §3 R7) — and a card learned is followed by the door.
+const FIRST: &[u8] = b"identity_upkeep/beekem-first/";
+pub(super) fn first<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
+    h.get_secret(&[FIRST, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
-/// ASKED AGAIN NOW: accounts whose card an operation waits on (`MergedAll::waiting_cards`) — the one who added them
-/// read it — out of the "asked, none there" list, so the next round reads their card (10-29, fz: asked once before the
-/// card had its member, then ten minutes before asking again; the tree never placed them).
-fn ask_now<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], dids: &[String]) {
-    if dids.is_empty() {
-        return;
-    }
-    let all: Vec<(String, u64)> = asked(h, member, space).into_iter().filter(|(d, _)| !dids.contains(d)).collect();
-    h.set_secret(&[ASKED, &member[..], &space[..]].concat(), &bincode::serialize(&all).expect("a list encodes"));
-}
-pub(super) fn asking<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], dids: &[String], now_ms: u64) {
-    let mut all: Vec<(String, u64)> = asked(h, member, space).into_iter().filter(|(d, t)| !dids.contains(d) && !craftworks_rules::members::card_due(Some((*t, false)), u32::MAX, now_ms)).collect();
-    all.extend(dids.iter().map(|d| (d.clone(), now_ms)));
-    h.set_secret(&[ASKED, &member[..], &space[..]].concat(), &bincode::serialize(&all).expect("a list encodes"));
+fn set_first<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], dids: &[String]) {
+    h.set_secret(&[FIRST, &member[..], &space[..]].concat(), &bincode::serialize(dids).expect("a list encodes"));
 }
 
 /// A member learned: its DID, member id, leaf, and when its card was read.
@@ -61,14 +49,6 @@ pub(crate) fn known<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<
     }
     let before: Vec<(String, [u8; 32], [u8; 32])> = h.get_secret(&[KNOWN_BEFORE, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     before.into_iter().map(|(d, id, leaf)| (d, id, leaf, 0)).collect()
-}
-/// Whether an account's card is read this round (`members::card_due`, the page's too): by when it was last read, or
-/// last asked for and none was there.
-pub(super) fn card_due(known: &[Known], asked: &[(String, u64)], did: &str, now_ms: u64) -> bool {
-    let last = known.iter().find(|k| k.0 == did).map(|k| (k.3, true)).or_else(|| asked.iter().find(|(d, _)| d == did).map(|(_, t)| (*t, false)));
-    // (The node keeps no count of misses: a card not there is asked again at the full wait — its rounds run at most a
-    // wake-up apart, and re-reading every such card each round is what the wait is for; the page backs off from 15 s.)
-    craftworks_rules::members::card_due(last, u32::MAX, now_ms)
 }
 /// The members their accounts REPLACED (K8.7), as learned from cards — KEPT (a card not read this round: its old member
 /// still authors its history in every fresh merge). `(DID, member id, leaf)`, grow-only.
@@ -181,7 +161,7 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
     let merged = g.merge_all(&ops, &list);
     // (Each add waiting on a card: that account's card read next round — by the act the add names.)
     let card_now: Vec<String> = merged.waiting_cards.iter().filter_map(|a| list.acts.get(a)).filter(|(inn, _)| *inn).map(|(_, d)| d.clone()).collect();
-    ask_now(h, &r.member, &r.space, &card_now);
+    set_first(h, &r.member, &r.space, &card_now);
     // A SHORT LIST still MERGES what our check takes (K4 fix, the page's too): an operation taken on a short read is taken
     // on the whole one too; one it does not take waits for the whole list (DEFERRED, never refused). Its generations
     // kept; nothing reconciled — judged against a list read short, the adds of every account it missed would be

@@ -231,6 +231,8 @@ impl World {
     fn run_at(&mut self, now: u64) -> Vec<Io> {
         identity::upkeep_set_clock(&mut self.h, now / 1000);
         let mut asked = Vec::new();
+        // (A run follows a change to the network — what the node's notification marks: FOUNDATION §3 R7.)
+        upkeep::tests_changed(&mut self.h);
         let mut todo = upkeep::woke(&mut self.h, now);
         while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
             assert!(asked.len() < 5000, "the round ends");
@@ -529,24 +531,21 @@ fn k5_a_card_kept_in_blocks_is_read_whole() {
 }
 
 /// fx 10-18: a space whose list names many accounts with NO card (gone; never made) — a round asks for at most
-/// CARDS_A_ROUND of their cards, the next for the rest, and none again before `members::CARD_ASK_AGAIN_MS`. (Before: every round re-read
-/// everyone the list ever named — past the node's per-round cap, the delegate out of time on the live network.)
+/// CARDS_A_ROUND of their cards, the next for the rest. (Before: every round re-read everyone the list ever named — past
+/// the node's per-round cap, the delegate out of time on the live network.) A round runs on a CHANGE (FOUNDATION §3
+/// R7), and each such round asks again within the cap — no clock holds "none there" (11-01).
 #[test]
-fn k5_cards_a_round_are_bounded_and_not_asked_again() {
+fn k5_cards_a_round_are_bounded() {
     let b = person(0x55);
     let gone: Vec<Person> = (0..20u8).map(|i| person(0x70 + i)).collect();
     let mut acts = vec![json!({ "act": "added", "did": b.id(), "at": 10 })];
     acts.extend(gone.iter().map(|p| json!({ "act": "added", "did": p.id(), "at": 11 })));
     let mut w = bee_world(&acts, &b);
     let logs_of = |asked: &[Io]| asked.iter().filter(|x| matches!(x, Io::Get { id: g, .. } if gone.iter().any(|p| *g == id(IDLOG, &p.did)))).count();
-    let r1 = w.run();
-    assert!(logs_of(&r1) <= 8, "round 1 asked {} key logs of the gone", logs_of(&r1));
-    let r2 = w.run();
-    let r3 = w.run();
-    let r4 = w.run();
-    let asked: usize = [&r2, &r3, &r4].iter().map(|r| logs_of(r)).sum::<usize>() + logs_of(&r1);
-    assert!(asked <= 20, "each asked once within CARD_ASK_AGAIN_MS: {asked}");
-    assert!(logs_of(&r4) == 0, "after all were asked: none again ({}), {:?}", logs_of(&r4), w.said());
+    for n in 1..=4 {
+        let r = w.run();
+        assert!(logs_of(&r) <= crate::upkeep::keys_round::CARDS_A_ROUND, "round {n} asked {} key logs of the gone", logs_of(&r));
+    }
     assert!(merged(&b, &owner_ops(&w)).placed(), "B, who has a card, added meanwhile: {:?}", w.said());
 }
 
@@ -755,24 +754,20 @@ fn an_mls_era_space_is_not_followed() {
     assert!(w.said().iter().any(|s| s.starts_with("not-migrated")), "said: {:?}", w.said());
 }
 
-/// DRIVEN BY CHANGE, NOT THE CLOCK (10-30): after a pass, a wake-up with nothing changed asks nothing; a subscribed
-/// feed's notification begins a pass at once; and the deadline (`rekey_round::EVERY` wake-ups with none) still sweeps
-/// — a lost notification is never lost for good.
+/// DRIVEN BY CHANGE, NOT THE CLOCK (10-30; FOUNDATION §3 R7, 11-01): after a pass, no wake-up with nothing changed
+/// asks anything — however many go by (no deadline: freenet keeps a delegate's subscriptions across a restart); a
+/// subscribed feed's notification begins a pass at once.
 #[test]
-fn the_follower_runs_on_a_change_and_on_its_deadline_never_each_wake_up() {
+fn the_follower_runs_on_a_change_never_on_a_wake_up_alone() {
     let b = person(0x52);
     let mut w = bee_world(&[json!({ "act": "added", "did": b.id(), "at": 10 })], &b);
     w.run();
     let at = u64::from_le_bytes(w.h.get_secret(identity::UPKEEP_WAKEUPS).unwrap().try_into().unwrap());
-    // The next wake-up, one later — nothing changed: nothing asked.
-    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(at - 9).to_le_bytes());
-    assert!(upkeep::woke(&mut w.h, NOW).is_empty(), "a quiet wake-up asks nothing");
-    // A feed changed: a pass at once.
+    for n in 1..=30u64 {
+        w.h.set_secret(identity::UPKEEP_WAKEUPS, &(at + n).to_le_bytes());
+        assert!(upkeep::woke(&mut w.h, NOW).is_empty(), "a quiet wake-up asks nothing ({n} later)");
+    }
     assert!(!upkeep::notified(&mut w.h).is_empty(), "a change begins a pass");
-    // (That pass ended; the deadline reached with none since: a pass.)
-    crate::upkeep::tests_drop_round(&mut w.h);
-    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(at + crate::rekey_round::EVERY + 1).to_le_bytes());
-    assert!(!upkeep::woke(&mut w.h, NOW).is_empty(), "the deadline sweeps");
 }
 
 /// THE CODES WITHOUT A PAGE (10-30): a node no page has handed the contracts' code holds this build's own — the files

@@ -29,10 +29,14 @@ const LAST_MEMBER: &[u8] = b"identity_upkeep/rekey/member";
 /// their answers are the round's — never an admission round's. The newest `ISSUED_MAX`.
 const ISSUED: &[u8] = b"identity_upkeep/rekey/issued";
 const ISSUED_MAX: usize = 4096;
-/// The wake-up the next round is due at, sooner than `EVERY` when a row's turn comes sooner.
+/// The wake-up the next round is due at (`clean_now`: a removal's new key generation).
 const NEXT_AT: &[u8] = b"identity_upkeep/rekey/next";
-/// Wake-ups between rounds (one a minute: every ten minutes).
-pub const EVERY: u64 = 10;
+/// A ROUND DUE on a change (FOUNDATION §3 R7): a contract the node follows changed (`notified`), or a write of the last
+/// round was refused (the network's answer is "try again": the next wake-up). No pass every N wake-ups.
+const DUE: &[u8] = b"identity_upkeep/rekey/due";
+pub fn notified<H: Host>(h: &mut H) {
+    h.set_secret(DUE, &[1]);
+}
 /// A re-key HELD for a clean key tree (`KEYS_WAIT`): begun THE MOMENT the keys round marks the tree clean (`clean_now`,
 /// then `run_now` on the same answer) — waited on the condition, never on a wake-up (10-29, fz: held at wake-up 2, the
 /// tree clean from wake-up 1, the next round due at 12; then one wake-up — a minute — per step).
@@ -209,10 +213,12 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     }
     let last = h.get_secret(LAST).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0);
     let next_at = h.get_secret(NEXT_AT).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(u64::MAX);
-    if last != 0 && w.saturating_sub(last) < EVERY && w < next_at {
+    let due = h.get_secret(DUE).is_some_and(|b| b == [1]);
+    if last != 0 && !due && w < next_at {
         return Vec::new();
     }
     h.set_secret(NEXT_AT, &u64::MAX.to_le_bytes());
+    h.set_secret(DUE, &[]);
     let Some(c) = Held::of(h) else {
         for m in identity::upkeep_members(h) {
             crate::upkeep::followed(h, &m, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::REKEY_NO_CODES, "the contracts a re-key needs were not handed over yet (a page hands them)");
@@ -313,6 +319,7 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                 return Vec::new();
             }
             if refused {
+                h.set_secret(DUE, &[1]);
                 crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_WRITE_REFUSED, &format!("{}: a write was refused (the network holds more): the next round reads again", r.name));
                 return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
             }

@@ -20,7 +20,7 @@ use crate::rekey_round::Held;
 
 /// K5: a BeeKEM space kept to its list by the node (its own file; a child, so it reads the round as upkeep does).
 #[path = "keys_round.rs"]
-mod keys_round;
+pub(crate) mod keys_round;
 #[cfg(test)]
 pub(crate) use keys_round::ALL_AS_FILES;
 use crate::table::Reading;
@@ -103,10 +103,10 @@ pub const ROUND: &[u8] = b"identity_upkeep/round";
 pub const STUCK: u64 = 3;
 /// The member whose round ran last (the next round starts after it: each person in turn).
 const LAST_SERVED: &[u8] = b"identity_upkeep/last-served";
-/// A FOLLOWER PASS over every member, driven by CHANGE (10-30): a subscribed feed's notification marks the node CHANGED
-/// and begins a pass at once (or another as the one running ends); a wake-up begins one only when something changed, or
-/// as the deadline — `rekey_round::EVERY` wake-ups with none (a notification lost: a node restarted). The members this
-/// pass served (`PASS_DONE`), the wake-up of the last pass (`PASS_AT`), and the mark.
+/// A FOLLOWER PASS over every member, driven by CHANGE (10-30; FOUNDATION §3 R7): a subscribed feed's notification
+/// marks the node CHANGED and begins a pass at once (or another as the one running ends); a wake-up begins one only when
+/// something changed, or none ever ran here. No deadline: freenet keeps a delegate's subscriptions across a restart.
+/// The members this pass served (`PASS_DONE`), the wake-up of the last pass (`PASS_AT`), and the mark.
 const PASS_DONE: &[u8] = b"identity_upkeep/pass-done";
 const PASS_AT: &[u8] = b"identity_upkeep/pass-at";
 const CHANGED: &[u8] = b"identity_upkeep/changed";
@@ -122,6 +122,11 @@ pub fn notified<H: Host>(h: &mut H) -> Vec<Io> {
 #[cfg(test)]
 pub(crate) fn tests_drop_round<H: Host>(h: &mut H) {
     keep(h, None);
+}
+/// (Tests: what the node's notification of a changed feed marks — the next wake-up's pass.)
+#[cfg(test)]
+pub(crate) fn tests_changed<H: Host>(h: &mut H) {
+    h.set_secret(CHANGED, &[1]);
 }
 fn new_pass<H: Host>(h: &mut H) -> Vec<Io> {
     h.set_secret(CHANGED, &[]);
@@ -304,11 +309,10 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
         followed(h, &r.member, &r.space, craftworks_rules::steps::STALLED, &format!("{}: the round stalled — {at}: dropped", hex(&r.space[..6])));
         keep(h, None);
     }
-    // (Something changed, or the deadline: a pass. Else nothing — no sweep on the clock.)
-    let w = identity::upkeep_wakeups(h);
-    let last = h.get_secret(PASS_AT).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+    // (Something changed, or none ever ran here: a pass. Else nothing — no sweep on the clock.)
+    let ran = h.get_secret(PASS_AT).is_some_and(|b| !b.is_empty());
     let changed = h.get_secret(CHANGED).is_some_and(|b| b == [1]);
-    if changed || last.is_none_or(|l| w.saturating_sub(l) >= crate::rekey_round::EVERY) {
+    if changed || !ran {
         return new_pass(h);
     }
     Vec::new()
@@ -421,14 +425,14 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
                 // network the delegate out of time — the page's requests unanswered.)
                 let Some(gov) = governance(h, &r, now_ms) else { return next_space(h, &c, r) };
                 let known = keys_round::known(h, &r.member, &r.space);
-                let asked = keys_round::asked(h, &r.member, &r.space);
-                // WHOSE CARDS (`gov::check_dids`, the page's too): the listed, the owner, everyone an act moved — each read
-                // again by `members::card_due` (the page's too).
-                let mut want: Vec<String> = craftworks_gov::check_dids(&gov.roster.iter().cloned().collect::<Vec<_>>(), &m.owner, &gov.counted).into_iter().filter(|d| !r.reading.beekem.iter().any(|(k, ..)| k == d) && keys_round::card_due(&known, &asked, d, now_ms)).collect();
-                // (Never read first, then the longest ago: a re-read never holds back a new member.)
-                want.sort_by_key(|d| known.iter().find(|k| k.0 == *d).map(|k| k.3).or_else(|| asked.iter().find(|(x, _)| x == d).map(|(_, t)| *t)).map_or(0, |t| t + 1));
+                let first = keys_round::first(h, &r.member, &r.space);
+                // WHOSE CARDS (`gov::check_dids`, the page's too): the listed, the owner, everyone an act moved — read
+                // through the door (a card learned is held and followed: no GET), this round, on a change (R7).
+                let mut want: Vec<String> = craftworks_gov::check_dids(&gov.roster.iter().cloned().collect::<Vec<_>>(), &m.owner, &gov.counted).into_iter().filter(|d| !r.reading.beekem.iter().any(|(k, ..)| k == d)).collect();
+                // (Those an operation waits on first, then never learned, then the longest ago: a re-read never holds
+                // back a new member.)
+                want.sort_by_key(|d| (!first.contains(d), known.iter().find(|k| k.0 == *d).map_or(0, |k| k.3 + 1)));
                 want.truncate(keys_round::CARDS_A_ROUND);
-                keys_round::asking(h, &r.member, &r.space, &want, now_ms);
                 let want: Vec<[u8; 32]> = want.iter().filter_map(|d| craftworks_account::did_bytes(d)).collect();
                 r.by_list = true;
                 if want.is_empty() {

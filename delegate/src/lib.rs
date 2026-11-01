@@ -317,7 +317,8 @@ mod entry {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *n.contract_id;
                     crate::door::notified(&mut c, &id, n.new_state.as_ref());
-                    // (A change: the follower's pass now — `upkeep::notified`.)
+                    // (A change: the follower's pass now — `upkeep::notified` — and the files round due.)
+                    crate::rekey_round::notified(&mut c);
                     let mut io = crate::upkeep::notified(&mut c);
                     // (…and the account rounds that read it.)
                     io.extend(crate::account_round::notified(&mut c, &id));
