@@ -121,14 +121,8 @@ pub fn plan(r: &Reading, g: &craftworks_gov::Gov, members: &[String], me: &str, 
 
 /// The ROWS a new salt writes: the old one kept (`salt/<n>`, for burning — when it is not kept already), the new one
 /// (`salt/<n+1>`), and `salt`.
+/// (`rules::rekey::rotation_rows`, the page's too.)
 pub fn rotation(files: &BTreeMap<Vec<u8>, craftworks_feed::Row>, was: &Salt, new: [u8; 32], removals: usize) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-    let hex = crate::table::hex;
-    let old = format!("salt/{}", was.n).into_bytes();
-    let mut out = Vec::new();
-    if !files.contains_key(&old) {
-        out.push((old, Some(hex(&was.s).into_bytes())));
-    }
-    out.push((format!("salt/{}", was.n + 1).into_bytes(), Some(hex(&new).into_bytes())));
-    out.push((b"salt".to_vec(), Some(serde_json::json!({ "s": hex(&new), "n": was.n + 1, "removals": removals }).to_string().into_bytes())));
-    out
+    let old_kept = files.contains_key(format!("salt/{}", was.n).as_bytes());
+    craftworks_rules::rekey::rotation_rows(&was.s, was.n, old_kept, &new, removals).into_iter().map(|(k, v)| (k.into_bytes(), Some(v.into_bytes()))).collect()
 }

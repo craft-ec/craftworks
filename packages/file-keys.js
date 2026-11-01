@@ -19,7 +19,7 @@ export async function start(ctx) {
   const label = sp => (shared(sp) ? space.shown(sp) : "your files");
   const failed = new Map(); // row → the trigger count it failed at
   let triggers = 0;
-  const { glue } = await ctx.require("node");
+  const { glue, bytes } = await ctx.require("node");
 
   // A NEW SALT, when the plan says one is due (`rules::rekey::plan`): written once NOBODY PUT OUT still holds a place
   // in the key group (their removal committed — 10-21: a circle's salt rotated while the unfriended still held the
@@ -37,7 +37,7 @@ export async function start(ctx) {
     await storage.sealNewest();
     const t = await storage.table(space.tableOf(sp, "files"), sp);
     if (!t.sealing || t.sealing.epoch !== Number(w[0])) return false;
-    await files.rotate(sp, removals);
+    await files.rotate(sp, removals, typeof w[1] === "string" ? bytes(w[1]) : w[1]);
     ctx.log("file keys", { what: `${label(sp)}: a member removed — a new salt; its files re-key` });
     return true;
   }

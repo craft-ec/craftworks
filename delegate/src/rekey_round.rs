@@ -420,7 +420,10 @@ fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
             h.set_secret(WAITS_CLEAN, &[1]);
             return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
         }
-        let Some(new) = identity::upkeep_random(h) else { return next_space(h, c, r.member, r.me.clone(), r.rest.clone()) };
+        // (THE ONE NEXT SALT — `rules::rekey::next_salt`, the page's too: from the salt before and the secret of the
+        // generation it is written with, so a page re-keying at once writes the same one.)
+        let Some(secret) = latest.and_then(|n| identity::epoch_secret(h, &r.member, r.space, n)) else { return next_space(h, c, r.member, r.me.clone(), r.rest.clone()) };
+        let new = craftworks_rules::rekey::next_salt(&was.s, was.n, &secret);
         crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{}: a member removed: a new salt (the space's files re-key)", r.name));
         let rows = rekey::rotation(&r.reading.rows("files"), &was, new, removals);
         return write_step(h, c, r, rows, After::Replan, false);

@@ -2557,6 +2557,14 @@ mod js {
     pub fn file_salt_parse(v: &str) -> Option<String> {
         craftworks_rules::rekey::parse_salt(v).map(|(s, n, removals)| json!({ "s": hex(&s), "n": n, "removals": removals }).to_string())
     }
+    /// THE NEXT SALT and the ROWS it writes (`rules::rekey::next_salt`, `rotation_rows` — the node's too): `[[key,
+    /// value]…]` JSON. `old_kept`: `salt/<n>` is in the table already.
+    #[wasm_bindgen]
+    pub fn file_rotation(was: &[u8], n: f64, old_kept: bool, generation_secret: &[u8], removals: f64) -> Result<String, JsValue> {
+        let (was, secret) = (b32(was)?, b32(generation_secret)?);
+        let new = craftworks_rules::rekey::next_salt(&was, n as i64, &secret);
+        Ok(serde_json::to_string(&craftworks_rules::rekey::rotation_rows(&was, n as i64, old_kept, &new, removals as usize)).expect("rows encode"))
+    }
     /// A KEY ROW WRITTEN (`rules::rekey::key_row_write`, the node's too): `[key, value]` for its fields (JSON).
     #[wasm_bindgen]
     pub fn file_key_row_write(id: &str, fields: &str, at: f64) -> Result<Vec<String>, JsValue> {

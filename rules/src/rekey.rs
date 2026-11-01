@@ -74,6 +74,32 @@ pub fn plan(salt: Option<(i64, usize)>, out: &[String], members: &[String], gone
 
 /// A space's SALT row of `files` (page and node): the secret (64 hex — the first shape is that alone), how many salts
 /// it has had (`n`), the removals it was made after. None: not a salt.
+/// THE NEXT SALT after a removal (page and node — one rule, 11-01): the salt before and the secret of the generation it
+/// is written with — held by every member who stays, never by one removed — so whoever makes it, it is the SAME salt,
+/// and two writers of `salt/<n+1>` write one value. (Before: each its own random salt; the page and the node, both
+/// re-keying after a removal, keyed files under two.)
+pub fn next_salt(was: &[u8; 32], n: i64, generation_secret: &[u8; 32]) -> [u8; 32] {
+    use sha2::Digest;
+    let mut d = sha2::Sha256::new();
+    d.update(b"craftworks/rekey/salt/v1");
+    d.update(was);
+    d.update((n + 1).to_le_bytes());
+    d.update(generation_secret);
+    d.finalize().into()
+}
+/// The ROWS a new salt writes (page and node): the old one kept (`salt/<n>`, for burning — unless `old_kept`), the new
+/// one (`salt/<n+1>`), and `salt`. `(key, value)`.
+pub fn rotation_rows(was: &[u8; 32], n: i64, old_kept: bool, new: &[u8; 32], removals: usize) -> Vec<(String, String)> {
+    let hex = craftworks_identity::hex;
+    let mut out = Vec::new();
+    if !old_kept {
+        out.push((format!("salt/{n}"), hex(was)));
+    }
+    out.push((format!("salt/{}", n + 1), hex(new)));
+    out.push(("salt".to_string(), serde_json::json!({ "s": hex(new), "n": n + 1, "removals": removals }).to_string()));
+    out
+}
+
 pub fn parse_salt(v: &str) -> Option<([u8; 32], i64, usize)> {
     let hex32 = |s: &str| craftworks_identity::unhex32(s);
     if let Some(s) = hex32(v) {
@@ -114,6 +140,20 @@ pub fn parse_key_row(key: &str, value: &str) -> Option<serde_json::Map<String, s
 
 #[cfg(test)]
 mod tests {
+    /// THE NEXT SALT is the same whoever makes it (the generation's secret alike), and another for another
+    /// generation's secret or another salt before.
+    #[test]
+    fn the_next_salt_is_one_whoever_makes_it() {
+        let (was, g) = ([1u8; 32], [2u8; 32]);
+        assert_eq!(super::next_salt(&was, 3, &g), super::next_salt(&was, 3, &g));
+        assert_ne!(super::next_salt(&was, 3, &g), super::next_salt(&was, 3, &[3u8; 32]), "the removed hold no other generation's secret");
+        assert_ne!(super::next_salt(&was, 3, &g), super::next_salt(&[9u8; 32], 3, &g));
+        assert_ne!(super::next_salt(&was, 3, &g), super::next_salt(&was, 4, &g));
+        let rows = super::rotation_rows(&was, 3, false, &super::next_salt(&was, 3, &g), 2);
+        assert_eq!(rows.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(), ["salt/3", "salt/4", "salt"]);
+        assert_eq!(super::rotation_rows(&was, 3, true, &g, 2).len(), 2, "the old salt kept already: not written again");
+    }
+
     use super::*;
 
     fn row(id: &str, n: i64, public: bool) -> Row {

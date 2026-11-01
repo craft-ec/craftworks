@@ -69,15 +69,16 @@ export async function start(ctx) {
       );
     return making.get(k);
   }
-  async function rotate(sp, removals) {
+  // THE NEXT SALT and its rows — the one rule (`rules::rekey::next_salt`, `rotation_rows`; the node's too): from the salt
+  // before and the secret of the generation it is written with (`generationSecret`), so the node re-keying at once
+  // writes the same salt. Each salt KEPT (`salt/<n>`): burning a file keyed under an older one needs it.
+  async function rotate(sp, removals, generationSecret) {
     const t = await table(sp);
     const was = await salt(sp);
-    const s = crypto.getRandomValues(new Uint8Array(32));
-    // Each salt KEPT (`salt/<n>`): burning a file keyed under an older one needs it.
-    if (!t.rows().some(r => r.key === `salt/${was.n}` && r.value)) await t.put(`salt/${was.n}`, hex(was.s));
-    await t.put(`salt/${was.n + 1}`, hex(s));
-    await t.put("salt", JSON.stringify({ s: hex(s), n: was.n + 1, removals }));
-    return { s, n: was.n + 1, removals };
+    const oldKept = t.rows().some(r => r.key === `salt/${was.n}` && r.value);
+    const rows = JSON.parse(glue.file_rotation(was.s, was.n, oldKept, generationSecret, removals));
+    for (const [k, v] of rows) await t.put(k, v);
+    return parseSalt(rows.find(([k]) => k === "salt")[1]);
   }
   // BURNING (the `piece` contract): a file's pieces name the sha-256 of a SECRET only its space's salt then gives; a
   // public file names zero (never burned). A file keyed before burning has none: its pieces only fade.
