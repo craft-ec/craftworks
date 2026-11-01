@@ -3326,7 +3326,7 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
 | 8 | Probes decided "logged in" by a button looked for before auth started (k86-mls) | FIXED 530bb35 — by auth, in all probes and the gate |
 | 9 | k90 checked the files' re-key when the tables went quiet, before the node's re-key pass | FIXED (uncommitted) — waits for the node's own `files-rekeyed` |
 | 10 | k87-three matched a node-trace line left by an earlier run | FIXED d3efa69 — only lines after the page closed |
-| 11 | `UpkeepTrace` answered to a client with no app origin (local tools): trace lines readable by anything on the node's socket | OPEN (minor) — all our nodes listen on 127.0.0.1; decide: keep, or require a local-only flag |
+| 11 | `UpkeepTrace` answered to a client with no app origin (local tools): trace lines readable by anything on the node's socket | DECIDED 11-01 — kept: the probes and node-io read node traces with no app; the trace holds ids, steps and times, no secrets; every node listens on 127.0.0.1 |
 | 12 | #68 member→account binding the member cannot erase | OPEN (from before this release) |
 | 13 | #56 verify the remaining reported breakages after the fixes | OPEN (from before this release) |
 | 14 | `node --test tools/lifecycle.test.mjs` never exits (its tests pass; a job timer keeps the process up) — the same with HEAD's lifecycle.js | FIXED — the file ends when its tests have (a job's interval and the journal's retry are page timers); 16 pass, exit 0; a failing test exits 1 |
@@ -3336,7 +3336,7 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
 | 18 | The retirement walk asked builds that cannot say whom they hold with the PIN (k91: a wrong try on v446); fz has 35 builds LOCKED by walks | FIXED — B6: it asks only the build moved from and builds naming the account (design, machine guard, model test) |
 | 19 | The probes' spray check flagged every wrong try, also where B1 allows one (the FIND walk for an account no build lists) | FIXED — `pinOnListing`: a wrong try counts only on a build that lists (or had kept) accounts not naming the account |
 | 20 | A registration / words login waited up to 120 s on the sweep before its reload (remove-control-bk: the page reloaded under its next step) | FIXED — their sweep runs in the background |
-| 21 | Probes published the card once, right after registering — refused before the account's tree placed the device (remove-control-bk: "no card yet"); two probes (k86-reg, remove-control-bk) keep their own `until` beside trace.mjs's | FIXED — every probe waits for the card written (11 copies). The two local `until`s left as they are (they return null where trace.mjs's throws; their callers rely on it) — OPEN (minor): one `until` |
+| 21 | Probes published the card once, right after registering — refused before the account's tree placed the device (remove-control-bk: "no card yet"); two probes (k86-reg, remove-control-bk) keep their own `until` beside trace.mjs's | FIXED — every probe waits for the card written (11 copies). One `until` (trace.mjs, with every / each / said); the two probes wrap it to null — FIXED 11-01 |
 | 22 | A journal write that failed DROPPED its moves (flush took the batch, logged "not kept", gone); a reload with moves owed lost them (gate92-1: 109 moves, A's retirement among them — RETIRED: NONE) | FIXED — a failed batch goes back in front and is tried again (3 s doubling to 30 s); owed moves survive a reload (session storage, kept per account, taken back only by the same account's session); a login waits (≤60 s) for its moves kept. Test red on the old code |
 | 23 | Two lifecycle tests checked the MLS-era account table ("a channel answered absent", "its info") and failed since K8.6 changed it — failing on HEAD too, unnoticed because the file never exited | FIXED — rewritten to the K8.6 table (a registration credentials the first device; a words login never creates) |
 | 24 | The FIND walk (an account no build lists) registered 35 builds again and asked each the PIN before the account's own, still on the node (gate93-2: A's own build answered late) | FIXED — it asks the builds on the node first (design B1 note + auth); 3/3 gates PASS after, both accounts' retirements in the journal each run |
@@ -3382,8 +3382,30 @@ removed onto its existing door in one change, then F1, then the release chain.
 - [x] A1 page: cards followed, lists/crawl `ctx.held`, lost-block memo gone (71d8c63)
 - [x] Design: FOUNDATION R7 the node's door (measured: freenet 0.2.146 300 ops/min/delegate, 256 subscriptions,
       subscriptions kept across restart; fx k90 595 ops/min, 228 refused, 75 members served)
-- [ ] N1 node door (`delegate/src/door.rs`): held states, subscribe once, notification replaces + wakes, absent decided
-      (block backoff), refused re-asked next wake-up — at the lib.rs boundary, every round's GETs through it
-- [ ] N2 rounds woken by the door only: EVERY/PASS_AT/AGAIN/card_due (node) gone; account round's change mark when busy
-- [ ] N3 followed by intent: ACTIVE members within the cap
+- [x] N1 node door (193d040, 011ae72): held, subscribed once, within 140 ops/wake-up (freenet answers a refused GET as
+      not there); blocks content-addressed with their own backoff and a due wake-up
+- [x] N2 (081607d): rounds begin on a change only; account round's change-while-out mark; node card clock gone
+- [x] N3 (61d8ce7): 16 most recent members within 30 days followed
+- [x] Check fix (7dc2f2a): the committed tree failed its own job-check (statement.js); ratchet fails on growth only
+- [x] A3 (cc9f3f0): identity.call + journal on fault.attempt; journal rows named at queue time (partial-failure dupes,
+      mutation-checked); login's 60 s poll gone; lifecycle.test exited 0 with a failure — counts its own now
+- [x] A4 (0bcd01c): app-settings / items.get / space.find / roles / storage decide / fork wait: no clock decides a read;
+      fault.attempt marks what it reported (double reports); wiki-flow test stub missing audience since 10-21
+- [x] E2 (695b33f): mailbox granted to all 13 framed apps via frame helpers → only Form; gesture credit ≤16 writes
+- [x] D2 reloads (2075412): data key rotation → auth.restart (the session's one reload)
+- [x] C2 (7d97c90): one next salt from the writing generation's secret (page and node made random ones)
+- [x] D1 (fff753d): moveShared/channelAt/acts-bag/devicesEver — a read not decided is not empty
+- [x] B2 (9502ea5): a listed table not there retried on the door's backoff before decided absent
+- [x] D3 + hasTree (43b5a13): reach checks the pin guard before marking; owed sweep survives reload; hasTree from every writer
+- [x] B3 (8727479): MLS logs read unfollowed; public tables by name only where named; build.sh parses every package
+- [x] C1 part (91b4d9a): account sealing keys derived once (rules)
+- [x] D2 (d6791fa): create guard needs channel absent; group machine moved HELD/NOT_HELD; MLS states gone
+- [x] F1 part (03948d0): the carried previous version gone
+- [x] Node check #1 (build 7dc2f2a): k90 FAIL — node never took B out (refused the removal: its list still had B);
+      offline repro by routing follow tests through the door → door kept its copy after the node's own writes (34d6de0);
+      B2 (listed feed decided absent) also in that build. Trace now shows door's real GETs (bce799b).
+- [ ] Node check #2 on bce799b (k90, k87-three, k88) — running
+- Left: members busy counter; identity 10 s re-register deadline; storage write within() waits; C1 rest (account
+  tree rules page/node, mls bridge, waiting_why/diagnose, UpkeepCodes); F1 rest (keys.js MLS dead code, served.js,
+  WRITES_DECLARED, storage opening map, stale FOUNDATION :466-488 MLS and turns :177/:664); node trace cost; rows 11, 21
 - [ ] B2 absent keyed on a listing written after the make; B3 reads in case; C*/D*/E2/F1 per the audit table
