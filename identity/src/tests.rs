@@ -1287,3 +1287,20 @@ fn a_build_in_use_by_a_login_is_reported_for_ten_wake_ups() {
     wakeups(&mut m, 18);
     assert_eq!(serve(&mut m, Request::InUseBuilds, APP), Answer::InUse { priors: vec![] }, "10 after: no longer");
 }
+
+/// THE TRACE RING: at most TRACE_CAP lines, the oldest let go first, in order across its chunks; one call adds lines of
+/// its own wake-up and time.
+#[test]
+fn the_trace_keeps_its_newest_lines_in_order() {
+    let mut h = Map::default();
+    for i in 0..3100 {
+        upkeep_trace(&mut h, &[format!("line {i}")]);
+    }
+    let lines = upkeep_trace_lines(&h);
+    assert_eq!(lines.len(), TRACE_CAP);
+    assert!(lines.last().unwrap().ends_with("line 3099"), "newest last: {:?}", lines.last());
+    let nums: Vec<usize> = lines.iter().map(|l| l.rsplit(' ').next().unwrap().parse().unwrap()).collect();
+    assert!(nums.windows(2).all(|w| w[1] == w[0] + 1), "in order, none lost between chunks");
+    upkeep_trace(&mut h, &["a".into(), "b".into()]);
+    assert!(upkeep_trace_lines(&h).ends_with(&["w0 t0 a".to_string(), "w0 t0 b".to_string()]));
+}

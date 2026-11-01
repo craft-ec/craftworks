@@ -915,17 +915,42 @@ pub fn upkeep_set_clock<H: Host>(h: &mut H, now: u64) {
 /// (`UpkeepTrace`); a failure is READ from it, never guessed at.
 pub const UPKEEP_TRACE: &[u8] = b"identity_upkeep/trace";
 pub const TRACE_CAP: usize = 3000;
+/// THE TRACE as a RING of chunks (`TRACE_CHUNKS` of `TRACE_CHUNK` lines, `TRACE_CAP` in all): each message reads and
+/// writes only the chunk it adds to (11-01 audit: the whole 3000 lines were read and written again on every message, in
+/// the delegate's duty budget). `trace/at`: the chunk written now.
+const TRACE_CHUNK: usize = 250;
+// (One chunk more than the cap holds: the oldest is trimmed as it is read — the cap exact.)
+const TRACE_CHUNKS: u64 = (TRACE_CAP / TRACE_CHUNK) as u64 + 1;
+fn trace_chunk_key(n: u64) -> Vec<u8> {
+    [UPKEEP_TRACE, b"/", &(n % TRACE_CHUNKS).to_le_bytes()[..]].concat()
+}
 pub fn upkeep_trace<H: Host>(h: &mut H, lines: &[String]) {
     if lines.is_empty() {
         return;
     }
-    let mut all: Vec<String> = h.get_secret(UPKEEP_TRACE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let at_key = [UPKEEP_TRACE, b"/at"].concat();
+    let mut n = u64_of(h.get_secret(&at_key)).unwrap_or(0);
+    let mut cur: Vec<String> = h.get_secret(&trace_chunk_key(n)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     let (w, now) = (u64_of(h.get_secret(UPKEEP_WAKEUPS)).unwrap_or(0), upkeep_now(h).unwrap_or(0));
-    all.extend(lines.iter().map(|l| format!("w{w} t{now} {l}")));
+    for l in lines {
+        if cur.len() >= TRACE_CHUNK {
+            h.set_secret(&trace_chunk_key(n), &bincode::serialize(&cur).expect("lines encode"));
+            n += 1;
+            cur = Vec::new();
+        }
+        cur.push(format!("w{w} t{now} {l}"));
+    }
+    h.set_secret(&trace_chunk_key(n), &bincode::serialize(&cur).expect("lines encode"));
+    h.set_secret(&at_key, &n.to_le_bytes());
+}
+/// The trace, oldest first (the ring's chunks in order).
+pub fn upkeep_trace_lines<H: Host>(h: &H) -> Vec<String> {
+    let n = u64_of(h.get_secret(&[UPKEEP_TRACE, b"/at"].concat())).unwrap_or(0);
+    let mut all: Vec<String> = (n.saturating_sub(TRACE_CHUNKS - 1)..=n).flat_map(|k| h.get_secret(&trace_chunk_key(k)).and_then(|b| bincode::deserialize::<Vec<String>>(&b).ok()).unwrap_or_default()).collect();
     if all.len() > TRACE_CAP {
         all.drain(..all.len() - TRACE_CAP);
     }
-    h.set_secret(UPKEEP_TRACE, &bincode::serialize(&all).expect("lines encode"));
+    all
 }
 pub fn upkeep_now<H: Host>(h: &H) -> Option<u64> {
     let c = h.get_secret(UPKEEP_CLOCK)?;
@@ -1933,7 +1958,7 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             }
         }
         Request::InUseBuilds => InUse { priors: in_use(h) },
-        Request::UpkeepTrace => Trace { lines: h.get_secret(UPKEEP_TRACE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default() },
+        Request::UpkeepTrace => Trace { lines: upkeep_trace_lines(h) },
         Request::TokenSign { message } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
             if a.home != app {
