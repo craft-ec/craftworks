@@ -167,6 +167,8 @@ struct World {
     net: Net,
     member: [u8; 32],
     owner: Person,
+    /// The network's states as the last run left them: what changed since is NOTIFIED to the door (freenet's push).
+    seen: HashMap<[u8; 32], Vec<u8>>,
 }
 
 fn world(acts: &[serde_json::Value], inside: &[&Person]) -> World {
@@ -219,7 +221,7 @@ fn world_with(acts: &[serde_json::Value], inside: &[(&Person, &[u8])]) -> World 
     let address = table::sealed_bag_address(&SPACE, "writers");
     let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&member) }), [1; 12]);
     net.st.insert(id(BAG, &address), craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]));
-    World { h, net, member, owner }
+    World { h, net, member, owner, seen: HashMap::new() }
 }
 
 impl World {
@@ -231,15 +233,42 @@ impl World {
     fn run_at(&mut self, now: u64) -> Vec<Io> {
         identity::upkeep_set_clock(&mut self.h, now / 1000);
         let mut asked = Vec::new();
+        // THROUGH THE NODE's DOOR, as the delegate runs (FOUNDATION §3 R7 — 11-01: the rounds were tested only around
+        // it): every contract whose state changed since the last run NOTIFIED (freenet's push to a subscriber), the
+        // rounds' reads issued through `door::issue` — held ones answered from its copy — and what the network answers
+        // given to the door first, as `lib.rs` does.
+        let changed: Vec<([u8; 32], Vec<u8>)> = self.net.st.iter().filter(|(id, st)| self.seen.get(*id) != Some(*st)).map(|(id, st)| (*id, st.clone())).collect();
+        for (id, st) in &changed {
+            crate::door::notified(&mut self.h, id, st);
+        }
         // (A run follows a change to the network — what the node's notification marks: FOUNDATION §3 R7.)
         upkeep::tests_changed(&mut self.h);
         let mut todo = upkeep::woke(&mut self.h, now);
-        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
-            assert!(asked.len() < 5000, "the round ends");
-            let reply = self.net.answer(&io);
-            asked.push(io);
-            todo.extend(upkeep::replied(&mut self.h, reply, now));
+        let mut rounds = 0;
+        while !todo.is_empty() {
+            rounds += 1;
+            assert!(rounds < 5000, "the round ends");
+            let (net, here) = crate::door::issue(&mut self.h, std::mem::take(&mut todo));
+            for io in net {
+                let reply = self.net.answer(&io);
+                if let Io::Get { id, subscribe: true } = &io {
+                    crate::door::subscribed(&mut self.h, id, true);
+                }
+                match &reply {
+                    Reply::Got { id, state } => {
+                        crate::door::got(&mut self.h, id, state.as_deref());
+                    }
+                    Reply::Put { id, .. } => crate::door::written(&mut self.h, id),
+                    _ => {}
+                }
+                asked.push(io);
+                todo.extend(upkeep::replied(&mut self.h, reply, now));
+            }
+            for r in here {
+                todo.extend(upkeep::replied(&mut self.h, r, now));
+            }
         }
+        self.seen = self.net.st.clone();
         // The next wake-up is a new one (a round never runs twice in one).
         let w = 10 + u64::from_le_bytes(self.h.get_secret(identity::UPKEEP_WAKEUPS).unwrap().try_into().unwrap());
         self.h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());

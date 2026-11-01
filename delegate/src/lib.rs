@@ -294,6 +294,7 @@ mod entry {
                     let mut c = Ctx(ctx);
                     let now = clock_now(&c);
                     let (id, ok): ([u8; 32], bool) = (*r.contract_id, r.result.is_ok());
+                    crate::door::written(&mut c, &id);
                     let mut io = crate::upkeep::replied(&mut c, crate::upkeep::Reply::Put { id, ok }, now);
                     io.extend(crate::rekey_round::run_now(&mut c));
                     traced(&mut c, format!("PUT {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), if ok { "ok" } else { "REFUSED" }), &io);

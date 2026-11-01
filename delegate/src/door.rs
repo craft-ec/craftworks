@@ -147,8 +147,15 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let mut wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
     for x in io {
-        // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'.)
+        // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'. WRITTEN
+        // HERE, the door's copy of that contract is the old one: read again on the next ask — as the page's door, R6.)
         let Io::Get { id, subscribe } = x else {
+            if let Io::Update { id, .. } = &x {
+                if entry(h, id).is_some_and(|e| e.s == S::Held) {
+                    put_entry(h, id, None);
+                    h.set_secret(&key(H, id), &[]);
+                }
+            }
             spend(h, 1);
             out.push(x);
             continue;
@@ -234,6 +241,15 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
         }
     }
     true
+}
+
+/// A contract WRITTEN here (a PUT answered — its id known only then; an UPDATE is let go as it is sent): the door's
+/// copy is the old one — read again on the next ask.
+pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
+    if entry(h, id).is_some_and(|e| e.s == S::Held) {
+        put_entry(h, id, None);
+        h.set_secret(&key(H, id), &[]);
+    }
 }
 
 /// A SUBSCRIPTION's answer: taken (a held copy is now current), or refused (asked again with the next read of it).
