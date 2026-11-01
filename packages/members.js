@@ -575,29 +575,12 @@ export async function start(ctx) {
         const r = A ? null : await (await ctx.require("roles")).of(sp);
         const fresh = G.BeeGroup.empty(sp.idBytes, (await meHere()).seed);
         const ops = await Promise.all(t.rows().filter(x => x.value).map(async x => ({ key: x.key.slice(0, 12), by: (r?.author(x) ?? "?").slice(12, 18), node: (x.id ?? "").slice(0, 8), op: await ctx.optional("members: diagnose", opOf(x), () => null) })));
-        let pending = ops.filter(o => o.op);
-        for (let round = 0; round < 64 && pending.length; round++) {
-          const before = pending.length;
-          pending = pending.filter(o => {
-            const said = fresh.merge(o.op, c.list);
-            if (said === "waiting") return true;
-            o.result = said;
-            return false;
-          });
-          if (pending.length === before) break;
-        }
-        for (const o of pending) o.result = "waiting: a predecessor no feed here holds";
-        // Each operation's hash, kind and predecessors (`beekem_op_info`): a waiting one names what it waits for.
+        // (THE ONE MERGE — `groups::merge_all`, the node's too: each operation's outcome from its own loop, a waiting one
+        // with what it waits on, built on a refused one included — never a second loop here, 11-01 audit.)
+        const given = ops.filter(o => o.op);
+        const said = fresh.merge_all(given.map(o => o.op), c.list);
+        given.forEach((o, i) => (o.result = said.results[i]));
         for (const o of ops) if (o.op) [o.hash, o.kind, o.preds] = (() => { const x = G.beekem_op_info(o.op); return x ? [x[0], x[1], [...x[2]]] : [null, null, []]; })();
-        const held = new Set(ops.map(o => o.hash).filter(Boolean));
-        // (Which: on no feed here, or built on one REFUSED — 10-29, Craftworks: three "missing" were on a refused stray
-        // root, every predecessor on a feed.)
-        const refusedOps = new Set(ops.filter(o => String(o.result ?? "").startsWith("refused")).map(o => o.hash));
-        for (const o of pending) {
-          o.missing = o.preds.filter(h => !held.has(h)).map(h => h.slice(0, 12));
-          const on = o.preds.filter(h => refusedOps.has(h)).map(h => h.slice(0, 12));
-          if (on.length) o.result = `waiting for good: built on a refused operation ${on.join(", ")}`;
-        }
         return { whole: c.whole(), placed: fresh.placed(), gens: fresh.generations().map(([n]) => String(n)), ops: ops.map(({ op, preds, ...o }) => ({ ...o, hash: o.hash?.slice(0, 12), preds: (preds ?? []).map(h => h.slice(0, 12)), result: o.result ?? "not read" })) };
       },
       // Whether the tree still HOLDS an account (K8.2): its member, as its card names it, among the tree's — a person

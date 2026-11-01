@@ -248,6 +248,9 @@ pub struct MergedAll {
     /// added them read it (10-29, fz: a node asked a new member's card once before it was written, then waited 10 min
     /// to ask again, and its tree never placed them).
     pub waiting_cards: Vec<[u8; 32]>,
+    /// EACH operation's outcome, by its place in what was given: "applied", "refused: why", or why it waits
+    /// (`waiting_why`) — what the page's diagnostics show (11-01 audit: it ran a merge loop of its own to say so).
+    pub results: Vec<String>,
 }
 
 /// What merging an operation did.
@@ -429,19 +432,20 @@ impl Group {
     /// MERGE EVERY operation, in any order (page and node, one loop): each offered again while its predecessors arrive,
     /// up to 64 rounds. How many applied, the ones still waiting, why each refused.
     pub fn merge_all(&mut self, ops: &[Vec<u8>], check: &impl Check) -> MergedAll {
-        let mut out = MergedAll::default();
-        let mut pending: Vec<&Vec<u8>> = ops.iter().collect();
+        let mut out = MergedAll { results: vec![String::new(); ops.len()], ..MergedAll::default() };
+        let mut pending: Vec<usize> = (0..ops.len()).collect();
         // (The operations REFUSED, by hash: an operation built on one waits forever — said so, not as "not held".)
         let mut refused = std::collections::BTreeSet::new();
         for _ in 0..64 {
             let before = pending.len();
-            pending.retain(|op| match self.merge(op, check) {
-                Merged::Applied => (out.applied += 1, false).1,
+            pending.retain(|&i| match self.merge(&ops[i], check) {
+                Merged::Applied => (out.applied += 1, out.results[i] = "applied".into(), false).2,
                 Merged::Waiting => true,
                 Merged::Refused(w) => {
-                    if let Some((h, ..)) = op_info(op) {
+                    if let Some((h, ..)) = op_info(&ops[i]) {
                         refused.insert(h);
                     }
+                    out.results[i] = format!("refused: {w}");
                     (out.refused.push(w), false).1
                 }
             });
@@ -450,8 +454,12 @@ impl Group {
             }
         }
         out.waiting = pending.len();
-        let waiting: std::collections::BTreeSet<[u8; 32]> = pending.iter().filter_map(|op| op_info(op).map(|x| x.0)).collect();
-        out.waits = pending.iter().map(|op| waiting_why(op, check, &refused, &waiting)).collect();
+        let waiting: std::collections::BTreeSet<[u8; 32]> = pending.iter().filter_map(|&i| op_info(&ops[i]).map(|x| x.0)).collect();
+        out.waits = pending.iter().map(|&i| waiting_why(&ops[i], check, &refused, &waiting)).collect();
+        for (&i, why) in pending.iter().zip(out.waits.iter()) {
+            out.results[i] = format!("waiting: {why}");
+        }
+        let pending: Vec<&Vec<u8>> = pending.iter().map(|&i| &ops[i]).collect();
         out.waiting_cards = pending
             .iter()
             .filter_map(|op| bincode::deserialize::<Signed<CgkaOperation>>(op).ok())
@@ -921,6 +929,7 @@ mod page {
             js_sys::Reflect::set(&out, &"waiting".into(), &(r.waiting as f64).into())?;
             js_sys::Reflect::set(&out, &"refused".into(), &r.refused.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
             js_sys::Reflect::set(&out, &"waits".into(), &r.waits.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
+            js_sys::Reflect::set(&out, &"results".into(), &r.results.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
             let misses: Vec<String> = match &list.0 { Chk::List(l) => l.misses.borrow().clone(), Chk::Account(_) => Vec::new() };
             js_sys::Reflect::set(&out, &"misses".into(), &misses.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
             Ok(out.into())
