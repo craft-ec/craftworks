@@ -3,7 +3,8 @@
 // A removes B. Every step bounded; each answer read from the app's own state.
 //   node share.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady } = await import(new URL("./trace.mjs", import.meta.url));
+const T = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady } = T;
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
@@ -62,15 +63,8 @@ async function register(u, pin) {
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
 const bounded = (what, p, ms = 180000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`STALLED: ${what} (${ms / 1000} s)`)), ms))]);
-const until = async (what, test, ms) => {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await bounded(what, test(), 120000).catch(e => (say(what, "check:", e.message), null));
-    if (v) return v;
-    if (Date.now() > end) return null;
-    await new Promise(r => setTimeout(r, 15000));
-  }
-};
+// (trace.mjs's one loop; here a condition not met in time is null — what this probe's checks read.)
+const until = (what, test, ms) => T.until(what, test, ms, { every: 15000, each: 120000, said: say }).catch(() => null);
 
 // UNFRIENDED (C2): a circle's files re-key when someone leaves it; what is posted after is not theirs to read.
 // CONTROL for C2: removal from an ORDINARY space — does the key commit follow the remove act?

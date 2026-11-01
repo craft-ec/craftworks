@@ -1,5 +1,6 @@
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady } = await import(new URL("./trace.mjs", import.meta.url));
+const T = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady } = T;
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
@@ -58,15 +59,8 @@ async function register(u, pin) {
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
 const bounded = (what, p, ms = 180000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`STALLED: ${what} (${ms / 1000} s)`)), ms))]);
-const until = async (what, test, ms) => {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await bounded(what, test(), 120000).catch(e => (say(what, "check:", e.message), null));
-    if (v) return v;
-    if (Date.now() > end) return null;
-    await new Promise(r => setTimeout(r, 15000));
-  }
-};
+// (trace.mjs's one loop; here a condition not met in time is null — what this probe's checks read.)
+const until = (what, test, ms) => T.until(what, test, ms, { every: 15000, each: 120000, said: say }).catch(() => null);
 
 
 // K8.5 PHASE 2 on fx: a fresh account's TREE made beside MLS — its root, its signed leaf and its generation's escrow in

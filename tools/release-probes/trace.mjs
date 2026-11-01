@@ -43,12 +43,16 @@ export async function nodeTrace(u, label, dir) {
 
 // WAITED ON A CONDITION, never a clock (owner 10-30: "put and get is fast — what is the wait for?"): `check` asked every
 // half second until it gives something; past `ms`, an error naming what was waited for.
-export async function until(what, check, ms = 120000) {
+// WAITED FOR A CONDITION, `ms` at most (the one loop every probe waits with — 11-01: two probes kept their own):
+// `every` ms between checks, `each` ms at most for one check (none: unbounded), `said(what, …)` told a check's failure.
+export async function until(what, check, ms = 120000, { every = 500, each = null, said = null } = {}) {
   for (const end = Date.now() + ms; ; ) {
-    const v = await Promise.resolve().then(check).catch(() => null);
+    const one = Promise.resolve().then(check);
+    const bounded = each ? Promise.race([one, new Promise((_, no) => setTimeout(() => no(new Error(`a check took over ${each / 1000} s`)), each))]) : one;
+    const v = await bounded.catch(e => (said?.(what, "check:", e.message), null));
     if (v) return v;
     if (Date.now() > end) throw new Error(`not within ${ms / 1000} s: ${what}`);
-    await new Promise(r => setTimeout(r, 500));
+    await new Promise(r => setTimeout(r, every));
   }
 }
 // A PAGE SETTLED: its app loaded and its login check answered (logged in, or the login dialog to ask) — what every
