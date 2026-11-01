@@ -273,14 +273,19 @@ const MACHINES = {
     const batch = pending.splice(0);
     if (!batch.length) return;
     try {
-      await fault.attempt("lifecycle", "keeping the journal", () => keep(batch));
-    } catch {
-      // NOT KEPT YET is never DROPPED (10-31, gate: a write refused while the account's keys came in step dropped 109
-      // moves, a retirement among them): back in front — written with the next flush (the next move, `keepNow`, or the
-      // page loaded again: owed moves survive a reload). The tries themselves are the one table's (`fault.attempt`, §4).
+      await keep(batch);
+      retryMs = 3000;
+    } catch (e) {
+      // NOT KEPT YET is never DROPPED: the batch goes back in front, tried again (3 s, doubling to 30 s) — 10-31, gate: a
+      // write refused while the account's keys came in step dropped 109 moves, a retirement among them. (Restored 11-01:
+      // left to the next flush trigger, a login's retirement was never written — release100, gate 1.)
       pending.unshift(...batch);
+      ctx.log("lifecycle", { what: `${batch.length} move(s) not kept in the journal yet (tried again in ${retryMs / 1000} s): ${e?.message ?? e}` });
+      flushing ??= setTimeout(flush, retryMs);
+      retryMs = Math.min(retryMs * 2, 30000);
     }
   }
+  let retryMs = 3000;
   async function keep(batch) {
     // (`device`: which of the account's devices made the move — never a move's own fields, e.g. a decider's `by`.)
     const device = await thisDevice();
