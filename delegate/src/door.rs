@@ -48,7 +48,16 @@ struct Entry {
     subscribed: bool,
     /// Content-addressed: answers NOT THERE in a row (the backoff's step) — kept across an ask again.
     misses: u32,
+    /// A LISTED contract (its writer's catalog names it): NOT THERE is asked again on the backoff, `RETRIES` times —
+    /// noted before it is made (§2 R5: its own catalog notes it first), it is there moments later, and no change
+    /// says so (11-01 audit: decided absent under a catalog that never changed again, it was never read). After, it is
+    /// decided absent until its listing moves (R5).
+    #[serde(default)]
+    listed: bool,
 }
+/// A listed contract not there: asked again this many times on the backoff (1 + 2 + 4 + 8 + 8 + 8 wake-ups), then left
+/// to its listing.
+pub const RETRIES: u32 = 6;
 
 const E: &[u8] = b"door/e/";
 const H: &[u8] = b"door/h/";
@@ -100,10 +109,26 @@ pub fn follows<H: Host>(h: &H, member: &[u8; 32]) -> bool {
 pub fn content_addressed<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
     for id in ids {
         if entry(h, id).is_none() {
-            put_entry(h, id, Some(Entry { s: S::New, follows: false, subscribed: false, misses: 0 }));
+            put_entry(h, id, Some(Entry { s: S::New, follows: false, subscribed: false, misses: 0, listed: false }));
         }
     }
 }
+/// LISTED contracts (named by a writer's catalog): NOT THERE asked again on the backoff, `RETRIES` times — said by the
+/// round that asks them.
+pub fn listed<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
+    for id in ids {
+        match entry(h, id) {
+            Some(e) if !e.listed => put_entry(h, id, Some(Entry { listed: true, ..e })),
+            None => put_entry(h, id, Some(Entry { s: S::New, follows: true, subscribed: false, misses: 0, listed: true })),
+            _ => {}
+        }
+    }
+}
+/// Whether the door is still ASKING AGAIN for a listed contract not there (its round must not yet decide it absent).
+pub fn retrying<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    entry(h, id).is_some_and(|e| e.listed && matches!(e.s, S::Gone { .. }) && e.misses < RETRIES)
+}
+
 /// The backoff's wait after `misses` answers NOT THERE in a row: 1, 2, 4, then every `AGAIN_MAX` wake-ups.
 fn again_after(misses: u32) -> u64 {
     (1u64 << misses.saturating_sub(1).min(3)).min(AGAIN_MAX)
@@ -140,7 +165,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             // ASKED: its answer is on its way (every round sees it).
             Some(S::Asked(_)) => continue,
             // NOT THERE (content-addressed), not due again yet: answered here.
-            Some(S::Gone { at }) if !subscribe && w < at + again_after(e.map_or(1, |e| e.misses)) => {
+            Some(S::Gone { at }) if (!subscribe || e.is_some_and(|e| e.listed)) && w < at + again_after(e.map_or(1, |e| e.misses)) => {
                 here.push(Reply::Got { id, state: None });
                 continue;
             }
@@ -154,7 +179,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             continue;
         }
         spend(h, cost);
-        put_entry(h, &id, Some(Entry { s: S::Asked(w), follows: subscribe, subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses) }));
+        put_entry(h, &id, Some(Entry { s: S::Asked(w), follows: subscribe, subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), listed: e.is_some_and(|e| e.listed) }));
         if !asked.contains(&id) {
             asked.push(id);
         }
@@ -194,7 +219,7 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
                 put_list(h, HELD_BLOCKS, &b);
             }
         }
-        None if e.follows => {
+        None if e.follows && !(e.listed && e.misses + 1 < RETRIES) => {
             // (A contract not there: nothing held — a round asks it again when its listing moved, §2 R5.)
             h.set_secret(&key(H, id), &[]);
             put_entry(h, id, None);
@@ -222,7 +247,7 @@ pub fn subscribed<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
 pub fn notified<H: Host>(h: &mut H, id: &[u8; 32], state: &[u8]) {
     if entry(h, id).is_some() {
         h.set_secret(&key(H, id), state);
-        put_entry(h, id, Some(Entry { s: S::Held, follows: true, subscribed: true, misses: 0 }));
+        put_entry(h, id, Some(Entry { s: S::Held, follows: true, subscribed: true, misses: 0, listed: false }));
     }
 }
 
@@ -318,6 +343,39 @@ mod tests {
         assert!(got(&mut h, &[7; 32], Some(b"b")));
         wake(&mut h, 23);
         assert!(woke(&mut h).due.is_empty(), "held: never due again");
+    }
+
+    /// A LISTED contract not there (noted before it was made) is asked again on the backoff while the door retries it —
+    /// due wake-ups name it — and found, it is held; one never made is let go after RETRIES (its listing decides, R5).
+    #[test]
+    fn a_listed_contract_not_there_is_asked_again_then_left_to_its_listing() {
+        let mut h = Map::default();
+        listed(&mut h, &[[8; 32]]);
+        issue(&mut h, vec![get(8, true)]);
+        assert!(got(&mut h, &[8; 32], None));
+        assert!(retrying(&h, &[8; 32]), "not there once: asked again");
+        let mut asked = 1;
+        for w in 1..60u64 {
+            wake(&mut h, w);
+            let due = woke(&mut h).due;
+            if due.contains(&[8; 32]) {
+                assert_eq!(issue(&mut h, vec![get(8, true)]).0.len(), 1, "due: asked again ({w})");
+                got(&mut h, &[8; 32], None);
+                asked += 1;
+            }
+        }
+        assert_eq!(asked, RETRIES, "asked RETRIES times in all");
+        assert!(!retrying(&h, &[8; 32]), "then left to its listing");
+        // (Found on a retry: held.)
+        let mut h = Map::default();
+        listed(&mut h, &[[9; 32]]);
+        issue(&mut h, vec![get(9, true)]);
+        got(&mut h, &[9; 32], None);
+        wake(&mut h, 1);
+        assert!(woke(&mut h).due.contains(&[9; 32]));
+        issue(&mut h, vec![get(9, true)]);
+        assert!(got(&mut h, &[9; 32], Some(b"made")));
+        assert!(!retrying(&h, &[9; 32]) && held(&h, &[9; 32]).is_some());
     }
 
     /// A CONTRACT not there is not remembered: asked again (its round asks only when its listing moved).

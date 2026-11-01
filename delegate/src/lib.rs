@@ -262,6 +262,10 @@ mod entry {
                     for id in &door.due {
                         all.extend(crate::account_round::notified(&mut c, id));
                     }
+                    // (…and a listed table not there yet, due: the follower's pass, which asks it again.)
+                    if !door.due.is_empty() {
+                        all.extend(crate::upkeep::notified(&mut c));
+                    }
                     let now = clock_now(&c);
                     all.extend(crate::upkeep::woke(&mut c, now));
                     // RE-KEYS (a space's files after a removal), side by side with admissions.

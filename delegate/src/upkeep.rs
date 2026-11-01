@@ -277,6 +277,10 @@ pub(crate) fn members_read<H: Host>(h: &H, member: &[u8; 32], c: &crate::table::
 pub(crate) fn read_got<H: Host>(h: &mut H, reading: &mut Reading, space: &[u8; 32], c: &crate::table::Codes, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
     let n = reading.absent.len();
     let io = reading.got(c, id, state);
+    // (A LISTED tail not there is the door's to ask again first — `door::listed`: noted before it was made, it is there
+    // moments later. Decided absent here only once the door has stopped asking.)
+    crate::door::listed(h, &reading.listed_waiting());
+    reading.absent.retain(|(a, _)| !crate::door::retrying(h, a));
     if reading.absent.len() != n {
         keep_absent(h, space, &reading.absent);
     }

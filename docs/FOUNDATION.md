@@ -259,9 +259,11 @@ correlated request/response (an answer moves only the step that asked for it).
 - **R7 THE NODE's DOOR (11-01) — read once, then followed, as the page's (§2 R6).** Every read a round makes goes
   through ONE door (`door`): a contract that can change is GOT SUBSCRIBED ONCE and its state HELD; a notification's new
   state replaces the held copy and WAKES the rounds that read it; a round reads the held copy — no GET. A content-
-  addressed read (a tree block, a file piece) is held once got, never subscribed. NOT THERE: a listed contract is
-  decided absent until its listing (held, followed) changes (§2 R5); a block a head names is asked again on the door's
-  one backoff (1, 2, 4, then every 8 wake-ups) while a round wants it. REFUSED by the node's budget: asked again at the
+  addressed read (a tree block, a file piece) is held once got, never subscribed. NOT THERE: a block a head names is
+  asked again on the door's one backoff (1, 2, 4, then every 8 wake-ups) while a round wants it; a LISTED contract (a
+  writer's catalog names it — noted before it is made, §2 R5) the same, `door::RETRIES` times, then decided absent until
+  its listing (held, followed) changes (11-01 audit: decided absent at once under a catalog that did not change again,
+  a table made a moment later was never read). REFUSED by the node's budget: asked again at the
   next wake-up. Nothing else runs a round again — no pass every N wake-ups, no round's own retry clock.
   WHY (measured 11-01, release98's node traces): freenet 0.2.146 allows a delegate's unprompted runs 300 network
   operations a minute (GET/PUT/UPDATE/SUBSCRIBE; 3000 node-wide) and 256 subscriptions; the rounds re-got every feed

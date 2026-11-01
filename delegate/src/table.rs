@@ -546,6 +546,11 @@ impl Reading {
         io
     }
 
+    /// The LISTED tails this read waits on (a writer's catalog names them — `door::listed`: not there, asked again on
+    /// its backoff before it is decided absent).
+    pub fn listed_waiting(&self) -> Vec<[u8; 32]> {
+        self.waiting.iter().filter(|(_, i, b)| b.is_none() && self.jobs.get(*i).is_some_and(|j| j.listed_by.is_some())).map(|(id, _, _)| *id).collect()
+    }
     /// A tail asked for (once) — not where it is remembered ABSENT under the listing that names it now (`absent`).
     fn ask(&mut self, _c: &Codes, owner: [u8; 32], table: &str, label: String, purpose: Purpose, listed_by: Option<[u8; 32]>) -> Vec<Io> {
         if self.jobs.iter().any(|j| j.owner == owner && j.label == label) {
