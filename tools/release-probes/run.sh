@@ -21,12 +21,12 @@ for p in $PROBES; do
   if [ "$p" = k91-parked ]; then
     # (OLD: a built tree whose identity build lists its accounts — the release before; k91 ends on this tree.)
     [ -n "${PARKED_OLD:-}" ] || { echo "$p: FAIL (PARKED_OLD — a built tree of the build before — not given)"; fail=$((fail + 1)); continue; }
-    OLD="$PARKED_OLD" NEW="$tree" perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "r$RANDOM" > "$OUT/$p.log" 2>&1
+    OLD="$PARKED_OLD" NEW="$tree" perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "r$(printf %05d $RANDOM)" > "$OUT/$p.log" 2>&1
   elif [ "$p" = k86-mls ]; then
     [ -n "${MLS_OLD:-}" ] || { echo "$p: FAIL (MLS_OLD — a built v446 tree — not given)"; fail=$((fail + 1)); continue; }
-    OLD="$MLS_OLD" NEW="$tree" perl -e 'alarm 5400; exec @ARGV' node "$here/$p.mjs" "r$RANDOM" > "$OUT/$p.log" 2>&1
+    OLD="$MLS_OLD" NEW="$tree" perl -e 'alarm 5400; exec @ARGV' node "$here/$p.mjs" "r$(printf %05d $RANDOM)" > "$OUT/$p.log" 2>&1
   else
-    perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "r$RANDOM" > "$OUT/$p.log" 2>&1
+    perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "r$(printf %05d $RANDOM)" > "$OUT/$p.log" 2>&1
   fi
   # (Beside its page traces, <OUT>/<probe>-trace/: the nodes' own log lines for its window — NODE_LOGS set.)
   [ -n "${NODE_LOGS:-}" ] && bash "$here/node-logs.sh" "$since" "$OUT/$p-trace" > /dev/null
