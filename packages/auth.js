@@ -41,6 +41,7 @@ export async function start(ctx) {
     if (current) return current;
     const w = await id.who();
     startedOut ??= !w.unlocked;
+    if (w.unlocked && sweepOwed) (sweepOwed = false), ctx.background("auth: sweep (owed from the page before)", sweep());
     return w.unlocked ? opened(w) : null;
   }
 
@@ -105,7 +106,7 @@ export async function start(ctx) {
     }
   };
   // Its accounts as its state says them: the list, or null — it cannot say whom it holds.
-  const accountsAt = prior => (["LISTS", "UNREGISTERED", "RETIRED"].includes(at(prior).s) ? at(prior).detail?.accounts ?? null : null);
+  const accountsAt = prior => life.accountsOf(at(prior));
   // The accounts kept here for the builds unregistered from this node (`Park`): build → DIDs, or null.
   const keptHere = async () => new Map(((await ctx.optional("auth: parked", id.parkedAccounts(), () => null))?.parked ?? []).map(x => [x.prior, x.accounts]));
   // READ one build into the machine: whom it holds, as it answers (a RETIRED one stays so).
@@ -132,21 +133,28 @@ export async function start(ctx) {
     })().catch(e => ((readOnce = null), Promise.reject(e))));
   // The builds THIS login marked in use (B3 holds another login's marks, never its own).
   const markedHere = new Set();
-  // A BUILD READY TO BE ASKED for `did` (null: an account the login could not name): registered here, or registered
-  // again from the archive when the machine allows it (`gather`: the retirement walk's, B6). Marked IN USE first (B3).
-  async function reach(prior, did, { gather = false } = {}) {
+  // A BUILD READY TO BE ASKED WITH THE PIN for `did` (null: an account the login could not name) — as the machine
+  // allows (`pin`: B1, B6; `may`: its detail — `gather`, `movedFrom` for the retirement walk), checked FIRST, before any
+  // mark or call: registered here, or registered again from the archive (`revive`, B5); then marked IN USE (B3). Every
+  // walk through here — never a check of its own beside it (11-01 audit: only the retirement walk checked before
+  // marking, and the find walk marked every build it would then refuse).
+  // (The states a PIN may go to: the table's own — `build.pin.from` — never a list kept here.)
+  const PIN_FROM = life.MACHINES.build.events.pin.from;
+  async function reach(prior, did, may = {}) {
+    const d = { did, ...may };
     // (Nothing to ask there — not on the node, nothing kept: no mark, no ask. 10-31, fy: every walk marked every one
     // of ~160 builds in use, a call to the identity each — 13k page→delegate messages an hour.)
-    if (!["UNREGISTERED", "LISTS", "CANNOT_SAY", "SILENT"].includes(at(prior).s)) return false;
+    if (!PIN_FROM.includes(at(prior).s)) return false;
+    if (at(prior).s !== "UNREGISTERED" && !move(prior, "pin", d)) return false;
     await ctx.optional("auth: in use", id.using(prior), () => null);
     markedHere.add(prior);
     if (at(prior).s !== "UNREGISTERED") return true;
     const archived = (await id.archived()).has(prior);
-    if (!move(prior, "revive", { did, gather, archived })) return false;
+    if (!move(prior, "revive", { did, gather: !!may.gather, archived })) return false;
     if (!(await id.registerPrior(prior)).registered) return false;
     move(prior, "revived");
     await read(prior, new Map());
-    return ["LISTS", "CANNOT_SAY", "SILENT"].includes(at(prior).s);
+    return at(prior).s !== "UNREGISTERED" && PIN_FROM.includes(at(prior).s) && move(prior, "pin", d);
   }
   // The EARLIER builds' upkeep for this member, retired (an empty mandate each): every build stays on the node and
   // wakes every minute, and one the member left would act on its last mandate — admitting by stale rules, re-keying
@@ -164,11 +172,8 @@ export async function start(ctx) {
     // its latest epoch — once a space's epochs were BeeKEM generations, its MLS epochs were left behind: v401 → v403,
     // 10-18, a channel unreadable after the PIN).
     const one = async prior => {
-      // (Reached and asked only as the machine allows: B1, B6.)
-      // (Asked only as the machine allows — B1, B6 — and marked in use only then.)
-      const may = { did, gather: true, movedFrom: prior === movedFrom };
-      if (["LISTS", "CANNOT_SAY", "SILENT"].includes(at(prior).s) && !move(prior, "pin", may)) return { missing: true };
-      if (!(await reach(prior, did, { gather: true })) || !move(prior, "pin", may)) return { missing: true };
+      // (Reached and asked only as the machine allows — B1, B6 — and marked in use only then: `reach`.)
+      if (!(await reach(prior, did, { gather: true, movedFrom: prior === movedFrom }))) return { missing: true };
       const accounts = accountsAt(prior);
       const r = await id.retireFrom(prior, pin).catch(e => ({ said: e.message }));
       if (r.retired) move(prior, "retired", { accounts, witnessed: r.witnessed ?? 0 });
@@ -224,12 +229,23 @@ export async function start(ctx) {
   // THE SWEEP (FOUNDATION B2–B5): every earlier build the machine lets go, unregistered — its accounts (or "cannot
   // say") kept here first; eight at a time. Measured 10-30 on fz: 41 builds nobody retired, 670 ms a wake-up each, starved
   // every build on the node.
+  // A SWEEP OWED survives the reload (as the journal's owed moves — the tab's session storage): begun, noted; ended,
+  // cleared; a page that loads with it noted resumes it in the background (11-01 audit: the login's reload cut it
+  // short, and only the next LOGIN swept again — a household node logs in rarely).
+  const SWEEP_OWED = "craftworks.auth.sweep-owed";
+  let sweepOwed = false;
+  try {
+    sweepOwed = sessionStorage.getItem(SWEEP_OWED) === "1";
+  } catch {}
   async function sweep() {
+    try {
+      sessionStorage.setItem(SWEEP_OWED, "1");
+    } catch {}
     const t = performance.now();
     const archive = await id.archived();
     const busy = new Set(((await ctx.optional("auth: in use", id.inUse(), () => null))?.inUse ?? []).filter(p => !markedHere.has(p)));
     await readAll();
-    const todo = ctx.identityPrior.filter(p => ["LISTS", "CANNOT_SAY", "RETIRED"].includes(at(p).s));
+    const todo = ctx.identityPrior.filter(p => life.MACHINES.build.events.sweep.from.includes(at(p).s));
     let gone = 0;
     const one = async prior => {
       const accounts = accountsAt(prior);
@@ -241,6 +257,9 @@ export async function start(ctx) {
       while (todo.length) await one(todo.shift());
     }));
     ctx.log("earlier build", { what: `${gone} earlier build(s) unregistered in ${((performance.now() - t) / 1000).toFixed(1)} s (${archive.size} archived)` });
+    try {
+      sessionStorage.removeItem(SWEEP_OWED);
+    } catch {}
   }
   // THE ACCOUNTS ON THIS NODE, each with the build holding it (`prior`: null — this one): what a login lists, so a PIN
   // goes only to the build that holds the account chosen (10-30, measured on fy: one login asked ~30 earlier builds
@@ -257,7 +276,7 @@ export async function start(ctx) {
   async function unlock_(pin, did = null) {
     // ONE ASK of an earlier build: what it said (`silent`: not answering yet — a build the node is still loading).
     // (Reached and asked only as the machine allows — B1: no PIN to a build naming other accounts.)
-    const askOnce = async prior => ((await reach(prior, did)) && move(prior, "pin", { did }) ? ctx.optional("earlier build", id.handoverFrom(prior, pin), null) : { missing: true });
+    const askOnce = async prior => ((await reach(prior, did)) ? ctx.optional("earlier build", id.handoverFrom(prior, pin), null) : { missing: true });
     // The member an earlier build hands over, moved here with its keys (the account's group, the epochs it could read)
     // before anything reads a table.
     const moveIn = async (prior, h) => {

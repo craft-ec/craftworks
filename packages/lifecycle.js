@@ -571,5 +571,6 @@ const MACHINES = {
   // (The old moves cleared out of the private items' table: a batch every 10 minutes until there are none.)
   job("journal: old moves cleared", { every: 600e3, delay: 90e3, needs: async () => !!(await (await ctx.require("space")).account()) || "nobody is logged in", run: () => clearOldMoves() });
 
-  return { MACHINES, state, count, transition, become, on, logOnce, snapshot, job, jobs, deleting, journal, keepNow };
+  // (`accountsOf`: whom a build's state says it holds — the one reading, its guards' too.)
+  return { MACHINES, accountsOf, state, count, transition, become, on, logOnce, snapshot, job, jobs, deleting, journal, keepNow };
 }

@@ -546,12 +546,13 @@ export async function start(ctx) {
       generationsHeld: () => (g ? g.generations().map(([n, k]) => [String(n), k]) : []),
       // WHETHER THE SPACE HAS A TREE (owner 10-24/25, not migrated is not shown): its key operations, read to a decision,
       // hold one — `null` while undecided. A space nobody moved onto BeeKEM has none.
-      // (Read where a tree must be if there is one: its CREATOR's devices — the owner writes the root. `null` while the
-      // owner's devices are not known or their feeds not read: 10-25, a newcomer's page read the space's key operations
-      // before it had found the owner's devices, took the empty read for "no tree", and dropped the space it had just
-      // joined.)
+      // (Read from EVERY writer of the space — the one map, `storage.writersOf`: its list's devices and its departed
+      // writers where they stood — never only the owner's devices NOW: 11-01 audit, the device that wrote the root no
+      // longer current, the read came back empty and every member's upkeep forgot a migrated space. `null` while the
+      // writers are not known or their feeds not read: 10-25, a newcomer's page took an empty read for "no tree" and
+      // dropped the space it had just joined.)
       hasTree: async () => {
-        const devs = [...(await ctx.optional("members: the owner's devices", storage.writersOf(sp, { roster: [sp.governance.owner], departedRows: [] }), () => ({ byNode: new Map() }))).byNode.keys()];
+        const devs = [...(await ctx.optional("members: the space's writers", storage.writersOf(sp), () => ({ byNode: new Map() }))).byNode.keys()];
         if (!devs.length) return null;
         const t = storage.readOnly(space.tableOf(sp, "pub-keyops"), devs);
         await t.settled;
