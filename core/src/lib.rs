@@ -2557,6 +2557,15 @@ mod js {
     pub fn file_salt_parse(v: &str) -> Option<String> {
         craftworks_rules::rekey::parse_salt(v).map(|(s, n, removals)| json!({ "s": hex(&s), "n": n, "removals": removals }).to_string())
     }
+    /// THE ACCOUNT's SEALING KEYS (`rules::members::data_seal_key` / `mls_seal_key`, the node's too): 32 bytes.
+    #[wasm_bindgen]
+    pub fn account_data_seal_key(secret: &[u8]) -> Result<Vec<u8>, JsValue> {
+        Ok(craftworks_rules::members::data_seal_key(&b32(secret)?).to_vec())
+    }
+    #[wasm_bindgen]
+    pub fn account_mls_seal_key(secret: &[u8]) -> Result<Vec<u8>, JsValue> {
+        Ok(craftworks_rules::members::mls_seal_key(&b32(secret)?).to_vec())
+    }
     /// THE NEXT SALT and the ROWS it writes (`rules::rekey::next_salt`, `rotation_rows` — the node's too): `[[key,
     /// value]…]` JSON. `old_kept`: `salt/<n>` is in the table already.
     #[wasm_bindgen]

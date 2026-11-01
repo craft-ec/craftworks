@@ -650,8 +650,8 @@ export async function start(ctx) {
     // account's LAST MLS epoch (`m/<n>/<epoch>`: frozen since K8.6 — written by whoever reconciles and holds it), so such a
     // device that comes back unplaced (offline while another made the tree; it has no words) opens the generations with
     // the MLS epoch it catches up to, and reads everything, before anyone places it.
-    const MLS_SEALED = new TextEncoder().encode("craftworks 2026-10-26 account generation, mls-sealed");
-    const mlsKey = async secret => hexOf(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...MLS_SEALED, ...(typeof secret === "string" ? bytes(secret) : secret)]))));
+    // (The key: `rules::members::mls_seal_key`, the node's too.)
+    const mlsKey = async secret => hexOf(glue.account_mls_seal_key(typeof secret === "string" ? bytes(secret) : secret));
     const mlsNow = () => ctx.optional("members: the account's MLS epoch", keys.mlsNow(), () => null);
 
     const openedM = new Set();
@@ -754,8 +754,8 @@ export async function start(ctx) {
     // THE NEW DATA SEED (K8.7: a removal rotated it) for the devices that STAY: sealed with this tree's current
     // generation — made after the removal's key change, so the removed device, out of the tree, never opens it — in the
     // channel as `k/<seq>/<n>` (the key log's seq that names it; the generation it is sealed with).
-    const DATA_SEALED = new TextEncoder().encode("craftworks 2026-10-27 account data seed, generation-sealed");
-    const dataKeyOf = async secret => hexOf(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array([...DATA_SEALED, ...(typeof secret === "string" ? bytes(secret) : secret)]))));
+    // (The key: `rules::members::data_seal_key`, the node's too.)
+    const dataKeyOf = async secret => hexOf(glue.account_data_seal_key(typeof secret === "string" ? bytes(secret) : secret));
     const sealRow = async (seq, seed) => {
       const [n, secret] = await accountTree.currentGeneration();
       return [`k/${seq}/${n}`, hexOf(glue.bag_seal(await dataKeyOf(secret), 0, seed, crypto.getRandomValues(new Uint8Array(12))))];

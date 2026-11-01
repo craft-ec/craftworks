@@ -63,15 +63,11 @@ pub(crate) fn clean_at<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> O
     h.get_secret(&[CLEAN_AT, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok())
 }
 
-/// The label the new data seed is sealed under for the devices that stay (K8.7 — the page's `DATA_SEALED`, `members`).
-const DATA_SEALED: &[u8] = b"craftworks 2026-10-27 account data seed, generation-sealed";
 /// ONE ROUND PER MEMBER (a node serving several accounts serves each every wake-up — one in turn left a member waiting
 /// as many minutes as the node had members: fx 10-27, a test node with a member per run never reached a new one).
 fn round_of(member: &[u8; 32]) -> Vec<u8> {
     [ROUND, &member[..]].concat()
 }
-/// What an MLS-sealed generation's key is derived with (the page's `members.account`: the same bytes).
-const MLS_SEALED: &[u8] = b"craftworks 2026-10-26 account generation, mls-sealed";
 
 /// The account's CHANNEL's name: the identity's (`identity::CHANNEL` — the page's `space.tables.channel` for the
 /// account; fx 10-27: a name computed as a space's, `x<id>-log`, named a contract nobody made).
@@ -364,7 +360,7 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
                         return None;
                     }
                     let secret = held.get(p.next()?)?;
-                    let key: [u8; 32] = sha2::Sha256::new().chain_update(DATA_SEALED).chain_update(secret).finalize().into();
+                    let key = craftworks_rules::members::data_seal_key(secret);
                     let plain = identity::bag_open(&key, &identity::unhex(&text(v)?)?)?;
                     <[u8; 32]>::try_from(plain).ok().filter(|s| ed25519_dalek::SigningKey::from_bytes(s).verifying_key().to_bytes() == head.data)
                 });
@@ -420,7 +416,7 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
             }
             if let Some((e, s)) = mls {
                 if !have.contains(&format!("m/{n}/{e}")) {
-                    let key: [u8; 32] = sha2::Sha256::digest([MLS_SEALED, &s[..]].concat()).into();
+                    let key = craftworks_rules::members::mls_seal_key(&s);
                     let nonce: [u8; 12] = eph[..12].try_into().expect("12");
                     eph = blake3::derive_key("craftworks account tree escrow next", &eph);
                     out_rows.push((format!("m/{n}/{e}").into_bytes(), identity::hex(&identity::bag_seal(&key, e as u32, &k, nonce)).into_bytes()));
