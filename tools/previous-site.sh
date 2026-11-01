@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# THE VERSION BEFORE, for a release: the site's manifest.json and every package entry (p/<sha16>.json) as the node
-# serves them now, into <dir> — handed to the publisher as PREVIOUS_SITE=<dir>, so the release carries it as
-# `previous` and a page that cannot fetch the new packages yet (minutes after a release) runs it instead.
+# THE LIVE SITE, for a release: the site's manifest.json and every package entry (p/<sha16>.json) as the node serves
+# them now, into <dir> — handed to the publisher as PREVIOUS_SITE=<dir>, so the release carries the identity builds the
+# live version knows (a page runs the version served, never an older one: nothing of the live version is carried).
 #   tools/previous-site.sh <site http base: http://127.0.0.1:<port>/v1/contract/web/<site>> <dir>
 set -euo pipefail
 base=${1%/}; dir=$2

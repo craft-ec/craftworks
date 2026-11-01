@@ -164,9 +164,6 @@ const MACHINES = {
         run: { from: ["BOOTING", "RESUMING", "HIDDEN", "RUNNING"], to: "RUNNING" },
         hide: { from: ["RUNNING", "RESUMING"], to: "HIDDEN" },
         update: { from: "*", to: "UPDATING" },
-        // THE VERSION BEFORE ran (this one's packages not fetchable in time from this node): reported — a page on the
-        // previous code once read in every report as the new one (10-18: the owner's login ran v403's code).
-        previous: { from: "*" },
       },
     },
     // AN EARLIER IDENTITY BUILD on this node, as a login finds it (`auth`): RETIRED (its upkeep stopped; what it held
