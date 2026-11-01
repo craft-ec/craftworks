@@ -1,7 +1,7 @@
-//! THE CONTRACTS' CODE upkeep writes and reads: what a page hands over (`UpkeepCodes`, kept in the identity's secrets)
-//! or, until one has, THIS BUILD's OWN — the same `contracts/*.wasm` the site's `*-wasm` packages are published from
-//! (`publish`). 10-30, k87-three: a page logged in and closed before handing the codes over, and the node's account
-//! round stopped ("the contracts' code is not held here yet") with nothing to wait for.
+//! THE CONTRACTS' CODE upkeep writes and reads: THIS BUILD's OWN — the same `contracts/*.wasm` the site's `*-wasm`
+//! packages are published from (`publish`), one source (11-01 audit: a page's hand-over, `UpkeepCodes`, was a second,
+//! and won over these; a page and its delegate are one release). 10-30, k87-three: before these were built in, a page
+//! that logged in and closed before handing them over left the node's account round with nothing to wait for.
 use craftworks_identity::{self as identity, Host};
 
 const BAG: &[u8] = include_bytes!("../../contracts/bag.wasm");
@@ -12,10 +12,12 @@ const IDLOG: &[u8] = include_bytes!("../../contracts/idlog.wasm");
 const BLOCK: &[u8] = include_bytes!("../../contracts/block.wasm");
 const DEVICES: &[u8] = include_bytes!("../../contracts/devices.wasm");
 
-/// The secret `key` (one of `identity::UPKEEP_*`'s codes): handed over, else this build's own (a code, or — idlog,
-/// block, devices — its hash, as the hand-over keeps them).
-pub fn get<H: Host>(h: &H, key: &[u8]) -> Option<Vec<u8>> {
-    if let Some(v) = h.get_secret(key).filter(|v| !v.is_empty()) {
+/// The code `key` names (one of `identity::UPKEEP_*`'s): this build's own (a code, or — idlog, block, devices — its
+/// hash).
+pub fn get<H: Host>(_h: &H, key: &[u8]) -> Option<Vec<u8>> {
+    // (Tests give their fixtures' codes in the secrets — a test build only.)
+    #[cfg(test)]
+    if let Some(v) = _h.get_secret(key).filter(|v| !v.is_empty()) {
         return Some(v);
     }
     let hash = |b: &[u8]| contract_keys::code_hash(b).to_vec();

@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 use craftworks_data as data;
 use craftworks_groups::{Account, AccountCheck, Group};
 use craftworks_identity::{self as identity, Host};
-use sha2::Digest;
 
 use crate::reads::{self, Round};
 use crate::rekey_round::Held;
@@ -314,7 +313,6 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     // against the head, kept; the round ends here (the next wake-up reads the new channel).
     let head = log.head();
     if head.data != data_pub {
-        use sha2::Digest;
         let since = log.events.iter().find(|e| e.data == head.data).map(|e| e.seq).unwrap_or(head.seq);
         let mut o2 = data::Open::new(c.tail, &head.data, &name);
         o2.set_table_key(identity::table_key(&identity::upkeep_names(h, &member).unwrap_or(data_seed), &name, 0));
