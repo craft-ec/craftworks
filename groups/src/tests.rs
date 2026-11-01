@@ -1099,3 +1099,22 @@ fn a_tree_a_removal_left_rootless_is_due_its_key_change() {
     assert!(ga.writable(&l).is_some(), "rooted again: writable");
     assert!(!ga.due(&cards, &listed, &outs), "in step: nothing due");
 }
+
+/// AN ACCOUNT TREE's INPUTS (page and node): a leaf signed by its member is kept, one signed by another or malformed is
+/// not; no operations, no root makers.
+#[test]
+fn account_inputs_keep_only_signed_leaves() {
+    let a = Account::of(&[1; 32]);
+    let b = Account::of(&[2; 32]);
+    let (leaf, sig) = a.signed_leaf();
+    let (_, other_sig) = b.signed_leaf();
+    let hx = |x: &[u8]| ::hex::encode(x);
+    let rows = vec![
+        (format!("d/{}", hx(&a.id.0.to_bytes())), serde_json::json!({ "leaf": hx(&leaf), "sig": hx(&sig) }).to_string()),
+        (format!("d/{}", hx(&b.id.0.to_bytes())), serde_json::json!({ "leaf": hx(&leaf), "sig": hx(&other_sig) }).to_string()),
+        ("d/zz".to_string(), "{}".to_string()),
+    ];
+    let (leaves, writers) = account_inputs(&[], &rows);
+    assert_eq!(leaves, vec![(a.id.0.to_bytes(), leaf)], "only A's own signed leaf");
+    assert!(writers.is_empty());
+}

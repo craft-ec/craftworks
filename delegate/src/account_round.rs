@@ -280,7 +280,7 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     let current = craftworks_account::device_members(&did, &log, &creds);
     let ever = craftworks_account::device_members_ever(&did, &log, &creds);
     let mut ops = Vec::new();
-    let mut leaves: BTreeMap<[u8; 32], [u8; 32]> = BTreeMap::new();
+    let mut d_rows: Vec<(String, String)> = Vec::new();
     let mut have: Vec<String> = Vec::new();
     for (k, v) in &rows {
         let (Some(k), Some(v)) = (text(k), text(v)) else { continue };
@@ -289,17 +289,15 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
                 ops.push(op);
             }
             have.push(format!("o/{rest}"));
-        } else if let Some(m) = k.strip_prefix("d/").and_then(identity::unhex32) {
-            let l: serde_json::Value = serde_json::from_str(&v).unwrap_or_default();
-            let (Some(leaf), Some(sig)) = (l["leaf"].as_str().and_then(identity::unhex32), l["sig"].as_str().and_then(identity::unhex).and_then(|s| <[u8; 64]>::try_from(s).ok())) else { continue };
-            if craftworks_groups::leaf_checks(&m, &leaf, &sig) {
-                leaves.insert(m, leaf);
-            }
+        } else if k.starts_with("d/") {
+            d_rows.push((k, v));
         } else {
             have.push(k);
         }
     }
-    let writers: Vec<[u8; 32]> = ops.iter().filter_map(|op| craftworks_groups::op_info(op)).filter(|(_, kind, preds, _)| *kind == "add" && preds.is_empty()).map(|(.., by)| by).collect();
+    // (The leaves and the root's makers: `groups::account_inputs`, the page's too.)
+    let (leaf_list, writers) = craftworks_groups::account_inputs(&ops, &d_rows);
+    let leaves: BTreeMap<[u8; 32], [u8; 32]> = leaf_list.into_iter().collect();
     let check = AccountCheck { current: current.clone(), ever, writers, leaves: leaves.iter().map(|(m, l)| (*m, *l)).collect() };
     let mut g = Group::empty(&did, me);
     let whole = g.merge_all(&ops, &check).waiting == 0;

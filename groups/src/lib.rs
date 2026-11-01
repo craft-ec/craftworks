@@ -223,6 +223,29 @@ impl Check for AccountCheck {
 
 /// AN OPERATION described: its hash, its kind (`add`, `remove`, `update`), the hashes it builds on, and its AUTHOR (the
 /// member that signed it) — the account tree's root maker is read from it (K8.5). `None`: bytes that are not one.
+/// AN ACCOUNT TREE's INPUTS from its channel (page and node — one reading, 11-01 audit: each side parsed and checked
+/// them itself): each device's SIGNED leaf from its `d/<member hex>` row (`{ leaf, sig }`, kept only where
+/// `leaf_checks`), and the ROOT's makers — the authors of an add with no predecessor among `ops`. `(leaves, writers)`.
+pub fn account_inputs(ops: &[Vec<u8>], d_rows: &[(String, String)]) -> (Vec<([u8; 32], [u8; 32])>, Vec<[u8; 32]>) {
+    let unhex32 = |s: &str| ::hex::decode(s).ok().and_then(|b| <[u8; 32]>::try_from(b).ok());
+    let mut leaves: Vec<([u8; 32], [u8; 32])> = Vec::new();
+    for (k, v) in d_rows {
+        let Some(m) = k.strip_prefix("d/").and_then(unhex32) else { continue };
+        let l: serde_json::Value = serde_json::from_str(v).unwrap_or_default();
+        let (Some(leaf), Some(sig)) = (l["leaf"].as_str().and_then(unhex32), l["sig"].as_str().and_then(|s| ::hex::decode(s).ok()).and_then(|s| <[u8; 64]>::try_from(s).ok())) else { continue };
+        if leaf_checks(&m, &leaf, &sig) && !leaves.iter().any(|(x, _)| *x == m) {
+            leaves.push((m, leaf));
+        }
+    }
+    let mut writers: Vec<[u8; 32]> = Vec::new();
+    for (_, kind, preds, by) in ops.iter().filter_map(|op| op_info(op)) {
+        if kind == "add" && preds.is_empty() && !writers.contains(&by) {
+            writers.push(by);
+        }
+    }
+    (leaves, writers)
+}
+
 pub fn op_info(op: &[u8]) -> Option<([u8; 32], &'static str, Vec<[u8; 32]>, [u8; 32])> {
     let op = bincode::deserialize::<Signed<CgkaOperation>>(op).ok()?;
     let h = keyhive_crypto::digest::Digest::hash(&op);
@@ -869,6 +892,15 @@ mod page {
     pub fn beekem_signed_leaf(member_seed: &[u8]) -> Result<js_sys::Array, JsValue> {
         let (leaf, sig) = Account::of(&b32(member_seed)?).signed_leaf();
         Ok([js_sys::Uint8Array::from(&leaf[..]), js_sys::Uint8Array::from(&sig[..])].into_iter().map(JsValue::from).collect())
+    }
+    /// AN ACCOUNT TREE's INPUTS (`account_inputs`, the node's too): `ops` (bytes), `d_rows` JSON `[[key, value]…]` →
+    /// `{ leaves: [[member hex, leaf hex]…], writers: [hex…] }`.
+    #[wasm_bindgen]
+    pub fn beekem_account_inputs(ops: js_sys::Array, d_rows: &str) -> Result<JsValue, JsValue> {
+        let ops: Vec<Vec<u8>> = ops.iter().map(|o| js_sys::Uint8Array::new(&o).to_vec()).collect();
+        let rows: Vec<(String, String)> = serde_json::from_str(d_rows).map_err(|e| JsValue::from_str(&format!("d_rows: {e}")))?;
+        let (leaves, writers) = account_inputs(&ops, &rows);
+        Ok(JsValue::from_str(&serde_json::json!({ "leaves": leaves.iter().map(|(m, l)| [hex(m), hex(l)]).collect::<Vec<_>>(), "writers": writers.iter().map(|w| hex(w)).collect::<Vec<_>>() }).to_string()))
     }
     /// Whether a device's leaf is signed by its member (`leaf_checks`).
     #[wasm_bindgen]

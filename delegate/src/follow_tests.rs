@@ -21,16 +21,12 @@ const DEVICES: &[u8] = b"the devices contract's code";
 const PIECE: &[u8] = b"the piece contract's code";
 const SPACE: [u8; 32] = [0x5A; 32];
 const SEED: [u8; 32] = [0x31; 32];
-const CODE: &str = "ab12-cd34-ef56-7890";
 const NOW: u64 = 1_800_000_000_000;
 
 /// (The tests' one host: `testhost::Map`.)
 use crate::testhost::Map as Secrets;
 
 use craftworks_identity::hex;
-fn unhex(s: &str) -> Vec<u8> {
-    craftworks_identity::unhex(s).expect("hex")
-}
 fn id(code: &[u8], params: &[u8]) -> [u8; 32] {
     upkeep::id_of(&contract_keys::code_hash(code), params)
 }
@@ -277,32 +273,12 @@ impl World {
     fn mandate(&self) -> Mandate {
         identity::upkeep_mandate(&self.h, &self.member).unwrap().1.remove(0)
     }
-    fn group(&self) -> Account {
-        Account::load(craftworks_mls::Rule::Space(SPACE), &self.mandate().state).unwrap()
-    }
-    /// The group's entries, by DID.
-    fn leaves(&self) -> Vec<String> {
-        self.group().members().into_iter().map(|(_, _, cred)| craftworks_account::did(&identity::read_credential(&cred).unwrap().0)).collect()
-    }
     /// What the round recorded (its `followed` steps), as "step: why".
     fn said(&self) -> Vec<String> {
         identity::upkeep_decided(&self.h, &self.member).into_iter().map(|d| format!("{}: {}", d.step, d.why)).collect()
     }
     fn writes(asked: &[Io]) -> usize {
         asked.iter().filter(|x| !matches!(x, Io::Get { .. })).count()
-    }
-    /// An open bag's items (the writers list, a door), opened.
-    fn open_items(&self, name: &str) -> Vec<serde_json::Value> {
-        self.net.bag_items(table::sealed_bag_address(&SPACE, name)).iter().filter_map(|i| table::open_bag_item(&SPACE, &Default::default(), name, i)).collect()
-    }
-    /// A device's ENTRY put in its epoch's door (as the page's `keys.enterNow` puts it).
-    fn door_entry(&mut self, epoch: u64, commit: &[u8]) {
-        let address = table::sealed_bag_address(&SPACE, &format!("door-{epoch}"));
-        let entry = json!({ "commit": hex(commit), "why": "commit enter" }).to_string();
-        let item = table::seal_open_item(&SPACE, &json!({ "k": "enter", "e": epoch, "entry": entry }), [epoch as u8 + 2; 12]);
-        let mut items = self.net.st.get(&id(BAG, &address)).and_then(|s| craftworks_bag_contract::read(&address, s)).unwrap_or_default();
-        items.push(craftworks_bag_contract::grind(&address, &item));
-        self.net.st.insert(id(BAG, &address), craftworks_bag_contract::encode(&address, &items));
     }
 }
 

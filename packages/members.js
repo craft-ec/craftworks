@@ -677,19 +677,17 @@ export async function start(ctx) {
           await t.put(`d/${m.id}`, JSON.stringify({ leaf: hexOf(leaf), sig: hexOf(sig) }));
         }
         const leaves = new Map();
-        for (const r of t.rows()) {
-          const v = r.key.startsWith("d/") && r.value ? leafOf(r.value) : null;
-          if (v?.leaf && v?.sig && G.beekem_leaf_checks(bytes(r.key.slice(2)), bytes(v.leaf), bytes(v.sig))) leaves.set(r.key.slice(2), v.leaf);
-        }
+        // (The leaves and the root's makers: `groups::account_inputs`, the node's too.)
+        const ops = opsOf(t).map(r => JSON.parse(glue.keyop_row(r.value) ?? "null")?.op).filter(Boolean).map(op => bytes(op));
+        const inputs = JSON.parse(G.beekem_account_inputs(ops, JSON.stringify(t.rows().filter(r => r.key.startsWith("d/") && r.value).map(r => [r.key, r.value]))));
+        for (const [m, leaf] of inputs.leaves) leaves.set(m, leaf);
         // THE DEVICES LIST: the group keys of the devices' credentials on the key log's current key.
         const keyLog = await auth.identity.readKeyLog(didB);
         const devices = keyLog && (await auth.identity.readDevices(didB));
         const current = devices ? [...node.core.account_device_members(devicesCode, idlogCode, didB)].map(x => String(x).toLowerCase()) : [];
         // (Whose operations count as authored: every device the account EVER had — a removed one's root still stands.)
         const ever = devices ? [...node.core.account_device_members_ever(devicesCode, idlogCode, didB)].map(x => String(x).toLowerCase()) : [];
-        // THE ROOT's MAKERS: the authors of root operations (an add with no predecessor).
-        const roots = opsOf(t).map(r => JSON.parse(glue.keyop_row(r.value) ?? "null")?.op).filter(Boolean).map(op => G.beekem_op_info(bytes(op))).filter(x => x && x[1] === "add" && !x[2].length).map(x => String(x[3]).toLowerCase());
-        const writers = [...new Set(roots)];
+        const writers = inputs.writers;
         return {
           // (Each device's SIGNED leaf: an add is taken only with it.)
           list: G.BeeList.account(current, ever, writers, [...leaves.entries()]),

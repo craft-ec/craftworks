@@ -119,10 +119,6 @@ pub fn notified<H: Host>(h: &mut H) -> Vec<Io> {
     }
     new_pass(h)
 }
-#[cfg(test)]
-pub(crate) fn tests_drop_round<H: Host>(h: &mut H) {
-    keep(h, None);
-}
 /// (Tests: what the node's notification of a changed feed marks — the next wake-up's pass.)
 #[cfg(test)]
 pub(crate) fn tests_changed<H: Host>(h: &mut H) {
