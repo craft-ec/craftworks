@@ -1922,14 +1922,14 @@ export async function start(ctx) {
     // table's `writersOpening`; 10-24, live: Discover read every public space from outside before its writers' feeds
     // arrived, took "members only" as decided, and showed none.)
     // (A LISTED writer's feed still opening — it is there, so it answers: the reader is not decided meanwhile.)
-    const opening = new Map(); // writer → when taken in, while its feed is opening
+    const opening = new Set(); // writers whose feed is still opening
     const add = (list, caps = null) =>
       soon(
         Promise.all(
           list
             .filter(o => !seen.has(o) && seen.add(o))
             .map(o => {
-              opening.set(o, Date.now());
+              opening.add(o);
               return ctx.background("storage: tail", tail(o, name, { public: true, follow: false }).then(t => {
                   const cap = caps?.get?.(o);
                   all.push(typeof cap === "number" ? { owner: t.owner, get absent() { return t.absent; }, get state() { return t.state; }, raw: () => (t.raw() ?? []).filter(([, v]) => withinCap(v, cap)) } : t);
