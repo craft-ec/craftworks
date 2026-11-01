@@ -57,11 +57,11 @@ const CLOCK_HOMES = {
   "storage.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
   "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping
   "usage.js": 1, // a view's clock (time on the page)
+  "apphost.js": 1, // a gesture's credit: one action's writes, 2 minutes at most (CREDIT_WRITES)
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
 const CLOCK_NOT_YET = {
-    "apphost.js": 1, // a click unlocks writes for 2 min (E2)
-};
+  };
 // A READ's OWN TIMER, by name: `card_due` (a card's re-read by clock, A1) — page and node.
 const NAMED = [[/\bcard_due\(/g, {}, "a card read again by a clock (`card_due`): the door follows it (R6)"]];
 // A PAGE RELOAD to take a change (R3: "No page reload"): only the loader (a new version) and the login/trace tools.

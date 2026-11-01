@@ -137,7 +137,9 @@ const grantsOf = app => {
     }
   }
   // A host module's own FRAME code (its `frame(cap, …)` export, run in the app's frame): its calls on `cap` are the
-  // app's too (directory's name element reads `cap.name`, `cap.levelOf`).
+  // app's too (directory's name element reads `cap.name`, `cap.levelOf`) — ONLY for an app that uses one of the helpers
+  // that export gives (11-01: every app that called `conversation.joinOpen` was granted `conversation.mailbox`, the
+  // whole of mail, from conversation's `mail` helper it never used).
   for (const r of new Set([...grants].map(g => g.split(".")[0]))) {
     const src = srcOf(r);
     const m = /export (?:async )?function frame\(\s*(\w+)/.exec(src);
@@ -145,7 +147,10 @@ const grantsOf = app => {
     let i = src.indexOf("{", m.index);
     const from = i;
     for (let d = 0; i < src.length; i++) if ((d += src[i] === "{" ? 1 : src[i] === "}" ? -1 : 0) === 0) break;
-    for (const c of src.slice(from, i).matchAll(new RegExp(`(?<![\\w.$])${m[1]}\\.(\\w+)`, "g"))) grants.add(`${r}.${c[1]}`);
+    const body = src.slice(from, i);
+    const helpers = [...(/return \{([\s\S]*)\}/.exec(body)?.[1] ?? "").matchAll(/(?:^|[,{])\s*(\w+)\s*:/g)].map(x => x[1]);
+    if (helpers.length && !helpers.some(k => grants.has(`${r}.${k}`))) continue;
+    for (const c of body.matchAll(new RegExp(`(?<![\\w.$])${m[1]}\\.(\\w+)`, "g"))) grants.add(`${r}.${c[1]}`);
   }
   return [...grants].sort();
 };

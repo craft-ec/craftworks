@@ -76,18 +76,21 @@ export async function start(ctx) {
 
   // A WRITE ONLY ON THE PERSON's GESTURE — one rule for every framed app, either mode: this page's user activation (a
   // click or a key inside the frame activates its ancestors too, so the app cannot fake it). A GESTURE'S CREDIT: a call
-  // that arrived while the person had just clicked or typed lets the app WRITE FOR THE NEXT 2 MINUTES — what that one
-  // action does (audit 10-13: a click that saves after a slow read is still the person's). Never ONE write: an action is
-  // several (10-30, a person's image upload — the file put, then `items.submit` refused: "only when you click").
+  // that arrived while the person had just clicked or typed lets the app WRITE what that one action does — within the
+  // next 2 minutes, at most CREDIT_WRITES writes (audit 10-13: a click that saves after a slow read is still the person's).
+  // Never ONE write: an action is several (10-30, a person's image upload — the file put, then `items.submit` refused:
+  // "only when you click"); never unbounded either (11-01 audit: one click let an app write anything for 2 minutes).
+  const CREDIT_WRITES = 16;
   function gestures() {
     let credit = 0;
+    let left = 0;
     // (Each decision LOGGED — 10-30, a person's upload refused at "items.submit": which write had taken the click.)
     const said = (what, how) => ctx.log("app gesture", { what: `${what}: ${how}` });
     return {
-      clicked: () => navigator.userActivation?.isActive && (credit = Date.now()),
+      clicked: () => navigator.userActivation?.isActive && ((credit = Date.now()), (left = CREDIT_WRITES)),
       gesture: what => {
-        if (navigator.userActivation?.isActive) return void ((credit = Date.now()), said(what, "allowed (a click or key now)"));
-        if (credit && Date.now() - credit < 120000) return void said(what, `allowed (a click ${Math.round((Date.now() - credit) / 1000)} s ago)`);
+        if (navigator.userActivation?.isActive) return void ((credit = Date.now()), (left = CREDIT_WRITES - 1), said(what, "allowed (a click or key now)"));
+        if (credit && left > 0 && Date.now() - credit < 120000) return void ((left -= 1), said(what, `allowed (a click ${Math.round((Date.now() - credit) / 1000)} s ago, ${left} write(s) left of it)`));
         said(what, "REFUSED (no click or key left for it)");
         throw Object.assign(new Error(`${what}: only when you click or type in the app`), { kind: "refused" });
       },
