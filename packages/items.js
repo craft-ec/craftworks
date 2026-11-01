@@ -638,6 +638,8 @@ export async function start(ctx) {
     // (Read from the writers its ACTS BAG lists — its creator, who writes the tree's root, is one; its writers bag is
     // a member's to read. Nothing unlisted is looked up.)
     const listed = await index.pointers(`acts ${d.id}`);
+    // (A bag NOT READ is not EMPTY — R2: no writers read is "not migrated", 11-01 audit; not decided: undecided.)
+    if (listed.state && listed.state.s !== "present" && listed.state.s !== "absent") throw new Error(`${d.id.slice(0, 8)}: its acts bag not read yet`);
     const ko = (await ctx.require("storage")).readOnly(space.tableOf(d, "pub-keyops"), [...new Set(listed.map(p => p?.w).filter(w => typeof w === "string"))]);
     await ko.settled;
     if (ko.state?.s === "unknown") throw new Error(`${d.id.slice(0, 8)}: its key operations not read yet`);

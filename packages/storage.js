@@ -1802,11 +1802,21 @@ export async function start(ctx) {
     // (Only the card's CATALOG rows name tables — `catalog_row`; its own rows, a handle or its member, name none.)
     for (const r of card.rows()) if (r.value && Core.catalog_row(r.value) === "listed") names.add(r.key);
     for (const r of d.rows()) if (/^[0-9a-f]{32}$/.test(r.key)) names.add(r.key);
+    // (EACH READ DECIDED before it is copied — present, or absent — never a short read carried as the table's whole: a
+    // table not answered yet copied EMPTY to the new address, which every reader then follows (11-01 audit). Not
+    // decided: the move is not yet — the rotation is done again, whole, on its next try.)
+    const whole = async (t, name) => {
+      const st = await t.decided?.();
+      if (st && st.s !== "present" && st.s !== "absent") throw new Fault("not-yet", `moving the account's tables: "${name}" not read whole yet`, { d: { name, s: st.s } });
+    };
+    await whole(d, CATALOG);
+    await whole(card, CARD);
     const read = [{ name: CATALOG, rows: d.rows().map(r => [r.key, r.value]) }];
     for (const name of names) {
       const t = name === CHANNEL ? await channel(name) : await tail(old, name, { public: true });
       await t.answer();
       await t.settled;
+      await whole(t, name);
       read.push({ name, rows: t.rows().filter(r => r.value != null).map(r => [r.key, r.value]) });
     }
     return {
@@ -1831,6 +1841,9 @@ export async function start(ctx) {
     const t = await tail(owner, CHANNEL, {});
     await t.answer();
     await t.settled;
+    // (Not answered yet is not EMPTY: a caller would take "no rows" for a device removed — 11-01 audit.)
+    const st = await t.decided?.();
+    if (st && st.s !== "present" && st.s !== "absent") throw new Fault("not-yet", "the account's channel at its new address, not read whole yet", { d: { s: st.s } });
     return t.rows().filter(r => r.value != null).map(r => [r.key, r.value]);
   }
 

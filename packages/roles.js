@@ -51,6 +51,7 @@
 const SECRET_ACTS = new Set(["invite", "revoke-invite"]);
 export async function start(ctx) {
   const [space, storage, node, directory, K, S] = await Promise.all(["space", "storage", "node", "directory", "kinds", "signals"].map(n => ctx.require(n)));
+  const { Fault } = await ctx.require("fault");
 
   // THE REPLAY and its rules are the core's (`Governance`, the one implementation: the identity delegate reads a
   // space by it too). What is gathered here: the acts' rows, the group's members, each member's devices.
@@ -228,7 +229,12 @@ export async function start(ctx) {
     // ITS PUBLIC ACTS' WRITERS (`index`: the space's public acts bag — whoever wrote a public act, the owner and admins,
     // listed once): read from outside instead of every member's public acts.
     const ACTS = `acts ${sp.id}`;
-    const actWriters = out ? await ctx.optional("roles: index.pointers", index.pointers(ACTS).then(ps => [...new Set(ps.map(p => p?.w).filter(w => typeof w === "string"))]), () => []) : [];
+    // (A bag NOT READ is not EMPTY — R2: a failed read taken as "no writers" read the space as not public, 11-01 audit.
+    // Not decided: these roles are still arriving — asked again, they are made again (`ctx.cache`).)
+    const writersOf = ps => [...new Set(ps.map(p => p?.w).filter(w => typeof w === "string"))];
+    const actsRead = out ? await index.pointers(ACTS) : [];
+    if (out && actsRead.state && actsRead.state.s !== "present" && actsRead.state.s !== "absent") throw new Fault("not-yet", "still arriving", { message: `${sp.id.slice(0, 8)}: its public acts' writers not read yet` });
+    const actWriters = writersOf(actsRead);
     // Its DEPARTED writers, as outsiders read them (`pub-departed`, the public copy of `departed`).
     const pubDeparted = out ? storage.readOnly(space.tableOf(sp, "pub-departed"), []) : null;
     async function widen() {
@@ -254,6 +260,17 @@ export async function start(ctx) {
       replay();
     }
     if (out) pubDeparted.onChange(() => ctx.background("roles: authors", authors()));
+    // (A WRITER LISTED LATER — a new admin's first public act: read from then on, never only those of the first read.)
+    if (out)
+      index.onChange(() =>
+        ctx.background("roles: act writers again", index.pointers(ACTS).then(async ps => {
+          const add = writersOf(ps).filter(w => !actWriters.includes(w));
+          if (!add.length) return;
+          actWriters.push(...add);
+          await pubDeparted.add(add);
+          await authors();
+        })),
+      );
     if (out) {
       await widen();
       group = [...roster].map(did => ({ did }));

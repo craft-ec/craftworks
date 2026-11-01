@@ -47,6 +47,7 @@ export async function start(ctx) {
   const storage = await ctx.require("storage");
   const space = await ctx.require("space");
   const { core, glue, bytes } = await ctx.require("node");
+  const { Fault } = await ctx.require("fault");
   const idlogCode = await ctx.require("idlog-wasm");
   const CARD = "card";
 
@@ -282,8 +283,15 @@ export async function start(ctx) {
   // or dropped: what a dropped one wrote before is still theirs (`storage.writersOf`, up to where it stood).
   async function devicesEver(did) {
     if (!(await keysOf(did))) return [];
-    // Read only where their card LISTS a devices contract (owner 10-25: never a read "in case").
-    if (!(await card(did))?.hasDevices) return [];
+    // Read only where their card LISTS a devices contract (owner 10-25: never a read "in case"). A card NOT READ yet is
+    // not "no devices" (11-01 audit: a moderation check got an empty list while it was still arriving) — still arriving.
+    const c = await card(did);
+    if (!c) {
+      const st = await (await publicOf(did, CARD))?.decided?.();
+      if (st && st.s !== "absent") throw new Fault("not-yet", "still arriving", { message: "their card is still arriving" });
+      return [];
+    }
+    if (!c.hasDevices) return [];
     const devicesCode = await ctx.require("devices-wasm");
     if (!(await auth.identity.readDevices(didBytes(did)))) return [];
     return Array.from(core.account_devices_ever(devicesCode, idlogCode, didBytes(did)));
