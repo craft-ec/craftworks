@@ -123,13 +123,6 @@ export async function start(ctx) {
     const t = await publicOf(did, CARD);
     await t?.answer?.();
     if (fresh) await ctx.background("directory: t?.reread", t?.reread?.());
-    // (NOT DECIDED PRESENT YET — read before it was written or arrived: read AGAIN before saying null, never held as
-    // the answer — FOUNDATION R4. 10-31, k90: a member's key step asked for two cards every 10 s for 5 minutes and got
-    // the first, empty read each time; the space never placed them.)
-    if (sure && !fresh && t && (t.absent || (await t.decided?.())?.s !== "present")) {
-      await ctx.background("directory: card read again", t.reread?.());
-      await t.answer?.();
-    }
     if (!t || t.absent) return null;
     if (sure && (await t.decided?.())?.s !== "present") return null;
     return { did: typeof did === "string" ? did : glue.did_of(did), ...read(t) };
@@ -236,16 +229,27 @@ export async function start(ctx) {
   // A person's devices CHANGED (their card moved: a device added or removed): `fn(did)`. Their card is followed once,
   // and the devices read again on its next change.
   const deviceWatch = new Map(); // did → [fn]
+  // (NOT THERE YET is followed, never dropped — R6: their key log not held yet, the door follows IT, and when it appears
+  // their card is followed. 11-01: a member whose card was read before it existed was never watched, and held as "no
+  // card" on a clock.)
   function onDevices(did, fn) {
     if (!deviceWatch.has(did)) {
       deviceWatch.set(did, []);
-      ctx.background("directory: publicOf", publicOf(did, CARD)
-        .then(t =>
-          t?.onChange(() => {
-            deviceSets.delete(did);
-            for (const f of deviceWatch.get(did)) f(did);
-          }),
-        ));
+      const fire = () => {
+        deviceSets.delete(did);
+        for (const f of deviceWatch.get(did)) f(did);
+      };
+      const follow = async () => {
+        const t = await publicOf(did, CARD);
+        if (t) return void t.onChange(fire);
+        const node = await ctx.require("node");
+        const off = node.onContract(await auth.identity.keyLogId(didBytes(did)), () => {
+          off();
+          fire();
+          ctx.background("directory: their card followed", follow());
+        });
+      };
+      ctx.background("directory: their card followed", follow());
     }
     deviceWatch.get(did).push(fn);
   }

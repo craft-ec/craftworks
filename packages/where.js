@@ -169,18 +169,9 @@ export async function start(ctx) {
   }
   // THE PUBLIC SPACES AN APP OPENS IN (the one list — Discover's page and any panel listing them draw it: 10-22, Board's
   // panel and Discover each kept a list of their own): `[{ d, pr }]`.
-  // (Held per app as the list it is drawn from is: given at once once decided, read again behind it.)
-  const spacesHeld = new Map(); // app → { at, list }
-  async function spacesFor(app) {
-    const had = spacesHeld.get(app);
-    // (Held: given at once — still arriving, read again behind it now; decided, at most once a minute — as
-    // `items.publicSpaces` is.)
-    if (had) {
-      if (had.list.state?.s === "unknown" || Date.now() - had.at > 60e3) ctx.background("where: spaces again", spacesNow(app));
-      return had.list;
-    }
-    return spacesNow(app);
-  }
+  // (Held per app — `ctx.held`, as `items.publicSpaces` is: given at once, made again behind it when what it reads changed.)
+  const spacesHeld = new Map(); // app → ask
+  const spacesFor = app => (spacesHeld.has(app) || spacesHeld.set(app, ctx.held(() => spacesNow(app))), spacesHeld.get(app)());
   async function spacesNow(app) {
     const all = await items.publicSpaces();
     const ok = await Promise.all(all.map(d => ctx.optional("where: opens from outside", opensFromOutside(d, app), () => false)));
@@ -188,7 +179,6 @@ export async function start(ctx) {
     const out = all.map((d, i) => ok[i] && { d, pr: prs[i] }).filter(Boolean);
     // (Its read state as the list it is drawn from is: unknown while some spaces are not decided yet.)
     ctx.stated(out, all.state);
-    spacesHeld.set(app, { at: Date.now(), list: out });
     return out;
   }
   // AN APP's DISCOVER PAGE (`#/discover/<app>/spaces`): the public spaces that have this app on — each opened, joined

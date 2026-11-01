@@ -12,8 +12,6 @@ export async function start(ctx) {
   const Core = glue.CraftworksCore;
   const bytes = (await ctx.require("node")).bytes;
   const MAX = 400; // accounts read at most
-  const KEEP = 10 * 60 * 1000; // a crawl kept this long
-  let last = null; // { at, items, result }
 
   async function crawl() {
     const roots = [...Core.reputation_roots()];
@@ -45,10 +43,8 @@ export async function start(ctx) {
     }
     return { at: Date.now(), items, result: result ?? { rep: {}, promoted: [], admitted: 0 } };
   }
-  async function current() {
-    if (!last || Date.now() - last.at > KEEP) last = await crawl();
-    return last;
-  }
+  // (The crawl HELD — `ctx.held`: given at once, crawled again behind it when what it read changed; never on a clock.)
+  const current = ctx.held(() => crawl());
   async function of(did) {
     const { items, result } = await current();
     return {

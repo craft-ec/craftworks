@@ -178,4 +178,23 @@ export function install(ctx, { handled, stateOf, theme }) {
     map.set(key, p);
     return p;
   };
+  // A HELD READ of something made from followed contracts (a list over many spaces): `ctx.held(make)` → `ask()`. The
+  // first ask waits for it; after, the value last made is given AT ONCE and made again behind it when a followed contract
+  // changed since (`craftworks:data`: a push, a write) or it is still arriving (its state `unknown`). Never on a clock
+  // (FOUNDATION R5); a failure is not held (R4) — the value before it stays.
+  ctx.held = make => {
+    let value = null;
+    let making = null;
+    let changed = false;
+    addEventListener("craftworks:data", () => (changed = true));
+    const again = () => (making ??= Promise.resolve().then(make).then(v => (value = v)).finally(() => (making = null)));
+    return () => {
+      if (!value) return again();
+      if (changed || value.state?.s === "unknown") {
+        changed = false;
+        ctx.background("held: made again", again());
+      }
+      return Promise.resolve(value);
+    };
+  };
 }

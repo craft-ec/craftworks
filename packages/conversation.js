@@ -469,21 +469,15 @@ export async function start(ctx) {
   }
   // A LEVEL GROUP's level: its join policy by the one rule (`gov::level_of`).
   const levelOfGroup = r => glueOf().level_of_policy(r.policy("", "join") ?? "") ?? null;
-  // Their card's contributions as last read — kept TEN MINUTES (every member's page asks of every member each tick); a
-  // card that did not read is unknown, never "free" (a failed read must not put a giver out).
-  const levelsRead = new Map(); // did → { at, contrib }
-  // THE GUARD "level reached" (`rules::guards::level`, the node's too) over their card as read now (kept 10 minutes):
+  // (A card that did not read is unknown, never "free": a failed read must not put a giver out.)
+  // THE GUARD "level reached" (`rules::guards::level`, the node's too) over their card as read now:
   // why not, `null` when it is reached, `undefined` when their card does not read.
   async function levelWhy(did, need) {
-    let had = levelsRead.get(did);
-    if (!had || Date.now() - had.at >= 600000) {
-      // (Decided whole and current, or nothing decided: a short read never lapses anyone.)
-      const card = await directory.card(did, { fresh: true, sure: true });
-      if (!card) return undefined;
-      had = { at: Date.now(), contrib: JSON.stringify(card.contrib ?? []) };
-      levelsRead.set(did, had);
-    }
-    return (await ctx.require("node")).glue.guard_level(had.contrib, need, Date.now()) ?? null;
+    // (Their card through the door — held, kept current by its push; no copy of it here on a clock. Decided whole and
+    // current, or nothing decided: a short read never lapses anyone.)
+    const card = await directory.card(did, { sure: true });
+    if (!card) return undefined;
+    return (await ctx.require("node")).glue.guard_level(JSON.stringify(card.contrib ?? []), need, Date.now()) ?? null;
   }
   // A LEVEL GROUP (rewards §5a: a creator's PRO, VIP): entered by itself with the level as its proof (the honor system:
   // a member's `lapsed` takes out one whose card falls short). `gate`: the item's `{ space, name, owner, nonce }`.

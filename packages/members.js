@@ -39,16 +39,19 @@ export async function start(ctx) {
   // AN ACCOUNT's member, from its card (its credential checked: the signing key it names, signed by the data key its
   // key log names — the one check `storage`'s writers use).
   // `{ why }` when it is not (said: a refusal names its cause).
-  // (Each account's member, as last read: read again by `members::card_due`, the node's too — a reconcile of every
-  // space every few minutes read every listed member's card FRESH each time, all of it load on the node for nothing
-  // that changed.)
-  const memberRead = new Map(); // did → { at, m, misses }
+  // (Each account's member, once FOUND: kept until their card changes — the door follows it, and follows a card not
+  // there yet until it appears (`directory.onDevices`). A member not found is never kept (R4): asked again, the door
+  // answers from what it holds — no GET until it moves.)
+  const memberRead = new Map(); // did → member
+  const memberWatched = new Set();
   async function memberOf(did) {
-    const held = memberRead.get(did);
-    if (held && !glue.card_due(held.at, !held.m.why, held.misses, Date.now())) return held.m;
+    if (!memberWatched.has(did)) {
+      memberWatched.add(did);
+      directory.onDevices(did, () => memberRead.delete(did));
+    }
+    if (memberRead.has(did)) return memberRead.get(did);
     const m = await memberOfNow(did);
-    // (Reads in a row that found no card: asked again sooner at first — `members::card_due`.)
-    memberRead.set(did, { at: Date.now(), m, misses: m.why ? (held?.m.why ? held.misses + 1 : 0) : 0 });
+    if (!m.why) memberRead.set(did, m);
     return m;
   }
   async function memberOfNow(did) {

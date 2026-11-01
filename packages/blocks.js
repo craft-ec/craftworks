@@ -35,9 +35,8 @@ export async function start(ctx) {
   const LOST_FOR = 5 * 60 * 1000;
   const get = (b, what) => nodeGet(b, what, { match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: LOST_FOR });
 
-  // A block LOST (neither it nor enough of its group came back): not asked again for a while — every read of a tree
-  // that needs it fails at once (its table shown without that writer's part), never another wait on the same loss.
-  const lost = new Map(); // block → when it was found lost
+  // (A block LOST — neither it nor enough of its group came back — is remembered ONCE, by the door: each "not there"
+  // above, for LOST_FOR. A race of it again answers at once from that; no second memory of the loss here — R4.)
   // One block, raced against its group. Resolves "direct" or "rebuilt"; rejects when neither can happen.
   // ONE RACE per table and block at a time: a walk that wants a block already raced for joins that race (a table's
   // update walks its tree again while the first walk still waits — never a second race for the same block).
@@ -48,8 +47,6 @@ export async function start(ctx) {
     return racing.get(k);
   }
   function raceOnce(tail, b, what) {
-    const at = lost.get(b);
-    if (at && Date.now() - at < LOST_FOR) return Promise.reject(new Error(`${what}: block ${b.slice(0, 12)}… is not on the network (found lost ${Math.round((Date.now() - at) / 1000)} s ago: not asked again yet)`));
     let group = [];
     // NAMED: a group holds it — perhaps with nothing of it left to ask (every member held here already: owner 10-07,
     // such a block was declared lost, never rebuilt). Not named: asked alone.
@@ -92,7 +89,6 @@ export async function start(ctx) {
           resolve("rebuilt");
         } else if (open === 0) {
           done = true;
-          lost.set(b, Date.now());
           rec.end = "lost";
           // In FULL — the node's address (base58) too — and its group: what can be followed in the node's log.
           ctx.log("block lost", { what: `${what}: block ${b} (node: ${base58(b)}) — ${named ? `its group: ${group.length} asked, ${answered} answered` : "no group names it (asked alone)"}; ${group.map(g => base58(g)).join(", ")}` });

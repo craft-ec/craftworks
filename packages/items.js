@@ -645,21 +645,8 @@ export async function start(ctx) {
   };
   let leftoverSaid = false;
   // THE PUBLIC SPACES, ONE READ a page (10-22, owner: Discover read the public spaces again while the side panel's list
-  // was already loaded): the list as last decided given AT ONCE, read again behind it (at most once a minute) — as a
-  // space's room is. Still arriving, it is read again on each ask until it is decided.
-  let pubHeld = null;
-  let pubAt = 0;
-  let pubReading = null;
-  function publicSpaces() {
-    const fresh = () => (pubReading ??= publicSpacesNow().then(l => ((pubHeld = l), (pubAt = Date.now()), l)).finally(() => (pubReading = null)));
-    // (Held: given AT ONCE — decided, read again behind it at most once a minute; still arriving, read again behind it
-    // now — as a space's room is: a second ask never waits on a whole re-read, 10-24.)
-    if (pubHeld) {
-      if (pubHeld.state?.s === "unknown" || Date.now() - pubAt > 60e3) ctx.background("items: public spaces again", fresh());
-      return Promise.resolve(pubHeld);
-    }
-    return fresh();
-  }
+  // was already loaded): held (`ctx.held`) — given at once, made again behind it when what it reads changed.
+  const publicSpaces = ctx.held(() => publicSpacesNow());
   async function publicSpacesNow() {
     const seen = new Map();
     const lists = await ctx.optional("items: lists", (await ctx.require("moderation")).lists(), () => null);

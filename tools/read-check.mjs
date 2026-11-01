@@ -60,11 +60,7 @@ const CLOCK_HOMES = {
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
 const CLOCK_NOT_YET = {
-  "conversation.js": 1, // levelsRead: a card held 10 min (A1)
-  "items.js": 3, // pubHeld 60 s (A1); a find polled 15 s (A4)
-  "where.js": 1, // spacesHeld 60 s (A1)
-  "reputation.js": 1, // a crawl held KEEP (A1)
-  "blocks.js": 1, // a block found lost held LOST_FOR — a failure kept (R4)
+    "items.js": 2, // a find polled 15 s (A4)
   "storage.js": 2, // an undecided tail not read again within a minute; a forked step polled FORK_WAIT (A4)
   "app-settings.js": 2, // acts polled 30 s for whole (A4)
   "space.js": 1, // a made space polled until a wait (A4)
@@ -73,7 +69,7 @@ const CLOCK_NOT_YET = {
   "apphost.js": 1, // a click unlocks writes for 2 min (E2)
 };
 // A READ's OWN TIMER, by name: `card_due` (a card's re-read by clock, A1) — page and node.
-const NAMED = [[/\bcard_due\(/g, { "members.js": 1 }, "a card read again by a clock (`card_due`): the door follows it (R6)"]];
+const NAMED = [[/\bcard_due\(/g, {}, "a card read again by a clock (`card_due`): the door follows it (R6)"]];
 // A PAGE RELOAD to take a change (R3: "No page reload"): only the loader (a new version) and the login/trace tools.
 const RELOAD = /\blocation\.reload\(/g;
 const RELOAD_HOMES = { "loader.js": 1, "trace.js": 1, "auth.js": 1, "login.js": 1, "where.js": 1 }; // a new version; a new session (log in / out)

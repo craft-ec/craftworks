@@ -193,6 +193,8 @@ export async function start(ctx) {
   return {
     accountOf,
     readKeyLog,
+    // The id (hex) of an account's key log: what the door follows until it appears (`node.onContract`).
+    keyLogId: async did => node.hex(await logOf(did)),
     keyLogInfo,
     changeWords,
     readDevices,
