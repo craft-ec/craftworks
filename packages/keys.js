@@ -532,8 +532,8 @@ export async function start(ctx) {
     return adoptData(seq, headData);
   }
   // A ROTATED DATA KEY (K8.7) adopted by a device that stays: the seed the key log's `seq` names, opened from the
-  // channel (`members.account().openData`), kept by the identity — its public key must be the head's — then the page
-  // loads again (its session's data key changed, as a login does). Once a page; said when it cannot yet.
+  // channel (`members.account().openData`), kept by the identity — its public key must be the head's — then the session
+  // starts again (`auth.restart`: its data key changed, as a login does). Once a page; said when it cannot yet.
   let adopting = null;
   function adoptData(seq, headData) {
     return (adopting ??= (async () => {
@@ -546,8 +546,8 @@ export async function start(ctx) {
       if (glue.data_public(seed) !== String(headData).toLowerCase()) throw new Error("the data seed in the channel is not the key log's");
       const r = await auth.identity.dataKeep(seed);
       if (!r?.unlocked) throw new Error(`the identity would not keep the new data key: ${r?.refused ?? JSON.stringify(r)}`);
-      ctx.log("account keys", { what: `the account's new data key kept (key log ${seq}): the page loads again on it` });
-      location.reload();
+      ctx.log("account keys", { what: `the account's new data key kept (key log ${seq}): the session starts again on it` });
+      await auth.restart(`the account's data key moved (key log ${seq})`);
       return true;
     })().finally(() => (adopting = null)));
   }
@@ -580,7 +580,7 @@ export async function start(ctx) {
     const r = await auth.identity.dataKeep(seed);
     if (!r?.unlocked) throw new Error(`the identity would not keep the new data key: ${r?.refused ?? JSON.stringify(r)}`);
     ctx.log("account keys", { what: `the account's data key rotated (key log ${seq}): its new seed sealed for the devices that stay; ${moved} table(s) moved to the new key (${move.tables.join(", ")})` });
-    location.reload();
+    await auth.restart(`the account's data key rotated (key log ${seq})`);
   }
 
   // REMOVE a node (lost, stolen, retired), after `membership` rotated the key log with the words and credentialed the

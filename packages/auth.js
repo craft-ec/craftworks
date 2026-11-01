@@ -52,7 +52,15 @@ export async function start(ctx) {
     announce();
     // The app starts again, at home: every capability holds per-session things (grants asked, tables and their keys,
     // the account's group), and none of them may reach the next person to log in on this page.
-    location.hash = "#/";
+    await restart("logged out", { home: true });
+  }
+  // THE SESSION STARTED AGAIN — the page's one reload of its own (FOUNDATION §3 `session`): what every capability holds
+  // per session moved — a logout (home), the account's data key rotated (K8.7: its tables at new addresses, as a login
+  // does). The journal kept first; the place kept otherwise (a resume, §3 — the drafts carry what was typed).
+  async function restart(why, { home = false } = {}) {
+    ctx.log("session", { what: `the session starts again: ${why}` });
+    await ctx.background("auth: moves kept", life.keepNow());
+    if (home) location.hash = "#/";
     location.reload();
   }
 
@@ -362,7 +370,7 @@ export async function start(ctx) {
 
   return {
     loggedInHere: () => !!current && startedOut === true,
-    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, join, logout, current: () => current, identity: id,
+    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, join, logout, restart, current: () => current, identity: id,
     // `fn({ entropy, did, node, fresh })`, called after a words login or a registration, before the words are wiped.
     onJoined: f => joined.push(f),
   };

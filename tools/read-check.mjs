@@ -66,8 +66,8 @@ const CLOCK_NOT_YET = {
 const NAMED = [[/\bcard_due\(/g, {}, "a card read again by a clock (`card_due`): the door follows it (R6)"]];
 // A PAGE RELOAD to take a change (R3: "No page reload"): only the loader (a new version) and the login/trace tools.
 const RELOAD = /\blocation\.reload\(/g;
-const RELOAD_HOMES = { "loader.js": 1, "trace.js": 1, "auth.js": 1, "login.js": 1, "where.js": 1 }; // a new version; a new session (log in / out)
-const RELOAD_NOT_YET = { "keys.js": 2 }; // a key rotation adopted by reloading (D2)
+const RELOAD_HOMES = { "loader.js": 1, "trace.js": 1, "auth.js": 1, "login.js": 1, "where.js": 1 }; // a new version; a new session (log in; `auth.restart`: log out, a data key rotated)
+const RELOAD_NOT_YET = {};
 const ratchet = (f, hits, homes, notYet, what) => {
   const allowed = (homes[f] ?? 0) + (notYet[f] ?? 0);
   if (hits.length > allowed) bad.push(`packages/${f}: ${hits.length} site(s), at most ${allowed} — ${what} (lines ${hits.join(", ")})`);

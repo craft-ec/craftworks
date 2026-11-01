@@ -554,7 +554,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      neither read the seed (it is out of that tree) nor overwrite it. A device that stays reads that channel, merges its
      operations (behind by several rotations, it reaches the newest at once), opens the seed, checks it against the
      head (the page and the node — the identity's `DataKeep` takes what they give it) and keeps it; the replaced seeds
-     stay kept (`DATA_OLD`) to open what was sealed to them.
+     stay kept (`DATA_OLD`) to open what was sealed to them. A PAGE that kept the new seed (it rotated, or adopted it)
+     STARTS ITS SESSION AGAIN on it (`auth.restart` — the page's one reload of its own, as a login: every table it holds
+     is at the old address; the journal kept first, the place and the drafts resumed).
    - WHAT MOVES. Everything addressed by the data key is found through the key log's head (`directory.keysOf`, the
      node's `log.head().data`): the remover copies the card, the directory, the public tails and the CHANNEL to their
      new addresses, and the old ones are read by nobody. The channel goes CLEANED (the old one a removed device can
