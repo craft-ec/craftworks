@@ -59,8 +59,12 @@ export async function start(ctx) {
   const t0 = performance.now();
   const secs = () => `${((performance.now() - t0) / 1000).toFixed(1)} s`;
   ctx.log("identity", { what: `asking the node whether it holds this build (${core.identity_key().slice(0, 16)}…)` });
-  const held = await ctx.optional("identity: does the node hold this build", ask(core.frames_who(), s => s.kind === "identity" || s.kind === "delegate-missing", "asking whether the node holds this identity build", 10000), () => null);
-  ctx.log("identity", { what: held ? `the node answered "${held.kind}" after ${secs()}` : `no answer in 10 s (${secs()}): registering` });
+  // (DECIDED BY THE ANSWER, never a clock — R5: a node that lacks the build says so at once (`delegate-missing`, the
+  // node's own answer); silence is the build HELD and busy (its delegate parked behind its GETs — FOUNDATION §2, 99.5 s
+  // measured), so it is waited for, bounded as a registration is — 11-01 audit: 10 s of silence registered the 2.9 MB
+  // delegate again on a node that held it.)
+  const held = await ctx.optional("identity: does the node hold this build", ask(core.frames_who(), s => s.kind === "identity" || s.kind === "delegate-missing", "asking whether the node holds this identity build", 180000), () => null);
+  ctx.log("identity", { what: held ? `the node answered "${held.kind}" after ${secs()}` : `no answer in 180 s (${secs()}): registering` });
   if (held?.kind !== "identity") {
     const r0 = performance.now();
     const reg = await ask(core.frames_register_identity(), s => s.kind === "registered" || s.kind === "refused", "registering the identity delegate", 180000);
