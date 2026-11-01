@@ -1386,29 +1386,19 @@ export async function start(ctx) {
           writersOpening -= 1;
         }
       };
-      // A PUBLIC table its writer NAMED in the space's open writers list (`listPublic` — written after it is made):
-      // read by its name, as `tailOf` reads one — never one nobody named (§2 R5, owner 10-25: "it either is there or not";
-      // each GET of a table never made is a 60 s not-found, and the door asks again for it as long as it is followed).
-      const namedOpen = async o => opts.public && sp.kind !== "account" && !!(await ctx.optional("storage: writersBag", writersBag(sp), () => null))?.pub?.has(`${o}|${name}`);
       const gatherOne = async o => {
-        // A PUBLIC table NAMED is read by its NAME first — never only after the writer's catalog answers (10-24, live:
-        // Wren's page waited on Ivvor's catalog, sealed with a key it lacks, and never opened Ivvor's key operations in
-        // Ivvor's New Space — a feed on the network; no tree read, the space unreadable).
-        if (!opened.has(o) && (await namedOpen(o))) return void (opened.add(o), take(await theirs(o, null)));
-        // (NOT NAMED YET — the open writers list not read, or naming it later: opened by its name as soon as it does,
-        // whatever its catalog — a newcomer cannot read a catalog sealed with keys it does not hold yet. 11-01, k90:
-        // without this, C's page never read A's key operations and was never placed.)
-        if (opts.public && sp.kind !== "account")
-          notOpened.set(o, async () => {
-            if (!opened.has(o) && (await namedOpen(o))) (opened.add(o), take(await theirs(o, null)));
-          });
+        // A PUBLIC table is read by its NAME first — never only after the writer's catalog answers (10-24, live: Wren's
+        // page waited on Ivvor's catalog, sealed with a key it lacks, and never opened Ivvor's key operations in Ivvor's
+        // New Space — a feed on the network; no tree read, the space unreadable). (Restored 11-01: reading only where
+        // the open writers list named it left newcomers unplaced, k90 — release100.)
+        if (opts.public && sp.kind !== "account" && !opened.has(o)) return void (opened.add(o), take(await theirs(o, null)));
         const c = await ctx.optional("storage: scope.catalogOf", scope.catalogOf(o), () => null);
         if (!c) return;
         await c.answer();
         const open = async () => {
           // Listed in its catalog — or, a PUBLIC table, named in the space's open writers list (`listPublic`: what a
           // reader whose catalog read is sealed to it reads by; fx 10-17, a newcomer read 0 feeds of `pub-keyops`).
-          if (opened.has(o) || !(lists(c, name) || (await namedOpen(o)))) return;
+          if (opened.has(o) || !(lists(c, name) || (opts.public && sp.kind !== "account"))) return;
           opened.add(o);
           ctx.log("feed opened", { what: `${name}: ${String(o).slice(0, 8)}'s feed (its catalog lists it)` });
           take(await theirs(o, true, c));

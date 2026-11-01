@@ -602,9 +602,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    no feed — the owner's own operations waited on it everywhere and Ivvor was never placed — while the owner's saved
    tree held it. fx: a root row emptied is written again in 15 s; B then placed and reading.)
    A PUBLIC TABLE IS READ BY ITS NAME (10-23): a space's `pub-…` tables (key operations, public acts, the public board)
-   are in the clear and judged by what they hold — read by its name where its writer NAMED it in the space's open
-   writers list (written after it is made — §2 "a listing names what is there"; 11-01: every writer's read by name, named
-   or not, was a read "in case"), never only where its sealed catalog names it. Found through a catalog sealed with its writer's newest generation, the operation
+   are in the clear and judged by what they hold — every writer's read by its name, never only where its sealed catalog
+   or the open writers list names it (11-01: reading only where the open list named it left newcomers unplaced). Found through a catalog sealed with its writer's newest generation, the operation
    giving that generation could never be read (Craftworks: three of the owner's own operations waited for ever on a
    predecessor in its other device's feed, which no catalog the page opened and no open-list entry named). Read by
    name FIRST, never after the writer's catalog answers (10-24: Wren's page waited on Ivvor's catalog, sealed with a key
