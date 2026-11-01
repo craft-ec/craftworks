@@ -523,9 +523,7 @@ export async function start(ctx) {
         }),
       placed: () => !!g?.placed(),
       // (Resolved once the tasks queued now are done: a write lets them finish first — `storage`.)
-      // (From INSIDE this queue — a write one of its tasks makes — idle is now: waiting on the queue is waiting on itself;
-      // 11-01 audit: such a write waited out storage's 30 s bound every time, then was refused.)
-      idle: () => (busy ? Promise.resolve() : ctx.background("members: idle", queue)),
+      idle: () => ctx.background("members: idle", queue),
       // READY TO WRITE (storage, before a write with no generation to write with): the reconcile — out whom the list
       // puts out — then the current generation, clean, marked to write with. `null`: not clean (one out it cannot take
       // out: the write is refused, never sealed with a key one out holds).
