@@ -3,6 +3,8 @@
 # - the core (wasm + its JS glue); everything else in packages/ is published as it is written;
 # - the identity delegate, stripped and GATED (a delegate importing a host function the node lacks never instantiates).
 set -euo pipefail
+# EVERY PACKAGE PARSES (11-01: a build passed with a syntax error in packages/storage.js — no check parsed the JS).
+for f in "$(cd "$(dirname "$0")" && pwd)"/packages/*.js; do node --check "$f" || { echo "build: $f does not parse"; exit 1; }; done
 # ONE LOOK PER COMPONENT: a shared class styled only by the package that makes it (tools/style-check.mjs).
 node "$(cd "$(dirname "$0")" && pwd)/tools/style-check.mjs"
 # A FAILURE IS HANDLED IN ONE PLACE: no package writes its own fallback catch (tools/failure-check.mjs).

@@ -71,8 +71,10 @@ export async function start(ctx) {
   // (its id bytes; undefined: the account), `channel` (its logs' table), `seal(epoch)` (a space's logs are sealed with that
   // epoch's own key; the account's with its channel's: undefined), `label` (for the trace).
   function logsOf(g) {
+    // (READ, NOT FOLLOWED — K8.6: MLS is frozen, nobody commits to it; following the log of the epoch after the last —
+    // a contract nobody will make — kept the door asking for it for the page's life: a read "in case", §2 R5.)
     const open = async (e, secret, known = null) =>
-      ordering.open({ type: "tail", table: g.channel, prefix: "c/", owner: glue.epoch_log_public(secret), known, sealWith: await g.seal(e), space: g.space });
+      ordering.open({ type: "tail", table: g.channel, prefix: "c/", owner: glue.epoch_log_public(secret), known, sealWith: await g.seal(e), space: g.space, follow: false });
     // The commit that moved the group FROM epoch e (`fresh`: the log read again from the network, not as last seen) —
     // its epoch log's first entry (members' commits; where no entry is checked: the account's).
     async function commitFrom(e, secret, fresh = false) {

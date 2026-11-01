@@ -33,8 +33,8 @@ export async function start(ctx) {
     // OWN KEY: two writers racing for one position both land (a write refused for racing is written again by
     // storage, and under one shared key it would overwrite the other's), and the position's entry is the LOWEST of
     // them — the same one on every node once it has read both.
-    async tail({ table, prefix, owner, known = null, sealWith = null, space = null }) {
-      const t = await (owner ? storage.log(table, owner, { known, sealWith, space }) : storage.table(table));
+    async tail({ table, prefix, owner, known = null, sealWith = null, space = null, follow = true }) {
+      const t = await (owner ? storage.log(table, owner, { known, sealWith, space, follow }) : storage.table(table));
       // THE ROW RULE is `rules::ordering`'s (through the core — the identity delegate writes and reads by it too).
       const rowsOf = n => glue.ordering_position_prefix(prefix, n);
       // A position's ENTRIES in the one order (`order`); its entry where nothing is checked: the first.
