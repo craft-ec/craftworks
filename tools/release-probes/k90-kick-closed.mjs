@@ -109,6 +109,8 @@ for (let i = 0; i < 18; i++) {
   await wait(10000);
 }
 check("A's tree places A, B and C", tA?.members?.length === 3 && [tB?.me, tC?.me].every(m => tA.members.includes(m)), { tA, tB, tC });
+// (10-31, release98: A's tree listed all three while B's and C's own pages were never placed — checked apart.)
+check("B and C are placed, by their own pages", tB?.placed === true && tC?.placed === true, { tB, tC });
 // A FILE in the space (not inline: its pieces are what a re-key moves).
 const fileRef = await step("A uploads a file", A.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); const body = new Uint8Array(200000).map((_, i) => (i * 31) & 255); return (await app.require("files")).put(new Blob([body]), { space: sp, app: "probe", inline: false }); }, sid), 300000).catch(e => ({ ERR: e.message }));
 const filesOf = u => u.ev(async id => {
