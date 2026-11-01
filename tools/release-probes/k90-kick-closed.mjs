@@ -175,7 +175,8 @@ const tK = await treeOf(C, false);
 check("B is out of the space's tree (read by C, no reconcile)", !!tK?.members && !tK.members.includes(tB?.me) && tK.members.includes(tA?.me) && tK.members.includes(tC?.me), { tK, b: tB?.me });
 // (C's view WAITED for, not read once: the node's re-key reaches another node over seconds — 10-31: read 11 s after the
 // node's `files-rekeyed`, C held the new salt and a pending row while the file's own row was still on its way.)
-const rekeyed = f => f?.salt > f0?.salt && f.files.filter(x => x.key.startsWith("k/")).every(x => x.n === f.salt);
+// (At least one file row: 11-01, `.every` over none was true while the file's row was still on its way.)
+const rekeyed = f => { const ks = f?.files?.filter(x => x.key.startsWith("k/")) ?? []; return f?.salt > f0?.salt && ks.length > 0 && ks.every(x => x.n === f.salt); };
 const f1 = await until("C reading the file re-keyed", async () => { const f = await filesOf(C); return rekeyed(f) ? f : null; }, 120000).catch(async () => filesOf(C));
 check("the file is re-keyed under a new salt", rekeyed(f1), { f0, f1 });
 // C — on another node — READS the file as it is now (its re-keyed pieces fetched over the network): the bytes A put.

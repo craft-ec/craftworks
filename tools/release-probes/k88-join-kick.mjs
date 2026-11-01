@@ -136,10 +136,14 @@ const after = await board(A, ["a-after-kick", "A after B was kicked"]);
 check("A writes after the kick", Array.isArray(after) && after.includes("a-after-kick"), after);
 // B READS NOTHING A WRITES AFTER (a control: B still reads what it read before).
 const bNow = await board(B);
+// (The negatives below count only where B's board READS — 11-01: an error or "NO SPACE" passed them.)
+check("B's board still reads (control)", Array.isArray(bNow), bNow);
 check("B does not read what A writes after the kick", !(await seen(B, "a-after-kick", 90000)), await board(B));
 say("B still lists (control):", JSON.stringify(bNow));
 // WHAT B WRITES AFTER is not read by A.
-say("B's write after the kick:", JSON.stringify(await board(B, ["b-after-kick", "B after it was kicked"])));
+const bWrote = await board(B, ["b-after-kick", "B after it was kicked"]);
+say("B's write after the kick:", JSON.stringify(bWrote));
+check("B's write after the kick is on B's side (control)", Array.isArray(bWrote) && bWrote.includes("b-after-kick"), bWrote);
 check("A does not read what B writes after the kick", !(await seen(A, "b-after-kick", 90000)), await board(A));
 // (WHY, always: A's departed rows, the writer caps it derives, and B's feeds' heads now — read from A's page.)
 const why = await A.ev(async ([id, bDid]) => {

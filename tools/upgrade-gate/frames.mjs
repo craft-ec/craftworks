@@ -26,7 +26,9 @@ for (const [hash, frameOf, read] of PAGES) {
     // A placeholder is not drawn (the owner's Discover read "Loading…" when first checked).
     if (/^(Loading…|Still arriving…)$/.test(text)) text = "";
   }
-  const ok = !!text && !errs.length;
+  // (11-01: a FAULT drawn is not drawn — "Could not be read", "Try again" — nor a placeholder beside other text.)
+  const fault = /Could not|couldn.t|Try again|not be read|failed|Loading…|Still arriving…/i.test(text);
+  const ok = !!text && !fault && !errs.length;
   if (!ok) failed += 1;
   console.log(`${ok ? "DRAWS" : "FAILED"} ${hash}: ${JSON.stringify(text.slice(0, 100))}${errs.length ? ` page errors: ${JSON.stringify(errs)}` : ""}`);
   await p.close();

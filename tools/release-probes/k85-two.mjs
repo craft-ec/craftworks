@@ -244,7 +244,8 @@ say("fy sealed its write with", sealedWith, "| fx holds that epoch:", JSON.strin
 await A.p.waitForTimeout(60000);
 const leak = await step("fx reads after", A.ev(async () => (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85after")?.value ?? null), 60000).catch(e => "ERR " + e.message);
 say("fx after:", JSON.stringify(await step("fx after", A.ev(async () => ({ gens: (await (await app.require("members")).account()).generationNumbers(), opened: window.__mls ?? [] })), 60000).catch(e => e.message)));
-check("the removed fx reads nothing written after", leak === null || String(leak).startsWith("ERR"), leak);
+// (A read that FAILED says nothing either way — 11-01: an ERR passed this check. Only a read that answered, none.)
+check("the removed fx reads nothing written after", leak === null, leak);
 say("fx events:", JSON.stringify(await step("fx events", A.ev(() => window.__ev.filter(x => /pins|reopen/.test(x)).slice(-30)), 30000).catch(e => e.message)));
 say("fx view:", JSON.stringify(await step("fx view", view(A), 60000).catch(e => e.message)).slice(0, 600));
 say("fy view:", JSON.stringify(await step("fy view", view(F), 60000).catch(e => e.message)).slice(0, 600));
