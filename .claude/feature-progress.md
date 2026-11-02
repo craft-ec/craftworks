@@ -3249,7 +3249,7 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
               newer build — its earlier pass/fail said nothing about v446).
         - [ ] OPEN: a member→account binding the member cannot erase (fresh devices wait on a card-dropping kicked
               member's history; saved trees + node cache handle it)
-        - [ ] R6 probes: removed device writes nothing read, reads nothing after (account + spaces); stayers go on;
+        - [x] R6 probes (11-03, k87-rot): removed device writes nothing read, reads nothing after (account + spaces); stayers go on;
               offline catch-up; words login after
         - built 10-28 (unit-tested; fx probe k87-rot pending): account `Seeds`/`rotate_data`/`beekem_superseded`;
           identity names seed (Member tag 2, Provision 64 B, TableKey/Sign/ACCOUNT_CHECK by names, channel by data),
@@ -3259,9 +3259,12 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
           data-addressed tables, keep, write them at the new address, card member → `beekem-was/<seq>`, reload);
           stayers adopt (`adoptData`), the NODE adopts with every page closed (test + control); spaces: superseded read
           from cards, retired by any placed member, an unplaced listed account enters by itself (page)
-- [ ] 3. A removed device reads nothing written after: account and spaces (probes k85-two, remove-control-bk) + the
+- [x] 3. (11-03: k87-rot extended — removed fx reads nothing after in the account and the space, its writes after are
+        not read, fy and a words login after (fz) read before and after; found + fixed: the removal adopted the removed
+        device's rows AFTER its feed stopped counting — never ran, its earlier rows lost for the stayers; now adopted
+        first, 174 rows on fx→fy; k87-rot 20/20 PASS) A removed device reads nothing written after: account and spaces (probes k85-two, remove-control-bk) + the
         forged/rogue-writer cases of (1)–(2).
-- [~] 4. Every page CLOSED, the node: places a new device (k85-node), takes out a removed one, re-keys a space's files
+- [x] 4. (11-03 v454: k85-node, k90-kick-closed PASS in the release probes) Every page CLOSED, the node: places a new device (k85-node), takes out a removed one, re-keys a space's files
         after a removal. 10-29 k90-kick-closed PASS on fx/fy/fz (probes-k90u): A's node took B out (+1 s), re-keyed
         the file under a new salt and burned 23 old pieces (one wake-up), C on fx read its 200 000 bytes whole. Causes
         fixed on the way, each READ from the node's own trace (`UpkeepTrace`, new): the node's account in its check;
@@ -3274,10 +3277,14 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
         going: a frame sent from `pagehide` never reached it (measured on fz; a synthetic pagehide did) — dropped.
         OPEN: k85-node not re-run; release not cut.
 - [ ] 5. Upgrades keep everything (keys, device seed, spaces, history): the three gates on every release.
-- [ ] 6. 6c: MLS code removed but the migration pieces; no dead MLS path in page, node or identity.
+- [x] 6. (11-03 c6fabe4; + g/ escrows resealed on a words change c770f94) 6c: MLS code removed but the migration pieces; no dead MLS path in page, node or identity.
 - Also: old builds' wake-up cost on nodes; the node rebuilds its trees every round (unmeasured — measure, then fix the
   cause); crypto crates' opt-level (with 6c's identity build).
 
+- [x] 11-03 v454 LIVE (2d4e6e7; manifest ae60a00b9f49, read back from B: 200): the node works with every page closed
+  (door, change-driven rounds, follow by intent) + the 11-01 audit fixes. Gates 3/3, release probes 11/11, 2830/2830
+  findable; signer unchanged. Account channel stays ONE per account (per-device feed rejected again, see K8.5 note:
+  data belongs to the account; WouldFork is refused-and-retried, no measured failure).
 - [x] 10-29 v453 LIVE (241ed95; manifest 1203657bc368; gates 3/3, release probes 8/8, 43/43 findable, delivery
   1499/1507 unrebuildable 0; identity changed: one PIN entry). v452 left the owner's MLS-era device holding a device
   seed its credential does not name (82e94b9a; credential 5a08c2ab) — never placed in the account's tree, every account
@@ -3296,7 +3303,7 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
   stable build (MAJOR = the identity build changes: hand-over + one PIN entry).
 - [x] 10-27 v451 — K8.6 6b SPACES OFF MLS LIVE (90cac6c; manifest bb211bf5db0a; gates 3/3 + frames; identity changed:
   one PIN entry). Carries the device-seed hand-over fix for accounts made on v450. NEXT: 6c (MLS code removed).
-  - [ ] 6c. MLS code removed (delegate requests, dead catch-up, `mls` crate + wasm); KEPT as pre-tree history: seed
+  - [x] 6c. (11-03 c6fabe4) MLS code removed (delegate requests, dead catch-up, `mls` crate + wasm); KEPT as pre-tree history: seed
         parse, kept epochs, the words walk over `e/` escrows
 
 ## 10-23: releases v422–v427 (K8.1 + BeeKEM repairs, all gate 3/3)
@@ -3404,8 +3411,12 @@ removed onto its existing door in one change, then F1, then the release chain.
 - [x] Node check #1 (build 7dc2f2a): k90 FAIL — node never took B out (refused the removal: its list still had B);
       offline repro by routing follow tests through the door → door kept its copy after the node's own writes (34d6de0);
       B2 (listed feed decided absent) also in that build. Trace now shows door's real GETs (bce799b).
-- [ ] Node check #2 on bce799b (k90, k87-three, k88) — running
-- Left: members busy counter; identity 10 s re-register deadline; storage write within() waits; C1 rest (account
+- [x] Node checks #2–#5 → fixes/reverts through 2d4e6e7; run 5: k88/k90/k87-three PASS
+- [x] 5aacbeb identity register by answer; group.idle no self-wait. dafd37f stale turn/MLS text. e8ed0c2 trace ring.
+      bda6e78 MLS bridge rule one. 3a52f38 diagnose reads merge_all. 8a27e5b codes one source. 70e330a account_inputs one.
+      2c715ed one probe until. loader/sdk/served.js: one documented local change (race all), kept by
+      tools/sdk-racing-parts.sh; its source is the external SDK repo — DECIDED.
+- Left (was): members busy counter; identity 10 s re-register deadline; storage write within() waits; C1 rest (account
   tree rules page/node, mls bridge, waiting_why/diagnose, UpkeepCodes); F1 rest (keys.js MLS dead code, served.js,
   WRITES_DECLARED, storage opening map, stale FOUNDATION :466-488 MLS and turns :177/:664); node trace cost; rows 11, 21
 - [ ] B2 absent keyed on a listing written after the make; B3 reads in case; C*/D*/E2/F1 per the audit table

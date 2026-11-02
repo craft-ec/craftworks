@@ -236,14 +236,10 @@ say("fy devices at the end:", JSON.stringify(await devs(F)));
 check("fy takes fx out of the account's tree", fr?.members === 1 && fr?.placed, fr);
 const sealedWith = await step("fy writes after", F.ev(async () => { const t = await (await app.require("storage")).table("pins"); await t.put("k85after", "after the removal"); const ev = []; app.on(e => /table sealing pins/.test(`${e.step} ${e.what ?? ""}`) && ev.push(e.what)); await new Promise(r => setTimeout(r, 50)); return { newest: (await (await app.require("access")).keyAt("pins", -1, {})).epoch, tail: ev.at(-1) ?? null }; }));
 const fxHolds = await step("fx: does it hold that epoch", A.ev(async e => { const k = await (await app.require("access")).keyAt("pins", e, {}); return { key: !!k.key, why: k.why ?? null }; }, sealedWith.newest), 60000).catch(e => ({ ERR: e.message }));
-await step("fx: listen", A.ev(() => { window.__mls = []; app.on(e => /opened with its MLS epoch|recovered from their escrows/.test(String(e.what ?? "")) && window.__mls.push(`${e.t} ${e.what}`)); }), 30000).catch(() => {});
-const mlsOf = u => step("MLS epoch", u.ev(async () => (await (await app.require("keys")).mlsNow())?.epoch ?? null), 60000).catch(e => "ERR " + e.message);
-const mrows = await F.ev(async () => (await (await app.require("storage")).table((await app.require("space")).tables.channel)).rows().filter(r => r.key.startsWith("m/")).map(r => r.key)).catch(e => e.message);
-say("MLS epochs — fy:", await mlsOf(F), "fx:", await mlsOf(A), "| m/ rows:", JSON.stringify(mrows));
 say("fy sealed its write with", sealedWith, "| fx holds that epoch:", JSON.stringify(fxHolds), "| fy's tree gens:", JSON.stringify(fr?.gens));
 await A.p.waitForTimeout(60000);
 const leak = await step("fx reads after", A.ev(async () => (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85after")?.value ?? null), 60000).catch(e => "ERR " + e.message);
-say("fx after:", JSON.stringify(await step("fx after", A.ev(async () => ({ gens: (await (await app.require("members")).account()).generationNumbers(), opened: window.__mls ?? [] })), 60000).catch(e => e.message)));
+say("fx after:", JSON.stringify(await step("fx after", A.ev(async () => ({ gens: (await (await app.require("members")).account()).generationNumbers() })), 60000).catch(e => e.message)));
 // (A read that FAILED says nothing either way — 11-01: an ERR passed this check. Only a read that answered, none.)
 check("the removed fx reads nothing written after", leak === null, leak);
 say("fx events:", JSON.stringify(await step("fx events", A.ev(() => window.__ev.filter(x => /pins|reopen/.test(x)).slice(-30)), 30000).catch(e => e.message)));

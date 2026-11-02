@@ -106,7 +106,7 @@ export async function start(ctx) {
   // REMOVE a node (by its index in the group) — with the account's recovery WORDS (owner 10-09: a removed or stolen
   // device cut off for real): the key ROTATES and the devices that stay are credentialed again (the removed one stops
   // counting everywhere, and nothing it holds credentials it again); then out of the account's tree (a new generation:
-  // it reads nothing written after), its current rows adopted into this node's feeds, its removal told.
+  // it reads nothing written after) — its current rows adopted into this node's feeds before any of it — its removal told.
   async function remove(index, words) {
     const before = await keys.ready.strict();
     const node = before?.members.find(m => m.index === index)?.key;
@@ -118,11 +118,15 @@ export async function start(ctx) {
     const tree = await (await ctx.require("members")).account();
     await tree.sync();
     if (!tree.placed()) throw new Error("this device is not in the account's tree yet — once it is, it can take another out");
+    // ITS ROWS ADOPTED FIRST, while its feed still counts (`storage.adopt`: "before it is removed"): the removal drops
+    // its feed from every table's writers at once, and the rotation that follows takes this page over — adopted after,
+    // nothing of it was found and what it wrote was gone for the devices that stay (11-03, k87-rot: fy lost fx's rows).
+    // A failed adoption stops the removal: nothing is removed that would lose what it wrote.
+    await storage.adopt(node);
     // THE DATA KEY ROTATES WITH IT (K8.7): a fresh seed, in the key log's new event (sealed there for the words).
     const seed = crypto.getRandomValues(new Uint8Array(32));
     const { seq } = await auth.identity.removeDevice(me.didBytes, words, await credentials(index), seed);
     const st = await keys.remove(index);
-    await storage.adopt(node).catch(e => ctx.failed("members", e, `adopting ${node.slice(0, 12)}…'s rows: ${e.message}`));
     await (await storage.table(MEMBERS)).put(`x/${node}`, JSON.stringify({ epoch: st.epoch, at: Date.now() }));
     // Its writing in every SPACE: recorded as departed, where it stood (`moderation.retire`, owner 10-16).
     await ctx.background("membership: moderation.retire", (await ctx.require("moderation")).retire());

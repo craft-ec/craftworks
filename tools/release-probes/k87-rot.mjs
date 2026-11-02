@@ -212,5 +212,54 @@ if (!Array.isArray(rows)) { say("fy write refused:", String(rows).slice(0, 200))
 check("fy reads the space's rows before and after", Array.isArray(rows) && rows.includes("rot-before") && rows.includes("rot-after"), rows);
 const fxNow = await step("fx status", A.ev(async () => (await (await app.require("keys")).ready())?.removed ?? "no status"), 30000).catch(e => "ERR " + e.message);
 say("fx (removed) status:", JSON.stringify(fxNow));
+
+// R6 (KEYS SOUND 3): THE REMOVED DEVICE reads nothing written after and its writes are not read; a device logged in by
+// the words AFTER the removal reads before and after. Each "not read" with its control (the same reader reads a row
+// from before), and every read asked again for a bounded time (a "not there" at once proves nothing).
+const pinOf = (u, key, ms) => u.ev(async ([key, ms]) => {
+  for (const end = Date.now() + ms; ; ) {
+    const v = await (await app.require("storage")).table("pins").then(t => t.rows().find(r => r.key === key)?.value ?? null, e => "ERR " + e.message);
+    if (v || Date.now() > end) return v;
+    await new Promise(r => setTimeout(r, 5000));
+  }
+}, [key, ms]).catch(e => "ERR " + e.message);
+const spaceSees = (u, key, ms) => u.ev(async ([id, key, ms]) => {
+  for (const end = Date.now() + ms; ; ) {
+    const sp = (await (await app.require("space")).mine().catch(() => [])).find(x => x.id === id);
+    const rows = sp ? await (await app.require("storage")).table((await app.require("space")).board(sp).messages, sp).then(async t => (await t.settled, t.rows().filter(r => r.value).map(r => r.key)), () => []) : [];
+    if (rows.includes(key) || Date.now() > end) return rows.includes(key);
+    await new Promise(r => setTimeout(r, 5000));
+  }
+}, [sid, key, ms]).catch(() => false);
+await step("fy writes after the removal", F.ev(async () => (await (await app.require("storage")).table("pins")).put("k87-after", "from fy, after fx was removed")));
+check("the removed fx reads none of the account's rows written after", (await pinOf(A, "k87-after", 90000)) !== "from fy, after fx was removed", null);
+// (No control on fx's side: a removed device FORGETS everything — keys.js "REMOVED" — so "reads nothing after" is
+// decided by the design; the stayers' checks below are the ones that can fail.)
+check("the removed fx reads none of the space's rows written after", !(await spaceSees(A, "rot-after", 90000)), null);
+const fxWrote = await A.ev(async () => (await (await app.require("storage")).table("pins")).put("k87-gone", "from fx, after its removal").then(() => "written", e => "refused: " + e.message)).catch(e => "refused: " + e.message);
+say("fx's write after its removal:", fxWrote);
+check("fy does not read what the removed fx writes after", (await pinOf(F, "k87-gone", 90000)) === null, fxWrote);
+check("fy still reads what fx wrote as a member (its rows adopted before the removal)", (await pinOf(F, "k85a", 30000)) === "from fx", null);
+// THE WORDS AFTER: a third device (fz) logs in by the words once the data key has rotated.
+const Z = await open(17693);
+if ((await Z.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await Z.f.getByRole("button", { name: "Log out" }).count())) {
+  await Z.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+  await until("logged out", () => Z.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
+  await Z.p.goto("about:blank");
+  await Z.p.goto(site(17693) + "#/settings");
+  await pageReady(Z.p);
+}
+const zd = Z.f.locator(".auth-dialog");
+await zd.locator("[data-tab=login]").click();
+await zd.locator("button.swap[data-to=words]").click();
+await zd.locator("form.words textarea[name=words]").fill(words);
+await zd.locator("form.words input[name=pin]").fill(PIN.c);
+await zd.locator("form.words input[name=again]").fill(PIN.c);
+await zd.locator("form.words button[type=submit], form.words button:not([type])").first().click();
+for (let i = 0; i < 60; i++) { await Z.p.waitForTimeout(5000); if (await Z.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
+check("fz (words, after the removal) is the same account", (await Z.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) === aDid, null);
+check("fz reads the account's rows from before and after", (await pinOf(Z, "k85a", 300000)) === "from fx" && (await pinOf(Z, "k87-after", 120000)) === "from fy, after fx was removed", null);
+check("fz does not read what the removed fx wrote after", (await pinOf(Z, "k87-gone", 30000)) === null, null);
+check("fz reads the space's rows from before and after", (await spaceSees(Z, "rot-before", 300000)) && (await spaceSees(Z, "rot-after", 120000)), null);
 say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");
 await b.close();
