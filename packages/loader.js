@@ -189,30 +189,17 @@ export async function run(boot) {
   // THE PAGE's HELPERS — total, background, optional, every, view, cache — are the RUNTIME's (`runtime.js`, on this
   // loader's site): ONE implementation, installed on this page's ctx here and on an app frame's ctx there
   // (FOUNDATION §3, "THE FRAME RUNTIME").
-  // Installed once the manifest is read (`installRuntime`, below): the runtime its packages name, nothing before needs it.
   // THE RUNTIME the manifest names (`manifest.runtime`, its sha256): the loader's site's `runtime.js`, asked of the
-  // node every time (as loader.js is). One that differs is "not yet" — the node still holds the loader's site from
-  // before, or the browser kept an old copy — and is asked again, as a 503 is, until RUNTIME_LIMIT. (11-03 health
-  // reports, v454: a page ran this release's packages on the runtime before it, "ctx.held is not a function".)
-  // The same bytes are an app frame's runtime.
+  // node by the wrapper's `get` (every time, as loader.js is) with that hash — one that differs is "not yet" there, as a
+  // 503 is: the node still holds the loader's site from before, or the browser an old copy. (11-03 health reports, v454:
+  // a page ran this release's packages on the runtime before it, "ctx.held is not a function".) Installed once the
+  // manifest is read — nothing before it needs the runtime. The same bytes are an app frame's runtime.
   let runtimeBytes = null;
-  const RUNTIME_LIMIT = 120_000; // (the wrapper's limit for a node still fetching a site)
   async function installRuntime(want) {
-    const t = performance.now();
-    for (let tries = 1; ; tries++) {
-      const { bytes } = await boot.get(new URL("runtime.js", boot.loaderBase), "runtime");
-      const got = hex(await crypto.subtle.digest("SHA-256", bytes));
-      if (!want || got === want) {
-        runtimeBytes = bytes;
-        (await boot.importBytes(bytes)).install(ctx, { handled, stateOf, theme: () => require("theme") });
-        return;
-      }
-      const waited = Math.round(performance.now() - t);
-      if (waited > RUNTIME_LIMIT) throw new Error(`runtime: the node serves ${got.slice(0, 12)}…, this version needs ${want.slice(0, 12)}… (after ${waited} ms)`);
-      ctx.log("waiting", { what: `runtime: the node serves the one before (try ${tries})`, ms: waited });
-      await new Promise(r => setTimeout(r, 1000));
-    }
+    runtimeBytes = (await boot.get(new URL("runtime.js", boot.loaderBase), "runtime", want)).bytes;
+    (await boot.importBytes(runtimeBytes)).install(ctx, { handled, stateOf, theme: () => require("theme") });
   }
+
   // AN APP's FRONT DOOR (owner 10-15: "make all app default first page load is the discovery/public page instead of
   // own page"): its Discover page where it has a public side, else its own. Every launcher opens an app here (Home, the
   // dock, the header's apps); "You" in the side panel is the person's own page.

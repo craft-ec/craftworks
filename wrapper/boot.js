@@ -24,18 +24,23 @@ const hex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, 
 
 // A node answers 503 while it is still fetching a contract from the network ("Loading contract…"): that is "not yet",
 // never an answer. So a 503 is asked again, saying what it waits for, until LOADING_LIMIT; then it fails by name.
+// WANT (a sha256, hex): a body hashing otherwise is "not yet" too — the node still serves the version before (the
+// loader's site arrives apart from the app's: 11-03, v454 ran on the runtime before it).
 const LOADING_LIMIT = 120_000;
-async function get(url, what) {
+async function get(url, what, want = null) {
   const t = performance.now();
   for (let tries = 1; ; tries++) {
     // (ASKED OF THE NODE every time — revalidated, a 304 when unchanged: the node sends no cache-control, so a browser
     // reused the manifest by heuristic for a tenth of its age and ran the version before after a release; 10-30, k86-mls:
     // the node served the build just published, the page ran the one before for 5 min.)
     const r = await fetch(url, { cache: "no-cache" });
-    if (r.ok) return { bytes: new Uint8Array(await r.arrayBuffer()), ms: Math.round(performance.now() - t) };
+    const bytes = r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
+    const got = bytes && want ? hex(await crypto.subtle.digest("SHA-256", bytes)) : null;
+    if (bytes && (!want || got === want)) return { bytes, ms: Math.round(performance.now() - t) };
     const waited = Math.round(performance.now() - t);
-    if (r.status !== 503 || waited > LOADING_LIMIT) throw new Error(`${what}: HTTP ${r.status} from ${url.pathname} after ${waited} ms`);
-    log("waiting", { what: `${what}: the node is still fetching it (try ${tries})`, ms: waited });
+    if (bytes && waited > LOADING_LIMIT) throw new Error(`${what}: the node serves ${got.slice(0, 12)}…, not ${want.slice(0, 12)}… after ${waited} ms`);
+    if (!bytes && (r.status !== 503 || waited > LOADING_LIMIT)) throw new Error(`${what}: HTTP ${r.status} from ${url.pathname} after ${waited} ms`);
+    log("waiting", { what: `${what}: ${bytes ? "the node serves the version before" : "the node is still fetching it"} (try ${tries})`, ms: waited });
     const s = document.getElementById("status");
     if (s) s.textContent = `Waiting for ${what} (${Math.round(waited / 1000)} s)…`;
     await new Promise(res => setTimeout(res, 1000));
