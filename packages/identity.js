@@ -227,9 +227,9 @@ export async function start(ctx) {
     grants: () => call(() => core.frames_grants(), "listing the apps with access"),
     // The key that seals a table (generation 0): only for a site the person allowed that table.
     tableKey: table => call(() => core.frames_table_key(table, 0), `the key of “${table}”`),
-    // The account's MLS group on this node: its state and the current epoch's secret, kept by the delegate (home only).
+    // The account's SAVED MLS STATE on this node (its pre-tree history, home only — K8.6 6c: nothing writes one any
+    // more but the hand-over below): a device from before the tree reads its credential from it (`keys.ready`).
     // `space`: a space's id (bytes) — its own group — or none: the account's.
-    mlsSave: (state, epoch, secret, space = NONE) => call(() => core.frames_mls_save(state, epoch, secret, space), "keeping the group's keys").then(keysChanged(space)),
     mlsLoad: (space = NONE) => call(() => core.frames_mls_load(space), "reading the group's keys"),
     // The space's EARLIER epochs' secrets held here (below `below`): `[[epoch, secretHex]…]` — for a member let in later.
     epochSecrets: (space, below) => call(() => core.frames_epoch_secrets(space, below), "the space's earlier keys").then(r => r?.epochs ?? []),

@@ -71,18 +71,13 @@ pub fn keyop_file_ok(key: &str, bytes: &[u8]) -> bool {
     keyop_key(bytes) == key
 }
 
-/// THE ACCOUNT's SEALING KEYS (page and node — one derivation, 11-01: the labels were copied into both, and one side
-/// changed alone would leave the other unable to open `k/` or `m/` rows): SHA-256 of the label and the generation's
-/// (or MLS epoch's) secret.
-/// - `data_seal_key`: the new data seed sealed for the devices that stay (K8.7, `k/<seq>/<n>`).
-/// - `mls_seal_key`: a generation sealed with the account's last MLS epoch (`m/<n>/<epoch>`).
+/// THE ACCOUNT's SEALING KEY for a rotated data seed (page and node — one derivation, 11-01: the label was copied into
+/// both, and one side changed alone would leave the other unable to open `k/` rows): SHA-256 of the label and the
+/// generation's secret — the new data seed sealed for the devices that stay (K8.7, `k/<seq>/<n>`).
+/// (The `m/` rows' key — a generation under the account's last MLS epoch — went with the MLS code, K8.6 6c.)
 pub fn data_seal_key(secret: &[u8; 32]) -> [u8; 32] {
     use sha2::Digest;
     sha2::Sha256::new().chain_update(b"craftworks 2026-10-27 account data seed, generation-sealed").chain_update(secret).finalize().into()
-}
-pub fn mls_seal_key(secret: &[u8; 32]) -> [u8; 32] {
-    use sha2::Digest;
-    sha2::Sha256::new().chain_update(b"craftworks 2026-10-26 account generation, mls-sealed").chain_update(secret).finalize().into()
 }
 
 #[cfg(test)]
@@ -99,14 +94,13 @@ mod tests {
     }
     use super::*;
 
-    /// THE SEALING KEYS are the bytes they always were (rows sealed before this one rule must still open).
+    /// THE SEALING KEY is the bytes it always was (rows sealed before this one rule must still open).
     #[test]
     fn the_account_sealing_keys_are_the_labels_hashed_with_the_secret() {
         use sha2::Digest;
         let s = [7u8; 32];
         let was = |label: &[u8]| -> [u8; 32] { sha2::Sha256::digest([label, &s[..]].concat()).into() };
         assert_eq!(data_seal_key(&s), was(b"craftworks 2026-10-27 account data seed, generation-sealed"));
-        assert_eq!(mls_seal_key(&s), was(b"craftworks 2026-10-26 account generation, mls-sealed"));
     }
 
     /// THE FOLLOWERS (page and node): the listed the group holds — one listed not in the group, or in it unlisted, is not.

@@ -2228,10 +2228,30 @@ pub fn upkeep_account<H: Host>(h: &H, member: &[u8; KEY_LEN]) -> Option<([u8; 32
 /// THE PRE-TREE HISTORY (K8.6 keeps it — migration needs it, and it needs no MLS code): a device's SIGNER SEED read
 /// from a saved MLS state (`CWMS`, then the signer's secret, length-prefixed) — the key its credential names.
 pub fn mls_signer_seed(state: &[u8]) -> Option<[u8; 32]> {
-    let b = state.strip_prefix(b"CWMS")?;
+    mls_state_field(state, 0)?.get(..32)?.try_into().ok()
+}
+/// …and its CREDENTIAL (the third field: the one the devices contract takes — its node, its signer's key, signed by
+/// an owner key): what a device from before the tree carries into the devices list (`keys.ready`). None for a state
+/// that says it was REMOVED from the group (the byte after the four fields): a device put out never carries itself back.
+pub fn mls_credential(state: &[u8]) -> Option<Vec<u8>> {
+    let removed = mls_state_rest(state, 4)?.first() == Some(&1);
+    mls_state_field(state, 2).map(<[u8]>::to_vec).filter(|c| !c.is_empty() && !removed)
+}
+/// The `i`th length-prefixed field of a saved MLS state (`CWMS`: signer secret, signer public, credential, store; then
+/// the removed byte and the key packages).
+fn mls_state_field(state: &[u8], i: usize) -> Option<&[u8]> {
+    let b = mls_state_rest(state, i)?;
     let (n, r) = b.split_at_checked(4)?;
-    let n = u32::from_le_bytes(n.try_into().ok()?) as usize;
-    r.get(..n)?.get(..32)?.try_into().ok()
+    r.get(..u32::from_le_bytes(n.try_into().ok()?) as usize)
+}
+/// What follows the first `i` length-prefixed fields of a saved MLS state.
+fn mls_state_rest(state: &[u8], i: usize) -> Option<&[u8]> {
+    let mut b = state.strip_prefix(b"CWMS")?;
+    for _ in 0..i {
+        let (n, r) = b.split_at_checked(4)?;
+        b = r.get(u32::from_le_bytes(n.try_into().ok()?) as usize..)?;
+    }
+    Some(b)
 }
 /// THIS DEVICE's MEMBER SEED in the account's tree (K8.6), kept per member: its account MLS state's signer FIRST, where
 /// it holds one (its credential names that key); else the one kept here; else `fresh`, kept as it — MINTED (marked:
@@ -2288,12 +2308,6 @@ pub fn upkeep_account_tree_said<H: Host>(h: &mut H, m: &[u8; KEY_LEN], said: &st
     h.set_secret(&of(ACCOUNT_TREE_LAST, m), format!("wake-up {w}: {said}").as_bytes());
     // (In the node's debug trace too, by member — 10-30: the account round's every word lived only in this one slot.)
     upkeep_trace(h, &[format!("account [{}]: {said}", m[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
-}
-
-/// UPKEEP's ACCOUNT MLS STATE (K8.5): the account's group as kept here for the member — its signer is this device's
-/// member in the account's BeeKEM tree (`craftworks_mls::signer_seed_of`). `None`: none kept.
-pub fn upkeep_account_mls<H: Host>(h: &H, member: &[u8; KEY_LEN]) -> Option<Vec<u8>> {
-    h.get_secret(&in_space(MLS, member, &None)).filter(|s| !s.is_empty())
 }
 
 /// UPKEEP SIGNS a step of the ACCOUNT's CHANNEL with no page open (K8.5: its tree's operations, leaves and escrows):

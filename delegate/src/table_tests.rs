@@ -621,13 +621,12 @@ fn round_after_a_removal_full(creates: bool, strays: bool, clean: bool) -> After
     let member = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
     let mls_seed = identity::space_member_seed(&data_seed);
     let mls_pub = SigningKey::from_bytes(&mls_seed).verifying_key().to_bytes();
-    let sm = craftworks_mls::SpaceMember::new(&mls_seed, identity::space_member_credential(&did, &data_seed, &mls_pub)).unwrap();
-    let mut g = sm.create_space(SPACE).unwrap();
-    let s0 = g.epoch_secret().unwrap();
-    let epoch = g.epoch();
+    // (Its first epoch's secret, kept by the identity — no MLS code, K8.6 6c; the mandate's `state` always empty.)
+    let s0 = [0xE0; 32];
+    let epoch = 0;
     assert!(identity::keep_epoch(&mut h, &member, Some(SPACE), epoch, &s0));
     let m = Mandate {
-        space: SPACE, name: "Makers".into(), kind: "server".into(), owner: me_did.clone(), nonce: None, channel: "ch".into(), epoch, state: g.save().unwrap(),
+        space: SPACE, name: "Makers".into(), kind: "server".into(), owner: me_did.clone(), nonce: None, channel: "ch".into(), epoch, state: Vec::new(),
     };
     identity::upkeep_set_mandate(&mut h, &member, &me_did, &[m]);
     identity::upkeep_set_tick(&mut h, &member);

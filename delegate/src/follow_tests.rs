@@ -1,13 +1,13 @@
 //! THE NODE'S FOLLOWER (FOUNDATION "Members and keys", the design of 10-17; `upkeep.rs`) — whole rounds against a
 //! scripted network built with the real pieces: a provisioned node identity, real accounts (key logs, cards), the
-//! space's acts in sealed feeds, an MLS group its members ENTERED by themselves, the open bags (writers list, doors).
+//! space's acts in sealed feeds, the epochs of its pre-tree history (an MLS-era space's: secrets the identity keeps —
+//! no MLS code, K8.6 6c), the open bags (writers list, doors).
 //! Each test is one of the design's flows; the end is read the way a member's page reads it.
 
 use super::table;
 use super::upkeep::{self, Code, Io, Reply};
 use craftworks_data as data;
 use craftworks_identity::{self as identity, Host, Mandate, Request};
-use craftworks_mls::Account;
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
 use std::collections::HashMap;
@@ -91,7 +91,6 @@ struct Person {
     did: [u8; 32],
     data: [u8; 32],
     log: craftworks_idlog_contract::Log,
-    sm: craftworks_mls::SpaceMember,
     mls_pub: [u8; 32],
 }
 fn person(e: u8) -> Person {
@@ -101,8 +100,7 @@ fn person(e: u8) -> Person {
     let data = craftworks_account::data_seed(&entropy).unwrap();
     let seed = identity::space_member_seed(&data);
     let mls_pub = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
-    let sm = craftworks_mls::SpaceMember::new(&seed, identity::space_member_credential(&did, &data, &mls_pub)).unwrap();
-    Person { entropy, did, data, log: craftworks_idlog_contract::Log { events: vec![ev] }, sm, mls_pub }
+    Person { entropy, did, data, log: craftworks_idlog_contract::Log { events: vec![ev] }, mls_pub }
 }
 impl Person {
     fn id(&self) -> String {
@@ -122,10 +120,6 @@ impl Person {
         let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
         o.commit(key.sign(&p.signed_message(false, seq, &h)).to_bytes()).unwrap();
         net.st.insert(o.id_bytes(), o.state());
-    }
-    /// ENTERED BY ITSELF from the group's info (`aad`: its proof, if any): the commit it publishes.
-    fn enter(&self, info: &[u8], aad: &[u8]) -> (Account, Vec<u8>) {
-        self.sm.enter(SPACE, info, aad).unwrap()
     }
 }
 
@@ -167,26 +161,23 @@ struct World {
     seen: HashMap<[u8; 32], Vec<u8>>,
 }
 
+/// THE SPACE's FIRST EPOCH's secret (its pre-tree history: kept by the identity, read with no MLS code).
+const S0: [u8; 32] = [0xE0; 32];
+/// …`inside`: the members its pre-tree history let in, one epoch each (an MLS-era space: no BeeKEM tree yet).
 fn world(acts: &[serde_json::Value], inside: &[&Person]) -> World {
-    world_with(acts, &inside.iter().map(|p| (*p, &b""[..])).collect::<Vec<_>>())
-}
-/// …each `inside` entering with its own words (`aad`: a proof, for one entering by a code, the open door, a level).
-fn world_with(acts: &[serde_json::Value], inside: &[(&Person, &[u8])]) -> World {
     let owner = person(0x61);
     let mut h = Secrets::default();
     identity::serve(&mut h, Request::Provision { seed: SEED, did: owner.did, pin: "246810".into(), data: owner.data.to_vec() }, [9; 32]);
     let member = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
-    let mut g = owner.sm.create_space(SPACE).unwrap();
-    let s0 = g.epoch_secret().unwrap();
+    let s0 = S0;
     assert!(identity::keep_epoch(&mut h, &member, Some(SPACE), 0, &s0));
-    for (p, aad) in inside {
-        let (_, commit) = p.enter(&g.group_info().unwrap(), aad);
-        g.process(&commit).unwrap();
-        assert!(identity::keep_epoch(&mut h, &member, Some(SPACE), g.epoch(), &g.epoch_secret().unwrap()));
+    for (e, p) in inside.iter().enumerate() {
+        assert!(identity::keep_epoch(&mut h, &member, Some(SPACE), e as u64 + 1, &blake3::derive_key("follow tests epoch", &p.did)));
     }
-    let epoch = g.epoch();
+    let epoch = inside.len() as u64;
     let me = owner.id();
-    let m = Mandate { space: SPACE, name: "Makers".into(), kind: "server".into(), owner: me.clone(), nonce: None, channel: "ch".into(), epoch, state: g.save().unwrap() };
+    // (The mandate's `epoch`/`state` stay in the wire, always empty since K8.6 6b.)
+    let m = Mandate { space: SPACE, name: "Makers".into(), kind: "server".into(), owner: me.clone(), nonce: None, channel: "ch".into(), epoch, state: Vec::new() };
     identity::upkeep_set_mandate(&mut h, &member, &me, &[m]);
     identity::upkeep_set_tick(&mut h, &member);
     h.set_secret(identity::UPKEEP_WAKEUPS, &30u64.to_le_bytes());
@@ -415,9 +406,8 @@ fn read_back(net: &Net, refd: &serde_json::Value) -> Option<Vec<u8>> {
     }
     Some(out)
 }
-fn epoch0(w: &World) -> [u8; 32] {
-    identity::upkeep_mandate(&w.h, &w.member).unwrap().1[0].clone().state.len();
-    craftworks_mls::Account::load(craftworks_mls::Rule::Space(SPACE), &w.mandate().state).unwrap().epoch_secret().unwrap()
+fn epoch0(_: &World) -> [u8; 32] {
+    S0
 }
 fn sha2_of(b: &[u8]) -> [u8; 32] {
     use sha2::Digest;

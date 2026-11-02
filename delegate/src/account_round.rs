@@ -236,8 +236,6 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     let held = Held::of(h).ok_or("the contracts' code is not held here yet")?;
     let c = held.codes();
     let (did, data_seed) = identity::upkeep_account(h, &member).ok_or("the account's data key is not held here")?;
-    // (The account's PRE-TREE history, if any: its last MLS epoch seals the `m/` copies.)
-    let mls_state = identity::upkeep_account_mls(h, &member);
     let seed = identity::upkeep_device_seed(h, &member).ok_or("this device's member in the account's tree is not kept here")?;
     let me = Account::of(&seed);
     let my_id = me.id.0.to_bytes();
@@ -391,22 +389,13 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
         for op in &new_ops {
             out_rows.push((format!("o/{}", craftworks_rules::members::keyop_key(op)).into_bytes(), identity::hex(op).into_bytes()));
         }
-        // EACH GENERATION's ESCROWS: to the words (`g/`), and for the account's current MLS epoch (`m/`) — only while
-        // the MLS bridge is open (`account::mls_bridge_open`: no device ever credentialed out; one removed holds it).
-        let mls = mls_state.as_deref().filter(|_| craftworks_account::mls_bridge_open(&did, &log, &creds)).and_then(|st| mls_epoch(&did, &log, st));
+        // EACH GENERATION's ESCROW, to the words (`g/`). (No `m/` copy under the account's last MLS epoch since K8.6
+        // 6c: no MLS code — a device from before the tree is placed by the tree, and reads its new generations then.)
         let mut eph = blake3::derive_key("craftworks account tree escrow", &rand);
         for (n, k) in g.generations() {
             if !have.contains(&format!("g/{n}")) {
                 eph = blake3::derive_key("craftworks account tree escrow next", &eph);
                 out_rows.push((format!("g/{n}").into_bytes(), identity::hex(&craftworks_account::escrow_seal(&log.head().enc, &k, eph)).into_bytes()));
-            }
-            if let Some((e, s)) = mls {
-                if !have.contains(&format!("m/{n}/{e}")) {
-                    let key = craftworks_rules::members::mls_seal_key(&s);
-                    let nonce: [u8; 12] = eph[..12].try_into().expect("12");
-                    eph = blake3::derive_key("craftworks account tree escrow next", &eph);
-                    out_rows.push((format!("m/{n}/{e}").into_bytes(), identity::hex(&identity::bag_seal(&key, e as u32, &k, nonce)).into_bytes()));
-                }
             }
         }
     }
@@ -423,12 +412,4 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     let io = crate::write::signed_with(h, &member, &mut o, step, identity::upkeep_sign_channel)?;
     crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("{} row(s) written to the channel ({said})", out_rows.len()));
     Ok((vec![io], Vec::new(), None))
-}
-
-/// The account's CURRENT MLS epoch and its secret, from the state kept here (its owners: every key its key log has
-/// had). `None`: the group does not load.
-fn mls_epoch(did: &[u8; 32], log: &craftworks_idlog_contract::Log, state: &[u8]) -> Option<(u64, [u8; 32])> {
-    let ident = craftworks_mls::AccountIdentity { did: *did, owners: log.events.iter().map(|e| e.key).collect() };
-    let a = craftworks_mls::Account::load(craftworks_mls::Rule::Account(ident), state).ok()?;
-    Some((a.epoch(), a.epoch_secret().ok()?))
 }

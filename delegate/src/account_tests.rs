@@ -24,6 +24,18 @@ fn id(code: &[u8], params: &[u8]) -> [u8; 32] {
     upkeep::id_of(&contract_keys::code_hash(code), params)
 }
 
+/// A SAVED MLS STATE as a device from before the tree kept it (`CWMS`, then length-prefixed: the signer's secret, its
+/// public key, the credential, the group's store — empty here: nothing reads it since K8.6 6c), then not removed.
+fn saved_mls_state(seed: &[u8; 32], public: &[u8; 32], cred: &[u8]) -> Vec<u8> {
+    let mut b = b"CWMS".to_vec();
+    for x in [&[seed.as_slice(), public].concat()[..], public, cred, &[]] {
+        b.extend_from_slice(&(x.len() as u32).to_le_bytes());
+        b.extend_from_slice(x);
+    }
+    b.push(0);
+    b
+}
+
 #[derive(Default)]
 struct Net {
     st: HashMap<[u8; 32], Vec<u8>>,
@@ -91,12 +103,13 @@ fn world(b_current: bool) -> World {
     let mut h = Secrets::default();
     identity::serve(&mut h, Request::Provision { seed: SEED, did, pin: "246810".into(), data: data_seed.to_vec() }, [9; 32]);
     let member = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
-    // THIS NODE's DEVICE (A): its MLS state kept here — its signer is A's member in the account's tree.
-    let ident = craftworks_mls::AccountIdentity { did, owners: log.events.iter().map(|e| e.key).collect() };
-    let mut mls = craftworks_mls::Account::create(ident, &owner, &member).unwrap();
-    let state = mls.save().unwrap();
+    // THIS NODE's DEVICE (A): its MLS state kept here (from before the tree: no MLS code reads it — K8.6 6c) — its
+    // signer is A's member in the account's tree.
+    let signer = SigningKey::from_bytes(&[0xA5; 32]);
+    let state = saved_mls_state(&[0xA5; 32], &signer.verifying_key().to_bytes(), &identity::credential(&did, &member, &signer.verifying_key().to_bytes(), &owner));
     h.set_secret(&[identity::MLS, &member[..]].concat(), &state);
-    let a_seed = craftworks_mls::signer_seed_of(&state).unwrap();
+    let a_seed = identity::mls_signer_seed(&state).unwrap();
+    assert_eq!(a_seed, [0xA5; 32], "the signer read from the saved state");
     let a = Member::of(&a_seed);
     let b = Member::of(&[0xB2; 32]);
     // Upkeep's codes, its randomness, its clock.
@@ -153,8 +166,9 @@ fn run(w: &mut World) -> Vec<Io> {
 }
 
 /// THE NODE ADDS A CURRENT DEVICE: A's node, its page away, adds B (B's leaf signed, B current) with one key change;
-/// the new generation escrowed to the words (`g/`) and for the MLS epoch (`m/`); the generations kept as the account's
-/// epochs. B, from the channel alone, is placed. Run again: nothing more is written.
+/// the new generation escrowed to the words (`g/`) — never MLS-sealed (`m/`: no MLS code since K8.6 6c, though this
+/// node holds the account's MLS state); the generations kept as the account's epochs. B, from the channel alone, is
+/// placed. Run again: nothing more is written.
 #[test]
 fn the_node_adds_a_current_device_to_the_accounts_tree() {
     let mut w = world(true);
@@ -168,11 +182,11 @@ fn the_node_adds_a_current_device_to_the_accounts_tree() {
     let check = craftworks_groups::AccountCheck { current: vec![w.a.id.0.to_bytes(), w.b.id.0.to_bytes()], ever: vec![], writers: vec![w.a.id.0.to_bytes()], leaves: [(w.a.id.0.to_bytes(), w.a.leaf_key().to_bytes()), (w.b.id.0.to_bytes(), w.b.leaf_key().to_bytes())].into_iter().collect() };
     gb.merge_all(&ops, &check);
     assert!(gb.placed(), "B placed by the node");
-    // Every generation escrowed (`g/`) and MLS-sealed (`m/`), and kept here as the account's epoch.
+    // Every generation escrowed (`g/`), none MLS-sealed (`m/`), and kept here as the account's epoch.
+    assert!(!rows.keys().any(|r| r.starts_with("m/")), "no MLS-sealed generation: {:?}", rows.keys().filter(|r| r.starts_with("m/")).collect::<Vec<_>>());
     let gens = gb.generations();
     for (n, k) in &gens {
         assert!(rows.contains_key(&format!("g/{n}")), "g/{n} escrowed");
-        assert!(rows.keys().any(|r| r.starts_with(&format!("m/{n}/"))), "m/{n} sealed for the MLS epoch");
         assert_eq!(identity::account_epoch_secret(&w.h, &w.member, *n), Some(*k), "generation {n} kept as the account's epoch");
     }
     // (The escrow opens with the words.)
@@ -185,9 +199,8 @@ fn the_node_adds_a_current_device_to_the_accounts_tree() {
     let _ = &w.root;
 }
 
-/// THE MLS BRIDGE CLOSED once a device ever credentialed is out (10-28 review: through `m/` a removed device opened the
-/// generation after its removal): no `m/` written; the words' escrows (`g/`) still. CONTROL: the test above — no device
-/// out, `m/` written.
+/// A DEVICE OUT (10-28 review: through `m/` a removed device opened the generation after its removal): no `m/`
+/// written; the words' escrows (`g/`) still.
 #[test]
 fn the_node_writes_no_mls_bridge_once_a_device_is_out() {
     let mut w = world(true);
@@ -201,7 +214,6 @@ fn the_node_writes_no_mls_bridge_once_a_device_is_out() {
     let mut creds = craftworks_account::reissue(&w.did, &rotated, &[0x77; 16], &before).expect("credentialed again");
     creds.extend(before);
     creds.push(identity::credential(&w.did, &[0xC1; 32], &[0xC2; 32], &owner));
-    assert!(!craftworks_account::mls_bridge_open(&w.did, &rotated, &creds), "C out: the bridge closed");
     w.net.st.insert(id(DEVICES, &craftworks_devices_contract::params(&w.did, &contract_keys::code_hash(IDLOG))), craftworks_devices_contract::encode(&creds));
     run(&mut w);
     let rows = channel_rows(&w);

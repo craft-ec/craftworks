@@ -28,9 +28,6 @@ cd "$root"
 target="${CARGO_TARGET_DIR:-$root/target}"
 cargo build -q --release -p craftworks-core --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-name craftworks_core --out-dir packages/build "$target/wasm32-unknown-unknown/release/craftworks_core.wasm"
-# MLS: its own package (the keys capability's), never in the core.
-cargo build -q --release -p craftworks-mls --target wasm32-unknown-unknown
-wasm-bindgen --target web --out-name craftworks_mls --out-dir packages/build "$target/wasm32-unknown-unknown/release/craftworks_mls.wasm"
 # BEEKEM (members and keys, docs/proposals/members-and-keys-beekem.md): its own package too, never in the core.
 cargo build -q --release -p craftworks-groups --features page --target wasm32-unknown-unknown
 wasm-bindgen --target web --out-name craftworks_groups --out-dir packages/build "$target/wasm32-unknown-unknown/release/craftworks_groups.wasm"
@@ -50,7 +47,7 @@ wasm-bindgen --target no-modules --out-name craftworks_beacon_step --out-dir pac
 wasm-opt -O3 --enable-bulk-memory-opt --enable-bulk-memory packages/build/craftworks_beacon_step_bg.wasm -o packages/build/craftworks_beacon_step_bg.opt.wasm
 mv packages/build/craftworks_beacon_step_bg.opt.wasm packages/build/craftworks_beacon_step_bg.wasm
 
-for name in craftworks_core craftworks_mls craftworks_groups craftworks_feed craftworks_doc; do
+for name in craftworks_core craftworks_groups craftworks_feed craftworks_doc; do
   # Optimised for size (binaryen, the same flags freenet-contracts uses): every page load fetches these.
   wasm-opt -Os --enable-bulk-memory-opt --enable-bulk-memory "packages/build/${name}_bg.wasm" -o "packages/build/${name}_bg.opt.wasm"
   [ -s "packages/build/${name}_bg.opt.wasm" ] || { echo "wasm-opt wrote nothing for $name" >&2; exit 1; }

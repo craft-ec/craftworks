@@ -478,15 +478,6 @@ pub fn device_members_ever(did: &[u8; 32], log: &Log, contract: &[Vec<u8>]) -> V
     out
 }
 
-/// THE MLS BRIDGE IS OPEN (K8.6 `m/` rows: a generation sealed with the account's last MLS epoch secret, for a device
-/// from before the tree): only while every device the account EVER credentialed is CURRENT — the MLS secret is held by
-/// every device that was in its group, and one removed since still holds it (10-28 review: through `m/` a removed
-/// device opened the generation after its removal, then the new data seed sealed with it). Closed for good once one is
-/// out: a device from before the tree enters by itself instead.
-pub fn mls_bridge_open(did: &[u8; 32], log: &Log, contract: &[Vec<u8>]) -> bool {
-    let current = device_members(did, log, contract);
-    device_members_ever(did, log, contract).iter().all(|d| current.contains(d))
-}
 
 /// A member's DEVICES, STEP BY STEP — the one resolution's order and failures, page and node (each only fetches): their
 /// key log, then their card, then their devices contract ONLY where the card says they have one (owner 10-25: a read

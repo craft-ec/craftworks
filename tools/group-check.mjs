@@ -1,6 +1,6 @@
 // GROUP CHECK (the build's): KEYS FOLLOW THE LIST ONE WAY (FOUNDATION "Members and keys", the design of 10-17). A space's
-// keys are its BeeKEM tree (`members`), which follows its list — K8.6: there is NO MLS space group, so no MLS entry and no
-// entry checked against the list exist on a page any more (banned below). NOBODY ADDS ANYONE by asking: no key package,
+// keys are its BeeKEM tree (`members`), which follows its list — K8.6: there is NO MLS group and no MLS code at all
+// (6c: banned below, page and crates). NOBODY ADDS ANYONE by asking: no key package,
 // no welcome, no request for keys — the ask/answer layer that ran ~60 fixes (10-03 → 10-16) cannot come back. One turn
 // (`rules::admission::turn`), one order of a position's entries (`rules::ordering`). Fails the build, naming each site.
 //
@@ -31,8 +31,10 @@ const BANNED = [
 // Comments (a line's `//` on) are prose, not sites: blanked, lines kept.
 const code = src => src.replace(/(^|[^:"'`\\])\/\/[^\n]*/g, (m, a) => a + " ".repeat(m.length - a.length));
 for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
-  if (f.startsWith("craftworks_core") || f === "mls-glue.js") continue;
+  if (f.startsWith("craftworks_core")) continue;
   const src = code(readFileSync(join(pkgs, f), "utf8"));
+  // NO MLS CODE on a page (K8.6 6c): its package is gone — the pre-tree history is read with none.
+  for (const m of src.matchAll(/"mls-glue"|"mls-wasm"|\bmlsGlue\b/g)) bad.push(`packages/${f}:${lineOf(src, m.index)}: MLS code on a page: K8.6 6c removed it — the pre-tree history needs none (\`identity::mls_credential\`, kept epochs, the words walk)`);
   for (const [re, home, n, what] of ONE) {
     const hits = [...src.matchAll(re)];
     if (f !== home) for (const m of hits) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
@@ -61,17 +63,14 @@ for (const p of rs) {
   const src = readFileSync(p, "utf8");
   if (rel !== join("rules", "src", "admission.rs")) for (const m of src.matchAll(/2166136261/g)) bad.push(`${rel}:${lineOf(src, m.index)}: a turn ranking of its own: \`craftworks_rules::admission::turn\``);
   if (rel !== join("rules", "src", "ordering.rs")) for (const m of src.matchAll(/"c\/\{:012\}"/g)) bad.push(`${rel}:${lineOf(src, m.index)}: an ordered log's row built by hand: \`craftworks_rules::ordering\``);
-  // THE MLS LAYER (until K8 removes it): NOBODY ADDS ANYONE there (an MLS Add or Welcome: the device enters by itself).
-  // The BeeKEM layer (`groups/`, docs/proposals/members-and-keys-beekem.md, owner 10-17) ADDS — by design: a member
-  // adds who the list names — so the rule covers every crate but that one door.
+  // NO MLS CODE (K8.6 6c: the `mls` crate and mls-rs are gone): no crate links or calls it — and so nobody adds anyone
+  // through it. The BeeKEM layer (`groups/`, docs/proposals/members-and-keys-beekem.md, owner 10-17) ADDS — by design: a
+  // member adds who the list names — through its one door.
   const inGroups = rel.startsWith(`groups${sep}`);
-  if (!inGroups) for (const m of src.matchAll(/\.add_member\(|\.join_group\(|welcome_messages/g)) bad.push(`${rel}:${lineOf(src, m.index)}: an MLS add or welcome: nobody adds anyone — a listed device enters by itself (\`mls::enter_with\`)`);
+  for (const m of src.matchAll(/\bcraftworks_mls\b|\bmls_rs(_core|_crypto_rustcrypto)?::|external_commit_builder\(/g)) bad.push(`${rel}:${lineOf(src, m.index)}: MLS code: K8.6 6c removed it — the pre-tree history needs none (\`identity::mls_signer_seed\`/\`mls_credential\`, kept epochs, the words walk)`);
+  if (!inGroups) for (const m of src.matchAll(/\.add_member\(|\.join_group\(|welcome_messages/g)) bad.push(`${rel}:${lineOf(src, m.index)}: an add or welcome outside the BeeKEM door: nobody adds anyone — a listed device enters by itself`);
   // ONE DOOR TO BEEKEM: the tree, its operations and its content API only through `groups` (our check before it).
   if (!inGroups) for (const m of src.matchAll(/\bbeekem::|\bCgka\b/g)) bad.push(`${rel}:${lineOf(src, m.index)}: BeeKEM used outside its one door: \`craftworks_groups\` (our check before it)`);
-  // ONE WAY IN: the external commit builder only in `mls` (`enter_with`).
-  if (rel !== join("mls", "src", "lib.rs")) for (const m of src.matchAll(/external_commit_builder\(/g)) bad.push(`${rel}:${lineOf(src, m.index)}: an entry of its own: \`mls::enter_with\``);
-  // ONE ENTRY CHECK: `entry_ok` defined only in `mls`.
-  if (rel !== join("mls", "src", "lib.rs")) for (const m of src.matchAll(/fn entry_ok\(/g)) bad.push(`${rel}:${lineOf(src, m.index)}: a second entry check: \`mls::entry_ok\``);
 }
 if (bad.length) {
   console.error(`group-check: ${bad.length} site(s) outside the one way keys follow the list\n${bad.join("\n")}`);

@@ -490,7 +490,7 @@ async fn main() -> Result<()> {
         std::fs::write(&off_config, b"{}").context("writing the token-off config")?;
         println!("token: OFF (no beacon, no tokens; Nodes, Wallet and Network left out)");
     }
-    let packages: [(&str, &str, PathBuf); 155] = [
+    let packages: [(&str, &str, PathBuf); 153] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -531,11 +531,8 @@ async fn main() -> Result<()> {
         // One agreed order of entries per object (several types: tail now; log, witnessed later).
         ("ordering", "service", app.join("packages/ordering.js")),
         ("keys", "service", app.join("packages/keys.js")),
-        // Who belongs: your account's nodes (its MLS group's members), and later spaces' members.
+        // Who belongs: your account's nodes (its devices list), and later spaces' members.
         ("membership", "service", app.join("packages/membership.js")),
-        // MLS: its own wasm package, loaded only by `keys`.
-        ("mls-glue", "module", built.join("craftworks_mls.js")),
-        ("mls-wasm", "bytes", built.join("craftworks_mls_bg.wasm")),
         // Members and keys on BeeKEM: its own package (docs/proposals/members-and-keys-beekem.md).
         ("groups-glue", "module", built.join("craftworks_groups.js")),
         ("groups-wasm", "bytes", built.join("craftworks_groups_bg.wasm")),

@@ -1192,6 +1192,21 @@ fn mls_state(seed: [u8; 32]) -> Vec<u8> {
     [&b"CWMS"[..], &32u32.to_le_bytes(), &seed].concat()
 }
 
+/// THE PRE-TREE HISTORY READ WITH NO MLS CODE (K8.6 6c): a saved state's signer seed and its CREDENTIAL — what a device
+/// from before the tree carries into the devices list — and none for a state that says it was removed (a device put
+/// out never carries itself back). CONTROL: the same state, not removed, gives it.
+#[test]
+fn a_saved_mls_state_gives_its_credential_unless_removed() {
+    let field = |x: &[u8]| [&(x.len() as u32).to_le_bytes()[..], x].concat();
+    let state = |removed: u8| [&b"CWMS"[..], &field(&[[0x5A; 32], [0x5B; 32]].concat()), &field(&[0x5B; 32]), &field(b"the credential"), &field(b"store"), &[removed], b"key packages"].concat();
+    assert_eq!(mls_signer_seed(&state(0)), Some([0x5A; 32]));
+    assert_eq!(mls_credential(&state(0)), Some(b"the credential".to_vec()), "control: not removed, carried");
+    assert_eq!(mls_credential(&state(1)), None, "removed: never carried back");
+    assert_eq!(mls_signer_seed(&state(1)), Some([0x5A; 32]), "its seed still read (the history's)");
+    assert_eq!(mls_credential(&mls_state([0x5A; 32])), None, "a state cut short: nothing");
+    assert_eq!(mls_credential(b"not a state"), None);
+}
+
 /// 10-29, live v452: the owner's MLS-era device unlocked on a new build, and a seed was MINTED (`DeviceMember` with the
 /// page's fresh bytes) before the hand-over carried its MLS state — the device's credential names its MLS signer's key,
 /// so the minted seed was never placed and every account write was refused. The signer's seed, once held, is the one.

@@ -48,14 +48,6 @@ fn upkeep_getrandom(buf: &mut [u8]) -> Result<(), getrandom::Error> {
 #[cfg(all(target_arch = "wasm32", feature = "freenet-main-delegate"))]
 getrandom::register_custom_getrandom!(upkeep_getrandom);
 
-// Nor a clock: upkeep's (the page's time, a minute per wake-up since), set before MLS reads it.
-#[cfg(feature = "freenet-main-delegate")]
-static mut NOW_S: u64 = 0;
-#[cfg(all(target_arch = "wasm32", feature = "freenet-main-delegate"))]
-fn clock() -> u64 {
-    unsafe { NOW_S }
-}
-
 #[cfg(feature = "freenet-main-delegate")]
 mod entry {
     use craftworks_identity as identity;
@@ -102,12 +94,9 @@ mod entry {
         }
     }
 
-    /// Upkeep's clock, in ms, set for MLS too (in seconds).
+    /// Upkeep's clock, in ms.
     fn clock_now(c: &Ctx) -> u64 {
         let s = identity::upkeep_now(c).unwrap_or(0);
-        unsafe { crate::NOW_S = s };
-        #[cfg(target_arch = "wasm32")]
-        mls_rs_core::time::set_clock(crate::clock);
         s.saturating_mul(1000)
     }
 

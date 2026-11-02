@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "identity", "publish", "account", "mls", "feed", "gov", "data", "delegate", "files", "standing", "wallet", "beacon-step", "reputation", "rules", "groups", "vendor/beekem-0.5.0", "doc"]
+members = ["core", "identity", "publish", "account", "feed", "gov", "data", "delegate", "files", "standing", "wallet", "beacon-step", "reputation", "rules", "groups", "vendor/beekem-0.5.0", "doc"]
 # This repo's own contracts: each its own workspace and lockfile (the wasm hash is part of every instance's key).
 exclude = ["contracts-src", "sdk"]
 resolver = "2"
@@ -21,12 +21,6 @@ contract-keys = { path = "sdk/craftworks-sdk/contract-keys" }
 freenet-prolly = { path = "sdk/freenet-prolly" }
 # The Register crate at the revision the SDK pins (one crate source).
 craftec-register-contract = { path = "sdk/freenet-contracts/register", default-features = false, features = ["library"] }
-
-# CRAFTWORKS PATCHES (vendor/): mls-rs without forced browser randomness, mls-rs-core with a host clock — so MLS
-# runs inside the identity delegate (no browser there: freenet-core #5747's wake-ups), and the page as before.
-[patch.crates-io]
-mls-rs = { path = "vendor/mls-rs-0.56.0" }
-mls-rs-core = { path = "vendor/mls-rs-core-0.27.0" }
 
 [profile.release]
 opt-level = "s"

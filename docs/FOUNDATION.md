@@ -504,15 +504,16 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      node wakes EVERY build of the app it ever registered, every minute, all charged to one node-wide duty budget
      (freenet 0.2.146: 100 ms/s across delegates, 10 ms/s each; a wake-up that finds either spent is skipped). fx 10-27
      with 46 builds woken: the newest build's wake-ups were skipped for ~20 min after registering (its own budget full,
-     so the node-wide one). fx/fy 10-27: a device back with every page of the account closed was placed by the node in 320 s. A device that comes back after another made the tree reads through `m/` meanwhile,
-     and is placed once a placed device — or the node, R7 — reconciles.
+     so the node-wide one). fx/fy 10-27: a device back with every page of the account closed was placed by the node in 320 s. A device that comes back after another made the tree reads the tree's generations
+     once a placed device — or the node, R7 — reconciles it in (no `m/` copies since 6c).
    MLS REMOVED (K8.6, design 10-27), in three phases, each through the gates:
    (6a) THE ACCOUNT ON ITS TREE ALONE — WHO ITS DEVICES ARE is the devices LIST (`keys.ready`: credentials on the key
    log's current key, `account_devices_now` — no MLS group loaded; `epoch` the key log's `seq`); this device is the
    account's (`MEMBER`, the session `OPEN`) when its node holds one, and WRITES for it once the tree PLACES it
    (`keys.writable`); the list is read again whenever the account's card moves (a device added or removed elsewhere). A
-   DEVICE FROM BEFORE THE TREE whose node is not in the list carries the credentials its MLS group holds into the devices
-   contract once (fx/fy 10-27: a v446 device had none there — never current, never placed). Its member SEED is kept by the delegate (`identity_device/`: a device with an MLS state keeps the
+   DEVICE FROM BEFORE THE TREE whose node is not in the list carries the credential its saved MLS state names into the
+   devices contract once — read with no MLS code (`identity::mls_credential`; none from a state that says it was removed)
+   (fx/fy 10-27: a v446 device had none there — never current, never placed). Its member SEED is kept by the delegate (`identity_device/`: a device with an MLS state keeps the
    seed its credential already names). A REGISTRATION or a WORDS LOGIN opens the generations' escrows (a words login),
    then writes this device's CREDENTIAL (`account::device_credential`: its node, its member, signed by the current owner
    key the words give) — no MLS group made or joined, no `info`/`e/` rows. The tree places it: the root's maker, a placed
@@ -520,9 +521,10 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    the key (a words login with every placed device gone; added meanwhile by another too, both adds converge: `groups`
    tests). A device REMOVED: the key log rotated with the words and the kept devices credentialed again (as before),
    then the tree takes it out on its next reconcile — no MLS commit; a device whose node held a credential once and holds
-   none on the current key forgets everything. The node's round takes the seed from the delegate; `m/` copies go on
-   under the account's LAST MLS epoch (frozen: `keys.mlsNow` loads a device's MLS state read-only and catches it up,
-   never commits). The 10-13 repair (`repairAccount`: MLS group info re-pointed) is gone with it.
+   none on the current key forgets everything. The node's round takes the seed from the delegate. (Until 6c each
+   generation was also copied under the account's LAST MLS epoch, `m/<n>/<epoch>`, for a device from before the tree;
+   6c ended them — they needed MLS code to reach that epoch — and a removal's move drops the ones written.) The 10-13
+   repair (`repairAccount`: MLS group info re-pointed) is gone with it.
    (6b) SPACES OFF MLS — a space's tables seal and read with its tree's generations alone (nothing waits on an MLS group
    before sealing; writes move onto a newer generation as it arrives); there is no MLS space group (`keys.group`,
    `setList`, the `spacekeys` state, the self-entry and its retries, the node's moved groups adopted, the owner's
@@ -581,10 +583,15 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      during the removal catches up; a words login after it reaches everything.
    (6c) THE MLS CODE GOES — the delegate's MLS requests and dead catch-up, the `mls` crate, the wasm package. KEPT, named
    for what they are — the account's PRE-TREE HISTORY, which migration needs and which needs no MLS code: the signer seed
-   read from a saved state (`signer_seed_of`), the epoch secrets the identity keeps, and the words walk over the
-   channel's escrow chain (`e/<epoch>`, each commit's escrowed next secret). An account none of whose devices ran K8.5
-   still migrates: its first device to load makes the tree from that seed, reads its tables with the kept epochs, and
-   reseals them.
+   read from a saved state (`identity::mls_signer_seed`) and its credential (`identity::mls_credential`, carried into
+   the devices list), the epoch secrets the identity keeps (the hand-over still carries a saved state — `MlsSave`), and
+   the words walk over the channel's escrow chain (`e/<epoch>`, each commit's escrowed next secret: opened and resealed
+   with the account's own seal, `account_escrow_reseal`). An account none of whose devices ran K8.5 still migrates: its
+   first device to load makes the tree from that seed, reads its tables with the kept epochs, and reseals them. GONE
+   with it: the `m/` copies of each generation under the account's last MLS epoch (page and node — reaching that epoch
+   took MLS code; a device from before the tree reads the generations once the tree places it), the bridge rule
+   (`account::mls_bridge_open`) and its key (`mls_seal_key`). DONE 11-03 (build check: `group-check` bans MLS code on
+   a page and in every crate).
    Phases (each through the gates): (1) the account's `Check`, signed leaves, the devices' members, in `groups`/
    `account`, tested alone; (2) the page makes or joins the tree beside MLS, seals new writes with the generation, reseals its own;
    (3) words login recovers from the escrows and is placed; (4) device removal and the writable gate by the tree; the
