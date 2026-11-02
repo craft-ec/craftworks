@@ -58,7 +58,7 @@ export async function start(ctx) {
     // THIS ACCOUNT's own member: its identity's (`me`), never waited for on its own card coming back from the network
     // (11-03, release101 k90: B's page held the add of B's own member "card not read" past 3 minutes — the card PUT
     // from this very node minutes before). Its replaced members still from the card, when it is there.
-    const own = (await auth.check().catch(() => null))?.did === did;
+    const own = (await ctx.optional("members: who is logged in", () => auth.check(), () => null))?.did === did;
     // (FRESH: a card just written elsewhere — a member being added — is read as it is now, not as last seen.)
     const card = await directory.card(did, { fresh: true });
     if (own) {
