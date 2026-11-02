@@ -177,6 +177,18 @@ export async function start(ctx) {
         e += 1;
         n += 1;
       }
+      // And the account TREE's generation escrows (`g/<n>`): what a words login recovers the tree's generations from
+      // (above). One that does not open with the old words was sealed for the new ones already (written after the change).
+      for (const row of channel.rows().filter(x => x.key.startsWith("g/") && x.value)) {
+        let again = null;
+        try {
+          again = reseal(row.value);
+        } catch {
+          continue;
+        }
+        await channel.put(row.key, again);
+        n += 1;
+      }
       ctx.log("account keys", { what: `${n} escrow(s) sealed again for the new words` });
     })));
 
