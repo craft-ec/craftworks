@@ -318,13 +318,16 @@ export async function start(ctx) {
     // whose calls come back here (a place's steps, an unsubscribe), each a write only on a gesture, as any call. A live
     // object (an element, a binding's handle) is not sent. The frame's own functions (a callback it passes) come here
     // as handles too, called back in the frame.
+    // A HANDLE per function SENT, held until the frame lets go of that one (`release`, from its FinalizationRegistry) —
+    // never evicted while the frame may still call it. (11-03, measured: a guest's Discover board made 4,000 handles in
+    // three minutes, a place's ~40 steps sent again on every read, and the oldest dropped under a cap: "this step is
+    // gone" — gate102-1.) Never one id for two sends: a release of the first would take the second (measured too).
     const handles = new Map(); // id → { f, name }
     let handleN = 0;
     const OPEN = v => ArrayBuffer.isView(v) || v instanceof ArrayBuffer || v instanceof Date || v instanceof Blob;
     const marshal = (v, name, depth = 0) => {
       if (typeof v === "function") {
         handles.set(++handleN, { f: v, name });
-        if (handles.size > 4000) handles.delete(handles.keys().next().value);
         return { __cwfn: handleN };
       }
       if (v == null || typeof v !== "object") return v;
@@ -441,6 +444,8 @@ export async function start(ctx) {
         if (name === "files" && READ_FILE.has(method) && args?.[0]?.root) readHere.add(String(args[0].root));
         return out;
       },
+      // A HANDLE the frame no longer holds (its proxy collected): let go of here too.
+      release: async id => (handles.delete(id), true),
       // A HANDLE called (a function a call gave back).
       fn: async (id, args) => {
         const h = handles.get(id);

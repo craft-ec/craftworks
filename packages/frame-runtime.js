@@ -18,12 +18,23 @@ export const SOURCE = `
       if (v instanceof Set) return new Set([...v].map(out));
       return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, out(x)]));
     };
+    // ONE PROXY PER HANDLE, and the host told when it is collected (the host holds a handle until then).
+    const proxies = new Map(); // id → WeakRef(proxy)
+    const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(id => { if (!proxies.get(id)?.deref()) { proxies.delete(id); call("release", id).catch(() => {}); } }) : null;
+    const proxyOf = id => {
+      const live = proxies.get(id)?.deref();
+      if (live) return live;
+      const f = (...args) => call("fn", id, args);
+      proxies.set(id, new WeakRef(f));
+      gone?.register(f, id);
+      return f;
+    };
     const back = v => {
       if (v == null || typeof v !== "object" || ArrayBuffer.isView(v) || v instanceof ArrayBuffer || v instanceof Date || v instanceof Blob) return v;
       if (Array.isArray(v)) return v.map(back);
       if (v instanceof Map) return new Map([...v].map(([k, x]) => [back(k), back(x)]));
       if (v instanceof Set) return new Set([...v].map(back));
-      if (typeof v.__cwfn === "number") { const id = v.__cwfn; return (...args) => call("fn", id, args); }
+      if (typeof v.__cwfn === "number") return proxyOf(v.__cwfn);
       if (v.__cwstate && "v" in v) { const x = back(v.v); if (x && typeof x === "object") Object.defineProperty(x, "state", { value: v.__cwstate, enumerable: false }); return x; }
       return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, back(x)]));
     };
