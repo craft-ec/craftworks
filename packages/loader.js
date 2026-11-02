@@ -189,7 +189,30 @@ export async function run(boot) {
   // THE PAGE's HELPERS — total, background, optional, every, view, cache — are the RUNTIME's (`runtime.js`, on this
   // loader's site): ONE implementation, installed on this page's ctx here and on an app frame's ctx there
   // (FOUNDATION §3, "THE FRAME RUNTIME").
-  (await import(new URL("runtime.js", boot.loaderBase).href)).install(ctx, { handled, stateOf, theme: () => require("theme") });
+  // Installed once the manifest is read (`installRuntime`, below): the runtime its packages name, nothing before needs it.
+  // THE RUNTIME the manifest names (`manifest.runtime`, its sha256): the loader's site's `runtime.js`, asked of the
+  // node every time (as loader.js is). One that differs is "not yet" — the node still holds the loader's site from
+  // before, or the browser kept an old copy — and is asked again, as a 503 is, until RUNTIME_LIMIT. (11-03 health
+  // reports, v454: a page ran this release's packages on the runtime before it, "ctx.held is not a function".)
+  // The same bytes are an app frame's runtime.
+  let runtimeBytes = null;
+  const RUNTIME_LIMIT = 120_000; // (the wrapper's limit for a node still fetching a site)
+  async function installRuntime(want) {
+    const t = performance.now();
+    for (let tries = 1; ; tries++) {
+      const { bytes } = await boot.get(new URL("runtime.js", boot.loaderBase), "runtime");
+      const got = hex(await crypto.subtle.digest("SHA-256", bytes));
+      if (!want || got === want) {
+        runtimeBytes = bytes;
+        (await boot.importBytes(bytes)).install(ctx, { handled, stateOf, theme: () => require("theme") });
+        return;
+      }
+      const waited = Math.round(performance.now() - t);
+      if (waited > RUNTIME_LIMIT) throw new Error(`runtime: the node serves ${got.slice(0, 12)}…, this version needs ${want.slice(0, 12)}… (after ${waited} ms)`);
+      ctx.log("waiting", { what: `runtime: the node serves the one before (try ${tries})`, ms: waited });
+      await new Promise(r => setTimeout(r, 1000));
+    }
+  }
   // AN APP's FRONT DOOR (owner 10-15: "make all app default first page load is the discovery/public page instead of
   // own page"): its Discover page where it has a public side, else its own. Every launcher opens an app here (Home, the
   // dock, the header's apps); "You" in the side panel is the person's own page.
@@ -228,6 +251,9 @@ export async function run(boot) {
   function racing() {
     racingParts ??= (async () => {
       const t = performance.now();
+      // (Imported by URL — served.js imports its neighbours — after each is asked of the node once, which puts the
+      // version served into the browser's cache: never one kept by heuristic from the release before.)
+      for (const f of ["rto.js", "instrument-vocab.js", "served.js", "pieces.js"]) await boot.get(new URL(f, boot.loaderBase), "racing");
       const served = await import(new URL("served.js", boot.loaderBase).href);
       const pieces = await import(new URL("pieces.js", boot.loaderBase).href);
       const d = await boot.get(new URL("decoder.wasm", boot.loaderBase), "decoder");
@@ -302,7 +328,7 @@ export async function run(boot) {
       const { bytes } = await packageBytes(p, name);
       return { kind: p.kind, bytes, sha256: p.sha256 };
     });
-  ctx.runtimeBytes = () => ctx.cache(bytesOf, " runtime", async () => new Uint8Array(await (await fetch(new URL("runtime.js", boot.loaderBase).href, { cache: "force-cache" })).arrayBuffer()));
+  ctx.runtimeBytes = () => Promise.resolve(runtimeBytes);
   async function load(name) {
     const p = await entry(name);
     for (const d of p.needs ?? []) await require(d);
@@ -622,6 +648,7 @@ export async function run(boot) {
     // The SITE's version (its manifest's hash): what every health report names — one package's hash cannot tell two
     // releases apart that left it unchanged.
     ctx.siteV = hex(await crypto.subtle.digest("SHA-256", m.bytes)).slice(0, 12);
+    await installRuntime(manifest.runtime);
     // THE LATEST VERSION, AT ONCE (owner 10-25): the page starts with the manifest served, each package fetched as
     // the page requires it — never held for all of them, never an older version run instead (a release is published
     // only once every piece is findable; a fetch that fails is asked again — `ctx.cache` keeps no failure).
@@ -677,7 +704,8 @@ export async function run(boot) {
         return false;
       }
       const same = k => JSON.stringify(next[k] ?? null) === JSON.stringify(manifest[k] ?? null);
-      if (!["uses", "identity_prior", "theme", "layout"].every(same)) return false;
+      // (A new RUNTIME is a reload: the one installed stays this page's.)
+      if (!["uses", "identity_prior", "theme", "layout", "runtime"].every(same)) return false;
       const names = [...new Set([...Object.keys(manifest.packages), ...Object.keys(next.packages)])];
       const changed = names.filter(n => manifest.packages[n]?.sha256 !== next.packages[n]?.sha256);
       if (changed.some(n => (next.packages[n] ?? manifest.packages[n]).kind !== "module")) return false;

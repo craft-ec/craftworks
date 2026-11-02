@@ -964,6 +964,13 @@ async fn main() -> Result<()> {
         }
         manifest = serde_json::to_string(&m)?;
     }
+    // THE RUNTIME these packages are built against (`runtime.js`, on the loader's site — its sha256): the loader runs no
+    // other, a different one being "not yet" (11-03, v454: a page ran this release's packages on the runtime before it).
+    {
+        let mut m: serde_json::Value = serde_json::from_str(&manifest).context("the manifest is not JSON")?;
+        m["runtime"] = serde_json::Value::String(sha256_hex(&read(&app.join("packages/runtime.js"))?));
+        manifest = serde_json::to_string(&m)?;
+    }
 
     // (No VERSION BEFORE is carried: a page runs the version served — d4e9bea removed the loader's fallback to it, and
     // its manifest and entries were carried for no reader since, 11-01. `PREVIOUS_SITE` gives the identity builds the
