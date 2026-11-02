@@ -55,8 +55,18 @@ export async function start(ctx) {
     return m;
   }
   async function memberOfNow(did) {
+    // THIS ACCOUNT's own member: its identity's (`me`), never waited for on its own card coming back from the network
+    // (11-03, release101 k90: B's page held the add of B's own member "card not read" past 3 minutes — the card PUT
+    // from this very node minutes before). Its replaced members still from the card, when it is there.
+    const own = (await auth.check().catch(() => null))?.did === did;
     // (FRESH: a card just written elsewhere — a member being added — is read as it is now, not as last seen.)
     const card = await directory.card(did, { fresh: true });
+    if (own) {
+      const m = await me();
+      const idlogCode = await ctx.require("idlog-wasm");
+      const was = (card?.was ?? []).map(v => JSON.parse(node.core.beekem_superseded(idlogCode, glue.did_bytes(did), v))).filter(x => !x.why).map(x => ({ did, id: x.id, leaf: x.leaf }));
+      return { did, id: m.id, leaf: m.leaf, was };
+    }
     if (!card) return { why: "no card" };
     // The members it REPLACED (K8.7), each checked against its key log (a data key it had, not its current one) — read
     // even before its new member is on its card (10-28 review: right after a move, its old member's history was
