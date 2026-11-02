@@ -389,13 +389,24 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
         for op in &new_ops {
             out_rows.push((format!("o/{}", craftworks_rules::members::keyop_key(op)).into_bytes(), identity::hex(op).into_bytes()));
         }
-        // EACH GENERATION's ESCROW, to the words (`g/`). (No `m/` copy under the account's last MLS epoch since K8.6
-        // 6c: no MLS code — a device from before the tree is placed by the tree, and reads its new generations then.)
+        // EACH GENERATION's ESCROWS: to the words (`g/`), and for the account's LAST MLS epoch (`m/`) — only while the
+        // MLS bridge is open (`account::mls_bridge_open`: no device ever credentialed out; one removed holds it). The
+        // epoch and its secret: the highest the identity KEEPS (`identity::account_mls_epochs` — no MLS code, K8.6 6c):
+        // a device from before the tree, without the words, opens the generations made before it was placed with it.
+        let mls = if craftworks_account::mls_bridge_open(&did, &log, &creds) { identity::account_mls_epochs(h, &member).pop() } else { None };
         let mut eph = blake3::derive_key("craftworks account tree escrow", &rand);
         for (n, k) in g.generations() {
             if !have.contains(&format!("g/{n}")) {
                 eph = blake3::derive_key("craftworks account tree escrow next", &eph);
                 out_rows.push((format!("g/{n}").into_bytes(), identity::hex(&craftworks_account::escrow_seal(&log.head().enc, &k, eph)).into_bytes()));
+            }
+            if let Some((e, s)) = mls {
+                if !have.contains(&format!("m/{n}/{e}")) {
+                    let key = craftworks_rules::members::mls_seal_key(&s);
+                    let nonce: [u8; 12] = eph[..12].try_into().expect("12");
+                    eph = blake3::derive_key("craftworks account tree escrow next", &eph);
+                    out_rows.push((format!("m/{n}/{e}").into_bytes(), identity::hex(&identity::bag_seal(&key, e as u32, &k, nonce)).into_bytes()));
+                }
             }
         }
     }

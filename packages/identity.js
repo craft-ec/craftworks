@@ -233,6 +233,9 @@ export async function start(ctx) {
     mlsLoad: (space = NONE) => call(() => core.frames_mls_load(space), "reading the group's keys"),
     // The space's EARLIER epochs' secrets held here (below `below`): `[[epoch, secretHex]…]` — for a member let in later.
     epochSecrets: (space, below) => call(() => core.frames_epoch_secrets(space, below), "the space's earlier keys").then(r => r?.epochs ?? []),
+    // The ACCOUNT's pre-tree (MLS) epochs kept here, `[[epoch, secretHex]…]` oldest first: what the `m/` copies of the
+    // account tree's generations are sealed and opened with (K8.6 6c — no MLS code).
+    accountEpochSecrets: (below = 2 ** 24) => call(() => core.frames_account_epoch_secrets(below), "the account's earlier keys").then(r => r?.epochs ?? []),
     // (A REFUSAL is an answer here, not a throw: said as a failure — 10-22, a key generation refused and counted as kept.)
     epochKeep: (epoch, secret, space = NONE) =>
       call(() => core.frames_epoch_keep(epoch, secret, space), "keeping an earlier epoch's key").then(r =>

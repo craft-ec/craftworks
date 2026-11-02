@@ -504,8 +504,10 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      node wakes EVERY build of the app it ever registered, every minute, all charged to one node-wide duty budget
      (freenet 0.2.146: 100 ms/s across delegates, 10 ms/s each; a wake-up that finds either spent is skipped). fx 10-27
      with 46 builds woken: the newest build's wake-ups were skipped for ~20 min after registering (its own budget full,
-     so the node-wide one). fx/fy 10-27: a device back with every page of the account closed was placed by the node in 320 s. A device that comes back after another made the tree reads the tree's generations
-     once a placed device — or the node, R7 — reconciles it in (no `m/` copies since 6c).
+     so the node-wide one). fx/fy 10-27: a device back with every page of the account closed was placed by the node in 320 s. A device that comes back after another made the tree reads through `m/` meanwhile,
+     and is placed once a placed device — or the node, R7 — reconciles. (`m/` is its ONLY way to the generations made
+     before it was placed: a leaf placed later reaches only the generations after — 11-03, k86-mls: a v446 device with no
+     words, placed and writable, read nothing fx had sealed before.)
    MLS REMOVED (K8.6, design 10-27), in three phases, each through the gates:
    (6a) THE ACCOUNT ON ITS TREE ALONE — WHO ITS DEVICES ARE is the devices LIST (`keys.ready`: credentials on the key
    log's current key, `account_devices_now` — no MLS group loaded; `epoch` the key log's `seq`); this device is the
@@ -521,10 +523,12 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    the key (a words login with every placed device gone; added meanwhile by another too, both adds converge: `groups`
    tests). A device REMOVED: the key log rotated with the words and the kept devices credentialed again (as before),
    then the tree takes it out on its next reconcile — no MLS commit; a device whose node held a credential once and holds
-   none on the current key forgets everything. The node's round takes the seed from the delegate. (Until 6c each
-   generation was also copied under the account's LAST MLS epoch, `m/<n>/<epoch>`, for a device from before the tree;
-   6c ended them — they needed MLS code to reach that epoch — and a removal's move drops the ones written.) The 10-13
-   repair (`repairAccount`: MLS group info re-pointed) is gone with it.
+   none on the current key forgets everything. The node's round takes the seed from the delegate; `m/` copies go on
+   under the account's LAST MLS epoch — the highest below the first generation (2^24) whose secret the identity KEEPS
+   (`identity::account_mls_epochs`; the page's `AccountEpochSecrets`), page and node one source, no MLS code (6c) —
+   written only while the MLS bridge is open (`account::mls_bridge_open`: no device ever credentialed is out), and
+   opened by a reader holding that kept epoch. The 10-13 repair (`repairAccount`: MLS group info re-pointed) is gone
+   with it.
    (6b) SPACES OFF MLS — a space's tables seal and read with its tree's generations alone (nothing waits on an MLS group
    before sealing; writes move onto a newer generation as it arrives); there is no MLS space group (`keys.group`,
    `setList`, the `spacekeys` state, the self-entry and its retries, the node's moved groups adopted, the owner's
@@ -587,11 +591,10 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    the devices list), the epoch secrets the identity keeps (the hand-over still carries a saved state — `MlsSave`), and
    the words walk over the channel's escrow chain (`e/<epoch>`, each commit's escrowed next secret: opened and resealed
    with the account's own seal, `account_escrow_reseal`). An account none of whose devices ran K8.5 still migrates: its
-   first device to load makes the tree from that seed, reads its tables with the kept epochs, and reseals them. GONE
-   with it: the `m/` copies of each generation under the account's last MLS epoch (page and node — reaching that epoch
-   took MLS code; a device from before the tree reads the generations once the tree places it), the bridge rule
-   (`account::mls_bridge_open`) and its key (`mls_seal_key`). DONE 11-03 (build check: `group-check` bans MLS code on
-   a page and in every crate).
+   first device to load makes the tree from that seed, reads its tables with the kept epochs, and reseals them. The
+   `m/` copies of each generation STAY (6a, the bridge rule and its key `mls_seal_key` unchanged): their MLS epoch is
+   the last one the identity keeps, not one an MLS group catches up to. DONE 11-03 (build check: `group-check` bans MLS
+   code on a page and in every crate).
    Phases (each through the gates): (1) the account's `Check`, signed leaves, the devices' members, in `groups`/
    `account`, tested alone; (2) the page makes or joins the tree beside MLS, seals new writes with the generation, reseals its own;
    (3) words login recovers from the escrows and is placed; (4) device removal and the writable gate by the tree; the

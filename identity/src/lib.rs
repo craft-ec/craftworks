@@ -363,6 +363,10 @@ pub enum Request {
     Using { prior: String },
     /// The earlier builds in use now (`Using`). Answered `InUse`. (Appended LAST.)
     InUseBuilds,
+    /// THE ACCOUNT's PRE-TREE EPOCHS this member keeps (its own group's, not a space's): every MLS epoch below `below`
+    /// with its secret — what the `m/` copies of the tree's generations are sealed and opened with (K8.6 6c: the
+    /// account's last MLS epoch from what is KEPT, no MLS code). Home only. Answered `EpochSecrets`. (Appended LAST.)
+    AccountEpochSecrets { below: u64 },
 }
 
 /// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
@@ -1275,6 +1279,14 @@ pub fn epochs_below<H: Host>(h: &H, m: &[u8; KEY_LEN], space: [u8; 32], below: u
     kept_epochs(h, m, &space).into_iter().filter(|e| *e < below).filter_map(|e| secret_in(h, m, &space, e).map(|s| (e, s))).collect()
 }
 
+/// THE ACCOUNT's PRE-TREE (MLS) EPOCHS this member keeps, oldest first, each with its secret: the account's own kept
+/// epochs below the first tree generation (`groups::FIRST_GENERATION`, 2^24 — every generation is at or above it,
+/// every MLS epoch below). The LAST is what the `m/` copies are sealed with (page and node, one source).
+pub const FIRST_GENERATION: u64 = 1 << 24;
+pub fn account_mls_epochs<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Vec<(u64, [u8; 32])> {
+    kept_epochs(h, m, &None).into_iter().filter(|e| *e < FIRST_GENERATION).filter_map(|e| secret_in(h, m, &None, e).map(|s| (e, s))).collect()
+}
+
 fn secret_in<H: Host>(h: &H, m: &[u8; KEY_LEN], space: &Option<[u8; 32]>, epoch: u64) -> Option<[u8; 32]> {
     h.get_secret(&[in_space(EPOCH, m, space), epoch.to_be_bytes().to_vec()].concat()).and_then(|b| b.try_into().ok())
 }
@@ -1912,6 +1924,13 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
                 return Refused(Why::NotSaved);
             }
             upkeep_status(h, Some(&m))
+        }
+        Request::AccountEpochSecrets { below } => {
+            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
+            if a.home != app {
+                return Refused(Why::NotHome);
+            }
+            EpochSecrets { epochs: account_mls_epochs(h, &a.public()).into_iter().filter(|(e, _)| *e < below).collect() }
         }
         Request::EpochSecrets { space, below } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };

@@ -1192,6 +1192,10 @@ mod js {
         pub fn frames_epoch_secrets(&mut self, space: &[u8], below: f64) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::EpochSecrets { space: b32(space)?, below: below as u64 })
         }
+        /// The ACCOUNT's pre-tree (MLS) epochs kept, below `below` (`AccountEpochSecrets`): the `m/` copies' keys.
+        pub fn frames_account_epoch_secrets(&mut self, below: f64) -> Result<js_sys::Array, JsValue> {
+            self.ask(Request::AccountEpochSecrets { below: below as u64 })
+        }
         pub fn frames_epoch_keep(
             &mut self,
             epoch: f64,
@@ -1775,6 +1779,18 @@ mod js {
             let Some(st) = self.0.got(&dev) else { return Ok(js_sys::Array::new()) };
             let creds = craftworks_devices_contract::decode(st).ok_or_else(|| err("the account's devices do not read".into()))?;
             Ok(account::device_members_ever(&did, &log, &creds).iter().map(|n| JsValue::from(hex(n))).collect())
+        }
+        /// THE MLS BRIDGE OPEN (`account::mls_bridge_open`, the node's rule): every device the account ever credentialed
+        /// is current — false while its key log or devices are not held here.
+        pub fn account_mls_bridge_open(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8]) -> Result<bool, JsValue> {
+            let did = b32(did)?;
+            let lid = account::idlog_put(idlog_code, &did, None).id_bytes;
+            let Some(lst) = self.0.got(&lid) else { return Ok(false) };
+            let log = craftworks_idlog_contract::read(&did, lst).ok_or_else(|| err("the account's key log does not read".into()))?;
+            let dev = account::devices_put(devices_code, idlog_code, &did, &[]).id_bytes;
+            let Some(st) = self.0.got(&dev) else { return Ok(false) };
+            let creds = craftworks_devices_contract::decode(st).ok_or_else(|| err("the account's devices do not read".into()))?;
+            Ok(account::mls_bridge_open(&did, &log, &creds))
         }
         /// A GENERATION's ESCROW (K8.5): its secret sealed to the account's encryption key (its key log's head) — any
         /// device seals it, only the words open it (`escrow_open`). `eph`: 32 fresh random bytes, the page's.
@@ -2570,10 +2586,14 @@ mod js {
     pub fn file_salt_parse(v: &str) -> Option<String> {
         craftworks_rules::rekey::parse_salt(v).map(|(s, n, removals)| json!({ "s": hex(&s), "n": n, "removals": removals }).to_string())
     }
-    /// THE ACCOUNT's SEALING KEY for a rotated data seed (`rules::members::data_seal_key`, the node's too): 32 bytes.
+    /// THE ACCOUNT's SEALING KEYS (`rules::members::data_seal_key` / `mls_seal_key`, the node's too): 32 bytes.
     #[wasm_bindgen]
     pub fn account_data_seal_key(secret: &[u8]) -> Result<Vec<u8>, JsValue> {
         Ok(craftworks_rules::members::data_seal_key(&b32(secret)?).to_vec())
+    }
+    #[wasm_bindgen]
+    pub fn account_mls_seal_key(secret: &[u8]) -> Result<Vec<u8>, JsValue> {
+        Ok(craftworks_rules::members::mls_seal_key(&b32(secret)?).to_vec())
     }
     /// THE NEXT SALT and the ROWS it writes (`rules::rekey::next_salt`, `rotation_rows` — the node's too): `[[key,
     /// value]…]` JSON. `old_kept`: `salt/<n>` is in the table already.

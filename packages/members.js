@@ -642,9 +642,33 @@ export async function start(ctx) {
       }
     };
     const ZERO = new Uint8Array(32);
-    // (A DEVICE FROM BEFORE THE TREE that comes back unplaced reads the tree's generations once the tree places it — a
-    // placed device's reconcile, or the node's: K8.6 6c, no MLS code, so no `m/` copy under the account's last MLS epoch.
-    // The `m/` rows written before stay in the channel, read by nobody; a removal's move drops them.)
+    // A DEVICE FROM BEFORE THE TREE (it holds the account's MLS epochs): each generation is also sealed with a key from the
+    // account's LAST MLS epoch (`m/<n>/<epoch>`: frozen since K8.6 — written by whoever reconciles and holds it), so such a
+    // device that comes back (offline while another made the tree; it has no words) opens the generations made before it
+    // was placed — its leaf reaches only those after. The epoch and its secret: what the identity KEEPS (the highest
+    // below the first generation, `identity::account_mls_epochs`, the node's too) — no MLS code (K8.6 6c).
+    // (The key: `rules::members::mls_seal_key`, the node's too.)
+    const mlsKey = secret => hexOf(glue.account_mls_seal_key(typeof secret === "string" ? bytes(secret) : secret));
+    const mlsEpochs = () => ctx.optional("members: the account's MLS epochs kept", auth.identity.accountEpochSecrets(), () => []);
+
+    const openedM = new Set();
+    async function openMlsSealed(t) {
+      const rows = t.rows().filter(r => r.key.startsWith("m/") && r.value && !openedM.has(r.key));
+      if (!rows.length) return;
+      const kept = new Map((await mlsEpochs()).map(([e, s]) => [Number(e), s]));
+      let n = 0;
+      for (const r of rows) {
+        const [, num, e] = r.key.split("/");
+        const secret = kept.get(Number(e));
+        if (!secret) continue;
+        const plain = glue.bag_open(mlsKey(secret), bytes(r.value));
+        if (!plain) continue;
+        await auth.identity.epochHold(Number(num), plain);
+        openedM.add(r.key);
+        n += 1;
+      }
+      if (n) (ctx.log("account keys", { what: `${n} generation(s) of the account's tree opened with its MLS epoch` }), dispatchEvent(new CustomEvent("craftworks:keys")));
+    }
     const sub = {
       me: meA,
       // The channel's operations, as the routine reads a feed (`o/` taken off their keys).
@@ -655,6 +679,7 @@ export async function start(ctx) {
       check: async () => {
         const t = await ch();
         await t.settled;
+        await openMlsSealed(t);
         const m = await meA();
         // THIS DEVICE's LEAF, signed by its member (`d/<member>`): what an add encrypts to.
         if (!t.rows().some(r => r.key === `d/${m.id}` && r.value)) {
@@ -686,18 +711,32 @@ export async function start(ctx) {
           // (Whom to take out: a device that wrote its leaf here and is no longer current.)
           outs: Object.fromEntries([...leaves.keys()].filter(id => !current.includes(id)).map(id => [id, ZERO])),
           whole: () => !!devices && current.length > 0,
+          // THE MLS BRIDGE OPEN (`account::mls_bridge_open` — the node's rule itself, through the core): every device ever
+          // credentialed current; one out holds the MLS secret, and no `m/` is written.
+          bridge: !!devices && node.core.account_mls_bridge_open(devicesCode, idlogCode, didB),
           owner: null,
         };
       },
       // EACH GENERATION ESCROWED (`g/<n>`: sealed to the account's encryption key — any device seals it, only the
       // words open it); the FIRST one held here: this device's own tables resealed with it, once.
-      kept: async gens => {
+      // (`c`: our check, as read for this reconcile — the MLS bridge open from ITS devices: `bridge`.)
+      kept: async (gens, c = null) => {
         const t = await ch();
         await t.settled;
         for (const [num, secret] of gens) {
           if (t.rows().some(r => r.key === `g/${num}` && r.value)) continue;
           const blob = node.core.account_escrow(idlogCode, didB, secret, crypto.getRandomValues(new Uint8Array(32)));
           await t.put(`g/${num}`, hexOf(blob));
+        }
+        // (`m/`: only while the MLS bridge is open — no device ever credentialed out: `account::mls_bridge_open` — under
+        // the LAST MLS epoch the identity keeps.)
+        const last = c?.bridge ? (await mlsEpochs()).at(-1) : null;
+        if (last) {
+          const [epoch, secret] = [Number(last[0]), last[1]];
+          for (const [num, gen] of gens) {
+            if (t.rows().some(r => r.key === `m/${num}/${epoch}` && r.value)) continue;
+            await t.put(`m/${num}/${epoch}`, hexOf(glue.bag_seal(mlsKey(secret), epoch, gen, crypto.getRandomValues(new Uint8Array(12)))));
+          }
         }
         const st = await storage.table("beekem");
         if (!st.rows().some(r => r.key === "resealed/account" && r.value)) {
@@ -739,7 +778,8 @@ export async function start(ctx) {
         } else if (k.startsWith("e/") || k === "info" || k === "start") out.push([k, v]);
       }
       for (const [n, secret] of held) out.push([`g/${n}`, hexOf(node.core.account_escrow(idlogCode, didB, secret, crypto.getRandomValues(new Uint8Array(32))))]);
-      // (No `m/`: no MLS code makes one since K8.6 6c.)
+      // (No `m/`: a channel moves after a removal, and after one the MLS bridge is closed for good —
+      // `account::mls_bridge_open`.)
       out.push(await sealRow(seq, seed));
       return out;
     };

@@ -1207,6 +1207,21 @@ fn a_saved_mls_state_gives_its_credential_unless_removed() {
     assert_eq!(mls_credential(b"not a state"), None);
 }
 
+/// THE ACCOUNT's PRE-TREE EPOCHS KEPT (`AccountEpochSecrets`, K8.6 6c — what `m/` is sealed and opened with): its MLS
+/// epochs, oldest first, never a generation (2^24 and above) nor a space's; to the home site only.
+#[test]
+fn the_accounts_kept_mls_epochs_are_given_to_its_home_alone() {
+    let mut m = provisioned(APP);
+    let me = public(ALICE);
+    assert!(keep_epoch(&mut m, &me, None, 3, &[3; 32]) && keep_epoch(&mut m, &me, None, 1, &[1; 32]));
+    assert!(keep_epoch(&mut m, &me, None, FIRST_GENERATION + 5, &[9; 32]), "a generation of the tree");
+    assert!(keep_epoch(&mut m, &me, Some([0x5A; 32]), 2, &[2; 32]), "a space's epoch");
+    assert_eq!(serve(&mut m, Request::AccountEpochSecrets { below: u64::MAX }, APP), Answer::EpochSecrets { epochs: vec![(1, [1; 32]), (3, [3; 32])] });
+    assert_eq!(serve(&mut m, Request::AccountEpochSecrets { below: 3 }, APP), Answer::EpochSecrets { epochs: vec![(1, [1; 32])] }, "below");
+    assert_eq!(account_mls_epochs(&m, &me).last(), Some(&(3, [3; 32])), "the node's the same: the last is 3");
+    assert!(matches!(serve(&mut m, Request::AccountEpochSecrets { below: u64::MAX }, OTHER), Answer::Refused(_)), "another site: no epochs");
+}
+
 /// 10-29, live v452: the owner's MLS-era device unlocked on a new build, and a seed was MINTED (`DeviceMember` with the
 /// page's fresh bytes) before the hand-over carried its MLS state — the device's credential names its MLS signer's key,
 /// so the minted seed was never placed and every account write was refused. The signer's seed, once held, is the one.

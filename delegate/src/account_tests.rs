@@ -18,6 +18,9 @@ const IDLOG: &[u8] = b"the key log contract's code";
 const DEVICES: &[u8] = b"the devices contract's code";
 const PIECE: &[u8] = b"the piece contract's code";
 const SEED: [u8; 32] = [0x31; 32];
+/// The account's MLS epochs this node's identity keeps (K8.6: frozen — no MLS code reads or moves them).
+const MLS_EARLIER: (u64, [u8; 32]) = (2, [0x2E; 32]);
+const MLS_LAST: (u64, [u8; 32]) = (3, [0x3E; 32]);
 use crate::testhost::Map as Secrets;
 
 fn id(code: &[u8], params: &[u8]) -> [u8; 32] {
@@ -112,6 +115,9 @@ fn world(b_current: bool) -> World {
     assert_eq!(a_seed, [0xA5; 32], "the signer read from the saved state");
     let a = Member::of(&a_seed);
     let b = Member::of(&[0xB2; 32]);
+    // ITS PRE-TREE EPOCHS, as the identity keeps them (an MLS-era account): the LAST is what `m/` is sealed with.
+    assert!(identity::keep_epoch(&mut h, &member, None, MLS_EARLIER.0, &MLS_EARLIER.1));
+    assert!(identity::keep_epoch(&mut h, &member, None, MLS_LAST.0, &MLS_LAST.1));
     // Upkeep's codes, its randomness, its clock.
     for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, PIECE)] {
         h.set_secret(k, v);
@@ -166,9 +172,10 @@ fn run(w: &mut World) -> Vec<Io> {
 }
 
 /// THE NODE ADDS A CURRENT DEVICE: A's node, its page away, adds B (B's leaf signed, B current) with one key change;
-/// the new generation escrowed to the words (`g/`) — never MLS-sealed (`m/`: no MLS code since K8.6 6c, though this
-/// node holds the account's MLS state); the generations kept as the account's epochs. B, from the channel alone, is
-/// placed. Run again: nothing more is written.
+/// the new generation escrowed to the words (`g/`) and for the account's LAST MLS epoch the identity keeps (`m/`:
+/// K8.6 6c — no MLS code); the generations kept as the account's epochs. B, from the channel alone, is placed; a
+/// device from before the tree holding ONLY that kept MLS epoch opens every generation from its `m/`. Run again:
+/// nothing more is written.
 #[test]
 fn the_node_adds_a_current_device_to_the_accounts_tree() {
     let mut w = world(true);
@@ -182,11 +189,17 @@ fn the_node_adds_a_current_device_to_the_accounts_tree() {
     let check = craftworks_groups::AccountCheck { current: vec![w.a.id.0.to_bytes(), w.b.id.0.to_bytes()], ever: vec![], writers: vec![w.a.id.0.to_bytes()], leaves: [(w.a.id.0.to_bytes(), w.a.leaf_key().to_bytes()), (w.b.id.0.to_bytes(), w.b.leaf_key().to_bytes())].into_iter().collect() };
     gb.merge_all(&ops, &check);
     assert!(gb.placed(), "B placed by the node");
-    // Every generation escrowed (`g/`), none MLS-sealed (`m/`), and kept here as the account's epoch.
-    assert!(!rows.keys().any(|r| r.starts_with("m/")), "no MLS-sealed generation: {:?}", rows.keys().filter(|r| r.starts_with("m/")).collect::<Vec<_>>());
+    // Every generation escrowed (`g/`), MLS-sealed under the LAST kept MLS epoch (`m/<n>/3` — not the earlier one), and
+    // kept here as the account's epoch. A reader with ONLY that epoch's secret opens each (the page's `openMlsSealed`).
+    assert!(!rows.keys().any(|r| r.starts_with("m/") && !r.ends_with(&format!("/{}", MLS_LAST.0))), "only the last MLS epoch: {:?}", rows.keys().filter(|r| r.starts_with("m/")).collect::<Vec<_>>());
     let gens = gb.generations();
+    assert!(!gens.is_empty());
+    let key = craftworks_rules::members::mls_seal_key(&MLS_LAST.1);
     for (n, k) in &gens {
         assert!(rows.contains_key(&format!("g/{n}")), "g/{n} escrowed");
+        let m = identity::unhex(rows.get(&format!("m/{n}/{}", MLS_LAST.0)).unwrap_or_else(|| panic!("m/{n} sealed for the last MLS epoch"))).unwrap();
+        assert_eq!(identity::bag_open(&key, &m), Some(k.to_vec()), "m/{n} opens with the kept MLS epoch alone");
+        assert_eq!(identity::bag_open(&craftworks_rules::members::mls_seal_key(&MLS_EARLIER.1), &m), None, "control: not with another epoch");
         assert_eq!(identity::account_epoch_secret(&w.h, &w.member, *n), Some(*k), "generation {n} kept as the account's epoch");
     }
     // (The escrow opens with the words.)
@@ -199,8 +212,9 @@ fn the_node_adds_a_current_device_to_the_accounts_tree() {
     let _ = &w.root;
 }
 
-/// A DEVICE OUT (10-28 review: through `m/` a removed device opened the generation after its removal): no `m/`
-/// written; the words' escrows (`g/`) still.
+/// THE MLS BRIDGE CLOSED once a device ever credentialed is out (10-28 review: through `m/` a removed device opened the
+/// generation after its removal): no `m/` written though the MLS epoch is kept; the words' escrows (`g/`) still.
+/// CONTROL: the test above — no device out, `m/` written.
 #[test]
 fn the_node_writes_no_mls_bridge_once_a_device_is_out() {
     let mut w = world(true);
@@ -214,6 +228,7 @@ fn the_node_writes_no_mls_bridge_once_a_device_is_out() {
     let mut creds = craftworks_account::reissue(&w.did, &rotated, &[0x77; 16], &before).expect("credentialed again");
     creds.extend(before);
     creds.push(identity::credential(&w.did, &[0xC1; 32], &[0xC2; 32], &owner));
+    assert!(!craftworks_account::mls_bridge_open(&w.did, &rotated, &creds), "C out: the bridge closed");
     w.net.st.insert(id(DEVICES, &craftworks_devices_contract::params(&w.did, &contract_keys::code_hash(IDLOG))), craftworks_devices_contract::encode(&creds));
     run(&mut w);
     let rows = channel_rows(&w);
@@ -350,4 +365,11 @@ fn an_account_round_runs_on_a_change_to_its_contracts() {
     assert!(account_round::woke(&mut w.h).is_empty(), "a change to a contract it never read: the next wake-up begins nothing");
     assert!(account_round::notified(&mut w.h, &read[0]).is_empty(), "a change is MARKED, never run in the notification (the duty budget)");
     assert!(!account_round::woke(&mut w.h).is_empty(), "a change to a contract it read: the next wake-up begins it");
+}
+
+/// ONE BOUNDARY between an MLS epoch and a tree generation: the identity's (which picks the account's MLS epochs for
+/// `m/`) is the groups' own.
+#[test]
+fn the_mls_epochs_end_where_the_generations_begin() {
+    assert_eq!(identity::FIRST_GENERATION, craftworks_groups::FIRST_GENERATION);
 }
