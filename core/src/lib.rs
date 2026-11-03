@@ -1995,31 +1995,6 @@ mod js {
                 .collect())
         }
 
-        /// ONE ITEM SENT INTO A BAG AS AN UPDATE (FOUNDATION §3 R7, "a sender's item travels the update tree"): its delta
-        /// — the bag's encoding of that one item — so it reaches the bag's host and its subscribers. (11-03, k68 x3: a
-        /// PUT of an item into an inbox another node hosted was accepted where it was sent and never reached the host.)
-        /// The node refuses it where it holds no copy: the caller then PUTs (`bag_add`).
-        pub fn bag_update(
-            &mut self,
-            bag_code: &[u8],
-            address: &[u8],
-            payload: &[u8],
-        ) -> Result<js_sys::Array, JsValue> {
-            let delta = craftworks_bag_contract::encode(address, &[craftworks_bag_contract::grind(address, payload)]);
-            let (_, c, _) = wire::puts::contract(bag_code, address, &[]);
-            let id: [u8; 32] = c
-                .key()
-                .id()
-                .as_bytes()
-                .try_into()
-                .map_err(|_| err("a contract id is 32 bytes".into()))?;
-            let s = self.0.stream();
-            let f = wire::frame_update_delta(c.key(), delta, s).map_err(err)?;
-            Ok([JsValue::from(hex(&id)), JsValue::from(frames(f))]
-                .into_iter()
-                .collect())
-        }
-
         /// The bag at `address`'s contract id (hex): to GET it.
         pub fn bag_id(bag_code: &[u8], address: &[u8]) -> Result<String, JsValue> {
             let (_, c, _) = wire::puts::contract(bag_code, address, &[]);

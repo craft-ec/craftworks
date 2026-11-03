@@ -67,22 +67,6 @@ const HELD_BLOCKS: &[u8] = b"door/blocks";
 const SPENT: &[u8] = b"door/spent";
 const GONE: &[u8] = b"door/gone";
 
-/// What the door knows of a contract's copy: read here (the node holds it — an UPDATE reaches it), read NOT THERE (no
-/// copy reachable: a PUT makes it), or not read (yet).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Copy {
-    Held,
-    Gone,
-    Unknown,
-}
-pub fn copy_of<H: Host>(h: &H, id: &[u8; 32]) -> Copy {
-    match entry(h, id).map(|e| e.s) {
-        Some(S::Held) => Copy::Held,
-        Some(S::Gone { .. }) => Copy::Gone,
-        _ => Copy::Unknown,
-    }
-}
-
 fn key(p: &[u8], id: &[u8; 32]) -> Vec<u8> {
     [p, &id[..]].concat()
 }

@@ -299,17 +299,19 @@ correlated request/response (an answer moves only the step that asked for it).
   step's reading from the door's copies so a round's state is not rewritten per answer — it re-parses every earlier
   answer on each one, and it waits on a `spend` measure under load showing the per-answer round write still a large
   share of the budget (with 0 skipped, none shows it).
-  AN ITEM TRAVELS THE UPDATE TREE (one rule, page `index.drop` and node `history_round`): a sender holding a copy of
-  the recipient's bag (an inbox, a request bag — or once it has read it) sends its item as an UPDATE, whose delta
-  reaches the bag's host and its subscribers; a PUT only where no copy is reachable (the node refuses the UPDATE, or
-  the bag is read NOT THERE) or the bag is being made. Measured 11-03 (k68 x3): a PUT of an answer into an inbox
-  another node HOSTED was accepted where it was sent and never forwarded to the host (fx `PUT 2de64592 ok`; fz, the
-  host, kept serving its own copy without it; no change reached it) — 2 of 6 runs. THE SENDER NEVER CHECKS ITS OWN
-  COPY: its node serves the copy it wrote into, which holds the item already — the check would pass falsely.
+  ONE WRITE RULE FOR AN ITEM INTO A BAG, page `index.drop` and node `history_round`: a PUT of the bag's item. A WRITE
+  ACCEPTED WHERE IT WAS SENT IS NOT DELIVERED FOR SURE, PUT or UPDATE — measured 11-03 (k68): a PUT of an answer into
+  an inbox another node HOSTED was accepted where it was sent and never forwarded to the host in 2 of 6 runs (v2, x3:
+  fx `PUT 2de64592 ok`; fz, the host, kept serving its own copy without it; no change reached it); sent UPDATE-first
+  instead (build 1878), 1 of 2 runs failed — an invite's descriptor acknowledged as an UPDATE never reached the copy
+  the joiner read, on a path the PUT had never failed — and an UPDATE went unanswered 60 s before its PUT. So no
+  second path: delivery is the ASKER's. THE SENDER NEVER CHECKS ITS OWN COPY: its node serves the copy it wrote into,
+  which holds the item already — the check would pass falsely.
   AN ASK NOT ANSWERED IS ASKED AGAIN (the ASKER retries — the side that reads the host's copy; every ask/answer kind
   the same, a history ask first): while it is not answered, after 15 s, 30 s, 60 s, then every 120 s, at most six
   times — each a NEW ask (`at`), which each answerer answers once (`history:<space>|<from>|<below>|<at>`), so a
   re-ask gets a new answer. Not a clock on everything: only while an ask of this page is unanswered, and bounded.
+  (k68 y1, 11-03: C's page asked again once and B's twice; the run passed.)
   FOLLOWED BY INTENT (as the page's, §2): a member is FOLLOWED while their page has used this node recently (its
   session's handover within `door::ACTIVE`, 30 days), the `FOLLOWED_MAX` (16) most recent — 16 subscriptions each of 256; a dormant member's contracts are not followed and
   cost nothing — their page's return (prompted, outside the budget) takes them up again.
@@ -747,8 +749,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    (`history-kept:<space>|<from>|<at>`), said `history-received` — the page's `absorb` reads its keys again
    (`craftworks:keys`). AN ASK IS ANSWERED ONCE PER ASK (`history:<space>|<from>|<below>|<at>`): the asker ASKS
    AGAIN while it is not answered (R7, "an ask not answered is asked again"), each with a new `at`, and each re-ask is
-   answered again by whoever holds the history; the answer travels the UPDATE tree into the asker's inbox (R7, "an item
-   travels the update tree"). Measured 11-03 (k68 x3, traced — each inbox item the node reads, opened or not and with
+   answered again by whoever holds the history, by a PUT into the asker's inbox (R7, "one write rule for an item into
+   a bag"). Measured 11-03 (k68 x3, traced — each inbox item the node reads, opened or not and with
    which key; each answer's epochs and the key it is sealed to; each epoch kept): fx handed C every epoch C's tables
    lack (22519804 61522936 99585704 105099502), sealed to C's inbox key 64acb761 — `PUT 2de64592 ok` at 08:37:14; fz,
    which HOSTS C's inbox (made there 08:36:31), GOT it 46 s later at 853 B (C's own three asks, no answer) from its

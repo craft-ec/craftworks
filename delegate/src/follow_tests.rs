@@ -579,16 +579,16 @@ fn k68_a_fresh_node_judges_an_add_whose_member_dropped_its_card() {
 }
 
 /// THE NODE ANSWERS A HISTORY ASK (FOUNDATION "Members and keys" (f), R7, `history_round` — k68 live: the newcomer's
-/// ask went unanswered with the answering member's page closed; x3: a PUT of the answer into an inbox another node
-/// hosted never reached the host): the account's inbox holds C's ask; the node keeps it once; the space's round
-/// answers it — C a member now, every epoch held, sealed to C's inbox key — as an UPDATE of C's inbox once this node
-/// holds a copy (read first while it does not), and never again; a RE-ASK (a new `at`) answered again. D's ask (not
-/// on the list) is not answered. An inbox read NOT THERE is made by a PUT.
+/// ask went unanswered with the answering member's page closed; x3: an answer accepted where it was sent never reached
+/// the asker): the account's inbox holds C's ask; the node keeps it once; the space's round answers it — C a member
+/// now, every epoch held, sealed to C's inbox key — as a PUT of C's inbox bag's item (the one write rule, the page's
+/// `index.drop` the same), and never again; a RE-ASK (a new `at`: C not answered as it sees it) answered again. D's
+/// ask (not on the list) is not answered.
 #[test]
-fn the_node_answers_a_members_history_ask_once_a_ask_through_the_update_tree() {
+fn the_node_answers_a_members_history_ask_once_per_ask() {
     let w0 = world(&[], &[]);
     let mut w = w0;
-    let (c, d, e) = (person(0x71), person(0x72), person(0x73));
+    let (c, d) = (person(0x71), person(0x72));
     let bag = contract_keys::code_hash(BAG);
     let mine = identity::inbox_address(&w.owner.did);
     let ask = |p: &Person, below: u64, at: u64| {
@@ -600,20 +600,14 @@ fn the_node_answers_a_members_history_ask_once_a_ask_through_the_update_tree() {
     let inbox_id = upkeep::id_of(&bag, &mine);
     assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "the asks kept");
     assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "kept once");
-    let keys = vec![(c.id(), identity::inbox_public(&c.data)), (d.id(), identity::inbox_public(&d.data)), (e.id(), identity::inbox_public(&e.data))];
-    let listed = |x: &str| x == c.id() || x == e.id();
+    let keys = vec![(c.id(), identity::inbox_public(&c.data)), (d.id(), identity::inbox_public(&d.data))];
+    let listed = |x: &str| x == c.id();
     let to = identity::inbox_address(&c.did);
-    let c_inbox = upkeep::id_of(&bag, &to);
-    // (C's inbox not read here yet: read first — the ask kept.)
-    let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW);
-    assert_eq!(io, vec![Io::Get { id: c_inbox, subscribe: true }], "C's inbox read first (followed: it changes): {io:?}");
-    let (_, _) = crate::door::issue(&mut w.h, io);
-    crate::door::got(&mut w.h, &c_inbox, Some(&craftworks_bag_contract::encode(&to, &[])));
     let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW);
     assert_eq!(io.len(), 1, "C answered, D not: {io:?}");
-    let Io::Update { id, delta } = &io[0] else { panic!("an UPDATE of C's inbox: {:?}", io[0]) };
-    assert_eq!(*id, c_inbox, "C's inbox");
-    let items = craftworks_bag_contract::read(&to, delta).expect("a bag delta");
+    let Io::Put { code: upkeep::Code::Bag, params, state: put } = &io[0] else { panic!("a PUT into C's inbox: {:?}", io[0]) };
+    assert_eq!(params.as_slice(), to.as_slice(), "into C's inbox");
+    let items = craftworks_bag_contract::read(&to, put).expect("a bag state");
     let opened = identity::open_with(&identity::inbox_seed(&c.data), craftworks_bag_contract::payload(&items[0])).expect("sealed to C");
     let v: serde_json::Value = serde_json::from_slice(&opened).unwrap();
     assert_eq!(v["kind"], "history");
@@ -626,17 +620,8 @@ fn the_node_answers_a_members_history_ask_once_a_ask_through_the_update_tree() {
     let again = craftworks_bag_contract::encode(&mine, &[ask(&c, 5, 2)]);
     assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &again), "the re-ask kept");
     let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW);
-    assert!(matches!(io.as_slice(), [Io::Update { id, .. }] if *id == c_inbox), "the re-ask answered again: {io:?}");
-    // AN INBOX NOT THERE YET (E's — an asker makes its inbox before it asks): read again, the ask kept; never a PUT
-    // into a bag another node may host.
-    let e_to = identity::inbox_address(&e.did);
-    let e_inbox = upkeep::id_of(&bag, &e_to);
-    assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &craftworks_bag_contract::encode(&mine, &[ask(&e, 5, 1)])), "E's ask kept");
-    let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW);
-    let (_, _) = crate::door::issue(&mut w.h, io);
-    crate::door::got(&mut w.h, &e_inbox, None);
-    let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW);
-    assert_eq!(io, vec![Io::Get { id: e_inbox, subscribe: true }], "E's inbox read again: {io:?}");
+    assert!(matches!(io.as_slice(), [Io::Put { params, .. }] if params.as_slice() == to.as_slice()), "the re-ask answered again: {io:?}");
+    assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW).is_empty(), "the re-ask answered once");
 }
 
 /// A HISTORY ANSWER TO THIS ACCOUNT kept by its node (FOUNDATION (f), R7 — k68 live: the answer sat in the inbox, the

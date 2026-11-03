@@ -138,7 +138,6 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: 
     if !p.iter().any(|(s, ..)| *s == sp) {
         return Vec::new();
     }
-    let Some(bag) = crate::rekey_round::Held::of(h).map(|c| c.bag) else { return Vec::new() };
     let Some((did, _)) = identity::upkeep_account(h, member) else { return Vec::new() };
     let me = craftworks_account::did(&did);
     let mut keep: Pending = Vec::new();
@@ -177,30 +176,16 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: 
             keep.push((s, from, below, at));
             continue;
         };
-        // THE ITEM TRAVELS THE UPDATE TREE (R7, the page's `index.drop` the same): an UPDATE of the asker's inbox when
-        // this node holds a copy — its delta reaches the inbox's host and its subscribers; NOT READ yet, read first
-        // (the ask kept: answered once it is); read NOT THERE, a PUT makes it. (11-03, k68 x3: a PUT of the answer into
-        // an inbox another node hosted was accepted here and never reached the host — the asker never saw it.)
-        let address = identity::inbox_address(&to);
-        let inbox = id_of(&bag, &address);
-        let copy = crate::door::copy_of(h, &inbox);
-        if copy == crate::door::Copy::Unknown {
-            io.push(Io::Get { id: inbox, subscribe: true });
-            keep.push((s, from, below, at));
-            // (The next wake-up's pass answers it, the copy read by then.)
-            io.extend(crate::upkeep::notified(h));
-            continue;
-        }
         let Some(eph) = identity::upkeep_random(h) else {
             keep.push((s, from, below, at));
             continue;
         };
         let sealed = identity::seal_to(&key, answer.to_string().as_bytes(), eph);
-        let item = craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]);
-        io.push(match copy {
-            crate::door::Copy::Held => Io::Update { id: inbox, delta: item },
-            _ => Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: item },
-        });
+        // (ONE WRITE RULE, page `index.drop` and node: a PUT of the bag's item. Neither a PUT accepted nor an UPDATE
+        // acknowledged where it was sent is delivered for sure — 11-03, measured, R7 — so delivery is the ASKER's: it
+        // asks again while it is not answered, and each re-ask is answered again.)
+        let address = identity::inbox_address(&to);
+        io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
         set_done(h, member, craftworks_rules::history::done_key(&a));
         let handed: Vec<String> = answer["epochs"].as_array().map(|e| e.iter().filter_map(|x| x[0].as_u64()).map(|x| x.to_string()).collect()).unwrap_or_default();
         identity::upkeep_trace(h, &[format!("history [{}]: {} epoch(s) [{}] of {} handed to {} (bound {below}), sealed to its inbox key {}", &sp[..12], handed.len(), handed.join(" "), &sp[..12], from.get(12..20).unwrap_or(&from), &identity::hex(&key)[..8])]);
