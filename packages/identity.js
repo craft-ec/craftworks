@@ -8,11 +8,34 @@
 export async function start(ctx) {
   // No space named: the account's own group.
   const NONE = new Uint8Array(0);
+  // AT MOST 4 ASKS IN FLIGHT PER DELEGATE BUILD, the rest waiting here in order: freenet holds 8 pending requests for a
+  // delegate busy with network work and REFUSES the rest ("pending queue full while parked") — 11-03, the owner's first
+  // v455 login (a new identity build: the handover, the sweep, every space's keys held again) sent hundreds at once,
+  // 72 were refused, the page did not load. Waiting here, nothing is refused.
+  const LANE_LIMIT = 4;
+  const lanes = new Map(); // delegate key → { n, q }
+  const laneAsk = (key, ...args) => {
+    const l = lanes.get(key) ?? (lanes.set(key, { n: 0, q: [] }), lanes.get(key));
+    return new Promise((res, rej) => {
+      const run = () => {
+        l.n += 1;
+        Promise.resolve()
+          .then(() => ask(...args))
+          .then(res, rej)
+          .finally(() => {
+            l.n -= 1;
+            l.q.shift()?.();
+          });
+      };
+      if (l.n < LANE_LIMIT) run();
+      else l.q.push(run);
+    });
+  };
   // Ask an EARLIER build (`<key>:<code hash>`) one of the handover questions: its answer, or null (a build from before
   // the question answers nothing readable; a node that never ran it answers nothing at all).
   async function askPrior(prior, [id, frames], what) {
     const key = prior.split(":")[0];
-    const said = await ctx.optional("identity: ask", ask(
+    const said = await ctx.optional("identity: ask", laneAsk(key,
       frames,
       s => (s.kind === "identity" && s.answers.some(a => a.id === id || a.id === 0)) || (s.kind === "delegate-missing" && String(s.delegate).includes(key)),
       `asking an earlier identity build for ${what}`,
@@ -46,7 +69,7 @@ export async function start(ctx) {
     if (!code) return { said: "its code is not in this release" };
     // (Matched by ITS key: every frame from the node meets every waiter, and an unregister is answered the same way.)
     const key = prior.split(":")[0];
-    const reg = await ctx.optional("identity: register an earlier build", ask(core.frames_register_prior(prior, code), s => s.kind === "registered" && s.delegate === key, "registering an earlier identity build", 180000), () => ({ kind: "silent" }));
+    const reg = await ctx.optional("identity: register an earlier build", laneAsk(key, core.frames_register_prior(prior, code), s => s.kind === "registered" && s.delegate === key, "registering an earlier identity build", 180000), () => ({ kind: "silent" }));
     ctx.log("identity: earlier build", { what: `${prior.slice(0, 12)}… registered again: ${reg.kind} after ${((performance.now() - t) / 1000).toFixed(1)} s` });
     return reg.kind === "registered" ? { registered: true } : { said: reg.said ?? reg.kind };
   }
@@ -59,11 +82,11 @@ export async function start(ctx) {
   const t0 = performance.now();
   const secs = () => `${((performance.now() - t0) / 1000).toFixed(1)} s`;
   ctx.log("identity", { what: `asking the node whether it holds this build (${core.identity_key().slice(0, 16)}…)` });
-  const held = await ctx.optional("identity: does the node hold this build", ask(core.frames_who(), s => s.kind === "identity" || s.kind === "delegate-missing", "asking whether the node holds this identity build", 10000), () => null);
+  const held = await ctx.optional("identity: does the node hold this build", laneAsk("this", core.frames_who(), s => s.kind === "identity" || s.kind === "delegate-missing", "asking whether the node holds this identity build", 10000), () => null);
   ctx.log("identity", { what: held ? `the node answered "${held.kind}" after ${secs()}` : `no answer in 10 s (${secs()}): registering` });
   if (held?.kind !== "identity") {
     const r0 = performance.now();
-    const reg = await ask(core.frames_register_identity(), s => s.kind === "registered" || s.kind === "refused", "registering the identity delegate", 180000);
+    const reg = await laneAsk("this", core.frames_register_identity(), s => s.kind === "registered" || s.kind === "refused", "registering the identity delegate", 180000);
     ctx.log("identity", { what: `registering answered "${reg.kind}" after ${((performance.now() - r0) / 1000).toFixed(1)} s` });
     if (reg.kind !== "registered") throw new Error(`the node refused the identity delegate: ${reg.said}`);
   }
@@ -184,7 +207,7 @@ export async function start(ctx) {
   const call = (make, what, ms, { once = false } = {}) =>
     fault.attempt("identity", what, async () => {
       const [id, frames] = typeof make === "function" ? make() : make;
-      const said = await ask(frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
+      const said = await laneAsk("this", frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
       return said.answers.find(a => a.id === id).answer;
     }, { policy: once ? ONCE : AGAIN });
   return {
@@ -363,7 +386,7 @@ export async function start(ctx) {
     // every minute, and all of them share one node-wide wake-up budget — 10-30, fz: 41 builds starved the current
     // one). Its secrets stay on the node's disk. `{ gone }`, or what the node said.
     unregisterPrior: async prior => {
-      const s = await ctx.optional("identity: unregister", ask(
+      const s = await ctx.optional("identity: unregister", laneAsk(prior.split(":")[0],
         core.frames_unregister_prior(prior),
         // (The node answers an unregister as it answers a registration: an empty delegate response naming the key —
         // measured 10-30 on fw, `Registered(<key>)`. Matched by that key alone: every frame meets every waiter.)
