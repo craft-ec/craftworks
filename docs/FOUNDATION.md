@@ -734,7 +734,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    read it — a page reads its inbox from the copy it holds, and a copy the node fetched fresh is not pushed to it): each
    epoch of a space in its mandate not held yet is held, none held already replaced, once an answer
    (`history-kept:<space>|<from>|<at>`), said `history-received` — the page's `absorb` reads its keys again
-   (`craftworks:keys`).
+   (`craftworks:keys`). OPEN (11-03, k68 x3, traced — each inbox item the node reads, opened or not and with which
+   key; each answer's epochs and the key it is sealed to; each epoch kept): fx handed C every epoch C's tables lack
+   (22519804 61522936 99585704 105099502), sealed to C's inbox key 64acb761 — `PUT 2de64592 ok` at 08:37:14; fz's node
+   GOT that inbox 46 s later at 853 B (C's own three asks, no answer), subscribed, and no change of it came by 08:40:45:
+   the answer never reached the copy C's node and page read. 2 of 6 runs (v2, x3); the other 4 the answer arrived.
    AN ADD CARRIES THE LEAF ITS MEMBER PUBLISHED (10-28): an add names the added member's leaf key, and it is taken only
    if that is the leaf the member PUBLISHED (a space's: its card's, under the data key; the account's: its signed `d/`
    leaf) — unknown, it waits (`Check::leaf_of`, page and node). Before, an add carried any leaf: a listed member could

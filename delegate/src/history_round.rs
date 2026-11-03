@@ -49,7 +49,22 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
     let payloads: Vec<Vec<u8>> = items.iter().map(|i| craftworks_bag_contract::payload(i).to_vec()).collect();
     let (mut p, d) = (pending(h, &m), done(h, &m));
     let mut new = false;
-    for opened in identity::inbox_open(h, &m, &payloads).into_iter().flatten() {
+    let opened_all = identity::inbox_open(h, &m, &payloads);
+    // (THE TRACE — 11-03, k68 v2: the node read C's inbox, 572 B, holding a history answer, and kept nothing; nothing said
+    // whether an item opened. Each item: opened, or not — with the keys tried.)
+    let keys = match identity::inbox_keys_tried(h, &m) {
+        Some((k, old)) => format!("inbox key {} (+{old} replaced)", &identity::hex(&k)[..8]),
+        None => "NO data key held here: nothing opens".to_string(),
+    };
+    let mut trace = vec![format!("inbox [{}]: {} item(s) read, {keys}", &identity::hex(&address)[..8], items.len())];
+    for (i, (o, b)) in opened_all.iter().zip(&payloads).enumerate() {
+        trace.push(match o {
+            Some(o) => format!("inbox item {i} ({}B): opened, kind {}", b.len(), serde_json::from_slice::<serde_json::Value>(o).ok().and_then(|v| v["kind"].as_str().map(str::to_string)).unwrap_or("?".into())),
+            None => format!("inbox item {i} ({}B): NOT opened with {keys}", b.len()),
+        });
+    }
+    identity::upkeep_trace(h, &trace);
+    for opened in opened_all.into_iter().flatten() {
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(&opened) else { continue };
         // A HISTORY ANSWER TO THIS ACCOUNT, kept by its node (R7 — the page reads its inbox only from the copy it
         // holds, and a copy the node got fresh is not pushed to it: 11-03, k68 live, the answer sat in the inbox
@@ -75,21 +90,37 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
 /// A history answer in this account's inbox, kept: its space's epochs not held here yet, held for reading — for a space
 /// this account is in (its mandate) — once each answer (`history-kept:<space>|<from>|<at>`, the page's key).
 fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
-    let (Some(sp), Some(epochs)) = (v["space"].as_str().and_then(identity::unhex32), v["epochs"].as_array()) else { return };
+    let (Some(sp), Some(epochs)) = (v["space"].as_str().and_then(identity::unhex32), v["epochs"].as_array()) else {
+        identity::upkeep_trace(h, &["history answer: no space or epochs in it".to_string()]);
+        return;
+    };
     let key = format!("history-kept:{}|{}|{}", identity::hex(sp), v["from"].as_str().unwrap_or(""), v["at"]);
+    let head = format!("history answer [{}] from {} at {}", &identity::hex(sp)[..12], v["from"].as_str().and_then(|f| f.get(12..20)).unwrap_or("?"), v["at"]);
     if done(h, m).contains(&key) {
+        identity::upkeep_trace(h, &[format!("{head}: kept before")]);
         return;
     }
     if !identity::upkeep_mandate(h, m).is_some_and(|(_, spaces)| spaces.iter().any(|x| x.space == sp)) {
+        identity::upkeep_trace(h, &[format!("{head}: its space is NOT in this member's mandate — kept nowhere")]);
         return;
     }
     let mut n = 0;
+    let mut each = Vec::new();
     for e in epochs {
-        let (Some(epoch), Some(secret)) = (e[0].as_u64(), e[1].as_str().and_then(identity::unhex32)) else { continue };
-        if identity::epoch_secret(h, m, sp, epoch).is_none() && identity::hold_epoch(h, m, Some(sp), epoch, &secret) {
+        let (Some(epoch), Some(secret)) = (e[0].as_u64(), e[1].as_str().and_then(identity::unhex32)) else {
+            each.push(format!("{e}: unreadable"));
+            continue;
+        };
+        if identity::epoch_secret(h, m, sp, epoch).is_some() {
+            each.push(format!("{epoch}: held already"));
+        } else if identity::hold_epoch(h, m, Some(sp), epoch, &secret) {
+            each.push(format!("{epoch}: held now"));
             n += 1;
+        } else {
+            each.push(format!("{epoch}: hold REFUSED"));
         }
     }
+    identity::upkeep_trace(h, &[format!("{head}: {} epoch(s) — {}", epochs.len(), each.join(", "))]);
     set_done(h, m, key);
     if n > 0 {
         crate::upkeep::followed(h, m, &sp, "history-received", &format!("{n} epoch(s) of its history kept by the node, handed by {}", v["from"].as_str().and_then(|f| f.get(12..20)).unwrap_or("?")));
@@ -153,7 +184,8 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: 
         let address = identity::inbox_address(&to);
         io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
         set_done(h, member, craftworks_rules::history::done_key(&a));
-        identity::upkeep_trace(h, &[format!("history [{}]: {} epoch(s) of {} handed to {}", &sp[..12], answer["epochs"].as_array().map_or(0, |e| e.len()), &sp[..12], from.get(12..20).unwrap_or(&from))]);
+        let handed: Vec<String> = answer["epochs"].as_array().map(|e| e.iter().filter_map(|x| x[0].as_u64()).map(|x| x.to_string()).collect()).unwrap_or_default();
+        identity::upkeep_trace(h, &[format!("history [{}]: {} epoch(s) [{}] of {} handed to {} (bound {below}), sealed to its inbox key {}", &sp[..12], handed.len(), handed.join(" "), &sp[..12], from.get(12..20).unwrap_or(&from), &identity::hex(&key)[..8])]);
     }
     set_pending(h, member, &keep);
     io

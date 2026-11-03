@@ -226,8 +226,9 @@ mod entry {
         let mut asked = false;
         if identity::upkeep_inbox(c) == Some(id) {
             identity::upkeep_read(c, state.as_ref().map(|s| s.len() as u64).unwrap_or(0));
-            if let (Some(held), Some(st)) = (crate::rekey_round::Held::of(c), state.as_ref()) {
-                asked = crate::history_round::inbox(c, &held.bag, &id, st);
+            match (crate::rekey_round::Held::of(c), state.as_ref()) {
+                (Some(held), Some(st)) => asked = crate::history_round::inbox(c, &held.bag, &id, st),
+                (held, st) => identity::upkeep_trace(c, &[format!("inbox not opened: {}", if held.is_none() { "no contract codes held here" } else if st.is_none() { "not there" } else { "?" })]),
             }
         }
         let now = clock_now(c);

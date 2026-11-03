@@ -1288,6 +1288,13 @@ pub fn inbox_open<H: Host>(h: &H, m: &[u8; KEY_LEN], items: &[Vec<u8>]) -> Vec<O
     let seeds: Vec<[u8; 32]> = std::iter::once(data).chain(old.into_iter().rev()).map(|d| inbox_seed(&d)).collect();
     items.iter().map(|b| seeds.iter().find_map(|s| open_with(s, b))).collect()
 }
+/// (The trace's: the inbox keys `inbox_open` tries for this member — the current one's public key, and how many it
+/// replaced — none where the data key is not held here.)
+pub fn inbox_keys_tried<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Option<([u8; 32], usize)> {
+    let data = member_(h, m).and_then(|x| x.data)?;
+    let old: Vec<[u8; 32]> = h.get_secret(&of(DATA_OLD, m)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    Some((inbox_public(&data), old.len()))
+}
 
 /// THE ACCOUNT's PRE-TREE (MLS) EPOCHS this member keeps, oldest first, each with its secret: the account's own kept
 /// epochs below the first tree generation (`groups::FIRST_GENERATION`, 2^24 — every generation is at or above it,
