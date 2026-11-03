@@ -74,13 +74,15 @@ export async function start(ctx) {
       .filter(Boolean);
   }
 
-  // THE ONE BAG READ: a bag's items as stored (bytes). It waits for the node's ANSWER; a bag the node answers is not there
-  // (nobody made it yet: a month nobody posted in, a space from before its bag) is MADE, empty, by this first reader —
-  // so it is searched for once, ever, and every reader after finds it. Silence makes nothing (a guess is never kept).
+  // THE ONE BAG READ: a bag's items as stored (bytes). It waits for the node's ANSWER. A BAG IS MADE ONLY BY ITS OWNER
+  // (FOUNDATION §3 R7) — the account its inbox (`makeInbox`), the inviter its invite's bag before the code is handed
+  // out (`openRequests`), a thing's owner its pointer bag (`openPointers`) — never by a reader: a bag the node answers
+  // NOT THERE reads empty (`absent: true` — null, for a caller that waits for it and reads again on its backoff).
+  // (11-03, k68 d1, DEBUG: B's first read of the invite's bag found it on no peer, and B's node MADE its own empty copy —
+  // an island the inviter's bag never reached; B's join read it empty. Silence makes nothing either.)
   // `show`: THE ONE RULE OF EVERY READ (a table's too, `storage`): what is held is returned after at most WAIT.hint,
   // and `onChange` fires when the node's answer brings more — for what is only SHOWN (a list on a page). Without it
   // (what DECIDES: whose catalogs to read, a pointer dropped once): the answer, waited for.
-  const madeBags = new Set();
   const changed = [];
   const held = (address, id) => {
     try {
@@ -96,12 +98,12 @@ export async function start(ctx) {
   // that did not answer (a statement, an assignment, a scan cursor): silence is not "nothing there".
   // Through the DOOR (`node.contract`, FOUNDATION §2 R6): read once and followed — every bag, so its copy is never
   // stale; a held bag answers from the copy with no GET (`follow` kept for its callers: every read follows now).
-  async function read(address, what, { show = false, follow = false, strict = false } = {}) {
+  async function read(address, what, { show = false, follow = false, strict = false, absent = false } = {}) {
     const id = Core.bag_id(bagCode, address);
     const full = (async () => {
       const said = await ctx.optional("index: ask", contract(id, what, { frames: () => core.frames_follow(bytes(id))[1], match: x => (x.kind === "got" || x.kind === "get-failed") && x.id === id, ms: WAIT.answer }), () => ({ kind: "silent" }));
       if (said.held || said.kind === "got") return held(address, id);
-      if (said.kind === "get-failed" && !madeBags.has(id)) madeBags.add(id), ctx.optional("index: drop", drop(address, new Uint8Array(0), `making ${what}`), () => madeBags.delete(id));
+      if (said.kind === "get-failed" && absent) return null;
       // (Silence is not "empty": a strict read says it is still arriving — the view's "Still arriving…", R4.)
       if (said.kind === "silent" && strict) throw Object.assign(new Error(`no answer: ${what}`), { kind: "not-yet" });
       return [];
@@ -147,6 +149,12 @@ export async function start(ctx) {
       })
       .filter(Boolean);
   const requests = async code => parse(await read(await codeAddress(code), "an invite's requests"));
+  // (The invite's bag as a JOINER reads it: null while it is NOT THERE — its inviter makes it before handing out the
+  // code; the joiner reads again on its backoff, never makes it.)
+  const invite = async code => {
+    const p = await read(await codeAddress(code), "an invite's bag", { absent: true });
+    return p === null ? null : parse(p);
+  };
 
   // A THING's POINTERS (comments and votes on a post: `posts`): a public bag at an address its ref gives, so anyone who
   // knows the thing finds it. A pointer is plain and unsigned: it says where to look, the reader checks what is there.
@@ -322,5 +330,5 @@ export async function start(ctx) {
     return out;
   }
   const bag = { add: (address, payload, what = "adding to a bag") => drop(address, payload, what), read: (address, what = "reading a bag", opts = {}) => read(address, what, opts), chained, chain };
-  return { bag, onChange: f => changed.push(f), send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), openRequests, openPointers, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, listSpace, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, onChange: f => changed.push(f), send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, listSpace, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }

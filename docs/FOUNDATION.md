@@ -307,6 +307,16 @@ correlated request/response (an answer moves only the step that asked for it).
   the joiner read, on a path the PUT had never failed — and an UPDATE went unanswered 60 s before its PUT. So no
   second path: delivery is the ASKER's. THE SENDER NEVER CHECKS ITS OWN COPY: its node serves the copy it wrote into,
   which holds the item already — the check would pass falsely.
+  A BAG IS MADE ONLY BY ITS OWNER, before its address is handed out — the account its inbox (`makeInbox`, at
+  registration), the inviter its invite's bag (`openRequests`, before the code is shown), a thing's owner its pointer
+  bag (`openPointers`) — NEVER BY A READER: a bag read NOT THERE reads empty, and a reader that waits for it (a joiner
+  its invite's bag) reads again after 15 s, 30 s, 60 s, 120 s, then says so. Measured 11-03 (k68 d1, freenet DEBUG):
+  the inviter's node had no routing candidate ("total_locations=0 candidates=0"), so its PUT of the invite's bag
+  ended there ("no next hop, finalizing at this node", announced to 0 peers); the joiner's node read it NotFound
+  ("after 1 peer attempt") and — `index.read`'s old rule, "a bag answered not there is MADE, empty, by its first
+  reader" — made its OWN empty copy and hosted it: two islands of one contract, joined 88 s later; the join had read
+  the empty one. (x3 and z2's lost history answers were not this: fx and fz held 3 ring connections each throughout
+  — fz's copy of C's inbox was its owner's.)
   AN ASK NOT ANSWERED IS ASKED AGAIN (the ASKER retries — the side that reads the host's copy; every ask/answer kind
   the same, a history ask first): while it is not answered, after 15 s, 30 s, 60 s, then every 120 s, at most six
   times — each a NEW ask (`at`), which each answerer answers once (`history:<space>|<from>|<below>|<at>`), so a

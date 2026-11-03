@@ -493,12 +493,22 @@ export async function start(ctx) {
     return code;
   }
   const revokeInvite = async (sp, code) => (await (await ctx.require("roles")).of.strict(sp)).act({ act: "revoke-invite", code });
+  const JOIN_AGAIN = [15, 30, 60, 120];
   async function join(text) {
     const me = await space.account.strict();
     if (!me) throw space.loginNeeded();
     const code = codeOf(text);
     if (code.length !== 19) throw new Error("an invite code is 16 letters and digits: xxxx-xxxx-xxxx-xxxx");
-    const d = (await index.requests(code)).find(q => q?.kind === "space" && q.desc?.id)?.desc;
+    // THE INVITE's BAG, made by its inviter before the code was handed out — NEVER by this joiner (FOUNDATION §3 R7: a
+    // bag is made only by its owner): NOT THERE yet, read again after 15 s, 30 s, 60 s, 120 s (11-03, k68 d1: B's
+    // first read found it on no peer, B's node made its own empty copy, and the join read it empty).
+    const fault = await ctx.require("fault");
+    const items = await fault.attempt("conversation", "reading the invite's bag", async () => {
+      const it = await index.invite(code);
+      if (it === null) throw new fault.Fault("not-yet", "reading the invite's bag", { message: "the invite's bag is not there yet" });
+      return it;
+    }, { policy: { "not-yet": { tries: JOIN_AGAIN.length + 1, wait: n => JOIN_AGAIN[n] * 1000 } } });
+    const d = items.find(q => q?.kind === "space" && q.desc?.id)?.desc;
     // A CODE made before codes carried their space: a REQUEST, decided by the space's people (Settings: Let in or
     // Reject) — never left hanging: this person may cancel it.
     if (!d) {
