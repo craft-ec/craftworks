@@ -37,11 +37,29 @@ export async function start(ctx) {
   // Whether this page STARTED with nobody logged in (its first answer): a session opened later was a login made HERE
   // (a PIN, recovery words, a registration) — the loader's resume is for that alone, never for a visit.
   let startedOut = null;
+  // NOBODY LOGGED IN, held as a session is (11-03, measured: an idle guest page asked its identity "who is logged in"
+  // 24,600 times in two minutes — every view, on every data signal — and a node's delegate parks under that, refusing
+  // the account's own writes; the owner's node refused 749 on 11-02). One ask shared by every caller; asked again when
+  // it can have moved: this page's login (`opened`), its logout (a reload), or the page shown again (focus, a login made
+  // in another tab of this node).
+  let asking = null;
+  let nobody = false;
+  const askAgain = () => (nobody = false);
+  addEventListener("focus", askAgain);
+  document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && askAgain());
   async function check() {
     if (current) return current;
-    const w = await id.who();
+    if (nobody) return null;
+    const p = (asking ??= id.who());
+    let w;
+    try {
+      w = await p;
+    } finally {
+      if (asking === p) asking = null;
+    }
     startedOut ??= !w.unlocked;
     if (w.unlocked && sweepOwed) (sweepOwed = false), ctx.background("auth: sweep (owed from the page before)", sweep());
+    if (!w.unlocked) nobody = true;
     return w.unlocked ? opened(w) : null;
   }
 
@@ -70,6 +88,7 @@ export async function start(ctx) {
   // the member the PIN opens there is moved here, so an update never costs anyone their login.
   async function unlock(pin, did = null) {
     const r = await unlock_(pin, did);
+    if (r.unlocked) nobody = false; // (a login made here: who is logged in is asked again)
     // The EARLIER builds retired and their keys gathered BEFORE the login returns: a login loads the page again at
     // once (`login`), which ended this work when it ran behind (10-18, fx: no earlier build retired, epoch 0 never
     // recovered — the space's acts and channels unreadable after an update). Bounded: a build silent past it is left.
@@ -363,6 +382,7 @@ export async function start(ctx) {
     }
     const r = await id.provision(joining.member, joining.did, pin, joining.data);
     if (r.unlocked) {
+      nobody = false; // (a login made here: who is logged in is asked again)
       // Only a REGISTRATION makes an account that has nothing on the network yet; a words login opens one that does.
       if (fresh) made = r.unlocked.did;
       // While the words are still here: whoever needs them to act for the account (the `keys` capability: this node
