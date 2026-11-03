@@ -173,9 +173,11 @@ export async function start(ctx) {
       if ((await boundMine()).includes(String(m.id).toLowerCase())) return;
       await f.put(key, m.value);
       await (await state()).put(await boundKey(m.id), String(Date.now()));
+      ctx.log(`${sp.name ?? "space"} keys`, { what: `binding written for ${String(m.id).slice(0, 8)} (${String(m.did ?? "").slice(12, 20)}) — ${owed ? "owed as a merger" : "beside its add"} (#68)` });
     };
     // THE OPERATIONS LAST MERGED (`syncNow`): what a merger's owed bindings are read from.
     let lastOps = [];
+    let boundSaid = "";
     const opOf = async row => {
       const r = JSON.parse(glue.keyop_row(row.value) ?? "null");
       if (!r) return null;
@@ -219,14 +221,22 @@ export async function start(ctx) {
       const named = new Set([...members, ...superseded].map(m => String(m.id).toLowerCase()));
       const idlogCode = await ctx.require("idlog-wasm");
       const bound = [];
+      const notBound = [];
       for (const row of (await feed()).rows()) {
         const member = glue.binding_member(row.key);
         if (!member || !row.value || named.has(member)) continue;
         const did = glue.beekem_binding_did(row.value);
-        if (!did || !(await ctx.optional("members: a bound member's key log", auth.identity.readKeyLog(glue.did_bytes(did)), () => null))) continue;
-        const b = JSON.parse(node.core.beekem_bound(idlogCode, row.value));
-        if (!b.why && b.id === member) bound.push([b.id, b.did, b.leaf, b.current]);
+        if (!did) (notBound.push(`${member.slice(0, 8)}: not a credential`));
+        else if (!(await ctx.optional("members: a bound member's key log", auth.identity.readKeyLog(glue.did_bytes(did)), () => null))) notBound.push(`${member.slice(0, 8)}: its key log not read`);
+        else {
+          const b = JSON.parse(node.core.beekem_bound(idlogCode, row.value));
+          if (!b.why && b.id === member) bound.push([b.id, b.did, b.leaf, b.current]);
+          else notBound.push(`${member.slice(0, 8)}: ${b.why ?? "names another member"}`);
+        }
       }
+      // (Said once per change: which members the check took from a binding, which binding it could not take and why.)
+      const bs = `${bound.map(b => `${b[0].slice(0, 8)}=${String(b[1]).slice(12, 20)}${b[3] ? "" : " (replaced)"} [${moves.filter(m => m.did === b[1]).map(m => (m.inn ? "in" : "out")).join(",") || "no act read"}]`).join(", ")}${notBound.length ? ` — not taken: ${notBound.join("; ")}` : ""}${bound.length ? ` (${moves.length} act(s) read, list ${r.whole?.() ? "whole" : "short"})` : ""}`;
+      if (bs && bs !== boundSaid) (boundSaid = bs), ctx.log(`${sp.name ?? "space"} keys`, { what: `members bound by their adds (#68): ${bs}` });
       const list = new G.BeeList(members.map(m => [m.id, m.did, m.leaf]), listedNow, owner ?? "", moves.map(m => [m.act, m.inn, m.did]), superseded.map(m => [m.id, m.did, m.leaf]), bound);
       return {
         list,
@@ -320,9 +330,12 @@ export async function start(ctx) {
       said.refused = said.refused.map(w => w.slice(0, 71));
       if (!whole) {
         said.deferred = said.refused.length;
+        // (WHY each deferred one would be refused — said, never dropped: 11-03, k68 live, a fresh member's merge waited on
+        // two "refused" operations and no trace said what refused them.)
+        const why = said.refused.slice(0, 2).join(" / ") + (said.refused.length && said.misses?.length ? ` — misses: ${JSON.stringify(said.misses.slice(-3)).slice(0, 300)}` : "");
         said.refused = [];
         said.short = "the list not read whole";
-        life().then(l => l.transition("group", sp.id, "keys-short", { why: `the list not read whole: what the check takes merged, ${said.deferred} deferred (R4)` }));
+        life().then(l => l.transition("group", sp.id, "keys-short", { why: `the list not read whole: what the check takes merged, ${said.deferred} deferred (R4)${why ? `: ${why}` : ""}` }));
       }
       // THE TREE IS WHAT THE CHECK MAKES OF THE OPERATIONS (10-23): from a whole list, every operation merged afresh — the
       // same tree on every device. A saved tree reaching generations the fresh merge does not (a branch on an operation
