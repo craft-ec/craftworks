@@ -200,7 +200,7 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
     let history = match governance(h, &r, now_ms) {
         Some(gov) => {
             let keys = learn_inbox_keys(h, &r.member, &r.space, &r.reading.inbox_keys);
-            crate::history_round::answers(h, &r.member, &r.space, &c.bag, &|d| gov.roster.contains(d), &keys, now_ms)
+            crate::history_round::answers(h, &r.member, &r.space, &|d| gov.roster.contains(d), &keys, now_ms)
         }
         None => Vec::new(),
     };

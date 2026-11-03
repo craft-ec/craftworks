@@ -593,25 +593,28 @@ fn the_node_answers_a_members_history_ask_once_and_no_one_elses() {
         let v = json!({ "kind": "history-ask", "space": hex(&SPACE), "from": p.id(), "below": below, "at": 1 }).to_string();
         craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [p.did[0]; 32]))
     };
-    let state = craftworks_bag_contract::encode(&mine, &[ask(&c, 5), ask(&d, 5)]);
+    // (C asked twice — a lower bound first, then a higher one: answered ONCE, by the higher.)
+    let state = craftworks_bag_contract::encode(&mine, &[ask(&c, 1), ask(&c, 5), ask(&d, 5)]);
     let inbox_id = upkeep::id_of(&bag, &mine);
-    assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "two asks kept");
+    assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "the asks kept");
     assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "kept once");
     let keys = vec![(c.id(), identity::inbox_public(&c.data)), (d.id(), identity::inbox_public(&d.data))];
     let listed = |x: &str| x == c.id();
-    let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &bag, &listed, &keys, NOW);
+    let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW);
     assert_eq!(io.len(), 1, "C answered, D not: {io:?}");
     let to = identity::inbox_address(&c.did);
-    let Io::Update { id, delta } = &io[0] else { panic!("an update of C's inbox") };
-    assert_eq!(*id, upkeep::id_of(&bag, &to), "into C's inbox");
-    let items = craftworks_bag_contract::read(&to, delta).expect("a bag delta");
+    // (A PUT of C's inbox bag — merged whether this node holds it or not: an UPDATE of one it never held is refused.)
+    let Io::Put { code: upkeep::Code::Bag, params, state } = &io[0] else { panic!("a put into C's inbox: {:?}", io[0]) };
+    assert_eq!(params.as_slice(), to.as_slice(), "into C's inbox");
+    let _ = &bag;
+    let items = craftworks_bag_contract::read(&to, state).expect("a bag state");
     let opened = identity::open_with(&identity::inbox_seed(&c.data), craftworks_bag_contract::payload(&items[0])).expect("sealed to C");
     let v: serde_json::Value = serde_json::from_slice(&opened).unwrap();
     assert_eq!(v["kind"], "history");
     assert_eq!(v["from"], w.owner.id());
     assert_eq!(v["epochs"], json!([[0, hex(&S0)]]), "the epoch held below C's bound");
     assert!(identity::open_with(&identity::inbox_seed(&d.data), craftworks_bag_contract::payload(&items[0])).is_none(), "not D's to read");
-    assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &bag, &listed, &keys, NOW).is_empty(), "never again");
+    assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW).is_empty(), "never again");
     assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "answered: not kept again");
 }
 

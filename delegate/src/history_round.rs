@@ -67,7 +67,7 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
 /// each account's inbox key, from its card): each pending ask of a member now answered with the epochs held below its
 /// bound — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
 /// yet, left pending (judged again each round).
-pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], bag_hash: &[u8; 32], listed: &dyn Fn(&str) -> bool, inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: &dyn Fn(&str) -> bool, inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
     let sp = identity::hex(space);
     let p = pending(h, member);
     if !p.iter().any(|(s, _, _)| *s == sp) {
@@ -77,9 +77,21 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], bag_hash
     let me = craftworks_account::did(&did);
     let mut keep: Pending = Vec::new();
     let mut io = Vec::new();
-    for (s, from, below) in p {
+    // (An asker's asks of this space answered ONCE, by the HIGHEST bound — it holds every epoch a lower one asked for;
+    // the lower ones done with it. 11-03 fx: two answered in one round carried one `at`, and the asker kept one of
+    // them — the lower — once: `history-kept:<space>|<from>|<at>`.)
+    let highest = |from: &str| p.iter().filter(|(s, f, _)| *s == sp && f == from).map(|(_, _, b)| *b).max().unwrap_or(0);
+    for (s, from, below) in p.clone() {
         if s != sp {
             keep.push((s, from, below));
+            continue;
+        }
+        if below < highest(&from) {
+            if listed(&from) {
+                set_done(h, member, craftworks_rules::history::done_key(&ask_of(&s, &from, below)));
+            } else {
+                keep.push((s, from, below));
+            }
             continue;
         }
         let a = ask_of(&s, &from, below);
@@ -103,8 +115,10 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], bag_hash
             continue;
         };
         let sealed = identity::seal_to(&key, answer.to_string().as_bytes(), eph);
+        // (A PUT of the bag's item — merged into the bag the node holds or not, as the writers bag's entry is: an UPDATE
+        // of an inbox this node never held was REFUSED, 11-03 fx, and the answer never reached the asker.)
         let address = identity::inbox_address(&to);
-        io.push(Io::Update { id: id_of(bag_hash, &address), delta: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
+        io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
         set_done(h, member, craftworks_rules::history::done_key(&a));
         identity::upkeep_trace(h, &[format!("history [{}]: {} epoch(s) of {} handed to {}", &sp[..12], answer["epochs"].as_array().map_or(0, |e| e.len()), &sp[..12], from.get(12..20).unwrap_or(&from))]);
     }

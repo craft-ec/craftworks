@@ -16,6 +16,7 @@ pub mod account_round;
 pub mod codes;
 pub mod door;
 pub mod history_round;
+pub mod spend;
 #[cfg(test)]
 mod table_tests;
 #[cfg(test)]
@@ -68,12 +69,25 @@ mod entry {
         fn __frnt__delegate__get_secret(key_ptr: i64, key_len: i32, out_ptr: i64, out_len: i32) -> i32;
     }
 
+    // THE SECRET STORE's SHARE of a run (`spend`): its reads and writes this run, and the µs spent in them.
+    pub(crate) static mut STORE: crate::spend::Store = crate::spend::Store { gets: 0, sets: 0, same: 0, get_us: 0, set_us: 0, bytes: 0 };
+    fn clock_us() -> i64 {
+        freenet_stdlib::time::now().timestamp_micros()
+    }
+
     impl identity::Host for Ctx<'_> {
         #[cfg(target_family = "wasm")]
         fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
             use freenet_stdlib::delegate_host::error_codes::ERR_SECRET_NOT_FOUND;
+            let t0 = clock_us();
             let len = unsafe { __frnt__delegate__get_secret_len(key.as_ptr() as i64, key.len() as i32) };
+            let done = |n: usize| unsafe {
+                STORE.gets += 1;
+                STORE.bytes += n as u64;
+                STORE.get_us += clock_us().saturating_sub(t0).max(0) as u64;
+            };
             if len == ERR_SECRET_NOT_FOUND {
+                done(0);
                 return None;
             }
             assert!(len >= 0, "the secret store did not answer (code {len})");
@@ -83,6 +97,7 @@ mod entry {
                 assert!(n >= 0, "the secret store did not answer (code {n})");
                 out.truncate(n as usize);
             }
+            done(out.len());
             Some(out)
         }
         #[cfg(not(target_family = "wasm"))]
@@ -90,7 +105,22 @@ mod entry {
             self.0.get_secret(key)
         }
         fn set_secret(&mut self, key: &[u8], value: &[u8]) -> bool {
+            // A WRITE OF WHAT IS THERE is not made (FOUNDATION §3 R7, the duty budget: a write costs the node 6–12 ms —
+            // the secret store's own persistence, measured 11-03 by `spend` — and a read ~0.02 ms; most of a run's
+            // writes were the same bytes again: a door entry, a status, a clock).
+            if self.get_secret(key).as_deref() == Some(value) {
+                unsafe { STORE.same += 1 };
+                return true;
+            }
+            let t0 = clock_us();
             assert!(self.0.set_secret(key, value), "the secret store did not keep a secret");
+            #[cfg(feature = "spend")]
+            crate::spend::wrote(key);
+            unsafe {
+                STORE.sets += 1;
+                STORE.bytes += value.len() as u64;
+                STORE.set_us += clock_us().saturating_sub(t0).max(0) as u64;
+            }
             true
         }
     }
@@ -220,6 +250,25 @@ mod entry {
             origin: Option<MessageOrigin>,
             inbound: InboundDelegateMsg,
         ) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
+            // EACH RUN's SPEND, by its kind (FOUNDATION §3 R7: the node's DUTY BUDGET — freenet 0.2.146 charges a run's
+            // wall time to the delegate, 10 ms/s, and skips a wake-up while it is spent): measured with the node's own
+            // clock, said at the next wake-up (`spend`).
+            let kind = crate::spend::kind(&inbound);
+            unsafe { STORE = crate::spend::Store::default() };
+            let t0 = clock_us();
+            let out = run(ctx, origin, inbound);
+            let us = clock_us().saturating_sub(t0).max(0) as u64;
+            let store = unsafe { STORE };
+            #[cfg(feature = "spend")]
+            crate::spend::add(&mut Ctx(ctx), kind, us, store);
+            #[cfg(not(feature = "spend"))]
+            let _ = (kind, us, store);
+            out
+        }
+    }
+
+    fn run(ctx: &mut DelegateCtx, origin: Option<MessageOrigin>, inbound: InboundDelegateMsg) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
+        {
             match inbound {
                 InboundDelegateMsg::ApplicationMessage(m) => {
                     // THE GATE: only a web app the node names is served; `None` (the node cannot say who asks) and
@@ -259,6 +308,9 @@ mod entry {
                 // upkeep round started (admitting askers) when no page runs.
                 InboundDelegateMsg::WakeupFired { .. } => {
                     let mut c = Ctx(ctx);
+                    // (What every kind of run spent since the last wake-up: the duty budget's account, `spend`.)
+                    #[cfg(feature = "spend")]
+                    crate::spend::report(&mut c);
                     // (The inbox through the door too: got and followed once, its copy read after.)
                     let mut all: Vec<crate::upkeep::Io> = identity::upkeep_woke(&mut c).map(|id| crate::upkeep::Io::Get { id, subscribe: true }).into_iter().collect();
                     // (The door's new budget: what waited for it asked; a block not there whose backoff is due — the

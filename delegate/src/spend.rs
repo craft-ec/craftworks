@@ -1,0 +1,115 @@
+//! THE DELEGATE's SPEND, by the kind of run (FOUNDATION §3 R7, the DUTY BUDGET): freenet 0.2.146 charges a delegate's
+//! notification runs, resumed parked runs and wake-up runs their wall time (10 ms/s, 10 s burst) and SKIPS a wake-up
+//! while that is spent — the node's rounds, R7's promise, then never run. Each run measured with the node's clock, and
+//! its SECRET STORE share (reads, writes, bytes, µs in them); the totals since the last wake-up said in the node's
+//! trace at the next one, then begun again.
+
+use craftworks_identity::{self as identity, Host};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+const SPEND: &[u8] = b"identity_upkeep/spend";
+
+/// A run's secret-store traffic.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+pub struct Store {
+    pub gets: u64,
+    pub sets: u64,
+    /// Writes not made: the same bytes were there.
+    #[serde(default)]
+    pub same: u64,
+    pub get_us: u64,
+    pub set_us: u64,
+    pub bytes: u64,
+}
+
+/// A kind's totals: runs, µs, and the store's share.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+struct Kind {
+    runs: u64,
+    us: u64,
+    store: Store,
+}
+
+/// A run's kind, by what woke it.
+#[cfg(feature = "freenet-main-delegate")]
+pub fn kind(m: &freenet_stdlib::prelude::InboundDelegateMsg) -> &'static str {
+    use freenet_stdlib::prelude::InboundDelegateMsg as M;
+    match m {
+        M::ApplicationMessage(_) => "page",
+        M::UserResponse(_) => "user",
+        M::WakeupFired { .. } => "wake",
+        M::GetContractResponse(_) => "got",
+        M::PutContractResponse(_) => "put",
+        M::UpdateContractResponse(_) => "updated",
+        M::SubscribeContractResponse(_) => "subscribed",
+        M::ContractNotification(_) => "notified",
+        _ => "other",
+    }
+}
+
+/// WHICH SECRETS were written, by key prefix (its first two `/` parts, ids cut): what to look at first.
+static mut WROTE: Option<BTreeMap<String, u64>> = None;
+#[allow(static_mut_refs)]
+pub fn wrote(key: &[u8]) {
+    let s: String = key.iter().take(48).map(|b| if b.is_ascii_graphic() { *b as char } else { '#' }).collect();
+    let p: String = s.split('/').take(2).collect::<Vec<_>>().join("/");
+    let p: String = p.chars().take_while(|c| *c != '#').collect();
+    unsafe {
+        *WROTE.get_or_insert_with(BTreeMap::new).entry(p).or_insert(0) += 1;
+    }
+}
+#[allow(static_mut_refs)]
+fn take_wrote() -> BTreeMap<String, u64> {
+    unsafe { WROTE.take() }.unwrap_or_default()
+}
+const WROTE_KEY: &[u8] = b"identity_upkeep/spend-wrote";
+
+fn read<H: Host>(h: &H) -> BTreeMap<String, Kind> {
+    h.get_secret(SPEND).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+
+/// One run of `kind` spent `us` µs, `store` of it in the secret store.
+pub fn add<H: Host>(h: &mut H, kind: &str, us: u64, store: Store) {
+    let mut m = read(h);
+    let e = m.entry(kind.to_string()).or_default();
+    e.runs += 1;
+    e.us += us;
+    e.store.gets += store.gets;
+    e.store.sets += store.sets;
+    e.store.same += store.same;
+    e.store.get_us += store.get_us;
+    e.store.set_us += store.set_us;
+    e.store.bytes += store.bytes;
+    // (…and the run's writes by prefix, added to what was kept.)
+    let run_wrote = take_wrote();
+    let mut w: BTreeMap<String, u64> = h.get_secret(WROTE_KEY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    for (k, n) in run_wrote {
+        *w.entry(k).or_insert(0) += n;
+    }
+    h.set_secret(WROTE_KEY, &bincode::serialize(&w).expect("a map encodes"));
+    h.set_secret(SPEND, &bincode::serialize(&m).expect("a map encodes"));
+}
+
+/// What was spent since the last report, by kind (largest first), in the node's trace; begun again.
+pub fn report<H: Host>(h: &mut H) {
+    let m = read(h);
+    if m.is_empty() {
+        return;
+    }
+    let mut v: Vec<(String, Kind)> = m.into_iter().collect();
+    v.sort_by(|a, b| b.1.us.cmp(&a.1.us));
+    let ms = |us: u64| us as f64 / 1000.0;
+    let total: u64 = v.iter().map(|(_, k)| k.us).sum();
+    let parts: Vec<String> = v
+        .iter()
+        .map(|(n, k)| format!("{n} {} run(s) {:.1}ms (avg {:.1}; store {}r {:.1}ms + {}w {:.1}ms, {} unchanged not written, {}KB)", k.runs, ms(k.us), ms(k.us) / k.runs.max(1) as f64, k.store.gets, ms(k.store.get_us), k.store.sets, ms(k.store.set_us), k.store.same, k.store.bytes / 1024))
+        .collect();
+    let w: BTreeMap<String, u64> = h.get_secret(WROTE_KEY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let mut wv: Vec<(String, u64)> = w.into_iter().collect();
+    wv.sort_by(|a, b| b.1.cmp(&a.1));
+    let writes: Vec<String> = wv.iter().take(12).map(|(k, n)| format!("{k} {n}")).collect();
+    identity::upkeep_trace(h, &[format!("spent since the last wake-up: {:.1}ms — {} — writes by key: {}", ms(total), parts.join(", "), writes.join(", "))]);
+    h.set_secret(SPEND, &bincode::serialize(&BTreeMap::<String, Kind>::new()).expect("a map encodes"));
+    h.set_secret(WROTE_KEY, &bincode::serialize(&BTreeMap::<String, u64>::new()).expect("a map encodes"));
+}

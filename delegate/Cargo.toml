@@ -15,6 +15,9 @@ default = []
 freenet-main-delegate = []
 # Named by the stdlib `#[delegate]` macro's cfg; unused here.
 trace = []
+# THE SPEND ACCOUNT (`spend`): each run's time and secret-store traffic, said at each wake-up — for measuring only (it
+# writes the store itself, twice a run: never in a release build).
+spend = []
 
 [dependencies]
 # Members and keys on BeeKEM (docs/proposals/members-and-keys-beekem.md): the one door to it.

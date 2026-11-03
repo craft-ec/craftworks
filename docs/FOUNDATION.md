@@ -276,6 +276,20 @@ correlated request/response (an answer moves only the step that asked for it).
   are two) and asks at most `BUDGET` a minute, the rest kept wanted and asked as the minute rolls over; a "none" is then
   an answer, not a refusal. (Before it, a block, a feed and a card refused were each taken as not there — the block's
   round stopped, the feed decided absent until its listing changed, the card held "no card" ten minutes.)
+  THE DUTY BUDGET IS SPENT IN THE SECRET STORE'S WRITES (measured 11-03, fx, the `spend` account — each run timed with
+  the node's own clock, `freenet_time`): freenet 0.2.146 charges a delegate the WALL TIME of its notification runs, its
+  resumed parked runs (every GET answer a round waited on) and its wake-up runs — 10 ms/s, a 10 s burst — and SKIPS a
+  wake-up while that is spent (fx, the hour before: 24 of 27 wake-ups skipped; a newcomer's history ask was never
+  answered with the member's page closed). Of a run's time nearly all is SECRET WRITES: ~6–12 ms each (the store's own
+  persistence), a read ~0.02 ms — a GET answer ~140 ms (≈18 writes), a wake-up 0.2–1.6 s, a notification ~60 ms, a
+  subscription's answer ~15 ms; ~40% of the writes were the same bytes again. So: A WRITE OF WHAT IS THERE IS NEVER
+  MADE (the delegate's one store door, `Host::set_secret`: read first, equal — skipped); nothing a run only MEASURES
+  is written in a release build (`spend` is a build feature, for measuring); and a round's state is written once a
+  step, never rewritten unchanged. The budget is ~100 writes a minute for everything unprompted: a round that writes
+  more than it changes stalls R7. AFTER (fx, skipped wake-ups an hour): 26 and 28 before → 3 with it, all three in a
+  third probe run back to back (each run follows new accounts). STILL WRITTEN PER ANSWER, the next to go: a round's
+  whole state (`identity_upkeep/round`, `…/rekey/round`, its reading inside) after every GET answer it waited on — a
+  pass of N answers writes it N times.
   FOLLOWED BY INTENT (as the page's, §2): a member is FOLLOWED while their page has used this node recently (its
   session's handover within `door::ACTIVE`, 30 days), the `FOLLOWED_MAX` (16) most recent — 16 subscriptions each of 256; a dormant member's contracts are not followed and
   cost nothing — their page's return (prompted, outside the budget) takes them up again.
