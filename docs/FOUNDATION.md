@@ -672,9 +672,19 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    node): every device that was in the MLS group holds that secret, a removed one too — through `m/` it opened the
    generation after its removal, and the new data seed sealed with it (10-28 review). Closed, a device from before the
    tree enters it by itself.
-   OPEN: a FRESH device's merge waits on a kicked member's history once that member's card stops naming it (a saved tree
-   and the node's learned members keep whose it was; a fresh one has nothing to judge it by) — the binding of a member
-   to its account must come from something the member cannot erase.
+   (e) THE BINDING TRAVELS WITH THE ADD (#68, 11-03): whose a member is (`Check::account_of`) and the leaf it
+   published (`Check::leaf_of`) come from its CARD — which the member writes, and can rewrite without itself: a kicked
+   member that did left a FRESH device's merge waiting on its history for ever (a saved tree and the node's learned
+   members kept whose it was; a fresh one had nothing to judge it by). So whoever ADDS a member (a page's reconcile or
+   add, a member entering by itself, the node's reconcile) writes beside the add, in its own key-operations feed, the
+   member's card value as it read it: a row `b/<member hex>` (`rules::members::binding_key`) = `{ cred, leaf }` — the
+   credential naming the DID and signed by its DATA key. Nobody but that feed's writer can erase it. A check takes it
+   (`ListCheck::bind`, page and node one implementation) only for a member its cards do not name — a card read now
+   wins — and only verified against the DID's KEY LOG (`account::beekem_bound`): signed by the data key its head names,
+   the member is the account's; by a data key it named BEFORE, the member is one its account REPLACED (K8.7: superseded
+   — still its history's author, taken out with no act, never in now); by a key the log never named, refused. The
+   node keeps each account's data keys as it reads their key logs (grow-only, as the members a card named before), so
+   checking a binding asks nothing new. Operations written before this carry none: they keep today's behaviour.
    AN ADD CARRIES THE LEAF ITS MEMBER PUBLISHED (10-28): an add names the added member's leaf key, and it is taken only
    if that is the leaf the member PUBLISHED (a space's: its card's, under the data key; the account's: its signed `d/`
    leaf) — unknown, it waits (`Check::leaf_of`, page and node). Before, an add carried any leaf: a listed member could

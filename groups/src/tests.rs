@@ -430,6 +430,43 @@ fn list_check_allows_by_the_act_and_keeps_what_a_refusal_saw() {
     assert_eq!(ListCheck { listed: vec!["did:z".into(), "did:c".into()], ..ListCheck::default() }.creator().as_deref(), Some("did:c"));
 }
 
+/// #68 THE BINDING TRAVELS WITH THE ADD: B was added, then B's card dropped its member. A FRESH reader's check names
+/// the owner only — B's add waits (control). Bound by its adder's row (`ListCheck::bind`, verified upstream against
+/// B's key log), the same fresh merge admits it and B is placed; a binding from a data key the log named before makes
+/// B a replaced member (never in now). A card read wins over a binding.
+#[test]
+fn an_add_bound_by_its_adder_is_judged_when_the_card_no_longer_names_the_member() {
+    let (o, b, r) = (account(1), account(2), account(3));
+    let (mut go, root) = Group::create(&SPACE, o.clone()).unwrap();
+    let add = go.add_member(&id(&b), &b.leaf_key(), &[7; 32]).unwrap().unwrap();
+    // (A fresh reader: B's card names no member any more — only the owner's card does.)
+    let fresh = || {
+        let mut l = ListCheck { owner: "did:o".into(), listed: vec!["did:o".into()], ..ListCheck::default() };
+        l.by_member.insert(id(&o), "did:o".into());
+        l.leaves.insert(id(&o), o.leaf_key().to_bytes());
+        l.acts.insert([7; 32], (true, "did:b".into()));
+        l
+    };
+    let mut g0 = Group::empty(&SPACE, r.clone());
+    assert_eq!(g0.merge_all(&[root.clone(), add.clone()], &fresh()).waiting, 1, "control: unbound, B's add waits");
+    let mut l = fresh();
+    l.bind("did:b", id(&b), b.leaf_key().to_bytes(), true);
+    let mut g1 = Group::empty(&SPACE, r.clone());
+    let m = g1.merge_all(&[root.clone(), add.clone()], &l);
+    assert_eq!((m.waiting, m.refused.len()), (0, 0), "bound by its add: judged");
+    assert!(g1.members().contains(&id(&b)), "B placed");
+    assert!(!l.in_now(&id(&b)), "kicked: not in now");
+    // (Bound by a data key the log named BEFORE: a member its account replaced.)
+    let mut lr = fresh();
+    lr.bind("did:b", id(&b), b.leaf_key().to_bytes(), false);
+    assert!(lr.superseded(&id(&b)));
+    // (A card read wins.)
+    let mut lc = fresh();
+    lc.by_member.insert(id(&b), "did:card".into());
+    lc.bind("did:b", id(&b), [9; 32], true);
+    assert_eq!((lc.account_of(&id(&b)).as_deref(), lc.leaf_of(&id(&b))), (Some("did:card"), None), "the card's, the binding not taken");
+}
+
 #[test]
 fn a_held_operation_no_feed_holds_is_handed_back_and_places_the_member() {
     let (a, b) = (account(1), account(2));

@@ -66,6 +66,16 @@ pub fn keyop_row(value: &str) -> Option<KeyopRow> {
     }
     craftworks_identity::unhex(value).map(KeyopRow::Op)
 }
+/// A MEMBER's BINDING beside its add (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): the row `b/<member hex>` in
+/// the adder's key-operations feed, its value the member's card value (`{ cred, leaf }`) as the adder read it. (Not an
+/// operation: `keyop_row` reads none from it — older readers skip it.) `binding_member`: the member a row key names.
+pub const BINDING: &str = "b/";
+pub fn binding_key(member: &[u8; 32]) -> String {
+    format!("{BINDING}{}", craftworks_identity::hex(member))
+}
+pub fn binding_member(key: &str) -> Option<[u8; 32]> {
+    craftworks_identity::unhex(key.strip_prefix(BINDING)?).and_then(|b| b.try_into().ok())
+}
 /// A file's bytes taken as its row's operation: only when they hash to the row's key.
 pub fn keyop_file_ok(key: &str, bytes: &[u8]) -> bool {
     keyop_key(bytes) == key

@@ -1747,6 +1747,18 @@ mod js {
                 Err(why) => json!({ "why": why }).to_string(),
             }
         }
+        /// A MEMBER BOUND BY ITS ADD (#68, `account::beekem_bound`, the node's too): the `b/<member>` row's value checked
+        /// against its DID's key log (read first: `beekem_binding_did` names it) — signed by a data key the log named.
+        /// → JSON `{ did, id, leaf, current }` or `{ why }`.
+        pub fn beekem_bound(&self, idlog_code: &[u8], value: &str) -> String {
+            let Some(did) = account::beekem_binding_did(value.as_bytes()) else { return json!({ "why": "not a member's credential" }).to_string() };
+            let lid = account::idlog_put(idlog_code, &did, None).id_bytes;
+            let Some(log) = self.0.got(&lid).and_then(|st| craftworks_idlog_contract::read(&did, st)) else { return json!({ "why": "its key log not read" }).to_string() };
+            match account::beekem_bound(&did, &account::data_keys(&log), value.as_bytes()) {
+                Ok((id, leaf, current)) => json!({ "did": account::did(&did), "id": hex(&id), "leaf": hex(&leaf), "current": current }).to_string(),
+                Err(why) => json!({ "why": why }).to_string(),
+            }
+        }
         /// THE ACCOUNT's DEVICES NOW (K8.6: the account's status, no MLS group): each credential on the key log's CURRENT
         /// key — `{ node, member, cred }` (hex), by node — and the log's `seq` (it moves with every removal). `null`
         /// until the key log and the devices contract are both read here.
@@ -2649,6 +2661,21 @@ mod js {
     #[wasm_bindgen]
     pub fn keyop_key(op: &[u8]) -> String {
         craftworks_rules::members::keyop_key(op)
+    }
+    /// A MEMBER's BINDING row beside its add (#68, `members::binding_key`/`binding_member`, the node's too): its key,
+    /// and the member (hex) a row key names — null for a row that is not one.
+    #[wasm_bindgen]
+    pub fn binding_key(member: &[u8]) -> Result<String, JsValue> {
+        Ok(craftworks_rules::members::binding_key(&b32(member)?))
+    }
+    #[wasm_bindgen]
+    pub fn binding_member(key: &str) -> Option<String> {
+        craftworks_rules::members::binding_member(key).map(|m| hex(&m))
+    }
+    /// The DID a binding's value names (hex of its 32 bytes), whose key log is read before `beekem_bound`.
+    #[wasm_bindgen]
+    pub fn beekem_binding_did(value: &str) -> Option<String> {
+        craftworks_account::beekem_binding_did(value.as_bytes()).map(|d| craftworks_account::did(&d))
     }
     /// Whether an operation goes in its row (else as a public file the row names).
     #[wasm_bindgen]

@@ -65,7 +65,8 @@ export async function start(ctx) {
       const m = await me();
       const idlogCode = await ctx.require("idlog-wasm");
       const was = (card?.was ?? []).map(v => JSON.parse(node.core.beekem_superseded(idlogCode, glue.did_bytes(did), v))).filter(x => !x.why).map(x => ({ did, id: x.id, leaf: x.leaf }));
-      return { did, id: m.id, leaf: m.leaf, was };
+      // (`value`: its card's member value, as `directory.setMember` writes it — what an add's binding carries, #68.)
+      return { did, id: m.id, leaf: m.leaf, was, value: JSON.stringify({ cred: m.cred, leaf: m.leaf }) };
     }
     if (!card) return { why: "no card" };
     // The members it REPLACED (K8.7), each checked against its key log (a data key it had, not its current one) — read
@@ -77,7 +78,7 @@ export async function start(ctx) {
     if (!card.beekem) return { why: "no member on its card yet (not opened since BeeKEM)", was };
     // THE CHECK (`account::beekem_member`, the node's too).
     const m = JSON.parse(glue.beekem_member(glue.did_bytes(did), (await directory.dataKey(did)) ?? "", card.beekem));
-    return m.why ? { why: m.why, was } : { did, id: m.id, leaf: m.leaf, was };
+    return m.why ? { why: m.why, was } : { did, id: m.id, leaf: m.leaf, was, value: card.beekem };
   }
 
   const groups = new Map();
@@ -153,6 +154,15 @@ export async function start(ctx) {
       const ref = await files.put(new Blob([op]), { space: sp, public: true, app: "members", bare: true });
       return (await feed()).put(key, JSON.stringify({ file: ref }));
     };
+    // BESIDE AN ADD, ITS MEMBER's BINDING (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): the card value read for
+    // it (`members::binding_key` — the node's too), so no fresh merge waits on whose it is after its card stops naming it.
+    // (A space's: the account's tree binds by its devices list.)
+    const bind = async m => {
+      if (A || !m?.value || m.why) return;
+      const key = glue.binding_key(bytes(m.id));
+      const f = await feed();
+      if (!f.rows().some(r => r.key === key && r.value)) await f.put(key, m.value);
+    };
     const opOf = async row => {
       const r = JSON.parse(glue.keyop_row(row.value) ?? "null");
       if (!r) return null;
@@ -191,7 +201,20 @@ export async function start(ctx) {
       // only with it), who is listed, which act allows what.
       // (Listed NOW: the roster — the governance's, its owner on it as any member; a founder put out is out.)
       const listedNow = [...new Set(roster)];
-      const list = new G.BeeList(members.map(m => [m.id, m.did, m.leaf]), listedNow, owner ?? "", moves.map(m => [m.act, m.inn, m.did]), superseded.map(m => [m.id, m.did, m.leaf]));
+      // THE MEMBERS BOUND BY THEIR ADDS (#68): each `b/<member>` row no card here names, checked against its account's
+      // key log (`account::beekem_bound`, the node's too) — taken only where no card names the member (`ListCheck::bind`).
+      const named = new Set([...members, ...superseded].map(m => String(m.id).toLowerCase()));
+      const idlogCode = await ctx.require("idlog-wasm");
+      const bound = [];
+      for (const row of (await feed()).rows()) {
+        const member = glue.binding_member(row.key);
+        if (!member || !row.value || named.has(member)) continue;
+        const did = glue.beekem_binding_did(row.value);
+        if (!did || !(await ctx.optional("members: a bound member's key log", auth.identity.readKeyLog(glue.did_bytes(did)), () => null))) continue;
+        const b = JSON.parse(node.core.beekem_bound(idlogCode, row.value));
+        if (!b.why && b.id === member) bound.push([b.id, b.did, b.leaf, b.current]);
+      }
+      const list = new G.BeeList(members.map(m => [m.id, m.did, m.leaf]), listedNow, owner ?? "", moves.map(m => [m.act, m.inn, m.did]), superseded.map(m => [m.id, m.did, m.leaf]), bound);
       return {
         list,
         // THE ONE ACCOUNT that makes the tree (`Check::creator`): the owner; none, the lowest listed DID.
@@ -418,7 +441,7 @@ export async function start(ctx) {
         // (Naming the act letting it in — its account's latest act-in; the owner's, the account's device: none. An add
         // is judged by the act it names, never by who is listed now: `groups` "AN ADD IS JUDGED BY THE ACT IT NAMES".)
         const add = g.add(typeof m.id === "string" ? bytes(m.id) : m.id, leaf, (!A && c.ins[myDid]) || new Uint8Array(32));
-        if (add) await send(add);
+        if (add) (await send(add), await bind(A ? null : await memberOf(myDid)));
         const [rot] = g.rotate();
         await send(rot);
         await save();
@@ -438,6 +461,7 @@ export async function start(ctx) {
       if (g.placed()) {
         const r = g.reconcile(c.cards, c.listedNow, c.ins, c.outs);
         for (const op of r.ops) await send(op);
+        for (const d of A ? [] : r.added ?? []) await bind(await memberOf(d));
         if (r.ops.length) await save();
         said.added = r.added;
         said.removed = r.removed;
@@ -515,7 +539,7 @@ export async function start(ctx) {
           const m = await memberOf(did);
           if (m.why) throw new Error(`${did.slice(0, 20)}…: ${m.why}`);
           const op = g.add(bytes(m.id), bytes(m.leaf), bytes(await sha(act)));
-          if (op) await send(op);
+          if (op) (await send(op), await bind(m));
           const [rot] = g.rotate();
           await send(rot);
           await save();

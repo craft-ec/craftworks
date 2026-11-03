@@ -587,6 +587,34 @@ pub fn beekem_superseded(did: &[u8; 32], log: &Log, value: &[u8]) -> Result<([u8
     let past = log.events.iter().map(|e| e.data).find(|k| *k != head && beekem_member(did, k, value).is_ok()).ok_or("not signed by a data key its key log had before")?;
     beekem_member(did, &past, value)
 }
+/// A BINDING written beside an add (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): the added member's card value
+/// (`{ cred, leaf }`) as its adder read it — the DID its credential names (whose key log to verify it against), or None.
+pub fn beekem_binding_did(value: &[u8]) -> Option<[u8; 32]> {
+    let j: serde_json::Value = serde_json::from_slice(value).ok()?;
+    let s = j["cred"].as_str()?;
+    let cred: Vec<u8> = (0..s.len() / 2).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<_>>()?;
+    read_credential(&cred).map(|(d, ..)| d)
+}
+/// …VERIFIED against the DID's DATA KEYS, as its key log named them, oldest first (the last: its head's):
+/// `(member id, leaf, current)` — `current` false: signed by a data key the log named BEFORE (a member its account
+/// replaced, K8.7: superseded). A key the log never named: refused.
+pub fn beekem_bound(did: &[u8; 32], data_keys: &[[u8; 32]], value: &[u8]) -> Result<([u8; 32], [u8; 32], bool), String> {
+    let head = data_keys.last().ok_or("no key log read for its account")?;
+    if let Ok((m, leaf)) = beekem_member(did, head, value) {
+        return Ok((m, leaf, true));
+    }
+    let past = data_keys.iter().find(|k| *k != head && beekem_member(did, k, value).is_ok()).ok_or("not signed by a data key its key log ever named")?;
+    beekem_member(did, past, value).map(|(m, leaf)| (m, leaf, false))
+}
+/// A key log's DATA KEYS, oldest first (its head's last): what a binding is verified against (`beekem_bound`).
+pub fn data_keys(log: &Log) -> Vec<[u8; 32]> {
+    let mut out: Vec<[u8; 32]> = Vec::new();
+    for e in &log.events {
+        out.retain(|k| *k != e.data);
+        out.push(e.data);
+    }
+    out
+}
 fn did_short(d: &[u8; 32]) -> String {
     did(d).get(12..20).unwrap_or_default().to_string()
 }
@@ -633,6 +661,25 @@ mod tests {
         assert!(beekem_member(&other, &dk, v(&cred).as_bytes()).unwrap_err().contains("names"));
         assert!(beekem_member(&did, &[9; 32], v(&cred).as_bytes()).unwrap_err().contains("data key"));
         assert!(beekem_member(&did, &dk, b"{}").is_err());
+    }
+
+    /// A BINDING BESIDE AN ADD (#68): its DID read from it; verified against the DID's data keys as its key log named
+    /// them — the head's: the account's member now; one named BEFORE: a member its account replaced; one NEVER named:
+    /// refused (a key the log did not name binds nobody to the account).
+    #[test]
+    fn a_binding_is_bound_only_by_a_data_key_its_key_log_named() {
+        let did = [7u8; 32];
+        let (old, new, stranger) = ([5u8; 32], [6u8; 32], [4u8; 32]);
+        let pk = |s: &[u8; 32]| ed25519_dalek::SigningKey::from_bytes(s).verifying_key().to_bytes();
+        let v = |seed: &[u8; 32], member: u8| serde_json::json!({ "cred": credential(&did, &[1u8; 32], &[member; 32], seed).iter().map(|b| format!("{b:02x}")).collect::<String>(), "leaf": "33".repeat(32) }).to_string();
+        let keys = [pk(&old), pk(&new)];
+        assert_eq!(beekem_binding_did(v(&new, 2).as_bytes()), Some(did));
+        assert_eq!(beekem_bound(&did, &keys, v(&new, 2).as_bytes()), Ok(([2; 32], [0x33; 32], true)), "the head's: its member now");
+        assert_eq!(beekem_bound(&did, &keys, v(&old, 3).as_bytes()), Ok(([3; 32], [0x33; 32], false)), "named before: replaced");
+        assert!(beekem_bound(&did, &keys, v(&stranger, 2).as_bytes()).unwrap_err().contains("ever named"), "never named: refused");
+        assert!(beekem_bound(&did, &[], v(&new, 2).as_bytes()).is_err(), "no key log: refused");
+        assert!(beekem_bound(&[8; 32], &keys, v(&new, 2).as_bytes()).is_err(), "another DID's: refused");
+        assert_eq!(beekem_binding_did(b"{}"), None);
     }
 
     /// THE WRITERS A TABLE IS READ FROM: listed devices only, a blind bag too; a public table also the

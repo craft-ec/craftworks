@@ -141,6 +141,22 @@ pub struct ListCheck {
     pub acts: std::collections::BTreeMap<[u8; 32], (bool, String)>,
     pub misses: core::cell::RefCell<Vec<String>>,
 }
+impl ListCheck {
+    /// A member BOUND BY ITS ADD (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): whose it is and its leaf, from the
+    /// binding its adder wrote beside the add — already verified against its account's key log
+    /// (`account::beekem_bound`; `current` false: a member its account replaced). Taken only for a member no card names
+    /// here: a card read wins. Page and node, one implementation.
+    pub fn bind(&mut self, did: &str, member: [u8; 32], leaf: [u8; 32], current: bool) {
+        if self.by_member.contains_key(&member) {
+            return;
+        }
+        self.by_member.insert(member, did.to_string());
+        self.leaves.insert(member, leaf);
+        if !current {
+            self.superseded.insert(member);
+        }
+    }
+}
 impl Check for ListCheck {
     fn account_of(&self, member: &[u8; 32]) -> Option<String> {
         self.by_member.get(member).cloned()
@@ -823,7 +839,9 @@ mod page {
         #[wasm_bindgen(constructor)]
         /// `by_member` `[[member hex, did, leaf hex]…]` (each card's member and published leaf); `superseded` the same for
         /// the members their accounts replaced (K8.7: still their history's authors, taken out with no act).
-        pub fn new(by_member: js_sys::Array, listed: js_sys::Array, owner: String, acts: js_sys::Array, superseded: Option<js_sys::Array>) -> Result<BeeList, JsValue> {
+        /// `bound` `[[member hex, did, leaf hex, current]…]`: members BOUND BY THEIR ADDS (#68 — each already verified
+        /// against its account's key log, `account::beekem_bound`), taken only where no card names them (`ListCheck::bind`).
+        pub fn new(by_member: js_sys::Array, listed: js_sys::Array, owner: String, acts: js_sys::Array, superseded: Option<js_sys::Array>, bound: Option<js_sys::Array>) -> Result<BeeList, JsValue> {
             let h32 = |v: JsValue| -> Result<[u8; 32], JsValue> {
                 let s = v.as_string().ok_or_else(|| err("a hex string"))?;
                 let b: Option<Vec<u8>> = (0..s.len() / 2).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect();
@@ -846,6 +864,10 @@ mod page {
                     l.leaves.insert(m, leaf);
                 }
                 l.superseded.insert(m);
+            }
+            for e in bound.map(|a| a.iter().collect::<Vec<_>>()).unwrap_or_default() {
+                let e = js_sys::Array::from(&e);
+                l.bind(&e.get(1).as_string().unwrap_or_default(), h32(e.get(0))?, h32(e.get(2))?, e.get(3).as_bool().unwrap_or(false));
             }
             l.listed = listed.iter().filter_map(|d| d.as_string()).collect();
             let acts = acts

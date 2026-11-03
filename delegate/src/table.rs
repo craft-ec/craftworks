@@ -106,6 +106,13 @@ pub struct Reading {
     /// id, leaf)` — still their history's authors, taken out with no act.
     #[serde(default)]
     pub superseded: Vec<(String, [u8; 32], [u8; 32])>,
+    /// Each member account's DATA KEYS as its key log named them, oldest first (`account::data_keys`): what a binding
+    /// beside an add is verified against (#68, `account::beekem_bound`) — kept by the keys round, grow-only.
+    #[serde(default)]
+    pub data_keys: Vec<(String, Vec<[u8; 32]>)>,
+    /// Each card's member VALUE as read (`{ cred, leaf }`, by member id): what an adder writes beside its add (#68).
+    #[serde(default)]
+    pub beekem_values: Vec<([u8; 32], Vec<u8>)>,
     /// A member's CARD whose tree is being fetched (a card with many rows keeps them in blocks): `(DID, its state,
     /// the blocks got, the block contracts still out — with each one's cid)`.
     /// What cards SAID about their member that is not a failed read (none on it, one that does not check) — reported by
@@ -223,6 +230,8 @@ impl Reading {
             writer_dids: Vec::new(),
             beekem: Vec::new(),
             superseded: Vec::new(),
+            data_keys: Vec::new(),
+            beekem_values: Vec::new(),
             card_says: Vec::new(),
             bag_dids: Vec::new(),
             devices_unread: Vec::new(),
@@ -291,6 +300,10 @@ impl Reading {
         let log = craftworks_idlog_contract::read(&did, &log_state).expect("checked when got");
         let dev = crate::upkeep::id_of(&c.devices_hash, &craftworks_devices_contract::params(&did, &c.idlog_hash));
         let name = craftworks_account::did(&did);
+        // (Its DATA KEYS, as its key log names them: what a binding beside an add is verified against — #68.)
+        if !self.data_keys.iter().any(|(d, _)| *d == name) {
+            self.data_keys.push((name.clone(), craftworks_account::data_keys(&log)));
+        }
         let found = match card_creds {
             None => {
                 // Their CARD: its `nodes` (each credential checked against the key log), and whether it says the account
@@ -345,7 +358,10 @@ impl Reading {
                 match rows.as_ref().map(|r| r.get(b"beekem".as_slice())) {
                     // (`account::beekem_member`, the page's too.)
                     Some(Some(v)) => match craftworks_account::beekem_member(&did, &log.head().data, v) {
-                        Ok(m) => self.beekem.push((name.clone(), m.0, m.1)),
+                        Ok(m) => {
+                            self.beekem.push((name.clone(), m.0, m.1));
+                            self.beekem_values.push((m.0, v.clone()));
+                        }
                         Err(why) => self.card_says.push(format!("{}: {why}", name.get(12..20).unwrap_or(&name))),
                     },
                     Some(None) => self.card_says.push(format!("{}: no member on its card", name.get(12..20).unwrap_or(&name))),

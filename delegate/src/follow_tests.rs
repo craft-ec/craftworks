@@ -420,13 +420,25 @@ fn owner_ops(w: &World) -> Vec<Vec<u8>> {
     o.public = true;
     o.absorb(&w.net.st[&o.id_bytes()]);
     let Ok(data::Step::Ready(rows)) = o.opened() else { panic!("the feed reads") };
-    // (A row is its operation, or names its file: read back.)
-    rows.values()
-        .filter_map(|env| craftworks_feed::open(env).and_then(|r| r.value))
+    // (A row is its operation, or names its file: read back. A member's binding beside its add — #68 — is neither.)
+    rows.iter()
+        .filter(|(k, _)| craftworks_rules::members::binding_member(std::str::from_utf8(k).unwrap_or("")).is_none())
+        .filter_map(|(_, env)| craftworks_feed::open(env).and_then(|r| r.value))
         .map(|v| match craftworks_rules::members::keyop_row(std::str::from_utf8(&v).unwrap()).expect("a key operation's row") {
             craftworks_rules::members::KeyopRow::Op(o) => o,
             craftworks_rules::members::KeyopRow::File(f) => read_back(&w.net, &f).expect("its file reads back"),
         })
+        .collect()
+}
+/// The owner's feed's MEMBER BINDINGS (#68): `(member, value)` for each `b/<member>` row.
+fn owner_bindings(w: &World) -> Vec<([u8; 32], Vec<u8>)> {
+    let name = table::table_name(&SPACE, "pub-keyops");
+    let mut o = data::Open::new(TAIL, &w.member, &name);
+    o.public = true;
+    o.absorb(&w.net.st[&o.id_bytes()]);
+    let Ok(data::Step::Ready(rows)) = o.opened() else { panic!("the feed reads") };
+    rows.iter()
+        .filter_map(|(k, env)| Some((craftworks_rules::members::binding_member(std::str::from_utf8(k).ok()?)?, craftworks_feed::open(env)?.value?)))
         .collect()
 }
 /// B's page: merges every operation (no check needed for this reading: the operations are the node's own).
@@ -508,6 +520,47 @@ fn k5_the_node_takes_out_a_member_the_list_put_out() {
     let (n, k) = merged(&w.owner, &ops).current_now().expect("a single head");
     assert!(!merged(&b, &ops).generations().iter().any(|(x, _)| *x == n), "B does not reach the new generation");
     assert!(merged(&w.owner, &ops).generations().contains(&(n, k)), "control: the owner does");
+}
+
+/// #68 THE BINDING TRAVELS WITH THE ADD, end to end on the node: the node adds B and writes B's binding beside the add
+/// (`b/<member>`, B's card value); B is then KICKED and rewrites its card WITHOUT its member. A FRESH node (nothing
+/// learned, nothing saved) still judges B's add from the binding and takes B out. CONTROL: the same fresh node where B's
+/// key log does not verify the binding (another account's log at B's address — no data key it ever named) waits on
+/// B's add and takes nobody out.
+#[test]
+fn k68_a_fresh_node_judges_an_add_whose_member_dropped_its_card() {
+    let b = person(0x53);
+    let added = json!({ "act": "added", "did": b.id(), "at": 10 });
+    let mut w = bee_world(&[added.clone()], &b);
+    w.run();
+    let placed = owner_ops(&w);
+    assert!(merged(&b, &placed).placed(), "B added by the node: {:?}", w.said());
+    let bid: [u8; 32] = b.bee().id.0.to_bytes();
+    let binds = owner_bindings(&w);
+    assert_eq!(binds.iter().map(|(m, _)| *m).collect::<Vec<_>>(), vec![bid], "B's binding written beside its add");
+    assert_eq!(craftworks_account::beekem_binding_did(&binds[0].1), Some(b.did), "…its card value: B's credential");
+    // A FRESH node: the owner's feed as the network has it; B kicked, its card naming no member now.
+    let fresh = |log_ok: bool| {
+        let mut f = bee_world(&[added.clone(), json!({ "act": "remove", "did": b.id(), "at": 20 })], &b);
+        let feed = data::Open::new(TAIL, &f.member, &table::table_name(&SPACE, "pub-keyops")).id_bytes();
+        f.net.st.insert(feed, w.net.st[&feed].clone());
+        b.publish(&mut f.net, &[]);
+        if !log_ok {
+            // (Another account's key log where B's is: its data keys never signed B's credential.)
+            f.net.st.insert(id(IDLOG, &b.did), person(0x69).log.encode());
+        }
+        f.run();
+        f
+    };
+    let f = fresh(true);
+    let ops = owner_ops(&f);
+    assert_eq!(ops.len(), placed.len() + 2, "B's add judged from its binding, B taken out — a removal and a key change: {:?}", f.said());
+    assert!(f.said().iter().any(|s| s.contains("1 removed")), "said: {:?}", f.said());
+    assert!(!merged(&b, &ops).generations().iter().any(|(x, _)| Some(*x) == merged(&f.owner, &ops).current_now().map(|c| c.0)), "B does not reach the new generation");
+    // (CONTROL: the binding unverified, B's add waits — the fresh node takes nobody out.)
+    let c = fresh(false);
+    assert!(c.said().iter().all(|s| !s.contains("1 removed")), "control: nobody taken out: {:?}", c.said());
+    assert!(owner_ops(&c).len() < placed.len() + 2, "control: no removal written: {:?}", c.said());
 }
 
 /// fx 10-17: A CARD FLUSHED into blocks still names its member to the node — B added. (Before: the node read such a

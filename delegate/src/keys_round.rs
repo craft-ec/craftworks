@@ -67,6 +67,71 @@ fn learn_superseded<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], rea
     }
     all
 }
+/// Each member account's DATA KEYS as its key log named them (#68: what a binding beside an add is verified against) —
+/// KEPT, grow-only (a key log not read this round still verifies a binding read now): `(DID, keys oldest first)`.
+const DATA_KEYS: &[u8] = b"identity_keys/data_keys/";
+fn learn_data_keys<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[(String, Vec<[u8; 32]>)]) -> Vec<(String, Vec<[u8; 32]>)> {
+    let key = [DATA_KEYS, &member[..], &space[..]].concat();
+    let mut all: Vec<(String, Vec<[u8; 32]>)> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let before = all.clone();
+    for (d, keys) in read {
+        match all.iter_mut().find(|(x, _)| x == d) {
+            // (A later read names every key its log ever named: the longer list, old ones kept.)
+            Some((_, kept)) => {
+                for k in keys {
+                    if !kept.contains(k) {
+                        kept.push(*k);
+                    }
+                }
+                // (The head stays last: its order is the log's.)
+                if let Some(head) = keys.last() {
+                    kept.retain(|k| k != head);
+                    kept.push(*head);
+                }
+            }
+            None => all.push((d.clone(), keys.clone())),
+        }
+    }
+    if all != before {
+        h.set_secret(&key, &bincode::serialize(&all).expect("a list encodes"));
+    }
+    all
+}
+/// Each card's member VALUE as read (`{ cred, leaf }`, by member id) — KEPT, grow-only: what this node writes beside an
+/// add it makes (#68), the card read in an earlier round.
+const VALUES: &[u8] = b"identity_keys/values/";
+fn learn_values<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[([u8; 32], Vec<u8>)]) -> Vec<([u8; 32], Vec<u8>)> {
+    let key = [VALUES, &member[..], &space[..]].concat();
+    let mut all: Vec<([u8; 32], Vec<u8>)> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let n = all.len();
+    for (id, v) in read {
+        if !all.iter().any(|(x, _)| x == id) {
+            all.push((*id, v.clone()));
+        }
+    }
+    if all.len() != n {
+        h.set_secret(&key, &bincode::serialize(&all).expect("a list encodes"));
+    }
+    all
+}
+/// THE MEMBERS BOUND BY THEIR ADDS (#68): each `b/<member>` row of the key-operations feeds, verified against its
+/// account's data keys as kept (`account::beekem_bound`) — `(DID, member id, leaf, current)`. A row whose account's key
+/// log was never read here, or that does not verify, binds nobody.
+fn bound(r: &Round, data_keys: &[(String, Vec<[u8; 32]>)]) -> Vec<(String, [u8; 32], [u8; 32], bool)> {
+    let mut out = Vec::new();
+    for (k, row) in r.reading.rows("pub-keyops") {
+        let Some(member) = std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::binding_member) else { continue };
+        let Some(did) = craftworks_account::beekem_binding_did(&row.value) else { continue };
+        let name = craftworks_account::did(&did);
+        let Some((_, keys)) = data_keys.iter().find(|(d, _)| *d == name) else { continue };
+        if let Ok((id, leaf, current)) = craftworks_account::beekem_bound(&did, keys, &row.value) {
+            if id == member {
+                out.push((name, id, leaf, current));
+            }
+        }
+    }
+    out
+}
 fn learn<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[(String, [u8; 32], [u8; 32])], now_ms: u64) -> Vec<(String, [u8; 32], [u8; 32])> {
     let mut all = known(h, member, space);
     let mut earlier = earlier_members(h, member, space);
@@ -121,8 +186,11 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
         .collect();
     // …and the members their accounts REPLACED (K8.7): authors of their history, taken out with no act.
     let superseded = learn_superseded(h, &r.member, &r.space, &r.reading.superseded);
+    // …each account's DATA KEYS and each card's member VALUE, kept (#68: a binding verified; one written beside an add).
+    let data_keys = learn_data_keys(h, &r.member, &r.space, &r.reading.data_keys);
+    let values = learn_values(h, &r.member, &r.space, &r.reading.beekem_values);
     // OUR CHECK (`groups::ListCheck`, the page's too): each member's leaf as published — an add is taken only with it.
-    let list = ListCheck {
+    let mut list = ListCheck {
         // (Every member a card names now, its account replaced, or a card named before: whose each is.)
         by_member: earlier_members(h, &r.member, &r.space).iter().chain(&members).chain(&superseded).chain(&own).map(|(d, id, _)| (*id, d.clone())).collect(),
         leaves: earlier_members(h, &r.member, &r.space).iter().chain(&members).chain(&superseded).chain(&own).map(|(_, id, leaf)| (*id, *leaf)).collect(),
@@ -136,6 +204,10 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
             .collect(),
         ..ListCheck::default()
     };
+    // …and the members BOUND BY THEIR ADDS (#68): taken only where no card names them (`ListCheck::bind`, the page's too).
+    for (d, id, leaf, current) in bound(&r, &data_keys) {
+        list.bind(&d, id, leaf, current);
+    }
     // 1–2. THE OPERATIONS merged through our check, in any order (one ahead of its predecessors offered again).
     // (`members::keyop_row`, the page's too: one in its row, or a large one stored as a FILE — read once by
     // `file_io::FileRead`, then kept here by its key.)
@@ -246,6 +318,17 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
         } else {
             h.set_secret(&out_op_key(&key), op);
             large.push(key);
+        }
+    }
+    // BESIDE EACH ADD, ITS MEMBER's BINDING (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): the card value this
+    // node read for it (`b/<member>`), so no fresh merge waits on whose it is after its card stops naming it.
+    let have: Vec<Vec<u8>> = r.reading.rows("pub-keyops").into_iter().map(|(k, _)| k).collect();
+    for did in &done.added {
+        for (_, id, _) in members.iter().filter(|(d, _, _)| d == did) {
+            let key = craftworks_rules::members::binding_key(id).into_bytes();
+            if let Some((_, v)) = values.iter().find(|(x, _)| x == id).filter(|_| !have.contains(&key)) {
+                rows.push((key, Some(v.clone())));
+            }
         }
     }
     let names = |v: &[String]| v.iter().map(|d| d.get(12..20).unwrap_or(d).to_string()).collect::<Vec<_>>().join(", ");
