@@ -149,11 +149,11 @@ pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
 pub const PUMPS: usize = 32;
 const CARRY: &[u8] = b"door/carry";
 pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u8; 32], Option<Vec<u8>>) -> Vec<Io>) -> Vec<Io> {
-    let carried: Vec<[u8; 32]> = list(h, CARRY);
+    let carried: Vec<([u8; 32], bool)> = list(h, CARRY);
     if !carried.is_empty() {
-        put_list::<H, [u8; 32]>(h, CARRY, &[]);
+        put_list::<H, ([u8; 32], bool)>(h, CARRY, &[]);
     }
-    let mut io: Vec<Io> = carried.into_iter().map(|id| Io::Get { id, subscribe: false }).chain(io).collect();
+    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(io).collect();
     let mut out = Vec::new();
     for _ in 0..PUMPS {
         let (net, here) = issue(h, io);
@@ -169,16 +169,19 @@ pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u
             }
         }
     }
-    // (THE CAP: the network's requests out now; what the door answers from its copies carried to the next call.)
+    // (THE CAP: the network's requests out now; what the door answers from its copies carried to the next call — each
+    // read as it was asked, followed or not.)
+    let asked: Vec<([u8; 32], bool)> = io.iter().filter_map(|x| if let Io::Get { id, subscribe } = x { Some((*id, *subscribe)) } else { None }).collect();
     let (net, here) = issue(h, io);
     said(h, &net, &here);
     out.extend(net);
-    let mut carry: Vec<[u8; 32]> = list(h, CARRY);
+    let mut carry: Vec<([u8; 32], bool)> = list(h, CARRY);
     let n = carry.len();
     for r in &here {
         if let Reply::Got { id, .. } = r {
-            if !carry.contains(id) {
-                carry.push(*id);
+            let subscribe = asked.iter().any(|(a, s)| a == id && *s);
+            if !carry.iter().any(|(c, _)| c == id) {
+                carry.push((*id, subscribe));
             }
         }
     }
