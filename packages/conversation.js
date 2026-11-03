@@ -288,17 +288,20 @@ export async function start(ctx) {
   // A HISTORY GAP here (`keys`: its walk stopped; `storage`: a table sealed with an epoch never given): ALL of the
   // space's history up to its epoch now asked — once a page — of its members, the owner and admins first (any member
   // holding it answers: the owner need not be online).
-  const askedHistory = new Set();
+  // ASKED AGAIN for a HIGHER bound only (11-03, k68 live: a newcomer's first gap was an early epoch, answered; the
+  // space's tables were then sealed with a later generation — a second gap — and, asked once a page, it never asked
+  // again: its list read short for good). Each bound once; a lower or equal one is covered by what was asked.
+  const askedHistory = new Map(); // space → the highest bound asked
   addEventListener("craftworks:history-gap", async ({ detail }) => {
-    if (askedHistory.has(detail.space)) return;
-    askedHistory.add(detail.space);
     const me = await space.account.strict();
     const sp = (await space.mine.strict()).find(s => s.id === detail.space);
     if (!me || !sp) return;
-    const r = await ctx.optional("conversation: of", (await ctx.require("roles")).of(sp), () => null);
-    // (Up to the newest generation its tree reaches here — K8.6: no MLS epoch.)
+    // (Up to the newest generation its tree reaches here, and past the epoch the gap names — K8.6: no MLS epoch.)
     const gens = (await ctx.require("members")).group(sp).generationNumbers().map(Number);
     const below = Math.max(Number(detail.below) + 1 || 0, gens.length ? Math.max(...gens) + 1 : 0);
+    if ((askedHistory.get(detail.space) ?? -1) >= below) return;
+    askedHistory.set(detail.space, below);
+    const r = await ctx.optional("conversation: of", (await ctx.require("roles")).of(sp), () => null);
     const ranked = (r?.members() ?? []).sort((a, b) => r.isAdmin(b.did) - r.isAdmin(a.did)).map(m => m.did);
     // THIS ACCOUNT FIRST (its other devices hold the space's whole history — 10-13: the owner's recovered device asked
     // only the other members, who joined after the epochs it lacked; its own original device was never asked), then
