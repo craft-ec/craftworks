@@ -8,12 +8,13 @@
 use crate::upkeep::{id_of, Io};
 use craftworks_identity::{self as identity, Host};
 
-/// The asks this member's inbox holds, not yet answered here: `(space hex, asker, bound)`.
-const PENDING: &[u8] = b"identity_history/pending/";
+/// The asks this member's inbox holds, not yet answered here: `(space hex, asker, bound, at)` — a re-ask (a new `at`)
+/// is a new ask, answered again (R7: the asker retries; the answerer never checks its own copy).
+const PENDING: &[u8] = b"identity_history/pending2/";
 /// What this member answered (or found nothing to hand for): each ask's key (`rules::history::done_key`), once.
 const DONE: &[u8] = b"identity_history/done/";
 
-type Pending = Vec<(String, String, u64)>;
+type Pending = Vec<(String, String, u64, u64)>;
 fn pending<H: Host>(h: &H, m: &[u8; 32]) -> Pending {
     h.get_secret(&[PENDING, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
@@ -30,8 +31,8 @@ fn set_done<H: Host>(h: &mut H, m: &[u8; 32], key: String) {
         h.set_secret(&[DONE, &m[..]].concat(), &bincode::serialize(&d).expect("a list encodes"));
     }
 }
-fn ask_of(space: &str, from: &str, below: u64) -> craftworks_rules::history::Ask {
-    craftworks_rules::history::Ask { space: space.to_string(), from: from.to_string(), below }
+fn ask_of(space: &str, from: &str, below: u64, at: u64) -> craftworks_rules::history::Ask {
+    craftworks_rules::history::Ask { space: space.to_string(), from: from.to_string(), below, at }
 }
 
 /// THE ACCOUNT's INBOX as the node read it (`id`, the bag contract; `state`, its state): the member whose inbox it is,
@@ -75,10 +76,10 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
             continue;
         }
         let Some(a) = craftworks_rules::history::ask(&v) else { continue };
-        if d.contains(&craftworks_rules::history::done_key(&a)) || p.iter().any(|(s, f, b)| *s == a.space && *f == a.from && *b == a.below) {
+        if d.contains(&craftworks_rules::history::done_key(&a)) || p.iter().any(|(s, f, b, t)| *s == a.space && *f == a.from && *b == a.below && *t == a.at) {
             continue;
         }
-        p.push((a.space, a.from, a.below));
+        p.push((a.space, a.from, a.below, a.at));
         new = true;
     }
     if new {
@@ -134,35 +135,37 @@ fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
 pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: &dyn Fn(&str) -> bool, inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
     let sp = identity::hex(space);
     let p = pending(h, member);
-    if !p.iter().any(|(s, _, _)| *s == sp) {
+    if !p.iter().any(|(s, ..)| *s == sp) {
         return Vec::new();
     }
+    let Some(bag) = crate::rekey_round::Held::of(h).map(|c| c.bag) else { return Vec::new() };
     let Some((did, _)) = identity::upkeep_account(h, member) else { return Vec::new() };
     let me = craftworks_account::did(&did);
     let mut keep: Pending = Vec::new();
     let mut io = Vec::new();
-    // (An asker's asks of this space answered ONCE, by the HIGHEST bound — it holds every epoch a lower one asked for;
-    // the lower ones done with it. 11-03 fx: two answered in one round carried one `at`, and the asker kept one of
-    // them — the lower — once: `history-kept:<space>|<from>|<at>`.)
-    let highest = |from: &str| p.iter().filter(|(s, f, _)| *s == sp && f == from).map(|(_, _, b)| *b).max().unwrap_or(0);
-    for (s, from, below) in p.clone() {
+    // (An asker's asks of this space answered ONCE a round, by its NEWEST — the highest bound, then the latest `at`: it
+    // holds every epoch a lower one asked for; the others done with it. 11-03 fx: two answered in one round carried one
+    // `at`, and the asker kept one of them once: `history-kept:<space>|<from>|<at>`. A re-ask — a new `at` — is answered
+    // again: the asker retries while it is not answered, R7.)
+    let newest = |from: &str| p.iter().filter(|(s, f, ..)| *s == sp && f == from).map(|(_, _, b, t)| (*b, *t)).max().unwrap_or((0, 0));
+    for (s, from, below, at) in p.clone() {
         if s != sp {
-            keep.push((s, from, below));
+            keep.push((s, from, below, at));
             continue;
         }
-        if below < highest(&from) {
+        if (below, at) < newest(&from) {
             if listed(&from) {
-                set_done(h, member, craftworks_rules::history::done_key(&ask_of(&s, &from, below)));
+                set_done(h, member, craftworks_rules::history::done_key(&ask_of(&s, &from, below, at)));
             } else {
-                keep.push((s, from, below));
+                keep.push((s, from, below, at));
             }
             continue;
         }
-        let a = ask_of(&s, &from, below);
+        let a = ask_of(&s, &from, below, at);
         // (Not on the list now: left pending, judged again each round — never answered while it is not; dropped, the
         // inbox read next would keep it again and begin the round again, every time.)
         if !listed(&from) {
-            keep.push((s, from, below));
+            keep.push((s, from, below, at));
             continue;
         }
         let held = identity::epochs_below(h, member, *space, u64::MAX);
@@ -171,18 +174,33 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: 
             continue;
         };
         let (Some(key), Some(to)) = (inbox_keys.iter().find(|(d, _)| *d == from).map(|(_, k)| *k), craftworks_account::did_bytes(&from)) else {
-            keep.push((s, from, below));
+            keep.push((s, from, below, at));
             continue;
         };
+        // THE ITEM TRAVELS THE UPDATE TREE (R7, the page's `index.drop` the same): an UPDATE of the asker's inbox when
+        // this node holds a copy — its delta reaches the inbox's host and its subscribers; NOT READ yet, read first
+        // (the ask kept: answered once it is); read NOT THERE, a PUT makes it. (11-03, k68 x3: a PUT of the answer into
+        // an inbox another node hosted was accepted here and never reached the host — the asker never saw it.)
+        let address = identity::inbox_address(&to);
+        let inbox = id_of(&bag, &address);
+        let copy = crate::door::copy_of(h, &inbox);
+        if copy == crate::door::Copy::Unknown {
+            io.push(Io::Get { id: inbox, subscribe: true });
+            keep.push((s, from, below, at));
+            // (The next wake-up's pass answers it, the copy read by then.)
+            io.extend(crate::upkeep::notified(h));
+            continue;
+        }
         let Some(eph) = identity::upkeep_random(h) else {
-            keep.push((s, from, below));
+            keep.push((s, from, below, at));
             continue;
         };
         let sealed = identity::seal_to(&key, answer.to_string().as_bytes(), eph);
-        // (A PUT of the bag's item — merged into the bag the node holds or not, as the writers bag's entry is: an UPDATE
-        // of an inbox this node never held was REFUSED, 11-03 fx, and the answer never reached the asker.)
-        let address = identity::inbox_address(&to);
-        io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
+        let item = craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]);
+        io.push(match copy {
+            crate::door::Copy::Held => Io::Update { id: inbox, delta: item },
+            _ => Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: item },
+        });
         set_done(h, member, craftworks_rules::history::done_key(&a));
         let handed: Vec<String> = answer["epochs"].as_array().map(|e| e.iter().filter_map(|x| x[0].as_u64()).map(|x| x.to_string()).collect()).unwrap_or_default();
         identity::upkeep_trace(h, &[format!("history [{}]: {} epoch(s) [{}] of {} handed to {} (bound {below}), sealed to its inbox key {}", &sp[..12], handed.len(), handed.join(" "), &sp[..12], from.get(12..20).unwrap_or(&from), &identity::hex(&key)[..8])]);

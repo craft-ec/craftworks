@@ -32,8 +32,18 @@ export async function start(ctx) {
   const bytes = (await ctx.require("node")).bytes;
   const didBytes = (await ctx.require("node")).didBytes;
 
-  // Drop an item (bytes) into the bag at `address`: a PUT the hosts merge.
+  // Drop an item (bytes) into the bag at `address`. AN ITEM TRAVELS THE UPDATE TREE (FOUNDATION §3 R7; the node's
+  // `history_round` the same): sent as an UPDATE — its delta reaches the bag's host and its subscribers — and as a PUT
+  // only where the node holds no copy (it refuses the UPDATE) or the bag is being made (no item). 11-03, k68 x3: a PUT
+  // of an item into an inbox another node hosted was accepted where it was sent and never reached the host.
   async function drop(address, payload, what) {
+    if (payload.length) {
+      const [idHex, frames] = core.bag_update(bagCode, address, payload);
+      const name = Core.id_name(bytes(idHex));
+      const said = await ask(frames, x => (x.kind === "updated" && x.key === name) || x.kind === "refused", what, 60000).catch(e => ({ kind: "refused", said: String(e?.message ?? e) }));
+      if (said.kind !== "refused") return void wrote(idHex);
+      ctx.log("index", { what: `${what}: sent as a PUT — the UPDATE was refused (${String(said.said).slice(0, 80)})` });
+    }
     const [idHex, frames] = core.bag_add(bagCode, address, payload);
     const name = Core.id_name(bytes(idHex));
     const said = await ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", what, 60000);

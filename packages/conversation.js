@@ -292,6 +292,39 @@ export async function start(ctx) {
   // space's tables were then sealed with a later generation — a second gap — and, asked once a page, it never asked
   // again: its list read short for good). Each bound once; a lower or equal one is covered by what was asked.
   const askedHistory = new Map(); // space → the highest bound asked
+  // AN ASK NOT ANSWERED IS ASKED AGAIN (FOUNDATION §3 R7 — the asker retries, the side that can see the host's copy;
+  // the answerer never checks its own copy, which already holds its item): a new `at` each time — each answerer answers
+  // each ask once (`rules::history::done_key`) — after 15 s, 30 s, 60 s, then every 120 s, at most `REASKS` times;
+  // until a history for the space is kept here or by this account's node (`craftworks:history-kept`), or a higher bound
+  // asks.
+  // (11-03, k68 x3: an answer accepted where it was sent never reached the host of the asker's inbox — asked once, the
+  // newcomer was never placed.)
+  const REASKS = [15, 30, 60, 120, 120, 120];
+  const unanswered = new Map(); // space → { below, to, tries, timer }
+  const answered = space => {
+    const u = unanswered.get(space);
+    if (u) clearTimeout(u.timer), unanswered.delete(space);
+  };
+  addEventListener("craftworks:history-kept", ({ detail }) => detail?.space && answered(detail.space));
+  const sendAsk = async (sp, me, to, below) => {
+    for (const did of to) await ctx.background("conversation: index.send", index.send(did, { kind: "history-ask", space: sp.id, from: me.id, below, at: Date.now() }));
+  };
+  const askAgainLater = (sp, me, to, below) => {
+    answered(sp.id);
+    const u = { below, to, tries: 0, timer: null };
+    const next = () => {
+      if (u.tries >= REASKS.length) return void unanswered.delete(sp.id);
+      u.timer = setTimeout(async () => {
+        if (unanswered.get(sp.id) !== u) return;
+        u.tries += 1;
+        await sendAsk(sp, me, to, below);
+        ctx.log("conversation", { what: `${sp.name}: its history (epochs below ${below}) not answered — asked again (${u.tries} of ${REASKS.length})` });
+        next();
+      }, REASKS[u.tries] * 1000);
+    };
+    unanswered.set(sp.id, u);
+    next();
+  };
   addEventListener("craftworks:history-gap", async ({ detail }) => {
     const me = await space.account.strict();
     const sp = (await space.mine.strict()).find(s => s.id === detail.space);
@@ -307,7 +340,8 @@ export async function start(ctx) {
     // only the other members, who joined after the epochs it lacked; its own original device was never asked), then
     // the owner and admins. (This device reads the ask too: it holds none of what it asks, and answers nothing.)
     const to = [...new Set([me.id, sp.governance?.owner, ...ranked].filter(Boolean))].slice(0, 12);
-    for (const did of to) await ctx.background("conversation: index.send", index.send(did, { kind: "history-ask", space: sp.id, from: me.id, below, at: Date.now() }));
+    await sendAsk(sp, me, to, below);
+    askAgainLater(sp, me, to, below);
     ctx.log("conversation", { what: `${sp.name}: its history (epochs below ${below}) asked of ${to.length} member(s)` });
   });
   // TOLD and HANDED OVER, from this account's inbox — ONE AT A TIME (the chat page and upkeep both ask): each space it
@@ -396,6 +430,7 @@ export async function start(ctx) {
         const sp = mine.find(s => s.id === it.space);
         if (!sp || done(k)) continue;
         await keepHistory(sp, it.epochs);
+        answered(sp.id);
         await once.put(k, String(Date.now()));
       }
     }
