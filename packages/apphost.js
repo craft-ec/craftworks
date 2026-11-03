@@ -318,17 +318,22 @@ export async function start(ctx) {
     // whose calls come back here (a place's steps, an unsubscribe), each a write only on a gesture, as any call. A live
     // object (an element, a binding's handle) is not sent. The frame's own functions (a callback it passes) come here
     // as handles too, called back in the frame.
-    // A HANDLE per function SENT, held until the frame lets go of that one (`release`, from its FinalizationRegistry) —
+    // ONE HANDLE PER FUNCTION (`ids`), held until the frame lets go of it (`release`, from its FinalizationRegistry) —
     // never evicted while the frame may still call it. (11-03, measured: a guest's Discover board made 4,000 handles in
-    // three minutes, a place's ~40 steps sent again on every read, and the oldest dropped under a cap: "this step is
-    // gone" — gate102-1.) Never one id for two sends: a release of the first would take the second (measured too).
+    // three minutes — a place's ~48 steps sent again on every read — and the oldest were dropped under a cap: "this step
+    // is gone", gate102-1.) COUNTED: the host counts each send of an id, the frame's release says how many it received —
+    // a release in flight while the same id is sent again frees nothing (an uncounted release took a later send, measured).
     const handles = new Map(); // id → { f, name }
+    const ids = new WeakMap(); // function → its id
+    const sent = new Map(); // id → sends not yet released
     let handleN = 0;
     const OPEN = v => ArrayBuffer.isView(v) || v instanceof ArrayBuffer || v instanceof Date || v instanceof Blob;
     const marshal = (v, name, depth = 0) => {
       if (typeof v === "function") {
-        handles.set(++handleN, { f: v, name });
-        return { __cwfn: handleN };
+        let id = ids.get(v);
+        if (id == null || !handles.has(id)) ids.set(v, (id = ++handleN)), handles.set(id, { f: v, name });
+        sent.set(id, (sent.get(id) ?? 0) + 1);
+        return { __cwfn: id };
       }
       if (v == null || typeof v !== "object") return v;
       // A PROMISE (a place's `settled`, a person's `ready`): a handle the frame awaits.
@@ -444,8 +449,13 @@ export async function start(ctx) {
         if (name === "files" && READ_FILE.has(method) && args?.[0]?.root) readHere.add(String(args[0].root));
         return out;
       },
-      // A HANDLE the frame no longer holds (its proxy collected): let go of here too.
-      release: async id => (handles.delete(id), true),
+      // A HANDLE the frame no longer holds (its proxy collected, `n` the sends it had received): let go of once every send is.
+      release: async (id, n) => {
+        const left = (sent.get(id) ?? 0) - (Number(n) || 0);
+        if (left > 0) sent.set(id, left);
+        else sent.delete(id), handles.delete(id);
+        return true;
+      },
       // A HANDLE called (a function a call gave back).
       fn: async (id, args) => {
         const h = handles.get(id);

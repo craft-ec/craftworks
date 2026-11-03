@@ -172,11 +172,23 @@ export async function start(ctx) {
   // (Held per app — `ctx.held`, as `items.publicSpaces` is: given at once, made again behind it when what it reads changed.)
   const spacesHeld = new Map(); // app → ask
   const spacesFor = app => (spacesHeld.has(app) || spacesHeld.set(app, ctx.held(() => spacesNow(app))), spacesHeld.get(app)());
+  // EACH SPACE's ANSWER HELD (`{ ok, pr }` per app and space): asked again only when THAT space's public roles change
+  // (`pr.onChange`) — never on every data signal for every space (11-03, measured: a guest's Board asked `ofPublic`,
+  // `apps` and `policyIn` of ~23 spaces twice a second, 5,520 calls in two minutes). A failure is not held (R4).
+  const spaceHeld = new Map(); // `${app} ${id}` → Promise<{ ok, pr }>
+  const followed = new Set();
+  const spaceAnswer = (d, app) => {
+    const k = `${app} ${d.id}`;
+    return ctx.cache(spaceHeld, k, async () => {
+      const pr = await roles.ofPublic.strict(d);
+      if (!followed.has(k)) followed.add(k), pr.onChange(() => spaceHeld.delete(k));
+      return { ok: await opensFromOutside(d, app), pr };
+    });
+  };
   async function spacesNow(app) {
     const all = await items.publicSpaces();
-    const ok = await Promise.all(all.map(d => ctx.optional("where: opens from outside", opensFromOutside(d, app), () => false)));
-    const prs = await Promise.all(all.map((d, i) => (ok[i] ? roles.ofPublic.strict(d) : null)));
-    const out = all.map((d, i) => ok[i] && { d, pr: prs[i] }).filter(Boolean);
+    const got = await Promise.all(all.map(d => ctx.optional("where: opens from outside", spaceAnswer(d, app), () => ({ ok: false, pr: null }))));
+    const out = all.map((d, i) => got[i].ok && { d, pr: got[i].pr }).filter(Boolean);
     // (Its read state as the list it is drawn from is: unknown while some spaces are not decided yet.)
     ctx.stated(out, all.state);
     return out;

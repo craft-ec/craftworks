@@ -18,10 +18,13 @@ export const SOURCE = `
       if (v instanceof Set) return new Set([...v].map(out));
       return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, out(x)]));
     };
-    // ONE PROXY PER HANDLE, and the host told when it is collected (the host holds a handle until then).
+    // ONE PROXY PER HANDLE, and the host told when it is collected — with how many sends of it arrived (the host frees
+    // it once every send is released: a send crossing a release frees nothing).
     const proxies = new Map(); // id → WeakRef(proxy)
-    const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(id => { if (!proxies.get(id)?.deref()) { proxies.delete(id); call("release", id).catch(() => {}); } }) : null;
+    const received = new Map(); // id → sends arrived since the last release
+    const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(id => { if (!proxies.get(id)?.deref()) { const k = received.get(id) ?? 0; proxies.delete(id); received.delete(id); call("release", id, k).catch(() => {}); } }) : null;
     const proxyOf = id => {
+      received.set(id, (received.get(id) ?? 0) + 1);
       const live = proxies.get(id)?.deref();
       if (live) return live;
       const f = (...args) => call("fn", id, args);
