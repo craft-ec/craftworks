@@ -121,6 +121,10 @@ const erased = await B.ev(async () => {
 }).catch(e => "ERR " + e.message);
 say("B's card member after the erase:", JSON.stringify(erased));
 await B.ctx.close();
+// A's CODE for C made now, then A's page CLOSED: what C needs of the space's history is answered by A's NODE (R7 —
+// FOUNDATION (f); 11-03: with A's page open, A's page answered and the node's answer went unseen).
+const code2 = await A.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await app.require("conversation")).createInvite(sp, { uses: 1 }); }, sid);
+await A.ctx.close();
 // C: a NEW ACCOUNT on fz, joining after the erase.
 const Z = await open(17693);
 const cDid = await step("C registers on fz", register(Z, PIN.z, "carol"), 300000);
@@ -128,7 +132,6 @@ const cDid = await step("C registers on fz", register(Z, PIN.z, "carol"), 300000
 let bCard = null;
 for (let i = 0; i < 24; i++) { bCard = await Z.ev(async d => { const c = await (await app.require("directory")).card(d, { fresh: true }); return c ? { beekem: c.beekem ?? null } : null; }, bDid).catch(e => ({ ERR: e.message })); if (bCard && !bCard.beekem) break; await wait(5000); }
 check("control: C reads B's card without its member", !!bCard && !bCard.beekem, bCard);
-const code2 = await A.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await app.require("conversation")).createInvite(sp, { uses: 1 }); }, sid);
 await step("C joins", Z.ev(async c => (await app.require("conversation")).join(c), code2), 180000).catch(e => say("join C:", e.message));
 let tZ = null;
 for (let i = 0; i < 24; i++) {
