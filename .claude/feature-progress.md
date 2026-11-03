@@ -3281,6 +3281,11 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
 - Also: old builds' wake-up cost on nodes; the node rebuilds its trees every round (unmeasured — measure, then fix the
   cause); crypto crates' opt-level (with 6c's identity build).
 
+- [x] 11-04 v456 LIVE (3d3e4fd; manifest 97434e5f2923, read back from B: 200; gates 3/3 v455→v456; delegate refusals on the
+  test nodes during the chain: 0; release probes 12/13, 199/199 findable; identity changed: one PIN entry, paced by the
+  4-per-build lane). EXCEPTION, owner-visible: k68-erase FAILED in the chain — measured: fx's node never listed C (its
+  kept roster at w150 named A only), C's join act not delivered from fz to fx in 4 min: row 39 (freenet delivery), which
+  v455 has worse (its node answers no history ask). Published for the owner's load error (11-03 14:53, 72 refused).
 - [x] 11-03 v455 LIVE (manifest c51f0e411ea3, read back from B: 200; gates 3/3, release probes 11/11, 333/333 findable;
   identity changed: one PIN entry). KEYS SOUND 3–6: removal probes (k87-rot R6) + adopt-before-removal fix; 6c MLS code
   removed with the m/ copies kept (sealed with the last kept MLS epoch, no MLS code); g/ escrows resealed on a words
