@@ -180,6 +180,18 @@ async fn main() -> Result<()> {
             if !apps.is_empty() {
                 println!("    apps opened: {}", apps.join(" "));
             }
+            // WHAT ITS PAGES ASKED of their identity (`idc`, per heartbeat since the one before), summed, most first.
+            let mut idc: BTreeMap<String, u64> = BTreeMap::new();
+            for v in &vs {
+                for (k, n) in v["idc"].as_object().into_iter().flatten() {
+                    *idc.entry(k.clone()).or_default() += n.as_u64().unwrap_or(0);
+                }
+            }
+            if !idc.is_empty() {
+                let mut top: Vec<(String, u64)> = idc.into_iter().collect();
+                top.sort_by(|a, b| b.1.cmp(&a.1));
+                println!("    identity asks: {}", top.iter().take(8).map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", "));
+            }
             let mut was: BTreeMap<String, String> = BTreeMap::new();
             for v in &vs {
                 for sp in v["sp"].as_array().into_iter().flatten() {

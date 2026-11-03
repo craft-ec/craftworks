@@ -97,7 +97,7 @@ export async function start(ctx) {
       if (follow) await auth.identity.followNow().catch(e => ctx.failed("upkeep", e, `asking the node to follow now: ${e.message}`));
       // THE HEARTBEAT: this page open, its version, and its state in each space (a member who stops beating, or whose
       // state turns, is seen in the day's health bag: `tools/health-watch`).
-      await ctx.background("upkeep: index.health", index.health({ k: "seen", sp: seen.slice(0, 12), ...(ctx.appsOpened?.size ? { apps: [...ctx.appsOpened].slice(0, 24) } : {}) }));
+      await ctx.background("upkeep: index.health", index.health({ k: "seen", sp: seen.slice(0, 12), ...(ctx.appsOpened?.size ? { apps: [...ctx.appsOpened].slice(0, 24) } : {}), idc: auth.identity.callCounts() }));
       ctx.appsOpened?.clear();
       // AUDIENCES: each circle's members as they should be (friends; followers, from their notices).
       await (await ctx.require("circles")).sync().catch(e => ctx.log("upkeep", { what: `circles: ${e?.message ?? (typeof e === "object" ? JSON.stringify(e) : String(e))}${e?.stack ? ` (${String(e.stack).split("\n")[1]?.trim() ?? ""})` : ""}` }));

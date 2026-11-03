@@ -204,13 +204,27 @@ export async function start(ctx) {
   const fault = await ctx.require("fault");
   const ONCE = { transient: { tries: 1 } };
   const AGAIN = { transient: { tries: 3, wait: n => 2000 * 2 ** n } };
+  // HOW MUCH THIS PAGE ASKS of its identity, by kind (names left out: "the key of “…”"), carried by the heartbeat
+  // (`callCounts`, taken and reset) — what makes a session's load is read from the health bag, not guessed (11-04: the
+  // owner's v456 login, ~1,500 asks an hour).
+  const counts = new Map();
+  const counted = what => {
+    const k = String(what).replace(/“[^”]*”/g, "“…”").slice(0, 48);
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  };
   const call = (make, what, ms, { once = false } = {}) =>
-    fault.attempt("identity", what, async () => {
+    (counted(what), fault.attempt("identity", what, async () => {
       const [id, frames] = typeof make === "function" ? make() : make;
       const said = await laneAsk("this", frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
       return said.answers.find(a => a.id === id).answer;
-    }, { policy: once ? ONCE : AGAIN });
+    }, { policy: once ? ONCE : AGAIN }));
   return {
+    // This page's asks since the last call, by kind — the 8 most: `{ kind: n }` (counts reset).
+    callCounts: () => {
+      const top = Object.fromEntries([...counts].sort((a, b) => b[1] - a[1]).slice(0, 8));
+      counts.clear();
+      return top;
+    },
     accountOf,
     readKeyLog,
     // The id (hex) of an account's key log: what the door follows until it appears (`node.onContract`).
