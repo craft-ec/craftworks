@@ -3,7 +3,7 @@
 //! account closed, by the one rule (`rules::history`, the page's too). Its account's inbox, as the node reads it, is
 //! opened with the identity's inbox keys (`identity::inbox_open`, the page's `InboxOpen`); each ask is kept PENDING for
 //! its space; the space's keys round — which reads its list — answers it (`answers`): the asker a member now, the
-//! epochs the node holds below its bound, sealed to the asker's inbox key (its card's), once for each bound.
+//! every epoch the node holds, sealed to the asker's inbox key (its card's), once for each bound.
 
 use crate::upkeep::{id_of, Io};
 use craftworks_identity::{self as identity, Host};
@@ -50,7 +50,16 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
     let (mut p, d) = (pending(h, &m), done(h, &m));
     let mut new = false;
     for opened in identity::inbox_open(h, &m, &payloads).into_iter().flatten() {
-        let Some(a) = serde_json::from_slice::<serde_json::Value>(&opened).ok().and_then(|v| craftworks_rules::history::ask(&v)) else { continue };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&opened) else { continue };
+        // A HISTORY ANSWER TO THIS ACCOUNT, kept by its node (R7 — the page reads its inbox only from the copy it
+        // holds, and a copy the node got fresh is not pushed to it: 11-03, k68 live, the answer sat in the inbox
+        // unread). Each epoch of a space this account is in held for reading — never one held already replaced — and
+        // said (`history-received`): the page reads its tables again.
+        if v["kind"] == "history" {
+            kept_history(h, &m, &v);
+            continue;
+        }
+        let Some(a) = craftworks_rules::history::ask(&v) else { continue };
         if d.contains(&craftworks_rules::history::done_key(&a)) || p.iter().any(|(s, f, b)| *s == a.space && *f == a.from && *b == a.below) {
             continue;
         }
@@ -63,9 +72,33 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
     new
 }
 
+/// A history answer in this account's inbox, kept: its space's epochs not held here yet, held for reading — for a space
+/// this account is in (its mandate) — once each answer (`history-kept:<space>|<from>|<at>`, the page's key).
+fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
+    let (Some(sp), Some(epochs)) = (v["space"].as_str().and_then(identity::unhex32), v["epochs"].as_array()) else { return };
+    let key = format!("history-kept:{}|{}|{}", identity::hex(sp), v["from"].as_str().unwrap_or(""), v["at"]);
+    if done(h, m).contains(&key) {
+        return;
+    }
+    if !identity::upkeep_mandate(h, m).is_some_and(|(_, spaces)| spaces.iter().any(|x| x.space == sp)) {
+        return;
+    }
+    let mut n = 0;
+    for e in epochs {
+        let (Some(epoch), Some(secret)) = (e[0].as_u64(), e[1].as_str().and_then(identity::unhex32)) else { continue };
+        if identity::epoch_secret(h, m, sp, epoch).is_none() && identity::hold_epoch(h, m, Some(sp), epoch, &secret) {
+            n += 1;
+        }
+    }
+    set_done(h, m, key);
+    if n > 0 {
+        crate::upkeep::followed(h, m, &sp, "history-received", &format!("{n} epoch(s) of its history kept by the node, handed by {}", v["from"].as_str().and_then(|f| f.get(12..20)).unwrap_or("?")));
+    }
+}
+
 /// THE ANSWERS this member's node owes for `space`, from its keys round (`listed`: the space's list now; `inbox_keys`:
-/// each account's inbox key, from its card): each pending ask of a member now answered with the epochs held below its
-/// bound — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
+/// each account's inbox key, from its card): each pending ask of a member now answered with every epoch held (past its
+/// bound too) — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
 /// yet, left pending (judged again each round).
 pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: &dyn Fn(&str) -> bool, inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
     let sp = identity::hex(space);

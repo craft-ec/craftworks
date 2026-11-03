@@ -618,6 +618,30 @@ fn the_node_answers_a_members_history_ask_once_and_no_one_elses() {
     assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "answered: not kept again");
 }
 
+/// A HISTORY ANSWER TO THIS ACCOUNT kept by its node (FOUNDATION (f), R7 — k68 live: the answer sat in the inbox, the
+/// page's held copy never pushed): an epoch not held here is held for reading, one held already never replaced (a
+/// stranger's "history" cannot overwrite a key), an answer for a space this account is not in kept nowhere; said
+/// once (`history-received`), and never kept twice.
+#[test]
+fn the_node_keeps_a_history_answer_to_its_account_and_replaces_no_key() {
+    let mut w = world(&[], &[]);
+    let bag = contract_keys::code_hash(BAG);
+    let mine = identity::inbox_address(&w.owner.did);
+    let item = |space: [u8; 32], epochs: serde_json::Value, at: u64| {
+        let v = json!({ "kind": "history", "space": hex(&space), "from": "did:craftec:Sender", "epochs": epochs, "at": at }).to_string();
+        craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [at as u8; 32]))
+    };
+    let state = craftworks_bag_contract::encode(&mine, &[item(SPACE, json!([[0, "99".repeat(32)], [9, "09".repeat(32)]]), 1), item([0x77; 32], json!([[5, "05".repeat(32)]]), 2)]);
+    let inbox_id = upkeep::id_of(&bag, &mine);
+    assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "no ask among them");
+    assert_eq!(identity::epoch_secret(&w.h, &w.member, SPACE, 9), Some([0x09; 32]), "the epoch it lacked held");
+    assert_eq!(identity::epoch_secret(&w.h, &w.member, SPACE, 0), Some(S0), "the epoch it held never replaced");
+    assert_eq!(identity::epoch_secret(&w.h, &w.member, [0x77; 32], 5), None, "a space it is not in: nothing kept");
+    assert_eq!(w.said().iter().filter(|s| s.starts_with("history-received")).count(), 1, "said once: {:?}", w.said());
+    crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state);
+    assert_eq!(w.said().iter().filter(|s| s.starts_with("history-received")).count(), 1, "never kept twice");
+}
+
 /// fx 10-17: A CARD FLUSHED into blocks still names its member to the node — B added. (Before: the node read such a
 /// card as having none, refused the owner's own placement and changed nothing.)
 #[test]

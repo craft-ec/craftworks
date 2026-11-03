@@ -131,6 +131,9 @@ export async function start(ctx) {
       try {
         // (A step about no space — the node's keeper, witness, re-key turns: `steps::ACCOUNT` — is the account's.)
         life.transition("group", /^0+$/.test(String(d.space)) ? "account" : d.space, known ? d.step : "node-step", detail);
+        // (A space's HISTORY kept by the node — an answer it found in this account's inbox, FOUNDATION (f): the space's
+        // tables read again with the epochs the identity now holds, as a page's own keeping does.)
+        if (d.step === "history-received") dispatchEvent(new CustomEvent("craftworks:keys", { detail: { space: d.space } }));
       } catch (e) {
         ctx.log("upkeep", { what: `the node's step ${d.step} not recorded: ${e?.message ?? e}` });
       }

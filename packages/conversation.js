@@ -373,7 +373,7 @@ export async function start(ctx) {
         continue;
       }
       // A HISTORY ASK (a member's tables sealed with an epoch it was never given): answered by the one rule
-      // (`rules::history`, the node's too) — a member now, every epoch held below its bound, once for each bound.
+      // (`rules::history`, the node's too) — a member now, every epoch held, once for each bound.
       if (it.kind === "history-ask") {
         const k = glueOf().history_ask_key(JSON.stringify(it));
         const sp = mine.find(s => s.id === it.space);

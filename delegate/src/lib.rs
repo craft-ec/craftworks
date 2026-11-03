@@ -16,6 +16,7 @@ pub mod account_round;
 pub mod codes;
 pub mod door;
 pub mod history_round;
+#[cfg(feature = "spend")]
 pub mod spend;
 #[cfg(test)]
 mod table_tests;
@@ -69,27 +70,38 @@ mod entry {
         fn __frnt__delegate__get_secret(key_ptr: i64, key_len: i32, out_ptr: i64, out_len: i32) -> i32;
     }
 
-    // THE SECRET STORE's SHARE of a run (`spend`): its reads and writes this run, and the µs spent in them.
+    // THE SECRET STORE's SHARE of a run (`spend`, a build for measuring only): its reads and writes, the µs in them.
+    #[cfg(feature = "spend")]
     pub(crate) static mut STORE: crate::spend::Store = crate::spend::Store { gets: 0, sets: 0, same: 0, get_us: 0, set_us: 0, bytes: 0 };
+    #[cfg(feature = "spend")]
     fn clock_us() -> i64 {
         freenet_stdlib::time::now().timestamp_micros()
     }
 
-    impl identity::Host for Ctx<'_> {
-        #[cfg(target_family = "wasm")]
-        fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
-            use freenet_stdlib::delegate_host::error_codes::ERR_SECRET_NOT_FOUND;
-            let t0 = clock_us();
-            let len = unsafe { __frnt__delegate__get_secret_len(key.as_ptr() as i64, key.len() as i32) };
-            let done = |n: usize| unsafe {
-                STORE.gets += 1;
-                STORE.bytes += n as u64;
-                STORE.get_us += clock_us().saturating_sub(t0).max(0) as u64;
-            };
-            if len == ERR_SECRET_NOT_FOUND {
-                done(0);
-                return None;
-            }
+    // A RUN's WRITES, held until it ends (FOUNDATION §3 R7, the duty budget: a write costs the node 6–12 ms — the secret
+    // store's own persistence, measured 11-03 — a read ~0.02 ms): every write of the run lands here, every read sees
+    // it, and at the run's end (`flush`) each key is written ONCE — and not at all if the store holds those bytes
+    // already. A round stepped again and again in one run (its answers taken from the door's copies, `pump`) writes its
+    // state once, not once a step. (A run that traps writes nothing: nothing half-kept.)
+    static mut PENDING: Option<std::collections::BTreeMap<Vec<u8>, Vec<u8>>> = None;
+    /// The runs this instance of the module served (the trace says it: an instance kept across a park's answers shows
+    /// more than one — what a write held over those answers would rest on).
+    static mut RUNS: u64 = 0;
+    #[allow(static_mut_refs)]
+    fn pending() -> &'static mut std::collections::BTreeMap<Vec<u8>, Vec<u8>> {
+        unsafe { PENDING.get_or_insert_with(std::collections::BTreeMap::new) }
+    }
+
+    /// The store's own answer for `key` (what is KEPT, not what this run holds back).
+    #[cfg(target_family = "wasm")]
+    fn stored(_ctx: &DelegateCtx, key: &[u8]) -> Option<Vec<u8>> {
+        use freenet_stdlib::delegate_host::error_codes::ERR_SECRET_NOT_FOUND;
+        #[cfg(feature = "spend")]
+        let t0 = clock_us();
+        let len = unsafe { __frnt__delegate__get_secret_len(key.as_ptr() as i64, key.len() as i32) };
+        let out = if len == ERR_SECRET_NOT_FOUND {
+            None
+        } else {
             assert!(len >= 0, "the secret store did not answer (code {len})");
             let mut out = vec![0u8; len as usize];
             if len > 0 {
@@ -97,30 +109,56 @@ mod entry {
                 assert!(n >= 0, "the secret store did not answer (code {n})");
                 out.truncate(n as usize);
             }
-            done(out.len());
             Some(out)
+        };
+        #[cfg(feature = "spend")]
+        unsafe {
+            STORE.gets += 1;
+            STORE.bytes += out.as_ref().map_or(0, |o| o.len()) as u64;
+            STORE.get_us += clock_us().saturating_sub(t0).max(0) as u64;
         }
-        #[cfg(not(target_family = "wasm"))]
+        out
+    }
+    #[cfg(not(target_family = "wasm"))]
+    fn stored(ctx: &DelegateCtx, key: &[u8]) -> Option<Vec<u8>> {
+        ctx.get_secret(key)
+    }
+
+    /// The run's writes kept (at its end): each key once, none the store already holds.
+    fn flush(ctx: &mut DelegateCtx) {
+        let writes = std::mem::take(pending());
+        for (key, value) in writes {
+            if stored(ctx, &key).as_deref() == Some(value.as_slice()) {
+                #[cfg(feature = "spend")]
+                unsafe {
+                    STORE.same += 1
+                };
+                continue;
+            }
+            #[cfg(feature = "spend")]
+            let t0 = clock_us();
+            assert!(ctx.set_secret(&key, &value), "the secret store did not keep a secret");
+            #[cfg(feature = "spend")]
+            {
+                crate::spend::wrote(&key);
+                unsafe {
+                    STORE.sets += 1;
+                    STORE.bytes += value.len() as u64;
+                    STORE.set_us += clock_us().saturating_sub(t0).max(0) as u64;
+                }
+            }
+        }
+    }
+
+    impl identity::Host for Ctx<'_> {
         fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
-            self.0.get_secret(key)
+            if let Some(v) = pending().get(key) {
+                return Some(v.clone());
+            }
+            stored(self.0, key)
         }
         fn set_secret(&mut self, key: &[u8], value: &[u8]) -> bool {
-            // A WRITE OF WHAT IS THERE is not made (FOUNDATION §3 R7, the duty budget: a write costs the node 6–12 ms —
-            // the secret store's own persistence, measured 11-03 by `spend` — and a read ~0.02 ms; most of a run's
-            // writes were the same bytes again: a door entry, a status, a clock).
-            if self.get_secret(key).as_deref() == Some(value) {
-                unsafe { STORE.same += 1 };
-                return true;
-            }
-            let t0 = clock_us();
-            assert!(self.0.set_secret(key, value), "the secret store did not keep a secret");
-            #[cfg(feature = "spend")]
-            crate::spend::wrote(key);
-            unsafe {
-                STORE.sets += 1;
-                STORE.bytes += value.len() as u64;
-                STORE.set_us += clock_us().saturating_sub(t0).max(0) as u64;
-            }
+            pending().insert(key.to_vec(), value.to_vec());
             true
         }
     }
@@ -171,7 +209,7 @@ mod entry {
     fn traced(c: &mut Ctx, inbound: String, io: &[crate::upkeep::Io]) {
         use crate::upkeep::Io;
         let h8 = |b: &[u8; 32]| b[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
-        let mut lines = vec![format!("in {inbound}")];
+        let mut lines = vec![format!("in {inbound} (run {} of this instance)", unsafe { RUNS })];
         lines.extend(io.iter().map(|x| match x {
             // (What a round ASKED — the door answers some from its copies: what went OUT is the `door:` line after.)
             Io::Get { id, subscribe } => format!("ask GET {}{}", h8(id), if *subscribe { " +sub" } else { "" }),
@@ -250,19 +288,26 @@ mod entry {
             origin: Option<MessageOrigin>,
             inbound: InboundDelegateMsg,
         ) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
-            // EACH RUN's SPEND, by its kind (FOUNDATION §3 R7: the node's DUTY BUDGET — freenet 0.2.146 charges a run's
-            // wall time to the delegate, 10 ms/s, and skips a wake-up while it is spent): measured with the node's own
-            // clock, said at the next wake-up (`spend`).
-            let kind = crate::spend::kind(&inbound);
-            unsafe { STORE = crate::spend::Store::default() };
-            let t0 = clock_us();
-            let out = run(ctx, origin, inbound);
-            let us = clock_us().saturating_sub(t0).max(0) as u64;
-            let store = unsafe { STORE };
+            // THE DUTY BUDGET (FOUNDATION §3 R7: freenet 0.2.146 charges a run's wall time to the delegate, 10 ms/s, and
+            // skips a wake-up while it is spent — nearly all of it the secret store's writes): the run's writes held
+            // back and kept ONCE at its end (`flush`). A measuring build (`spend`) times each run with the node's own
+            // clock and says it at the next wake-up.
+            pending().clear();
+            unsafe { RUNS += 1 };
             #[cfg(feature = "spend")]
-            crate::spend::add(&mut Ctx(ctx), kind, us, store);
-            #[cfg(not(feature = "spend"))]
-            let _ = (kind, us, store);
+            let (kind, t0) = {
+                unsafe { STORE = crate::spend::Store::default() };
+                (crate::spend::kind(&inbound), clock_us())
+            };
+            let out = run(ctx, origin, inbound);
+            flush(ctx);
+            #[cfg(feature = "spend")]
+            {
+                let us = clock_us().saturating_sub(t0).max(0) as u64;
+                let store = unsafe { STORE };
+                crate::spend::add(&mut Ctx(ctx), kind, us, store);
+                flush(ctx);
+            }
             out
         }
     }

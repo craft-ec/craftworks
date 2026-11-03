@@ -287,9 +287,18 @@ correlated request/response (an answer moves only the step that asked for it).
   is written in a release build (`spend` is a build feature, for measuring); and a round's state is written once a
   step, never rewritten unchanged. The budget is ~100 writes a minute for everything unprompted: a round that writes
   more than it changes stalls R7. AFTER (fx, skipped wake-ups an hour): 26 and 28 before → 3 with it, all three in a
-  third probe run back to back (each run follows new accounts). STILL WRITTEN PER ANSWER, the next to go: a round's
-  whole state (`identity_upkeep/round`, `…/rekey/round`, its reading inside) after every GET answer it waited on — a
-  pass of N answers writes it N times.
+  third probe run back to back (each run follows new accounts). A RUN's WRITES ARE HELD AND KEPT ONCE AT ITS END
+  (`lib.rs` `flush`, behind `Host::set_secret`: a key written ten times in a run is written once, an equal value not at
+  all; a run that traps keeps nothing). A RUN IS ONE ANSWER: measured 11-03 (fx, a run counter in the trace) — a batch
+  of GETs is answered on one fresh instance of the module (runs 1–4, then its SUBSCRIBEs 5–8), and a GET sent from
+  within one of those runs is answered on ANOTHER fresh instance; nothing says an instance's last answer has come, so a
+  write held past its run would be lost. A round waiting on N answers therefore still keeps its state N times — once
+  each, not once a step. AFTER (fx, skipped wake-ups): 0 from 07:08 to 08:15 (four k68 runs, builds 1873–1876), against
+  26 and 28 an hour before. The RELEASE build imports only the secret store (`identity.wasm: 3 import(s)`:
+  get_secret_len, get_secret, set_secret); `freenet_time` comes only with `--features spend`. Not done: replaying a
+  step's reading from the door's copies so a round's state is not rewritten per answer — it re-parses every earlier
+  answer on each one, and it waits on a `spend` measure under load showing the per-answer round write still a large
+  share of the budget (with 0 skipped, none shows it).
   FOLLOWED BY INTENT (as the page's, §2): a member is FOLLOWED while their page has used this node recently (its
   session's handover within `door::ACTIVE`, 30 days), the `FOLLOWED_MAX` (16) most recent — 16 subscriptions each of 256; a dormant member's contracts are not followed and
   cost nothing — their page's return (prompted, outside the budget) takes them up again.
@@ -710,13 +719,22 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    once for each HIGHER bound (`below`: past the epoch missing, past every generation its tree reaches; a later gap asks
    again, 11-03: asked once a page, a second gap was never asked and the newcomer was never placed). An ask is
    ANSWERED by one rule, page and node (`rules::history`: an ask is `{ kind: "history-ask", space, from, below }`; it is
-   answered only when the asker is a member of the space's list now, with every epoch secret held below its bound, once
-   for each (space, asker, bound) — `history:<space>|<from>|<below>`), as `{ kind: "history", space, from, epochs, at }`
+   answered only when the asker is a member of the space's list now, with EVERY epoch secret held — past its bound too:
+   a first gap names an early epoch and the tables are then sealed with a later one, and a member of the list now is
+   owed every generation, as its placement would give it the newest (11-03, k68 live: a second ask was never answered)
+   — once for each (space, asker, bound) — `history:<space>|<from>|<below>`), as `{ kind: "history", space, from, epochs, at }`
    sealed to the asker's inbox key (its card's `inbox`) in its inbox: the asker keeps it (`keepHistory`) whoever sent it.
    THE NODE ANSWERS TOO (R7: it acts for its account with every page closed): it opens its account's inbox items with
    the identity's inbox keys (`identity::inbox_open`, the page's `InboxOpen` the same), keeps each ask pending, and the
    space's keys round — which reads its list — answers it from the epochs the node holds, the asker's inbox key read
-   from its card. A page and the node may both answer one ask: the asker keeps an epoch once.
+   from its card — each asker ONCE, at its highest bound (two answers in one round carried one `at`, and the asker kept
+   only one, 11-03), delivered as a PUT of the inbox bag's item (an UPDATE of an inbox this node never held was refused).
+   A page and the node may both answer one ask: the asker keeps an epoch once. THE NODE KEEPS AN ANSWER TO ITS OWN
+   ACCOUNT TOO (`history_round::kept_history`; 11-03, k68 live: the answer reached C's inbox, 856 B, and C's page never
+   read it — a page reads its inbox from the copy it holds, and a copy the node fetched fresh is not pushed to it): each
+   epoch of a space in its mandate not held yet is held, none held already replaced, once an answer
+   (`history-kept:<space>|<from>|<at>`), said `history-received` — the page's `absorb` reads its keys again
+   (`craftworks:keys`).
    AN ADD CARRIES THE LEAF ITS MEMBER PUBLISHED (10-28): an add names the added member's leaf key, and it is taken only
    if that is the leaf the member PUBLISHED (a space's: its card's, under the data key; the account's: its signed `d/`
    leaf) — unknown, it waits (`Check::leaf_of`, page and node). Before, an add carried any leaf: a listed member could
