@@ -648,6 +648,26 @@ fn the_node_keeps_a_history_answer_to_its_account_and_replaces_no_key() {
     assert_eq!(w.said().iter().filter(|s| s.starts_with("history-received")).count(), 1, "never kept twice");
 }
 
+/// THE HISTORY STEP OF A WAKE-UP (FOUNDATION (f) — k68 e1: the keys round stalled and the asks sat unanswered): a
+/// pending ask answered from what the node KEEPS — the list as last read whole, the asker's inbox key from its card —
+/// with no keys round; an asker not on the kept list left pending until it is.
+#[test]
+fn the_wake_up_answers_a_pending_history_ask_from_what_the_node_keeps() {
+    let mut w = world(&[], &[]);
+    let c = person(0x74);
+    let bag = contract_keys::code_hash(BAG);
+    let mine = identity::inbox_address(&w.owner.did);
+    let v = json!({ "kind": "history-ask", "space": hex(&SPACE), "from": c.id(), "below": 5, "at": 1 }).to_string();
+    let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [9; 32]));
+    assert!(crate::history_round::inbox(&mut w.h, &bag, &upkeep::id_of(&bag, &mine), &craftworks_bag_contract::encode(&mine, &[item])), "kept");
+    w.h.set_secret(&[b"identity_keys/inbox/".as_slice(), &w.member[..], &SPACE[..]].concat(), &bincode::serialize(&vec![(c.id(), identity::inbox_public(&c.data))]).unwrap());
+    assert!(crate::history_round::woke(&mut w.h, NOW).is_empty(), "C not on the kept list yet: pending");
+    w.h.set_secret(&upkeep::roster_key(&w.member, &SPACE), &serde_json::to_vec(&vec![w.owner.id(), c.id()]).unwrap());
+    let io = crate::history_round::woke(&mut w.h, NOW);
+    assert!(matches!(io.as_slice(), [Io::Put { params, .. }] if params.as_slice() == identity::inbox_address(&c.did).as_slice()), "answered into C's inbox: {io:?}");
+    assert!(crate::history_round::woke(&mut w.h, NOW).is_empty(), "once");
+}
+
 /// fx 10-17: A CARD FLUSHED into blocks still names its member to the node — B added. (Before: the node read such a
 /// card as having none, refused the owner's own placement and changed nothing.)
 #[test]

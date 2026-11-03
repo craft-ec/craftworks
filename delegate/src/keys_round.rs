@@ -211,6 +211,10 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
 /// Each account's INBOX key as its card names it (FOUNDATION (f): where the node's history answer is sealed) — KEPT, the
 /// newest read replacing what was: `(DID, key)`.
 const INBOX_KEYS: &[u8] = b"identity_keys/inbox/";
+/// The inbox keys KEPT for a space (what its rounds learned from cards).
+pub(crate) fn inbox_keys_kept<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<(String, [u8; 32])> {
+    h.get_secret(&[INBOX_KEYS, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
 fn learn_inbox_keys<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[(String, [u8; 32])]) -> Vec<(String, [u8; 32])> {
     let key = [INBOX_KEYS, &member[..], &space[..]].concat();
     let mut all: Vec<(String, [u8; 32])> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();

@@ -211,7 +211,26 @@ impl Reading {
             (true, false) if self.resolving.is_empty() => "asked, not answered",
             _ => "not asked yet",
         };
-        format!("{} read(s) unanswered ({} tail(s), {blocks} block(s)), {} member device lookup(s) out, writers bag {bag}", self.waiting.len(), self.waiting.len() - blocks, self.resolving.len())
+        // (EACH LOOKUP OUT, named — 11-03, k68 e1: "1 member device lookup(s) out" stalled a round, and nothing said whose,
+        // at which step, or which contract it waited on.)
+        let h8 = |b: &[u8; 32]| b[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let out: Vec<String> = self
+            .resolving
+            .iter()
+            .map(|(did, log, w, cr)| {
+                let who = craftworks_account::did(did);
+                let step = match (log.is_some(), cr.is_some()) {
+                    (false, _) => "its key log",
+                    (true, false) => match self.card_trees.iter().find(|t| t.0 == *did) {
+                        Some(t) if !t.3.is_empty() => return format!("{}: its card's {} block(s) [{}]", who.get(12..20).unwrap_or(&who), t.3.len(), t.3.iter().map(|(b, _)| h8(b)).collect::<Vec<_>>().join(" ")),
+                        _ => "its card",
+                    },
+                    (true, true) => "its devices",
+                };
+                format!("{}: {step} {}", who.get(12..20).unwrap_or(&who), h8(w))
+            })
+            .collect();
+        format!("{} read(s) unanswered ({} tail(s), {blocks} block(s)), {} member device lookup(s) out [{}], writers bag {bag}", self.waiting.len(), self.waiting.len() - blocks, self.resolving.len(), out.join("; "))
     }
     /// A read of `tables` (their short names: `files`, `acts`…) of `space`, as a member holding `epochs`, whose group's
     /// writers are `writers`. The first GET: the writers bag.

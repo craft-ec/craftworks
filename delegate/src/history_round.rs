@@ -128,6 +128,26 @@ fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
     }
 }
 
+/// THE HISTORY STEP OF A WAKE-UP (FOUNDATION (f), R7 — its OWN step, never riding on the space's keys round: 11-03, k68
+/// e1, the keys round stalled on one device lookup and the newcomer's asks sat in the inbox unanswered for the whole
+/// run): every pending ask answered from what this node KEEPS — the space's list as it last read it whole
+/// (`upkeep::roster_kept`) and each account's inbox key from its card (`keys_round::inbox_keys_kept`); one not on it,
+/// or whose key is not read yet, left pending (the keys round's read widens both).
+pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
+    let mut io = Vec::new();
+    for m in identity::upkeep_members(h) {
+        let mut spaces: Vec<String> = pending(h, &m).into_iter().map(|(s, ..)| s).collect();
+        spaces.dedup();
+        for sp in spaces {
+            let Some(space) = identity::unhex32(&sp) else { continue };
+            let roster = crate::upkeep::roster_kept(h, &m, &space);
+            let keys = crate::upkeep::keys_round::inbox_keys_kept(h, &m, &space);
+            io.extend(answers(h, &m, &space, &|d| roster.iter().any(|x| x == d), &keys, now_ms));
+        }
+    }
+    io
+}
+
 /// THE ANSWERS this member's node owes for `space`, from its keys round (`listed`: the space's list now; `inbox_keys`:
 /// each account's inbox key, from its card): each pending ask of a member now answered with every epoch held (past its
 /// bound too) — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn

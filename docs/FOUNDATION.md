@@ -749,8 +749,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    sealed to the asker's inbox key (its card's `inbox`) in its inbox: the asker keeps it (`keepHistory`) whoever sent it.
    THE NODE ANSWERS TOO (R7: it acts for its account with every page closed): it opens its account's inbox items with
    the identity's inbox keys (`identity::inbox_open`, the page's `InboxOpen` the same), keeps each ask pending, and the
-   space's keys round — which reads its list — answers it from the epochs the node holds, the asker's inbox key read
-   from its card — each asker ONCE, at its highest bound (two answers in one round carried one `at`, and the asker kept
+   node answers it in ITS OWN STEP of every wake-up (`history_round::woke`) — never riding on the space's keys round
+   (11-03, k68 e1: that round stalled on one device lookup and the newcomer's asks sat unanswered the whole run) —
+   from what it KEEPS: the asker on the space's list as last read whole (`upkeep::roster_kept`), the epochs held, the
+   asker's inbox key from its card (`keys_round::inbox_keys_kept`); the keys round's read widens both. A stalled
+   round names each lookup it waited on (whose, which step, which contract) — each asker ONCE, at its highest bound (two answers in one round carried one `at`, and the asker kept
    only one, 11-03), delivered as a PUT of the inbox bag's item (an UPDATE of an inbox this node never held was refused).
    A page and the node may both answer one ask: the asker keeps an epoch once. THE NODE KEEPS AN ANSWER TO ITS OWN
    ACCOUNT TOO (`history_round::kept_history`; 11-03, k68 live: the answer reached C's inbox, 856 B, and C's page never

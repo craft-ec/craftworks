@@ -374,6 +374,8 @@ mod entry {
                     all.extend(crate::upkeep::woke(&mut c, now));
                     // RE-KEYS (a space's files after a removal), side by side with admissions.
                     all.extend(crate::rekey_round::woke(&mut c));
+                    // HISTORY ASKS answered — their own step, whatever the keys round does (FOUNDATION (f)).
+                    all.extend(crate::history_round::woke(&mut c, now));
                     // WITNESSING (TOKEN §7a), by the member's mandate, with no page open.
                     all.extend(crate::witness_round::woke(&mut c));
                     // KEEPING (TOKEN §7a): the beacon's challenges answered, by the member's mandate, with no page open.
