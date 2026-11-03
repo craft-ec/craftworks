@@ -274,6 +274,33 @@ pub fn op_info(op: &[u8]) -> Option<([u8; 32], &'static str, Vec<[u8; 32]>, [u8;
     Some((<[u8; 32]>::try_from(h.as_slice()).ok()?, kind, preds, op.issuer.to_bytes()))
 }
 
+/// AN ADD's target member and its signer (`None`: not an add). An add whose signer IS its target is a member that
+/// ENTERED BY ITSELF.
+pub fn add_of(op: &[u8]) -> Option<([u8; 32], [u8; 32])> {
+    let op = bincode::deserialize::<Signed<CgkaOperation>>(op).ok()?;
+    match &op.payload {
+        CgkaOperation::Add { added_id, .. } => Some((added_id.0.to_bytes(), op.issuer.to_bytes())),
+        _ => None,
+    }
+}
+/// THE BINDINGS A MERGER OWES (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"; page and node one rule): for each
+/// member its tree PLACES (`placed`) by an add in `ops` — never itself (`me`) — a `b/<member>` row in its OWN feed
+/// when no binding for it is visible yet (`visible`), or when the member ENTERED BY ITSELF and this merger has not
+/// written one (`mine`): a member's own binding is in its own feed, which it can rewrite once kicked; another's it
+/// cannot. Bounded: one per merger and member, never again once written.
+pub fn bindings_owed(ops: &[Vec<u8>], placed: &[[u8; 32]], me: &[u8; 32], visible: &dyn Fn(&[u8; 32]) -> bool, mine: &dyn Fn(&[u8; 32]) -> bool) -> Vec<[u8; 32]> {
+    let mut out: Vec<[u8; 32]> = Vec::new();
+    for (target, by) in ops.iter().filter_map(|op| add_of(op)) {
+        if target == *me || !placed.contains(&target) || out.contains(&target) || mine(&target) {
+            continue;
+        }
+        if !visible(&target) || by == target {
+            out.push(target);
+        }
+    }
+    out
+}
+
 /// What merging every operation did (`merge_all`).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MergedAll {
@@ -898,6 +925,18 @@ mod page {
         }
     }
 
+    /// THE BINDINGS THIS MERGER OWES (`bindings_owed`, the node's too): `ops` the operations merged, `placed` the tree's
+    /// members (hex), `me` this merger's member (hex), `visible` the members with a binding row in the merged feeds,
+    /// `mine` those this merger has written one for. → `[member hex…]`.
+    #[wasm_bindgen]
+    pub fn beekem_bindings_owed(ops: js_sys::Array, placed: js_sys::Array, me: &str, visible: js_sys::Array, mine: js_sys::Array) -> js_sys::Array {
+        let ops: Vec<Vec<u8>> = ops.iter().map(|o| js_sys::Uint8Array::new(&o).to_vec()).collect();
+        let h32 = |s: &str| -> Option<[u8; 32]> { ::hex::decode(s).ok()?.try_into().ok() };
+        let set = |a: js_sys::Array| -> Vec<[u8; 32]> { a.iter().filter_map(|v| v.as_string()).filter_map(|s| h32(&s.to_lowercase())).collect() };
+        let (placed, visible, mine) = (set(placed), set(visible), set(mine));
+        let Some(me) = h32(&me.to_lowercase()) else { return js_sys::Array::new() };
+        bindings_owed(&ops, &placed, &me, &|m| visible.contains(m), &|m| mine.contains(m)).iter().map(|m| JsValue::from(hex(m))).collect()
+    }
     /// AN OPERATION described (diagnostics, 10-23): its hash, its kind and the hashes of the operations it builds on —
     /// `[hash hex, kind, [predecessor hex…]]`, or null for bytes that are not one.
     #[wasm_bindgen]

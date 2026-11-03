@@ -467,6 +467,56 @@ fn an_add_bound_by_its_adder_is_judged_when_the_card_no_longer_names_the_member(
     assert_eq!((lc.account_of(&id(&b)).as_deref(), lc.leaf_of(&id(&b))), (Some("did:card"), None), "the card's, the binding not taken");
 }
 
+/// #68 THE BINDINGS A MERGER OWES (`bindings_owed`, page and node): B ENTERED BY ITSELF (its own add, its own binding
+/// in its own feed — which it can rewrite once kicked); C was added by the owner (its binding the owner's). Another
+/// member merging owes B's binding in ITS feed although B's own is visible, and C's only while none is visible; never
+/// its own; never one it wrote already. The self-entry, card dropped after, is then judged by a FRESH check from that
+/// other member's binding alone (B's own removed — `ListCheck::bind` is what each row verified becomes).
+#[test]
+fn a_member_that_entered_by_itself_is_bound_by_another_members_feed_too() {
+    let (o, b, c, r) = (account(1), account(2), account(4), account(3));
+    let chk = AccountCheck { ever: vec![], current: vec![id(&o), id(&b), id(&c), id(&r)], writers: vec![id(&o)], leaves: lv(&[&o, &b, &c, &r]) };
+    let (mut go, root) = Group::create(&SPACE, o.clone()).unwrap();
+    let add_c = go.add_member(&id(&c), &c.leaf_key(), &[0; 32]).unwrap().unwrap();
+    let mut gb = Group::empty(&SPACE, b.clone());
+    gb.merge(&root, &chk);
+    // (Naming the act that let B in, as a page's self-entry does.)
+    let self_add = gb.add_member(&id(&b), &b.leaf_key(), &[7; 32]).unwrap().unwrap();
+    assert_eq!(add_of(&self_add), Some((id(&b), id(&b))), "B's add is its own");
+    let ops = vec![root.clone(), add_c.clone(), self_add.clone()];
+    // R merges every operation: B and C placed.
+    let mut gr = Group::empty(&SPACE, r.clone());
+    gr.merge_all(&ops, &chk);
+    let placed = gr.members();
+    assert!(placed.contains(&id(&b)) && placed.contains(&id(&c)));
+    let owed = |visible: &[[u8; 32]], mine: &[[u8; 32]], me: [u8; 32]| bindings_owed(&ops, &placed, &me, &|m| visible.contains(m), &|m| mine.contains(m));
+    // (The ROOT is its creator's own add: the owner is bound as one that entered by itself.)
+    assert_eq!(owed(&[], &[], id(&r)), vec![id(&o), id(&c), id(&b)], "none visible: all three");
+    assert_eq!(owed(&[id(&o), id(&b), id(&c)], &[id(&o)], id(&r)), vec![id(&b)], "B's own visible: still owed (B entered by itself); C's: not");
+    assert_eq!(owed(&[id(&o), id(&b), id(&c)], &[id(&o), id(&b)], id(&r)), Vec::<[u8; 32]>::new(), "written already: never again");
+    assert!(!owed(&[], &[], id(&b)).contains(&id(&b)), "never its own");
+    // THE SELF-ENTRY JUDGED FRESH from R's binding of B (B's own feed rewritten without it; B's card naming none).
+    let fresh = || {
+        let mut l = ListCheck { owner: "did:o".into(), listed: vec!["did:o".into(), "did:r".into()], ..ListCheck::default() };
+        for (a, d) in [(&o, "did:o"), (&r, "did:r"), (&c, "did:c")] {
+            l.by_member.insert(id(a), d.into());
+            l.leaves.insert(id(a), a.leaf_key().to_bytes());
+        }
+        l.acts.insert([7; 32], (true, "did:b".into()));
+        l
+    };
+    let mut lb = fresh();
+    lb.bind("did:b", id(&b), b.leaf_key().to_bytes(), true);
+    let mut gf = Group::empty(&SPACE, r.clone());
+    let m = gf.merge_all(&[root.clone(), self_add.clone()], &lb);
+    assert_eq!((m.waiting, m.refused.len()), (0, 0), "B's self-entry judged from R's binding: {m:?}");
+    assert!(gf.members().contains(&id(&b)));
+    // CONTROL: no binding left at all — B's self-entry is not judged (its signer, B, is nobody's here): B not placed.
+    let mut gc = Group::empty(&SPACE, r.clone());
+    let mc = gc.merge_all(&[root, self_add], &fresh());
+    assert!(!gc.members().contains(&id(&b)) && mc.waiting + mc.refused.len() == 1, "control: unbound, not taken: {mc:?}");
+}
+
 #[test]
 fn a_held_operation_no_feed_holds_is_handed_back_and_places_the_member() {
     let (a, b) = (account(1), account(2));

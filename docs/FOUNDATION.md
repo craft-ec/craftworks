@@ -678,7 +678,12 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    members kept whose it was; a fresh one had nothing to judge it by). So whoever ADDS a member (a page's reconcile or
    add, a member entering by itself, the node's reconcile) writes beside the add, in its own key-operations feed, the
    member's card value as it read it: a row `b/<member hex>` (`rules::members::binding_key`) = `{ cred, leaf }` — the
-   credential naming the DID and signed by its DATA key. Nobody but that feed's writer can erase it. A check takes it
+   credential naming the DID and signed by its DATA key. Nobody but that feed's writer can erase it — so a binding only
+   its own member wrote (a member that ENTERED BY ITSELF, the tree's founder among them: the root is its own add) is not
+   enough: every MERGER (each member's page, the node) that places a member by an add it merged, and holds its card as
+   read, writes the binding in ITS OWN feed when none is visible yet, or when that member entered by itself — once per
+   merger and member, never again (`groups::bindings_owed`, page and node one rule; what it wrote is kept beside its
+   state: `bd/<at>/<member>`, the node's `identity_keys/bound/`). A check takes it
    (`ListCheck::bind`, page and node one implementation) only for a member its cards do not name — a card read now
    wins — and only verified against the DID's KEY LOG (`account::beekem_bound`): signed by the data key its head names,
    the member is the account's; by a data key it named BEFORE, the member is one its account REPLACED (K8.7: superseded

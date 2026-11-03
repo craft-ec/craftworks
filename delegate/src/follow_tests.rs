@@ -100,7 +100,15 @@ fn person(e: u8) -> Person {
     let data = craftworks_account::data_seed(&entropy).unwrap();
     let seed = identity::space_member_seed(&data);
     let mls_pub = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
-    Person { entropy, did, data, log: craftworks_idlog_contract::Log { events: vec![ev] }, mls_pub }
+    let p = Person { entropy, did, data, log: craftworks_idlog_contract::Log { events: vec![ev] }, mls_pub };
+    // (Its published leaf known to the tests' own check, `Anyone` — every person a test makes, whatever its seed.)
+    let me = p.bee();
+    PEOPLE.with(|l| l.borrow_mut().push((me.id.0.to_bytes(), me.leaf_key().to_bytes())));
+    p
+}
+thread_local! {
+    /// Every person this test made: `(member id, published leaf)` — what `Anyone::leaf_of` answers from.
+    static PEOPLE: std::cell::RefCell<Vec<([u8; 32], [u8; 32])>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 impl Person {
     fn id(&self) -> String {
@@ -442,6 +450,8 @@ fn owner_bindings(w: &World) -> Vec<([u8; 32], Vec<u8>)> {
         .collect()
 }
 /// B's page: merges every operation (no check needed for this reading: the operations are the node's own).
+/// (Its leaves: every person the test made — 11-03: a FIXED list of seeds here had every add of a person made with
+/// another seed wait, and `merged` showed it unplaced though the node had added it correctly.)
 struct Anyone;
 impl groups::Check for Anyone {
     fn account_of(&self, _: &[u8; 32]) -> Option<String> {
@@ -458,7 +468,7 @@ impl groups::Check for Anyone {
     }
     // (Every person these tests make: each one's published leaf — an add is taken only with it.)
     fn leaf_of(&self, m: &[u8; 32]) -> Option<[u8; 32]> {
-        [0x35, 0x36, 0x52, 0x53, 0x54, 0x55, 0x61].into_iter().map(|e| person(e).bee()).find(|a| a.id.0.to_bytes() == *m).map(|a| a.leaf_key().to_bytes())
+        PEOPLE.with(|l| l.borrow().iter().find(|(id, _)| id == m).map(|(_, leaf)| *leaf))
     }
 }
 fn merged(p: &Person, ops: &[Vec<u8>]) -> groups::Group {
@@ -467,6 +477,8 @@ fn merged(p: &Person, ops: &[Vec<u8>]) -> groups::Group {
     for _ in 0..8 {
         pending.retain(|op| g.merge(op, &Anyone) == groups::Merged::Waiting);
     }
+    // (Nothing left waiting: a helper that cannot judge an operation says so, never shows a placement it did not reach.)
+    assert!(pending.is_empty(), "merged: {} operation(s) still waiting — a member whose leaf this helper does not know?", pending.len());
     g
 }
 
@@ -529,7 +541,7 @@ fn k5_the_node_takes_out_a_member_the_list_put_out() {
 /// B's add and takes nobody out.
 #[test]
 fn k68_a_fresh_node_judges_an_add_whose_member_dropped_its_card() {
-    let b = person(0x53);
+    let b = person(0x68);
     let added = json!({ "act": "added", "did": b.id(), "at": 10 });
     let mut w = bee_world(&[added.clone()], &b);
     w.run();
@@ -539,6 +551,9 @@ fn k68_a_fresh_node_judges_an_add_whose_member_dropped_its_card() {
     let binds = owner_bindings(&w);
     assert_eq!(binds.iter().map(|(m, _)| *m).collect::<Vec<_>>(), vec![bid], "B's binding written beside its add");
     assert_eq!(craftworks_account::beekem_binding_did(&binds[0].1), Some(b.did), "…its card value: B's credential");
+    // (Bounded: the next round, in step, writes nothing — the binding is never written again.)
+    let again = w.run();
+    assert_eq!(World::writes(&again), 0, "nothing written again: {:?}", w.said());
     // A FRESH node: the owner's feed as the network has it; B kicked, its card naming no member now.
     let fresh = |log_ok: bool| {
         let mut f = bee_world(&[added.clone(), json!({ "act": "remove", "did": b.id(), "at": 20 })], &b);

@@ -157,12 +157,25 @@ export async function start(ctx) {
     // BESIDE AN ADD, ITS MEMBER's BINDING (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): the card value read for
     // it (`members::binding_key` — the node's too), so no fresh merge waits on whose it is after its card stops naming it.
     // (A space's: the account's tree binds by its devices list.)
-    const bind = async m => {
+    // (`owed`: a merger's binding — `groups::bindings_owed` decided it, so written though one is visible. Each written
+    // is recorded beside this group's state, `bd/<at>/<member>`: what `bindings_owed` reads as this merger's own —
+    // never written again.)
+    const boundKey = async id => `bd/${await atOf()}/${String(id).toLowerCase()}`;
+    const boundMine = async () => {
+      const prefix = await boundKey("");
+      return (await state()).rows().filter(r => r.key.startsWith(prefix) && r.value).map(r => r.key.slice(prefix.length));
+    };
+    const bind = async (m, owed = false) => {
       if (A || !m?.value || m.why) return;
       const key = glue.binding_key(bytes(m.id));
       const f = await feed();
-      if (!f.rows().some(r => r.key === key && r.value)) await f.put(key, m.value);
+      if (!owed && f.rows().some(r => r.key === key && r.value)) return;
+      if ((await boundMine()).includes(String(m.id).toLowerCase())) return;
+      await f.put(key, m.value);
+      await (await state()).put(await boundKey(m.id), String(Date.now()));
     };
+    // THE OPERATIONS LAST MERGED (`syncNow`): what a merger's owed bindings are read from.
+    let lastOps = [];
     const opOf = async row => {
       const r = JSON.parse(glue.keyop_row(row.value) ?? "null");
       if (!r) return null;
@@ -302,7 +315,8 @@ export async function start(ctx) {
       const read = await Promise.all(t.rows().filter(x => x.value).map(x => ctx.optional("members: an operation", opOf(x), () => UNREAD)));
       if (read.includes(UNREAD)) return short(`${read.filter(x => x === UNREAD).length} operation(s) not read`);
       // (`Group::merge_all`: the one loop, the node's too.)
-      const said = g.merge_all(read.filter(Boolean), c.list);
+      lastOps = read.filter(Boolean);
+      const said = g.merge_all(lastOps, c.list);
       said.refused = said.refused.map(w => w.slice(0, 71));
       if (!whole) {
         said.deferred = said.refused.length;
@@ -462,6 +476,16 @@ export async function start(ctx) {
         const r = g.reconcile(c.cards, c.listedNow, c.ins, c.outs);
         for (const op of r.ops) await send(op);
         for (const d of A ? [] : r.added ?? []) await bind(await memberOf(d));
+        // THE BINDINGS THIS MERGER OWES (#68, `groups::bindings_owed`, the node's too): each member the tree places by
+        // an add merged here — none visible yet, or one that entered by itself — bound in THIS device's feed too, once.
+        if (!A) {
+          const visible = (await feed()).rows().filter(x => x.value).map(x => glue.binding_member(x.key)).filter(Boolean);
+          const meId = typeof m.id === "string" ? m.id : hexOf(m.id);
+          for (const id of Array.from(G.beekem_bindings_owed(lastOps, [...g.members()], meId, visible, await boundMine()))) {
+            const card = c.cards.find(x => hexOf(x[1]).toLowerCase() === String(id).toLowerCase());
+            if (card) await bind(await memberOf(card[0]), true);
+          }
+        }
         if (r.ops.length) await save();
         said.added = r.added;
         said.removed = r.removed;

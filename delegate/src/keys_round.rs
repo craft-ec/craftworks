@@ -114,6 +114,34 @@ fn learn_values<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &
     }
     all
 }
+/// The members this node has written a binding for, in its own feed (#68, `groups::bindings_owed`'s `mine`) — never
+/// written again.
+const BOUND: &[u8] = b"identity_keys/bound/";
+fn bound_mine<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<[u8; 32]> {
+    h.get_secret(&[BOUND, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn bound_mine_add<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], written: &[[u8; 32]]) {
+    let mut all = bound_mine(h, member, space);
+    let n = all.len();
+    for m in written {
+        if !all.contains(m) {
+            all.push(*m);
+        }
+    }
+    if all.len() != n {
+        h.set_secret(&[BOUND, &member[..], &space[..]].concat(), &bincode::serialize(&all).expect("a list encodes"));
+    }
+}
+/// THE BINDING ROWS THIS NODE OWES (#68, `groups::bindings_owed`, the page's too): for each member its tree places by an
+/// add it merged — none visible yet, or one that entered by itself — the card value it read, as `b/<member>`.
+fn owed_bindings(r: &Round, ops: &[Vec<u8>], placed: &[[u8; 32]], me: &[u8; 32], mine: &[[u8; 32]], values: &[([u8; 32], Vec<u8>)]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let rows = r.reading.rows("pub-keyops");
+    let visible = |m: &[u8; 32]| rows.contains_key(craftworks_rules::members::binding_key(m).as_bytes());
+    craftworks_groups::bindings_owed(ops, placed, me, &visible, &|m| mine.contains(m))
+        .into_iter()
+        .filter_map(|m| values.iter().find(|(x, _)| *x == m).map(|(_, v)| (craftworks_rules::members::binding_key(&m).into_bytes(), Some(v.clone()))))
+        .collect()
+}
 /// THE MEMBERS BOUND BY THEIR ADDS (#68): each `b/<member>` row of the key-operations feeds, verified against its
 /// account's data keys as kept (`account::beekem_bound`) — `(DID, member id, leaf, current)`. A row whose account's key
 /// log was never read here, or that does not verify, binds nobody.
@@ -266,6 +294,10 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
             .collect()
     };
     let (ins, outs) = (acts(true), acts(false));
+    // THE BINDINGS THIS NODE OWES (#68): each member its tree places by an add it merged — none visible, or one that
+    // entered by itself — bound in ITS feed too, once (`groups::bindings_owed`, the page's too).
+    let my_id: [u8; 32] = Account::of(&seed).id.0.to_bytes();
+    let owed = owed_bindings(&r, &ops, &placed, &my_id, &bound_mine(h, &r.member, &r.space), &values);
     // (The REPLACED members still placed: taken out with the reconcile — K8.7.)
     let retiring: Vec<[u8; 32]> = superseded.iter().map(|(_, id, _)| *id).filter(|id| placed.contains(id)).collect();
     // (`Group::due`: reconcile's own conditions, the page's too.)
@@ -281,7 +313,13 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
             members.iter().map(|(d, id, _)| format!("{}={}", short(d), hex8(id))).collect::<Vec<_>>().join(","),
             r.reading.beekem.iter().map(|(d, id, _)| format!("{}={}", short(d), hex8(id))).collect::<Vec<_>>().join(","),
         );
-        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_IN_STEP, &format!("{}: the tree places the list ({} placed, {} waiting{waits_said}, {refused} refused){cards_said}", m.name, placed.len(), waiting));
+        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_IN_STEP, &format!("{}: the tree places the list ({} placed, {} waiting{waits_said}, {refused} refused){cards_said}{}", m.name, placed.len(), waiting, if owed.is_empty() { String::new() } else { format!("; {} binding(s) written (#68)", owed.len()) }));
+        // (In step, but bindings owed: written alone — no key change.)
+        if !owed.is_empty() {
+            let written: Vec<[u8; 32]> = owed.iter().filter_map(|(k, _)| craftworks_rules::members::binding_member(std::str::from_utf8(k).ok()?)).collect();
+            bound_mine_add(h, &r.member, &r.space, &written);
+            return write(h, c, r, m, "pub-keyops", owed, false);
+        }
         return next_space(h, c, r);
     }
     // (A delegate has no randomness of its own: a key change draws from upkeep's pool.)
@@ -331,6 +369,14 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
             }
         }
     }
+    // …and every binding it OWES as a merger (`owed`, above): once each.
+    for row in owed {
+        if !rows.iter().any(|(k, _)| *k == row.0) {
+            rows.push(row);
+        }
+    }
+    let written: Vec<[u8; 32]> = rows.iter().filter_map(|(k, _)| craftworks_rules::members::binding_member(std::str::from_utf8(k).ok()?)).collect();
+    bound_mine_add(h, &r.member, &r.space, &written);
     let names = |v: &[String]| v.iter().map(|d| d.get(12..20).unwrap_or(d).to_string()).collect::<Vec<_>>().join(", ");
     followed(
         h,
