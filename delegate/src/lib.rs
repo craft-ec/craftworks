@@ -241,36 +241,11 @@ mod entry {
         io.extend(crate::rekey_round::run_now(c));
         io
     }
-    // THROUGH THE DOOR (`door`, FOUNDATION §3 R7): what the rounds ask goes out within the budget; what the door holds
-    // is answered here and the rounds driven on — at most `PUMPS` times (a round that asks again what it was just
-    // answered would never end: said, and left for the next event).
-    const PUMPS: usize = 32;
+    // THROUGH THE DOOR (`door::pump`, FOUNDATION §3 R7): what the rounds ask goes out within the budget; what the door
+    // holds is answered here and the rounds driven on — nothing a round asks dropped (past the cap: sent, or carried).
     fn pump(c: &mut Ctx, io: Vec<crate::upkeep::Io>) -> Vec<OutboundDelegateMsg> {
-        let mut out = Vec::new();
-        let mut io = io;
-        for _ in 0..PUMPS {
-            let (net, here) = crate::door::issue(c, io);
-            // (WHAT WENT OUT, and what the door answered from its copies — 11-01: the asks alone were traced, a read
-            // answered here looked like a GET to the network.)
-            let h8 = |b: &[u8; 32]| b[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
-            let gets: Vec<String> = net.iter().filter_map(|x| if let crate::upkeep::Io::Get { id, subscribe } = x { Some(format!("{}{}", h8(id), if *subscribe { "+sub" } else { "" })) } else { None }).collect();
-            let held: Vec<String> = here.iter().filter_map(|r| if let crate::upkeep::Reply::Got { id, state } = r { Some(format!("{}{}", h8(id), if state.is_some() { "" } else { "(not there)" })) } else { None }).collect();
-            if !gets.is_empty() || !held.is_empty() {
-                identity::upkeep_trace(c, &[format!("door: out GET [{}]; from its copies [{}]", gets.join(" "), held.join(" "))]);
-            }
-            out.extend(send(c, net));
-            if here.is_empty() {
-                return out;
-            }
-            io = Vec::new();
-            for r in here {
-                if let crate::upkeep::Reply::Got { id, state } = r {
-                    io.extend(answered(c, id, state));
-                }
-            }
-        }
-        traced(c, format!("door: answered from its copies {PUMPS} times in one call — left for the next event"), &io);
-        out
+        let net = crate::door::pump(c, io, &mut |c, id, state| answered(c, id, state));
+        send(c, net)
     }
 
     fn reply(answer: Vec<u8>) -> OutboundDelegateMsg {

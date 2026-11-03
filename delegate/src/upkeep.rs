@@ -123,7 +123,13 @@ pub fn notified<H: Host>(h: &mut H) -> Vec<Io> {
 pub(crate) fn tests_changed<H: Host>(h: &mut H) {
     h.set_secret(CHANGED, &[1]);
 }
+/// The spaces whose round GAVE WAY this pass (waiting on the network: sent to the pass's end, once a pass).
+const GAVE_WAY: &[u8] = b"identity_upkeep/gave-way";
+fn gave_way<H: Host>(h: &H) -> Vec<[u8; 32]> {
+    h.get_secret(GAVE_WAY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
 fn new_pass<H: Host>(h: &mut H) -> Vec<Io> {
+    h.set_secret(GAVE_WAY, &[]);
     h.set_secret(CHANGED, &[]);
     h.set_secret(PASS_DONE, &[]);
     h.set_secret(PASS_AT, &identity::upkeep_wakeups(h).to_le_bytes());
@@ -305,6 +311,21 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
     let _ = now_ms;
     if let Some(r) = round(h) {
         if running(h) {
+            // A ROUND WAITING ON THE NETWORK GIVES WAY (FOUNDATION §3 R7): not moved since the last wake-up, its space goes
+            // to the END of the pass and the next space begins now — its asks stay out at the door, so when the pass comes
+            // back to it they answer from the door's copies. Once a pass (a second wait is a stall, below). (11-03, row 39:
+            // one round waiting on a lookup held the pass 3 wake-ups, and a newcomer's space never got its turn.)
+            let w = identity::upkeep_wakeups(h);
+            if r.moved < w && !gave_way(h).contains(&r.space) {
+                let Some(c) = Held::of(h) else { return Vec::new() };
+                let mut gw = gave_way(h);
+                gw.push(r.space);
+                h.set_secret(GAVE_WAY, &bincode::serialize(&gw).expect("ids encode"));
+                identity::upkeep_trace(h, &[format!("gave way [{}]: waiting on the network ({}) — the pass goes on, back to it at its end", hex(&r.space[..6]), r.reading.waiting_for())]);
+                let mut r = r;
+                r.rest.push(r.space);
+                return next_space(h, &c, r);
+            }
             return Vec::new();
         }
         let at = match &r.step {

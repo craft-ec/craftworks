@@ -139,6 +139,66 @@ pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
     entry(h, id).filter(|e| e.s == S::Held).and_then(|_| h.get_secret(&key(H, id)))
 }
 
+/// THE ROUNDS DRIVEN THROUGH THE DOOR in one call (FOUNDATION §3 R7): what they ask goes out (`issue`), what the door
+/// holds is answered here (`answered`: the rounds' answer handler) and the rounds driven on — at most `PUMPS` levels a
+/// call (a round that asks again what it was just answered would never end). NOTHING A ROUND ASKS IS DROPPED: past the
+/// cap, what needs the network is SENT now and what the door would answer from its copies is CARRIED (`door/carry`) —
+/// answered first in the next call, the pass going on where it stopped. (11-03, row 39: past the cap the rest was traced
+/// and returned unsent — "left for the next event", which never sent it: a round waited 3 wake-ups on a devices lookup
+/// nobody asked, and held the follower's pass.) What goes out: the network's requests.
+pub const PUMPS: usize = 32;
+const CARRY: &[u8] = b"door/carry";
+pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u8; 32], Option<Vec<u8>>) -> Vec<Io>) -> Vec<Io> {
+    let carried: Vec<[u8; 32]> = list(h, CARRY);
+    if !carried.is_empty() {
+        put_list::<H, [u8; 32]>(h, CARRY, &[]);
+    }
+    let mut io: Vec<Io> = carried.into_iter().map(|id| Io::Get { id, subscribe: false }).chain(io).collect();
+    let mut out = Vec::new();
+    for _ in 0..PUMPS {
+        let (net, here) = issue(h, io);
+        said(h, &net, &here);
+        out.extend(net);
+        if here.is_empty() {
+            return out;
+        }
+        io = Vec::new();
+        for r in here {
+            if let Reply::Got { id, state } = r {
+                io.extend(answered(h, id, state));
+            }
+        }
+    }
+    // (THE CAP: the network's requests out now; what the door answers from its copies carried to the next call.)
+    let (net, here) = issue(h, io);
+    said(h, &net, &here);
+    out.extend(net);
+    let mut carry: Vec<[u8; 32]> = list(h, CARRY);
+    let n = carry.len();
+    for r in &here {
+        if let Reply::Got { id, .. } = r {
+            if !carry.contains(id) {
+                carry.push(*id);
+            }
+        }
+    }
+    if carry.len() != n {
+        put_list(h, CARRY, &carry);
+    }
+    identity::upkeep_trace(h, &[format!("door: answered from its copies {PUMPS} times in one call — {} sent, {} carried to the next call", out.len(), carry.len())]);
+    out
+}
+/// The door's trace line: what went out, and what it answered from its copies (11-01: the asks alone were traced, a read
+/// answered here looked like a GET to the network).
+fn said<H: Host>(h: &mut H, net: &[Io], here: &[Reply]) {
+    let h8 = |b: &[u8; 32]| b[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let gets: Vec<String> = net.iter().filter_map(|x| if let Io::Get { id, subscribe } = x { Some(format!("{}{}", h8(id), if *subscribe { "+sub" } else { "" })) } else { None }).collect();
+    let held: Vec<String> = here.iter().filter_map(|r| if let Reply::Got { id, state } = r { Some(format!("{}{}", h8(id), if state.is_some() { "" } else { "(not there)" })) } else { None }).collect();
+    if !gets.is_empty() || !held.is_empty() {
+        identity::upkeep_trace(h, &[format!("door: out GET [{}]; from its copies [{}]", gets.join(" "), held.join(" "))]);
+    }
+}
+
 /// THE ROUNDS' READS, through the door: what goes out (GETs within the budget, a SUBSCRIBE with the first of a contract
 /// that can change) and what is ANSWERED HERE (held, or a content-addressed read not there and not due). Writes pass.
 pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
@@ -305,6 +365,34 @@ mod tests {
     }
     fn get(id: u8, subscribe: bool) -> Io {
         Io::Get { id: [id; 32], subscribe }
+    }
+
+    /// NOTHING A ROUND ASKS IS DROPPED AT THE CAP (row 39, fx 11-03: past `PUMPS` the rest was traced and returned unsent —
+    /// a round waited 3 wake-ups on a devices lookup nobody asked). A round whose asks chain through the door's copies
+    /// past the cap: what needs the network at the cap is SENT in that call; what the copies answer is CARRIED and
+    /// answered first in the next call, which reaches the network read beyond it.
+    #[test]
+    fn past_the_pump_cap_nothing_a_round_asks_is_dropped() {
+        let chain = |last: u8| move |_: &mut Map, id: [u8; 32], _: Option<Vec<u8>>| if id[0] < last { vec![get(id[0] + 1, false)] } else { vec![] };
+        let hold = |h: &mut Map, upto: u8| {
+            for i in 1..=upto {
+                issue(h, vec![get(i, false)]);
+                assert!(got(h, &[i; 32], Some(b"held")));
+            }
+        };
+        // (a) the 33rd ask needs the network: sent in the same call.
+        let mut h = Map::default();
+        hold(&mut h, 32);
+        let out = pump(&mut h, vec![get(1, false)], &mut chain(40));
+        assert_eq!(out, vec![get(33, false)], "the ask past the cap that needs the network goes out now");
+        // (b) the asks past the cap answer from the copies: carried, and the next call reaches the network read.
+        let mut h = Map::default();
+        hold(&mut h, 40);
+        let out = pump(&mut h, vec![get(1, false)], &mut chain(41));
+        assert!(out.is_empty(), "nothing for the network yet: {out:?}");
+        let out = pump(&mut h, vec![], &mut chain(41));
+        assert_eq!(out, vec![get(41, false)], "carried, answered first in the next call, and the read beyond it sent");
+        assert!(pump(&mut h, vec![], &mut chain(41)).is_empty(), "carried once, not again");
     }
 
     /// A contract is got and subscribed ONCE; held and subscribed, it is answered here — no second GET.

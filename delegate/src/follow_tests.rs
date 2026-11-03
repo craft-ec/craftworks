@@ -815,6 +815,33 @@ fn k5_a_large_operation_is_stored_as_a_file_and_read_back() {
     assert!(said.iter().any(|s| s.starts_with("keys-in-step: ")), "said: {said:?}");
 }
 
+/// A ROUND WAITING ON THE NETWORK GIVES WAY (FOUNDATION §3 R7 — row 39, fx 11-03: a round waiting on one lookup held the
+/// follower's pass 3 wake-ups and the next space never got its turn): not moved since the last wake-up, its space goes
+/// to the pass's end and the pass goes on now (here the only space: begun again — its asks out); ONCE a pass — waiting
+/// again, it is left, and dropped as stuck after `STUCK` wake-ups as before.
+#[test]
+fn a_round_waiting_on_the_network_gives_way_once_a_pass() {
+    use craftworks_identity::Host;
+    let b = person(0x56);
+    let mut w = bee_world(&[json!({ "act": "added", "did": b.id(), "at": 10 })], &b);
+    let todo = upkeep::woke(&mut w.h, NOW);
+    assert!(!todo.is_empty(), "the pass begins");
+    // (Its first answer never comes: the round waits on the network.)
+    assert!(w.h.get_secret(upkeep::ROUND).is_some_and(|r| !r.is_empty()), "a round waiting");
+    let w0 = u64::from_le_bytes(w.h.get_secret(identity::UPKEEP_WAKEUPS).unwrap().try_into().unwrap());
+    let gave = |h: &crate::testhost::Map| identity::upkeep_trace_lines(h).iter().filter(|l| l.contains(" gave way [")).count();
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(w0 + 1).to_le_bytes());
+    let io = upkeep::woke(&mut w.h, NOW);
+    assert_eq!(gave(&w.h), 1, "gave way: {:?}", identity::upkeep_trace_lines(&w.h));
+    assert!(!io.is_empty(), "the pass went on at once (its next space — here the same one, begun again)");
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(w0 + 2).to_le_bytes());
+    assert!(upkeep::woke(&mut w.h, NOW).is_empty(), "waiting again: left — once a pass");
+    assert_eq!(gave(&w.h), 1, "gave way once");
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(w0 + 1 + crate::upkeep::STUCK).to_le_bytes());
+    let _ = upkeep::woke(&mut w.h, NOW);
+    assert!(w.said().iter().any(|s| s.starts_with("stalled: ")), "then dropped as stuck: {:?}", w.said());
+}
+
 /// THE ROUNDS' MODEL TEST (FOUNDATION "The node's rounds": R2, R3) — over the real follow round (and the files round
 /// beside it: every answer reaches both), the node's clock a second on at every event: before EVERY answer, a STRAY of
 /// every kind (a Got, a Put ok and refused, an Updated ok and refused — of a contract no step asked for); then, seeded,

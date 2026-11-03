@@ -317,6 +317,16 @@ correlated request/response (an answer moves only the step that asked for it).
   reader" — made its OWN empty copy and hosted it: two islands of one contract, joined 88 s later; the join had read
   the empty one. (x3 and z2's lost history answers were not this: fx and fz held 3 ring connections each throughout
   — fz's copy of C's inbox was its owner's.)
+  NOTHING A ROUND ASKS IS DROPPED (`door::pump`): the door answers from its copies at most `PUMPS` (32) levels a call;
+  past that, what needs the network is SENT in that call and what its copies answer is CARRIED (`door/carry`) and
+  answered first in the next call — the pass goes on where it stopped. Measured 11-03 (row 39, fx DEBUG): past the cap
+  the rest was traced and returned unsent ("left for the next event", which never sent it); a round then waited on a
+  devices lookup nobody asked ("ask GET 322b86a3", no "door: out GET [322b86a3]") until it stalled 3 wake-ups later.
+  A ROUND WAITING ON THE NETWORK GIVES WAY (`upkeep::woke`): one not moved since the last wake-up sends its space to
+  the END of the pass and the next space begins in the same wake-up — its asks stay out at the door, so the pass,
+  coming back to it, finds them answered from the copies; ONCE a pass (`identity_upkeep/gave-way`) — waiting again it
+  is left, and dropped as stuck after `STUCK` wake-ups. (Row 39: the stalled round held the pass 3 wake-ups, and a
+  newcomer's space — its join on fx's node, notified — never got its turn before the run ended.)
   AN ASK NOT ANSWERED IS ASKED AGAIN (the ASKER retries — the side that reads the host's copy; every ask/answer kind
   the same, a history ask first): while it is not answered, after 15 s, 30 s, 60 s, then every 120 s, at most six
   times — each a NEW ask (`at`), which each answerer answers once (`history:<space>|<from>|<below>|<at>`), so a
