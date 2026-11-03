@@ -194,6 +194,37 @@ fn earlier_members<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<(
 
 /// THE ROUND's BEEKEM STEP for this space (the follower's, after its read).
 pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u64) -> Vec<Io> {
+    // THE HISTORY ASKS this space's newcomers left in the account's inbox, answered here — with every page closed
+    // (FOUNDATION "Members and keys" (f), `history_round`, the page's rule): the list now from this read, each asker's
+    // inbox key from its card (kept).
+    let history = match governance(h, &r, now_ms) {
+        Some(gov) => {
+            let keys = learn_inbox_keys(h, &r.member, &r.space, &r.reading.inbox_keys);
+            crate::history_round::answers(h, &r.member, &r.space, &c.bag, &|d| gov.roster.contains(d), &keys, now_ms)
+        }
+        None => Vec::new(),
+    };
+    let mut io = history;
+    io.extend(keys_reconcile(h, c, r, m, now_ms));
+    io
+}
+/// Each account's INBOX key as its card names it (FOUNDATION (f): where the node's history answer is sealed) — KEPT, the
+/// newest read replacing what was: `(DID, key)`.
+const INBOX_KEYS: &[u8] = b"identity_keys/inbox/";
+fn learn_inbox_keys<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[(String, [u8; 32])]) -> Vec<(String, [u8; 32])> {
+    let key = [INBOX_KEYS, &member[..], &space[..]].concat();
+    let mut all: Vec<(String, [u8; 32])> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let before = all.clone();
+    for (d, k) in read {
+        all.retain(|(x, _)| x != d);
+        all.push((d.clone(), *k));
+    }
+    if all != before {
+        h.set_secret(&key, &bincode::serialize(&all).expect("a list encodes"));
+    }
+    all
+}
+fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u64) -> Vec<Io> {
     let Some(gov) = governance(h, &r, now_ms) else { return next_space(h, c, r) };
     let Some(seed) = identity::upkeep_space_member(h, &r.member) else {
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_NO_MEMBER, &format!("{}: the account's data key is not held here: its keys are a page's", m.name));

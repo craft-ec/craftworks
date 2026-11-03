@@ -1,0 +1,113 @@
+//! THE NODE ANSWERS HISTORY ASKS (FOUNDATION "Members and keys" (f), R7 — #68 live 11-03): a newcomer whose tables are
+//! sealed with an epoch it was never given asks the space's members; a member's NODE answers with every page of its
+//! account closed, by the one rule (`rules::history`, the page's too). Its account's inbox, as the node reads it, is
+//! opened with the identity's inbox keys (`identity::inbox_open`, the page's `InboxOpen`); each ask is kept PENDING for
+//! its space; the space's keys round — which reads its list — answers it (`answers`): the asker a member now, the
+//! epochs the node holds below its bound, sealed to the asker's inbox key (its card's), once for each bound.
+
+use crate::upkeep::{id_of, Io};
+use craftworks_identity::{self as identity, Host};
+
+/// The asks this member's inbox holds, not yet answered here: `(space hex, asker, bound)`.
+const PENDING: &[u8] = b"identity_history/pending/";
+/// What this member answered (or found nothing to hand for): each ask's key (`rules::history::done_key`), once.
+const DONE: &[u8] = b"identity_history/done/";
+
+type Pending = Vec<(String, String, u64)>;
+fn pending<H: Host>(h: &H, m: &[u8; 32]) -> Pending {
+    h.get_secret(&[PENDING, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn set_pending<H: Host>(h: &mut H, m: &[u8; 32], p: &Pending) {
+    h.set_secret(&[PENDING, &m[..]].concat(), &bincode::serialize(p).expect("a list encodes"));
+}
+fn done<H: Host>(h: &H, m: &[u8; 32]) -> Vec<String> {
+    h.get_secret(&[DONE, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn set_done<H: Host>(h: &mut H, m: &[u8; 32], key: String) {
+    let mut d = done(h, m);
+    if !d.contains(&key) {
+        d.push(key);
+        h.set_secret(&[DONE, &m[..]].concat(), &bincode::serialize(&d).expect("a list encodes"));
+    }
+}
+fn ask_of(space: &str, from: &str, below: u64) -> craftworks_rules::history::Ask {
+    craftworks_rules::history::Ask { space: space.to_string(), from: from.to_string(), below }
+}
+
+/// THE ACCOUNT's INBOX as the node read it (`id`, the bag contract; `state`, its state): the member whose inbox it is,
+/// its items opened, each history ask not answered yet kept pending. True when one was new — its space's keys round is
+/// begun (the caller marks it).
+pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8]) -> bool {
+    let Some((m, did)) = identity::upkeep_members(h).into_iter().find_map(|m| {
+        let (did, _) = identity::upkeep_account(h, &m)?;
+        (id_of(bag_hash, &identity::inbox_address(&did)) == *id).then_some((m, did))
+    }) else {
+        return false;
+    };
+    let address = identity::inbox_address(&did);
+    let Some(items) = craftworks_bag_contract::read(&address, state) else { return false };
+    let payloads: Vec<Vec<u8>> = items.iter().map(|i| craftworks_bag_contract::payload(i).to_vec()).collect();
+    let (mut p, d) = (pending(h, &m), done(h, &m));
+    let mut new = false;
+    for opened in identity::inbox_open(h, &m, &payloads).into_iter().flatten() {
+        let Some(a) = serde_json::from_slice::<serde_json::Value>(&opened).ok().and_then(|v| craftworks_rules::history::ask(&v)) else { continue };
+        if d.contains(&craftworks_rules::history::done_key(&a)) || p.iter().any(|(s, f, b)| *s == a.space && *f == a.from && *b == a.below) {
+            continue;
+        }
+        p.push((a.space, a.from, a.below));
+        new = true;
+    }
+    if new {
+        set_pending(h, &m, &p);
+    }
+    new
+}
+
+/// THE ANSWERS this member's node owes for `space`, from its keys round (`listed`: the space's list now; `inbox_keys`:
+/// each account's inbox key, from its card): each pending ask of a member now answered with the epochs held below its
+/// bound — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
+/// yet, left pending (judged again each round).
+pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], bag_hash: &[u8; 32], listed: &dyn Fn(&str) -> bool, inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+    let sp = identity::hex(space);
+    let p = pending(h, member);
+    if !p.iter().any(|(s, _, _)| *s == sp) {
+        return Vec::new();
+    }
+    let Some((did, _)) = identity::upkeep_account(h, member) else { return Vec::new() };
+    let me = craftworks_account::did(&did);
+    let mut keep: Pending = Vec::new();
+    let mut io = Vec::new();
+    for (s, from, below) in p {
+        if s != sp {
+            keep.push((s, from, below));
+            continue;
+        }
+        let a = ask_of(&s, &from, below);
+        // (Not on the list now: left pending, judged again each round — never answered while it is not; dropped, the
+        // inbox read next would keep it again and begin the round again, every time.)
+        if !listed(&from) {
+            keep.push((s, from, below));
+            continue;
+        }
+        let held = identity::epochs_below(h, member, *space, u64::MAX);
+        let Some(answer) = craftworks_rules::history::answer(&a, true, &held, &me, now_ms) else {
+            set_done(h, member, craftworks_rules::history::done_key(&a));
+            continue;
+        };
+        let (Some(key), Some(to)) = (inbox_keys.iter().find(|(d, _)| *d == from).map(|(_, k)| *k), craftworks_account::did_bytes(&from)) else {
+            keep.push((s, from, below));
+            continue;
+        };
+        let Some(eph) = identity::upkeep_random(h) else {
+            keep.push((s, from, below));
+            continue;
+        };
+        let sealed = identity::seal_to(&key, answer.to_string().as_bytes(), eph);
+        let address = identity::inbox_address(&to);
+        io.push(Io::Update { id: id_of(bag_hash, &address), delta: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
+        set_done(h, member, craftworks_rules::history::done_key(&a));
+        identity::upkeep_trace(h, &[format!("history [{}]: {} epoch(s) of {} handed to {}", &sp[..12], answer["epochs"].as_array().map_or(0, |e| e.len()), &sp[..12], from.get(12..20).unwrap_or(&from))]);
+    }
+    set_pending(h, member, &keep);
+    io
+}

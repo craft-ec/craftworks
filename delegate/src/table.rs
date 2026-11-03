@@ -113,6 +113,9 @@ pub struct Reading {
     /// Each card's member VALUE as read (`{ cred, leaf }`, by member id): what an adder writes beside its add (#68).
     #[serde(default)]
     pub beekem_values: Vec<([u8; 32], Vec<u8>)>,
+    /// Each card's INBOX key (`inbox`, hex), by DID: where the node's history answers are sealed (FOUNDATION (f)).
+    #[serde(default)]
+    pub inbox_keys: Vec<(String, [u8; 32])>,
     /// A member's CARD whose tree is being fetched (a card with many rows keeps them in blocks): `(DID, its state,
     /// the blocks got, the block contracts still out — with each one's cid)`.
     /// What cards SAID about their member that is not a failed read (none on it, one that does not check) — reported by
@@ -232,6 +235,7 @@ impl Reading {
             superseded: Vec::new(),
             data_keys: Vec::new(),
             beekem_values: Vec::new(),
+            inbox_keys: Vec::new(),
             card_says: Vec::new(),
             bag_dids: Vec::new(),
             devices_unread: Vec::new(),
@@ -348,6 +352,11 @@ impl Reading {
                     _ => None,
                 };
                 let marked = rows.as_ref().and_then(|r| r.get(b"devices".as_slice())).is_some_and(|v| v.as_slice() == b"1");
+                // (Its INBOX key: where a history answer to it is sealed — FOUNDATION (f).)
+                if let Some(k) = rows.as_ref().and_then(|r| r.get(b"inbox".as_slice())).and_then(unhex32) {
+                    self.inbox_keys.retain(|(d, _)| *d != name);
+                    self.inbox_keys.push((name.clone(), k));
+                }
                 for (k, v) in rows.iter().flat_map(|r| r.iter()) {
                     if k.starts_with(b"beekem-was/") {
                         if let Ok(m) = craftworks_account::beekem_superseded(&did, &log, v) {

@@ -1279,6 +1279,16 @@ pub fn epochs_below<H: Host>(h: &H, m: &[u8; KEY_LEN], space: [u8; 32], below: u
     kept_epochs(h, m, &space).into_iter().filter(|e| *e < below).filter_map(|e| secret_in(h, m, &space, e).map(|s| (e, s))).collect()
 }
 
+/// ITEMS SEALED TO THE ACCOUNT's INBOX, opened (the page's `InboxOpen` and the node's history answers — one
+/// implementation): the current data seed's inbox key, then each one it replaced (K8.7: what was sealed before a
+/// rotation). None per item that does not open; all none where the data key is not held here.
+pub fn inbox_open<H: Host>(h: &H, m: &[u8; KEY_LEN], items: &[Vec<u8>]) -> Vec<Option<Vec<u8>>> {
+    let Some(data) = member_(h, m).and_then(|x| x.data) else { return items.iter().map(|_| None).collect() };
+    let old: Vec<[u8; 32]> = h.get_secret(&of(DATA_OLD, m)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let seeds: Vec<[u8; 32]> = std::iter::once(data).chain(old.into_iter().rev()).map(|d| inbox_seed(&d)).collect();
+    items.iter().map(|b| seeds.iter().find_map(|s| open_with(s, b))).collect()
+}
+
 /// THE ACCOUNT's PRE-TREE (MLS) EPOCHS this member keeps, oldest first, each with its secret: the account's own kept
 /// epochs below the first tree generation (`groups::FIRST_GENERATION`, 2^24 — every generation is at or above it,
 /// every MLS epoch below). The LAST is what the `m/` copies are sealed with (page and node, one source).
@@ -2054,11 +2064,10 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            let Some(data) = a.data else { return Refused(Why::NoDataKey) };
-            // The current data seed's inbox key, then each one it replaced (K8.7: what was sealed before a rotation).
-            let old: Vec<[u8; 32]> = h.get_secret(&of(DATA_OLD, &a.public())).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-            let seeds: Vec<[u8; 32]> = std::iter::once(data).chain(old.into_iter().rev()).map(|d| inbox_seed(&d)).collect();
-            Opened { items: items.iter().map(|b| seeds.iter().find_map(|s| open_with(s, b))).collect() }
+            if a.data.is_none() {
+                return Refused(Why::NoDataKey);
+            }
+            Opened { items: inbox_open(h, &a.public(), &items) }
         }
         Request::MlsLoad { space } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };

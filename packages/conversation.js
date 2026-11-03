@@ -372,18 +372,22 @@ export async function start(ctx) {
         await once.put(k, String(Date.now()));
         continue;
       }
-      // A HISTORY ASK (a member's walk stopped): their space's earlier secrets held here, sealed to them — once each.
+      // A HISTORY ASK (a member's tables sealed with an epoch it was never given): answered by the one rule
+      // (`rules::history`, the node's too) — a member now, every epoch held below its bound, once for each bound.
       if (it.kind === "history-ask") {
-        const k = `history:${it.space}|${it.from}|${it.below}`;
+        const k = glueOf().history_ask_key(JSON.stringify(it));
         const sp = mine.find(s => s.id === it.space);
-        if (!sp || done(k)) continue;
+        if (!k || !sp || done(k)) continue;
         const r = await ctx.optional("conversation: of", (await ctx.require("roles")).of(sp), () => null);
-        if (!r?.members().some(m => m.did === it.from)) continue;
-        const epochs = await ctx.optional("conversation: identity", (await ctx.require("auth")).identity.epochSecrets(sp.idBytes, Math.max(0, Number(it.below) || 0)), () => []);
-        if (epochs.length) await ctx.background("conversation: index.send", index.send(it.from, { kind: "history", space: sp.id, from: me.id, epochs, at: Date.now() }));
-        (await ctx.require("lifecycle")).transition("group", sp.id, "history-handed", { space: sp.id, to: it.from, epochs: epochs.length, below: it.below });
+        const member = !!r?.members().some(m => m.did === it.from);
+        const held = member ? await ctx.optional("conversation: identity", (await ctx.require("auth")).identity.epochSecrets(sp.idBytes, 2 ** 62), () => []) : [];
+        const answer = glueOf().history_answer(JSON.stringify(it), member, JSON.stringify(held), me.id, Date.now());
+        if (!member) continue;
+        if (answer) await ctx.background("conversation: index.send", index.send(it.from, JSON.parse(answer)));
+        const n = answer ? JSON.parse(answer).epochs.length : 0;
+        (await ctx.require("lifecycle")).transition("group", sp.id, "history-handed", { space: sp.id, to: it.from, epochs: n, below: it.below });
         await once.put(k, String(Date.now()));
-        ctx.log("conversation", { what: `${sp.name}: ${epochs.length} earlier epoch(s) of its history handed to ${short(it.from)}` });
+        ctx.log("conversation", { what: `${sp.name}: ${n} earlier epoch(s) of its history handed to ${short(it.from)}` });
         continue;
       }
       // A HISTORY handed over (an answer to this page's ask): kept, once each.

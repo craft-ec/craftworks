@@ -2662,6 +2662,26 @@ mod js {
     pub fn keyop_key(op: &[u8]) -> String {
         craftworks_rules::members::keyop_key(op)
     }
+    /// A SPACE's HISTORY HANDED OVER (`rules::history`, the node's too): an inbox item's ask key — `history:<space>|<from>|
+    /// <below>`, each answered once — or null for an item that is not an ask.
+    #[wasm_bindgen]
+    pub fn history_ask_key(item: &str) -> Option<String> {
+        let v: serde_json::Value = serde_json::from_str(item).ok()?;
+        craftworks_rules::history::ask(&v).map(|a| craftworks_rules::history::done_key(&a))
+    }
+    /// …and its ANSWER (JSON), or null: the asker not a member now (`member`), or nothing held below its bound.
+    /// `epochs` `[[epoch, secret hex]…]` as the identity gives them; `me` the answering account; `at` ms.
+    #[wasm_bindgen]
+    pub fn history_answer(item: &str, member: bool, epochs: &str, me: &str, at: f64) -> Option<String> {
+        let v: serde_json::Value = serde_json::from_str(item).ok()?;
+        let a = craftworks_rules::history::ask(&v)?;
+        let held: Vec<(u64, [u8; 32])> = serde_json::from_str::<Vec<(u64, String)>>(epochs)
+            .ok()?
+            .into_iter()
+            .filter_map(|(e, s)| Some((e, unhex(&s)?.try_into().ok()?)))
+            .collect();
+        craftworks_rules::history::answer(&a, member, &held, me, at as u64).map(|j| j.to_string())
+    }
     /// A MEMBER's BINDING row beside its add (#68, `members::binding_key`/`binding_member`, the node's too): its key,
     /// and the member (hex) a row key names — null for a row that is not one.
     #[wasm_bindgen]

@@ -690,6 +690,19 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    — still its history's author, taken out with no act, never in now); by a key the log never named, refused. The
    node keeps each account's data keys as it reads their key logs (grow-only, as the members a card named before), so
    checking a binding asks nothing new. Operations written before this carry none: they keep today's behaviour.
+   (f) A SPACE's HISTORY IS HANDED BY WHOEVER HOLDS IT, PAGE OR NODE (#68 live, 11-03). A member whose tables are
+   sealed with an epoch it was never given (`storage`: "no key for epoch e" — a newcomer placed after the generation that
+   seals the acts, so its list reads SHORT and every add before it waits) ASKS the space's members for its history —
+   once for each HIGHER bound (`below`: past the epoch missing, past every generation its tree reaches; a later gap asks
+   again, 11-03: asked once a page, a second gap was never asked and the newcomer was never placed). An ask is
+   ANSWERED by one rule, page and node (`rules::history`: an ask is `{ kind: "history-ask", space, from, below }`; it is
+   answered only when the asker is a member of the space's list now, with every epoch secret held below its bound, once
+   for each (space, asker, bound) — `history:<space>|<from>|<below>`), as `{ kind: "history", space, from, epochs, at }`
+   sealed to the asker's inbox key (its card's `inbox`) in its inbox: the asker keeps it (`keepHistory`) whoever sent it.
+   THE NODE ANSWERS TOO (R7: it acts for its account with every page closed): it opens its account's inbox items with
+   the identity's inbox keys (`identity::inbox_open`, the page's `InboxOpen` the same), keeps each ask pending, and the
+   space's keys round — which reads its list — answers it from the epochs the node holds, the asker's inbox key read
+   from its card. A page and the node may both answer one ask: the asker keeps an epoch once.
    AN ADD CARRIES THE LEAF ITS MEMBER PUBLISHED (10-28): an add names the added member's leaf key, and it is taken only
    if that is the leaf the member PUBLISHED (a space's: its card's, under the data key; the account's: its signed `d/`
    leaf) — unknown, it waits (`Check::leaf_of`, page and node). Before, an add carried any leaf: a listed member could
