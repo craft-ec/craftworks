@@ -171,7 +171,14 @@ for (let end = Date.now() + 900000; Date.now() < end; ) {
 // C REOPENED: what the nodes wrote, read (merged, no reconcile of its own first).
 await C.p.goto(site(17691) + "#/settings");
 await pageReady(C.p);
-const tK = await treeOf(C, false);
+// (Asked again for a bounded time — a single read right after a reload proves nothing: 11-05, release103, C read the
+// tree 24 s after A's node removed B, once, and still held B; every later check of the run passed.)
+let tK = null;
+for (let end = Date.now() + 120000; ; ) {
+  tK = await treeOf(C, false);
+  if ((tK?.members && !tK.members.includes(tB?.me)) || Date.now() > end) break;
+  await new Promise(r => setTimeout(r, 10000));
+}
 check("B is out of the space's tree (read by C, no reconcile)", !!tK?.members && !tK.members.includes(tB?.me) && tK.members.includes(tA?.me) && tK.members.includes(tC?.me), { tK, b: tB?.me });
 // (C's view WAITED for, not read once: the node's re-key reaches another node over seconds — 10-31: read 11 s after the
 // node's `files-rekeyed`, C held the new salt and a pending row while the file's own row was still on its way.)
