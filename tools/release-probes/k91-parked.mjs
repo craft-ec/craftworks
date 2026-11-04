@@ -55,7 +55,8 @@ async function pinned(u, hash = "#/settings") {
 }
 async function logout(u) {
   if (!(await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false))) return;
-  await u.ev(async () => (await app.require("auth")).logout());
+  // (The page restarts itself on a logout — its frame goes away under this evaluate: said, never a crash, as k86-reg.)
+  await u.ev(async () => (await app.require("auth")).logout()).catch(e => say("logout:", e.message.slice(0, 80)));
   await until("logged out", () => u.ev(async () => !(await (await app.require("auth")).check.strict())), 60000).catch(() => null);
   await pinned(u);
 }
