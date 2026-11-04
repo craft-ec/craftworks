@@ -80,7 +80,11 @@ fn list<H: Host, T: for<'a> Deserialize<'a>>(h: &H, k: &[u8]) -> Vec<T> {
     h.get_secret(k).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
 fn put_list<H: Host, T: Serialize>(h: &mut H, k: &[u8], v: &[T]) {
-    h.set_secret(k, &bincode::serialize(v).expect("a list encodes"));
+    // (Written only when it changed: an idle wake-up's door writes nothing — R7, the cost gate.)
+    let b = bincode::serialize(v).expect("a list encodes");
+    if h.get_secret(k).as_deref() != Some(b.as_slice()) && !(v.is_empty() && h.get_secret(k).is_none()) {
+        h.set_secret(k, &b);
+    }
 }
 /// This wake-up's spend: what its asks cost — each GET asked at this wake-up (its entry `Asked(w)`), and its
 /// subscription when it asked one — DERIVED from the asks and their entries, never a key of its own rewritten per
@@ -116,6 +120,11 @@ pub fn content_addressed<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
             put_entry(h, id, Some(Entry { s: S::New, follows: false, subscribed: false, misses: 0, listed: false }));
         }
     }
+}
+/// (Tests — the cost gate: whether a round said this contract was LISTED, named by a catalog it read.)
+#[cfg(test)]
+pub(crate) fn is_listed<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    entry(h, id).is_some_and(|e| e.listed)
 }
 /// LISTED contracts (named by a writer's catalog): NOT THERE asked again on the backoff, `RETRIES` times — said by the
 /// round that asks them.
@@ -195,11 +204,12 @@ pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u
     identity::upkeep_trace(h, &[format!("door: answered from its copies {PUMPS} times in one call — {} sent, {} carried to the next call", out.len(), carry.len())]);
     out
 }
-/// A WRITE INTO A BAG IS MADE INTO THE BAG'S REAL COPY (FOUNDATION §3 R7 — measured 11-03 at DEBUG, freenet 0.2.146: a
-/// delegate's PutContractRequest for a contract its node does not hold is NOT routed — "Contract is new, storing initial
-/// state" on that node alone: a FORK the bag's holders never hear of; fx's history answer sat in a 513-byte fork while
-/// C's inbox, on fz and fw, never held it). The bag HELD here (read through the door, followed): the PUT goes — an upsert
-/// that merges into the copy the network holds. Not held: kept PENDING (`door/puts`) and the bag READ (followed); sent
+/// A WRITE INTO A BAG IS MADE INTO THE BAG'S REAL COPY (FOUNDATION §3 R7). A delegate's PUT is, BY DESIGN, a local upsert
+/// then a broadcast (freenet `contract.rs:1758`): into a contract its node does not hold, the upsert makes a new local
+/// copy and the broadcast reaches no holder of the real one (measured 11-03 at DEBUG, 0.2.146: fx's history answer sat
+/// in a 513-byte local copy while C's inbox, on fz and fw, never held it). So a delegate writes only into a bag its node
+/// HOLDS — the correct use of that PUT, not a workaround. The bag held (read through the door, followed): the PUT goes —
+/// an upsert that merges into the copy the network holds. Not held: kept PENDING (`door/puts`) and the bag READ (followed); sent
 /// when the read lands. Read NOT THERE: never written (a bag is made by its owner — a delegate never makes one); read
 /// again on a backoff (1, 2, 4, 8 wake-ups), `PUT_TRIES` times, then let go and said. (Tails, pieces and blocks are the
 /// writer's OWN contracts — made by it, content-addressed or its member's feed: they pass as they are.)

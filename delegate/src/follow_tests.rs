@@ -815,9 +815,9 @@ fn k5_a_large_operation_is_stored_as_a_file_and_read_back() {
     assert!(said.iter().any(|s| s.starts_with("keys-in-step: ")), "said: {said:?}");
 }
 
-/// A WRITE INTO A BAG NOT HELD HERE READS IT FIRST (FOUNDATION §3 R7 — row 39 at DEBUG, freenet 0.2.146: a delegate's
-/// PUT into a contract its node did not hold was stored as a NEW contract there, never routed: a fork the bag's holders
-/// never heard of). The write is held back and the bag read (followed); an ABSENT answer writes nothing (a bag is made
+/// A WRITE INTO A BAG NOT HELD HERE READS IT FIRST (FOUNDATION §3 R7 — a delegate's PUT is by design a local upsert and a
+/// broadcast, freenet `contract.rs:1758`: into a contract its node did not hold it made a new local copy, which the bag's
+/// holders never heard of — row 39 at DEBUG, 0.2.146). The write is held back and the bag read (followed); an ABSENT answer writes nothing (a bag is made
 /// by its owner); the HELD answer sends the write — into the real copy. A bag held already: the write goes at once.
 #[test]
 fn a_write_into_a_bag_not_held_here_reads_it_first_and_never_makes_it() {
@@ -1106,3 +1106,7 @@ fn a_node_holds_the_contracts_code_with_no_page() {
     assert_eq!(held.bag, contract_keys::code_hash(include_bytes!("../../contracts/bag.wasm")));
     assert_eq!(held.idlog, contract_keys::code_hash(include_bytes!("../../contracts/idlog.wasm")));
 }
+
+/// THE COST GATE: the whole delegate on a node holding many accounts (`cost_gate_tests.rs`).
+#[path = "cost_gate_tests.rs"]
+mod cost_gate;

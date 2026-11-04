@@ -494,15 +494,16 @@ fn start<H: Host>(h: &mut H) -> Vec<Io> {
     let mut done: Vec<[u8; 32]> = h.get_secret(PASS_DONE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     let last = h.get_secret(LAST_SERVED).and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok());
     let from = last.and_then(|l| members.iter().position(|m| *m == l)).map_or(0, |i| i + 1);
+    // (This pass's spaces: every one in a whole pass, else only the marked — `PASS_ONLY`. A member with none marked is
+    // passed over before anything is written: the cost gate, R7 — PASS_DONE was written for every member walked past.)
+    let only: Option<Marked> = h.get_secret(PASS_ONLY).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
     for member in members.iter().cycle().skip(from).take(members.len()).copied() {
-        if done.contains(&member) {
+        if done.contains(&member) || only.as_ref().is_some_and(|o| !o.iter().any(|(m, _)| *m == member)) {
             continue;
         }
         done.push(member);
         h.set_secret(PASS_DONE, &bincode::serialize(&done).expect("ids encode"));
         let Some((me, spaces)) = identity::upkeep_mandate(h, &member) else { continue };
-        // (This pass's spaces: every one in a whole pass, else only the marked — `PASS_ONLY`.)
-        let only: Option<Marked> = h.get_secret(PASS_ONLY).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
         let all: Vec<[u8; 32]> = spaces.iter().map(|m| m.space).filter(|s| only.as_ref().is_none_or(|o| o.contains(&(member, *s)))).collect();
         if all.is_empty() {
             continue;

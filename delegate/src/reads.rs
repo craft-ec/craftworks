@@ -61,7 +61,10 @@ pub fn save<H: Host>(h: &mut H, name: &[u8], r: Option<&Round>) {
         h.set_secret(&got_key(name, id), &[]);
     }
     let Some(r) = r else {
-        h.set_secret(name, &[]);
+        // (No round, none held: nothing written — a round with no member to serve, asked every wake-up, R7.)
+        if h.get_secret(name).is_some_and(|b| !b.is_empty()) {
+            h.set_secret(name, &[]);
+        }
         return;
     };
     for (id, state) in r.got.iter().filter(|(id, _)| !was.contains(id)) {

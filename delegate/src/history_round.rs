@@ -230,6 +230,9 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: 
         let handed: Vec<String> = answer["epochs"].as_array().map(|e| e.iter().filter_map(|x| x[0].as_u64()).map(|x| x.to_string()).collect()).unwrap_or_default();
         identity::upkeep_trace(h, &[format!("history [{}]: {} epoch(s) [{}] of {} handed to {} (bound {below}), sealed to its inbox key {}", &sp[..12], handed.len(), handed.join(" "), &sp[..12], from.get(12..20).unwrap_or(&from), &identity::hex(&key)[..8])]);
     }
-    set_pending(h, member, &keep);
+    // (Written only when it changed: an ask left pending — its asker not listed yet — costs nothing a wake-up, R7.)
+    if keep != p {
+        set_pending(h, member, &keep);
+    }
     io
 }

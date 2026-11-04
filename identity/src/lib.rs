@@ -2339,6 +2339,12 @@ pub const DATA_ADOPTED: &[u8] = b"identity_data_adopted/";
 /// The account tree's round as it last went for a member (`upkeep_status`'s `account_tree`).
 pub const ACCOUNT_TREE_LAST: &[u8] = b"identity_account_tree/last/";
 pub fn upkeep_account_tree_said<H: Host>(h: &mut H, m: &[u8; KEY_LEN], said: &str) {
+    // (The SAME reason again — a member whose round cannot start, asked every wake-up — said once, not written every
+    // wake-up: R7, an idle account costs nothing. 11-04, the cost gate: 10 accounts, 10 writes and 10 trace lines a
+    // wake-up for nothing that changed.)
+    if h.get_secret(&of(ACCOUNT_TREE_LAST, m)).is_some_and(|v| v.ends_with(format!(": {said}").as_bytes())) {
+        return;
+    }
     let w = upkeep_wakeups(h);
     h.set_secret(&of(ACCOUNT_TREE_LAST, m), format!("wake-up {w}: {said}").as_bytes());
     // (In the node's debug trace too, by member — 10-30: the account round's every word lived only in this one slot.)

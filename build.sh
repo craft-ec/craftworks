@@ -58,6 +58,9 @@ for name in craftworks_core craftworks_groups craftworks_feed craftworks_doc; do
   echo "$name: $(wc -c < "packages/build/${name}_bg.wasm" | tr -d ' ') B"
 done
 
+# THE COST GATE first (FOUNDATION §3 R7): the whole delegate on a node of 10 and 20 accounts — idle writes nothing, a
+# change costs only what it touches, no read of a contract nothing lists. A delegate that fails it is not built.
+cargo test -q -p craftworks-delegate --lib cost_gate > /dev/null 2>&1 || { echo "the delegate fails its cost gate: cargo test -p craftworks-delegate --lib cost_gate -- --nocapture" >&2; exit 1; }
 cargo build -q --release -p craftworks-delegate --target wasm32-unknown-unknown --features freenet-main-delegate
 cargo build -q --release -p probe --bin import-gate
 # Every custom section but the MANIFEST (`freenet-manifest`: the delegate's wake-ups) removed.

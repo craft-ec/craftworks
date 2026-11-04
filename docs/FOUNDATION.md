@@ -339,12 +339,18 @@ correlated request/response (an answer moves only the step that asked for it).
   history answers, writers-bag entries, every round's): not held, the write is kept PENDING and the bag READ through the
   door (GET + subscribe); the read landing HELD, the write goes — an upsert that merges into the copy the network holds;
   read NOT THERE, nothing is written (a bag is made by its owner — a delegate never makes one) and it is read again on a
-  backoff (1, 2, 4, 8 wake-ups), `PUT_TRIES` (6) times, then let go and said. Measured 11-03 at DEBUG (row 39, freenet
-  0.2.146): a delegate's PutContractRequest for a contract its node does not hold is NOT routed — the node logs
-  "Processing PutContractRequest messages from delegate" → "Contract is new, storing initial state" and broadcasts to
-  peers that hold nothing of it — a FORK: fx's history answer (513 B) sat in fx's own copy of C's inbox while the real
-  one, on fz and its replica fw, ended with C's asks alone; 1 run in 4. (The delegate's other writes — its member's own
-  tails, content-addressed pieces and blocks — are made by their writer and pass as they are.)
+  backoff (1, 2, 4, 8 wake-ups), `PUT_TRIES` (6) times, then let go and said. This is the CORRECT USE of a delegate's
+  PUT, which is by design a local upsert then a broadcast (freenet `contract.rs:1758`) — not a freenet bug: into a
+  contract its node does not hold, the upsert makes a new local copy ("Contract is new, storing initial state") and the
+  broadcast reaches no holder of the real one. Measured 11-03 at DEBUG (row 39, 0.2.146): fx's history answer (513 B)
+  sat in fx's own local copy of C's inbox while the real one, on fz and its replica fw, ended with C's asks alone; 1 run
+  in 4. (The delegate's other writes — its member's own tails, content-addressed pieces and blocks — are made by their
+  writer and pass as they are.)
+  THE COST GATE (`delegate/src/cost_gate_tests.rs`, in `cargo test`): the whole delegate — `node::*`, the functions
+  freenet's messages call — on a node of 10 and of 20 accounts (3 BeeKEM spaces each), lived in: idle wake-ups write
+  NOTHING and run no round; one change of each kind (an input, a history ask, an inbox item, a key change and its
+  re-key, a contract nobody reads, a door due) writes the same at 10 and 20 accounts; and no GET reads a contract that
+  nothing read names (answered NOT THERE without a catalog listing it). Red on each "mark everything" fallback.
   NOTHING A ROUND ASKS IS DROPPED (`door::pump`): the door answers from its copies at most `PUMPS` (32) levels a call;
   past that, what needs the network is SENT in that call and what its copies answer is CARRIED (`door/carry`) and
   answered first in the next call — the pass goes on where it stopped. Measured 11-03 (row 39, fx DEBUG): past the cap

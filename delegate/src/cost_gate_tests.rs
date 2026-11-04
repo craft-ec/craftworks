@@ -1,0 +1,355 @@
+//! THE COST GATE (FOUNDATION §3 R7 — an idle account costs nothing; a change costs only what it touches). 11-04: change-
+//! only rounds were in (v454), yet every SIDE path still fell back to "mark everything" — an unread contract, a history
+//! ask, a door due, a clean tree's re-key, the inbox opened every wake-up — and fx/fy's duty budget was spent by
+//! accounts nothing had happened to. No test drove the whole delegate. This one does: a node holding MANY accounts
+//! (N members, 3 BeeKEM spaces each), its state as after it ran, driven through `node::*` — the very functions freenet's
+//! messages call (`lib.rs`) — every write counted by key.
+//!   (1) IDLE: K wake-ups with nothing changed write NOTHING and run no round.
+//!   (2) ONE CHANGE of each kind writes a bounded amount, the same at N = 10 and N = 20 — only for what it touched.
+
+use super::*;
+use crate::node;
+use std::collections::{BTreeMap, HashSet};
+
+/// The host, every write COUNTED by its key.
+#[derive(Default)]
+struct Counting {
+    m: Secrets,
+    writes: Vec<Vec<u8>>,
+}
+impl Host for Counting {
+    fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.m.get_secret(key)
+    }
+    fn set_secret(&mut self, key: &[u8], value: &[u8]) -> bool {
+        self.writes.push(key.to_vec());
+        self.m.set_secret(key, value)
+    }
+}
+/// A key's NAME: its text up to where the ids begin.
+fn name(k: &[u8]) -> String {
+    let end = k.iter().position(|b| !b.is_ascii_graphic()).unwrap_or(k.len());
+    let t = String::from_utf8_lossy(&k[..end]).to_string();
+    match t.rfind('/') {
+        Some(i) if end < k.len() => t[..=i].to_string(),
+        _ => t,
+    }
+}
+
+/// A writer's feed of a table of `space` (the page's: sealed with the table's key and the epochs').
+struct SFeed {
+    key: SigningKey,
+    o: data::Open,
+}
+impl SFeed {
+    fn new(key: &SigningKey, space: &[u8; 32], table: &str, label: &str, epochs: &[(u64, [u8; 32])]) -> SFeed {
+        let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), label);
+        o.set_table_key(identity::space_table_key(space, table));
+        for (e, s) in epochs {
+            o.epoch_key(*e, Some(identity::epoch_table_key(s, table)), true);
+        }
+        SFeed { key: key.clone(), o }
+    }
+    fn put(&mut self, k: &str, v: &str) {
+        let id = (self.key.verifying_key().to_bytes(), self.o.writer.seq() + 1);
+        let env = craftworks_feed::envelope(id, None, Some(v.as_bytes()));
+        let (seq, h) = self.o.prepare_row(k.as_bytes(), &env).unwrap();
+        let p = craftec_register_contract::wire::Params::parse(&self.o.params).unwrap();
+        self.o.commit(self.key.sign(&p.signed_message(false, seq, &h)).to_bytes()).unwrap();
+    }
+}
+fn sblinded(space: &[u8; 32], n: &str) -> String {
+    let t = table::table_name(space, n);
+    identity::blind_name(&identity::space_table_key(space, &t), &t)
+}
+
+/// One account on the node: its member, its person, and its spaces (each: its catalog and key-operation feeds, its
+/// tree as its owner holds it).
+#[allow(dead_code)]
+struct Acct {
+    member: [u8; 32],
+    p: Person,
+    spaces: Vec<Sp>,
+}
+#[allow(dead_code)]
+struct Sp {
+    id: [u8; 32],
+    cat: SFeed,
+    acts: SFeed,
+    keyops: SFeed,
+    tree: groups::Group,
+}
+
+/// THE NODE and its network: `n` accounts, 3 spaces each, every page away.
+struct Gate {
+    h: Counting,
+    net: Net,
+    subs: HashSet<[u8; 32]>,
+    seen: HashMap<[u8; 32], Vec<u8>>,
+    accts: Vec<Acct>,
+    /// Every GET answered NOT THERE that no catalog read named (each a read of a computed address).
+    unlisted: Vec<[u8; 32]>,
+}
+
+fn space_id(i: usize, k: usize) -> [u8; 32] {
+    let mut s = [0xA0 + k as u8; 32];
+    s[0] = i as u8;
+    s[1] = 0x5C;
+    s
+}
+
+impl Gate {
+    fn new(n: usize) -> Gate {
+        let mut h = Counting::default();
+        for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, PIECE)] {
+            h.set_secret(k, v);
+        }
+        h.set_secret(identity::UPKEEP_BLOCK, &contract_keys::code_hash(BLOCK));
+        h.set_secret(identity::UPKEEP_DEVICES, &contract_keys::code_hash(DEVICES));
+        h.set_secret(identity::UPKEEP_IDLOG, &contract_keys::code_hash(IDLOG));
+        let mut net = Net::default();
+        let mut accts = Vec::new();
+        for i in 0..n {
+            let seed = [0x40 + i as u8; 32];
+            let p = person(0x80 + i as u8);
+            identity::serve(&mut h, Request::Provision { seed, did: p.did, pin: format!("{:06}", 135_790 + i), data: p.data.to_vec() }, [i as u8 + 1; 32]);
+            let member = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+            let cred = identity::credential(&p.did, &member, &p.mls_pub, &craftworks_account::owner_seed(&p.entropy).unwrap());
+            p.publish_member(&mut net, &[cred]);
+            let me_key = SigningKey::from_bytes(&seed);
+            let mut spaces = Vec::new();
+            let mut mandates = Vec::new();
+            for k in 0..3 {
+                let sp = space_id(i, k);
+                let s0 = blake3::derive_key("cost gate epoch", &sp);
+                assert!(identity::keep_epoch(&mut h, &member, Some(sp), 0, &s0));
+                mandates.push(Mandate { space: sp, name: format!("space {i}.{k}"), kind: "server".into(), owner: p.id(), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new() });
+                let catn = table::table_name(&sp, "tables");
+                let mut cat = SFeed::new(&me_key, &sp, &catn, &catn, &[(0, s0)]);
+                cat.put(&table::table_name(&sp, "acts"), r#"{"b":1}"#);
+                cat.put(&table::table_name(&sp, "pub-keyops"), r#"{"b":1}"#);
+                net.seed_tail(&cat.o);
+                let mut acts = SFeed::new(&me_key, &sp, &table::table_name(&sp, "acts"), &sblinded(&sp, "acts"), &[(0, s0)]);
+                acts.put("a0", &json!({ "act": "named", "did": p.id(), "at": 1 }).to_string());
+                net.seed_tail(&acts.o);
+                let (tree, first) = groups::Group::create(&sp, p.bee()).unwrap();
+                let kn = table::table_name(&sp, "pub-keyops");
+                let mut keyops = SFeed::new(&me_key, &sp, &kn, &kn, &[]);
+                keyops.o.public = true;
+                keyops.put(&hex(&sha2_of(&first)), &hex(&first));
+                net.seed_tail(&keyops.o);
+                let address = table::sealed_bag_address(&sp, "writers");
+                let item = table::seal_open_item(&sp, &json!({ "w": hex(&member) }), [1; 12]);
+                net.st.insert(id(BAG, &address), craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]));
+                spaces.push(Sp { id: sp, cat, acts, keyops, tree });
+            }
+            identity::upkeep_set_mandate(&mut h, &member, &p.id(), &mandates);
+            identity::upkeep_set_tick(&mut h, &member);
+            accts.push(Acct { member, p, spaces });
+        }
+        // THE INBOX the node follows: the first account's (as a page hands it over).
+        let mine = identity::inbox_address(&accts[0].p.did);
+        let inbox = upkeep::id_of(&contract_keys::code_hash(BAG), &mine);
+        net.st.insert(inbox, craftworks_bag_contract::encode(&mine, &[]));
+        h.set_secret(identity::UPKEEP_INBOX, &inbox);
+        h.set_secret(identity::UPKEEP_WAKEUPS, &30u64.to_le_bytes());
+        identity::upkeep_stir(&mut h, &[7; 32]);
+        identity::upkeep_set_clock(&mut h, NOW / 1000);
+        let seen = net.st.clone();
+        Gate { h, net, subs: HashSet::new(), seen, accts, unlisted: Vec::new() }
+    }
+
+    /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
+    fn drive(&mut self, mut out: Vec<Io>) {
+        let mut n = 0;
+        while !out.is_empty() {
+            n += 1;
+            assert!(n < 20_000, "the calls end");
+            let io = out.remove(0);
+            if let Io::Get { id, subscribe: true } = &io {
+                self.subs.insert(*id);
+                crate::door::subscribed(&mut self.h, id, true);
+            }
+            match self.net.answer(&io) {
+                Reply::Got { id, state } => {
+                    // READ ONLY WHAT IS LISTED (the owner, 11-04): a GET answered NOT THERE is a read of a computed
+                    // address for something maybe never made — allowed only for a contract a catalog it read names.
+                    if state.is_none() && !crate::door::is_listed(&self.h.m, &id) {
+                        self.unlisted.push(id);
+                    }
+                    if let Some((_, _, o)) = node::got(&mut self.h, id, state) {
+                        out.extend(o);
+                    }
+                }
+                Reply::Put { id, ok } => out.extend(node::put(&mut self.h, id, ok).1),
+                Reply::Updated { id, ok } => out.extend(node::updated(&mut self.h, id, ok).1),
+            }
+        }
+    }
+    /// What changed on the network since: NOTIFIED (freenet's push — a subscribed contract only).
+    fn notify(&mut self) {
+        let changed: Vec<([u8; 32], Vec<u8>)> = self.net.st.iter().filter(|(id, st)| self.subs.contains(*id) && self.seen.get(*id) != Some(*st)).map(|(id, st)| (*id, st.clone())).collect();
+        for (id, st) in changed {
+            let (_, out) = node::notified(&mut self.h, id, &st);
+            self.drive(out);
+        }
+        self.seen = self.net.st.clone();
+    }
+    /// A WAKE-UP (the minute's), its calls driven to their end.
+    fn wake(&mut self) {
+        let w = 1 + u64::from_le_bytes(self.h.get_secret(identity::UPKEEP_WAKEUPS).unwrap().try_into().unwrap());
+        self.h.m.set_secret(identity::UPKEEP_WAKEUPS, &(w - 1).to_le_bytes());
+        identity::upkeep_set_clock(&mut self.h.m, NOW / 1000 + 60 * w);
+        let (_, out) = node::wakeup(&mut self.h);
+        self.drive(out);
+        self.seen = self.net.st.clone();
+    }
+    /// Lived in: wake-ups until one writes nothing but its own count (at most 40).
+    fn settle(&mut self) {
+        for _ in 0..40 {
+            self.h.writes.clear();
+            self.wake();
+            if self.h.writes.iter().all(|k| k == identity::UPKEEP_WAKEUPS) {
+                return;
+            }
+        }
+        let t = identity::upkeep_trace_lines(&self.h.m);
+        panic!("the node never settled: last wake-up wrote {:?}\ntrace tail:\n{}", by_name(&self.h.writes), t[t.len().saturating_sub(14)..].join("\n"));
+    }
+    /// Run `f` (a change, notified), then wake-ups until it settles: every write it caused, by name.
+    fn event(&mut self, f: impl FnOnce(&mut Gate)) -> BTreeMap<String, usize> {
+        self.h.writes.clear();
+        f(self);
+        self.notify();
+        let mut all = std::mem::take(&mut self.h.writes);
+        for _ in 0..12 {
+            self.wake();
+            let w = std::mem::take(&mut self.h.writes);
+            let quiet = w.iter().all(|k| k == identity::UPKEEP_WAKEUPS);
+            all.extend(w);
+            if quiet {
+                break;
+            }
+        }
+        all.retain(|k| k != identity::UPKEEP_WAKEUPS);
+        by_name(&all)
+    }
+    fn passes(&self) -> Vec<String> {
+        identity::upkeep_trace_lines(&self.h.m).into_iter().filter(|l| l.contains(" pass: ") || l.contains("decided files-read")).collect()
+    }
+}
+fn by_name(ws: &[Vec<u8>]) -> BTreeMap<String, usize> {
+    let mut m = BTreeMap::new();
+    for k in ws {
+        *m.entry(name(k)).or_default() += 1;
+    }
+    m
+}
+fn total(m: &BTreeMap<String, usize>) -> usize {
+    m.values().sum()
+}
+
+/// What each kind of change costs on a node of `n` accounts: `(kind, writes)`; and the idle wake-ups' writes.
+fn costs(n: usize) -> (BTreeMap<String, usize>, Vec<(&'static str, BTreeMap<String, usize>)>) {
+    let mut g = Gate::new(n);
+    g.settle();
+    // (Lived in: every account's every space ran here — its inputs kept, its files read.)
+    let unrun: Vec<String> = g.accts.iter().enumerate().flat_map(|(i, a)| a.spaces.iter().enumerate().filter(|(_, s)| upkeep::inputs_of(&g.h.m, &a.member, &s.id).is_empty()).map(move |(k, _)| format!("{i}.{k}")).collect::<Vec<_>>()).collect();
+    assert!(unrun.is_empty(), "spaces whose round never ran after settling: {unrun:?}");
+    // (1) IDLE: K wake-ups, nothing changed.
+    g.h.writes.clear();
+    let before = g.passes().len();
+    for _ in 0..5 {
+        g.wake();
+    }
+    let mut idle = std::mem::take(&mut g.h.writes);
+    idle.retain(|k| k != identity::UPKEEP_WAKEUPS);
+    let idle = by_name(&idle);
+    assert_eq!(g.passes().len(), before, "idle: no round ran");
+    let mut out = Vec::new();
+    // (2) ONE CHANGE of each kind.
+    // A space's INPUT changed: an act added in account 3's second space.
+    out.push(("input", g.event(|g| {
+        let did = g.accts[3].p.id();
+        g.accts[3].spaces[1].acts.put("a1", &json!({ "act": "named", "did": did, "at": 2 }).to_string());
+        g.net.seed_tail(&g.accts[3].spaces[1].acts.o);
+    })));
+    // A HISTORY ASK in the inbox (the first account's first space, from a newcomer).
+    out.push(("history ask", g.event(|g| {
+        let a = &g.accts[0];
+        let mine = identity::inbox_address(&a.p.did);
+        let asker = person(0x7E);
+        let v = json!({ "kind": "history-ask", "space": hex(&a.spaces[0].id), "from": asker.id(), "below": 5, "at": 1 }).to_string();
+        let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&a.p.data), v.as_bytes(), [0x7E; 32]));
+        let inbox = upkeep::id_of(&contract_keys::code_hash(BAG), &mine);
+        let mut items = craftworks_bag_contract::read(&mine, &g.net.st[&inbox]).unwrap_or_default();
+        items.push(item);
+        g.net.st.insert(inbox, craftworks_bag_contract::encode(&mine, &items));
+    })));
+    // A NEW INBOX ITEM that is no ask (a note).
+    out.push(("inbox item", g.event(|g| {
+        let a = &g.accts[0];
+        let mine = identity::inbox_address(&a.p.did);
+        let v = json!({ "kind": "note", "text": "hello" }).to_string();
+        let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&a.p.data), v.as_bytes(), [0x7D; 32]));
+        let inbox = upkeep::id_of(&contract_keys::code_hash(BAG), &mine);
+        let mut items = craftworks_bag_contract::read(&mine, &g.net.st[&inbox]).unwrap_or_default();
+        items.push(item);
+        g.net.st.insert(inbox, craftworks_bag_contract::encode(&mine, &items));
+    })));
+    // A KEY CHANGE on one space's tree (its owner's other device): the tree moves, clean — that space's files re-key.
+    out.push(("clean tree", g.event(|g| {
+        let sp = &mut g.accts[5].spaces[0];
+        let op = sp.tree.rotate_seeded([0x99; 32]).unwrap();
+        sp.keyops.put(&hex(&sha2_of(&op)), &hex(&op));
+        g.net.seed_tail(&g.accts[5].spaces[0].keyops.o);
+    })));
+    // A contract NO ROUND READ changes (a new account's, a page's): nothing here reads it.
+    out.push(("unread contract", g.event(|g| {
+        let x = [0xEE; 32];
+        g.subs.insert(x);
+        g.net.st.insert(x, b"a contract nobody here reads".to_vec());
+    })));
+    // A DOOR DUE: account 7's third space lists a table NOT THERE — asked again on the door's backoff.
+    out.push(("door due", g.event(|g| {
+        // (A FOLLOWED account's — the door subscribes the `FOLLOWED_MAX` most recent members' contracts.)
+        let i = (6..g.accts.len()).find(|i| crate::door::follows(&g.h.m, &g.accts[*i].member)).expect("a followed account");
+        let sp = &mut g.accts[i].spaces[2];
+        let t = table::table_name(&sp.id, "pub-acts");
+        sp.cat.put(&t, r#"{"b":1}"#);
+        g.net.seed_tail(&g.accts[i].spaces[2].cat.o);
+    })));
+    // READ ONLY WHAT IS LISTED: no GET of a computed address that nothing read names (settling and every change).
+    let mut un: Vec<String> = g.unlisted.iter().map(|id| hex(&id[..6])).collect();
+    un.sort();
+    un.dedup();
+    assert!(un.is_empty(), "{n} accounts: GETs of contracts nothing read lists, answered NOT THERE: {un:?}");
+    (idle, out)
+}
+
+/// THE GATE: idle costs nothing; each change costs a bound that does not grow with the accounts held.
+#[test]
+fn cost_gate_idle_is_free_and_a_change_costs_only_what_it_touches() {
+    let (idle10, c10) = costs(10);
+    let (idle20, c20) = costs(20);
+    let mut report = Vec::new();
+    for ((k, a), (_, b)) in c10.iter().zip(c20.iter()) {
+        report.push(format!("{k}: {} at 10, {} at 20\n    10: {a:?}\n    20: {b:?}", total(a), total(b)));
+    }
+    eprintln!("COST GATE (writes per event, 10 vs 20 accounts):\n  idle: {} / {}\n  {}", total(&idle10), total(&idle20), report.join("\n  "));
+    assert!(idle10.is_empty() && idle20.is_empty(), "idle wake-ups write nothing: {idle10:?} / {idle20:?}");
+    // (Each change DID what it is: a round for an input, a key change, an ask; a due asked again; nothing for a contract
+    // nobody here reads.)
+    for c in [&c10, &c20] {
+        let of = |k: &str| c.iter().find(|(n, _)| *n == k).map(|(_, m)| m.clone()).unwrap();
+        assert!(of("input").contains_key("identity_upkeep/inputs/"), "an input's round ran: {:?}", of("input"));
+        assert!(of("clean tree").contains_key("identity_keys/clean_at/") && of("clean tree").contains_key("identity_upkeep/rekey/inputs/"), "the tree moved and its space's files were read: {:?}", of("clean tree"));
+        assert!(of("history ask").contains_key("identity_history/pending2/"), "the ask kept: {:?}", of("history ask"));
+        assert!(of("door due").contains_key("door/gone"), "the listed table not there, asked again on the backoff: {:?}", of("door due"));
+        assert!(of("unread contract").is_empty(), "a contract nobody here reads costs nothing: {:?}", of("unread contract"));
+    }
+    for ((k, a), (_, b)) in c10.iter().zip(c20.iter()) {
+        assert!(total(b) <= total(a) + 2, "{k}: its cost grows with the accounts held: {} at 10, {} at 20\n10: {a:?}\n20: {b:?}", total(a), total(b));
+        assert!(total(a) <= 400, "{k}: {} writes for one change: {a:?}", total(a));
+    }
+}

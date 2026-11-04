@@ -1,0 +1,176 @@
+//! THE NODE's ENTRY POINTS, host-generic: what the delegate does on each message freenet sends it — a wake-up, a GET's
+//! answer, a PUT's or an UPDATE's, a subscribed contract's change — through the one door (`door::pump`). `lib.rs`'s
+//! entry turns freenet's messages into these calls and their asks back into freenet's; the COST GATE
+//! (`cost_gate_tests.rs`) drives exactly these on a host holding many accounts, so what it counts is what runs.
+
+use crate::upkeep::{Io, Reply};
+use craftworks_identity::{self as identity, Host};
+
+/// Upkeep's clock, in ms.
+pub fn clock_now<H: Host>(h: &H) -> u64 {
+    identity::upkeep_now(h).unwrap_or(0).saturating_mul(1000)
+}
+
+/// A GET's ANSWER to every round (each takes only its own — R2), from the network or from the door's copy.
+pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
+    // THE ACCOUNT's INBOX: its length kept; a HISTORY ASK in it kept pending, its space's keys round begun (the node
+    // answers it with every page closed — FOUNDATION "Members and keys" (f), `history_round`).
+    let mut asked = Vec::new();
+    // (Opened only when it — or the keys it opens with — CHANGED since it was last opened here: `history_round::inbox`.
+    // R7, an idle account costs nothing.)
+    if identity::upkeep_inbox(c) == Some(id) {
+        let len = state.as_ref().map(|s| s.len() as u64).unwrap_or(0);
+        if c.get_secret(identity::UPKEEP_INBOX_LEN) != Some(len.to_le_bytes().to_vec()) {
+            identity::upkeep_read(c, len);
+        }
+        match (crate::rekey_round::Held::of(c), state.as_ref()) {
+            (Some(held), Some(st)) => asked = crate::history_round::inbox(c, &held.bag, &id, st),
+            (held, st) => identity::upkeep_trace(c, &[format!("inbox not opened: {}", if held.is_none() { "no contract codes held here" } else if st.is_none() { "not there" } else { "?" })]),
+        }
+    }
+    let now = clock_now(c);
+    let reply = Reply::Got { id, state };
+    // (A new history ask: ITS space's round next pass — it reads the list the answer is judged against — never the
+    // node's every space, R7.)
+    crate::upkeep::mark(c, asked);
+    let mut io = Vec::new();
+    io.extend(crate::witness_round::replied(c, &reply));
+    io.extend(crate::keeper_round::replied(c, &reply));
+    io.extend(crate::account_round::replied(c, &reply));
+    io.extend(crate::upkeep::replied(c, reply, now));
+    io.extend(crate::rekey_round::run_now(c));
+    io
+}
+
+/// THROUGH THE DOOR (`door::pump`, FOUNDATION §3 R7): what the rounds ask goes out within the budget; what the door
+/// holds is answered here and the rounds driven on — nothing a round asks dropped (past the cap: sent, or carried).
+/// What goes out to the network.
+pub fn pump<H: Host>(c: &mut H, io: Vec<Io>) -> Vec<Io> {
+    crate::door::pump(c, io, &mut |c, id, state| answered(c, id, state))
+}
+
+/// A WAKE-UP: counted; the account's inbox read (and watched, so the node keeps it current); every round's wake-up
+/// step. `(what the rounds asked, what goes out)`.
+pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
+    // (What every kind of run spent since the last wake-up: the duty budget's account, `spend`.)
+    #[cfg(feature = "spend")]
+    crate::spend::report(c);
+    // (The inbox through the door: got and followed ONCE — its changes come as notifications (`notified`, read there),
+    // never read again every wake-up: R7, the cost gate.)
+    let mut all: Vec<Io> = identity::upkeep_woke(c).filter(|id| crate::door::held(c, id).is_none()).map(|id| Io::Get { id, subscribe: true }).into_iter().collect();
+    // (The answers kept since the last taking — an ask still out never holds them past a wake-up.)
+    for r in crate::door::take_answered(c) {
+        if let Reply::Got { id, state } = r {
+            all.extend(answered(c, id, state));
+        }
+    }
+    // (The door's new budget: what waited for it asked; a block not there whose backoff is due — the rounds that
+    // wanted it begin again, R7.)
+    let door = crate::door::woke(c);
+    all.extend(door.io);
+    for id in &door.due {
+        all.extend(crate::account_round::notified(c, id));
+    }
+    // (…and a listed table not there yet, due: the spaces whose rounds read it, which ask it again.)
+    for id in &door.due {
+        all.extend(crate::upkeep::notified_by(c, id));
+    }
+    let now = clock_now(c);
+    #[cfg(feature = "spend")]
+    let mut steps: Vec<String> = vec![format!("taken+door {}", all.len())];
+    #[cfg(feature = "spend")]
+    let mut n0 = all.len();
+    #[allow(unused_macros)]
+    macro_rules! step {
+        ($name:expr) => {
+            #[cfg(feature = "spend")]
+            {
+                steps.push(format!("{} {}", $name, all.len() - n0));
+                n0 = all.len();
+            }
+        };
+    }
+    all.extend(crate::upkeep::woke(c, now));
+    step!("follow");
+    // RE-KEYS (a space's files after a removal), side by side with admissions.
+    all.extend(crate::rekey_round::woke(c));
+    step!("rekey");
+    // HISTORY ASKS answered — their own step, whatever the keys round does (FOUNDATION (f)).
+    all.extend(crate::history_round::woke(c, now));
+    step!("history");
+    // WITNESSING (TOKEN §7a), by the member's mandate, with no page open.
+    all.extend(crate::witness_round::woke(c));
+    step!("witness");
+    // KEEPING (TOKEN §7a): the beacon's challenges answered, by the member's mandate, with no page open.
+    all.extend(crate::keeper_round::woke(c));
+    step!("keeper");
+    // THE ACCOUNT's TREE (K8.5): a device added or taken out, with no page of the account open.
+    all.extend(crate::account_round::woke(c));
+    step!("account");
+    #[cfg(feature = "spend")]
+    identity::upkeep_trace(c, &[format!("wake-up steps (requests each): {}", steps.join(", "))]);
+    let out = pump(c, all.clone());
+    (all, out)
+}
+
+/// A GET's ANSWER from the network. `None`: kept by the door, another of its asks still out (nothing driven yet);
+/// else `(answers taken together — none when it was not the door's, what the rounds asked, what goes out)`.
+pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(usize, Vec<Io>, Vec<Io>)> {
+    // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
+    // rounds driven once no ask is out — every answer taken together, from the door's copies.
+    if crate::door::got(c, &id, state.as_deref()) {
+        if crate::door::outstanding(c) {
+            return None;
+        }
+        crate::door::loud(true);
+        let taken = crate::door::take_answered(c);
+        let n = taken.len();
+        let mut io = Vec::new();
+        for r in taken {
+            if let Reply::Got { id, state } = r {
+                io.extend(answered(c, id, state));
+            }
+        }
+        let out = pump(c, io.clone());
+        return Some((n, io, out));
+    }
+    let io = answered(c, id, state);
+    let out = pump(c, io.clone());
+    Some((0, io, out))
+}
+
+/// A PUT's answer. `(what the rounds asked, what goes out)`.
+pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
+    let now = clock_now(c);
+    crate::door::written(c, &id);
+    let mut io = crate::upkeep::replied(c, Reply::Put { id, ok }, now);
+    io.extend(crate::rekey_round::run_now(c));
+    let out = pump(c, io.clone());
+    (io, out)
+}
+
+/// An UPDATE's answer. `(what the rounds asked, what goes out)`.
+pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
+    let now = clock_now(c);
+    let mut io = crate::upkeep::replied(c, Reply::Updated { id, ok }, now);
+    io.extend(crate::rekey_round::run_now(c));
+    let out = pump(c, io.clone());
+    (io, out)
+}
+
+/// A SUBSCRIBED contract's CHANGE: the door's copy replaced; the spaces whose rounds read it marked, the follower's and
+/// the files round's, and the account rounds that read it (R7). `(what the rounds asked, what goes out)`.
+pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
+    crate::door::notified(c, &id, state);
+    // (THE INBOX changed: read now, from what came — its asks and answers kept; nothing else reads it.)
+    if identity::upkeep_inbox(c) == Some(id) {
+        let io = answered(c, id, Some(state.to_vec()));
+        let out = pump(c, io.clone());
+        return (io, out);
+    }
+    crate::rekey_round::notified_by(c, &id);
+    let mut io = crate::upkeep::notified_by(c, &id);
+    io.extend(crate::account_round::notified(c, &id));
+    let out = pump(c, io.clone());
+    (io, out)
+}
