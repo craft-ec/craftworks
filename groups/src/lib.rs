@@ -317,6 +317,8 @@ pub struct MergedAll {
     /// EACH operation's outcome, by its place in what was given: "applied", "refused: why", or why it waits
     /// (`waiting_why`) — what the page's diagnostics show (11-01 audit: it ran a merge loop of its own to say so).
     pub results: Vec<String>,
+    /// How many of them this tree MERGED now (not held already): a saved tree's pass merges only what is new.
+    pub fresh: usize,
 }
 
 /// What merging an operation did.
@@ -339,6 +341,9 @@ pub struct Group {
     /// BESIDE the tree (`save_known`: the tree's own save stays what every build reads — 10-28 review: a new format broke
     /// a device of the same account still on the build before, and any rollback); a card that names it still decides.
     known: std::collections::BTreeMap<[u8; 32], String>,
+    /// How many operations this tree MERGED (verified and applied — never one it held): what a saved tree spares a pass
+    /// (FOUNDATION §3 R7 — 11-04: the node's keys round merged every operation of a space from an empty tree each pass).
+    fresh: usize,
 }
 
 
@@ -378,7 +383,7 @@ impl Group {
     pub fn empty(space: &[u8; 32], account: Account) -> Group {
         let mut sks = ShareKeyMap::new();
         sks.insert(account.leaf_key(), account.leaf);
-        Group { cgka: Cgka::new(tree_id(space), account.id, sks), account, known: Default::default() }
+        Group { cgka: Cgka::new(tree_id(space), account.id, sks), account, known: Default::default(), fresh: 0 }
     }
     pub fn save(&self) -> Result<Vec<u8>, String> {
         bincode::serialize(&self.cgka).map_err(|x| x.to_string())
@@ -402,9 +407,9 @@ impl Group {
         if cgka.owner_id != account.id {
             let mut sks = ShareKeyMap::new();
             sks.insert(account.leaf_key(), account.leaf.clone());
-            return Ok(Group { cgka: cgka.with_new_owner(account.id, sks).map_err(e)?, account, known });
+            return Ok(Group { cgka: cgka.with_new_owner(account.id, sks).map_err(e)?, account, known, fresh: 0 });
         }
-        Ok(Group { cgka, account, known })
+        Ok(Group { cgka, account, known, fresh: 0 })
     }
     /// Whether this account is in the tree (its view).
     pub fn placed(&mut self) -> bool {
@@ -458,7 +463,10 @@ impl Group {
             }
         }
         match self.cgka.merge_concurrent_operation(Arc::new(op)) {
-            Ok(_) => Merged::Applied,
+            Ok(_) => {
+                self.fresh += 1;
+                Merged::Applied
+            }
             Err(CgkaError::OutOfOrderOperation) => Merged::Waiting,
             Err(x) => Merged::Refused(e(x)),
         }
@@ -499,6 +507,7 @@ impl Group {
     /// up to 64 rounds. How many applied, the ones still waiting, why each refused.
     pub fn merge_all(&mut self, ops: &[Vec<u8>], check: &impl Check) -> MergedAll {
         let mut out = MergedAll { results: vec![String::new(); ops.len()], ..MergedAll::default() };
+        let fresh0 = self.fresh;
         let mut pending: Vec<usize> = (0..ops.len()).collect();
         // (The operations REFUSED, by hash: an operation built on one waits forever — said so, not as "not held".)
         let mut refused = std::collections::BTreeSet::new();
@@ -520,6 +529,7 @@ impl Group {
             }
         }
         out.waiting = pending.len();
+        out.fresh = self.fresh - fresh0;
         let waiting: std::collections::BTreeSet<[u8; 32]> = pending.iter().filter_map(|&i| op_info(&ops[i]).map(|x| x.0)).collect();
         out.waits = pending.iter().map(|&i| waiting_why(&ops[i], check, &refused, &waiting)).collect();
         for (&i, why) in pending.iter().zip(out.waits.iter()) {

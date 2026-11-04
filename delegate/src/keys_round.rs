@@ -228,13 +228,37 @@ fn learn_inbox_keys<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], rea
     }
     all
 }
+/// A SPACE's TREE as this member's keys round last merged it (`Group::save` and whose each member is), kept per space —
+/// written only when a merge took something new.
+const TREE: &[u8] = b"identity_keys/tree/";
+const TREE_KNOWN: &[u8] = b"identity_keys/tree-known/";
+/// The saved tree (true), or an empty one (false: none saved, or one that does not load).
+pub(crate) fn tree_for<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32], seed: &[u8; 32]) -> (Group, bool) {
+    let key = [TREE, &member[..], &space[..]].concat();
+    if let Some(mut g) = h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| Group::load(&b, Account::of(seed)).ok()) {
+        if let Some(k) = h.get_secret(&[TREE_KNOWN, &member[..], &space[..]].concat()) {
+            g.take_known(&k);
+        }
+        return (g, true);
+    }
+    (Group::empty(space, Account::of(seed)), false)
+}
+pub(crate) fn keep_tree<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], g: &Group) {
+    if let Ok(b) = g.save() {
+        h.set_secret(&[TREE, &member[..], &space[..]].concat(), &b);
+        h.set_secret(&[TREE_KNOWN, &member[..], &space[..]].concat(), &g.save_known());
+    }
+}
 fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u64) -> Vec<Io> {
     let Some(gov) = governance(h, &r, now_ms) else { return next_space(h, c, r) };
     let Some(seed) = identity::upkeep_space_member(h, &r.member) else {
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_NO_MEMBER, &format!("{}: the account's data key is not held here: its keys are a page's", m.name));
         return next_space(h, c, r);
     };
-    let mut g = Group::empty(&r.space, Account::of(&seed));
+    // THE SPACE's TREE AS MERGED BEFORE (FOUNDATION §3 R7 — 11-04, k68: every pass merged every operation from an empty
+    // tree, verifying each signature again; the keys round's compute was most of a wake-up's 200–800 ms): the saved tree
+    // (`Group::save`, the page's saved trees the same) taken, and only what it does not hold merged.
+    let (mut g, saved) = tree_for(h, &r.member, &r.space, &seed);
     // Every member LEARNED, this read's added (a card read now replaces what was kept).
     let members = learn(h, &r.member, &r.space, &r.reading.beekem, now_ms);
     // …and THIS NODE's OWN ACCOUNT: its member and leaf derive from its own seed — never waited on its card being read
@@ -293,7 +317,17 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
         return read_file(h, c, r, m, to_read);
     }
     // (`Group::merge_all`: the one loop, the page's too.)
-    let merged = g.merge_all(&ops, &list);
+    let mut merged = g.merge_all(&ops, &list);
+    // (The saved tree HOLDS what the read does not — its position is not the network's (a fork, a reorder): merged again
+    // from nothing, and said.)
+    if saved && !g.unpublished(&ops, &list).is_empty() {
+        identity::upkeep_trace(h, &[format!("keys [{}]: the saved tree holds operations the read does not — merged again from nothing", identity::hex(&r.space[..6]))]);
+        g = Group::empty(&r.space, Account::of(&seed));
+        merged = g.merge_all(&ops, &list);
+        keep_tree(h, &r.member, &r.space, &g);
+    } else if merged.fresh > 0 || !saved {
+        keep_tree(h, &r.member, &r.space, &g);
+    }
     // (Each add waiting on a card: that account's card read next round — by the act the add names.)
     let card_now: Vec<String> = merged.waiting_cards.iter().filter_map(|a| list.acts.get(a)).filter(|(inn, _)| *inn).map(|(_, d)| d.clone()).collect();
     set_first(h, &r.member, &r.space, &card_now);

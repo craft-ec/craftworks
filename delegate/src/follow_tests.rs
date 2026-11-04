@@ -843,6 +843,31 @@ fn a_write_into_a_bag_not_held_here_reads_it_first_and_never_makes_it() {
     assert_eq!(crate::door::pump(&mut w.h, vec![again.clone()], none), vec![again], "held: straight through");
 }
 
+/// THE KEYS ROUND MERGES ONLY WHAT ITS SAVED TREE DOES NOT HOLD (FOUNDATION §3 R7 — 11-04, k68: every pass merged every
+/// operation of a space from an empty tree, each signature verified again — most of a wake-up's 200–800 ms): the tree
+/// merged once is saved (`keep_tree`); the next pass, given those operations and ONE new, merges exactly that one.
+#[test]
+fn a_second_pass_merges_only_the_new_operation() {
+    let w = world(&[], &[]);
+    let mut h = w.h;
+    let seed = identity::upkeep_space_member(&h, &w.member).expect("the member's seed");
+    let me = groups::Account::of(&seed);
+    let (mid, leaf) = (me.id.0.to_bytes(), me.leaf_key().to_bytes());
+    let did = w.owner.id();
+    let (mut maker, first) = groups::Group::create(&SPACE, groups::Account::of(&seed)).unwrap();
+    let second = maker.rotate_seeded([9; 32]).unwrap();
+    let check = groups::ListCheck { by_member: [(mid, did.clone())].into(), leaves: [(mid, leaf)].into(), listed: vec![did.clone()], owner: did.clone(), ..groups::ListCheck::default() };
+    let (mut g, saved) = crate::upkeep::keys_round::tree_for(&h, &w.member, &SPACE, &seed);
+    assert!(!saved, "nothing saved yet");
+    let m = g.merge_all(&[first.clone()], &check);
+    assert_eq!((m.fresh, m.waiting, m.refused.len()), (1, 0, 0), "the first pass merges the one operation: {m:?}");
+    crate::upkeep::keys_round::keep_tree(&mut h, &w.member, &SPACE, &g);
+    let (mut g, saved) = crate::upkeep::keys_round::tree_for(&h, &w.member, &SPACE, &seed);
+    assert!(saved, "the tree kept");
+    let m = g.merge_all(&[first, second], &check);
+    assert_eq!((m.fresh, m.waiting), (1, 0), "the second pass merges exactly the new one: {m:?}");
+}
+
 /// A ROUND RUNS ON A CHANGE TO ITS OWN INPUTS (FOUNDATION §3 R7 — 11-04, k68: one push marked the whole node and every
 /// wake-up re-ran every space): a pass keeps what each space's reading took in; a push of one of those marks THAT space,
 /// and the next pass runs it alone; a push of a contract no round read marks the node — a whole pass.
