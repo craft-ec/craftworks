@@ -843,6 +843,34 @@ fn a_write_into_a_bag_not_held_here_reads_it_first_and_never_makes_it() {
     assert_eq!(crate::door::pump(&mut w.h, vec![again.clone()], none), vec![again], "held: straight through");
 }
 
+/// A ROUND RUNS ON A CHANGE TO ITS OWN INPUTS (FOUNDATION §3 R7 — 11-04, k68: one push marked the whole node and every
+/// wake-up re-ran every space): a pass keeps what each space's reading took in; a push of one of those marks THAT space,
+/// and the next pass runs it alone; a push of a contract no round read marks the node — a whole pass.
+#[test]
+fn a_push_marks_only_the_spaces_that_read_it() {
+    let b = person(0x57);
+    let mut w = bee_world(&[json!({ "act": "added", "did": b.id(), "at": 10 })], &b);
+    let _ = w.run_at(NOW);
+    let ins = upkeep::inputs_of(&w.h, &w.member, &SPACE);
+    assert!(!ins.is_empty(), "the pass kept what the space's reading took in");
+    let passes = |h: &crate::testhost::Map| identity::upkeep_trace_lines(h).into_iter().filter(|l| l.contains(" pass: ")).collect::<Vec<_>>();
+    let before = passes(&w.h).len();
+    // (A push of one of its inputs: the space marked — not the node.)
+    assert!(upkeep::notified_by(&mut w.h, &ins[0]).is_empty(), "marked, never run in the push");
+    let wk = u64::from_le_bytes(w.h.get_secret(identity::UPKEEP_WAKEUPS).unwrap().try_into().unwrap());
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(wk + 1).to_le_bytes());
+    let _ = upkeep::woke(&mut w.h, NOW);
+    let p = passes(&w.h);
+    assert_eq!(p.len(), before + 1, "a pass began: {p:?}");
+    assert!(p.last().unwrap().contains("1 space(s) marked"), "only the marked space: {:?}", p.last());
+    // (A push of a contract no round read: the node marked — a whole pass.)
+    upkeep::keep_round_none_for_tests(&mut w.h);
+    assert!(upkeep::notified_by(&mut w.h, &[0xAB; 32]).is_empty());
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(wk + 2).to_le_bytes());
+    let _ = upkeep::woke(&mut w.h, NOW);
+    assert!(passes(&w.h).last().unwrap().contains("node marked"), "a whole pass: {:?}", passes(&w.h).last());
+}
+
 /// A ROUND WAITING ON THE NETWORK GIVES WAY (FOUNDATION §3 R7 — row 39, fx 11-03: a round waiting on one lookup held the
 /// follower's pass 3 wake-ups and the next space never got its turn): not moved since the last wake-up, its space goes
 /// to the pass's end and the pass goes on now (here the only space: begun again — its asks out); ONCE a pass — waiting

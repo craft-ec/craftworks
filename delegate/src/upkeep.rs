@@ -97,6 +97,10 @@ pub(crate) struct Round {
     /// The files this round wrote, to list in the space's `files` table (`k/<id>` rows) once its operations are written.
     #[serde(default)]
     listing: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    /// The contracts this round's reading TOOK IN (its inputs): kept per space when it ends (`INPUTS`), so a change to
+    /// one of them marks this space alone (FOUNDATION §3 R7 — a round runs on a change to ITS inputs).
+    #[serde(default)]
+    inputs: Vec<[u8; 32]>,
 }
 
 pub const ROUND: &[u8] = b"identity_upkeep/round";
@@ -123,12 +127,81 @@ pub fn notified<H: Host>(h: &mut H) -> Vec<Io> {
 pub(crate) fn tests_changed<H: Host>(h: &mut H) {
     h.set_secret(CHANGED, &[1]);
 }
+/// A ROUND RUNS ON A CHANGE TO ITS OWN INPUTS (FOUNDATION §3 R7 — 11-04, k68: one notification marked the whole node,
+/// and every wake-up re-ran every member's every space from the door's copies, 200–800 ms, until the duty budget was
+/// spent and the wake-ups that mattered were skipped). Each space's round keeps what its reading took in (`INPUTS`);
+/// a change to a contract marks only the spaces that read it (`DIRTY`); a pass runs those. A contract no space has
+/// read (a new one) marks the node: a whole pass, as before.
+const INPUTS: &[u8] = b"identity_upkeep/inputs/";
+const DIRTY: &[u8] = b"identity_upkeep/dirty";
+const PASS_ONLY: &[u8] = b"identity_upkeep/pass-only";
+type Marked = Vec<([u8; 32], [u8; 32])>;
+fn marked<H: Host>(h: &H, k: &[u8]) -> Marked {
+    h.get_secret(k).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn inputs_key(member: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
+    [INPUTS, &member[..], &space[..]].concat()
+}
+/// A contract changed (a push): the spaces whose rounds read it marked — or, read by none, the node.
+pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
+    let mut hit = Vec::new();
+    for m in identity::upkeep_members(h) {
+        for sp in identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default() {
+            let ins: Vec<[u8; 32]> = h.get_secret(&inputs_key(&m, &sp.space)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+            if ins.contains(id) {
+                hit.push((m, sp.space));
+            }
+        }
+    }
+    if hit.is_empty() {
+        return notified(h);
+    }
+    let mut d = marked(h, DIRTY);
+    let n = d.len();
+    for x in hit {
+        if !d.contains(&x) {
+            d.push(x);
+        }
+    }
+    if d.len() != n {
+        h.set_secret(DIRTY, &bincode::serialize(&d).expect("ids encode"));
+    }
+    Vec::new()
+}
+/// (Tests: no round running — the next wake-up free to begin a pass.)
+#[cfg(test)]
+pub(crate) fn keep_round_none_for_tests<H: Host>(h: &mut H) {
+    keep(h, None);
+}
+/// (A space's kept inputs.)
+pub(crate) fn inputs_of<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<[u8; 32]> {
+    h.get_secret(&inputs_key(member, space)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// A space's round ENDED: what its reading took in, kept (an unchanged list is not written again).
+fn keep_inputs<H: Host>(h: &mut H, r: &Round) {
+    let mut ins = r.inputs.clone();
+    ins.sort();
+    ins.dedup();
+    h.set_secret(&inputs_key(&r.member, &r.space), &bincode::serialize(&ins).expect("ids encode"));
+}
 /// The spaces whose round GAVE WAY this pass (waiting on the network: sent to the pass's end, once a pass).
 const GAVE_WAY: &[u8] = b"identity_upkeep/gave-way";
 fn gave_way<H: Host>(h: &H) -> Vec<[u8; 32]> {
     h.get_secret(GAVE_WAY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
 fn new_pass<H: Host>(h: &mut H) -> Vec<Io> {
+    // (WHAT A PASS COVERS, said — FOUNDATION §3 R7: a wake-up's cost is the rounds it runs.)
+    let members = identity::upkeep_members(h);
+    let spaces: usize = members.iter().filter_map(|m| identity::upkeep_mandate(h, m)).map(|(_, s)| s.len()).sum();
+    let ran = h.get_secret(PASS_AT).is_some_and(|b| !b.is_empty());
+    let whole = h.get_secret(CHANGED).is_some_and(|b| b == [1]) || !ran;
+    let dirty = marked(h, DIRTY);
+    // (A WHOLE pass — the node marked, or none ran yet — or only the spaces marked.)
+    let only: Option<Marked> = (!whole).then_some(dirty.clone());
+    let why = if whole { if ran { "node marked (a contract no round read)".to_string() } else { "none ran yet".to_string() } } else { format!("{} space(s) marked", dirty.len()) };
+    identity::upkeep_trace(h, &[format!("pass: {} member(s), {spaces} space(s) — {why}", members.len())]);
+    h.set_secret(PASS_ONLY, &only.map(|o| bincode::serialize(&o).expect("ids encode")).unwrap_or_default());
+    h.set_secret(DIRTY, &[]);
     h.set_secret(GAVE_WAY, &[]);
     h.set_secret(CHANGED, &[]);
     h.set_secret(PASS_DONE, &[]);
@@ -205,7 +278,7 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
         let Some(m) = identity::upkeep_mandate(h, &member).and_then(|(_, ms)| ms.into_iter().find(|m| m.space == space)) else { continue };
         let (epochs, dids) = readers(h, &member, &m);
         let (reading, io) = members_read(h, &member, &c.codes(), space, epochs, &dids, &["acts", "pub-acts", "pub-keyops"]);
-        let r = Round { member, me, space, rest, reading, step: Step::Acts, moved_ms: identity::upkeep_now_ms(h), moved: identity::upkeep_wakeups(h), by_list: false, files_unread: Vec::new(), listing: Vec::new() };
+        let r = Round { member, me, space, rest, reading, step: Step::Acts, moved_ms: identity::upkeep_now_ms(h), moved: identity::upkeep_wakeups(h), by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new() };
         keep(h, Some(&r));
         return io;
     }
@@ -213,6 +286,8 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
     Vec::new()
 }
 pub(crate) fn next_space<H: Host>(h: &mut H, c: &Held, r: Round) -> Vec<Io> {
+    // (Its inputs kept: a change to one of them marks this space — FOUNDATION §3 R7.)
+    keep_inputs(h, &r);
     let io = begin(h, c, r.member, r.me, r.rest);
     // (This member's spaces done: the NEXT member's round now, on this answer — every member a pass, never one a
     // wake-up; 10-30, fz: a member's kick waited ~20 min behind the node's other members, one a minute.) The pass over
@@ -340,7 +415,7 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
     }
     // (Something changed, or none ever ran here: a pass. Else nothing — no sweep on the clock.)
     let ran = h.get_secret(PASS_AT).is_some_and(|b| !b.is_empty());
-    let changed = h.get_secret(CHANGED).is_some_and(|b| b == [1]);
+    let changed = h.get_secret(CHANGED).is_some_and(|b| b == [1]) || !marked(h, DIRTY).is_empty();
     if changed || !ran {
         return new_pass(h);
     }
@@ -396,7 +471,9 @@ fn start<H: Host>(h: &mut H) -> Vec<Io> {
         done.push(member);
         h.set_secret(PASS_DONE, &bincode::serialize(&done).expect("ids encode"));
         let Some((me, spaces)) = identity::upkeep_mandate(h, &member) else { continue };
-        let all: Vec<[u8; 32]> = spaces.iter().map(|m| m.space).collect();
+        // (This pass's spaces: every one in a whole pass, else only the marked — `PASS_ONLY`.)
+        let only: Option<Marked> = h.get_secret(PASS_ONLY).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
+        let all: Vec<[u8; 32]> = spaces.iter().map(|m| m.space).filter(|s| only.as_ref().is_none_or(|o| o.contains(&(member, *s)))).collect();
         if all.is_empty() {
             continue;
         }
@@ -437,6 +514,9 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
         (Step::Acts, Reply::Got { id, state }) => {
             if !r.reading.wants(&id) {
                 return Vec::new();
+            }
+            if !r.inputs.contains(&id) {
+                r.inputs.push(id);
             }
             let io = read_got(h, &mut r.reading, &r.space, &c.codes(), id, state);
             if !r.reading.done() {
@@ -508,6 +588,9 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
         (Step::ListFiles, Reply::Got { id, state }) => {
             if !r.reading.wants(&id) {
                 return Vec::new();
+            }
+            if !r.inputs.contains(&id) {
+                r.inputs.push(id);
             }
             let io = read_got(h, &mut r.reading, &r.space, &c.codes(), id, state);
             if !r.reading.done() {

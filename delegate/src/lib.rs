@@ -361,17 +361,39 @@ mod entry {
                         all.extend(crate::upkeep::notified(&mut c));
                     }
                     let now = clock_now(&c);
+                    #[cfg(feature = "spend")]
+                    let mut steps: Vec<String> = vec![format!("taken+door {}", all.len())];
+                    #[cfg(feature = "spend")]
+                    let mut n0 = all.len();
+                    #[allow(unused_macros)]
+                    macro_rules! step {
+                        ($name:expr) => {
+                            #[cfg(feature = "spend")]
+                            {
+                                steps.push(format!("{} {}", $name, all.len() - n0));
+                                n0 = all.len();
+                            }
+                        };
+                    }
                     all.extend(crate::upkeep::woke(&mut c, now));
+                    step!("follow");
                     // RE-KEYS (a space's files after a removal), side by side with admissions.
                     all.extend(crate::rekey_round::woke(&mut c));
+                    step!("rekey");
                     // HISTORY ASKS answered — their own step, whatever the keys round does (FOUNDATION (f)).
                     all.extend(crate::history_round::woke(&mut c, now));
+                    step!("history");
                     // WITNESSING (TOKEN §7a), by the member's mandate, with no page open.
                     all.extend(crate::witness_round::woke(&mut c));
+                    step!("witness");
                     // KEEPING (TOKEN §7a): the beacon's challenges answered, by the member's mandate, with no page open.
                     all.extend(crate::keeper_round::woke(&mut c));
+                    step!("keeper");
                     // THE ACCOUNT's TREE (K8.5): a device added or taken out, with no page of the account open.
                     all.extend(crate::account_round::woke(&mut c));
+                    step!("account");
+                    #[cfg(feature = "spend")]
+                    identity::upkeep_trace(&mut c, &[format!("wake-up steps (requests each): {}", steps.join(", "))]);
                     traced(&mut c, "wake-up".into(), &all);
                     Ok(pump(&mut c, all))
                 }
@@ -437,7 +459,7 @@ mod entry {
                     crate::door::notified(&mut c, &id, n.new_state.as_ref());
                     // (A change: the follower's pass now — `upkeep::notified` — and the files round due.)
                     crate::rekey_round::notified(&mut c);
-                    let mut io = crate::upkeep::notified(&mut c);
+                    let mut io = crate::upkeep::notified_by(&mut c, &id);
                     // (…and the account rounds that read it.)
                     io.extend(crate::account_round::notified(&mut c, &id));
                     traced(&mut c, format!("NOTIFIED {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), n.new_state.as_ref().len()), &io);
