@@ -334,6 +334,12 @@ mod entry {
                     crate::spend::report(&mut c);
                     // (The inbox through the door too: got and followed once, its copy read after.)
                     let mut all: Vec<crate::upkeep::Io> = identity::upkeep_woke(&mut c).map(|id| crate::upkeep::Io::Get { id, subscribe: true }).into_iter().collect();
+                    // (The answers kept since the last taking — an ask still out never holds them past a wake-up.)
+                    for r in crate::door::take_answered(&mut c) {
+                        if let crate::upkeep::Reply::Got { id, state } = r {
+                            all.extend(answered(&mut c, id, state));
+                        }
+                    }
                     // (The door's new budget: what waited for it asked; a block not there whose backoff is due — the
                     // rounds that wanted it begin again, R7.)
                     let door = crate::door::woke(&mut c);
@@ -366,7 +372,23 @@ mod entry {
                     let id: [u8; 32] = *r.contract_id;
                     let state = r.state.map(|s| s.as_ref().to_vec());
                     let got = state.as_ref().map_or("NOT FOUND".to_string(), |st| format!("{}B", st.len()));
-                    crate::door::got(&mut c, &id, state.as_deref());
+                    // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only
+                    // itself); the rounds driven once no ask is out — every answer taken together, from the door's copies.
+                    if crate::door::got(&mut c, &id, state.as_deref()) {
+                        if crate::door::outstanding(&c) {
+                            return Ok(Vec::new());
+                        }
+                        let taken = crate::door::take_answered(&mut c);
+                        let n = taken.len();
+                        let mut io = Vec::new();
+                        for r in taken {
+                            if let crate::upkeep::Reply::Got { id, state } = r {
+                                io.extend(answered(&mut c, id, state));
+                            }
+                        }
+                        traced(&mut c, format!("GOT {} {got} — the last out: {n} answer(s) taken", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>()), &io);
+                        return Ok(pump(&mut c, io));
+                    }
                     let io = answered(&mut c, id, state);
                     traced(&mut c, format!("GOT {} {got}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>()), &io);
                     Ok(pump(&mut c, io))

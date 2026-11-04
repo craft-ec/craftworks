@@ -337,9 +337,9 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
 pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
     let Some(e) = entry(h, id) else { return false };
     let w = identity::upkeep_wakeups(h);
-    let mut asked: Vec<[u8; 32]> = list(h, ASKED);
-    asked.retain(|x| x != id);
-    put_list(h, ASKED, &asked);
+    // (AN ANSWER WRITES ONLY ITSELF — its copy and its entry, FOUNDATION §3 R7: the asks list and the held blocks are
+    // kept when the answers are TAKEN (`take_answered`), once a batch — 11-03, a GET answer's run wrote ~10 keys, 85–225 ms,
+    // and 8–31 of them a minute spent the duty budget 2–7 times over.)
     match state {
         Some(st) => {
             h.set_secret(&key(H, id), st);
@@ -348,17 +348,6 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
             if gone.contains(id) {
                 gone.retain(|x| x != id);
                 put_list(h, GONE, &gone);
-            }
-            if !e.follows {
-                let mut b: Vec<[u8; 32]> = list(h, HELD_BLOCKS);
-                b.retain(|x| x != id);
-                b.push(*id);
-                while b.len() > BLOCKS {
-                    let old = b.remove(0);
-                    h.set_secret(&key(H, &old), &[]);
-                    put_entry(h, &old, None);
-                }
-                put_list(h, HELD_BLOCKS, &b);
             }
         }
         None if e.follows && !(e.listed && e.misses + 1 < RETRIES) => {
@@ -376,6 +365,48 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
         }
     }
     true
+}
+
+/// AN ASK STILL OUT (sent, not answered): the rounds are driven when none is — the answers taken together.
+pub fn outstanding<H: Host>(h: &H) -> bool {
+    list::<H, [u8; 32]>(h, ASKED).iter().any(|id| matches!(entry(h, id).map(|e| e.s), Some(S::Asked(_))))
+}
+/// THE ANSWERS TAKEN (each once): every ask sent and answered since the last taking — held (its copy), or not there —
+/// as the rounds' replies, in the order asked; the asks still out kept. The held blocks noted here (their cap kept),
+/// so an answer's own run writes only itself.
+pub fn take_answered<H: Host>(h: &mut H) -> Vec<Reply> {
+    let asked: Vec<[u8; 32]> = list(h, ASKED);
+    if asked.is_empty() {
+        return Vec::new();
+    }
+    let (mut out, mut keep) = (Vec::new(), Vec::new());
+    let mut blocks: Vec<[u8; 32]> = list(h, HELD_BLOCKS);
+    let n = blocks.len();
+    let mut moved = false;
+    for id in asked {
+        match entry(h, &id) {
+            Some(Entry { s: S::Asked(_), .. }) => keep.push(id),
+            Some(Entry { s: S::Held, follows, .. }) => {
+                out.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
+                if !follows {
+                    blocks.retain(|x| *x != id);
+                    blocks.push(id);
+                    moved = true;
+                }
+            }
+            _ => out.push(Reply::Got { id, state: None }),
+        }
+    }
+    while blocks.len() > BLOCKS {
+        let old = blocks.remove(0);
+        h.set_secret(&key(H, &old), &[]);
+        put_entry(h, &old, None);
+    }
+    if moved || blocks.len() != n {
+        put_list(h, HELD_BLOCKS, &blocks);
+    }
+    put_list(h, ASKED, &keep);
+    out
 }
 
 /// A contract WRITTEN here (a PUT answered — its id known only then; an UPDATE is let go as it is sent): the door's
@@ -440,6 +471,29 @@ mod tests {
     }
     fn get(id: u8, subscribe: bool) -> Io {
         Io::Get { id: [id; 32], subscribe }
+    }
+
+    /// AN ANSWER WRITES ONLY ITSELF (FOUNDATION §3 R7 — 11-03, spend build: a GET answer's run wrote ~10 keys, 85–225 ms,
+    /// and 8–31 a minute spent the duty budget 2–7 times over): its copy and its entry, nothing else; the answers TAKEN
+    /// together once no ask is out — each once, in the order asked, held or not there.
+    #[test]
+    fn an_answer_writes_only_itself_and_the_answers_are_taken_together() {
+        let mut h = Map::default();
+        let (out, _) = issue(&mut h, vec![get(1, true), get(2, false), get(3, false)]);
+        assert_eq!(out.len(), 3);
+        let before = h.0.clone();
+        assert!(got(&mut h, &[1; 32], Some(b"one")));
+        let changed: Vec<Vec<u8>> = h.0.iter().filter(|(k, v)| before.get(*k) != Some(*v)).map(|(k, _)| k.clone()).collect();
+        assert_eq!(changed.len(), 2, "the answer's copy and entry, nothing else: {changed:?}");
+        assert!(changed.contains(&key(H, &[1; 32])) && changed.contains(&key(E, &[1; 32])));
+        assert!(outstanding(&h), "two asks still out");
+        assert!(got(&mut h, &[2; 32], None));
+        assert!(outstanding(&h), "one still out");
+        assert!(got(&mut h, &[3; 32], Some(b"three")));
+        assert!(!outstanding(&h), "none out: the rounds are driven now");
+        let taken = take_answered(&mut h);
+        assert_eq!(taken, vec![Reply::Got { id: [1; 32], state: Some(b"one".to_vec()) }, Reply::Got { id: [2; 32], state: None }, Reply::Got { id: [3; 32], state: Some(b"three".to_vec()) }], "each once, in the order asked");
+        assert!(take_answered(&mut h).is_empty(), "taken once");
     }
 
     /// NOTHING A ROUND ASKS IS DROPPED AT THE CAP (row 39, fx 11-03: past `PUMPS` the rest was traced and returned unsent —
