@@ -327,7 +327,14 @@ correlated request/response (an answer moves only the step that asked for it).
   is out — every kept answer taken together (`door::take_answered`) — and at every wake-up; a reading asks a whole level
   at once (measured: 509 of 613 door calls answered wholly from its copies, the rest 1–4 GETs — ~1.7 a drive). Only a
   run that DRIVES writes its trace lines (`door::loud`); the wake-up's spend is derived from its asks (no `door/spent`
-  rewritten per request).
+  rewritten per request). A ROUND RUNS ON A CHANGE TO ITS OWN INPUTS: each space's round keeps what its reading took in
+  (`identity_upkeep/inputs/`); a push marks only the spaces that read that contract (one no round read marks the node:
+  a whole pass); a pass runs the marked. THE KEYS ROUND MERGES ONLY WHAT ITS SAVED TREE LACKS (`keys_round::tree_for`,
+  `Group::save` — the page's saved trees the same): saved when a merge took something new; a saved tree holding what
+  the read lacks is merged again from nothing, and said. Measured 11-04 (spend builds under k68): neither moved the
+  charged spend much on fx (1–2 spaces a pass; wake-ups 124–898 ms, GET answers 1.3–1.6 s a busy interval) — the work
+  is change-driven; they bound a node with many spaces. Release (1910): k68-erase 6/6 back to back, 2 skips in run 6;
+  idle 15 min after it, 3 skips in its first 6 min (the burst's budget refilling), 0 after.
   A DELEGATE WRITES INTO A BAG ONLY ONCE ITS NODE HOLDS IT (`door::issue` → `hold_first`, every delegate PUT of a bag —
   history answers, writers-bag entries, every round's): not held, the write is kept PENDING and the bag READ through the
   door (GET + subscribe); the read landing HELD, the write goes — an upsert that merges into the copy the network holds;
