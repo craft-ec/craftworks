@@ -598,8 +598,8 @@ fn the_node_answers_a_members_history_ask_once_per_ask() {
     // (C asked twice — a lower bound first, then a higher one: answered ONCE, by the higher.)
     let state = craftworks_bag_contract::encode(&mine, &[ask(&c, 1, 1), ask(&c, 5, 1), ask(&d, 5, 1)]);
     let inbox_id = upkeep::id_of(&bag, &mine);
-    assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "the asks kept");
-    assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "kept once");
+    assert_eq!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), vec![(w.member, SPACE)], "the asks kept: their space marked");
+    assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state).is_empty(), "kept once");
     let keys = vec![(c.id(), identity::inbox_public(&c.data)), (d.id(), identity::inbox_public(&d.data))];
     let listed = |x: &str| x == c.id();
     let to = identity::inbox_address(&c.did);
@@ -615,10 +615,10 @@ fn the_node_answers_a_members_history_ask_once_per_ask() {
     assert_eq!(v["epochs"], json!([[0, hex(&S0)]]), "every epoch held");
     assert!(identity::open_with(&identity::inbox_seed(&d.data), craftworks_bag_contract::payload(&items[0])).is_none(), "not D's to read");
     assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW).is_empty(), "never again");
-    assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "answered: not kept again");
+    assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state).is_empty(), "answered: not kept again");
     // A RE-ASK (C not answered as it sees it: a new `at`) — answered again.
     let again = craftworks_bag_contract::encode(&mine, &[ask(&c, 5, 2)]);
-    assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &again), "the re-ask kept");
+    assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &again).is_empty(), "the re-ask kept");
     let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW);
     assert!(matches!(io.as_slice(), [Io::Put { params, .. }] if params.as_slice() == to.as_slice()), "the re-ask answered again: {io:?}");
     assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW).is_empty(), "the re-ask answered once");
@@ -639,7 +639,7 @@ fn the_node_keeps_a_history_answer_to_its_account_and_replaces_no_key() {
     };
     let state = craftworks_bag_contract::encode(&mine, &[item(SPACE, json!([[0, "99".repeat(32)], [9, "09".repeat(32)]]), 1), item([0x77; 32], json!([[5, "05".repeat(32)]]), 2)]);
     let inbox_id = upkeep::id_of(&bag, &mine);
-    assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), "no ask among them");
+    assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state).is_empty(), "no ask among them");
     assert_eq!(identity::epoch_secret(&w.h, &w.member, SPACE, 9), Some([0x09; 32]), "the epoch it lacked held");
     assert_eq!(identity::epoch_secret(&w.h, &w.member, SPACE, 0), Some(S0), "the epoch it held never replaced");
     assert_eq!(identity::epoch_secret(&w.h, &w.member, [0x77; 32], 5), None, "a space it is not in: nothing kept");
@@ -659,7 +659,7 @@ fn the_wake_up_answers_a_pending_history_ask_from_what_the_node_keeps() {
     let mine = identity::inbox_address(&w.owner.did);
     let v = json!({ "kind": "history-ask", "space": hex(&SPACE), "from": c.id(), "below": 5, "at": 1 }).to_string();
     let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [9; 32]));
-    assert!(crate::history_round::inbox(&mut w.h, &bag, &upkeep::id_of(&bag, &mine), &craftworks_bag_contract::encode(&mine, &[item])), "kept");
+    assert!(!crate::history_round::inbox(&mut w.h, &bag, &upkeep::id_of(&bag, &mine), &craftworks_bag_contract::encode(&mine, &[item])).is_empty(), "kept");
     w.h.set_secret(&[b"identity_keys/inbox/".as_slice(), &w.member[..], &SPACE[..]].concat(), &bincode::serialize(&vec![(c.id(), identity::inbox_public(&c.data))]).unwrap());
     assert!(crate::history_round::woke(&mut w.h, NOW).is_empty(), "C not on the kept list yet: pending");
     w.h.set_secret(&upkeep::roster_key(&w.member, &SPACE), &serde_json::to_vec(&vec![w.owner.id(), c.id()]).unwrap());
@@ -888,12 +888,50 @@ fn a_push_marks_only_the_spaces_that_read_it() {
     let p = passes(&w.h);
     assert_eq!(p.len(), before + 1, "a pass began: {p:?}");
     assert!(p.last().unwrap().contains("1 space(s) marked"), "only the marked space: {:?}", p.last());
-    // (A push of a contract no round read: the node marked — a whole pass.)
+    // (A push of a contract no round read, every space's round run here: nothing marked — no pass.)
     upkeep::keep_round_none_for_tests(&mut w.h);
+    let n = passes(&w.h).len();
     assert!(upkeep::notified_by(&mut w.h, &[0xAB; 32]).is_empty());
     w.h.set_secret(identity::UPKEEP_WAKEUPS, &(wk + 2).to_le_bytes());
     let _ = upkeep::woke(&mut w.h, NOW);
-    assert!(passes(&w.h).last().unwrap().contains("node marked"), "a whole pass: {:?}", passes(&w.h).last());
+    assert_eq!(passes(&w.h).len(), n, "no pass: {:?}", passes(&w.h).last());
+}
+
+/// AN ACCOUNT WHOSE INPUTS DID NOT CHANGE IS NOT IN THE PASS (FOUNDATION §3 R7 — 11-04, k68 on fx: nine accounts with no
+/// page open, every new account's contracts marked the whole node, each old member's every space ran 2–3 times a
+/// wake-up and the duty budget skipped the wake-ups that mattered). N idle members, each space's round run here (its
+/// inputs kept); one member's input changes, and a contract nobody read changes: the pass covers that one space alone —
+/// the follower's and the files round's.
+#[test]
+fn n_idle_members_and_one_changed_the_pass_covers_only_the_changed() {
+    let b = person(0x57);
+    let mut w = bee_world(&[json!({ "act": "added", "did": b.id(), "at": 10 })], &b);
+    let _ = w.run_at(NOW);
+    // Six idle members, each with a server space whose rounds ran (their inputs kept), none of them changed.
+    for i in 0..6u8 {
+        let m = [0x70 + i; 32];
+        let sp = [0x90 + i; 32];
+        let md = Mandate { space: sp, name: format!("idle {i}"), kind: "server".into(), owner: format!("did:craftec:idle{i}"), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new() };
+        assert!(identity::upkeep_set_mandate(&mut w.h, &m, &format!("did:craftec:idle{i}"), &[md]));
+        upkeep::keep_inputs_for_tests(&mut w.h, &m, &sp, &[[0x30 + i; 32]]);
+        crate::rekey_round::keep_inputs_for_tests(&mut w.h, &m, &sp, &[[0x30 + i; 32]]);
+    }
+    let ins = upkeep::inputs_of(&w.h, &w.member, &SPACE);
+    assert!(!ins.is_empty(), "the changed member's space ran: its inputs kept");
+    crate::rekey_round::keep_inputs_for_tests(&mut w.h, &w.member, &SPACE, &ins);
+    upkeep::keep_round_none_for_tests(&mut w.h);
+    let passes = |h: &crate::testhost::Map| identity::upkeep_trace_lines(h).into_iter().filter(|l| l.contains(" pass: ")).collect::<Vec<_>>();
+    // A contract no round read changes, then one of the member's inputs.
+    for id in [[0xAB; 32], ins[0]] {
+        assert!(upkeep::notified_by(&mut w.h, &id).is_empty());
+        crate::rekey_round::notified_by(&mut w.h, &id);
+    }
+    assert_eq!(crate::rekey_round::marked_for_tests(&w.h), vec![(w.member, SPACE)], "the files round: the changed space alone");
+    let wk = u64::from_le_bytes(w.h.get_secret(identity::UPKEEP_WAKEUPS).unwrap().try_into().unwrap());
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(wk + 1).to_le_bytes());
+    let _ = upkeep::woke(&mut w.h, NOW);
+    let p = passes(&w.h);
+    assert!(p.last().unwrap().contains("7 member(s)") && p.last().unwrap().contains("— 1 space(s) marked"), "the follower: the changed space alone: {:?}", p.last());
 }
 
 /// A ROUND WAITING ON THE NETWORK GIVES WAY (FOUNDATION §3 R7 — row 39, fx 11-03: a round waiting on one lookup held the

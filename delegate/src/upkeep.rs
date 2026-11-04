@@ -142,7 +142,7 @@ fn marked<H: Host>(h: &H, k: &[u8]) -> Marked {
 fn inputs_key(member: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
     [INPUTS, &member[..], &space[..]].concat()
 }
-/// A contract changed (a push): the spaces whose rounds read it marked — or, read by none, the node.
+/// A contract changed (a push): the spaces whose rounds read it marked.
 pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
     let mut hit = Vec::new();
     for m in identity::upkeep_members(h) {
@@ -153,9 +153,30 @@ pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
             }
         }
     }
+    // (Read by no round here: only the spaces whose round NEVER RAN here — no inputs kept: a member just handed over, a
+    // space just joined — never the node. 11-04, k68 on fx: each new account's contracts marked the whole node, every
+    // old member's every space ran 2–3 times a wake-up, and the duty budget skipped the wake-ups a newcomer's history
+    // answer waited on. An account whose inputs did not change is not in the pass.)
     if hit.is_empty() {
-        return notified(h);
+        hit = never_ran(h);
     }
+    mark(h, hit);
+    Vec::new()
+}
+/// The spaces whose round never ran here (no inputs kept), of every member.
+fn never_ran<H: Host>(h: &H) -> Marked {
+    let mut out = Vec::new();
+    for m in identity::upkeep_members(h) {
+        for sp in identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default() {
+            if h.get_secret(&inputs_key(&m, &sp.space)).is_none() {
+                out.push((m, sp.space));
+            }
+        }
+    }
+    out
+}
+/// These spaces marked: the next pass runs them — and only the marked.
+pub(crate) fn mark<H: Host>(h: &mut H, hit: Marked) {
     let mut d = marked(h, DIRTY);
     let n = d.len();
     for x in hit {
@@ -166,12 +187,16 @@ pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
     if d.len() != n {
         h.set_secret(DIRTY, &bincode::serialize(&d).expect("ids encode"));
     }
-    Vec::new()
 }
 /// (Tests: no round running — the next wake-up free to begin a pass.)
 #[cfg(test)]
 pub(crate) fn keep_round_none_for_tests<H: Host>(h: &mut H) {
     keep(h, None);
+}
+/// (Tests: a space's inputs kept as its round would at its end.)
+#[cfg(test)]
+pub(crate) fn keep_inputs_for_tests<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], ins: &[[u8; 32]]) {
+    h.set_secret(&inputs_key(member, space), &bincode::serialize(&ins.to_vec()).expect("ids encode"));
 }
 /// (A space's kept inputs.)
 pub(crate) fn inputs_of<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<[u8; 32]> {
@@ -195,8 +220,13 @@ fn new_pass<H: Host>(h: &mut H) -> Vec<Io> {
     let spaces: usize = members.iter().filter_map(|m| identity::upkeep_mandate(h, m)).map(|(_, s)| s.len()).sum();
     let ran = h.get_secret(PASS_AT).is_some_and(|b| !b.is_empty());
     let whole = h.get_secret(CHANGED).is_some_and(|b| b == [1]) || !ran;
-    let dirty = marked(h, DIRTY);
-    // (A WHOLE pass — the node marked, or none ran yet — or only the spaces marked.)
+    let mut dirty = marked(h, DIRTY);
+    for x in never_ran(h) {
+        if !dirty.contains(&x) {
+            dirty.push(x);
+        }
+    }
+    // (A WHOLE pass — the node marked, or none ran yet — or only the spaces marked, and those never run here.)
     let only: Option<Marked> = (!whole).then_some(dirty.clone());
     let why = if whole { if ran { "node marked (a contract no round read)".to_string() } else { "none ran yet".to_string() } } else { format!("{} space(s) marked", dirty.len()) };
     identity::upkeep_trace(h, &[format!("pass: {} member(s), {spaces} space(s) — {why}", members.len())]);

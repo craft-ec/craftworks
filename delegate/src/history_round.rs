@@ -36,20 +36,20 @@ fn ask_of(space: &str, from: &str, below: u64, at: u64) -> craftworks_rules::his
 }
 
 /// THE ACCOUNT's INBOX as the node read it (`id`, the bag contract; `state`, its state): the member whose inbox it is,
-/// its items opened, each history ask not answered yet kept pending. True when one was new — its space's keys round is
+/// its items opened, each history ask not answered yet kept pending. Each new one's (member, space): its space's keys round is
 /// begun (the caller marks it).
-pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8]) -> bool {
+pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8]) -> Vec<([u8; 32], [u8; 32])> {
     let Some((m, did)) = identity::upkeep_members(h).into_iter().find_map(|m| {
         let (did, _) = identity::upkeep_account(h, &m)?;
         (id_of(bag_hash, &identity::inbox_address(&did)) == *id).then_some((m, did))
     }) else {
-        return false;
+        return Vec::new();
     };
     let address = identity::inbox_address(&did);
-    let Some(items) = craftworks_bag_contract::read(&address, state) else { return false };
+    let Some(items) = craftworks_bag_contract::read(&address, state) else { return Vec::new() };
     let payloads: Vec<Vec<u8>> = items.iter().map(|i| craftworks_bag_contract::payload(i).to_vec()).collect();
     let (mut p, d) = (pending(h, &m), done(h, &m));
-    let mut new = false;
+    let mut new: Vec<([u8; 32], [u8; 32])> = Vec::new();
     let opened_all = identity::inbox_open(h, &m, &payloads);
     // (THE TRACE — 11-03, k68 v2: the node read C's inbox, 572 B, holding a history answer, and kept nothing; nothing said
     // whether an item opened. Each item: opened, or not — with the keys tried.)
@@ -79,10 +79,14 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
         if d.contains(&craftworks_rules::history::done_key(&a)) || p.iter().any(|(s, f, b, t)| *s == a.space && *f == a.from && *b == a.below && *t == a.at) {
             continue;
         }
+        if let Some(sp) = identity::unhex32(&a.space) {
+            if !new.contains(&(m, sp)) {
+                new.push((m, sp));
+            }
+        }
         p.push((a.space, a.from, a.below, a.at));
-        new = true;
     }
-    if new {
+    if !new.is_empty() {
         set_pending(h, &m, &p);
     }
     new

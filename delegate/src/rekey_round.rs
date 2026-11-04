@@ -34,8 +34,54 @@ const NEXT_AT: &[u8] = b"identity_upkeep/rekey/next";
 /// A ROUND DUE on a change (FOUNDATION §3 R7): a contract the node follows changed (`notified`), or a write of the last
 /// round was refused (the network's answer is "try again": the next wake-up). No pass every N wake-ups.
 const DUE: &[u8] = b"identity_upkeep/rekey/due";
-pub fn notified<H: Host>(h: &mut H) {
-    h.set_secret(DUE, &[1]);
+/// A ROUND RUNS ON A CHANGE TO ITS OWN INPUTS (FOUNDATION §3 R7 — 11-04, k68 on fx: every notification made the round
+/// DUE, and it read every member's every space each time, 9 accounts, none of them changed). Each space's read keeps
+/// what it took in (`INPUTS`); a change to one marks that space (`DIRTY`), and the pass runs only the marked. A contract
+/// no space's read took in marks the spaces never read here (a member just handed over, a space just joined).
+const INPUTS: &[u8] = b"identity_upkeep/rekey/inputs/";
+const DIRTY: &[u8] = b"identity_upkeep/rekey/dirty";
+const ONLY: &[u8] = b"identity_upkeep/rekey/only";
+type Marked = Vec<([u8; 32], [u8; 32])>;
+fn marked<H: Host>(h: &H, k: &[u8]) -> Marked {
+    h.get_secret(k).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn inputs_key(member: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
+    [INPUTS, &member[..], &space[..]].concat()
+}
+/// Every (member, server space) this node re-keys.
+fn spaces_here<H: Host>(h: &H) -> Marked {
+    identity::upkeep_members(h).into_iter().flat_map(|m| identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default().into_iter().filter(|s| s.kind == "server").map(move |s| (m, s.space))).collect()
+}
+/// A contract changed: the spaces whose read took it in marked — or, read by none, the spaces never read here.
+pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) {
+    let all = spaces_here(h);
+    let mut hit: Marked = all.iter().copied().filter(|(m, s)| h.get_secret(&inputs_key(m, s)).and_then(|b| bincode::deserialize::<Vec<[u8; 32]>>(&b).ok()).is_some_and(|ins| ins.contains(id))).collect();
+    if hit.is_empty() {
+        hit = all.into_iter().filter(|(m, s)| h.get_secret(&inputs_key(m, s)).is_none()).collect();
+    }
+    mark(h, hit);
+}
+fn mark<H: Host>(h: &mut H, hit: Marked) {
+    let mut d = marked(h, DIRTY);
+    let n = d.len();
+    for x in hit {
+        if !d.contains(&x) {
+            d.push(x);
+        }
+    }
+    if d.len() != n {
+        h.set_secret(DIRTY, &bincode::serialize(&d).expect("ids encode"));
+    }
+}
+/// (Tests: a space's read as kept at its end.)
+#[cfg(test)]
+pub(crate) fn keep_inputs_for_tests<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], ins: &[[u8; 32]]) {
+    h.set_secret(&inputs_key(member, space), &bincode::serialize(&ins.to_vec()).expect("ids encode"));
+}
+/// (Tests: what the files round's next pass covers.)
+#[cfg(test)]
+pub(crate) fn marked_for_tests<H: Host>(h: &H) -> Marked {
+    marked(h, DIRTY)
 }
 /// A re-key HELD for a clean key tree (`KEYS_WAIT`): begun THE MOMENT the keys round marks the tree clean (`clean_now`,
 /// then `run_now` on the same answer) — waited on the condition, never on a wake-up (10-29, fz: held at wake-up 2, the
@@ -99,6 +145,9 @@ struct Round {
     moved_ms: u64,
     /// A salt's secret for the rows due (the space's now).
     salt: Option<([u8; 32], i64)>,
+    /// The contracts its read TOOK IN: kept when the read is done (`INPUTS`).
+    #[serde(default)]
+    inputs: Vec<[u8; 32]>,
 }
 
 fn load<H: Host>(h: &H) -> Option<Round> {
@@ -186,7 +235,7 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, space: [u8;
     // Its WRITERS: each member's devices (a page writes a space under its member key, one per device).
     let dids: Vec<[u8; 32]> = roster.iter().filter_map(|d| craftworks_account::did_bytes(d)).collect();
     let (reading, io) = crate::upkeep::members_read(h, &member, &c.codes(), space, epochs, &dids, &["files", "acts", "pub-acts"]);
-    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None };
+    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new() };
     keep(h, Some(&r));
     io
 }
@@ -213,12 +262,16 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     }
     let last = h.get_secret(LAST).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0);
     let next_at = h.get_secret(NEXT_AT).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(u64::MAX);
-    let due = h.get_secret(DUE).is_some_and(|b| b == [1]);
-    if last != 0 && !due && w < next_at {
+    // (WHOLE: the first pass here, a re-key brought forward or a refusal of before; else only the spaces marked.)
+    let whole = last == 0 || w >= next_at || h.get_secret(DUE).is_some_and(|b| b == [1]);
+    let dirty = marked(h, DIRTY);
+    if !whole && dirty.is_empty() {
         return Vec::new();
     }
     h.set_secret(NEXT_AT, &u64::MAX.to_le_bytes());
     h.set_secret(DUE, &[]);
+    h.set_secret(DIRTY, &[]);
+    h.set_secret(ONLY, &if whole { Vec::new() } else { bincode::serialize(&dirty).expect("ids encode") });
     let Some(c) = Held::of(h) else {
         for m in identity::upkeep_members(h) {
             crate::upkeep::followed(h, &m, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::REKEY_NO_CODES, "the contracts a re-key needs were not handed over yet (a page hands them)");
@@ -256,9 +309,12 @@ fn pass<H: Host>(h: &mut H, c: &Held) -> Vec<Io> {
             idle(h, &member, "no mandate handed over");
             continue;
         };
-        let mut all: Vec<[u8; 32]> = spaces.iter().filter(|m| m.kind == "server").map(|m| m.space).collect();
+        let only: Option<Marked> = h.get_secret(ONLY).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
+        let mut all: Vec<[u8; 32]> = spaces.iter().filter(|m| m.kind == "server").map(|m| m.space).filter(|s| only.as_ref().is_none_or(|o| o.contains(&(member, *s)))).collect();
         if all.is_empty() {
-            idle(h, &member, "no spaces to re-key");
+            if only.is_none() {
+                idle(h, &member, "no spaces to re-key");
+            }
             continue;
         }
         h.set_secret(LAST, &w.to_le_bytes());
@@ -303,11 +359,18 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
     r.moved_ms = identity::upkeep_now_ms(h);
     match (r.step.clone(), reply) {
         (Step::Reading, Reply::Got { id, state }) => {
+            if !r.inputs.contains(&id) {
+                r.inputs.push(id);
+            }
             let io = crate::upkeep::read_got(h, &mut r.reading, &r.space, &c.codes(), id, state);
             if !r.reading.done() {
                 keep(h, Some(&r));
                 return io;
             }
+            // (Its read done: what it took in kept — a change to one of them marks this space.)
+            let mut ins = r.inputs.clone();
+            ins.sort();
+            h.set_secret(&inputs_key(&r.member, &r.space), &bincode::serialize(&ins).expect("ids encode"));
             plan(h, &c, r, now_ms)
         }
         (Step::Writing { rows, mut waiting, refused, blocks, after }, Reply::Put { id, ok } | Reply::Updated { id, ok }) if waiting.contains(&id) => {
@@ -319,7 +382,7 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                 return Vec::new();
             }
             if refused {
-                h.set_secret(DUE, &[1]);
+                mark(h, vec![(r.member, r.space)]);
                 crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_WRITE_REFUSED, &format!("{}: a write was refused (the network holds more): the next round reads again", r.name));
                 return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
             }

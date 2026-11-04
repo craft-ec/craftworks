@@ -227,7 +227,7 @@ mod entry {
     fn answered(c: &mut Ctx, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<crate::upkeep::Io> {
         // THE ACCOUNT's INBOX: its length kept; a HISTORY ASK in it kept pending, its space's keys round begun (the node
         // answers it with every page closed — FOUNDATION "Members and keys" (f), `history_round`).
-        let mut asked = false;
+        let mut asked = Vec::new();
         if identity::upkeep_inbox(c) == Some(id) {
             identity::upkeep_read(c, state.as_ref().map(|s| s.len() as u64).unwrap_or(0));
             match (crate::rekey_round::Held::of(c), state.as_ref()) {
@@ -237,7 +237,10 @@ mod entry {
         }
         let now = clock_now(c);
         let reply = crate::upkeep::Reply::Got { id, state };
-        let mut io = if asked { crate::upkeep::notified(c) } else { Vec::new() };
+        // (A new history ask: ITS space's round next pass — it reads the list the answer is judged against — never the
+        // node's every space, R7.)
+        crate::upkeep::mark(c, asked);
+        let mut io = Vec::new();
         io.extend(crate::witness_round::replied(c, &reply));
         io.extend(crate::keeper_round::replied(c, &reply));
         io.extend(crate::account_round::replied(c, &reply));
@@ -356,9 +359,9 @@ mod entry {
                     for id in &door.due {
                         all.extend(crate::account_round::notified(&mut c, id));
                     }
-                    // (…and a listed table not there yet, due: the follower's pass, which asks it again.)
-                    if !door.due.is_empty() {
-                        all.extend(crate::upkeep::notified(&mut c));
+                    // (…and a listed table not there yet, due: the spaces whose rounds read it, which ask it again.)
+                    for id in &door.due {
+                        all.extend(crate::upkeep::notified_by(&mut c, id));
                     }
                     let now = clock_now(&c);
                     #[cfg(feature = "spend")]
@@ -457,8 +460,8 @@ mod entry {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *n.contract_id;
                     crate::door::notified(&mut c, &id, n.new_state.as_ref());
-                    // (A change: the follower's pass now — `upkeep::notified` — and the files round due.)
-                    crate::rekey_round::notified(&mut c);
+                    // (A change: the spaces whose rounds read it marked, the follower's and the files round's — R7.)
+                    crate::rekey_round::notified_by(&mut c, &id);
                     let mut io = crate::upkeep::notified_by(&mut c, &id);
                     // (…and the account rounds that read it.)
                     io.extend(crate::account_round::notified(&mut c, &id));
