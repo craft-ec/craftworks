@@ -3281,6 +3281,12 @@ Phases (each: build → fx tests → commit → gate 3/3 → release):
 - Also: old builds' wake-up cost on nodes; the node rebuilds its trees every round (unmeasured — measure, then fix the
   cause); crypto crates' opt-level (with 6c's identity build).
 
+- [x] 11-05 v457 LIVE (fc6ae40; manifest 9d36bde0f28c, read back from B: 200; gates 3/3 v456→v457; release probes 12/13 in
+  the chain + k90 re-run PASS after its probe asked again (ceef02d: a single read after a reload proved nothing) = 13/13 on
+  this build; delegate refusals on the test nodes during the chain: 0; 1587/1587 findable; identity changed: one move,
+  paced). Carries: rounds per space on their inputs, the whole-delegate COST GATE in the build (idle 0 writes, per-event
+  writes flat 10→20 accounts, red on each whole-node fallback), delegate writes only into held bags, departed caps,
+  pump carry, only the clean space re-keyed, inbox opened on change.
 - [x] 11-04 v456 LIVE (3d3e4fd; manifest 97434e5f2923, read back from B: 200; gates 3/3 v455→v456; delegate refusals on the
   test nodes during the chain: 0; release probes 12/13, 199/199 findable; identity changed: one PIN entry, paced by the
   4-per-build lane). EXCEPTION, owner-visible: k68-erase FAILED in the chain — measured: fx's node never listed C (its
