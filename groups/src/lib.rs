@@ -751,7 +751,9 @@ fn waiting_why(op: &[u8], check: &impl Check, refused: &std::collections::BTreeS
         } else if preds.iter().any(|p| waiting.contains(p)) {
             format!("on a waiting operation {}", named(waiting))
         } else {
-            format!("{} predecessor(s) on no feed read here", preds.len())
+            // (WHICH — 11-04, k68: "2 predecessor(s) on no feed read here" twice, nothing naming them to find on whose feed
+            // they are.)
+            format!("{} predecessor(s) on no feed read here [{}]", preds.len(), preds.iter().map(|p| short(p)).collect::<Vec<_>>().join(" "))
         }
     };
     format!("{kind}{} by {}: {on}", target.map(|t| format!(" {}", short(&t))).unwrap_or_default(), short(&op.issuer().to_bytes()))

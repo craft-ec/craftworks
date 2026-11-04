@@ -208,6 +208,10 @@ mod entry {
     /// THE NODE's DEBUG TRACE at the one door: what came in, and every request this call sends out (`identity::upkeep_trace`).
     fn traced(c: &mut Ctx, inbound: String, io: &[crate::upkeep::Io]) {
         use crate::upkeep::Io;
+        // (Only a run that drives says its lines — `door::loud`, FOUNDATION §3 R7: a trace line is a store write.)
+        if !crate::door::is_loud() {
+            return;
+        }
         let h8 = |b: &[u8; 32]| b[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
         let mut lines = vec![format!("in {inbound} (run {} of this instance)", unsafe { RUNS })];
         lines.extend(io.iter().map(|x| match x {
@@ -269,6 +273,11 @@ mod entry {
             // back and kept ONCE at its end (`flush`). A measuring build (`spend`) times each run with the node's own
             // clock and says it at the next wake-up.
             pending().clear();
+            // (The runs that DRIVE say their lines; an answer's, a push's, a subscription's own run does not.)
+            crate::door::loud(matches!(
+                inbound,
+                InboundDelegateMsg::WakeupFired { .. } | InboundDelegateMsg::ApplicationMessage(_) | InboundDelegateMsg::UserResponse(_) | InboundDelegateMsg::PutContractResponse(_) | InboundDelegateMsg::UpdateContractResponse(_)
+            ));
             unsafe { RUNS += 1 };
             #[cfg(feature = "spend")]
             let (kind, t0) = {
@@ -378,6 +387,7 @@ mod entry {
                         if crate::door::outstanding(&c) {
                             return Ok(Vec::new());
                         }
+                        crate::door::loud(true);
                         let taken = crate::door::take_answered(&mut c);
                         let n = taken.len();
                         let mut io = Vec::new();

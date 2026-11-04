@@ -82,16 +82,20 @@ fn list<H: Host, T: for<'a> Deserialize<'a>>(h: &H, k: &[u8]) -> Vec<T> {
 fn put_list<H: Host, T: Serialize>(h: &mut H, k: &[u8], v: &[T]) {
     h.set_secret(k, &bincode::serialize(v).expect("a list encodes"));
 }
-/// This wake-up's spend: (wake-up, operations).
+/// This wake-up's spend: what its asks cost — each GET asked at this wake-up (its entry `Asked(w)`), and its
+/// subscription when it asked one — DERIVED from the asks and their entries, never a key of its own rewritten per
+/// request (FOUNDATION §3 R7: `door/spent` was written in every run that asked).
 fn spent<H: Host>(h: &H) -> u32 {
     let w = identity::upkeep_wakeups(h);
-    h.get_secret(SPENT).and_then(|b| bincode::deserialize::<(u64, u32)>(&b).ok()).filter(|(at, _)| *at == w).map_or(0, |(_, n)| n)
+    list::<H, [u8; 32]>(h, ASKED)
+        .iter()
+        .filter_map(|id| entry(h, id))
+        .filter(|e| e.s == S::Asked(w))
+        .map(|e| 1 + u32::from(e.follows && !e.subscribed))
+        .sum()
 }
-fn spend<H: Host>(h: &mut H, n: u32) {
-    let w = identity::upkeep_wakeups(h);
-    let now = spent(h) + n;
-    h.set_secret(SPENT, &bincode::serialize(&(w, now)).expect("spend encodes"));
-}
+#[allow(dead_code)]
+const _SPENT_WAS: &[u8] = SPENT;
 
 /// FOLLOWED BY INTENT (FOUNDATION §3 R7): a member whose page used this node within `ACTIVE` wake-ups (handed its
 /// mandate over: `upkeep_since_tick`), among the `FOLLOWED_MAX` most recent — their contracts are subscribed; a dormant
@@ -257,7 +261,20 @@ fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
 
 /// The door's trace line: what went out, and what it answered from its copies (11-01: the asks alone were traced, a read
 /// answered here looked like a GET to the network).
+/// THE RUN's TRACE, said only where the run DRIVES (a wake-up, a page asking, the last answer out, a write's reply) —
+/// FOUNDATION §3 R7: a trace line is a store write; an answer's, a push's, a subscription's own run says nothing, so it
+/// writes only itself. Set by the delegate at each run.
+static LOUD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+pub fn loud(on: bool) {
+    LOUD.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn is_loud() -> bool {
+    LOUD.load(std::sync::atomic::Ordering::Relaxed)
+}
 fn said<H: Host>(h: &mut H, net: &[Io], here: &[Reply]) {
+    if !is_loud() {
+        return;
+    }
     let h8 = |b: &[u8; 32]| b[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
     let gets: Vec<String> = net.iter().filter_map(|x| if let Io::Get { id, subscribe } = x { Some(format!("{}{}", h8(id), if *subscribe { "+sub" } else { "" })) } else { None }).collect();
     let held: Vec<String> = here.iter().filter_map(|r| if let Reply::Got { id, state } = r { Some(format!("{}{}", h8(id), if state.is_some() { "" } else { "(not there)" })) } else { None }).collect();
@@ -273,6 +290,8 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let (mut out, mut here) = (Vec::new(), Vec::new());
     let mut wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
+    // (This wake-up's spend so far — derived — and what this call adds to it.)
+    let mut used = spent(h);
     for x in io {
         // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'. WRITTEN
         // HERE, the door's copy of that contract is the old one: read again on the next ask — as the page's door, R6.)
@@ -291,7 +310,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
                     h.set_secret(&key(H, id), &[]);
                 }
             }
-            spend(h, 1);
+            used += 1;
             out.push(x);
             continue;
         };
@@ -314,13 +333,13 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             _ => {}
         }
         let cost = 1 + u32::from(subscribe && !e.is_some_and(|e| e.subscribed));
-        if spent(h) + cost > BUDGET {
+        if used + cost > BUDGET {
             if !wanted.iter().any(|(x, _)| *x == id) {
                 wanted.push((id, subscribe));
             }
             continue;
         }
-        spend(h, cost);
+        used += cost;
         put_entry(h, &id, Some(Entry { s: S::Asked(w), follows: subscribe, subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), listed: e.is_some_and(|e| e.listed) }));
         if !asked.contains(&id) {
             asked.push(id);

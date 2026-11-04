@@ -317,6 +317,17 @@ correlated request/response (an answer moves only the step that asked for it).
   reader" — made its OWN empty copy and hosted it: two islands of one contract, joined 88 s later; the join had read
   the empty one. (x3 and z2's lost history answers were not this: fx and fz held 3 ring connections each throughout
   — fz's copy of C's inbox was its owner's.)
+  THE BUDGET's BAR (11-04): freenet 0.2.146 charges a delegate's duty only for its wake-up, notification and
+  resumed-parked runs (a page's request is not charged unless it parks). Its 10 s burst absorbs a LOAD BURST — k68's
+  ~24 new contracts a run, each read once; what must hold is (i) the rounds never starved under it (k68-erase 6/6 back
+  to back) and (ii) STEADY USE under it: a node idle with a logged-in page open, 0 skipped wake-ups and the charged
+  spend per interval under 0.6 s on average. Measured (spend build, fx, 10 min idle with one page): a wake-up 20–43 ms
+  and 4 writes (2 the measuring's own) — ~35 ms an interval; the first after a login 206 ms (one pass over the new
+  account). A GET ANSWER's run writes only itself (its copy and entry, `door::got`); the rounds are DRIVEN when no ask
+  is out — every kept answer taken together (`door::take_answered`) — and at every wake-up; a reading asks a whole level
+  at once (measured: 509 of 613 door calls answered wholly from its copies, the rest 1–4 GETs — ~1.7 a drive). Only a
+  run that DRIVES writes its trace lines (`door::loud`); the wake-up's spend is derived from its asks (no `door/spent`
+  rewritten per request).
   A DELEGATE WRITES INTO A BAG ONLY ONCE ITS NODE HOLDS IT (`door::issue` → `hold_first`, every delegate PUT of a bag —
   history answers, writers-bag entries, every round's): not held, the write is kept PENDING and the bag READ through the
   door (GET + subscribe); the read landing HELD, the write goes — an upsert that merges into the copy the network holds;
