@@ -377,8 +377,43 @@ export async function start(ctx) {
       said.misses = said.misses.slice(-3);
       await save();
       if (said.refused.length) life().then(l => l.transition("group", sp.id, "keys-refused", { why: said.refused.slice(0, 3).join("; "), n: said.refused.length, misses: JSON.stringify(said.misses ?? []).slice(0, 300) }));
-      if (said.waiting) life().then(l => l.transition("group", sp.id, "keys-waiting", { why: `${said.waiting} operation(s) wait: ${(said.waits ?? []).join("; ").slice(0, 300)}`, n: said.waiting }));
+      if (said.waiting) {
+        const named = await missingNamed(said.waits ?? [], new Set(lastOps.map(op => G.beekem_op_info(op)?.[0]).filter(Boolean)));
+        life().then(l => l.transition("group", sp.id, "keys-waiting", { why: `${said.waiting} operation(s) wait: ${(said.waits ?? []).join("; ").slice(0, 300)}${named ? ` — missing: ${named.slice(0, 600)}` : ""}`, n: said.waiting }));
+      }
       return said;
+    }
+    // WHAT THIS READER KNOWS OF A PREDECESSOR "on no feed read here" (11-04, k68: twice two such, nothing saying whose or
+    // where): each looked for on EVERY writer's feed of the space's key operations, uncapped (`storage.writersOf` — its
+    // current devices and its departed writers), and named — its kind and signer, the feed holding it and whose that
+    // writer is (a departed one: counted up to its cap here), or NEVER READ HERE. Only when such a wait is logged; once
+    // for each set of them.
+    let namedFor = "";
+    let namedSaid = "";
+    async function missingNamed(waits, merged) {
+      if (A) return "";
+      const ids = [...new Set(waits.flatMap(w => w.match(/on no feed read here \[([0-9a-f ]+)\]/)?.[1].split(" ") ?? []))].filter(Boolean).sort();
+      if (!ids.length) return "";
+      if (ids.join(" ") === namedFor) return namedSaid;
+      const name = space.tableOf(sp, "pub-keyops");
+      const { byNode } = await ctx.optional("members: the space's writers", storage.writersOf(sp), () => ({ byNode: new Map() }));
+      const feeds = await ctx.optional("members: their key operations", storage.feedsOf(name, [...byNode.keys()]), () => []);
+      const found = new Map();
+      for (const f of feeds) {
+        for (const r of f.rows.filter(r => r.value)) {
+          const op = await ctx.optional("members: a key operation", opOf(r), () => null);
+          const x = op ? G.beekem_op_info(op) : null;
+          const h = x?.[0]?.slice(0, 8);
+          if (!h || !ids.includes(h) || found.has(h)) continue;
+          const w = byNode.get(f.owner);
+          const cap = w?.caps?.[name];
+          const whose = `${String(w?.did ?? "?").slice(12, 20)}${typeof cap === "number" ? `, DEPARTED, counted up to ${cap} here` : ", a writer now"}`;
+          found.set(h, `${h} ${x[1]} by ${String(x[3]).slice(0, 8)} on ${String(f.owner).slice(0, 8)}'s feed (${whose})${merged.has(x[0]) ? "" : ", not among the rows merged"}`);
+        }
+      }
+      namedSaid = ids.map(h => found.get(h) ?? `${h} NEVER READ HERE (${feeds.length} of ${byNode.size} writers' feeds hold key operations)`).join("; ");
+      namedFor = ids.join(" ");
+      return namedSaid;
     }
 
     // THE BRIDGE (K7), the space's table `keys-history` (sealed with its newest generation): what was written before

@@ -94,6 +94,12 @@ pub struct Reading {
     bag_read: bool,
     /// `departed` read, and its departed writers' catalogs asked.
     departed_asked: bool,
+    /// EACH DEPARTED WRITER's CAPS (its node → table → last seq), as the `departed` rows say: applied to EVERY feed of
+    /// that writer however it was asked (11-04, k68: a kicked member's feeds were asked as a current writer's before
+    /// `departed` named it — the capped ask then deduplicated away — and the node merged the member's own remove written
+    /// after its kick, built on it, and the newcomer, reading it only to its cap, waited on it for good).
+    #[serde(default)]
+    departed_caps: BTreeMap<[u8; 32], BTreeMap<String, u64>>,
     /// MEMBERS whose devices are still being read: `(did, their key log's state once got, the contract waited on)`.
     resolving: Vec<([u8; 32], Option<Vec<u8>>, [u8; 32], Option<(Vec<Vec<u8>>, bool, bool)>)>,
     /// Each writer's DID (a device of a member, or a roster writer given): whose acts are whose.
@@ -248,6 +254,7 @@ impl Reading {
             bag: Some(bag),
             bag_read: false,
             departed_asked: false,
+            departed_caps: BTreeMap::new(),
             resolving: Vec::new(),
             writer_dids: Vec::new(),
             beekem: Vec::new(),
@@ -581,6 +588,8 @@ impl Reading {
         let mut io = Vec::new();
         for w in craftworks_account::writers(&members, &rows) {
             let Some(caps) = w.caps else { continue };
+            // (Its caps kept: every feed of this writer read to there — `rows`.)
+            self.departed_caps.insert(w.node, caps.clone().into_iter().collect());
             if !self.writers.contains(&w.node) {
                 self.writer_dids.push((w.node, w.did.clone()));
             }
@@ -722,6 +731,12 @@ impl Reading {
                 Some((j.owner, j.rows.clone()??))
             })
             .collect();
+        // (A DEPARTED writer's feed capped however it was asked — `departed_caps`.)
+        for (node, by_table) in &self.departed_caps {
+            if let Some(cap) = by_table.get(&t) {
+                caps.entry(*node).or_insert(*cap);
+            }
+        }
         merge(&feeds, &caps)
     }
 

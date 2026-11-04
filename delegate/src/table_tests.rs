@@ -1006,3 +1006,33 @@ fn a_removal_waits_for_a_clean_key_tree_before_its_new_salt() {
     assert!(rekey::salt(&files_rows).is_none_or(|st| st.n == 0), "no new salt: {:?}", a.said);
     assert!(a.said.iter().any(|l| l.contains("waits for the key tree to be clean")), "it says so: {:?}", a.said);
 }
+
+/// 11-04 k68: a writer ASKED FIRST as a current writer (in the roster), then named by a departed row, is still capped —
+/// `ask` dedupes by (owner, label), so its feed's job stays uncapped; the cap applies in `rows` however it was asked.
+#[test]
+fn a_departed_writer_first_asked_as_current_is_still_capped() {
+    let (s0, s1) = ([0x10; 32], [0x11; 32]);
+    let epochs = [(0, s0), (1, s1)];
+    let (a, d) = (writer(1), writer(4));
+    let files = table::table_name(&SPACE, "files");
+    let departed = table::table_name(&SPACE, "departed");
+    let mut net = Net::default();
+    catalog(&mut net, &a, &epochs, &["files", "departed"]);
+    let mut fa = Feed::new(&a, &files, &blinded("files"), &epochs);
+    fa.put(&mut net, "k/a1", "A's a1", None);
+    let mut da = Feed::new(&a, &departed, &blinded("departed"), &epochs);
+    da.put(&mut net, &table::hex(&pubkey(&d)), &serde_json::json!({ "did": "did:craftec:D", "heads": { files.clone(): 1 } }).to_string(), None);
+    catalog(&mut net, &d, &epochs, &["files"]);
+    let mut fd = Feed::new(&d, &files, &blinded("files"), &epochs);
+    fd.put(&mut net, "k/d1", "D's d1", None);
+    fd.put(&mut net, "k/d2", "D's late op (after its removal)", None);
+    writers_bag(&mut net, &s0, &[pubkey(&a), pubkey(&d)]);
+
+    let epochs_map: BTreeMap<u64, [u8; 32]> = epochs.into_iter().collect();
+    // D is still in this reader's roster (its removal not merged here yet): its feed is asked as a current writer's.
+    let (mut r, first) = Reading::new(&codes(), SPACE, epochs_map, vec![pubkey(&a), pubkey(&d)], &["files"]);
+    run(&mut r, first, &net);
+    assert!(r.done(), "the read finished: {:?}", r.feeds_unread);
+    let keys: Vec<String> = r.rows("files").into_keys().map(|k| String::from_utf8(k).unwrap()).collect();
+    assert_eq!(keys, vec!["k/a1".to_string(), "k/d1".to_string()], "D's op past its cap is not read");
+}
