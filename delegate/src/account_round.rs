@@ -48,7 +48,7 @@ pub(crate) fn keep_generations<H: Host>(h: &mut H, member: &[u8; 32], space: Opt
             let _ = h.set_secret(&[CLEAN_AT, &member[..], &sp[..]].concat(), &bincode::serialize(&(n, placed)).expect("encodes"));
             // (A re-key held for this, or the generation MOVED — a removal's key change: the re-key begun now, never
             // the next ten-minute round.)
-            crate::rekey_round::clean_now(h, moved);
+            crate::rekey_round::clean_now(h, member, &sp, moved);
         }
     }
 }

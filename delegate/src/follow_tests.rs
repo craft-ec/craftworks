@@ -934,6 +934,33 @@ fn n_idle_members_and_one_changed_the_pass_covers_only_the_changed() {
     assert!(p.last().unwrap().contains("7 member(s)") && p.last().unwrap().contains("— 1 space(s) marked"), "the follower: the changed space alone: {:?}", p.last());
 }
 
+/// A REMOVAL's CLEAN TREE RE-KEYS THAT SPACE ALONE (R7 — 11-04, v457's chain on fx: each removal's clean tree began a
+/// WHOLE files pass, 28 spaces read in one wake-up, and the duty budget skipped the next five while a newcomer's history
+/// asks waited). N idle members, each space's files read here before; one member's tree moves: the files round runs that
+/// space only.
+#[test]
+fn a_removals_clean_tree_rekeys_only_its_space() {
+    let b = person(0x57);
+    let mut w = bee_world(&[json!({ "act": "added", "did": b.id(), "at": 10 })], &b);
+    let _ = w.run_at(NOW);
+    for i in 0..6u8 {
+        let m = [0x70 + i; 32];
+        let sp = [0x90 + i; 32];
+        let md = Mandate { space: sp, name: format!("idle {i}"), kind: "server".into(), owner: format!("did:craftec:idle{i}"), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new() };
+        assert!(identity::upkeep_set_mandate(&mut w.h, &m, &format!("did:craftec:idle{i}"), &[md]));
+        crate::rekey_round::keep_inputs_for_tests(&mut w.h, &m, &sp, &[[0x30 + i; 32]]);
+    }
+    crate::rekey_round::keep_inputs_for_tests(&mut w.h, &w.member, &SPACE, &[[0x2F; 32]]);
+    // The files round ran here before (its first pass), nothing marked since.
+    let _ = crate::rekey_round::woke(&mut w.h);
+    upkeep::keep_round_none_for_tests(&mut w.h);
+    crate::rekey_round::drop_round_for_tests(&mut w.h);
+    // The member's tree moved (a removal's key change), clean: that space's re-key now.
+    crate::rekey_round::clean_now(&mut w.h, &w.member, &SPACE, true);
+    let _ = crate::rekey_round::run_now(&mut w.h);
+    assert_eq!(crate::rekey_round::only_for_tests(&w.h), Some(vec![(w.member, SPACE)]), "the files pass covers the moved space alone");
+}
+
 /// A ROUND WAITING ON THE NETWORK GIVES WAY (FOUNDATION §3 R7 — row 39, fx 11-03: a round waiting on one lookup held the
 /// follower's pass 3 wake-ups and the next space never got its turn): not moved since the last wake-up, its space goes
 /// to the pass's end and the pass goes on now (here the only space: begun again — its asks out); ONCE a pass — waiting

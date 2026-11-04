@@ -78,6 +78,16 @@ fn mark<H: Host>(h: &mut H, hit: Marked) {
 pub(crate) fn keep_inputs_for_tests<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], ins: &[[u8; 32]]) {
     h.set_secret(&inputs_key(member, space), &bincode::serialize(&ins.to_vec()).expect("ids encode"));
 }
+/// (Tests: no files round running.)
+#[cfg(test)]
+pub(crate) fn drop_round_for_tests<H: Host>(h: &mut H) {
+    keep(h, None);
+}
+/// (Tests: what the pass begun covers — `None`, every member's every space.)
+#[cfg(test)]
+pub(crate) fn only_for_tests<H: Host>(h: &H) -> Option<Marked> {
+    h.get_secret(ONLY).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
 /// (Tests: what the files round's next pass covers.)
 #[cfg(test)]
 pub(crate) fn marked_for_tests<H: Host>(h: &H) -> Marked {
@@ -88,11 +98,18 @@ pub(crate) fn marked_for_tests<H: Host>(h: &H) -> Marked {
 /// tree clean from wake-up 1, the next round due at 12; then one wake-up — a minute — per step).
 const WAITS_CLEAN: &[u8] = b"identity_upkeep/rekey/waits-clean";
 const RUN_NOW: &[u8] = b"identity_upkeep/rekey/run-now";
-pub(crate) fn clean_now<H: Host>(h: &mut H, moved: bool) {
-    if moved || h.get_secret(WAITS_CLEAN).is_some_and(|b| b == [1]) {
-        let w = identity::upkeep_wakeups(h);
-        h.set_secret(NEXT_AT, &w.to_le_bytes());
-        h.set_secret(WAITS_CLEAN, &[]);
+/// (THAT space — the one whose tree moved, or the one held for it — never every member's every space: 11-04, v457's
+/// chain on fx, each removal's clean tree began a whole files pass, 28 spaces read in one wake-up, and the duty budget
+/// skipped the next five while a newcomer's history asks waited. R7.)
+pub(crate) fn clean_now<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], moved: bool) {
+    let mut held = marked(h, WAITS_CLEAN);
+    let was_held = held.contains(&(*member, *space));
+    if moved || was_held {
+        mark(h, vec![(*member, *space)]);
+        if was_held {
+            held.retain(|x| *x != (*member, *space));
+            h.set_secret(WAITS_CLEAN, &bincode::serialize(&held).expect("ids encode"));
+        }
         h.set_secret(RUN_NOW, &[1]);
     }
 }
@@ -299,8 +316,10 @@ fn pass<H: Host>(h: &mut H, c: &Held) -> Vec<Io> {
     // (A PAGE OPEN is no reason to wait: a re-key is the same pieces whoever makes it — `rules::rekey::plan` — so the
     // node re-keys beside it. 10-30: it stayed out of the way for two wake-ups after every page closed, and a page
     // going cannot tell it — measured on fz: a frame sent from `pagehide` never reaches the node.)
+    // (A pass over the marked spaces only: a member with none of them is passed over, nothing said or written — R7.)
+    let only: Option<Marked> = h.get_secret(ONLY).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
     for member in members {
-        if done.contains(&member) {
+        if done.contains(&member) || only.as_ref().is_some_and(|o| !o.iter().any(|(m, _)| *m == member)) {
             continue;
         }
         done.push(member);
@@ -309,7 +328,6 @@ fn pass<H: Host>(h: &mut H, c: &Held) -> Vec<Io> {
             idle(h, &member, "no mandate handed over");
             continue;
         };
-        let only: Option<Marked> = h.get_secret(ONLY).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
         let mut all: Vec<[u8; 32]> = spaces.iter().filter(|m| m.kind == "server").map(|m| m.space).filter(|s| only.as_ref().is_none_or(|o| o.contains(&(member, *s)))).collect();
         if all.is_empty() {
             if only.is_none() {
@@ -480,7 +498,11 @@ fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
                 Some((_, placed)) => format!("{} placed off the list", placed.iter().filter(|d| !r.roster.contains(d)).count()),
             };
             crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: a member removed — the new salt waits for the key tree to be clean ({why})", r.name));
-            h.set_secret(WAITS_CLEAN, &[1]);
+            let mut held = marked(h, WAITS_CLEAN);
+            if !held.contains(&(r.member, r.space)) {
+                held.push((r.member, r.space));
+                h.set_secret(WAITS_CLEAN, &bincode::serialize(&held).expect("ids encode"));
+            }
             return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
         }
         // (THE ONE NEXT SALT — `rules::rekey::next_salt`, the page's too: from the salt before and the secret of the

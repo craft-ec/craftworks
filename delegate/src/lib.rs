@@ -228,8 +228,13 @@ mod entry {
         // THE ACCOUNT's INBOX: its length kept; a HISTORY ASK in it kept pending, its space's keys round begun (the node
         // answers it with every page closed — FOUNDATION "Members and keys" (f), `history_round`).
         let mut asked = Vec::new();
+        // (Opened only when it — or the keys it opens with — CHANGED since it was last opened here: `history_round::inbox`.
+        // R7, an idle account costs nothing.)
         if identity::upkeep_inbox(c) == Some(id) {
-            identity::upkeep_read(c, state.as_ref().map(|s| s.len() as u64).unwrap_or(0));
+            let len = state.as_ref().map(|s| s.len() as u64).unwrap_or(0);
+            if identity::Host::get_secret(c, identity::UPKEEP_INBOX_LEN) != Some(len.to_le_bytes().to_vec()) {
+                identity::upkeep_read(c, len);
+            }
             match (crate::rekey_round::Held::of(c), state.as_ref()) {
                 (Some(held), Some(st)) => asked = crate::history_round::inbox(c, &held.bag, &id, st),
                 (held, st) => identity::upkeep_trace(c, &[format!("inbox not opened: {}", if held.is_none() { "no contract codes held here" } else if st.is_none() { "not there" } else { "?" })]),

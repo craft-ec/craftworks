@@ -13,6 +13,8 @@ use craftworks_identity::{self as identity, Host};
 const PENDING: &[u8] = b"identity_history/pending2/";
 /// What this member answered (or found nothing to hand for): each ask's key (`rules::history::done_key`), once.
 const DONE: &[u8] = b"identity_history/done/";
+/// The inbox as last opened here (its state and the keys it was opened with, hashed): unchanged, not opened again.
+const SEEN: &[u8] = b"identity_history/seen/";
 
 type Pending = Vec<(String, String, u64, u64)>;
 fn pending<H: Host>(h: &H, m: &[u8; 32]) -> Pending {
@@ -46,6 +48,20 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
         return Vec::new();
     };
     let address = identity::inbox_address(&did);
+    // OPENED ONLY WHEN IT CHANGED — its state, or the keys it opens with (an item sealed to a key not held yet opens
+    // once the key arrives) — since it was last opened here (R7, an idle account costs nothing: 11-04, v457's chain on
+    // fx, its 14 history asks, each answered long before, were opened again on every wake-up).
+    let mut seen = blake3::Hasher::new();
+    seen.update(state);
+    if let Some((k, old)) = identity::inbox_keys_tried(h, &m) {
+        seen.update(&k).update(&(old as u64).to_le_bytes());
+    }
+    let seen = seen.finalize().as_bytes().to_vec();
+    let seen_key = [SEEN, &m[..]].concat();
+    if h.get_secret(&seen_key).as_deref() == Some(seen.as_slice()) {
+        return Vec::new();
+    }
+    h.set_secret(&seen_key, &seen);
     let Some(items) = craftworks_bag_contract::read(&address, state) else { return Vec::new() };
     let payloads: Vec<Vec<u8>> = items.iter().map(|i| craftworks_bag_contract::payload(i).to_vec()).collect();
     let (mut p, d) = (pending(h, &m), done(h, &m));
