@@ -317,6 +317,16 @@ correlated request/response (an answer moves only the step that asked for it).
   reader" — made its OWN empty copy and hosted it: two islands of one contract, joined 88 s later; the join had read
   the empty one. (x3 and z2's lost history answers were not this: fx and fz held 3 ring connections each throughout
   — fz's copy of C's inbox was its owner's.)
+  A DELEGATE WRITES INTO A BAG ONLY ONCE ITS NODE HOLDS IT (`door::issue` → `hold_first`, every delegate PUT of a bag —
+  history answers, writers-bag entries, every round's): not held, the write is kept PENDING and the bag READ through the
+  door (GET + subscribe); the read landing HELD, the write goes — an upsert that merges into the copy the network holds;
+  read NOT THERE, nothing is written (a bag is made by its owner — a delegate never makes one) and it is read again on a
+  backoff (1, 2, 4, 8 wake-ups), `PUT_TRIES` (6) times, then let go and said. Measured 11-03 at DEBUG (row 39, freenet
+  0.2.146): a delegate's PutContractRequest for a contract its node does not hold is NOT routed — the node logs
+  "Processing PutContractRequest messages from delegate" → "Contract is new, storing initial state" and broadcasts to
+  peers that hold nothing of it — a FORK: fx's history answer (513 B) sat in fx's own copy of C's inbox while the real
+  one, on fz and its replica fw, ended with C's asks alone; 1 run in 4. (The delegate's other writes — its member's own
+  tails, content-addressed pieces and blocks — are made by their writer and pass as they are.)
   NOTHING A ROUND ASKS IS DROPPED (`door::pump`): the door answers from its copies at most `PUMPS` (32) levels a call;
   past that, what needs the network is SENT in that call and what its copies answer is CARRIED (`door/carry`) and
   answered first in the next call — the pass goes on where it stopped. Measured 11-03 (row 39, fx DEBUG): past the cap

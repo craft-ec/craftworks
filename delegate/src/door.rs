@@ -153,7 +153,7 @@ pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u
     if !carried.is_empty() {
         put_list::<H, ([u8; 32], bool)>(h, CARRY, &[]);
     }
-    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(io).collect();
+    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(io).collect();
     let mut out = Vec::new();
     for _ in 0..PUMPS {
         let (net, here) = issue(h, io);
@@ -191,6 +191,70 @@ pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u
     identity::upkeep_trace(h, &[format!("door: answered from its copies {PUMPS} times in one call — {} sent, {} carried to the next call", out.len(), carry.len())]);
     out
 }
+/// A WRITE INTO A BAG IS MADE INTO THE BAG'S REAL COPY (FOUNDATION §3 R7 — measured 11-03 at DEBUG, freenet 0.2.146: a
+/// delegate's PutContractRequest for a contract its node does not hold is NOT routed — "Contract is new, storing initial
+/// state" on that node alone: a FORK the bag's holders never hear of; fx's history answer sat in a 513-byte fork while
+/// C's inbox, on fz and fw, never held it). The bag HELD here (read through the door, followed): the PUT goes — an upsert
+/// that merges into the copy the network holds. Not held: kept PENDING (`door/puts`) and the bag READ (followed); sent
+/// when the read lands. Read NOT THERE: never written (a bag is made by its owner — a delegate never makes one); read
+/// again on a backoff (1, 2, 4, 8 wake-ups), `PUT_TRIES` times, then let go and said. (Tails, pieces and blocks are the
+/// writer's OWN contracts — made by it, content-addressed or its member's feed: they pass as they are.)
+const PUTS: &[u8] = b"door/puts";
+pub const PUT_TRIES: u32 = 6;
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PendingPut {
+    id: [u8; 32],
+    params: Vec<u8>,
+    state: Vec<u8>,
+    tries: u32,
+    next: u64,
+}
+fn bag_id<H: Host>(h: &H, params: &[u8]) -> Option<[u8; 32]> {
+    crate::rekey_round::Held::of(h).map(|c| crate::upkeep::id_of(&c.bag, params))
+}
+/// The write as it may go now: the PUT (the bag held), the bag's READ (not held: the write kept pending), or nothing
+/// (pending already, its read out or not due).
+fn hold_first<H: Host>(h: &mut H, params: Vec<u8>, state: Vec<u8>) -> Option<Io> {
+    let Some(id) = bag_id(h, &params) else { return Some(Io::Put { code: crate::upkeep::Code::Bag, params, state }) };
+    if entry(h, &id).is_some_and(|e| e.s == S::Held) {
+        return Some(Io::Put { code: crate::upkeep::Code::Bag, params, state });
+    }
+    let mut p: Vec<PendingPut> = list(h, PUTS);
+    if !p.iter().any(|x| x.id == id && x.state == state) {
+        p.push(PendingPut { id, params, state, tries: 0, next: identity::upkeep_wakeups(h) });
+        put_list(h, PUTS, &p);
+        identity::upkeep_trace(h, &[format!("door: write into {} held back — read first (not held here)", id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
+    }
+    Some(Io::Get { id, subscribe: true })
+}
+/// The PENDING writes, each call: a bag now held — its write sent; not held and its read due — read again (backoff);
+/// past `PUT_TRIES` — let go, said.
+fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
+    let p: Vec<PendingPut> = list(h, PUTS);
+    if p.is_empty() {
+        return Vec::new();
+    }
+    let w = identity::upkeep_wakeups(h);
+    let (mut out, mut keep) = (Vec::new(), Vec::new());
+    for mut x in p {
+        let e = entry(h, &x.id);
+        if e.is_some_and(|e| e.s == S::Held) {
+            out.push(Io::Put { code: crate::upkeep::Code::Bag, params: x.params, state: x.state });
+        } else if e.is_some_and(|e| matches!(e.s, S::Asked(_))) || w < x.next {
+            keep.push(x);
+        } else if x.tries + 1 >= PUT_TRIES {
+            identity::upkeep_trace(h, &[format!("door: write into {} let go — the bag never read here ({} reads)", x.id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>(), x.tries + 1)]);
+        } else {
+            x.tries += 1;
+            x.next = w + (1u64 << x.tries.min(3));
+            out.push(Io::Get { id: x.id, subscribe: true });
+            keep.push(x);
+        }
+    }
+    put_list(h, PUTS, &keep);
+    out
+}
+
 /// The door's trace line: what went out, and what it answered from its copies (11-01: the asks alone were traced, a read
 /// answered here looked like a GET to the network).
 fn said<H: Host>(h: &mut H, net: &[Io], here: &[Reply]) {
@@ -212,6 +276,14 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     for x in io {
         // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'. WRITTEN
         // HERE, the door's copy of that contract is the old one: read again on the next ask — as the page's door, R6.)
+        // A WRITE INTO A BAG THIS NODE DOES NOT HOLD: read first (`hold_first`), the write kept pending.
+        let x = match x {
+            Io::Put { code: crate::upkeep::Code::Bag, params, state } => match hold_first(h, params, state) {
+                Some(x) => x,
+                None => continue,
+            },
+            x => x,
+        };
         let Io::Get { id, subscribe } = x else {
             if let Io::Update { id, .. } = &x {
                 if entry(h, id).is_some_and(|e| e.s == S::Held) {

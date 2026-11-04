@@ -815,6 +815,34 @@ fn k5_a_large_operation_is_stored_as_a_file_and_read_back() {
     assert!(said.iter().any(|s| s.starts_with("keys-in-step: ")), "said: {said:?}");
 }
 
+/// A WRITE INTO A BAG NOT HELD HERE READS IT FIRST (FOUNDATION §3 R7 — row 39 at DEBUG, freenet 0.2.146: a delegate's
+/// PUT into a contract its node did not hold was stored as a NEW contract there, never routed: a fork the bag's holders
+/// never heard of). The write is held back and the bag read (followed); an ABSENT answer writes nothing (a bag is made
+/// by its owner); the HELD answer sends the write — into the real copy. A bag held already: the write goes at once.
+#[test]
+fn a_write_into_a_bag_not_held_here_reads_it_first_and_never_makes_it() {
+    let mut w = world(&[], &[]);
+    let bag = contract_keys::code_hash(BAG);
+    let address = [0x42u8; 32];
+    let id = upkeep::id_of(&bag, &address);
+    let put = Io::Put { code: upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, b"an item")]) };
+    let none = &mut |_: &mut crate::testhost::Map, _: [u8; 32], _: Option<Vec<u8>>| Vec::<Io>::new();
+    let out = crate::door::pump(&mut w.h, vec![put.clone()], none);
+    assert_eq!(out, vec![Io::Get { id, subscribe: true }], "read first — no PUT into a bag not held: {out:?}");
+    // (Read NOT THERE: nothing written.)
+    assert!(crate::door::got(&mut w.h, &id, None));
+    let out = crate::door::pump(&mut w.h, vec![], none);
+    assert!(!out.iter().any(|x| matches!(x, Io::Put { .. })), "absent: never written (a bag is its owner's to make): {out:?}");
+    // (Read again, and HELD: the write goes now.)
+    crate::door::got(&mut w.h, &id, Some(&craftworks_bag_contract::encode(&address, &[])));
+    let out = crate::door::pump(&mut w.h, vec![], none);
+    assert_eq!(out, vec![put.clone()], "held: the write sent, into the real copy");
+    assert!(crate::door::pump(&mut w.h, vec![], none).is_empty(), "sent once");
+    // (A bag held already: the write at once.)
+    let again = Io::Put { code: upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, b"another")]) };
+    assert_eq!(crate::door::pump(&mut w.h, vec![again.clone()], none), vec![again], "held: straight through");
+}
+
 /// A ROUND WAITING ON THE NETWORK GIVES WAY (FOUNDATION §3 R7 — row 39, fx 11-03: a round waiting on one lookup held the
 /// follower's pass 3 wake-ups and the next space never got its turn): not moved since the last wake-up, its space goes
 /// to the pass's end and the pass goes on now (here the only space: begun again — its asks out); ONCE a pass — waiting
