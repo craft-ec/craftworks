@@ -28,9 +28,25 @@ for p in $PROBES; do
   else
     perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "r$(printf %05d $RANDOM)" > "$OUT/$p.log" 2>&1
   fi
-  # (Beside its page traces, <OUT>/<probe>-trace/: the nodes' own log lines for its window — NODE_LOGS set.)
-  [ -n "${NODE_LOGS:-}" ] && bash "$here/node-logs.sh" "$since" "$OUT/$p-trace" > /dev/null
+  # EVERY RUN KEEPS ITS EVIDENCE (owner 11-04: "why running blind without log or debug?"): beside its page traces,
+  # <OUT>/<probe>-trace/ holds the nodes' own log lines for its window (NODE_LOGS: name=log-dir pairs; default the four
+  # private nodes' when they are where the release scripts keep them), and on a FAILURE every node's delegate trace
+  # (`node_trace`) — read before the next probe overwrites it.
+  NODE_LOGS=${NODE_LOGS:-$(for n in fx fy fz fw; do d="${PRIVATE_NODES:-$HOME/.claude/jobs/2a0aa3ae/tmp}/$n/log"; [ -d "$d" ] && printf '%s=%s ' "$n" "$d"; done)}
+  [ -n "$NODE_LOGS" ] && NODE_LOGS="$NODE_LOGS" bash "$here/node-logs.sh" "$since" "$OUT/$p-trace" > /dev/null 2>&1
   r=$(grep -E "RESULT" "$OUT/$p.log" | tail -1)
+  case "$r" in
+    *"RESULT PASS"*) ;;
+    *)
+      tracer="$tree/tools/node-io/target/debug/examples/node_trace"
+      if [ -x "$tracer" ] && [ -f "$tree/packages/build/identity.wasm" ]; then
+        mkdir -p "$OUT/$p-trace"
+        for port in 17691 17692 17693 17694; do
+          perl -e 'alarm 120; exec @ARGV' "$tracer" "ws://127.0.0.1:$port/v1/contract/command?encodingProtocol=native" "$tree/packages/build/identity.wasm" > "$OUT/$p-trace/delegate-$port.txt" 2>&1
+        done
+      fi
+      ;;
+  esac
   echo "$p $(($(date +%s) - t0))s ${r:-RESULT MISSING}" | cut -c1-300
   case "$r" in *"RESULT PASS"*) pass=$((pass + 1)) ;; *) fail=$((fail + 1)) ;; esac
   # (k86-mls left fx on the candidate it published; fy follows by the network.)
