@@ -86,7 +86,7 @@ pub fn add<H: Host>(h: &mut H, kind: &str, us: u64, store: Store) {
     let mut w: BTreeMap<String, u64> = h.get_secret(WROTE_KEY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     for (k, n) in run_wrote {
         // (A WAKE-UP's writes apart — `wake:<key>`: what a wake-up writes, FOUNDATION §3 R7.)
-        let k = if kind == "wake" { format!("wake:{k}") } else { k };
+        let k = if kind == "wake" || kind == "got" { format!("{kind}:{k}") } else { k };
         *w.entry(k).or_insert(0) += n;
     }
     h.set_secret(WROTE_KEY, &bincode::serialize(&w).expect("a map encodes"));
@@ -110,7 +110,14 @@ pub fn report<H: Host>(h: &mut H) {
     let w: BTreeMap<String, u64> = h.get_secret(WROTE_KEY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     let mut wv: Vec<(String, u64)> = w.into_iter().collect();
     wv.sort_by(|a, b| b.1.cmp(&a.1));
-    let writes: Vec<String> = wv.iter().filter(|(k, _)| !k.starts_with("wake:")).take(12).chain(wv.iter().filter(|(k, _)| k.starts_with("wake:")).take(12)).map(|(k, n)| format!("{k} {n}")).collect();
+    let writes: Vec<String> = wv
+        .iter()
+        .filter(|(k, _)| !k.starts_with("wake:") && !k.starts_with("got:"))
+        .take(12)
+        .chain(wv.iter().filter(|(k, _)| k.starts_with("wake:")).take(12))
+        .chain(wv.iter().filter(|(k, _)| k.starts_with("got:")).take(12))
+        .map(|(k, n)| format!("{k} {n}"))
+        .collect();
     identity::upkeep_trace(h, &[format!("spent since the last wake-up: {:.1}ms — {} — writes by key: {}", ms(total), parts.join(", "), writes.join(", "))]);
     h.set_secret(SPEND, &bincode::serialize(&BTreeMap::<String, Kind>::new()).expect("a map encodes"));
     h.set_secret(WROTE_KEY, &bincode::serialize(&BTreeMap::<String, u64>::new()).expect("a map encodes"));

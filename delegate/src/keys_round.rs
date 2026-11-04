@@ -316,6 +316,14 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     if !to_read.is_empty() {
         return read_file(h, c, r, m, to_read);
     }
+    // (A measuring build names each operation read, by hash and issuer — 11-04: an add waited on "2 predecessor(s) on
+    // no feed read here", and only this node's tree knew whose they were.)
+    #[cfg(feature = "spend")]
+    identity::upkeep_trace(h, &[format!(
+        "keys [{}]: ops read {}",
+        identity::hex(&r.space[..6]),
+        ops.iter().filter_map(|o| craftworks_groups::op_info(o)).map(|(hash, kind, preds, by)| format!("{}:{kind} by {} on [{}]", identity::hex(&hash[..4]), identity::hex(&by[..4]), preds.iter().map(|p| identity::hex(&p[..4])).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("; ")
+    )]);
     // (`Group::merge_all`: the one loop, the page's too.)
     let mut merged = g.merge_all(&ops, &list);
     // (The saved tree HOLDS what the read does not — its position is not the network's (a fork, a reorder): merged again
