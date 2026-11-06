@@ -257,20 +257,36 @@ export async function start(ctx) {
   // WHY a person's devices read EMPTY (`devicesWhy`): an empty list is not "no devices" — their key log, devices contract
   // or card may not have been read here — and what shows it (a member's key state) must say which.
   const deviceWhy = new Map();
+  // AN ACCOUNT's DEVICES CONTRACT, READ ONLY WHERE LISTED — the page's one reader of it, the node's rule
+  // (`account_round`, FOUNDATION §2 "NO READ IN CASE"): their key log, their CARD, and their devices contract only where
+  // the card's `devices` mark lists it — or where THIS PAGE put it (`identity.devicesMade`: this account's own, made
+  // here). Never "in case": an unmarked card names the devices itself (its `nodes`). A listed one the node answered
+  // NOT THERE is DECIDED ABSENT under that card (and what this page made): not asked again until either changes (each
+  // GET of a contract nobody made is a 60 s not-found on the node — 11-06). What is read is resolved by the core, the
+  // node's one resolution (`account::device_creds` / `devices_step`): `creds` — their card's credentials (bytes; null:
+  // no card read) — `marked` and `asked` are its inputs. → null: their key log is not there.
+  const devicesAbsent = new Map(); // DID hex → the card (and this page's makes) its devices contract was absent under
+  async function devicesRead(did, { fresh = false } = {}) {
+    const b = didBytes(did);
+    if (!(await auth.identity.readKeyLog(b))) return null;
+    const c = await card(did, { fresh });
+    const made = auth.identity.devicesMade(b);
+    const marked = !!c?.hasDevices || made > 0;
+    const under = `${made}|${JSON.stringify(c)}`;
+    const k = (await ctx.require("node")).hex(b);
+    if (marked && devicesAbsent.get(k) !== under && !(await auth.identity.readDevices(b))) devicesAbsent.set(k, under);
+    return { card: c, creds: c ? (c.nodes ?? []).map(bytes) : null, marked, asked: marked };
+  }
   function devices(did, fresh = false) {
     if (fresh || !deviceSets.has(did))
       deviceSets.set(
         did,
         (async () => {
           // THE ONE STEP (`craftworks_account::devices_step`, the node's too): what to read next, and what a failed read
-          // means. Here only the reading: their key log, their card, their devices contract when the step asks.
-          await keysOf(did);
-          const c = await card(did, { fresh });
-          const creds = c ? (c.nodes ?? []).map(bytes) : null;
+          // means. Here only the reading (`devicesRead`): their key log, their card, their devices contract where listed.
+          const r = await devicesRead(did, { fresh });
           const devicesCode = await ctx.require("devices-wasm");
-          const step = asked => JSON.parse(core.account_devices_step(devicesCode, idlogCode, didBytes(did), creds, !!c?.hasDevices, asked));
-          let s = step(false);
-          if (s.readDevices) (await auth.identity.readDevices(didBytes(did)), (s = step(true)));
+          const s = JSON.parse(core.account_devices_step(devicesCode, idlogCode, didBytes(did), r?.creds ?? null, !!r?.marked, !!r?.asked));
           if (s.unread) deviceWhy.set(did, s.unread);
           else deviceWhy.delete(did);
           return s.devices ?? [];
@@ -282,18 +298,18 @@ export async function start(ctx) {
   // EVERY DEVICE they have had (their devices contract: a grow-only set — `craftworks_account::devices_ever`), current
   // or dropped: what a dropped one wrote before is still theirs (`storage.writersOf`, up to where it stood).
   async function devicesEver(did) {
-    if (!(await keysOf(did))) return [];
-    // Read only where their card LISTS a devices contract (owner 10-25: never a read "in case"). A card NOT READ yet is
-    // not "no devices" (11-01 audit: a moderation check got an empty list while it was still arriving) — still arriving.
-    const c = await card(did);
-    if (!c) {
+    // Read only where their card LISTS a devices contract (owner 10-25: never a read "in case" — `devicesRead`). A card
+    // NOT READ yet is not "no devices" (11-01 audit: a moderation check got an empty list while it was still arriving) —
+    // still arriving.
+    const r = await devicesRead(did);
+    if (!r) return [];
+    if (!r.card) {
       const st = await (await publicOf(did, CARD))?.decided?.();
       if (st && st.s !== "absent") throw new Fault("not-yet", "still arriving", { message: "their card is still arriving" });
       return [];
     }
-    if (!c.hasDevices) return [];
+    if (!r.marked) return [];
     const devicesCode = await ctx.require("devices-wasm");
-    if (!(await auth.identity.readDevices(didBytes(did)))) return [];
     return Array.from(core.account_devices_ever(devicesCode, idlogCode, didBytes(did)));
   }
 
@@ -316,5 +332,5 @@ export async function start(ctx) {
     return dids.filter((_, i) => ok[i]);
   }
 
-  return { setMember, credTable, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  return { setMember, credTable, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }

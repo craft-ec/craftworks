@@ -129,7 +129,10 @@ t.onState(fn)
   and should be traversable. that is our design" — a read that needs a deadline is looking up something unlisted).
   NO READ "IN CASE", page or node: a writers-bag entry that does not open here names no one (skipped and said, never
   "every member's device"), and an account's devices contract is read only where its card's `devices` mark lists it
-  (`account::table_writers`, `account::devices_step`); another writer's public table is read by name only where its
+  (`account::table_writers`, `account::devices_step`) — the page's every reader too, through ONE (`directory.devicesRead`:
+  the keys' ready, the account tree's check, a member's devices; or where this page put it), its devices otherwise its
+  card's `nodes` (`account::device_creds`, through the core: no JS copy), a marked one not there decided absent until the
+  card changes (11-06: the page read its own on every check, mark or not); another writer's public table is read by name only where its
   catalog or the open list names it. A LISTING NAMES WHAT IS THERE: everything others read by — a device's writers-bag
   entry, its catalog's row for a table, a public table's open-list entry, a person's card row — is written AFTER the
   contract is made (`afterCreate`); only what the account reads for itself (its directory) is noted before. Its own
@@ -371,6 +374,13 @@ correlated request/response (an answer moves only the step that asked for it).
   NOTHING and run no round; one change of each kind (an input, a history ask, an inbox item, a key change and its
   re-key, a contract nobody reads, a door due) writes the same at 10 and 20 accounts; and no GET reads a contract that
   nothing read names (answered NOT THERE without a catalog listing it). Red on each "mark everything" fallback.
+  THE PAGE's COST GATE (`tools/page-cost-gate.test.mjs`, run by build.sh): the page's real door, identity lanes,
+  access, storage, directory and lifecycle against a fake node answering every GET and identity request past
+  WAIT.hint, and NOT THERE for what nobody made — an open page lived in for 10 minutes of its clock, no user action:
+  no identical ask sent while it is in flight, no GET of a contract no listing or card mark names, no listed contract
+  answered NOT THERE asked again under the same listing, no readers told of a read answering the same, no journal row
+  for a repeated step, no identity request or GET after the first minute. Each with a negative control (that rule
+  taken out of a copy of its package) that must fire.
   NOTHING A ROUND ASKS IS DROPPED (`door::pump`): the door answers from its copies at most `PUMPS` (32) levels a call;
   past that, what needs the network is SENT in that call and what its copies answer is CARRIED (`door/carry`) and
   answered first in the next call — the pass goes on where it stopped. Measured 11-03 (row 39, fx DEBUG): past the cap

@@ -788,11 +788,13 @@ export async function start(ctx) {
         const inputs = JSON.parse(G.beekem_account_inputs(ops, JSON.stringify(t.rows().filter(r => r.key.startsWith("d/") && r.value).map(r => [r.key, r.value]))));
         for (const [m, leaf] of inputs.leaves) leaves.set(m, leaf);
         // THE DEVICES LIST: the group keys of the devices' credentials on the key log's current key.
-        const keyLog = await auth.identity.readKeyLog(didB);
-        const devices = keyLog && (await auth.identity.readDevices(didB));
-        const current = devices ? [...node.core.account_device_members(devicesCode, idlogCode, didB)].map(x => String(x).toLowerCase()) : [];
+        // (Its devices contract only where its card's mark lists it, else the card's credentials — `directory.devicesRead`
+        // and the core's `device_creds`, the node's account round's: never a read "in case".)
+        const d = await directory.devicesRead(didB);
+        const devices = !!d && (d.marked || !!d.card);
+        const current = devices ? [...node.core.account_device_members(devicesCode, idlogCode, didB, d.creds, d.marked)].map(x => String(x).toLowerCase()) : [];
         // (Whose operations count as authored: every device the account EVER had — a removed one's root still stands.)
-        const ever = devices ? [...node.core.account_device_members_ever(devicesCode, idlogCode, didB)].map(x => String(x).toLowerCase()) : [];
+        const ever = devices ? [...node.core.account_device_members_ever(devicesCode, idlogCode, didB, d.creds, d.marked)].map(x => String(x).toLowerCase()) : [];
         const writers = inputs.writers;
         return {
           // (Each device's SIGNED leaf: an add is taken only with it.)
@@ -809,7 +811,7 @@ export async function start(ctx) {
           whole: () => !!devices && current.length > 0,
           // THE MLS BRIDGE OPEN (`account::mls_bridge_open` — the node's rule itself, through the core): every device ever
           // credentialed current; one out holds the MLS secret, and no `m/` is written.
-          bridge: !!devices && node.core.account_mls_bridge_open(devicesCode, idlogCode, didB),
+          bridge: devices && node.core.account_mls_bridge_open(devicesCode, idlogCode, didB, d.creds, d.marked),
           owner: null,
         };
       },

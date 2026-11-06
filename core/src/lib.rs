@@ -1724,16 +1724,32 @@ mod js {
 
         /// EVERY DEVICE the account has had (`craftworks_account::devices_ever`), its devices contract read (`got`):
         /// node keys, hex. Empty where the contract was not read.
+        /// THE CREDENTIALS an account's devices are read from — `craftworks_account::device_creds`, the node's choice
+        /// (`account_round`): its devices contract as held here ONLY where its card's `devices` mark lists it (`marked`;
+        /// FOUNDATION §2 "NO READ IN CASE"), else its CARD's (`card`: bytes each; null — the card not read). None: its
+        /// key log not held here, or the card's way with the card not read.
+        fn device_creds_held(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8; 32], card: &JsValue, marked: bool) -> Result<Option<(craftworks_idlog_contract::Log, Vec<Vec<u8>>)>, JsValue> {
+            let lid = account::idlog_put(idlog_code, did, None).id_bytes;
+            let Some(lst) = self.0.got(&lid) else { return Ok(None) };
+            let log = craftworks_idlog_contract::read(did, lst).ok_or_else(|| err("the account's key log does not read".into()))?;
+            let contract = match marked.then(|| self.0.got(&account::devices_put(devices_code, idlog_code, did, &[]).id_bytes)).flatten() {
+                Some(st) => Some(craftworks_devices_contract::decode(st).ok_or_else(|| err("the account's devices do not read".into()))?),
+                None => None,
+            };
+            let card = (!card.is_null() && !card.is_undefined()).then(|| bytes_list(&js_sys::Array::from(card)));
+            let (creds, from_contract) = account::device_creds(did, &log, contract.as_deref(), card.as_deref().unwrap_or(&[]));
+            if !from_contract && card.is_none() {
+                return Ok(None);
+            }
+            let creds = creds.to_vec();
+            Ok(Some((log, creds)))
+        }
         /// THE ACCOUNT TREE's MEMBERS (`craftworks_account::device_members`, K8.5): the group key each current
-        /// credential of the account's devices names — its key log and devices contract as held. → `[member hex…]`.
-        pub fn account_device_members(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8]) -> Result<js_sys::Array, JsValue> {
+        /// credential of the account's devices names — over the credentials `device_creds_held` chooses (`card`,
+        /// `marked`: its card's credentials and its `devices` mark). → `[member hex…]`.
+        pub fn account_device_members(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8], card: JsValue, marked: bool) -> Result<js_sys::Array, JsValue> {
             let did = b32(did)?;
-            let lid = account::idlog_put(idlog_code, &did, None).id_bytes;
-            let Some(lst) = self.0.got(&lid) else { return Ok(js_sys::Array::new()) };
-            let log = craftworks_idlog_contract::read(&did, lst).ok_or_else(|| err("the account's key log does not read".into()))?;
-            let dev = account::devices_put(devices_code, idlog_code, &did, &[]).id_bytes;
-            let Some(st) = self.0.got(&dev) else { return Ok(js_sys::Array::new()) };
-            let creds = craftworks_devices_contract::decode(st).ok_or_else(|| err("the account's devices do not read".into()))?;
+            let Some((log, creds)) = self.device_creds_held(devices_code, idlog_code, &did, &card, marked)? else { return Ok(js_sys::Array::new()) };
             Ok(account::device_members(&did, &log, &creds).iter().map(|n| JsValue::from(hex(n))).collect())
         }
         /// A card's SUPERSEDED member (K8.7, `account::beekem_superseded`): its `beekem-was/<n>` value checked against the
@@ -1760,16 +1776,13 @@ mod js {
             }
         }
         /// THE ACCOUNT's DEVICES NOW (K8.6: the account's status, no MLS group): each credential on the key log's CURRENT
-        /// key — `{ node, member, cred }` (hex), by node — and the log's `seq` (it moves with every removal). `null`
-        /// until the key log and the devices contract are both read here.
-        pub fn account_devices_now(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8]) -> Result<JsValue, JsValue> {
+        /// key — `{ node, member, cred }` (hex), by node — and the log's `seq` (it moves with every removal): the one
+        /// resolution (`craftworks_account::devices_now`, the node's too) over its devices contract where its card's
+        /// mark lists it (`marked`), else its card's credentials (`card`). `null` until its key log is read here — and,
+        /// the card's way, its card (`card` null).
+        pub fn account_devices_now(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8], card: JsValue, marked: bool) -> Result<JsValue, JsValue> {
             let did = b32(did)?;
-            let lid = account::idlog_put(idlog_code, &did, None).id_bytes;
-            let Some(lst) = self.0.got(&lid) else { return Ok(JsValue::NULL) };
-            let log = craftworks_idlog_contract::read(&did, lst).ok_or_else(|| err("the account's key log does not read".into()))?;
-            let dev = account::devices_put(devices_code, idlog_code, &did, &[]).id_bytes;
-            let Some(st) = self.0.got(&dev) else { return Ok(JsValue::NULL) };
-            let creds = craftworks_devices_contract::decode(st).ok_or_else(|| err("the account's devices do not read".into()))?;
+            let Some((log, creds)) = self.device_creds_held(devices_code, idlog_code, &did, &card, marked)? else { return Ok(JsValue::NULL) };
             let devices: Vec<serde_json::Value> = craftworks_devices_contract::current(&did, &log, &creds)
                 .into_iter()
                 .filter_map(|(node, c)| craftworks_identity::read_credential(&c).map(|(_, _, _, member)| serde_json::json!({ "node": hex(&node), "member": hex(&member), "cred": hex(&c) })))
@@ -1781,27 +1794,17 @@ mod js {
             Ok(JsValue::from(serde_json::json!({ "seq": log.head().seq, "data": hex(&log.head().data), "since": since, "devices": devices }).to_string()))
         }
         /// EVERY DEVICE THE ACCOUNT TREE EVER HAD (`craftworks_account::device_members_ever`): whose operations count as
-        /// authored. → `[member hex…]`.
-        pub fn account_device_members_ever(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8]) -> Result<js_sys::Array, JsValue> {
+        /// authored — over the credentials `device_creds_held` chooses (the node's, `account_round`). → `[member hex…]`.
+        pub fn account_device_members_ever(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8], card: JsValue, marked: bool) -> Result<js_sys::Array, JsValue> {
             let did = b32(did)?;
-            let lid = account::idlog_put(idlog_code, &did, None).id_bytes;
-            let Some(lst) = self.0.got(&lid) else { return Ok(js_sys::Array::new()) };
-            let log = craftworks_idlog_contract::read(&did, lst).ok_or_else(|| err("the account's key log does not read".into()))?;
-            let dev = account::devices_put(devices_code, idlog_code, &did, &[]).id_bytes;
-            let Some(st) = self.0.got(&dev) else { return Ok(js_sys::Array::new()) };
-            let creds = craftworks_devices_contract::decode(st).ok_or_else(|| err("the account's devices do not read".into()))?;
+            let Some((log, creds)) = self.device_creds_held(devices_code, idlog_code, &did, &card, marked)? else { return Ok(js_sys::Array::new()) };
             Ok(account::device_members_ever(&did, &log, &creds).iter().map(|n| JsValue::from(hex(n))).collect())
         }
         /// THE MLS BRIDGE OPEN (`account::mls_bridge_open`, the node's rule): every device the account ever credentialed
-        /// is current — false while its key log or devices are not held here.
-        pub fn account_mls_bridge_open(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8]) -> Result<bool, JsValue> {
+        /// is current — over the credentials `device_creds_held` chooses; false while they are not held here.
+        pub fn account_mls_bridge_open(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8], card: JsValue, marked: bool) -> Result<bool, JsValue> {
             let did = b32(did)?;
-            let lid = account::idlog_put(idlog_code, &did, None).id_bytes;
-            let Some(lst) = self.0.got(&lid) else { return Ok(false) };
-            let log = craftworks_idlog_contract::read(&did, lst).ok_or_else(|| err("the account's key log does not read".into()))?;
-            let dev = account::devices_put(devices_code, idlog_code, &did, &[]).id_bytes;
-            let Some(st) = self.0.got(&dev) else { return Ok(false) };
-            let creds = craftworks_devices_contract::decode(st).ok_or_else(|| err("the account's devices do not read".into()))?;
+            let Some((log, creds)) = self.device_creds_held(devices_code, idlog_code, &did, &card, marked)? else { return Ok(false) };
             Ok(account::mls_bridge_open(&did, &log, &creds))
         }
         /// A GENERATION's ESCROW (K8.5): its secret sealed to the account's encryption key (its key log's head) — any

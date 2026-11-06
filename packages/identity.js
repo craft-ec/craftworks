@@ -158,19 +158,28 @@ export async function start(ctx) {
     // The LOG first: the re-issued credentials are signed by its new key, which the devices contract checks them
     // against (put before it, they would not validate). Then the devices: from then on only they count.
     await put(c.log, "the account's key log");
-    await put(c.devices, "the account's devices");
+    await putDevices(did, c.devices);
     await put(c.whoami, "the new words' account");
     ctx.log("recovery words changed", {});
   }
 
   // DEVICES (`craftworks-devices`: one contract per DID, a grow-only set of its device credentials — a removed or
   // stolen device cannot delete one, nor credential itself again without the words).
+  // READ ONLY WHERE LISTED (FOUNDATION §2 "NO READ IN CASE"): its card's `devices` mark lists it, or THIS PAGE put it
+  // (`devicesMade`: made, so never asked "in case" — what the account knows of itself before its card says so) —
+  // through `directory.devicesRead`, the one reader.
   const devicesOf = async did => core.devices_put((await codes())[2], (await codes())[0], did, []).idBytes;
   const readDevices = async did => get(await devicesOf(did), "reading the account's devices");
+  const made = new Map(); // DID hex → how many times this page put its devices contract
+  async function putDevices(did, p) {
+    await put(p, "the account's devices");
+    made.set(node.hex(did), (made.get(node.hex(did)) ?? 0) + 1);
+  }
+  const devicesMade = did => made.get(node.hex(did)) ?? 0;
   // Each device adds the account's credentials it holds (the node keeps the union).
   async function addDevices(did, creds) {
     const [idlogCode, , devicesCode] = await codes();
-    await put(core.devices_put(devicesCode, idlogCode, did, creds), "the account's devices");
+    await putDevices(did, core.devices_put(devicesCode, idlogCode, did, creds));
   }
   // REMOVE A DEVICE with the WORDS (owner 10-09): the key rotates and the devices that stay (`keep`: their
   // credentials) are credentialed again — the removed one stops counting everywhere.
@@ -183,7 +192,7 @@ export async function start(ctx) {
     if (!pend?.dataPending) throw new Error(`the identity would not keep the rotation: ${pend?.refused ?? JSON.stringify(pend)}`);
     // The LOG first (the re-issued credentials are signed by its new key), then the devices.
     await put(c.log, "the account's key log");
-    await put(c.devices, "the account's devices");
+    await putDevices(did, c.devices);
     ctx.log("device removed", { what: "the account's key and data key rotated; the devices that stay credentialed again" });
     return { seq: c.seq };
   }
@@ -235,6 +244,7 @@ export async function start(ctx) {
     keyLogInfo,
     changeWords,
     readDevices,
+    devicesMade,
     addDevices,
     removeDevice,
     // Whether these are the account's CURRENT words; whether any account has these words.

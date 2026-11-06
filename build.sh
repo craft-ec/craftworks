@@ -23,6 +23,10 @@ node "$(cd "$(dirname "$0")" && pwd)/tools/app-check.mjs"
 node "$(cd "$(dirname "$0")" && pwd)/tools/view-check.mjs"
 # WHOSE DEVICE WROTE THIS HAS ONE ANSWER: storage.writersOf over craftworks_account::writers (tools/writer-check.mjs).
 node "$(cd "$(dirname "$0")" && pwd)/tools/writer-check.mjs"
+# THE PAGE's COST GATE (the page's analogue of the delegate's, below): an open page idle for minutes against a slow node
+# asks nothing twice in flight, reads no contract nothing lists, repeats no check or journal row, and asks its identity
+# nothing more as time passes — each with a negative control that must fire (tools/page-cost-gate.test.mjs).
+node --test "$(cd "$(dirname "$0")" && pwd)/tools/page-cost-gate.test.mjs" > /dev/null 2>&1 || { echo "the page fails its cost gate: node --test tools/page-cost-gate.test.mjs" >&2; exit 1; }
 root="$(cd "$(dirname "$0")" && pwd)"
 cd "$root"
 target="${CARGO_TARGET_DIR:-$root/target}"

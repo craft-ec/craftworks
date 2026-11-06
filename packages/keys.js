@@ -199,10 +199,13 @@ export async function start(ctx) {
   // (`deviceMember` refuses elsewhere). `epoch`: the key log's `seq` (it moves with every removal).
   const devicesCode = await ctx.require("devices-wasm");
   const COMING = ["CONFIRMING_CHANNEL", "WALKING", "JOINING", "CREATING"];
+  // (Its devices contract read ONLY where its card's mark lists it, or this page put it — `directory.devicesRead`, the
+  // node's rule; else the card names them. 11-06: read on every check, mark or not, a contract nobody made was a GET
+  // the node searched for 60 s each time.)
   async function devicesNow(didB) {
-    if (!(await auth.identity.readKeyLog(didB))) return null;
-    if (!(await auth.identity.readDevices(didB))) return null;
-    const r = core.account_devices_now(devicesCode, idlogCode, didB);
+    const d = await (await ctx.require("directory")).devicesRead(didB);
+    if (!d) return null;
+    const r = core.account_devices_now(devicesCode, idlogCode, didB, d.creds, d.marked);
     return r ? JSON.parse(r) : null;
   }
   // READY, SHARED: one check, every read waiting on it, until the devices list changes (`craftworks:keys`, a login).

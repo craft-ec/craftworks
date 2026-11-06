@@ -437,10 +437,13 @@ pub fn members(did: &[u8; 32], log: &Log, creds: &[Vec<u8>], removals: &[([u8; 3
 /// that key yet), its CARD's credentials by the members rule (`members`, no removals: a credential on an older key
 /// counts for nothing either way). (10-16: the page returned none where the node fell back to the card.)
 pub fn devices(did: &[u8; 32], log: &Log, contract: Option<&[Vec<u8>]>, card: &[Vec<u8>]) -> Vec<[u8; 32]> {
-    match device_creds(did, log, contract, card) {
-        (all, true) => craftworks_devices_contract::current(did, log, all).into_iter().map(|(n, _)| n).collect(),
-        (card, false) => members(did, log, card, &[]),
-    }
+    devices_now(did, log, contract, card).into_iter().map(|(n, _)| n).collect()
+}
+/// THE SAME RESOLUTION with each device's CREDENTIAL (`(node, credential)`, by node): the credentials `device_creds`
+/// chooses, on the key log's current key. The card's way is the members rule with no removals (`members`: a credential
+/// signed by the log's current owner key, for this DID) — the filter `current` makes, so both ways are this one.
+pub fn devices_now(did: &[u8; 32], log: &Log, contract: Option<&[Vec<u8>]>, card: &[Vec<u8>]) -> Vec<([u8; 32], Vec<u8>)> {
+    craftworks_devices_contract::current(did, log, device_creds(did, log, contract, card).0)
 }
 /// THE CREDENTIALS the one resolution (`devices`) takes an account's devices from — its devices contract's where it
 /// holds any on the key log's current key (`true`), else its card's (`false`). The account's tree on the node reads its
@@ -717,6 +720,29 @@ mod tests {
         let all: Vec<Vec<u8>> = creds.iter().chain(&again).cloned().collect();
         assert_eq!(device_members(&did, &rotated, &all), vec![ka], "B removed: its key is not current");
         assert_eq!(device_members_ever(&did, &rotated, &all), vec![ka, kb], "…but it was: its operations stay authored");
+    }
+
+    /// THE ONE RESOLUTION WITH CREDENTIALS (`devices_now`, the page's `account_devices_now`): the devices contract's
+    /// where it holds any on the current key, else the CARD's — the nodes `devices` gives, each with its credential. An
+    /// unmarked card (no contract read: `None`) names them itself. Control: a contract with none current falls to the card.
+    #[test]
+    fn devices_now_is_the_one_resolution_with_each_credential() {
+        let words = [0x71u8; 16];
+        let log0 = Log { events: vec![inception(&words).unwrap()] };
+        let did = log0.events[0].id();
+        let owner = owner_seed(&words).unwrap();
+        let (na, nb) = ([0x0Au8; 32], [0x0Bu8; 32]);
+        let ca = craftworks_identity::credential(&did, &na, &[0xA7; 32], &owner);
+        let cb = craftworks_identity::credential(&did, &nb, &[0xB7; 32], &owner);
+        let card = vec![ca.clone()];
+        let nodes = |v: Vec<([u8; 32], Vec<u8>)>| v.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(devices_now(&did, &log0, None, &card), vec![(na, ca.clone())], "unmarked: the card's");
+        assert_eq!(nodes(devices_now(&did, &log0, None, &card)), devices(&did, &log0, None, &card));
+        let contract = vec![ca.clone(), cb.clone()];
+        assert_eq!(nodes(devices_now(&did, &log0, Some(&contract), &card)), vec![na, nb], "the contract's, read where marked");
+        assert_eq!(nodes(devices_now(&did, &log0, Some(&contract), &card)), devices(&did, &log0, Some(&contract), &card));
+        let rotated = rotate(&log0, &words).unwrap();
+        assert!(devices_now(&did, &rotated, Some(&contract), &[]).is_empty(), "control: none on the current key, none from an empty card");
     }
 
     /// K8.6 A DEVICE's CREDENTIAL from the words: on the log's CURRENT key, so its member is current — after a rotation

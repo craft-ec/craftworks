@@ -227,7 +227,7 @@ const devs = u => u.ev(async () => {
   const didB = node.glue.did_bytes((await (await app.require("space")).account()).id);
   const log = await auth.identity.readKeyLog(didB), dev = await auth.identity.readDevices(didB);
   const [dc, ic] = await Promise.all(["devices-wasm", "idlog-wasm"].map(n => app.require(n)));
-  return { log, dev, current: [...node.core.account_device_members(dc, ic, didB)].map(x => String(x).slice(0, 8)), ever: [...node.core.account_device_members_ever(dc, ic, didB)].map(x => String(x).slice(0, 8)) };
+  return { log, dev, current: [...node.core.account_device_members(dc, ic, didB, null, true)].map(x => String(x).slice(0, 8)), ever: [...node.core.account_device_members_ever(dc, ic, didB, null, true)].map(x => String(x).slice(0, 8)) };
 }).catch(e => ({ ERR: e.message }));
 say("fy devices after the removal:", JSON.stringify(await devs(F)));
 let fr = null;

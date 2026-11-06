@@ -1,0 +1,396 @@
+// THE PAGE's COST GATE (FOUNDATION §3 R7's page analogue of `delegate/src/cost_gate_tests.rs`, run by build.sh): the
+// page's REAL door (`node.js`), identity lanes (`identity.js`), access, storage, directory and lifecycle, against a
+// FAKE NODE that answers SLOWLY (every GET and every identity request past WAIT.hint) and NOT THERE for every contract
+// nobody made — an open page, LIVED IN for MINUTES of the page's clock with no user action: its views' clocks and
+// watchers asking what they ask (a member's devices and card again, a writer's page again while the first is open, a
+// key check saying its step each pass). It FAILS on:
+//   1. ONE ASK TWICE: an identical ask (a GET of one contract, one identity request) sent while the same is in flight;
+//   2. NO READ "IN CASE": a GET of a contract no listing or card mark names (here: an unmarked card's devices
+//      contract), or a LISTED contract answered NOT THERE asked again while its listing (the card) is unchanged;
+//   3. ONCE PER CHANGE: a table's readers told of a change when a read answered the same, or a journal row written
+//      for a step repeated with unchanged inputs;
+//   4. IDLE COSTS NOTHING: identity (delegate) requests — and GETs — after the first minute, with nothing changing.
+// Each prints its count. Each has a NEGATIVE CONTROL — the same page with one rule taken out (a mutant copy of the
+// package) — which must fail exactly that assertion: a gate that cannot fail is no gate.
+//   node --test tools/page-cost-gate.test.mjs
+// (`GATE_MINUTES`: how long the page is lived in — default 10.)
+import test, { mock } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const MINUTES = Number(process.env.GATE_MINUTES ?? 10);
+const GET_MS = 4000; // past WAIT.hint (1.5 s): a reader shown "as held" asks again while the first is open
+const IDENTITY_MS = 5000; // the identity delegate parked on its network work: its answers late
+const pkg = n => new URL(`../packages/${n}.js`, import.meta.url);
+const src = n => readFileSync(pkg(n), "utf8");
+
+// MUTANTS (the negative controls): a package's source with ONE rule taken out — the rule's text must be there, so a
+// control can never go stale silently (the source moved on and the mutation changed nothing).
+const tmp = mkdtempSync(join(tmpdir(), "page-cost-gate-"));
+process.on("exit", () => rmSync(tmp, { recursive: true, force: true }));
+let mutants = 0;
+function mutant(name, from, to) {
+  const s = src(name);
+  assert.ok(s.includes(from), `the control's rule is no longer in packages/${name}.js: ${from}`);
+  const f = join(tmp, `${name}-${++mutants}.mjs`);
+  writeFileSync(f, s.replace(from, to));
+  return pathToFileURL(f).href;
+}
+
+globalThis.location = { protocol: "http:", host: "node", hostname: "node" };
+globalThis.addEventListener ??= () => {};
+globalThis.dispatchEvent ??= () => true;
+globalThis.CustomEvent ??= class CustomEvent {
+  constructor(type, init) {
+    this.type = type;
+    this.detail = init?.detail;
+  }
+};
+globalThis.sessionStorage ??= { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+
+// THE GROUP's STEPS as the one list says them (`rules/src/steps.rs`), as tools/lifecycle.test.mjs reads them.
+const stepsRs = readFileSync(new URL("../rules/src/steps.rs", import.meta.url), "utf8");
+const stepConsts = Object.fromEntries([...stepsRs.matchAll(/pub const ([A-Z_]+): &str = "([a-z-]+)";/g)].map(m => [m[1], m[2]]));
+const groupSteps = [...stepsRs.matchAll(/\(("?[A-Za-z_-]+"?), (true|false)\)/g)].map(m => [m[1].startsWith('"') ? m[1].slice(1, -1) : stepConsts[m[1]], m[2] === "true"]);
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+const hexOf = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
+const bytesOf = h => new Uint8Array(String(h).match(/../g)?.map(x => parseInt(x, 16)) ?? []);
+
+// ONE OPEN PAGE on a fresh fake node. `mods`: which copy of each package (a mutant for a control).
+async function livePage(mods = {}) {
+  // NAMES ↔ IDS: every contract a 32-byte id, named for the report.
+  const names = new Map(); // hex → label
+  const ids = new Map(); // label → bytes
+  const reg = label => {
+    if (!ids.has(label)) {
+      const b = new Uint8Array(32);
+      b.set(enc.encode(String(ids.size + 1).padStart(6, "0")));
+      ids.set(label, b);
+      names.set(hexOf(b), label);
+    }
+    return ids.get(label);
+  };
+  const nameOf = h => names.get(h) ?? h;
+  const labelOf = b => nameOf(hexOf(b));
+
+  // THE NETWORK: what is MADE (a GET answers it; any other: NOT THERE).
+  const made = new Map(); // hex → { tail } | {}
+  const tailId = (ownerHex, label) => hexOf(reg(`tail ${nameOf(ownerHex)} ${label}`));
+  const card = (who, rows) => made.set(tailId(hexOf(reg(`data ${who}`)), "card"), { tail: { rows, seq: 1, pending: 0 } });
+  const cred = who => hexOf(reg(`cred ${who}`));
+  for (const who of ["ME", "A", "B", "C"]) made.set(hexOf(reg(`log ${who}`)), {});
+  // A: marked, its devices contract made. B: NOT marked (its card names its devices), none made. C: marked, but its
+  // devices contract was never made (the 11-05 listing-before-make). ME: unmarked; this page puts its devices (a login).
+  card("A", [{ key: "nodes", value: JSON.stringify([cred("A")]) }, { key: "devices", value: "1" }]);
+  card("B", [{ key: "nodes", value: JSON.stringify([cred("B")]) }]);
+  card("C", [{ key: "nodes", value: JSON.stringify([cred("C")]) }, { key: "devices", value: "1" }]);
+  card("ME", [{ key: "nodes", value: JSON.stringify([cred("ME")]) }]);
+  made.set(hexOf(reg("devices A")), {});
+  // A writer's public table the page reads by pages (named to it: its name is the listing).
+  made.set(tailId(hexOf(reg("data A")), "notes"), { tail: { rows: [{ key: "n1", value: "x" }], seq: 1, pending: 0 } });
+  // WHAT A LISTING OR MARK NAMES (the reads allowed): the key logs, the cards, the named table, the devices contracts
+  // the cards' marks list (A, C) and the one this page puts (ME). Never B's.
+  const listed = new Set(["log ME", "log A", "log B", "log C", "tail data ME card", "tail data A card", "tail data B card", "tail data C card", "tail data A notes", "devices A", "devices C", "devices ME"]);
+
+  // THE COUNTS.
+  const c = { gets: [], twice: [], unlisted: [], absentAgain: [], identity: [], told: 0, journalRepeats: [], journalPuts: 0 };
+  const inFlight = new Map(); // ask → n
+  const absentUnder = new Map(); // devices contract → the card state it was answered NOT THERE under
+  const cardState = who => JSON.stringify(made.get(tailId(hexOf(reg(`data ${who}`)), "card"))?.tail?.rows ?? null);
+  const minute = () => Math.floor(Date.now() / 60000) - Math.floor(T0 / 60000);
+
+  // THE CORE (the page's wasm): framing as JSON, what the node answered held as the real core holds it.
+  const views = new Map(); // hex → a tail's view
+  const held = new Set(); // hex: a contract whose state the core holds
+  const keyed = new Set(); // hex: a tail whose page epoch key the core holds
+  const frame = o => enc.encode(JSON.stringify(o));
+  let asks = 0;
+  const delegate = (call, args) => {
+    const n = ++asks;
+    return [n, [frame({ op: "delegate", call, n, args })]];
+  };
+  const coreMethods = {
+    identity_key: () => "1d".repeat(16),
+    take: u8 => {
+      const s = dec.decode(u8);
+      const said = JSON.parse(s);
+      if (said.kind === "tail") views.set(said.id, said);
+      if (said.kind === "got") held.add(said.id);
+      return s;
+    },
+    frames_follow: id => [0, [frame({ op: "get", id: hexOf(id) })]],
+    frames_get: id => [0, [frame({ op: "get", id: hexOf(id) })]],
+    devices_put: (_c, _i, did) => {
+      const idBytes = reg(`devices ${labelOf(did)}`);
+      return { id: hexOf(idBytes), idBytes, frames: [frame({ op: "put", id: hexOf(idBytes) })] };
+    },
+    idlog_keys: (_c, did) => ({ data: hexOf(reg(`data ${labelOf(did)}`)) }),
+    tail_open: (_code, owner, label) => tailId(hexOf(owner), label),
+    tail_get: id => [0, [frame({ op: "get", id: hexOf(id), tail: true })]],
+    tail_view: id => JSON.stringify(views.get(hexOf(id)) ?? { kind: "get-failed", id: hexOf(id) }),
+    tail_page: id => JSON.stringify(keyed.has(hexOf(id)) ? { kind: "tail-page", rows: [], next: null } : { kind: "tail-keys", id: hexOf(id), epochs: [7] }),
+    tail_epoch_key: (id, _e, key) => key?.length && keyed.add(hexOf(id)),
+    tail_raw: () => [],
+    tail_root_log: () => [],
+    tail_pending: () => 0,
+    tail_next: () => 2,
+    account_devices_step: (_d, _i, _did, creds, marked, asked) => JSON.stringify(marked && !asked ? { readDevices: true } : { devices: (creds ?? []).map(hexOf), unread: creds ? null : "their card not read" }),
+    account_devices_ever: () => [],
+  };
+  class CraftworksCore {
+    constructor() {
+      return new Proxy(this, { get: (_t, k) => (k === "then" ? undefined : coreMethods[k] ?? (k.startsWith("frames_") ? (...a) => delegate(k, a) : () => undefined)) });
+    }
+    static idlog_id = (_code, did) => reg(`log ${labelOf(did)}`);
+    static id_name = () => "name";
+  }
+  const glue = new Proxy(
+    {
+      default: async () => {},
+      CraftworksCore,
+      hex_of: hexOf,
+      bytes_of: bytesOf,
+      did_bytes: did => reg(String(did).replace("did:craftec:", "did ")),
+      did_of: b => labelOf(b).replace("did ", "did:craftec:"),
+      group_steps: () => JSON.stringify(groupSteps),
+      ws_url: () => "ws://node",
+    },
+    { get: (t, k) => (k === "then" ? undefined : t[k] ?? (() => undefined)) },
+  );
+  // (A DID's label is `did X`; its key log, data key and devices contract name X.)
+  for (const who of ["ME", "A", "B", "C"]) names.set(hexOf(reg(`did ${who}`)), `${who}`);
+
+  // THE NODE: a socket whose every answer comes late.
+  let socket = null;
+  const reply = said => socket?.onmessage?.({ data: frame(said).buffer });
+  function handle(f) {
+    const m = JSON.parse(dec.decode(f));
+    if (m.op === "put") {
+      made.set(m.id, made.get(m.id) ?? {});
+      return void setTimeout(() => reply({ kind: "put", key: m.id }), GET_MS);
+    }
+    const ask = m.op === "get" ? `GET ${nameOf(m.id)}` : `identity ${m.call} ${JSON.stringify(m.args, (k, v) => (v instanceof Uint8Array ? labelOf(v) : typeof v === "bigint" ? String(v) : v))}`;
+    if (inFlight.get(ask)) c.twice.push(ask);
+    inFlight.set(ask, (inFlight.get(ask) ?? 0) + 1);
+    const done = () => inFlight.set(ask, inFlight.get(ask) - 1);
+    if (m.op === "get") {
+      const name = nameOf(m.id);
+      c.gets.push({ name, minute: minute() });
+      if (!listed.has(name)) c.unlisted.push(name);
+      if (name.startsWith("devices ")) {
+        const who = name.slice(8);
+        if (absentUnder.has(name) && absentUnder.get(name) === cardState(who) && !made.has(m.id)) c.absentAgain.push(name);
+      }
+      return void setTimeout(() => {
+        done();
+        const x = made.get(m.id);
+        if (!x && name.startsWith("devices ")) absentUnder.set(name, cardState(name.slice(8)));
+        reply(!x ? { kind: "get-failed", id: m.id } : x.tail ? { kind: "tail", id: m.id, tail: x.tail } : { kind: "got", id: m.id });
+      }, GET_MS);
+    }
+    if (m.op === "delegate") {
+      c.identity.push({ call: m.call, minute: minute() });
+      const answer = m.call === "frames_grant" ? { granted: true } : m.call === "frames_table_key_at" ? { tableKey: "7k".repeat(16), epoch: 7 } : m.call === "frames_table_key" ? { tableKey: "7t".repeat(16) } : {};
+      return void setTimeout(() => (done(), reply({ kind: "identity", answers: [{ id: m.n, answer }] })), m.n ? IDENTITY_MS : 0);
+    }
+  }
+  const flat = (f, out = []) => (f instanceof Uint8Array ? out.push(f) : Array.isArray(f) ? f.forEach(x => flat(x, out)) : null, out);
+  globalThis.WebSocket = class {
+    constructor() {
+      socket = this;
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(f) {
+      for (const one of flat(f)) handle(one);
+    }
+    close() {}
+  };
+
+  // THE PAGE's OTHER PARTS, as stand-ins: the account (this DID, logged in), its spaces (none open), its index.
+  const ME = "did:craftec:ME";
+  const journal = new Map(); // table → Map(row → value)
+  const journalSeen = new Set();
+  const journalTable = name => {
+    const rows = journal.get(name) ?? (journal.set(name, new Map()), journal.get(name));
+    return {
+      rows: () => [...rows].map(([key, value]) => ({ key, value })),
+      settled: Promise.resolve(),
+      put: async (k, v) => {
+        c.journalPuts += 1;
+        const x = JSON.parse(v);
+        const same = JSON.stringify([x.m, x.key, x.event, x.why ?? "", x.from, x.to]);
+        if (x.from === x.to && journalSeen.has(same)) c.journalRepeats.push(`${x.m} ${x.key} ${x.event}`);
+        journalSeen.add(same);
+        rows.set(k, v);
+      },
+    };
+  };
+  const load = async (name, url) => (await import(url ?? pkg(name).href)).start(ctx);
+  const started = new Map();
+  let identity = null;
+  const ctx = {
+    params: new URLSearchParams(),
+    uses: [],
+    log: () => {},
+    failed: () => {},
+    say: e => String(e?.message ?? e),
+    background: (w, p) => Promise.resolve(p).catch(() => {}),
+    optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
+    total: (w, fb, f) => f,
+    least: states => states[0],
+    cache: (m, k, f) => {
+      if (!m.has(k)) {
+        const p = Promise.resolve().then(f);
+        m.set(k, p);
+        p.catch(() => m.get(k) === p && m.delete(k));
+      }
+      return m.get(k);
+    },
+    require: name => {
+      if (!started.has(name)) started.set(name, make(name));
+      return started.get(name);
+    },
+  };
+  const anything = new Proxy({}, { get: (t, k) => (k === "then" ? undefined : () => undefined) });
+  async function make(name) {
+    if (["fault", "node", "access", "directory", "lifecycle"].includes(name)) return load(name, mods[name]);
+    if (name === "identity") return (identity = await load("identity", mods.identity));
+    if (name === "storage") {
+      const s = await load("storage", mods.storage);
+      return { ...s, table: n => (String(n).startsWith("moves-") ? Promise.resolve(journalTable(n)) : s.table(n)) };
+    }
+    if (name === "core-glue") return glue;
+    if (name === "auth") {
+      const id = await ctx.require("identity");
+      return { identity: id, check: Object.assign(async () => ({ did: ME, didBytes: glue.did_bytes(ME), member: "dev0" }), { strict: async () => ({ did: ME, didBytes: glue.did_bytes(ME), member: "dev0" }) }) };
+    }
+    if (name === "space") return { tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (_sp, n) => n, shared: s => !!s?.id, account: Object.assign(async () => null, { strict: async () => null }), mine: Object.assign(async () => [], { strict: async () => [] }) };
+    if (name === "index") return { health: async () => true, OPEN: "open", spacePointers: Object.assign(async () => [], { strict: async () => [] }), watchSpace: async () => {}, spacePoint: async () => {} };
+    if (name === "feed-glue") return { default: async () => {}, merge_feeds: () => [] };
+    if (name === "blocks") return { fetch: async () => {} };
+    if (name === "keys") return { ready: async () => null, onChange: () => {}, mustWrite: async () => {} };
+    if (name.endsWith("-wasm")) return new Uint8Array(0);
+    return anything;
+  }
+
+  // THE PAGE's CLOCK: the node's answers, the door's backoff, the views' clocks and the journal's flush all run on it.
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: Date.parse("2026-11-06T09:00:00Z") });
+  const realNow = performance.now.bind(performance);
+  performance.now = () => Date.now();
+  const T0 = Date.now();
+  const flush = async () => {
+    for (let i = 0; i < 8; i++) await new Promise(r => setImmediate(r));
+  };
+  const run = async ms => {
+    for (let t = 0; t < ms; t += 100) (mock.timers.tick(100), await flush());
+  };
+  // (Waited on with the clock running: every answer comes on it. At most 10 minutes of it.)
+  const until = async p => {
+    let done = false;
+    const q = Promise.resolve(p).finally(() => (done = true));
+    for (let t = 0; !done && t < 600000; t += 100) (mock.timers.tick(100), await flush());
+    assert.ok(done, "the page's setup never finished on its clock");
+    return q;
+  };
+  try {
+    const [fault, directory, storage, life] = await until(Promise.all(["fault", "directory", "storage", "lifecycle"].map(n => ctx.require(n))));
+    fault.reportTo(() => {});
+    // A LOGIN on this page: its device's credential put into the account's devices contract (made here: read).
+    await until(identity.addDevices(glue.did_bytes(ME), [bytesOf(cred("ME"))]));
+    // THE WATCHED: the card A's member check follows, and the writer's table read by pages.
+    const people = ["did:craftec:A", "did:craftec:B", "did:craftec:C", ME];
+    const cardA = await until(directory.publicOf(people[0], "card"));
+    cardA.onChange(() => (c.told += 1));
+    const notesT = await until(storage.publicTail("notes", hexOf(reg("data A")), { unlisted: true }));
+    // AN OPEN PAGE, NO USER ACTION: every second a writer's page asked (a late view re-asking); every 3 s each member's
+    // devices read again (a member check's fresh read), the account's own devices (the keys' ready), the card A read
+    // fresh (a key check), and a group's key check saying its step.
+    let tick = 0;
+    const step = groupSteps.find(([, quiet]) => quiet)?.[0] ?? groupSteps[0][0];
+    const timer = setInterval(() => {
+      tick += 1;
+      ctx.background("page", notesT.page({ lo: "n", hi: "o", limit: 50 }));
+      if (tick % 3) return;
+      for (const d of people) ctx.background("page", directory.devices(d, true));
+      ctx.background("page", directory.devicesRead(glue.did_bytes(ME)));
+      ctx.background("page", directory.devicesEver(people[0]));
+      ctx.background("page", cardA.reread());
+      life.transition("group", "space-1", step, { why: "waiting on the tree" });
+    }, 1000);
+    await run(MINUTES * 60000);
+    clearInterval(timer);
+    await run(2 * IDENTITY_MS);
+    return { c, minutes: MINUTES, passes: Math.floor(tick / 3) };
+  } finally {
+    performance.now = realNow;
+    mock.timers.reset();
+  }
+}
+
+// THE ASSERTIONS, each with its count printed (`say`: the line), each a function of one page's counts.
+const perMinute = (xs, n) => Array.from({ length: n + 1 }, (_, m) => xs.filter(x => x.minute === m).length);
+const CHECKS = {
+  "one ask twice": r => ({ n: r.c.twice.length, what: [...new Set(r.c.twice)].slice(0, 4) }),
+  "no read in case": r => ({ n: r.c.unlisted.length + r.c.absentAgain.length, what: [...new Set([...r.c.unlisted.map(x => `unlisted ${x}`), ...r.c.absentAgain.map(x => `absent again ${x}`)])].slice(0, 4) }),
+  "once per change": r => ({ n: r.c.told + r.c.journalRepeats.length, what: [`told on the same ${r.c.told}`, `journal repeats ${r.c.journalRepeats.length}`, ...new Set(r.c.journalRepeats)].slice(0, 4) }),
+  "idle costs nothing": r => {
+    const ids = perMinute(r.c.identity, r.minutes);
+    const gets = perMinute(r.c.gets, r.minutes);
+    return { n: ids.slice(1).reduce((a, b) => a + b, 0) + gets.slice(1).reduce((a, b) => a + b, 0), what: [`identity a minute ${ids.join(",")}`, `GETs a minute ${gets.join(",")}`] };
+  },
+};
+const say = (tag, name, x) => console.log(`${tag} ${name}: ${x.n} ${JSON.stringify(x.what)}`);
+
+test(`the open page, idle ${MINUTES} minutes against a slow node: every assertion at zero`, async () => {
+  const r = await livePage();
+  console.log(`GATE totals: ${r.c.gets.length} GET(s), ${r.c.identity.length} identity request(s), ${r.c.journalPuts} journal row(s), ${r.passes} pass(es) of the page's clock`);
+  console.log(`GATE reads: ${r.c.gets.map(g => g.name).join(", ")}; identity: ${r.c.identity.map(x => x.call).join(", ")}`);
+  assert.ok(r.passes >= MINUTES * 19, "the page's clock ran");
+  const bad = [];
+  for (const [name, f] of Object.entries(CHECKS)) {
+    const x = f(r);
+    say("GATE", name, x);
+    if (x.n) bad.push(name);
+  }
+  assert.deepEqual(bad, [], "the page's cost gate");
+});
+
+// THE DEVICES CONTRACT HAS ONE READER (`directory.devicesRead`): the page above drives it; every other package reaches
+// an account's devices through it — a package calling `readDevices` itself reads around the mark (11-06: `keys`'
+// `devicesNow` and the account tree's check did, every check). Control: the check finds such a call in a source given.
+const READERS = /\bidentity\.readDevices\s*\(/g;
+const aroundTheMark = text => (text.match(READERS) ?? []).length;
+test("an account's devices contract is read only through directory.devicesRead", async () => {
+  const { readdirSync } = await import("node:fs");
+  const dir = new URL("../packages/", import.meta.url);
+  const bad = readdirSync(dir).filter(f => f.endsWith(".js") && f !== "directory.js" && aroundTheMark(readFileSync(new URL(f, dir), "utf8")));
+  const own = aroundTheMark(src("directory"));
+  console.log(`GATE devices read around the mark: ${bad.length} package(s) ${JSON.stringify(bad)}; directory's own readers: ${own}`);
+  assert.deepEqual(bad, []);
+  assert.equal(own, 1, "directory reads it in one place: devicesRead");
+  const control = aroundTheMark("if (!(await auth.identity.readDevices(didB))) return null;");
+  console.log(`CONTROL devices read around the mark (a pre-11-06 keys.js line): ${control}`);
+  assert.equal(control, 1, "the control did not fire");
+});
+
+// THE NEGATIVE CONTROLS: one rule out, its assertion must fire (and print its count).
+const CONTROLS = [
+  ["one ask twice", "storage: a page already asked joins the one in flight", { storage: () => mutant("storage", "if (pagesAsked.has(k)) return pagesAsked.get(k);", "") }],
+  ["no read in case", "directory: the devices contract read without the card's mark", { directory: () => mutant("directory", "const marked = !!c?.hasDevices || made > 0;", "const marked = true;") }],
+  ["no read in case", "directory: a marked contract answered NOT THERE asked again under the same card", { directory: () => mutant("directory", "devicesAbsent.get(k) !== under && ", "") }],
+  ["once per change", "storage: a read answering the same tells its readers", { storage: () => mutant("storage", "if (same) return;", "") }],
+  ["once per change", "lifecycle: a step repeated with the same reason journaled again", { lifecycle: () => mutant("lifecycle", 'if (steps.get(event) === String(why ?? "")) return true;', "") }],
+  ["idle costs nothing", "storage: a page's epoch key not kept by the core", { storage: () => mutant("storage", "core.tail_epoch_key(bytes(idHex), e, k.key ? bytes(k.key) : new Uint8Array(0), false);", "") }],
+];
+for (const [check, what, mods] of CONTROLS)
+  test(`control — ${what}: "${check}" fires`, async () => {
+    const r = await livePage(Object.fromEntries(Object.entries(mods).map(([k, f]) => [k, f()])));
+    const x = CHECKS[check](r);
+    say("CONTROL", `${check} (${what})`, x);
+    assert.ok(x.n > 0, `the control did not fire: "${check}" stayed at 0 with ${what}`);
+  });

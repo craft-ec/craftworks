@@ -182,7 +182,7 @@ const facts = u => u.ev(async () => {
   const s = await auth.check();
   const [dc, ic] = await Promise.all(["devices-wasm", "idlog-wasm"].map(n => app.require(n)));
   await auth.identity.readKeyLog(s.didBytes);
-  const d = JSON.parse(node.core.account_devices_now(dc, ic, s.didBytes) ?? "null");
+  const d = JSON.parse(node.core.account_devices_now(dc, ic, s.didBytes, null, true) ?? "null");
   const card = await (await app.require("directory")).card(s.did, { fresh: true });
   return { session: String(s.data).slice(0, 12), head: String(d?.data).slice(0, 12), seq: d?.seq, devices: d?.devices?.length, cardMember: !!card?.beekem, was: (card?.was ?? []).length };
 }).catch(e => ({ ERR: e.message }));

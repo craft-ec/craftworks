@@ -181,7 +181,7 @@ const seedState = u => u.ev(async () => {
   const s = await auth.check();
   const [dc, ic] = await Promise.all(["devices-wasm", "idlog-wasm"].map(n => app.require(n)));
   await auth.identity.readKeyLog(s.didBytes); await auth.identity.readDevices(s.didBytes);
-  const listed = [...node.core.account_device_members(dc, ic, s.didBytes)].map(x => String(x).slice(0, 8));
+  const listed = [...node.core.account_device_members(dc, ic, s.didBytes, null, true)].map(x => String(x).slice(0, 8));
   const t = await M.account(); await t.reconcile();
   const me = (await M.me().catch(() => null))?.id ?? null;
   const w = await K.writable?.().catch(e => "ERR " + e.message);
