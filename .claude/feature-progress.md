@@ -3445,3 +3445,22 @@ removed onto its existing door in one change, then F1, then the release chain.
   tree rules page/node, mls bridge, waiting_why/diagnose, UpkeepCodes); F1 rest (keys.js MLS dead code, served.js,
   WRITES_DECLARED, storage opening map, stale FOUNDATION :466-488 MLS and turns :177/:664); node trace cost; rows 11, 21
 - [ ] B2 absent keyed on a listing written after the make; B3 reads in case; C*/D*/E2/F1 per the audit table
+- [x] 11-06 v458 LIVE (2ce7fe3; manifest c45a872abe4f; gates 3/3 v457→v458 each with fx/fy failed=0 park=0; probes 13/13;
+  711/711 findable; test-node refusals 0). Commits: a99bc18 login asks the recorded build; 3dd4321 page asks joined,
+  took() on change, journal step once; 4abc5ed listing after make, listed-absent decided once; 8344889 node devices by
+  the card mark; c757b04 page devices by the mark + page cost gate in build.sh; cbc6a53 write awaits its listing (k86-mls),
+  devices contract + card mark together (remove-control-bk); 9d44c49 every devices write through devicesPut, a device
+  relists itself; 2ce7fe3 one rotation at a time (tables moved twice in every k85-two since v457) + k85-two reload race.
+  OPEN: absent decisions restart per build (≥15 GETs once per release on the owner node); relisting heal not run live.
+  NEXT: read the owner node log after their next login (PIN→in time, refusals, parks).
+- [x] 11-06 v458 — LOGIN STALL after the first login on v457 (owner node log 11-05 10:40–11:17 UTC, page trace).
+  Measured: PIN→logged in 84 s (136.4→220.1 s); 200 earlier builds walked one ask each (44.8 s); after login the
+  identity delegate parked 11× in 15 min (PARK_WORK_BUDGET, unresolved network ops) and the node refused 65 page
+  requests (queue full); 5,188 identity requests 10:40–10:59. Page loops: storage `page()` re-asked open ranges
+  (late answer → onChange → identical asks stacked); group check of 0cce26 re-ran every 3 s unchanged; journal
+  moves-20261105 written to step 237. Delegate: listed public tables not there (≥15 for the owner) retried 6× on
+  the backoff, each a 60–75 s not-found park. A page reload at 11:17:36 cleared the page's backlog (refusals 65→4).
+  Fixes (3 parallel worktrees): (1) catalog notes a table only after it is made; a listed table NOT THERE decided
+  absent at once; (2) one in-flight page ask per range, group check on input change, journal skips identical moves;
+  (3) login asks the build recorded as holding the account. Then: page-side cost gate, gates 3/3, probes, a
+  measured first login after upgrade on fx (<10 s PIN→in, 0 refusals, 0 parks).
