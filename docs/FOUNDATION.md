@@ -130,11 +130,15 @@ t.onState(fn)
   NO READ "IN CASE", page or node: a writers-bag entry that does not open here names no one (skipped and said, never
   "every member's device"), and an account's devices contract is read only where its card's `devices` mark lists it
   (`account::table_writers`, `account::devices_step`); another writer's public table is read by name only where its
-  catalog or the open list names it. A LISTING NAMES WHAT IS THERE: a device's writers-bag entry and a public table's
-  open-list entry are written AFTER the contract is made (its own catalog still notes it before, for itself), and a
-  device whose made catalog is not listed lists it on its next page. A listed contract the node answered NOT THERE is
-  DECIDED ABSENT: the node's upkeep keeps it (`Reading::absent`, with the state of what listed it) and asks again only
-  when that listing changes. Each GET of a contract nobody made is a 60 s not-found on the
+  catalog or the open list names it. A LISTING NAMES WHAT IS THERE: everything others read by — a device's writers-bag
+  entry, its catalog's row for a table, a public table's open-list entry, a person's card row — is written AFTER the
+  contract is made (`afterCreate`); only what the account reads for itself (its directory) is noted before. Its own
+  catalog not noting it yet, the device opens it as new, which it is; a listing that did not land after the make is
+  written again with the page's first write of it, and a device whose made catalog is not in the bag lists it on its
+  next page (11-05, the owner's node: catalogs that noted public tables before a make that never came listed ≥15
+  `pub-` tables nobody made). A listed contract the node answered NOT THERE ONCE is DECIDED ABSENT: the node's upkeep
+  keeps it (`Reading::absent`, with the state of what listed it) and asks again only when that listing changes — one
+  GET per listing state, never a retry. Each GET of a contract nobody made is a 60 s not-found on the
   node; the identity delegate PARKS on its own GETs, and every request to it — a loading page's first — queues
   behind them (10-25, owner's node: registering waited 99.5 s behind upkeep's reads of absent feeds and an absent
   devices contract, then ran in 3 ms; its minute wake-up skipped 23–25 times an hour).
@@ -274,9 +278,11 @@ correlated request/response (an answer moves only the step that asked for it).
   freenet skipped every wake-up after for 20 minutes); a round reads the held copy — no GET. A content-
   addressed read (a tree block, a file piece) is held once got, never subscribed. NOT THERE: a block a head names is
   asked again on the door's one backoff (1, 2, 4, then every 8 wake-ups) while a round wants it; a LISTED contract (a
-  writer's catalog names it — noted before it is made, §2 R5) the same, `door::RETRIES` times, then decided absent until
-  its listing (held, followed) changes (11-01 audit: decided absent at once under a catalog that did not change again,
-  a table made a moment later was never read). REFUSED by the node's budget: asked again at the
+  writer's catalog, the bag or the open list names it — each written only once it is made, §2 R5) is DECIDED ABSENT
+  at its first NOT THERE and asked again only when its listing (held, followed) changes — the door never asks it again
+  (11-05, the owner's node on v457: a listed contract asked 6 times on the backoff, ≥15 of them nobody made, parked the
+  delegate 11 times in 15 min and the node refused 65 page requests, its queue full; the 11-01 retry stood in for a
+  catalog that noted a table before its make). REFUSED by the node's budget: asked again at the
   next wake-up. Nothing else runs a round again — no pass every N wake-ups, no round's own retry clock.
   WHY (measured 11-01, release98's node traces): freenet 0.2.146 allows a delegate's unprompted runs 300 network
   operations a minute (GET/PUT/UPDATE/SUBSCRIBE; 3000 node-wide) and 256 subscriptions; the rounds re-got every feed

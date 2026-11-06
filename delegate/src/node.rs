@@ -71,7 +71,7 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     for id in &door.due {
         all.extend(crate::account_round::notified(c, id));
     }
-    // (…and a listed table not there yet, due: the spaces whose rounds read it, which ask it again.)
+    // (…and a block of a space's tail not there, due: the spaces whose rounds read it, which ask it again.)
     for id in &door.due {
         all.extend(crate::upkeep::notified_by(c, id));
     }

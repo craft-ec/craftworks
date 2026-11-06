@@ -87,8 +87,8 @@ struct Gate {
     subs: HashSet<[u8; 32]>,
     seen: HashMap<[u8; 32], Vec<u8>>,
     accts: Vec<Acct>,
-    /// Every GET answered NOT THERE that no catalog read named (each a read of a computed address).
-    unlisted: Vec<[u8; 32]>,
+    /// Every GET answered NOT THERE, in order (each a 60–75 s not-found parking the delegate on a real node).
+    not_there: Vec<[u8; 32]>,
 }
 
 fn space_id(i: usize, k: usize) -> [u8; 32] {
@@ -156,7 +156,7 @@ impl Gate {
         identity::upkeep_stir(&mut h, &[7; 32]);
         identity::upkeep_set_clock(&mut h, NOW / 1000);
         let seen = net.st.clone();
-        Gate { h, net, subs: HashSet::new(), seen, accts, unlisted: Vec::new() }
+        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new() }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -172,10 +172,8 @@ impl Gate {
             }
             match self.net.answer(&io) {
                 Reply::Got { id, state } => {
-                    // READ ONLY WHAT IS LISTED (the owner, 11-04): a GET answered NOT THERE is a read of a computed
-                    // address for something maybe never made — allowed only for a contract a catalog it read names.
-                    if state.is_none() && !crate::door::is_listed(&self.h.m, &id) {
-                        self.unlisted.push(id);
+                    if state.is_none() {
+                        self.not_there.push(id);
                     }
                     if let Some((_, _, o)) = node::got(&mut self.h, id, state) {
                         out.extend(o);
@@ -233,6 +231,15 @@ impl Gate {
         }
         all.retain(|k| k != identity::UPKEEP_WAKEUPS);
         by_name(&all)
+    }
+    /// READ ONLY WHAT IS LISTED (the owner, 11-04): a GET answered NOT THERE is a read of a computed address for
+    /// something maybe never made — allowed only for a contract a listing the node read names, and then DECIDED ABSENT
+    /// under that listing (`upkeep::absent_of`: not asked again until it moves). The ones that are not (short hex).
+    fn unlisted(&self) -> Vec<String> {
+        let mut un: Vec<String> = self.not_there.iter().filter(|id| !self.accts.iter().flat_map(|a| a.spaces.iter()).any(|s| upkeep::absent_of(&self.h.m, &s.id).iter().any(|(x, _)| x == *id))).map(|id| hex(&id[..6])).collect();
+        un.sort();
+        un.dedup();
+        un
     }
     fn passes(&self) -> Vec<String> {
         identity::upkeep_trace_lines(&self.h.m).into_iter().filter(|l| l.contains(" pass: ") || l.contains("decided files-read")).collect()
@@ -310,8 +317,8 @@ fn costs(n: usize) -> (BTreeMap<String, usize>, Vec<(&'static str, BTreeMap<Stri
         g.subs.insert(x);
         g.net.st.insert(x, b"a contract nobody here reads".to_vec());
     })));
-    // A DOOR DUE: account 7's third space lists a table NOT THERE — asked again on the door's backoff.
-    out.push(("door due", g.event(|g| {
+    // A LISTED TABLE NOT THERE: a followed account's third space lists a table nobody made — asked ONCE, decided absent.
+    out.push(("listed absent", g.event(|g| {
         // (A FOLLOWED account's — the door subscribes the `FOLLOWED_MAX` most recent members' contracts.)
         let i = (6..g.accts.len()).find(|i| crate::door::follows(&g.h.m, &g.accts[*i].member)).expect("a followed account");
         let sp = &mut g.accts[i].spaces[2];
@@ -320,9 +327,7 @@ fn costs(n: usize) -> (BTreeMap<String, usize>, Vec<(&'static str, BTreeMap<Stri
         g.net.seed_tail(&g.accts[i].spaces[2].cat.o);
     })));
     // READ ONLY WHAT IS LISTED: no GET of a computed address that nothing read names (settling and every change).
-    let mut un: Vec<String> = g.unlisted.iter().map(|id| hex(&id[..6])).collect();
-    un.sort();
-    un.dedup();
+    let un = g.unlisted();
     assert!(un.is_empty(), "{n} accounts: GETs of contracts nothing read lists, answered NOT THERE: {un:?}");
     (idle, out)
 }
@@ -345,11 +350,45 @@ fn cost_gate_idle_is_free_and_a_change_costs_only_what_it_touches() {
         assert!(of("input").contains_key("identity_upkeep/inputs/"), "an input's round ran: {:?}", of("input"));
         assert!(of("clean tree").contains_key("identity_keys/clean_at/") && of("clean tree").contains_key("identity_upkeep/rekey/inputs/"), "the tree moved and its space's files were read: {:?}", of("clean tree"));
         assert!(of("history ask").contains_key("identity_history/pending2/"), "the ask kept: {:?}", of("history ask"));
-        assert!(of("door due").contains_key("door/gone"), "the listed table not there, asked again on the backoff: {:?}", of("door due"));
+        assert!(of("listed absent").contains_key("identity_upkeep/absent/") && !of("listed absent").contains_key("door/gone"), "the listed table not there, decided absent (never on the door's backoff): {:?}", of("listed absent"));
         assert!(of("unread contract").is_empty(), "a contract nobody here reads costs nothing: {:?}", of("unread contract"));
     }
     for ((k, a), (_, b)) in c10.iter().zip(c20.iter()) {
         assert!(total(b) <= total(a) + 2, "{k}: its cost grows with the accounts held: {} at 10, {} at 20\n10: {a:?}\n20: {b:?}", total(a), total(b));
         assert!(total(a) <= 400, "{k}: {} writes for one change: {a:?}", total(a));
     }
+}
+
+/// A LISTED CONTRACT NOT THERE COSTS ONE GET PER LISTING STATE (FOUNDATION §2 R5, §3 R7): a catalog lists a table nobody
+/// made — asked once, DECIDED ABSENT, and never asked again over the wake-ups that follow (11-05, the owner's node: each
+/// asked 6 times on the door's backoff, every ask a 60–75 s not-found parking the delegate — 11 parks in 15 min, 65 page
+/// requests refused). CONTROL: its listing changes (the same catalog lists another table, made) — asked again, once.
+#[test]
+fn a_listed_absent_contract_costs_one_get_per_listing_state() {
+    let mut g = Gate::new(2);
+    g.settle();
+    let list = |g: &mut Gate, row: &str| {
+        let from = g.not_there.len();
+        g.event(|g| {
+            let sp = &mut g.accts[1].spaces[2];
+            sp.cat.put(&table::table_name(&sp.id, row), r#"{"b":1}"#);
+            g.net.seed_tail(&g.accts[1].spaces[2].cat.o);
+        });
+        for _ in 0..30 {
+            g.wake();
+        }
+        g.not_there[from..].to_vec()
+    };
+    let first = list(&mut g, "pub-acts");
+    assert_eq!(first.len(), 1, "listed, not there: asked ONCE over the event and 30 wake-ups after: {} asks", first.len());
+    // CONTROL: the listing moves — the absent one asked again, once.
+    let sp = g.accts[1].spaces[2].id;
+    let t = table::table_name(&sp, "pub-board");
+    let mut board = SFeed::new(&SigningKey::from_bytes(&[0x41; 32]), &sp, &t, &t, &[]);
+    board.o.public = true;
+    board.put("b0", "x");
+    g.net.seed_tail(&board.o);
+    let again = list(&mut g, "pub-board");
+    assert_eq!(again, first, "its listing changed: asked again, exactly once");
+    assert!(g.unlisted().is_empty(), "every NOT THERE was listed, and decided absent: {:?}", g.unlisted());
 }

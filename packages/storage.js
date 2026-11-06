@@ -317,8 +317,9 @@ export async function start(ctx) {
   });
 
   // ONE TAIL: writer `owner`'s (a key, hex) tail of `app`. `known`: whether it exists (true), is new (false: opened
-  // empty, no read), or is unknown (null: read). `beforeCreate`: run once before its first write makes it (its
-  // listing). `sealWith` (hex): its sealing key, given (a space's epoch log: its epoch's own), instead of the table's.
+  // empty, no read), or is unknown (null: read). `beforeCreate`: run once before its first write makes it (a listing
+  // only this account reads, its directory); `afterCreate`: once it is made (every listing others read by). `sealWith`
+  // (hex): its sealing key, given (a space's epoch log: its epoch's own), instead of the table's.
   // `space` (id bytes): the space it belongs to, not the account — signed in that space, with no site grant. Its rows AS
   // STORED are `raw()` (bytes); `rows()` are its view's.
   // BLINDED NAMES (phase 4, Lifecycle): an account's or a space's table lives at a label only its readers can tell —
@@ -359,7 +360,8 @@ export async function start(ctx) {
       // A PUBLIC table of a space (`pub-…`): also named in the space's open writers list by its writer (`listPublic`).
       const pubIn = opts.public && inSpace?.id ? inSpace : null;
       const listPub = () => (pubIn ? listPublic(pubIn, owner, app) : Promise.resolve());
-      const made = { ...rest, beforeCreate: cat && ownKeys.has(owner) ? () => notePlace(cat, app, "blinded") : rest.beforeCreate, afterCreate: cat && ownKeys.has(owner) ? listPub : rest.afterCreate };
+      // (One of this account's own: its catalog notes it, then the open list names it — both once it is MADE.)
+      const made = { ...rest, ...(cat && ownKeys.has(owner) ? { beforeCreate: null, afterCreate: () => notePlace(cat, app, "blinded").then(listPub) } : {}) };
       if (!cat) return tailAt(owner, app, app, made);
       return cat.answer().then(async () => {
         const place = placeOf(cat, app);
@@ -394,8 +396,8 @@ export async function start(ctx) {
           if (cat) await cat.answer();
           const place = cat ? placeOf(cat, app) : opts.known === false ? "unlisted" : "unknown";
           const note = p => (cat && ours ? notePlace(cat, app, p).catch(e => ctx.failed("storage", e, `${app}: noting its place: ${e?.message ?? e}`)) : Promise.resolve());
-          // Its first write here makes it at its blinded name, listed so first.
-          const made = { ...rest, beforeCreate: cat && ours ? () => notePlace(cat, app, "blinded") : rest.beforeCreate };
+          // Its first write here makes it at its blinded name, listed once it is made.
+          const made = { ...rest, ...(cat && ours ? { beforeCreate: null, afterCreate: () => notePlace(cat, app, "blinded").then(() => rest.afterCreate?.()) } : {}) };
           // Not looked for: not listed.
           if (place === "unlisted") return cat ? whenListed(cat, app, tailAt(owner, app, label, { ...made, known: false })) : tailAt(owner, app, label, { ...made, known: false });
           // MARKED NEVER MADE — one of this account's own: looked for ONCE at its blinded name, and listed again where it
@@ -529,6 +531,7 @@ export async function start(ctx) {
       decided: () => decide(),
     };
     let answered = false; // the last read had the node's answer (the tail, or "not found"), not silence
+    let listedHere = false; // its listing (`afterCreate`) ran to its end from this page
     let stopAbsent = null; // ABSENT and followed: the door asks again until it appears
     let st = { s: "unknown" }; // the read state (FOUNDATION.md §2)
     let tookAs = null; // the tail's view as last taken (`took`): the same again tells nobody
@@ -767,17 +770,25 @@ export async function start(ctx) {
         await sealNewest(idHex);
         if (t.sealing.epoch === -1) throw new Fault("not-yet", `${app}: not saved, no generation to write with`, { message: `${app}: not saved — this space's keys are being brought in step (someone put out is still in its tree); try again in a moment`, d: { app } });
       }
-      // ITS OWN CATALOG notes it BEFORE it is created (`beforeCreate`: this device's own reading of where it is). What
-      // OTHERS read by (the space's writers list, its open list) names it only AFTER it is made (`afterCreate`): a listed
-      // contract is one that is there (owner 10-25: a writer listed with tables it never made was asked by every reader,
-      // each a 60 s not-found). A listing that failed after the make is written again by this device's next page.
+      // A LISTING NAMES WHAT IS THERE: everything OTHERS read by — its writer's catalog, the space's writers list, its
+      // open list, a person's card — names it only AFTER it is made (`afterCreate`): a listed contract is one that is
+      // there (owner 10-25: a writer listed with tables it never made was asked by every reader, each a 60 s not-found;
+      // 11-05, the owner's node: catalogs noting public tables before a make that never came parked the identity
+      // delegate 11 times in 15 min). Only what this account reads for ITSELF (its directory) is noted before
+      // (`beforeCreate`). Its own catalog not noting it yet, this device opens it as new — which it is. A listing that
+      // did not land after the make is written again with this page's first write of it (each listing step is a
+      // no-op once it holds).
       const making = now.s === "absent";
       if (making && beforeCreate) await beforeCreate();
       await signed(() => {
         const v = typeof value === "function" ? value() : typeof value === "string" ? enc.encode(value) : value;
         return core.tail_prepare(id, enc.encode(key), v);
       }, "saving to");
-      if (making && afterCreate) ctx.background(`storage: listing ${app}`, afterCreate());
+      if (afterCreate && (making || !listedHere))
+        ctx.background(
+          `storage: listing ${app}`,
+          Promise.resolve().then(afterCreate).then(() => (listedHere = true)),
+        );
       // FLUSH once the tail is long: its rows into the tree, the tail emptied (in this write's turn of the queue).
       if (Core.flush_due(core.tail_pending(id))) await flush().catch(e => ctx.failed("flush failed", e, `${app}: ${e.message}`));
       t.absent = false;
@@ -1397,7 +1408,7 @@ export async function start(ctx) {
         remerge();
         if (wantWhole && f.lazy) ctx.background("storage: f.whole", f.whole?.().then(remerge));
       };
-      // This node's: listed in its catalog BEFORE it is made (`tail`, by its catalog). The table opens once it is open.
+      // This node's: listed in its catalog once it is MADE (`tail`, by its catalog). The table opens once it is open.
       ownKeys.add(scope.self);
       const me = await tail(scope.self, name, { ...opts, lazy, catalog: mine });
       take(me);
@@ -1791,7 +1802,7 @@ export async function start(ctx) {
   // A PUBLIC tail under `owner`'s key (a person's card, under their account's data key): anyone reads it. This
   // account's own is listed in its directory before it is made (so it is never asked for while it does not exist).
   // A person's PUBLIC TABLES are listed on their CARD — a catalog (plain rows), read and written as every catalog is.
-  // Another person's: one their card does not list is not asked for. This account's: listed before its first write.
+  // Another person's: one their card does not list is not asked for. This account's: listed on the card once made.
   const CARD = "card";
   const PUBLIC = ["mail", "posts", "modlist"];
   const cardOf = async owner => {
@@ -1813,7 +1824,8 @@ export async function start(ctx) {
         return c;
       }
       const listed = inDirectory(await directory(), name);
-      return tail(owner, name, { public: true, known: listed === false ? false : null, beforeCreate: async () => (await listInDirectory(name), await notePlace(await cardOf(owner), name, "listed")) });
+      // (Its directory — this account's own reading — notes it before the make; the CARD, which others read by, after.)
+      return tail(owner, name, { public: true, known: listed === false ? false : null, beforeCreate: () => listInDirectory(name), afterCreate: async () => notePlace(await cardOf(owner), name, "listed") });
     }
     if (name === CARD) return cardOf(owner);
     const place = placeOf(await cardOf(owner), name);
