@@ -221,6 +221,7 @@ check("no more key changes once both are placed (escrows over a minute)", g1 ===
 // fx out with a new generation; fx reads nothing fy writes after.
 const fxNode = await A.ev(async () => (await (await app.require("membership")).nodes())?.find(n => n.me)?.key);
 const fxIndex = await F.ev(async k => (await (await app.require("membership")).nodes())?.find(n => n.key === k)?.index, fxNode);
+let fyNavs = 0; F.p.on("framenavigated", () => fyNavs++); // (the rotation's reload counted from the removal on)
 await step("fy removes fx", F.ev(async ([i, w]) => { const W = (await app.require("node")).glue.CraftworksCore.entropy_of(w); await (await app.require("membership")).remove(i, W); return true; }, [fxIndex, words]), 300000).catch(e => say("remove:", e.message));
 const devs = u => u.ev(async () => {
   const node = await app.require("node"), auth = await app.require("auth");
@@ -235,8 +236,9 @@ for (let i = 0; i < 12; i++) { fr = await step("fy reconciles after the removal"
 say("fy devices at the end:", JSON.stringify(await devs(F)));
 check("fy takes fx out of the account's tree", fr?.members === 1 && fr?.placed, fr);
 // THE ROTATION reloads fy's page (a removal rotates the data key: `auth.restart`, by design) — what follows waits for the
-// page back on it (11-03, release101: "app.require is not a function", read mid-reload).
-await until("fy's page back after the removal's rotation", () => F.ev(async () => typeof app?.require === "function" && !!(await (await app.require("keys")).ready())).catch(() => null), 300000).catch(e => say("fy back:", e.message));
+// page back on it (11-03, release101: "app.require is not a function", read mid-reload) — AFTER it reloaded (11-06: the
+// check ran before the reload, passed on the old page, and the next step was cut by the reload).
+await until("fy's page back after the removal's rotation", () => fyNavs > 0 && F.ev(async () => typeof app?.require === "function" && !!(await (await app.require("keys")).ready())).catch(() => null), 300000).catch(e => say("fy back:", e.message));
 const sealedWith = await step("fy writes after", F.ev(async () => { const t = await (await app.require("storage")).table("pins"); await t.put("k85after", "after the removal"); const ev = []; app.on(e => /table sealing pins/.test(`${e.step} ${e.what ?? ""}`) && ev.push(e.what)); await new Promise(r => setTimeout(r, 50)); return { newest: (await (await app.require("access")).keyAt("pins", -1, {})).epoch, tail: ev.at(-1) ?? null }; }));
 const fxHolds = await step("fx: does it hold that epoch", A.ev(async e => { const k = await (await app.require("access")).keyAt("pins", e, {}); return { key: !!k.key, why: k.why ?? null }; }, sealedWith.newest), 60000).catch(e => ({ ERR: e.message }));
 say("fy sealed its write with", sealedWith, "| fx holds that epoch:", JSON.stringify(fxHolds), "| fy's tree gens:", JSON.stringify(fr?.gens));

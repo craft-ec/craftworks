@@ -372,7 +372,13 @@ export async function start(ctx) {
   // seed sealed for the devices that STAY (`k/<seq>`, the tree's generation made by the removal's key change); every
   // table the old key addressed READ, the new seed KEPT, the tables WRITTEN at their new addresses; then the page loads
   // again on the new key. A removed device keeps the old key: what it writes there nobody reads.
-  async function rotateData(seq, seed) {
+  // ONE ROTATION AT A TIME on a page (as `adoptData`): the key log's check and the removal both finish it — measured
+  // 11-06 (k85-two, every run since v457): two at once each moved the account's tables.
+  let rotating = null;
+  function rotateData(seq, seed) {
+    return (rotating ??= rotateDataNow(seq, seed).finally(() => (rotating = null)));
+  }
+  async function rotateDataNow(seq, seed) {
     const step = what => ctx.log("account keys", { what: `rotation (key log ${seq}): ${what}` });
     step("the account's tree opening");
     const tree = await (await ctx.require("members")).account();
