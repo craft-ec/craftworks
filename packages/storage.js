@@ -777,7 +777,9 @@ export async function start(ctx) {
       // delegate 11 times in 15 min). Only what this account reads for ITSELF (its directory) is noted before
       // (`beforeCreate`). Its own catalog not noting it yet, this device opens it as new — which it is. A listing that
       // did not land after the make is written again with this page's first write of it (each listing step is a
-      // no-op once it holds).
+      // no-op once it holds). THE WRITE ENDS LISTED: it resolves once its listing is written, never before — a page
+      // closed right after its first write otherwise left a table made and listed nowhere, for good (11-06, k86-mls:
+      // fx's `pins` made, the page gone 44 ms later, its catalog row never written; fy never found the row).
       const making = now.s === "absent";
       if (making && beforeCreate) await beforeCreate();
       await signed(() => {
@@ -785,10 +787,12 @@ export async function start(ctx) {
         return core.tail_prepare(id, enc.encode(key), v);
       }, "saving to");
       if (afterCreate && (making || !listedHere))
-        ctx.background(
-          `storage: listing ${app}`,
-          Promise.resolve().then(afterCreate).then(() => (listedHere = true)),
-        );
+        await Promise.resolve()
+          .then(afterCreate)
+          .then(
+            () => (listedHere = true),
+            e => ctx.failed("storage", e, `${app}: listing it: ${e?.message ?? e}`),
+          );
       // FLUSH once the tail is long: its rows into the tree, the tail emptied (in this write's turn of the queue).
       if (Core.flush_due(core.tail_pending(id))) await flush().catch(e => ctx.failed("flush failed", e, `${app}: ${e.message}`));
       t.absent = false;

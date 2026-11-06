@@ -185,13 +185,27 @@ export async function start(ctx) {
   async function putNodes(t) {
     const st = await ctx.optional("directory: ready", (await ctx.require("keys")).ready(), () => null);
     const creds = (st?.members ?? []).map(m => m.cred).filter(Boolean).sort();
-    // And into the account's DEVICES contract (a grow-only set: the union is kept) — where readers count them.
+    // And into the account's DEVICES contract (a grow-only set: the union is kept) — where readers count them; the
+    // card's mark with it (`devicesPut`).
     const me = await auth.check();
-    const put = me && creds.length ? await auth.identity.addDevices(me.didBytes, creds.map(bytes)).then(() => true, e => (ctx.failed("card", e, `the account's devices: ${e.message}`), false)) : false;
-    // Said on the card once the contract is put: what readers check before looking it up.
-    if (put && !read(t).hasDevices) await t.put("devices", "1");
+    if (me && creds.length) await devicesPut(me.didBytes, creds.map(bytes)).catch(e => ctx.failed("card", e, `the account's devices: ${e.message}`));
     if (!creds.length || JSON.stringify(creds) === JSON.stringify(read(t).nodes.slice().sort())) return;
     await t.put("nodes", JSON.stringify(creds));
+  }
+
+  // THE ONE DOOR THAT MAKES THIS ACCOUNT's DEVICES CONTRACT (`identity.addDevices`) — and its card's `devices` MARK
+  // after it, every time (FOUNDATION §2 "A LISTING NAMES WHAT IS THERE"): the mark is what every reader, page and node,
+  // reads the contract by (`devicesRead`, the node's account round); written only by `publish` — which waits on this
+  // device being placed — a device credentialed and reloaded before its card said so read its devices from a card
+  // naming none, KEYLESS for good, and its card never written (11-06, remove-control-bk: "the account's keys are not
+  // held on this device", 6 min). The card is the account's public tail under its data key: no tree place needed.
+  async function devicesPut(didB, creds) {
+    await auth.identity.addDevices(didB, creds);
+    const sp = await space.account.strict();
+    if (sp && sp.id !== glue.did_of(didB)) return; // (another account's: not this card's to mark)
+    if (!sp?.shared) throw new Error("the card's devices mark not written: this node does not hold the account's data key");
+    const t = await storage.publicTail(CARD, sp.shared);
+    if (!read(t).hasDevices) await t.put("devices", "1");
   }
 
   // A person's HANDLE, read once per page (a name to show; the id is what makes them them).
@@ -332,5 +346,5 @@ export async function start(ctx) {
     return dids.filter((_, i) => ok[i]);
   }
 
-  return { setMember, credTable, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  return { setMember, credTable, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }

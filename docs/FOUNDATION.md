@@ -135,7 +135,12 @@ t.onState(fn)
   card changes (11-06: the page read its own on every check, mark or not); another writer's public table is read by name only where its
   catalog or the open list names it. A LISTING NAMES WHAT IS THERE: everything others read by — a device's writers-bag
   entry, its catalog's row for a table, a public table's open-list entry, a person's card row — is written AFTER the
-  contract is made (`afterCreate`); only what the account reads for itself (its directory) is noted before. Its own
+  contract is made (`afterCreate`), and a write resolves only once its listing is written (a page closed right after
+  a first write left a table made and listed nowhere — 11-06, k86-mls); the card's `devices` mark is written after
+  EVERY make of the account's devices contract, through one door (`directory.devicesPut`), never only by the card's
+  publish, which waits on the device's place (11-06: a device reloaded before its card was marked read its devices
+  from a card naming none — keyless, its card never written); only what the account reads for itself (its directory)
+  is noted before. Its own
   catalog not noting it yet, the device opens it as new, which it is; a listing that did not land after the make is
   written again with the page's first write of it, and a device whose made catalog is not in the bag lists it on its
   next page (11-05, the owner's node: catalogs that noted public tables before a make that never came listed ≥15

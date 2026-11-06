@@ -131,7 +131,8 @@ export async function start(ctx) {
     await keyLog(did);
     const member = (await ctx.require("members")).deviceMember(seed);
     const cred = core.device_credential(idlogCode, did, entropy, typeof node === "string" ? bytes(node) : node, bytes(String(member)));
-    await auth.identity.addDevices(did, [cred]);
+    // (Its devices contract, and the card's mark that lists it — `directory.devicesPut`, the one door.)
+    await (await ctx.require("directory")).devicesPut(did, [cred]);
     readyShared = null;
     dispatchEvent(new CustomEvent("craftworks:devices"));
     life.transition("account", ME, fresh ? "made" : "joined", { member: String(member).slice(0, 12) });
@@ -239,7 +240,7 @@ export async function start(ctx) {
         carried.add(node);
         const cred = glue.CraftworksCore.mls_state_credential(bytes(mlsState.mlsState));
         if (cred) {
-          await auth.identity.addDevices(s.didBytes, [cred]);
+          await (await ctx.require("directory")).devicesPut(s.didBytes, [cred]);
           ctx.log("account keys", { what: "this device's credential from before the account's tree carried into its devices list" });
           const again = await devicesNow(s.didBytes);
           if (again) (d.devices = again.devices), (d.seq = again.seq), (me = d.devices.findIndex(x => x.node === node));
