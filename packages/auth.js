@@ -137,19 +137,68 @@ export async function start(ctx) {
     else if (Array.isArray(a?.accounts)) move(prior, "lists", { accounts: a.accounts });
     else move(prior, "cannot-say", { accounts: null });
   }
-  // READ ONCE a login, eight at a time (FOUNDATION: a build not answering costs its 30 s once); the walks move what it read.
-  let readOnce = null;
-  const readAll = () =>
-    (readOnce ??= (async () => {
-      const t = performance.now();
-      const kept = await keptHere();
-      const todo = [...ctx.identityPrior];
-      await Promise.all(Array.from({ length: 8 }, async () => {
-        while (todo.length) await read(todo.shift(), kept);
-      }));
-      ctx.log("earlier build", { what: `${ctx.identityPrior.length} earlier build(s) read in ${((performance.now() - t) / 1000).toFixed(1)} s` });
+  // READ ONCE a login, eight at a time (FOUNDATION: a build not answering costs its 30 s once); the walks move what it
+  // read. Each build once, whichever walk asks for it first (`reads`).
+  let keptOnce = null;
+  const reads = new Map();
+  async function readList(list, why) {
+    const t = performance.now();
+    const kept = await (keptOnce ??= keptHere());
+    const todo = list.filter(p => !reads.has(p));
+    const n = todo.length;
+    await Promise.all(Array.from({ length: 8 }, async () => {
+      while (todo.length) {
+        const prior = todo.shift();
+        if (!reads.has(prior)) reads.set(prior, read(prior, kept));
+        await reads.get(prior);
+      }
+    }));
+    await Promise.all(list.map(p => reads.get(p)));
+    if (n) ctx.log("earlier build", { what: `${n} earlier build(s) read in ${((performance.now() - t) / 1000).toFixed(1)} s (${why})` });
+    return kept;
+  }
+  const readAll = why => readList(ctx.identityPrior, why);
+  // WHICH BUILD HOLDS EACH ACCOUNT, as this device last saw it (FOUNDATION "Earlier builds on a node", B7): DID → the
+  // build's key, written when a login's retirement walk ENDS with its member here (every earlier build holding it
+  // retired by then). This page's store (the login's own: `localStorage`, beside the account it chose last).
+  // 11-05, measured (v457, the owner's first login after a release): 200 earlier builds asked for their accounts, one
+  // delegate request each, 44.8 s — one held the member; PIN→logged in 84 s.
+  const HELD = "craftworks.auth.held";
+  const heldRecord = () => {
+    try {
+      const v = JSON.parse(localStorage.getItem(HELD) ?? "null");
+      return v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length ? v : null;
+    } catch {
+      return null;
+    }
+  };
+  const recordHeld = did => {
+    try {
+      localStorage.setItem(HELD, JSON.stringify({ ...(heldRecord() ?? {}), [did]: id.buildKey() }));
+    } catch {}
+  };
+  // THE BUILDS A LOGIN READS: with the record, each account's recorded build and the builds NEWER than it (another
+  // browser on this node may have moved the member on since — the newest build listing it wins, as the list says);
+  // never one older (every one of those held it before and was retired by the login that wrote the record). Every
+  // build only with no record, a record naming a build this release does not list, or a recorded account none of
+  // those builds lists — and said so.
+  let scopeOnce = null;
+  const readScope = () =>
+    (scopeOnce ??= (async () => {
+      const rec = heldRecord();
+      if (!rec) return readAll("no record of the build holding an account here: every build");
+      const here = id.buildKey();
+      const idx = Object.values(rec).filter(k => k !== here).map(k => ctx.identityPrior.findIndex(p => keyOf(p) === k));
+      if (idx.some(i => i < 0)) return readAll("the record names a build this release does not list: every build");
+      const scope = idx.length ? ctx.identityPrior.slice(0, Math.max(...idx) + 1) : [];
+      const kept = await readList(scope, `the record names the build holding ${Object.keys(rec).length} account(s): it and the builds newer than it`);
+      const listed = new Set(scope.flatMap(p => accountsAt(p) ?? []));
+      if (Object.values(rec).includes(here)) for (const did of (await ctx.optional("auth: accounts", id.accounts(), () => null))?.accounts ?? []) listed.add(did);
+      const lost = Object.keys(rec).filter(did => !listed.has(did));
+      if (lost.length) return readAll(`${lost.length} recorded account(s) not listed by the build the record names: every build`);
+      ctx.log("earlier build", { what: `the record named the build holding each account: ${scope.length} earlier build(s) read of ${ctx.identityPrior.length}` });
       return kept;
-    })().catch(e => ((readOnce = null), Promise.reject(e))));
+    })().catch(e => ((scopeOnce = null), Promise.reject(e))));
   // The builds THIS login marked in use (B3 holds another login's marks, never its own).
   const markedHere = new Set();
   // A BUILD READY TO BE ASKED WITH THE PIN for `did` (null: an account the login could not name) — as the machine
@@ -224,7 +273,7 @@ export async function start(ctx) {
     const from = movedFrom ? ctx.identityPrior.indexOf(movedFrom) : -1;
     // (The account KNOWN: a build that lists its accounts and not this one is never asked — no PIN, no try; one that
     // cannot list them, from before the question, is walked as before.)
-    await readAll();
+    await readScope();
     for (const prior of from > 0 ? ctx.identityPrior.slice(from) : ctx.identityPrior) {
       const r = await one(prior);
       if (r.silent) silent.push(prior);
@@ -243,6 +292,11 @@ export async function start(ctx) {
     // Keys gathered: what reads with them is read again.
     dispatchEvent(new CustomEvent("craftworks:keys"));
     ctx.log("earlier build", { what: `the retirement walk ends after ${((performance.now() - t0) / 1000).toFixed(1)} s` });
+    // THE RECORD (B7): the member is here and every earlier build holding it retired — the next login after a release
+    // reads this build and the ones newer than it, not every build. A build still silent: not written (the next login
+    // walks as before, so the one left is retired then).
+    if (did && !silent.length) recordHeld(did);
+    else if (did) ctx.log("earlier build", { what: `the build holding the account not recorded: ${silent.length} earlier build(s) still silent` });
     await sweep();
   }
   // THE SWEEP (FOUNDATION B2–B5): every earlier build the machine lets go, unregistered — its accounts (or "cannot
@@ -263,7 +317,7 @@ export async function start(ctx) {
     const t = performance.now();
     const archive = await id.archived();
     const busy = new Set(((await ctx.optional("auth: in use", id.inUse(), () => null))?.inUse ?? []).filter(p => !markedHere.has(p)));
-    await readAll();
+    await readScope();
     const todo = ctx.identityPrior.filter(p => life.MACHINES.build.events.sweep.from.includes(at(p).s));
     let gone = 0;
     const one = async prior => {
@@ -284,11 +338,14 @@ export async function start(ctx) {
   // goes only to the build that holds the account chosen (10-30, measured on fy: one login asked ~30 earlier builds
   // with its PIN; each holding another account counted a wrong try, most were locked). A build from before the
   // question lists nothing: its accounts are reached by "another account" (the PIN asked of each, as before).
-  async function accounts() {
+  // (`every`: every build read — "another account" picked on a list the record scoped (B7): an account on this node
+  // never logged in from this device is listed then, so its PIN goes to its own build — B1 refuses it every other way.)
+  async function accounts({ every = false } = {}) {
     const out = new Map();
     for (const did of (await ctx.optional("auth: accounts", id.accounts(), () => null))?.accounts ?? []) out.set(did, null);
     // (Each build read into the machine: its own list, or the one kept here when it was unregistered — B2.)
-    await readAll();
+    await readScope();
+    if (every) await readAll("another account asked for: every build");
     for (const prior of ctx.identityPrior) for (const did of accountsAt(prior) ?? []) if (!out.has(did)) out.set(did, prior);
     return [...out].map(([did, prior]) => ({ did, prior }));
   }
@@ -329,7 +386,7 @@ export async function start(ctx) {
     }
     const r = await id.unlock(pin);
     if (!r.wrongPin) return r;
-    await readAll();
+    await readAll("an account no build was named for (the find walk): every build");
     // Newest first, each once; the SILENT ones asked again, 10 s apart, for a minute — a slow node compiles a build in
     // about that (10-12: every earlier build of the owner's node was passed over at once, and the login went to the
     // recovery words — a new member without the account's keys).

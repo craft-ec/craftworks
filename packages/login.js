@@ -187,10 +187,24 @@ export async function start(ctx) {
           l.append(i, ` ${text}`);
           return l;
         };
-        const named = list.map(a => choice(a.did, directory?.shown?.(a.did) || `${a.did.slice(12, 20)}…`, false));
-        named.push(choice("", "Another account (from an earlier version)", false));
-        (named.find(l => l.querySelector("input").value === last) ?? named[0]).querySelector("input").checked = true;
-        device.querySelector(".accounts").replaceChildren(...named);
+        const draw = (list, on) => {
+          const named = list.map(a => choice(a.did, directory?.shown?.(a.did) || `${a.did.slice(12, 20)}…`, false));
+          named.push(choice("", "Another account (from an earlier version)", false));
+          (named.find(l => l.querySelector("input").value === on) ?? named[0]).querySelector("input").checked = true;
+          device.querySelector(".accounts").replaceChildren(...named);
+        };
+        draw(list, last);
+        // "ANOTHER ACCOUNT" picked: every build read (the list above may be only the builds this device's record names —
+        // `auth.accounts`), and the accounts it adds drawn before it.
+        let every = false;
+        device.querySelector(".accounts").addEventListener("change", () => {
+          if (every || picked() !== "") return;
+          every = true;
+          ctx.background("login: every account", (async () => {
+            const all = await ctx.optional("login: auth.accounts", auth.accounts({ every: true }), () => list);
+            if (all.length > list.length && picked() === "") draw(all, "");
+          })());
+        });
       })());
       on(device, async () => {
         const did = picked();

@@ -225,6 +225,9 @@ export async function start(ctx) {
       counts.clear();
       return top;
     },
+    // THIS build's key (the delegate's, as `identity_prior` names an earlier one before its `:`): where a member logged
+    // in here is held (`auth`'s record of the build holding each account).
+    buildKey: () => core.identity_key(),
     accountOf,
     readKeyLog,
     // The id (hex) of an account's key log: what the door follows until it appears (`node.onContract`).

@@ -223,6 +223,12 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   builds that cannot say: their code answers nothing else; once moved, the account is listed by the current build. It
   asks the builds still on the node FIRST and registers one again only after (the build an account last used is the
   one still registered — 10-31, gate93-2: 35 registered again and asked before the account's own).
+- **B7** a login READS only the build this device RECORDED holding each account and the builds newer than it (the
+  record: the login page's store, `craftworks.auth.held`, DID → build key, written by `auth` when a retirement walk ends
+  with no build silent — every older build holding the member retired by then). Every build is read only with no
+  record, a record naming a build the release does not list, a recorded account none of those builds lists, the find
+  walk, or "another account" asked for on the list — each said in the log (11-05, v457, the owner's first login after
+  a release: 200 builds asked for their accounts, 44.8 s, one held the member; PIN→logged in 84 s).
 
 **Events** (the walk's answers and its acts; `—` impossible, `·` nothing):
 
