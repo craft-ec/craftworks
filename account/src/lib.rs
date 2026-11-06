@@ -437,13 +437,20 @@ pub fn members(did: &[u8; 32], log: &Log, creds: &[Vec<u8>], removals: &[([u8; 3
 /// that key yet), its CARD's credentials by the members rule (`members`, no removals: a credential on an older key
 /// counts for nothing either way). (10-16: the page returned none where the node fell back to the card.)
 pub fn devices(did: &[u8; 32], log: &Log, contract: Option<&[Vec<u8>]>, card: &[Vec<u8>]) -> Vec<[u8; 32]> {
-    if let Some(all) = contract {
-        let now: Vec<[u8; 32]> = craftworks_devices_contract::current(did, log, all).into_iter().map(|(n, _)| n).collect();
-        if !now.is_empty() {
-            return now;
-        }
+    match device_creds(did, log, contract, card) {
+        (all, true) => craftworks_devices_contract::current(did, log, all).into_iter().map(|(n, _)| n).collect(),
+        (card, false) => members(did, log, card, &[]),
     }
-    members(did, log, card, &[])
+}
+/// THE CREDENTIALS the one resolution (`devices`) takes an account's devices from — its devices contract's where it
+/// holds any on the key log's current key (`true`), else its card's (`false`). The account's tree on the node reads its
+/// members from these (`device_members`): a card with no `devices` mark names its devices itself, and no devices contract
+/// is asked for (FOUNDATION §2 "NO READ IN CASE").
+pub fn device_creds<'a>(did: &[u8; 32], log: &Log, contract: Option<&'a [Vec<u8>]>, card: &'a [Vec<u8>]) -> (&'a [Vec<u8>], bool) {
+    match contract {
+        Some(all) if !craftworks_devices_contract::current(did, log, all).is_empty() => (all, true),
+        _ => (card, false),
+    }
 }
 
 /// THE ACCOUNT TREE's MEMBERS (K8.5): the group key each of its devices' credentials names (the field MLS's signing key

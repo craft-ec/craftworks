@@ -100,8 +100,9 @@ pub struct Reading {
     /// after its kick, built on it, and the newcomer, reading it only to its cap, waited on it for good).
     #[serde(default)]
     departed_caps: BTreeMap<[u8; 32], BTreeMap<String, u64>>,
-    /// MEMBERS whose devices are still being read: `(did, their key log's state once got, the contract waited on)`.
-    resolving: Vec<([u8; 32], Option<Vec<u8>>, [u8; 32], Option<(Vec<Vec<u8>>, bool, bool)>)>,
+    /// MEMBERS whose devices are still being read: `(did, their key log's state once got, the contract waited on, their
+    /// card's word once read — its credentials, read, marked, its state's hash)`.
+    resolving: Vec<([u8; 32], Option<Vec<u8>>, [u8; 32], Option<(Vec<Vec<u8>>, bool, bool, [u8; 32])>)>,
     /// Each writer's DID (a device of a member, or a roster writer given): whose acts are whose.
     pub writer_dids: Vec<([u8; 32], String)>,
     /// Each member's BEEKEM MEMBER from their card (`beekem`: its credential checked against their key log's data key):
@@ -150,11 +151,31 @@ pub struct Reading {
     /// upkeep (`absent_of` / `keep_absent`); a listing that changes asks again.
     #[serde(default)]
     pub absent: Vec<([u8; 32], [u8; 32])>,
+    /// …and a member's DEVICES contract its card's `devices` mark lists, answered NOT THERE: `(DID, contract id, the
+    /// card's state's hash)` — the same record, kept by upkeep under the ACCOUNT (`upkeep::decide_absent`), so every
+    /// space reading that member and the node's own account round ask it once per card state, never each round.
+    #[serde(default)]
+    pub devices_absent: Vec<([u8; 32], [u8; 32], [u8; 32])>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
-fn listing_hash(state: Option<&[u8]>) -> [u8; 32] {
+pub(crate) fn listing_hash(state: Option<&[u8]>) -> [u8; 32] {
     *blake3::hash(state.unwrap_or_default()).as_bytes()
+}
+
+/// A CARD's word on its account's devices (the page's `directory.card` too): the device credentials it names
+/// (`nodes`), and whether it says the account HAS a devices contract (`devices` = "1", written once that is put) —
+/// only then is the contract read (`account::devices_step`).
+pub(crate) fn card_devices(rows: &BTreeMap<Vec<u8>, Vec<u8>>) -> (Vec<Vec<u8>>, bool) {
+    let marked = rows.get(b"devices".as_slice()).is_some_and(|v| v.as_slice() == b"1");
+    let creds = rows
+        .get(b"nodes".as_slice())
+        .and_then(|v| serde_json::from_slice::<Vec<String>>(v).ok())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|h| (0..h.len() / 2).map(|i| u8::from_str_radix(h.get(2 * i..2 * i + 2)?, 16).ok()).collect())
+        .collect();
+    (creds, marked)
 }
 
 
@@ -269,6 +290,7 @@ impl Reading {
             cards_only: false,
             card_trees: Vec::new(),
             absent: Vec::new(),
+            devices_absent: Vec::new(),
         };
         (r, vec![Io::Get { id: bag, subscribe: true }])
     }
@@ -288,6 +310,11 @@ impl Reading {
             io.push(Io::Get { id: r.bag.expect("set"), subscribe: r.follow });
         }
         (r, io)
+    }
+
+    /// The members whose devices are still being read (their decided-absent devices contracts: `devices_absent`).
+    pub fn resolving_dids(&self) -> Vec<[u8; 32]> {
+        self.resolving.iter().map(|r| r.0).collect()
     }
 
     /// THE CARDS OF `dids` read on top of this read (its tables kept): each one's key log, then its card — its BeeKEM
@@ -377,7 +404,7 @@ impl Reading {
                     }
                     _ => None,
                 };
-                let marked = rows.as_ref().and_then(|r| r.get(b"devices".as_slice())).is_some_and(|v| v.as_slice() == b"1");
+                let (creds, marked) = rows.as_ref().map(card_devices).unwrap_or_default();
                 // (Its INBOX key: where a history answer to it is sealed — FOUNDATION (f).)
                 if let Some(k) = rows.as_ref().and_then(|r| r.get(b"inbox".as_slice())).and_then(unhex32) {
                     self.inbox_keys.retain(|(d, _)| *d != name);
@@ -410,22 +437,29 @@ impl Reading {
                     return self.members_done(c);
                 }
                 let card_read = rows.is_some();
-                let creds: Vec<Vec<u8>> = rows
-                    .and_then(|r| r.get(b"nodes".as_slice()).cloned())
-                    .and_then(|v| serde_json::from_slice::<Vec<String>>(&v).ok())
-                    .unwrap_or_default()
-                    .iter()
-                    .filter_map(|h| (0..h.len() / 2).map(|i| u8::from_str_radix(h.get(2 * i..2 * i + 2)?, 16).ok()).collect())
-                    .collect();
                 // THE ONE STEP (`account::devices_step`, the page's too): their devices contract asked when it must be.
                 let step = craftworks_account::devices_step(&did, Some(&log), card_read.then_some((creds.as_slice(), marked)), None);
                 if step == craftworks_account::DevicesStep::ReadDevices {
-                    self.resolving[at] = (did, Some(log_state), dev, Some((creds, card_read, marked)));
-                    return vec![Io::Get { id: dev, subscribe: self.follow }];
+                    // (Listed by the card, and DECIDED ABSENT under this card's state before: not asked again — the
+                    // step taken as asked, not there.)
+                    let listing = listing_hash(state.as_deref());
+                    if self.devices_absent.contains(&(did, dev, listing)) {
+                        craftworks_account::devices_step(&did, Some(&log), Some((creds.as_slice(), marked)), Some(None))
+                    } else {
+                        self.resolving[at] = (did, Some(log_state), dev, Some((creds, card_read, marked, listing)));
+                        return vec![Io::Get { id: dev, subscribe: self.follow }];
+                    }
+                } else {
+                    step
                 }
-                step
             }
-            Some((creds, card_read, marked)) => craftworks_account::devices_step(&did, Some(&log), card_read.then_some((creds.as_slice(), marked)), Some(state.as_deref().and_then(craftworks_devices_contract::decode).as_deref())),
+            Some((creds, card_read, marked, listing)) => {
+                // (Listed, NOT THERE: decided absent under the card's state — `upkeep` keeps it under the account.)
+                if state.is_none() && !self.devices_absent.contains(&(did, dev, listing)) {
+                    self.devices_absent.push((did, dev, listing));
+                }
+                craftworks_account::devices_step(&did, Some(&log), card_read.then_some((creds.as_slice(), marked)), Some(state.as_deref().and_then(craftworks_devices_contract::decode).as_deref()))
+            }
         };
         let craftworks_account::DevicesStep::Done { devices: found, unread } = found else { return Vec::new() };
         self.devices_unread.extend(unread.map(|u| format!("{name}: {u}")));

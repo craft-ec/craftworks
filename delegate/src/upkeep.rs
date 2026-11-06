@@ -362,6 +362,21 @@ fn keep_absent<H: Host>(h: &mut H, space: &[u8; 32], absent: &[([u8; 32], [u8; 3
     let from = absent.len().saturating_sub(ABSENT_KEPT);
     let _ = h.set_secret(&[ABSENT, &space[..]].concat(), &bincode::serialize(&absent[from..]).unwrap_or_default());
 }
+/// The same record for a contract an ACCOUNT lists for itself (its card's `devices` mark → its devices contract,
+/// `account_round`): kept under the account's DID in place of a space's id. `listing`: the state's hash of what lists it
+/// (`table::listing_hash`). Decided absent: not asked again while that listing is unchanged.
+pub(crate) fn decided_absent<H: Host>(h: &H, scope: &[u8; 32], id: &[u8; 32], listing: &[u8; 32]) -> bool {
+    absent_of(h, scope).contains(&(*id, *listing))
+}
+pub(crate) fn decide_absent<H: Host>(h: &mut H, scope: &[u8; 32], id: &[u8; 32], listing: &[u8; 32]) {
+    let mut absent = absent_of(h, scope);
+    if !absent.contains(&(*id, *listing)) {
+        // (One entry per contract: the listing it was decided under replaced.)
+        absent.retain(|(x, _)| x != id);
+        absent.push((*id, *listing));
+        keep_absent(h, scope, &absent);
+    }
+}
 /// A space's read of its members' tables (`Reading::of_members`), what it found absent before remembered.
 pub(crate) fn members_read<H: Host>(h: &H, member: &[u8; 32], c: &crate::table::Codes, space: [u8; 32], epochs: std::collections::BTreeMap<u64, [u8; 32]>, dids: &[[u8; 32]], tables: &[&str]) -> (Reading, Vec<Io>) {
     let (mut reading, mut io) = Reading::of_members(c, space, epochs, dids, tables);
@@ -375,6 +390,8 @@ pub(crate) fn members_read<H: Host>(h: &H, member: &[u8; 32], c: &crate::table::
         }
     }
     reading.absent = absent_of(h, &space);
+    // (Each member's devices contract decided absent, kept under the ACCOUNT — `decide_absent`.)
+    reading.devices_absent = dids.iter().flat_map(|d| absent_of(h, d).into_iter().map(move |(id, l)| (*d, id, l))).collect();
     // (The generation written with: the identity's writing mark — never the newest one held.)
     reading.writing = identity::latest_epoch(h, member, space);
     (reading, io)
@@ -382,11 +399,18 @@ pub(crate) fn members_read<H: Host>(h: &H, member: &[u8; 32], c: &crate::table::
 /// An answer to a read (`Reading::got`); what it found absent kept.
 pub(crate) fn read_got<H: Host>(h: &mut H, reading: &mut Reading, space: &[u8; 32], c: &crate::table::Codes, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
     let n = reading.absent.len();
+    // (The members' devices decided absent AS KEPT NOW — another round, the account's own or another space's, may have
+    // decided one since this read began.)
+    reading.devices_absent = reading.resolving_dids().iter().flat_map(|d| absent_of(h, d).into_iter().map(move |(id, l)| (*d, id, l))).collect();
+    let d = reading.devices_absent.len();
     let io = reading.got(c, id, state);
     // (A LISTED tail answered NOT THERE is DECIDED ABSENT at once — a listing names only what is made, §2 R5 — and
     // asked again only when what lists it changes: one GET per listing state.)
     if reading.absent.len() != n {
         keep_absent(h, space, &reading.absent);
+    }
+    for (did, dev, listing) in reading.devices_absent[d..].to_vec() {
+        decide_absent(h, &did, &dev, &listing);
     }
     io
 }

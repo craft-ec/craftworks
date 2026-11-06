@@ -123,7 +123,12 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
             return None;
         }
         crate::door::loud(true);
-        let taken = crate::door::take_answered(c);
+        let mut taken = crate::door::take_answered(c);
+        // (Its NOT THERE answers FIRST: a listed contract not there is DECIDED ABSENT by the round that asked before any
+        // other round of the batch steps on — one that reaches the same listing next asks nothing. Before, a space's read
+        // answered a member's card in the same batch asked their marked devices contract again, the door's entry gone
+        // with the first answer: two 60 s not-founds for one decision, 11-06.)
+        taken.sort_by_key(|r| matches!(r, Reply::Got { state: Some(_), .. }));
         let n = taken.len();
         let mut io = Vec::new();
         for r in taken {

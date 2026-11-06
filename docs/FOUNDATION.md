@@ -138,7 +138,10 @@ t.onState(fn)
   next page (11-05, the owner's node: catalogs that noted public tables before a make that never came listed ≥15
   `pub-` tables nobody made). A listed contract the node answered NOT THERE ONCE is DECIDED ABSENT: the node's upkeep
   keeps it (`Reading::absent`, with the state of what listed it) and asks again only when that listing changes — one
-  GET per listing state, never a retry. Each GET of a contract nobody made is a 60 s not-found on the
+  GET per listing state, never a retry. An account's DEVICES contract its card marks is kept the same way under the
+  ACCOUNT (`upkeep::decide_absent`), so its own tree round (`account_round`, which reads its card first) and every
+  space reading that member ask it once per card state; and a batch of answers hands its NOT THERE answers to the
+  rounds first, so the decision is made before another round of the batch reaches the same listing (11-06). Each GET of a contract nobody made is a 60 s not-found on the
   node; the identity delegate PARKS on its own GETs, and every request to it — a loading page's first — queues
   behind them (10-25, owner's node: registering waited 99.5 s behind upkeep's reads of absent feeds and an absent
   devices contract, then ran in 3 ms; its minute wake-up skipped 23–25 times an hour).
@@ -719,8 +722,13 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    no feed — the owner's own operations waited on it everywhere and Ivvor was never placed — while the owner's saved
    tree held it. fx: a root row emptied is written again in 15 s; B then placed and reading.)
    A PUBLIC TABLE IS READ BY ITS NAME (10-23): a space's `pub-…` tables (key operations, public acts, the public board)
-   are in the clear and judged by what they hold — every writer's read by its name, never only where its sealed catalog
-   or the open writers list names it (11-01: reading only where the open list named it left newcomers unplaced). Found through a catalog sealed with its writer's newest generation, the operation
+   are in the clear and judged by what they hold — read by its name where the space's OPEN writers list names it
+   (`listPublic`, written once the table is made, §2 "a listing names what is there"; a writer's page names its own
+   older ones as it opens them), or where its writer's catalog lists it — never for every writer the bag lists (11-06:
+   the 11-01 read of every writer's public tables by name, named or not, asked the ones nobody made — §2 NO READ "IN
+   CASE"). A writer NOT NAMED YET is opened when the list names it, from the bag AS PUSHED (`storage` `bagNow`; a push
+   never answered from a fresh read begun before it) — 11-01, k90: the open-list rule then missed while its list read
+   lagged and left newcomers unplaced. Found through a catalog sealed with its writer's newest generation, the operation
    giving that generation could never be read (Craftworks: three of the owner's own operations waited for ever on a
    predecessor in its other device's feed, which no catalog the page opened and no open-list entry named). Read by
    name FIRST, never after the writer's catalog answers (10-24: Wren's page waited on Ivvor's catalog, sealed with a key

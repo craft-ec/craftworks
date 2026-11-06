@@ -116,6 +116,26 @@ impl Gate {
             let member = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
             let cred = identity::credential(&p.did, &member, &p.mls_pub, &craftworks_account::owner_seed(&p.entropy).unwrap());
             p.publish_member(&mut net, &[cred]);
+            // THE ACCOUNT's TREE kept here too (`account_round`): this device's member (its seed: the one its card's
+            // credential names), and the account's channel as its pages wrote it (the root, its signed leaf). Its card
+            // carries NO `devices` mark and no devices contract was made: the round reads its devices from the card.
+            let dev_seed = identity::space_member_seed(&p.data);
+            h.set_secret(&[b"identity_device/".as_slice(), &member[..]].concat(), &dev_seed);
+            assert_eq!(identity::upkeep_device_seed(&h, &member), Some(dev_seed), "this device's member kept");
+            let bee = groups::Account::of(&dev_seed);
+            let (_, root) = groups::Group::create(&p.did, bee.clone()).unwrap();
+            let chn = crate::account_round::channel_name(&p.did);
+            let mut ch = data::Open::new(TAIL, &SigningKey::from_bytes(&p.data).verifying_key().to_bytes(), &chn);
+            ch.set_table_key(identity::table_key(&identity::upkeep_names(&h, &member).unwrap_or(p.data), &chn, 0));
+            let (l, s) = bee.signed_leaf();
+            let rows = vec![
+                (format!("o/{}", craftworks_rules::members::keyop_key(&root)).into_bytes(), hex(&root).into_bytes()),
+                (format!("d/{}", hex(&bee.id.0.to_bytes())).into_bytes(), json!({ "leaf": hex(&l), "sig": hex(&s) }).to_string().into_bytes()),
+            ];
+            let (cs, chh) = ch.prepare_rows(&rows).unwrap();
+            let cp = craftec_register_contract::wire::Params::parse(&ch.params).unwrap();
+            ch.commit(SigningKey::from_bytes(&p.data).sign(&cp.signed_message(false, cs, &chh)).to_bytes()).unwrap();
+            net.seed_tail(&ch);
             let me_key = SigningKey::from_bytes(&seed);
             let mut spaces = Vec::new();
             let mut mandates = Vec::new();
@@ -236,7 +256,10 @@ impl Gate {
     /// something maybe never made — allowed only for a contract a listing the node read names, and then DECIDED ABSENT
     /// under that listing (`upkeep::absent_of`: not asked again until it moves). The ones that are not (short hex).
     fn unlisted(&self) -> Vec<String> {
-        let mut un: Vec<String> = self.not_there.iter().filter(|id| !self.accts.iter().flat_map(|a| a.spaces.iter()).any(|s| upkeep::absent_of(&self.h.m, &s.id).iter().any(|(x, _)| x == *id))).map(|id| hex(&id[..6])).collect();
+        // (Kept per space — a catalog's, the bag's, the open list's tails — and per ACCOUNT, under its DID: its devices
+        // contract, listed by its card's `devices` mark.)
+        let scopes: Vec<[u8; 32]> = self.accts.iter().flat_map(|a| a.spaces.iter().map(|s| s.id).chain([a.p.did])).collect();
+        let mut un: Vec<String> = self.not_there.iter().filter(|id| !scopes.iter().any(|s| upkeep::absent_of(&self.h.m, s).iter().any(|(x, _)| x == *id))).map(|id| hex(&id[..6])).collect();
         un.sort();
         un.dedup();
         un
@@ -263,6 +286,9 @@ fn costs(n: usize) -> (BTreeMap<String, usize>, Vec<(&'static str, BTreeMap<Stri
     // (Lived in: every account's every space ran here — its inputs kept, its files read.)
     let unrun: Vec<String> = g.accts.iter().enumerate().flat_map(|(i, a)| a.spaces.iter().enumerate().filter(|(_, s)| upkeep::inputs_of(&g.h.m, &a.member, &s.id).is_empty()).map(move |(k, _)| format!("{i}.{k}")).collect::<Vec<_>>()).collect();
     assert!(unrun.is_empty(), "spaces whose round never ran after settling: {unrun:?}");
+    // (…and every account's TREE round: its devices read from its card, unmarked — never a devices contract asked.)
+    let untreed: Vec<usize> = g.accts.iter().enumerate().filter(|(_, a)| identity::account_writing_epoch(&g.h.m, &a.member).is_none()).map(|(i, _)| i).collect();
+    assert!(untreed.is_empty(), "accounts whose tree round never kept a generation: {untreed:?}");
     // (1) IDLE: K wake-ups, nothing changed.
     g.h.writes.clear();
     let before = g.passes().len();
@@ -390,5 +416,46 @@ fn a_listed_absent_contract_costs_one_get_per_listing_state() {
     g.net.seed_tail(&board.o);
     let again = list(&mut g, "pub-board");
     assert_eq!(again, first, "its listing changed: asked again, exactly once");
+    assert!(g.unlisted().is_empty(), "every NOT THERE was listed, and decided absent: {:?}", g.unlisted());
+}
+
+/// THE ACCOUNT's DEVICES CONTRACT IS READ ONLY WHERE ITS CARD's `devices` MARK LISTS IT (FOUNDATION §2 "NO READ IN
+/// CASE", `account::devices_step`): settled, no account's devices contract was asked (every card here is unmarked — on
+/// 4abc5ed's round each was asked at every run, a NOT THERE that `unlisted` names). Then one account's card MARKS it, the
+/// contract not there: asked ONCE, decided absent under that card's state, never again over 30 wake-ups. CONTROL: the
+/// card changes again (still marked) — asked again, once.
+#[test]
+fn cost_gate_the_accounts_devices_are_read_only_where_its_card_marks_them() {
+    let mut g = Gate::new(3);
+    g.settle();
+    let dev = |g: &Gate, i: usize| upkeep::id_of(&contract_keys::code_hash(DEVICES), &craftworks_devices_contract::params(&g.accts[i].p.did, &contract_keys::code_hash(IDLOG)));
+    let asks = |g: &Gate, from: usize, i: usize| g.not_there[from..].iter().filter(|x| **x == dev(g, i)).count();
+    assert_eq!((0..3).map(|i| asks(&g, 0, i)).sum::<usize>(), 0, "unmarked cards: no devices contract asked for");
+    assert!(g.unlisted().is_empty(), "every NOT THERE listed: {:?}", g.unlisted());
+    let mark = |g: &mut Gate, extra: &str| {
+        let from = g.not_there.len();
+        let extra = extra.to_string();
+        g.event(move |g| {
+            let a = &g.accts[1];
+            let key = SigningKey::from_bytes(&a.p.data);
+            let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
+            o.public = true;
+            let cred = identity::credential(&a.p.did, &a.member, &a.p.mls_pub, &craftworks_account::owner_seed(&a.p.entropy).unwrap());
+            let rows = vec![(b"nodes".to_vec(), serde_json::to_vec(&[hex(&cred)]).unwrap()), (b"devices".to_vec(), b"1".to_vec()), (b"handle".to_vec(), extra.into_bytes())];
+            let (seq, hh) = o.prepare_rows(&rows).unwrap();
+            let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+            o.commit(key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+            g.net.seed_tail(&o);
+        });
+        for _ in 0..30 {
+            g.wake();
+        }
+        from
+    };
+    let from = mark(&mut g, "ann");
+    assert_eq!(asks(&g, from, 1), 1, "marked, not there: asked ONCE over the event and 30 wake-ups after");
+    assert!(upkeep::absent_of(&g.h.m, &g.accts[1].p.did).iter().any(|(x, _)| *x == dev(&g, 1)), "decided absent, under the account");
+    let from = mark(&mut g, "bea");
+    assert_eq!(asks(&g, from, 1), 1, "control: the card changed — asked again, exactly once");
     assert!(g.unlisted().is_empty(), "every NOT THERE was listed, and decided absent: {:?}", g.unlisted());
 }

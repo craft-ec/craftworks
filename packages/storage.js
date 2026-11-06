@@ -1349,6 +1349,9 @@ export async function start(ctx) {
     const fns = [fn];
     bagPolls.set(sp.id, fns);
     ctx.background("storage: bag follow", ctx.require("index").then(index => index.watchSpace(sp, "writers", async () => {
+      // (A PUSH: the bag moved — read from the copy it brought, never a fresh read begun before it and shared for a few
+      // seconds, which can answer the list as it stood and leave a writer the push named unopened.)
+      freshAt.delete(sp.id);
       const b = await ctx.optional("storage: scope.bag", scope.bag(true), () => null);
       if (b) for (const f of fns) f(b.set, b);
     })));
@@ -1418,6 +1421,10 @@ export async function start(ctx) {
       // arrives without a reload.
       const opened = new Set();
       const notOpened = new Map(); // writer → its open (a public table): asked again as the open writers list changes
+      // THE OPEN WRITERS LIST as last pushed (the bag followed: `pollBag` hands each change here) — what names a writer's
+      // public table to a reader that cannot read their catalog.
+      let bagNow = bag;
+      const namedOpen = o => !!bagNow?.pub?.has(`${o}|${name}`);
       // WRITERS STILL OPENING (a writer the list named after the table opened, its feed being read): the table's state
       // is unknown meanwhile (10-24, fx: a newcomer's read, A just named, A's feed not opened yet — "no posts").
       let writersOpening = 0;
@@ -1430,30 +1437,42 @@ export async function start(ctx) {
         }
       };
       const gatherOne = async o => {
-        // A PUBLIC table is read by its NAME first — never only after the writer's catalog answers (10-24, live: Wren's
-        // page waited on Ivvor's catalog, sealed with a key it lacks, and never opened Ivvor's key operations in Ivvor's
-        // New Space — a feed on the network; no tree read, the space unreadable). (Restored 11-01: reading only where
-        // the open writers list named it left newcomers unplaced, k90 — release100.)
-        if (opts.public && sp.kind !== "account" && !opened.has(o)) return void (opened.add(o), take(await theirs(o, null)));
+        // A PUBLIC table is read by its NAME where the space's OPEN writers list names it (`listPublic`, written once it
+        // is made — §2 "a listing names what is there") — FIRST, never only after the writer's catalog answers (10-24,
+        // live: Wren's page waited on Ivvor's catalog, sealed with a key it lacks, and never opened Ivvor's key
+        // operations) — or where its writer's catalog lists it. Never one neither names (§2 NO READ "IN CASE": 11-01's
+        // read of every bag writer's public tables by name asked the tables nobody made, each a 60 s not-found). NOT
+        // NAMED YET (the list read before the writer's listing landed): opened as the list names it, from the bag AS
+        // PUSHED (`bagNow`, `pollBag`) — never a copy read before the push (11-01, k90: the open-list rule then missed
+        // while its list read lagged, and newcomers were left unplaced).
+        const pub = opts.public && sp.kind !== "account";
+        const byName = async () => {
+          if (!pub || opened.has(o) || !namedOpen(o)) return;
+          opened.add(o);
+          ctx.log("feed opened", { what: `${name}: ${String(o).slice(0, 8)}'s feed (the open writers list names it)` });
+          take(await theirs(o, null));
+        };
+        // (Tried again as the open writers list changes — whatever its catalog: a newcomer cannot read one sealed with
+        // keys it does not hold yet.)
+        if (pub) notOpened.set(o, byName);
+        await byName();
+        if (opened.has(o)) return;
         const c = await ctx.optional("storage: scope.catalogOf", scope.catalogOf(o), () => null);
         if (!c) return;
         await c.answer();
         const open = async () => {
-          // Listed in its catalog — or, a PUBLIC table, named in the space's open writers list (`listPublic`: what a
-          // reader whose catalog read is sealed to it reads by; fx 10-17, a newcomer read 0 feeds of `pub-keyops`).
-          if (opened.has(o) || !(lists(c, name) || (opts.public && sp.kind !== "account"))) return;
+          // Listed in its catalog — else, a PUBLIC table, named in the open writers list.
+          if (opened.has(o)) return;
+          if (!lists(c, name)) return byName();
           opened.add(o);
           ctx.log("feed opened", { what: `${name}: ${String(o).slice(0, 8)}'s feed (its catalog lists it)` });
           take(await theirs(o, true, c));
         };
         c.onChange(() => ctx.background("storage: open", open()));
-        // (A PUBLIC table not opened yet: tried again when the open writers list changes — it may name it later.)
-        if (opts.public) notOpened.set(o, open);
+        if (pub) notOpened.set(o, open);
         if (c.absent) {
-          // Listed, not there yet (being made as it was listed): asked again until it is. (A PUBLIC table is read by its
-          // name all the same — its writer's catalog missing or evicted, 10-23: Ivvor's key operations in Craftworks, on
-          // every node, were opened by no page.)
-          if (opts.public && sp.kind !== "account") await open();
+          // Listed, not there yet (being made as it was listed): asked again until it is. (A PUBLIC table named in the
+          // open list was read by its name above, its writer's catalog missing or evicted — 10-23.)
           absentCatalog(c);
           return;
         }
@@ -1491,6 +1510,7 @@ export async function start(ctx) {
       // New writers appear in the bag — read again now and then (one read for the whole space).
       if (scope.bag)
         pollBag(sp, scope, (set, b) => {
+          if (b) bagNow = b;
           // (A public table: a writer the open list names for it NOW counts too — named after this table opened.)
           const pubNow = o => scope.opts(name).public && !!b?.pub?.has(`${o}|${name}`);
           set.forEach(o => o !== scope.self && (others.includes(o) || pubNow(o)) && !seen.has(o) && (seen.add(o), ctx.background("storage: gather", gather(o))));

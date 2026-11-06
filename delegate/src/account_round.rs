@@ -1,8 +1,9 @@
 //! K8.5 THE ACCOUNT's TREE KEPT BY THE NODE, every page of the account away (FOUNDATION "THE ACCOUNT's GROUP ON
 //! BEEKEM"): what `members.account()` does on a page, here. Per member whose page is away, one round:
 //!
-//!   1. READ its key log, its devices contract and the account's CHANNEL (the data key's tail, under its table key —
-//!      and its tree's blocks once flushed).
+//!   1. READ its key log, its CARD and the account's CHANNEL (the data key's tail, under its table key — and its tree's
+//!      blocks once flushed); its devices contract only where the card's `devices` mark lists it, decided absent under
+//!      that card's state when not there (FOUNDATION §2 "NO READ IN CASE").
 //!   2. THE TREE rebuilt from the channel's operations (`o/`) through the account's check (`AccountCheck`: the devices
 //!      list — current, and every device ever credentialed), as THIS device (its member: the signer of the account's
 //!      MLS state kept here). Nothing kept between rounds.
@@ -195,8 +196,9 @@ pub fn notified<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
     out
 }
 
-/// A CHANNEL's rows from its state (its tree's blocks, once flushed, each fetched once): `Err(want)` — read these first.
-fn open_rows(r: &Round, c: &crate::table::Codes, o: &mut data::Open, st: &[u8]) -> Result<Result<std::collections::BTreeMap<Vec<u8>, Vec<u8>>, Vec<[u8; 32]>>, String> {
+/// A TAIL's rows from its state — the account's channel, or its card (`what`) — its tree's blocks, once flushed, each
+/// fetched once: `Err(want)` — read these first.
+fn open_rows(r: &Round, c: &crate::table::Codes, o: &mut data::Open, st: &[u8], what: &str) -> Result<Result<std::collections::BTreeMap<Vec<u8>, Vec<u8>>, Vec<[u8; 32]>>, String> {
     o.absorb(st);
     loop {
         match o.opened() {
@@ -205,10 +207,10 @@ fn open_rows(r: &Round, c: &crate::table::Codes, o: &mut data::Open, st: &[u8]) 
                 let mut want = Vec::new();
                 let mut fed = false;
                 for cid in cids {
-                    let id = crate::table::block_id(o, &cid, &c.sealed_hash, &c.block_hash).ok_or("a block of the channel has no place")?;
+                    let id = crate::table::block_id(o, &cid, &c.sealed_hash, &c.block_hash).ok_or_else(|| format!("a block of the account's {what} has no place"))?;
                     match got(r, &id) {
                         Some(Some(st)) => fed |= o.absorb_block(&cid, &st),
-                        Some(None) => return Err("a block of the account's channel is not there".into()),
+                        Some(None) => return Err(format!("a block of the account's {what} is not there")),
                         None => want.push(id),
                     }
                 }
@@ -216,11 +218,11 @@ fn open_rows(r: &Round, c: &crate::table::Codes, o: &mut data::Open, st: &[u8]) 
                     return Ok(Err(want));
                 }
                 if !fed {
-                    return Err("the account's channel's tree does not open".into());
+                    return Err(format!("the account's {what}'s tree does not open"));
                 }
             }
-            Ok(data::Step::Keys(_)) => return Err("the account's channel asks for keys it is never sealed with".into()),
-            Err(why) => return Err(format!("the account's channel does not open: {why}")),
+            Ok(data::Step::Keys(_)) => return Err(format!("the account's {what} asks for keys it is never sealed with")),
+            Err(why) => return Err(format!("the account's {what} does not open: {why}")),
         }
     }
 }
@@ -240,22 +242,60 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     let me = Account::of(&seed);
     let my_id = me.id.0.to_bytes();
 
-    // 1. THE READS: the key log, the devices contract, the channel.
+    // 1. THE READS: the key log, the account's CARD, the channel — and its DEVICES contract only where the card's
+    // `devices` mark lists it (FOUNDATION §2 "NO READ IN CASE", `account::devices_step`, the page's too). A listed one
+    // the node answered NOT THERE is DECIDED ABSENT under that card's state (`upkeep::decided_absent`, the one record a
+    // space's listed tails are kept in): not asked again until the card changes (each GET of a contract nobody made is a
+    // 60 s not-found that parks this delegate, every page request queued behind it — 11-06, the owner's node).
     let log_id = id_of(&c.idlog_hash, &did);
     let dev_id = id_of(&c.devices_hash, &craftworks_devices_contract::params(&did, &c.idlog_hash));
     let data_pub = ed25519_dalek::SigningKey::from_bytes(&data_seed).verifying_key().to_bytes();
+    // (The card this account writes with the data key held here: the one it made — a rotation's new card is a page's.)
+    let mut card_o = data::Open::new(c.tail, &data_pub, "card");
+    card_o.public = true;
+    let card_id = card_o.id_bytes();
     let name = channel_name(&did);
     let mut o = data::Open::new(c.tail, &data_pub, &name);
     // (Its key the NAMES seed's — K8.7: it never moves; its address and authority are the data key's.)
     o.set_table_key(identity::table_key(&identity::upkeep_names(h, &member).unwrap_or(data_seed), &name, 0));
     let ch_id = o.id_bytes();
-    let (Some(log), Some(dev), Some(ch)) = (got(r, &log_id), got(r, &dev_id), got(r, &ch_id)) else {
-        return Ok((Vec::new(), vec![log_id, dev_id, ch_id], None));
+    let (Some(log), Some(card), Some(ch)) = (got(r, &log_id), got(r, &card_id), got(r, &ch_id)) else {
+        return Ok((Vec::new(), vec![log_id, card_id, ch_id], None));
     };
     let log = log.and_then(|st| craftworks_idlog_contract::read(&did, &st)).ok_or("the account's key log does not read")?;
-    let creds = dev.and_then(|st| craftworks_devices_contract::decode(&st)).ok_or("the account's devices contract does not read")?;
+    let Some(card) = card else { return Err("the account's card is not there".into()) };
+    let card_rows = match open_rows(r, &c, &mut card_o, &card, "card")? {
+        Ok(rows) => rows,
+        Err(want) => {
+            crate::door::content_addressed(h, &want);
+            return Ok((Vec::new(), want, None));
+        }
+    };
+    let (card_creds, marked) = crate::table::card_devices(&card_rows);
+    let listing = crate::table::listing_hash(Some(&card));
+    let contract: Option<Option<Vec<Vec<u8>>>> = if !marked {
+        None
+    } else if crate::upkeep::decided_absent(h, &did, &dev_id, &listing) {
+        Some(None)
+    } else {
+        match got(r, &dev_id) {
+            None => return Ok((Vec::new(), vec![dev_id], None)),
+            Some(None) => {
+                crate::upkeep::decide_absent(h, &did, &dev_id, &listing);
+                Some(None)
+            }
+            Some(Some(st)) => Some(Some(craftworks_devices_contract::decode(&st).ok_or("the account's devices contract does not read")?)),
+        }
+    };
+    // (Why there would be none, as the one step says it — `account::devices_step`, the page's too.)
+    if let craftworks_account::DevicesStep::Done { unread: Some(why), devices } = craftworks_account::devices_step(&did, Some(&log), Some((&card_creds, marked)), Some(contract.as_ref().and_then(|c| c.as_deref()))) {
+        if devices.is_empty() {
+            return Err(format!("the account's devices: {why}"));
+        }
+    }
+    let creds: Vec<Vec<u8>> = craftworks_account::device_creds(&did, &log, contract.as_ref().and_then(|c| c.as_deref()), &card_creds).0.to_vec();
     let Some(ch) = ch else { return Err("the account's channel is not there".into()) };
-    let rows = match open_rows(r, &c, &mut o, &ch)? {
+    let rows = match open_rows(r, &c, &mut o, &ch, "channel")? {
         Ok(rows) => rows,
         Err(want) => {
             crate::door::content_addressed(h, &want);
@@ -307,7 +347,7 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
         let said = match st2 {
             None => format!("the account's data key moved (key log {since}): its new channel is not there yet"),
             Some(st2) => {
-                let rows2 = match open_rows(r, &c, &mut o2, &st2)? {
+                let rows2 = match open_rows(r, &c, &mut o2, &st2, "channel")? {
                     Ok(rows) => rows,
                     Err(want) => {
                         crate::door::content_addressed(h, &want);

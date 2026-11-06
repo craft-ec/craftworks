@@ -136,6 +136,8 @@ fn world(b_current: bool) -> World {
         creds.push(identity::credential(&did, &[0xB1; 32], &b.id.0.to_bytes(), &owner));
     }
     net.st.insert(id(DEVICES, &craftworks_devices_contract::params(&did, &contract_keys::code_hash(IDLOG))), craftworks_devices_contract::encode(&creds));
+    // THE ACCOUNT's CARD, as a page writes it once it put the devices contract: `devices` marked (`directory.putNodes`).
+    put_card(&mut net, &data_seed, &[("devices", "1".into())]);
     // THE CHANNEL as pages write it: A's root, both leaves.
     let (_, root) = Group::create(&did, a.clone()).unwrap();
     let data_key = SigningKey::from_bytes(&data_seed);
@@ -157,6 +159,68 @@ fn world(b_current: bool) -> World {
     net.params.insert(o.id_bytes(), o.params.clone());
     net.st.insert(o.id_bytes(), o.state());
     World { h, member, net, did, data: data_seed, a, b, root }
+}
+
+/// The account's CARD (public, under its data key) with these rows.
+fn put_card(net: &mut Net, data_seed: &[u8; 32], rows: &[(&str, String)]) -> [u8; 32] {
+    let key = SigningKey::from_bytes(data_seed);
+    let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
+    o.public = true;
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = rows.iter().map(|(k, v)| (k.as_bytes().to_vec(), v.as_bytes().to_vec())).collect();
+    let (seq, hh) = o.prepare_rows(&rows).unwrap();
+    let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+    o.commit(key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+    net.params.insert(o.id_bytes(), o.params.clone());
+    net.st.insert(o.id_bytes(), o.state());
+    o.id_bytes()
+}
+fn devices_id(w: &World) -> [u8; 32] {
+    id(DEVICES, &craftworks_devices_contract::params(&w.did, &contract_keys::code_hash(IDLOG)))
+}
+fn asked(sent: &[Io], x: &[u8; 32]) -> usize {
+    sent.iter().filter(|io| matches!(io, Io::Get { id, .. } if id == x)).count()
+}
+
+/// NO READ "IN CASE" (FOUNDATION §2): the account's DEVICES contract is read only where its card's `devices` mark lists
+/// it. A card WITHOUT the mark names the devices itself (`nodes`, `account::devices_step`): the node never asks for the
+/// contract — and still places B from the card's word. (4abc5ed and before: the round asked the devices contract on every
+/// run, mark or not — on the owner's node a 60–75 s not-found each time, the delegate parked behind it — and stopped
+/// short with none there.) CONTROL: the marked card of `world` — asked.
+#[test]
+fn the_node_reads_the_accounts_devices_only_where_its_card_lists_them() {
+    let mut control = world(true);
+    let dev = devices_id(&control);
+    assert_eq!(asked(&run(&mut control), &dev), 1, "control: the card marks the devices contract — read");
+    let mut w = world(true);
+    let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
+    let creds = [identity::credential(&w.did, &w.member, &w.a.id.0.to_bytes(), &owner), identity::credential(&w.did, &[0xB1; 32], &w.b.id.0.to_bytes(), &owner)];
+    w.net.st.remove(&dev);
+    put_card(&mut w.net, &w.data, &[("nodes", serde_json::to_string(&creds.iter().map(|c| hex(c)).collect::<Vec<_>>()).unwrap())]);
+    let sent = run(&mut w);
+    assert_eq!(asked(&sent, &dev), 0, "no mark on the card: the devices contract is never asked for: {sent:?}");
+    assert_eq!(sent.iter().filter(|x| matches!(x, Io::Update { .. })).count(), 1, "B placed from the card's devices: {sent:?}");
+    assert_eq!(asked(&run(&mut w), &dev), 0, "nor on the next round");
+}
+
+/// A MARKED devices contract NOT THERE is DECIDED ABSENT under that card's state (`upkeep::decided_absent`, the record a
+/// space's listed tails are kept in): asked once, never again while the card is unchanged — however many rounds run
+/// (each begun by a change to the channel or key log). CONTROL: the card changes — asked again, once.
+#[test]
+fn a_marked_devices_contract_not_there_is_asked_once_per_card_state() {
+    let mut w = world(true);
+    let dev = devices_id(&w);
+    w.net.st.remove(&dev);
+    let mut n = 0;
+    for _ in 0..5 {
+        n += asked(&run(&mut w), &dev);
+    }
+    assert_eq!(n, 1, "marked, not there: asked once over 5 rounds");
+    put_card(&mut w.net, &w.data, &[("devices", "1".into()), ("handle", "ann".into())]);
+    let mut again = 0;
+    for _ in 0..5 {
+        again += asked(&run(&mut w), &dev);
+    }
+    assert_eq!(again, 1, "the card changed: asked again, once");
 }
 
 /// One round driven to its end against the network; every message sent.
