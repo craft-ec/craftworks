@@ -367,6 +367,14 @@ pub enum Request {
     /// with its secret — what the `m/` copies of the tree's generations are sealed and opened with (K8.6 6c: the
     /// account's last MLS epoch from what is KEPT, no MLS code). Home only. Answered `EpochSecrets`. (Appended LAST.)
     AccountEpochSecrets { below: u64 },
+    /// THIS DEVICE's OWN CREDENTIAL (K8.6: its node key and its member, signed with the account's words) kept here — its
+    /// `did` the session's, its node this member's key, its signature holding; else `Refused(NotThisKey)`. What a page
+    /// that finds its account's card unmarked, or not listing it, lists it again by (the card's `devices` mark, through
+    /// `directory.devicesPut`) — the device KNOWS it holds a credential, so its devices contract is never read "in case"
+    /// (11-06). Replaced by a newer one (a rotation credentials it again). Home only. Answered `DeviceCred`. (Appended LAST.)
+    DeviceCredKeep { cred: Vec<u8> },
+    /// This device's credential kept here (`DeviceCredKeep`), if any. Home only. Answered `DeviceCred`. (Appended LAST.)
+    DeviceCred,
 }
 
 /// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
@@ -503,6 +511,8 @@ pub enum Answer {
     Parked { builds: Vec<(String, Option<Vec<[u8; 32]>>)> },
     /// The earlier builds a login is using now (`Using`, `InUseBuilds`). (Appended LAST.)
     InUse { priors: Vec<String> },
+    /// This device's own credential kept here (`DeviceCredKeep`, `DeviceCred`). (Appended LAST.)
+    DeviceCred { cred: Option<Vec<u8>> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1454,6 +1464,8 @@ pub const ACCOUNT_CHECK: &[u8] = b"identity_account_check/";
 pub const DATA_PENDING: &[u8] = b"identity_data_pending/";
 /// `DATA_OLD ‖ member` → the data seeds this member held before each rotation (K8.7), oldest first.
 pub const DATA_OLD: &[u8] = b"identity_data_old/";
+/// `DEVICE_CRED ‖ member` → this device's own credential (`Request::DeviceCredKeep`).
+pub const DEVICE_CRED: &[u8] = b"identity_device_cred/";
 fn account_check(data: &[u8; 32]) -> [u8; 32] {
     blake3::derive_key("craftworks identity account check", data)
 }
@@ -1819,6 +1831,28 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
                 return Refused(Why::NotSaved);
             }
             DataPendingIs { pending: Some((data, seq)) }
+        }
+        Request::DeviceCredKeep { cred } => {
+            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
+            if a.home != app {
+                return Refused(Why::NotHome);
+            }
+            match read_credential(&cred) {
+                Some((did, _, node, _)) if did == a.did && node == a.public() => {}
+                _ => return Refused(Why::NotThisKey),
+            }
+            let k = of(DEVICE_CRED, &a.public());
+            if h.get_secret(&k).as_deref() != Some(&cred[..]) && !h.set_secret(&k, &cred) {
+                return Refused(Why::NotSaved);
+            }
+            DeviceCred { cred: Some(cred) }
+        }
+        Request::DeviceCred => {
+            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
+            if a.home != app {
+                return Refused(Why::NotHome);
+            }
+            DeviceCred { cred: h.get_secret(&of(DEVICE_CRED, &a.public())).filter(|b| !b.is_empty()) }
         }
         Request::DataPendingRead => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };

@@ -125,7 +125,8 @@ export async function start(ctx) {
     await storage.adopt(node);
     // THE DATA KEY ROTATES WITH IT (K8.7): a fresh seed, in the key log's new event (sealed there for the words).
     const seed = crypto.getRandomValues(new Uint8Array(32));
-    const { seq } = await auth.identity.removeDevice(me.didBytes, words, await credentials(index), seed);
+    const directory = await ctx.require("directory");
+    const { seq } = await auth.identity.removeDevice(me.didBytes, words, await credentials(index), seed, p => directory.devicesPut(me.didBytes, p));
     const st = await keys.remove(index);
     await (await storage.table(MEMBERS)).put(`x/${node}`, JSON.stringify({ epoch: st.epoch, at: Date.now() }));
     // Its writing in every SPACE: recorded as departed, where it stood (`moderation.retire`, owner 10-16).

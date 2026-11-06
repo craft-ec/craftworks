@@ -150,7 +150,10 @@ export async function start(ctx) {
   // The account's DEVICES (`creds`: the credentials of the devices it has now) are credentialed again under the new
   // words, into its devices contract: on the new key they alone count (owner 10-09).
   const wordsChanged = [];
-  async function changeWords(did, old, fresh, creds) {
+  // (`devices`: THE ONE DOOR that writes the account's devices contract and its card's mark — `directory.devicesPut`,
+  // given by the caller: identity is below the directory; 11-06, written here directly it left the card unmarked.)
+  async function changeWords(did, old, fresh, creds, devices) {
+    if (typeof devices !== "function") throw new Error("changing the words: no door for the account's devices (directory.devicesPut)");
     const [idlogCode, registerCode, devicesCode] = await codes();
     if (!(await readKeyLog(did))) throw new Error("this account has no key log yet: log in once with its recovery words first");
     const c = core.change_words(idlogCode, registerCode, devicesCode, did, old, fresh, creds);
@@ -158,7 +161,7 @@ export async function start(ctx) {
     // The LOG first: the re-issued credentials are signed by its new key, which the devices contract checks them
     // against (put before it, they would not validate). Then the devices: from then on only they count.
     await put(c.log, "the account's key log");
-    await putDevices(did, c.devices);
+    await devices(c.devices);
     await put(c.whoami, "the new words' account");
     ctx.log("recovery words changed", {});
   }
@@ -183,7 +186,8 @@ export async function start(ctx) {
   }
   // REMOVE A DEVICE with the WORDS (owner 10-09): the key rotates and the devices that stay (`keep`: their
   // credentials) are credentialed again — the removed one stops counting everywhere.
-  async function removeDevice(did, words, keep, newData) {
+  async function removeDevice(did, words, keep, newData, devices) {
+    if (typeof devices !== "function") throw new Error("removing a device: no door for the account's devices (directory.devicesPut)");
     const [idlogCode, , devicesCode] = await codes();
     if (!(await readKeyLog(did))) throw new Error("the account's key log is not on the network");
     const c = core.remove_device(idlogCode, devicesCode, did, words, keep, newData);
@@ -192,7 +196,7 @@ export async function start(ctx) {
     if (!pend?.dataPending) throw new Error(`the identity would not keep the rotation: ${pend?.refused ?? JSON.stringify(pend)}`);
     // The LOG first (the re-issued credentials are signed by its new key), then the devices.
     await put(c.log, "the account's key log");
-    await putDevices(did, c.devices);
+    await devices(c.devices);
     ctx.log("device removed", { what: "the account's key and data key rotated; the devices that stay credentialed again" });
     return { seq: c.seq };
   }
@@ -245,7 +249,9 @@ export async function start(ctx) {
     changeWords,
     readDevices,
     devicesMade,
+    // (The devices contract's writes — credentials, or a prepared put — for `directory.devicesPut` ONLY, the one door.)
     addDevices,
+    putDevices,
     removeDevice,
     // Whether these are the account's CURRENT words; whether any account has these words.
     wordsOpen: async (did, entropy) => (await readKeyLog(did)) && core.words_open((await codes())[0], did, entropy),
@@ -314,6 +320,9 @@ export async function start(ctx) {
     // (Asked again when unanswered, as before cc9f3f0: a seed kept by the first ask is what the second returns — 11-01,
     // node check run 4: asked once, a removal's ready() read null while the delegate was busy.)
     deviceMember: fresh => call(() => core.frames_device_member(fresh), "this device's member in the account's tree"),
+    // THIS DEVICE's OWN CREDENTIAL kept by its identity (`DeviceCredKeep`: its own only), and read back — hex or null.
+    deviceCredKeep: cred => call(() => core.frames_device_cred_keep(cred), "keeping this device's credential"),
+    deviceCred: async () => (await call(() => core.frames_device_cred(), "this device's credential"))?.deviceCred ?? null,
     // A rotation begun here and not finished: `{ data, seq }` (hex seed), or null.
     dataPendingRead: async () => (await call(() => core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
     // THE ACCOUNT's NEW DATA SEED kept (K8.7: a removal rotated it): `{ unlocked }` with the new data key.

@@ -401,7 +401,8 @@ export async function mount(ctx, el) {
           }
           said.textContent = "Changing your recovery words…";
           try {
-            await auth.identity.changeWords(s.didBytes, old, fresh, await membership.credentials());
+            const directory = await ctx.require("directory");
+            await auth.identity.changeWords(s.didBytes, old, fresh, await membership.credentials(), p => directory.devicesPut(s.didBytes, p));
             // DONE only when the network's key log says so: the new words open the account, the old ones do not.
             const [now, before] = [await auth.identity.wordsOpen(s.didBytes, fresh), await auth.identity.wordsOpen(s.didBytes, old)];
             if (!now || before) throw new Error("the account's key log did not take the change: try again");

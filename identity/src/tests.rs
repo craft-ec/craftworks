@@ -1334,3 +1334,28 @@ fn the_trace_keeps_its_newest_lines_in_order() {
     upkeep_trace(&mut h, &["a".into(), "b".into()]);
     assert!(upkeep_trace_lines(&h).ends_with(&["w0 t0 a".to_string(), "w0 t0 b".to_string()]));
 }
+
+/// THIS DEVICE's OWN CREDENTIAL KEPT (`DeviceCredKeep`, `DeviceCred`, 11-06): what a page lists its device again by when
+/// its card is unmarked or does not list it — kept only when it is THIS member's, of the session's account; read back;
+/// a newer one (a rotation credentials it again) replaces it. Controls: another node's or another account's is refused;
+/// another site reads nothing.
+#[test]
+fn a_device_keeps_its_own_credential_and_only_its_own() {
+    let mut m = Map::default();
+    assert_eq!(provision(&mut m, ALICE, ALICE_DID, ALICE_PIN, APP), alice());
+    assert_eq!(serve(&mut m, Request::DeviceCred, APP), Answer::DeviceCred { cred: None }, "none kept yet");
+    let mine = credential(&ALICE_DID, &public(ALICE), &[0x5A; 32], &[0x0E; 32]);
+    assert_eq!(serve(&mut m, Request::DeviceCredKeep { cred: mine.clone() }, APP), Answer::DeviceCred { cred: Some(mine.clone()) });
+    assert_eq!(serve(&mut m, Request::DeviceCred, APP), Answer::DeviceCred { cred: Some(mine.clone()) }, "read back");
+    let again = credential(&ALICE_DID, &public(ALICE), &[0x5A; 32], &[0x0F; 32]);
+    assert_eq!(serve(&mut m, Request::DeviceCredKeep { cred: again.clone() }, APP), Answer::DeviceCred { cred: Some(again.clone()) }, "a newer one replaces it");
+    let other_node = credential(&ALICE_DID, &public(BOB), &[0x5A; 32], &[0x0E; 32]);
+    assert_eq!(serve(&mut m, Request::DeviceCredKeep { cred: other_node }, APP), Answer::Refused(Why::NotThisKey), "control: another node's");
+    let other_did = credential(&[0xD2; 32], &public(ALICE), &[0x5A; 32], &[0x0E; 32]);
+    assert_eq!(serve(&mut m, Request::DeviceCredKeep { cred: other_did }, APP), Answer::Refused(Why::NotThisKey), "control: another account's");
+    let mut forged = again.clone();
+    *forged.last_mut().unwrap() ^= 1;
+    assert_eq!(serve(&mut m, Request::DeviceCredKeep { cred: forged }, APP), Answer::Refused(Why::NotThisKey), "control: a signature that does not hold");
+    assert!(matches!(serve(&mut m, Request::DeviceCred, OTHER), Answer::Refused(_)), "control: another site reads nothing");
+    assert_eq!(serve(&mut m, Request::DeviceCred, APP), Answer::DeviceCred { cred: Some(again) });
+}

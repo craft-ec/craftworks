@@ -132,7 +132,7 @@ export async function start(ctx) {
     const member = (await ctx.require("members")).deviceMember(seed);
     const cred = core.device_credential(idlogCode, did, entropy, typeof node === "string" ? bytes(node) : node, bytes(String(member)));
     // (Its devices contract, and the card's mark that lists it — `directory.devicesPut`, the one door.)
-    await (await ctx.require("directory")).devicesPut(did, [cred]);
+    await (await ctx.require("directory")).devicesPut(did, [cred], { mine: cred });
     readyShared = null;
     dispatchEvent(new CustomEvent("craftworks:devices"));
     life.transition("account", ME, fresh ? "made" : "joined", { member: String(member).slice(0, 12) });
@@ -214,6 +214,8 @@ export async function start(ctx) {
   let toldAs = "";
   let followed = null;
   const carried = new Set(); // nodes whose MLS group's credentials were carried into the devices list (once a page)
+  const healed = new Set(); // nodes this page listed again from their own credential (once a page)
+  const kept = new Set(); // credentials (hex) this page had its identity keep
   function ready() {
     if (readyShared) return readyShared;
     const p = (busy = busy.then(async () => {
@@ -231,6 +233,21 @@ export async function start(ctx) {
       if (!d) return null; // the devices list not read here yet: asked again on the next read
       const node = String(s.member).toLowerCase();
       let me = d.devices.findIndex(x => x.node === node);
+      // ITS OWN CREDENTIAL HELD, ITS CARD NOT LISTING IT (11-06): the card unmarked, or its devices contract without
+      // this device — a mark that never landed (a page closed between the contract's put and the mark), or an account
+      // from before every make marked it. The device KNOWS it is credentialed: its identity keeps its own credential
+      // (`deviceCred`), so it lists itself again through the one door (`directory.devicesPut`: the contract, then the
+      // card's mark) — never a read of an unmarked devices contract "in case". Once a page.
+      if (me < 0 && !healed.has(node)) {
+        healed.add(node);
+        const own = await ctx.optional("keys: this device's credential", auth.identity.deviceCred(), () => null);
+        if (own) {
+          await (await ctx.require("directory")).devicesPut(s.didBytes, [bytes(own)]);
+          ctx.log("account keys", { what: "this device's own credential not on its account's card: listed again (its devices contract and the card's mark)" });
+          const again = await devicesNow(s.didBytes);
+          if (again) (d.devices = again.devices), (d.seq = again.seq), (me = d.devices.findIndex(x => x.node === node));
+        }
+      }
       // A DEVICE FROM BEFORE THE TREE: its credential is in its saved MLS state (made at its join), maybe never put in
       // the devices contract (fx/fy 10-27, a v446 device: no credential there, so never current, never placed) — carried
       // there once (the contract counts only those on the current key). Read from the state with no MLS code (K8.6 6c:
@@ -240,7 +257,7 @@ export async function start(ctx) {
         carried.add(node);
         const cred = glue.CraftworksCore.mls_state_credential(bytes(mlsState.mlsState));
         if (cred) {
-          await (await ctx.require("directory")).devicesPut(s.didBytes, [cred]);
+          await (await ctx.require("directory")).devicesPut(s.didBytes, [cred], { mine: cred });
           ctx.log("account keys", { what: "this device's credential from before the account's tree carried into its devices list" });
           const again = await devicesNow(s.didBytes);
           if (again) (d.devices = again.devices), (d.seq = again.seq), (me = d.devices.findIndex(x => x.node === node));
@@ -254,6 +271,12 @@ export async function start(ctx) {
         return null;
       }
       if (!COMING.some(lifeIs) && !lifeIs("MEMBER")) life.transition("account", ME, "loaded", { epoch: d.seq });
+      // (Its own credential, as the devices list has it, KEPT by its identity once a page — what the heal above lists it
+      // by: a device credentialed before its identity kept one has it from here on.)
+      if (!kept.has(d.devices[me].cred)) {
+        kept.add(d.devices[me].cred);
+        ctx.background("keys: this device's credential kept", auth.identity.deviceCredKeep(bytes(d.devices[me].cred)));
+      }
       status = { epoch: d.seq, me, members: d.devices.map((x, index) => ({ index, key: x.node, member: x.member, cred: x.cred })), removed: false };
       // THE DATA KEY ROTATED (K8.7: a removal elsewhere): this device stays — its new seed from the account's channel,
       // sealed with a generation of the tree it reaches (in the background: the tree read first). Until then the old

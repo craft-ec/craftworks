@@ -45,6 +45,7 @@ pub fn answer_json(a: &Answer) -> Value {
             "seed": hex(seed), "public": hex(public), "credential": hex(credential),
         } }),
         Answer::DeviceMember { seed } => json!({ "deviceMember": { "seed": hex(seed) } }),
+        Answer::DeviceCred { cred } => json!({ "deviceCred": cred.as_ref().map(|c| hex(c)) }),
         Answer::DataPendingIs { pending } => json!({ "dataPending": pending.map(|(d, seq)| json!({ "data": hex(&d), "seq": seq })) }),
         Answer::Trace { lines } => json!({ "trace": { "lines": lines } }),
         Answer::Accounts { dids } => json!({ "accounts": dids.iter().map(|d| account::did(d)).collect::<Vec<_>>() }),
@@ -1243,6 +1244,13 @@ mod js {
         /// THIS DEVICE's MEMBER SEED carried from an earlier build (`DeviceSeedKeep`).
         pub fn frames_device_seed_keep(&mut self, seed: &[u8]) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::DeviceSeedKeep { seed: b32(seed)? })
+        }
+        /// THIS DEVICE's OWN CREDENTIAL kept by its identity (`DeviceCredKeep`), and read back (`DeviceCred`).
+        pub fn frames_device_cred_keep(&mut self, cred: &[u8]) -> Result<js_sys::Array, JsValue> {
+            self.ask(Request::DeviceCredKeep { cred: cred.to_vec() })
+        }
+        pub fn frames_device_cred(&mut self) -> Result<js_sys::Array, JsValue> {
+            self.ask(Request::DeviceCred)
         }
         /// `[id, frames]` of a HandoverNames asked of an EARLIER build (K8.7): the account's names seed it keeps, if not the
         /// data seed (a build from before answers nothing it can read: one seed).

@@ -199,8 +199,13 @@ export async function start(ctx) {
   // device being placed — a device credentialed and reloaded before its card said so read its devices from a card
   // naming none, KEYLESS for good, and its card never written (11-06, remove-control-bk: "the account's keys are not
   // held on this device", 6 min). The card is the account's public tail under its data key: no tree place needed.
-  async function devicesPut(didB, creds) {
-    await auth.identity.addDevices(didB, creds);
+  // `what`: the credentials to add, or a put the identity prepared (a words change, a removal: credentialed again on
+  // the new key). `mine`: this device's own credential among them — kept by its identity (`deviceCredKeep`), what it
+  // lists itself again by (`keys`' heal) with no read of an unmarked contract.
+  async function devicesPut(didB, what, { mine = null } = {}) {
+    if (Array.isArray(what)) await auth.identity.addDevices(didB, what);
+    else await auth.identity.putDevices(didB, what);
+    if (mine) await auth.identity.deviceCredKeep(mine);
     const sp = await space.account.strict();
     if (sp && sp.id !== glue.did_of(didB)) return; // (another account's: not this card's to mark)
     if (!sp?.shared) throw new Error("the card's devices mark not written: this node does not hold the account's data key");

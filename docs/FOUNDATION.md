@@ -139,7 +139,10 @@ t.onState(fn)
   a first write left a table made and listed nowhere — 11-06, k86-mls); the card's `devices` mark is written after
   EVERY make of the account's devices contract, through one door (`directory.devicesPut`), never only by the card's
   publish, which waits on the device's place (11-06: a device reloaded before its card was marked read its devices
-  from a card naming none — keyless, its card never written); only what the account reads for itself (its directory)
+  from a card naming none — keyless, its card never written) — a words change and a removal too (identity is handed
+  the door; the mark rides to the rotated card with its rows, `storage.moveShared`). A device KEEPS ITS OWN credential
+  (its identity's `DeviceCredKeep`); finding itself not on the devices its card resolves to, it lists itself again
+  through the same door, once a page — never a read of an unmarked contract; only what the account reads for itself (its directory)
   is noted before. Its own
   catalog not noting it yet, the device opens it as new, which it is; a listing that did not land after the make is
   written again with the page's first write of it, and a device whose made catalog is not in the bag lists it on its

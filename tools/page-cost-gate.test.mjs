@@ -379,23 +379,31 @@ test("an account's devices contract is read only through directory.devicesRead",
 });
 
 // THE DEVICES CONTRACT HAS ONE MAKER (`directory.devicesPut`): it writes the card's `devices` mark after every make —
-// the mark every reader reads the contract by. A package calling `identity.addDevices` itself makes it unmarked (11-06,
-// remove-control-bk: `keys`' credential write, the card marked only by a publish that waited on the device's place — a
-// reloaded device read its devices from a card naming none, keyless for good). Control: a pre-fix keys.js line is found.
-const MAKERS = /\bidentity\.addDevices\s*\(/g;
+// the mark every reader reads the contract by. A package writing it itself makes it unmarked (11-06, remove-control-bk:
+// `keys`' credential write, the card marked only by a publish that waited on the device's place — a reloaded device read
+// its devices from a card naming none, keyless for good; and identity's words change and removal put theirs directly).
+// So: no package but directory calls `identity.addDevices` / `identity.putDevices`, and identity itself puts the
+// contract only inside `addDevices` (its words change and removal are handed the door). Controls: pre-fix lines found.
+const MAKERS = /\bidentity\.(addDevices|putDevices)\s*\(/g;
 const unmarkedMakes = text => (text.match(MAKERS) ?? []).length;
+const IDENTITY_PUTS = /\bawait putDevices\s*\(/g;
+const identityPuts = text => (text.match(IDENTITY_PUTS) ?? []).length;
 test("an account's devices contract is made only through directory.devicesPut", async () => {
   const { readdirSync } = await import("node:fs");
   const dir = new URL("../packages/", import.meta.url);
   const bad = readdirSync(dir).filter(f => f.endsWith(".js") && f !== "directory.js" && unmarkedMakes(readFileSync(new URL(f, dir), "utf8")));
   const own = unmarkedMakes(src("directory"));
-  console.log(`GATE devices made around the mark: ${bad.length} package(s) ${JSON.stringify(bad)}; directory's own makers: ${own}`);
+  const inIdentity = identityPuts(src("identity"));
+  console.log(`GATE devices made around the mark: ${bad.length} package(s) ${JSON.stringify(bad)}; directory's own makers: ${own}; identity's own puts: ${inIdentity}`);
   assert.deepEqual(bad, []);
-  assert.equal(own, 1, "directory makes it in one place: devicesPut");
-  assert.match(src("directory"), /await auth\.identity\.addDevices\(didB, creds\);[\s\S]{0,400}t\.put\("devices", "1"\)/, "devicesPut marks the card after the make");
+  assert.equal(own, 2, "directory makes it in one place: devicesPut (credentials, or a prepared put)");
+  assert.equal(inIdentity, 1, "identity puts it only inside addDevices: its words change and removal go through the door handed them");
+  assert.match(src("directory"), /async function devicesPut\([\s\S]{0,700}t\.put\("devices", "1"\)/, "devicesPut marks the card after the make");
   const control = unmarkedMakes("    await auth.identity.addDevices(did, [cred]);");
-  console.log(`CONTROL devices made around the mark (a pre-fix keys.js line): ${control}`);
+  const controlIdentity = identityPuts("    await put(c.log, \"the account's key log\");\n    await putDevices(did, c.devices);\n    await putDevices(did, core.devices_put(devicesCode, idlogCode, did, creds));");
+  console.log(`CONTROL devices made around the mark (a pre-fix keys.js line): ${control}; identity puts (pre-fix changeWords + addDevices): ${controlIdentity}`);
   assert.equal(control, 1, "the control did not fire");
+  assert.notEqual(controlIdentity, 1, "the identity control did not fire");
 });
 
 // THE NEGATIVE CONTROLS: one rule out, its assertion must fire (and print its count).
