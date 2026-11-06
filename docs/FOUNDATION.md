@@ -153,7 +153,10 @@ t.onState(fn)
   caller calls it (`fresh`, `strict`, a re-read on an event). `ABSENT` is asked again only by the door, on its one
   backoff (5 s doubling to 5 min) while someone follows it. A reconnect marks every `HELD` contract `STALE`: read again
   once, subscribed again. Work done once per device (the key-history walk) is never re-derived on load. Content-addressed
-  reads (tree blocks, file pieces, the site) never change: read once per page, held. `tools/read-check.mjs` fails the
+  reads (tree blocks, file pieces, the site) never change: read once per page, held. A PAGE of a tail being read is
+  JOINED by an identical ask (its range, start, order and limit — `storage.pageOf`), and a late page tells its readers
+  once; a held tail read again that answers the same tells nobody (11-05, v457: identical page asks stacked every
+  1–2 s while the first were open, each a key ask, and the identity's queue filled). `tools/read-check.mjs` fails the
   build on a GET, a consuming `take_got`, a `backoff` or a fresh flag anywhere else.
   THE FOLLOW BUDGET (10-24): the node lets one connection follow at most 500 contracts and has no unsubscribe — past it
   every subscription is refused, the page's own included (fx, measured: a fresh account could not register; a Discover
@@ -187,8 +190,10 @@ A VIEW draws a read that answered before its screen was put in place once it is 
 A person's SEND is a save they wait on: sent through the ONE action (`theme.action` — a comment, a chat message alike):
 its text kept and "Sending…" said until it is HELD, cleared only then; REFUSED, the text stays with why (10-22: Chat
 cleared the text at once and its refusal came up to 2 minutes later — the person gone, a message "lost"). The JOURNAL
-keeps each change ONCE across pages: a step (nothing moved) the same as the last one recorded for its key is not written
-again, by any page or load (10-22: one refused key tree recorded dozens of times an hour). A WRITE checks the newest key
+keeps each change ONCE across pages: a step (nothing moved) the same as the last of THAT STEP recorded for its key, with
+the same reason, is not written again, by any page or load, whatever other steps came between; a move of the key starts
+it afresh (10-22: one refused key tree recorded dozens of times an hour; 11-05, v457: a check saying three steps each
+pass — each after a different one — wrote all three every ~3 s, 237 moves in 25 minutes). A WRITE checks the newest key
 of the table it writes only — the walk over every open table is the keys' event's (10-22, measured live: a chat send
 waited ~20 s while each table open on the page asked the identity for its key, one after another).
 

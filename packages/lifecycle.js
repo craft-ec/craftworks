@@ -299,20 +299,17 @@ const MACHINES = {
       // ONCE PER CHANGE ACROSS PAGES: a STEP (nothing moved) the same as the last one recorded for its key — by any page
       // of this account, any load — is not written again (10-22: a refused key tree re-recorded by every page load,
       // dozens an hour, identical).
-      const last = new Map();
+      // (The SAME rule as `transition`'s, `repeats`: per machine, key AND step — 11-05, v457: a space's key check said
+      // keys-unmapped, keys-refused and keys-waiting each pass, identical; a rule keyed by the last step of the key
+      // alone saw each one follow a different one, and wrote all three every ~3 s — 237 moves in 25 minutes.)
+      const last = repeats();
       for (const r of [...t.rows()].filter(r => r.value).sort((a, b) => (a.key < b.key ? -1 : 1))) {
         try {
           const x = JSON.parse(r.value);
-          last.set(`${x.m}|${x.key}`, x.from === x.to ? `${x.event}|${x.why ?? ""}` : null);
+          last(x.m, x.key, x.event, x.why, x.from !== x.to);
         } catch {}
       }
-      const fresh = these.filter(e => {
-        const k = `${e.m}|${e.key}`;
-        const sig = e.from === e.to ? `${e.event}|${e.why ?? ""}` : null;
-        if (sig && last.get(k) === sig) return false;
-        last.set(k, sig);
-        return true;
-      });
+      const fresh = these.filter(e => !last(e.m, e.key, e.event, e.why, e.from !== e.to));
       for (const { row, ...e } of fresh.slice(0, Math.max(0, room))) await t.put(row ?? `${e.at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, JSON.stringify({ ...e, device }), false);
       // (What was kept, said — 10-31, gate93-2: a retirement missing from the journal and nothing said where it went.)
       ctx.log("lifecycle", { what: `${Math.min(fresh.length, Math.max(0, room))} move(s) kept in the journal of ${day} (${these.length - fresh.length} repeated steps skipped): ${[...new Set(fresh.map(e => `${e.m}:${e.event}`))].slice(0, 12).join(", ")}` });
@@ -424,7 +421,22 @@ const MACHINES = {
     say();
   }
 
-  const lastStep = new Map(); // `${machine}|${key}` → the last step's `${event}|${why}` (null after a move)
+  // ONCE PER CHANGE: `last(machine, key, event, why, move)` — true when this STEP (nothing moved) repeats the last one of
+  // the SAME step recorded for its key with the same reason, whatever other steps came between (a check that says three
+  // things each pass says each once); a MOVE of the key forgets its steps (after it, each is said again). One rule, for
+  // the page's record (`transition`) and the journal across pages (`keep`).
+  function repeats() {
+    const said = new Map(); // `${machine}|${key}` → Map(step → why)
+    return (machine, key, event, why, move) => {
+      const k = `${machine}|${key}`;
+      if (move) return void said.delete(k), false;
+      const steps = said.get(k) ?? new Map();
+      if (steps.get(event) === String(why ?? "")) return true;
+      said.set(k, steps.set(event, String(why ?? "")));
+      return false;
+    };
+  }
+  const lastStep = repeats();
   function transition(machine, key, event, detail = {}) {
     const m = MACHINES[machine];
     if (!m) throw met("lifecycle", new Fault("bug", `lifecycle: no machine "${machine}"`));
@@ -437,11 +449,9 @@ const MACHINES = {
     const ok = ev.guard ? ev.guard(detail, at(machine, key)) : true;
     if (ok !== true) throw met("lifecycle", new Fault("refused", `lifecycle: ${machine} ${event} refused`, { message: `${machine}: ${ok}`, d: { from, event } }));
     const to = ev.to ?? from;
-    // ONCE PER CHANGE (the node's record the same: `identity::upkeep_decide`): a STEP — nothing moved — repeating the
-    // last step of this key with the same reason is not recorded again; a different one, or a move, between them is.
-    const sig = `${event}|${detail.why ?? ""}`;
-    if (!ev.to && lastStep.get(`${machine}|${key}`) === sig) return to;
-    lastStep.set(`${machine}|${key}`, ev.to ? null : sig);
+    // ONCE PER CHANGE (`repeats`): a STEP — nothing moved — repeating the last of the same step of this key with the
+    // same reason is not recorded again; a move of the key between them, or another reason, is.
+    if (lastStep(machine, key, event, detail.why, !!ev.to)) return to;
     // (A STEP — no `to` — keeps the detail its state was entered with: what a state SAYS, e.g. a build's accounts, is set
     // only by a move into it. 10-31, k91: a step's detail replaced a build's account list, and it was kept as "cannot
     // say".)

@@ -216,7 +216,7 @@ test("the group's steps are the one list's: the node's names known, an unknown o
   assert.throws(() => L.transition("group", "s", "follow-plan", {}), e => e.kind === "bug", "the old prefixed names are gone");
 });
 
-test("a step repeated with the same reason is recorded once; a different one, or another step between, again", async () => {
+test("a step repeated with the same reason is recorded once — another step between or not; a move, or another reason, again", async () => {
   const seen = [];
   L.on("group", (key, to, from, event, d) => key === "once" && seen.push(`${event}:${d.why}`));
   L.transition("group", "once", "keys-short", { why: "not whole" });
@@ -224,8 +224,25 @@ test("a step repeated with the same reason is recorded once; a different one, or
   L.transition("group", "once", "keys-short", { why: "still not whole" });
   L.transition("group", "once", "keys-in-step", { why: "placed" });
   L.transition("group", "once", "keys-short", { why: "still not whole" });
+  L.transition("group", "once", "held", {});
+  L.transition("group", "once", "keys-short", { why: "still not whole" });
   await tick();
-  assert.deepEqual(seen, ["keys-short:not whole", "keys-short:still not whole", "keys-in-step:placed", "keys-short:still not whole"]);
+  assert.deepEqual(seen, ["keys-short:not whole", "keys-short:still not whole", "keys-in-step:placed", "held:undefined", "keys-short:still not whole"]);
+});
+
+// 11-05, v457 (the owner's page): one space's key check said three steps each pass — keys-unmapped, keys-refused,
+// keys-waiting — the same each time, for >10 minutes; each followed a DIFFERENT step, so a rule keyed by the key's last
+// step alone recorded all three every pass (the day's journal at step 237 in ~25 minutes).
+test("a check's steps said each pass, unchanged, are recorded once", async () => {
+  const seen = [];
+  L.on("group", (key, to, from, event) => key === "pass" && seen.push(event));
+  for (let pass = 0; pass < 5; pass++) {
+    L.transition("group", "pass", "keys-unmapped", { why: "2nH8C5sc: no member on its card yet" });
+    L.transition("group", "pass", "keys-refused", { why: "a tree's root signed by did:craftec:HLt27" });
+    L.transition("group", "pass", "keys-waiting", { why: "3 operation(s) wait" });
+  }
+  await tick();
+  assert.deepEqual(seen, ["keys-unmapped", "keys-refused", "keys-waiting"]);
 });
 
 test("a journal line is logged once per change (logOnce)", () => {
@@ -314,6 +331,24 @@ test("a batch written again after a failure part-way puts each move once", async
   assert.equal(await L.keepNow(), true, "the next flush keeps it");
   const rows = Object.values(store.rows).flatMap(m => [...m.values()].map(v => JSON.parse(v))).filter(v => ["p1", "p2", "p3"].includes(v.key));
   assert.deepEqual(rows.map(v => v.key).sort(), ["p1", "p2", "p3"], "each move once — never the first twice");
+  store = null;
+});
+
+// ACROSS PAGES (the journal's own rule, `keep`): a step the journal already holds — written by an earlier page, other
+// steps of the same key after it — is not written again by this one.
+test("the journal does not write again a step an earlier page recorded, whatever steps followed it", async () => {
+  store = { tables: {}, rows: {}, puts: 0, failAt: 0 };
+  assert.equal(await L.keepNow(), true, "control: the backlog kept");
+  const now = Date.now();
+  const day = `moves-${new Date(now).toISOString().slice(0, 10).replace(/-/g, "")}`;
+  const k = "earlier-page";
+  const steps = [["keys-unmapped", "no member on its card yet"], ["keys-refused", "a root signed by another"], ["keys-waiting", "3 operation(s) wait"]];
+  store.rows[day] = new Map(steps.map(([event, why], i) => [`${(now - 1000 + i).toString(36)}-prior${i}`, JSON.stringify({ m: "group", key: k, from: "UNKNOWN", to: "UNKNOWN", event, why, at: now - 1000 + i })]));
+  for (const [event, why] of steps) L.transition("group", k, event, { why });
+  L.transition("group", k, "keys-waiting", { why: "2 operation(s) wait" });
+  assert.equal(await L.keepNow(), true);
+  const mine = [...store.rows[day].values()].map(v => JSON.parse(v)).filter(v => v.key === k && v.device !== undefined);
+  assert.deepEqual(mine.map(v => `${v.event}:${v.why}`), ["keys-waiting:2 operation(s) wait"], "only the changed step written");
   store = null;
 });
 

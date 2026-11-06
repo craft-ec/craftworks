@@ -88,7 +88,20 @@ export async function start(ctx) {
 
   // A PAGE of one tail (phase 3, Reads): `{ lo, hi, after, reverse, limit }` (keys as text) → `{ rows: [[key bytes,
   // stored value bytes]], next }` — the blocks on its path fetched, and only those.
-  async function pageOf(idHex, app, { lo = "", hi = "", after = "", reverse = true, limit = 50 } = {}) {
+  // A PAGE ALREADY ASKED IS NOT ASKED TWICE (FOUNDATION §2 R6): one read per (tail, range, after, order, limit) in flight
+  // — a second identical ask JOINS it (the same promise). Once it ends it is forgotten: asked again, the core answers from
+  // the blocks and keys it now holds. (11-05, v457, the owner's page after login: a page late past WAIT.hint told its
+  // readers to read again; they asked the same pages of the same writers while the first asks were still open, every
+  // 1–2 s — each one more key ask of the identity, whose queue filled; answered 10–243 s later, the page stalled ~15 min.)
+  const pagesAsked = new Map(); // JSON [idHex, lo, hi, after, reverse, limit] → the page being read
+  function pageOf(idHex, app, { lo = "", hi = "", after = "", reverse = true, limit = 50 } = {}) {
+    const k = JSON.stringify([idHex, lo, hi, after, reverse, limit]);
+    if (pagesAsked.has(k)) return pagesAsked.get(k);
+    const p = pageRead(idHex, app, { lo, hi, after, reverse, limit }).finally(() => pagesAsked.get(k) === p && pagesAsked.delete(k));
+    pagesAsked.set(k, p);
+    return p;
+  }
+  async function pageRead(idHex, app, { lo, hi, after, reverse, limit }) {
     const b = x => (x ? enc.encode(x) : new Uint8Array(0));
     const going = progress();
     for (let round = 0; ; round++) {
@@ -518,6 +531,7 @@ export async function start(ctx) {
     let answered = false; // the last read had the node's answer (the tail, or "not found"), not silence
     let stopAbsent = null; // ABSENT and followed: the door asks again until it appears
     let st = { s: "unknown" }; // the read state (FOUNDATION.md §2)
+    let tookAs = null; // the tail's view as last taken (`took`): the same again tells nobody
     let deciding = null; // the second, long read of an undecided tail (shared)
     let longReadAt = 0; // when the last long read ended still undecided (not tried again within a minute)
     async function decide() {
@@ -640,8 +654,12 @@ export async function start(ctx) {
         t.absent = false;
         st = said.kind === "tail-unreadable" ? { s: "unreadable", why: said.said } : { s: "present" };
         if (said.kind === "tail") took(said.tail);
-        else for (const f of changed) f();
-      dataChanged(); // (a view reads it again only once it is here)
+        // (Its tree still to read: its readers told only when the tail's view CHANGED — `took`'s rule.)
+        else if (JSON.stringify(said) !== tookAs) {
+          tookAs = JSON.stringify(said);
+          for (const f of changed) f();
+          dataChanged(); // (a view reads it again only once it is here)
+        }
         return;
       }
       // Asked and not there: a network search spent (seconds, on a real network) — named, so what is asked for no
@@ -811,10 +829,19 @@ export async function start(ctx) {
 
     let legacy = 0;
     let reseal = false;
+    // WHAT IT LAST TOOK (the tail as its view said it): a read that answers the same — a held contract read again, a
+    // `fresh` card read — CHANGES nothing, and its readers are not told (FOUNDATION §3 R7: a check runs on a change to
+    // its own inputs). 11-05, v457: a space's key check read a listed account's card fresh each pass; the read fired the
+    // card's change, its watch asked for the check again, and the check ran every ~3 s for >10 minutes, identical.
+    // (`tookAs`: declared with the read state, above.)
     function took(tail) {
+      const as = JSON.stringify(tail);
+      const same = as === tookAs && st.s === "present" && !t.absent;
+      tookAs = as;
       // Rows arrived (pushed, or read): it exists now, whatever an earlier read found.
       t.absent = false;
       st = { s: "present" };
+      if (same) return;
       legacy = tail.legacy ?? 0;
       reseal = !!tail.rekey;
       t.info = { rows: tail.rows.length, pending: tail.pending, flushed: !!tail.root, legacy, unreadable: tail.unreadable ?? 0, writes: tail.writes };
@@ -942,12 +969,17 @@ export async function start(ctx) {
 
   // A feed as it stood at sequence `cap`: its versions up to there (`feed::within_cap`, the node's too).
   const withinCap = (v, cap) => !!v && feed.within_cap(v, cap);
-  const capped = (f, cap) => ({
+  const capped = (f, cap, cappedPages = new WeakMap()) => ({
     owner: f.owner,
     raw: () => (f.raw() ?? []).filter(([, v]) => withinCap(v, cap)),
-    page: async o => {
-      const p = await f.page(o);
-      return { ...p, rows: p.rows.filter(([, v]) => withinCap(v, cap)) };
+    // (A page joined underneath is joined here too: the same ask, the same promise — `pageOf`.)
+    page: o => {
+      const asked = f.page(o);
+      const had = cappedPages.get(asked);
+      if (had) return had;
+      const p = asked.then(p => ({ ...p, rows: p.rows.filter(([, v]) => withinCap(v, cap)) }));
+      cappedPages.set(asked, p);
+      return p;
     },
     whole: () => f.whole?.(),
     answer: () => f.answer?.() ?? Promise.resolve(),
@@ -1490,24 +1522,32 @@ export async function start(ctx) {
       // A PAGE across the writers (phase 3, Reads): each feed's page, their versions merged, the newest `limit` rows
       // kept — each feed has at most `limit` keys at or past the page's last, so none is skipped — and where to go on.
       // `{ lo, hi, before, limit }` (keys as text; `before`: continue below that key).
+      const timedAsks = new WeakMap(); // a feed's page being read (`pageOf`'s, joined) → { p: its answer named, late }
       const page = async ({ lo = "", hi = "", before = "", limit = 50 } = {}) => {
         // A writer's page not answered within WAIT.hint is NAMED (which table, whose feed, what range) — what holds a list.
+        // (Per ASK, not per caller: a page already being read is joined — `pageOf` — and so is its naming and its late
+        // answer's one word to the readers.)
         const timed = f => {
+          const asked = f.page({ lo, hi, after: before, reverse: true, limit });
+          if (timedAsks.has(asked)) return timedAsks.get(asked);
           const t0 = performance.now();
           const slow = setTimeout(() => ctx.log("page slow", { what: `${name}: ${f.owner.slice(0, 12)}…'s page [${lo || "start"}…${hi || "end"}] not answered in ${WAIT.hint / 1000} s` }), WAIT.hint);
-          return f.page({ lo, hi, after: before, reverse: true, limit }).then(
+          const p = asked.then(
             p => (clearTimeout(slow), performance.now() - t0 > WAIT.hint && ctx.log("page slow", { what: `${name}: ${f.owner.slice(0, 12)}…'s page answered`, ms: Math.round(performance.now() - t0) }), { f, p }),
             e => (clearTimeout(slow), ctx.failed("page slow", e, `${name}: ${f.owner.slice(0, 12)}…'s page failed: ${e?.message ?? e}`), null),
           );
+          const ask = { p, late: false };
+          timedAsks.set(asked, ask);
+          return ask;
         };
         // The same rule as a read: the writers' pages that answered within WAIT.hint shown; a later one, when it comes,
-        // tells the table's readers to read again (`onChange`) — never waited on.
-        let late = false;
+        // tells the table's readers to read again (`onChange`) — ONCE for that ask, however many callers waited on it
+        // (each re-read then answers from what the core holds; never an ask again of what the late answer brought).
         const pages = all.filter(f => !f.absent && f.page).map(f => {
-          const p = timed(f);
-          return within(p, WAIT.hint).then(x => {
+          const ask = timed(f);
+          return within(ask.p, WAIT.hint).then(x => {
             if (x !== undefined) return x;
-            p.then(got => got && !late && ((late = true), changed.forEach(fn => fn())));
+            if (!ask.late) (ask.late = true), ask.p.then(got => got && changed.forEach(fn => fn()));
             return null;
           });
         });
