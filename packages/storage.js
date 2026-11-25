@@ -238,26 +238,43 @@ export async function start(ctx) {
       }
     })();
   addEventListener("craftworks:keys", () => sealNewest());
+  // THE TABLES WAITING FOR AN EPOCH's KEY given it when keys arrive (R3) — ONE pass at a time, and keys arriving DURING
+  // a pass run another after it (`rekeyAgain`): never dropped (11-06, v458, the owner's first page after login: a
+  // keys event coming while a pass still asked the busy identity was dropped, and the space stayed unreadable until a
+  // reload). A table read UNREADABLE for that epoch (its "no key" is the core's answer until the core is given the
+  // key: a read again alone never opens it) opens in place; one whose open FAILED so (R4: not kept) is opened anew by
+  // the page (`craftworks:reopen`).
   let rekeying = null;
-  addEventListener("craftworks:keys", () => {
-    if (!unkeyed.size || rekeying) return;
+  let rekeyAgain = false;
+  const rekey = () => {
+    if (!unkeyed.size) return;
+    if (rekeying) return void (rekeyAgain = true);
     rekeying = (async () => {
+      let gone = 0;
       for (const [idHex, u] of [...unkeyed]) {
         await ctx.background("storage: epochKeys", epochKeys(idHex, [...u.epochs], u.app));
         if (unkeyed.has(idHex)) continue;
         const t = live.get(idHex);
-        if (t?.lazy) {
+        if (!t) {
+          if (waiting.delete(idHex)) (tails.delete(idHex), (gone += 1));
+          continue;
+        }
+        if (t.lazy) {
           t.poke();
           continue;
         }
-        const v = t && (await ctx.optional("storage: settle", settle(JSON.parse(core.tail_view(bytes(idHex))), u.app), () => null));
+        const v = await ctx.optional("storage: settle", settle(JSON.parse(core.tail_view(bytes(idHex))), u.app), () => null);
         if (v?.tail) {
           ctx.log("table opened", { what: `${u.app}: the epoch key arrived` });
+          waiting.delete(idHex);
+          solved(t.spaceId, `${u.app}: unreadable`);
           t.took(v.tail);
         }
       }
-    })().finally(() => (rekeying = null));
-  });
+      if (gone) (ctx.log("tables reopened", { what: `${gone} table(s) whose open failed unreadable: opened again with the key` }), tellReopen(gone));
+    })().finally(() => ((rekeying = null), rekeyAgain && ((rekeyAgain = false), rekey())));
+  };
+  addEventListener("craftworks:keys", rekey);
 
   let saves = 0; // this page's saves, numbered (each its own `save` process)
   const tails = new Map(); // id hex -> Promise<tail> (opened once per page)
@@ -292,9 +309,16 @@ export async function start(ctx) {
     for (const [at, m] of [...mergedNow]) if (m.built.some(id => out.includes(id))) (tables.delete(at), mergedNow.delete(at));
     if (directoryTail && out.includes(hexOf(directoryTail.id))) (directoryOpen = null), (directoryTail = null);
     ctx.log("tables reopened", { what: `${out.length} table(s) opened before their key was held: opened again with it` });
-    // The page shown again (at most every 30 s): its components open them anew.
-    if (Date.now() - reopenedAt > 30000) (reopenedAt = Date.now()), dispatchEvent(new CustomEvent("craftworks:reopen", { detail: { tables: out.length } }));
+    tellReopen(out.length);
     return out.length;
+  }
+  // The page shown again (at most every 30 s): its components open them anew. One asked inside the 30 s is told at
+  // their end, never dropped (a second table's key arriving just after the first's reopened nothing).
+  let reopenOwed = null;
+  function tellReopen(n) {
+    const wait = reopenedAt + 30000 - Date.now();
+    if (wait <= 0) return void ((reopenedAt = Date.now()), dispatchEvent(new CustomEvent("craftworks:reopen", { detail: { tables: n } })));
+    reopenOwed ??= setTimeout(() => ((reopenOwed = null), tellReopen(n)), wait);
   }
   let reopenTimer = null;
   const reopenSoon = () => (clearTimeout(reopenTimer), (reopenTimer = setTimeout(reopenAfterKeys, 500)));

@@ -193,10 +193,16 @@ const MACHINES = {
         // walk's (`gather`) — then only one naming the account. `revived` once it is: its answer read again.
         revive: { from: ["UNREGISTERED"], guard: (d, at) => (!d.archived ? "its code is not archived" : !pinMay(at, d.did) ? "it names other accounts" : d.gather && !names(at, d.did) ? "the retirement walk registers again only a build naming the account" : true) },
         revived: { from: ["UNREGISTERED"], to: "UNKNOWN" },
+        // B8: THE MEMBER TAKEN from this build (it handed it over) only when no build NEWER than it names the account
+        // (`newer`: the newest such, found by the walk in the machine's own states) — a member another build moved on
+        // from is stale there (11-06, v458, the owner's login: the member taken from a build the v457 login had retired,
+        // while the v457 build listed the account).
+        take: { from: ["LISTS", "CANNOT_SAY", "SILENT"], guard: d => (d.newer ? `a newer build (${String(d.newer).slice(0, 12)}…) names the account: the member is taken from it` : true) },
         retired: { from: ["LISTS", "CANNOT_SAY", "SILENT"], to: "RETIRED" },
         // THE SWEEP: B5 archived, B3 not in use, B4 not silent (its `from`), B2 its accounts (or "cannot say") kept
-        // here first; `unregistered` once the node answered.
-        sweep: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], guard: d => (!d.archived ? "its code is not archived" : d.inUse ? "a login on this node is using it" : !d.kept ? "its accounts were not kept here" : true) },
+        // here first; B9 never one naming the account this login opened that it did not retire (`did`: the retirement
+        // walk's sweep — the member there is the account's, its keys not gathered); `unregistered` once the node answered.
+        sweep: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], guard: (d, at) => (!d.archived ? "its code is not archived" : d.inUse ? "a login on this node is using it" : at.s !== "RETIRED" && names(at, d.did) ? "it holds the account logged in here and this login did not retire it" : !d.kept ? "its accounts were not kept here" : true) },
         unregistered: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], to: "UNREGISTERED" },
         // Steps of a retirement (nothing moves).
         stopped: { from: "*" },
@@ -582,6 +588,6 @@ const MACHINES = {
   // (The old moves cleared out of the private items' table: a batch every 10 minutes until there are none.)
   job("journal: old moves cleared", { every: 600e3, delay: 90e3, needs: async () => !!(await (await ctx.require("space")).account()) || "nobody is logged in", run: () => clearOldMoves() });
 
-  // (`accountsOf`: whom a build's state says it holds — the one reading, its guards' too.)
-  return { MACHINES, accountsOf, state, count, transition, become, on, logOnce, snapshot, job, jobs, deleting, journal, keepNow };
+  // (`accountsOf`: whom a build's state says it holds — the one reading, its guards' too; `names`: whether it names one.)
+  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, job, jobs, deleting, journal, keepNow };
 }

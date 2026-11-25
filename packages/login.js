@@ -208,7 +208,9 @@ export async function start(ctx) {
       })());
       on(device, async () => {
         const did = picked();
-        const r = await auth.unlock(device.pin.value, did);
+        // ("Another account" picked: the PIN is not named from the lists — `auth.unlock`; none drawn yet: it is.)
+        const another = device.querySelector("input[name=acct]:checked")?.value === "";
+        const r = await auth.unlock(device.pin.value, did, { another });
         if (r?.unlocked && did) try {
           localStorage.setItem(LAST, did);
         } catch {}

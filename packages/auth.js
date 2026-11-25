@@ -86,8 +86,9 @@ export async function start(ctx) {
   // Log in with the PIN. A member made by an EARLIER build of the identity delegate is not in this one (a delegate's
   // secrets stay with its build): on a PIN this build does not know, the earlier builds are asked, newest first, and
   // the member the PIN opens there is moved here, so an update never costs anyone their login.
-  async function unlock(pin, did = null) {
-    const r = await unlock_(pin, did);
+  // (`another`: the person said the account is none listed — "Another account": the PIN is not named from the lists.)
+  async function unlock(pin, did = null, { another = false } = {}) {
+    const r = await unlock_(pin, did, another);
     if (r.unlocked) nobody = false; // (a login made here: who is logged in is asked again)
     // The EARLIER builds retired and their keys gathered BEFORE the login returns: a login loads the page again at
     // once (`login`), which ended this work when it ran behind (10-18, fx: no earlier build retired, epoch 0 never
@@ -297,7 +298,8 @@ export async function start(ctx) {
     // walks as before, so the one left is retired then).
     if (did && !silent.length) recordHeld(did);
     else if (did) ctx.log("earlier build", { what: `the build holding the account not recorded: ${silent.length} earlier build(s) still silent` });
-    await sweep();
+    // (The account named: B9 — a build naming it that this walk did not retire is not swept.)
+    await sweep(did);
   }
   // THE SWEEP (FOUNDATION B2–B5): every earlier build the machine lets go, unregistered — its accounts (or "cannot
   // say") kept here first; eight at a time. Measured 10-30 on fz: 41 builds nobody retired, 670 ms a wake-up each, starved
@@ -310,7 +312,7 @@ export async function start(ctx) {
   try {
     sweepOwed = sessionStorage.getItem(SWEEP_OWED) === "1";
   } catch {}
-  async function sweep() {
+  async function sweep(did = null) {
     try {
       sessionStorage.setItem(SWEEP_OWED, "1");
     } catch {}
@@ -323,7 +325,7 @@ export async function start(ctx) {
     const one = async prior => {
       const accounts = accountsAt(prior);
       const kept = !!(await ctx.optional("auth: park", id.park(prior, accounts), () => null))?.parked;
-      if (!move(prior, "sweep", { archived: archive.has(prior), inUse: busy.has(prior), kept })) return;
+      if (!move(prior, "sweep", { archived: archive.has(prior), inUse: busy.has(prior), kept, did })) return;
       if ((await id.unregisterPrior(prior)).gone) (move(prior, "unregistered", { accounts }), (gone += 1));
     };
     await Promise.all(Array.from({ length: 8 }, async () => {
@@ -349,10 +351,11 @@ export async function start(ctx) {
     for (const prior of ctx.identityPrior) for (const did of accountsAt(prior) ?? []) if (!out.has(did)) out.set(did, prior);
     return [...out].map(([did, prior]) => ({ did, prior }));
   }
-  async function unlock_(pin, did = null) {
+  async function unlock_(pin, did = null, another = false) {
     // ONE ASK of an earlier build: what it said (`silent`: not answering yet — a build the node is still loading).
     // (Reached and asked only as the machine allows — B1: no PIN to a build naming other accounts.)
-    const askOnce = async prior => ((await reach(prior, did)) ? ctx.optional("earlier build", id.handoverFrom(prior, pin), null) : { missing: true });
+    const askFor = async (prior, who) => ((await reach(prior, who)) ? ctx.optional("earlier build", id.handoverFrom(prior, pin), null) : { missing: true });
+    const askOnce = prior => askFor(prior, did);
     // The member an earlier build hands over, moved here with its keys (the account's group, the epochs it could read)
     // before anything reads a table.
     const moveIn = async (prior, h) => {
@@ -374,18 +377,50 @@ export async function start(ctx) {
       }
       return p;
     };
-    // AN ACCOUNT CHOSEN: its PIN to the ONE build holding it — this one, or the earlier one that lists it. Never to
-    // another (a wrong PIN there counts against a build that holds someone else).
+    // THE MEMBER TAKEN from the NEWEST build naming its account (FOUNDATION B8, the `take` guard): a build that handed
+    // it over is asked only when none newer names the account; one newer does — the member is taken from IT (its PIN
+    // asked there with the account now named: B1), never from the older (11-06, v458, the owner's first login: the
+    // find walk took the member from a build the v457 login had retired, and the sweep unregistered the v457 build
+    // that held it). (`handed.did`: the account the PIN opened, named by the build's answer.)
+    const ix = p => ctx.identityPrior.indexOf(p);
+    const take = async (prior, h) => {
+      const who = glue.did_of(hexBytes(h.handed.did));
+      const newest = ctx.identityPrior.find(p => life.names(at(p), who));
+      const newer = newest && ix(newest) < ix(prior) ? newest : null;
+      if (move(prior, "take", { did: who, newer }) || !newer) return moveIn(prior, h);
+      const n = await askFor(newer, who);
+      if (n?.handed) return (move(newer, "take", { did: who, newer: null }), moveIn(newer, n));
+      return n?.silent ? { slow: true } : (n ?? { missing: true });
+    };
+    // AN ACCOUNT CHOSEN: its PIN to the ONE build holding it — this one, or the earlier one that lists it (the newest:
+    // `accounts`). Never to another (a wrong PIN there counts against a build that holds someone else).
     if (did) {
       const held = (await accounts()).find(a => a.did === did);
       if (held && !held.prior) return id.unlock(pin);
       if (held) {
         const h = await askOnce(held.prior);
-        return h?.handed ? moveIn(held.prior, h) : (h ?? { missing: true });
+        return h?.handed ? take(held.prior, h) : (h ?? { missing: true });
       }
     }
     const r = await id.unlock(pin);
     if (!r.wrongPin) return r;
+    // NOT CHOSEN (the login's list not drawn yet when the PIN came — 11-06, v458: every build read, 45 s), and not
+    // "another account": the account NAMED FROM THE LISTS (FOUNDATION B1) — the one account the earlier builds list,
+    // or the one this device recorded holding (B7) among them; its PIN to the newest build naming it, as if chosen.
+    // A wrong PIN there (or no answer it could give): the PIN is another account's, one no build lists — the find walk
+    // follows.
+    if (!did && !another) {
+      const listed = (await accounts()).filter(a => a.prior);
+      const mine = new Set(Object.keys(heldRecord() ?? {}));
+      const named = listed.length === 1 ? listed : listed.filter(a => mine.has(a.did)).length === 1 ? listed.filter(a => mine.has(a.did)) : [];
+      if (named.length) {
+        const [{ did: who, prior }] = named;
+        ctx.log("earlier build", { what: `the account not chosen: named from the lists (${who.slice(0, 24)}…, ${listed.length === 1 ? "the one listed" : "the one this device recorded"}), asked of ${prior.slice(0, 12)}…` });
+        const h = await askFor(prior, who);
+        if (h?.handed) return take(prior, h);
+        if (h?.silent) return { slow: true };
+      }
+    }
     await readAll("an account no build was named for (the find walk): every build");
     // Newest first, each once; the SILENT ones asked again, 10 s apart, for a minute — a slow node compiles a build in
     // about that (10-12: every earlier build of the owner's node was passed over at once, and the login went to the
@@ -397,7 +432,7 @@ export async function start(ctx) {
     const here = p => !["UNREGISTERED", "ABSENT"].includes(at(p).s);
     for (const prior of [...ctx.identityPrior.filter(here), ...ctx.identityPrior.filter(p => !here(p))]) {
       const h = await askOnce(prior);
-      if (h?.handed) return moveIn(prior, h);
+      if (h?.handed) return take(prior, h);
       if (h?.silent) silent.push(prior);
     }
     // The silent ones asked again by the fault POLICY (one retry mechanism: `attempt`) — `not-yet`, 10 s apart, a minute.
@@ -415,7 +450,7 @@ export async function start(ctx) {
           return null;
         }, { policy: { "not-yet": { tries: 7, wait: () => 10000, report: "never" } } })
         .catch(fault.absentOnly);
-      if (got) return moveIn(got.prior, got.h);
+      if (got) return take(got.prior, got.h);
     }
     // Not "wrong": an earlier build never answered — the PIN may well be right.
     if (silent.length) return { slow: true };

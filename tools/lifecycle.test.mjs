@@ -254,9 +254,10 @@ test("a journal line is logged once per change (logOnce)", () => {
 
 // EARLIER BUILDS ON A NODE (FOUNDATION §3, B1–B6) — a MODEL TEST: seeded random sequences of every event the walks send,
 // over the real table; after each, what moved is checked against the invariants, restated here from the document.
-test("the build machine holds B1–B6 over random sequences", () => {
+test("the build machine holds B1–B6, B8, B9 over random sequences", () => {
   let seed = 0x1031;
-  const rnd = n => ((seed = (seed * 1103515245 + 12345) >>> 0) % n);
+  // (The generator's HIGH bits: its low ones repeat in short cycles, and some event-and-detail pairs never came up.)
+  const rnd = n => ((seed = (seed * 1103515245 + 12345) >>> 0) >>> 16) % n;
   const DIDS = ["did:a", "did:b", "did:c"];
   // THE ORACLE's OWN RECORD of each build's accounts, from the moves it made — never the machine's detail (10-31: a step
   // replaced it, and a test reading it could not see B1 broken).
@@ -266,14 +267,15 @@ test("the build machine holds B1–B6 over random sequences", () => {
   const names = (key, st, did) => Array.isArray(acc(key, st)) && acc(key, st).includes(did);
   const says = (key, st) => Array.isArray(acc(key, st));
   let moved = 0;
+  let taken = 0;
   for (let run = 0; run < 300; run++) {
     const key = `b${run}`;
     for (let i = 0; i < 40; i++) {
       const before = L.state("build", key);
       const did = rnd(4) === 0 ? null : DIDS[rnd(3)];
       const accounts = rnd(3) === 0 ? null : DIDS.filter(() => rnd(2));
-      const ev = ["lists", "cannot-say", "silent", "kept", "absent", "pin", "revive", "revived", "retired", "sweep", "unregistered"][rnd(11)];
-      const d = { did, accounts, archived: !!rnd(3), inUse: !rnd(4), kept: !!rnd(4), gather: !!rnd(2), movedFrom: !rnd(3) };
+      const ev = rnd(7) === 0 ? "take" : ["lists", "cannot-say", "silent", "kept", "absent", "pin", "revive", "revived", "retired", "sweep", "unregistered"][rnd(11)];
+      const d = { did, accounts, archived: !!rnd(3), inUse: !rnd(4), kept: !!rnd(4), gather: !!rnd(2), movedFrom: !rnd(3), newer: rnd(3) ? null : "bNEWER" };
       let ok = true;
       try {
         L.transition("build", key, ev, d);
@@ -282,6 +284,7 @@ test("the build machine holds B1–B6 over random sequences", () => {
       }
       if (!ok) continue;
       moved += 1;
+      if (ev === "take") taken += 1;
       if (MOVES.has(ev)) truth.set(key, ["lists", "kept", "retired", "unregistered"].includes(ev) ? d.accounts : null);
       // B1: a PIN only to one that cannot say whom it holds, or names the account.
       if (ev === "pin") assert.ok(!says(key, before) || names(key, before, did), `PIN to ${before.s} ${JSON.stringify(truth.get(key))} for ${did}`);
@@ -297,10 +300,33 @@ test("the build machine holds B1–B6 over random sequences", () => {
       if (ev === "sweep") {
         assert.ok(d.archived && !d.inUse && d.kept, `swept with ${JSON.stringify(d)}`);
         assert.ok(["LISTS", "CANNOT_SAY", "RETIRED"].includes(before.s), `swept from ${before.s}`);
+        // B9: never one naming the account logged in (`did`) that this login did not retire.
+        assert.ok(before.s === "RETIRED" || !names(key, before, did), `swept ${before.s} ${JSON.stringify(truth.get(key))} naming ${did}`);
       }
+      // B8: the member taken from a build only when no newer build names the account.
+      if (ev === "take") assert.ok(!d.newer, "the member taken though a newer build names the account");
     }
   }
   assert.ok(moved > 1000, `the sequences moved the machine (${moved} moves)`);
+  assert.ok(taken > 20, `the member taken in the sequences (${taken} times)`);
+});
+
+// B8, B9 (11-06, v458, the owner's first login): the member is taken only from the newest build naming the account, and
+// the sweep leaves a build naming the account logged in that the login did not retire. (The random sequences above
+// rarely sit in LISTS long enough to sweep one: each case here once, with its control.)
+test("B8: no member taken where a newer build names the account; B9: no sweep of a build naming the account, not retired", () => {
+  const ok = { archived: true, inUse: false, kept: true };
+  L.transition("build", "guard-b8", "lists", { accounts: ["did:a"] });
+  assert.throws(() => L.transition("build", "guard-b8", "take", { did: "did:a", newer: "kNEWER" }), /a newer build .* names the account/);
+  L.transition("build", "guard-b8", "take", { did: "did:a", newer: null });
+  L.transition("build", "guard-b9", "lists", { accounts: ["did:a"] });
+  assert.throws(() => L.transition("build", "guard-b9", "sweep", { ...ok, did: "did:a" }), /holds the account logged in here and this login did not retire it/);
+  L.transition("build", "guard-b9", "sweep", { ...ok, did: "did:b" }); // (another account's login: B2 keeps its list)
+  L.transition("build", "guard-b9r", "lists", { accounts: ["did:a"] });
+  L.transition("build", "guard-b9r", "retired", { accounts: ["did:a"] });
+  L.transition("build", "guard-b9r", "sweep", { ...ok, did: "did:a" }); // (retired by this login: swept)
+  L.transition("build", "guard-b9n", "lists", { accounts: ["did:a"] });
+  L.transition("build", "guard-b9n", "sweep", ok); // (no account named — a words login's, an owed sweep: as before)
 });
 
 // A STEP KEEPS WHAT ITS STATE SAYS (10-31, k91): a build that lists [a], asked a PIN for a (a step), still refuses a PIN

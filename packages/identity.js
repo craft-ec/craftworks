@@ -205,8 +205,9 @@ export async function start(ctx) {
   // could not be opened before is opened now (`storage`). It names its SPACE (hex; none: the account's group) — a
   // space's tables follow only their own (10-15: one space's history walk, 43 keys kept, had every other space read
   // its writers again on each).
+  const keysTold = space => dispatchEvent(new CustomEvent("craftworks:keys", { detail: space?.length ? { space: node.hex(space) } : {} }));
   const keysChanged = space => r => {
-    if (r?.mlsSaved) dispatchEvent(new CustomEvent("craftworks:keys", { detail: space?.length ? { space: node.hex(space) } : {} }));
+    if (r?.mlsSaved) keysTold(space);
     return r;
   };
   // ONE ASK of this build's delegate, through the one retry table (`fault.attempt`, FOUNDATION §4 — its per-call
@@ -372,6 +373,9 @@ export async function start(ctx) {
         for (const [e, secret] of epochs) await call(() => core.frames_epoch_hold(e, bytes(secret), space), "keeping an epoch's key");
         const newest = epochs.filter(([e]) => e < 2 ** 24).reduce((a, x) => (!a || x[0] > a[0] ? x : a), null);
         if (mls && newest && !epochsOnly) await call(() => core.frames_mls_save(bytes(mls), newest[0], bytes(newest[1]), space), "keeping a group's keys");
+        // (Told AT ONCE, not when the walk that gathers them ends — 11-06, v458: keys gathered at 17:27, the page told
+        // only at the retirement walk's end, its space unreadable until a reload.)
+        if (epochs.length) keysTold(space);
       };
       const k = (await askPrior(prior, core.frames_handover_keys_from(prior, pin), "the member's keys"))?.handedKeys;
       if (k) await keepGroup(k.mls, k.epochs, NONE);
@@ -415,7 +419,8 @@ export async function start(ctx) {
       const here = new Set(((await call(() => core.frames_epoch_secrets(space, below), "the space's earlier keys"))?.epochs ?? []).map(([n]) => n));
       let kept = 0;
       for (const [n, s] of e) if (typeof n === "number" && typeof s === "string" && !here.has(n)) (await call(() => core.frames_epoch_keep(n, node.bytes(s), space), "keeping an earlier epoch's key"), (kept += 1));
-      if (kept) keysChanged(space)();
+      // (Told: `keysChanged` tells only of an answer that saved — called with none, it told nothing, 11-06.)
+      if (kept) keysTold(space);
       return { kept, there: e.length };
     },
     // UNREGISTER an earlier build from this node (`core.frames_unregister_prior`: every build stays registered and wakes

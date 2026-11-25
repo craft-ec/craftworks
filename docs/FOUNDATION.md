@@ -114,7 +114,12 @@ t.onState(fn)
   `present`/`absent`; `known:false` comes only from `absent` or a readable "none". One change covers every directory and
   card lookup.
 - **R3 — Unreadable is not terminal.** `unkeyed` becomes `waiting: Map<id, need>` (epochs, table key, grant). Key
-  arrival (§1 events) re-reads exactly those; their state moves and subscribers redraw. No page reload.
+  arrival (§1 events) re-reads exactly those; their state moves and subscribers redraw. No page reload. Every key KEPT
+  tells the page at once (a handover's, a retirement walk's gathered epochs — never only at the walk's end), and a key
+  arriving while a pass over the waiting tables is still running runs another after it: never dropped (11-06, v458, the
+  owner's first page after login: a space's tables unreadable, "no key here; held none", its keys kept at 17:27 and the
+  space unreadable until a reload). A table whose open FAILED unreadable (R4: not kept) is opened anew by the page
+  (`craftworks:reopen`, told at the end of its 30 s spacing, never dropped).
 - **R4 — Caches hold objects, never failures.** Every per-page cache of a read goes through `ctx.cache(map, key, make,
   fallback?)`: a failure leaves the map at once (asked again, it is made again) and answers the fallback or its fault —
   one implementation (`tools/read-check.mjs` fails a cache kept by hand); a later `known:null` open upgrades a
@@ -233,7 +238,13 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
 **Invariants:**
 - **B1** a PIN goes only to a build that cannot say whom it holds (`CANNOT_SAY`, `SILENT`, `UNREGISTERED{cannot say}`), or
   one naming the account (`LISTS`, `UNREGISTERED{accounts}`) (no try
-  spent where it opens nothing; 10-30 and 10-31: builds locked by a walk's PIN).
+  spent where it opens nothing; 10-30 and 10-31: builds locked by a walk's PIN). THE ACCOUNT is the one the person
+  chose, or — a PIN given before the list was drawn, not "another account" — the one NAMED FROM THE LISTS: the only
+  account the earlier builds list, or the only one of them this device recorded (B7). Its PIN goes to the newest build
+  naming it; a wrong PIN there means the PIN is another account's, one no build lists, and the find walk follows. Not
+  named (several listed, none recorded) or "another account": only the find walk, over builds that cannot say — never a
+  PIN to a build that lists (11-06, v458, the owner's first login: the PIN came before the list, the find walk refused
+  every build listing the owner and took the member from an older one that could not say).
 - **B2** an account a build lists is listed by the login after that build is unregistered (its list kept FIRST).
 - **B3** a build ANOTHER login on this node is using (`Using`) is never unregistered (a login's own marks do not hold
   its own sweep: its walk is over by then — 10-31, gate: a sweep held back by its own walk's marks unregistered nothing).
@@ -252,13 +263,22 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   record, a record naming a build the release does not list, a recorded account none of those builds lists, the find
   walk, or "another account" asked for on the list — each said in the log (11-05, v457, the owner's first login after
   a release: 200 builds asked for their accounts, 44.8 s, one held the member; PIN→logged in 84 s).
+- **B8** the member is TAKEN (moved here) only from the NEWEST build naming its account (`take`): a build that handed it
+  over while a newer one names that account — the account named by the handover's own answer — is passed over, and the
+  newer one asked with the account now named (B1 holds: it names it). A member is in every build from the one that made
+  it to the newest it moved to; an older copy is stale — its epochs end where it was left (11-06, v458: the member taken
+  from a build the v457 login had retired, while the v457 build listed the owner).
+- **B9** the sweep never unregisters a build naming the account the login opened that the login did not retire (a member
+  of that account whose keys were not gathered — 11-06, v458: the v457 build holding the owner's member swept). A sweep
+  with no account named (a words login's, one owed from the page before) is as B2–B5.
 
-**Events** (the walk's answers and its acts; `—` impossible, `·` nothing):
+**Events** (the walk's answers and its acts; `—` impossible, `·` nothing). `take` (the member moved here from it) is a
+step of `LISTS`, `CANNOT_SAY` and `SILENT`, refused where a newer build names the account (B8):
 
 | State | answered: lists | answered: cannot say | no answer | missing | PIN asked (B1) | revived | retired | swept |
 |---|---|---|---|---|---|---|---|---|
 | `UNKNOWN` | → `LISTS` | → `CANNOT_SAY` | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | — (asked first) | — | — | — |
-| `LISTS` | · | — | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | only naming the account | — | → `RETIRED` | archived, not in use: list kept → `UNREGISTERED` |
+| `LISTS` | · | — | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | only naming the account | — | → `RETIRED` | archived, not in use, not naming the account logged in (B9): list kept → `UNREGISTERED` |
 | `CANNOT_SAY` | — | · | → `SILENT` | kept → `UNREGISTERED`; none → `ABSENT` | yes | — | → `RETIRED` | archived, not in use: "cannot say" kept → `UNREGISTERED` |
 | `SILENT` | → `LISTS` | → `CANNOT_SAY` | · | kept → `UNREGISTERED`; none → `ABSENT` | yes | — | → `RETIRED` | kept (B4) |
 | `RETIRED` | · | · | · | · | — | — | · | archived, not in use: its list (or "cannot say") kept → `UNREGISTERED` |
