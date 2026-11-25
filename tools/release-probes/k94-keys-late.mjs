@@ -91,27 +91,36 @@ const r = await U.ev(async id => {
   const rowsOf = t => t.rows().filter(x => x.value).map(x => `${x.key}=${x.value}`);
   try {
     const t = await st.table(name, s);
-    for (let end = performance.now() + 30000; t.state?.s !== "unreadable" && performance.now() < end; ) await sleep(200);
+    // OPENED WITHOUT ITS ROW: the row's epoch key asked and not held — the table UNREADABLE (its tree sealed with it),
+    // or PRESENT without that row (the row still in the tail: a row under an epoch with no key is left out). Either is
+    // the owner's "cannot read it".
+    const without = () => asked.some(a => a.e >= 0 && !a.held) && t.state?.s !== "unknown" && !rowsOf(t).includes("before=written before the reload");
+    for (let end = performance.now() + 60000; !without() && performance.now() < end; ) await sleep(200);
     const opened = { state: t.state, rows: rowsOf(t) };
-    if (opened.state?.s !== "unreadable") return { err: "the table did not open unreadable", opened, asked };
+    if (!without()) return { err: "the table did not open without its row", opened, asked };
     keys(); // (a first event: its pass asks the identity — not held yet)
     await sleep(slow / 3);
     held = true; // THE KEYS ARRIVE…
+    const arrived = performance.now();
     keys(); // …and the page is told, while that pass still waits
     let after = null;
-    for (let end = performance.now() + 30000; performance.now() < end; await sleep(500)) {
+    for (let end = performance.now() + 60000; performance.now() < end; await sleep(250)) {
       const now = await st.table(name, s);
-      after = { state: now.state, rows: rowsOf(now), same: now === t };
+      after = { state: now.state, rows: rowsOf(now), same: now === t, ms: Math.round(performance.now() - arrived) };
       if (after.rows.length) break;
     }
-    return { opened, after, asked, slow };
+    // WITHIN ONE PASS of being told (the pass in flight ends, the next asks the key: two of the identity's answers, and
+    // a margin) — not on some LATER keys event the page happens to make (11-25, k94 on eae6c53: the event was dropped,
+    // and the row read 21 s later only because the page's own group reconcile told it again; the owner's page was told
+    // nothing more, and stayed unreadable until a reload).
+    return { opened, after, asked, slow, bound: 2 * slow + 3000 };
   } finally {
     access.keyAt = real;
   }
 }, sid).catch(e => ({ err: e.message }));
 say("k94:", JSON.stringify(r).slice(0, 1500));
-check("the table opened unreadable (its keys not held yet)", r?.opened?.state?.s === "unreadable", r?.opened ?? r);
-check("its row reads once the keys arrive, without a reload", r?.after?.rows?.includes("before=written before the reload"), r?.after ?? r);
+check("the table opened without its row (its key not held yet)", !!r?.opened && !r.err && !r.opened.rows.includes("before=written before the reload"), r?.opened ?? r);
+check("its row reads once the keys arrive — within one pass of being told, without a reload", r?.after?.rows?.includes("before=written before the reload") && r.after.ms <= r.bound, { ...(r?.after ?? r), bound: r?.bound });
 check("the same page load (no reload)", (await U.ev(() => performance.timeOrigin)) === origin0, null);
 await logout();
 say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");
