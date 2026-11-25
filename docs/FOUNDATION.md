@@ -428,7 +428,11 @@ correlated request/response (an answer moves only the step that asked for it).
   (k68 y1, 11-03: C's page asked again once and B's twice; the run passed.)
   FOLLOWED BY INTENT (as the page's, §2): a member is FOLLOWED while their page has used this node recently (its
   session's handover within `door::ACTIVE`, 30 days), the `FOLLOWED_MAX` (16) most recent — 16 subscriptions each of 256; a dormant member's contracts are not followed and
-  cost nothing — their page's return (prompted, outside the budget) takes them up again.
+  cost nothing — their page's return (prompted, outside the budget) takes them up again. A member's account round READ
+  while it was not followed subscribed nothing, so no change would begin it again: once its member is followed, the
+  next wake-up begins it once more, its reads subscribed (11-25, k87-three on fz: the session enlisted at its login,
+  its round read before the handover with 17 members more recent — the removal's new key never adopted with the page
+  closed).
 
 **Follow round** (`upkeep::Step`; events: the step's ANSWER — `Got` / `Put ok` / `Put refused` — a STRAY answer, a
 WAKE-UP, a page ASKING):

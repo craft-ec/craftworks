@@ -437,3 +437,30 @@ fn an_account_round_runs_on_a_change_to_its_contracts() {
 fn the_mls_epochs_end_where_the_generations_begin() {
     assert_eq!(identity::FIRST_GENERATION, craftworks_groups::FIRST_GENERATION);
 }
+
+/// A ROUND READ UNFOLLOWED IS BEGUN AGAIN ONCE ITS MEMBER IS FOLLOWED (FOUNDATION §3 R7, 11-25 k87-three on fz): the
+/// session enlisted at its login, its round read before the page's handover made it followed — nothing subscribed, so
+/// no change ever began it again and the removal's new key was not adopted with the page closed. Followed since: the
+/// next wake-up begins it, its reads subscribed; after that, nothing until a change. CONTROL: the first round of a member
+/// not followed subscribes nothing (fails on e539770: the second wake-up began nothing).
+#[test]
+fn a_round_read_unfollowed_begins_again_once_followed() {
+    let mut w = world(true);
+    let tick = [identity::UPKEEP_TICK, &w.member[..]].concat();
+    let gets = |io: &[Io]| io.iter().filter_map(|x| if let Io::Get { subscribe, .. } = x { Some(*subscribe) } else { None }).collect::<Vec<bool>>();
+    // NOT FOLLOWED: its page's last handover longer ago than ACTIVE.
+    w.h.set_secret(&tick, &0u64.to_le_bytes());
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(crate::door::ACTIVE + 10).to_le_bytes());
+    assert!(!crate::door::follows(&w.h, &w.member), "control: not followed");
+    let first = gets(&account_round::woke(&mut w.h));
+    assert!(!first.is_empty() && first.iter().all(|s| !s), "control: a round read unfollowed subscribes nothing: {first:?}");
+    w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
+    assert!(account_round::woke(&mut w.h).is_empty(), "served, still not followed, nothing changed: nothing begun");
+    // THE HANDOVER (the page here now): followed.
+    assert!(identity::upkeep_set_tick(&mut w.h, &w.member));
+    assert!(crate::door::follows(&w.h, &w.member), "control: followed now");
+    let again = gets(&account_round::woke(&mut w.h));
+    assert!(!again.is_empty() && again.iter().all(|s| *s), "followed since its round read: begun again, its reads subscribed: {again:?}");
+    w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
+    assert!(account_round::woke(&mut w.h).is_empty(), "served followed, nothing changed: nothing begun");
+}

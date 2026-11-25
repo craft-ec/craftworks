@@ -37,8 +37,8 @@ const pub = dir => {
   say("  the build now:", target, "identity", String(build).slice(0, 12));
   return build;
 };
-async function page() {
-  const ctx = await b.newContext();
+async function page(ctx = null) {
+  ctx ??= await b.newContext();
   const p = await ctx.newPage();
   await traced(p, `${AP}-${++pageN}`, TRACE);
   const allow = setInterval(() => p.evaluate(() => [...(document.getElementById("__freenet_perm_overlay")?.querySelectorAll("button") ?? [])].find(x => x.innerText.trim() === "Allow")?.click()).catch(() => {}), 2000);
@@ -132,17 +132,32 @@ say("space on MID:", sid);
 const midRow = String(sid).startsWith("ERR") ? "NOT WRITTEN" : await until("the row written on MID", async () => ((await put(U, sid, "up", "before", "written on MID")) === "ok" ? "ok" : null), 180000, { every: 10000 }).catch(e => `ERR ${e.message}`);
 say("put on MID:", midRow);
 await logout(U);
-await U.ctx.close();
+const browser = U.ctx;
+await U.p.close();
 
-// 3. NEW: X logs in, no account named. (A NEW context — the browser's stores as an owner's after a release with no
-// record of the build holding X; MID's page code wrote none.)
+// 3. NEW: X logs in, no account named — in the SAME browser (its stores as the owner's after a release: the record of
+// the build holding X, where MID's page code keeps one — B7; v457's kept none). A NEW page, so this step's traces are
+// its own.
+// THE LOGIN CAN NAME X (B1) only as the lists name it: X the one account an earlier build lists on this node, or the
+// one this browser recorded. Neither: the PIN goes nowhere by design (B1 — every earlier build names others), and the
+// run tests nothing of B8 — SAID as its own failure, never as the member's. (11-25, v459 run.sh: MID v458, a build
+// fw's earlier probes left 8 accounts in, a new browser with no record: "X logs in" FAILED by design. And the record
+// is never kept today: the app frame is sandboxed without allow-same-origin, so auth's `recordHeld` localStorage write
+// throws and is swallowed — measured 11-25 on fw: "The document is sandboxed and lacks the 'allow-same-origin' flag".)
 const NEW = pub(process.env.NEW);
 check("three identity builds", new Set([OLDEST, MID, NEW]).size === 3, { OLDEST: OLDEST?.slice(0, 12), MID: MID?.slice(0, 12), NEW: NEW?.slice(0, 12) });
-U = await page();
+U = await page(browser);
 const since = pageN;
 await pinned(U);
 const order = await U.ev(([a, b]) => [app.identityPrior.indexOf(a), app.identityPrior.indexOf(b)], [MID, OLDEST]);
 check("NEW's history has MID newer than OLDEST", order[0] >= 0 && order[1] > order[0], { mid: order[0], oldest: order[1] });
+const nameable = await U.ev(async x => {
+  let rec = null;
+  try { rec = JSON.parse(localStorage.getItem("craftworks.auth.held") ?? "null"); } catch {}
+  const listed = (await (await app.require("auth")).accounts()).filter(a => a.prior).map(a => a.did);
+  return { listed: listed.length, xListed: listed.includes(x), recorded: !!rec?.[x] };
+}, X).catch(e => ({ err: e.message }));
+check("the login can name X (B1: the one listed, or recorded in this browser)", nameable.xListed && (nameable.listed === 1 || nameable.recorded), nameable);
 const n = await unlockUnnamed(U, PIN);
 check("X logs in on NEW with no account named", n.did === X, n);
 check("the member came from MID, the newest build holding it (B8)", String(n.movedFrom ?? "").startsWith(MID.split(":")[0]), { movedFrom: n.movedFrom?.slice(0, 12), MID: MID.slice(0, 12), OLDEST: OLDEST.slice(0, 12) });

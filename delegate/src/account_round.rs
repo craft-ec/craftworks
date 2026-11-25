@@ -75,14 +75,17 @@ pub fn channel_name(_did: &[u8; 32]) -> String {
     identity::CHANNEL.to_string()
 }
 
-/// A WAKE-UP: a round for a member NEVER SERVED here, or changed while its round was out — one whose node holds the
-/// account's data key and this device's member, its own round not in flight.
+/// A WAKE-UP: a round for a member NEVER SERVED here, FOLLOWED now but served while not, or changed while its round
+/// was out — one whose node holds the account's data key and this device's member, its own round not in flight.
 pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     let mut out = Vec::new();
     for member in identity::upkeep_members(h) {
-        // (A wake-up begins only a member NEVER SERVED here, or one changed while its round was out — a change begins
-        // the rest as it is notified, FOUNDATION §3 R7.)
-        if served(h, &member) && !changed(h, &member) {
+        // (A wake-up begins only a member NEVER SERVED here, one FOLLOWED since its round read — or one changed while its
+        // round was out — a change begins the rest as it is notified, FOUNDATION §3 R7. A round read while its member
+        // was not followed subscribed nothing, so no change would ever begin it again: 11-25, k87-three on fz — the
+        // session enlisted at its login, the round read once unfollowed (no handover yet, 17 members more recent), the
+        // handover came 45 s later, and the removal's new key was never adopted with the page closed.)
+        if served(h, &member) && !changed(h, &member) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
             continue;
         }
         // (Why a member's round does not start, SAID each wake-up.) NOT KEPT OUT OF A PAGE's WAY (as a space's follower is
@@ -111,7 +114,8 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
 }
 /// A round for `member` begun.
 pub fn start<H: Host>(h: &mut H, member: [u8; 32]) -> Vec<Io> {
-    let _ = h.set_secret(&[SERVED, &member[..]].concat(), &[1]);
+    // (Served FOLLOWED — its reads subscribed — or not: `woke` begins it again once it is followed.)
+    let _ = h.set_secret(&[SERVED, &member[..]].concat(), &[1 + u8::from(crate::door::follows(h, &member))]);
     let _ = h.set_secret(&[CHANGED, &member[..]].concat(), &[]);
     drive(h, Round { member, started: identity::upkeep_wakeups(h), started_ms: identity::upkeep_now_ms(h), ..Round::default() })
 }
@@ -161,6 +165,10 @@ const SERVED: &[u8] = b"identity_account_tree/served/";
 const CHANGED: &[u8] = b"identity_account_tree/changed/";
 fn served<H: Host>(h: &H, member: &[u8; 32]) -> bool {
     h.get_secret(&[SERVED, &member[..]].concat()).is_some_and(|b| !b.is_empty())
+}
+/// Its round last begun while it was FOLLOWED (its reads subscribed).
+fn served_followed<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    h.get_secret(&[SERVED, &member[..]].concat()).is_some_and(|b| b.first() == Some(&2))
 }
 fn changed<H: Host>(h: &H, member: &[u8; 32]) -> bool {
     h.get_secret(&[CHANGED, &member[..]].concat()).is_some_and(|b| !b.is_empty())
