@@ -58,7 +58,6 @@ export async function start(ctx) {
       if (asking === p) asking = null;
     }
     startedOut ??= !w.unlocked;
-    if (w.unlocked && sweepOwed) (sweepOwed = false), ctx.background("auth: sweep (owed from the page before)", sweep());
     if (!w.unlocked) nobody = true;
     return w.unlocked ? opened(w) : null;
   }
@@ -159,47 +158,9 @@ export async function start(ctx) {
     return kept;
   }
   const readAll = why => readList(ctx.identityPrior, why);
-  // WHICH BUILD HOLDS EACH ACCOUNT, as this device last saw it (FOUNDATION "Earlier builds on a node", B7): DID → the
-  // build's key, written when a login's retirement walk ENDS with its member here (every earlier build holding it
-  // retired by then). This page's store (the login's own: `localStorage`, beside the account it chose last).
-  // 11-05, measured (v457, the owner's first login after a release): 200 earlier builds asked for their accounts, one
-  // delegate request each, 44.8 s — one held the member; PIN→logged in 84 s.
-  const HELD = "craftworks.auth.held";
-  const heldRecord = () => {
-    try {
-      const v = JSON.parse(localStorage.getItem(HELD) ?? "null");
-      return v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length ? v : null;
-    } catch {
-      return null;
-    }
-  };
-  const recordHeld = did => {
-    try {
-      localStorage.setItem(HELD, JSON.stringify({ ...(heldRecord() ?? {}), [did]: id.buildKey() }));
-    } catch {}
-  };
-  // THE BUILDS A LOGIN READS: with the record, each account's recorded build and the builds NEWER than it (another
-  // browser on this node may have moved the member on since — the newest build listing it wins, as the list says);
-  // never one older (every one of those held it before and was retired by the login that wrote the record). Every
-  // build only with no record, a record naming a build this release does not list, or a recorded account none of
-  // those builds lists — and said so.
-  let scopeOnce = null;
-  const readScope = () =>
-    (scopeOnce ??= (async () => {
-      const rec = heldRecord();
-      if (!rec) return readAll("no record of the build holding an account here: every build");
-      const here = id.buildKey();
-      const idx = Object.values(rec).filter(k => k !== here).map(k => ctx.identityPrior.findIndex(p => keyOf(p) === k));
-      if (idx.some(i => i < 0)) return readAll("the record names a build this release does not list: every build");
-      const scope = idx.length ? ctx.identityPrior.slice(0, Math.max(...idx) + 1) : [];
-      const kept = await readList(scope, `the record names the build holding ${Object.keys(rec).length} account(s): it and the builds newer than it`);
-      const listed = new Set(scope.flatMap(p => accountsAt(p) ?? []));
-      if (Object.values(rec).includes(here)) for (const did of (await ctx.optional("auth: accounts", id.accounts(), () => null))?.accounts ?? []) listed.add(did);
-      const lost = Object.keys(rec).filter(did => !listed.has(did));
-      if (lost.length) return readAll(`${lost.length} recorded account(s) not listed by the build the record names: every build`);
-      ctx.log("earlier build", { what: `the record named the build holding each account: ${scope.length} earlier build(s) read of ${ctx.identityPrior.length}` });
-      return kept;
-    })().catch(e => ((scopeOnce = null), Promise.reject(e))));
+  // NO STORE OF ITS OWN (FOUNDATION B7): the page runs in the node shell's frame, sandboxed without allow-same-origin —
+  // localStorage, sessionStorage, IndexedDB, cookies and the Cache API all refuse (measured 11-25 on fx). What a login
+  // knows of the earlier builds it reads from them: every build, once a login (`readAll`).
   // The builds THIS login marked in use (B3 holds another login's marks, never its own).
   const markedHere = new Set();
   // A BUILD READY TO BE ASKED WITH THE PIN for `did` (null: an account the login could not name) — as the machine
@@ -274,7 +235,7 @@ export async function start(ctx) {
     const from = movedFrom ? ctx.identityPrior.indexOf(movedFrom) : -1;
     // (The account KNOWN: a build that lists its accounts and not this one is never asked — no PIN, no try; one that
     // cannot list them, from before the question, is walked as before.)
-    await readScope();
+    await readAll("the retirement walk: every build");
     for (const prior of from > 0 ? ctx.identityPrior.slice(from) : ctx.identityPrior) {
       const r = await one(prior);
       if (r.silent) silent.push(prior);
@@ -293,33 +254,18 @@ export async function start(ctx) {
     // Keys gathered: what reads with them is read again.
     dispatchEvent(new CustomEvent("craftworks:keys"));
     ctx.log("earlier build", { what: `the retirement walk ends after ${((performance.now() - t0) / 1000).toFixed(1)} s` });
-    // THE RECORD (B7): the member is here and every earlier build holding it retired — the next login after a release
-    // reads this build and the ones newer than it, not every build. A build still silent: not written (the next login
-    // walks as before, so the one left is retired then).
-    if (did && !silent.length) recordHeld(did);
-    else if (did) ctx.log("earlier build", { what: `the build holding the account not recorded: ${silent.length} earlier build(s) still silent` });
     // (The account named: B9 — a build naming it that this walk did not retire is not swept.)
     await sweep(did);
   }
   // THE SWEEP (FOUNDATION B2–B5): every earlier build the machine lets go, unregistered — its accounts (or "cannot
   // say") kept here first; eight at a time. Measured 10-30 on fz: 41 builds nobody retired, 670 ms a wake-up each, starved
   // every build on the node.
-  // A SWEEP OWED survives the reload (as the journal's owed moves — the tab's session storage): begun, noted; ended,
-  // cleared; a page that loads with it noted resumes it in the background (11-01 audit: the login's reload cut it
-  // short, and only the next LOGIN swept again — a household node logs in rarely).
-  const SWEEP_OWED = "craftworks.auth.sweep-owed";
-  let sweepOwed = false;
-  try {
-    sweepOwed = sessionStorage.getItem(SWEEP_OWED) === "1";
-  } catch {}
+  // (One the login's reload cuts short is swept by the next login: the page keeps nothing across a reload — B7.)
   async function sweep(did = null) {
-    try {
-      sessionStorage.setItem(SWEEP_OWED, "1");
-    } catch {}
     const t = performance.now();
     const archive = await id.archived();
     const busy = new Set(((await ctx.optional("auth: in use", id.inUse(), () => null))?.inUse ?? []).filter(p => !markedHere.has(p)));
-    await readScope();
+    await readAll("the sweep: every build");
     const todo = ctx.identityPrior.filter(p => life.MACHINES.build.events.sweep.from.includes(at(p).s));
     let gone = 0;
     const one = async prior => {
@@ -332,25 +278,27 @@ export async function start(ctx) {
       while (todo.length) await one(todo.shift());
     }));
     ctx.log("earlier build", { what: `${gone} earlier build(s) unregistered in ${((performance.now() - t) / 1000).toFixed(1)} s (${archive.size} archived)` });
-    try {
-      sessionStorage.removeItem(SWEEP_OWED);
-    } catch {}
   }
   // THE ACCOUNTS ON THIS NODE, each with the build holding it (`prior`: null — this one): what a login lists, so a PIN
   // goes only to the build that holds the account chosen (10-30, measured on fy: one login asked ~30 earlier builds
   // with its PIN; each holding another account counted a wrong try, most were locked). A build from before the
   // question lists nothing: its accounts are reached by "another account" (the PIN asked of each, as before).
-  // (`every`: every build read — "another account" picked on a list the record scoped (B7): an account on this node
-  // never logged in from this device is listed then, so its PIN goes to its own build — B1 refuses it every other way.)
-  async function accounts({ every = false } = {}) {
+  // In order: this build's, then the earlier builds' newest first (each account under the newest build listing it).
+  async function accounts() {
     const out = new Map();
     for (const did of (await ctx.optional("auth: accounts", id.accounts(), () => null))?.accounts ?? []) out.set(did, null);
     // (Each build read into the machine: its own list, or the one kept here when it was unregistered — B2.)
-    await readScope();
-    if (every) await readAll("another account asked for: every build");
+    await readAll("the accounts on this node: every build");
     for (const prior of ctx.identityPrior) for (const did of accountsAt(prior) ?? []) if (!out.has(did)) out.set(did, prior);
     return [...out].map(([did, prior]) => ({ did, prior }));
   }
+  // THE ACCOUNT A LOGIN NAMES WHEN THE PERSON PICKED NONE (FOUNDATION B1, B7): the one the NEWEST build listing accounts
+  // lists — this build first, then the earlier builds newest first (`accounts`' order): the account used last on this
+  // node. That build lists several, or no build lists any: none (the person picks). No store: derived from the lists.
+  const namedOf = list => {
+    const top = list.filter(a => a.prior === list[0]?.prior);
+    return top.length === 1 ? top[0].did : null;
+  };
   async function unlock_(pin, did = null, another = false) {
     // ONE ASK of an earlier build: what it said (`silent`: not answering yet — a build the node is still loading).
     // (Reached and asked only as the machine allows — B1: no PIN to a build naming other accounts.)
@@ -405,22 +353,23 @@ export async function start(ctx) {
     const r = await id.unlock(pin);
     if (!r.wrongPin) return r;
     // NOT CHOSEN (the login's list not drawn yet when the PIN came — 11-06, v458: every build read, 45 s), and not
-    // "another account": the account NAMED FROM THE LISTS (FOUNDATION B1) — the one account the earlier builds list,
-    // or the one this device recorded holding (B7) among them; its PIN to the newest build naming it, as if chosen.
-    // A wrong PIN there (or no answer it could give): the PIN is another account's, one no build lists — the find walk
-    // follows.
+    // "another account": the account NAMED FROM THE LISTS (FOUNDATION B1) — the one the form preselects (`namedOf`);
+    // its PIN to the newest build naming it, as if chosen. A wrong PIN there is a wrong PIN: no find walk ("another
+    // account" is the person's to say). None nameable while some build lists an account: the person picks.
     if (!did && !another) {
-      const listed = (await accounts()).filter(a => a.prior);
-      const mine = new Set(Object.keys(heldRecord() ?? {}));
-      const named = listed.length === 1 ? listed : listed.filter(a => mine.has(a.did)).length === 1 ? listed.filter(a => mine.has(a.did)) : [];
-      if (named.length) {
-        const [{ did: who, prior }] = named;
-        ctx.log("earlier build", { what: `the account not chosen: named from the lists (${who.slice(0, 24)}…, ${listed.length === 1 ? "the one listed" : "the one this device recorded"}), asked of ${prior.slice(0, 12)}…` });
+      const list = await accounts();
+      const who = namedOf(list);
+      if (who) {
+        const prior = list.find(a => a.did === who).prior;
+        ctx.log("earlier build", { what: `the account not chosen: named from the lists (${who.slice(0, 24)}…, the newest build listing accounts lists it alone)${prior ? `, asked of ${prior.slice(0, 12)}…` : ""}` });
+        if (!prior) return r;
         const h = await askFor(prior, who);
-        if (h?.handed) return take(prior, h);
-        if (h?.silent) return { slow: true };
+        return h?.handed ? take(prior, h) : h?.silent ? { slow: true } : (h ?? r);
       }
+      if (list.length) return (ctx.log("earlier build", { what: `the account not chosen and not nameable (${list.length} listed): the person picks` }), { choose: true });
     }
+    // THE FIND WALK — only for an account NO build lists: "another account", one named that none lists (a chosen one
+    // that is listed went to its build above), or none listed at all (B1, B6).
     await readAll("an account no build was named for (the find walk): every build");
     // Newest first, each once; the SILENT ones asked again, 10 s apart, for a minute — a slow node compiles a build in
     // about that (10-12: every earlier build of the owner's node was passed over at once, and the login went to the
@@ -501,7 +450,7 @@ export async function start(ctx) {
 
   return {
     loggedInHere: () => !!current && startedOut === true,
-    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, join, logout, restart, current: () => current, identity: id,
+    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, namedOf, join, logout, restart, current: () => current, identity: id,
     // `fn({ entropy, did, node, fresh })`, called after a words login or a registration, before the words are wiped.
     onJoined: f => joined.push(f),
   };

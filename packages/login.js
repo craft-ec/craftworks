@@ -135,7 +135,8 @@ export async function start(ctx) {
         resolve(null);
       });
       const why = r =>
-        r.slow ? "Your node is still loading the new version of your login (a minute, after an update): try again shortly — this did not count as a wrong PIN here."
+        r.choose ? "Choose your account above, then log in."
+        : r.slow ? "Your node is still loading the new version of your login (a minute, after an update): try again shortly — this did not count as a wrong PIN here."
         : r.wrongPin ? `Wrong PIN. ${r.wrongPin.triesLeft} tries left on this node.`
         : r.locked ? "Too many wrong PINs: this node is locked. Log in with your recovery words or your passphrase: that opens it again."
         : r.refused === "PinTaken" ? "That PIN is taken on this node: choose another."
@@ -170,51 +171,31 @@ export async function start(ctx) {
       const device = q("form.device");
       // WHICH ACCOUNT (the accounts on this node, by the build holding each — `auth.accounts`): the PIN goes only to
       // that one's build, never tried against another person's (10-30). "Another account": one from before the builds
-      // listed their accounts — the PIN asked of each, as before.
-      const LAST = "craftworks.login.account";
+      // listed their accounts — the PIN asked of each, as before. PRESELECTED: the account the newest build listing
+      // accounts lists alone (`auth.namedOf` — used last on this node); none such, nothing is: the person picks. (No
+      // choice is kept: the page has no store — FOUNDATION B7.)
       const picked = () => device.querySelector("input[name=acct]:checked")?.value || null;
       ctx.background("login: accounts", (async () => {
         const list = await ctx.optional("login: auth.accounts", auth.accounts(), () => []);
         if (!list.length) return;
         const directory = await ctx.optional("login: directory", ctx.require("directory"), () => null);
-        let last = null;
-        try {
-          last = localStorage.getItem(LAST);
-        } catch {}
-        const choice = (value, text, on) => {
+        const preset = auth.namedOf(list);
+        const choice = (value, text) => {
           const l = document.createElement("label");
-          const i = Object.assign(document.createElement("input"), { type: "radio", name: "acct", value, checked: on });
+          // (A pick is required: with none preselected, the form does not send a PIN with no account.)
+          const i = Object.assign(document.createElement("input"), { type: "radio", name: "acct", value, checked: value === preset, required: true });
           l.append(i, ` ${text}`);
           return l;
         };
-        const draw = (list, on) => {
-          const named = list.map(a => choice(a.did, directory?.shown?.(a.did) || `${a.did.slice(12, 20)}…`, false));
-          named.push(choice("", "Another account (from an earlier version)", false));
-          (named.find(l => l.querySelector("input").value === on) ?? named[0]).querySelector("input").checked = true;
-          device.querySelector(".accounts").replaceChildren(...named);
-        };
-        draw(list, last);
-        // "ANOTHER ACCOUNT" picked: every build read (the list above may be only the builds this device's record names —
-        // `auth.accounts`), and the accounts it adds drawn before it.
-        let every = false;
-        device.querySelector(".accounts").addEventListener("change", () => {
-          if (every || picked() !== "") return;
-          every = true;
-          ctx.background("login: every account", (async () => {
-            const all = await ctx.optional("login: auth.accounts", auth.accounts({ every: true }), () => list);
-            if (all.length > list.length && picked() === "") draw(all, "");
-          })());
-        });
+        const named = list.map(a => choice(a.did, directory?.shown?.(a.did) || `${a.did.slice(12, 20)}…`));
+        named.push(choice("", "Another account (from an earlier version)"));
+        device.querySelector(".accounts").replaceChildren(...named);
+        ctx.log("login", { what: `${list.length} account(s) listed, ${preset ? `${preset.slice(0, 24)}… preselected (the newest build listing accounts lists it alone)` : "none preselected: the person picks"}` });
       })());
       on(device, async () => {
-        const did = picked();
         // ("Another account" picked: the PIN is not named from the lists — `auth.unlock`; none drawn yet: it is.)
         const another = device.querySelector("input[name=acct]:checked")?.value === "";
-        const r = await auth.unlock(device.pin.value, did, { another });
-        if (r?.unlocked && did) try {
-          localStorage.setItem(LAST, did);
-        } catch {}
-        return r;
+        return auth.unlock(device.pin.value, picked(), { another });
       });
 
       const words = q("form.words");

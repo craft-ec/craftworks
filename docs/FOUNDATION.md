@@ -241,12 +241,12 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
 - **B1** a PIN goes only to a build that cannot say whom it holds (`CANNOT_SAY`, `SILENT`, `UNREGISTERED{cannot say}`), or
   one naming the account (`LISTS`, `UNREGISTERED{accounts}`) (no try
   spent where it opens nothing; 10-30 and 10-31: builds locked by a walk's PIN). THE ACCOUNT is the one the person
-  chose, or — a PIN given before the list was drawn, not "another account" — the one NAMED FROM THE LISTS: the only
-  account the earlier builds list, or the only one of them this device recorded (B7). Its PIN goes to the newest build
-  naming it; a wrong PIN there means the PIN is another account's, one no build lists, and the find walk follows. Not
-  named (several listed, none recorded) or "another account": only the find walk, over builds that cannot say — never a
-  PIN to a build that lists (11-06, v458, the owner's first login: the PIN came before the list, the find walk refused
-  every build listing the owner and took the member from an older one that could not say).
+  chose — the login form preselects the one NAMED FROM THE LISTS (B7), and a PIN given before the list was drawn, not
+  "another account", goes to that same one. Its PIN goes to the newest build naming it; a wrong PIN there is a wrong PIN
+  (no find walk follows). None nameable while some build lists an account: the person picks. Only for an account NO
+  build lists ("another account", one chosen that none lists, or none listed at all): the find walk, over builds that
+  cannot say — never a PIN to a build that lists (11-06, v458, the owner's first login: the PIN came before the list,
+  the find walk refused every build listing the owner and took the member from an older one that could not say).
 - **B2** an account a build lists is listed by the login after that build is unregistered (its list kept FIRST).
 - **B3** a build ANOTHER login on this node is using (`Using`) is never unregistered (a login's own marks do not hold
   its own sweep: its walk is over by then — 10-31, gate: a sweep held back by its own walk's marks unregistered nothing).
@@ -259,12 +259,14 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   builds that cannot say: their code answers nothing else; once moved, the account is listed by the current build. It
   asks the builds still on the node FIRST and registers one again only after (the build an account last used is the
   one still registered — 10-31, gate93-2: 35 registered again and asked before the account's own).
-- **B7** a login READS only the build this device RECORDED holding each account and the builds newer than it (the
-  record: the login page's store, `craftworks.auth.held`, DID → build key, written by `auth` when a retirement walk ends
-  with no build silent — every older build holding the member retired by then). Every build is read only with no
-  record, a record naming a build the release does not list, a recorded account none of those builds lists, the find
-  walk, or "another account" asked for on the list — each said in the log (11-05, v457, the owner's first login after
-  a release: 200 builds asked for their accounts, 44.8 s, one held the member; PIN→logged in 84 s).
+- **B7** a login keeps NOTHING on the device: the page runs in the node shell's frame, sandboxed without
+  allow-same-origin — localStorage, sessionStorage, IndexedDB, cookies and the Cache API all refuse (measured 11-25 on
+  fx). Every login reads every build (once — above), and the account it names when the person names none is DERIVED
+  from the lists: the one the NEWEST build listing accounts lists alone (this build first, then the earlier builds
+  newest first — the account used last on this node); that build lists several, or none lists any: none (the person
+  picks). (11-05 to 11-25: a record of the build holding each account, `craftworks.auth.held`, and of the account chosen
+  last — both written to localStorage, both refused and swallowed: never kept in production; likely why the owner's
+  login named no account and fell into the find walk.)
 - **B8** the member is TAKEN (moved here) only from the NEWEST build naming its account (`take`): a build that handed it
   over while a newer one names that account — the account named by the handover's own answer — is passed over, and the
   newer one asked with the account now named (B1 holds: it names it). A member is in every build from the one that made
@@ -272,7 +274,7 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   from a build the v457 login had retired, while the v457 build listed the owner).
 - **B9** the sweep never unregisters a build naming the account the login opened that the login did not retire (a member
   of that account whose keys were not gathered — 11-06, v458: the v457 build holding the owner's member swept). A sweep
-  with no account named (a words login's, one owed from the page before) is as B2–B5.
+  with no account named (a words login's) is as B2–B5; one a login's reload cuts short is swept by the next login.
 
 **Events** (the walk's answers and its acts; `—` impossible, `·` nothing). `take` (the member moved here from it) is a
 step of `LISTS`, `CANNOT_SAY` and `SILENT`, refused where a newer build names the account (B8):

@@ -1,17 +1,20 @@
 // k93 THE MEMBER FROM THE NEWEST BUILD HOLDING IT (FOUNDATION B1, B8, B9 — 11-06, v458, the owner's first login): a
-// login that does not NAME its account (its PIN given before the list was drawn) took the member from an older build
-// that could not say whom it held, and the sweep unregistered the newer build that held the account's member.
+// login that did not NAME its account took the member from an older build that could not say whom it held, and the
+// sweep unregistered the newer build that held the account's member. Every login here is made on the FORM, as a person
+// makes it (`loginForm`): the account the form preselects, or the one picked on its list — never a record (the page
+// has no store: B7).
 // Three identity builds on one node, the owner's history in small: X registered on OLDEST (a build that cannot say whom
 // it holds — the owner's retired AD1L…), moved to MID by a login there (the build before the release — the owner's
 // v457 gZHr…, which lists X) and a row written on MID; NEW published (the release, its own identity build); X logs in
-// with its PIN and NO account named. The member must come from MID, MID must not be swept before it is retired, the
-// row written on MID must read, and no PIN may go to a build listing other accounts (B1).
+// with its PIN, the form naming X (its default, or X picked on the list). The member must come from MID, MID must not
+// be swept before it is retired, the row written on MID must read, and no PIN may go to a build listing other accounts
+// (B1).
 //   OLDEST=<built tree, cannot say> MID=<built tree, lists> NEW=<built tree under test> node k93-newest-member.mjs <fresh>
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until, pinOnListing, register: registerOn } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, pinOnListing, register: registerOn, loginForm } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
@@ -70,18 +73,15 @@ async function register(u, pin) {
   await pinned(u, "#/chat");
   return registerOn(u, pin, { ms: 600000, say });
 }
-// A LOGIN WITH NO ACCOUNT NAMED (`did` null: the PIN given before the list was drawn), as the page would make it.
-async function unlockUnnamed(u, pin) {
+// A LOGIN ON THE FORM (logged out first, on a page that asks for it): `choose(preset, listed)` as `loginForm`'s; then
+// the page loaded again on the build under test.
+async function loginAs(u, pin, choose) {
   await logout(u);
-  const r = await step("unlock, no account named", u.ev(async pin => (await app.require("auth")).unlock(pin, null).then(x => JSON.stringify(x).slice(0, 400), e => "ERR " + e.message), pin), 600000).catch(e => e.message);
-  say("unlock:", r);
+  await pinned(u, "#/chat");
+  const r = await step("log in on the form", loginForm(u, pin, choose, { say }), 900000).catch(e => ({ did: null, said: e.message }));
+  say("login:", JSON.stringify({ ...r, did: r.did?.slice(12, 20) ?? null, preset: r.preset?.slice(12, 20) ?? r.preset }));
   await pinned(u);
-  const did = await until("logged in", () => u.ev(async () => (await (await app.require("space")).account())?.id ?? null).catch(() => null), 120000).catch(() => null);
-  let movedFrom = null;
-  try {
-    movedFrom = JSON.parse(r).movedFrom ?? null;
-  } catch {}
-  return { did, movedFrom, said: r };
+  return r;
 }
 // THE ACCOUNT's KEYS on this build, as its page reads them: the account tree's generations (`members.account()`) and
 // the account's MLS epochs from before the tree (`identity.accountEpochSecrets`) — what its writes are sealed with.
@@ -120,7 +120,9 @@ await U.ctx.close();
 const MID = pub(process.env.MID);
 U = await page();
 await pinned(U);
-const m = await unlockUnnamed(U, PIN);
+// (X is on OLDEST, which cannot say whom it holds: no build lists X — the person picks "Another account" where the
+// form lists others; none listed, the form has nothing to pick.)
+const m = await loginAs(U, PIN, (preset, listed) => (listed.length ? "" : undefined));
 check("X logs in on MID (its member moved from OLDEST)", m.did === X, m);
 const midKeys = await until("the account's keys read on MID", async () => { const k = await accountKeys(U); return Array.isArray(k) && k.length ? k : null; }, 180000).catch(e => `ERR ${e.message}`);
 say("the account's keys on MID:", JSON.stringify(midKeys));
@@ -135,15 +137,11 @@ await logout(U);
 const browser = U.ctx;
 await U.p.close();
 
-// 3. NEW: X logs in, no account named — in the SAME browser (its stores as the owner's after a release: the record of
-// the build holding X, where MID's page code keeps one — B7; v457's kept none). A NEW page, so this step's traces are
-// its own.
-// THE LOGIN CAN NAME X (B1) only as the lists name it: X the one account an earlier build lists on this node, or the
-// one this browser recorded. Neither: the PIN goes nowhere by design (B1 — every earlier build names others), and the
-// run tests nothing of B8 — SAID as its own failure, never as the member's. (11-25, v459 run.sh: MID v458, a build
-// fw's earlier probes left 8 accounts in, a new browser with no record: "X logs in" FAILED by design. And the record
-// is never kept today: the app frame is sandboxed without allow-same-origin, so auth's `recordHeld` localStorage write
-// throws and is swallowed — measured 11-25 on fw: "The document is sandboxed and lacks the 'allow-same-origin' flag".)
+// 3. NEW: X logs in on the form — in the same browser (as the owner after a release; it keeps nothing for the page —
+// B7). A NEW page, so this step's traces are its own.
+// THE LOGIN NAMES X ON THE FORM (B1, B7): the form's default when it preselects X (the newest build listing accounts
+// lists X alone), else X picked on its list — what a person does on a node holding other accounts too (11-25, v459
+// run.sh: fw listed 9; the unnamed-login path found nothing to name and the run tested nothing). Which one, said.
 const NEW = pub(process.env.NEW);
 check("three identity builds", new Set([OLDEST, MID, NEW]).size === 3, { OLDEST: OLDEST?.slice(0, 12), MID: MID?.slice(0, 12), NEW: NEW?.slice(0, 12) });
 U = await page(browser);
@@ -151,16 +149,12 @@ const since = pageN;
 await pinned(U);
 const order = await U.ev(([a, b]) => [app.identityPrior.indexOf(a), app.identityPrior.indexOf(b)], [MID, OLDEST]);
 check("NEW's history has MID newer than OLDEST", order[0] >= 0 && order[1] > order[0], { mid: order[0], oldest: order[1] });
-const nameable = await U.ev(async x => {
-  let rec = null;
-  try { rec = JSON.parse(localStorage.getItem("craftworks.auth.held") ?? "null"); } catch {}
-  const listed = (await (await app.require("auth")).accounts()).filter(a => a.prior).map(a => a.did);
-  return { listed: listed.length, xListed: listed.includes(x), recorded: !!rec?.[x] };
-}, X).catch(e => ({ err: e.message }));
-check("the login can name X (B1: the one listed, or recorded in this browser)", nameable.xListed && (nameable.listed === 1 || nameable.recorded), nameable);
-const n = await unlockUnnamed(U, PIN);
-check("X logs in on NEW with no account named", n.did === X, n);
-check("the member came from MID, the newest build holding it (B8)", String(n.movedFrom ?? "").startsWith(MID.split(":")[0]), { movedFrom: n.movedFrom?.slice(0, 12), MID: MID.slice(0, 12), OLDEST: OLDEST.slice(0, 12) });
+const n = await loginAs(U, PIN, (preset, listed) => (preset === X || !listed.includes(X) ? undefined : X));
+check("the form lists X", n.listed > 0 && n.picked === X, { listed: n.listed, picked: n.picked?.slice(12, 20) ?? n.picked });
+say(n.preset === X ? "the form PRESELECTED X (its default)" : `the form preselected ${n.preset ? n.preset.slice(12, 20) : "nothing"}: X picked on the list`);
+check("X logs in on NEW, the form naming it", n.did === X, n);
+const movedHere = movedLines(since).filter(l => / from the earlier build /.test(l));
+check("the member came from MID, the newest build holding it (B8)", movedHere.length > 0 && movedHere.every(l => l.includes(`from the earlier build ${MID.slice(0, 12)}`)), { moved: movedHere, MID: MID.slice(0, 12), OLDEST: OLDEST.slice(0, 12) });
 const mid = movesOf(MID, since);
 const retiredAt = mid.findIndex(l => /→RETIRED/.test(l));
 const sweptAt = mid.findIndex(l => /→UNREGISTERED/.test(l));
