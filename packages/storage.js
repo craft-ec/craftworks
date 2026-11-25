@@ -474,6 +474,8 @@ export async function start(ctx) {
     const id = bytes(idHex);
     const name = Core.id_name(id);
     let rows = [];
+    let lastRaw = null; // its rows as stored, as last read (`raw`)
+    let rawFailed = false;
     const changed = [];
     let queue = Promise.resolve(); // one write at a time: each builds on the step before it
     const t = {
@@ -486,7 +488,20 @@ export async function start(ctx) {
       rows: () => rows,
       // (WRITABLE now: a group-sealed table with a generation to write with — none: a write would wait, then be refused.)
       canWrite: () => !t.sealing || t.sealing.epoch !== -1,
-      raw: () => core.tail_raw(id) ?? [],
+      // ITS ROWS AS STORED, as last READ: a tree that turns unreadable here (another writer's feed sealed past the keys
+      // this page holds — a member kicked reads its old space on) answers what it read before, never a throw (the core's
+      // error, a bare string). 11-26, k88 on v459: the kicked B's board merged its own write with A's feed, A's tree sealed
+      // with the generation after the kick; the merge threw, the board's rows stayed as they were, B's write vanished.
+      raw: () => {
+        try {
+          const r = core.tail_raw(id);
+          if (r) (lastRaw = r), (rawFailed = false);
+          return r ?? [];
+        } catch (e) {
+          if (!rawFailed) (rawFailed = true), ctx.log("table unreadable", { what: `${app}: its rows as last read kept (${e?.message ?? e})` });
+          return lastRaw ?? [];
+        }
+      },
       onChange: f => (changed.push(f), () => changed.includes(f) && changed.splice(changed.indexOf(f), 1)),
       // `value`: bytes, text, or a function giving the bytes at the moment of writing (a version names the feed's
       // next sequence, so it is made in the write's own turn).
@@ -893,7 +908,13 @@ export async function start(ctx) {
       reseal = !!tail.rekey;
       t.info = { rows: tail.rows.length, pending: tail.pending, flushed: !!tail.root, legacy, unreadable: tail.unreadable ?? 0, writes: tail.writes };
       rows = tail.rows;
-      for (const f of changed) f();
+      // (A reader that THREW was not told: the next take of this same view tells them again — never "taken already".)
+      try {
+        for (const f of changed) f();
+      } catch (e) {
+        tookAs = null;
+        throw e;
+      }
       dataChanged(); // (a view reads it again only once it is here)
     }
     async function view() {
@@ -1637,7 +1658,18 @@ export async function start(ctx) {
         // (K8.5: a write right after a device was removed went out under the generation before, which the removed
         // device holds, and it read it — fx/fy 10-27; under MLS the account's writes waited on its group instead).
         await ctx.background("storage: sealNewest", sealNewest(hexOf(me.id)));
-        return versioned(me, key, value, await currentId(key), user);
+        const out = await versioned(me, key, value, await currentId(key), user);
+        // THE WRITE ENDS PLACED: merged in from this writer's own feed NOW — never left to a change its feed tells (one
+        // told while a merge failed was taken as told already, and the table kept its rows: 11-26, k88 on v459, a kicked
+        // member's write resolved and was on no board, its own included). A merge that fails here, or its own feed not
+        // holding what it wrote, is this write's fault — said to whoever wrote, never a success.
+        if (!t.lazy) {
+          remerge();
+          const mine = own(me).find(r => r.key === key);
+          if (value === null ? mine : mine?.value !== String(value))
+            throw new Fault("bug", `${name}: written, not in its own feed here`, { message: `${name}: not saved here — what was written does not read back on this device`, d: { app: name } });
+        }
+        return out;
       };
       const t = {
         app: name,

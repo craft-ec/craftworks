@@ -29,6 +29,8 @@ const storageMod = await load(process.env.STORAGE_JS ?? new URL("../packages/sto
 const keyed = new Set();
 const noKey = new Set();
 const ROWS = [{ key: "title", value: "Craftworks", id: "v1" }];
+const rawRows = new Map();
+const rawSealed = new Set();
 const viewOf = id =>
   keyed.has(id) ? { kind: "tail", id, tail: { rows: ROWS, seq: 3 } }
   : noKey.has(id) ? { kind: "tail-unreadable", id, said: "its tree is sealed with a key this page does not hold (epoch 7: no key here; held none)" }
@@ -38,7 +40,11 @@ const core = new Proxy(
     tail_open: (_code, owner, label) => `t-${owner}-${label}`,
     tail_view: id => JSON.stringify(viewOf(id)),
     tail_epoch_key: (id, _e, key) => (key.length ? (keyed.add(id), noKey.delete(id)) : noKey.add(id)),
-    tail_raw: () => [],
+    // (Its rows AS STORED: `rawSealed` — a tree turned unreadable here — answered as the core does, a bare string thrown.)
+    tail_raw: id => {
+      if (rawSealed.has(id)) throw "its tree is sealed with a key this page does not hold (epoch 9: no key here; held [7])";
+      return rawRows.get(id) ?? [];
+    },
     tail_root_log: () => [],
   },
   { get: (o, k) => (k === "then" ? undefined : o[k] ?? (() => undefined)) },
@@ -168,4 +174,24 @@ test("keys arriving while a seal pass is in flight: one more pass after it — e
   assert.equal(a.sealing.epoch, 9, `the table asked before the tree was made writes with its generation (asked: ${newestAsks.join(", ")})`);
   assert.equal(b.sealing.epoch, 9);
   assert.equal(newestAsks.filter(t => t === "first").length, 2, "one more pass, not one per event");
+});
+
+// 11-26, k88 on v459: B, kicked, wrote to its old space's board. A's feed there had just moved past the keys B holds
+// (sealed with the generation after the kick): its `raw()` threw (the core's bare string), the board's merge threw with
+// it, and B's own write resolved with the board's rows as they were — on no board, B's own included, and nothing said.
+test("a feed whose tree turns unreadable here answers its rows as last read — the merge it is in never throws", async () => {
+  const t = await storage.publicTail("board", "writerA", { unlisted: true });
+  const id = "t-writerA-board";
+  const row = [new Uint8Array([1]), new Uint8Array([2])];
+  rawRows.set(id, [row]);
+  assert.deepEqual(t.raw(), [row], "read: its rows");
+  // A's next step sealed with an epoch this page does not hold.
+  rawSealed.add(id);
+  let got;
+  assert.doesNotThrow(() => (got = t.raw()), "an unreadable tree never throws out of raw()");
+  assert.deepEqual(got, [row], "its rows as last read, kept");
+  // Readable again (the key arrived): its rows as read now.
+  rawSealed.delete(id);
+  rawRows.set(id, []);
+  assert.deepEqual(t.raw(), []);
 });

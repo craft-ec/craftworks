@@ -129,7 +129,10 @@ t.onState(fn)
   never remembered as "none".
 - **R5 — A merged table is decided when its own feed and every listed writer's feed are**; a sealed or unread writer
   list makes it `unreadable`, never an empty `present`. A writer named since it opened, its feed still opening, keeps
-  it `unknown` until that feed answers. A list SHORT of whole never makes what was read unknown: what is listed and
+  it `unknown` until that feed answers. A writer's feed that turns unreadable AFTER it was read (sealed past the keys held
+  here — a kicked member's page) keeps its rows as last read and never fails the merge; a write to a merged table ends
+  PLACED — merged from its own feed before it resolves — or is refused, never a success left out of the table (11-26,
+  k88 on v459: the merge threw on the other feed, the kicked member's write resolved and showed nowhere). A list SHORT of whole never makes what was read unknown: what is listed and
   read is shown (10-25, live: a rule that held a space's every table "still arriving" while its list was short kept
   Craftworks' Board and Home empty, the list short for good). A read TRAVERSES WHAT IS LISTED — a catalog, the writers bag, the index — so
   every feed it waits on is there and answers; nothing is decided by a clock (owner 10-25: "it either is there or not
