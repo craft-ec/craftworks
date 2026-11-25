@@ -116,7 +116,9 @@ t.onState(fn)
 - **R3 — Unreadable is not terminal.** `unkeyed` becomes `waiting: Map<id, need>` (epochs, table key, grant). Key
   arrival (§1 events) re-reads exactly those; their state moves and subscribers redraw. No page reload. Every key KEPT
   tells the page at once (a handover's, a retirement walk's gathered epochs — never only at the walk's end), and a key
-  arriving while a pass over the waiting tables is still running runs another after it: never dropped (11-06, v458, the
+  arriving while a pass is still running — over the waiting tables, or over the open tables for the generation to write
+  with (`sealNewest`) — runs ONE more after it: never joined into the pass in flight, never dropped (11-25, k94: an
+  account's tree made mid-pass left a table the pass had asked before with no generation to write with; 11-06, v458, the
   owner's first page after login: a space's tables unreadable, "no key here; held none", its keys kept at 17:27 and the
   space unreadable until a reload). A table whose open FAILED unreadable (R4: not kept) is opened anew by the page
   (`craftworks:reopen`, told at the end of its 30 s spacing, never dropped).

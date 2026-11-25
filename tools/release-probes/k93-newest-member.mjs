@@ -11,11 +11,12 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until, pinOnListing } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, pinOnListing, register: registerOn } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
-const PIN = `${fresh}7`;
+// (6 or more, whatever the run id: a shorter PIN never leaves the form.)
+const PIN = `${fresh}-k93-7`;
 const SITE = "EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ";
 const AP = Number(process.env.K93_PORT ?? 17694);
 const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}`;
@@ -67,16 +68,7 @@ async function logout(u) {
 async function register(u, pin) {
   await logout(u);
   await pinned(u, "#/chat");
-  const dlg = u.f.locator(".auth-dialog");
-  await dlg.locator("[data-tab=register]").click();
-  await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
-  await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
-  await dlg.locator('[data-panel=register] button:has-text("Next")').click();
-  // (An old build compiles its delegate on its first registration: the words step can take minutes — k86-mls.)
-  await dlg.locator("input[name=kept]").check({ timeout: 300000 }).catch(async e => { say("register: the words step did not show — the dialog says:", JSON.stringify((await dlg.innerText().catch(() => "?")).slice(0, 600))); throw e; });
-  await dlg.locator('button:has-text("Create my account")').click();
-  await until("registered", () => u.ev(async () => (await (await app.require("space")).account())?.id ?? null).catch(() => null), 240000);
-  return u.ev(async () => (await (await app.require("space")).account()).id);
+  return registerOn(u, pin, { ms: 600000, say });
 }
 // A LOGIN WITH NO ACCOUNT NAMED (`did` null: the PIN given before the list was drawn), as the page would make it.
 async function unlockUnnamed(u, pin) {
@@ -91,8 +83,15 @@ async function unlockUnnamed(u, pin) {
   } catch {}
   return { did, movedFrom, said: r };
 }
-// THE ACCOUNT's KEYS this build holds (its group's epochs and generations, by number): what reads what it wrote.
-const accountKeys = u => u.ev(async () => ((await (await app.require("auth")).identity.epochSecrets(new Uint8Array(0), 2 ** 40)) ?? []).map(([e]) => e)).catch(e => `ERR ${e.message}`);
+// THE ACCOUNT's KEYS on this build, as its page reads them: the account tree's generations (`members.account()`) and
+// the account's MLS epochs from before the tree (`identity.accountEpochSecrets`) — what its writes are sealed with.
+const accountKeys = u => u.ev(async () => {
+  const gens = (await (await app.require("members")).account()).generationNumbers().map(String);
+  const mls = ((await (await app.require("auth")).identity.accountEpochSecrets(2 ** 24)) ?? []).map(([e]) => `mls${e}`);
+  return [...mls, ...gens];
+}).catch(e => `ERR ${e.message}`);
+// WHAT THE LOGIN'S PAGE SAID it moved, from which build (`member moved` lines in this probe's traces since `since`).
+const movedLines = since => fs.readdirSync(TRACE).filter(f => f.endsWith(".trace") && parseInt(f.split("-")[1], 10) >= since).flatMap(f => fs.readFileSync(path.join(TRACE, f), "utf8").split("\n").filter(l => / member moved: /.test(l)).map(l => l.slice(0, 12) + l.slice(l.indexOf(" member moved:"))));
 const holds = (u, prior) => u.ev(async p => !(await (await app.require("auth")).identity.accountsFrom(p))?.missing, prior);
 const row = (u, id, table, key) => u.ev(async ([id, table, key]) => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); if (!s) return "NO SPACE"; const st = await app.require("storage"); const sp = await app.require("space"); const t = await st.table(sp.tableOf(s, table), s); await t.settled; const dec = await t.decided?.().catch(e => ({ err: e.message })); const r = t.rows().find(r => r.key === key); return r?.value ?? `MISSING (${JSON.stringify(dec ?? t.state)})`; }, [id, table, key]);
 const put = (u, id, table, key, value) => u.ev(async ([id, table, key, value]) => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); const st = await app.require("storage"); const sp = await app.require("space"); const t = await st.table(sp.tableOf(s, table), s); await t.put(key, value); return "ok"; }, [id, table, key, value]).catch(e => "ERR " + e.message);
@@ -123,7 +122,7 @@ U = await page();
 await pinned(U);
 const m = await unlockUnnamed(U, PIN);
 check("X logs in on MID (its member moved from OLDEST)", m.did === X, m);
-const midKeys = await until("the account's keys on MID", async () => { const k = await accountKeys(U); return Array.isArray(k) && k.length ? k : null; }, 180000).catch(() => []);
+const midKeys = await until("the account's keys read on MID", async () => { const k = await accountKeys(U); return Array.isArray(k) && k.length ? k : null; }, 180000).catch(e => `ERR ${e.message}`);
 say("the account's keys on MID:", JSON.stringify(midKeys));
 // (Made once the account's keys are in step after the login — "try again in a moment" is the page's own answer then.)
 // (11-25: MID — v457 — refused every write of an account born on OLDEST — v446 — for 10 minutes and more, "this space's
@@ -151,8 +150,11 @@ const mid = movesOf(MID, since);
 const retiredAt = mid.findIndex(l => /→RETIRED/.test(l));
 const sweptAt = mid.findIndex(l => /→UNREGISTERED/.test(l));
 check("MID retired, and never unregistered before it was (B9)", retiredAt >= 0 && (sweptAt < 0 || sweptAt > retiredAt), mid);
-const newKeys = await accountKeys(U);
-check("every key the account held on MID is held on NEW (what MID wrote reads)", midKeys.length > 0 && Array.isArray(newKeys) && midKeys.every(e => newKeys.includes(e)), { mid: midKeys, now: newKeys });
+// (Its keys moved from the build it was taken from: the account's group, every epoch, its spaces, this device's seed.)
+const moved = movedLines(since);
+const newKeys = await until("the account's keys read on NEW", async () => { const k = await accountKeys(U); return Array.isArray(k) && k.length ? k : null; }, 180000).catch(e => `ERR ${e.message}`);
+check("every key the account held on MID is held on NEW", Array.isArray(midKeys) && Array.isArray(newKeys) && midKeys.every(k => newKeys.includes(k)), { mid: midKeys, now: newKeys });
+check("the member's keys moved from MID (the page's own account of the move)", moved.some(l => l.includes(`from the earlier build ${MID.slice(0, 12)}`)) && moved.some(l => / its keys: /.test(l)) && !moved.some(l => l.includes(`from the earlier build ${OLDEST.slice(0, 12)}`)), moved);
 if (midRow === "ok") check("the row written on MID reads on NEW", (await row(U, sid, "up", "before")) === "written on MID", await row(U, sid, "up", "before"));
 else say("NOT RUN the row written on MID reads on NEW — MID refused the write:", midRow);
 say("MID still registered:", await holds(U, MID));

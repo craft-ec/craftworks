@@ -207,11 +207,19 @@ export async function start(ctx) {
   // WRITES MOVE ONTO THE NEWEST EPOCH: an open tail seals with the epoch current when it opened; when the group has
   // moved since (a node removed: it holds the older epochs), what is written from now on is sealed with the newest.
   let resealing = null;
+  // ONE PASS AT A TIME, and keys arriving DURING a pass run ONE MORE after it (`resealAgain`): never joined into the
+  // pass in flight, which asked some tables before the keys came (11-25, k94 on fz: an account's tree made mid-pass;
+  // the tables the pass had already asked kept "no generation to write with" and every write to them was refused).
+  let resealAgain = false;
   // `only`: one table's (a write checks the table it writes — 10-22, measured: a chat send waited ~20 s while every
   // table open on the page asked the identity for its newest key, one after another; the walk over all of them is
   // the keys' event's, below).
-  const sealNewest = (only = null) =>
-    only ? sealTables([[only, live.get(only)]]) : (resealing ??= sealTables(live).finally(() => (resealing = null)));
+  const sealNewest = (only = null) => {
+    if (only) return sealTables([[only, live.get(only)]]);
+    if (resealing) return (resealAgain = true), resealing;
+    resealing = sealTables(live).finally(() => ((resealing = null), resealAgain && ((resealAgain = false), sealNewest())));
+    return resealing;
+  };
   const sealTables = tables =>
     (async () => {
       for (const [idHex, t] of tables) {

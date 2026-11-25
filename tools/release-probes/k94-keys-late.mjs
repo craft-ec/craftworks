@@ -10,11 +10,12 @@
 //   node k94-keys-late.mjs <fresh>
 import { execSync } from "node:child_process";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
-const PIN = `${fresh}8`;
+// (6 or more, whatever the run id: a shorter PIN never leaves the form — 11-25, "r123"+"8".)
+const PIN = `${fresh}-k94-8`;
 const SITE = "EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ";
 const AP = Number(process.env.K94_PORT ?? 17693);
 const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}`;
@@ -55,17 +56,10 @@ async function logout() {
 await pinned();
 await logout();
 await pinned("#/chat");
-const dlg = U.f.locator(".auth-dialog");
-await dlg.locator("[data-tab=register]").click();
-await dlg.locator("[data-panel=register] input[name=pin]").fill(PIN);
-await dlg.locator("[data-panel=register] input[name=again]").fill(PIN);
-await dlg.locator('[data-panel=register] button:has-text("Next")').click();
-await dlg.locator("input[name=kept]").check({ timeout: 60000 });
-await dlg.locator('button:has-text("Create my account")').click();
-const Y = await until("registered", () => U.ev(async () => (await (await app.require("space")).account())?.id ?? null).catch(() => null), 240000);
+const Y = await register(U, PIN, { say });
 say("Y", Y.slice(12, 20));
-const sid = await U.ev(async () => (await (await app.require("space")).create("server", "k94 space")).id);
-const wrote = await U.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); const st = await app.require("storage"); const sp = await app.require("space"); const t = await st.table(sp.tableOf(s, "up"), s); await t.put("before", "written before the reload"); return "ok"; }, sid).catch(e => `ERR ${e.message}`);
+const sid = await until("a space made", () => U.ev(async () => (await (await app.require("space")).create("server", "k94 space")).id).catch(e => (say("  space:", e.message.slice(0, 160)), null)), 300000, { every: 10000 });
+const wrote = await until("the row written", () => U.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); const st = await app.require("storage"); const sp = await app.require("space"); const t = await st.table(sp.tableOf(s, "up"), s); await t.put("before", "written before the reload"); return "ok"; }, sid).catch(e => (say("  put:", e.message.slice(0, 160)), null)), 300000, { every: 10000 }).catch(e => `ERR ${e.message}`);
 check("the row written", wrote === "ok", wrote);
 
 // 2. The page loads again (nothing of the table open on it); its identity answers as the owner's did: the table's keys

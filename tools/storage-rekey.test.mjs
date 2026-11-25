@@ -45,10 +45,19 @@ const core = new Proxy(
 );
 // THE IDENTITY: the epoch's key held from `held` on (as it was when ASKED); each answer waits on `gate`.
 let held = false;
+let newest = false;
+const newestAsks = [];
 let gate = Promise.resolve();
 const access = {
   key: async () => ({}),
-  keyAt: async () => {
+  keyAt: async (table, e) => {
+    // (THE GENERATION TO WRITE WITH — `sealNewest`'s ask: the newest key, held from `newest` on, as when asked.)
+    if (e === -1) {
+      const has = newest;
+      newestAsks.push(table);
+      await gate;
+      return has ? { epoch: 9, key: "k9" } : { why: "NoEpoch" };
+    }
     const has = held;
     await gate;
     return has ? { epoch: 7, key: "k7" } : { why: "no key here" };
@@ -134,4 +143,29 @@ test("a table whose open failed unreadable (not kept) is opened anew by the page
   const again = await storage.publicTail("tables", "space2", { unlisted: true });
   await again.answer();
   assert.equal(again.state.s, "present", "opened anew: readable");
+});
+
+// 11-25, k94 on fz: the account's tree made while a pass of `sealNewest` was in flight — the pass had asked some tables
+// before, and the keys event JOINED that pass; those tables kept "no generation to write with" and every write to them
+// was refused ("someone put out is still in its tree").
+test("keys arriving while a seal pass is in flight: one more pass after it — every table gets the generation to write with", async () => {
+  // Two open tables waiting for a generation to write with (their sealing state as an open leaves it: none yet).
+  const a = await storage.publicTail("first", "sealer", { unlisted: true });
+  const b = await storage.publicTail("second", "sealer", { unlisted: true });
+  a.sealing = { app: "first", epoch: -1, key: null };
+  b.sealing = { app: "second", epoch: -1, key: null };
+  newest = false;
+  newestAsks.length = 0;
+  const release = hold();
+  const pass = storage.sealNewest(); // (a keys event: its pass asks "first" while the tree is not made yet)
+  await sleep(5);
+  newest = true; // THE TREE MADE…
+  const joined = storage.sealNewest(); // …and the page told, mid-pass
+  release();
+  await pass;
+  await joined;
+  await sleep(50);
+  assert.equal(a.sealing.epoch, 9, `the table asked before the tree was made writes with its generation (asked: ${newestAsks.join(", ")})`);
+  assert.equal(b.sealing.epoch, 9);
+  assert.equal(newestAsks.filter(t => t === "first").length, 2, "one more pass, not one per event");
 });

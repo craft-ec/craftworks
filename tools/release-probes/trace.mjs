@@ -107,3 +107,29 @@ export async function pinOnListing(dir, ev, port) {
   }, keys);
   return lines.filter(l => listing.some(k => l.includes(`${k}…`)));
 }
+
+// REGISTER on a page showing the login dialog (logged out), as a person does: the PIN twice, "Next", the words step
+// once it SHOWS (an old build compiles its delegate on its first registration: minutes — 11-25, k93/k94 timed out at
+// 60 s ticking a box not yet visible), "Create my account"; then the RELOAD the registration makes (`login`: the page
+// loads again once the dialog resolves) and the account on the page after it — never a check that passes on the page
+// being torn down (11-25, k94: "Execution context was destroyed", read during that reload). `u`: { p, f, ev }.
+// The account's id.
+export async function register(u, pin, { ms = 300000, say = console.log } = {}) {
+  const dlg = u.f.locator(".auth-dialog");
+  await dlg.locator("[data-tab=register]").click();
+  await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
+  await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
+  await dlg.locator('[data-panel=register] button:has-text("Next")').click();
+  const kept = dlg.locator("input[name=kept]");
+  await kept.waitFor({ state: "visible", timeout: ms }).catch(async e => { say("register: the words step did not show — the dialog says:", JSON.stringify((await dlg.innerText().catch(() => "?")).slice(0, 600))); throw e; });
+  await kept.check();
+  let navs = 0;
+  const counted = () => (navs += 1);
+  u.p.on("framenavigated", counted);
+  try {
+    await dlg.locator('button:has-text("Create my account")').click();
+    return await until("registered, and the page loaded again", async () => navs > 0 && (await u.ev(async () => (typeof app?.require === "function" ? (await (await app.require("space")).account())?.id ?? null : null)).catch(() => null)), ms);
+  } finally {
+    u.p.off("framenavigated", counted);
+  }
+}
