@@ -3447,6 +3447,19 @@ removed onto its existing door in one change, then F1, then the release chain.
   tree rules page/node, mls bridge, waiting_why/diagnose, UpkeepCodes); F1 rest (keys.js MLS dead code, served.js,
   WRITES_DECLARED, storage opening map, stale FOUNDATION :466-488 MLS and turns :177/:664); node trace cost; rows 11, 21
 - [ ] B2 absent keyed on a listing written after the make; B3 reads in case; C*/D*/E2/F1 per the audit table
+- [x] 11-26 v459 LIVE (18e7977; manifest 5e5246fd18e3; gates 3/3 v458→v459 with fx/fy failed=0 park=0; probes 14/15 in the
+  chain + k68 3/3 on the candidate; 116/116 findable; test-node refusals 0). Fixes: the member from the NEWEST build
+  holding it (B8) and no build naming the account swept before retirement (B9) — the owner's 11-06 login took the
+  member from retired AD1L28 and unregistered gZHr (k93 reproduces on v458, passes on v459); late keys reopen tables
+  (sealNewest / rekey lost wakeups, keys told at once; k94); a kicked member's write never vanishes (raw() keeps rows
+  as last read, a merged write ends placed or refused; k88 5/5); k87-three: a round read unfollowed runs again once
+  followed (identity build changed: one PIN entry); NO BROWSER STORE — the app frame is sandboxed (measured 11-25):
+  v458's B7 held-build record and login LAST never stuck; removed, the login names its account from the newest
+  listing build or a pick; build.sh refuses any store use; run.sh gives probes distinct earlier identity builds.
+  OPEN (measured, pre-existing): k68-erase intermittent (5/30 since 11-04) — A's identity delegate skips wake-ups
+  (duty budget spent) after a wake-up opened 9 history-asks, so a newcomer's history ask waits past the probe.
+  NEXT: history-ask cost; then freenet 0.2.165 test (stdlib unchanged; check #6188 origins, #6298 ContractQueueFull,
+  streamed-PUT loss that kept us on 0.2.146); then delegate-to-delegate handover (#6335/#6340).
 - [x] 11-06 v458 LIVE (2ce7fe3; manifest c45a872abe4f; gates 3/3 v457→v458 each with fx/fy failed=0 park=0; probes 13/13;
   711/711 findable; test-node refusals 0). Commits: a99bc18 login asks the recorded build; 3dd4321 page asks joined,
   took() on change, journal step once; 4abc5ed listing after make, listed-absent decided once; 8344889 node devices by
