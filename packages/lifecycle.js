@@ -246,34 +246,11 @@ const MACHINES = {
   let capSaid = null;
   const pending = [];
   let flushing = null;
-  // OWED MOVES SURVIVE A RELOAD (every path that loads the page again — a login, a key change, an update): kept in this
-  // tab's session storage as the page goes, taken back as it starts, written with the next flush (10-31: a reload with
-  // a login's moves owed lost its retirement). Ids and states only — never content (as the journal itself).
-  // (Each kept WITH ITS ACCOUNT, taken back only when THAT account's session opens again — never written into another
-  // account's journal after a logout or a switch; another account opening drops them.)
-  const OWED = "craftworks.lifecycle.owed";
+  // (No store across a reload: the page runs sandboxed with none — measured 11-25, sessionStorage throws. Moves owed
+  // when the page goes are not carried; what they recorded is done again by the next login — its walks read every
+  // build. `adopt` only names the session's account.)
   let owner = null; // the DID of the session open now (`session` machine, its "open" move)
-  let back = null;
-  try {
-    back = JSON.parse(sessionStorage.getItem(OWED) ?? "null");
-    sessionStorage.removeItem(OWED);
-  } catch {}
-  const adopt = did => {
-    owner = did ?? null;
-    if (back?.did && Array.isArray(back.moves)) {
-      const same = back.did === owner;
-      if (same) (pending.unshift(...back.moves.slice(-DAY_CAP)), (flushing ??= setTimeout(flush, 3000)));
-      ctx.log("lifecycle", { what: `${back.moves.length} move(s) owed before the page loaded again: ${same ? "taken back" : "another account's — dropped"}` });
-    }
-    back = null;
-  };
-  const keepOwed = () => {
-    try {
-      if (pending.length && owner) sessionStorage.setItem(OWED, JSON.stringify({ did: owner, moves: pending.slice(-DAY_CAP) }));
-      else sessionStorage.removeItem(OWED);
-    } catch {}
-  };
-  if (typeof addEventListener === "function") addEventListener("pagehide", keepOwed);
+  const adopt = did => void (owner = did ?? null);
   async function flush() {
     flushing = null;
     const batch = pending.splice(0);

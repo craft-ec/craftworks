@@ -51,19 +51,11 @@ export async function start(ctx) {
   const h = (await ctx.require("theme")).h;
   // What is MEDIA (shown inline): what `kinds` declares a media domain.
   const isMedia = ref => !!kinds.mediaOf(ref);
-  const MODE_KEY = "craftworks:editor-mode";
-  const savedMode = () => {
-    try {
-      return localStorage.getItem(MODE_KEY) === "markdown" ? "markdown" : "rich";
-    } catch {
-      return "rich";
-    }
-  };
-  const saveMode = m => {
-    try {
-      localStorage.setItem(MODE_KEY, m);
-    } catch {}
-  };
+  // The editor's mode for this PAGE: held in memory (the page has no browser store — measured 11-25: localStorage
+  // throws in its sandboxed frame), back to "rich" on reload.
+  let modeNow = "rich";
+  const savedMode = () => (modeNow === "markdown" ? "markdown" : "rich");
+  const saveMode = m => void (modeNow = m === "markdown" ? "markdown" : "rich");
 
   // RICH → MARKDOWN: the DOM the person formatted, written back as the Markdown `markdown` reads.
   const escText = t => t.replace(/([\\`*_~[\]|^])/g, "\\$1").replace(/&gt;!|>!/g, "\\>!").replace(/\u00a0/g, " ");

@@ -27,6 +27,9 @@ node "$(cd "$(dirname "$0")" && pwd)/tools/writer-check.mjs"
 # asks nothing twice in flight, reads no contract nothing lists, repeats no check or journal row, and asks its identity
 # nothing more as time passes — each with a negative control that must fire (tools/page-cost-gate.test.mjs).
 node --test "$(cd "$(dirname "$0")" && pwd)/tools/page-cost-gate.test.mjs" > /dev/null 2>&1 || { echo "the page fails its cost gate: node --test tools/page-cost-gate.test.mjs" >&2; exit 1; }
+# NO BROWSER STORE in the page (measured 11-25: the app frame is sandboxed without allow-same-origin; localStorage,
+# sessionStorage, IndexedDB, cookies and the Cache API all throw — a write there is silently lost, as v458's login record was).
+if grep -nE '(localStorage|sessionStorage|indexedDB|document\.cookie|caches)\.' "$(cd "$(dirname "$0")" && pwd)"/packages/*.js >&2; then echo "the page uses a browser store it cannot have (above)" >&2; exit 1; fi
 root="$(cd "$(dirname "$0")" && pwd)"
 cd "$root"
 target="${CARGO_TARGET_DIR:-$root/target}"

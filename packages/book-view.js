@@ -35,20 +35,12 @@ export async function start(ctx) {
 }`;
   document.head.append(style);
   const h = (await ctx.require("theme")).h;
-  // WHERE THE READER WAS, per book, on this device (a convenience: lost with the browser's storage, nothing else).
+  // WHERE THE READER WAS, per book, for this PAGE (a convenience). The page runs sandboxed with no browser store
+  // (measured 11-25: localStorage throws), so it is held in memory and gone on reload — said, not pretended.
+  const places = new Map();
   const placeKey = (item, file) => `cw-read:${item ?? file?.key ?? file?.name}`;
-  const placeOf = k => {
-    try {
-      return JSON.parse(localStorage.getItem(k) ?? "null") ?? {};
-    } catch {
-      return {};
-    }
-  };
-  const keepPlace = (k, v) => {
-    try {
-      localStorage.setItem(k, JSON.stringify(v));
-    } catch {}
-  };
+  const placeOf = k => places.get(k) ?? {};
+  const keepPlace = (k, v) => void places.set(k, v);
 
   function create({ file, item = null, cover = true, kind = null } = {}) {
     const el = h("div", { className: "cw-bv" });
