@@ -412,6 +412,9 @@ export async function start(ctx) {
     upkeepMandate: (me, spaces) => call(() => core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
     // The groups this page loaded (space ids, hex): no longer reported as moved.
     upkeepAck: groups => call(() => core.frames_upkeep_ack(JSON.stringify(groups)), "telling upkeep what was loaded"),
+    // THE PAGE READS FIRST (FOUNDATION §2): what this page read for its delegate (`[[id hex, there]]`), answered with
+    // the ids it still waits on the page for (`firstReads`).
+    firstReads: said => call(() => core.frames_first_reads(JSON.stringify(said)), "the node's first reads"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
     inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),

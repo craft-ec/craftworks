@@ -33,6 +33,9 @@ export async function start(ctx) {
       await (await ctx.require("blog-press")).publishDue().catch(e => ctx.failed("upkeep", e, `blog drafts: ${e.message}`));
       // THE NODE's list first (before each space's slower work): what it keeps with no page open.
       await mandate(me).catch(e => ctx.failed("upkeep", e, `the mandate: ${e.message}`));
+      // (The mandate marks this page open to the delegate: what it waits on the page for, read now — never behind the
+      // spaces' slower work below.)
+      ctx.background("upkeep: first reads", firstReads());
       // One space at a time, each once the node is idle (BACKGROUND: a page's reads first).
       const node = await ctx.require("node");
       const servers = await space.mine.strict();
@@ -143,6 +146,31 @@ export async function start(ctx) {
       } catch (e) {
         ctx.log("upkeep", { what: `the node's step ${d.step} not recorded: ${e?.message ?? e}` });
       }
+    }
+  }
+  // THE PAGE READS FIRST (FOUNDATION §2): while this page is open its delegate sends no FIRST read to the network — a
+  // GET of a contract nobody made parks it 60–75 s and every request of this page queues behind (11-25, the owner's
+  // first login on v459: 4 parks, 15 requests refused). It hands those reads here: each read ONCE through this page's
+  // door (not followed — it is the delegate's read, not this page's: no follow budget spent), and SAID as soon as it is
+  // answered — there, or NOT THERE (the node answered not found). The answer names what it waits on next.
+  const firstReading = new Set();
+  async function firstReads(said = []) {
+    const wanted = (await auth.identity.firstReads(said))?.firstReads ?? [];
+    if (!wanted.length) return;
+    const node = await ctx.require("node");
+    for (const id of wanted) {
+      if (firstReading.has(id)) continue;
+      firstReading.add(id);
+      const read = node.contract(id, "a first read for the node", {
+        follow: false,
+        ms: node.WAIT.answer,
+        frames: () => node.core.frames_follow(node.bytes(id))[1],
+        match: x => x.id === id && (x.kind === "got" || x.kind === "get-failed" || String(x.kind).startsWith("tail")),
+      });
+      ctx.background(
+        "upkeep: a first read for the node",
+        read.then(a => firstReads([[id, a.held || a.kind !== "get-failed"]])).finally(() => firstReading.delete(id)),
+      );
     }
   }
   const lastOut = new Map(); // space → how many the acts put out still held an entry last tick (the same)

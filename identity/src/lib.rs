@@ -375,6 +375,12 @@ pub enum Request {
     DeviceCredKeep { cred: Vec<u8> },
     /// This device's credential kept here (`DeviceCredKeep`), if any. Home only. Answered `DeviceCred`. (Appended LAST.)
     DeviceCred,
+    /// THE PAGE READS FIRST (FOUNDATION §2 "THE PAGE READS FIRST", 11-26): while a page is open on this node the delegate
+    /// sends no FIRST read of a contract to the network — a GET of one nobody made parks it 60–75 s, every page request
+    /// queued behind. `said`: what this page read for it — each id with `true` (the node has it) or `false` (the node
+    /// answered NOT THERE); kept for the delegate (`upkeep_take_page_said`), which goes on with each. Answered
+    /// `FirstReads` with the ids it still waits on the page for. Home only. (Appended LAST.)
+    FirstReads { said: Vec<([u8; 32], bool)> },
 }
 
 /// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
@@ -513,6 +519,9 @@ pub enum Answer {
     InUse { priors: Vec<String> },
     /// This device's own credential kept here (`DeviceCredKeep`, `DeviceCred`). (Appended LAST.)
     DeviceCred { cred: Option<Vec<u8>> },
+    /// The FIRST READS the delegate waits on the page for (`FirstReads`): contract ids, each for the page to read once
+    /// and say. (Appended LAST.)
+    FirstReads { wanted: Vec<[u8; 32]> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -605,6 +614,22 @@ pub fn upkeep_take_now<H: Host>(h: &mut H) -> Option<[u8; KEY_LEN]> {
         h.set_secret(UPKEEP_NOW, &[]);
     }
     asked
+}
+/// THE PAGE READS FIRST (`Request::FirstReads`): the first reads the delegate's door waits on the page for (written by
+/// the door: `[id]`), and what the page said of them (`[(id, there)]`, taken once by the delegate after it answers).
+pub const UPKEEP_FIRST_READS: &[u8] = b"identity_upkeep/first-reads";
+pub const UPKEEP_PAGE_SAID: &[u8] = b"identity_upkeep/page-said";
+/// The first reads waited on the page for.
+pub fn upkeep_first_reads<H: Host>(h: &H) -> Vec<[u8; 32]> {
+    h.get_secret(UPKEEP_FIRST_READS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// What the page said of them since the delegate last took it — and taken.
+pub fn upkeep_take_page_said<H: Host>(h: &mut H) -> Vec<([u8; 32], bool)> {
+    let said: Vec<([u8; 32], bool)> = h.get_secret(UPKEEP_PAGE_SAID).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if !said.is_empty() {
+        h.set_secret(UPKEEP_PAGE_SAID, &[]);
+    }
+    said
 }
 pub const UPKEEP_INBOX_LEN: &[u8] = b"identity_upkeep/inbox_len";
 fn u64_of(v: Option<Vec<u8>>) -> Option<u64> {
@@ -2009,6 +2034,25 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             upkeep_set_clock(h, now);
             h.set_secret(UPKEEP_NOW, &a.public());
             upkeep_status(h, Some(&a.public()))
+        }
+        Request::FirstReads { said } => {
+            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
+            if a.home != app {
+                return Refused(Why::NotHome);
+            }
+            // (Only what the door waits on is kept: a word on anything else is not this delegate's to take.)
+            let wanted = upkeep_first_reads(h);
+            let mut kept: Vec<([u8; 32], bool)> = h.get_secret(UPKEEP_PAGE_SAID).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+            let n = kept.len();
+            for (id, there) in said {
+                if wanted.contains(&id) && !kept.iter().any(|(k, _)| *k == id) {
+                    kept.push((id, there));
+                }
+            }
+            if kept.len() != n && !h.set_secret(UPKEEP_PAGE_SAID, &bincode::serialize(&kept).expect("ids encode")) {
+                return Refused(Why::NotSaved);
+            }
+            FirstReads { wanted: wanted.into_iter().filter(|id| !kept.iter().any(|(k, _)| k == id)).collect() }
         }
         Request::UpkeepStatus => upkeep_status(h, session(h, &app).map(|a| a.public()).as_ref()),
         Request::Accounts => Accounts { dids: accounts(h) },

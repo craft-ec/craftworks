@@ -9,6 +9,7 @@
 
 use super::*;
 use crate::node;
+use craftworks_identity::Answer;
 use std::collections::{BTreeMap, HashSet};
 
 /// The host, every write COUNTED by its key.
@@ -89,6 +90,8 @@ struct Gate {
     accts: Vec<Acct>,
     /// Every GET answered NOT THERE, in order (each a 60–75 s not-found parking the delegate on a real node).
     not_there: Vec<[u8; 32]>,
+    /// Reads the PAGE made for the delegate (`first_reads`): the page's own, parking nothing.
+    page_read: usize,
 }
 
 fn space_id(i: usize, k: usize) -> [u8; 32] {
@@ -100,6 +103,10 @@ fn space_id(i: usize, k: usize) -> [u8; 32] {
 
 impl Gate {
     fn new(n: usize) -> Gate {
+        Gate::with(n, 3)
+    }
+    /// `n` accounts, `per` spaces each.
+    fn with(n: usize, per: usize) -> Gate {
         let mut h = Counting::default();
         for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, PIECE)] {
             h.set_secret(k, v);
@@ -139,7 +146,7 @@ impl Gate {
             let me_key = SigningKey::from_bytes(&seed);
             let mut spaces = Vec::new();
             let mut mandates = Vec::new();
-            for k in 0..3 {
+            for k in 0..per {
                 let sp = space_id(i, k);
                 let s0 = blake3::derive_key("cost gate epoch", &sp);
                 assert!(identity::keep_epoch(&mut h, &member, Some(sp), 0, &s0));
@@ -176,7 +183,7 @@ impl Gate {
         identity::upkeep_stir(&mut h, &[7; 32]);
         identity::upkeep_set_clock(&mut h, NOW / 1000);
         let seen = net.st.clone();
-        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new() }
+        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0 }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -458,4 +465,84 @@ fn cost_gate_the_accounts_devices_are_read_only_where_its_card_marks_them() {
     let from = mark(&mut g, "bea");
     assert_eq!(asks(&g, from, 1), 1, "control: the card changed — asked again, exactly once");
     assert!(g.unlisted().is_empty(), "every NOT THERE was listed, and decided absent: {:?}", g.unlisted());
+}
+
+/// THE PAGE (an account's page open on this node): it hands its mandate over every 30 s — twice a wake-up
+/// (`upkeep.js` tick: `upkeepMandate`, which marks the member's page as using the node, `upkeep_set_tick`) — and
+/// READS FIRST what its delegate would ask the network for (`first_reads`).
+impl Gate {
+    fn page_tick(&mut self) {
+        for a in &self.accts {
+            identity::upkeep_set_tick(&mut self.h, &a.member);
+        }
+        self.first_reads();
+    }
+    /// The page asks what its delegate waits on it for (`Request::FirstReads`), reads each through its own door (the
+    /// node's answer — never the delegate's GET: counted apart, `page_read`), and says it; the delegate goes on with it
+    /// (`node::page_said`, as `lib.rs` runs after the answer).
+    fn first_reads(&mut self) {
+        let app = [1u8; 32];
+        let Answer::FirstReads { wanted } = identity::serve(&mut self.h, Request::FirstReads { said: vec![] }, app) else { panic!("the first reads") };
+        if wanted.is_empty() {
+            return;
+        }
+        let said: Vec<([u8; 32], bool)> = wanted.iter().map(|id| (*id, self.net.st.contains_key(id))).collect();
+        self.page_read += said.len();
+        identity::serve(&mut self.h, Request::FirstReads { said }, app);
+        let out = node::page_said(&mut self.h);
+        self.drive(out);
+    }
+}
+
+/// THE FIRST LOGIN AFTER A RELEASE PARKS THE DELEGATE ON NOTHING (FOUNDATION §2 "THE PAGE READS FIRST"). A new identity
+/// build starts with no decisions (its secrets are its own), and the account's catalogs list tables nobody made (11-25,
+/// the owner's node on v459: ≥15 `pub-` tables; each GET of one a 60–75 s not-found PARKING the delegate, the page's
+/// requests queued behind — 4 parks, 15 refused). Here: ONE account, its 3 spaces' catalogs listing 6 never-made tables
+/// each (18), its page open — the new build's first wake-ups. COUNTED: the delegate's own network GETs answered NOT
+/// THERE (each = one park on the live node). Every listed table must still end DECIDED ABSENT (the rounds ran, nothing
+/// deferred for ever). NEGATIVE CONTROL: the page gone, a listing change — the delegate asks the network itself, once.
+#[test]
+fn cost_gate_a_new_builds_first_wake_ups_with_the_page_open_park_on_nothing() {
+    // (16 spaces, each catalog listing its `pub-acts` — the follow round reads it — which nobody made.)
+    let never = 16;
+    let mut g = Gate::with(1, never);
+    for k in 0..never {
+        let sp = &mut g.accts[0].spaces[k];
+        sp.cat.put(&table::table_name(&sp.id, "pub-acts"), r#"{"b":1}"#);
+        g.net.seed_tail(&g.accts[0].spaces[k].cat.o);
+    }
+    // (The login: its page open from the first wake-up on — until every listed table is decided, 40 wake-ups at most.)
+    let all_decided = |g: &Gate| g.accts[0].spaces.iter().all(|s| !upkeep::absent_of(&g.h.m, &s.id).is_empty());
+    let mut wakes = 0;
+    while wakes < 40 && !all_decided(&g) {
+        g.page_tick();
+        g.wake();
+        g.page_tick();
+        wakes += 1;
+    }
+    let parks = g.not_there.len();
+    let decided: Vec<usize> = g.accts[0].spaces.iter().map(|s| upkeep::absent_of(&g.h.m, &s.id).len()).collect();
+    eprintln!("FIRST LOGIN OF A NEW BUILD ({never} never-made tables listed): the delegate's GETs answered NOT THERE = {parks}; the page's reads for it = {}; every one decided by wake-up {wakes}; decided absent per space {decided:?}", g.page_read);
+    assert_eq!(parks, 0, "the delegate asked the network for {parks} contract(s) nobody made with its page open — each a 60–75 s park");
+    assert!(decided.iter().all(|n| *n >= 1), "every listed never-made table DECIDED ABSENT (nothing deferred for ever): {decided:?}");
+    let unrun: Vec<usize> = (0..never).filter(|k| upkeep::inputs_of(&g.h.m, &g.accts[0].member, &g.accts[0].spaces[*k].id).is_empty()).collect();
+    assert!(unrun.is_empty(), "every space's round ran: {unrun:?}");
+    assert!(g.unlisted().is_empty(), "every NOT THERE listed and decided: {:?}", g.unlisted());
+    // NEGATIVE CONTROL: the page gone (no tick for wake-ups), a catalog lists one more never-made table — the delegate
+    // reads it ITSELF: one GET answered NOT THERE (the counter counts), decided absent, never again.
+    for _ in 0..3 {
+        g.wake();
+    }
+    let from = g.not_there.len();
+    g.event(|g| {
+        let sp = &mut g.accts[0].spaces[1];
+        sp.cat.put(&table::table_name(&sp.id, "pub-acts"), r#"{"b":2}"#);
+        g.net.seed_tail(&g.accts[0].spaces[1].cat.o);
+    });
+    for _ in 0..10 {
+        g.wake();
+    }
+    let control = g.not_there.len() - from;
+    eprintln!("NEGATIVE CONTROL (page gone, one more listed never-made table): the delegate's GETs answered NOT THERE = {control}");
+    assert_eq!(control, 1, "page gone: the delegate reads the new listing's absent table itself, once");
 }

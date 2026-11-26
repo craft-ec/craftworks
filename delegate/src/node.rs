@@ -144,6 +144,24 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
     Some((0, io, out))
 }
 
+/// THE PAGE SAID what it read first for the door (`Request::FirstReads`, `door::page_open`): the ones THERE asked of
+/// the network now; the ones NOT THERE answered "none" through the rounds' own answer path (`got`) — decided absent
+/// by the round that asked, as a network "none" would be. What goes out.
+pub fn page_said<H: Host>(c: &mut H) -> Vec<Io> {
+    let said = identity::upkeep_take_page_said(c);
+    if said.is_empty() {
+        return Vec::new();
+    }
+    let (gets, none) = crate::door::page_said(c, &said);
+    let mut out = pump(c, gets);
+    for id in none {
+        if let Some((_, _, o)) = got(c, id, None) {
+            out.extend(o);
+        }
+    }
+    out
+}
+
 /// A PUT's answer. `(what the rounds asked, what goes out)`.
 pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     let now = clock_now(c);

@@ -284,6 +284,9 @@ mod entry {
                     match identity::serve_bytes(&mut c, &m.payload, app) {
                         identity::Out::Answer(answer) => {
                             let mut out = vec![reply(answer)];
+                            // THE PAGE SAID what it read first for the door (`FirstReads`): the rounds go on with it.
+                            let said = crate::node::page_said(&mut c);
+                            out.extend(send(&c, said));
                             // THE FOLLOWER NOW (a page asked): its round begun at once, when none is running.
                             if let Some(member) = identity::upkeep_take_now(&mut c) {
                                 let now = crate::node::clock_now(&c);

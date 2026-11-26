@@ -51,6 +51,7 @@ pub fn answer_json(a: &Answer) -> Value {
         Answer::Accounts { dids } => json!({ "accounts": dids.iter().map(|d| account::did(d)).collect::<Vec<_>>() }),
         Answer::Parked { builds } => json!({ "parked": builds.iter().map(|(b, dids)| json!({ "prior": b, "accounts": dids.as_ref().map(|d| d.iter().map(|x| account::did(x)).collect::<Vec<_>>()) })).collect::<Vec<_>>() }),
         Answer::InUse { priors } => json!({ "inUse": priors }),
+        Answer::FirstReads { wanted } => json!({ "firstReads": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>() }),
         Answer::HandedNames { names, old } => json!({ "handedNames": { "names": names.map(|n| hex(&n)), "old": old.iter().map(|o| hex(o)).collect::<Vec<_>>() } }),
         Answer::Upkeep {
             wakeups,
@@ -1251,6 +1252,12 @@ mod js {
         }
         pub fn frames_device_cred(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::DeviceCred)
+        }
+        /// THE PAGE READS FIRST (FOUNDATION §2): what this page read for its delegate (JSON `[[id hex, there]]`), and
+        /// the ids it still waits on the page for (`firstReads`).
+        pub fn frames_first_reads(&mut self, said: &str) -> Result<js_sys::Array, JsValue> {
+            let v: Vec<(String, bool)> = serde_json::from_str(said).map_err(|e| err(e.to_string()))?;
+            self.ask(Request::FirstReads { said: v.iter().filter_map(|(s, t)| Some((unhex(s)?.try_into().ok()?, *t))).collect() })
         }
         /// `[id, frames]` of a HandoverNames asked of an EARLIER build (K8.7): the account's names seed it keeps, if not the
         /// data seed (a build from before answers nothing it can read: one seed).
