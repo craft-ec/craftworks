@@ -415,6 +415,9 @@ export async function start(ctx) {
         const named = await missingNamed(said.waits ?? [], new Set(lastOps.map(op => G.beekem_op_info(op)?.[0]).filter(Boolean)));
         life().then(l => l.transition("group", sp.id, "keys-waiting", { why: `${said.waiting} operation(s) wait: ${(said.waits ?? []).join("; ").slice(0, 300)}${named ? ` — missing: ${named.slice(0, 600)}` : ""}`, n: said.waiting }));
       }
+      // (Operations left WAITING: merged again when what they wait on arrives — `waitsFollowed`.)
+      waiting = said.waiting > 0;
+      if (waiting) await ctx.optional("members: what the waiting wait on, followed", waitsFollowed(), () => null);
       return said;
     }
     // WHAT THIS READER KNOWS OF A PREDECESSOR "on no feed read here" (11-04, k68: twice two such, nothing saying whose or
@@ -613,6 +616,26 @@ export async function start(ctx) {
     let due = null;
     const soon = () => (due ??= setTimeout(() => ((due = null), ctx.background("members: followed", once(reconcileNow))), 3000));
     let following = false;
+    // A WAITING OPERATION IS MERGED AGAIN WHEN WHAT IT WAITS ON ARRIVES (FOUNDATION "AN ACT NOT READ YET IS A MISSING
+    // INPUT", 11-27): a merge that left operations waiting follows the list (an act read: it reads whole) and the key
+    // operations (a predecessor), and merges again on their next change — never left waiting until another caller asks.
+    // A followed group (`follow`, a page reconciling it) merges again by its own `soon`. (v460 k90-kick-closed on fx: C's
+    // fresh page, only READING the tree, merged on a list read short — 1 act of 5 — its own add and A's operations after
+    // it waiting on act 49fb8ec0; the list read whole 97 ms later and nothing merged again: C read a tree placing A alone.)
+    let waiting = false;
+    let waitsWatched = false;
+    let again = null;
+    const mergeAgain = () => {
+      if (!waiting || following || again) return;
+      again = ctx.background("members: merged again, what it waited on changed", once(() => ((again = null), syncNow())));
+    };
+    async function waitsFollowed() {
+      if (waitsWatched || following) return;
+      waitsWatched = true;
+      if (A) return sub.follow(mergeAgain);
+      (await feed()).onChange(mergeAgain);
+      (await (await ctx.require("roles")).of.strict(sp)).onChange(mergeAgain);
+    }
     const watchedCards = new Set();
     async function follow() {
       if (following) return;

@@ -894,7 +894,14 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    WAITS ("its act … not read yet (the list read short)") — never refused; read whole, an act not held is a fact and
    refuses (k68, v460 on fz: newcomer C, its acts sealed with a generation it lacked, refused A's add of B "no act
    allowing it" and said A's removal of B and key changes waited "for good" on a REFUSED operation; its merge was only
-   ever waiting on its history). With no current device (the key log moved, the devices that stay
+   ever waiting on its history). A WAITING OPERATION IS MERGED AGAIN WHEN WHAT IT WAITS ON ARRIVES (11-27, `members`
+   `waitsFollowed`, page): a merge that left operations waiting follows the list (an act read: it reads whole) and the
+   key operations (a predecessor) and merges again on their next change — a page that only READS the tree too, never
+   left waiting until another caller asks; a reconciling page's follower (`follow`) does it by its own `soon`. Nothing
+   waiting, nothing merges again. (v460 k90-kick-closed on fx: C's fresh page merged on a list read short, 1 act of 5 —
+   its own add and A's operations after it waiting on act 49fb8ec0; the list read whole 97 ms later and nothing merged
+   again: C read a tree placing A alone. Not 7146921's: its parent, refusing instead of waiting, failed the same way —
+   members [A], list short 1 act, whole 270 ms later.) With no current device (the key log moved, the devices that stay
    not credentialed on its new key yet) the account's check judges nothing: all wait (`Check::whole`). Nothing judged
    by who is listed now, nothing by an operation's own history: no fork, no stall.
    (b) A GENERATION IS WRITTEN WITH ONLY FROM A CLEAN TREE (`Group::writable`): the tree places nobody the list puts

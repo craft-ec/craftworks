@@ -173,13 +173,28 @@ await C.p.goto(site(17691) + "#/settings");
 await pageReady(C.p);
 // (Asked again for a bounded time — a single read right after a reload proves nothing: 11-05, release103, C read the
 // tree 24 s after A's node removed B, once, and still held B; every later check of the run passed.)
+// (Asked until what is CHECKED holds — B out, A and C in — never until B alone is out: 11-27, v460 on fx, C's first
+// read merged on a list read short — 1 act of 5 — its own add waiting on an act not read yet; that read stopped the
+// loop, "B out" true of a tree placing A alone.) The FIRST read merges (`sync`); each read after reads the tree as the
+// page holds it, no merge asked: only the page merging again by itself — a waiting operation merged when what it waits
+// on arrives (`members` `waitsFollowed`) — places C.
+const outOk = t => !!t?.members && !t.members.includes(tB?.me) && t.members.includes(tA?.me) && t.members.includes(tC?.me);
+const heldOf = u => u.ev(async id => {
+  const sp = (await (await app.require("space")).mine()).find(x => x.id === id);
+  if (!sp) return { placed: false, members: [], ERR: "not in my spaces" };
+  const g = (await app.require("members")).group(sp);
+  const me = await (await app.require("members")).me();
+  return { placed: g.placed(), members: g.members().map(x => String(x).slice(0, 8)), me: String(me.id).slice(0, 8), held: true };
+}, sid).catch(e => ({ ERR: e.message }));
 let tK = null;
-for (let end = Date.now() + 120000; ; ) {
-  tK = await treeOf(C, false);
-  if ((tK?.members && !tK.members.includes(tB?.me)) || Date.now() > end) break;
+const reads = [];
+for (let end = Date.now() + 120000, first = true; ; first = false) {
+  tK = first ? await treeOf(C, false) : await heldOf(C);
+  reads.push(`${tK?.held ? "held" : "merged"}:${(tK?.members ?? []).length}`);
+  if (outOk(tK) || Date.now() > end) break;
   await new Promise(r => setTimeout(r, 10000));
 }
-check("B is out of the space's tree (read by C, no reconcile)", !!tK?.members && !tK.members.includes(tB?.me) && tK.members.includes(tA?.me) && tK.members.includes(tC?.me), { tK, b: tB?.me });
+check("B is out of the space's tree (read by C, no reconcile)", outOk(tK), { tK, b: tB?.me, reads });
 // (C's view WAITED for, not read once: the node's re-key reaches another node over seconds — 10-31: read 11 s after the
 // node's `files-rekeyed`, C held the new salt and a pending row while the file's own row was still on its way.)
 // (At least one file row: 11-01, `.every` over none was true while the file's row was still on its way.)
