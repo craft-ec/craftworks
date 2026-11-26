@@ -858,7 +858,12 @@ impl Cgka {
         else {
             return None;
         };
-        let pcs_key = PcsKey::new(new_path.decrypt_root_secret(&self.owner_sks)?);
+        // (Its leaf's secret held — this member's own update: up from the leaf, whatever was merged around it.)
+        let own = match &new_path.leaf_pk {
+            NodeKey::ShareKey(pk) => self.owner_sks.get(pk).and_then(|sk| new_path.root_secret_from_leaf(sk)),
+            _ => None,
+        };
+        let pcs_key = PcsKey::new(own.or_else(|| new_path.decrypt_root_secret(&self.owner_sks))?);
         self.record_root_secret_for(pcs_key, *op_hash)
             .then_some(pcs_key)
     }

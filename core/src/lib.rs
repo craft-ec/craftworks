@@ -2096,9 +2096,10 @@ mod js {
                     "this table's key is not held here: it cannot be written".into()
                 }));
             }
-            let (seq, hash) = o
-                .prepare_row(key, value)
-                .ok_or_else(|| err("the tail refuses that write (too large?)".into()))?;
+            // (Refused: WHICH limit, with the sizes — `data::Open::row_refusal`, never a guess.)
+            let Some((seq, hash)) = o.prepare_row(key, value) else {
+                return Err(err(format!("the tail refuses that write: {}", o.row_refusal(key, value))));
+            };
             prepared(&o.params, seq, hash)
         }
 

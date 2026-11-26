@@ -842,7 +842,16 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    afresh — one tree on every device. A saved tree that reaches generations the fresh merge does not (a branch on an
    operation the check now refuses — a member's stray root taken before the creator rule) is dropped; the bridge carries
    what was sealed with its generations as lost alternates, so every member reads it (Craftworks: the owner's other
-   device's catalog sealed with such a branch's generation, 104120349).
+   device's catalog sealed with such a branch's generation, 104120349). AFRESH FROM WHAT IS HELD TOO (11-26,
+   `Group::rebuilt`, page and node one rule): the fresh merge takes the network's operations AND every operation held
+   here that no feed holds yet and our check admits (the ones written again, above) — never the network's alone — and a
+   member reaches its OWN update's generation from its own leaf secret (`PathChange::root_secret_from_leaf`: the maker
+   never holds a sibling's secret; before, a fresh tree reached it only where the merge happened to record it on the
+   way — one order in six, its update concurrent with another member's). Only a branch the check REFUSES is dropped.
+   (Measured, k87-three on fy, 11-26: a device's own key change dropped as "a branch the check refuses" — its removal's,
+   249612588, 46 ms after it was made; 5 of fy's 7 rebuilds came right after its own operations were written again.)
+   A REFUSED ROW SAYS WHICH LIMIT (`data::Open::row_refusal`): the tail's one-row (64 KiB), whole-tail (256 KiB) and key
+   limits, with the sizes, or the key it writes with not held — never "too large?".
    AN OPERATION IS TAKEN ONLY SIGNED BY THE MEMBER IT NAMES (10-27): the check judges the issuer an operation NAMES, so
    its signature is verified first (`Group::merge`, page and node alike) — before, nothing verified it, and whoever could
    write where an operation is read (a listed member's device; for the account's tree any holder of its data key, a

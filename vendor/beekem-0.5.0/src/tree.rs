@@ -52,6 +52,20 @@ impl PathChange {
         }
         Some(secret)
     }
+
+    /// The root secret from this path's OWN LEAF secret (`leaf_sk`: the secret of `leaf_pk`, which only the update's
+    /// maker — or another device of its member, deriving it — holds): every node of the path decrypted, bottom up, with
+    /// the secret of the child below that encrypted it. `decrypt_root_secret` starts from a SIBLING's secret, which the
+    /// maker itself never has: a tree built afresh from the operations reached its own update's root only where the
+    /// merge happened to record it on the way (craftworks 11-26: never, its update concurrent with another member's,
+    /// in five orders of six).
+    pub(crate) fn root_secret_from_leaf(&self, leaf_sk: &ShareSecretKey) -> Option<ShareSecretKey> {
+        let mut secret = *leaf_sk;
+        for (_, node) in &self.path {
+            secret = node.decrypt_with_child_secret(&secret)?;
+        }
+        Some(secret)
+    }
 }
 
 /// BeeKEM is our variant of the [TreeKEM] protocol (used in [MLS]) and inspired by

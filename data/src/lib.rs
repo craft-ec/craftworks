@@ -491,6 +491,39 @@ impl Open {
         self.prepare(ops)
     }
 
+    /// WHY `prepare_row(key, value)` gave none — which limit of the tail refused it, with the sizes (11-26, k87-three on
+    /// fy: "the tail refuses that write (too large?)" was all a refused save of the account's tree said, and was read as
+    /// a generation lost under the table; the row was its tree, over the tail's one-row limit).
+    pub fn row_refusal(&self, key: &[u8], value: &[u8]) -> String {
+        let name = String::from_utf8_lossy(&key[..key.len().min(48)]).into_owned();
+        let Some(ops) = self.row_ops(key, value) else {
+            return match self.writes {
+                None => format!("row {name}: this table writes with no key here"),
+                Some(KeyRef::Epoch(e)) => format!("row {name}: the key of epoch {e} it writes with is not held here"),
+                Some(KeyRef::Table) => format!("row {name}: the table's own key is not held here"),
+            };
+        };
+        for op in &ops {
+            let (k, v) = match op {
+                Op::Set { key, value } => (key, Some(value)),
+                Op::Delete { key } => (key, None),
+                Op::Flush { .. } => continue,
+            };
+            if k.is_empty() || k.len() > tail::MAX_KEY {
+                return format!("row {name}: its key, {} bytes sealed, is over the tail's {}-byte limit for a key", k.len(), tail::MAX_KEY);
+            }
+            if let Some(v) = v.filter(|v| v.len() > tail::MAX_VALUE) {
+                return format!("row {name}: {} bytes sealed ({} given), over the tail's {}-byte limit for one row", v.len(), value.len(), tail::MAX_VALUE);
+            }
+        }
+        let body = self.writer.body().encode().len();
+        let adds: usize = ops.iter().map(|op| match op { Op::Set { key, value } => key.len() + value.len(), Op::Delete { key } => key.len(), Op::Flush { .. } => 0 }).sum();
+        if body + adds > tail::MAX_BODY {
+            return format!("row {name}: the tail's pending rows ({body} bytes) and this one ({adds}) are over its {}-byte limit — flushed into its tree first", tail::MAX_BODY);
+        }
+        format!("row {name}: {} operation(s) at step {} — not a step the tail takes", ops.len(), self.writer.seq() + 1)
+    }
+
     /// SEVERAL ROWS in ONE step (what must land together: a re-keyed file's row and its progress cleared), each as
     /// `prepare_row` writes one.
     pub fn prepare_rows(&mut self, rows: &[(Vec<u8>, Vec<u8>)]) -> Option<(u64, [u8; 32])> {
@@ -1129,6 +1162,26 @@ mod tests {
         late.set_table_key([1; 32]);
         late.group_sealed();
         assert_eq!(late.writes, None, "sealed by a group after its table key: not written with it");
+    }
+
+    /// A REFUSED ROW SAYS WHICH LIMIT (11-26, k87-three: "the tail refuses that write (too large?)" was read as a
+    /// generation lost under the table): a row over the one-row limit names its bytes and the limit; a table writing
+    /// with an epoch whose key is not held names that; CONTROL: a row under the limit is taken.
+    #[test]
+    fn a_refused_row_says_which_limit_refused_it() {
+        let key = SigningKey::from_bytes(&[5; 32]);
+        let member = key.verifying_key().to_bytes();
+        let mut o = Open::new(CODE, &member, "beekem");
+        assert!(o.prepare_row(b"g2/account/ab", b"x").is_none());
+        assert!(o.row_refusal(b"g2/account/ab", b"x").contains("writes with no key here"), "{}", o.row_refusal(b"g2/account/ab", b"x"));
+        o.set_table_key([7; 32]);
+        let big = vec![b'a'; tail::MAX_VALUE + 1];
+        assert!(o.prepare_row(b"g2/account/ab", &big).is_none(), "over the one-row limit: refused");
+        let why = o.row_refusal(b"g2/account/ab", &big);
+        assert!(why.contains("g2/account/ab") && why.contains(&format!("({} given)", big.len())) && why.contains(&format!("{}-byte limit for one row", tail::MAX_VALUE)), "{why}");
+        // CONTROL: under it, taken.
+        let fits = vec![b'a'; tail::MAX_VALUE / 2];
+        assert!(o.prepare_row(b"g2/account/ab", &fits).is_some(), "control: a row under the limit is taken");
     }
 
     #[test]

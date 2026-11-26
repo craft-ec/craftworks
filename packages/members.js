@@ -357,8 +357,11 @@ export async function start(ctx) {
           said.republished = lost.length;
           life().then(l => l.transition("group", sp.id, "keys-republished", { why: `${lost.length} operation(s) no feed held, written again from this device's tree` }));
         }
-        const fresh = G.BeeGroup.empty(sp.idBytes, (await meHere()).seed);
-        fresh.merge_all(read.filter(Boolean), c.list);
+        // AFRESH FROM WHAT IS HELD TOO (`Group::rebuilt`, the node's too): the network's operations AND every one held
+        // here that no feed holds yet and our check admits — `lost`, written again just above — never the network's
+        // alone. This device's own key change is held the moment it is made; a feed read before it reads back dropped
+        // its newest generation as "a branch the check refuses" (11-26, k87-three on fy: its removal's key change).
+        const [fresh, freshSaid] = g.rebuilt(sp.idBytes, read.filter(Boolean), lost, c.list);
         const reach = new Set(fresh.generations().map(([n]) => String(n)));
         // Every generation the fresh merge reaches kept too (10-23): a concurrent key change — another member's, made
         // beside this page's newer one — reaches a generation this page's own tree does not list, which a writer sealed
@@ -370,7 +373,9 @@ export async function start(ctx) {
           await keepGenerations();
           g = fresh;
           said.rebuilt = extra;
-          life().then(l => l.transition("group", sp.id, "keys-reconciled", { why: `rebuilt: a branch the check refuses dropped: generation(s) ${extra.join(", ")} carried as lost` }));
+          // (WHAT refused it — said, never only that one was: the fresh merge's own refusals and waits.)
+          const by = [...(freshSaid.refused ?? []).slice(0, 2).map(w => `refused: ${w.slice(0, 120)}`), ...(freshSaid.waits ?? []).slice(0, 2).map(w => `waits: ${w.slice(0, 160)}`)].join("; ");
+          life().then(l => l.transition("group", sp.id, "keys-reconciled", { why: `rebuilt: a branch the check refuses dropped: generation(s) ${extra.join(", ")} carried as lost${by ? ` — ${by}` : ""}` }));
         }
       }
       said.generations = await keepGenerations();

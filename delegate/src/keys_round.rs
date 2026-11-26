@@ -322,11 +322,11 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     // (`Group::merge_all`: the one loop, the page's too.)
     let mut merged = g.merge_all(&ops, &list);
     // (The saved tree HOLDS what the read does not — its position is not the network's (a fork, a reorder): merged again
-    // from nothing, and said.)
+    // afresh, and said — from the read AND what it holds that our check admits (`Group::rebuilt`, the page's too: its
+    // own key change, not read back yet, is never dropped).)
     if saved && !g.unpublished(&ops, &list).is_empty() {
-        identity::upkeep_trace(h, &[format!("keys [{}]: the saved tree holds operations the read does not — merged again from nothing", identity::hex(&r.space[..6]))]);
-        g = Group::empty(&r.space, Account::of(&seed));
-        merged = g.merge_all(&ops, &list);
+        identity::upkeep_trace(h, &[format!("keys [{}]: the saved tree holds operations the read does not — merged again afresh, those held too", identity::hex(&r.space[..6]))]);
+        (g, merged) = g.rebuilt(&r.space, &ops, &[], &list);
         keep_tree(h, &r.member, &r.space, &g);
     } else if merged.fresh > 0 || !saved {
         keep_tree(h, &r.member, &r.space, &g);

@@ -1205,3 +1205,64 @@ fn account_inputs_keep_only_signed_leaves() {
     assert_eq!(leaves, vec![(a.id.0.to_bytes(), leaf)], "only A's own signed leaf");
     assert!(writers.is_empty());
 }
+
+/// A DEVICE's OWN KEY CHANGE IS NEVER DROPPED by a tree built afresh (11-26, k87-three on fy: "a branch the check
+/// refuses dropped" — its removal's key change). d2 removes d1 and changes the key while d1 changes its own concurrently.
+/// (1) Merged afresh from ALL the operations, in every order, d2 reaches every generation its own tree does — its own
+/// update's root from its own leaf (`PathChange::root_secret_from_leaf`); before, only where the merge happened to
+/// record it (one order of six). (2) Its feed read not holding its two operations yet, the tree afresh from that read
+/// AND what it holds (`Group::rebuilt`) keeps them; CONTROL: from the read alone (what the page did), its newest
+/// generation is not reached. (3) What our check refuses is never held over.
+#[test]
+fn a_devices_own_key_change_is_never_dropped_by_a_tree_afresh() {
+    let mut rng = StdRng::seed_from_u64(78);
+    let (d1, d2, d3) = (account(0x81), account(0x82), account(0x83));
+    let all = AccountCheck { ever: vec![], current: vec![id(&d1), id(&d2), id(&d3)], writers: vec![id(&d1)], leaves: lv(&[&d1, &d2, &d3]) };
+    let out = AccountCheck { ever: vec![id(&d1), id(&d2), id(&d3)], current: vec![id(&d2), id(&d3)], writers: vec![id(&d1)], leaves: lv(&[&d1, &d2, &d3]) };
+    let (mut g1, root) = Group::create(&SPACE, d1.clone()).unwrap();
+    let mut ops = vec![root];
+    ops.push(g1.add_member(&id(&d2), &d2.leaf_key(), &[0; 32]).unwrap().unwrap());
+    ops.push(g1.add_member(&id(&d3), &d3.leaf_key(), &[0; 32]).unwrap().unwrap());
+    ops.push(g1.rotate(&mut rng).unwrap().0);
+    let (mut g2, mut g3) = (Group::empty(&SPACE, d2.clone()), Group::empty(&SPACE, d3.clone()));
+    g2.merge_all(&ops, &all);
+    g3.merge_all(&ops, &all);
+    ops.push(g2.rotate(&mut rng).unwrap().0);
+    ops.push(g3.rotate(&mut rng).unwrap().0);
+    for g in [&mut g1, &mut g2, &mut g3] {
+        assert_eq!(g.merge_all(&ops, &all).waiting, 0);
+    }
+    // d2 REMOVES d1 and changes the key; d1, concurrently, changes its own.
+    let rm = g2.remove_member(&id(&d1), &[0; 32]).unwrap().unwrap();
+    let (u2, _) = g2.rotate(&mut rng).unwrap();
+    let newest = g2.current_now().expect("d2's key change: current").0;
+    let (u1, _) = g1.rotate(&mut rng).unwrap();
+    assert_eq!(g2.merge(&u1, &out), Merged::Applied);
+    let gens = |g: &mut Group| -> BTreeSet<u64> { g.generations().into_iter().map(|x| x.0).collect() };
+    let mine = gens(&mut g2);
+    assert!(mine.contains(&newest));
+    // (1) EVERY ORDER of the last three, merged afresh: the same generations as d2's own tree.
+    let last = [u1.clone(), rm.clone(), u2.clone()];
+    for order in [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]] {
+        let seq: Vec<Vec<u8>> = ops.iter().cloned().chain(order.iter().map(|&i| last[i].clone())).collect();
+        let mut t = Group::empty(&SPACE, d2.clone());
+        assert_eq!(t.merge_all(&seq, &out).waiting, 0);
+        assert_eq!(gens(&mut t), mine, "merged afresh in the order {order:?} (0 d1's change, 1 the removal, 2 d2's change)");
+    }
+    // (2) THE READ, d2's own two not in it yet.
+    let read: Vec<Vec<u8>> = ops.iter().cloned().chain([u1.clone()]).collect();
+    let (mut fresh, said) = g2.rebuilt(&SPACE, &read, &[], &out);
+    assert!(said.refused.is_empty() && said.waiting == 0, "{said:?}");
+    assert_eq!(gens(&mut fresh), mine, "every generation d2 reaches kept");
+    assert!(fresh.placed() && !fresh.members().contains(&id(&d1)), "d1 out, d2 placed");
+    // CONTROL: from the read alone — d2's newest generation not reached (the drop).
+    let mut alone = Group::empty(&SPACE, d2.clone());
+    alone.merge_all(&read, &out);
+    assert!(!gens(&mut alone).contains(&newest), "control: the read alone drops d2's newest generation {newest}");
+    // …held in another saved version (`also`): kept the same way.
+    let (mut fresh2, _) = Group::empty(&SPACE, d2.clone()).rebuilt(&SPACE, &read, &[rm.clone(), u2.clone()], &out);
+    assert_eq!(gens(&mut fresh2), mine, "held in another saved version: kept too");
+    // (3) What our check REFUSES is never held over: judged with d1 still current, d2's removal of it is not taken.
+    let (mut still, said) = g2.rebuilt(&SPACE, &read, &[], &all);
+    assert!(still.members().contains(&id(&d1)) && !gens(&mut still).contains(&newest), "a removal of a current device is not taken: {said:?}");
+}

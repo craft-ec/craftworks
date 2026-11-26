@@ -561,6 +561,34 @@ impl Group {
             .collect()
     }
 
+    /// THE TREE AFRESH (FOUNDATION "THE TREE IS WHAT THE CHECK MAKES OF THE OPERATIONS"; page and node, one rule): a new
+    /// tree for this account from `published` (the network's) AND every operation HELD here that no feed holds yet and
+    /// our check admits — this tree's own (`unpublished`) and `also` (another saved version's) — never from the network's
+    /// alone. A device's own key change is held the moment it is made, and the feed it reads back may not hold it yet: a
+    /// merge of the network's alone dropped this device's newest generation as "a branch the check refuses" (11-26,
+    /// k87-three on fy: its removal's key change, 249612588, dropped 46 ms after it was made; every rebuild on its page
+    /// followed its own operations being written again). What our check refuses is never held over: it is dropped.
+    /// Whose each member is (`known`) carried over.
+    pub fn rebuilt(&self, space: &[u8; 32], published: &[Vec<u8>], also: &[Vec<u8>], check: &impl Check) -> (Group, MergedAll) {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut ops: Vec<Vec<u8>> = Vec::new();
+        let held = self.unpublished(published, check);
+        let also: Vec<&Vec<u8>> = also.iter().filter(|o| bincode::deserialize::<Signed<CgkaOperation>>(o).is_ok_and(|op| admitted(&op, check).is_ok())).collect();
+        for op in published.iter().chain(held.iter()).chain(also) {
+            let Ok(s) = bincode::deserialize::<Signed<CgkaOperation>>(op) else {
+                ops.push(op.clone());
+                continue;
+            };
+            if seen.insert(Digest::hash(&s).as_slice().to_vec()) {
+                ops.push(op.clone());
+            }
+        }
+        let mut g = Group::empty(space, self.account.clone());
+        g.known = self.known.clone();
+        let said = g.merge_all(&ops, check);
+        (g, said)
+    }
+
     /// ADD a member (its id, its first leaf key), authorized by the act `act`: the operation's bytes, or `None` if the
     /// tree places it already.
     pub fn add_member(&mut self, member: &[u8; 32], leaf: &ShareKey, act: &[u8; 32]) -> Result<Option<Vec<u8>>, String> {
@@ -992,6 +1020,19 @@ mod page {
     #[wasm_bindgen]
     pub struct BeeGroup(Group);
 
+    /// What a merge did, for the page: `{ applied, waiting, refused: [why], waits, results, misses: [what a refusal saw] }`.
+    fn said_js(r: &MergedAll, list: &BeeList) -> Result<JsValue, JsValue> {
+        let out = js_sys::Object::new();
+        js_sys::Reflect::set(&out, &"applied".into(), &(r.applied as f64).into())?;
+        js_sys::Reflect::set(&out, &"waiting".into(), &(r.waiting as f64).into())?;
+        js_sys::Reflect::set(&out, &"refused".into(), &r.refused.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
+        js_sys::Reflect::set(&out, &"waits".into(), &r.waits.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
+        js_sys::Reflect::set(&out, &"results".into(), &r.results.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
+        let misses: Vec<String> = match &list.0 { Chk::List(l) => l.misses.borrow().clone(), Chk::Account(_) => Vec::new() };
+        js_sys::Reflect::set(&out, &"misses".into(), &misses.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
+        Ok(out.into())
+    }
+
     #[wasm_bindgen]
     impl BeeGroup {
         /// A new group for `space` made by this account: `[group, its first operation]`.
@@ -1029,15 +1070,15 @@ mod page {
         pub fn merge_all(&mut self, ops: js_sys::Array, list: &BeeList) -> Result<JsValue, JsValue> {
             let ops: Vec<Vec<u8>> = ops.iter().map(|o| js_sys::Uint8Array::new(&o).to_vec()).collect();
             let r = self.0.merge_all(&ops, &list.0);
-            let out = js_sys::Object::new();
-            js_sys::Reflect::set(&out, &"applied".into(), &(r.applied as f64).into())?;
-            js_sys::Reflect::set(&out, &"waiting".into(), &(r.waiting as f64).into())?;
-            js_sys::Reflect::set(&out, &"refused".into(), &r.refused.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
-            js_sys::Reflect::set(&out, &"waits".into(), &r.waits.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
-            js_sys::Reflect::set(&out, &"results".into(), &r.results.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
-            let misses: Vec<String> = match &list.0 { Chk::List(l) => l.misses.borrow().clone(), Chk::Account(_) => Vec::new() };
-            js_sys::Reflect::set(&out, &"misses".into(), &misses.iter().map(|w| JsValue::from_str(w)).collect::<js_sys::Array>())?;
-            Ok(out.into())
+            said_js(&r, list)
+        }
+        /// THE TREE AFRESH (`Group::rebuilt`, the node's too): `[tree, said]` — from the network's operations `ops` and
+        /// every one held here no feed holds yet that our check admits (this tree's, and `also`: another saved version's).
+        pub fn rebuilt(&self, space: &[u8], ops: js_sys::Array, also: js_sys::Array, list: &BeeList) -> Result<js_sys::Array, JsValue> {
+            let ops: Vec<Vec<u8>> = ops.iter().map(|o| js_sys::Uint8Array::new(&o).to_vec()).collect();
+            let also: Vec<Vec<u8>> = also.iter().map(|o| js_sys::Uint8Array::new(&o).to_vec()).collect();
+            let (g, r) = self.0.rebuilt(&b32(space)?, &ops, &also, &list.0);
+            Ok([JsValue::from(BeeGroup(g)), said_js(&r, list)?].into_iter().collect())
         }
         /// The operations this tree holds that `ops` (the network's) lacks and our check admits (`Group::unpublished`).
         pub fn unpublished(&self, ops: js_sys::Array, list: &BeeList) -> js_sys::Array {
