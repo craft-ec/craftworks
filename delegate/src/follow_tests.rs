@@ -1107,6 +1107,31 @@ fn a_node_holds_the_contracts_code_with_no_page() {
     assert_eq!(held.idlog, contract_keys::code_hash(include_bytes!("../../contracts/idlog.wasm")));
 }
 
+/// A SELF-JOINER NAMED BY THE WRITERS BAG for the first time is read by the NEXT round (`upkeep::readers`) — so the
+/// round that first names it runs its space AGAIN at once (`next_space`), reading it (11-26, v460 k68-erase on fx:
+/// newcomer C's first history ask began a round whose readers predated C's join; it ended listing A alone, C's re-asks
+/// begin nothing, and nothing marked the round that would read C — #2: the round naming C ended a wake-up before the
+/// probe's 4 minutes ran out). Once: the round that reads it neither runs again nor marks a pass.
+#[test]
+fn an_account_the_writers_bag_names_first_is_read_by_its_space_s_round_at_once() {
+    let b = person(0x52);
+    let mut w = bee_world(&[], &b);
+    w.run();
+    assert!(upkeep::dirty_for_tests(&w.h).is_empty(), "control: the bag naming nobody new marks nothing: {:?}", w.said());
+    let c = person(0x74);
+    c.publish(&mut w.net, &[]);
+    let address = table::sealed_bag_address(&SPACE, "writers");
+    let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&[0xC7; 32]), "did": c.id() }), [2; 12]);
+    w.net.answer(&Io::Put { code: Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+    let c_log = id(IDLOG, &c.did);
+    let asked = w.run();
+    assert_eq!(upkeep::bag_named(&w.h, &w.member, &SPACE), vec![c.id()]);
+    assert!(asked.iter().any(|io| matches!(io, Io::Get { id, .. } if *id == c_log)), "C's key log read in the same run — its space's round ran again at once");
+    assert!(upkeep::dirty_for_tests(&w.h).is_empty(), "ran now: no pass marked");
+    let asked = w.run();
+    assert!(upkeep::dirty_for_tests(&w.h).is_empty(), "named before: not run again: {:?}", asked.len());
+}
+
 /// THE COST GATE: the whole delegate on a node holding many accounts (`cost_gate_tests.rs`).
 #[path = "cost_gate_tests.rs"]
 mod cost_gate;

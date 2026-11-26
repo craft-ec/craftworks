@@ -225,3 +225,37 @@ fn a_host_fed_only_deltas_answers_like_a_map_through_many_flushes() {
         );
     }
 }
+
+/// TWO WRITERS AT ONE STEP (11-26, k95 on fx/fy: fy wrote step 52 of the account's channel 171 ms before fx did; the node
+/// kept fy's, IGNORED fx's 52 and every one of fx's 28 steps built on it — each UPDATE answered "updated" — and a page
+/// opened afresh found the network at 52, fx's generations gone). The contract's summary after each UPDATE says which:
+/// the loser's step did NOT land, from its first lost step on; the winner's did.
+#[test]
+fn a_step_another_writer_took_first_is_known_lost_by_the_summary() {
+    let w = keyset(1, 1, true);
+    let mut host = Host {
+        w: w.params.clone(),
+        held: None,
+    };
+    let mut fx = Writer::new(&w.params_bytes).unwrap();
+    host.take(&write(&w, &mut fx, vec![set(b"a", b"1".to_vec())]));
+    let mut fy = Writer::resume(&w.params_bytes, &fx.state()).unwrap();
+    let summary = |h: &Host| craftec_tail_contract::summary_of(&h.held);
+    assert_eq!(fx.landed(&summary(&host)), Some(true), "a lone writer's step landed");
+    // Both build step 2 on step 1; fy's reaches the node first.
+    let dy = write(&w, &mut fy, vec![set(b"y", b"2".to_vec())]);
+    let dx = write(&w, &mut fx, vec![set(b"x", b"2".to_vec())]);
+    host.take(&dy);
+    host.take(&dx);
+    assert_eq!(fy.landed(&summary(&host)), Some(true), "the first at step 2 landed");
+    assert_eq!(fx.landed(&summary(&host)), Some(false), "the second at step 2 did NOT — the same step, another body");
+    // fx goes on, unaware: step 3 on its own 2 is ignored too — below its step now.
+    host.take(&write(&w, &mut fx, vec![set(b"x3", b"3".to_vec())]));
+    assert_eq!(host.held.as_ref().map(|t| t.seq()), Some(2), "the node still holds fy's step 2");
+    assert_eq!(fx.landed(&summary(&host)), Some(false), "a step past what the node holds did not land");
+    // No summary, or one past this writer's step: not known — never taken as lost.
+    assert_eq!(fx.landed(&[]), None);
+    let mut later = 99u64.to_le_bytes().to_vec();
+    later.extend_from_slice(&[0u8; 32]);
+    assert_eq!(fx.landed(&later), None);
+}

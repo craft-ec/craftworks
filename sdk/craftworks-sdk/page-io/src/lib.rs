@@ -1256,7 +1256,7 @@ impl PageIo {
                     self.server.node(Answer::GetMissed(cid), now);
                 }
             }
-            Incoming::Ack(wire::AckKind::Put(key)) | Incoming::Ack(wire::AckKind::Updated(key))
+            Incoming::Ack(wire::AckKind::Put(key)) | Incoming::Ack(wire::AckKind::Updated(key, _))
                 if key == self.register_key || self.by_key.contains_key(&key) =>
             {
                 if key == self.register_key {
@@ -1296,7 +1296,7 @@ impl PageIo {
             // The node about itself and its peers: asked by another reader on the socket (storage proofs), never here.
             Incoming::NodeSelf { .. } | Incoming::Peers(_) => {}
             // A site's PUT was answered: the page reads it back (it says nothing about which record was kept).
-            Incoming::Ack(wire::AckKind::Put(key)) | Incoming::Ack(wire::AckKind::Updated(key)) if self.site_by_key(&key).is_some() => {
+            Incoming::Ack(wire::AckKind::Put(key)) | Incoming::Ack(wire::AckKind::Updated(key, _)) if self.site_by_key(&key).is_some() => {
                 let app = self.site_by_key(&key).expect("matched");
                 self.server.node(Answer::Updated { label: Label::Site(app) }, now)
             }
@@ -1424,7 +1424,7 @@ impl PageIo {
             Incoming::Ack(wire::AckKind::Registered(key)) => self.say(page::unusable::Site::of("page-io::said::foreign-registered"), format!("the node registered a delegate this page did not register: {key}")),
             // An UPDATE answer for a contract this page did not update (owns() claims only its own keys, so this is a
             // key of its own it has no update out for): named.
-            Incoming::Ack(wire::AckKind::Updated(key)) => self.say(page::unusable::Site::of("page-io::said::update-unasked"), format!("an UPDATE answer this page has no update out for: {key}")),
+            Incoming::Ack(wire::AckKind::Updated(key, _)) => self.say(page::unusable::Site::of("page-io::said::update-unasked"), format!("an UPDATE answer this page has no update out for: {key}")),
             // The node confirms the HEAD subscription (the GET-with-subscribe's own answer already says so): the same
             // fact, recorded where `head_subscription()` reads it (sdk#259).
             Incoming::Ack(wire::AckKind::Subscribed(key)) if key == self.register_key => self.sub(SubEvent::SubscribedAck),
@@ -1492,7 +1492,7 @@ impl PageIo {
             Incoming::Got { id, .. } | Incoming::GetFailed { id, .. } => mine(id),
             Incoming::Ack(wire::AckKind::Put(k)) | Incoming::PutFailed { key: k, .. } => my_key(k) || !self.read_only(),
             Incoming::PutFailedByText { key, .. } => my_key(key) || !self.read_only(),
-            Incoming::Ack(wire::AckKind::Updated(k)) | Incoming::Ack(wire::AckKind::Subscribed(k)) => my_key(k),
+            Incoming::Ack(wire::AckKind::Updated(k, _)) | Incoming::Ack(wire::AckKind::Subscribed(k)) => my_key(k),
             // A site's change is its own (taken, and read by nobody: the page does not follow a site).
             Incoming::HeadChanged { key, .. } => *key == self.register_key || self.sites.values().any(|s| s.published_key() == Some(key.as_str())),
             Incoming::Partial => true,

@@ -251,10 +251,13 @@ pub enum AckKind {
     Put(String),
     /// A subscription was taken, and on what.
     Subscribed(String),
-    /// A contract UPDATE was answered. It carries NO information about which
-    /// record the register kept (F56): the page confirms by the SUBSCRIBED
-    /// head's ledger, never by this (ENGINE-SHAPE §5, correction 4).
-    Updated(String),
+    /// A contract UPDATE was answered, and the contract's SUMMARY as the node
+    /// holds it after the update (empty: the node had none to give). The answer
+    /// alone says nothing of what the contract kept: a delta the contract
+    /// IGNORES (a tail's step on a base the node no longer holds) is answered
+    /// "updated" too — the summary is what tells a landed step from a lost one
+    /// (11-26, k95: 28 of a page's steps answered "updated", none kept).
+    Updated(String, Vec<u8>),
     /// Something that needed no answer succeeded. Names nothing because there
     /// is nothing to name — and a step must not rely on this one to identify
     /// itself.
@@ -760,8 +763,8 @@ fn classify(r: HostResponse) -> Incoming {
             id.copy_from_slice(&key.id().as_bytes()[..32]);
             Incoming::Got { id, state: state.as_ref().to_vec() }
         }
-        HostResponse::ContractResponse(ContractResponse::UpdateResponse { key, .. }) => {
-            Incoming::Ack(AckKind::Updated(key.to_string()))
+        HostResponse::ContractResponse(ContractResponse::UpdateResponse { key, summary }) => {
+            Incoming::Ack(AckKind::Updated(key.to_string(), summary.as_ref().to_vec()))
         }
         HostResponse::ContractResponse(ContractResponse::UpdateNotification { key, update }) => {
             let state = match update {

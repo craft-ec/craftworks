@@ -188,6 +188,11 @@ pub(crate) fn mark<H: Host>(h: &mut H, hit: Marked) {
         h.set_secret(DIRTY, &bincode::serialize(&d).expect("ids encode"));
     }
 }
+/// (Tests: the spaces marked for the next pass.)
+#[cfg(test)]
+pub(crate) fn dirty_for_tests<H: Host>(h: &H) -> Marked {
+    marked(h, DIRTY)
+}
 /// (Tests: no round running — the next wake-up free to begin a pass.)
 #[cfg(test)]
 pub(crate) fn keep_round_none_for_tests<H: Host>(h: &mut H) {
@@ -315,9 +320,24 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
     keep(h, None);
     Vec::new()
 }
-pub(crate) fn next_space<H: Host>(h: &mut H, c: &Held, r: Round) -> Vec<Io> {
+pub(crate) fn next_space<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
     // (Its inputs kept: a change to one of them marks this space — FOUNDATION §3 R7.)
     keep_inputs(h, &r);
+    // THIS SPACE AGAIN, at once, when its round's reading named an account it did not read (`governance`: the writers
+    // bag's newly named — a self-joiner): the round that reads it now, never a wake-up later (11-26, v460 k68-erase #2
+    // on fx: the round naming C ended at w15, the probe's 4 minutes ran out before w16). Once per account named.
+    let again = [AGAIN, &r.member[..], &r.space[..]].concat();
+    if h.get_secret(&again).is_some_and(|b| b == [1]) {
+        h.set_secret(&again, &[]);
+        r.rest.insert(0, r.space);
+        // (…and no longer marked for the next pass: it runs now.)
+        let mut d = marked(h, DIRTY);
+        let n = d.len();
+        d.retain(|x| *x != (r.member, r.space));
+        if d.len() != n {
+            h.set_secret(DIRTY, &bincode::serialize(&d).expect("ids encode"));
+        }
+    }
     let io = begin(h, c, r.member, r.me, r.rest);
     // (This member's spaces done: the NEXT member's round now, on this answer — every member a pass, never one a
     // wake-up; 10-30, fz: a member's kick waited ~20 min behind the node's other members, one a minute.) The pass over
@@ -340,6 +360,17 @@ pub(crate) fn governance<H: Host>(h: &mut H, r: &Round, now_ms: u64) -> Option<c
     // (The bag's named accounts the list does not hold yet: the next round reads them — see `readers`.)
     if !r.reading.bag_dids.is_empty() {
         let named: Vec<&String> = r.reading.bag_dids.iter().filter(|d| !gov.roster.contains(*d)).collect();
+        // AN ACCOUNT NAMED FOR THE FIRST TIME — not read by this round (its readers came from the last): the space
+        // MARKED, so the next pass reads it (R7: what the next round reads changed — its input). Before, nothing did:
+        // its own feeds are no input of a round that never read them, and its history asks begin a round only the
+        // FIRST time (11-26, v460 k68-erase on fx: newcomer C's first ask began a round whose readers predated C's
+        // join; it ended listing A alone, C's asks pending, and C's re-asks begin nothing).
+        let before = bag_named(h, &r.member, &r.space);
+        if named.iter().any(|d| !before.contains(*d)) {
+            // (Run again at once when the round ends — `next_space`; marked too, should it not end.)
+            h.set_secret(&[AGAIN, &r.member[..], &r.space[..]].concat(), &[1]);
+            mark(h, vec![(r.member, r.space)]);
+        }
         let _ = h.set_secret(&[BAG_NAMED, &r.member[..], &r.space[..]].concat(), &serde_json::to_vec(&named).unwrap_or_default());
     }
     if whole(r, &gov).is_ok() {
@@ -416,6 +447,8 @@ pub(crate) fn read_got<H: Host>(h: &mut H, reading: &mut Reading, space: &[u8; 3
 }
 /// The accounts a space's writers bag NAMED at the last read that its list did not (`Reading::bag_dids`): read next round.
 const BAG_NAMED: &[u8] = b"identity_upkeep/bag-named/";
+/// A space whose round named an account it did not read: its round again as this one ends (`next_space`).
+const AGAIN: &[u8] = b"identity_upkeep/again/";
 pub(crate) fn bag_named<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
     h.get_secret(&[BAG_NAMED, &member[..], &space[..]].concat()).and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default()
 }

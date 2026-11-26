@@ -239,7 +239,7 @@ Callers: `const st = await t.decided(); if (st.s === "absent") create…; else i
 | **member** (per REQUEST, on each decider: a page, or the node — `by`) | `SKIPPED{why} → ADMITTING → WELCOMED`, `KEPT{why}` (sent later), `FAILED{why}` | admitted ONLY with the key the person's REQUEST carries (and only if that key's credential is theirs, by their key log); any member who may (no turns since 10-30, c7f51cb: whoever may acts at once); never again for the same request — no member re-adds anyone on its own (the loop that drained cards and ran a space to epoch 478). The node's decisions are moves of this machine too (`identity::Decided`, moved by the page's `absorb`) |
 | **join** (per REQUEST, on the asking device) | `ASKED → WAITING{why} → MEMBER`, `FAILED{reason} → ASKED (a new request)` | every request carries ITS OWN key package, made by this device for it (its secret kept in the account: any device of it opens the welcome) — the right key to the right invite by construction; one TOLD it is in, BEHIND, OFF the owner's branch or whose welcome did not open asks in again itself with a new key. No key packages on the card. `join` and `member` share the REQUEST's key (`q:<its key's tag>`): every move one health report, so one person's request is read whole from anywhere |
 | **app** (per open app) | `OPENING → OPEN → CLOSED`, `FAILED{fault}` | `OPENING` needs page `RUNNING` and, for login-only apps, session `OPEN`; `CLOSED` ends its scope at once — its changes were already saved as made |
-| **save** (per change) | `EDITING → OWED → PREPARED → SENT → HELD`, `REFUSED{fault}`, `RETRYING` | Every change is saved as it is made (below); `OWED` only on a decided tail (§2 R1); `RETRYING` by §4 POLICY; the page shows "saving…/saved/not saved" from this state, one place |
+| **save** (per change) | `EDITING → OWED → PREPARED → SENT → HELD`, `REFUSED{fault}`, `RETRYING` | Every change is saved as it is made (below); `OWED` only on a decided tail (§2 R1); `RETRYING` by §4 POLICY; the page shows "saving…/saved/not saved" from this state, one place. ANSWERED IS NOT HELD (11-26, `tail::Writer::landed`, `storage` `step`): the node answers "updated" to a delta its tail contract IGNORED (not the exact next step on what it holds — another writer's step at that seq reached it first); a step is HELD only when the contract's summary given with the answer (`seq ‖ body hash`) is not BELOW it nor another body AT it — else it is a fork: read again, built again on what the network has (k95, v460: fy's step 52 of the account's channel 171 ms before fx's; fx's 52 and the 28 steps after it, each answered "updated", none kept — a page opened afresh found the network at 52, 5 of fx's generations unreachable) |
 | **delete** (per object) | `REQUESTED → HIDDEN → GONE`, `REFUSED{fault}` | one path for items, spaces, devices and files; who may delete is the object's rule (roles), checked in `REQUESTED`; `GONE` only where the network can forget (a tail can hide, not erase — said to the person) |
 | **job** (per background task) | `IDLE → RUNNING → IDLE`, `PAUSED`, `STOPPED` | upkeep, renew, sync, usage flush, heartbeat: each declares the states it needs (e.g. upkeep needs session `OPEN` + account group `MEMBER`) and is `PAUSED` otherwise; `HIDDEN` pauses jobs that only serve the screen |
 | **build** (per EARLIER identity build on this node, as a login reads it) | `UNKNOWN → LISTS{accounts} \| CANNOT_SAY \| SILENT \| ABSENT`, `RETIRED`, `UNREGISTERED{accounts \| cannot say}` | The table below ("Earlier builds on a node"). Every walk over earlier builds (the login's list, its PIN walk, the retirement walk, the sweep) moves this machine and asks only what its state allows — none keeps its own conditions |
@@ -871,7 +871,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    every saved version of either form (`Group::saved_unpublished`) and written again (10-24). The NODE keeps its whole
    tree in its own store (`identity_keys/tree/`, no row limit): a saved tree spares its keys round a merge from empty
    (R7). Live: k95-long-tree (a 2-device account's key changed past the limit; every save taken, a page opened
-   afresh restores the tree).
+   afresh restores the tree). Its first run (v460) lost no generation to the held form: the account's CHANNEL lost 28
+   of fx's operation steps to fy's concurrent step 52, each answered "updated" (the save row above, "ANSWERED IS NOT
+   HELD") — the fresh page restored exactly what the feed held (24 operations, 21 generations).
    AN OPERATION IS TAKEN ONLY SIGNED BY THE MEMBER IT NAMES (10-27): the check judges the issuer an operation NAMES, so
    its signature is verified first (`Group::merge`, page and node alike) — before, nothing verified it, and whoever could
    write where an operation is read (a listed member's device; for the account's tree any holder of its data key, a
@@ -887,7 +889,12 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    let in (`Check::ever_in` — an act, the founder's first placement; the account's tree: a device ever credentialed);
    an add names an act letting its target in (`Check::allows` — the account's tree: a device ever credentialed) and
    carries the leaf its member published (unknown: it waits); a removal names an act putting it out (a member its
-   account replaced: none); one root, by the creator. With no current device (the key log moved, the devices that stay
+   account replaced: none); one root, by the creator. AN ACT NOT READ YET IS A MISSING INPUT (11-26,
+   `Check::act_unread`, `ListCheck::short`, page): on a list read SHORT an add or a removal naming an act not held here
+   WAITS ("its act … not read yet (the list read short)") — never refused; read whole, an act not held is a fact and
+   refuses (k68, v460 on fz: newcomer C, its acts sealed with a generation it lacked, refused A's add of B "no act
+   allowing it" and said A's removal of B and key changes waited "for good" on a REFUSED operation; its merge was only
+   ever waiting on its history). With no current device (the key log moved, the devices that stay
    not credentialed on its new key yet) the account's check judges nothing: all wait (`Check::whole`). Nothing judged
    by who is listed now, nothing by an operation's own history: no fork, no stall.
    (b) A GENERATION IS WRITTEN WITH ONLY FROM A CLEAN TREE (`Group::writable`): the tree places nobody the list puts
@@ -956,7 +963,17 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    (11-03, k68 e1: that round stalled on one device lookup and the newcomer's asks sat unanswered the whole run) —
    from what it KEEPS: the asker on the space's list as last read whole (`upkeep::roster_kept`), the epochs held, the
    asker's inbox key from its card (`keys_round::inbox_keys_kept`); the keys round's read widens both, and answers
-   nothing itself — the history step is the ONE place an ask is answered. A BURST OF ASKS COSTS WHAT ARRIVED, NEVER A
+   nothing itself — the history step is the ONE place an ask is answered. A SELF-JOINER IS READ THE ROUND AFTER THE BAG
+   FIRST NAMES IT (`upkeep::readers` ← `bag_named`), so the round that first names it runs its space AGAIN as it ends
+   (`upkeep::governance` → `next_space`, 11-26; marked for the next pass too, should it not end): before, nothing ran
+   it — its feeds were no input of a round that never read them, and its asks begin a round only the FIRST time (v460
+   k68-erase on fx: C's first ask began a round whose readers predated C's join; it ended listing A alone, C's asks
+   pending; fx then ran no wake-up for ≥2 min 18 s — from C's 3rd ask, read at w119, to the trace's end — and C gave up
+   after 4 min. #2 on the fix's first half (a mark): ask read at w14 (≥106 s after it was made — w13 to w14 ≥106 s), the
+   round gave way on the writers bag, ended at w15 naming C, the probe's 4 minutes out before w16. Why fx's wake-ups come
+   ≥106 s apart is NOT measured: freenet logs a wake-up only when skipped). Not by the ASK naming its asker: reading an
+   account only an inbox item names is a read nothing lists (the cost gate's "read only what is listed" refused it).
+   Live (2115, fx/fy/fz): k68-erase 3/3 back to back, C placed 2:58, 2:57, 1:57 after its join; k95-long-tree 3/3. A BURST OF ASKS COSTS WHAT ARRIVED, NEVER A
    SKIPPED WAKE-UP (11-25, fx k68-erase, 5 of ~30 since 11-04: A's node read 9 asks arriving one by one — newcomer C's
    and a removed member's, each re-asked on the asker's backoff — then freenet skipped its next wake-ups, and C, asking
    5 times, waited past 4 min; what spent the budget on fx is not measured — the cost gate below measures what these

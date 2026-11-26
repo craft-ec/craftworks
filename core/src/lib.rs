@@ -848,7 +848,8 @@ impl Core {
                     }
                 }
             }
-            Incoming::Ack(AckKind::Updated(key)) => json!({ "kind": "updated", "key": key }),
+            // (WITH the contract's summary after it: the answer alone does not say the step landed — `tail_landed`.)
+            Incoming::Ack(AckKind::Updated(key, summary)) => json!({ "kind": "updated", "key": key, "summary": hex(&summary) }),
             Incoming::GetFailed { id, why } => {
                 json!({ "kind": "get-failed", "id": hex(&id), "why": format!("{why:?}") })
             }
@@ -2197,6 +2198,17 @@ mod js {
         }
 
         /// The key an open tail is under (its writer's), and the sequence its next write will have.
+        /// DID THIS TAIL's LAST STEP LAND (`tail::Writer::landed`), by the contract's summary the node gave with its
+        /// UPDATE answer (hex): `false` — it did not (another writer's step took it first and the contract ignored this
+        /// one: 11-26, k95, 28 steps answered "updated" and lost); `true` — it did; `null` — not known (no summary).
+        pub fn tail_landed(&mut self, id: &[u8], summary_hex: &str) -> Result<JsValue, JsValue> {
+            let summary = unhex(summary_hex).unwrap_or_default();
+            Ok(match self.0.tail(&b32(id)?).map_err(err)?.writer.landed(&summary) {
+                Some(b) => JsValue::from_bool(b),
+                None => JsValue::NULL,
+            })
+        }
+
         pub fn tail_next(&mut self, id: &[u8]) -> Result<f64, JsValue> {
             Ok((self.0.tail(&b32(id)?).map_err(err)?.writer.seq() + 1) as f64)
         }

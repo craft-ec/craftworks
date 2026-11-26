@@ -118,6 +118,13 @@ pub trait Check {
     fn superseded(&self, _member: &[u8; 32]) -> bool {
         false
     }
+    /// An act this check does NOT HOLD YET — its list read short (`ListCheck::short`): an add or a removal naming it
+    /// WAITS for it, never refused (a missing input waits; only a fact read refuses — 11-26, k68 on fz: newcomer C,
+    /// its list short until a member handed its history, REFUSED A's add of B "no act allowing it", and A's removal of
+    /// B and every key change after were said to wait "for good" on it).
+    fn act_unread(&self, _act: &[u8; 32]) -> bool {
+        false
+    }
 }
 
 /// A card's member the tree should PLACE: listed, not placed. One the tree should TAKE OUT: not listed, and an act put
@@ -143,6 +150,9 @@ pub struct ListCheck {
     pub owner: String,
     pub acts: std::collections::BTreeMap<[u8; 32], (bool, String)>,
     pub misses: core::cell::RefCell<Vec<String>>,
+    /// The list read SHORT (an act named and not held here — sealed with a generation this reader lacks): an act it
+    /// does not hold is NOT READ YET, never "no act allowing it" — what names it WAITS (`Check::act_unread`).
+    pub short: bool,
 }
 impl ListCheck {
     /// A member BOUND BY ITS ADD (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): whose it is and its leaf, from the
@@ -193,6 +203,9 @@ impl Check for ListCheck {
     }
     fn superseded(&self, member: &[u8; 32]) -> bool {
         self.superseded.contains(member)
+    }
+    fn act_unread(&self, act: &[u8; 32]) -> bool {
+        self.short && *act != [0; 32] && !self.acts.contains_key(act)
     }
 }
 
@@ -834,6 +847,11 @@ fn waiting_why(op: &[u8], check: &impl Check, refused: &std::collections::BTreeS
         format!("{}'s card not read", short(&t))
     } else if let Some(t) = target.filter(|t| kind == "add" && check.leaf_of(t).is_none()) {
         format!("{}'s published leaf not read", short(&t))
+    } else if let Some(act) = match &op.payload {
+        CgkaOperation::Add { authorization: CgkaAuthorization::Delegation(a), .. } | CgkaOperation::Remove { authorization: CgkaAuthorization::Revocation(a), .. } => Some(*a).filter(|a| check.act_unread(a)),
+        _ => None,
+    } {
+        format!("its act {} not read yet (the list read short)", short(&act))
     } else {
         let preds: Vec<[u8; 32]> = op.payload.predecessors().iter().filter_map(|d| <[u8; 32]>::try_from(d.as_slice()).ok()).collect();
         let named = |set: &std::collections::BTreeSet<[u8; 32]>| preds.iter().filter(|p| set.contains(*p)).map(|p| short(p)).collect::<Vec<_>>().join(", ");
@@ -876,6 +894,10 @@ fn admitted(op: &Signed<CgkaOperation>, check: &impl Check) -> Result<(), Option
                 return Err(None);
             }
             if !matches!(authorization, CgkaAuthorization::Delegation(act) if check.allows(act, true, &target)) {
+                // (Its act not read yet — the list short: it waits, never refused.)
+                if matches!(authorization, CgkaAuthorization::Delegation(act) if check.act_unread(act)) {
+                    return Err(None);
+                }
                 return Err(Some("an add of an account not listed, no act allowing it".into()));
             }
             // ITS LEAF: the one the added member published, never one the adder chose (not read yet: it waits).
@@ -889,6 +911,7 @@ fn admitted(op: &Signed<CgkaOperation>, check: &impl Check) -> Result<(), Option
             // A member its account REPLACED (K8.7): out with no act — the tree holds each account's current member.
             _ if check.superseded(&id.0.to_bytes()) => Ok(()),
             CgkaAuthorization::Revocation(act) if check.allows(act, false, &id.0.to_bytes()) => Ok(()),
+            CgkaAuthorization::Revocation(act) if check.act_unread(act) => Err(None),
             _ => Err(Some("a removal no act allows".into())),
         },
         _ => Ok(()),
@@ -950,6 +973,9 @@ mod page {
         fn ever_in(&self, d: &str) -> bool {
             match self { Chk::List(c) => c.ever_in(d), Chk::Account(c) => c.ever_in(d) }
         }
+        fn act_unread(&self, a: &[u8; 32]) -> bool {
+            match self { Chk::List(c) => c.act_unread(a), Chk::Account(c) => c.act_unread(a) }
+        }
         fn in_now(&self, m: &[u8; 32]) -> bool {
             match self { Chk::List(c) => c.in_now(m), Chk::Account(c) => c.in_now(m) }
         }
@@ -1003,6 +1029,12 @@ mod page {
                 .collect::<Result<Vec<_>, JsValue>>()?;
             l.acts.extend(acts);
             Ok(BeeList(Chk::List(l)))
+        }
+        /// The list read SHORT (`ListCheck::short`): an act not held here is not read yet — what names it waits.
+        pub fn set_short(&mut self, short: bool) {
+            if let Chk::List(l) = &mut self.0 {
+                l.short = short;
+            }
         }
         /// THE ACCOUNT's CHECK (`AccountCheck`): `current` `[member hex…]` — the group keys of its devices' credentials
         /// on its key log's current key; `writers` `[member hex…]` — the devices whose `account-keyops` the directory lists.

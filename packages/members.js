@@ -261,6 +261,8 @@ export async function start(ctx) {
       const bs = `${bound.map(b => `${b[0].slice(0, 8)}=${String(b[1]).slice(12, 20)}${b[3] ? "" : " (replaced)"} [${moves.filter(m => m.did === b[1]).map(m => (m.inn ? "in" : "out")).join(",") || "no act read"}]`).join(", ")}${notBound.length ? ` — not taken: ${notBound.join("; ")}` : ""}${bound.length ? ` (${moves.length} act(s) read, list ${r.whole?.() ? "whole" : "short"})` : ""}`;
       if (bs && bs !== boundSaid) (boundSaid = bs), ctx.log(`${sp.name ?? "space"} keys`, { what: `members bound by their adds (#68): ${bs}` });
       const list = new G.BeeList(members.map(m => [m.id, m.did, m.leaf]), listedNow, owner ?? "", moves.map(m => [m.act, m.inn, m.did]), superseded.map(m => [m.id, m.did, m.leaf]), bound);
+      // (Read SHORT: an act not held here is not read yet — an operation naming it WAITS, never refused: `act_unread`.)
+      list.set_short(!(r.whole?.() ?? false));
       return {
         list,
         // THE ONE ACCOUNT that makes the tree (`Check::creator`): the owner; none, the lowest listed DID.

@@ -1451,3 +1451,47 @@ fn a_long_lived_groups_saved_tree_fits_its_row() {
     println!("the whole form refused from {at} operations; the held form taken at each of its own key changes up to {}", ops.len());
     assert!(at < 30, "negative control: refused within a few dozen operations ({at})");
 }
+
+/// k68 ON A SHORT LIST (11-26, v460 on fz): newcomer C, the space's acts sealed with a generation it lacked (its list
+/// read SHORT until a member hands its history), merged A's add of B — its act not held here — and REFUSED it "no act
+/// allowing it"; A's removal of B and A's key changes were then said to wait "for good" on a REFUSED operation. A
+/// missing input WAITS: the add and the removal wait on their acts, named as not read yet; nothing is refused. Read
+/// whole, the same unknown act is refused (control), and once the acts arrive everything is taken.
+#[test]
+fn on_a_short_list_an_add_whose_act_is_not_read_waits_never_refused() {
+    let (a, b, c) = (account(1), account(2), account(3));
+    let (mut ga, root) = Group::create(&SPACE, a.clone()).unwrap();
+    let (add_b, out_b) = ([0xAB; 32], [0x0B; 32]);
+    let add = ga.add_member(&id(&b), &b.leaf_key(), &add_b).unwrap().unwrap();
+    let kick = ga.remove_member(&id(&b), &out_b).unwrap().unwrap();
+    let (rot, _) = ga.rotate(&mut StdRng::seed_from_u64(7)).unwrap();
+    let ops = vec![root, add, kick, rot];
+    // C's check: every card read (B's by its binding), only its own act held — the others sealed away.
+    let check = |short: bool, acts: bool| {
+        let mut l = ListCheck { owner: "did:a".into(), listed: vec!["did:a".into(), "did:c".into()], short, ..ListCheck::default() };
+        for (x, d) in [(&a, "did:a"), (&b, "did:b"), (&c, "did:c")] {
+            l.by_member.insert(id(x), d.into());
+            l.leaves.insert(id(x), x.leaf_key().to_bytes());
+        }
+        l.acts.insert([0xCC; 32], (true, "did:c".into()));
+        if acts {
+            l.acts.insert(add_b, (true, "did:b".into()));
+            l.acts.insert(out_b, (false, "did:b".into()));
+        }
+        l
+    };
+    let mut g = Group::empty(&SPACE, c.clone());
+    let m = g.merge_all(&ops, &check(true, false));
+    assert!(m.refused.is_empty(), "short: nothing refused — {m:?}");
+    assert_eq!(m.waiting, 3, "the add, the removal after it, the key change after that wait");
+    assert!(m.waits[0].contains("its act abababab not read yet (the list read short)"), "named: {:?}", m.waits);
+    assert!(m.waits.iter().all(|w| !w.contains("REFUSED")), "never 'waits for good': {:?}", m.waits);
+    // CONTROL: read WHOLE, an act it does not hold is a fact — the add is refused.
+    let mut g2 = Group::empty(&SPACE, c.clone());
+    let m2 = g2.merge_all(&ops, &check(false, false));
+    assert_eq!(m2.refused.len(), 2, "whole: the add and the removal refused — {m2:?}");
+    // The acts arrive (its history handed): the waiting ones taken.
+    let m3 = g.merge_all(&ops, &check(true, true));
+    assert_eq!((m3.waiting, m3.refused.len()), (0, 0), "{m3:?}");
+    assert!(!g.members().contains(&id(&b)) && g.members().contains(&id(&a)), "B out, A in");
+}

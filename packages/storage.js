@@ -882,6 +882,17 @@ export async function start(ctx) {
         const ok = k === "put" ? "put" : "updated";
         const said = await ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, 60000);
         if (said.kind === "refused") refused = `the node said ${said.said}`;
+        // ANSWERED IS NOT LANDED: the node answers "updated" to a delta the contract IGNORED — a step on a base it no
+        // longer holds, another writer's step at this seq having reached it first (11-26, k95: fy's step 52 of the
+        // account's channel 171 ms before fx's; fx's 52 and its 28 steps after, each answered "updated", none kept — a
+        // page opened afresh found the network at 52). The contract's summary with the answer says (`tail_landed`):
+        // not landed is a fork — read again and built again on what the network has, as one the identity refuses.
+        else if (k !== "put" && said.summary && core.tail_landed(id, said.summary) === false) {
+          ctx.log("write refused", { what: `${app} seq ${p.seq}: answered "updated", not kept — the node holds another step (summary ${said.summary.slice(0, 24)}): built again on it`, ms: Math.round(performance.now() - t0) });
+          core.tail_reset(id);
+          await read(wait, { again: true });
+          throw Object.assign(new Error(`the write was refused: ${app} seq ${p.seq} answered but not kept — the node holds another writer's step (summary ${said.summary.slice(0, 24)})`), { forkedAt: p.seq - 1 });
+        }
         // MADE HERE by a PUT (which does not subscribe): read once through the door, so this page follows it — another
         // page's or device's writes then reach it (10-15: a table made here never heard of them, and after a reconnect
         // nothing followed it again).

@@ -57,17 +57,19 @@ fn a_get_answer_is_got_with_its_instance_id_and_state() {
     assert_eq!(unframe(&mut Reassembler::new(), &bytes), Incoming::Got { id, state: b"kind and body".to_vec() });
 }
 
-/// An UPDATE answer is an Ack that NAMES the contract and says nothing about
-/// which record the register kept (F56).
+/// An UPDATE answer is an Ack that NAMES the contract and carries the contract's summary as the node holds it after
+/// the update — empty when the node gave none.
 #[test]
 fn an_update_answer_is_an_ack_naming_the_contract() {
     let key = block_contract(CODE, &cid(4)).key();
-    let reply: Result<HostResponse, wire::_test::Err> = Ok(HostResponse::ContractResponse(ContractResponse::UpdateResponse {
-        key,
-        summary: StateSummary::from(Vec::new()),
-    }));
-    let bytes = bincode::serialize(&reply).expect("encodes");
-    assert_eq!(unframe(&mut Reassembler::new(), &bytes), Incoming::Ack(AckKind::Updated(key.to_string())));
+    for summary in [Vec::new(), vec![7u8; 40]] {
+        let reply: Result<HostResponse, wire::_test::Err> = Ok(HostResponse::ContractResponse(ContractResponse::UpdateResponse {
+            key,
+            summary: StateSummary::from(summary.clone()),
+        }));
+        let bytes = bincode::serialize(&reply).expect("encodes");
+        assert_eq!(unframe(&mut Reassembler::new(), &bytes), Incoming::Ack(AckKind::Updated(key.to_string(), summary)));
+    }
 }
 
 /// GET and UPDATE frame to the requests they name, whole.

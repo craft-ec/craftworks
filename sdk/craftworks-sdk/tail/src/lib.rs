@@ -107,6 +107,26 @@ impl Writer {
         });
         Some(delta)
     }
+
+    /// DID THE LAST STEP LAND, by the contract's summary as the node holds it after the UPDATE (`seq ‖ body hash`,
+    /// [`craftec_tail_contract::summary_of`]): `Some(false)` — it did NOT: the node holds a step below this writer's, or
+    /// ANOTHER body at its step (a second writer's step took it first: the contract ignores a delta that is not the
+    /// exact next step on what it holds, and the UPDATE is answered all the same). `Some(true)` — exactly this writer's
+    /// step. `None` — not known: no summary, one that does not read, or a step past this writer's (the summary may
+    /// describe a later state than the update made).
+    pub fn landed(&self, summary: &[u8]) -> Option<bool> {
+        let mine = self.current.as_ref()?;
+        let (seq, hash) = summary.split_at_checked(8)?;
+        let seq = u64::from_le_bytes(seq.try_into().ok()?);
+        if hash.len() != mine.signed.value_hash.len() {
+            return None;
+        }
+        match seq.cmp(&mine.signed.seq) {
+            core::cmp::Ordering::Less => Some(false),
+            core::cmp::Ordering::Equal => Some(hash == &mine.signed.value_hash[..]),
+            core::cmp::Ordering::Greater => None,
+        }
+    }
 }
 
 /// Write every pending row of `body` into the tree at `body.root` (an empty tree before the first flush), writing
