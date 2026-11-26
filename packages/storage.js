@@ -863,8 +863,21 @@ export async function start(ctx) {
       const r = await auth.identity.sign(p.params, p.seq, p.valueHash, spaceId ?? undefined, blindedAs);
       let refused = r.signed ? null : `the identity said ${r.refused ?? JSON.stringify(r)}`;
       let kind = null;
+      // THE TAIL MOVED WHILE IT WAS SIGNED (another writer's step pushed between prepare and commit — 11-26, k95 on fy:
+      // the node's account round wrote the channel, `tail_commit` found its signature no longer covers the step, and the
+      // write was dropped as REFUSED): not landed — read again and built again on what the network has, as a fork is.
+      let commit = null;
       if (!refused) {
-        const [k, frames] = core.tail_commit(id, r.signed);
+        try {
+          commit = core.tail_commit(id, r.signed);
+        } catch (e) {
+          core.tail_reset(id);
+          await read(wait, { again: true });
+          throw Object.assign(new Error(`the write was refused: ${e?.message ?? e} (the table moved while it was signed)`), { forkedAt: p.seq - 1 });
+        }
+      }
+      if (!refused) {
+        const [k, frames] = commit;
         kind = k;
         const ok = k === "put" ? "put" : "updated";
         const said = await ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, 60000);

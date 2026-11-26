@@ -22,6 +22,9 @@ use future_form::Local;
 use keyhive_crypto::{digest::Digest, share_key::{ShareKey, ShareSecretKey}, signed::Signed, signer::memory::MemorySigner};
 use std::sync::Arc;
 
+/// The HELD form's mark (`Group::save_held`): what a whole tree's bytes (`Group::save`, its tree id first) never begin with.
+const HELD_FORM: &[u8] = b"craftworks beekem held 1\0";
+
 /// A space's TREE ID: a key derived from the space's id (BeeKEM names a tree by a verifying key).
 pub fn tree_id(space: &[u8; 32]) -> TreeId {
     TreeId(ed25519_dalek::SigningKey::from_bytes(&blake3::derive_key("craftworks 2026-10-17 beekem tree", space)).verifying_key())
@@ -410,6 +413,56 @@ impl Group {
             return Ok(Group { cgka: cgka.with_new_owner(account.id, sks).map_err(e)?, account, known, fresh: 0 });
         }
         Ok(Group { cgka, account, known, fresh: 0 })
+    }
+    /// THE SAVED FORM IN A ROW (FOUNDATION "A SAVED TREE HOLDS WHAT NO FEED HOLDS", 11-26): never the whole tree — only
+    /// the operations this tree holds that `published` (every operation read on, or written to, the group's feeds) lacks,
+    /// and `carry` (those a restore handed back, not on a feed yet). Everything else is the network's: the tree is what
+    /// our check makes of the operations, rebuilt from them and this account's seed (`restore`). The whole tree grew
+    /// ~1.4 KB an operation (its operations graph, 86%) and passed the tail's one-row limit at ~25 operations of a
+    /// 3-device account (measured here; a87 ~21 live) — every later save refused. This form is as large as what no feed holds: a few operations.
+    pub fn save_held(&self, published: &[Vec<u8>], carry: &[Vec<u8>]) -> Vec<u8> {
+        let digest = |o: &[u8]| bincode::deserialize::<Signed<CgkaOperation>>(o).ok().map(|s| Digest::hash(&s).as_slice().to_vec());
+        let mut seen: std::collections::BTreeSet<Vec<u8>> = published.iter().filter_map(|o| digest(o)).collect();
+        let mine = self.cgka.ops().map(|b| b.into_iter().flat_map(|b| b.into_iter()).filter_map(|op| bincode::serialize(op.as_ref()).ok()).collect::<Vec<_>>()).unwrap_or_default();
+        let mut held = Vec::new();
+        for op in mine.iter().chain(carry) {
+            if digest(op).is_some_and(|d| seen.insert(d)) {
+                held.push(op.clone());
+            }
+        }
+        [HELD_FORM, &bincode::serialize(&held).unwrap_or_default()[..]].concat()
+    }
+    /// Whether saved bytes are the held form (`save_held`) — else a whole tree saved before it (`save`).
+    pub fn is_held_form(bytes: &[u8]) -> bool {
+        bytes.starts_with(HELD_FORM)
+    }
+    /// The operations a held form keeps (none: not one).
+    pub fn held_ops(bytes: &[u8]) -> Vec<Vec<u8>> {
+        bytes.strip_prefix(HELD_FORM).and_then(|b| bincode::deserialize(b).ok()).unwrap_or_default()
+    }
+    /// A SAVED TREE TAKEN BACK, either form: the held form (`save_held`) — the tree made afresh from `published` and the
+    /// operations it holds, through our check (`rebuilt`'s merge: one tree on every device); a WHOLE tree saved before
+    /// (any size — an account past the row limit kept its last whole row) — loaded as it was (`load`), and saved in the
+    /// held form next. `(tree, what the merge said, the operations held: carried by the next save until a feed holds them)`.
+    pub fn restore(space: &[u8; 32], bytes: &[u8], account: Account, published: &[Vec<u8>], check: &impl Check) -> Result<(Group, MergedAll, Vec<Vec<u8>>), String> {
+        if !Group::is_held_form(bytes) {
+            return Ok((Group::load(bytes, account)?, MergedAll::default(), Vec::new()));
+        }
+        let held = Group::held_ops(bytes);
+        let (g, said) = Group::empty(space, account).rebuilt(space, published, &held, check);
+        Ok((g, said, held))
+    }
+    /// The operations a saved value (either form) holds that `published` lacks and our check admits — what is written
+    /// again (`unpublished`; 10-24: a root on no feed, held only in a device's saved tree).
+    pub fn saved_unpublished(bytes: &[u8], account: Account, published: &[Vec<u8>], check: &impl Check) -> Vec<Vec<u8>> {
+        if Group::is_held_form(bytes) {
+            let have: std::collections::BTreeSet<Vec<u8>> = published.iter().filter_map(|o| bincode::deserialize::<Signed<CgkaOperation>>(o).ok()).map(|o| Digest::hash(&o).as_slice().to_vec()).collect();
+            return Group::held_ops(bytes)
+                .into_iter()
+                .filter(|o| bincode::deserialize::<Signed<CgkaOperation>>(o).is_ok_and(|s| !have.contains(Digest::hash(&s).as_slice()) && admitted(&s, check).is_ok()))
+                .collect();
+        }
+        Group::load(bytes, account).map(|g| g.unpublished(published, check)).unwrap_or_default()
     }
     /// Whether this account is in the tree (its view).
     pub fn placed(&mut self) -> bool {
@@ -862,6 +915,10 @@ mod page {
     fn bytes(v: Option<Vec<u8>>) -> JsValue {
         v.map(|b| js_sys::Uint8Array::from(&b[..]).into()).unwrap_or(JsValue::NULL)
     }
+    /// An array of byte arrays (operations).
+    fn arr(a: &js_sys::Array) -> Vec<Vec<u8>> {
+        a.iter().map(|o| js_sys::Uint8Array::new(&o).to_vec()).collect()
+    }
     /// OUR CHECK (`ListCheck`, the node's too), built from the list: `byMember` `[[member hex, did]…]`, `listed` `[did…]`,
     /// the owner, `acts` `[[act hash hex, in?, did]…]`.
     #[wasm_bindgen]
@@ -977,6 +1034,11 @@ mod page {
         let Some(me) = h32(&me.to_lowercase()) else { return js_sys::Array::new() };
         bindings_owed(&ops, &placed, &me, &|m| visible.contains(m), &|m| mine.contains(m)).iter().map(|m| JsValue::from(hex(m))).collect()
     }
+    /// The operations a held form keeps (`Group::held_ops`; none: not one).
+    #[wasm_bindgen]
+    pub fn beekem_held_ops(saved: &[u8]) -> js_sys::Array {
+        Group::held_ops(saved).iter().map(|o| JsValue::from(js_sys::Uint8Array::from(o.as_slice()))).collect()
+    }
     /// AN OPERATION described (diagnostics, 10-23): its hash, its kind and the hashes of the operations it builds on —
     /// `[hash hex, kind, [predecessor hex…]]`, or null for bytes that are not one.
     #[wasm_bindgen]
@@ -1050,6 +1112,21 @@ mod page {
         }
         pub fn save(&self) -> Result<js_sys::Uint8Array, JsValue> {
             Ok(js_sys::Uint8Array::from(&self.0.save().map_err(err)?[..]))
+        }
+        /// THE SAVED FORM IN A ROW (`Group::save_held`): the operations this tree holds that `published` lacks, and
+        /// `carry` — never the whole tree.
+        pub fn save_held(&self, published: js_sys::Array, carry: js_sys::Array) -> js_sys::Uint8Array {
+            js_sys::Uint8Array::from(&self.0.save_held(&arr(&published), &arr(&carry))[..])
+        }
+        /// A SAVED TREE TAKEN BACK, either form (`Group::restore`): `[tree, said, held operations]`.
+        pub fn restore(space: &[u8], bytes: &[u8], member_seed: &[u8], published: js_sys::Array, list: &BeeList) -> Result<js_sys::Array, JsValue> {
+            let (g, said, held) = Group::restore(&b32(space)?, bytes, Account::of(&b32(member_seed)?), &arr(&published), &list.0).map_err(err)?;
+            let held: js_sys::Array = held.iter().map(|o| JsValue::from(js_sys::Uint8Array::from(o.as_slice()))).collect();
+            Ok([JsValue::from(BeeGroup(g)), said_js(&said, list)?, held.into()].into_iter().collect())
+        }
+        /// The operations a saved value (either form) holds that `published` lacks and our check admits.
+        pub fn saved_unpublished(bytes: &[u8], member_seed: &[u8], published: js_sys::Array, list: &BeeList) -> Result<js_sys::Array, JsValue> {
+            Ok(Group::saved_unpublished(bytes, Account::of(&b32(member_seed)?), &arr(&published), &list.0).iter().map(|o| JsValue::from(js_sys::Uint8Array::from(o.as_slice()))).collect())
         }
         /// WHOSE each member is (`Group::save_known`), saved beside the tree.
         pub fn save_known(&self) -> js_sys::Uint8Array {

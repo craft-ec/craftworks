@@ -115,6 +115,13 @@ export async function start(ctx) {
     // (What was last REPORTED, so each change is said once — never the same report every round.)
     const state = () => storage.table("beekem");
     const feed = () => (A ? sub.feed() : storage.table(space.tableOf(sp, "pub-keyops"), sp));
+    // THE SAVED FORM IN A ROW (`g3/`, FOUNDATION "A SAVED TREE HOLDS WHAT NO FEED HOLDS", 11-26): only the operations
+    // this tree holds that no feed holds (`Group::save_held`) — the tree is what our check makes of the feeds' operations,
+    // made again on load (`Group::restore`). The whole tree (`g2/`, what builds before this one save and read — left as
+    // they wrote it) grew ~1.4 KB an operation and passed the one-row limit at ~25 operations of a 3-device account: every
+    // later save refused (`data::Open::row_refusal`). A `g2/` row of any size still loads (no `g3/` yet: an account from
+    // before) and is saved next as `g3/`.
+    const heldAt = async () => (await atOf()).replace(/^g2\//, "g3/");
     async function load() {
       if (g) return g;
       const m = await meHere();
@@ -123,9 +130,21 @@ export async function start(ctx) {
       const t = await state();
       await t.settled;
       const key = await atOf();
-      const row = t.rows().find(r => r.key === key)?.value;
-      g = row ? G.BeeGroup.load(bytes(row), m.seed) : G.BeeGroup.empty(sp.idBytes, m.seed);
-      savedHex = row ?? null;
+      const hk = await heldAt();
+      const held = t.rows().find(r => r.key === hk)?.value;
+      const whole = held ? null : t.rows().find(r => r.key === key)?.value;
+      // (The feeds' operations as read now: what the held form leaves to them — and what the next save need not keep.)
+      const f = await feed();
+      await f.settled;
+      lastOps = (await Promise.all(f.rows().filter(x => x.value).map(x => ctx.optional("members: an operation", opOf(x), () => null)))).filter(Boolean);
+      if (held) {
+        // (No check to judge by yet: an empty tree, the held operations carried — the next sync merges and judges them.)
+        const c = await ctx.optional("members: the check a saved tree is restored with", check(), () => null);
+        const [tree, , kept] = c ? G.BeeGroup.restore(sp.idBytes, bytes(held), m.seed, lastOps, c.list) : [G.BeeGroup.empty(sp.idBytes, m.seed), null, G.beekem_held_ops(bytes(held))];
+        g = tree;
+        carry = [...kept];
+      } else g = whole ? G.BeeGroup.load(bytes(whole), m.seed) : G.BeeGroup.empty(sp.idBytes, m.seed);
+      savedHex = held ?? null;
       // (WHOSE each member is — `known`, its own row beside the tree: a build before reads the tree as ever.)
       const kn = t.rows().find(r => r.key === `kn/${key}`)?.value;
       if (kn) g.take_known(bytes(kn));
@@ -137,22 +156,26 @@ export async function start(ctx) {
     // keys went unanswered and its messages did not read).
     let savedHex = null;
     let savedKnown = null;
+    // (Operations a restore handed back that no feed held then — kept by every save until a feed holds them; and those
+    // this page wrote to a feed since it last read them.)
+    let carry = [];
+    let sentOps = [];
     const save = async () => {
-      const h = hexOf(g.save());
+      const h = hexOf(g.save_held([...lastOps, ...sentOps], carry));
       const k = hexOf(g.save_known());
-      if (h !== savedHex) (await (await state()).put(await atOf(), h), (savedHex = h));
+      if (h !== savedHex) (await (await state()).put(await heldAt(), h), (savedHex = h));
       if (k !== savedKnown) (await (await state()).put(`kn/${await atOf()}`, k), (savedKnown = k));
     };
     // An operation in a row, or one too large for a row as a PUBLIC file of the space the row names — read back and
     // checked against the key (`members::keyop_*`, the node's too).
     const send = async op => {
       const key = glue.keyop_key(op);
-      if (glue.keyop_inline(op)) return (await feed()).put(key, hexOf(op));
+      if (glue.keyop_inline(op)) return (await (await feed()).put(key, hexOf(op)), sentOps.push(op));
       if (A) throw new Error("an account key operation too large for its channel");
       const files = await ctx.require("files");
       // (`bare`: its pieces only — sent from inside this group's queue; the files table is sealed by this very group.)
       const ref = await files.put(new Blob([op]), { space: sp, public: true, app: "members", bare: true });
-      return (await feed()).put(key, JSON.stringify({ file: ref }));
+      return (await (await feed()).put(key, JSON.stringify({ file: ref })), sentOps.push(op));
     };
     // BESIDE AN ADD, ITS MEMBER's BINDING (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): the card value read for
     // it (`members::binding_key` — the node's too), so no fresh merge waits on whose it is after its card stops naming it.
@@ -326,6 +349,7 @@ export async function start(ctx) {
       if (read.includes(UNREAD)) return short(`${read.filter(x => x === UNREAD).length} operation(s) not read`);
       // (`Group::merge_all`: the one loop, the node's too.)
       lastOps = read.filter(Boolean);
+      sentOps = [];
       const said = g.merge_all(lastOps, c.list);
       said.refused = said.refused.map(w => w.slice(0, 71));
       if (!whole) {
@@ -350,8 +374,11 @@ export async function start(ctx) {
         // (From EVERY version of this account's saved tree — each device saves its own: one device's may hold what
         // another's lost, 10-24, live: device 22b6aa9b's held the DM's root, the merged row was 7388a5ca's empty one.)
         const m = await meHere();
-        const saved = (await state()).versions(await atOf()).filter(v => v.value).map(v => { try { return G.BeeGroup.load(bytes(v.value), m.seed); } catch { return null; } }).filter(Boolean);
-        const lost = [...new Map([g, ...saved].flatMap(x => [...x.unpublished(read.filter(Boolean), c.list)]).map(op => [hexOf(op), op])).values()];
+        // (Either form — `g3/` held, `g2/` whole, a build before's: `Group::saved_unpublished`.)
+        const st = await state();
+        const versions = [...st.versions(await heldAt()), ...st.versions(await atOf())].filter(v => v.value);
+        const fromSaved = versions.flatMap(v => { try { return [...G.BeeGroup.saved_unpublished(bytes(v.value), m.seed, read.filter(Boolean), c.list)]; } catch { return []; } });
+        const lost = [...new Map([...g.unpublished(read.filter(Boolean), c.list), ...fromSaved].map(op => [hexOf(op), op])).values()];
         if (lost.length) {
           for (const op of lost) await send(op);
           said.republished = lost.length;
@@ -632,6 +659,17 @@ export async function start(ctx) {
           await send(rot);
           await save();
         }),
+      // A KEY CHANGE NOW (this member's leaf: `BeeGroup.rotate`), sent and saved — what a probe drives a long-lived tree with.
+      rotate: () =>
+        once(async () => {
+          await syncNow();
+          const [rot] = g.rotate();
+          await send(rot);
+          await save();
+        }),
+      // WHAT THE SAVE WRITES (diagnostics): the held row as saved (`g3/`), and the whole tree's size as the form before
+      // it would have written it — hex bytes both.
+      savedSizes: () => ({ held: savedHex?.length ?? null, whole: g ? 2 * g.save().length : null, carried: carry.length }),
       placed: () => !!g?.placed(),
       // (Resolved once the tasks queued now are done: a write lets them finish first — `storage`.)
       idle: () => ctx.background("members: idle", queue),

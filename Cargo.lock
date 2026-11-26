@@ -781,6 +781,7 @@ dependencies = [
  "beekem",
  "bincode",
  "blake3",
+ "craftworks-data",
  "ed25519-dalek",
  "future_form",
  "getrandom 0.2.17",

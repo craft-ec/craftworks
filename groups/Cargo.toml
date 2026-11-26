@@ -30,3 +30,7 @@ page = ["dep:getrandom", "dep:wasm-bindgen", "dep:js-sys"]
 getrandom = { version = "0.2", features = ["js"], optional = true }
 wasm-bindgen = { version = "=0.2.128", optional = true }
 js-sys = { version = "0.3", optional = true }
+
+[dev-dependencies]
+# A saved tree through the REAL row limits of the table it is saved in (`a_long_lived_groups_saved_tree_fits_its_row`).
+craftworks-data = { path = "../data" }

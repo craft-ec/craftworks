@@ -695,8 +695,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    - ONE DEVICE RESOLVES CONCURRENT HEADS: its members are separate devices, so two making the key change that resolves
      concurrent heads at once each made one the other then saw as concurrent (fx 10-26: a generation every ~6 s). Only
      the LOWEST placed device makes it; the others write with the newest generation they hold, which every device reads.
-   - SAVED PER DEVICE (`g2/account/<member>` in the account's table): its members are devices — a tree saved in one
-     shared row handed a second device the first's leaf secrets (fx/fy 10-26; a space's tree is one member's, shared).
+   - SAVED PER DEVICE (`g3/account/<member>` in the account's table, held form — below; `g2/` the whole tree builds
+     before saved): its members are devices — a tree saved in one shared row handed a second device the first's leaf
+     secrets (fx/fy 10-26; a space's tree is one member's, shared: `g3/<space>`).
    - ALSO SEALED FOR THE ACCOUNT's LAST MLS EPOCH (`m/<n>/<epoch>`: each generation under a key from the account's MLS
      epoch, frozen since K8.6 — `keys.mlsNow`, read and never followed — written by whoever reconciles and holds it): a
      device from before the tree that comes back unplaced and without the words opens the generations and reads
@@ -852,6 +853,25 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    249612588, 46 ms after it was made; 5 of fy's 7 rebuilds came right after its own operations were written again.)
    A REFUSED ROW SAYS WHICH LIMIT (`data::Open::row_refusal`): the tail's one-row (64 KiB), whole-tail (256 KiB) and key
    limits, with the sizes, or the key it writes with not held — never "too large?".
+   A SAVED TREE HOLDS WHAT NO FEED HOLDS (11-26, `groups::Group::save_held` / `restore`, page; one rule): a group's row
+   in the `beekem` table (`g3/<space>`, `g3/account/<member>`) is never the whole tree — only the operations this tree
+   holds that no feed it read or wrote holds yet (a few: its own newest key change, not read back), and those a restore
+   handed back until a feed holds them. Everything else is the network's: the tree is what our check makes of the
+   operations (above), made again on load from the feeds and the account's seed (its own key changes' leaves derive
+   from it, K6) — the same tree (generations, members, current generation; tested to 1000 operations). The WHOLE tree
+   grew ~1.4 KB an operation (its operations graph 86%, the leaf and root secrets the rest) and passed the one-row
+   limit at ~25 operations of a 3-device account (a87 measured ~21): every later save was refused, so a long-lived
+   account — devices added and removed, rotations — and a space alike stopped saving. Measured (hex, as written): a
+   3-device account at 21 / 100 / 1000 operations, whole 57 / 289 / 2928 KB, held 66 B (2.5 KB with one change not on
+   a feed); a 10-member space at 100 / 1000, whole 413 / 4300 KB, held 66 B (3.9 KB). Not as a FILE out of line
+   (pieces, as K5's key operations): that bounds the row, not the save — every change would upload the whole tree
+   again, MBs, and a page would read it from the network before its keys. MIGRATION: a `g2/` row (any size — an
+   account past the limit kept its last whole row) loads as it was when no `g3/` exists, and the next save writes
+   `g3/`; `g2/` is left as written, for a build before (which reads it, as ever). What no feed holds is still found in
+   every saved version of either form (`Group::saved_unpublished`) and written again (10-24). The NODE keeps its whole
+   tree in its own store (`identity_keys/tree/`, no row limit): a saved tree spares its keys round a merge from empty
+   (R7). Live: k95-long-tree (a 2-device account's key changed past the limit; every save taken, a page opened
+   afresh restores the tree).
    AN OPERATION IS TAKEN ONLY SIGNED BY THE MEMBER IT NAMES (10-27): the check judges the issuer an operation NAMES, so
    its signature is verified first (`Group::merge`, page and node alike) — before, nothing verified it, and whoever could
    write where an operation is read (a listed member's device; for the account's tree any holder of its data key, a

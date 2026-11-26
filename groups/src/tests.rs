@@ -1266,3 +1266,188 @@ fn a_devices_own_key_change_is_never_dropped_by_a_tree_afresh() {
     let (mut still, said) = g2.rebuilt(&SPACE, &read, &[], &all);
     assert!(still.members().contains(&id(&d1)) && !gens(&mut still).contains(&newest), "a removal of a current device is not taken: {said:?}");
 }
+
+
+/// A LONG-LIVED GROUP for the saved-form tests: `people` (the devices of one account under `AccountCheck`, or the
+/// accounts of a space under its list), then key changes made in turn until `ops_n` operations (every third round two
+/// at once — concurrent heads, resolved by the next): every member's tree, and every operation as the feeds hold it.
+fn long_lived<C: Check>(people: &[Account], chk: &C, account_tree: bool, ops_n: usize, seed: u64) -> (Vec<Group>, Vec<Vec<u8>>) {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let n = people.len();
+    let (mut g0, root) = Group::create(&SPACE, people[0].clone()).unwrap();
+    let mut ops = vec![root];
+    for p in &people[1..] {
+        ops.push(g0.add_member(&id(p), &p.leaf_key(), &if account_tree { [0; 32] } else { act_in(p) }).unwrap().unwrap());
+    }
+    let mut gs: Vec<Group> = people.iter().map(|p| Group::empty(&SPACE, p.clone())).collect();
+    for g in gs.iter_mut() {
+        assert_eq!(g.merge_all(&ops, chk).waiting, 0);
+    }
+    let mut step = 0;
+    while ops.len() < ops_n {
+        let makers: Vec<usize> = if step % 3 == 2 { vec![step % n, (step + 1) % n] } else { vec![step % n] };
+        let made: Vec<Vec<u8>> = makers.iter().map(|&i| gs[i].rotate(&mut rng).unwrap().0).collect();
+        for g in gs.iter_mut() {
+            let said = g.merge_all(&made, chk);
+            assert!(said.refused.is_empty() && said.waiting == 0, "{said:?}");
+        }
+        ops.extend(made);
+        step += 1;
+    }
+    (gs, ops)
+}
+/// What a tree reaches: its generations (number, secret), members, the current generation.
+fn state(g: &mut Group) -> (BTreeSet<(u64, [u8; 32])>, BTreeSet<[u8; 32]>, Option<(u64, [u8; 32])>) {
+    (g.generations().into_iter().collect(), g.members().into_iter().collect(), g.current_now())
+}
+fn account_people(n: usize) -> (Vec<Account>, AccountCheck) {
+    let people: Vec<Account> = (0..n).map(|i| account(0x70 + i as u8)).collect();
+    let chk = AccountCheck { ever: vec![], current: people.iter().map(id).collect(), writers: vec![id(&people[0])], leaves: lv(&people.iter().collect::<Vec<_>>()) };
+    (people, chk)
+}
+fn space_people(n: usize) -> (Vec<Account>, List) {
+    let people: Vec<Account> = (0..n).map(|i| account(0x90 + i as u8)).collect();
+    let dids: Vec<String> = (0..n).map(|i| format!("did:{i}")).collect();
+    let chk = list(&people.iter().zip(dids.iter()).map(|(p, d)| (p, d.as_str())).collect::<Vec<_>>());
+    (people, chk)
+}
+
+/// One shape: at N = 21, 100, 1000 operations — the sizes printed; the held form small; restored = continued; goes on
+/// alike. The largest whole form returned.
+fn saved_form_bounded<C: Check>(people: &[Account], chk: &C, account_tree: bool, what: &str) -> usize {
+    let mut grown = 0;
+    for target in [21usize, 100, 1000] {
+        let (mut gs, ops) = long_lived(people, chk, account_tree, target, target as u64);
+        let whole = 2 * gs[0].save().unwrap().len();
+        // EVERYTHING ON A FEED: nothing held.
+        let all_on = 2 * gs[0].save_held(&ops, &[]).len();
+        // ITS OWN NEWEST KEY CHANGE NOT ON A FEED YET (made, not read back): that one held.
+        let mut rng = StdRng::seed_from_u64(9);
+        let (mine, _) = gs[0].rotate(&mut rng).unwrap();
+        let held = gs[0].save_held(&ops, &[]);
+        assert_eq!(Group::held_ops(&held), vec![mine.clone()], "only what no feed holds");
+        println!("{what}, {} operations: whole {whole} B as hex — held {all_on} B; one not on a feed yet {} B", ops.len(), 2 * held.len());
+        assert!(2 * held.len() < 16 * 1024 && all_on < 128, "{what}: the held form stays small");
+        grown = grown.max(whole);
+        // RESTORED from the held form and the feeds: the tree as it went on.
+        let (mut back, said, carried) = Group::restore(&SPACE, &held, gs[0].account.clone(), &ops, chk).unwrap();
+        assert!(said.refused.is_empty() && said.waiting == 0, "{said:?}");
+        assert_eq!(carried, vec![mine.clone()]);
+        assert_eq!(state(&mut back), state(&mut gs[0]), "{what} at {}: restored = continued", ops.len());
+        // …and it GOES ON alike: another member's key change after reaches the same generation in both.
+        for g in gs.iter_mut().skip(1) {
+            assert_eq!(g.merge(&mine, chk), Merged::Applied);
+        }
+        let (next, _) = gs[1].rotate(&mut rng).unwrap();
+        assert_eq!(back.merge(&next, chk), Merged::Applied);
+        assert_eq!(gs[0].merge(&next, chk), Merged::Applied);
+        assert_eq!(state(&mut back), state(&mut gs[0]), "{what}: goes on alike");
+        let (sealed, op) = back.seal([3; 32], b"after a restore", &mut rng).unwrap();
+        if let Some(op) = op {
+            gs[1].merge(&op, chk);
+        }
+        assert_eq!(gs[1].open(&sealed).unwrap(), b"after a restore", "{what}: a member that never restored opens it");
+    }
+    grown
+}
+
+/// A SAVED TREE HOLDS WHAT NO FEED HOLDS (FOUNDATION, 11-26): the whole tree grew ~1.4 KB an operation and its row (hex)
+/// passed the tail's 64 KiB one-row limit at ~21 operations of a 3-device account — every later save refused. The held
+/// form (`save_held`) is as large as what no feed holds, at N = 21, 100 and 1000 operations, for a 3-device account and a
+/// 10-member space; the tree RESTORED from it and the feeds is the tree as it went on (generations, members, current
+/// generation), and it goes on alike (a key change made after by another member; content sealed by the restored tree
+/// opens for a member that never restored). CONTROL: the whole form at N=21 is over the limit, and grows without bound.
+#[test]
+fn a_saved_tree_stays_small_however_long_it_lives_and_restores_as_it_went_on() {
+    let (people, chk) = account_people(3);
+    let grown = saved_form_bounded(&people, &chk, true, "3-device account");
+    // CONTROL: where the whole form (what a page wrote before) passes the one-row limit (64 KiB as hex).
+    let over = (21..60).find(|&n| 2 * long_lived(&people, &chk, true, n, 1).0[0].save().unwrap().len() > 64 * 1024).expect("the whole form passes the limit");
+    println!("3-device account: the whole form passes 64 KiB at {over} operations");
+    assert!(over < 30, "control: the whole form passes the one-row limit within a few dozen operations ({over})");
+    assert!(grown > 1_000_000, "control: the whole form grows without bound ({grown} B at 1000)");
+    let (people, chk) = space_people(10);
+    let grown = saved_form_bounded(&people, &chk, false, "10-member space");
+    assert!(grown > 1_000_000, "control: the whole form grows without bound ({grown} B at 1000)");
+}
+
+/// MIGRATION: a WHOLE tree saved before (an account past the row limit: any size, here ~140 KB at 100 operations) loads
+/// as it was, is saved next in the held form — under the limit — and that restores to the same tree. Its operations no
+/// feed holds are still found (`saved_unpublished`, either form): written again, never lost; a held one is carried by
+/// every save until a feed holds it.
+#[test]
+fn a_whole_tree_saved_before_loads_and_is_saved_held() {
+    let (people, chk) = account_people(3);
+    let (gs, ops) = long_lived(&people, &chk, true, 100, 5);
+    let mut g0 = gs.into_iter().next().unwrap();
+    let old = g0.save().unwrap();
+    assert!(2 * old.len() > 64 * 1024, "an oversized old row: {} B", 2 * old.len());
+    assert!(!Group::is_held_form(&old));
+    let (mut loaded, said, carried) = Group::restore(&SPACE, &old, g0.account.clone(), &ops, &chk).unwrap();
+    assert_eq!((said, carried.len()), (MergedAll::default(), 0), "a whole tree loads as it was: nothing merged");
+    assert_eq!(state(&mut loaded), state(&mut g0));
+    let held = loaded.save_held(&ops, &carried);
+    assert!(Group::is_held_form(&held) && 2 * held.len() < 1024, "saved held: {} B", 2 * held.len());
+    let (mut again, ..) = Group::restore(&SPACE, &held, g0.account.clone(), &ops, &chk).unwrap();
+    assert_eq!(state(&mut again), state(&mut g0), "the held form restores the same tree");
+    // WHAT NO FEED HOLDS, found in either form: the old whole row's, and a held row's.
+    let (short, last) = (&ops[..ops.len() - 1], ops.last().unwrap().clone());
+    assert_eq!(Group::saved_unpublished(&old, g0.account.clone(), short, &chk), vec![last.clone()], "a whole row: its operation no feed holds");
+    let held_short = loaded.save_held(short, &[]);
+    assert_eq!(Group::saved_unpublished(&held_short, g0.account.clone(), short, &chk), vec![last.clone()], "a held row: the same");
+    // CARRIED by every save while no feed holds it (a restore that merged it or not) — dropped once one does.
+    let (_, _, carry) = Group::restore(&SPACE, &held_short, g0.account.clone(), short, &chk).unwrap();
+    let empty = Group::empty(&SPACE, g0.account.clone());
+    assert_eq!(Group::held_ops(&empty.save_held(short, &carry)), vec![last.clone()], "carried while no feed holds it");
+    assert!(Group::held_ops(&empty.save_held(&ops, &carry)).is_empty(), "dropped once a feed holds it");
+}
+
+/// A GROUP's SAVED TREE FITS ITS ROW however long it lives — through the REAL limits of the `beekem` table
+/// (`data::Open::prepare_row`): a 3-device account's tree, at every one of its own key changes up to 1000 operations,
+/// saved held (hex, as the page writes it — its newest change not on a feed yet) is TAKEN. NEGATIVE CONTROL (what a484be4
+/// and every build before save): the whole form is refused by the one-row limit from a few dozen operations, and
+/// `row_refusal` says so.
+#[test]
+fn a_long_lived_groups_saved_tree_fits_its_row() {
+    const CODE: &[u8] = b"\0asm\x01\0\0\0";
+    let key = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+    let mut o = craftworks_data::Open::new(CODE, &key.verifying_key().to_bytes(), "beekem");
+    o.set_table_key([7; 32]);
+    let (ds, chk) = account_people(3);
+    let mut rng = StdRng::seed_from_u64(3);
+    let (mut g0, root) = Group::create(&SPACE, ds[0].clone()).unwrap();
+    let mut ops = vec![root];
+    for d in &ds[1..] {
+        ops.push(g0.add_member(&id(d), &d.leaf_key(), &[0; 32]).unwrap().unwrap());
+    }
+    let mut gs: Vec<Group> = ds.iter().map(|d| Group::empty(&SPACE, d.clone())).collect();
+    for g in gs.iter_mut() {
+        assert_eq!(g.merge_all(&ops, &chk).waiting, 0);
+    }
+    let mut refused_at = None;
+    while ops.len() < 1000 {
+        let i = ops.len() % 3;
+        let (op, _) = gs[i].rotate(&mut rng).unwrap();
+        if i == 0 {
+            let held = ::hex::encode(gs[0].save_held(&ops, &[]));
+            assert!(o.prepare_row(b"g3/account/ab", held.as_bytes()).is_some(), "the held form is taken at {} operations: {}", ops.len() + 1, o.row_refusal(b"g3/account/ab", held.as_bytes()));
+        }
+        for (j, g) in gs.iter_mut().enumerate() {
+            if j != i {
+                assert_eq!(g.merge(&op, &chk), Merged::Applied);
+            }
+        }
+        ops.push(op);
+        if refused_at.is_none() {
+            let whole = ::hex::encode(gs[0].save().unwrap());
+            if o.prepare_row(b"g2/account/ab", whole.as_bytes()).is_none() {
+                let why = o.row_refusal(b"g2/account/ab", whole.as_bytes());
+                assert!(why.contains("limit for one row"), "{why}");
+                refused_at = Some(ops.len());
+            }
+        }
+    }
+    let at = refused_at.expect("NEGATIVE CONTROL: the whole form is refused");
+    println!("the whole form refused from {at} operations; the held form taken at each of its own key changes up to {}", ops.len());
+    assert!(at < 30, "negative control: refused within a few dozen operations ({at})");
+}
