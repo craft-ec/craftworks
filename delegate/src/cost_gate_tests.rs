@@ -116,6 +116,8 @@ struct Gate {
     page_read: usize,
     /// (THE NEGATIVE CONTROL of the burst gate: the inbox read on every one of its notifications — the rule before 11-26.)
     inbox_on_notify: bool,
+    /// Every GET that reached the NETWORK, with the wake-up count it went out at.
+    sent: Vec<([u8; 32], u64)>,
 }
 
 fn space_id(i: usize, k: usize) -> [u8; 32] {
@@ -207,7 +209,7 @@ impl Gate {
         identity::upkeep_stir(&mut h, &[7; 32]);
         identity::upkeep_set_clock(&mut h, NOW / 1000);
         let seen = net.st.clone();
-        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false }
+        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new() }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -217,6 +219,9 @@ impl Gate {
             n += 1;
             assert!(n < 20_000, "the calls end");
             let io = out.remove(0);
+            if let Io::Get { id, .. } = &io {
+                self.sent.push((*id, identity::upkeep_wakeups(&self.h.m)));
+            }
             if let Io::Get { id, subscribe: true } = &io {
                 self.subs.insert(*id);
                 crate::door::subscribed(&mut self.h, id, true);
@@ -579,6 +584,46 @@ fn cost_gate_a_new_builds_first_wake_ups_with_the_page_open_park_on_nothing() {
     eprintln!("NEGATIVE CONTROL (page gone, one more listed never-made table): the delegate's GETs answered NOT THERE = {control}");
     assert_eq!(control, 1, "page gone: the delegate reads the new listing's absent table itself, once");
 }
+/// WHAT A WAKE-UP's DOOR LETS GO IS SENT AT THAT WAKE-UP (FOUNDATION §3 R7 "ONE ISSUE A CALL"). 11-26, v460 on fz
+/// (k87-three) and fx (k68-erase): a login enlisted a session, its page closed within the minute, and its rounds' FIRST
+/// reads waited on a page that never said; at the next wake-up `door::woke` let them go to the network ALREADY ISSUED
+/// (marked asked), and the wake-up's pump issued them again — "asked: its answer is on its way" — so none went out.
+/// Lost after `STUCK` wake-ups: the account's inbox read 4 wake-ups late (C's history asks answered at 04:37:19, asked
+/// from 04:33:46), its account round "reading 3 contract(s)" for good (the new data key never adopted). Here: ONE
+/// account, its page open at the login and gone before it says. Every read that waited on it must reach the network at
+/// the wake-up the page is gone, and every round must have run by the wake-up after. CONTROL: while the page is open,
+/// none of them reaches the network (the scenario does exercise the wait).
+#[test]
+fn cost_gate_first_reads_left_by_a_closed_page_go_out_at_its_wake_up() {
+    let mut g = Gate::with(1, 3);
+    let login = identity::upkeep_wakeups(&g.h.m);
+    // (The login's page ticked at `login`; no tick after — it closed.)
+    let m = g.accts[0].member;
+    identity::upkeep_set_tick(&mut g.h, &m);
+    g.wake();
+    let waited = identity::upkeep_first_reads(&g.h.m);
+    assert!(!waited.is_empty(), "the scenario: the login's first reads wait on its page");
+    assert!(g.sent.iter().all(|(id, _)| !waited.contains(id)), "control: with the page open none of them reached the network");
+    let mut woke = 1;
+    while crate::door::page_open(&g.h.m) {
+        g.wake();
+        woke += 1;
+    }
+    let gone = identity::upkeep_wakeups(&g.h.m);
+    g.wake();
+    let late: Vec<(String, Option<u64>)> = waited
+        .iter()
+        .map(|id| (hex(&id[..4]), g.sent.iter().find(|(x, _)| x == id).map(|(_, w)| *w)))
+        .filter(|(_, w)| *w != Some(gone))
+        .collect();
+    eprintln!("FIRST READS LEFT BY A CLOSED PAGE: {} waited on it (login at wake-up {login}, page gone at {gone}, after {woke}); not sent at {gone} (id, sent at): {late:?}", waited.len());
+    assert!(late.is_empty(), "the first reads let go at the wake-up the page was gone did not reach the network then: {late:?}");
+    let a = &g.accts[0];
+    let unrun: Vec<usize> = (0..a.spaces.len()).filter(|k| upkeep::inputs_of(&g.h.m, &a.member, &a.spaces[*k].id).is_empty()).collect();
+    assert!(unrun.is_empty(), "spaces whose round had not run by the wake-up after the page was gone: {unrun:?}");
+    assert!(identity::account_writing_epoch(&g.h.m, &a.member).is_some(), "the account's tree round had not run by the wake-up after the page was gone");
+}
+
 /// THE DUTY BUDGET's REFILL in charged writes a minute (FOUNDATION §3 R7: freenet 0.2.146 refills a delegate 10 ms a
 /// second — 600 ms a minute — and a secret write costs ~6–12 ms; at 10 ms each, 60).
 const REFILL_WRITES: usize = 60;

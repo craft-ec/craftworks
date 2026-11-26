@@ -521,7 +521,8 @@ pub fn notified<H: Host>(h: &mut H, id: &[u8; 32], state: &[u8]) {
     }
 }
 
-/// A WAKE-UP: a new budget — the WANTED reads asked (within it), an ask that never came back let go; and the
+/// A WAKE-UP: a new budget — the WANTED reads (and the first reads a page gone left) handed back to be asked by the
+/// wake-up's pump (`io`: never issued here — one issue a call), an ask that never came back let go; and the
 /// content-addressed reads NOT THERE whose backoff is due now (`due`: the rounds that wanted them begin again).
 pub struct Woke {
     pub io: Vec<Io>,
@@ -543,7 +544,11 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     put_list::<H, ([u8; 32], bool)>(h, WANTED, &[]);
     // (No page open any more: what waited on its word asked of the network — nobody's requests wait behind it.)
     let gone = if page_open(h) { Vec::new() } else { page_gone(h) };
-    let (io, _) = issue(h, wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(gone).collect());
+    // ONE ISSUE A CALL: these are handed back as the ROUNDS' asks, NOT issued here — the wake-up's pump (`node::wakeup`)
+    // issues them with every other ask, within the budget. Issued here they were marked asked, and the pump's issue then
+    // took them for "asked: its answer is on its way" — never sent (11-26, v460: fz's account round and fx's inbox read
+    // lost `LOST` wake-ups each, k87-three and k68-erase).
+    let io = wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(gone).collect();
     let due = list::<H, [u8; 32]>(h, GONE)
         .into_iter()
         .filter(|id| matches!(entry(h, id), Some(Entry { s: S::Gone { at }, misses, .. }) if w == at + again_after(misses)))
@@ -710,10 +715,14 @@ mod tests {
         assert_eq!(out.len() as u32, BUDGET / 2, "a GET and its SUBSCRIBE are two");
         assert_eq!(spent(&h), BUDGET);
         wake(&mut h, 2);
-        let again = woke(&mut h).io;
-        assert_eq!(again.len() as u32, BUDGET / 2, "the next wake-up asks the wanted");
+        let wanted = woke(&mut h).io;
+        assert_eq!(wanted.len(), 200 - BUDGET as usize / 2, "the wanted handed back, not issued: the wake-up's pump asks them");
+        let (again, _) = issue(&mut h, wanted);
+        assert_eq!(again.len() as u32, BUDGET / 2, "the next wake-up asks the wanted, within its budget");
         wake(&mut h, 3);
-        assert_eq!(woke(&mut h).io.len(), 200 - 2 * (BUDGET as usize / 2));
+        let wanted = woke(&mut h).io;
+        let (rest, _) = issue(&mut h, wanted);
+        assert_eq!(rest.len(), 200 - 2 * (BUDGET as usize / 2));
     }
 
     /// An ask that never comes back is let go after LOST wake-ups (asked again when wanted).
@@ -767,8 +776,10 @@ mod tests {
         // (The page gone: what still waited on it is sent at the wake-up.)
         wake(&mut h, 5 + PAGE_AWAY);
         assert!(!page_open(&h));
-        assert_eq!(woke(&mut h).io, vec![get(3, false)]);
+        let left = woke(&mut h).io;
+        assert_eq!(left, vec![get(3, false)]);
         assert!(identity::upkeep_first_reads(&h).is_empty());
+        assert_eq!(issue(&mut h, left).0, vec![get(3, false)], "handed back unissued: the wake-up's one issue SENDS it (11-26: issued twice, it never went out)");
         assert_eq!(issue(&mut h, vec![get(4, true)]).0, vec![get(4, true)], "no page open: a first read goes out at once");
     }
 

@@ -357,6 +357,20 @@ correlated request/response (an answer moves only the step that asked for it).
   catalog that noted a table before its make). A FIRST read while a page of this node is open is the PAGE's (§2 "THE
   PAGE READS FIRST", 11-26): not sent, its word awaited — NOT THERE answered as above, THERE asked now. REFUSED by the node's budget: asked again at the
   next wake-up. Nothing else runs a round again — no pass every N wake-ups, no round's own retry clock.
+  ONE ISSUE A CALL (11-26): what a wake-up's door lets go (`door::woke` — the reads past the last wake-up's budget, the
+  first reads a page gone left) is handed back as the rounds' asks and ISSUED ONCE, with every other ask, by that
+  wake-up's pump. Measured 11-26 (v460, 0a40900, node traces; 0 skipped wake-ups on fx/fy/fz/fw in both runs): issued
+  in `woke` and again by the pump, the second issue took them for "asked, its answer on its way" — none went out, each
+  lost `STUCK` wake-ups: fz's account round (k87-three) asked its 3 reads at wake-up 29 with the login's page just
+  closed, they waited on the page, were let go at 30 and never sent — "reading 3 contract(s)" for good, the removal's
+  data key never adopted by the node; fx's inbox (k68-erase) asked from wake-up 79, sent at 83 — C's history asks, in
+  it from 04:33:46, opened at 04:37:19, 28 s before the probe's 4 minutes ended. Every trace of that build showed it
+  (18 such reads on fx, 11 on fy, 9 on fz); the k68 run just before 4e92d8c (page reads first), 1. Gate:
+  `cost_gate_first_reads_left_by_a_closed_page_go_out_at_its_wake_up` (4 reads unsent on 0a40900, all sent at the
+  wake-up the page is gone now; control: none sent while it is open). AFTER (fx/fy, live): k87-three FAIL then 3 PASS
+  (fz's node adopted the new key at its wake-up 34; the FAIL was fy's PAGE — its account tree rebuilt from feeds that
+  lacked its own new generation, "a branch the check refuses dropped", and every write with it refused), k68-erase 3/3
+  (C placed ~3.5 min after its join), k85-two and k88-join-kick PASS.
   WHY (measured 11-01, release98's node traces): freenet 0.2.146 allows a delegate's unprompted runs 300 network
   operations a minute (GET/PUT/UPDATE/SUBSCRIBE; 3000 node-wide) and 256 subscriptions; the rounds re-got every feed
   each pass — fx 595 operations in a minute, 228 refused, and the member those reads were for never placed. Its
@@ -917,7 +931,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    SKIPPED WAKE-UP (11-25, fx k68-erase, 5 of ~30 since 11-04: A's node read 9 asks arriving one by one — newcomer C's
    and a removed member's, each re-asked on the asker's backoff — then freenet skipped its next wake-ups, and C, asking
    5 times, waited past 4 min; what spent the budget on fx is not measured — the cost gate below measures what these
-   asks charge): (i) an inbox NOTIFICATION only keeps the door's copy (1 write) — the inbox is READ ONCE A WAKE-UP
+   asks charge; 11-26, v460, the same failure with NO wake-up skipped: A's inbox read lost to a door issue made twice,
+   R7 "ONE ISSUE A CALL" — the skip was not shown to be the cause): (i) an inbox NOTIFICATION only keeps the door's copy (1 write) — the inbox is READ ONCE A WAKE-UP
    from that copy (`node::wakeup` → `inbox_read`), each item OPENED ONCE while the keys it opens with stand
    (`identity_history/seen2/`: their digests; before, every change read, traced and kept the inbox again and opened
    every item — ~5–7 writes a notification, items opened n²/2); (ii) ONE PENDING ASK AN ASKER A SPACE, its newest — a
