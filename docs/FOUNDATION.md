@@ -184,7 +184,20 @@ t.onState(fn)
   reads (tree blocks, file pieces, the site) never change: read once per page, held. A PAGE of a tail being read is
   JOINED by an identical ask (its range, start, order and limit — `storage.pageOf`), and a late page tells its readers
   once; a held tail read again that answers the same tells nobody (11-05, v457: identical page asks stacked every
-  1–2 s while the first were open, each a key ask, and the identity's queue filled). `tools/read-check.mjs` fails the
+  1–2 s while the first were open, each a key ask, and the identity's queue filled).
+  A KEY ASKED ONCE IS HELD (11-26): a table's key — its own, an epoch's, the newest to write with, and a "no key for that
+  epoch" — has ONE holder on the page, the identity capability (`identity.tableKey`/`tableKeyAt`, every caller through
+  `access.key`/`keyAt`: an open, `sealNewest`, `rekey`/`epochKeys`, the reopen, `index`, `diagnose`), which answers it
+  from what it was told until it CAN change. Only a call through that capability changes one, and it drops what it may
+  have changed: a generation held, kept or marked to write with, a handover's — that space's keys; a grant or a revoke —
+  the account's; a login, a logout, a forget, a rotation, the node asked to follow now — every key. What the node does on
+  its own is said to it by its reader (`identity.keysMoved`: upkeep's absorbed decisions, a history it kept). An ask in
+  flight when its space moves answers its asker and is not kept. A generation HANDED with the same secret again (a
+  history answered again, a walk repeated) is not sent again; another secret for it (a fork healed) is, and moves its
+  space. So a `craftworks:keys` event, a walk over every open table, or a re-key pass with nothing changed asks the
+  identity nothing (11-25, v459, the owner's page, 65 minutes: "the key of …" 1,136, "keeping a generation's key to
+  read" 257; ~30 identity requests a minute idle — every keys event asked every open table's newest key and every
+  epoch it could not open again). `tools/read-check.mjs` fails the
   build on a GET, a consuming `take_got`, a `backoff` or a fresh flag anywhere else.
   THE FOLLOW BUDGET (10-24): the node lets one connection follow at most 500 contracts and has no unsubscribe — past it
   every subscription is refused, the page's own included (fx, measured: a fresh account could not register; a Discover
@@ -414,8 +427,13 @@ correlated request/response (an answer moves only the step that asked for it).
   WAIT.hint, and NOT THERE for what nobody made — an open page lived in for 10 minutes of its clock, no user action:
   no identical ask sent while it is in flight, no GET of a contract no listing or card mark names, no listed contract
   answered NOT THERE asked again under the same listing, no readers told of a read answering the same, no journal row
-  for a repeated step, no identity request or GET after the first minute. Each with a negative control (that rule
-  taken out of a copy of its package) that must fire.
+  for a repeated step, no identity request or GET after the first minute. And the OWNER's SHAPE (11-25: its fake node
+  had a handful of tables and one generation, and passed while the owner's page sent ~30 identity requests a minute
+  idle): 4 spaces of 12 tables, 3 generations each, a handed-over history with a gap, the account's tables and its day
+  journal, lived in idle for 10 minutes of keys events with nothing changed, history answers handed again and the
+  files' re-key walk — identity asks after the first idle minute 0, printed by kind, by the page path that sent them and
+  by table; and a new generation held mid-idle moves its space's writes onto it (held, not stale). Each with a negative
+  control (that rule taken out of a copy of its package) that must fire.
   NOTHING A ROUND ASKS IS DROPPED (`door::pump`): the door answers from its copies at most `PUMPS` (32) levels a call;
   past that, what needs the network is SENT in that call and what its copies answer is CARRIED (`door/carry`) and
   answered first in the next call — the pass goes on where it stopped. Measured 11-03 (row 39, fx DEBUG): past the cap

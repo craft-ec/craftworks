@@ -232,6 +232,64 @@ export async function start(ctx) {
       const said = await laneAsk("this", frames, s => s.kind === "identity" && s.answers.some(a => a.id === id), what, ms);
       return said.answers.find(a => a.id === id).answer;
     }, { policy: once ? ONCE : AGAIN }));
+  // THE KEYS THIS PAGE HOLDS (FOUNDATION §2 R2 "a read already asked is not asked twice", for keys): the ONE holder of
+  // a table's key, every caller through it (`tableKey`, `tableKeyAt` — `access.key`/`keyAt`, and through them the
+  // storage's open, `sealNewest`, `rekey`/`epochKeys`, the reopen, `index`, `diagnose`). A key asked once is held and
+  // answered from here — its "no key for that epoch" too — until it CAN change, and only a call through this capability
+  // changes one: a generation held, kept or marked to write with in a space, a handover's (that space's keys dropped:
+  // `moved(space)`), a grant or a revoke (the account's: `moved("")`), a login, a logout, a forget, a rotation, the node
+  // asked to follow now (every key dropped, and what was handed: `moved()`); and what the
+  // node did on its own, said here by its reader (`keysMoved`: upkeep's "history-received", each decision it absorbs).
+  // An ask in flight when its space moves is answered to its asker and never kept. (11-25, v459, the owner's page: 1,136
+  // "the key of …" asks in 65 minutes, ~30 identity requests a minute idle — every `craftworks:keys` walked every open
+  // table, asking the delegate each one's newest key again and every epoch it could not open, with nothing changed;
+  // tools/page-cost-gate's owner-shaped page.)
+  let era = 0; // every key: bumped by `moved()`
+  const spaceEra = new Map(); // space hex ("" the account's) → bumped by `moved(space)`
+  const eraOf = sp => `${era}.${spaceEra.get(sp) ?? 0}`;
+  const keysHeld = new Map(); // `${space}|${table}|${epoch}` → { era, p }
+  const spaceOf = space => (!space?.length ? "" : typeof space === "string" ? space.toLowerCase() : node.hex(space)); // (bytes, or a hex id: `diagnose` names it so)
+  const moved = (sp = null) => {
+    if (sp == null) (era += 1), keysHeld.clear(), handed.clear();
+    else spaceEra.set(sp, (spaceEra.get(sp) ?? 0) + 1);
+  };
+  const heldKey = (sp, table, epoch, ask) => {
+    const k = `${sp}|${table}|${epoch}`;
+    const at = eraOf(sp);
+    const h = keysHeld.get(k);
+    if (h && h.era === at) return h.p;
+    const drop = () => keysHeld.get(k)?.p === p && keysHeld.delete(k);
+    // (Kept only an ANSWER — a key, or the delegate's refusal; no answer, or its space moved meanwhile: asked again.)
+    const p = ask().then(
+      r => ((eraOf(sp) !== at || !(r?.tableKey || r?.refused)) && drop(), r),
+      e => (drop(), Promise.reject(e)),
+    );
+    keysHeld.set(k, { era: at, p });
+    return p;
+  };
+  // A GENERATION HANDED TO THE IDENTITY ONCE (to read: `hold`; an earlier epoch's: `keep`): the same secret for the same
+  // epoch of the same space again is not sent again — its answer is the one it had (11-25: a history answered again, a
+  // walk repeated, sent every epoch it carried again). Another secret for it (a fork healed) is sent, and moves its space.
+  const handed = new Map(); // `${how}|${space}|${epoch}` → { secret hex, p }
+  const handOnce = (how, epoch, secret, space, ask) => {
+    const sp = spaceOf(space);
+    const k = `${how}|${sp}|${epoch}`;
+    const s = typeof secret === "string" ? secret : node.hex(secret);
+    const h = handed.get(k);
+    if (h && h.secret === s) return h.p;
+    moved(sp);
+    const p = ask().then(
+      r => (moved(sp), r?.refused && handed.get(k)?.p === p && handed.delete(k), r),
+      e => (moved(sp), handed.get(k)?.p === p && handed.delete(k), Promise.reject(e)),
+    );
+    handed.set(k, { secret: s, p });
+    return p;
+  };
+  // A call that changes keys: `sp` the space it moves (null: every key), before it is sent and once it is answered.
+  const changing = (sp, p) => (moved(sp), p.finally(() => moved(sp)));
+  const hold = (epoch, secret, space, what = "keeping a generation's key to read") =>
+    handOnce("hold", epoch, secret, space, () => call(() => core.frames_epoch_hold(epoch, secret, space), what));
+  const keep = (epoch, secret, space) => handOnce("keep", epoch, secret, space, () => call(() => core.frames_epoch_keep(epoch, secret, space), "keeping an earlier epoch's key"));
   return {
     // This page's asks since the last call, by kind — the 8 most: `{ kind: n }` (counts reset).
     callCounts: () => {
@@ -261,11 +319,11 @@ export async function start(ctx) {
     onWordsChanged: f => wordsChanged.push(f),
     // A new member on this node: its key minted here and the account's data key, handed to the delegate once, never
     // kept by the page.
-    provision: (seed, did, pin, data) => call(() => core.frames_provision(seed, did, pin, data), "adding this node", undefined, { once: true }),
-    unlock: pin => call(() => core.frames_unlock(pin), "unlocking with the PIN", undefined, { once: true }),
-    lock: () => call(() => core.frames_lock(), "logging out"),
+    provision: (seed, did, pin, data) => changing(null, call(() => core.frames_provision(seed, did, pin, data), "adding this node", undefined, { once: true })),
+    unlock: pin => changing(null, call(() => core.frames_unlock(pin), "unlocking with the PIN", undefined, { once: true })),
+    lock: () => changing(null, call(() => core.frames_lock(), "logging out")),
     // This node's member forgotten (key, PIN, grants, group state, every epoch's secret): for a removed node.
-    forget: () => call(() => core.frames_forget(), "forgetting this node's member"),
+    forget: () => changing(null, call(() => core.frames_forget(), "forgetting this node's member")),
     who: () => call(() => core.frames_who(), "asking who is logged in"),
     sign: (params, seq, valueHash, space = NONE, table = "") => call(() => core.frames_sign(params, BigInt(seq), valueHash, space ?? NONE, table), "signing"),
     // A TOKEN ENTRY signed by this node's member (`TokenSign`: the home site only; a message under the token's entry
@@ -280,10 +338,11 @@ export async function start(ctx) {
       call(() => core.frames_keeper_mandate(standingCode, beaconCode, beacon, epoch, hosted, tokenCode, idlogCode, bagCode, did, publicKey, creds, seat), "handing the keeper round over"),
     // Leave to write one of the account's tables. The node may ask the person (its own prompt, which waits up to a
     // minute), so this waits longer than any other call.
-    grant: tables => call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true }),
+    grant: tables => changing("", call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true })),
     grants: () => call(() => core.frames_grants(), "listing the apps with access"),
     // The key that seals a table (generation 0): only for a site the person allowed that table.
-    tableKey: table => call(() => core.frames_table_key(table, 0), `the key of “${table}”`),
+    // (HELD here once asked: `heldKey`.)
+    tableKey: table => heldKey("", table, "g0", () => call(() => core.frames_table_key(table, 0), `the key of “${table}”`)),
     // The account's SAVED MLS STATE on this node (its pre-tree history, home only — K8.6 6c: nothing writes one any
     // more but the hand-over below): a device from before the tree reads its credential from it (`keys.ready`).
     // `space`: a space's id (bytes) — its own group — or none: the account's.
@@ -295,23 +354,27 @@ export async function start(ctx) {
     accountEpochSecrets: (below = 2 ** 24) => call(() => core.frames_account_epoch_secrets(below), "the account's earlier keys").then(r => r?.epochs ?? []),
     // (A REFUSAL is an answer here, not a throw: said as a failure — 10-22, a key generation refused and counted as kept.)
     epochKeep: (epoch, secret, space = NONE) =>
-      call(() => core.frames_epoch_keep(epoch, secret, space), "keeping an earlier epoch's key").then(r =>
+      keep(epoch, secret, space).then(r =>
         r?.refused ? Promise.reject(Object.assign(new Error(`keeping epoch ${epoch}'s key: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : keysChanged(space)(r),
       ),
     // A GENERATION KEPT FOR READING only (the writing mark untouched), and THE ONE TO WRITE WITH (a clean tree's current
     // one: `groups::Group::writable` — FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS").
     epochHold: (epoch, secret, space = NONE) =>
-      call(() => core.frames_epoch_hold(epoch, secret, space), "keeping a generation's key to read").then(r =>
+      hold(epoch, secret, space).then(r =>
         r?.refused ? Promise.reject(Object.assign(new Error(`holding epoch ${epoch}'s key: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : r,
       ),
     // (`null`: CLEARED — the tree places one the list puts out: nothing written until it is clean.)
     epochWrite: (epoch, space = NONE) =>
-      call(() => core.frames_epoch_write(epoch ?? -1, space), "the generation to write with").then(r =>
+      changing(spaceOf(space), call(() => core.frames_epoch_write(epoch ?? -1, space), "the generation to write with")).then(r =>
         r?.refused ? Promise.reject(Object.assign(new Error(`writing with epoch ${epoch}: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : keysChanged(space)(r),
       ),
     // A table's key in an MLS epoch (-1: the newest this node holds).
-    tableKeyAt: (table, epoch = -1, space = NONE) => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`),
-    revoke: (app, table) => call(() => core.frames_revoke(app, table), "removing an app's access"),
+    // (HELD here once asked, its "no key" too: `heldKey` — asked again only once its space's keys can have changed.)
+    tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`)),
+    // KEYS MOVED where this page did not move them (the node's upkeep kept a space's history, decided for a group):
+    // that space's held keys dropped (`space`: hex; none: every key).
+    keysMoved: space => moved(space == null ? null : String(space).toLowerCase()),
+    revoke: (app, table) => changing("", call(() => core.frames_revoke(app, table), "removing an app's access")),
     // The account's INBOX key (its public half, for its card), and opening items sealed to it (the home site only).
     inboxKey: () => call(() => core.frames_inbox_key(), "reading the inbox key"),
     // The DID's member for spaces (the same on every device of the account): its MLS seed and keys, its credential.
@@ -327,7 +390,7 @@ export async function start(ctx) {
     // A rotation begun here and not finished: `{ data, seq }` (hex seed), or null.
     dataPendingRead: async () => (await call(() => core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
     // THE ACCOUNT's NEW DATA SEED kept (K8.7: a removal rotated it): `{ unlocked }` with the new data key.
-    dataKeep: data => call(() => core.frames_data_keep(data), "keeping the account's new data key"),
+    dataKeep: data => changing(null, call(() => core.frames_data_keep(data), "keeping the account's new data key")),
     // UPKEEP with no page open: the inbox the delegate watches at each wake-up, and what it has done.
     // With it, the page's randomness and time: the delegate has neither of its own.
     upkeepWatch: inbox => call(() => core.frames_upkeep_watch(inbox, crypto.getRandomValues(new Uint8Array(32)), Date.now()), "handing upkeep the inbox"),
@@ -350,7 +413,7 @@ export async function start(ctx) {
     // The groups this page loaded (space ids, hex): no longer reported as moved.
     upkeepAck: groups => call(() => core.frames_upkeep_ack(JSON.stringify(groups)), "telling upkeep what was loaded"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
-    followNow: () => call(() => core.frames_follow_now(Date.now()), "asking the node to follow now"),
+    followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
     inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),
     publicOf: seed => glue.CraftworksCore.public_of(seed),
     // HANDOVER: ask an earlier build (`<key>:<code hash>`) for the member `pin` opens there. `{ handed }` with its keys,
@@ -370,9 +433,9 @@ export async function start(ctx) {
       // write — FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS". The MLS state with its newest MLS epoch:
       // generations, 2^24 and up, are not its.)
       const keepGroup = async (mls, epochs, space) => {
-        for (const [e, secret] of epochs) await call(() => core.frames_epoch_hold(e, bytes(secret), space), "keeping an epoch's key");
+        for (const [e, secret] of epochs) await hold(e, bytes(secret), space, "keeping an epoch's key");
         const newest = epochs.filter(([e]) => e < 2 ** 24).reduce((a, x) => (!a || x[0] > a[0] ? x : a), null);
-        if (mls && newest && !epochsOnly) await call(() => core.frames_mls_save(bytes(mls), newest[0], bytes(newest[1]), space), "keeping a group's keys");
+        if (mls && newest && !epochsOnly) await changing(spaceOf(space), call(() => core.frames_mls_save(bytes(mls), newest[0], bytes(newest[1]), space), "keeping a group's keys"));
         // (Told AT ONCE, not when the walk that gathers them ends — 11-06, v458: keys gathered at 17:27, the page told
         // only at the retirement walk's end, its space unreadable until a reload.)
         if (epochs.length) keysTold(space);
@@ -418,7 +481,7 @@ export async function start(ctx) {
       if (!Array.isArray(e)) return { said: "no answer" };
       const here = new Set(((await call(() => core.frames_epoch_secrets(space, below), "the space's earlier keys"))?.epochs ?? []).map(([n]) => n));
       let kept = 0;
-      for (const [n, s] of e) if (typeof n === "number" && typeof s === "string" && !here.has(n)) (await call(() => core.frames_epoch_keep(n, node.bytes(s), space), "keeping an earlier epoch's key"), (kept += 1));
+      for (const [n, s] of e) if (typeof n === "number" && typeof s === "string" && !here.has(n)) (await keep(n, node.bytes(s), space), (kept += 1));
       // (Told: `keysChanged` tells only of an answer that saved — called with none, it told nothing, 11-06.)
       if (kept) keysTold(space);
       return { kept, there: e.length };
@@ -453,6 +516,6 @@ export async function start(ctx) {
       return a?.silent ? { silent: true } : a?.refused ? { refused: a.refused } : (a?.handedNames ?? null);
     },
     // The data seeds an earlier build kept as replaced, kept here (what was sealed to them still opens).
-    dataOldKeep: old => call(() => core.frames_data_old_keep(old), "keeping the account's replaced data keys"),
+    dataOldKeep: old => changing(null, call(() => core.frames_data_old_keep(old), "keeping the account's replaced data keys")),
   };
 }

@@ -10,6 +10,10 @@
 //   3. ONCE PER CHANGE: a table's readers told of a change when a read answered the same, or a journal row written
 //      for a step repeated with unchanged inputs;
 //   4. IDLE COSTS NOTHING: identity (delegate) requests — and GETs — after the first minute, with nothing changing.
+//   5. A KEY ASKED ONCE IS HELD (the OWNER-SHAPED page: 4 spaces of 12 tables, 3 generations each and a handed-over
+//      history with a gap, the account's tables and its day journal): over 10 idle minutes of `craftworks:keys` events
+//      with nothing changed, history answers handed again, the files' re-key walk — identity asks after the first idle
+//      minute, by kind and by table: 0. And held is not stale: a NEW generation held moves the tables' writes onto it.
 // Each prints its count. Each has a NEGATIVE CONTROL — the same page with one rule taken out (a mutant copy of the
 // package) — which must fail exactly that assertion: a gate that cannot fail is no gate.
 //   node --test tools/page-cost-gate.test.mjs
@@ -24,6 +28,7 @@ import { pathToFileURL } from "node:url";
 const MINUTES = Number(process.env.GATE_MINUTES ?? 10);
 const GET_MS = 4000; // past WAIT.hint (1.5 s): a reader shown "as held" asks again while the first is open
 const IDENTITY_MS = 5000; // the identity delegate parked on its network work: its answers late
+const OWNER_IDENTITY_MS = 500; // the owner's shape: ~300 asks to open it, 4 at a time (`LANE_LIMIT`)
 const pkg = n => new URL(`../packages/${n}.js`, import.meta.url);
 const src = n => readFileSync(pkg(n), "utf8");
 
@@ -61,8 +66,36 @@ const dec = new TextDecoder();
 const hexOf = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
 const bytesOf = h => new Uint8Array(String(h).match(/../g)?.map(x => parseInt(x, 16)) ?? []);
 
-// ONE OPEN PAGE on a fresh fake node. `mods`: which copy of each package (a mutant for a control).
-async function livePage(mods = {}) {
+// THE OWNER's SHAPE (11-25, v459: 4 spaces on BeeKEM, a dozen tables each, several generations per space, one with 68
+// MLS epochs of history handed over): generations numbered as the tree numbers them (2^24 and up), a space's older
+// MLS epochs handed over as its history, one epoch of it nobody holds (a history gap: "no key for epoch …").
+const GEN = 2 ** 24;
+const OWNER = {
+  spaces: ["S1", "S2", "S3", "S4"],
+  spaceTables: ["board", "acts", "pub-posts", "pub-media", "files", "messages", "keys-history", "card", "tables", "pins", "journal", "keypacks"],
+  accountTables: ["board", "acts", "files", "messages", "keys-history", "tables", "pins", "keypacks", "spaces", "moves-20261106"],
+  generations: [GEN + 1, GEN + 2, GEN + 3],
+  history: [3, 5, 6], // MLS epochs handed over (kept to read)
+  gap: 4, // sealed with, held by nobody
+  gapTables: ["board", "messages"],
+};
+const KIND = { frames_table_key_at: "the key of “…”", frames_table_key: "the key of “…”", frames_epoch_hold: "keeping a generation's key to read", frames_epoch_keep: "keeping an earlier epoch's key", frames_epoch_write: "the generation to write with", frames_sign: "signing", frames_grant: "asking for “…”" };
+// (Which page path sends an ask — by what it asks: the newest key is `sealNewest`'s walk and an open's, a numbered
+// epoch's is `epochKeys` (an open's settle, `rekey` on every keys event), a table's own key is `access.key`.)
+const PATH = { frames_table_key_at: a => (a[1] === -1 ? "storage sealNewest/open: keyAt(-1)" : "storage epochKeys (settle/rekey): keyAt(epoch)"), frames_table_key: () => "access.key (open/reopen)", frames_epoch_hold: () => "epochHold (members/conversation keepHistory)" };
+
+// ONE OPEN PAGE on a fresh fake node. `mods`: which copy of each package (a mutant for a control). `owner`: the owner's
+// shape opened too, then lived in idle (assertion 5); `newGeneration`: a generation held mid-idle (held, not stale).
+async function livePage(mods = {}, { owner = false, newGeneration = false } = {}) {
+  // THE PAGE's EVENTS (the owner's shape: `craftworks:keys` is what walks its tables): a real bus; otherwise none.
+  if (owner) {
+    const bus = new EventTarget();
+    globalThis.addEventListener = bus.addEventListener.bind(bus);
+    globalThis.dispatchEvent = e => bus.dispatchEvent(e);
+  } else {
+    globalThis.addEventListener = () => {};
+    globalThis.dispatchEvent = () => true;
+  }
   // NAMES ↔ IDS: every contract a 32-byte id, named for the report.
   const names = new Map(); // hex → label
   const ids = new Map(); // label → bytes
@@ -99,6 +132,15 @@ async function livePage(mods = {}) {
 
   // THE COUNTS.
   const c = { gets: [], twice: [], unlisted: [], absentAgain: [], identity: [], told: 0, journalRepeats: [], journalPuts: 0 };
+  // THE DELEGATE's KEYS (the owner's shape): per space label ("" the account's) the epochs it holds, and the one marked
+  // to write with.
+  const holds = new Map(); // space → Map(epoch → secret label)
+  const writing = new Map(); // space → epoch
+  const heldIn = sp => holds.get(sp) ?? (holds.set(sp, new Map()), holds.get(sp));
+  const tkey = (sp, e, table) => hexOf(enc.encode(`${sp}/${e}/${table}`));
+  // A space tail's epochs (what its rows are sealed with) and what this page gave the core for each.
+  const sealedWith = new Map(); // tail hex → [epoch]
+  const given = new Set(); // `${tail hex}|${epoch}`
   const inFlight = new Map(); // ask → n
   const absentUnder = new Map(); // devices contract → the card state it was answered NOT THERE under
   const cardState = who => JSON.stringify(made.get(tailId(hexOf(reg(`data ${who}`)), "card"))?.tail?.rows ?? null);
@@ -112,7 +154,8 @@ async function livePage(mods = {}) {
   let asks = 0;
   const delegate = (call, args) => {
     const n = ++asks;
-    return [n, [frame({ op: "delegate", call, n, args })]];
+    const plain = args.map(a => (a instanceof Uint8Array ? `@${labelOf(a)}` : typeof a === "bigint" ? String(a) : a));
+    return [n, [frame({ op: "delegate", call, n, args: plain })]];
   };
   const coreMethods = {
     identity_key: () => "1d".repeat(16),
@@ -132,9 +175,18 @@ async function livePage(mods = {}) {
     idlog_keys: (_c, did) => ({ data: hexOf(reg(`data ${labelOf(did)}`)) }),
     tail_open: (_code, owner, label) => tailId(hexOf(owner), label),
     tail_get: id => [0, [frame({ op: "get", id: hexOf(id), tail: true })]],
-    tail_view: id => JSON.stringify(views.get(hexOf(id)) ?? { kind: "get-failed", id: hexOf(id) }),
+    tail_view: id => {
+      const h = hexOf(id);
+      const v = views.get(h);
+      // (A sealed space tail: its epochs asked until each was GIVEN — a key, or none: the real core then answers.)
+      if (v?.kind === "tail-keys") {
+        const left = (sealedWith.get(h) ?? []).filter(e => !given.has(`${h}|${e}`));
+        return JSON.stringify(left.length ? { kind: "tail-keys", id: h, epochs: left } : { kind: "tail", id: h, tail: made.get(h)?.tail ?? { rows: [], seq: 1, pending: 0 } });
+      }
+      return JSON.stringify(v ?? { kind: "get-failed", id: h });
+    },
     tail_page: id => JSON.stringify(keyed.has(hexOf(id)) ? { kind: "tail-page", rows: [], next: null } : { kind: "tail-keys", id: hexOf(id), epochs: [7] }),
-    tail_epoch_key: (id, _e, key) => key?.length && keyed.add(hexOf(id)),
+    tail_epoch_key: (id, e, key) => (given.add(`${hexOf(id)}|${e}`), key?.length && keyed.add(hexOf(id))),
     tail_raw: () => [],
     tail_root_log: () => [],
     tail_pending: () => 0,
@@ -154,6 +206,8 @@ async function livePage(mods = {}) {
       default: async () => {},
       CraftworksCore,
       hex_of: hexOf,
+      space_table_key: (sp, table) => tkey(labelOf(sp), "space", table),
+      blind_name: (_k, app) => `b-${app}`,
       bytes_of: bytesOf,
       did_bytes: did => reg(String(did).replace("did:craftec:", "did ")),
       did_of: b => labelOf(b).replace("did ", "did:craftec:"),
@@ -190,13 +244,26 @@ async function livePage(mods = {}) {
         done();
         const x = made.get(m.id);
         if (!x && name.startsWith("devices ")) absentUnder.set(name, cardState(name.slice(8)));
-        reply(!x ? { kind: "get-failed", id: m.id } : x.tail ? { kind: "tail", id: m.id, tail: x.tail } : { kind: "got", id: m.id });
+        const sealed = sealedWith.get(m.id)?.filter(e => !given.has(`${m.id}|${e}`));
+        reply(!x ? { kind: "get-failed", id: m.id } : sealed?.length ? { kind: "tail-keys", id: m.id, epochs: sealed } : x.tail ? { kind: "tail", id: m.id, tail: x.tail } : { kind: "got", id: m.id });
       }, GET_MS);
     }
     if (m.op === "delegate") {
-      c.identity.push({ call: m.call, minute: minute() });
-      const answer = m.call === "frames_grant" ? { granted: true } : m.call === "frames_table_key_at" ? { tableKey: "7k".repeat(16), epoch: 7 } : m.call === "frames_table_key" ? { tableKey: "7t".repeat(16) } : {};
-      return void setTimeout(() => (done(), reply({ kind: "identity", answers: [{ id: m.n, answer }] })), m.n ? IDENTITY_MS : 0);
+      const a = m.args ?? [];
+      const sp = String(a[2] ?? "@").slice(1);
+      c.identity.push({ call: m.call, minute: minute(), at: Date.now(), table: m.call.startsWith("frames_table_key") ? `${sp ? `${sp} ` : ""}${a[0]}` : m.call === "frames_epoch_hold" ? `${sp || "account"} epoch ${a[0]}` : null, path: PATH[m.call]?.(a) ?? m.call });
+      let answer = m.call === "frames_grant" ? { granted: true } : m.call === "frames_table_key" ? { tableKey: "7t".repeat(16) } : {};
+      if (m.call === "frames_table_key_at") {
+        if (!owner || a[0] === "notes") answer = { tableKey: "7k".repeat(16), epoch: 7 };
+        else {
+          const h = heldIn(sp);
+          const e = a[1] === -1 ? (writing.get(sp) ?? (h.size ? Math.max(...h.keys()) : null)) : a[1];
+          answer = e != null && h.has(e) ? { tableKey: tkey(sp, e, a[0]), epoch: e } : { refused: `no key for epoch ${a[1]}` };
+        }
+      }
+      if (m.call === "frames_epoch_hold" || m.call === "frames_epoch_keep") (heldIn(String(a[2]).slice(1)).set(a[0], a[1]), (answer = { held: true }));
+      if (m.call === "frames_epoch_write") (writing.set(String(a[1]).slice(1), a[0]), (answer = {}));
+      return void setTimeout(() => (done(), reply({ kind: "identity", answers: [{ id: m.n, answer }] })), m.n ? (owner ? OWNER_IDENTITY_MS : IDENTITY_MS) : 0);
     }
   }
   const flat = (f, out = []) => (f instanceof Uint8Array ? out.push(f) : Array.isArray(f) ? f.forEach(x => flat(x, out)) : null, out);
@@ -322,10 +389,69 @@ async function livePage(mods = {}) {
       ctx.background("page", cardA.reread());
       life.transition("group", "space-1", step, { why: "waiting on the tree" });
     }, 1000);
+    if (!owner) {
+      await run(MINUTES * 60000);
+      clearInterval(timer);
+      await run(2 * IDENTITY_MS);
+      return { c, minutes: MINUTES, passes: Math.floor(tick / 3) };
+    }
+    // THE OWNER's SHAPE OPENED: its spaces' generations and history handed to the identity as the page's members and
+    // conversation hand them (`members.keepGenerations`: each held, the newest marked to write with; `keepHistory`),
+    // then every table opened through the storage (each space's by its writer, sealed with every generation and, for
+    // some, the history gap).
+    const did = s => reg(`space ${s}`);
+    const secret = (s, e) => reg(`secret ${s ?? "account"} ${e}`);
+    const keysEvent = detail => dispatchEvent(new CustomEvent("craftworks:keys", detail ? { detail } : undefined));
+    const handHistory = s =>
+      Promise.all([...OWNER.generations, ...OWNER.history].map(e => identity.epochHold(e, secret(s, e), s ? did(s) : undefined))).then(() => keysEvent(s ? { space: hexOf(did(s)) } : null));
+    await until(Promise.all([null, ...OWNER.spaces].map(handHistory)));
+    await until(Promise.all([null, ...OWNER.spaces].map(s => identity.epochWrite(OWNER.generations.at(-1), s ? did(s) : undefined))));
+    const opened = [];
+    for (const s of OWNER.spaces) {
+      const spObj = { id: hexOf(did(s)), idBytes: did(s), name: s, tables: {} };
+      const w = hexOf(reg(`writer ${s}`));
+      for (const t of OWNER.spaceTables) {
+        for (const label of [t, `b-${t}`]) {
+          const id = tailId(w, label);
+          made.set(id, { tail: { rows: [], seq: 1, pending: 0 } });
+          sealedWith.set(id, [...OWNER.generations, ...OWNER.history, ...(OWNER.gapTables.includes(t) ? [OWNER.gap] : [])]);
+        }
+        opened.push(storage.log(t, w, { space: spObj }));
+      }
+    }
+    const me = hexOf(reg("data ME"));
+    for (const t of OWNER.accountTables) {
+      for (const label of [t, `b-${t}`]) {
+        const id = tailId(me, label);
+        made.set(id, { tail: { rows: [], seq: 1, pending: 0 } });
+        sealedWith.set(id, [...OWNER.generations]);
+      }
+      opened.push(storage.log(t, me));
+    }
+    const tables = await until(Promise.all(opened.map(p => p.catch(e => ({ failed: e?.message ?? String(e) })))));
+    await run(60000);
+    // IDLE: nothing changes. What the page does meanwhile (what fires on an owner's open page): a keys event every
+    // minute (members, keys, auth, upkeep say one after their calls), each space's history answered again every 5
+    // minutes (`conversation.keepHistory`: its every epoch handed again, then a keys event), the files' re-key walk
+    // every 2 minutes (`file-keys` → `storage.sealNewest()`).
+    const T1 = Date.now();
+    let n = 0;
+    const idle = setInterval(() => {
+      n += 1;
+      keysEvent();
+      if (n % 2 === 0) ctx.background("owner", storage.sealNewest());
+      if (n % 5 === 0) for (const s of OWNER.spaces) ctx.background("owner", handHistory(s));
+      // HELD, NOT STALE: a new generation of S1 (the tree reached it — `members.keepGenerations`: held, marked to write
+      // with, a keys event).
+      if (newGeneration && n === 4)
+        ctx.background("owner", identity.epochHold(GEN + 4, secret("S1", GEN + 4), did("S1")).then(() => identity.epochWrite(GEN + 4, did("S1"))).then(() => keysEvent({ space: hexOf(did("S1")) })));
+    }, 60000);
     await run(MINUTES * 60000);
+    clearInterval(idle);
     clearInterval(timer);
-    await run(2 * IDENTITY_MS);
-    return { c, minutes: MINUTES, passes: Math.floor(tick / 3) };
+    await run(10000);
+    const writesWith = Object.fromEntries(OWNER.spaces.map(s => [s, [...new Set(tables.filter(t => t?.spaceId && hexOf(t.spaceId) === hexOf(did(s))).map(t => t.sealing?.epoch))]]));
+    return { c, minutes: MINUTES, passes: Math.floor(tick / 3), T1, idleMinutes: n, opened: tables.filter(t => !t?.failed).length, failed: tables.filter(t => t?.failed).map(t => t.failed).slice(0, 3), writesWith };
   } finally {
     performance.now = realNow;
     mock.timers.reset();
@@ -408,12 +534,14 @@ test("an account's devices contract is made only through directory.devicesPut", 
 
 // THE NEGATIVE CONTROLS: one rule out, its assertion must fire (and print its count).
 const CONTROLS = [
-  ["one ask twice", "storage: a page already asked joins the one in flight", { storage: () => mutant("storage", "if (pagesAsked.has(k)) return pagesAsked.get(k);", "") }],
+  // (These two with the identity's key holder out too: since 11-26 it answers a key asked again — the page's repeat no
+  // longer reaches the delegate — so either rule alone out costs nothing the node sees. Both out: the 11-05/11-25 cost.)
+  ["one ask twice", "storage: a page already asked joins the one in flight (and identity's key holder)", { storage: () => mutant("storage", "if (pagesAsked.has(k)) return pagesAsked.get(k);", ""), identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
   ["no read in case", "directory: the devices contract read without the card's mark", { directory: () => mutant("directory", "const marked = !!c?.hasDevices || made > 0;", "const marked = true;") }],
   ["no read in case", "directory: a marked contract answered NOT THERE asked again under the same card", { directory: () => mutant("directory", "devicesAbsent.get(k) !== under && ", "") }],
   ["once per change", "storage: a read answering the same tells its readers", { storage: () => mutant("storage", "if (same) return;", "") }],
   ["once per change", "lifecycle: a step repeated with the same reason journaled again", { lifecycle: () => mutant("lifecycle", 'if (steps.get(event) === String(why ?? "")) return true;', "") }],
-  ["idle costs nothing", "storage: a page's epoch key not kept by the core", { storage: () => mutant("storage", "core.tail_epoch_key(bytes(idHex), e, k.key ? bytes(k.key) : new Uint8Array(0), false);", "") }],
+  ["idle costs nothing", "storage: a page's epoch key not kept by the core (and identity's key holder)", { storage: () => mutant("storage", "core.tail_epoch_key(bytes(idHex), e, k.key ? bytes(k.key) : new Uint8Array(0), false);", ""), identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
 ];
 for (const [check, what, mods] of CONTROLS)
   test(`control — ${what}: "${check}" fires`, async () => {
@@ -421,4 +549,48 @@ for (const [check, what, mods] of CONTROLS)
     const x = CHECKS[check](r);
     say("CONTROL", `${check} (${what})`, x);
     assert.ok(x.n > 0, `the control did not fire: "${check}" stayed at 0 with ${what}`);
+  });
+
+// 5. A KEY ASKED ONCE IS HELD — the OWNER's SHAPE, idle: identity asks after its first idle minute, by kind, by the page
+// path that sent them and by table (the threshold: 0); and HELD, NOT STALE: a new generation held mid-idle moves its
+// space's tables' writes onto it. Controls: the holder made to ask always, the hand-over made to send again, the holder
+// made never to let go.
+const countBy = (xs, f) => Object.fromEntries([...xs.reduce((m, x) => m.set(f(x), (m.get(f(x)) ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1]));
+const OWNER_IDLE = r => {
+  const xs = r.c.identity.filter(x => x.at >= r.T1 + 60000);
+  const perMinute = Array.from({ length: r.idleMinutes + 1 }, (_, m) => r.c.identity.filter(x => x.at >= r.T1 + m * 60000 && x.at < r.T1 + (m + 1) * 60000).length);
+  const byTable = Object.fromEntries(Object.entries(countBy(xs, x => x.table ?? x.call)).slice(0, 12));
+  return { n: xs.length, what: { perMinute, byKind: countBy(xs, x => KIND[x.call] ?? x.call), byPath: countBy(xs, x => x.path), byTable } };
+};
+const OWNER_FRESH = r => {
+  const wrong = Object.entries(r.writesWith).filter(([s, es]) => es.length !== 1 || es[0] !== (s === "S1" ? GEN + 4 : GEN + 3));
+  return { n: wrong.length, what: r.writesWith };
+};
+const sayOwner = (tag, name, x) => console.log(`${tag} ${name}: ${x.n} ${JSON.stringify(x.what)}`);
+test(`the OWNER-shaped page, idle ${MINUTES} minutes: a key asked once is held — identity asks after the first idle minute 0`, async () => {
+  const r = await livePage({}, { owner: true });
+  const setup = r.c.identity.filter(x => x.at < r.T1);
+  console.log(`GATE owner shape: ${r.opened} table(s) opened (${r.failed.length} failed ${JSON.stringify(r.failed)}); ${setup.length} identity ask(s) to open it ${JSON.stringify(countBy(setup, x => KIND[x.call] ?? x.call))}; ${r.idleMinutes} idle minute(s); writes with ${JSON.stringify(r.writesWith)}`);
+  assert.ok(r.opened >= OWNER.spaces.length * OWNER.spaceTables.length + OWNER.accountTables.length, "the owner's tables opened");
+  const x = OWNER_IDLE(r);
+  sayOwner("GATE", "a key asked once is held (idle identity asks by kind, path, table)", x);
+  assert.equal(x.n, 0, "idle identity asks after the first idle minute");
+});
+test("the OWNER-shaped page: a new generation held is written with (held, not stale)", async () => {
+  const r = await livePage({}, { owner: true, newGeneration: true });
+  const x = OWNER_FRESH(r);
+  sayOwner("GATE", "held, not stale (each space's tables write with)", x);
+  assert.equal(x.n, 0, "every space's tables write with its newest generation");
+});
+const OWNER_CONTROLS = [
+  [OWNER_IDLE, "identity: the held key asked again every time", { identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
+  [OWNER_IDLE, "identity: a generation handed again sent again", { identity: () => mutant("identity", "if (h && h.secret === s) return h.p;", "") }],
+  [OWNER_FRESH, "identity: a held key never let go when its space moves", { identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "if (h) return h.p;") }, { newGeneration: true }],
+];
+for (const [check, what, mods, opts = {}] of OWNER_CONTROLS)
+  test(`control — ${what}: fires`, async () => {
+    const r = await livePage(Object.fromEntries(Object.entries(mods).map(([k, f]) => [k, f()])), { owner: true, ...opts });
+    const x = check(r);
+    sayOwner("CONTROL", what, x);
+    assert.ok(x.n > 0, `the control did not fire: ${what}`);
   });

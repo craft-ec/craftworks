@@ -129,6 +129,9 @@ export async function start(ctx) {
       const known = !!life.MACHINES.group.events[d.step] && !life.MACHINES.group.events[d.step].to;
       const detail = { by: "node", why: known ? d.why : `${d.step}: ${d.why}`, at: d.at, seq: d.seq, ...(d.did ? { to: d.did.replace(/^did:craftec:/, "").slice(0, 6) } : {}) };
       try {
+        // THE NODE MOVED ITS KEYS (it kept a history, took one out, placed one): the space's keys this page holds dropped
+        // (`identity.keysMoved` — the one holder; asked again at their next use). Once a decision, never every tick.
+        auth.identity.keysMoved(/^0+$/.test(String(d.space)) ? "" : d.space);
         // (A step about no space — the node's keeper, witness, re-key turns: `steps::ACCOUNT` — is the account's.)
         life.transition("group", /^0+$/.test(String(d.space)) ? "account" : d.space, known ? d.step : "node-step", detail);
         // (A space's HISTORY kept by the node — an answer it found in this account's inbox, FOUNDATION (f): the space's
