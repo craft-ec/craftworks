@@ -11,28 +11,33 @@ pub fn clock_now<H: Host>(h: &H) -> u64 {
     identity::upkeep_now(h).unwrap_or(0).saturating_mul(1000)
 }
 
+/// THE ACCOUNT's INBOX READ (`state`: as got, or the door's copy at a wake-up): its length kept; each NEW item opened
+/// once — a HISTORY ASK in it kept pending, its space's keys round begun only where what the node keeps cannot answer
+/// it (FOUNDATION "Members and keys" (f), `history_round`; R7, an idle account costs nothing).
+fn inbox_read<H: Host>(c: &mut H, id: [u8; 32], state: Option<&[u8]>) {
+    let len = state.map(|s| s.len() as u64).unwrap_or(0);
+    if c.get_secret(identity::UPKEEP_INBOX_LEN) != Some(len.to_le_bytes().to_vec()) {
+        identity::upkeep_read(c, len);
+    }
+    let asked = match (crate::rekey_round::Held::of(c), state) {
+        (Some(held), Some(st)) => crate::history_round::inbox(c, &held.bag, &id, st),
+        (held, st) => {
+            identity::upkeep_trace(c, &[format!("inbox not opened: {}", if held.is_none() { "no contract codes held here" } else if st.is_none() { "not there" } else { "?" })]);
+            Vec::new()
+        }
+    };
+    // (A new history ask the node cannot answer from what it keeps: ITS space's round next pass — it reads the list the
+    // answer is judged against — never the node's every space, R7.)
+    crate::upkeep::mark(c, asked);
+}
+
 /// A GET's ANSWER to every round (each takes only its own — R2), from the network or from the door's copy.
 pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
-    // THE ACCOUNT's INBOX: its length kept; a HISTORY ASK in it kept pending, its space's keys round begun (the node
-    // answers it with every page closed — FOUNDATION "Members and keys" (f), `history_round`).
-    let mut asked = Vec::new();
-    // (Opened only when it — or the keys it opens with — CHANGED since it was last opened here: `history_round::inbox`.
-    // R7, an idle account costs nothing.)
     if identity::upkeep_inbox(c) == Some(id) {
-        let len = state.as_ref().map(|s| s.len() as u64).unwrap_or(0);
-        if c.get_secret(identity::UPKEEP_INBOX_LEN) != Some(len.to_le_bytes().to_vec()) {
-            identity::upkeep_read(c, len);
-        }
-        match (crate::rekey_round::Held::of(c), state.as_ref()) {
-            (Some(held), Some(st)) => asked = crate::history_round::inbox(c, &held.bag, &id, st),
-            (held, st) => identity::upkeep_trace(c, &[format!("inbox not opened: {}", if held.is_none() { "no contract codes held here" } else if st.is_none() { "not there" } else { "?" })]),
-        }
+        inbox_read(c, id, state.as_deref());
     }
     let now = clock_now(c);
     let reply = Reply::Got { id, state };
-    // (A new history ask: ITS space's round next pass — it reads the list the answer is judged against — never the
-    // node's every space, R7.)
-    crate::upkeep::mark(c, asked);
     let mut io = Vec::new();
     io.extend(crate::witness_round::replied(c, &reply));
     io.extend(crate::keeper_round::replied(c, &reply));
@@ -55,13 +60,23 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     // (What every kind of run spent since the last wake-up: the duty budget's account, `spend`.)
     #[cfg(feature = "spend")]
     crate::spend::report(c);
-    // (The inbox through the door: got and followed ONCE — its changes come as notifications (`notified`, read there),
-    // never read again every wake-up: R7, the cost gate.)
-    let mut all: Vec<Io> = identity::upkeep_woke(c).filter(|id| crate::door::held(c, id).is_none()).map(|id| Io::Get { id, subscribe: true }).into_iter().collect();
+    // (The inbox through the door: got and followed ONCE — its changes come as notifications (`notified`, its copy kept
+    // there), never asked of the network again every wake-up: R7, the cost gate.)
+    let inbox = identity::upkeep_woke(c);
+    let mut all: Vec<Io> = inbox.filter(|id| crate::door::held(c, id).is_none()).map(|id| Io::Get { id, subscribe: true }).into_iter().collect();
     // (The answers kept since the last taking — an ask still out never holds them past a wake-up.)
     for r in crate::door::take_answered(c) {
         if let Reply::Got { id, state } = r {
             all.extend(answered(c, id, state));
+        }
+    }
+    // THE INBOX READ ONCE A WAKE-UP, from the door's copy (its changes came as notifications, each only kept there —
+    // `notified`): whatever arrived in the minute opened together, each new item once (11-25, fx k68-erase: 9 asks
+    // arriving one by one, each notification opened and kept the inbox again — ~6 charged writes each, and every item
+    // opened again each time).
+    if let Some(id) = inbox {
+        if let Some(st) = crate::door::held(c, &id) {
+            inbox_read(c, id, Some(&st));
         }
     }
     // (The door's new budget: what waited for it asked; a block not there whose backoff is due — the rounds that
@@ -185,11 +200,10 @@ pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>)
 /// the files round's, and the account rounds that read it (R7). `(what the rounds asked, what goes out)`.
 pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
     crate::door::notified(c, &id, state);
-    // (THE INBOX changed: read now, from what came — its asks and answers kept; nothing else reads it.)
+    // (THE INBOX changed: only its copy kept — read at the next wake-up, everything that came in the minute together; a
+    // burst of asks costs one write each here, never a read, an opening and a round each. Nothing else reads it.)
     if identity::upkeep_inbox(c) == Some(id) {
-        let io = answered(c, id, Some(state.to_vec()));
-        let out = pump(c, io.clone());
-        return (io, out);
+        return (Vec::new(), Vec::new());
     }
     crate::rekey_round::notified_by(c, &id);
     let mut io = crate::upkeep::notified_by(c, &id);

@@ -440,7 +440,12 @@ correlated request/response (an answer moves only the step that asked for it).
   freenet's messages call — on a node of 10 and of 20 accounts (3 BeeKEM spaces each), lived in: idle wake-ups write
   NOTHING and run no round; one change of each kind (an input, a history ask, an inbox item, a key change and its
   re-key, a contract nobody reads, a door due) writes the same at 10 and 20 accounts; and no GET reads a contract that
-  nothing read names (answered NOT THERE without a catalog listing it). Red on each "mark everything" fallback.
+  nothing read names (answered NOT THERE without a catalog listing it). Red on each "mark everything" fallback. Its
+  BURST GATE (`cost_gate_a_burst_of_history_asks_stays_under_the_refill`, each run's CHARGED writes counted as `flush`
+  keeps them): 9 and 30 history asks at once, one notification each, then re-asks every minute — a notification
+  charges 1 write, a wake-up at most the refill (60) and no more for 30 than for 9, every later minute and the run on
+  average under the refill, each inbox item opened once, every listed asker answered by the 2nd wake-up; negative
+  control: the inbox read on every notification fires it ("Members and keys" (f), "a burst of asks").
   THE PAGE's COST GATE (`tools/page-cost-gate.test.mjs`, run by build.sh): the page's real door, identity lanes,
   access, storage, directory and lifecycle against a fake node answering every GET and identity request past
   WAIT.hint, and NOT THERE for what nobody made — an open page lived in for 10 minutes of its clock, no user action:
@@ -907,7 +912,26 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    node answers it in ITS OWN STEP of every wake-up (`history_round::woke`) — never riding on the space's keys round
    (11-03, k68 e1: that round stalled on one device lookup and the newcomer's asks sat unanswered the whole run) —
    from what it KEEPS: the asker on the space's list as last read whole (`upkeep::roster_kept`), the epochs held, the
-   asker's inbox key from its card (`keys_round::inbox_keys_kept`); the keys round's read widens both. A stalled
+   asker's inbox key from its card (`keys_round::inbox_keys_kept`); the keys round's read widens both, and answers
+   nothing itself — the history step is the ONE place an ask is answered. A BURST OF ASKS COSTS WHAT ARRIVED, NEVER A
+   SKIPPED WAKE-UP (11-25, fx k68-erase, 5 of ~30 since 11-04: A's node read 9 asks arriving one by one — newcomer C's
+   and a removed member's, each re-asked on the asker's backoff — then freenet skipped its next wake-ups, and C, asking
+   5 times, waited past 4 min; what spent the budget on fx is not measured — the cost gate below measures what these
+   asks charge): (i) an inbox NOTIFICATION only keeps the door's copy (1 write) — the inbox is READ ONCE A WAKE-UP
+   from that copy (`node::wakeup` → `inbox_read`), each item OPENED ONCE while the keys it opens with stand
+   (`identity_history/seen2/`: their digests; before, every change read, traced and kept the inbox again and opened
+   every item — ~5–7 writes a notification, items opened n²/2); (ii) ONE PENDING ASK AN ASKER A SPACE, its newest — a
+   re-ask replaces the one it follows (before, a removed member's re-asks queued, one more pending each); its space's
+   keys round begun only for a NEW asker the kept list or keys cannot answer (before, every ask began one); (iii) at
+   most `ANSWERS_A_WAKEUP` (3) answers a wake-up (each a PUT through the door — its asker's inbox read and followed
+   first, ~5 writes), the rest CARRIED pending, in order, to the next. Measured (cost gate, a node of 10 accounts, 6
+   listed askers and one not, a burst then every asker asking again each minute; charged writes = distinct keys a run
+   changes, as `flush` keeps them): BEFORE 5–7 a notification (274 for 51 asks), wake-ups 55 then 43 a minute, 1 326
+   items opened for 51 asks (30 at once: the trace wrapped); AFTER 1 a notification, wake-ups 41 then 26 a minute — the
+   same for a burst of 9 and of 30 — each item opened once, every listed asker answered by the 2nd wake-up, the
+   unlisted one's ask pending once. A notification's one write (the door's copy) is the floor: 30 asks in one minute
+   charge 30 + 41, past a minute's refill (~60 writes at 10 ms) — the 10 s burst absorbs it — while every minute after
+   and the run on average stay under it. A stalled
    round names each lookup it waited on (whose, which step, which contract) — each asker ONCE, at its highest bound (two answers in one round carried one `at`, and the asker kept
    only one, 11-03), delivered as a PUT of the inbox bag's item (an UPDATE of an inbox this node never held was refused).
    A page and the node may both answer one ask: the asker keeps an epoch once. THE NODE KEEPS AN ANSWER TO ITS OWN

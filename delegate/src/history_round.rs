@@ -1,9 +1,10 @@
 //! THE NODE ANSWERS HISTORY ASKS (FOUNDATION "Members and keys" (f), R7 — #68 live 11-03): a newcomer whose tables are
 //! sealed with an epoch it was never given asks the space's members; a member's NODE answers with every page of its
 //! account closed, by the one rule (`rules::history`, the page's too). Its account's inbox, as the node reads it, is
-//! opened with the identity's inbox keys (`identity::inbox_open`, the page's `InboxOpen`); each ask is kept PENDING for
-//! its space; the space's keys round — which reads its list — answers it (`answers`): the asker a member now, the
-//! every epoch the node holds, sealed to the asker's inbox key (its card's), once for each bound.
+//! opened with the identity's inbox keys (`identity::inbox_open`, the page's `InboxOpen`) ONCE A WAKE-UP, each item
+//! once; each ask is kept PENDING — one an asker a space, its newest; the wake-up's history step answers it (`woke` →
+//! `answers`, the only place): the asker a member now, every epoch the node holds, sealed to the asker's inbox key (its
+//! card's) — at most `ANSWERS_A_WAKEUP` a wake-up, the rest carried (the duty budget: 11-25, fx k68-erase).
 
 use crate::upkeep::{id_of, Io};
 use craftworks_identity::{self as identity, Host};
@@ -13,8 +14,19 @@ use craftworks_identity::{self as identity, Host};
 const PENDING: &[u8] = b"identity_history/pending2/";
 /// What this member answered (or found nothing to hand for): each ask's key (`rules::history::done_key`), once.
 const DONE: &[u8] = b"identity_history/done/";
-/// The inbox as last opened here (its state and the keys it was opened with, hashed): unchanged, not opened again.
-const SEEN: &[u8] = b"identity_history/seen/";
+/// The inbox's items as last opened here — the keys they were opened with (hashed) and each item's digest: an item
+/// opened once is never opened again while those keys stand (11-25, fx k68-erase: every change of the inbox opened
+/// EVERY item again — 9 asks arriving one by one, 45 openings).
+const SEEN: &[u8] = b"identity_history/seen2/";
+/// AT MOST this many answers a wake-up (FOUNDATION §3 R7, the duty budget): the rest stay pending — carried, never
+/// dropped — and are answered at the next (each answer is a PUT through the door: its GET of the asker's inbox, its
+/// PUT, and their answers' runs).
+pub const ANSWERS_A_WAKEUP: usize = 3;
+
+type Seen = ([u8; 32], Vec<[u8; 8]>);
+fn digest(item: &[u8]) -> [u8; 8] {
+    blake3::hash(item).as_bytes()[..8].try_into().expect("8 bytes")
+}
 
 type Pending = Vec<(String, String, u64, u64)>;
 fn pending<H: Host>(h: &H, m: &[u8; 32]) -> Pending {
@@ -38,8 +50,8 @@ fn ask_of(space: &str, from: &str, below: u64, at: u64) -> craftworks_rules::his
 }
 
 /// THE ACCOUNT's INBOX as the node read it (`id`, the bag contract; `state`, its state): the member whose inbox it is,
-/// its items opened, each history ask not answered yet kept pending. Each new one's (member, space): its space's keys round is
-/// begun (the caller marks it).
+/// its NEW items opened, each history ask not answered yet kept pending. Each new asker's (member, space) that what the
+/// node keeps cannot answer: its space's keys round is begun (the caller marks it).
 pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8]) -> Vec<([u8; 32], [u8; 32])> {
     let Some((m, did)) = identity::upkeep_members(h).into_iter().find_map(|m| {
         let (did, _) = identity::upkeep_account(h, &m)?;
@@ -48,36 +60,44 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
         return Vec::new();
     };
     let address = identity::inbox_address(&did);
-    // OPENED ONLY WHEN IT CHANGED — its state, or the keys it opens with (an item sealed to a key not held yet opens
-    // once the key arrives) — since it was last opened here (R7, an idle account costs nothing: 11-04, v457's chain on
-    // fx, its 14 history asks, each answered long before, were opened again on every wake-up).
-    let mut seen = blake3::Hasher::new();
-    seen.update(state);
+    // EACH ITEM OPENED ONCE — while the keys it opens with stand (an item sealed to a key not held yet opens once the key
+    // arrives: a new key, every item opened again) — R7, an idle account costs nothing (11-04, v457's chain on fx: its 14
+    // history asks, each answered long before, opened again on every wake-up) and a burst costs what arrived (11-25, fx
+    // k68-erase: 9 asks arriving one by one opened 45 items).
+    let mut keys_now = blake3::Hasher::new();
     if let Some((k, old)) = identity::inbox_keys_tried(h, &m) {
-        seen.update(&k).update(&(old as u64).to_le_bytes());
+        keys_now.update(&k).update(&(old as u64).to_le_bytes());
     }
-    let seen = seen.finalize().as_bytes().to_vec();
+    let keys_now = *keys_now.finalize().as_bytes();
     let seen_key = [SEEN, &m[..]].concat();
-    if h.get_secret(&seen_key).as_deref() == Some(seen.as_slice()) {
+    let seen: Seen = h.get_secret(&seen_key).and_then(|b| bincode::deserialize(&b).ok()).filter(|(k, _): &Seen| *k == keys_now).unwrap_or((keys_now, Vec::new()));
+    let Some(items) = craftworks_bag_contract::read(&address, state) else { return Vec::new() };
+    let now: Vec<[u8; 8]> = items.iter().map(|i| digest(i)).collect();
+    let fresh: Vec<(usize, Vec<u8>)> = items.iter().enumerate().filter(|(i, _)| !seen.1.contains(&now[*i])).map(|(i, it)| (i, craftworks_bag_contract::payload(it).to_vec())).collect();
+    if fresh.is_empty() {
         return Vec::new();
     }
-    h.set_secret(&seen_key, &seen);
-    let Some(items) = craftworks_bag_contract::read(&address, state) else { return Vec::new() };
-    let payloads: Vec<Vec<u8>> = items.iter().map(|i| craftworks_bag_contract::payload(i).to_vec()).collect();
+    // (What is kept: the items in the inbox now — one gone is forgotten.)
+    h.set_secret(&seen_key, &bincode::serialize(&(keys_now, now)).expect("digests encode"));
+    let payloads: Vec<Vec<u8>> = fresh.iter().map(|(_, b)| b.clone()).collect();
     let (mut p, d) = (pending(h, &m), done(h, &m));
+    let p0 = p.clone();
     let mut new: Vec<([u8; 32], [u8; 32])> = Vec::new();
     let opened_all = identity::inbox_open(h, &m, &payloads);
     // (THE TRACE — 11-03, k68 v2: the node read C's inbox, 572 B, holding a history answer, and kept nothing; nothing said
-    // whether an item opened. Each item: opened, or not — with the keys tried.)
+    // whether an item opened. Each NEW item: opened, or not — with the keys tried; an ask, whose and for what — 11-25:
+    // "kind history-ask" alone left unknown whose asks sat pending.)
     let keys = match identity::inbox_keys_tried(h, &m) {
         Some((k, old)) => format!("inbox key {} (+{old} replaced)", &identity::hex(&k)[..8]),
         None => "NO data key held here: nothing opens".to_string(),
     };
-    let mut trace = vec![format!("inbox [{}]: {} item(s) read, {keys}", &identity::hex(&address)[..8], items.len())];
-    for (i, (o, b)) in opened_all.iter().zip(&payloads).enumerate() {
-        trace.push(match o {
-            Some(o) => format!("inbox item {i} ({}B): opened, kind {}", b.len(), serde_json::from_slice::<serde_json::Value>(o).ok().and_then(|v| v["kind"].as_str().map(str::to_string)).unwrap_or("?".into())),
-            None => format!("inbox item {i} ({}B): NOT opened with {keys}", b.len()),
+    let mut trace = vec![format!("inbox [{}]: {} item(s), {} new, {keys}", &identity::hex(&address)[..8], items.len(), fresh.len())];
+    for ((i, b), o) in fresh.iter().zip(&opened_all) {
+        let v = o.as_ref().and_then(|o| serde_json::from_slice::<serde_json::Value>(o).ok());
+        trace.push(match (o, v.as_ref().and_then(craftworks_rules::history::ask)) {
+            (Some(_), Some(a)) => format!("inbox item {i} ({}B): opened, history-ask [{}] from {} bound {} at {}", b.len(), a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, a.at),
+            (Some(_), None) => format!("inbox item {i} ({}B): opened, kind {}", b.len(), v.as_ref().and_then(|v| v["kind"].as_str().map(str::to_string)).unwrap_or("?".into())),
+            (None, _) => format!("inbox item {i} ({}B): NOT opened with {keys}", b.len()),
         });
     }
     identity::upkeep_trace(h, &trace);
@@ -92,17 +112,32 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
             continue;
         }
         let Some(a) = craftworks_rules::history::ask(&v) else { continue };
-        if d.contains(&craftworks_rules::history::done_key(&a)) || p.iter().any(|(s, f, b, t)| *s == a.space && *f == a.from && *b == a.below && *t == a.at) {
+        if d.contains(&craftworks_rules::history::done_key(&a)) {
             continue;
         }
-        if let Some(sp) = identity::unhex32(&a.space) {
-            if !new.contains(&(m, sp)) {
-                new.push((m, sp));
+        // ONE PENDING ASK AN ASKER A SPACE — its newest (the highest bound, then the latest `at`): a re-ask REPLACES the
+        // one it follows, never queues beside it, so a burst of re-asks costs one answer (R7: answered once a wake-up,
+        // by the newest — it holds every epoch a lower bound asked for, and a re-ask is answered again).
+        match p.iter().position(|(s, f, ..)| *s == a.space && *f == a.from) {
+            Some(i) if (p[i].2, p[i].3) >= (a.below, a.at) => continue,
+            // (A re-ask of one already pending: its round was begun for the first — a change to the list begins it
+            // again by its own input, never the re-ask.)
+            Some(i) => {
+                p[i] = (a.space.clone(), a.from.clone(), a.below, a.at);
+                continue;
             }
+            None => p.push((a.space.clone(), a.from.clone(), a.below, a.at)),
         }
-        p.push((a.space, a.from, a.below, a.at));
+        // (Its space's keys round begun only when what the node keeps cannot answer it — the asker not on the list as
+        // last read whole, or its inbox key not read: the round's read widens both. Kept, the wake-up's history step
+        // answers it with no round — 11-25: every ask began one.)
+        let Some(sp) = identity::unhex32(&a.space) else { continue };
+        let answerable = crate::upkeep::roster_kept(h, &m, &sp).contains(&a.from) && crate::upkeep::keys_round::inbox_keys_kept(h, &m, &sp).iter().any(|(d, _)| *d == a.from);
+        if !answerable && !new.contains(&(m, sp)) {
+            new.push((m, sp));
+        }
     }
-    if !new.is_empty() {
+    if p != p0 {
         set_pending(h, &m, &p);
     }
     new
@@ -153,16 +188,25 @@ fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
 /// run): every pending ask answered from what this node KEEPS — the space's list as it last read it whole
 /// (`upkeep::roster_kept`) and each account's inbox key from its card (`keys_round::inbox_keys_kept`); one not on it,
 /// or whose key is not read yet, left pending (the keys round's read widens both).
+/// At most `ANSWERS_A_WAKEUP` answers in all; the rest carried, pending, oldest first at the next.
 pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
     let mut io = Vec::new();
     for m in identity::upkeep_members(h) {
-        let mut spaces: Vec<String> = pending(h, &m).into_iter().map(|(s, ..)| s).collect();
-        spaces.dedup();
+        let mut spaces: Vec<String> = Vec::new();
+        for (s, ..) in pending(h, &m) {
+            if !spaces.contains(&s) {
+                spaces.push(s);
+            }
+        }
         for sp in spaces {
+            let left = ANSWERS_A_WAKEUP.saturating_sub(io.len());
+            if left == 0 {
+                return io;
+            }
             let Some(space) = identity::unhex32(&sp) else { continue };
             let roster = crate::upkeep::roster_kept(h, &m, &space);
             let keys = crate::upkeep::keys_round::inbox_keys_kept(h, &m, &space);
-            io.extend(answers(h, &m, &space, &|d| roster.iter().any(|x| x == d), &keys, now_ms));
+            io.extend(answers(h, &m, &space, &|d| roster.iter().any(|x| x == d), &keys, now_ms, left));
         }
     }
     io
@@ -171,8 +215,8 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
 /// THE ANSWERS this member's node owes for `space`, from its keys round (`listed`: the space's list now; `inbox_keys`:
 /// each account's inbox key, from its card): each pending ask of a member now answered with every epoch held (past its
 /// bound too) — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
-/// yet, left pending (judged again each round).
-pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: &dyn Fn(&str) -> bool, inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+/// yet, left pending (judged again each round). At most `limit` answers; past it, left pending — carried, in order.
+pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: &dyn Fn(&str) -> bool, inbox_keys: &[(String, [u8; 32])], now_ms: u64, limit: usize) -> Vec<Io> {
     let sp = identity::hex(space);
     let p = pending(h, member);
     if !p.iter().any(|(s, ..)| *s == sp) {
@@ -192,18 +236,22 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: 
             keep.push((s, from, below, at));
             continue;
         }
+        // (One replaced by its asker's newer ask: gone — the newest stands for it. Each inbox item is opened once, so it is
+        // never kept again.)
         if (below, at) < newest(&from) {
             if listed(&from) {
                 set_done(h, member, craftworks_rules::history::done_key(&ask_of(&s, &from, below, at)));
-            } else {
-                keep.push((s, from, below, at));
             }
             continue;
         }
         let a = ask_of(&s, &from, below, at);
-        // (Not on the list now: left pending, judged again each round — never answered while it is not; dropped, the
-        // inbox read next would keep it again and begin the round again, every time.)
+        // (Not on the list now: left pending, judged again each round — never answered while it is not.)
         if !listed(&from) {
+            keep.push((s, from, below, at));
+            continue;
+        }
+        // (THE CAP: past it, carried to the next wake-up — never dropped.)
+        if io.len() >= limit {
             keep.push((s, from, below, at));
             continue;
         }

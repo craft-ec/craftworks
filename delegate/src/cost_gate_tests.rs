@@ -12,11 +12,19 @@ use crate::node;
 use craftworks_identity::Answer;
 use std::collections::{BTreeMap, HashSet};
 
-/// The host, every write COUNTED by its key.
+/// The host, every write COUNTED by its key — and each RUN's CHARGED writes as the node makes them (`lib.rs` `flush`:
+/// each key written in a run kept ONCE at its end, and not at all if it holds what the store held): a run is one call
+/// freenet makes (`node::*`), ended by `end_run`.
 #[derive(Default)]
 struct Counting {
     m: Secrets,
     writes: Vec<Vec<u8>>,
+    /// This run's keys written, each with what the store held before it.
+    run: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    /// Each ended run's charged writes.
+    runs: Vec<usize>,
+    /// Every charged write's key, in order.
+    charged: Vec<Vec<u8>>,
 }
 impl Host for Counting {
     fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
@@ -24,7 +32,21 @@ impl Host for Counting {
     }
     fn set_secret(&mut self, key: &[u8], value: &[u8]) -> bool {
         self.writes.push(key.to_vec());
+        if !self.run.contains_key(key) {
+            let old = self.m.get_secret(key);
+            self.run.insert(key.to_vec(), old);
+        }
         self.m.set_secret(key, value)
+    }
+}
+impl Counting {
+    /// A run ended: its charged writes (each key once, an unchanged one not at all).
+    fn end_run(&mut self) -> usize {
+        let run = std::mem::take(&mut self.run);
+        let kept: Vec<Vec<u8>> = run.into_iter().filter(|(k, old)| self.m.get_secret(k) != *old).map(|(k, _)| k).collect();
+        self.runs.push(kept.len());
+        self.charged.extend(kept);
+        self.runs[self.runs.len() - 1]
     }
 }
 /// A key's NAME: its text up to where the ids begin.
@@ -92,6 +114,8 @@ struct Gate {
     not_there: Vec<[u8; 32]>,
     /// Reads the PAGE made for the delegate (`first_reads`): the page's own, parking nothing.
     page_read: usize,
+    /// (THE NEGATIVE CONTROL of the burst gate: the inbox read on every one of its notifications — the rule before 11-26.)
+    inbox_on_notify: bool,
 }
 
 fn space_id(i: usize, k: usize) -> [u8; 32] {
@@ -183,7 +207,7 @@ impl Gate {
         identity::upkeep_stir(&mut h, &[7; 32]);
         identity::upkeep_set_clock(&mut h, NOW / 1000);
         let seen = net.st.clone();
-        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0 }
+        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -209,13 +233,21 @@ impl Gate {
                 Reply::Put { id, ok } => out.extend(node::put(&mut self.h, id, ok).1),
                 Reply::Updated { id, ok } => out.extend(node::updated(&mut self.h, id, ok).1),
             }
+            self.h.end_run();
         }
     }
     /// What changed on the network since: NOTIFIED (freenet's push — a subscribed contract only).
     fn notify(&mut self) {
         let changed: Vec<([u8; 32], Vec<u8>)> = self.net.st.iter().filter(|(id, st)| self.subs.contains(*id) && self.seen.get(*id) != Some(*st)).map(|(id, st)| (*id, st.clone())).collect();
         for (id, st) in changed {
-            let (_, out) = node::notified(&mut self.h, id, &st);
+            let (_, out) = if self.inbox_on_notify && identity::upkeep_inbox(&self.h) == Some(id) {
+                crate::door::notified(&mut self.h, &id, &st);
+                let io = node::answered(&mut self.h, id, Some(st.clone()));
+                ((), node::pump(&mut self.h, io))
+            } else {
+                ((), node::notified(&mut self.h, id, &st).1)
+            };
+            self.h.end_run();
             self.drive(out);
         }
         self.seen = self.net.st.clone();
@@ -226,6 +258,7 @@ impl Gate {
         self.h.m.set_secret(identity::UPKEEP_WAKEUPS, &(w - 1).to_le_bytes());
         identity::upkeep_set_clock(&mut self.h.m, NOW / 1000 + 60 * w);
         let (_, out) = node::wakeup(&mut self.h);
+        self.h.end_run();
         self.drive(out);
         self.seen = self.net.st.clone();
     }
@@ -546,3 +579,142 @@ fn cost_gate_a_new_builds_first_wake_ups_with_the_page_open_park_on_nothing() {
     eprintln!("NEGATIVE CONTROL (page gone, one more listed never-made table): the delegate's GETs answered NOT THERE = {control}");
     assert_eq!(control, 1, "page gone: the delegate reads the new listing's absent table itself, once");
 }
+/// THE DUTY BUDGET's REFILL in charged writes a minute (FOUNDATION §3 R7: freenet 0.2.146 refills a delegate 10 ms a
+/// second — 600 ms a minute — and a secret write costs ~6–12 ms; at 10 ms each, 60).
+const REFILL_WRITES: usize = 60;
+/// What a wake-up that answers a burst may charge, whatever the burst — its inbox read, its answers (at most
+/// `history_round::ANSWERS_A_WAKEUP`, each a PUT through the door: ~5 writes), one round for a new asker not on the
+/// list: under the refill.
+const BURST_WAKEUP_WRITES: usize = REFILL_WRITES;
+
+/// One burst's measure, minute by minute (a minute: the notifications that came in it, then its wake-up and every
+/// answer that drove).
+#[derive(Debug)]
+struct Burst {
+    /// Each notification run's charged writes.
+    notified: Vec<usize>,
+    /// Each minute's notification runs' charged writes, together.
+    notified_minute: Vec<usize>,
+    /// Each minute's wake-up's charged writes (the wake-up run and every run it drove).
+    woke: Vec<usize>,
+    /// Inbox items opened, in all.
+    opened: usize,
+    /// Asks sent, in all.
+    asked: usize,
+    /// The wake-up by which every listed asker had its first answer.
+    all_answered: Option<usize>,
+    /// The asks pending at the end: `(asker, bound, at)`.
+    left: Vec<(String, u64, u64)>,
+    /// The first minute's charged writes, by key.
+    first: BTreeMap<String, usize>,
+}
+
+/// A BURST OF HISTORY ASKS (11-25, fx, k68-erase: A's node read 9 asks at once — newcomer C's, a removed member's, each
+/// re-asked with a new `at` on the asker's backoff — then freenet skipped its wake-ups, the budget spent, and C's ask
+/// was never answered). `listed` askers on the space's list and D, who is not; `asks` asks in ONE minute, ONE INBOX
+/// CHANGE EACH (each a notification), the askers in turn; then 6 minutes in which every asker asks again (none sees an
+/// answer: the worst case of the asker's backoff), and 2 quiet ones.
+fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
+    let mut g = Gate::new(10);
+    g.inbox_on_notify = inbox_on_notify;
+    let askers: Vec<Person> = (0..listed).map(|i| person(0x60 + i as u8)).collect();
+    let d = person(0x7D);
+    let sp = g.accts[0].spaces[0].id;
+    // THE LISTED ASKERS ADDED to account 0's first space, each one's card (its inbox key) published and its inbox made
+    // by it.
+    g.event(|g| {
+        for (i, c) in askers.iter().enumerate() {
+            c.publish(&mut g.net, &[]);
+            let to = identity::inbox_address(&c.did);
+            g.net.st.insert(id(BAG, &to), craftworks_bag_contract::encode(&to, &[]));
+            let did = c.id();
+            g.accts[0].spaces[0].acts.put(&format!("add{i}"), &json!({ "act": "added", "did": did, "at": 2 + i }).to_string());
+        }
+        g.net.seed_tail(&g.accts[0].spaces[0].acts.o);
+    });
+    g.settle();
+    let m0 = g.accts[0].member;
+    let roster = upkeep::roster_kept(&g.h.m, &m0, &sp);
+    assert!(askers.iter().all(|c| roster.contains(&c.id())), "every asker on the space's list as the node keeps it: {roster:?}");
+    let mine = identity::inbox_address(&g.accts[0].p.did);
+    let inbox = upkeep::id_of(&contract_keys::code_hash(BAG), &mine);
+    let owner_data = g.accts[0].p.data;
+    let mut at = 0u64;
+    let mut ask = |g: &mut Gate, p: &Person| {
+        at += 1;
+        let v = json!({ "kind": "history-ask", "space": hex(&sp), "from": p.id(), "below": 5, "at": at }).to_string();
+        let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&owner_data), v.as_bytes(), blake3::derive_key("ask", &at.to_le_bytes())));
+        let mut items = craftworks_bag_contract::read(&mine, &g.net.st[&inbox]).unwrap_or_default();
+        items.push(item);
+        g.net.st.insert(inbox, craftworks_bag_contract::encode(&mine, &items));
+        let r0 = g.h.runs.len();
+        g.notify();
+        g.h.runs[r0..].to_vec()
+    };
+    let answered = |g: &Gate| askers.iter().all(|c| !g.net.bag_items(identity::inbox_address(&c.did)).is_empty());
+    let opened = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("inbox item")).count();
+    let o0 = opened(&g);
+    let mut b = Burst { notified: Vec::new(), notified_minute: Vec::new(), woke: Vec::new(), opened: 0, asked: 0, all_answered: None, left: Vec::new(), first: BTreeMap::new() };
+    let everyone: Vec<&Person> = askers.iter().chain([&d]).collect();
+    for minute in 0..9 {
+        let c0 = g.h.charged.len();
+        let n = match minute {
+            0 => asks,
+            1..=6 => everyone.len(),
+            _ => 0,
+        };
+        b.notified_minute.push(0);
+        for i in 0..n {
+            let runs = ask(&mut g, everyone[i % everyone.len()]);
+            *b.notified_minute.last_mut().unwrap() += runs.iter().sum::<usize>();
+            b.notified.extend(runs);
+            b.asked += 1;
+        }
+        let r0 = g.h.runs.len();
+        g.wake();
+        b.woke.push(g.h.runs[r0..].iter().sum());
+        if minute == 0 {
+            b.first = by_name(&g.h.charged[c0..]);
+        }
+        if b.all_answered.is_none() && answered(&g) {
+            b.all_answered = Some(minute + 1);
+        }
+    }
+    b.opened = opened(&g) - o0;
+    assert!(identity::upkeep_trace_lines(&g.h.m).len() < identity::TRACE_CAP, "the trace never wrapped (the opened count is whole)");
+    let pending: Vec<(String, String, u64, u64)> = g.h.m.get_secret(&[b"identity_history/pending2/".as_slice(), &m0[..]].concat()).and_then(|v| bincode::deserialize(&v).ok()).unwrap_or_default();
+    b.left = pending.into_iter().map(|(_, f, below, at)| (f, below, at)).collect();
+    b
+}
+
+/// THE GATE ON A BURST OF HISTORY ASKS: whatever arrives at once — 9 or 30 asks, 6 listed askers (more than a
+/// wake-up answers) and one not listed, every one asking again each minute — a notification costs one write (the
+/// door's copy), a wake-up a bound that does not grow with the burst, every minute after the burst stays under the
+/// budget's refill and so does the whole run on average; each inbox item is opened once; every listed asker is
+/// answered by the 2nd wake-up, and at the end only the unlisted asker's ask is pending — once. NEGATIVE CONTROL: the
+/// inbox read on every notification (the rule before) — the gate fires.
+#[test]
+fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
+    let mut woke_first = Vec::new();
+    for n in [9, 30] {
+        let b = history_burst(n, 6, false);
+        let minutes: Vec<usize> = b.woke.clone();
+        eprintln!("HISTORY BURST of {n} (6 listed askers + 1 not): notification runs' charged writes {:?} (sum {}); wake-ups' {:?}; opened {} of {} asks; every listed asker answered by wake-up {:?}; left {:?}\n  the burst's minute by key: {:?}", b.notified, b.notified.iter().sum::<usize>(), minutes, b.opened, b.asked, b.all_answered, b.left, b.first);
+        assert!(b.notified.iter().all(|w| *w <= 1), "{n} asks: a notification charged more than the door's copy: {:?}", b.notified);
+        assert!(b.woke.iter().all(|w| *w <= BURST_WAKEUP_WRITES), "{n} asks: a wake-up charged past {BURST_WAKEUP_WRITES}: {:?}", b.woke);
+        let per_minute: Vec<usize> = (1..b.woke.len()).map(|i| b.woke[i] + b.notified_minute[i]).collect();
+        assert!(per_minute.iter().all(|w| *w <= REFILL_WRITES), "{n} asks: a minute after the burst past the refill ({REFILL_WRITES}): {per_minute:?}");
+        let all = b.notified.iter().sum::<usize>() + b.woke.iter().sum::<usize>();
+        assert!(all <= REFILL_WRITES * b.woke.len(), "{n} asks: {all} charged writes over {} minutes — past the refill on average", b.woke.len());
+        assert_eq!(b.opened, b.asked, "{n} asks: each inbox item opened once");
+        assert!(b.all_answered.is_some_and(|w| w <= 2), "{n} asks: a listed asker not answered by the 2nd wake-up: {:?}", b.all_answered);
+        assert!(b.left.len() == 1 && b.left[0].0 == person(0x7D).id(), "{n} asks: only D's ask left pending, once: {:?}", b.left);
+        woke_first.push(b.woke[0]);
+    }
+    assert!(woke_first[1] <= woke_first[0] + 2, "the burst's wake-up grows with the burst: {woke_first:?}");
+    // NEGATIVE CONTROL: the inbox read on every notification — each charges its read, its trace, its pending list.
+    let b = history_burst(9, 6, true);
+    eprintln!("CONTROL (inbox read on every notification): notification runs' charged writes {:?}", b.notified);
+    assert!(b.notified.iter().any(|w| *w > 1), "control: reading the inbox on every notification must fire the gate: {:?}", b.notified);
+}
+

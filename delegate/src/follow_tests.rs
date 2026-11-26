@@ -603,7 +603,7 @@ fn the_node_answers_a_members_history_ask_once_per_ask() {
     let keys = vec![(c.id(), identity::inbox_public(&c.data)), (d.id(), identity::inbox_public(&d.data))];
     let listed = |x: &str| x == c.id();
     let to = identity::inbox_address(&c.did);
-    let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW);
+    let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW, crate::history_round::ANSWERS_A_WAKEUP);
     assert_eq!(io.len(), 1, "C answered, D not: {io:?}");
     let Io::Put { code: upkeep::Code::Bag, params, state: put } = &io[0] else { panic!("a PUT into C's inbox: {:?}", io[0]) };
     assert_eq!(params.as_slice(), to.as_slice(), "into C's inbox");
@@ -614,14 +614,14 @@ fn the_node_answers_a_members_history_ask_once_per_ask() {
     assert_eq!(v["from"], w.owner.id());
     assert_eq!(v["epochs"], json!([[0, hex(&S0)]]), "every epoch held");
     assert!(identity::open_with(&identity::inbox_seed(&d.data), craftworks_bag_contract::payload(&items[0])).is_none(), "not D's to read");
-    assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW).is_empty(), "never again");
+    assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW, crate::history_round::ANSWERS_A_WAKEUP).is_empty(), "never again");
     assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state).is_empty(), "answered: not kept again");
     // A RE-ASK (C not answered as it sees it: a new `at`) — answered again.
     let again = craftworks_bag_contract::encode(&mine, &[ask(&c, 5, 2)]);
     assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &again).is_empty(), "the re-ask kept");
-    let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW);
+    let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW, crate::history_round::ANSWERS_A_WAKEUP);
     assert!(matches!(io.as_slice(), [Io::Put { params, .. }] if params.as_slice() == to.as_slice()), "the re-ask answered again: {io:?}");
-    assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW).is_empty(), "the re-ask answered once");
+    assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW, crate::history_round::ANSWERS_A_WAKEUP).is_empty(), "the re-ask answered once");
 }
 
 /// A HISTORY ANSWER TO THIS ACCOUNT kept by its node (FOUNDATION (f), R7 — k68 live: the answer sat in the inbox, the
