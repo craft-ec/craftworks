@@ -331,6 +331,50 @@ fn the_node_marks_nothing_from_a_tree_its_merge_left_short() {
     assert_eq!(identity::account_writing_epoch(&w.h, &w.member), None, "a merge left short: nothing marked");
 }
 
+/// The account's channel as a fresh page's first step leaves it: its devices' signed leaves, NO operation yet (or a
+/// node's stale copy of it) — what the round read 11-28 on the upgrade gate (0 operation(s), 1 current, 1 leaf).
+fn channel_with_no_operation(w: &mut World) {
+    let data_key = SigningKey::from_bytes(&w.data);
+    let name = account_round::channel_name(&w.did);
+    let mut o = data::Open::new(TAIL, &data_key.verifying_key().to_bytes(), &name);
+    o.set_table_key(identity::table_key(&w.data, &name, 0));
+    let (l, s) = w.a.signed_leaf();
+    let rows = vec![(format!("d/{}", hex(&w.a.id.0.to_bytes())).into_bytes(), serde_json::json!({ "leaf": hex(&l), "sig": hex(&s) }).to_string().into_bytes())];
+    let (seq, hh) = o.prepare_rows(&rows).unwrap();
+    let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+    o.commit(data_key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+    w.net.st.insert(o.id_bytes(), o.state());
+}
+
+/// AN EMPTY READ JUDGES NOTHING (FOUNDATION "ONE RULE MOVES IT", `Group::mark`): the round reads the account's channel
+/// with no operation (this device listed, its leaf there) — the tree it rebuilds places nobody, this device neither —
+/// and the writing mark the page set STAYS (11-28, upgrade gate on v459: the round cleared it, the page's next space
+/// save was refused). Its trace names what it read: the channel, its seq. CONTROL: the same empty read with THIS device
+/// put out by the list (only B current) — cleared.
+#[test]
+fn an_empty_read_of_the_accounts_channel_leaves_the_writing_mark() {
+    let mut w = world(true);
+    run(&mut w);
+    let marked = identity::account_writing_epoch(&w.h, &w.member);
+    assert!(marked.is_some(), "a whole tree: marked");
+    channel_with_no_operation(&mut w);
+    run(&mut w);
+    assert_eq!(identity::account_writing_epoch(&w.h, &w.member), marked, "an empty read: the mark left as it was");
+    let trace = identity::upkeep_trace_lines(&w.h);
+    assert!(trace.iter().any(|l| l.contains("0 operation(s)") && l.contains(" seq 1,")), "the trace names the channel's seq: {:?}", trace.iter().rev().take(6).collect::<Vec<_>>());
+    assert!(trace.iter().any(|l| l.contains("mark left [account]")), "and why the mark was left");
+    // CONTROL: this device put out (the list names B alone).
+    let mut c = world(true);
+    run(&mut c);
+    assert!(identity::account_writing_epoch(&c.h, &c.member).is_some());
+    let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
+    let dev = devices_id(&c);
+    c.net.st.insert(dev, craftworks_devices_contract::encode(&[identity::credential(&c.did, &[0xB1; 32], &c.b.id.0.to_bytes(), &owner)]));
+    channel_with_no_operation(&mut c);
+    run(&mut c);
+    assert_eq!(identity::account_writing_epoch(&c.h, &c.member), None, "control: this device put out — cleared");
+}
+
 /// CONTROL: B NOT CURRENT (no credential) — its leaf in the channel, but it is not added.
 #[test]
 fn the_node_does_not_add_a_device_that_is_not_current() {

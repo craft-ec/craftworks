@@ -813,9 +813,15 @@ export async function start(ctx) {
         const tree = t.sealing.sp ? members.group(t.sealing.sp) : t.sealing.space ? null : await members.account();
         // (The group's queue let finish first — a space just made is making its tree — within WAIT.ask: a write from
         // INSIDE that queue waits that long, then is refused, never on itself for ever.)
-        if (tree) (await within(tree.idle(), WAIT.ask, null), await within(tree.readyToWrite(), WAIT.answer, null));
+        // (Refused, it NAMES THE CASE — what the tree said (`readyToWrite`'s `why`), or that it did not answer in time —
+        // never "someone put out" of a tree that places nobody out: 11-28, the upgrade gate's fresh account.)
+        let ready = tree ? undefined : { why: "no tree to write with here" };
+        if (tree) (await within(tree.idle(), WAIT.ask, null), (ready = await within(tree.readyToWrite(), WAIT.answer, undefined)));
         await sealNewest(idHex);
-        if (t.sealing.epoch === -1) throw new Fault("not-yet", `${app}: not saved, no generation to write with`, { message: `${app}: not saved — this space's keys are being brought in step (someone put out is still in its tree); try again in a moment`, d: { app } });
+        if (t.sealing.epoch === -1) {
+          const why = ready === undefined ? "its keys did not answer in time" : (ready?.why ?? "the generation it named is not held by this device's identity");
+          throw new Fault("not-yet", `${app}: not saved, no generation to write with (${why})`, { message: `${app}: not saved — its keys are not ready to write with (${why}); try again in a moment`, d: { app } });
+        }
       }
       // A LISTING NAMES WHAT IS THERE: everything OTHERS read by — its writer's catalog, the space's writers list, its
       // open list, a person's card — names it only AFTER it is made (`afterCreate`): a listed contract is one that is

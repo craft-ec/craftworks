@@ -35,12 +35,24 @@ pub(crate) fn keep_generations<H: Host>(h: &mut H, member: &[u8; 32], space: Opt
     // (Judged with a check — given only for a tree its merge left WHOLE, nothing waiting: a tree stopped short of
     // operations is never marked from, 10-28 review — a clean tree's current generation; or, not clean, the mark
     // CLEARED: nothing written with a generation one put out holds.)
+    // (ONE RULE, `Group::mark`: only a tree that judges and finds one the list puts out CLEARS it; a tree that does not
+    // place this device while the list lists it — an empty or short read — judges nothing and LEAVES it. 11-28: an empty
+    // read of the account's channel cleared the mark a fresh page had just set, and its first space save was refused.)
     if let Some(c) = check {
-        let why = g.writable_why(c);
-        if let (Some(sp), Err(e)) = (space, &why) {
-            identity::upkeep_trace(h, &[format!("not marked clean [{}]: {e}", sp[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
-        }
-        let w = why.ok();
+        let w = match g.mark(c) {
+            craftworks_groups::Mark::Write(n, k) => Some((n, k)),
+            craftworks_groups::Mark::Leave(why) => {
+                let at = space.map(|sp| sp[..6].iter().map(|b| format!("{b:02x}")).collect::<String>()).unwrap_or_else(|| "account".into());
+                identity::upkeep_trace(h, &[format!("mark left [{at}]: {why}")]);
+                return;
+            }
+            craftworks_groups::Mark::Clear(why) => {
+                if let Some(sp) = space {
+                    identity::upkeep_trace(h, &[format!("not marked clean [{}]: {why}", sp[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
+                }
+                None
+            }
+        };
         identity::write_epoch(h, member, space, w.map(|(n, _)| n));
         // (A space's: WHICH ACCOUNTS the clean tree placed at that mark — the re-key's gate, `clean_at`.)
         if let (Some(sp), Some((n, _))) = (space, w) {
@@ -311,6 +323,10 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
         }
     };
     let text = |k: &[u8]| String::from_utf8(k.to_vec()).ok();
+    // (WHAT IT READ, named in its trace: the channel's contract, the state's step, how long the round has been out —
+    // 11-28: a round that rebuilt an empty tree 2 s after the page's writes said neither, so a stale read could not be
+    // told from another contract.)
+    let read_of = format!("channel {} seq {}, round begun {} ms before", identity::hex(&ch_id[..4]), o.seq(), identity::upkeep_now_ms(h).saturating_sub(r.started_ms));
 
     // 2. THE TREE through the account's check.
     let current = craftworks_account::device_members(&did, &log, &creds);
@@ -414,7 +430,7 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     }
     // 4. PLACED: the reconcile, the heads, the escrows. (Not placed here: SAID — what the node did is never silent.)
     if !g.placed() {
-        let why = format!("not placed in the tree it rebuilt ({} operation(s), {} member(s), {} current, {} leaf/leaves): nothing it can add", ops.len(), g.members().len(), current.len(), leaves.len());
+        let why = format!("not placed in the tree it rebuilt ({} operation(s), {} member(s), {} current, {} leaf/leaves; {read_of}): nothing it can add", ops.len(), g.members().len(), current.len(), leaves.len());
         crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
     }
     let mut said = String::new();
@@ -469,6 +485,6 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     }
     let step = o.prepare_rows(&out_rows).ok_or("the account's channel would not take the rows")?;
     let io = crate::write::signed_with(h, &member, &mut o, step, identity::upkeep_sign_channel)?;
-    crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("{} row(s) written to the channel ({said})", out_rows.len()));
+    crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("{} row(s) written to the channel ({said}; {read_of})", out_rows.len()));
     Ok((vec![io], Vec::new(), None))
 }

@@ -623,6 +623,11 @@ impl Open {
         Ok(if keys.is_empty() { Step::Need(fetch) } else { Step::Keys(keys.into_iter().collect()) })
     }
 
+    /// The step (seq) of the state this table holds — what a trace names as the state it read.
+    pub fn seq(&self) -> u64 {
+        self.writer.seq()
+    }
+
     /// Pending rows in the tail (its own rows are not ones).
     pub fn pending_rows(&self) -> usize {
         self.writer.body().entries.keys().filter(|k| k.first() != Some(&0)).count()

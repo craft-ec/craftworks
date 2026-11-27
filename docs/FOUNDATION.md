@@ -984,7 +984,17 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    recorded at every add offered, held ones too, and saved BESIDE the tree — the tree's own save stays what every build
    reads; the node: the members a card named before, kept): it is still judged, and taken out by its account's act.
    MARKED ONLY FROM A WHOLE MERGE (nothing waiting) and a list read whole: a tree stopped short, or a list read short,
-   leaves the mark as it is (page and node alike). A write from inside a group's own queue never waits on that queue
+   leaves the mark as it is (page and node alike). ONE RULE MOVES IT (`Group::mark`, page and node): a clean tree's
+   current generation WRITES it; only a tree that judges and finds the list puts out someone it reaches — a member it
+   places, this device itself, or a generation one put out held (no current root: a removal before its key change,
+   concurrent heads) — CLEARS it; a tree that does NOT PLACE THIS DEVICE while the list lists it (an empty or short read
+   of the channel) judges nothing and LEAVES it (11-28, upgrade gate on v459: a fresh account's node round read its
+   channel with no operation yet — its trace now names the channel, its seq and the round's age — built an empty tree
+   and cleared the mark the page had set 7 s before; the page's own copy of the mark still named the generation, so
+   its first space save found none and was refused "someone put out is still in its tree", nobody being out). The mark
+   has ONE OWNER, the identity: the page's write path (`generationToWrite`) sends it from the tree every time, never
+   trusting what it sent before (what it last judged only spares an idle reconcile the same send); a write refused for
+   no generation names its case (what the tree said, or no answer in time). A write from inside a group's own queue never waits on that queue
    (`readyToWrite` answers at once: refused for now). The node's new SALT is sealed only once its tree was found clean at
    the generation written with, placing no account off the list now (`clean_at`) — the page's gate too. Left by design:
    a sealer acts on a kick once it has READ it — between the act reaching it and its reconcile, it seals as before.

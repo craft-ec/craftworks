@@ -349,6 +349,17 @@ pub enum Merged {
 }
 
 /// ONE GROUP: the BeeKEM tree as this account's device holds it.
+/// The writing mark as a tree judges it (`Group::mark`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mark {
+    /// Set to this generation (a clean tree's current one).
+    Write(u64, [u8; 32]),
+    /// Cleared: nothing written until a clean tree names one.
+    Clear(String),
+    /// Left as it is: this tree judges nothing.
+    Leave(String),
+}
+
 pub struct Group {
     cgka: Cgka,
     account: Account,
@@ -544,6 +555,32 @@ impl Group {
     /// clean generation meanwhile. Every other generation reached is for READING only.
     pub fn writable(&mut self, check: &impl Check) -> Option<(u64, [u8; 32])> {
         self.writable_why(check).ok()
+    }
+    /// WHAT THIS TREE SAYS OF THE WRITING MARK (page and node, one rule — FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE
+    /// WHO SEALS"): `Write` a clean tree's current generation; `Clear` only from a tree that JUDGES and finds the list
+    /// puts out someone it reaches — a member it places (or this device itself), or a generation one put out held (no
+    /// current root: a removal not yet followed by its key change, or concurrent heads); `Leave` from a tree that judges
+    /// NOTHING — a check that cannot judge (no current device), or a tree that does not place this device while the list
+    /// still lists it: an empty or short read (11-28, upgrade gate on v459: the node's account round read the account's
+    /// channel with no operation yet, built an empty tree and CLEARED the mark the page had just set; the page's next
+    /// space save found no generation to write with and was refused).
+    pub fn mark(&mut self, check: &impl Check) -> Mark {
+        if !check.whole() {
+            return Mark::Leave("the check judges nothing (no current device)".into());
+        }
+        if !self.placed() {
+            let me = self.account.id.0.to_bytes();
+            let n = self.members().len();
+            return if self.in_now(check, &me) {
+                Mark::Leave(format!("the tree does not place this device ({n} member(s)), which the list still lists: a short read judges nothing"))
+            } else {
+                Mark::Clear(format!("this device is not placed and the list puts it out ({n} member(s))"))
+            };
+        }
+        match self.writable_why(check) {
+            Ok((n, k)) => Mark::Write(n, k),
+            Err(why) => Mark::Clear(why),
+        }
     }
     /// `writable`, or WHY NOT (the node's trace says it — 10-29: a re-key held on a mark never written, cause unread).
     pub fn writable_why(&mut self, check: &impl Check) -> Result<(u64, [u8; 32]), String> {
@@ -1319,6 +1356,17 @@ mod page {
                 Some((n, k)) => [JsValue::from(n.to_string()), js_sys::Uint8Array::from(&k[..]).into()].into_iter().collect::<js_sys::Array>().into(),
                 None => JsValue::NULL,
             }
+        }
+        /// THE WRITING MARK as this tree judges it (`Group::mark`, the node's one rule): `{ write: [number, secret] }`,
+        /// `{ clear: why }` or `{ leave: why }` — a tree that judges nothing leaves the mark as it is.
+        pub fn mark(&mut self, list: &BeeList) -> Result<JsValue, JsValue> {
+            let out = js_sys::Object::new();
+            match self.0.mark(&list.0) {
+                Mark::Write(n, k) => js_sys::Reflect::set(&out, &"write".into(), &[JsValue::from(n.to_string()), js_sys::Uint8Array::from(&k[..]).into()].into_iter().collect::<js_sys::Array>())?,
+                Mark::Clear(why) => js_sys::Reflect::set(&out, &"clear".into(), &JsValue::from(why))?,
+                Mark::Leave(why) => js_sys::Reflect::set(&out, &"leave".into(), &JsValue::from(why))?,
+            };
+            Ok(out.into())
         }
         /// EVERY GENERATION reached: `[[number (decimal string), secret]…]`.
         pub fn generations(&mut self) -> js_sys::Array {

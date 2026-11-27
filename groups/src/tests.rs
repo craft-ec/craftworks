@@ -1545,3 +1545,39 @@ fn a_member_put_out_writes_no_key_operation_and_its_removal_is_one_key_change() 
     assert!(!gc.put_out(&cards, &listed, &outs), "control: C is not put out");
     assert!(!gc.reconcile(&cards, &listed, &BTreeMap::new(), &outs, [3; 32]).out);
 }
+
+/// THE WRITING MARK, ONE RULE (`Group::mark`, page and node — FOUNDATION "ONE RULE MOVES IT"): an EMPTY tree (an empty
+/// or short read: this device listed, not placed) judges nothing — `Leave`; so does a check that cannot judge. CONTROLS:
+/// a clean tree `Write`s its current generation; one placing a member the list puts out `Clear`s; a removal before its
+/// key change (rootless: the last generation the removed one held) `Clear`s; this device put out, not placed, `Clear`s.
+#[test]
+fn the_writing_mark_moves_only_from_a_tree_that_judges() {
+    let mut rng = StdRng::seed_from_u64(31);
+    let (a, b) = (account(0x61), account(0x62));
+    // AN EMPTY READ: the account's tree rebuilt from a channel with no operation — this device current.
+    let chk = AccountCheck { current: vec![id(&a)], ever: vec![], writers: vec![], leaves: lv(&[&a]) };
+    let mut empty = Group::empty(&SPACE, a.clone());
+    assert!(matches!(empty.mark(&chk), Mark::Leave(_)), "an empty read judges nothing: {:?}", empty.mark(&chk));
+    // (The same tree's `writable_why` is an Err — which the node took for "not clean" and cleared the mark on.)
+    assert!(empty.writable_why(&chk).is_err());
+    let none = AccountCheck { current: vec![], ever: vec![], writers: vec![], leaves: lv(&[&a]) };
+    assert!(matches!(empty.mark(&none), Mark::Leave(_)), "no current device: judges nothing");
+    // CONTROL: this device put out (the list names B alone), not placed — cleared.
+    let out = AccountCheck { current: vec![id(&b)], ever: vec![], writers: vec![], leaves: lv(&[&a, &b]) };
+    assert!(matches!(empty.mark(&out), Mark::Clear(_)), "this device put out: cleared");
+    // CONTROL: clean — written with.
+    let mut l = list(&[(&a, "did:a"), (&b, "did:b")]);
+    l.act([6; 32], (false, id(&b)));
+    let (mut ga, _) = Group::create(&SPACE, a.clone()).unwrap();
+    ga.add_member(&id(&b), &b.leaf_key(), &act_in(&b)).unwrap().unwrap();
+    ga.rotate(&mut rng).unwrap();
+    assert!(matches!(ga.mark(&l), Mark::Write(..)), "clean: {:?}", ga.mark(&l));
+    // CONTROL: b put out by the list, still placed — cleared.
+    l.listed.remove("did:b");
+    assert!(matches!(ga.mark(&l), Mark::Clear(_)), "placing one put out: cleared");
+    // CONTROL: its removal made, its key change not yet (rootless) — cleared, never the generation b held.
+    ga.remove_member(&id(&b), &[6; 32]).unwrap().unwrap();
+    assert!(matches!(ga.mark(&l), Mark::Clear(_)), "rootless after a removal: cleared: {:?}", ga.mark(&l));
+    ga.rotate(&mut rng).unwrap();
+    assert!(matches!(ga.mark(&l), Mark::Write(..)), "rooted again: written with");
+}
