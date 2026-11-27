@@ -148,11 +148,14 @@ export async function start(ctx) {
       }
     }
   }
-  // THE PAGE READS FIRST (FOUNDATION §2): while this page is open its delegate sends no FIRST read to the network — a
-  // GET of a contract nobody made parks it 60–75 s and every request of this page queues behind (11-25, the owner's
-  // first login on v459: 4 parks, 15 requests refused). It hands those reads here: each read ONCE through this page's
-  // door (not followed — it is the delegate's read, not this page's: no follow budget spent), and SAID as soon as it is
-  // answered — there, or NOT THERE (the node answered not found). The answer names what it waits on next.
+  // THE PAGE READS FIRST (FOUNDATION §2): while this page is open its delegate sends NO read to the network — a
+  // delegate's GET parks it as long as the operation lasts, found or not, and every request of this page queues behind
+  // (11-25, the owner's first login on v459: 4 parks, 15 requests refused; 11-27 on v460: 4 parks to freenet's 75 s
+  // budget, 3 refused, the page quiet until a reload). It hands those reads here: each read ONCE through this page's
+  // node (the one door for a plain GET, `node.get`: not followed — it is the delegate's read, no follow budget spent),
+  // and SAID as soon as it is answered — WITH ITS STATE as the node sent it (`core.first_read` keeps it), or NOT THERE
+  // (the node answered not found). A read whose wait ran out is not said: it is still waited on, read at the next tick.
+  // The answer names what it waits on next.
   const firstReading = new Set();
   async function firstReads(said = []) {
     const wanted = (await auth.identity.firstReads(said))?.firstReads ?? [];
@@ -161,15 +164,13 @@ export async function start(ctx) {
     for (const id of wanted) {
       if (firstReading.has(id)) continue;
       firstReading.add(id);
-      const read = node.contract(id, "a first read for the node", {
-        follow: false,
-        ms: node.WAIT.answer,
-        frames: () => node.core.frames_follow(node.bytes(id))[1],
+      node.core.first_read(node.bytes(id));
+      const read = node.get(id, "a read for the node", {
         match: x => x.id === id && (x.kind === "got" || x.kind === "get-failed" || String(x.kind).startsWith("tail")),
       });
       ctx.background(
-        "upkeep: a first read for the node",
-        read.then(a => firstReads([[id, a.held || a.kind !== "get-failed"]])).finally(() => firstReading.delete(id)),
+        "upkeep: a read for the node",
+        read.then(a => (a.waited ? null : firstReads([[id, a.kind !== "get-failed"]]))).finally(() => firstReading.delete(id)),
       );
     }
   }

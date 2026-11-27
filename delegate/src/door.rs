@@ -8,8 +8,10 @@
 //! - A contract found NOT THERE is not remembered here, and NOT ASKED AGAIN by the door: what lists it is written only
 //!   once it is made (§2 R5), so its round DECIDES IT ABSENT at once and asks again only when its listing moved
 //!   (`upkeep::absent_of`) — one GET per listing state.
-//! - A FIRST read with a page of this node open is not sent: the PAGE reads it first and says (`page_open`, §2 "THE
-//!   PAGE READS FIRST") — a GET of one nobody made parks this delegate, the page's requests queued behind.
+//! - WITH A PAGE OF THIS NODE OPEN NOTHING IS READ FROM THE NETWORK HERE: every read the door would send is the PAGE's,
+//!   which hands the STATE back (`page_open`, §2 "THE PAGE READS FIRST") — a delegate's GET parks it as long as the
+//!   operation lasts, found or not, the page's requests queued behind. A subscription it needs then is taken at the
+//!   next wake-up with no page open (`woke`).
 //! - A read already asked is not asked twice: its answer reaches every round (R2).
 //! - THE BUDGET: freenet 0.2.146 allows a delegate's unprompted runs 300 network operations a minute, and answers a
 //!   GET it refuses as NOT THERE (`state: None`) — so the door never spends past `BUDGET` a wake-up (a GET and its
@@ -41,10 +43,9 @@ enum S {
     Held,
     /// Content-addressed, not there: the last answer so at wake-up `at` (how many in a row: `Entry::misses`).
     Gone { at: u64 },
-    /// A FIRST READ waiting on the page's word since wake-up `at` (THE PAGE READS FIRST: a page is open).
+    /// A READ waiting on the page's word since wake-up `at` (THE PAGE READS FIRST: a page is open).
     Page { at: u64 },
-    /// A first read let go to the network: the page read it and the node HAS it (no not-found to park on), or no page
-    /// is open any more (nobody's requests wait behind it).
+    /// A read that waited on the page let go to the network: no page is open any more (nobody's requests wait behind it).
     Go,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,6 +66,9 @@ const ASKED: &[u8] = b"door/asked";
 const HELD_BLOCKS: &[u8] = b"door/blocks";
 const SPENT: &[u8] = b"door/spent";
 const GONE: &[u8] = b"door/gone";
+/// Contracts that can change, HELD from the page's word with no subscription: subscribed at the next wake-up with no
+/// page open (`woke`).
+const LATER: &[u8] = b"door/later";
 
 fn key(p: &[u8], id: &[u8; 32]) -> Vec<u8> {
     [p, &id[..]].concat()
@@ -111,15 +115,20 @@ pub fn follows<H: Host>(h: &H, member: &[u8; 32]) -> bool {
     recent.iter().take(FOLLOWED_MAX).any(|(_, m)| m == member)
 }
 
-/// THE PAGE READS FIRST (FOUNDATION §2 "THE PAGE READS FIRST", 11-26). freenet 0.2.146 parks this delegate on its own
-/// GETs, and a GET of a contract nobody made is a 60–75 s not-found — every request of a page queued behind it (8 at
-/// most, the rest refused). A page's reads never park it. So WHILE A PAGE IS OPEN (a member's page handed its mandate
-/// over within `PAGE_AWAY` wake-ups — it does every 30 s) a FIRST read — a contract this door holds no entry for — is
-/// NOT SENT: it waits on the page (`UPKEEP_FIRST_READS`), which reads it through its own door and SAYS (`FirstReads`):
-/// NOT THERE — answered here as the network's "none" would be (its round decides it absent under its listing); THERE —
-/// asked of the network now, which holds it. No page open: asked as before (nobody's requests wait behind it). A
-/// round's every read passes here, so one rule covers them all — a new build's first wake-ups (no decisions yet: its
-/// secrets are its own, 11-25 on the owner's node) and every listing that moves while a page is open.
+/// THE PAGE READS FIRST (FOUNDATION §2 "THE PAGE READS FIRST", 11-26, 11-27). freenet 0.2.146 parks this delegate on
+/// its own GETs and SUBSCRIBEs of what its node's store lacks (`contract.rs`: a local miss parks, at most
+/// `MAX_NETWORK_CONTRACT_OPS_PER_PARK`, 4, out; the park ends with them or at `PARK_WORK_BUDGET`, 75 s) — every request
+/// of a page queued behind it (8 at most, the rest refused). A park lasts as long as its operation, FOUND OR NOT (11-27,
+/// the owner's node on v460: 4 parks to the 75 s budget back to back, 1–2 operations out each, 3 page requests refused,
+/// the page quiet until a reload — its first reads said THERE and then asked of the network). A page's reads never park
+/// it. So WHILE A PAGE IS OPEN (a member's page handed its mandate over within `PAGE_AWAY` wake-ups — it does every
+/// 30 s) NO READ IS SENT: what the door cannot answer from its copies waits on the page (`UPKEEP_FIRST_READS`), which
+/// reads it through its own node and hands its STATE back (`FirstReads`): THERE — held here as if got (`got`); NOT
+/// THERE — answered as the network's "none" (its round decides it absent under its listing). A contract that can change
+/// held so is answered from that copy while a page is open and SUBSCRIBED at the next wake-up with none (`woke`,
+/// `LATER`) — the subscriptions already held are unchanged. No page open: asked as before (nobody's requests wait behind
+/// it). A round's every read passes here, so one rule covers them all — a new build's first wake-ups, a listing that
+/// moves, a block a head names, a held-back write's bag, a round a page's request begins.
 pub const PAGE_AWAY: u64 = 2;
 pub fn page_open<H: Host>(h: &H) -> bool {
     identity::upkeep_members(h).iter().any(|m| identity::upkeep_since_tick(h, m) < PAGE_AWAY)
@@ -136,36 +145,38 @@ fn wait_on_page<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
         put_list(h, identity::UPKEEP_FIRST_READS, &w);
     }
 }
-/// WHAT THE PAGE SAID of the first reads (`identity::upkeep_take_page_said`): the ones THERE as the reads to ask now
-/// (each as it was asked, followed or not); the ones NOT THERE marked asked, for the caller to answer "none"
-/// (`node::got`) — the round's own answer path. A word on a read not waiting (answered meanwhile) moves nothing.
-pub fn page_said<H: Host>(h: &mut H, said: &[([u8; 32], bool)]) -> (Vec<Io>, Vec<[u8; 32]>) {
+/// WHAT THE PAGE SAID of the reads waiting on it (`identity::upkeep_take_page_said`): each marked ASKED and handed back
+/// with its state (or none: not there) for the caller to answer through the rounds' own answer path (`node::got`), as
+/// the network's answer would be — nothing sent. One that can change, held so with no subscription, is subscribed at
+/// the next wake-up with no page open (`LATER`). A word on a read not waiting (answered meanwhile) moves nothing.
+pub fn page_said<H: Host>(h: &mut H, said: Vec<([u8; 32], Option<Vec<u8>>)>) -> Vec<([u8; 32], Option<Vec<u8>>)> {
     let w = identity::upkeep_wakeups(h);
-    let (mut gets, mut none) = (Vec::new(), Vec::new());
+    let mut answers = Vec::new();
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
-    for (id, there) in said {
-        let Some(e) = entry(h, id).filter(|e| matches!(e.s, S::Page { .. })) else { continue };
-        if *there {
-            put_entry(h, id, Some(Entry { s: S::Go, ..e }));
-            gets.push(Io::Get { id: *id, subscribe: e.follows });
-        } else {
-            put_entry(h, id, Some(Entry { s: S::Asked(w), ..e }));
-            if !asked.contains(id) {
-                asked.push(*id);
-            }
-            none.push(*id);
+    let mut later: Vec<[u8; 32]> = list(h, LATER);
+    let ids: Vec<[u8; 32]> = said.iter().map(|(id, _)| *id).collect();
+    for (id, state) in said {
+        let Some(e) = entry(h, &id).filter(|e| matches!(e.s, S::Page { .. })) else { continue };
+        put_entry(h, &id, Some(Entry { s: S::Asked(w), ..e }));
+        if !asked.contains(&id) {
+            asked.push(id);
         }
+        if e.follows && !e.subscribed && state.is_some() && !later.contains(&id) {
+            later.push(id);
+        }
+        answers.push((id, state));
     }
     put_list(h, ASKED, &asked);
+    put_list(h, LATER, &later);
     let mut fr = identity::upkeep_first_reads(h);
     let n = fr.len();
-    fr.retain(|x| !said.iter().any(|(id, _)| id == x));
+    fr.retain(|x| !ids.contains(x));
     if fr.len() != n {
         put_list(h, identity::UPKEEP_FIRST_READS, &fr);
     }
-    (gets, none)
+    answers
 }
-/// No page open any more: the first reads that waited on it, asked of the network (each as it was asked).
+/// No page open any more: the reads that waited on it, asked of the network (each as it was asked).
 fn page_gone<H: Host>(h: &mut H) -> Vec<Io> {
     let fr = identity::upkeep_first_reads(h);
     if fr.is_empty() {
@@ -180,6 +191,17 @@ fn page_gone<H: Host>(h: &mut H) -> Vec<Io> {
         }
     }
     io
+}
+
+/// The contracts held from a page's word with no subscription (`LATER`): their reads with it, the list emptied — those
+/// held, followed and still not subscribed.
+fn subscribe_later<H: Host>(h: &mut H) -> Vec<Io> {
+    let l: Vec<[u8; 32]> = list(h, LATER);
+    if l.is_empty() {
+        return Vec::new();
+    }
+    put_list::<H, [u8; 32]>(h, LATER, &[]);
+    l.into_iter().filter(|id| entry(h, id).is_some_and(|e| e.s == S::Held && e.follows && !e.subscribed)).map(|id| Io::Get { id, subscribe: true }).collect()
 }
 
 /// CONTENT-ADDRESSED ids (tree blocks, file pieces) — never subscribed: said by the round that asks for them, before it
@@ -290,6 +312,11 @@ fn hold_first<H: Host>(h: &mut H, params: Vec<u8>, state: Vec<u8>) -> Option<Io>
     }
     Some(Io::Get { id, subscribe: true })
 }
+/// The bags writes are held back for (each waits on its read), as the cost gate counts them.
+#[cfg(test)]
+pub fn held_back_bags<H: Host>(h: &H) -> Vec<[u8; 32]> {
+    list::<H, PendingPut>(h, PUTS).into_iter().map(|p| p.id).collect()
+}
 /// The PENDING writes, each call: a bag now held — its write sent; not held and its read due — read again (backoff);
 /// past `PUT_TRIES` — let go, said.
 fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
@@ -303,7 +330,7 @@ fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
         let e = entry(h, &x.id);
         if e.is_some_and(|e| e.s == S::Held) {
             out.push(Io::Put { code: crate::upkeep::Code::Bag, params: x.params, state: x.state });
-        } else if e.is_some_and(|e| matches!(e.s, S::Asked(_))) || w < x.next {
+        } else if e.is_some_and(|e| matches!(e.s, S::Asked(_) | S::Page { .. })) || w < x.next {
             keep.push(x);
         } else if x.tries + 1 >= PUT_TRIES {
             identity::upkeep_trace(h, &[format!("door: write into {} let go — the bag never read here ({} reads)", x.id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>(), x.tries + 1)]);
@@ -353,6 +380,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let mut used = spent(h);
     let page = page_open(h);
     let mut first = Vec::new();
+    let mut later: Vec<[u8; 32]> = Vec::new();
     for x in io {
         // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'. WRITTEN
         // HERE, the door's copy of that contract is the old one: read again on the next ask — as the page's door, R6.)
@@ -384,17 +412,25 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
                 here.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
                 continue;
             }
-            // ASKED: its answer is on its way (every round sees it). WAITING ON THE PAGE: its word is.
-            Some(S::Asked(_) | S::Page { .. }) => continue,
-            // A FIRST READ WITH A PAGE OPEN: not sent — the page reads it first (`page_open`).
-            None if page => {
-                put_entry(h, &id, Some(Entry { s: S::Page { at: w }, follows: subscribe, subscribed: false, misses: 0 }));
-                first.push(id);
+            // HELD, NOT SUBSCRIBED, A PAGE OPEN (held from the page's word, or its subscription refused): answered from
+            // its copy — its subscription taken at the next wake-up with no page open (`LATER`), never with one.
+            Some(S::Held) if page => {
+                here.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
+                later.push(id);
                 continue;
             }
+            // ASKED: its answer is on its way (every round sees it). WAITING ON THE PAGE: its word is.
+            Some(S::Asked(_) | S::Page { .. }) => continue,
             // NOT THERE (content-addressed), not due again yet: answered here.
             Some(S::Gone { at }) if !subscribe && w < at + again_after(e.map_or(1, |e| e.misses)) => {
                 here.push(Reply::Got { id, state: None });
+                continue;
+            }
+            // ANY READ WITH A PAGE OPEN — a first, a block a head names, a not-there due again, one let go: NOT SENT —
+            // the page reads it and hands its state back (`page_open`).
+            _ if page => {
+                put_entry(h, &id, Some(Entry { s: S::Page { at: w }, follows: subscribe || e.is_some_and(|e| e.follows), subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses) }));
+                first.push(id);
                 continue;
             }
             _ => {}
@@ -416,6 +452,18 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     put_list(h, WANTED, &wanted);
     put_list(h, ASKED, &asked);
     wait_on_page(h, &first);
+    if !later.is_empty() {
+        let mut l: Vec<[u8; 32]> = list(h, LATER);
+        let n = l.len();
+        for id in later {
+            if !l.contains(&id) {
+                l.push(id);
+            }
+        }
+        if l.len() != n {
+            put_list(h, LATER, &l);
+        }
+    }
     (out, here)
 }
 
@@ -542,13 +590,14 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     put_list(h, ASKED, &asked);
     let wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
     put_list::<H, ([u8; 32], bool)>(h, WANTED, &[]);
-    // (No page open any more: what waited on its word asked of the network — nobody's requests wait behind it.)
-    let gone = if page_open(h) { Vec::new() } else { page_gone(h) };
+    // (No page open any more: what waited on its word asked of the network — nobody's requests wait behind it — and
+    // what its word made held, SUBSCRIBED now: read again with its subscription, as a first read is.)
+    let (gone, later) = if page_open(h) { (Vec::new(), Vec::new()) } else { (page_gone(h), subscribe_later(h)) };
     // ONE ISSUE A CALL: these are handed back as the ROUNDS' asks, NOT issued here — the wake-up's pump (`node::wakeup`)
     // issues them with every other ask, within the budget. Issued here they were marked asked, and the pump's issue then
     // took them for "asked: its answer is on its way" — never sent (11-26, v460: fz's account round and fx's inbox read
     // lost `LOST` wake-ups each, k87-three and k68-erase).
-    let io = wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(gone).collect();
+    let io = wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(gone).chain(later).collect();
     let due = list::<H, [u8; 32]>(h, GONE)
         .into_iter()
         .filter(|id| matches!(entry(h, id), Some(Entry { s: S::Gone { at }, misses, .. }) if w == at + again_after(misses)))
@@ -753,34 +802,47 @@ mod tests {
         assert!(!follows(&h, &m(19)), "dormant past ACTIVE");
     }
 
-    /// THE PAGE READS FIRST: with a page open a first read is not sent — it waits on the page's word; NOT THERE is
-    /// answered as the network's "none" (marked asked, its `got` the round's), THERE is sent now; a read the door
-    /// holds is answered as ever. The page gone (no tick for `PAGE_AWAY` wake-ups): what waited is sent.
+    /// THE PAGE READS FIRST: with a page open NO read is sent — a first read, a block, a not-there due again: each waits
+    /// on the page's word, which carries its STATE (held here as if got, answered through the round's answer path) or
+    /// none (not there: answered as the network's "none"); a read the door holds is answered as ever, one held from the
+    /// page's word with no subscription too — its subscription taken at the first wake-up with no page open. The page
+    /// gone (no tick for `PAGE_AWAY` wake-ups): what still waited is sent.
     #[test]
-    fn with_a_page_open_a_first_read_waits_on_the_page() {
+    fn with_a_page_open_every_read_waits_on_the_page() {
         let mut h = Map::default();
         let m = [0x11; 32];
         wake(&mut h, 5);
         identity::upkeep_set_mandate(&mut h, &m, "did", &[]);
         identity::upkeep_set_tick(&mut h, &m);
         assert!(page_open(&h));
+        content_addressed(&mut h, &[[3; 32]]);
         let (out, here) = issue(&mut h, vec![get(1, true), get(2, true), get(3, false)]);
-        assert!(out.is_empty() && here.is_empty(), "nothing sent with a page open: {out:?}");
+        assert!(out.is_empty() && here.is_empty(), "nothing sent with a page open — a block the round named included: {out:?}");
         assert_eq!(identity::upkeep_first_reads(&h), vec![[1; 32], [2; 32], [3; 32]]);
         assert!(issue(&mut h, vec![get(1, true)]).0.is_empty(), "waiting: not sent, not listed twice");
-        let (gets, none) = page_said(&mut h, &[([1; 32], false), ([2; 32], true), ([9; 32], false)]);
-        assert_eq!((gets, none), (vec![get(2, true)], vec![[1; 32]]), "there: asked now; not there: answered none; a word on nothing waiting moves nothing");
-        assert_eq!(issue(&mut h, vec![get(2, true)]).0, vec![get(2, true)], "the page saw it there: sent");
+        let answers = page_said(&mut h, vec![([1; 32], None), ([2; 32], Some(b"two".to_vec())), ([9; 32], None)]);
+        assert_eq!(answers, vec![([1; 32], None), ([2; 32], Some(b"two".to_vec()))], "each as the network's answer; a word on nothing waiting moves nothing");
         assert!(got(&mut h, &[1; 32], None), "the page's NOT THERE answered as the door's own ask");
+        assert!(got(&mut h, &[2; 32], Some(b"two")), "the page's STATE held as the door's own answer");
+        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![Reply::Got { id: [2; 32], state: Some(b"two".to_vec()) }]), "held from the page's word: answered from its copy, NOT read again with a page open");
         assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
-        // (The page gone: what still waited on it is sent at the wake-up.)
+        // (The page gone: what still waited on it is sent at the wake-up, and what its word made held is SUBSCRIBED.)
         wake(&mut h, 5 + PAGE_AWAY);
         assert!(!page_open(&h));
         let left = woke(&mut h).io;
-        assert_eq!(left, vec![get(3, false)]);
+        assert_eq!(left, vec![get(3, false), get(2, true)], "the block that waited, and the held one's subscription");
         assert!(identity::upkeep_first_reads(&h).is_empty());
-        assert_eq!(issue(&mut h, left).0, vec![get(3, false)], "handed back unissued: the wake-up's one issue SENDS it (11-26: issued twice, it never went out)");
+        assert_eq!(issue(&mut h, left).0, vec![get(3, false), get(2, true)], "handed back unissued: the wake-up's one issue SENDS them (11-26: issued twice, they never went out)");
         assert_eq!(issue(&mut h, vec![get(4, true)]).0, vec![get(4, true)], "no page open: a first read goes out at once");
+        // (A content-addressed read NOT THERE comes due with a page open again: it waits on the page, never sent.)
+        assert!(got(&mut h, &[3; 32], None));
+        identity::upkeep_set_tick(&mut h, &m);
+        assert!(page_open(&h));
+        let due = (5 + PAGE_AWAY..5 + PAGE_AWAY + 3).find(|w| { wake(&mut h, *w); !woke(&mut h).due.is_empty() });
+        assert!(due.is_some(), "its backoff came due");
+        identity::upkeep_set_tick(&mut h, &m);
+        assert!(issue(&mut h, vec![get(3, false)]).0.is_empty(), "due with a page open: waits on the page");
+        assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
     }
 
     /// Writes pass through untouched; an answer the door did not ask is not its own.

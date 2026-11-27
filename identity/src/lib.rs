@@ -375,12 +375,14 @@ pub enum Request {
     DeviceCredKeep { cred: Vec<u8> },
     /// This device's credential kept here (`DeviceCredKeep`), if any. Home only. Answered `DeviceCred`. (Appended LAST.)
     DeviceCred,
-    /// THE PAGE READS FIRST (FOUNDATION §2 "THE PAGE READS FIRST", 11-26): while a page is open on this node the delegate
-    /// sends no FIRST read of a contract to the network — a GET of one nobody made parks it 60–75 s, every page request
-    /// queued behind. `said`: what this page read for it — each id with `true` (the node has it) or `false` (the node
-    /// answered NOT THERE); kept for the delegate (`upkeep_take_page_said`), which goes on with each. Answered
-    /// `FirstReads` with the ids it still waits on the page for. Home only. (Appended LAST.)
-    FirstReads { said: Vec<([u8; 32], bool)> },
+    /// THE PAGE READS FIRST (FOUNDATION §2 "THE PAGE READS FIRST", 11-26, 11-27): while a page is open on this node the
+    /// delegate sends NO network read — a delegate's GET parks it as long as the operation lasts, found or not, every
+    /// page request queued behind. `said`: what this page read for it — each id with ITS STATE as the node answered it
+    /// (`Some`: the bytes, held by the delegate's door as if it had got them) or `None` (the node answered NOT THERE);
+    /// kept for the delegate (`upkeep_take_page_said`), which goes on with each. One state at most a contract's
+    /// (≤ 257 KiB: a tail, a sealed block, a piece). Answered `FirstReads` with the ids it still waits on the page for.
+    /// Home only. (Appended LAST.)
+    FirstReads { said: Vec<([u8; 32], Option<Vec<u8>>)> },
 }
 
 /// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
@@ -616,16 +618,16 @@ pub fn upkeep_take_now<H: Host>(h: &mut H) -> Option<[u8; KEY_LEN]> {
     asked
 }
 /// THE PAGE READS FIRST (`Request::FirstReads`): the first reads the delegate's door waits on the page for (written by
-/// the door: `[id]`), and what the page said of them (`[(id, there)]`, taken once by the delegate after it answers).
+/// the door: `[id]`), and what the page said of them (`[(id, state)]`, taken once by the delegate after it answers).
 pub const UPKEEP_FIRST_READS: &[u8] = b"identity_upkeep/first-reads";
 pub const UPKEEP_PAGE_SAID: &[u8] = b"identity_upkeep/page-said";
 /// The first reads waited on the page for.
 pub fn upkeep_first_reads<H: Host>(h: &H) -> Vec<[u8; 32]> {
     h.get_secret(UPKEEP_FIRST_READS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
-/// What the page said of them since the delegate last took it — and taken.
-pub fn upkeep_take_page_said<H: Host>(h: &mut H) -> Vec<([u8; 32], bool)> {
-    let said: Vec<([u8; 32], bool)> = h.get_secret(UPKEEP_PAGE_SAID).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+/// What the page said of them since the delegate last took it (each with its state, or none: not there) — and taken.
+pub fn upkeep_take_page_said<H: Host>(h: &mut H) -> Vec<([u8; 32], Option<Vec<u8>>)> {
+    let said: Vec<([u8; 32], Option<Vec<u8>>)> = h.get_secret(UPKEEP_PAGE_SAID).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     if !said.is_empty() {
         h.set_secret(UPKEEP_PAGE_SAID, &[]);
     }
@@ -2042,14 +2044,14 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             }
             // (Only what the door waits on is kept: a word on anything else is not this delegate's to take.)
             let wanted = upkeep_first_reads(h);
-            let mut kept: Vec<([u8; 32], bool)> = h.get_secret(UPKEEP_PAGE_SAID).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+            let mut kept: Vec<([u8; 32], Option<Vec<u8>>)> = h.get_secret(UPKEEP_PAGE_SAID).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
             let n = kept.len();
-            for (id, there) in said {
+            for (id, state) in said {
                 if wanted.contains(&id) && !kept.iter().any(|(k, _)| *k == id) {
-                    kept.push((id, there));
+                    kept.push((id, state));
                 }
             }
-            if kept.len() != n && !h.set_secret(UPKEEP_PAGE_SAID, &bincode::serialize(&kept).expect("ids encode")) {
+            if kept.len() != n && !h.set_secret(UPKEEP_PAGE_SAID, &bincode::serialize(&kept).expect("ids and states encode")) {
                 return Refused(Why::NotSaved);
             }
             FirstReads { wanted: wanted.into_iter().filter(|id| !kept.iter().any(|(k, _)| k == id)).collect() }

@@ -166,6 +166,11 @@ pub struct Core {
     /// A block REBUILT, by the contract it was lost at → its cid: what a read puts back (`tail_keep_put`) is named by
     /// that contract (owner 10-07: named so, the put found nothing and was never made — rebuilt blocks never went back).
     rebuilt: std::collections::HashMap<[u8; 32], freenet_prolly::Cid>,
+    /// THE PAGE READS FOR ITS DELEGATE (FOUNDATION §2 "THE PAGE READS FIRST"): the contracts asked for it
+    /// (`first_read`), and the STATE the node answered for each — taken, as it was sent, when the page says it
+    /// (`frames_first_reads`): the delegate's door holds it as if it had got it.
+    first_wanted: std::collections::HashSet<[u8; 32]>,
+    first_got: std::collections::HashMap<[u8; 32], Vec<u8>>,
 }
 
 impl Core {
@@ -185,6 +190,8 @@ impl Core {
             repairs: Default::default(),
             rebuilt: Default::default(),
             assets: Default::default(),
+            first_wanted: Default::default(),
+            first_got: Default::default(),
         }
     }
 
@@ -347,6 +354,23 @@ impl Core {
     /// Mark `id` READ AND NOT THERE (the node found no such contract): the edition steps tell it from not read yet.
     pub fn not_there(&mut self, id: [u8; 32]) {
         self.got.insert(id, Vec::new());
+    }
+
+    /// A READ FOR THE DELEGATE (`first_read`): the state the node answers for `id` is kept as it is sent, until the
+    /// page says it (`first_said`).
+    pub fn first_read(&mut self, id: [u8; 32]) {
+        self.first_wanted.insert(id);
+    }
+    /// What the page says of a read for the delegate: its STATE as the node answered it (`there`), or none (NOT
+    /// THERE). `None` when there is nothing to say — said there, but no state was kept for it (the read is asked again).
+    pub fn first_said(&mut self, id: [u8; 32], there: bool) -> Option<([u8; 32], Option<Vec<u8>>)> {
+        self.first_wanted.remove(&id);
+        let state = self.first_got.remove(&id);
+        match (there, state) {
+            (false, _) => Some((id, None)),
+            (true, Some(st)) => Some((id, Some(st))),
+            (true, None) => None,
+        }
     }
 
     /// The state the node sent for `id`, TAKEN (a file's fragments: read once, never kept here).
@@ -797,6 +821,10 @@ impl Core {
     pub fn take(&mut self, bytes: &[u8]) -> Value {
         match wire::unframe(&mut self.r, bytes) {
             Incoming::Got { id, state } => {
+                // (A read for the delegate: its state kept AS SENT, whatever else takes it here — `first_said`.)
+                if self.first_wanted.contains(&id) {
+                    self.first_got.insert(id, state.clone());
+                }
                 if let Some(v) = self.tail_state(id, &state) {
                     return v;
                 }
@@ -1254,11 +1282,19 @@ mod js {
         pub fn frames_device_cred(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::DeviceCred)
         }
-        /// THE PAGE READS FIRST (FOUNDATION §2): what this page read for its delegate (JSON `[[id hex, there]]`), and
-        /// the ids it still waits on the page for (`firstReads`).
+        /// THE PAGE READS FIRST (FOUNDATION §2): what this page read for its delegate (JSON `[[id hex, there]]`) — each
+        /// with the STATE the node answered (kept since its `first_read`), or none: not there — and the ids it still
+        /// waits on the page for (`firstReads`).
         pub fn frames_first_reads(&mut self, said: &str) -> Result<js_sys::Array, JsValue> {
             let v: Vec<(String, bool)> = serde_json::from_str(said).map_err(|e| err(e.to_string()))?;
-            self.ask(Request::FirstReads { said: v.iter().filter_map(|(s, t)| Some((unhex(s)?.try_into().ok()?, *t))).collect() })
+            let said = v.iter().filter_map(|(s, t)| self.0.first_said(unhex(s)?.try_into().ok()?, *t)).collect();
+            self.ask(Request::FirstReads { said })
+        }
+        /// A READ FOR THE DELEGATE (`id`, 32 bytes): the state the node answers for it kept as sent, for the page to
+        /// hand over (`frames_first_reads`).
+        pub fn first_read(&mut self, id: &[u8]) -> Result<(), JsValue> {
+            self.0.first_read(b32(id)?);
+            Ok(())
         }
         /// `[id, frames]` of a HandoverNames asked of an EARLIER build (K8.7): the account's names seed it keeps, if not the
         /// data seed (a build from before answers nothing it can read: one seed).

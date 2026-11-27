@@ -118,6 +118,25 @@ struct Gate {
     inbox_on_notify: bool,
     /// Every GET that reached the NETWORK, with the wake-up count it went out at.
     sent: Vec<([u8; 32], u64)>,
+    /// What started the calls now being driven (a wake-up, the page's word, a page's request, a push): each network
+    /// read the delegate sends is counted under it (`ops`).
+    origin: &'static str,
+    /// Every network READ the delegate sent (a GET, with its SUBSCRIBE or not): where from, and whether a page of this
+    /// node was open — on a live node each is a park while it is out (freenet 0.2.146 `MAX_NETWORK_CONTRACT_OPS_PER_PARK`).
+    ops: Vec<NetOp>,
+}
+/// One network read the delegate sent.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+struct NetOp {
+    id: [u8; 32],
+    subscribe: bool,
+    wake: u64,
+    origin: &'static str,
+    page_open: bool,
+    /// A bag a write held back waits on (`door::hold_first`).
+    held_back_bag: bool,
+    there: bool,
 }
 
 fn space_id(i: usize, k: usize) -> [u8; 32] {
@@ -209,7 +228,7 @@ impl Gate {
         identity::upkeep_stir(&mut h, &[7; 32]);
         identity::upkeep_set_clock(&mut h, NOW / 1000);
         let seen = net.st.clone();
-        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new() }
+        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new() }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -219,8 +238,9 @@ impl Gate {
             n += 1;
             assert!(n < 20_000, "the calls end");
             let io = out.remove(0);
-            if let Io::Get { id, .. } = &io {
+            if let Io::Get { id, subscribe } = &io {
                 self.sent.push((*id, identity::upkeep_wakeups(&self.h.m)));
+                self.ops.push(NetOp { id: *id, subscribe: *subscribe, wake: identity::upkeep_wakeups(&self.h.m), origin: self.origin, page_open: crate::door::page_open(&self.h.m), held_back_bag: crate::door::held_back_bags(&self.h.m).contains(id), there: self.net.st.contains_key(id) });
             }
             if let Io::Get { id, subscribe: true } = &io {
                 self.subs.insert(*id);
@@ -253,6 +273,7 @@ impl Gate {
                 ((), node::notified(&mut self.h, id, &st).1)
             };
             self.h.end_run();
+            self.origin = "push";
             self.drive(out);
         }
         self.seen = self.net.st.clone();
@@ -264,6 +285,7 @@ impl Gate {
         identity::upkeep_set_clock(&mut self.h.m, NOW / 1000 + 60 * w);
         let (_, out) = node::wakeup(&mut self.h);
         self.h.end_run();
+        self.origin = "wake-up";
         self.drive(out);
         self.seen = self.net.st.clone();
     }
@@ -524,10 +546,12 @@ impl Gate {
         if wanted.is_empty() {
             return;
         }
-        let said: Vec<([u8; 32], bool)> = wanted.iter().map(|id| (*id, self.net.st.contains_key(id))).collect();
+        // (Its STATE handed back, as the page's node answered it — or none: not there.)
+        let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, self.net.st.get(id).cloned())).collect();
         self.page_read += said.len();
         identity::serve(&mut self.h, Request::FirstReads { said }, app);
-        let out = node::page_said(&mut self.h);
+        let out = node::page_asked(&mut self.h);
+        self.origin = "page's word";
         self.drive(out);
     }
 }
@@ -761,5 +785,126 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
     let b = history_burst(9, 6, true);
     eprintln!("CONTROL (inbox read on every notification): notification runs' charged writes {:?}", b.notified);
     assert!(b.notified.iter().any(|w| *w > 1), "control: reading the inbox on every notification must fire the gate: {:?}", b.notified);
+}
+
+impl Gate {
+    /// A PAGE's REQUEST that asks the follower to run now (`Request::FollowNow`), and what the delegate does after
+    /// every answer to a page (`lib.rs` `ApplicationMessage`: the page's word taken, then the round now).
+    fn follow_now(&mut self) {
+        let app = [1u8; 32];
+        let now = identity::upkeep_now(&self.h).unwrap_or(0);
+        identity::serve(&mut self.h, Request::FollowNow { now }, app);
+        let out = node::page_asked(&mut self.h);
+        self.h.end_run();
+        self.origin = "a page's request (follow now)";
+        self.drive(out);
+    }
+}
+
+/// THE OWNER's SHAPE as measured 11-27 on their node (v460, freenet 0.2.146): a new identity build's first login, ONE
+/// account, its page open throughout — 4 spaces whose catalogs list tables nobody made, a newcomer's history ask in the
+/// inbox (its answer a write into a bag this node does not hold: held back, `door::hold_first`), the page's journal
+/// flushing (~1 UPDATE every 0.75 s into its day's table), a follow-now request every few minutes, a listing that moves
+/// mid-way. `open`: the minutes the page is open (from the first). What every network read the delegate sent is
+/// recorded in `g.ops`.
+fn owner_shape(minutes: usize, open: usize) -> (Gate, Person) {
+    let spaces = 4;
+    let mut g = Gate::with(1, spaces);
+    for k in 0..spaces {
+        let sp = &mut g.accts[0].spaces[k];
+        for t in ["pub-acts", "pub-board"] {
+            sp.cat.put(&table::table_name(&sp.id, t), r#"{"b":1}"#);
+        }
+        g.net.seed_tail(&g.accts[0].spaces[k].cat.o);
+    }
+    // THE NEWCOMER C on space 0's list (its card and its inbox made by it), its history ask in the owner's inbox.
+    let c = person(0x6A);
+    c.publish(&mut g.net, &[]);
+    let to = identity::inbox_address(&c.did);
+    g.net.st.insert(id(BAG, &to), craftworks_bag_contract::encode(&to, &[]));
+    let did = c.id();
+    g.accts[0].spaces[0].acts.put("addC", &json!({ "act": "added", "did": did, "at": 2 }).to_string());
+    g.net.seed_tail(&g.accts[0].spaces[0].acts.o);
+    let sp0 = g.accts[0].spaces[0].id;
+    let mine = identity::inbox_address(&g.accts[0].p.did);
+    let inbox = upkeep::id_of(&contract_keys::code_hash(BAG), &mine);
+    let v = json!({ "kind": "history-ask", "space": hex(&sp0), "from": c.id(), "below": 5, "at": 1 }).to_string();
+    let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&g.accts[0].p.data), v.as_bytes(), [0x6A; 32]));
+    g.net.st.insert(inbox, craftworks_bag_contract::encode(&mine, &[item]));
+    // THE PAGE's JOURNAL: the account's day table, written by the page.
+    let jn = "moves-20261127";
+    let mut journal = SFeed::new(&SigningKey::from_bytes(&g.accts[0].p.data), &[0; 32], jn, jn, &[]);
+    journal.put("m0", "{}");
+    g.net.seed_tail(&journal.o);
+    let mut row = 0;
+    for minute in 0..minutes {
+        let page = minute < open;
+        if page {
+            g.page_tick();
+            if minute % 3 == 0 {
+                g.follow_now();
+            }
+            // (~80 journal UPDATEs a minute, pushed in 4 batches.)
+            for _ in 0..4 {
+                for _ in 0..20 {
+                    row += 1;
+                    journal.put(&format!("m{row}"), "{}");
+                }
+                g.net.seed_tail(&journal.o);
+                g.notify();
+            }
+        }
+        if minute == 4 {
+            let sp = &mut g.accts[0].spaces[1];
+            sp.cat.put(&table::table_name(&sp.id, "pub-files"), r#"{"b":1}"#);
+            g.net.seed_tail(&g.accts[0].spaces[1].cat.o);
+            g.notify();
+        }
+        g.wake();
+        if page {
+            g.page_tick();
+        }
+    }
+    (g, c)
+}
+fn ops_by_origin(ops: &[&NetOp]) -> BTreeMap<String, usize> {
+    let mut m = BTreeMap::new();
+    for o in ops {
+        let path = if o.held_back_bag { format!("{} / a held-back bag write's read", o.origin) } else { o.origin.to_string() };
+        *m.entry(format!("{path}{}{}", if o.subscribe { " +sub" } else { "" }, if o.there { "" } else { " (NOT THERE)" })).or_default() += 1;
+    }
+    m
+}
+
+/// WHILE A PAGE OF THIS NODE IS OPEN, NO DELEGATE RUN MAKES A NETWORK READ (FOUNDATION §2 "THE PAGE READS FIRST"). 11-27,
+/// the owner's node after their v460 login: the identity delegate parked 4 times back to back, each to freenet's
+/// `PARK_WORK_BUDGET` (75 s) with 1–2 network operations unanswered — 8 requests queued, 3 refused, the page's identity
+/// retries ran out and it went quiet until a reload. A park lasts as long as its operation, FOUND OR NOT: so with a page
+/// open every read the door would send is the page's, which hands the STATE back. Here the owner's shape, 12 minutes
+/// with the page open: every network read the delegate sent with it open, by what started it — must be NONE; and the
+/// work still done (every listed table decided absent, every space's round run, C's history answered). NEGATIVE
+/// CONTROL: the page away — the delegate reads the network itself.
+#[test]
+fn cost_gate_owner_shape_with_a_page_open_the_delegate_reads_nothing_itself() {
+    // (12 minutes with the page open, then 4 with it closed: what its word made held is subscribed then.)
+    let (g, c) = owner_shape(16, 12);
+    let open: Vec<&NetOp> = g.ops.iter().filter(|o| o.page_open).collect();
+    eprintln!("OWNER SHAPE, page open 12 min: the delegate's network reads with the page open = {} (page's reads for it {}), by path: {:#?}", open.len(), g.page_read, ops_by_origin(&open));
+    let after: Vec<&NetOp> = g.ops.iter().filter(|o| !o.page_open).collect();
+    eprintln!("  …then the page closed (4 min): the delegate's own reads = {}, by path: {:#?}", after.len(), ops_by_origin(&after));
+    let later: Vec<[u8; 32]> = g.h.m.get_secret(b"door/later").and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    assert!(later.is_empty() && after.iter().any(|o| o.subscribe), "the page gone: what its word made held is SUBSCRIBED at the next wake-up ({} still waiting)", later.len());
+    assert!(open.is_empty(), "with a page open the delegate read the network itself {} time(s) — each a park on a live node: {:#?}", open.len(), ops_by_origin(&open));
+    let undecided: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::absent_of(&g.h.m, &g.accts[0].spaces[*k].id).is_empty()).collect();
+    assert!(undecided.is_empty(), "spaces whose listed never-made `pub-acts` (the one a round reads) was not decided absent: {undecided:?}");
+    let unrun: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::inputs_of(&g.h.m, &g.accts[0].member, &g.accts[0].spaces[*k].id).is_empty()).collect();
+    assert!(unrun.is_empty(), "spaces whose round never ran: {unrun:?}");
+    assert!(!g.net.bag_items(identity::inbox_address(&c.did)).is_empty(), "C's history ask was never answered");
+    assert!(g.unlisted().is_empty(), "every NOT THERE listed and decided: {:?}", g.unlisted());
+    // NEGATIVE CONTROL: the same shape, the page away — the delegate's own reads go out.
+    let (g, _) = owner_shape(12, 0);
+    let away: Vec<&NetOp> = g.ops.iter().filter(|o| !o.page_open).collect();
+    eprintln!("NEGATIVE CONTROL, page away: the delegate's network reads = {}, by path: {:#?}", away.len(), ops_by_origin(&away));
+    assert!(!away.is_empty() && g.ops.iter().all(|o| !o.page_open), "page away: the delegate reads the network itself");
 }
 

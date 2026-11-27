@@ -159,20 +159,33 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
     Some((0, io, out))
 }
 
-/// THE PAGE SAID what it read first for the door (`Request::FirstReads`, `door::page_open`): the ones THERE asked of
-/// the network now; the ones NOT THERE answered "none" through the rounds' own answer path (`got`) — decided absent
-/// by the round that asked, as a network "none" would be. What goes out.
+/// THE PAGE SAID what it read for the door (`Request::FirstReads`, `door::page_open`): each answered through the
+/// rounds' own answer path (`got`) as the network's answer would be — its STATE held by the door, or NOT THERE
+/// (decided absent by the round that asked, as a network "none" would be). Nothing is read from the network for it.
+/// What goes out.
 pub fn page_said<H: Host>(c: &mut H) -> Vec<Io> {
     let said = identity::upkeep_take_page_said(c);
     if said.is_empty() {
         return Vec::new();
     }
-    let (gets, none) = crate::door::page_said(c, &said);
-    let mut out = pump(c, gets);
-    for id in none {
-        if let Some((_, _, o)) = got(c, id, None) {
+    let mut out = Vec::new();
+    for (id, state) in crate::door::page_said(c, said) {
+        if let Some((_, _, o)) = got(c, id, state) {
             out.extend(o);
         }
+    }
+    out
+}
+
+/// A PAGE's REQUEST ANSWERED (`lib.rs`, after every `ApplicationMessage` the identity answered): what the page said
+/// for the door taken (`page_said`), then the follower's round NOW when a page asked for it (`Request::FollowNow`) —
+/// both through the one door, a page open: nothing read from the network. What goes out.
+pub fn page_asked<H: Host>(c: &mut H) -> Vec<Io> {
+    let mut out = page_said(c);
+    if let Some(member) = identity::upkeep_take_now(c) {
+        let now = clock_now(c);
+        let io = crate::upkeep::now(c, member, now);
+        out.extend(pump(c, io));
     }
     out
 }

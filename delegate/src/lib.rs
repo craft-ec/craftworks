@@ -284,16 +284,12 @@ mod entry {
                     match identity::serve_bytes(&mut c, &m.payload, app) {
                         identity::Out::Answer(answer) => {
                             let mut out = vec![reply(answer)];
-                            // THE PAGE SAID what it read first for the door (`FirstReads`): the rounds go on with it.
-                            let said = crate::node::page_said(&mut c);
-                            out.extend(send(&c, said));
-                            // THE FOLLOWER NOW (a page asked): its round begun at once, when none is running.
-                            if let Some(member) = identity::upkeep_take_now(&mut c) {
-                                let now = crate::node::clock_now(&c);
-                                let io = crate::upkeep::now(&mut c, member, now);
-                                traced(&mut c, "a page asked: the round now".into(), &io);
-                                out.extend(pump(&mut c, io));
-                            }
+                            // THE PAGE SAID what it read for the door (`FirstReads`): the rounds go on with it; and THE
+                            // FOLLOWER NOW (a page asked): its round begun at once, when none is running — one entry
+                            // (`node::page_asked`), the cost gate's.
+                            let io = crate::node::page_asked(&mut c);
+                            traced(&mut c, "a page asked".into(), &io);
+                            out.extend(send(&c, io));
                             Ok(out)
                         }
                         // A question only the person can answer: the NODE shows it (naming the asking app itself), and
