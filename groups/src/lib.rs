@@ -759,9 +759,24 @@ pub struct Reconciled {
     pub ops: Vec<Vec<u8>>,
     /// Why one was not added or removed (the operation would not build).
     pub not: Vec<String>,
+    /// THIS member is put out (`Group::put_out`): nothing done, and no key change may be made by it either.
+    pub out: bool,
 }
 
 impl Group {
+    /// THIS MEMBER PUT OUT (page and node, one rule — 11-27): its own account (its card's, else the one it was taken as)
+    /// is off the list and an act put it out. It WRITES NO KEY OPERATION — no removal of itself, no key change, no add:
+    /// its remover's reconcile takes it out with the one key change. What it writes after it left counts only up to
+    /// where its feeds stood when its remover recorded its departure (`departed`), so an operation of its own written
+    /// after counts for one reader and not another — and a key change built on it waits for good wherever it does not
+    /// (k90-kick-closed, 11-27 on fz: kicked B's page took itself out 3 s after the kick, past the cap A's page recorded
+    /// on B's key operations; A's node built its key change on that removal — the new salt sealed with it — and C,
+    /// reading B's feed to its cap, never placed it: the file unreadable).
+    pub fn put_out(&self, cards: &[Card], listed: &dyn Fn(&str) -> bool, outs: &std::collections::BTreeMap<String, [u8; 32]>) -> bool {
+        let me = self.account.id.0.to_bytes();
+        cards.iter().find(|c| c.1 == me).map(|c| c.0.clone()).or_else(|| self.known.get(&me).cloned()).is_some_and(|did| wants_out(&did, listed, outs))
+    }
+
     /// RECONCILE the tree to the list (K7, the one plan — `members.reconcile` on a page, `keys_round` on a node): ADD each
     /// card's member whose account is `listed` and the tree does not place, NAMING the act that let it in (`ins`: so the
     /// add stays valid when a later act puts it out — every replay judges it by that act); REMOVE each placed member
@@ -773,6 +788,9 @@ impl Group {
     /// removed one cannot make it, and none in step would; 10-29, fz: a self-leave left it rootless, the re-key held
     /// forever on the clean mark only a root gives. `current`'s rule, page and node.)
     pub fn due(&mut self, cards: &[Card], listed: &dyn Fn(&str) -> bool, outs: &std::collections::BTreeMap<String, [u8; 32]>) -> bool {
+        if self.put_out(cards, listed, outs) {
+            return false;
+        }
         if self.rootless() {
             return true;
         }
@@ -783,6 +801,10 @@ impl Group {
     pub fn reconcile(&mut self, cards: &[Card], listed: &dyn Fn(&str) -> bool, ins: &std::collections::BTreeMap<String, [u8; 32]>, outs: &std::collections::BTreeMap<String, [u8; 32]>, seed: [u8; 32]) -> Reconciled {
         let placed = self.members();
         let mut r = Reconciled::default();
+        if self.put_out(cards, listed, outs) {
+            r.out = true;
+            return r;
+        }
         for (did, id, leaf) in cards {
             if !wants_in(&placed, id, did, listed) || r.added.contains(did) {
                 continue;
@@ -941,6 +963,29 @@ mod page {
     /// An array of byte arrays (operations).
     fn arr(a: &js_sys::Array) -> Vec<Vec<u8>> {
         a.iter().map(|o| js_sys::Uint8Array::new(&o).to_vec()).collect()
+    }
+    /// `[[did, member, leaf]…]` as `Card`s (malformed ones dropped).
+    fn js_cards(cards: &js_sys::Array) -> Vec<Card> {
+        cards
+            .iter()
+            .filter_map(|c| {
+                let c = js_sys::Array::from(&c);
+                Some((c.get(0).as_string()?, b32(&js_sys::Uint8Array::new(&c.get(1)).to_vec()).ok()?, b32(&js_sys::Uint8Array::new(&c.get(2)).to_vec()).ok()?))
+            })
+            .collect()
+    }
+    fn js_listed(listed: &js_sys::Array) -> Vec<String> {
+        listed.iter().filter_map(|d| d.as_string()).collect()
+    }
+    /// `{ did: act }` (32 bytes each).
+    fn js_acts(o: &js_sys::Object) -> std::collections::BTreeMap<String, [u8; 32]> {
+        js_sys::Object::entries(o)
+            .iter()
+            .filter_map(|e| {
+                let e = js_sys::Array::from(&e);
+                Some((e.get(0).as_string()?, b32(&js_sys::Uint8Array::new(&e.get(1)).to_vec()).ok()?))
+            })
+            .collect()
     }
     /// OUR CHECK (`ListCheck`, the node's too), built from the list: `byMember` `[[member hex, did]…]`, `listed` `[did…]`,
     /// the owner, `acts` `[[act hash hex, in?, did]…]`.
@@ -1243,33 +1288,24 @@ mod page {
         /// RECONCILE to the list (`Group::reconcile`, the node's too): `cards` `[[did, member, leaf]…]`, `listed` the DIDs
         /// listed now, `ins`/`outs` `{ did: act }` (32 bytes each). `{ added, removed, ops, not }`.
         pub fn reconcile(&mut self, cards: js_sys::Array, listed: js_sys::Array, ins: js_sys::Object, outs: js_sys::Object) -> Result<JsValue, JsValue> {
-            let cards: Vec<Card> = cards
-                .iter()
-                .filter_map(|c| {
-                    let c = js_sys::Array::from(&c);
-                    Some((c.get(0).as_string()?, b32(&js_sys::Uint8Array::new(&c.get(1)).to_vec()).ok()?, b32(&js_sys::Uint8Array::new(&c.get(2)).to_vec()).ok()?))
-                })
-                .collect();
-            let listed: Vec<String> = listed.iter().filter_map(|d| d.as_string()).collect();
-            let acts = |o: &js_sys::Object| -> std::collections::BTreeMap<String, [u8; 32]> {
-                js_sys::Object::entries(o)
-                    .iter()
-                    .filter_map(|e| {
-                        let e = js_sys::Array::from(&e);
-                        Some((e.get(0).as_string()?, b32(&js_sys::Uint8Array::new(&e.get(1)).to_vec()).ok()?))
-                    })
-                    .collect()
-            };
+            let (cards, listed) = (js_cards(&cards), js_listed(&listed));
             let mut seed = [0u8; 32];
             rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut seed);
-            let r = self.0.reconcile(&cards, &|d| listed.iter().any(|l| l == d), &acts(&ins), &acts(&outs), seed);
+            let r = self.0.reconcile(&cards, &|d| listed.iter().any(|l| l == d), &js_acts(&ins), &js_acts(&outs), seed);
             let strs = |v: &[String]| -> js_sys::Array { v.iter().map(|s| JsValue::from(s.as_str())).collect() };
             let out = js_sys::Object::new();
             js_sys::Reflect::set(&out, &"added".into(), &strs(&r.added))?;
             js_sys::Reflect::set(&out, &"removed".into(), &strs(&r.removed))?;
             js_sys::Reflect::set(&out, &"not".into(), &strs(&r.not))?;
+            js_sys::Reflect::set(&out, &"out".into(), &JsValue::from(r.out))?;
             js_sys::Reflect::set(&out, &"ops".into(), &r.ops.iter().map(|o| JsValue::from(js_sys::Uint8Array::from(&o[..]))).collect::<js_sys::Array>())?;
             Ok(out.into())
+        }
+        /// THIS MEMBER PUT OUT (`Group::put_out`, the node's too): `cards`, `listed`, `outs` as `reconcile` takes them —
+        /// it then writes no key operation (no key change to write with either).
+        pub fn put_out(&self, cards: js_sys::Array, listed: js_sys::Array, outs: js_sys::Object) -> bool {
+            let listed = js_listed(&listed);
+            self.0.put_out(&js_cards(&cards), &|d| listed.iter().any(|l| l == d), &js_acts(&outs))
         }
         /// THE GENERATION TO WRITE WITH: `[number (decimal string), secret, operation or null]`.
         pub fn current(&mut self) -> Result<js_sys::Array, JsValue> {

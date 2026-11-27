@@ -1198,6 +1198,86 @@ fn an_account_the_writers_bag_names_first_is_read_by_its_space_s_round_at_once()
     assert!(upkeep::dirty_for_tests(&w.h).is_empty(), "named before: not run again: {:?}", asked.len());
 }
 
+/// The OWNER's PAGE writes `ops` into its device's `pub-keyops` (the feed the node writes too), each in its row.
+fn page_writes(w: &mut World, ops: &[Vec<u8>]) {
+    let name = table::table_name(&SPACE, "pub-keyops");
+    let key = SigningKey::from_bytes(&SEED);
+    let mut o = data::Open::new(TAIL, &w.member, &name);
+    o.public = true;
+    assert!(o.absorb(&w.net.st[&o.id_bytes()]));
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = ops.iter().map(|op| (craftworks_rules::members::keyop_key(op).into_bytes(), craftworks_feed::envelope((w.member, o.writer.seq() + 1), None, Some(hex(op).as_bytes())))).collect();
+    let (seq, h) = o.prepare_rows(&rows).unwrap();
+    let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+    o.commit(key.sign(&p.signed_message(false, seq, &h)).to_bytes()).unwrap();
+    w.net.st.insert(o.id_bytes(), o.state());
+}
+/// The key changes among `ops` (updates).
+fn key_changes(ops: &[Vec<u8>]) -> usize {
+    ops.iter().filter(|o| groups::op_info(o).is_some_and(|(_, kind, _, _)| kind == "update")).count()
+}
+
+/// A REMOVAL MAKES ONE KEY CHANGE — never one from a round whose read MISSED AN ACCOUNT the writers bag names (11-27,
+/// k90-kick-closed on fz, 1 of 3 runs FAILED and 1 of the 2 passes the same shape): newcomer C joined by a code (its
+/// `join` act in ITS OWN feed), A's page added C naming that act and changed the key; then A kicked B. The node's round
+/// that first named C did not read C — so A's add of C was refused ("no act allowing it") and its key change waited —
+/// and it took B out on the tree WITHOUT them: its removal beside A's add of C. The round run again for C merged them —
+/// two heads — and made a SECOND key change. Now that round is short for the keys (an unread account's acts are a
+/// missing input) and the round that reads C takes B out: one removal, ONE key change, on the newest head. CONTROL:
+/// with nobody new named, the kick's round takes B out at once — one key change too.
+#[test]
+fn a_round_that_names_an_account_it_did_not_read_takes_nobody_out_one_key_change() {
+    for with_c in [true, false] {
+        let b = person(0x55);
+        let added = json!({ "act": "added", "did": b.id(), "at": 10 });
+        let invite = json!({ "act": "invite", "code": "abcd-efgh", "uses": 1, "at": 11 });
+        let mut w = bee_world(&[added.clone(), invite.clone()], &b);
+        w.run();
+        let placed = owner_ops(&w);
+        assert!(merged(&b, &placed).placed(), "B placed by the node: {:?}", w.said());
+        let me_key = SigningKey::from_bytes(&SEED);
+        if with_c {
+            // C JOINS BY THE CODE: its device, its card (its member), its catalog and acts feed (its `join` act).
+            let c = person(0x76);
+            let c_dev = SigningKey::from_bytes(&[0xC5; 32]);
+            let cred = identity::credential(&c.did, &c_dev.verifying_key().to_bytes(), &c.mls_pub, &craftworks_account::owner_seed(&c.entropy).unwrap());
+            c.publish_member(&mut w.net, &[cred]);
+            let ep = [(0u64, S0)];
+            let cat = table::table_name(&SPACE, "tables");
+            let mut cc = Feed::new(&c_dev, &cat, &cat, &ep);
+            cc.put(&table::table_name(&SPACE, "acts"), r#"{"b":1}"#);
+            w.net.seed_tail(&cc.o);
+            let mut ca = Feed::new(&c_dev, &table::table_name(&SPACE, "acts"), &blinded("acts"), &ep);
+            ca.put("j0", &json!({ "act": "join", "join": "code", "p": craftworks_gov::join_proof("abcd-efgh", &c.id()), "at": 12 }).to_string());
+            w.net.seed_tail(&ca.o);
+            let address = table::sealed_bag_address(&SPACE, "writers");
+            let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&c_dev.verifying_key().to_bytes()), "did": c.id() }), [3; 12]);
+            w.net.answer(&Io::Put { code: Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+            // A's PAGE adds C, naming C's join act, and changes the key.
+            let mut ga = merged(&w.owner, &placed);
+            let leaf = c.bee().leaf_key().to_bytes();
+            let add = ga.add_member_raw(&c.bee().id.0.to_bytes(), &leaf, &sha2_of(b"j0")).unwrap().expect("C's add");
+            let rot = ga.rotate_seeded([0x33; 32]).unwrap();
+            page_writes(&mut w, &[add, rot]);
+        }
+        // A KICKS B (its page closed after).
+        let mut a = Feed::new(&me_key, &table::table_name(&SPACE, "acts"), &blinded("acts"), &[(0, epoch0(&w))]);
+        a.put("a0", &added.to_string());
+        a.put("a1", &invite.to_string());
+        a.put("a2", &json!({ "act": "remove", "did": b.id(), "at": 20 }).to_string());
+        w.net.seed_tail(&a.o);
+        let before = owner_ops(&w);
+        w.run();
+        w.run();
+        let ops = owner_ops(&w);
+        let new: Vec<Vec<u8>> = ops.iter().filter(|o| !before.contains(o)).cloned().collect();
+        assert_eq!(key_changes(&new), 1, "with C {with_c}: ONE key change for the removal: {:?}", w.said());
+        assert_eq!(new.iter().filter(|o| groups::op_info(o).is_some_and(|(_, kind, _, _)| kind == "remove")).count(), 1, "one removal: {:?}", w.said());
+        let mut go = merged(&w.owner, &ops);
+        assert!(go.current_now().is_some(), "with C {with_c}: one head — the removal built on the newest: {:?}", w.said());
+        assert!(!go.members().contains(&b.bee().id.0.to_bytes()), "B out");
+    }
+}
+
 /// THE COST GATE: the whole delegate on a node holding many accounts (`cost_gate_tests.rs`).
 #[path = "cost_gate_tests.rs"]
 mod cost_gate;

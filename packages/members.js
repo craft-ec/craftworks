@@ -287,6 +287,9 @@ export async function start(ctx) {
     async function generationToWrite() {
       await load();
       const c = await check();
+      // (PUT OUT — the list puts this account out: it writes no key operation, so no key change to write with — 11-27,
+      // `BeeGroup.put_out`, the node's too.)
+      if (g.put_out(c.cards, c.listedNow, c.outs)) throw new Error("this member is put out of the space: it writes nothing (its remover takes it out)");
       // (Concurrent heads resolved HERE, by the device about to write — any device, not only the lowest: K8.6's
       // lowest-only rule is the reconcile's, so an offline lowest device never stalls another's writes.)
       const [, , op] = g.current();
@@ -584,13 +587,14 @@ export async function start(ctx) {
         // device resolves them; the others write with the newest generation they hold, which every device reads.)
         // THE MEMBERS THEIR ACCOUNTS REPLACED (K8.7), still placed: taken out, one key change (`BeeGroup.retire`) —
         // before the generation to write with is chosen.
-        if (c.superseded?.length) {
+        if (c.superseded?.length && !r.out) {
           const ops = g.retire(c.superseded);
           for (const op of ops) await send(op);
           if (ops.length) (await save(), (said.retired = c.superseded.length));
         }
         const resolves = !A || [...g.members()].map(x => String(x).toLowerCase()).sort()[0] === myDid;
-        if (resolves) {
+        // (PUT OUT — `BeeGroup.put_out`, the node's too: it writes no key operation, a key change neither.)
+        if (resolves && !r.out) {
           const [, , op] = g.current();
           if (op) (await send(op), await save());
         }

@@ -367,7 +367,10 @@ pub(crate) fn governance<H: Host>(h: &mut H, r: &Round, now_ms: u64) -> Option<c
         // FIRST time (11-26, v460 k68-erase on fx: newcomer C's first ask began a round whose readers predated C's
         // join; it ended listing A alone, C's asks pending, and C's re-asks begin nothing).
         let before = bag_named(h, &r.member, &r.space);
-        if named.iter().any(|d| !before.contains(*d)) {
+        // (…and NOT READ by this round: one its readers held — the list as last read whole, a member just put out of it —
+        // was read, and is no reason to run again: `readers`.)
+        let read = roster_kept(h, &r.member, &r.space);
+        if named.iter().any(|d| !before.contains(*d) && !read.contains(*d)) {
             // (Run again at once when the round ends — `next_space`; marked too, should it not end.)
             h.set_secret(&[AGAIN, &r.member[..], &r.space[..]].concat(), &[1]);
             mark(h, vec![(r.member, r.space)]);
@@ -449,6 +452,12 @@ pub(crate) fn read_got<H: Host>(h: &mut H, reading: &mut Reading, space: &[u8; 3
         decide_absent(h, &did, &dev, &listing);
     }
     io
+}
+/// Whether this space's round NAMED AN ACCOUNT IT DID NOT READ (`governance`: its writers bag names one for the first
+/// time) — its round runs again at once (`next_space`), reading it. Until then its list is SHORT for the keys: that
+/// account's acts are unread, and an add naming one of them is a missing input (`keys_round`).
+pub(crate) fn named_unread<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> bool {
+    h.get_secret(&[AGAIN, &member[..], &space[..]].concat()).is_some_and(|b| b == [1])
 }
 /// The accounts a space's writers bag NAMED at the last read that its list did not (`Reading::bag_dids`): read next round.
 const BAG_NAMED: &[u8] = b"identity_upkeep/bag-named/";

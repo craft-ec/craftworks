@@ -656,6 +656,25 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    is out of the keys once the BeeKEM tree no longer holds them (`members.holds`): the file re-key waits for that and
    for its table to seal with the newest generation; where their feeds stood is recorded while the tree (or, migrating,
    MLS) still holds them.
+   A REMOVAL IS ONE KEY CHANGE, MADE BY ITS REMOVER ON THE WHOLE TREE (11-27, page and node one rule). Two causes of a
+   second one, both measured (k90-kick-closed on fz: 1 FAIL of 3 runs on 2cfae1b, and 1 of the 2 PASSes the same shape;
+   the operations read back from the network): (1) THE PUT-OUT MEMBER WRITES NO KEY OPERATION (`Group::put_out`:
+   `reconcile` does nothing, `due` is false, `members` makes no key change to write with): kicked B's page took ITSELF
+   out (7324423f) 3 s after the kick — past where A's page had recorded B's key operations as standing (`departed`
+   heads `pub-keyops: 1`, its removal seq 2; in both PASSes A's page held no such cap, so every reader took it) — and A's
+   node built its second key change (1f7dd749) on it: C, reading B's feed to its cap, waited on it for good, and the
+   new salt sealed with that change ("no key here for epoch 119504343") left the re-keyed file unread. What a put-out
+   member writes counts for one reader and not another, so it writes nothing; its remover takes it out. (2) A ROUND
+   THAT NAMES AN ACCOUNT IT DID NOT READ RECONCILES NOTHING (`upkeep::named_unread`, `keys_round`: its list SHORT, what
+   names that account's acts WAITS — `ListCheck::short`): the node's round that first named newcomer C (its `join` act in
+   C's own feed, unread) refused A's add of C ("no act allowing it") and took B out on the tree without it (e3cfc9dd on
+   bad74b1d, beside A's add of C 6a9b4219 and its key change 9508287a); the round run again for C merged them — two
+   heads — and made the second key change. Now that round merges and stops; the round run at once for C (below, "A
+   SELF-JOINER IS READ…") takes B out on the newest head. (An account the round DID read — one just put out of the list —
+   runs nothing again.) Offline: `groups` `a_member_put_out_writes_no_key_operation_and_its_removal_is_one_key_change`,
+   `delegate` `a_round_that_names_an_account_it_did_not_read_takes_nobody_out_one_key_change` (both FAIL on 2cfae1b's
+   rules: B's own removal written, a second key change due; "1 removed, one key change" then "0 removed, one key
+   change", as live).
    NOT MIGRATED, NOT SHOWN (owner 10-24: "drop support … any lost messages during this time is benign"; "hidden
    totally … won't even appear as open"): no MLS-era history is carried over. A space whose list, read whole, never
    moved this account in or out (not listed, not its owner, no counted act letting it in or putting it out —
@@ -1006,7 +1025,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    that admits it without its history — that act is written before its placement, sealed with a generation it never
    held — so the answer comes first, from the admitter, in the admitting run. A SELF-JOINER IS READ THE ROUND AFTER THE BAG
    FIRST NAMES IT (`upkeep::readers` ← `bag_named`), so the round that first names it runs its space AGAIN as it ends
-   (`upkeep::governance` → `next_space`, 11-26; marked for the next pass too, should it not end): before, nothing ran
+   (`upkeep::governance` → `next_space`, 11-26; marked for the next pass too, should it not end) — and reconciles
+   nothing itself (its list short for the keys: "A REMOVAL IS ONE KEY CHANGE", 11-27): before, nothing ran
    it — its feeds were no input of a round that never read them, and its asks begin a round only the FIRST time (v460
    k68-erase on fx: C's first ask began a round whose readers predated C's join; it ended listing A alone, C's asks
    pending; fx then ran no wake-up for ≥2 min 18 s — from C's 3rd ask, read at w119, to the trace's end — and C gave up

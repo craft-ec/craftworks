@@ -289,6 +289,8 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
             .iter()
             .filter_map(|a| Some((sha2::Sha256::digest(a.get("id")?.as_str()?.as_bytes()).into(), craftworks_gov::entry_move(a)?)))
             .collect(),
+        // (An account the writers bag names unread: its acts are a missing input — what names one waits, `named_unread`.)
+        short: crate::upkeep::named_unread(h, &r.member, &r.space),
         ..ListCheck::default()
     };
     // …and the members BOUND BY THEIR ADDS (#68): taken only where no card names them (`ListCheck::bind`, the page's too).
@@ -344,7 +346,13 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     // kept; nothing reconciled — judged against a list read short, the adds of every account it missed would be
     // refused (R4). (Merging nothing deadlocked a member one generation behind: the acts sealed with the generation it
     // lacked, its list never read whole.)
-    if let Err(why) = whole(&r, &gov) {
+    // (…and SHORT TOO while this round's writers bag names an account it did not read — `upkeep::named_unread`: its
+    // acts unread, an add naming one is a missing input, never a fact; the round that reads it runs at once. 11-27,
+    // k90-kick-closed on fz: the round that first named C took B out on a tree without A's add of C — refused "no act
+    // allowing it", C's join act in C's own feed, unread — so its removal sat beside that add, and the round run again
+    // for C, merging it, found two heads and made a SECOND key change; on fz in 1 of 3 runs, and 1 of the 2 passes too.)
+    let short = whole(&r, &gov).err().or_else(|| crate::upkeep::named_unread(h, &r.member, &r.space).then(|| "the writers bag names an account this round did not read (its acts unread): the round that reads it runs now".to_string()));
+    if let Some(why) = short {
         crate::account_round::keep_generations(h, &r.member, Some(r.space), &mut g, None::<&ListCheck>);
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_SHORT, &format!("{}: {why} — what the check takes merged, {} deferred; nothing reconciled this round{}", m.name, merged.refused.len(), if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) }));
         return next_space(h, c, r);
@@ -371,6 +379,13 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
             .collect()
     };
     let (ins, outs) = (acts(true), acts(false));
+    // THIS NODE's ACCOUNT PUT OUT (`Group::put_out`, the page's too): it writes no key operation — its remover's
+    // reconcile takes it out with the one key change. (Its own card read or not: its account is `own`.)
+    let mine: Vec<(String, [u8; 32], [u8; 32])> = own.iter().chain(&members).cloned().collect();
+    if g.put_out(&mine, &|d| list.listed(d), &outs) {
+        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: this account is put out of the space: it writes no key operation (its remover takes it out)", m.name));
+        return next_space(h, c, r);
+    }
     // THE BINDINGS THIS NODE OWES (#68): each member its tree places by an add it merged — none visible, or one that
     // entered by itself — bound in ITS feed too, once (`groups::bindings_owed`, the page's too).
     let my_id: [u8; 32] = Account::of(&seed).id.0.to_bytes();

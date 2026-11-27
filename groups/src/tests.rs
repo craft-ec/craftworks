@@ -1495,3 +1495,53 @@ fn on_a_short_list_an_add_whose_act_is_not_read_waits_never_refused() {
     assert_eq!((m3.waiting, m3.refused.len()), (0, 0), "{m3:?}");
     assert!(!g.members().contains(&id(&b)) && g.members().contains(&id(&a)), "B out, A in");
 }
+
+/// A MEMBER PUT OUT WRITES NO KEY OPERATION (11-27, k90-kick-closed on fz): kicked B's page, reconciling, took ITSELF out
+/// — 3 s after the kick, past where A's page had recorded B's feeds as standing (`departed`) — and A's node, merging that
+/// removal beside its own, made a SECOND key change on it, which C (reading B's feed to its cap) never placed: the new
+/// salt, sealed with it, unread. Now B's reconcile does nothing and nothing is due on its tree; A's reconcile takes B out
+/// with the ONE key change, after which — merging whatever B wrote — nothing more is due. CONTROL: C, still listed,
+/// is not put out: its tree reconciles and resolves as before.
+#[test]
+fn a_member_put_out_writes_no_key_operation_and_its_removal_is_one_key_change() {
+    let mut rng = StdRng::seed_from_u64(1127);
+    let (a, b, c) = (account(0x91), account(0x92), account(0x93));
+    let mut l = list(&[(&a, "did:a"), (&b, "did:b"), (&c, "did:c")]);
+    let (mut ga, root) = Group::create(&SPACE, a.clone()).unwrap();
+    let add_b = ga.add_member(&id(&b), &b.leaf_key(), &act_in(&b)).unwrap().unwrap();
+    let add_c = ga.add_member(&id(&c), &c.leaf_key(), &act_in(&c)).unwrap().unwrap();
+    let (rot, _) = ga.rotate(&mut rng).unwrap();
+    let placed = [root, add_b, add_c, rot];
+    let (mut gb, mut gc) = (Group::empty(&SPACE, b.clone()), Group::empty(&SPACE, c.clone()));
+    merge_all(&mut gb, &placed, &l);
+    merge_all(&mut gc, &placed, &l);
+    // B KICKED: off the list, an act putting it out.
+    l.listed.remove("did:b");
+    l.act([0xB0; 32], (false, id(&b)));
+    let cards: Vec<Card> = [(&a, "did:a"), (&b, "did:b"), (&c, "did:c")].iter().map(|(p, d)| (d.to_string(), id(p), p.leaf_key().to_bytes())).collect();
+    let listed = |d: &str| d != "did:b";
+    let outs = BTreeMap::from([("did:b".to_string(), [0xB0; 32])]);
+    let rb = gb.reconcile(&cards, &listed, &BTreeMap::new(), &outs, [1; 32]);
+    // A: B taken out, the ONE key change.
+    let ra = ga.reconcile(&cards, &listed, &BTreeMap::new(), &outs, [2; 32]);
+    assert_eq!((ra.removed.clone(), ra.ops.len()), (vec!["did:b".to_string()], 2), "a removal and one key change: {ra:?}");
+    // …and whatever B wrote merged: nothing more due — the removal's ONE key change.
+    for op in &rb.ops {
+        ga.merge(op, &l);
+    }
+    assert!(!ga.due(&cards, &listed, &outs), "no second key change due (B wrote {} operation(s))", rb.ops.len());
+    assert!(rb.out && rb.ops.is_empty(), "B writes no key operation — not even its own removal: {rb:?}");
+    assert!(gb.put_out(&cards, &listed, &outs), "B is put out");
+    assert!(!gb.due(&cards, &listed, &outs), "nothing due on B's tree");
+    // C (the reader) places A's operations and reaches A's generation; B does not.
+    merge_all(&mut gc, &ra.ops, &l);
+    let (n, k) = ga.current_now().expect("one head");
+    assert!(gc.generations().contains(&(n, k)), "C reaches the generation written with");
+    for op in &ra.ops {
+        gb.merge(op, &l);
+    }
+    assert!(!gb.generations().iter().any(|(m, _)| *m == n), "B does not");
+    // CONTROL: C, still listed, is not put out.
+    assert!(!gc.put_out(&cards, &listed, &outs), "control: C is not put out");
+    assert!(!gc.reconcile(&cards, &listed, &BTreeMap::new(), &outs, [3; 32]).out);
+}
