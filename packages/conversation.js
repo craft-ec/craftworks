@@ -342,7 +342,7 @@ export async function start(ctx) {
     const to = [...new Set([me.id, sp.governance?.owner, ...ranked].filter(Boolean))].slice(0, 12);
     await sendAsk(sp, me, to, below);
     askAgainLater(sp, me, to, below);
-    ctx.log("conversation", { what: `${sp.name}: its history (epochs below ${below}) asked of ${to.length} member(s)` });
+    ctx.log("conversation", { what: `${sp.name}: its history (epochs below ${below}) asked of ${to.length} member(s)${detail.entered ? " — it entered the tree by itself" : ""}` });
   });
   // TOLD and HANDED OVER, from this account's inbox — ONE AT A TIME (the chat page and upkeep both ask): each space it
   // is TOLD it is in, entered by this device (`enterSpace`); a REJECTION of its request, ended; history asks answered;

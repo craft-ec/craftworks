@@ -1033,7 +1033,17 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    sealed with an epoch it was never given (`storage`: "no key for epoch e" — a newcomer placed after the generation that
    seals the acts, so its list reads SHORT and every add before it waits) ASKS the space's members for its history —
    once for each HIGHER bound (`below`: past the epoch missing, past every generation its tree reaches; a later gap asks
-   again, 11-03: asked once a page, a second gap was never asked and the newcomer was never placed). An ask is
+   again, 11-03: asked once a page, a second gap was never asked and the newcomer was never placed). A MEMBER THAT
+   ENTERS A SPACE's TREE BY ITSELF ASKS FOR THE HISTORY BELOW ITS ENTRY IN THAT SAME STEP (`members` reconcile → the
+   same ask, `craftworks:history-gap`, bound past its entry generation), as an ADDED newcomer is handed it by its
+   admitter in the admitting run (below) — never only once a read fails: what the members wrote before it entered is
+   sealed with generations it never held, and nothing may read that table until long after (11-27, gate 3 on 3a5501f:
+   A's reconcile found "no member on its card yet" for B, so did not add B, and sealed the DM's `up` row with an A-only
+   generation; B entered by itself 9 s later and asked nothing; its first ask came from the read that FAILED 6 min
+   later, after the upgrade, and the gate's read came before the answer). It is answered as any listed asker is: it is
+   on the list before it can enter, so the node's wake-up that opens its ask answers it in that wake-up (`node::wakeup`:
+   the inbox read before the history step), or — the node not having listed it yet — the round that lists it first
+   (below). An ask is
    ANSWERED by one rule, page and node (`rules::history`: an ask is `{ kind: "history-ask", space, from, below }`; it is
    answered only when the asker is a member of the space's list now, with EVERY epoch secret held — past its bound too:
    a first gap names an early epoch and the tables are then sealed with a later one, and a member of the list now is

@@ -126,7 +126,8 @@ export async function start(ctx) {
     if (fresh) await ctx.background("directory: t?.reread", t?.reread?.());
     if (!t || t.absent) return null;
     if (sure && (await t.decided?.())?.s !== "present") return null;
-    return { did: typeof did === "string" ? did : glue.did_of(did), ...read(t) };
+    // (`seq`: the card's sequence as read here, and `rowKeys` its rows — what a reader that finds no member says it read.)
+    return { did: typeof did === "string" ? did : glue.did_of(did), ...read(t), seq: (() => { try { return t.tailNext() - 1; } catch { return null; } })(), rowKeys: t.rows().filter(r => r.value).map(r => r.key) };
   }
 
   // THIS person's card: its handle, its inbox, its devices.
@@ -138,7 +139,11 @@ export async function start(ctx) {
     if (!sp?.shared) throw new Error("this node does not hold the account's data key");
     const t = await storage.publicTail(CARD, sp.shared);
     const value = JSON.stringify({ cred, leaf });
-    if (read(t).beekem !== value) await t.put("beekem", value);
+    if (read(t).beekem !== value) {
+      await t.put("beekem", value);
+      // (WHEN it was written, said: a reader that finds no member on it names the seq it read — 11-27.)
+      ctx.log("directory", { what: `card: this account's member written (card seq ${(() => { try { return t.tailNext() - 1; } catch { return "?"; } })()})` });
+    }
   }
   async function publish({ handle } = {}) {
     await (await ctx.require("keys")).mustWrite("the card");

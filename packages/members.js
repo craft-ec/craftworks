@@ -44,6 +44,7 @@ export async function start(ctx) {
   // answers from what it holds — no GET until it moves.)
   const memberRead = new Map(); // did → member
   const memberWatched = new Set();
+  const cardSaid = new Map(); // did → what its card, read with no member, was said to hold
   async function memberOf(did) {
     if (!memberWatched.has(did)) {
       memberWatched.add(did);
@@ -75,7 +76,13 @@ export async function start(ctx) {
     const idlogCode = await ctx.require("idlog-wasm");
     const was = (card.was ?? []).map(v => JSON.parse(node.core.beekem_superseded(idlogCode, glue.did_bytes(did), v))).filter(x => !x.why).map(x => ({ did, id: x.id, leaf: x.leaf }));
     // (No member on its card YET: the account has not opened a release since BeeKEM — it is added once it does.)
-    if (!card.beekem) return { why: "no member on its card yet (not opened since BeeKEM)", was };
+    // (WHAT was read, said once per card state: its seq and rows — a member written there that a reader does not see is
+    // told from one never written, 11-27.)
+    if (!card.beekem) {
+      const said = `${did.slice(12, 20)}: its card read with no member — seq ${card.seq}, rows ${(card.rowKeys ?? []).filter(k => !k.startsWith("beekem-was/")).join(",") || "none"}`;
+      if (cardSaid.get(did) !== said) (cardSaid.set(did, said), ctx.log("members", { what: said }));
+      return { why: "no member on its card yet (not opened since BeeKEM)", was };
+    }
     // THE CHECK (`account::beekem_member`, the node's too).
     const m = JSON.parse(glue.beekem_member(glue.did_bytes(did), (await directory.dataKey(did)) ?? "", card.beekem));
     return m.why ? { why: m.why, was } : { did, id: m.id, leaf: m.leaf, was, value: card.beekem };
@@ -560,6 +567,16 @@ export async function start(ctx) {
         await save();
         said.entered = true;
         life().then(l => l.transition("group", sp.id, "keys-tree-entered", { why: A ? "this device, current in the devices list, entered the account's tree by itself" : "this account, on the list, entered the space's tree by itself" }));
+        // …AND ASKS FOR THE HISTORY BELOW ITS ENTRY in this same step (FOUNDATION "Members and keys" (f), 11-27): what
+        // the members wrote before it entered is sealed with generations it never held — as a newcomer ADDED is handed
+        // its history by its admitter, one that entered by itself asks for it now, by the one ask (`conversation`'s
+        // `craftworks:history-gap`), never only once a read has failed. (gate 3 on 3a5501f: B entered the DM's tree by
+        // itself 9 s after A sealed the DM's `up` row with an A-only generation; nothing read that row until the upgrade
+        // 6 min later — only then B asked, and the gate's read came before the answer.)
+        if (!A) {
+          const entry = Math.max(0, ...g.generations().map(([n]) => Number(n)));
+          dispatchEvent(new CustomEvent("craftworks:history-gap", { detail: { space: sp.id, below: entry, entered: true } }));
+        }
       }
       // NOT PLACED in a tree that exists: nothing this page can add — said once per change, with the tree's members.
       if (!g.placed() && (await feed()).rows().some(x => x.value)) {
