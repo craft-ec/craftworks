@@ -341,7 +341,9 @@ correlated request/response (an answer moves only the step that asked for it).
   time since it last MOVED, R2's answers only) and dropped at the next wake-up, the step recorded (`STALLED`).
 - **R4 nothing changes from a short read** (`guards::whole`): applied what the check takes, nobody out, no key change.
 - **R5 nothing is kept that is not published**: a generation is kept only when its operations can be written from
-  here (`upkeep::creates`: a contract made on the node reaches nobody today — the change is a page's).
+  here (`upkeep::creates`: on ≤ 0.2.141 a contract made on the node reached nobody — the change was a page's; on
+  0.2.146 it reaches the OTHER nodes, never its own node's pages, until another node has taken it — "A NODE's NEW
+  PIECES ARE TAKEN BY ANOTHER NODE", below).
 - **R6 one record**: every outcome a named step (`rules::steps`), the page's lifecycle the same.
 - **R7 THE NODE's DOOR (11-01) — read once, then followed, as the page's (§2 R6).** Every read a round makes goes
   through ONE door (`door`): a contract that can change is GOT SUBSCRIBED ONCE and its state HELD; a notification's new
@@ -449,7 +451,27 @@ correlated request/response (an answer moves only the step that asked for it).
   broadcast reaches no holder of the real one. Measured 11-03 at DEBUG (row 39, 0.2.146): fx's history answer (513 B)
   sat in fx's own local copy of C's inbox while the real one, on fz and its replica fw, ended with C's asks alone; 1 run
   in 4. (The delegate's other writes — its member's own tails, content-addressed pieces and blocks — are made by their
-  writer and pass as they are.)
+  writer and pass as they are; a NEW one reaches the network only as below.)
+  A NODE's NEW PIECES ARE TAKEN BY ANOTHER NODE (11-27, `rekey_round` `Taking`): a contract a delegate MAKES (a
+  re-key's pieces — nobody follows them yet) is stored in its node alone (`BROADCAST_NO_TARGETS`), and freenet 0.2.146
+  answers a CLIENT's GET from its node's store only for a copy with local interest (`client_events.rs:180`
+  `should_serve_local_copy`; a delegate's upsert takes none) — so the maker's OWN pages route their GET to the other
+  nodes, which answer NotFound; a GET from ANOTHER node is answered from the maker's store as the relay's fallback
+  (`op_ctx_task.rs:3481`) and kept there, hosted. Measured (k90 on b13cd0e, private nodes): when C's node (fx) re-keyed
+  the file (3 of 6 runs; placed then, its own key change marked clean — the salt and row sound: A's node read them, 0
+  due), fx answered every piece's PUT ok ("Contract initial state installed", then `BROADCAST_NO_TARGETS … giving up`),
+  and C's page on fx read "its root fc10337a… not on the node" for 2 min — fx's client GET "retry loop exhausted —
+  returning NotFound", fy/fz/fw "all peers exhausted". A raw GET hours later: fx NOT FOUND, fy FOUND (87 ms, from fx's
+  store), then fx FOUND. So EVERY OTHER NODE OF THE SPACE READS A RE-KEYED ROW's FILE ONCE (a row under a salt after the
+  first, not due here, not held here — its root, index and every listed fragment, its bytes dropped; held by key in
+  `identity_upkeep/rekey/taken/<space>`, a node's own re-key held at once; not found, asked again at the space's next
+  pass, the door's backoff pacing its pieces) — AT MOST 4 OF ITS GETs OUT AT ONCE, each answer letting the next go,
+  until every piece asked is back (freenet 0.2.146 sends at most `MAX_NETWORK_CONTRACT_OPS_PER_PARK`, 4, of a delegate
+  run's GETs for contracts its node has not seen and answers the rest "none": the first build asked a part's 21
+  fragments at once — fz refused 69, "part 1 could not be rebuilt (4 of 13 pieces found after 3 rounds)", k90 FAIL 3 of
+  3 runs whose C's node re-keyed): then the maker's pages read it through
+  them. Gate: `a_file_another_node_re_keyed_is_read_back_here_once` (b13cd0e: "files-read: … 0 file(s) due", the root
+  never asked; controls: an upload and this node's own re-key never read back).
   THE COST GATE (`delegate/src/cost_gate_tests.rs`, in `cargo test`): the whole delegate — `node::*`, the functions
   freenet's messages call — on a node of 10 and of 20 accounts (3 BeeKEM spaces each), lived in: idle wake-ups write
   NOTHING and run no round; one change of each kind (an input, a history ask, an inbox item, a key change and its
@@ -512,9 +534,10 @@ WAKE-UP, a page ASKING):
 | State | Got (its own) | Put / Updated (its own) | stray answer | wake-up |
 |---|---|---|---|---|
 | (none) | — | — | nothing | a held contract it reads changed (R7), or a removal's new key generation (`clean_now`) → `Reading` |
-| `Reading` | read on; whole → a new salt (`Writing{Replan}`), a file due → `Recoding`, else done | impossible | nothing | stuck → dropped |
+| `Reading` | read on; whole → a new salt (`Writing{Replan}`), a file due → `Recoding`, a row another node re-keyed → `Taking`, else done | impossible | nothing | stuck → dropped |
 | `Recoding` | its read (`file_io::FileRead`) on | its write (`file_io::FileWrite`) on; stored → `Writing{Row}`; failed → next file | nothing | stuck → dropped |
 | `Writing{after}` | impossible | all answered → `Replan`: read again; `Row`: old pieces burned, next file; refused → done | nothing | stuck → dropped |
+| `Taking` | its read (`file_io::FileRead`) on; whole → held; whole or failed → the next row another node re-keyed, else done | impossible | nothing | stuck → dropped |
 
 **Keeper and witness rounds** (`reads::Round`): `(none) → waiting{asked} → (none)`; an answer it asked for is taken, any
 other nothing (R2); paused (its step left work for later) kept; stuck → dropped.

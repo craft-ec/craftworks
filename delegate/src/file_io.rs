@@ -24,7 +24,11 @@ fn secret_key(slot: &[u8], what: &[u8]) -> Vec<u8> {
     [b"identity_upkeep/".as_slice(), slot, what].concat()
 }
 fn get_io(piece_hash: &[u8; 32], address: &[u8; 32]) -> Io {
-    Io::Get { id: crate::upkeep::id_of(piece_hash, address), subscribe: false }
+    piece_get(crate::upkeep::id_of(piece_hash, address))
+}
+/// A GET of piece contract `id` (content-addressed: it never changes, so never followed).
+pub(crate) fn piece_get(id: [u8; 32]) -> Io {
+    Io::Get { id, subscribe: false }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,7 +232,7 @@ impl FileRead {
     }
     fn ask_fragments(&mut self, piece_hash: &[u8; 32], g: u64, ask: &[u8], held: Vec<u8>, empty: Vec<u8>, round: usize) -> Vec<Io> {
         let out: Vec<(u8, [u8; 32])> = ask.iter().map(|j| (*j, crate::upkeep::id_of(piece_hash, &files::fragment_address(&self.key, g, *j)))).collect();
-        let io = out.iter().map(|(_, id)| Io::Get { id: *id, subscribe: false }).collect();
+        let io = out.iter().map(|(_, id)| piece_get(*id)).collect();
         self.phase = ReadPhase::Fragments { g, out, held, empty, round };
         io
     }

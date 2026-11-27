@@ -45,6 +45,9 @@ pub const FILES_REKEYED: &str = "files-rekeyed";
 pub const FILES_NOT_REKEYED: &str = "files-not-rekeyed";
 pub const FILES_LEFT: &str = "files-left-to-page";
 pub const FILES_BURNED: &str = "files-burned";
+/// A file another node re-keyed, READ BACK here once (its new pieces taken: the maker's own pages read them through us).
+pub const FILES_TAKEN: &str = "files-taken";
+pub const FILES_NOT_TAKEN: &str = "files-not-taken";
 pub const FILES_WRITE_REFUSED: &str = "files-write-refused";
 pub const FILES_NOT_WRITTEN: &str = "files-not-written";
 pub const KEEPER_FAILED: &str = "keeper-failed";
@@ -120,6 +123,8 @@ pub const ALL: &[(&str, bool)] = &[
     (FILES_NOT_REKEYED, false),
     (FILES_LEFT, false),
     (FILES_BURNED, true),
+    (FILES_TAKEN, true),
+    (FILES_NOT_TAKEN, false),
     (FILES_WRITE_REFUSED, false),
     (FILES_NOT_WRITTEN, false),
     (KEEPER_FAILED, false),

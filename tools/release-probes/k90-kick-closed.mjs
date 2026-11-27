@@ -166,6 +166,12 @@ for (let end = Date.now() + 900000; Date.now() < end; ) {
     say("A's node re-keyed the space's files", Math.round((Date.now() - tKick) / 1000), "s after the kick");
     break;
   }
+  // (Or C's node re-keyed them and A's node READ THEM BACK — its new pieces held there too, where C's page reads them:
+  // FOUNDATION §3 "A NODE's NEW PIECES ARE TAKEN BY ANOTHER NODE", 11-27.)
+  if (nodeTraceRaw(17693).some(l => l.includes(`decided files-taken [${String(sid).slice(0, 12)}]`))) {
+    say("A's node read back the files C's node re-keyed", Math.round((Date.now() - tKick) / 1000), "s after the kick");
+    break;
+  }
   filesMoved ||= watched.some(w => !/keyops$/.test(w.app) && changes[w.id]);
 }
 // C REOPENED: what the nodes wrote, read (merged, no reconcile of its own first).

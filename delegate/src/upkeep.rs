@@ -263,7 +263,8 @@ pub(crate) fn followed<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], 
 }
 
 /// Whether a contract this delegate CREATES reaches the network. Yes on freenet 0.2.146 (measured 10-29, k90 on fx/fy/fz:
-/// the node on fz re-keyed a file with every page closed — new pieces — and a page on fx read its 200 000 bytes whole).
+/// the node on fz re-keyed a file with every page closed — new pieces — and a page on fx read its 200 000 bytes whole)
+/// — to the OTHER nodes only: its own node's pages read them once another node has (`rekey_round` `Taking`, 11-27).
 /// Not on ≤ 0.2.141 (measured 10-05: stored on its own node only, `BROADCAST_NO_TARGETS`; freenet #5542) — there,
 /// anything that makes one (a file's new pieces, a new feed or catalog, a flush's tree blocks) is left to a page.
 pub const NEW_CONTRACTS_REACH_THE_NETWORK: bool = true;

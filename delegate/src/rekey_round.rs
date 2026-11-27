@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use craftworks_identity::{self as identity, Host};
 
+use crate::file_io::{FileRead, Read};
 use crate::recode::{self, End, Recode, Target};
 use crate::rekey;
 use crate::table::{self, Codes, Reading};
@@ -122,6 +123,56 @@ pub fn run_now<H: Host>(h: &mut H) -> Vec<Io> {
     woke(h)
 }
 
+/// A FILE ANOTHER NODE RE-KEYED, TAKEN HERE (FOUNDATION §3 "A NODE's NEW PIECES ARE TAKEN BY ANOTHER NODE"): freenet
+/// 0.2.146 answers a client's GET from its node's store only for a copy with local interest
+/// (`client_events.rs` `should_serve_local_copy`), and a delegate's PUT of a contract nobody follows takes none
+/// (`BROADCAST_NO_TARGETS`) — so the node that re-keys a file holds its new pieces where its OWN pages cannot read
+/// them: their GET goes to the other nodes, which answer NotFound (11-27, k90: C's node re-keyed, C's page on it read
+/// "its root … not on the node" for 2 min; a raw GET on fx NOT FOUND, on fy FOUND — served from fx's store as the
+/// relay's fallback, `op_ctx_task.rs` `check_local_with_interest_gate` — then on fx FOUND). A GET from another node is
+/// answered from the maker's store and kept there, hosted. So every OTHER node of the space reads a re-keyed row's
+/// file ONCE (its bytes dropped): the maker's pages then read it through them.
+const TAKEN: &[u8] = b"identity_upkeep/rekey/taken/";
+/// Its read's secrets (`file_io::FileRead`'s slot — never the re-key's own).
+const TAKE_SLOT: &[u8] = b"rekey-take/";
+/// GETs of its pieces OUT AT ONCE: freenet 0.2.146 sends at most `MAX_NETWORK_CONTRACT_OPS_PER_PARK` (4) of a
+/// delegate run's GETs for contracts its node has not seen, and answers the rest "none" (`contract.rs`: "Refusing a
+/// delegate GET … past MAX_NETWORK_CONTRACT_OPS_PER_PARK") — 11-27, fz: a part's 21 fragments asked at once, 69 refused,
+/// "4 of 13 pieces found after 3 rounds".
+const TAKE_AT_ONCE: usize = 4;
+/// The take's GETs let out: up to `TAKE_AT_ONCE` out, the rest queued (each answer lets the next go).
+/// (A read only GETs its pieces — content-addressed, never subscribed: each kept by its id.)
+fn let_out<H: Host>(h: &mut H, out: &mut usize, queued: &mut Vec<[u8; 32]>, more: Vec<Io>) -> Vec<Io> {
+    queued.extend(more.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
+    let n = TAKE_AT_ONCE.saturating_sub(*out).min(queued.len());
+    let go: Vec<Io> = queued.drain(..n).map(crate::file_io::piece_get).collect();
+    *out += go.len();
+    mark_pieces(h, go)
+}
+fn taken<H: Host>(h: &H, space: &[u8; 32]) -> Vec<(String, [u8; 32])> {
+    h.get_secret(&[TAKEN, &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// Row `id` keyed `key`: held here (re-keyed here, or taken), never read back again.
+fn set_taken<H: Host>(h: &mut H, space: &[u8; 32], id: &str, key: [u8; 32]) {
+    let mut t = taken(h, space);
+    t.retain(|(i, _)| i != id);
+    t.push((id.to_string(), key));
+    h.set_secret(&[TAKEN, &space[..]].concat(), &bincode::serialize(&t).expect("ids encode"));
+}
+/// (Tests: what this node holds of a space's re-keyed rows.)
+#[cfg(test)]
+pub(crate) fn taken_for_tests<H: Host>(h: &H, space: &[u8; 32]) -> Vec<(String, [u8; 32])> {
+    taken(h, space)
+}
+
+/// A row to take: its id, key and root.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Take {
+    id: String,
+    key: [u8; 32],
+    root: [u8; 32],
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 enum Step {
     Reading,
@@ -130,6 +181,9 @@ enum Step {
     /// (its step next); `after`: what comes once the rows are written.
     Writing { rows: Vec<(Vec<u8>, Option<Vec<u8>>)>, waiting: Vec<[u8; 32]>, refused: bool, blocks: bool, after: After },
     Recoding { rec: Recode, due: Task },
+    /// A file another node re-keyed, read back (`Take`): at most `TAKE_AT_ONCE` of its GETs out (`out`), the rest
+    /// `queued`.
+    Taking { read: FileRead, take: Take, #[serde(default)] out: usize, #[serde(default)] queued: Vec<[u8; 32]> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -165,6 +219,9 @@ struct Round {
     /// The contracts its read TOOK IN: kept when the read is done (`INPUTS`).
     #[serde(default)]
     inputs: Vec<[u8; 32]>,
+    /// Rows another node re-keyed, still to take this pass (`Take`).
+    #[serde(default)]
+    take: Vec<Take>,
 }
 
 fn load<H: Host>(h: &H) -> Option<Round> {
@@ -252,7 +309,7 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, space: [u8;
     // Its WRITERS: each member's devices (a page writes a space under its member key, one per device).
     let dids: Vec<[u8; 32]> = roster.iter().filter_map(|d| craftworks_account::did_bytes(d)).collect();
     let (reading, io) = crate::upkeep::members_read(h, &member, &c.codes(), space, epochs, &dids, &["files", "acts", "pub-acts"]);
-    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new() };
+    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new() };
     keep(h, Some(&r));
     io
 }
@@ -351,6 +408,7 @@ pub fn wants<H: Host>(h: &H, id: &[u8; 32]) -> bool {
             Step::Reading => r.reading.wants(id),
             Step::Writing { waiting, .. } => waiting.contains(id),
             Step::Recoding { rec, .. } => rec.wants(id),
+            Step::Taking { read, .. } => read.wants(id),
         })
 }
 
@@ -368,7 +426,8 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
         (Step::Reading, Reply::Got { id, .. }) => r.reading.wants(id),
         (Step::Writing { waiting, .. }, Reply::Put { id, .. } | Reply::Updated { id, .. }) => waiting.contains(id),
         (Step::Recoding { rec, .. }, Reply::Got { id, .. } | Reply::Put { id, .. } | Reply::Updated { id, .. }) => rec.wants(id),
-        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. }) => false,
+        (Step::Taking { read, .. }, Reply::Got { id, .. }) => read.wants(id),
+        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. }) | (Step::Taking { .. }, Reply::Put { .. } | Reply::Updated { .. }) => false,
     };
     if !own {
         return Vec::new();
@@ -439,6 +498,8 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                 }
                 Ok(io) => match rec.end() {
                     Some(End::Done { row, old }) => {
+                        // (Its new pieces are on this node: never read back here.)
+                        set_taken(h, &r.space, &due.id, rec.new_key);
                         let burn = rec.burnable().map(|x| (old_key_of(&due), old, table::hex(&x)));
                         let root_id = rec.root.map(|root| table::hex(&crate::upkeep::id_of(&c.piece, &craftworks_files::hashed_address(&rec.new_key, &root)))).unwrap_or_default();
                         crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_REKEYED, &format!("{}: {}…: re-keyed with no page open (key {}…, root contract {}…)", r.name, due.short(), &table::hex(&rec.new_key)[..8], &root_id[..root_id.len().min(12)]));
@@ -452,8 +513,39 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                 },
             }
         }
+        (Step::Taking { mut read, take, mut out, mut queued }, Reply::Got { id, state }) => {
+            out = out.saturating_sub(1);
+            let res = read.got(h, &c.piece, id, state).and_then(|got| match got {
+                Read::Io(io) => Ok(io),
+                // (Its bytes dropped: the read is what takes the pieces here.)
+                Read::Part(..) => read.next(h, &c.piece),
+            });
+            // (Read whole, it goes on until every piece it asked for is back — a part decodes on its first k, and the
+            // maker's page asks every listed one.)
+            let res = res.map(|io| let_out(h, &mut out, &mut queued, io));
+            match res {
+                Ok(io) if !(read.done() && queued.is_empty() && out == 0) => {
+                    r.step = Step::Taking { read, take, out, queued };
+                    keep(h, Some(&r));
+                    io
+                }
+                end => {
+                    let short = &take.id[..take.id.len().min(8)];
+                    // (Taken: held. Not found: asked again at this space's next pass — its pieces content-addressed,
+                    // the door's backoff paces it.)
+                    match end {
+                        Ok(_) => {
+                            set_taken(h, &r.space, &take.id, take.key);
+                            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_TAKEN, &format!("{}: {short}…: re-keyed by another node, read back here ({} B, key {}…)", r.name, read.size(), &table::hex(&take.key)[..8]))
+                        }
+                        Err(why) => crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NOT_TAKEN, &format!("{}: {short}…: re-keyed by another node, not read back — {why}", r.name)),
+                    }
+                    next_take(h, &c, r)
+                }
+            }
+        }
         // (Not its own: answered above, R2. Named so the table stays whole.)
-        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. } | Reply::Put { .. } | Reply::Updated { .. }) => Vec::new(),
+        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. } | Reply::Put { .. } | Reply::Updated { .. }) | (Step::Taking { .. }, Reply::Put { .. } | Reply::Updated { .. }) => Vec::new(),
     }
 }
 
@@ -534,7 +626,39 @@ fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
         );
     }
     r.queue = queue;
+    // THE ROWS ANOTHER NODE RE-KEYED (keyed under a salt after the first, not due here, not held here yet): taken once
+    // each, after this node's own re-keys (`Taking`).
+    let held = taken(h, &r.space);
+    r.take = rekey::key_rows(&r.reading.rows("files"))
+        .into_iter()
+        .filter(|k| k.n() >= 1 && !r.queue.iter().any(|d| d.id == k.id))
+        .filter_map(|k| {
+            let key = k.v.get("key").and_then(|v| v.as_str()).and_then(unhex32)?;
+            let root = k.v.get("root").and_then(|v| v.as_str()).and_then(unhex32)?;
+            (!held.contains(&(k.id.clone(), key))).then_some(Take { id: k.id, key, root })
+        })
+        .collect();
     next_due(h, c, r, now_ms)
+}
+
+/// The next row another node re-keyed, read back (or the next space).
+fn next_take<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
+    if r.take.is_empty() {
+        return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+    }
+    let take = r.take.remove(0);
+    let (read, io) = FileRead::start(TAKE_SLOT, &c.piece, take.key, take.root);
+    let (mut out, mut queued) = (0, Vec::new());
+    let io = let_out(h, &mut out, &mut queued, io);
+    r.step = Step::Taking { read, take, out, queued };
+    keep(h, Some(&r));
+    io
+}
+/// A file's pieces are CONTENT-ADDRESSED (the door: never subscribed, never a page's first read).
+fn mark_pieces<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
+    let ids: Vec<[u8; 32]> = io.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }).collect();
+    crate::door::content_addressed(h, &ids);
+    io
 }
 
 /// The next due row re-keyed (or the next space).
@@ -562,7 +686,7 @@ fn next_due<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
             Err(why) => crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_LEFT, &format!("{}: {}…: {why}", r.name, due.short())),
         }
     }
-    next_space(h, c, r.member, r.me.clone(), r.rest.clone())
+    next_take(h, c, r)
 }
 
 /// A re-keyed row written (its page progress cleared in the same step), then its old pieces burned.

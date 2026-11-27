@@ -595,6 +595,21 @@ struct AfterRound {
     root0: [u8; 32],
     me: [u8; 32],
     ep: Vec<(u64, [u8; 32])>,
+    /// Every contract the round asked for, in order.
+    gets: Vec<[u8; 32]>,
+    /// The GETs each answer sent out (one delegate run's).
+    batches: Vec<Vec<[u8; 32]>>,
+}
+/// The space as the round finds it.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    /// A member removed: the salt and the file due here.
+    Removal,
+    /// A member removed and the file ALREADY RE-KEYED by another node (the salt after it, the row under it, the new
+    /// pieces on the network): nothing due here.
+    ReKeyedElsewhere,
+    /// Nobody removed: the file as uploaded, under the first salt.
+    Upload,
 }
 /// A member removed from a space with one file, then a re-key round woken with no page open — on a network where a
 /// contract the delegate makes does (`creates`) or does not reach it.
@@ -608,6 +623,9 @@ fn round_after_a_removal_with(creates: bool, strays: bool) -> AfterRound {
 /// …`clean`: the key tree found clean here at the generation written with, placing the owner alone (`clean_at` — the
 /// keys round's record; false: none — the salt waits).
 fn round_after_a_removal_full(creates: bool, strays: bool, clean: bool) -> AfterRound {
+    round_of_shape(creates, strays, clean, Shape::Removal)
+}
+fn round_of_shape(creates: bool, strays: bool, clean: bool, shape: Shape) -> AfterRound {
     use craftworks_identity::{Host, Mandate};
     upkeep::CREATES.with(|c| c.set(creates));
     // The member on this node: a real account (its DID, data seed), its MLS member, a space it owns.
@@ -660,14 +678,29 @@ fn round_after_a_removal_full(creates: bool, strays: bool, clean: bool) -> After
     let secret0 = recode::burn_secret(&salt0, &old_key);
     let root0 = store_file(&mut n.net, &old_key, &content, &sha256(&secret0));
     let mut f = Feed::new(&me_key, &table::table_name(&SPACE, "files"), &blinded("files"), &ep);
-    f.put(&mut n.net, "salt", &serde_json::json!({ "s": table::hex(&salt0), "n": 0, "removals": 0 }).to_string(), None);
-    f.put(&mut n.net, "k/file1", &serde_json::json!({ "key": table::hex(&old_key), "root": table::hex(&root0), "b": table::hex(&sha256(&secret0)),
-        "x": table::hex(&secret0), "h": table::hex(&hsh), "n": 0, "pub": false, "app": "drive", "at": 1 }).to_string(), None);
+    if shape == Shape::ReKeyedElsewhere {
+        // (Another node's re-key: the next salt, the row under it, its pieces stored — by that node.)
+        let salt1 = craftworks_rules::rekey::next_salt(&salt0, 0, &s0);
+        let key1 = files::content_key(&hsh, Some(&salt1));
+        let secret1 = recode::burn_secret(&salt1, &key1);
+        let root1 = store_file(&mut n.net, &key1, &content, &sha256(&secret1));
+        f.put(&mut n.net, "salt/0", &table::hex(&salt0), None);
+        f.put(&mut n.net, "salt/1", &table::hex(&salt1), None);
+        f.put(&mut n.net, "salt", &serde_json::json!({ "s": table::hex(&salt1), "n": 1, "removals": 1 }).to_string(), None);
+        f.put(&mut n.net, "k/file1", &serde_json::json!({ "key": table::hex(&key1), "root": table::hex(&root1), "b": table::hex(&sha256(&secret1)),
+            "x": table::hex(&secret1), "h": table::hex(&hsh), "n": 1, "pub": false, "app": "drive", "at": 2 }).to_string(), None);
+    } else {
+        f.put(&mut n.net, "salt", &serde_json::json!({ "s": table::hex(&salt0), "n": 0, "removals": 0 }).to_string(), None);
+        f.put(&mut n.net, "k/file1", &serde_json::json!({ "key": table::hex(&old_key), "root": table::hex(&root0), "b": table::hex(&sha256(&secret0)),
+            "x": table::hex(&secret0), "h": table::hex(&hsh), "n": 0, "pub": false, "app": "drive", "at": 1 }).to_string(), None);
+    }
     n.seed_tail(&f.o);
     // The acts: someone let in, then REMOVED (the group no longer holds them: only the owner is in it).
     let mut a = Feed::new(&me_key, &table::table_name(&SPACE, "acts"), &blinded("acts"), &ep);
     a.put(&mut n.net, "a1", &serde_json::json!({ "at": 10, "act": "added", "did": "did:craftec:gone" }).to_string(), None);
-    a.put(&mut n.net, "a2", &serde_json::json!({ "at": 20, "act": "remove", "did": "did:craftec:gone" }).to_string(), None);
+    if shape != Shape::Upload {
+        a.put(&mut n.net, "a2", &serde_json::json!({ "at": 20, "act": "remove", "did": "did:craftec:gone" }).to_string(), None);
+    }
     n.seed_tail(&a.o);
     writers_bag(&mut n.net, &s0, &[me_key.verifying_key().to_bytes()]);
     // The member's KEY LOG and CARD: its `nodes` name this device (its credential signed by the account's owner key)
@@ -690,8 +723,13 @@ fn round_after_a_removal_full(creates: bool, strays: bool, clean: bool) -> After
     assert!(!todo.is_empty(), "a round begins: the page is away");
     let mut steps = 0;
     let mut first: Option<upkeep::Reply> = None;
+    let mut gets = Vec::new();
+    let mut batches = Vec::new();
     while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
         steps += 1;
+        if let Io::Get { id, .. } = &io {
+            gets.push(*id);
+        }
         assert!(steps < 5000, "the round ends");
         if strays {
             // A LATE ANSWER the round asked for EARLIER (its first one, again) — never while it asks that contract anew.
@@ -727,11 +765,13 @@ fn round_after_a_removal_full(creates: bool, strays: bool, clean: bool) -> After
         if first.is_none() && matches!(reply, upkeep::Reply::Got { .. }) {
             first = Some(reply.clone());
         }
-        todo.extend(upkeep::replied(&mut h, reply, now));
+        let next = upkeep::replied(&mut h, reply, now);
+        batches.push(next.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }).collect());
+        todo.extend(next);
     }
     // What upkeep last said (for a failure's message).
     let said = crate::testhost::said(&h);
-    AfterRound { h, net: n.net, said, content, hsh, old_key, root0, me: me_key.verifying_key().to_bytes(), ep: ep.to_vec() }
+    AfterRound { h, net: n.net, said, content, hsh, old_key, root0, me: me_key.verifying_key().to_bytes(), ep: ep.to_vec(), gets, batches }
 }
 
 /// Read back as any member would: the space's `files`.
@@ -849,6 +889,61 @@ fn a_members_devices_contract_is_asked_for_only_when_their_card_says() {
     // Nothing on the card counts and it does not say: none, and nothing asked "in case" (owner 10-25: a read goes only
     // where something lists it).
     assert_eq!(read(vec![("nodes", "[]".into())]), (vec![], false));
+}
+
+/// The key and root a `files` row names.
+fn key_root(row: &serde_json::Value) -> ([u8; 32], [u8; 32]) {
+    let x = |f: &str| craftworks_identity::unhex32(row[f].as_str().unwrap()).unwrap();
+    (x("key"), x("root"))
+}
+
+/// A FILE ANOTHER NODE RE-KEYED IS READ BACK HERE, ONCE (FOUNDATION §3 "A NODE's NEW PIECES ARE TAKEN BY ANOTHER
+/// NODE"; 11-27, k90: C's node re-keyed, its new pieces only in its node's store — which never answers its own pages —
+/// and A's node, finding nothing due, read none of them: C's page read "its root … not on the node" for good). Its root
+/// and every fragment it lists asked here; said; held. Controls: a file as uploaded (nobody removed) is not read back;
+/// a file this node re-keyed itself is held, never read back.
+#[test]
+fn a_file_another_node_re_keyed_is_read_back_here_once() {
+    let a = round_of_shape(true, false, true, Shape::ReKeyedElsewhere);
+    let rows = files_after(&a);
+    let row: serde_json::Value = serde_json::from_slice(&rows[b"k/file1".as_slice()].value).unwrap();
+    assert_eq!(row["n"].as_i64(), Some(1), "re-keyed elsewhere, untouched here: {:?}", a.said);
+    let (key, root) = key_root(&row);
+    let root_id = upkeep::id_of(&piece_hash(), &files::hashed_address(&key, &root));
+    assert!(a.gets.contains(&root_id), "its root read back here: {:?}", a.said);
+    // Every fragment of the re-keyed file the network holds, asked here.
+    let plan = files::Root::open(&key, &root, &live_piece(&a.net, &files::hashed_address(&key, &root)).unwrap()).unwrap().plan;
+    let frags: Vec<[u8; 32]> = (0..plan.gens)
+        .flat_map(|g| (0..=u8::MAX).map(move |j| upkeep::id_of(&piece_hash(), &files::fragment_address(&key, g, j))))
+        .filter(|id| a.net.0.contains_key(id))
+        .collect();
+    assert!(frags.len() > 16, "a file of fragments: {}", frags.len());
+    let missed = frags.iter().filter(|id| !a.gets.contains(id)).count();
+    assert_eq!(missed, 0, "every fragment read back ({missed} of {} missed): {:?}", frags.len(), a.said);
+    assert!(a.said.iter().any(|l| l.starts_with("files-taken: ")), "it says so: {:?}", a.said);
+    // AT MOST 4 OUT AT ONCE (freenet's `MAX_NETWORK_CONTRACT_OPS_PER_PARK`: past it a delegate's GET is answered none —
+    // 11-27, fz: 69 refused, "4 of 13 pieces found"): no answer during the read back sends more.
+    let from = a.batches.iter().position(|b| b.contains(&root_id)).expect("its root asked after an answer");
+    let widest = a.batches[from..].iter().map(Vec::len).max().unwrap_or(0);
+    assert!(widest <= 4, "{widest} GETs sent by one answer while reading back");
+    assert_eq!(crate::rekey_round::taken_for_tests(&a.h, &SPACE), vec![("file1".to_string(), key)], "held now");
+    // Its fragments' secrets cleaned out of the node.
+    assert!(a.h.0.iter().all(|(k, v)| !k.starts_with(b"identity_upkeep/rekey-take/frag/") || v.is_empty()));
+    // R2 (the model test's strays, before every answer): none moves the read back, and it is taken all the same.
+    let s = round_of_shape(true, true, true, Shape::ReKeyedElsewhere);
+    assert_eq!(crate::rekey_round::taken_for_tests(&s.h, &SPACE), vec![("file1".to_string(), key)], "taken with strays: {:?}", s.said);
+
+    // CONTROL: the file as uploaded (nobody removed) — never read back.
+    let up = round_of_shape(true, false, true, Shape::Upload);
+    let root0_id = upkeep::id_of(&piece_hash(), &files::hashed_address(&up.old_key, &up.root0));
+    assert!(!up.gets.contains(&root0_id), "an upload is not read back: {:?}", up.said);
+    assert!(!up.said.iter().any(|l| l.starts_with("files-taken: ")), "{:?}", up.said);
+    // CONTROL: a file this node re-keyed itself — its new pieces held, never read back.
+    let mine = round_after_a_removal(true);
+    let rows = files_after(&mine);
+    let row: serde_json::Value = serde_json::from_slice(&rows[b"k/file1".as_slice()].value).unwrap();
+    assert_eq!(crate::rekey_round::taken_for_tests(&mine.h, &SPACE), vec![("file1".to_string(), key_root(&row).0)], "its own re-key held: {:?}", mine.said);
+    assert!(!mine.said.iter().any(|l| l.starts_with("files-taken: ")), "{:?}", mine.said);
 }
 
 /// THE ROUNDS' MODEL TEST, the FILES round (FOUNDATION "The node's rounds", R2): the same re-key after a removal with a
