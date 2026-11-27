@@ -321,6 +321,10 @@ impl Person {
     }
     /// Their CARD with their BeeKEM member on it (`beekem`: `{ cred, leaf }` — the page's `directory.setMember`).
     fn publish_member(&self, net: &mut Net, nodes: &[Vec<u8>]) {
+        self.publish_member_with(net, nodes, false)
+    }
+    /// …and, `inbox`, its INBOX key too (where a history answer to it is sealed — FOUNDATION (f)).
+    fn publish_member_with(&self, net: &mut Net, nodes: &[Vec<u8>], inbox: bool) {
         net.st.insert(id(IDLOG, &self.did), self.log.encode());
         let key = SigningKey::from_bytes(&self.data);
         let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
@@ -328,6 +332,9 @@ impl Person {
         let leaf: [u8; 32] = *self.bee().leaf_key().as_bytes();
         let cred = identity::space_member_credential(&self.did, &self.data, &self.mls_pub);
         let mut ops = vec![tail::Op::Set { key: b"beekem".to_vec(), value: json!({ "cred": hex(&cred), "leaf": hex(&leaf) }).to_string().into_bytes() }];
+        if inbox {
+            ops.push(tail::Op::Set { key: b"inbox".to_vec(), value: hex(&identity::inbox_public(&self.data)).into_bytes() });
+        }
         if !nodes.is_empty() {
             ops.push(tail::Op::Set { key: b"nodes".to_vec(), value: serde_json::to_vec(&nodes.iter().map(|n| hex(n)).collect::<Vec<_>>()).unwrap() });
         }
@@ -666,6 +673,65 @@ fn the_wake_up_answers_a_pending_history_ask_from_what_the_node_keeps() {
     let io = crate::history_round::woke(&mut w.h, NOW);
     assert!(matches!(io.as_slice(), [Io::Put { params, .. }] if params.as_slice() == identity::inbox_address(&c.did).as_slice()), "answered into C's inbox: {io:?}");
     assert!(crate::history_round::woke(&mut w.h, NOW).is_empty(), "once");
+}
+
+/// AN ASK ANSWERED BY THE ROUND THAT LISTS ITS ASKER (FOUNDATION "Members and keys" (f) — 11-27, k68-erase on fx, 5 of 5
+/// failures: the wake-up's history step ran BEFORE the round that admitted newcomer C, so C's answer waited for the
+/// next wake-up — skipped by freenet, the admitting round having spent the duty budget). C's ask pending, C not on the
+/// list kept yet: the wake-up's step answers nothing; the round whose read lists C answers C IN ITS OWN RUN (a PUT into
+/// C's inbox among what that run asks), once. CONTROLS: D, asking and not listed, is not answered; an asker the list
+/// held before (C again, a re-ask) is left to the wake-up's step — the round answers only whom it lists first.
+#[test]
+fn the_round_that_lists_an_asker_answers_its_history_ask() {
+    let c = person(0x75);
+    let d = person(0x76);
+    let added = json!({ "act": "added", "did": c.id(), "at": 10 });
+    let mut w = bee_world(&[added], &c);
+    c.publish_member_with(&mut w.net, &[], true);
+    d.publish(&mut w.net, &[]);
+    let bag = contract_keys::code_hash(BAG);
+    let mine = identity::inbox_address(&w.owner.did);
+    let owner_inbox = identity::inbox_public(&w.owner.data);
+    let ask = |p: &Person, at: u64| {
+        let v = json!({ "kind": "history-ask", "space": hex(&SPACE), "from": p.id(), "below": 5, "at": at }).to_string();
+        craftworks_bag_contract::grind(&mine, &identity::seal_to(&owner_inbox, v.as_bytes(), [p.did[0] ^ at as u8; 32]))
+    };
+    let inbox_id = upkeep::id_of(&bag, &mine);
+    let state = craftworks_bag_contract::encode(&mine, &[ask(&c, 1), ask(&d, 1)]);
+    crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state);
+    // THE WAKE-UP's HISTORY STEP first (`node::wakeup`'s order): C not on the kept list yet — nothing.
+    assert!(crate::history_round::woke(&mut w.h, NOW).is_empty(), "control: C not listed yet, the step answers nothing");
+    let to_c = identity::inbox_address(&c.did);
+    let to_d = identity::inbox_address(&d.did);
+    // (C's inbox there, as an account's is once made — empty.)
+    w.net.st.insert(id(BAG, &to_c), craftworks_bag_contract::encode(&to_c, &[]));
+    let puts_to = |asked: &[Io], to: &[u8; 32]| asked.iter().filter(|io| matches!(io, Io::Put { code: Code::Bag, params, .. } if params.as_slice() == to.as_slice())).count();
+    // THE ROUND that reads the list whole, listing C: C answered in this run — its write into C's inbox, read first by the
+    // door (`hold_first`: a bag not held here), let go by the door's next call as the delegate's next event does.
+    let mut asked = w.run();
+    let released = crate::door::pump(&mut w.h, Vec::new(), &mut |_, _, _| Vec::new());
+    for io in &released {
+        w.net.answer(io);
+    }
+    asked.extend(released);
+    assert!(upkeep::roster_kept(&w.h, &w.member, &SPACE).contains(&c.id()), "the round lists C: {:?}", w.said());
+    assert_eq!(puts_to(&asked, &to_c), 1, "C answered by the round that lists it, in its own run: {:?}", w.said());
+    assert_eq!(puts_to(&asked, &to_d), 0, "control: D, not listed, not answered");
+    let items = w.net.bag_items(to_c);
+    let opened = identity::open_with(&identity::inbox_seed(&c.data), items.last().expect("an item in C's inbox")).expect("sealed to C");
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&opened).unwrap()["kind"], "history");
+    assert!(crate::history_round::woke(&mut w.h, NOW).is_empty(), "answered once: the next step has nothing for C");
+    // (CONTROL: C listed before — its re-ask is the wake-up step's, never a round's: a round run again answers nothing.)
+    let again = craftworks_bag_contract::encode(&mine, &[ask(&c, 2)]);
+    crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &again);
+    let n = w.said().len();
+    upkeep::mark(&mut w.h, vec![(w.member, SPACE)]);
+    let mut asked = w.run();
+    asked.extend(crate::door::pump(&mut w.h, Vec::new(), &mut |_, _, _| Vec::new()));
+    assert!(w.said().len() > n, "control: the round ran again: {:?}", w.said());
+    assert_eq!(puts_to(&asked, &to_c), 0, "control: an asker listed before is not the round's to answer: {:?}", w.said());
+    let io = crate::history_round::woke(&mut w.h, NOW);
+    assert!(matches!(io.as_slice(), [Io::Put { params, .. }] if params.as_slice() == to_c.as_slice()), "…the step's: {io:?}");
 }
 
 /// fx 10-17: A CARD FLUSHED into blocks still names its member to the node — B added. (Before: the node read such a

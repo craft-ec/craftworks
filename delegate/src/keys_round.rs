@@ -195,13 +195,18 @@ fn earlier_members<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<(
 /// THE ROUND's BEEKEM STEP for this space (the follower's, after its read).
 pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u64) -> Vec<Io> {
     // WHAT THE HISTORY ASKS ARE ANSWERED FROM, widened by this read (FOUNDATION "Members and keys" (f)): the list now
-    // (`governance` keeps it whole: `upkeep::roster_kept`), each account's inbox key from its card. Answered ONLY in the
-    // wake-up's own history step (`history_round::woke`) — one place, under its one cap a wake-up (11-26: answered here
-    // too, a round's run added answers past the cap).
+    // (`governance` keeps it whole: `upkeep::roster_kept`), each account's inbox key from its card. An asker THIS read
+    // lists first is answered HERE, by the round that lists it (`history_round::entered`, under the same cap) — never a
+    // wake-up later (11-27, k68-erase on fx, 5 of 5 failures: the round that admitted C ran after its wake-up's history
+    // step, the next wake-ups were skipped — the admitting round had spent the duty budget — and C's answer missed the
+    // probe's 4 minutes). Every other pending ask stays the wake-up's history step's (11-26: one cap a wake-up).
+    let mut io = Vec::new();
     if governance(h, &r, now_ms).is_some() {
-        learn_inbox_keys(h, &r.member, &r.space, &r.reading.inbox_keys);
+        let keys = learn_inbox_keys(h, &r.member, &r.space, &r.reading.inbox_keys);
+        io.extend(crate::history_round::entered(h, &r.member, &r.space, &keys, now_ms));
     }
-    keys_reconcile(h, c, r, m, now_ms)
+    io.extend(keys_reconcile(h, c, r, m, now_ms));
+    io
 }
 /// Each account's INBOX key as its card names it (FOUNDATION (f): where the node's history answer is sealed) — KEPT, the
 /// newest read replacing what was: `(DID, key)`.

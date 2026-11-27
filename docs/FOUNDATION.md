@@ -992,8 +992,19 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    node answers it in ITS OWN STEP of every wake-up (`history_round::woke`) — never riding on the space's keys round
    (11-03, k68 e1: that round stalled on one device lookup and the newcomer's asks sat unanswered the whole run) —
    from what it KEEPS: the asker on the space's list as last read whole (`upkeep::roster_kept`), the epochs held, the
-   asker's inbox key from its card (`keys_round::inbox_keys_kept`); the keys round's read widens both, and answers
-   nothing itself — the history step is the ONE place an ask is answered. A SELF-JOINER IS READ THE ROUND AFTER THE BAG
+   asker's inbox key from its card (`keys_round::inbox_keys_kept`); the keys round's read widens both. AN ASK IS
+   ANSWERED BY THE RUN THAT FIRST CAN: the wake-up's history step for an asker already on the kept list, and for an
+   asker a round's read LISTS FIRST — the newcomer that round admits — THAT ROUND, in its own run (`upkeep::governance`
+   → `history_round::listed`, answered in `keys_round::reconcile` → `history_round::entered`, under the same
+   `ANSWERS_A_WAKEUP`; nothing written unless an asker entered); every other pending ask stays the step's, its one cap
+   a wake-up (11-26). Before (11-27, k68-erase on fx, measured in all 5 failures of 10 runs on b13cd0e and its fix):
+   C's asks pending at wake-up N, the round on its space gave way (writers bag or tails unanswered); at N+1 the history
+   step ran FIRST, C not listed yet, then the round admitted C (`keys-reconciled: 1 added`, a key change); freenet then
+   ran no wake-up of A's delegate to the probe's end ("Skipping a wake-up that could not start" once, ~1:45 after N+1 —
+   the admitting round's run spent the duty budget), so C's answer, owed at N+2, came 3–5 min after its join (one dump:
+   w26 01:05:20 → w27 01:10:52). Every PASS of the same 10: no skip, answered at N+2. The newcomer cannot read the act
+   that admits it without its history — that act is written before its placement, sealed with a generation it never
+   held — so the answer comes first, from the admitter, in the admitting run. A SELF-JOINER IS READ THE ROUND AFTER THE BAG
    FIRST NAMES IT (`upkeep::readers` ← `bag_named`), so the round that first names it runs its space AGAIN as it ends
    (`upkeep::governance` → `next_space`, 11-26; marked for the next pass too, should it not end): before, nothing ran
    it — its feeds were no input of a round that never read them, and its asks begin a round only the FIRST time (v460

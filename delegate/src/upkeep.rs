@@ -376,6 +376,10 @@ pub(crate) fn governance<H: Host>(h: &mut H, r: &Round, now_ms: u64) -> Option<c
     }
     if whole(r, &gov).is_ok() {
         let list: Vec<&String> = gov.roster.iter().collect();
+        // (WHO THIS READ LISTS FIRST: an asker among them is answered by this round — `history_round::listed`.)
+        let before = roster_kept(h, &r.member, &r.space);
+        let entered: Vec<String> = list.iter().filter(|d| !before.contains(**d)).map(|d| d.to_string()).collect();
+        crate::history_round::listed(h, &r.member, &r.space, &entered);
         let _ = h.set_secret(&roster_key(&r.member, &r.space), &serde_json::to_vec(&list).unwrap_or_default());
     }
     Some(gov)

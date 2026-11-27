@@ -3,8 +3,9 @@
 //! account closed, by the one rule (`rules::history`, the page's too). Its account's inbox, as the node reads it, is
 //! opened with the identity's inbox keys (`identity::inbox_open`, the page's `InboxOpen`) ONCE A WAKE-UP, each item
 //! once; each ask is kept PENDING — one an asker a space, its newest; the wake-up's history step answers it (`woke` →
-//! `answers`, the only place): the asker a member now, every epoch the node holds, sealed to the asker's inbox key (its
-//! card's) — at most `ANSWERS_A_WAKEUP` a wake-up, the rest carried (the duty budget: 11-25, fx k68-erase).
+//! `answers`) — or, for an asker a round's read lists FIRST, that round (`listed` → `entered`, 11-27): the asker a
+//! member now, every epoch the node holds, sealed to the asker's inbox key (its card's) — at most `ANSWERS_A_WAKEUP` a
+//! wake-up, the rest carried (the duty budget: 11-25, fx k68-erase).
 
 use crate::upkeep::{id_of, Io};
 use craftworks_identity::{self as identity, Host};
@@ -210,6 +211,47 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
         }
     }
     io
+}
+
+/// The askers a space's read LISTED FIRST, each with an ask pending (`listed`, from `upkeep::governance`): answered by
+/// that round (`entered`), its run — written only when one is (an admission: R7, an idle space costs nothing).
+const ENTERED: &[u8] = b"identity_history/entered/";
+fn entered_key(m: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
+    [ENTERED, &m[..], &space[..]].concat()
+}
+fn entered_kept<H: Host>(h: &H, m: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
+    h.get_secret(&entered_key(m, space)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// A read of `space`'s list, whole, that lists `entered` FIRST (not on the list as kept before it): those with an ask
+/// pending are this round's to answer (`entered`).
+pub(crate) fn listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], entered: &[String]) {
+    let sp = identity::hex(space);
+    let p = pending(h, m);
+    let mut e = entered_kept(h, m, space);
+    let n = e.len();
+    for d in entered {
+        if p.iter().any(|(s, f, ..)| *s == sp && f == d) && !e.contains(d) {
+            e.push(d.clone());
+        }
+    }
+    if e.len() != n {
+        h.set_secret(&entered_key(m, space), &bincode::serialize(&e).expect("a list encodes"));
+    }
+}
+/// AN ASK ANSWERED BY THE ROUND THAT LISTS ITS ASKER (FOUNDATION "Members and keys" (f) — 11-27, k68-erase on fx, 5 of 5
+/// failures: the round that admitted newcomer C ran AFTER its wake-up's history step, so C's answer waited for the
+/// next wake-up — and the wake-ups after an admitting round are the ones freenet skips, its duty budget spent by that
+/// round; C was answered 3 to 5 min after its join). The askers this round's read listed first (`listed`), with their
+/// inbox keys as this read learned them: answered now, at most `ANSWERS_A_WAKEUP`; one not answerable yet (no inbox key
+/// read, past the cap) stays pending, the wake-up's history step's. Asks of askers listed before are never this
+/// round's: they stay the step's, under its one cap a wake-up (11-26).
+pub(crate) fn entered<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+    let e = entered_kept(h, m, space);
+    if e.is_empty() {
+        return Vec::new();
+    }
+    h.set_secret(&entered_key(m, space), &bincode::serialize(&Vec::<String>::new()).expect("a list encodes"));
+    answers(h, m, space, &|d| e.iter().any(|x| x == d), inbox_keys, now_ms, ANSWERS_A_WAKEUP)
 }
 
 /// THE ANSWERS this member's node owes for `space`, from its keys round (`listed`: the space's list now; `inbox_keys`:
