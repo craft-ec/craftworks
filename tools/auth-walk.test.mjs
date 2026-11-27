@@ -261,4 +261,40 @@ test("the sweep never unregisters a build naming the account logged in that this
   assert.ok(firstOf(n.ev, "unregister", n.prior[1]) >= 0, "a build naming another account swept (the control)");
 });
 
+// THE CHOSEN ACCOUNT NO BUILD HERE LISTS (11-27, gate107-1, fy): this build lists other accounts; the one build that
+// held B's member is not in this build's history (a candidate published only to a test node); every earlier build it
+// knows is gone. B's right PIN came back {"wrongPin":{"triesLeft":4}} — this build counted a try for an account it
+// never held. No PIN goes where it opens nothing (B1), and no "wrong PIN" is made of an account found nowhere.
+const counting = async n => {
+  const id = await n.ctx.require("identity");
+  const tries = [];
+  const unlock = id.unlock;
+  id.unlock = async pin => (tries.push(pin), unlock(pin));
+  return tries;
+};
+test("a chosen account no build lists, this build listing others: no PIN to this build, not a wrong PIN — missing", async () => {
+  const n = routed([{ lists: [] }, { lists: [] }], { current: [OTHER, "did:key:z3"] });
+  const tries = await counting(n);
+  const auth = await authMod.start(n.ctx);
+  const r = await auth.unlock("1234", DID);
+  assert.deepEqual(tries, [], "no PIN to this build (it lists only others)");
+  assert.ok(!r.wrongPin && r.missing, `missing, not a wrong PIN (${JSON.stringify(r)})`);
+  assert.deepEqual(n.ev.filter(([w]) => w === "handover"), [], "no PIN to an earlier build listing nobody it was asked for");
+});
+test("control: the chosen account THIS build lists, its PIN wrong — a wrong PIN, the try counted by this build", async () => {
+  const n = routed([{ lists: [] }], { current: [DID, OTHER] });
+  const tries = await counting(n);
+  const auth = await authMod.start(n.ctx);
+  const r = await auth.unlock("000000", DID);
+  assert.deepEqual(tries, ["000000"], "the PIN went to this build (it holds the account)");
+  assert.ok(r.wrongPin, `a wrong PIN (${JSON.stringify(r)})`);
+});
+test("control: this build lists NOTHING (a node's first build): the PIN still goes to it (nothing held: no try spent there)", async () => {
+  const n = routed([{ lists: [] }], { current: [] });
+  const tries = await counting(n);
+  const auth = await authMod.start(n.ctx);
+  await auth.unlock("1234", DID);
+  assert.deepEqual(tries, ["1234"]);
+});
+
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

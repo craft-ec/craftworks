@@ -342,16 +342,22 @@ export async function start(ctx) {
     };
     // AN ACCOUNT CHOSEN: its PIN to the ONE build holding it — this one, or the earlier one that lists it (the newest:
     // `accounts`). Never to another (a wrong PIN there counts against a build that holds someone else).
+    // A CHOSEN ACCOUNT NO BUILD LISTS, while this build lists others: its PIN is not sent here (B1 — a try spent where it
+    // opens nothing, against the accounts this build does hold) and no "wrong PIN" is made of it: the find walk, then
+    // `missing` (11-27, gate107-1: B's account held only by a candidate build this one's history never had — this build,
+    // listing 6 others, counted B's right PIN as wrong).
+    let r = null;
     if (did) {
-      const held = (await accounts()).find(a => a.did === did);
+      const list = await accounts();
+      const held = list.find(a => a.did === did);
       if (held && !held.prior) return id.unlock(pin);
       if (held) {
         const h = await askOnce(held.prior);
         return h?.handed ? take(held.prior, h) : (h ?? { missing: true });
       }
-    }
-    const r = await id.unlock(pin);
-    if (!r.wrongPin) return r;
+      if (!list.some(a => !a.prior)) r = await id.unlock(pin);
+    } else r = await id.unlock(pin);
+    if (r && !r.wrongPin) return r;
     // NOT CHOSEN (the login's list not drawn yet when the PIN came — 11-06, v458: every build read, 45 s), and not
     // "another account": the account NAMED FROM THE LISTS (FOUNDATION B1) — the one the form preselects (`namedOf`);
     // its PIN to the newest build naming it, as if chosen. A wrong PIN there is a wrong PIN: no find walk ("another
@@ -403,7 +409,8 @@ export async function start(ctx) {
     }
     // Not "wrong": an earlier build never answered — the PIN may well be right.
     if (silent.length) return { slow: true };
-    return r;
+    // (Asked nowhere: the chosen account is on no build this one knows — not a wrong PIN.)
+    return r ?? { missing: true };
   }
 
   // This node as a member of the account the words hold. Kept across a retry with another PIN, so one attempt

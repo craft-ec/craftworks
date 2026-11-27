@@ -300,6 +300,10 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   build lists ("another account", one chosen that none lists, or none listed at all): the find walk, over builds that
   cannot say — never a PIN to a build that lists (11-06, v458, the owner's first login: the PIN came before the list,
   the find walk refused every build listing the owner and took the member from an older one that could not say).
+  This build is no exception: a chosen account it does not list, while it lists others, is never its PIN's, and an
+  account found on no build is `missing` ("not on this node's login"), never a wrong PIN — a wrong PIN only ever
+  comes from the build that holds the account (11-27, gate107-1: B's member held only by a candidate build never in
+  this one's history; this build, listing 6 others, counted B's right PIN as wrong — `tools/auth-walk.test.mjs`).
 - **B2** an account a build lists is listed by the login after that build is unregistered (its list kept FIRST).
 - **B3** a build ANOTHER login on this node is using (`Using`) is never unregistered (a login's own marks do not hold
   its own sweep: its walk is over by then — 10-31, gate: a sweep held back by its own walk's marks unregistered nothing).

@@ -15,6 +15,9 @@ for hours because three of its packages never reached the owner's node — both 
       - a row written after the upgrade is read by the other account;
       - the login's `build` lifecycle moves show the old build RETIRED (`RETIRED: yes`);
       - 0 `Delegate operation failed` on fx/fy.
+      The accounts are THIS run's: its PINs carry the date and second, its state lives under `OUT`, and a failed old
+      phase stops the gate (11-27, gate107-1: a PIN from the clock's HH:MM was taken on fx, the old phase failed, and
+      the new phase unlocked the run before's accounts — B's read as a wrong PIN).
 
 ## 1. Build
 

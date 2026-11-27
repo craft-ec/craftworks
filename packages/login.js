@@ -140,6 +140,7 @@ export async function start(ctx) {
         : r.wrongPin ? `Wrong PIN. ${r.wrongPin.triesLeft} tries left on this node.`
         : r.locked ? "Too many wrong PINs: this node is locked. Log in with your recovery words or your passphrase: that opens it again."
         : r.refused === "PinTaken" ? "That PIN is taken on this node: choose another."
+        : r.missing ? "That account is not on this node's login: log in with your recovery words or your passphrase — this did not count as a wrong PIN."
         : r.error ?? `Refused: ${r.refused}`;
       const on = (form, run) =>
         form.addEventListener("submit", async e => {

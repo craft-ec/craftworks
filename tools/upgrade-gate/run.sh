@@ -17,7 +17,12 @@ SITE=${SITE:-EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ}
 # (The live site WITH its entries — `previous-site.sh`: what is up is judged by its pieces' addresses, 10-31.)
 pub() { bash "$here/../previous-site.sh" "http://127.0.0.1:17691/v1/contract/web/$SITE" "$OUT/live" > /dev/null 2>&1 || { mkdir -p "$OUT/live"; echo '{}' > "$OUT/live/manifest.json"; }; (cd "$1" && PUBLISHED_MANIFEST="$OUT/live/manifest.json" CRAFTWORKS_TOKEN=off lockf -t 600 /tmp/craftworks-realnet.lock "$1/target/debug/publish-craftworks" "$WS" "$1" > "$2" 2>&1); local rc=$?; echo "publish $(basename "$1"): $rc $(grep -E '^site craftworks' "$2")"; [ "$rc" = 0 ] || { echo "GATE: publishing $(basename "$1") failed: $(tail -1 "$2")"; exit 1; }; }
 fails() { for d in "$FX_LOG" "$FY_LOG"; do f=$(ls -t "$d"/freenet.*.log | grep -v error | head -1); echo "$(basename "$(dirname "$d")") failed=$(grep -c 'Delegate operation failed' "$f") park=$(grep -c PARK_WORK_BUDGET "$f") cap=$(grep -c MAX_NETWORK_CONTRACT_OPS_PER_PARK "$f")"; done; }
-F=u$(date +%H%M)
+# THE RUN's ID (its PINs: <F>a1, <F>a2): never one an earlier run took — the date and the second, not the clock's HH:MM
+# (11-27, gate107-1: `u2300a1` was taken on fx's v459 build by a run two days before at 23:00, A's registration came
+# back "PIN taken", the old phase failed, and the new phase unlocked the run before's accounts).
+F=u$(date +%y%m%d%H%M%S); export UPGRADE_RUN=$F
+# THE STATE BETWEEN THE PHASES: this run's (under OUT), cleared first — never the one another run (or agent) left.
+export UPGRADE_STATE=$OUT/state.json; rm -f "$UPGRADE_STATE"
 pub "$OLD" "$OUT/pub-old.log"
 # THE VERSION JUST PUBLISHED (its manifest's siteV): what the phase's pages must run before anything is made there.
 site=$(grep -oE "OPEN: /v1/contract/web/[^/]+" "$OUT/pub-old.log" | head -1 | sed 's|.*/||')
@@ -25,6 +30,9 @@ vOf() { curl -sf -m 120 "http://127.0.0.1:17691/v1/contract/web/$site/manifest.j
 export WANT_V=$(vOf); echo "old version: $WANT_V"
 UP_PHASE=old perl -e 'alarm 2400; exec @ARGV' node "$here/upgrade.mjs" "${F}a" > "$OUT/old.log" 2>&1
 grep -E "^[0-9:]+ ([1-3] |   dm|FAILED)" "$OUT/old.log" | cut -c1-300
+# THE OLD PHASE FAILED: nothing to upgrade — the new phase is not run (it would test another run's accounts).
+grep -q "FAILED" "$OUT/old.log" && { echo "GATE: the old phase failed: $(grep -m1 FAILED "$OUT/old.log" | cut -c1-200)"; exit 1; }
+[ -s "$UPGRADE_STATE" ] || { echo "GATE: the old phase wrote no state"; exit 1; }
 # The candidate takes every identity build the site before it knows, as a release does (PREVIOUS_SITE; 10-20: v409's
 # build missing from a copied history, and every v409 member's PIN read as wrong).
 bash "$here/../previous-site.sh" "http://127.0.0.1:17691/v1/contract/web/$site" "$OUT/previous" > /dev/null || { echo "GATE: the site before could not be read"; exit 1; }

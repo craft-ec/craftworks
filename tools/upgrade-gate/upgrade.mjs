@@ -64,6 +64,7 @@ async function register(u, pin, handle) {
   // Logged in (the account known), not a fixed wait: registration waits on the identity build up to 180 s.
   for (let i = 0; i < 48; i++) {
     await u.p.waitForTimeout(5000);
+    if (/PIN is taken/.test((await dlg.innerText().catch(() => "")) ?? "")) throw new Error(`${handle}'s PIN ${pin} is taken on ${u.port}: not registered`);
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
   await u.p.waitForTimeout(10000);
@@ -108,8 +109,10 @@ const logout = async u => {
 
 // THE UPGRADE GATE: a lived-in account on the OLD build (UP_PHASE=old), then the NEW build published and the same
 // accounts unlocked with their PINs (UP_PHASE=new). State between the phases in $UPGRADE_STATE.
-import { readFileSync, writeFileSync } from "node:fs";
+import { clearState, writeState, readState } from "./state.mjs";
 const STATE = process.env.UPGRADE_STATE ?? `${process.env.TMPDIR ?? "/tmp"}/craftworks-upgrade.json`;
+// (The run the state is OF: run.sh's id; by hand, the fresh tag without its phase letter.)
+const RUN = process.env.UPGRADE_RUN ?? fresh.replace(/[a-z]$/, "");
 const upPhase = process.env.UP_PHASE;
 const row = (u, id, table, key) => u.ev(async ([id, table, key]) => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); if (!s) return "NO SPACE"; const st = await app.require("storage"); const sp = await app.require("space"); const t = await st.table(sp.tableOf(s, table), s); await t.settled; const dec = await t.decided?.().catch(e => ({ err: e.message })); const r = t.rows().find(r => r.key === key); return r?.value ?? `MISSING (${JSON.stringify(dec ?? t.state)})`; }, [id, table, key]);
 const put = (u, id, table, key, value) => u.ev(async ([id, table, key, value]) => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); const st = await app.require("storage"); const sp = await app.require("space"); const t = await st.table(sp.tableOf(s, table), s); await t.put(key, value); return "ok"; }, [id, table, key, value]).catch(e => "ERR " + e.message);
@@ -119,6 +122,7 @@ const deep = (u, id) => u.ev(async id => { const s = (await (await app.require("
 const mine = u => u.ev(async () => (await (await app.require("space")).mine()).map(s => `${s.kind}:${s.id.slice(0, 8)}`)).catch(e => "ERR " + e.message);
 try {
   if (upPhase === "old") {
+    clearState(STATE);
     KA = await open(17691, "#/settings");
     const aDid = await sub("A registers", register(KA, PIN.a, "anna"), 300000);
     KB = await open(17692, "#/settings");
@@ -136,9 +140,9 @@ try {
     await until("B sees the channel list", async () => { const c = await channels(KB, sid); return Array.isArray(c) && c.length ? c : null; }, 400000, 20000).catch(e => say("   (no channel list on the old build:", e.message, ")"));
     const before = { channels: await channels(KB, sid), aChannels: await channels(KA, sid), aDeep: await deep(KA, sid), bDeep: await deep(KB, sid), row: await until("B reads 'before'", async () => { const v = await row(KB, sid, "up", "before"); return String(v).startsWith("MISSING") ? null : v; }, 400000, 20000).catch(e => e.message), aSpaces: await mine(KA), bSpaces: await mine(KB) };
     say("3 OLD BUILD, B sees:", JSON.stringify(before));
-    writeFileSync(STATE, JSON.stringify({ sid, dm, aDid, bDid, pins: PIN, before }));
+    writeState(STATE, RUN, { sid, dm, aDid, bDid, pins: PIN, before });
   } else {
-    const st = JSON.parse(readFileSync(STATE, "utf8"));
+    const st = readState(STATE, RUN);
     Object.assign(PIN, st.pins);
     KA = await open(17691, "#/settings");
     KB = await open(17692, "#/settings");
