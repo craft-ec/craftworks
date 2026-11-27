@@ -29,10 +29,12 @@ site=$(grep -oE "OPEN: /v1/contract/web/[^/]+" "$OUT/pub-old.log" | head -1 | se
 vOf() { curl -sf -m 120 "http://127.0.0.1:17691/v1/contract/web/$site/manifest.json" | shasum -a 256 | cut -c1-12; }
 export WANT_V=$(vOf); echo "old version: $WANT_V"
 UP_PHASE=old perl -e 'alarm 2400; exec @ARGV' node "$here/upgrade.mjs" "${F}a" > "$OUT/old.log" 2>&1
-grep -E "^[0-9:]+ ([1-3] |   dm|FAILED)" "$OUT/old.log" | cut -c1-300
+grep -E "^[0-9:]+ ([0-3][cd]? |   dm|   A's|FAILED)" "$OUT/old.log" | cut -c1-300
 # THE OLD PHASE FAILED: nothing to upgrade — the new phase is not run (it would test another run's accounts).
 grep -q "FAILED" "$OUT/old.log" && { echo "GATE: the old phase failed: $(grep -m1 FAILED "$OUT/old.log" | cut -c1-200)"; exit 1; }
 [ -s "$UPGRADE_STATE" ] || { echo "GATE: the old phase wrote no state"; exit 1; }
+# B READS THE DM ON THE OLD BUILD (11-27): polled to a deadline by the phase — not readable there, the gate stops.
+grep -q "^[0-9:]* 3d OLD BUILD, B reads the DM: a direct message on the old build (readable" "$OUT/old.log" || { echo "GATE: B did not read the DM on the old build"; exit 1; }
 # The candidate takes every identity build the site before it knows, as a release does (PREVIOUS_SITE; 10-20: v409's
 # build missing from a copied history, and every v409 member's PIN read as wrong).
 bash "$here/../previous-site.sh" "http://127.0.0.1:17691/v1/contract/web/$site" "$OUT/previous" > /dev/null || { echo "GATE: the site before could not be read"; exit 1; }
@@ -41,15 +43,15 @@ export WANT_V=$(vOf); echo "new version: $WANT_V"
 grep -E "^identity: every build" "$OUT/pub-new.log"
 echo "before the new phase: $(fails | tr '\n' ' ')"
 UP_PHASE=new perl -e 'alarm 2400; exec @ARGV' node "$here/upgrade.mjs" "${F}b" > "$OUT/new.log" 2>&1
-grep -E "^[0-9:]+ ([4-9] |   [AB] rec|FAILED|RESULT)" -A12 "$OUT/new.log" | grep -vE "^\s+\[|journal" | cut -c1-400 | head -80
+grep -E "^[0-9:]+ ([4-9]d? |   [AB] rec|FAILED|RESULT)" -A12 "$OUT/new.log" | grep -vE "^\s+\[|journal" | cut -c1-400 | head -80
 echo "after the new phase: $(fails | tr '\n' ' ')"
 grep -q "FAILED" "$OUT/new.log" && exit 1
 # A NEW identity build: each login must retire the old one (the same build: nothing to retire).
 if ! cmp -s "$OLD/packages/build/identity.wasm" "$NEW/packages/build/identity.wasm"; then
   [ "$(grep -c 'RETIRED: yes' "$OUT/new.log")" -ge 2 ] || { echo "GATE: an account did not retire the old build"; exit 1; }
 fi
-# Every read: the before row, the DM and the after row read on the new build.
-grep -q '"aBefore":"written on the old build"' "$OUT/new.log" && grep -q '"bDm":"a direct message on the old build"' "$OUT/new.log" && grep -q "B reads after: written on the new build" "$OUT/new.log" || { echo "GATE: a read failed"; exit 1; }
+# Every read: the before row, the DM (polled to its deadline: 8d) and the after row read on the new build.
+grep -q '"aBefore":"written on the old build"' "$OUT/new.log" && grep -q "^[0-9:]* 8d B reads the DM: a direct message on the old build (readable" "$OUT/new.log" && grep -q "B reads after: written on the new build" "$OUT/new.log" || { echo "GATE: a read failed"; exit 1; }
 # Every app DRAWS on the candidate (a read answering is not a screen: 10-25, every app frame drew nothing for a day).
 perl -e 'alarm 900; exec @ARGV' node "$here/frames.mjs" "${F}c" > "$OUT/frames.log" 2>&1; cat "$OUT/frames.log"
 grep -q "^FRAMES: PASS" "$OUT/frames.log" || { echo "GATE: an app did not draw"; exit 1; }

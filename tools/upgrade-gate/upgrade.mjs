@@ -119,6 +119,17 @@ const put = (u, id, table, key, value) => u.ev(async ([id, table, key, value]) =
 const channels = (u, id) => u.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); if (!s) return "NO SPACE"; const c = await (await app.require("conversation")).channels(s); await c.settled; return c.list().map(x => x.name ?? x.id); }, id).catch(e => "ERR " + e.message);
 const reconcile = (u, id) => u.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return s ? (await app.require("members")).group(s).reconcile() : "NO SPACE"; }, id).catch(e => ({ err: e.message }));
 const deep = (u, id) => u.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); if (!s) return "NO SPACE"; const r = await (await app.require("roles")).of(s); await r.settled; const st = await app.require("storage"); const sp = await app.require("space"); const t = await st.table(sp.board(s).messages, s); await t.settled; const ep = ((await (await app.require("auth")).identity.epochSecrets(s.idBytes, 2 ** 24).catch(() => [])) ?? []).map(([e]) => e); return { acts: r.acts().length, board: t.rows().filter(x => x.value).length, epochs: ep, problems: st.problemsIn(s.id).length }; }, id).catch(e => "ERR " + e.message);
+// A ROW READ UNTIL IT READS `want` (bounded: `DM_WITHIN`), with the seconds from `since` to readable — or why not, with
+// the last read: `<value> (readable N s after …)` / `NOT READABLE: …`.
+const DM_KEY = "dm";
+const DM_WANT = "a direct message on the old build";
+const DM_WITHIN = 300000;
+const readable = async (u, id, table, key, want, since, from) => {
+  let last = null;
+  const v = await until(`B reads ${table}/${key}`, async () => ((last = await row(u, id, table, key).catch(e => "ERR " + e.message)), last === want ? last : null), DM_WITHIN, 5000).catch(() => null);
+  const s = Math.round((Date.now() - since) / 1000);
+  return v ? `${v} (readable ${s} s after ${from})` : `NOT READABLE within ${DM_WITHIN / 1000} s (${s} s; last read: ${String(last).slice(0, 120)})`;
+};
 const mine = u => u.ev(async () => (await (await app.require("space")).mine()).map(s => `${s.kind}:${s.id.slice(0, 8)}`)).catch(e => "ERR " + e.message);
 try {
   if (upPhase === "old") {
@@ -128,18 +139,30 @@ try {
     KB = await open(17692, "#/settings");
     const bDid = await sub("B registers", register(KB, PIN.b, "bob"), 300000);
     await KB.ev(async () => (await app.require("members")).me());
+    // WHEN B's CARD NAMES ITS MEMBER, AND WHEN A's COPY DOES (11-27, gate 3 on 3a5501f: A read "no member on its card
+    // yet" for B 23 s after B's page put it there): each read as the page holds it — no fresh read, nothing changed.
+    const bMemberAt = Date.now();
+    const cardSays = async (u, did) => u.ev(async did => { const c = await (await app.require("directory")).card(did); return c ? `member ${c.beekem ? "YES" : "NO"}, inbox ${c.inbox ? "yes" : "no"}, nodes ${c.nodes?.length ?? 0}${c.seq != null ? `, seq ${c.seq}` : ""}` : "no card"; }, did).catch(e => "ERR " + e.message);
+    const aOfB = async when => say(`   A's copy of B's card ${when}: ${await cardSays(KA, bDid)} (${Math.round((Date.now() - bMemberAt) / 1000)} s after B's page put its member)`);
+    say("0c B's own card:", await cardSays(KB, bDid));
     const sid = await KA.ev(async () => (await (await app.require("space")).create("server", "Upgrade space")).id);
     await KA.ev(async ([id, d]) => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("conversation")).invite(s, d); }, [sid, bDid]);
     await until("A reconciles B in", async () => { const r = await reconcile(KA, sid); return r?.added?.length || (r?.placed !== false && (await KA.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("members")).group(s).members().length; }, sid)) >= 2); }, 300000, 20000);
     await until("B in the space", async () => (await acceptRun(KB), await KB.ev(async id => !!(await (await app.require("space")).mine()).find(x => x.id === id), sid)), 300000);
     await until("B placed", async () => { const r = await reconcile(KB, sid); return KB.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("members")).group(s).placed(); }, sid); }, 400000, 20000);
     say("1 put before:", await put(KA, sid, "up", "before", "written on the old build"));
+    await aOfB("before the DM");
     const dm = await KA.ev(async d => (await (await app.require("conversation")).direct(d)).id, bDid).catch(e => "ERR " + e.message);
     say("2 direct conversation:", dm);
+    await aOfB("after the DM");
     say("   dm put:", await put(KA, dm, "up", "dm", "a direct message on the old build"));
+    const dmAt = Date.now();
     await until("B sees the channel list", async () => { const c = await channels(KB, sid); return Array.isArray(c) && c.length ? c : null; }, 400000, 20000).catch(e => say("   (no channel list on the old build:", e.message, ")"));
     const before = { channels: await channels(KB, sid), aChannels: await channels(KA, sid), aDeep: await deep(KA, sid), bDeep: await deep(KB, sid), row: await until("B reads 'before'", async () => { const v = await row(KB, sid, "up", "before"); return String(v).startsWith("MISSING") ? null : v; }, 400000, 20000).catch(e => e.message), aSpaces: await mine(KA), bSpaces: await mine(KB) };
     say("3 OLD BUILD, B sees:", JSON.stringify(before));
+    // B READS THE DM ON THE OLD BUILD TOO (11-27, gate 3 on 3a5501f: nothing checked it before the upgrade — B had
+    // entered the DM's tree by itself, asked for no history, and first failed to read the DM 6 min later, after it).
+    say("3d OLD BUILD, B reads the DM:", await readable(KB, dm, "up", DM_KEY, DM_WANT, dmAt, "A wrote it"));
     writeState(STATE, RUN, { sid, dm, aDid, bDid, pins: PIN, before });
   } else {
     const st = readState(STATE, RUN);
@@ -202,6 +225,10 @@ try {
     say("7 A puts after:", await put(KA, st.sid, "up", "after", "written on the new build"));
     const after = await until("B reads 'after'", async () => { const v = await row(KB, st.sid, "up", "after"); return String(v).startsWith("MISSING") ? null : v; }, 300000, 20000).catch(e => e.message);
     say("8 B reads after:", after, `(${Math.round((Date.now() - t0) / 1000)} s)`);
+    // THE DM POLLED, as "before" and "after" are — never one read (11-27, gate 3 on 3a5501f: B's one read at the end came
+    // 20 s before the history it had just asked for arrived): readable within the deadline, or the gate fails.
+    // (`UP_CONTROL_DM_KEY`: the POSITIVE CONTROL — a row never written, read on the new build: the gate must FAIL.)
+    say("8d B reads the DM:", await readable(KB, st.dm, "up", process.env.UP_CONTROL_DM_KEY ?? DM_KEY, DM_WANT, t0, "the new phase's checks began"));
     K3.final = await check();
     K3.after = after;
     for (const [n, u] of [["A", KA], ["B", KB]]) {
