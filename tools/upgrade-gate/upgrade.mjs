@@ -68,8 +68,20 @@ async function register(u, pin, handle) {
     if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
   }
   await u.p.waitForTimeout(10000);
+  // THE PAGE MAY RELOAD after its login (11-28, gate 1: the card publish lost its page to a navigation, and the id read
+  // then ran in the new frame before its app was there — "app.require is not a function"). Each step waits for the
+  // page's app and its account, up to 2 min; an account that never appears fails as that, by name.
+  const known = async () => {
+    for (let end = Date.now() + 120000; ; ) {
+      const id = await u.ev(async () => typeof app?.require === "function" ? (await (await app.require("space")).account())?.id ?? null : null).catch(() => null);
+      if (id) return id;
+      if (Date.now() > end) throw new Error(`${handle}: no account on ${u.port}'s page 2 min after registering`);
+      await u.p.waitForTimeout(2000);
+    }
+  };
+  await known();
   await u.ev(async () => (await app.require("directory")).publish()).catch(e => say(handle, "card publish:", e.message));
-  return u.ev(async () => (await (await app.require("space")).account()).id);
+  return known();
 }
 const epochOf = (u, id) => u.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return sp ? (await (await app.require("keys")).group(sp).ready())?.epoch ?? null : null; }, id);
 const admitRun = (u, id) => u.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await app.require("conversation")).admit(sp); }, id);
