@@ -157,6 +157,12 @@ try {
     const cardSays = async (u, did) => u.ev(async did => { const c = await (await app.require("directory")).card(did); return c ? `member ${c.beekem ? "YES" : "NO"}, inbox ${c.inbox ? "yes" : "no"}, nodes ${c.nodes?.length ?? 0}${c.seq != null ? `, seq ${c.seq}` : ""}` : "no card"; }, did).catch(e => "ERR " + e.message);
     const aOfB = async when => say(`   A's copy of B's card ${when}: ${await cardSays(KA, bDid)} (${Math.round((Date.now() - bMemberAt) / 1000)} s after B's page put its member)`);
     say("0c B's own card:", await cardSays(KB, bDid));
+    // B's CARD WITH ITS INBOX, as A sees it, before A writes to B (11-28, gate 2: B's page reloaded after its login, the
+    // card publish lost its page, and A's direct message was refused — "that person has no card with an inbox yet").
+    // The page publishes its card itself on its next tick; waited for, 4 min, and failed by name when it never comes.
+    await until("B's card has its inbox, as A reads it", async () => / inbox yes/.test(await cardSays(KA, bDid)) || null, 240000, 10000)
+      .catch(async e => { throw new Error(`${e.message} — B's own card: ${await cardSays(KB, bDid)}; A's copy: ${await cardSays(KA, bDid)}`); });
+    say("0d A's copy of B's card:", await cardSays(KA, bDid));
     const sid = await KA.ev(async () => (await (await app.require("space")).create("server", "Upgrade space")).id);
     await KA.ev(async ([id, d]) => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("conversation")).invite(s, d); }, [sid, bDid]);
     await until("A reconciles B in", async () => { const r = await reconcile(KA, sid); return r?.added?.length || (r?.placed !== false && (await KA.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("members")).group(s).members().length; }, sid)) >= 2); }, 300000, 20000);
