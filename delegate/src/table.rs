@@ -495,14 +495,32 @@ impl Reading {
         self.epochs.keys().any(|e| *e >= craftworks_groups::FIRST_GENERATION)
     }
 
+    /// (Tests: each job said — table, owner, rows read — for a traced seed.)
+    #[cfg(test)]
+    pub(crate) fn jobs_said(&self) -> String {
+        self.jobs
+            .iter()
+            .map(|j| format!("{}:{}={}", j.table.rsplit('-').next().unwrap_or(""), hex(&j.owner[..4]), match &j.rows { None => "out".to_string(), Some(None) => "NONE".into(), Some(Some(r)) => r.len().to_string() }))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
     /// Done: every tail asked read to its end.
     pub fn done(&self) -> bool {
         self.resolving.is_empty() && self.bag_read && self.waiting.is_empty() && self.jobs.iter().all(|j| j.rows.is_some())
     }
 
+    /// THE WRITERS BAG IS TAKEN ONLY ONCE THIS READ ASKS IT — its members' devices read (`members_done`): whom it lists
+    /// is read by those devices (`account::table_writers`). An answer of the same bag before (another round's ask: every
+    /// round that wants an answer is given it, `upkeep::replied`) is not this read's. (G2c sim, join seed 48, 11-28: a
+    /// round run again at once took the bag another round had asked while its members' key logs were still out, knew no
+    /// writer, asked no catalog, and ended having read NO FEED — the owner's key operations "empty", the space judged not
+    /// migrated, the newcomer never given the generation.)
+    fn bag_due(&self) -> bool {
+        !self.bag_read && self.resolving.is_empty()
+    }
     /// Whether this read waits on contract `id`.
     pub fn wants(&self, id: &[u8; 32]) -> bool {
-        self.bag == Some(*id) && !self.bag_read || self.waiting.iter().any(|(w, _, _)| w == id) || self.resolving.iter().any(|(_, _, w, _)| w == id) || self.card_trees.iter().any(|t| t.3.iter().any(|(w, _)| w == id))
+        self.bag == Some(*id) && self.bag_due() || self.waiting.iter().any(|(w, _, _)| w == id) || self.resolving.iter().any(|(_, _, w, _)| w == id) || self.card_trees.iter().any(|t| t.3.iter().any(|(w, _)| w == id))
     }
 
     /// A tail opened as its job says: its keys, its state, its blocks.
@@ -682,7 +700,7 @@ impl Reading {
         if let Some(at) = self.resolving.iter().position(|(_, _, w, _)| *w == id) {
             return self.resolved(c, at, state);
         }
-        if self.bag == Some(id) && !self.bag_read {
+        if self.bag == Some(id) && self.bag_due() {
             self.bag_read = true;
             // The bag: whom it lists, and the OPEN list's public tables. An entry that does not open here names no one
             // here: skipped (`account::table_writers`).
@@ -785,6 +803,21 @@ impl Reading {
                 let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
                 o.public = j.public;
                 o.absorb(st).then(|| (o.id_bytes(), o.seq()))
+            })
+            .collect()
+    }
+
+    /// `owner`'s TAILS READ (its own feeds, a node's — `picture`): each one's contract id, params, and the seq of the state
+    /// it was read at.
+    pub fn own_steps(&self, tail_code: &[u8], owner: &[u8; 32]) -> Vec<([u8; 32], Vec<u8>, u64)> {
+        self.jobs
+            .iter()
+            .filter(|j| j.owner == *owner)
+            .filter_map(|j| {
+                let st = j.state.as_ref()?;
+                let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
+                o.public = j.public;
+                o.absorb(st).then(|| (o.id_bytes(), o.params.clone(), o.seq()))
             })
             .collect()
     }

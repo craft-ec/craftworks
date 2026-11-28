@@ -831,6 +831,12 @@ impl Group {
         if self.rootless() {
             return true;
         }
+        self.members_due(cards, listed, outs)
+    }
+    /// WHETHER THE MEMBERS ARE NOT THE LIST'S (`due` without the key-change half): a card the list lets in not placed, or
+    /// one placed the list puts out — `due` true for no other reason than a tree with no root (concurrent heads, or none
+    /// yet) is a KEY CHANGE ALONE (whose to make: the caller's rule — the node's, the lowest placed member).
+    pub fn members_due(&mut self, cards: &[Card], listed: &dyn Fn(&str) -> bool, outs: &std::collections::BTreeMap<String, [u8; 32]>) -> bool {
         let placed = self.members();
         cards.iter().any(|(did, id, _)| wants_in(&placed, id, did, listed)) || placed.iter().any(|id| cards.iter().find(|c| c.1 == *id).map(|c| c.0.clone()).or_else(|| self.known.get(id).cloned()).is_some_and(|did| wants_out(&did, listed, outs)))
     }

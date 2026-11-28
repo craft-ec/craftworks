@@ -76,6 +76,11 @@ fn key(p: &[u8], id: &[u8; 32]) -> Vec<u8> {
 fn entry<H: Host>(h: &H, id: &[u8; 32]) -> Option<Entry> {
     h.get_secret(&key(E, id)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
 }
+/// (Tests: a contract's door entry, said.)
+#[cfg(test)]
+pub fn entry_said<H: Host>(h: &H, id: &[u8; 32]) -> String {
+    entry(h, id).map(|e| format!("{:?}{}", e.s, if e.subscribed { "+sub" } else { "" })).unwrap_or_else(|| "-".into())
+}
 fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
     h.set_secret(&key(E, id), &e.map(|e| bincode::serialize(&e).expect("an entry encodes")).unwrap_or_default());
 }

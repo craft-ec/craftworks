@@ -85,8 +85,17 @@ pub fn put_out(g: &Group, p: &SpacePicture, _: Proof) -> bool {
 }
 /// WHETHER A RECONCILE WOULD CHANGE ANYTHING (`Group::due`: reconcile's own conditions) — taking out only whom this
 /// node is the remover of (`SpacePicture::takes_out`).
+///
+/// A KEY CHANGE ALONE — the tree's members the list's, only its root missing (CONCURRENT HEADS: two key changes made at
+/// once, or adds with none after) — is made by the LOWEST PLACED member's node only, as the account's tree is
+/// (`account_reconcile`). (G2c sim, self-enter seeds 5 and 24, 11-28: A's and C's nodes each resolved the same two heads
+/// at once, making two heads again — 50 key changes in a row, until a feed's flush stopped it at two heads for good.)
 pub fn due(g: &mut Group, p: &SpacePicture, _: Proof) -> bool {
-    g.due(&p.members, &|d| p.list.listed(d), &p.takes_out())
+    let outs = p.takes_out();
+    if !g.due(&p.members, &|d| p.list.listed(d), &outs) {
+        return false;
+    }
+    g.members_due(&p.members, &|d| p.list.listed(d), &outs) || g.members().into_iter().min().is_some_and(|m| p.own.iter().any(|c| c.1 == m))
 }
 /// THE ONE PLAN (`Group::reconcile`, the page's too): the listed placed, the put-out taken out by their act, one key change.
 pub fn reconcile(g: &mut Group, p: &SpacePicture, _: Proof, seed: [u8; 32]) -> Reconciled {

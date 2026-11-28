@@ -60,6 +60,9 @@ pub enum Missing {
     ReadersUnread(usize),
     /// This node's own write of a tail it read is still out (sent, not answered).
     OwnWriteOut,
+    /// Its OWN feed read at a step below the last one its identity SIGNED (a page's write through the same fork guard,
+    /// landed after this read): the read holds less than this identity wrote.
+    OwnSignedUnread { read: u64, signed: u64 },
 }
 impl Missing {
     pub fn said(&self) -> String {
@@ -69,6 +72,7 @@ impl Missing {
             Missing::DevicesUnread(why) => format!("the account's devices: {why}"),
             Missing::StateBehind { read, seen } => format!("read at seq {read}, behind seq {seen} this node already read: a stale copy decides nothing"),
             Missing::OwnWriteOut => "its own write of a tail it read is still out: decided once that write is answered".into(),
+            Missing::OwnSignedUnread { read, signed } => format!("its own feed read at seq {read}, below seq {signed} its identity signed (a page's write): decided once a read holds it"),
             Missing::ReadersUnread(n) => format!("{n} member(s) named now whose feeds this round did not read: the round that reads them runs now"),
         }
     }
@@ -279,6 +283,17 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
             crate::upkeep::mark(h, vec![(r.member, r.space)]);
         }
     }
+    // …and ITS OWN FEEDS READ AT LEAST AS FAR AS ITS IDENTITY SIGNED (`own_signed_unread`): the stale copy let go, the
+    // space marked — the next pass reads it again.
+    if let Some(me) = identity::upkeep_space_writer(h, &r.member) {
+        for (id, params, seq) in r.reading.own_steps(tail, &me) {
+            if let Some(m) = own_signed_unread(h, &r.member, &id, &params, seq) {
+                missing.push(m);
+                crate::door::written(h, &id);
+                crate::upkeep::mark(h, vec![(r.member, r.space)]);
+            }
+        }
+    }
     // …and EVERY READER READ: a member the list (kept whole) and the cards name NOW whose feeds this read was not by —
     // learned this round — holds key operations this picture lacks (§0 "ops read whole": the node had no test). Short;
     // the round run again at once, by them (`upkeep::again`; it asks no cards: one round of cards a wake-up). (G2c sim, 11-28: the round that learned C's card added C
@@ -400,6 +415,35 @@ fn behind<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], seq: u64) -> Opt
     None
 }
 
+/// A FEED OF THIS NODE's READ BELOW THE LAST STEP ITS IDENTITY SIGNED (the fork guard's record, `identity::signed_seq`):
+/// `Some(Missing)` — the picture holds less than this identity wrote. Its pages write the same feeds through the same
+/// fork guard (a v462 page's key operations, the account's channel); a write decided on this read would go PAST that
+/// step (the write's skip: a whole state from this read) and drop the rows the page wrote. (G2c sim, self-enter seed
+/// 124, 11-28: C's node read its feed, C's page wrote two key operations into it, C's node reconciled on its read and
+/// PUT a whole state past the page's step — both operations gone, A's key change built on one waiting for good.) Short
+/// until a read holds it; a step that NEVER LANDED (signed, its write lost) is let go after `WRITE_OUT` wake-ups of reads
+/// below it — then the node's write goes past it, as before.
+const SIGNED_UNREAD: &[u8] = b"identity_picture/signed-unread/";
+fn own_signed_unread<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], params: &[u8], seq: u64) -> Option<Missing> {
+    let key = [SIGNED_UNREAD, &member[..], &id[..]].concat();
+    let signed = identity::signed_seq(h, params).filter(|s| *s > seq);
+    let kept = h.get_secret(&key).filter(|v| v.len() == 16).map(|v| (u64::from_le_bytes(v[..8].try_into().expect("8")), u64::from_le_bytes(v[8..].try_into().expect("8"))));
+    let Some(signed) = signed else {
+        if kept.is_some() {
+            h.set_secret(&key, &[]);
+        }
+        return None;
+    };
+    let w = identity::upkeep_wakeups(h);
+    match kept {
+        Some((s, since)) if s == signed => (w < since + WRITE_OUT).then_some(Missing::OwnSignedUnread { read: seq, signed }),
+        _ => {
+            h.set_secret(&key, &[&signed.to_le_bytes()[..], &w.to_le_bytes()].concat());
+            Some(Missing::OwnSignedUnread { read: seq, signed })
+        }
+    }
+}
+
 /// A WRITE of a tail SENT (`seq`: the step it carries) and not answered yet: while it is OUT (at most `WRITE_OUT`
 /// wake-ups), a picture that reads that tail is SHORT — decided on, its write would go past the identity's fork guard
 /// on a base without the step still out and replace it (G2c sim, 11-28: a round stalled on its own write's late answer,
@@ -416,16 +460,21 @@ pub(crate) fn writing<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], seq:
 fn writing_out<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32]) -> bool {
     h.get_secret(&[WRITING, &id[..]].concat()).filter(|v| v.len() == 48 && v[..32] == member[..]).is_some_and(|v| identity::upkeep_wakeups(h) < u64::from_le_bytes(v[40..].try_into().expect("8")) + WRITE_OUT)
 }
-/// A write's answer: one sent by `writing`, taken (ok) — its step seen; refused — forgotten.
-pub(crate) fn written<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
+/// A write's answer: one sent by `writing`, taken (ok) — its step seen; refused — forgotten. `true`: it was OUT — the
+/// rounds that read that tail run again (`node::put`/`updated` mark them): a picture judged short on it while it was
+/// out waits on THIS answer, no change of a contract (G2c sim, self-enter seed 633 at 1000 seeds, 11-28: C's round read
+/// its own feed with its write already landed and its answer not yet in — short, "still out" — and nothing ran it
+/// again: the answer came, the feed had not changed since, and C, the lowest placed member, never resolved two heads).
+pub(crate) fn written<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> bool {
     let key = [WRITING, &id[..]].concat();
-    let Some(v) = h.get_secret(&key).filter(|v| v.len() == 48) else { return };
+    let Some(v) = h.get_secret(&key).filter(|v| v.len() == 48) else { return false };
     h.set_secret(&key, &[]);
     if ok {
         let member: [u8; 32] = v[..32].try_into().expect("32");
         let seq = u64::from_le_bytes(v[32..40].try_into().expect("8"));
         let _ = behind(h, &member, id, seq);
     }
+    true
 }
 /// The writes of a space's round SENT (`ids`, the tails `reading` holds them at): each one out until answered.
 pub(crate) fn sent<H: Host>(h: &mut H, member: &[u8; 32], reading: &crate::table::Reading, tail: &[u8], ids: &[[u8; 32]]) {
@@ -437,7 +486,7 @@ pub(crate) fn sent<H: Host>(h: &mut H, member: &[u8; 32], reading: &crate::table
 /// THE ACCOUNT's PICTURE BUILT (was `account_round::step`'s gathering, account_round.rs:331–355 at 9c4a8f7, and its own
 /// completeness test `whole = waiting == 0`): from the devices credentials and the channel `ch` read at `seq`, its rows.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn account<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], log: &craftworks_idlog_contract::Log, creds: &[Vec<u8>], ch: &[u8; 32], seq: u64, rows: &BTreeMap<Vec<u8>, Vec<u8>>) -> AccountPicture {
+pub(crate) fn account<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], log: &craftworks_idlog_contract::Log, creds: &[Vec<u8>], ch: &[u8; 32], params: &[u8], seq: u64, rows: &BTreeMap<Vec<u8>, Vec<u8>>) -> AccountPicture {
     let text = |k: &[u8]| String::from_utf8(k.to_vec()).ok();
     let current = craftworks_account::device_members(did, log, creds);
     let ever = craftworks_account::device_members_ever(did, log, creds);
@@ -461,7 +510,7 @@ pub(crate) fn account<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], log
     let (leaf_list, writers) = craftworks_groups::account_inputs(&ops, &d_rows);
     let leaves: BTreeMap<[u8; 32], [u8; 32]> = leaf_list.into_iter().collect();
     let check = AccountCheck { current: current.clone(), ever, writers, leaves: leaves.iter().map(|(m, l)| (*m, *l)).collect() };
-    let mut missing: Vec<Missing> = behind(h, member, ch, seq).into_iter().collect();
+    let mut missing: Vec<Missing> = behind(h, member, ch, seq).into_iter().chain(own_signed_unread(h, member, ch, params, seq)).collect();
     // (A STALE COPY LET GO: the door reads it anew at the next ask — `door::written`.)
     if !missing.is_empty() {
         crate::door::written(h, ch);

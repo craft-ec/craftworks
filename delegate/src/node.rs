@@ -193,12 +193,23 @@ pub fn page_asked<H: Host>(c: &mut H) -> Vec<Io> {
     out
 }
 
+/// A WRITE's answer to a write the picture held OUT (`picture::written`): the rounds that read that tail run again —
+/// the space's and the account's, as a change of it would (R7).
+fn written_out<H: Host>(c: &mut H, id: &[u8; 32], ok: bool) -> Vec<Io> {
+    if !crate::picture::written(c, id, ok) {
+        return Vec::new();
+    }
+    let mut io = crate::upkeep::notified_by(c, id);
+    io.extend(crate::account_round::notified(c, id));
+    io
+}
+
 /// A PUT's answer. `(what the rounds asked, what goes out)`.
 pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     let now = clock_now(c);
     crate::door::written(c, &id);
-    crate::picture::written(c, &id, ok);
     let mut io = crate::upkeep::replied(c, Reply::Put { id, ok }, now);
+    io.extend(written_out(c, &id, ok));
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
     (io, out)
@@ -207,8 +218,8 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
 /// An UPDATE's answer. `(what the rounds asked, what goes out)`.
 pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     let now = clock_now(c);
-    crate::picture::written(c, &id, ok);
     let mut io = crate::upkeep::replied(c, Reply::Updated { id, ok }, now);
+    io.extend(written_out(c, &id, ok));
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
     (io, out)

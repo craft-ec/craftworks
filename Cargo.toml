@@ -25,3 +25,11 @@ craftec-register-contract = { path = "sdk/freenet-contracts/register", default-f
 [profile.release]
 opt-level = "s"
 lto = true
+
+# THE TESTS' CRYPTO OPTIMISED (G2c simulation, 11-28: the delegate's seeded simulation spends most of its time in
+# signature checks and tree math, unoptimised in a debug build — dependencies and the vendored tree built at -O2 for
+# dev and test builds; the workspace's own crates stay debug).
+[profile.dev.package."*"]
+opt-level = 2
+[profile.dev.package.beekem]
+opt-level = 2

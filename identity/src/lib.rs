@@ -2305,6 +2305,14 @@ fn guarded<H: Host>(h: &mut H, params_hash: &[u8], seq: u64, value_hash: &[u8]) 
     Ok(())
 }
 
+/// THE LAST STEP THIS IDENTITY SIGNED of a tail (`params`): its seq — by a page or by upkeep (the fork guard's record).
+/// `None`: none signed here. (The node's picture: its own feed read below it holds less than this identity wrote.)
+pub fn signed_seq<H: Host>(h: &H, params: &[u8]) -> Option<u64> {
+    let p = Params::parse(params)?;
+    let g = h.get_secret(&[GUARD, &p.hash[..]].concat())?;
+    Some(u64::from_le_bytes(g.get(..8)?.try_into().ok()?))
+}
+
 /// UPKEEP's BEEKEM MEMBER for a member held here: its account's space member seed (`space_member_seed`, the page's
 /// `SpaceMember` too) — `None`: the account's data key is not held on this node.
 pub fn upkeep_space_member<H: Host>(h: &H, member: &[u8; KEY_LEN]) -> Option<[u8; 32]> {

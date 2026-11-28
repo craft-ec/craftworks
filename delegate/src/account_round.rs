@@ -290,7 +290,7 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
 
     // 2. THE TREE through the account's check — THE PICTURE (`picture::account`: the devices list, the channel's
     // operations and signed leaves, and whether it is whole: never behind a state of the channel this node read).
-    let pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, o.seq(), &rows);
+    let pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, &o.params, o.seq(), &rows);
     let (check, ops, leaves, current, have) = (&pic.check, &pic.ops, &pic.leaves, &pic.current, &pic.have);
     let mut g = Group::empty(&did, me);
     let merged = g.merge_all(ops, check);

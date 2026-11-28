@@ -1006,7 +1006,20 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    assembled once per round and carrying whether it is WHOLE and, if not, what it misses (`picture::Missing`: the list
    read short, an account the writers bag names unread, the devices unread, a tail read BEHIND a state this node already
    read or had its own write of taken, a tail its own write to is still out, a member the list and the cards name now
-   whose feeds the round did not read). A
+   whose feeds the round did not read, ITS OWN FEED read below the last step its identity signed — a page's write
+   through the same fork guard: decided on, the node's write went past that step as a whole state from its read and
+   dropped the page's operations, which other members had built on, their key changes waiting for good; a step that
+   never landed is let go after `WRITE_OUT` wake-ups of reads below it). A READ TAKES ONLY THE ANSWERS IT ASKED: the
+   writers bag once its members' devices are read (`Reading::bag_due`) — handed another round's answer of the bag
+   first, a round knew no writer, read no feed, and judged the space "not migrated" (sim join seed 48). A KEY CHANGE
+   ALONE — the members the list's, only the tree's root missing (concurrent heads) — is made by the LOWEST PLACED
+   member's node only (`decide::due`, the account tree's rule): every node resolving the same two heads at once made two
+   heads again, 50 key changes in a row (sim self-enter seeds 5, 24). (Its risk: the lowest member's node not running
+   leaves the heads to the next writer's page, as the account's.) A WRITE ANSWERED that its picture held out runs the
+   rounds that read its tail again (`node::written_out`): a round that read its own write landed, its answer not yet
+   in, was short and nothing ran it again — no contract changed after its read (sim self-enter seed 633). Every
+   invariant of the simulation is ENFORCED (none open): 0 violations over 1000 seeds of each of its six scenarios
+   (11-28). A
    decision takes the picture's proof of wholeness (`picture::Proof`, made only by `picture::judge`; the mark a
    `picture::Settled`: whole and nothing waiting) and is made only in `delegate::decide`: a short picture merges and
    holds, and decides nothing (I6) — by type, not by a check each caller remembers (a `compile_fail` doctest; no other

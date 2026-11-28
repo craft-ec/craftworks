@@ -61,6 +61,9 @@ struct Node {
     key: SigningKey,
     outbox: Vec<Io>,
     told: HashMap<[u8; 32], Vec<u8>>,
+    /// What the network has this node SUBSCRIBED to (a GET asking it, answered): freenet notifies a change of each —
+    /// whatever the door holds of it (a late answer to an ask the door let go is subscribed too).
+    subs: BTreeSet<[u8; 32]>,
 }
 
 /// THE WORLD a run starts from (cloned per seed): the network, the nodes, the acts written so far, which pages are open.
@@ -149,7 +152,7 @@ fn world(people: &People, acts: &[serde_json::Value], writers: &[usize]) -> Worl
             k.put("hello", "not an operation");
         }
         net.seed_tail(&k.o);
-        nodes.push(Node { h, member, key, outbox: Vec::new(), told: HashMap::new() });
+        nodes.push(Node { h, member, key, outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() });
     }
     let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), pages_open: vec![false; 4], clock: NOW_S, writers_in: BTreeSet::new() };
     write_acts(&mut w);
@@ -259,8 +262,12 @@ fn old_page(w: &mut World, people: &People, rng: &mut Rng, i: usize) {
     if new.is_empty() {
         return;
     }
-    // (Written as a page writes: into its device's feed — the one its node writes — absorbing that feed as it is now, signed
-    // through its identity's fork guard, as `Request::Sign` signs a page's step.)
+    page_write(w, i, &new);
+}
+/// A PAGE's WRITE of key operations (`new`) into its device's feed — the one its node writes — absorbing that feed as it
+/// is now on the network, signed through its identity's fork guard as `Request::Sign` signs a page's step (past a step
+/// the guard signed and the feed does not hold: `tail_skip`, a whole state). Whether it was written.
+fn page_write(w: &mut World, i: usize, new: &[Vec<u8>]) -> bool {
     let name = table::table_name(&SPACE, "pub-keyops");
     let member = w.nodes[i].member;
     let mut o = data::Open::new(TAIL, &member, &name);
@@ -269,11 +276,12 @@ fn old_page(w: &mut World, people: &People, rng: &mut Rng, i: usize) {
     o.on_network = true;
     let rows: Vec<(Vec<u8>, Vec<u8>)> = new.iter().enumerate().map(|(n, op)| (craftworks_rules::members::keyop_key(op).into_bytes(), craftworks_feed::envelope((member, o.writer.seq() + 1 + n as u64), None, Some(hex(op).as_bytes())))).collect();
     let step = o.prepare_rows(&rows).unwrap();
-    let Ok(io) = crate::write::signed_with(&mut w.nodes[i].h, &member, &mut o, step, identity::upkeep_sign_space) else { return };
+    let Ok(io) = crate::write::signed_with(&mut w.nodes[i].h, &member, &mut o, step, identity::upkeep_sign_space) else { return false };
     w.net.answer(&io);
-    for op in &new {
+    for op in new {
         w.page_ops.insert(hash_of(op));
     }
+    true
 }
 
 /// What a run counted.
@@ -336,10 +344,13 @@ fn wake(w: &mut World, n: usize) {
     node.outbox.extend(out);
 }
 fn notify(w: &mut World, n: usize) {
-    let changed: Vec<([u8; 32], Vec<u8>)> = w.net.st.iter().filter(|(id, st)| crate::door::held(&w.nodes[n].h, id).is_some() && w.nodes[n].told.get(*id) != Some(*st)).map(|(id, st)| (*id, st.clone())).collect();
+    let changed: Vec<([u8; 32], Vec<u8>)> = w.net.st.iter().filter(|(id, st)| (w.nodes[n].subs.contains(*id) && std::env::var("SIM_NOTIFY_HELD_ONLY").is_err() || crate::door::held(&w.nodes[n].h, id).is_some()) && w.nodes[n].told.get(*id) != Some(*st)).map(|(id, st)| (*id, st.clone())).collect();
     for (id, st) in changed {
         let node = &mut w.nodes[n];
         node.told.insert(id, st.clone());
+        if TRACING.with(|t| t.get()) {
+            eprintln!("notified {} at w{}: {}", (b'A' + n as u8) as char, identity::upkeep_wakeups(&node.h), hex(&id[..4]));
+        }
         let (_, out) = crate::node::notified(&mut node.h, id, &st);
         node.outbox.extend(out);
     }
@@ -375,6 +386,7 @@ fn deliver(w: &mut World, n: usize, io: Io, stale: bool, rng: &mut Rng) {
             }
             if matches!(io, Io::Get { subscribe: true, .. }) {
                 crate::door::subscribed(&mut node.h, &id, true);
+                node.subs.insert(id);
             }
             if let Some(st) = &state {
                 node.told.insert(id, st.clone());
@@ -484,6 +496,25 @@ fn holds_its_keys(w: &World, people: &People) -> Option<String> {
     None
 }
 
+/// (The trace's LEGEND: each contract id's first 4 bytes, named — whose key log, card, catalog, feed; the writers bag.)
+fn legend(w: &World, people: &People) {
+    let h4 = |id: &[u8; 32]| hex(&id[..4]);
+    let mut l = vec![format!("{} writers bag", h4(&crate::testnet::id(BAG, &table::sealed_bag_address(&SPACE, "writers"))))];
+    for i in 0..4 {
+        let n = (b'A' + i as u8) as char;
+        let p = &people.0[i];
+        l.push(format!("{} {n}'s key log", h4(&crate::testnet::id(IDLOG, &p.did))));
+        l.push(format!("{} {n}'s card", h4(&data::Open::new(TAIL, &SigningKey::from_bytes(&p.data).verifying_key().to_bytes(), "card").id_bytes())));
+        let member = w.nodes[i].member;
+        for t in ["tables", "pub-keyops"] {
+            let name = table::table_name(&SPACE, t);
+            l.push(format!("{} {n}'s {t}", h4(&data::Open::new(TAIL, &member, &name).id_bytes())));
+        }
+        l.push(format!("{} {n}'s acts", h4(&data::Open::new(TAIL, &member, &blinded("acts")).id_bytes())));
+    }
+    eprintln!("legend: {}", l.join("; "));
+}
+
 /// A SCENARIO: its world, its acts at their steps (`(step, act index into the world's acts)`), which pages are open.
 struct Scenario {
     name: &'static str,
@@ -509,17 +540,15 @@ fn scenarios(people: &People) -> Vec<Scenario> {
     ]
 }
 
-/// OPEN FINDINGS (`.claude/g2c-plan.md` Phase 1, open): violations found and NOT fixed in phase 1 — said on every run
-/// as OPEN with their seeds, never failing it; any other violation fails it. Phase 1's invariants on DECISIONS (I-a,
-/// I-c, I-d) are never open. Open: I-b at rest (a listed member not holding the newest generation, or operations on
-/// no feed), ~1-3% of seeds of join / self-enter / re-key at 200 seeds, e.g.:
-/// - join seed 48: newcomer B's round, run again for a reader it lacked, read the owner's key operations EMPTY on a read
-///   with nothing noted unread and judged the space "not migrated" — the round ends unmarked, B never holds the newest
-///   generation. Cause unknown (the measurement that settles it: the reading's jobs for A's pub-keyops at that step).
-/// - self-enter seeds 124, 156: operations on no feed — a v462 PAGE's write past the fork guard on a stale base
-///   (`write::signed_with`'s skip) dropping the node's rows: the page path, deleted in Phase 3b.
-/// Fixing them narrows this to nothing.
-const OPEN: &[(&str, &str)] = &[("join", "quiescence: I-b"), ("self-enter", "quiescence: I-b"), ("re-key", "quiescence: I-b")];
+// EVERY INVARIANT ENFORCED (11-28): any violation of I-a..I-d, at any step or at rest, fails the run — none is OPEN.
+// The I-b findings of phase 1, each fixed at its cause (`.claude/g2c-plan.md` Phase 1): join seeds 48/64/100/146 and
+// self-enter 30 (`Reading::bag_due`: a read took another round's answer of the writers bag before its members were read,
+// read no feed, judged the space "not migrated"); self-enter 124/156 (`Missing::OwnSignedUnread`: a node decided on its
+// own feed read below its page's landed step and wrote past it, dropping the page's operations); join 27, self-enter
+// 96/136/161/183/198, re-key 26 (the SIMULATION's own: it notified only what a node's door held, where the network
+// notifies what it SUBSCRIBED — `Node::subs`; `SIM_NOTIFY_HELD_ONLY=1` restores the old model); self-enter 5/24
+// (`decide::due`: a key change alone is the lowest placed member's); self-enter 633 at 1000 seeds (`node::written_out`:
+// a write answered runs the rounds that read its tail).
 
 thread_local! {
     /// (The seed being traced: its writes said as they land — `SIM_TRACE`.)
@@ -540,7 +569,7 @@ fn run_scenario(people: &People, s: &Scenario, seeds: u64) -> (u64, usize, usize
     }
     let removals: Vec<[u8; 32]> = s.put_out.iter().map(|&i| people.member(i)).collect();
     let (mut steps, mut checks, mut violations) = (0, 0, Vec::new());
-    for seed in 0..seeds {
+    for seed in seed_range(seeds) {
         let mut w = base.clone();
         w.pages_open = s.pages_open.to_vec();
         let mut rng = Rng::new(seed + 1);
@@ -574,8 +603,19 @@ fn run_scenario(people: &People, s: &Scenario, seeds: u64) -> (u64, usize, usize
         }
         // (A seed's trace, on asking: `SIM_TRACE=<scenario>:<seed>` — each node's recorded steps, in order.)
         if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{}:{seed}", s.name)) {
+            legend(&w, people);
             for (i, n) in w.nodes.iter().enumerate() {
                 eprintln!("--- node {} ---", (b'A' + i as u8) as char);
+                let h4 = |id: &[u8; 32]| hex(&id[..4]);
+                eprintln!(
+                    "  at rest: round {}, dirty {}, inputs [{}], held-differs [{}], door [{}], SUBSCRIBED UNHELD STALE [{}]",
+                    n.h.get_secret(crate::upkeep::ROUND).is_some_and(|b| !b.is_empty()),
+                    crate::upkeep::dirty_for_tests(&n.h).len(),
+                    crate::upkeep::inputs_of(&n.h, &n.member, &SPACE).iter().map(h4).collect::<Vec<_>>().join(" "),
+                    w.net.st.iter().filter(|(id, st)| crate::door::held(&n.h, id).is_some_and(|x| x != **st)).map(|(id, _)| h4(id)).collect::<Vec<_>>().join(" "),
+                    crate::upkeep::inputs_of(&n.h, &n.member, &SPACE).iter().map(|id| format!("{}={}", h4(id), crate::door::entry_said(&n.h, id))).collect::<Vec<_>>().join(" "),
+                    n.subs.iter().filter(|id| crate::door::held(&n.h, id).is_none() && n.told.get(*id) != w.net.st.get(*id)).map(h4).collect::<Vec<_>>().join(" ")
+                );
                 for l in identity::upkeep_trace_lines(&n.h) {
                     eprintln!("  {l}");
                 }
@@ -605,7 +645,7 @@ fn run_scenario(people: &People, s: &Scenario, seeds: u64) -> (u64, usize, usize
 /// head, and the node writes with its current generation; I-c, I-d as the spaces'.
 fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
     let mut base = crate::account_tests::world(true);
-    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new() };
+    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
         net.history.insert(id, vec![st]);
@@ -618,7 +658,7 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
     let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
     assert!(account_tree(&w, &base, &[a, b]).1.contains(&b), "before the run: B placed");
     let (mut steps, mut checks, mut violations) = (0, 0, Vec::new());
-    for seed in 0..seeds {
+    for seed in seed_range(seeds) {
         let mut w = w.clone();
         let mut rng = Rng::new(seed + 1);
         let mut count = Count::default();
@@ -758,6 +798,13 @@ fn account_settle(w: &mut World, base: &crate::account_tests::World, count: &mut
     count.violations.push("quiescence never reached".into());
 }
 
+/// The seeds a run covers: `0..seeds`, or the one `SIM_SEED` names (a traced seed alone).
+fn seed_range(seeds: u64) -> std::ops::Range<u64> {
+    match std::env::var("SIM_SEED").ok().and_then(|s| s.parse::<u64>().ok()) {
+        Some(s) => s..s + 1,
+        None => 0..seeds,
+    }
+}
 fn seeds() -> u64 {
     std::env::var("SIM_SEEDS").ok().and_then(|s| s.parse().ok()).unwrap_or(SEEDS)
 }
@@ -800,12 +847,11 @@ fn sim_the_nodes_decide_only_on_whole_pictures() {
     let t = std::time::Instant::now();
     let mut failed = Vec::new();
     for (name, n, steps, checks, v, secs) in run_all(false, std::env::var("SIM_ONLY").ok().as_deref()) {
-        let open: Vec<&String> = v.iter().filter(|x| OPEN.iter().any(|(s, p)| *s == name && x.contains(p))).collect();
-        eprintln!("sim {name:<11} seeds {n}, steps {steps}, invariant checks {checks}, violations {} ({} of them OPEN findings) ({secs:.1} s)", v.len(), open.len());
+        eprintln!("sim {name:<11} seeds {n}, steps {steps}, invariant checks {checks}, violations {} ({secs:.1} s)", v.len());
         for x in v.iter().take(8) {
-            eprintln!("    {}{x}", if open.contains(&x) { "OPEN " } else { "" });
+            eprintln!("    {x}");
         }
-        failed.extend(v.iter().filter(|x| !open.contains(x)).map(|x| format!("{name}: {x}")));
+        failed.extend(v.iter().map(|x| format!("{name}: {x}")));
     }
     eprintln!("sim: all scenarios in {:.1} s", t.elapsed().as_secs_f64());
     assert!(failed.is_empty(), "{} violation(s), first: {:?}", failed.len(), failed.iter().take(5).collect::<Vec<_>>());
@@ -818,10 +864,187 @@ fn sim_the_nodes_decide_only_on_whole_pictures() {
 fn sim_negative_control_a_short_picture_deciding_is_caught() {
     let mut caught = Vec::new();
     for (name, n, _, _, v, _) in run_all(true, std::env::var("SIM_ONLY").ok().as_deref()) {
-        // (Only a violation of a DECISION invariant counts — I-b at rest is open with the rules in place too.)
+        // (Only a violation of a DECISION invariant counts: the deleted rules decide on short pictures — I-a, I-c, I-d.)
         let v: Vec<String> = v.into_iter().filter(|x| !x.contains("I-b")).collect();
         eprintln!("sim negative control {name:<11} seeds {n}: decision violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
         caught.extend(v);
     }
     assert!(!caught.is_empty(), "the rules restored: the simulation must catch a decision on a short picture");
+}
+
+// ---- THE FINDINGS' FOCUSED TESTS (each seed's mechanism, offline: failed before its fix, passes after, its control) ----
+
+fn codes() -> table::Codes<'static> {
+    table::Codes { tail: TAIL, bag_hash: contract_keys::code_hash(BAG), sealed_hash: contract_keys::code_hash(SEALED), block_hash: contract_keys::code_hash(BLOCK), idlog_hash: contract_keys::code_hash(IDLOG), devices_hash: contract_keys::code_hash(DEVICES) }
+}
+/// A read by the owner's devices run to its end; `early`: the writers bag's answer handed to it FIRST — before its
+/// members' devices are read (another round's ask of the same bag answered: `upkeep::replied` gives an answer to every
+/// round that wants it). The key operations it read.
+fn read_with_bag_early(early: bool) -> usize {
+    let people = People::new();
+    let w = world(&people, &[], &[]);
+    let c = codes();
+    let (mut r, mut io) = table::Reading::of_members(&c, SPACE, [(0, S0)].into_iter().collect(), &[people.0[0].did], &["acts", "pub-acts", "pub-keyops"]);
+    let bag = crate::testnet::id(BAG, &table::sealed_bag_address(&SPACE, "writers"));
+    if early {
+        io.extend(r.got(&c, bag, w.net.st.get(&bag).cloned()));
+    }
+    for _ in 0..64 {
+        let mut next = Vec::new();
+        for x in std::mem::take(&mut io) {
+            if let Io::Get { id, .. } = x {
+                next.extend(r.got(&c, id, w.net.st.get(&id).cloned()));
+            }
+        }
+        io = next;
+    }
+    assert!(r.done(), "the read ends");
+    r.rows("pub-keyops").len()
+}
+
+/// JOIN SEED 48 (I-b): newcomer B's round, run again at once for a reader it lacked, was handed the WRITERS BAG's answer
+/// another round had asked BEFORE its own members' devices were read — it took it, asked no writer's catalog (it knew no
+/// writer yet), and ended having read no feed: the owner's key operations EMPTY, the space judged "not migrated", B never
+/// given the generation. A read takes the bag only once it asks it (its members read). CONTROL: the bag in its turn.
+#[test]
+fn a_read_handed_the_writers_bag_before_its_members_are_read_still_reads_their_feeds() {
+    assert!(read_with_bag_early(false) > 0, "control: the bag answered in its turn — the owner's key operations read");
+    assert!(read_with_bag_early(true) > 0, "the bag answered before the members' devices: still read, by its writers");
+}
+
+/// The owner's node's round over a world where B is listed (added, its card naming its member) and not yet placed, every
+/// ask answered in order; `page_between`: after the node has READ its own key operations and before it decides, the
+/// owner's PAGE writes a key change of its own into that same feed (its identity's fork guard signing it). Then every
+/// node to rest. `(the page's operation still on a feed, I-b at rest)`.
+fn page_writes_between_read_and_decision(page_between: bool) -> (bool, Option<String>) {
+    let people = People::new();
+    let acts = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
+    let mut w = world(&people, &acts, &[1]);
+    let mine = data::Open::new(TAIL, &w.nodes[0].member, &table::table_name(&SPACE, "pub-keyops")).id_bytes();
+    let mut rng = Rng::new(1);
+    wake(&mut w, 0);
+    let mut page_op = None;
+    while !w.nodes[0].outbox.is_empty() {
+        let io = w.nodes[0].outbox.remove(0);
+        let own = matches!(io, Io::Get { id, .. } if id == mine);
+        deliver(&mut w, 0, io, false, &mut rng);
+        // (The page's key change, once the node holds its read of the feed: built on the tree the network has.)
+        if own && page_between && page_op.is_none() {
+            let mut g = groups::Group::empty(&SPACE, people.0[0].bee());
+            g.merge_all(&all_ops(&w, &w.net.st).into_iter().map(|(_, o)| o).collect::<Vec<_>>(), &truth(&w, &people));
+            let op = g.rotate_seeded([0x5E; 32]).expect("the owner's tree rotates");
+            assert!(page_write(&mut w, 0, std::slice::from_ref(&op)), "the page's write lands");
+            page_op = Some(hash_of(&op));
+        }
+    }
+    assert!(!page_between || page_op.is_some(), "the node read its own feed through the network");
+    let mut count = Count::default();
+    settle(&mut w, &people, &mut count, &[]);
+    let kept = page_op.is_none_or(|h| all_ops(&w, &w.net.st).iter().any(|(_, o)| hash_of(o) == h));
+    (kept, holds_its_keys(&w, &people))
+}
+
+/// Two members placed (A, B), the tree clean; then `concurrent`: each one's PAGE makes a key change on the same tree at
+/// once (two heads), else one page does. Every node to rest. `(key changes the NODES made, I-b at rest)`.
+fn heads_resolved(concurrent: bool) -> (usize, Option<String>) {
+    let people = People::new();
+    let acts = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
+    let mut w = world(&people, &acts, &[1]);
+    let mut count = Count::default();
+    settle(&mut w, &people, &mut count, &[]);
+    assert_eq!(holds_its_keys(&w, &people), None, "before: B placed, one head");
+    let before: BTreeSet<[u8; 32]> = all_ops(&w, &w.net.st).iter().map(|(_, o)| hash_of(o)).collect();
+    let mut g = groups::Group::empty(&SPACE, people.0[0].bee());
+    g.merge_all(&all_ops(&w, &w.net.st).into_iter().map(|(_, o)| o).collect::<Vec<_>>(), &truth(&w, &people));
+    let mut gb = groups::Group::empty(&SPACE, people.0[1].bee());
+    gb.merge_all(&all_ops(&w, &w.net.st).into_iter().map(|(_, o)| o).collect::<Vec<_>>(), &truth(&w, &people));
+    let a = g.rotate_seeded([0xA5; 32]).expect("A rotates");
+    assert!(page_write(&mut w, 0, &[a]));
+    if concurrent {
+        let b = gb.rotate_seeded([0xB5; 32]).expect("B rotates");
+        assert!(page_write(&mut w, 1, &[b]));
+    }
+    settle(&mut w, &people, &mut count, &[]);
+    let by_nodes = all_ops(&w, &w.net.st).iter().filter(|(_, o)| !before.contains(&hash_of(o)) && !w.page_ops.contains(&hash_of(o)) && groups::op_info(o).is_some_and(|x| x.1 == "update")).count();
+    (by_nodes, holds_its_keys(&w, &people))
+}
+
+/// SELF-ENTER SEEDS 5, 24 (I-b: "no clean single head at rest"): two key changes made at once (two pages) left two
+/// heads; EVERY placed member's node resolved them on its own whole picture — at once, so two key changes on the same
+/// heads made two heads again, 50 in a row, until a feed's flush stopped the storm at two heads. A key change alone is
+/// made by the LOWEST placed member's node (`decide::due`, the account tree's rule). CONTROL: one page's key change —
+/// one head, no node key change.
+#[test]
+fn concurrent_heads_are_resolved_by_one_node_once() {
+    assert_eq!(heads_resolved(false), (0, None), "control: one key change, one head — the nodes make none");
+    assert_eq!(heads_resolved(true), (1, None), "two heads: one node's key change resolves them, one head at rest");
+}
+
+/// The owner's node reconciles (B listed, not placed) and its write LANDS while its answer is held back; its next round
+/// reads its feed with the write in it — short, the write still out — then the answer comes (`answer`). `(the space
+/// marked before the answer, after it, I-b at rest)`.
+fn a_write_answered_after_its_landing(answer: bool) -> (bool, bool, Option<String>) {
+    let people = People::new();
+    let acts = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
+    let mut w = world(&people, &acts, &[1]);
+    let mine = data::Open::new(TAIL, &w.nodes[0].member, &table::table_name(&SPACE, "pub-keyops")).id_bytes();
+    let mut rng = Rng::new(1);
+    wake(&mut w, 0);
+    let mut held = None;
+    while !w.nodes[0].outbox.is_empty() {
+        let io = w.nodes[0].outbox.remove(0);
+        if held.is_none() && matches!(&io, Io::Update { id, .. } if *id == mine) {
+            // (Landed on the network; its answer held back.)
+            held = Some(w.net.answer(&io));
+            continue;
+        }
+        deliver(&mut w, 0, io, false, &mut rng);
+    }
+    let Some(crate::upkeep::Reply::Updated { id, ok }) = held else { panic!("the node wrote its key operations as an update") };
+    // (Its next wake-up: the round waiting on that answer gives way, the space read again — its own feed with the write
+    // in it, the answer not yet in. No notification: the round's read is what saw the change.)
+    wake(&mut w, 0);
+    while !w.nodes[0].outbox.is_empty() {
+        let io = w.nodes[0].outbox.remove(0);
+        deliver(&mut w, 0, io, false, &mut rng);
+    }
+    let marked = |w: &World| crate::upkeep::dirty_for_tests(&w.nodes[0].h).contains(&(w.nodes[0].member, SPACE));
+    let before = marked(&w);
+    if std::env::var("SIM_TRACE").is_ok() {
+        for l in identity::upkeep_trace_lines(&w.nodes[0].h).iter().filter(|l| !l.contains("door:")) {
+            eprintln!("  {l}");
+        }
+    }
+    if answer {
+        let out = crate::node::updated(&mut w.nodes[0].h, id, ok).1;
+        w.nodes[0].outbox.extend(out);
+    }
+    let after = marked(&w);
+    (before, after, None)
+}
+
+/// SELF-ENTER SEED 633 (at 1000 seeds; I-b: two heads at rest): C's round read its own feed with its write already
+/// landed and that write's ANSWER not yet in — short ("its own write is still out") — and nothing ran it again: the
+/// answer came, but no contract had changed since the read. A write answered that the picture held out runs the rounds
+/// that read its tail (`node::written_out`). CONTROL: no answer — not marked.
+#[test]
+fn a_write_answered_after_its_landing_runs_its_rounds_again() {
+    let (before, after, _) = a_write_answered_after_its_landing(false);
+    assert!(!before && !after, "control: the short round marks nothing by itself, nothing answered");
+    let (before, after, _) = a_write_answered_after_its_landing(true);
+    assert!(!before, "before the answer: not marked");
+    assert!(after, "the write's answer marks the space that reads its tail");
+}
+
+/// SELF-ENTER SEEDS 124, 156 (I-b: "operations on no feed"): a node READ its own feed, its PAGE then wrote key operations
+/// into it (through the same fork guard), and the node DECIDED on its read — its write refused by the guard went past
+/// the page's step as a whole state from that read (`write::signed_with`'s skip) and dropped the page's operations,
+/// which other members had already built on (their key changes waiting for good). A picture whose own feed reads below
+/// what its identity signed is SHORT (`Missing::OwnSignedUnread`): nothing decided, read again. CONTROL: no page write.
+#[test]
+fn a_page_write_between_the_nodes_read_and_its_decision_is_never_dropped() {
+    assert_eq!(page_writes_between_read_and_decision(false), (true, None), "control: no page write — B placed, every listed member holds its keys");
+    let (kept, rest) = page_writes_between_read_and_decision(true);
+    assert!(kept, "the page's key change is still on a feed");
+    assert_eq!(rest, None, "at rest every listed member holds its keys");
 }

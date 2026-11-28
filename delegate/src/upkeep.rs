@@ -611,6 +611,10 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
                 keep(h, Some(&r));
                 return io;
             }
+            #[cfg(test)]
+            if std::env::var("SIM_TRACE").is_ok() {
+                eprintln!("read done by {} at w{}: {} (absent {})", hex(&member[..4]), identity::upkeep_wakeups(h), r.reading.jobs_said(), r.reading.absent.len());
+            }
             // A SPACE WITH A BEEKEM TREE (its operations in `pub-keyops`): kept to the list here (K5), not by MLS.
             if !r.reading.rows("pub-keyops").is_empty() {
                 if r.by_list {
