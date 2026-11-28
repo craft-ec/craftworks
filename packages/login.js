@@ -31,9 +31,18 @@ export async function start(ctx) {
       box.className = "auth-dialog";
       box.innerHTML = `
         <style>@layer components {
-          .auth-dialog { position: fixed; inset: 0; background: var(--cw-scrim); display: grid; place-items: center; z-index: 20; }
+          /* FITS ITS SCREEN (11-28, k95: a node listing 118 accounts grew the centred card to 1020 px in a 720 px window,
+             "Use recovery words instead" below the bottom, nothing to scroll): the card is never taller or wider than the
+             viewport (16 px each side), its tabs stay put and its BODY scrolls; the account list is a bounded list of its
+             own, so the PIN and the other ways in stay beside it; the page behind never scrolls. */
+          .auth-dialog { position: fixed; inset: 0; background: var(--cw-scrim); display: grid; place-items: center; z-index: 20;
+            overflow: hidden; overscroll-behavior: contain; }
           .auth-dialog .card { background: var(--cw-surface); color: var(--cw-fg); padding: 1.2em 1.4em; border-radius: var(--cw-radius);
-            box-shadow: var(--cw-shadow-lg); width: min(26em, calc(100vw - 32px)); display: grid; gap: .7em; }
+            box-shadow: var(--cw-shadow-lg); box-sizing: border-box; width: min(26em, calc(100vw - 32px));
+            max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); display: grid; grid-template-rows: auto minmax(0, 1fr);
+            gap: .7em; }
+          .auth-dialog [data-panel] { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+          .auth-dialog .accounts { display: grid; max-height: min(12em, 30dvh); overflow-y: auto; overscroll-behavior: contain; }
           .auth-dialog .tabs { display: flex; gap: .5em; }
           .auth-dialog .tabs button { border: 0; background: none; cursor: pointer; padding: var(--cw-space-1) var(--cw-space-2); border-radius: var(--cw-radius-sm); }
           .auth-dialog .tabs button:hover { background: var(--cw-hover); }
