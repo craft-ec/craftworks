@@ -842,6 +842,21 @@ impl Gate {
         self.origin = "a page's request (follow now)";
         self.drive(out);
     }
+    /// A PAGE ASKS ITS NODE TO DECIDE a space (`Request::Decide`, G2c phase 2 — run in its request, `node::page_asked`),
+    /// as about to write; then what its delegate waits on it for answered at once (`upkeep.js`'s rule from phase 3a).
+    fn decide(&mut self, space: [u8; 32]) {
+        let app = [1u8; 32];
+        identity::serve(&mut self.h, Request::Decide { space: Some(space), stir: [0x5D; 32], why: identity::DECIDE_WRITE }, app);
+        let out = node::page_asked(&mut self.h);
+        self.h.end_run();
+        self.origin = "a page's request (decide)";
+        self.drive(out);
+        self.first_reads();
+    }
+}
+thread_local! {
+    /// The owner's shape with its page asking its node to DECIDE each space every minute (G2c phase 2).
+    static DECIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// THE OWNER's SHAPE as measured 11-27 on their node (v460, freenet 0.2.146): a new identity build's first login, ONE
@@ -901,6 +916,12 @@ fn owner_shape_mandate_every(minutes: usize, open: usize, every: usize) -> (Gate
             }
             if minute % 3 == 0 {
                 g.follow_now();
+            }
+            if DECIDES.with(|d| d.get()) {
+                for k in 0..g.accts[0].spaces.len() {
+                    let sp = g.accts[0].spaces[k].id;
+                    g.decide(sp);
+                }
             }
             // (~80 journal UPDATEs a minute, pushed in 4 batches.)
             for _ in 0..4 {
@@ -1009,4 +1030,28 @@ fn cost_gate_owner_shape_with_a_page_open_and_its_mandate_late_nothing_parks() {
     let away: usize = g.run_ops.iter().map(|r| r.2).sum();
     eprintln!("NEGATIVE CONTROL, page away: parkable ops = {away} in {} run(s)", g.run_ops.len());
     assert!(away > 0 && g.run_ops.iter().all(|r| !r.1), "page away: the delegate reads the network itself");
+}
+
+/// THE PAGE's `Decide`s PARK NOTHING EITHER (G2c phase 2, `Request::Decide`: the node decides IN the page's request — the
+/// plan's cost gate): the owner's shape, the page open 12 minutes asking its node to decide every space every minute as
+/// about to write — the delegate's network reads with the page open: NONE (each round's reads the page's), and the work
+/// still done. (Measured, freenet 0.2.146 source: a CLIENT-driven run — a page's request — is never charged to the
+/// delegate's duty budget nor admitted against its unprompted-operation allowances, `contract.rs`
+/// `is_unprompted_run`, `a_parked_client_run_is_not_charged_on_resume`.) CONTROL: the shape without the `Decide`s —
+/// the same (0): the Decides add no parkable read.
+#[test]
+fn cost_gate_owner_shape_with_its_page_asking_decisions_nothing_parks() {
+    DECIDES.with(|d| d.set(true));
+    let (g, c) = owner_shape_mandate_every(16, 12, 4);
+    DECIDES.with(|d| d.set(false));
+    let total: usize = g.run_ops.iter().filter(|r| r.1).map(|r| r.2).sum();
+    let decided = g.run_ops.iter().filter(|r| r.0 == "a page's request (decide)").count();
+    eprintln!("OWNER SHAPE, page open 12 min deciding every space a minute: parkable ops with the page open = {total} ({decided} decide run(s) that issued anything)");
+    assert_eq!(total, 0, "a page's Decides made the delegate issue {total} parkable op(s) with the page open");
+    let unrun: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::inputs_of(&g.h.m, &g.accts[0].member, &g.accts[0].spaces[*k].id).is_empty()).collect();
+    assert!(unrun.is_empty(), "spaces whose round never ran: {unrun:?}");
+    assert!(!g.net.bag_items(identity::inbox_address(&c.did)).is_empty(), "C's history ask was never answered");
+    let (g, _) = owner_shape_mandate_every(16, 12, 4);
+    let control: usize = g.run_ops.iter().filter(|r| r.1).map(|r| r.2).sum();
+    assert_eq!(control, 0, "control: the shape without Decides");
 }

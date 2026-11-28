@@ -63,6 +63,10 @@ pub enum Missing {
     /// Its OWN feed read at a step below the last one its identity SIGNED (a page's write through the same fork guard,
     /// landed after this read): the read holds less than this identity wrote.
     OwnSignedUnread { read: u64, signed: u64 },
+    /// Key operations stored as FILES that did not read this round (members.js `syncNow`'s UNREAD, §0 "ops read whole"):
+    /// an operation not merged is no proof there is none — G2c phase 2, the creator's node made a second root on a feed
+    /// whose root was such a file.
+    OpsUnread(usize),
 }
 impl Missing {
     pub fn said(&self) -> String {
@@ -74,6 +78,7 @@ impl Missing {
             Missing::OwnWriteOut => "its own write of a tail it read is still out: decided once that write is answered".into(),
             Missing::OwnSignedUnread { read, signed } => format!("its own feed read at seq {read}, below seq {signed} its identity signed (a page's write): decided once a read holds it"),
             Missing::ReadersUnread(n) => format!("{n} member(s) named now whose feeds this round did not read: the round that reads them runs now"),
+            Missing::OpsUnread(n) => format!("{n} key operation(s) stored as files did not read: decided once they do"),
         }
     }
 }
@@ -95,7 +100,7 @@ pub fn judge(missing: Vec<Missing>) -> Whole {
     #[cfg(test)]
     {
         JUDGED.with(|j| *j.borrow_mut() = missing.clone());
-        if SHORT_DECIDES.with(|s| s.get()) && missing.iter().all(|m| matches!(m, Missing::AccountNamedUnread | Missing::StateBehind { .. })) {
+        if SHORT_DECIDES.with(|s| s.get()) {
             return Whole::Whole(Proof { _whole: () });
         }
     }
@@ -109,8 +114,9 @@ pub fn judge(missing: Vec<Missing>) -> Whole {
 thread_local! {
     /// What the last picture judged missed (empty: whole) — a decision taken next is taken on it.
     pub(crate) static JUDGED: std::cell::RefCell<Vec<Missing>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// THE NEGATIVE CONTROL (`sim_tests`): a picture short only of an unread named account or by a stale state judged
-    /// WHOLE — the rules this module replaced (`named_unread` → false; the account round's "nothing waiting" alone).
+    /// THE NEGATIVE CONTROL (`sim_tests`): EVERY picture judged WHOLE, whatever it misses — the rules this module
+    /// replaced (`named_unread` → false, the account round's "nothing waiting" alone, each round's own test). (Phase 1's
+    /// judged whole only one short of an unread named account or by a stale state: caught in two scenarios of six.)
     pub(crate) static SHORT_DECIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// (Tests: what the last picture judged missed.)
@@ -347,6 +353,9 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
     }
     if !to_read.is_empty() {
         return Err(to_read);
+    }
+    if !r.files_unread.is_empty() {
+        missing.push(Missing::OpsUnread(r.files_unread.len()));
     }
     // (Each account's LATEST act letting it in / putting it out: what an add or a removal names.)
     let acts = |inn: bool| -> BTreeMap<String, [u8; 32]> {
@@ -705,6 +714,86 @@ mod tests {
         assert_eq!(behind(&mut h, &me, &id, 3), None, "later");
         assert_eq!(behind(&mut h, &me, &id, 2), Some(Missing::StateBehind { read: 2, seen: 3 }), "behind the later one");
         assert_eq!(behind(&mut h, &[9u8; 32], &id, 1), None, "another member's reads are its own");
+    }
+
+    /// THE ROTATION's GATE (keys.js `rotateDataNow`'s `stray`, now `decide::strays` — G2c phase 2): the devices the
+    /// account's tree places that its devices list no longer holds. A tree placing A and B, B off the list: B. CONTROL: B
+    /// on the list — none.
+    #[test]
+    fn strays_are_the_placed_devices_off_the_list() {
+        use craftworks_groups::Group;
+        let (a, b) = (Account::of(&[0xA1; 32]), Account::of(&[0xB1; 32]));
+        let (ai, bi) = (a.id.0.to_bytes(), b.id.0.to_bytes());
+        let did = [0x44; 32];
+        let (mut g, _) = Group::create(&did, a.clone()).unwrap();
+        g.add_member_raw(&bi, &b.leaf_key().to_bytes(), &[0; 32]).unwrap();
+        let pic = |current: Vec<[u8; 32]>| AccountPicture { check: AccountCheck::default(), ops: Vec::new(), leaves: BTreeMap::new(), current, have: Vec::new(), missing: Vec::new() };
+        let Whole::Whole(proof) = judge(Vec::new()) else { panic!("whole") };
+        assert_eq!(crate::decide::strays(&mut g, &pic(vec![ai]), proof), vec![bi], "B placed, off the list: a stray");
+        assert!(crate::decide::strays(&mut g, &pic(vec![ai, bi]), proof).is_empty(), "control: B on the list — none");
+    }
+
+    /// A NODE ENTERS BY ITSELF ONCE, AND NEVER AS A MEMBER ITS ACCOUNT REPLACED (`decide::enter` — fx 11-29, k90's run: a
+    /// node whose member was superseded entered every second wake-up, an add and a key change each time). B listed, not
+    /// placed in A's tree: it enters (CONTROL). Its own add of itself already on a feed: not again. Its member replaced:
+    /// nothing.
+    #[test]
+    fn a_node_enters_by_itself_once_and_never_as_a_replaced_member() {
+        use craftworks_groups::Group;
+        let space = [0x5A; 32];
+        let (a, b) = (Account::of(&[0xA1; 32]), Account::of(&[0xB1; 32]));
+        let (bi, bl) = (b.id.0.to_bytes(), b.leaf_key().to_bytes());
+        let (g0, root) = Group::create(&space, a.clone()).unwrap();
+        let _ = g0;
+        let pic = |ops: Vec<Vec<u8>>, superseded: bool| {
+            let mut list = ListCheck { listed: vec!["did:a".into(), "did:b".into()], owner: "did:a".into(), ..ListCheck::default() };
+            list.by_member.insert(a.id.0.to_bytes(), "did:a".into());
+            list.by_member.insert(bi, "did:b".into());
+            list.leaves.insert(a.id.0.to_bytes(), a.leaf_key().to_bytes());
+            list.leaves.insert(bi, bl);
+            if superseded {
+                list.superseded.insert(bi);
+            }
+            SpacePicture { list, members: Vec::new(), own: vec![("did:b".into(), bi, bl)], superseded: Vec::new(), data_keys: Vec::new(), values: Vec::new(), ops, ins: BTreeMap::new(), outs: BTreeMap::new(), removers: BTreeMap::new(), missing: Vec::new() }
+        };
+        let tree = |p: &SpacePicture| {
+            let mut g = Group::empty(&space, b.clone());
+            g.merge_all(&p.ops, &p.list);
+            g
+        };
+        let Whole::Whole(proof) = judge(Vec::new()) else { panic!("whole") };
+        let p = pic(vec![root.clone()], false);
+        let mut g = tree(&p);
+        let entered = crate::decide::enter(&mut g, &p, proof, [7; 32]).expect("enters");
+        assert_eq!(entered.len(), 2, "control: B enters — its add, a key change");
+        let own_add = entered[0].clone();
+        assert_eq!(craftworks_groups::add_of(&own_add), Some((bi, bi)), "its add of itself");
+        let p = pic(vec![root.clone(), own_add], false);
+        let mut g = Group::empty(&space, b.clone());
+        g.merge_all(&p.ops[..1], &p.list);
+        assert!(crate::decide::enter(&mut g, &p, proof, [8; 32]).is_err(), "its own add already on a feed: not again");
+        let p = pic(vec![root], true);
+        let mut g = tree(&p);
+        assert!(crate::decide::enter(&mut g, &p, proof, [9; 32]).is_err(), "a replaced member enters nothing");
+    }
+
+    /// `Request::Decide` (G2c): answered `Decided` from the last round's state, the ask kept for the delegate (taken once:
+    /// `upkeep_take_decide`) and the page's randomness stirred in. Refused with no session.
+    #[test]
+    fn a_decide_is_answered_and_kept_for_the_delegate_once() {
+        use craftworks_identity::{Answer, Request};
+        let mut h = crate::testhost::Map::default();
+        let app = [9u8; 32];
+        assert!(matches!(identity::serve(&mut h, Request::Decide { space: Some([5; 32]), stir: [1; 32], why: identity::DECIDE_WRITE }, app), Answer::Refused(_)), "no session: refused");
+        let seed = [0x31u8; 32];
+        identity::serve(&mut h, Request::Provision { seed, did: [0x44; 32], pin: "246810".into(), data: [0xD1; 32].to_vec() }, app);
+        let member = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+        identity::upkeep_set_placed(&mut h, &member, Some([5; 32]), true);
+        let a = identity::serve(&mut h, Request::Decide { space: Some([5; 32]), stir: [1; 32], why: identity::DECIDE_WRITE }, app);
+        assert!(matches!(a, Answer::Decided { placed: true, writing: None, .. }), "{a:?}");
+        assert_eq!(identity::upkeep_take_decide(&mut h), Some((member, Some([5; 32]), identity::DECIDE_WRITE)));
+        assert_eq!(identity::upkeep_take_decide(&mut h), None, "taken once");
+        assert!(identity::upkeep_random(&mut h).is_some(), "the page's randomness stirred in");
     }
 
     /// ONE DECIDER's DOOR TO THE RULES (G2c): no file of this crate but `decide.rs` calls a deciding rule of `groups`

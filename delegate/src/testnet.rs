@@ -52,6 +52,7 @@ impl Net {
                     Code::Bag => BAG,
                     Code::Sealed => SEALED,
                     Code::Piece => PIECE,
+                    Code::Block => BLOCK,
                 };
                 let id = id(code_bytes, params);
                 if *code == Code::Tail {

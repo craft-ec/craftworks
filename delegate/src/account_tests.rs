@@ -318,6 +318,9 @@ fn channel_with_no_operation(w: &mut World) {
 /// put out by the list (only B current) — cleared.
 #[test]
 fn an_empty_read_of_the_accounts_channel_leaves_the_writing_mark() {
+    // (A node with NO saved tree — the upgrade gate's: a fresh account's node read the channel before any operation.
+    // One holding a saved tree writes what the channel lost again: `a_round_merges_from_its_saved_tree_…`.)
+    crate::account_round::NO_SAVED_TREE.with(|f| f.set(true));
     let mut w = world(true);
     run(&mut w);
     let marked = identity::account_writing_epoch(&w.h, &w.member);
@@ -500,4 +503,23 @@ fn an_account_round_reading_its_channel_behind_what_it_saw_decides_nothing() {
     let stale = run(&mut w);
     assert_eq!(writes(&stale), 0, "a read behind: B is not added a second time ({} write(s))", writes(&stale));
     assert_eq!(identity::account_writing_epoch(&w.h, &w.member), marked, "a read behind: the mark left as it was");
+}
+
+/// THE ACCOUNT ROUND MERGES FROM ITS SAVED TREE (G2c phase 2, R7 — the keys round's rule): its second round, the channel
+/// unchanged, merges NOTHING new (every operation held); before, every round merged every operation from an empty tree,
+/// verifying each signature again. CONTROL: no saved tree (`NO_SAVED_TREE`, the rule before) — every operation again.
+#[test]
+fn an_account_round_merges_only_what_its_saved_tree_lacks() {
+    let merged_again = |from_saved: bool| {
+        crate::account_round::NO_SAVED_TREE.with(|f| f.set(!from_saved));
+        let mut w = world(true);
+        run(&mut w);
+        run(&mut w);
+        crate::account_round::NO_SAVED_TREE.with(|f| f.set(false));
+        identity::upkeep_trace_lines(&w.h).into_iter().filter(|l| l.contains("account tree: ") && l.contains("merged new")).last().expect("the round said what it merged")
+    };
+    let saved = merged_again(true);
+    assert!(saved.contains("account tree: 0 of ") && saved.contains("from its saved tree"), "the second round merges nothing new: {saved}");
+    let empty = merged_again(false);
+    assert!(!empty.contains("account tree: 0 of ") && !empty.contains("from its saved tree"), "control: from empty, every operation again: {empty}");
 }

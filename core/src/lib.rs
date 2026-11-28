@@ -52,6 +52,9 @@ pub fn answer_json(a: &Answer) -> Value {
         Answer::Parked { builds } => json!({ "parked": builds.iter().map(|(b, dids)| json!({ "prior": b, "accounts": dids.as_ref().map(|d| d.iter().map(|x| account::did(x)).collect::<Vec<_>>()) })).collect::<Vec<_>>() }),
         Answer::InUse { priors } => json!({ "inUse": priors }),
         Answer::FirstReads { wanted } => json!({ "firstReads": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>() }),
+        // (`Decided`, G2c phase 2: no page asks `Decide` yet — its JSON and frame come with the page that does, phase 3a:
+        // the core package is at its 36-piece limit.)
+        Answer::Decided { .. } => json!({ "decided": true }),
         Answer::HandedNames { names, old } => json!({ "handedNames": { "names": names.map(|n| hex(&n)), "old": old.iter().map(|o| hex(o)).collect::<Vec<_>>() } }),
         Answer::Upkeep {
             wakeups,
@@ -787,26 +790,16 @@ impl Core {
             data::Step::Need(_) => unreachable!(),
             data::Step::Keys(epochs) => Ok(FlushOut::Keys(epochs)),
             data::Step::Ready(f) => {
-                let tk = if f.sealed {
-                    Some(f.address_key.ok_or("this table's key is not held here")?)
-                } else {
-                    None
-                };
                 let mut puts = Vec::new();
-                for (cid, state) in f.blocks {
+                // Sealed whole, at its address — or (a public tree) in the clear, the Block contract its id names:
+                // `data::Flush::placed`, the one placing (the node's flush too).
+                for (sealed, params, state) in f.placed()? {
                     let s = self.stream();
-                    // Sealed whole, at its address — or (a public tree) in the clear, the Block contract its id names.
-                    let c = match tk {
-                        Some(tk) => wire::block::block_contract(
-                            &self.sealed_code,
-                            &data::block_address(&tk, &cid),
-                        ),
-                        None => wire::block::block_contract(&self.block_code, &cid),
-                    };
+                    let c = wire::block::block_contract(if sealed { &self.sealed_code } else { &self.block_code }, &params);
                     let name = c.key().id().encode();
                     puts.push((
                         name,
-                        wire::frame_put(c, freenet_stdlib::prelude::WrappedState::new(state), s)?,
+                        wire::frame_put(c, freenet_stdlib::prelude::WrappedState::new(state.to_vec()), s)?,
                     ));
                 }
                 Ok(FlushOut::Ready {

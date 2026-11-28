@@ -247,6 +247,84 @@ fn read_files(net: &Net, writers: Vec<[u8; 32]>, epochs: &BTreeMap<u64, [u8; 32]
     (r, rows)
 }
 
+/// Rows written into this member's own PUBLIC feed (`pub-keyops`) step by step, every answer applied (a public tree's
+/// blocks in Block contracts by their ids): `(Block puts, Sealed puts, rows read back, the first refusal)`.
+fn write_public(rows_each: usize, writes: usize) -> (usize, usize, usize, Option<String>) {
+    let (mut h, member) = node();
+    let me = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
+    let epochs: BTreeMap<u64, [u8; 32]> = [(0, [0x10; 32])].into_iter().collect();
+    let mut net = Net::default();
+    let name = table::table_name(&SPACE, "pub-keyops");
+    let read = |net: &Net| {
+        let (mut r, first) = Reading::new(&codes(), SPACE, epochs.clone(), vec![me], &["pub-keyops"]);
+        run(&mut r, first, net);
+        r.writing = Some(0);
+        r
+    };
+    let (mut blocks, mut sealed, mut refused) = (0, 0, None);
+    let mut nonce = 0u8;
+    for w in 0..writes {
+        let rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = (0..rows_each).map(|i| (format!("op{w:02}-{i:02}").into_bytes(), Some(b"an operation".to_vec()))).collect();
+        let mut r = read(&net);
+        let mut blocks_put = false;
+        for _ in 0..8 {
+            nonce = nonce.wrapping_add(1);
+            let sent = match write::rows(&mut h, &member, &codes(), &mut r, "pub-keyops", &rows, [nonce; 12], blocks_put, true) {
+                Ok(Next::More(s)) => s,
+                Ok(Next::Done(s)) => {
+                    apply_public(&mut net, &r, &s, &me, &name);
+                    break;
+                }
+                Err(why) => {
+                    refused.get_or_insert(why);
+                    break;
+                }
+            };
+            blocks += sent.io.iter().filter(|io| matches!(io, Io::Put { code: upkeep::Code::Block, .. })).count();
+            sealed += sent.io.iter().filter(|io| matches!(io, Io::Put { code: upkeep::Code::Sealed, .. })).count();
+            blocks_put = sent.blocks;
+            apply_public(&mut net, &r, &sent, &me, &name);
+        }
+    }
+    let r = read(&net);
+    (blocks, sealed, r.rows("pub-keyops").len(), refused)
+}
+/// A public write's step applied: a bag's, a public block's (Block, by its id), the catalog's and the feed's tails.
+fn apply_public(net: &mut Net, r: &Reading, sent: &write::Sent, me: &[u8; 32], name: &str) {
+    for io in &sent.io {
+        match io {
+            Io::Put { code: upkeep::Code::Bag, params, state } => {
+                net.0.insert(upkeep::id_of(&contract_keys::code_hash(BAG), params), state.clone());
+            }
+            Io::Put { code: upkeep::Code::Block, params, state } => {
+                net.0.insert(upkeep::id_of(&contract_keys::code_hash(BLOCK), params), state.clone());
+            }
+            _ => {}
+        }
+    }
+    for (n, label) in [("pub-keyops", name.to_string()), ("tables", table::table_name(&SPACE, "tables"))] {
+        if let Some((Some(st), _)) = r.own(me, n) {
+            net.0.insert(data::Open::new(TAIL, me, &label).id_bytes(), st);
+        }
+    }
+}
+
+/// G2c PHASE 2 (a): THE NODE FLUSHES ITS OWN PUBLIC FEED. Its `pub-keyops` with rows pending past the flush mark: the
+/// flush's blocks PUT as Block contracts (a public tree, in the clear, by id — `data::Flush::placed`, the page's one
+/// placing), then the step naming the root, then the rows; every row read back from tree and tail. Before: refused
+/// "a space table's tree is sealed" (only the sealed placing was here) — the live node's own key operations with 32 rows
+/// pending refused every write. CONTROL: under the mark, no flush at all.
+#[test]
+fn the_node_flushes_its_own_public_feed_into_block_contracts() {
+    let (blocks, sealed, read, refused) = write_public(4, 3);
+    assert_eq!((blocks, sealed, read, refused), (0, 0, 12, None), "control: 12 rows, under the flush mark — no flush");
+    let (blocks, sealed, read, refused) = write_public(20, 2);
+    assert_eq!(refused, None, "a public feed due a flush is written");
+    assert!(blocks > 0, "its tree's blocks put as Block contracts");
+    assert_eq!(sealed, 0, "never as Sealed: a public tree is in the clear");
+    assert_eq!(read, 40, "every row read back (tree and tail)");
+}
+
 #[test]
 fn upkeep_writes_its_own_feed_listing_it_first_when_new_and_flushes_when_due() {
     let (mut h, member) = node();
@@ -553,6 +631,7 @@ impl Host2 {
                     upkeep::Code::Bag => BAG,
                     upkeep::Code::Sealed => SEALED,
                     upkeep::Code::Piece => PIECE,
+                    upkeep::Code::Block => BLOCK,
                 };
                 let id = upkeep::id_of(&contract_keys::code_hash(code_bytes), params);
                 if *code == upkeep::Code::Tail {

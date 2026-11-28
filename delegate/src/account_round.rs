@@ -89,6 +89,54 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     }
     out
 }
+/// A PAGE ASKED (`Request::Decide` for the account, G2c — run inside its request): the account's round now, unless one
+/// is out (then marked: begun again as it ends, as a change does).
+pub fn asked<H: Host>(h: &mut H, member: [u8; 32]) -> Vec<Io> {
+    if identity::upkeep_retired(h, &member) || identity::upkeep_account(h, &member).is_none() || identity::upkeep_device_seed(h, &member).is_none() {
+        return Vec::new();
+    }
+    if reads::busy(h, &round_of(&member)) {
+        let _ = h.set_secret(&[CHANGED, &member[..]].concat(), &[1]);
+        return Vec::new();
+    }
+    start(h, member)
+}
+
+/// THE ACCOUNT's TREE AS THIS DEVICE LAST MERGED IT (`Group::save`, per member — G2c phase 2: every round merged every
+/// operation from an EMPTY tree, verifying each signature again; the keys round's saved tree, R7): only what it does not
+/// hold merged.
+const TREE: &[u8] = b"identity_account_tree/tree/";
+const TREE_KNOWN: &[u8] = b"identity_account_tree/tree-known/";
+fn saved_tree<H: Host>(h: &H, member: &[u8; 32], did: &[u8; 32], seed: &[u8; 32]) -> (Group, bool) {
+    #[cfg(test)]
+    if NO_SAVED_TREE.with(|f| f.get()) {
+        return (Group::empty(did, Account::of(seed)), false);
+    }
+    if let Some(mut g) = h.get_secret(&[TREE, &member[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| Group::load(&b, Account::of(seed)).ok()) {
+        if let Some(k) = h.get_secret(&[TREE_KNOWN, &member[..]].concat()) {
+            g.take_known(&k);
+        }
+        return (g, true);
+    }
+    (Group::empty(did, Account::of(seed)), false)
+}
+fn keep_tree<H: Host>(h: &mut H, member: &[u8; 32], g: &Group) {
+    if let Ok(b) = g.save() {
+        h.set_secret(&[TREE, &member[..]].concat(), &b);
+        h.set_secret(&[TREE_KNOWN, &member[..]].concat(), &g.save_known());
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (`account_tests`): every round from an empty tree, as before.
+    pub(crate) static NO_SAVED_TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// This member's account round begun again at the next wake-up (as a change of what it reads begins it).
+pub(crate) fn mark_changed<H: Host>(h: &mut H, member: &[u8; 32]) {
+    let _ = h.set_secret(&[CHANGED, &member[..]].concat(), &[1]);
+}
+
 /// A round for `member` begun.
 pub fn start<H: Host>(h: &mut H, member: [u8; 32]) -> Vec<Io> {
     // (Served FOLLOWED — its reads subscribed — or not: `woke` begins it again once it is followed.)
@@ -170,7 +218,7 @@ fn watch<H: Host>(h: &mut H, member: &[u8; 32], ids: &[[u8; 32]]) {
 }
 /// A SUBSCRIBED contract CHANGED: the rounds of the members who read it, begun now (each one not already waiting).
 pub fn notified<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
-    let mut out = Vec::new();
+    let out = Vec::new();
     for member in identity::upkeep_members(h) {
         if identity::upkeep_retired(h, &member) || !watched(h, &member).contains(id) {
             continue;
@@ -292,8 +340,18 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     // operations and signed leaves, and whether it is whole: never behind a state of the channel this node read).
     let pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, &o.params, o.seq(), &rows);
     let (check, ops, leaves, current, have) = (&pic.check, &pic.ops, &pic.leaves, &pic.current, &pic.have);
-    let mut g = Group::empty(&did, me);
-    let merged = g.merge_all(ops, check);
+    // (FROM THE SAVED TREE: only what it lacks merged — and what it holds that the channel lacks, our check admitting
+    // it, merged again afresh (`Group::rebuilt`) and written again from a whole picture below — the keys round's rule.)
+    let (mut g, saved) = saved_tree(h, &member, &did, &seed);
+    let mut merged = g.merge_all(ops, check);
+    let lost: Vec<Vec<u8>> = if saved { g.unpublished(ops, check) } else { Vec::new() };
+    if !lost.is_empty() {
+        (g, merged) = g.rebuilt(&did, ops, &[], check);
+    }
+    if merged.fresh > 0 || !saved || !lost.is_empty() {
+        keep_tree(h, &member, &g);
+    }
+    identity::upkeep_trace(h, &[format!("account tree: {} of {} operation(s) merged new{} ({read_of})", merged.fresh, ops.len(), if saved { ", from its saved tree" } else { "" })]);
     let whole = pic.whole();
     let settled = match &whole {
         crate::picture::Whole::Whole(p) => crate::picture::settled(*p, &merged),
@@ -382,6 +440,10 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
         }
     };
     let mut out_rows: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    // (Operations the saved tree holds and the channel does not: written again, their authors' signatures as they were.)
+    for op in &lost {
+        out_rows.push((format!("o/{}", craftworks_rules::members::keyop_key(op)).into_bytes(), identity::hex(op).into_bytes()));
+    }
     // (This device's own leaf, signed: what an add encrypts to.)
     if !leaves.contains_key(&my_id) {
         let (leaf, sig) = Account::of(&seed).signed_leaf();
@@ -396,7 +458,8 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     if g.placed() {
         let rand = identity::upkeep_random(h).ok_or("no randomness armed")?;
         // (`decide::account_reconcile`: the reconcile, and concurrent heads resolved by the LOWEST placed device only.)
-        let (rec, new_ops) = crate::decide::account_reconcile(&mut g, &pic, proof, rand, &my_id);
+        let writer = crate::upkeep::take_writer(h, &member, &[0; 32]);
+        let (rec, new_ops) = crate::decide::account_reconcile(h, &member, &did, &mut g, &pic, proof, rand, &my_id, writer);
         said = format!("{} added, {} removed{}", rec.added.len(), rec.removed.len(), if rec.not.is_empty() { format!(" — not: {}", rec.not.join("; ")) } else { String::new() });
         for op in &new_ops {
             out_rows.push((format!("o/{}", craftworks_rules::members::keyop_key(op)).into_bytes(), identity::hex(op).into_bytes()));
@@ -424,6 +487,16 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     }
     // (Kept again: the key change this round made is a generation too.)
     crate::decide::keep_generations(h, &member, None, &mut g, settled.map(|s| (check, s)));
+    // WHETHER A NEW DATA SEED MAY BE SEALED (keys.js `rotateDataNow`'s gate — G2c phase 2, `decide::strays`): this device
+    // placed, and the tree it holds now places NO device the devices list no longer holds — said in `Decided`.
+    let strays = crate::decide::strays(&mut g, &pic, proof);
+    identity::upkeep_set_placed(h, &member, None, g.placed() && strays.is_empty());
+    if !strays.is_empty() {
+        crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("the tree still places {} device(s) no longer the account's: no new data seed is sealed yet", strays.len()));
+    }
+    if !lost.is_empty() || merged.fresh > 0 || !out_rows.is_empty() {
+        keep_tree(h, &member, &g);
+    }
     if out_rows.is_empty() {
         return Ok((Vec::new(), Vec::new(), None));
     }

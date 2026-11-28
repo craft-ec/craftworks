@@ -44,6 +44,9 @@ pub enum Code {
     Sealed,
     /// A file's piece (a re-key from upkeep): its `piece` contract.
     Piece,
+    /// A tree block of a PUBLIC table (a flush of the node's own `pub-keyops` — G2c phase 2: before, the node had no
+    /// Block put, so a public feed due a flush refused every write): in the clear, named by its id.
+    Block,
 }
 
 /// What the network answered.
@@ -70,6 +73,9 @@ enum Step {
     KeyFileWrite { key: String, write: crate::file_io::FileWrite, left: Vec<String>, rows: Vec<(Vec<u8>, Option<Vec<u8>>)> },
     /// The space's `files` table being read, to list the files written (`Round::listing`) in it.
     ListFiles,
+    /// A table of this member's being read before `rows` are written into its feed of it (`Round::then`: the departed's
+    /// feeds as they stand, G2c phase 2) — a write goes on from its own feed as read, never over rows it did not see.
+    TableRead { table: String, rows: Vec<(Vec<u8>, Option<Vec<u8>>)> },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +107,10 @@ pub(crate) struct Round {
     /// one of them marks this space alone (FOUNDATION §3 R7 — a round runs on a change to ITS inputs).
     #[serde(default)]
     pub(crate) inputs: Vec<[u8; 32]>,
+    /// Tables this round writes AFTER its key operations, in order — `(table, rows)`: each read first (`Step::TableRead`),
+    /// then written (the departed's feeds as they stand, beside a removal — G2c phase 2).
+    #[serde(default)]
+    pub(crate) then: Vec<(String, Vec<(Vec<u8>, Option<Vec<u8>>)>)>,
 }
 
 pub const ROUND: &[u8] = b"identity_upkeep/round";
@@ -295,7 +305,7 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
         let Some(m) = identity::upkeep_mandate(h, &member).and_then(|(_, ms)| ms.into_iter().find(|m| m.space == space)) else { continue };
         let (epochs, dids) = readers(h, &member, &m);
         let (reading, io) = members_read(h, &member, &c.codes(), space, epochs, &dids, &["acts", "pub-acts", "pub-keyops"]);
-        let r = Round { member, me, space, rest, reading, step: Step::Acts, moved_ms: identity::upkeep_now_ms(h), moved: identity::upkeep_wakeups(h), by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new() };
+        let r = Round { member, me, space, rest, reading, step: Step::Acts, moved_ms: identity::upkeep_now_ms(h), moved: identity::upkeep_wakeups(h), by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new(), then: Vec::new() };
         keep(h, Some(&r));
         return io;
     }
@@ -332,6 +342,74 @@ pub(crate) fn next_space<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> 
         return more;
     }
     io
+}
+
+/// THE NEXT TABLE THIS ROUND WRITES (`Round::then`): read first, by the member's own devices (a write goes on from its
+/// own feed as read) — the identity's writing mark now (the round's key change may have moved it); none left: the next
+/// space.
+pub(crate) fn then_next<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
+    if r.then.is_empty() {
+        return next_space(h, c, r);
+    }
+    let (table, rows) = r.then.remove(0);
+    let Some(m) = mandate(h, &r) else { return next_space(h, c, r) };
+    let (epochs, dids) = readers(h, &r.member, &m);
+    let (reading, io) = members_read(h, &r.member, &c.codes(), r.space, epochs, &dids, &[table.as_str()]);
+    r.reading = reading;
+    r.step = Step::TableRead { table, rows };
+    keep(h, Some(&r));
+    io
+}
+
+/// A PAGE ABOUT TO WRITE asked (`Request::Decide{why: write}`): the next round of that space resolves concurrent heads
+/// on THIS node (`decide::due`) — taken once.
+const WRITER: &[u8] = b"identity_upkeep/writer/";
+pub(crate) fn take_writer<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) -> bool {
+    let key = [WRITER, &member[..], &space[..]].concat();
+    let asked = h.get_secret(&key).is_some_and(|b| b == [1]);
+    if asked {
+        h.set_secret(&key, &[]);
+    }
+    asked
+}
+fn set_writer<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
+    h.set_secret(&[WRITER, &member[..], &space[..]].concat(), &[1]);
+}
+
+/// A PAGE ASKED THE NODE TO DECIDE (`Request::Decide`, G2c — run inside the page's request, `node::page_asked`): THAT
+/// space's round now (R1: another member's round set aside, never its own — a round of its own running goes on, the
+/// space marked to run next), or the account's. `why`: a write (`DECIDE_WRITE`) makes a key change alone this node's.
+pub fn decide_now<H: Host>(h: &mut H, member: [u8; 32], space: Option<[u8; 32]>, why: u8, now_ms: u64) -> Vec<Io> {
+    let _ = now_ms;
+    let Some(sp) = space else {
+        if why == identity::DECIDE_WRITE {
+            set_writer(h, &member, &[0; 32]);
+        }
+        return crate::account_round::asked(h, member);
+    };
+    let Some((me, spaces)) = identity::upkeep_mandate(h, &member) else { return Vec::new() };
+    if !spaces.iter().any(|m| m.space == sp) {
+        return Vec::new();
+    }
+    if why == identity::DECIDE_WRITE {
+        set_writer(h, &member, &sp);
+    }
+    if running(h) && round(h).is_some_and(|r| r.member == member) {
+        // (Its own round running: it goes on; this space next — marked, and run again as that round ends.)
+        if round(h).is_some_and(|r| r.space != sp) {
+            mark(h, vec![(member, sp)]);
+        }
+        return Vec::new();
+    }
+    // (Another member's round set aside: its space marked — the next pass runs it again; a round dropped with nothing
+    // marking it never ran again, G2c phase 1 finding 2.)
+    if let Some(r) = round(h) {
+        mark(h, std::iter::once((r.member, r.space)).chain(r.rest.iter().map(|s| (r.member, *s))).collect());
+    }
+    keep(h, None);
+    let Some(c) = Held::of(h) else { return Vec::new() };
+    identity::upkeep_set_round_at(h, &member, identity::upkeep_wakeups(h));
+    begin(h, &c, member, me, vec![sp])
 }
 
 /// The space's list as its acts say (`gov`'s replay, the page's too). Read WHOLE, it is KEPT (`roster_kept`): whose
@@ -486,6 +564,7 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             Step::KeyFileRead { .. } => "a key operation's file never answered".into(),
             Step::KeyFileWrite { .. } => "a key operation's file was never stored".into(),
             Step::ListFiles => "the space's files never answered".into(),
+            Step::TableRead { table, .. } => format!("its {table} never answered"),
         };
         // A ROUND STALLED ON A READ RUNS AGAIN (G2c sim, 11-28: a read whose answer never came stalled the round; dropped,
         // its space was marked by nothing — its inputs had not changed — so it never ran again: a kicked member never
@@ -493,7 +572,11 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
         // anew what it let go. (A round stalled on its own WRITE is not: run again while that write is still out, it
         // decides on its feed without it and its write — past the identity's fork guard, `write::signed_with` — drops
         // the rows the first one carried. That write's landing is a change: it begins the round itself.)
-        let on_read = matches!(r.step, Step::Acts | Step::ListFiles | Step::KeyFileRead { .. });
+        // …nor is one whose tail step was NEVER SENT: stalled on a flush's tree blocks (`blocks`) or a large operation's
+        // file — nothing of it lands, so nothing would begin it again (G2c phase 2, sim long-feed seeds 439/617/728 at
+        // 1000 seeds: A's round adding B and C stalled on its flush's blocks, never ran again, and A never held the
+        // generation the others went on to).
+        let on_read = matches!(r.step, Step::Acts | Step::ListFiles | Step::KeyFileRead { .. } | Step::TableRead { .. } | Step::Keys { blocks: true, .. } | Step::KeyFileWrite { .. });
         followed(h, &r.member, &r.space, craftworks_rules::steps::STALLED, &format!("{}: the round stalled — {at}: dropped{}", hex(&r.space[..6]), if on_read { ", its space marked" } else { "" }));
         keep(h, None);
         if on_read {
@@ -681,11 +764,14 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
             if !rows.is_empty() {
                 return keys_round::write(h, &c, r, &m, &table, rows, blocks);
             }
+            if table == "departed" || table == "pub-departed" {
+                keys_round::departed_written(h, &r.member, &r.space, &table);
+            }
             // Its operations written: the files written for them listed in the space's `files` table (as a page's put).
             if table == "pub-keyops" && !r.listing.is_empty() {
                 return keys_round::list_files(h, &c, r, &m);
             }
-            next_space(h, &c, r)
+            then_next(h, &c, r)
         }
         (Step::KeyFileRead { .. }, Reply::Got { id, state }) => keys_round::file_got(h, &c, r, &m, id, state, now_ms),
         (Step::KeyFileWrite { .. }, Reply::Put { id, ok } | Reply::Updated { id, ok }) => keys_round::file_put(h, &c, r, &m, id, ok, now_ms),
@@ -704,9 +790,20 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
             let rows = std::mem::take(&mut r.listing);
             keys_round::write(h, &c, r, &m, "files", rows, false)
         }
+        (Step::TableRead { table, rows }, Reply::Got { id, state }) => {
+            if !r.reading.wants(&id) {
+                return Vec::new();
+            }
+            let io = read_got(h, &mut r.reading, &r.space, &c.codes(), id, state);
+            if !r.reading.done() {
+                keep(h, Some(&r));
+                return io;
+            }
+            keys_round::write(h, &c, r, &m, &table, rows, false)
+        }
         // R2 (FOUNDATION "The node's rounds"): an answer this step did not ask for — late, duplicated, the wrong kind —
         // moves nothing and is kept nowhere. Every (state, answer) cell is named: the table is the compiler's to check.
-        (Step::Acts | Step::KeyFileRead { .. } | Step::ListFiles, Reply::Put { .. } | Reply::Updated { .. })
+        (Step::Acts | Step::KeyFileRead { .. } | Step::ListFiles | Step::TableRead { .. }, Reply::Put { .. } | Reply::Updated { .. })
         | (Step::Keys { .. } | Step::KeyFileWrite { .. }, Reply::Got { .. })
         | (Step::Keys { .. }, Reply::Put { .. } | Reply::Updated { .. }) => Vec::new(),
     }

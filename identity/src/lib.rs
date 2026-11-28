@@ -383,7 +383,20 @@ pub enum Request {
     /// (≤ 257 KiB: a tail, a sealed block, a piece). Answered `FirstReads` with the ids it still waits on the page for.
     /// Home only. (Appended LAST.)
     FirstReads { said: Vec<([u8; 32], Option<Vec<u8>>)> },
+    /// THE NODE DECIDES, IN THIS REQUEST (G2c, FOUNDATION "ONE PICTURE, ONE DECIDER"): the round of `space` (`None`:
+    /// the account's tree) run at once by the delegate after it answers (`upkeep_take_decide`) — its picture, its
+    /// decisions, from the inputs it holds and the reads the page answers (`wanted`) — so a node with no wake-ups still
+    /// decides while a page is open. `stir`: the page's randomness, stirred into upkeep's pool (a key change never waits
+    /// on one). `why`: `DECIDE_LOOK` (entering, a change seen, showing), `DECIDE_WRITE` (this device is about to write: a
+    /// key change alone — concurrent heads — is THIS node's to make, members.js `generationToWrite`'s rule). Answered
+    /// `Decided` — the state as of the last round. Home only. (Appended LAST.)
+    Decide { space: Option<[u8; 32]>, stir: [u8; 32], why: u8 },
 }
+
+/// `Request::Decide`'s `why`: entering, a change seen, showing.
+pub const DECIDE_LOOK: u8 = 0;
+/// `Request::Decide`'s `why`: this device is about to WRITE (its node resolves concurrent heads now).
+pub const DECIDE_WRITE: u8 = 1;
 
 /// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
 /// (token, key log, bag, beacon), the beacon's and the $CRAFT pool's ids — and, for the EPOCH STATEMENT it builds and
@@ -524,6 +537,12 @@ pub enum Answer {
     /// The FIRST READS the delegate waits on the page for (`FirstReads`): contract ids, each for the page to read once
     /// and say. (Appended LAST.)
     FirstReads { wanted: Vec<[u8; 32]> },
+    /// What the node decided for a space (`Decide`; the account's: `space` none), as of its last round: `seq`, that
+    /// decision's place in its order (0: none yet); `placed`, whether its last WHOLE picture placed this device; `writing`,
+    /// the generation the identity writes with (none: nothing written now); `why`, the last step said (`<step>: <why>`);
+    /// `wanted`, the first reads the delegate's door waits on the page for (answered at once, then `Decide` again — the
+    /// loop ends when it is empty). (Appended LAST.)
+    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -616,6 +635,42 @@ pub fn upkeep_take_now<H: Host>(h: &mut H) -> Option<[u8; KEY_LEN]> {
         h.set_secret(UPKEEP_NOW, &[]);
     }
     asked
+}
+/// A PAGE ASKED THE NODE TO DECIDE (`Request::Decide`): `(member, space — none: the account —, why)`, taken once by the
+/// delegate after it answers (`upkeep_take_decide`): that round run at once (G2c).
+pub const UPKEEP_DECIDE: &[u8] = b"identity_upkeep/decide";
+pub fn upkeep_take_decide<H: Host>(h: &mut H) -> Option<([u8; KEY_LEN], Option<[u8; 32]>, u8)> {
+    let asked = h.get_secret(UPKEEP_DECIDE).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
+    if asked.is_some() {
+        h.set_secret(UPKEEP_DECIDE, &[]);
+    }
+    asked
+}
+/// WHETHER THE LAST WHOLE PICTURE OF A GROUP PLACED THIS DEVICE (`scope`: a space, none: the account's tree) — written
+/// by the delegate's rounds, said in `Decided`.
+const UPKEEP_PLACED: &[u8] = b"identity_upkeep/placed/";
+fn placed_key(m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Vec<u8> {
+    [UPKEEP_PLACED, &m[..], &scope.unwrap_or([0; 32])[..]].concat()
+}
+pub fn upkeep_set_placed<H: Host>(h: &mut H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>, placed: bool) {
+    if upkeep_placed(h, m, scope) != Some(placed) {
+        h.set_secret(&placed_key(m, scope), &[u8::from(placed)]);
+    }
+}
+pub fn upkeep_placed<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Option<bool> {
+    h.get_secret(&placed_key(m, scope)).and_then(|b| b.first().map(|x| *x == 1))
+}
+/// `Decided` for a group (`scope`: a space, none: the account's tree), as of its last round.
+pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Answer {
+    let at = scope.unwrap_or([0; 32]);
+    let last = upkeep_decided(h, m).into_iter().filter(|d| d.space == at).max_by_key(|d| d.seq);
+    Answer::Decided {
+        seq: last.as_ref().map(|d| d.seq).unwrap_or(0),
+        placed: upkeep_placed(h, m, scope).unwrap_or(false),
+        writing: latest_in(h, m, &scope),
+        why: last.map(|d| format!("{}: {}", d.step, d.why)).unwrap_or_default(),
+        wanted: upkeep_first_reads(h),
+    }
 }
 /// THE PAGE READS FIRST (`Request::FirstReads`): the first reads the delegate's door waits on the page for (written by
 /// the door: `[id]`), and what the page said of them (`[(id, state)]`, taken once by the delegate after it answers).
@@ -2055,6 +2110,18 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
                 return Refused(Why::NotSaved);
             }
             FirstReads { wanted: wanted.into_iter().filter(|id| !kept.iter().any(|(k, _)| k == id)).collect() }
+        }
+        Request::Decide { space, stir, why } => {
+            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
+            if a.home != app {
+                return Refused(Why::NotHome);
+            }
+            let m = a.public();
+            upkeep_stir(h, &stir);
+            if !h.set_secret(UPKEEP_DECIDE, &bincode::serialize(&(m, space, why)).expect("a decide encodes")) {
+                return Refused(Why::NotSaved);
+            }
+            upkeep_decided_answer(h, &m, space)
         }
         Request::UpkeepStatus => upkeep_status(h, session(h, &app).map(|a| a.public()).as_ref()),
         Request::Accounts => Accounts { dids: accounts(h) },

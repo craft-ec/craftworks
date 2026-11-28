@@ -104,7 +104,7 @@ pub(crate) fn keep_tree<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32],
         h.set_secret(&[TREE_KNOWN, &member[..], &space[..]].concat(), &g.save_known());
     }
 }
-fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u64) -> Vec<Io> {
+fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_ms: u64) -> Vec<Io> {
     let Some(gov) = governance(h, &r, now_ms) else { return next_space(h, c, r) };
     let Some(seed) = identity::upkeep_space_member(h, &r.member) else {
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_NO_MEMBER, &format!("{}: the account's data key is not held here: its keys are a page's", m.name));
@@ -134,10 +134,15 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     )]);
     // 1–2. THE OPERATIONS merged through our check, in any order (`Group::merge_all`: the one loop, the page's too).
     let mut merged = g.merge_all(ops, list);
+    // (What the saved tree holds that NO FEED holds and our check admits — written again below from a whole picture,
+    // its author's signature as it was: `Group::unpublished`, members.js's rule — G2c phase 2: the node merged them and
+    // never wrote them, so an operation its own write lost — a fork past it — stayed on no feed while every page was
+    // closed, and every operation built on it waited for good.)
+    let lost: Vec<Vec<u8>> = if saved { g.unpublished(ops, list) } else { Vec::new() };
     // (The saved tree HOLDS what the read does not — its position is not the network's (a fork, a reorder): merged again
     // afresh, and said — from the read AND what it holds that our check admits (`Group::rebuilt`, the page's too: its
     // own key change, not read back yet, is never dropped).)
-    if saved && !g.unpublished(ops, list).is_empty() {
+    if !lost.is_empty() {
         identity::upkeep_trace(h, &[format!("keys [{}]: the saved tree holds operations the read does not — merged again afresh, those held too", identity::hex(&r.space[..6]))]);
         (g, merged) = g.rebuilt(&r.space, ops, &[], list);
         keep_tree(h, &r.member, &r.space, &g);
@@ -169,6 +174,35 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     // 3. THE GENERATIONS: the space's epochs on this node (the mark moved only from a SETTLED picture: nothing waiting).
     let settled = crate::picture::settled(proof, &merged);
     crate::decide::keep_generations(h, &r.member, Some(r.space), &mut g, settled.map(|s| (list, s)));
+    // THE TREE MADE by its creator's node, or ENTERED BY ITSELF (`decide::create`, `decide::enter` — members.js
+    // `reconcileNow`'s, G2c phase 2: the node did neither; with the creator's page or the admitter's node away the
+    // account stayed out of the tree for good).
+    let mut made: Vec<Vec<u8>> = Vec::new();
+    let mut entered = false;
+    if !g.placed() {
+        match crate::decide::create(&mut g, &pic, proof, merged.waiting, &r.space, &seed) {
+            Ok(Some(op)) => made.push(op),
+            Ok(None) => {}
+            Err(why) => followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: the tree not made — {why}", m.name)),
+        }
+        if made.is_empty() {
+            if let Some(rand) = identity::upkeep_random(h) {
+                match crate::decide::enter(&mut g, &pic, proof, rand) {
+                    Ok(ops) => {
+                        entered = !ops.is_empty();
+                        made.extend(ops);
+                    }
+                    Err(why) => followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: not entered by itself — {why}", m.name)),
+                }
+            }
+        }
+        if !made.is_empty() {
+            keep_tree(h, &r.member, &r.space, &g);
+            crate::decide::keep_generations(h, &r.member, Some(r.space), &mut g, settled.map(|s| (list, s)));
+            followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: {}", m.name, if entered { "this account, on the list, entered the space's tree by itself" } else { "the tree made by its creator" }));
+        }
+    }
+    identity::upkeep_set_placed(h, &r.member, Some(r.space), g.placed());
     let placed = g.members();
     // 4. RECONCILE (the picture whole: its proof).
     if !g.placed() {
@@ -187,8 +221,38 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     let owed = owed_bindings(&r, ops, &placed, &my_id, &bound_mine(h, &r.member, &r.space), &pic.values);
     // (The REPLACED members still placed: taken out with the reconcile — K8.7.)
     let retiring: Vec<[u8; 32]> = pic.superseded.iter().map(|(_, id, _)| *id).filter(|id| placed.contains(id)).collect();
-    // (`decide::due`: reconcile's own conditions, the page's too.)
-    if retiring.is_empty() && !crate::decide::due(&mut g, &pic, proof) {
+    // WHAT THIS ROUND WRITES WHATEVER THE RECONCILE DOES: the tree's root or this account's own entry (its add, its key
+    // change — with its member's binding, as an adder writes one), and every operation no feed holds (`lost`).
+    let mut extra: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    for op in made.iter().chain(&lost) {
+        let key = craftworks_rules::members::keyop_key(op).into_bytes();
+        if inline(op) && !extra.iter().any(|(k, _)| *k == key) {
+            extra.push((key, Some(hex(op).into_bytes())));
+        }
+    }
+    if entered {
+        let key = craftworks_rules::members::binding_key(&my_id).into_bytes();
+        if let Some((_, v)) = pic.values.iter().find(|(x, _)| *x == my_id).filter(|_| !r.reading.rows("pub-keyops").contains_key(&key)) {
+            extra.push((key, Some(v.clone())));
+        }
+    }
+    if !lost.is_empty() {
+        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: {} operation(s) no feed held, written again from this node's tree", m.name, lost.len()));
+    }
+    // …and ITS HISTORY ASKED, an account that entered by itself (FOUNDATION "Members and keys" (f), members.js's ask in
+    // the same step): what the members wrote before it entered is sealed with generations it never held.
+    let mut asked: Vec<Io> = Vec::new();
+    if entered {
+        let below = g.generations().into_iter().map(|(n, _)| n).max().map_or(0, |n| n + 1);
+        asked = crate::history_round::ask(h, &r.member, &r.space, below, &gov.roster, &m.owner, &r.reading.inbox_keys, now_ms);
+    }
+    // (A page about to write asked: a key change alone is this node's — `decide::due`.)
+    let writer = crate::upkeep::take_writer(h, &r.member, &r.space);
+    // (The departures this node recorded and has not written yet — a round dropped midway, a write refused: every
+    // decided round of the space writes them, after its key operations — `Round::then`.)
+    r.then = departed_owed(h, &r.member, &r.space);
+    // (`decide::due`: reconcile's own conditions, the page's too — and whose a key change alone is.)
+    if retiring.is_empty() && !crate::decide::due(h, &r.member, &r.space, &mut g, &pic, proof, writer) {
         let waits_said = if merged.waits.is_empty() { String::new() } else { format!(": {}", merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / ")) };
         let cards_said = if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) };
         // (WHOM it reads by — the list, the members learned with their ids, this read's cards: where a card is lost, said.)
@@ -201,13 +265,22 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
             r.reading.beekem.iter().map(|(d, id, _)| format!("{}={}", short(d), hex8(id))).collect::<Vec<_>>().join(","),
         );
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_IN_STEP, &format!("{}: the tree places the list ({} placed, {} waiting{waits_said}, {refused} refused){cards_said}{}", m.name, placed.len(), waiting, if owed.is_empty() { String::new() } else { format!("; {} binding(s) written (#68)", owed.len()) }));
-        // (In step, but bindings owed: written alone — no key change.)
-        if !owed.is_empty() {
-            let written: Vec<[u8; 32]> = owed.iter().filter_map(|(k, _)| craftworks_rules::members::binding_member(std::str::from_utf8(k).ok()?)).collect();
-            bound_mine_add(h, &r.member, &r.space, &written);
-            return write(h, c, r, m, "pub-keyops", owed, false);
+        // (In step, but bindings owed, the tree made or entered, or operations no feed holds: written alone — no key
+        // change of the reconcile's.)
+        let mut rows = extra;
+        for row in owed {
+            if !rows.iter().any(|(k, _)| *k == row.0) {
+                rows.push(row);
+            }
         }
-        return next_space(h, c, r);
+        if !rows.is_empty() {
+            let written: Vec<[u8; 32]> = rows.iter().filter_map(|(k, _)| craftworks_rules::members::binding_member(std::str::from_utf8(k).ok()?)).collect();
+            bound_mine_add(h, &r.member, &r.space, &written);
+            asked.extend(write(h, c, r, m, "pub-keyops", rows, false));
+            return asked;
+        }
+        asked.extend(crate::upkeep::then_next(h, c, r));
+        return asked;
     }
     // (A delegate has no randomness of its own: a key change draws from upkeep's pool.)
     let Some(rand) = identity::upkeep_random(h) else {
@@ -215,7 +288,9 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
         return next_space(h, c, r);
     };
     let done = crate::decide::reconcile(&mut g, &pic, proof, rand);
-    let mut ops = done.ops;
+    let mut ops = made.clone();
+    ops.extend(lost.iter().filter(|o| !inline(o)).cloned());
+    ops.extend(done.ops.iter().cloned());
     let retired = match crate::decide::retire(&mut g, proof, &retiring, blake3::derive_key("craftworks 2026-10-27 node retire", &rand)) {
         Ok(o) => o,
         Err(why) => {
@@ -234,7 +309,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     crate::decide::keep_generations(h, &r.member, Some(r.space), &mut g, settled.map(|s| (list, s)));
     // Each operation in its row; a large one stored as a FILE first, its row naming it (`members::keyop_*`, the page's
     // too).
-    let mut rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    let mut rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = extra.into_iter().filter(|(k, _)| !ops.iter().any(|o| craftworks_rules::members::keyop_key(o).as_bytes() == k.as_slice())).collect();
     let mut large: Vec<String> = Vec::new();
     for op in &ops {
         let key = craftworks_rules::members::keyop_key(op);
@@ -272,10 +347,76 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
         craftworks_rules::steps::KEYS_RECONCILED,
         &format!("{}: {} added ({}), {} removed ({}), one key change{}{}", m.name, done.added.len(), names(&done.added), done.removed.len(), names(&done.removed), if large.is_empty() { String::new() } else { format!(" — {} stored as files", large.len()) }, if done.not.is_empty() { format!(" — {}", done.not.join("; ")) } else { String::new() }),
     );
-    if !large.is_empty() {
-        return write_file(h, c, r, m, large, rows);
+    // THE DEPARTED's FEEDS AS THEY STAND (moderation.js `departed`, P43/P44 — G2c phase 2: only a page recorded them),
+    // by the node that takes the account out, beside its removal: what it writes after counts for no reader
+    // (`departed`, `pub-departed`: each read, then written, after the key operations — `Round::then`).
+    #[cfg(test)]
+    let recorded = !NO_DEPARTED.with(|x| x.get());
+    #[cfg(not(test))]
+    let recorded = true;
+    if recorded && !done.removed.is_empty() {
+        let at = identity::upkeep_now_ms(h);
+        let rows = departed_rows(&r, &done.removed, at);
+        if !rows.is_empty() {
+            followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: where {} departed device(s)' feeds stand recorded", m.name, rows.len()));
+            let mut owed = departed_owed(h, &r.member, &r.space);
+            for t in ["departed", "pub-departed"] {
+                match owed.iter_mut().find(|(x, _)| x == t) {
+                    Some((_, have)) => have.extend(rows.iter().filter(|(k, _)| !have.iter().any(|(x, _)| x == k)).cloned().collect::<Vec<_>>()),
+                    None => owed.push((t.to_string(), rows.clone())),
+                }
+            }
+            set_departed_owed(h, &r.member, &r.space, &owed);
+            r.then = owed;
+        }
     }
-    write(h, c, r, m, "pub-keyops", rows, false)
+    if !large.is_empty() {
+        asked.extend(write_file(h, c, r, m, large, rows));
+        return asked;
+    }
+    asked.extend(write(h, c, r, m, "pub-keyops", rows, false));
+    asked
+}
+
+/// THE DEPARTURES RECORDED AND NOT WRITTEN YET (`member ‖ space` → `[(table, rows)]`): kept until each table's write is
+/// taken (`departed_written`) — a round that recorded them and was dropped before writing (a read of `pub-departed`
+/// never answered, G2c phase 2 sim kick seed 3) leaves them to the next.
+const DEPARTED_OWED: &[u8] = b"identity_keys/departed-owed/";
+type Owed = Vec<(String, Vec<(Vec<u8>, Option<Vec<u8>>)>)>;
+fn departed_owed<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Owed {
+    h.get_secret(&[DEPARTED_OWED, &member[..], &space[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn set_departed_owed<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], owed: &Owed) {
+    h.set_secret(&[DEPARTED_OWED, &member[..], &space[..]].concat(), &if owed.is_empty() { Vec::new() } else { bincode::serialize(owed).expect("rows encode") });
+}
+/// A departed table's write TAKEN: its rows owed no more.
+pub(super) fn departed_written<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], table: &str) {
+    let mut owed = departed_owed(h, member, space);
+    let n = owed.len();
+    owed.retain(|(t, _)| t != table);
+    if owed.len() != n {
+        set_departed_owed(h, member, space, &owed);
+    }
+}
+
+/// THE DEPARTED ROWS (moderation.js `departed`, the page's one shape — `table`'s reader caps by it): for each device of
+/// each account taken out, `<device hex>` → `{ did, heads: { table: its last row's seq }, at }`, from the feeds this
+/// round read of it. (A device none of whose feeds this read holds: nothing to cap.)
+fn departed_rows(r: &Round, removed: &[String], at: u64) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let mut out: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    for did in removed {
+        for (node, d) in &r.reading.writer_dids {
+            if d != did || out.iter().any(|(k, _)| *k == hex(node).into_bytes()) {
+                continue;
+            }
+            let heads = r.reading.heads_of(node);
+            if heads.is_empty() {
+                continue;
+            }
+            out.push((hex(node).into_bytes(), Some(serde_json::json!({ "did": did, "heads": heads, "at": at }).to_string().into_bytes())));
+        }
+    }
+    out
 }
 
 /// Whether an operation goes in its row (`members::keyop_inline`, the page's too) — a test may send every one to a
@@ -289,6 +430,8 @@ fn inline(op: &[u8]) -> bool {
 }
 #[cfg(test)]
 thread_local! {
+    /// THE NEGATIVE CONTROL (`sim_tests`): no departure recorded by the node, as before G2c phase 2.
+    pub(crate) static NO_DEPARTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static ALL_AS_FILES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

@@ -85,10 +85,19 @@ pub(crate) fn signed_with<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::O
     })
 }
 
-/// The blocks a flush made, as PUTs of their Sealed contracts (at the addresses its key gives).
-fn block_puts(f: &data::Flush) -> Result<Vec<Io>, String> {
-    let ak = f.address_key.ok_or("a space table's tree is sealed")?;
-    Ok(f.blocks.iter().map(|(cid, state)| Io::Put { code: Code::Sealed, params: data::block_address(&ak, cid).to_vec(), state: state.clone() }).collect())
+/// The blocks a flush made, as PUTs where the one placing puts them (`data::Flush::placed`, the page's too): a sealed
+/// tree's Sealed contracts at the addresses its key gives, a PUBLIC tree's Block contracts by their ids — with the
+/// contract each lands in (what the write waits on). (G2c phase 2: only the sealed placing was here — the node's own
+/// `pub-keyops`, due a flush, refused every write "a space table's tree is sealed".)
+fn block_puts(c: &Codes, f: &data::Flush) -> Result<(Vec<Io>, Vec<[u8; 32]>), String> {
+    let placed = f.placed()?;
+    #[cfg(test)]
+    if NO_PUBLIC_FLUSH.with(|x| x.get()) && placed.iter().any(|(sealed, ..)| !sealed) {
+        return Err("a space table's tree is sealed".into());
+    }
+    let io = placed.iter().map(|(sealed, params, state)| Io::Put { code: if *sealed { Code::Sealed } else { Code::Block }, params: params.to_vec(), state: state.to_vec() }).collect();
+    let ids = placed.iter().map(|(sealed, params, _)| crate::upkeep::id_of(if *sealed { &c.sealed_hash } else { &c.block_hash }, params)).collect();
+    Ok((io, ids))
 }
 
 /// WRITE `rows` (key, value; `None`: deleted) into this member's feed of table `name` (short), as read by `r`. `nonce`:
@@ -147,14 +156,7 @@ pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, n
         }
         if let Ok(data::Step::Ready(f)) = o.flush() {
             if !blocks_put {
-                let io = block_puts(&f)?;
-                let confirm = io
-                    .iter()
-                    .filter_map(|x| match x {
-                        Io::Put { params, .. } => Some(crate::upkeep::id_of(&c.sealed_hash, params)),
-                        _ => None,
-                    })
-                    .collect();
+                let (io, confirm) = block_puts(c, &f)?;
                 return Ok(Next::More(Sent { io, confirm, blocks: true }));
             }
             let io = vec![signed(h, member, &mut o, (f.seq, f.hash))?];
@@ -186,4 +188,10 @@ fn bag_item(r: &Reading, me: &[u8; 32], nonce: [u8; 12]) -> Result<Io, String> {
     let address = table::sealed_bag_address(&space, "writers");
     let state = craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]);
     Ok(Io::Put { code: Code::Bag, params: address.to_vec(), state })
+}
+
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (`sim_tests`): a public tree's flush refused, as before G2c phase 2.
+    pub(crate) static NO_PUBLIC_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

@@ -191,6 +191,7 @@ mod entry {
                         Code::Tail => identity::UPKEEP_TAIL,
                         Code::Sealed => identity::UPKEEP_SEALED,
                         Code::Piece => identity::UPKEEP_PIECE,
+                        Code::Block => crate::codes::BLOCK_CODE,
                     };
                     let Some(code) = crate::codes::get(c, key) else { continue };
                     let contract = ContractContainer::from(ContractWasmAPIVersion::V1(WrappedContract::new(

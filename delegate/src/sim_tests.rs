@@ -77,6 +77,8 @@ struct World {
     pages_open: Vec<bool>,
     clock: u64,
     writers_in: BTreeSet<usize>,
+    /// Nodes NOT RUNNING now (their device off): never woken, notified or answered; their pages closed.
+    down: BTreeSet<usize>,
 }
 
 /// The people: A (the space's owner), B, C, D.
@@ -111,6 +113,17 @@ fn write_acts(w: &mut World) {
 /// space's first epoch kept (its acts read); every card naming its member, inbox and device; A's tree's root in A's
 /// device's key operations; each device's catalog listing its key operations (a feed there), A's acts.
 fn world(people: &People, acts: &[serde_json::Value], writers: &[usize]) -> World {
+    world_shaped(people, acts, writers, Shape::default())
+}
+/// How a world starts beyond its acts (G2c phase 2): `no_root` — no tree yet (the owner's key operations hold no
+/// operation: its creator's node makes the root); `fill` — rows already pending in every device's key operations (a
+/// node's next writes go past the flush mark: its public tree's blocks put).
+#[derive(Clone, Copy, Default)]
+struct Shape {
+    no_root: bool,
+    fill: usize,
+}
+fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], shape: Shape) -> World {
     let mut net = Net::default();
     let mut nodes = Vec::new();
     for (i, p) in people.0.iter().enumerate() {
@@ -132,6 +145,11 @@ fn world(people: &People, acts: &[serde_json::Value], writers: &[usize]) -> Worl
         h.set_secret(identity::UPKEEP_BLOCK, &contract_keys::code_hash(BLOCK));
         h.set_secret(identity::UPKEEP_DEVICES, &contract_keys::code_hash(DEVICES));
         h.set_secret(identity::UPKEEP_IDLOG, &contract_keys::code_hash(IDLOG));
+        // (Its account's INBOX watched, as `UpkeepWatch` sets it — there from its registration: history asks and answers
+        // arrive there — G2c phase 2.)
+        h.set_secret(identity::UPKEEP_INBOX, &crate::testnet::id(BAG, &identity::inbox_address(&p.did)));
+        let inbox = identity::inbox_address(&p.did);
+        net.answer(&Io::Put { code: crate::upkeep::Code::Bag, params: inbox.to_vec(), state: craftworks_bag_contract::encode(&inbox, &[]) });
         let cred = identity::credential(&p.did, &member, &p.mls_pub, &craftworks_account::owner_seed(&p.entropy).unwrap());
         p.publish_member_with(&mut net, &[cred], true);
         // (Its catalog lists its key operations; the feed is there — a row that is no operation.)
@@ -145,16 +163,19 @@ fn world(people: &People, acts: &[serde_json::Value], writers: &[usize]) -> Worl
         let name = table::table_name(&SPACE, "pub-keyops");
         let mut k = Feed::new(&key, &name, &name, &[]);
         k.o.public = true;
-        if i == 0 {
+        if i == 0 && !shape.no_root {
             let (_, root) = groups::Group::create(&SPACE, p.bee()).unwrap();
             k.put(&hex(sha2::Sha256::digest(&root)), &hex(&root));
         } else {
             k.put("hello", "not an operation");
         }
+        for f in 0..shape.fill {
+            k.put(&format!("fill{f:02}"), "not an operation");
+        }
         net.seed_tail(&k.o);
         nodes.push(Node { h, member, key, outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() });
     }
-    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), pages_open: vec![false; 4], clock: NOW_S, writers_in: BTreeSet::new() };
+    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), pages_open: vec![false; 4], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
     write_acts(&mut w);
     for i in std::iter::once(0).chain(writers.iter().copied()) {
         writer(&mut w, people, i);
@@ -208,7 +229,24 @@ fn ops_in(st: &HashMap<[u8; 32], Vec<u8>>, member: &[u8; 32]) -> Vec<Vec<u8>> {
     o.public = true;
     let Some(s) = st.get(&o.id_bytes()) else { return Vec::new() };
     o.absorb(s);
-    let Ok(data::Step::Ready(rows)) = o.opened() else { return Vec::new() };
+    // (A FLUSHED feed: its public tree's blocks, Block contracts by their ids — `long-feed`.)
+    let rows = loop {
+        match o.opened() {
+            Ok(data::Step::Ready(rows)) => break rows,
+            Ok(data::Step::Need(cids)) => {
+                let mut fed = false;
+                for cid in cids {
+                    if let Some(b) = st.get(&crate::testnet::id(BLOCK, &cid)) {
+                        fed |= o.absorb_block(&cid, b);
+                    }
+                }
+                if !fed {
+                    return Vec::new();
+                }
+            }
+            _ => return Vec::new(),
+        }
+    };
     rows.iter()
         .filter_map(|(_, env)| craftworks_feed::open(env).and_then(|r| r.value))
         .filter_map(|v| match craftworks_rules::members::keyop_row(std::str::from_utf8(&v).ok()?)? {
@@ -304,16 +342,23 @@ impl Count {
 /// ONE ACTION of the scheduler on node `n`'s outbox, or a wake-up, a notification, an old page's decision.
 fn act(w: &mut World, people: &People, rng: &mut Rng, faults: bool) {
     let r = rng.below(100);
-    let pending: Vec<usize> = (0..w.nodes.len()).filter(|&i| !w.nodes[i].outbox.is_empty()).collect();
+    let up: Vec<usize> = (0..w.nodes.len()).filter(|i| !w.down.contains(i)).collect();
+    let pending: Vec<usize> = up.iter().copied().filter(|&i| !w.nodes[i].outbox.is_empty()).collect();
     if r < 10 || pending.is_empty() && r < 70 {
-        wake(w, rng.below(w.nodes.len()));
+        wake(w, up[rng.below(up.len())]);
     } else if r < 22 || pending.is_empty() {
-        notify(w, rng.below(w.nodes.len()));
+        notify(w, up[rng.below(up.len())]);
     } else if r < 28 {
-        let open: Vec<usize> = (0..4).filter(|&i| w.pages_open[i]).collect();
+        let open: Vec<usize> = up.iter().copied().filter(|&i| w.pages_open[i]).collect();
         if !open.is_empty() {
             let i = open[rng.below(open.len())];
-            old_page(w, people, rng, i);
+            // (An open page: the v462 page deciding beside its node, or — the node's own path, G2c phase 2 — asking its
+            // node to decide in its request, `Request::Decide`, and answering the reads it waits on.)
+            if rng.chance(50) {
+                old_page(w, people, rng, i);
+            } else {
+                page_decides(w, rng, i);
+            }
         }
     } else {
         let n = pending[rng.below(pending.len())];
@@ -332,6 +377,35 @@ fn act(w: &mut World, people: &People, rng: &mut Rng, faults: bool) {
             let io = w.nodes[n].outbox.remove(k);
             deliver(w, n, io, f >= 87, rng);
         }
+    }
+}
+/// A PAGE ASKS ITS NODE TO DECIDE (`Request::Decide`, in its request — G2c phase 2), now and then as about to write; then
+/// answers at once the reads its node's door waits on it for (`FirstReads`), as `upkeep.js` does — each from the network
+/// as it stands.
+fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
+    let why = if rng.chance(40) { identity::DECIDE_WRITE } else { identity::DECIDE_LOOK };
+    let stir: [u8; 32] = blake3::derive_key("sim page stir", &rng.next().to_le_bytes());
+    let app = [9u8; 32];
+    let node = &mut w.nodes[n];
+    let a = identity::serve(&mut node.h, Request::Decide { space: Some(SPACE), stir, why }, app);
+    assert!(matches!(a, identity::Answer::Decided { .. }), "a page's Decide is answered Decided: {a:?}");
+    let out = crate::node::page_asked(&mut node.h);
+    node.outbox.extend(out);
+    for _ in 0..4 {
+        let wanted = identity::upkeep_first_reads(&w.nodes[n].h);
+        if wanted.is_empty() {
+            break;
+        }
+        let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
+        let node = &mut w.nodes[n];
+        for (id, st) in &said {
+            if let Some(st) = st {
+                node.told.insert(*id, st.clone());
+            }
+        }
+        identity::serve(&mut node.h, Request::FirstReads { said }, app);
+        let out = crate::node::page_asked(&mut node.h);
+        node.outbox.extend(out);
     }
 }
 fn wake(w: &mut World, n: usize) {
@@ -409,14 +483,14 @@ fn settle(w: &mut World, people: &People, count: &mut Count, removals: &[[u8; 32
     for _ in 0..120 {
         let before = w.net.st.clone();
         let mut guard = 0;
-        while let Some(n) = (0..w.nodes.len()).find(|&i| !w.nodes[i].outbox.is_empty()) {
+        while let Some(n) = (0..w.nodes.len()).find(|&i| !w.down.contains(&i) && !w.nodes[i].outbox.is_empty()) {
             let io = w.nodes[n].outbox.remove(0);
             deliver(w, n, io, false, &mut rng);
             check_step(w, people, count, removals);
             guard += 1;
             assert!(guard < 20_000, "quiescence ends");
         }
-        for n in 0..w.nodes.len() {
+        for n in (0..w.nodes.len()).filter(|i| !w.down.contains(i)).collect::<Vec<_>>() {
             notify(w, n);
             wake(w, n);
         }
@@ -450,7 +524,9 @@ fn check_step(w: &World, people: &People, count: &mut Count, removals: &[[u8; 32
 /// I-a: the nodes' removals of each put-out member (at most one; `done`: exactly one unless an old page removed it),
 /// and the key changes the nodes built on each removal (at most one).
 fn one_key_change(w: &World, removals: &[[u8; 32]], done: bool) -> Option<String> {
-    let ops = all_ops(w, &w.net.st);
+    // (Each operation once, whatever feeds hold it — a node writes again what no feed held, `Group::unpublished`.)
+    let mut seen = BTreeSet::new();
+    let ops: Vec<(usize, Vec<u8>)> = all_ops(w, &w.net.st).into_iter().filter(|(_, o)| seen.insert(hash_of(o))).collect();
     let removes: Vec<&Vec<u8>> = ops.iter().map(|(_, o)| o).filter(|o| groups::op_info(o).is_some_and(|x| x.1 == "remove")).collect();
     let node_removes: Vec<&&Vec<u8>> = removes.iter().filter(|o| !w.page_ops.contains(&hash_of(o))).collect();
     if node_removes.len() > removals.len() {
@@ -479,7 +555,7 @@ fn holds_its_keys(w: &World, people: &People) -> Option<String> {
     }
     let Some((n, _)) = g.writable(&check) else { return Some(format!("no clean single head at quiescence ({} member(s), current {:?})", g.members().len(), g.current_now().is_some())) };
     let list = roster(w, people);
-    for i in 0..4 {
+    for i in (0..4).filter(|i| !w.down.contains(i)) {
         let node = &w.nodes[i];
         let holds = identity::epoch_secret(&node.h, &node.member, SPACE, n).is_some();
         if list.contains(&people.did(i)) {
@@ -491,6 +567,71 @@ fn holds_its_keys(w: &World, people: &People) -> Option<String> {
             }
         } else if holds && w.acts.iter().any(|(_, a)| a["did"] == people.did(i)) {
             return Some(format!("put-out {} holds the current generation {n}", (b'A' + i as u8) as char));
+        }
+    }
+    None
+}
+
+fn letter(i: usize) -> char {
+    (b'A' + i as u8) as char
+}
+/// I-f AT REST (G2c phase 2, FOUNDATION "Members and keys" (f)): every member that ENTERED BY ITSELF through its node (its
+/// own add of itself, no page's) holds every generation BELOW its entry — those its add was built on, as the owner's
+/// tree reaches them: asked for in its entering step, answered by a member that holds them.
+fn holds_its_history(w: &World, people: &People) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    let ops: Vec<Vec<u8>> = all_ops(w, &w.net.st).into_iter().map(|(_, o)| o).filter(|o| seen.insert(hash_of(o))).collect();
+    let by_hash: BTreeMap<[u8; 32], &Vec<u8>> = ops.iter().map(|o| (hash_of(o), o)).collect();
+    let list = roster(w, people);
+    for i in (0..4).filter(|i| !w.down.contains(i) && list.contains(&people.did(*i))) {
+        let me = people.member(i);
+        for op in &ops {
+            let Some((target, by)) = groups::add_of(op) else { continue };
+            if target != me || by != me || w.page_ops.contains(&hash_of(op)) {
+                continue;
+            }
+            let mut below = BTreeSet::new();
+            let mut todo = groups::op_info(op).map(|x| x.2).unwrap_or_default();
+            while let Some(h) = todo.pop() {
+                if below.insert(h) {
+                    if let Some(o) = by_hash.get(&h) {
+                        todo.extend(groups::op_info(o).map(|x| x.2).unwrap_or_default());
+                    }
+                }
+            }
+            let below: Vec<Vec<u8>> = below.iter().filter_map(|h| by_hash.get(h).map(|o| (*o).clone())).collect();
+            let mut g = groups::Group::empty(&SPACE, people.0[0].bee());
+            g.merge_all(&below, &truth(w, people));
+            for (n, _) in g.generations() {
+                if identity::epoch_secret(&w.nodes[i].h, &w.nodes[i].member, SPACE, n).is_none() {
+                    return Some(format!("{} entered by itself and does not hold generation {n} below its entry", letter(i)));
+                }
+            }
+        }
+    }
+    None
+}
+/// I-g AT REST (G2c phase 2, moderation.js `departed`): for every account put out that a NODE took out, where its feeds
+/// stood is recorded — a `pub-departed` row naming it in some member's feed.
+fn departures_recorded(w: &World, people: &People, put_out: &[usize]) -> Option<String> {
+    let mut seen = BTreeSet::new();
+    let ops: Vec<Vec<u8>> = all_ops(w, &w.net.st).into_iter().map(|(_, o)| o).filter(|o| seen.insert(hash_of(o))).collect();
+    let name = table::table_name(&SPACE, "pub-departed");
+    for &j in put_out {
+        let by_node = ops.iter().any(|o| !w.page_ops.contains(&hash_of(o)) && groups::op_info(o).is_some_and(|x| x.1 == "remove"));
+        if !by_node {
+            continue;
+        }
+        let named = (0..4).any(|i| {
+            let mut o = data::Open::new(TAIL, &w.nodes[i].member, &name);
+            o.public = true;
+            let Some(st) = w.net.st.get(&o.id_bytes()) else { return false };
+            o.absorb(st);
+            let Ok(data::Step::Ready(rows)) = o.opened() else { return false };
+            rows.iter().filter_map(|(_, env)| craftworks_feed::open(env).and_then(|r| r.value)).any(|v| serde_json::from_slice::<serde_json::Value>(&v).is_ok_and(|v| v["did"] == people.did(j)))
+        });
+        if !named {
+            return Some(format!("{} taken out by a node, where its feeds stood recorded nowhere", letter(j)));
         }
     }
     None
@@ -526,17 +667,48 @@ struct Scenario {
     pages_open: [bool; 4],
     /// Who the script puts out (their removals counted, I-a).
     put_out: Vec<usize>,
+    /// How the world starts (no tree yet; rows pending in every feed).
+    shape: Shape,
+    /// Nodes DOWN for the run and its first rest, up for a second (an admitter away while a listed member enters by
+    /// itself; back, it answers its history ask).
+    down_run: Vec<usize>,
+    /// Nodes down for good (their account's lowest device, asleep: concurrent heads never wait on it).
+    down_always: Vec<usize>,
+}
+impl Scenario {
+    fn of(name: &'static str, before: Vec<serde_json::Value>, before_writers: Vec<usize>, script: Vec<(usize, serde_json::Value)>, pages_open: [bool; 4], put_out: Vec<usize>) -> Scenario {
+        Scenario { name, before, before_writers, script, pages_open, put_out, shape: Shape::default(), down_run: Vec::new(), down_always: Vec::new() }
+    }
 }
 
 fn scenarios(people: &People) -> Vec<Scenario> {
     let added = |i: usize, at: u64| json!({ "act": "added", "did": people.did(i), "at": at });
     let removed = |i: usize, at: u64| json!({ "act": "remove", "did": people.did(i), "at": at });
+    // (The LOWEST placed member of A, B, C — whose node resolves concurrent heads at once: down for good in `heads-down`.)
+    let lowest = (0..3).min_by_key(|&i| people.member(i)).expect("three");
+    let others: Vec<usize> = (0..3).filter(|&i| i != lowest).collect();
+    let mut open = [false; 4];
+    for &i in &others {
+        open[i] = true;
+    }
     vec![
-        Scenario { name: "join", before: vec![], before_writers: vec![], script: vec![(3, added(1, 10)), (20, added(2, 11))], pages_open: [false; 4], put_out: vec![] },
-        Scenario { name: "self-enter", before: vec![], before_writers: vec![], script: vec![(3, added(2, 10))], pages_open: [false, false, true, false], put_out: vec![] },
-        Scenario { name: "kick", before: vec![added(1, 10), added(2, 11)], before_writers: vec![1, 2], script: vec![(5, removed(1, 20))], pages_open: [false; 4], put_out: vec![1] },
-        Scenario { name: "kick+join", before: vec![added(1, 10), added(2, 11)], before_writers: vec![1, 2], script: vec![(5, removed(1, 20)), (5, added(3, 21))], pages_open: [false; 4], put_out: vec![1] },
-        Scenario { name: "re-key", before: vec![added(1, 10), added(2, 11)], before_writers: vec![1, 2], script: vec![(30, removed(2, 20))], pages_open: [true, true, false, false], put_out: vec![2] },
+        Scenario::of("join", vec![], vec![], vec![(3, added(1, 10)), (20, added(2, 11))], [false; 4], vec![]),
+        Scenario::of("self-enter", vec![], vec![], vec![(3, added(2, 10))], [false, false, true, false], vec![]),
+        Scenario::of("kick", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]),
+        Scenario::of("kick+join", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20)), (5, added(3, 21))], [false; 4], vec![1]),
+        Scenario::of("re-key", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(30, removed(2, 20))], [true, true, false, false], vec![2]),
+        // G2c PHASE 2 — what only a page decided before, every page closed (or one asking its node, `Decide`):
+        // THE TREE MADE by its creator's node (no tree yet; B added).
+        Scenario { shape: Shape { no_root: true, fill: 0 }, ..Scenario::of("create", vec![], vec![], vec![(3, added(1, 10))], [false; 4], vec![]) },
+        // A LISTED MEMBER ENTERS BY ITSELF and asks its history: the owner's node away (B placed before; C added by the
+        // owner's page — then away); back at rest, it answers.
+        Scenario { down_run: vec![0, 1], ..Scenario::of("enter", vec![added(1, 10)], vec![1], vec![(3, added(2, 11))], [false; 4], vec![]) },
+        // CONCURRENT HEADS with the lowest placed member's node asleep for good: the others' pages make key changes at
+        // once, and ask their nodes (`Decide`, as about to write too).
+        Scenario { down_always: vec![lowest], ..Scenario::of("heads-down", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(40, added(3, 12))], open, vec![]) },
+        // A FEED PAST THE FLUSH MARK: every device's key operations with rows pending — the nodes' writes flush their
+        // public trees first.
+        Scenario { shape: Shape { no_root: false, fill: 29 }, ..Scenario::of("long-feed", vec![], vec![], vec![(3, added(1, 10)), (20, added(2, 11))], [false; 4], vec![]) },
     ]
 }
 
@@ -559,19 +731,28 @@ const STEPS: usize = 120;
 
 /// One scenario over `seeds`: (seeds run, steps, checks, violations — each with its seed).
 fn run_scenario(people: &People, s: &Scenario, seeds: u64) -> (u64, usize, usize, Vec<String>) {
+    run_scenario_seeds(people, s, seed_range(seeds))
+}
+fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>) -> (u64, usize, usize, Vec<String>) {
+    let seeds = range.end;
     // (The world before the run, settled once — every seed starts from it.)
-    let mut base = world(people, &s.before, &s.before_writers);
+    let mut base = world_shaped(people, &s.before, &s.before_writers, s.shape);
     let mut c0 = Count::default();
     settle(&mut base, people, &mut c0, &[]);
+    // (A negative control may already break the world before the run: caught there, before any seed.)
+    if control_on() && !c0.violations.is_empty() {
+        return (0, 0, c0.checks, c0.violations.into_iter().map(|v| format!("before the run: {v}")).collect());
+    }
     assert!(c0.violations.is_empty(), "{}: the world before the run is sound: {:?}", s.name, c0.violations);
     if !s.before.is_empty() {
         assert_eq!(holds_its_keys(&base, people), None, "{}: before the run, every listed member holds its keys", s.name);
     }
     let removals: Vec<[u8; 32]> = s.put_out.iter().map(|&i| people.member(i)).collect();
     let (mut steps, mut checks, mut violations) = (0, 0, Vec::new());
-    for seed in seed_range(seeds) {
+    for seed in range {
         let mut w = base.clone();
         w.pages_open = s.pages_open.to_vec();
+        w.down = s.down_run.iter().chain(&s.down_always).copied().collect();
         let mut rng = Rng::new(seed + 1);
         let mut count = Count::default();
         TRACING.with(|t| t.set(std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{}:{seed}", s.name))));
@@ -590,7 +771,7 @@ fn run_scenario(people: &People, s: &Scenario, seeds: u64) -> (u64, usize, usize
             act(&mut w, people, &mut rng, true);
             check_step(&w, people, &mut count, &removals);
         }
-        // (Pages closed: the nodes alone bring it to rest.)
+        // (Pages closed: the nodes alone bring it to rest — the nodes down left down.)
         w.pages_open = vec![false; 4];
         settle(&mut w, people, &mut count, &removals);
         count.checks += 1;
@@ -600,6 +781,23 @@ fn run_scenario(people: &People, s: &Scenario, seeds: u64) -> (u64, usize, usize
         count.checks += 1;
         if let Some(v) = holds_its_keys(&w, people) {
             count.violations.push(format!("quiescence: I-b — {v}"));
+        }
+        // (The nodes down for the run back up: a second rest — what they answer, what they read.)
+        if !s.down_run.is_empty() {
+            w.down = s.down_always.iter().copied().collect();
+            settle(&mut w, people, &mut count, &removals);
+            count.checks += 1;
+            if let Some(v) = holds_its_keys(&w, people) {
+                count.violations.push(format!("second rest: I-b — {v}"));
+            }
+        }
+        count.checks += 1;
+        if let Some(v) = holds_its_history(&w, people) {
+            count.violations.push(format!("quiescence: I-f — {v}"));
+        }
+        count.checks += 1;
+        if let Some(v) = departures_recorded(&w, people, &s.put_out) {
+            count.violations.push(format!("quiescence: I-g — {v}"));
         }
         // (A seed's trace, on asking: `SIM_TRACE=<scenario>:<seed>` — each node's recorded steps, in order.)
         if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{}:{seed}", s.name)) {
@@ -628,8 +826,8 @@ fn run_scenario(people: &People, s: &Scenario, seeds: u64) -> (u64, usize, usize
         steps += STEPS;
         checks += count.checks;
         violations.extend(count.violations.into_iter().map(|v| format!("seed {seed}: {v}")));
-        // (The negative control stops at its first catch: one seed that decides on a short picture is the finding.)
-        if crate::picture::SHORT_DECIDES.with(|f| f.get()) && violations.iter().any(|x: &String| !x.contains("I-b")) {
+        // (A negative control stops at its first catch: one seed is the finding.)
+        if control_on() && !violations.is_empty() {
             return (seed + 1, steps, checks, violations);
         }
     }
@@ -651,7 +849,7 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), pages_open: vec![false], clock: NOW_S, writers_in: BTreeSet::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), pages_open: vec![false], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
     // (B added before the run: settled.)
     let mut c0 = Count::default();
     account_settle(&mut w, &base, &mut c0);
@@ -695,8 +893,8 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         steps += STEPS;
         checks += count.checks;
         violations.extend(count.violations.into_iter().map(|v| format!("seed {seed}: {v}")));
-        // (The negative control stops at its first catch: one seed that decides on a short picture is the finding.)
-        if crate::picture::SHORT_DECIDES.with(|f| f.get()) && violations.iter().any(|x: &String| !x.contains("I-b")) {
+        // (A negative control stops at its first catch: one seed is the finding.)
+        if control_on() && !violations.is_empty() {
             return (seed + 1, steps, checks, violations);
         }
     }
@@ -811,9 +1009,39 @@ fn seeds() -> u64 {
 
 /// One scenario's result: (name, seeds, steps, checks, violations, seconds).
 type Ran = (String, u64, usize, usize, Vec<String>, f64);
+/// A NEGATIVE CONTROL: one deleted rule restored (`ShortDecides`: every picture judged whole — the rule `picture`
+/// replaced, `named_unread` → false, "nothing waiting" alone), or one phase-2 decision switched off.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Control {
+    None,
+    ShortDecides,
+    NoCreate,
+    NoEnter,
+    NoAsk,
+    NoHeadsFallback,
+    NoPublicFlush,
+    NoDeparted,
+}
+thread_local! {
+    static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
+}
+fn control_on() -> bool {
+    CONTROL.with(|c| c.get()) != Control::None
+}
+fn set_control(c: Control) {
+    CONTROL.with(|x| x.set(c));
+    crate::picture::SHORT_DECIDES.with(|f| f.set(c == Control::ShortDecides));
+    crate::decide::NO_CREATE.with(|f| f.set(c == Control::NoCreate));
+    crate::decide::NO_ENTER.with(|f| f.set(c == Control::NoEnter));
+    crate::history_round::NO_ASK.with(|f| f.set(c == Control::NoAsk));
+    crate::decide::NO_HEADS_FALLBACK.with(|f| f.set(c == Control::NoHeadsFallback));
+    crate::write::NO_PUBLIC_FLUSH.with(|f| f.set(c == Control::NoPublicFlush));
+    crate::upkeep::keys_round::NO_DEPARTED.with(|f| f.set(c == Control::NoDeparted));
+}
+
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
-/// thread). `short_decides`: the negative control's switch on.
-fn run_all(short_decides: bool, only: Option<&str>) -> Vec<Ran> {
+/// thread), under `control`.
+fn run_all(control: Control, only: Option<&str>) -> Vec<Ran> {
     let people = People::new();
     let scen = scenarios(&people);
     let n = seeds();
@@ -822,7 +1050,7 @@ fn run_all(short_decides: bool, only: Option<&str>) -> Vec<Ran> {
         for s in scen.iter().filter(|s| only.is_none_or(|o| o == s.name)) {
             let people = &people;
             hs.push(sc.spawn(move || {
-                crate::picture::SHORT_DECIDES.with(|f| f.set(short_decides));
+                set_control(control);
                 let t = std::time::Instant::now();
                 let (a, b, c, d) = run_scenario(people, s, n);
                 (s.name.to_string(), a, b, c, d, t.elapsed().as_secs_f64())
@@ -830,7 +1058,7 @@ fn run_all(short_decides: bool, only: Option<&str>) -> Vec<Ran> {
         }
         if only.is_none_or(|o| o == "device-out") {
             hs.push(sc.spawn(move || {
-                crate::picture::SHORT_DECIDES.with(|f| f.set(short_decides));
+                set_control(control);
                 let t = std::time::Instant::now();
                 let (a, b, c, d) = run_account(n);
                 ("device-out".to_string(), a, b, c, d, t.elapsed().as_secs_f64())
@@ -846,7 +1074,7 @@ fn run_all(short_decides: bool, only: Option<&str>) -> Vec<Ran> {
 fn sim_the_nodes_decide_only_on_whole_pictures() {
     let t = std::time::Instant::now();
     let mut failed = Vec::new();
-    for (name, n, steps, checks, v, secs) in run_all(false, std::env::var("SIM_ONLY").ok().as_deref()) {
+    for (name, n, steps, checks, v, secs) in run_all(Control::None, std::env::var("SIM_ONLY").ok().as_deref()) {
         eprintln!("sim {name:<11} seeds {n}, steps {steps}, invariant checks {checks}, violations {} ({secs:.1} s)", v.len());
         for x in v.iter().take(8) {
             eprintln!("    {x}");
@@ -857,19 +1085,38 @@ fn sim_the_nodes_decide_only_on_whole_pictures() {
     assert!(failed.is_empty(), "{} violation(s), first: {:?}", failed.len(), failed.iter().take(5).collect::<Vec<_>>());
 }
 
-/// THE NEGATIVE CONTROL: the deleted rules back (`picture::SHORT_DECIDES` — a picture short only of an unread named
-/// account or by a state behind one read before judged WHOLE): the simulation catches it within the seeds, the seed
-/// printed.
+/// THE NEGATIVE CONTROL: the deleted rules back (`picture::SHORT_DECIDES` — EVERY picture judged WHOLE, whatever it
+/// misses: the rules `picture` replaced) — caught in EVERY scenario within the seeds, each seed printed. (Phase 1's
+/// control judged whole only a picture short of an unread named account or by a stale state: caught in kick and
+/// device-out alone, G2c phase 2 (c).)
 #[test]
 fn sim_negative_control_a_short_picture_deciding_is_caught() {
-    let mut caught = Vec::new();
-    for (name, n, _, _, v, _) in run_all(true, std::env::var("SIM_ONLY").ok().as_deref()) {
-        // (Only a violation of a DECISION invariant counts: the deleted rules decide on short pictures — I-a, I-c, I-d.)
-        let v: Vec<String> = v.into_iter().filter(|x| !x.contains("I-b")).collect();
-        eprintln!("sim negative control {name:<11} seeds {n}: decision violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
-        caught.extend(v);
+    let mut missed = Vec::new();
+    for (name, n, _, _, v, _) in run_all(Control::ShortDecides, std::env::var("SIM_ONLY").ok().as_deref()) {
+        eprintln!("sim negative control {name:<11} seeds {n}: violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+        if v.is_empty() {
+            missed.push(name);
+        }
     }
-    assert!(!caught.is_empty(), "the rules restored: the simulation must catch a decision on a short picture");
+    assert!(missed.is_empty(), "the rules restored: every scenario must catch a decision on a short picture — not caught in {missed:?}");
+}
+
+/// EACH PHASE-2 DECISION's NEGATIVE CONTROL (G2c phase 2): the decision switched off, the scenario that covers it fails
+/// within the seeds — the tree never made (`create`), a listed member never entering by itself or never asking its
+/// history (`enter`), concurrent heads left to an absent lowest node (`heads-down`), a public feed due a flush refused
+/// (`long-feed`), a departure never recorded (`kick`).
+#[test]
+fn sim_negative_controls_of_each_phase_2_decision_are_caught() {
+    let mut missed = Vec::new();
+    for (control, scenario) in [(Control::NoCreate, "create"), (Control::NoEnter, "enter"), (Control::NoAsk, "enter"), (Control::NoHeadsFallback, "heads-down"), (Control::NoPublicFlush, "long-feed"), (Control::NoDeparted, "kick")] {
+        for (name, n, _, _, v, _) in run_all(control, Some(scenario)) {
+            eprintln!("sim control {control:?} on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+            if v.is_empty() {
+                missed.push(format!("{control:?} on {name}"));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "every decision switched off must be caught: not caught — {missed:?}");
 }
 
 // ---- THE FINDINGS' FOCUSED TESTS (each seed's mechanism, offline: failed before its fix, passes after, its control) ----
@@ -947,6 +1194,13 @@ fn page_writes_between_read_and_decision(page_between: bool) -> (bool, Option<St
 /// Two members placed (A, B), the tree clean; then `concurrent`: each one's PAGE makes a key change on the same tree at
 /// once (two heads), else one page does. Every node to rest. `(key changes the NODES made, I-b at rest)`.
 fn heads_resolved(concurrent: bool) -> (usize, Option<String>) {
+    let (n, _, rest) = heads_resolved_with(concurrent, None, None);
+    (n, rest)
+}
+/// …`down`: that node down after the heads are made (its device asleep); `writer`: that node's page asks it to decide as
+/// about to write (`Request::Decide{why: write}`) before anything else runs. `(node key changes, those by the writer's
+/// node, I-b at rest)`.
+fn heads_resolved_with(concurrent: bool, down: Option<usize>, writer: Option<usize>) -> (usize, usize, Option<String>) {
     let people = People::new();
     let acts = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
     let mut w = world(&people, &acts, &[1]);
@@ -964,9 +1218,37 @@ fn heads_resolved(concurrent: bool) -> (usize, Option<String>) {
         let b = gb.rotate_seeded([0xB5; 32]).expect("B rotates");
         assert!(page_write(&mut w, 1, &[b]));
     }
+    w.down = down.into_iter().collect();
+    if let Some(n) = writer {
+        // (Its page about to write: the node runs the space's round in that request, its reads answered by the page —
+        // the heads' writes notified first, as freenet pushes them.)
+        notify(&mut w, n);
+        let mut rng = Rng::new(3);
+        identity::upkeep_stir(&mut w.nodes[n].h, &[0x99; 32]);
+        let app = [9u8; 32];
+        let why = if LOOK_NOT_WRITE.with(|f| f.get()) { identity::DECIDE_LOOK } else { identity::DECIDE_WRITE };
+        identity::serve(&mut w.nodes[n].h, Request::Decide { space: Some(SPACE), stir: [0x98; 32], why }, app);
+        let out = crate::node::page_asked(&mut w.nodes[n].h);
+        w.nodes[n].outbox.extend(out);
+        for _ in 0..40 {
+            let wanted = identity::upkeep_first_reads(&w.nodes[n].h);
+            if !wanted.is_empty() {
+                let said = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
+                identity::serve(&mut w.nodes[n].h, Request::FirstReads { said }, app);
+                let out = crate::node::page_asked(&mut w.nodes[n].h);
+                w.nodes[n].outbox.extend(out);
+            }
+            while !w.nodes[n].outbox.is_empty() {
+                let io = w.nodes[n].outbox.remove(0);
+                deliver(&mut w, n, io, false, &mut rng);
+            }
+        }
+    }
+    dump(&w);
+    let wrote_first = writer.map(|n| all_ops(&w, &w.net.st).iter().filter(|(_, o)| !before.contains(&hash_of(o)) && !w.page_ops.contains(&hash_of(o)) && groups::op_info(o).is_some_and(|x| x.1 == "update" && x.3 == people.member(n))).count()).unwrap_or(0);
     settle(&mut w, &people, &mut count, &[]);
     let by_nodes = all_ops(&w, &w.net.st).iter().filter(|(_, o)| !before.contains(&hash_of(o)) && !w.page_ops.contains(&hash_of(o)) && groups::op_info(o).is_some_and(|x| x.1 == "update")).count();
-    (by_nodes, holds_its_keys(&w, &people))
+    (by_nodes, wrote_first, holds_its_keys(&w, &people))
 }
 
 /// SELF-ENTER SEEDS 5, 24 (I-b: "no clean single head at rest"): two key changes made at once (two pages) left two
@@ -1047,4 +1329,217 @@ fn a_page_write_between_the_nodes_read_and_its_decision_is_never_dropped() {
     let (kept, rest) = page_writes_between_read_and_decision(true);
     assert!(kept, "the page's key change is still on a feed");
     assert_eq!(rest, None, "at rest every listed member holds its keys");
+}
+
+// ---- G2c PHASE 2: WHAT ONLY A PAGE DECIDED, THE NODE's NOW (each: fails with the decision off, passes on, its control) ----
+
+/// The lower of A and B by member (whose node resolves concurrent heads at once), and the other.
+fn lower_of_a_b(people: &People) -> (usize, usize) {
+    if people.member(0) < people.member(1) { (0, 1) } else { (1, 0) }
+}
+
+/// CONCURRENT HEADS NEVER WAIT ON ONE NODE (FOUNDATION, `decide::resolves_heads` — (b)): two heads, the LOWEST placed
+/// member's node down for good — the other's node resolves them after its wait (`HEADS_WAIT` of its own wake-ups): one
+/// head at rest. Off (`NO_HEADS_FALLBACK`, the lowest only — phase 1's rule): two heads for good. CONTROL: the lowest
+/// up — it resolves them, one key change.
+#[test]
+fn concurrent_heads_never_wait_on_an_absent_lowest_node() {
+    let people = People::new();
+    let (low, high) = lower_of_a_b(&people);
+    let (n, _, rest) = heads_resolved_with(true, None, None);
+    assert_eq!((n, rest), (1, None), "control: the lowest up — one key change, one head");
+    crate::decide::NO_HEADS_FALLBACK.with(|f| f.set(true));
+    let (n, _, rest) = heads_resolved_with(true, Some(low), None);
+    crate::decide::NO_HEADS_FALLBACK.with(|f| f.set(false));
+    assert_eq!(n, 0, "the lowest only, asleep: nobody resolves");
+    assert!(rest.is_some_and(|v| v.contains("no clean single head")), "before: two heads at rest");
+    let (n, _, rest) = heads_resolved_with(true, Some(low), None);
+    assert_eq!((n, rest), (1, None), "the next placed member's node resolves them: one key change, one head");
+    let _ = high;
+}
+
+/// THE WRITER's NODE RESOLVES HEADS ON ITS PAGE's `Decide{why: write}` (members.js `generationToWrite`'s rule, now the
+/// node's): the HIGHER placed member's page about to write — its node makes the key change in that request, at once (no
+/// wait of its rank). CONTROL: no write asked — the higher node makes none before the lowest's.
+#[test]
+fn a_page_about_to_write_has_its_node_resolve_concurrent_heads_at_once() {
+    let people = People::new();
+    let (_, high) = lower_of_a_b(&people);
+    let (_, first, rest) = heads_resolved_with(true, None, Some(high));
+    assert_eq!(first, 1, "the writer's node: the one key change, in its page's request");
+    assert_eq!(rest, None, "one head at rest");
+    // CONTROL: a look (no write) — its rank's wait stands: nothing in the request.
+    let people2 = People::new();
+    let _ = people2;
+    crate::sim_tests::LOOK_NOT_WRITE.with(|f| f.set(true));
+    let (_, first, _) = heads_resolved_with(true, None, Some(high));
+    crate::sim_tests::LOOK_NOT_WRITE.with(|f| f.set(false));
+    assert_eq!(first, 0, "control: asked to look, not to write — the higher node waits its turn");
+}
+thread_local! {
+    /// (The writer test's control: the page's `Decide` a look, not a write.)
+    static LOOK_NOT_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A world brought to rest with `down` nodes down; then those up and to rest again. `(I-b at the first rest, at the
+/// second, I-f at the second, the world)`.
+fn rest_then_up(people: &People, w: &mut World, down: &[usize]) -> (Option<String>, Option<String>, Option<String>) {
+    let mut count = Count::default();
+    w.down = down.iter().copied().collect();
+    settle(w, people, &mut count, &[]);
+    let first = holds_its_keys(w, people);
+    w.down.clear();
+    settle(w, people, &mut count, &[]);
+    dump(w);
+    (first, holds_its_keys(w, people), holds_its_history(w, people))
+}
+
+/// THE TREE MADE BY ITS CREATOR's NODE (`decide::create`, members.js / space.js — every page closed): no tree yet, B
+/// listed — the owner's node makes the root and adds B. Off (`NO_CREATE`): no tree at rest. CONTROL: the creator's node
+/// down — no other node makes a root (one root: the creator's).
+#[test]
+fn the_creators_node_makes_the_tree_with_every_page_closed() {
+    let people = People::new();
+    let acts = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
+    let shape = Shape { no_root: true, fill: 0 };
+    let mut w = world_shaped(&people, &acts, &[1], shape);
+    let (_, rest, _) = rest_then_up(&people, &mut w, &[]);
+    assert_eq!(rest, None, "the root made, B placed, every listed member holds its keys");
+    crate::decide::NO_CREATE.with(|f| f.set(true));
+    let mut w = world_shaped(&people, &acts, &[1], shape);
+    let (_, rest, _) = rest_then_up(&people, &mut w, &[]);
+    crate::decide::NO_CREATE.with(|f| f.set(false));
+    assert!(rest.is_some_and(|v| v.contains("no clean single head")), "before: no tree at rest");
+    let mut w = world_shaped(&people, &acts, &[1], shape);
+    let (first, _, _) = rest_then_up(&people, &mut w, &[0]);
+    assert!(first.is_some(), "control: the creator's node down — B's makes no tree: {first:?}");
+}
+
+/// A LISTED ACCOUNT ENTERS BY ITSELF AND ASKS ITS HISTORY (`decide::enter`, `history_round::ask` — members.js
+/// `reconcileNow`, conversation.js's ask): C added by the owner's page while the owner's and B's nodes are away — C's node
+/// enters (its add, a key change) and asks for the history below its entry; the others back, they answer: C holds every
+/// generation below its entry. Off (`NO_ENTER`): C not placed while they are away. Off (`NO_ASK`): placed, but the
+/// history below its entry never held. CONTROL: D, never listed, never enters.
+#[test]
+fn a_listed_member_enters_by_itself_and_asks_its_history() {
+    let people = People::new();
+    let before = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
+    let base = || {
+        let mut w = world(&people, &before, &[1]);
+        let mut c = Count::default();
+        settle(&mut w, &people, &mut c, &[]);
+        w.acts.push((format!("a{}", w.acts.len()), json!({ "act": "added", "did": people.did(2), "at": 11 })));
+        write_acts(&mut w);
+        writer(&mut w, &people, 2);
+        w
+    };
+    let mut w = base();
+    let (first, second, history) = rest_then_up(&people, &mut w, &[0, 1]);
+    assert_eq!(first, None, "C entered by itself with the others away");
+    assert_eq!(second, None, "every listed member holds its keys");
+    assert_eq!(history, None, "C holds its history below its entry: asked, answered");
+    let d = people.member(3);
+    assert!(!all_ops(&w, &w.net.st).iter().any(|(_, o)| groups::add_of(o).is_some_and(|(t, _)| t == d)), "control: D, never listed, never entered");
+    crate::decide::NO_ENTER.with(|f| f.set(true));
+    let mut w = base();
+    let (first, _, _) = rest_then_up(&people, &mut w, &[0, 1]);
+    crate::decide::NO_ENTER.with(|f| f.set(false));
+    assert!(first.is_some_and(|v| v.contains("listed C not placed")), "before: C never placed while the others are away");
+    crate::history_round::NO_ASK.with(|f| f.set(true));
+    let mut w = base();
+    let (_, _, history) = rest_then_up(&people, &mut w, &[0, 1]);
+    crate::history_round::NO_ASK.with(|f| f.set(false));
+    assert!(history.is_some_and(|v| v.contains("below its entry")), "before: its history never asked, never held");
+}
+
+/// WHERE A DEPARTED ACCOUNT's FEEDS STOOD, RECORDED BY THE NODE THAT TAKES IT OUT (moderation.js `departed`, P43/P44):
+/// B kicked with every page closed — the owner's node removes B and writes `departed`/`pub-departed` naming B. Off
+/// (`NO_DEPARTED`): recorded nowhere. CONTROL: nobody kicked — no row.
+#[test]
+fn the_node_that_takes_an_account_out_records_where_its_feeds_stood() {
+    let people = People::new();
+    let before = [json!({ "act": "added", "did": people.did(1), "at": 10 }), json!({ "act": "added", "did": people.did(2), "at": 11 })];
+    let kicked = |off: bool| {
+        crate::upkeep::keys_round::NO_DEPARTED.with(|f| f.set(off));
+        let mut w = world(&people, &before, &[1, 2]);
+        let mut c = Count::default();
+        settle(&mut w, &people, &mut c, &[]);
+        assert_eq!(departures_recorded(&w, &people, &[1]), None, "control: nobody kicked, nothing to record");
+        w.acts.push((format!("a{}", w.acts.len()), json!({ "act": "remove", "did": people.did(1), "at": 20 })));
+        write_acts(&mut w);
+        settle(&mut w, &people, &mut c, &[people.member(1)]);
+        crate::upkeep::keys_round::NO_DEPARTED.with(|f| f.set(false));
+        (departures_recorded(&w, &people, &[1]), holds_its_keys(&w, &people))
+    };
+    assert_eq!(kicked(false), (None, None), "B's departure recorded; every listed member holds its keys");
+    assert!(kicked(true).0.is_some_and(|v| v.contains("recorded nowhere")), "before: recorded nowhere");
+}
+
+/// THE NODE DECIDES IN ITS PAGE's REQUEST (`Request::Decide`, `node::page_asked` — G2c): no wake-up ever runs; the two
+/// pages only ask their nodes to decide and answer the reads they wait on — B placed, every listed member holds its
+/// keys. CONTROL: no `Decide` — nothing moves.
+#[test]
+fn a_node_with_no_wake_ups_decides_in_its_pages_requests() {
+    let people = People::new();
+    let acts = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
+    let run = |asks: bool| {
+        let mut w = world(&people, &acts, &[1]);
+        let mut rng = Rng::new(5);
+        for _ in 0..30 {
+            // (What each node SUBSCRIBED changed: notified — freenet's push; no wake-up ever.)
+            for n in 0..2 {
+                notify(&mut w, n);
+            }
+            if asks {
+                for n in 0..2 {
+                    page_decides(&mut w, &mut rng, n);
+                }
+            }
+            for n in 0..2 {
+                while !w.nodes[n].outbox.is_empty() {
+                    let io = w.nodes[n].outbox.remove(0);
+                    deliver(&mut w, n, io, false, &mut rng);
+                }
+            }
+        }
+        let ops = all_ops(&w, &w.net.st).len();
+        dump(&w);
+        (ops, holds_its_keys(&w, &people))
+    };
+    let (ops0, rest) = run(false);
+    assert!(rest.is_some(), "control: no Decide, no wake-up — nothing decided ({ops0} op(s))");
+    let (_, rest) = run(true);
+    assert_eq!(rest, None, "decided in the pages' requests alone: B placed, every listed member holds its keys");
+}
+
+/// (Debugging a focused test: `SIM_DEBUG=1` — each node's trace and the operations at the end.)
+fn dump(w: &World) {
+    if std::env::var("SIM_DEBUG").is_err() {
+        return;
+    }
+    for (i, n) in w.nodes.iter().enumerate() {
+        eprintln!("--- node {} ---", letter(i));
+        for l in identity::upkeep_trace_lines(&n.h).iter().filter(|l| !l.contains("door:")) {
+            eprintln!("  {l}");
+        }
+    }
+    for (i, o) in all_ops(w, &w.net.st) {
+        let (h, kind, preds, by) = groups::op_info(&o).unwrap();
+        eprintln!("op {} {kind} in {} by {} on [{}]{}", hex(&h[..4]), letter(i), hex(&by[..4]), preds.iter().map(|p| hex(&p[..4])).collect::<Vec<_>>().join(" "), if w.page_ops.contains(&h) { " (old page)" } else { "" });
+    }
+}
+
+/// LONG-FEED SEEDS 439, 617, 728 (at 1000 seeds; I-b "A does not hold the current generation"): A's round adding B and
+/// C was due a FLUSH — its public tree's blocks put first — and stalled waiting on them; dropped unmarked (a round
+/// stalled on its own write is not run again: that write's landing begins it), it never ran again, for its tail step was
+/// never sent and nothing landed. A round stalled on a flush's blocks (or a large operation's file) is marked
+/// (`upkeep::woke`). Before: each of these seeds failed (the 1000-seed run of 11-29); after: none.
+#[test]
+fn long_feed_seeds_where_a_round_stalled_on_its_flush_come_to_rest() {
+    let people = People::new();
+    let s = scenarios(&people).into_iter().find(|s| s.name == "long-feed").expect("the scenario");
+    for seed in [439u64, 617, 728] {
+        let (_, _, _, v) = run_scenario_seeds(&people, &s, seed..seed + 1);
+        assert!(v.is_empty(), "long-feed seed {seed}: {v:?}");
+    }
 }

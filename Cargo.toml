@@ -25,6 +25,11 @@ craftec-register-contract = { path = "sdk/freenet-contracts/register", default-f
 [profile.release]
 opt-level = "s"
 lto = true
+# THE IDENTITY DELEGATE's OWN CODE for size first (G2c phase 2, 11-29: the node's new decisions put identity.wasm at
+# 3,562,031 B — past a package's 36 data pieces of 96 KiB, 3,538,944 B: the release would not publish). Its
+# dependencies — the page's too (groups, data) — stay at "s".
+[profile.release.package.craftworks-delegate]
+opt-level = "z"
 
 # THE TESTS' CRYPTO OPTIMISED (G2c simulation, 11-28: the delegate's seeded simulation spends most of its time in
 # signature checks and tree math, unoptimised in a debug build — dependencies and the vendored tree built at -O2 for

@@ -776,7 +776,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      devices have not resealed yet; K8.6 drops them.
    - ONE DEVICE RESOLVES CONCURRENT HEADS: its members are separate devices, so two making the key change that resolves
      concurrent heads at once each made one the other then saw as concurrent (fx 10-26: a generation every ~6 s). Only
-     the LOWEST placed device makes it; the others write with the newest generation they hold, which every device reads.
+     the LOWEST placed device makes it at once; the others write with the newest generation they hold, which every
+     device reads — and never wait on it for good: "CONCURRENT HEADS NEVER WAIT ON ONE NODE" (below, G2c phase 2).
    - SAVED PER DEVICE (`g3/account/<member>` in the account's table, held form — below; `g2/` the whole tree builds
      before saved): its members are devices — a tree saved in one shared row handed a second device the first's leaf
      secrets (fx/fy 10-26; a space's tree is one member's, shared: `g3/<space>`).
@@ -1014,12 +1015,23 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    first, a round knew no writer, read no feed, and judged the space "not migrated" (sim join seed 48). A KEY CHANGE
    ALONE — the members the list's, only the tree's root missing (concurrent heads) — is made by the LOWEST PLACED
    member's node only (`decide::due`, the account tree's rule): every node resolving the same two heads at once made two
-   heads again, 50 key changes in a row (sim self-enter seeds 5, 24). (Its risk: the lowest member's node not running
-   leaves the heads to the next writer's page, as the account's.) A WRITE ANSWERED that its picture held out runs the
+   heads again, 50 key changes in a row (sim self-enter seeds 5, 24). CONCURRENT HEADS NEVER WAIT ON ONE NODE (G2c
+   phase 2, `decide::resolves_heads` — spaces and the account's tree, one rule): the lowest placed member's node makes
+   that key change AT ONCE; the WRITER's node at once too, on its page's `Decide{why: write}` (any device about to write
+   — the page's `generationToWrite` rule, now the node's); and the member of RANK k (0 the lowest, by member id) once its
+   node has seen the heads unresolved for k × `HEADS_WAIT` (3) of its OWN wake-ups — its round marked to run again while
+   it waits, the wait begun again after it resolves (its key change may meet another's: the lowest resolves those at
+   once). Before, the lowest only: a lowest device asleep (a home machine) left the group with two heads and NO
+   generation to write with for as long as it slept (sim `heads-down`, `concurrent_heads_never_wait_on_an_absent_lowest_node`:
+   two heads for good with the fallback off). The stagger is each node's own wake-ups, so two nodes resolving at once
+   needs the lowest absent AND two ranks' waits ending in the same pass — then the lowest's rule resolves the two (the
+   account tree's 10-26 storm needed every device resolving at once). A WRITE ANSWERED that its picture held out runs the
    rounds that read its tail again (`node::written_out`): a round that read its own write landed, its answer not yet
    in, was short and nothing ran it again — no contract changed after its read (sim self-enter seed 633). Every
    invariant of the simulation is ENFORCED (none open): 0 violations over 1000 seeds of each of its six scenarios
-   (11-28). A
+   (11-28; ten scenarios from phase 2, 11-29 — below). Its NEGATIVE CONTROL judges EVERY picture whole and is caught in
+   EVERY scenario (phase 1's judged whole only one short of an unread named account or by a stale state, and was caught
+   in two of six). A
    decision takes the picture's proof of wholeness (`picture::Proof`, made only by `picture::judge`; the mark a
    `picture::Settled`: whole and nothing waiting) and is made only in `delegate::decide`: a short picture merges and
    holds, and decides nothing (I6) — by type, not by a check each caller remembers (a `compile_fail` doctest; no other
@@ -1029,10 +1041,47 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    test network, a seeded scheduler delaying, dropping and staling answers, a v462 page deciding beside them): every
    member's node took a kicked member out on its own whole picture, two at once making two removals and two key changes
    for one kick. A round stalled on a READ, or whose write was refused, runs again (its space marked; the account round
-   begun again) — before, nothing marked it, its inputs unchanged, and a member added was never given the generation.
-   Phase 2 on: the PAGE decides none of them — it ASKS (`Decide`, in the request, so a node with no wake-ups still
-   decides while a page is open), answers the reads the node waits on (§2 "THE PAGE READS FIRST"), stores what only a
-   page can (an operation too large for a row), and SHOWS what the node said. Measured why (10-27 → 11-28): every key fix
+   begun again) — before, nothing marked it, its inputs unchanged, and a member added was never given the generation —
+   and so does one stalled on a write whose TAIL STEP WAS NEVER SENT (a flush's tree blocks, a large operation's file:
+   nothing of it lands to begin it again — sim long-feed seeds 439/617/728 at 1000 seeds, 11-29).
+   THE NODE GAINED EVERY DECISION ONLY A PAGE MADE (G2c phase 2, 11-29; the pages still make theirs — removed phase by
+   phase from 3a, never before the node's twin is live): THE TREE MADE by its creator's node (`decide::create`: its
+   owner, else the lowest listed — one root; on a whole picture whose tree places nobody and whose merge waits on
+   nothing; an operation stored as a FILE that did not read makes the picture short, `Missing::OpsUnread` — the first
+   build made a second root over an unread one); a listed account ENTERING BY ITSELF (`decide::enter`: its own add naming
+   its latest act, one key change, its binding — ONCE: never again while its own add of itself is on a feed and did not
+   place it, never as a member its account REPLACED; fx 11-29, k90's run, a space an earlier probe's rotation left: the
+   node's member was a superseded one and it entered every second wake-up, an add and a key change each time) and ASKING
+   ITS HISTORY in that run (`history_round::ask`: its own
+   account, the owner, the list — twelve at most — sealed to each one's inbox key; asked again at its node's wake-ups
+   +1, +2, +4, +6, +8, +10 while no answer brings nothing new — an answer that brings epochs keeps it asked: an answerer
+   back from an absence answers from what it held before it read; its own ask read back from its own inbox is never
+   answered by itself); concurrent heads by the writer's node and never waiting on one (above); every operation the
+   saved tree holds that NO FEED holds written again (`Group::unpublished`, space and account); WHERE A DEPARTED
+   ACCOUNT's FEEDS STOOD recorded by the node that takes it out, beside its removal (`departed` and `pub-departed`, the
+   page's row shape `{ did, heads, at }` from the feeds the round read of each of its devices — its acts, its key
+   operations: the tables a key decision reads; each table read before it is written, `Step::TableRead`; OWED until each
+   write is taken, `identity_keys/departed-owed/` — written only in the removing round, a dropped read of `pub-departed`
+   lost them in ~30 % of the simulation's kick seeds); the account's
+   round merging from its SAVED tree (`identity_account_tree/tree/`, R7 — before, from empty every round); the ROTATION's
+   gate (`decide::strays`: the tree places no device the devices list no longer holds — said in the account's
+   `Decided.placed`); and its own PUBLIC feed FLUSHED (`data::Flush::placed`, the page's one placing: a public tree's
+   blocks in Block contracts — before, only the sealed placing was the node's, and its own `pub-keyops` with 32 rows
+   pending refused every write "a space table's tree is sealed"). Each has a simulation scenario or invariant (`create`,
+   `enter` with I-f "a member that entered by itself holds every generation below its entry", `heads-down`,
+   `long-feed`, I-g "a departure a node made is recorded") and a negative control that switches it off and is caught
+   (`sim_negative_controls_of_each_phase_2_decision_are_caught`); the simulation's page stub asks `Decide`.
+   THE PAGE ASKS IN ITS REQUEST (`Request::Decide { space, stir, why }`, answered `Decided { seq, placed, writing, why,
+   wanted }` — the state as of the last round; `node::page_asked` then runs that space's round, or the account's, at
+   once — R1: another member's round set aside, its own left to go on, the space marked next): a node with no wake-ups
+   still decides while a page is open (`a_node_with_no_wake_ups_decides_in_its_pages_requests`). Measured in freenet
+   0.2.146's source: a CLIENT-driven run (a page's request) is NEVER charged to the delegate's duty budget nor admitted
+   against its unprompted-operation allowances (`contract.rs` `is_unprompted_run`; its test
+   `a_parked_client_run_is_not_charged_on_resume`) — a `Decide`'s round costs no wake-up; a notification's run IS charged,
+   to the delegate only. Phase 3 on: the PAGE decides none of them — it ASKS (`Decide`), answers the reads the node waits
+   on (§2 "THE PAGE READS FIRST"), stores what only a page can (none on 0.2.146: a node's new contracts reach the
+   network — `upkeep::NEW_CONTRACTS_REACH_THE_NETWORK` — so it stores a large operation as a file itself), and SHOWS
+   what the node said. Measured why (10-27 → 11-28): every key fix
    of the month (16e4c01, 3a5501f, 05cfdaf, 2cfae1b, b13cd0e, 7146921, a484be4) was a page or a node deciding on a
    picture it had gathered and judged whole itself, the other deciding beside it on its own.
    MARKED ONLY FROM A WHOLE MERGE (nothing waiting) and a list read whole: a tree stopped short, or a list read short,

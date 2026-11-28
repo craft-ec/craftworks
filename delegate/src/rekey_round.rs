@@ -245,6 +245,7 @@ fn issue<H: Host>(h: &mut H, c: &Held, io: Vec<Io>) -> Vec<Io> {
                     crate::upkeep::Code::Bag => c.bag,
                     crate::upkeep::Code::Sealed => c.sealed,
                     crate::upkeep::Code::Piece => c.piece,
+                    crate::upkeep::Code::Block => c.block,
                 };
                 crate::upkeep::id_of(&hash, params)
             }

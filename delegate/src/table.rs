@@ -822,6 +822,19 @@ impl Reading {
             .collect()
     }
 
+    /// WHERE `owner`'s FEEDS STAND as this read holds them (moderation.js `storage.headsOf`, the departed's caps): each
+    /// table's full name → the highest row seq of its feed (a version's: `feed::seq_of`). A feed with no row: none.
+    pub fn heads_of(&self, owner: &[u8; 32]) -> BTreeMap<String, u64> {
+        let mut out = BTreeMap::new();
+        for j in self.jobs.iter().filter(|j| j.owner == *owner && matches!(j.purpose, Purpose::Feed { .. })) {
+            let Some(Some(rows)) = &j.rows else { continue };
+            if let Some(top) = rows.values().filter_map(|v| craftworks_feed::seq_of(v)).max() {
+                out.insert(j.table.clone(), top);
+            }
+        }
+        out
+    }
+
     /// A writer's tail of a table (`name`: short — `tables` its catalog), as read: its state (`None`: not there) and its
     /// tree's blocks — what a write from upkeep goes on from. `None`: never asked.
     pub fn own(&self, owner: &[u8; 32], name: &str) -> Option<(Option<Vec<u8>>, Vec<([u8; 32], Vec<u8>)>)> {

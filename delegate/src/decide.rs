@@ -90,12 +90,156 @@ pub fn put_out(g: &Group, p: &SpacePicture, _: Proof) -> bool {
 /// once, or adds with none after) — is made by the LOWEST PLACED member's node only, as the account's tree is
 /// (`account_reconcile`). (G2c sim, self-enter seeds 5 and 24, 11-28: A's and C's nodes each resolved the same two heads
 /// at once, making two heads again — 50 key changes in a row, until a feed's flush stopped it at two heads for good.)
-pub fn due(g: &mut Group, p: &SpacePicture, _: Proof) -> bool {
+///
+/// …and NEVER WAITING ON ONE ABSENT NODE (G2c phase 2, FOUNDATION "CONCURRENT HEADS NEVER WAIT ON ONE NODE"): the
+/// writer's node on its page's `Decide{why: write}` (`writer`: any device about to write — members.js
+/// `generationToWrite`'s rule), and the next placed member after `HEADS_WAIT` of its own wake-ups a rank
+/// (`resolves_heads`).
+pub fn due<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], g: &mut Group, p: &SpacePicture, _: Proof, writer: bool) -> bool {
     let outs = p.takes_out();
     if !g.due(&p.members, &|d| p.list.listed(d), &outs) {
+        if !g.rootless() {
+            heads_resolved(h, member, space);
+        }
         return false;
     }
-    g.members_due(&p.members, &|d| p.list.listed(d), &outs) || g.members().into_iter().min().is_some_and(|m| p.own.iter().any(|c| c.1 == m))
+    if g.members_due(&p.members, &|d| p.list.listed(d), &outs) {
+        return true;
+    }
+    let Some(me) = p.own.first().map(|c| c.1) else { return false };
+    resolves_heads(h, member, space, true, &g.members(), &me, writer)
+}
+
+/// HOW LONG a placed member's node waits, per rank above the lowest, before it resolves concurrent heads itself (its
+/// own wake-ups — the duty budget skips some, so a rank's wait is never shorter than this many of them).
+pub const HEADS_WAIT: u64 = 3;
+/// When this node first saw a group's heads unresolved (`member ‖ scope` → its wake-up), cleared once it reads one
+/// head again.
+const HEADS_SINCE: &[u8] = b"identity_keys/heads-since/";
+/// WHETHER THIS NODE MAKES THE KEY CHANGE THAT RESOLVES CONCURRENT HEADS (FOUNDATION "CONCURRENT HEADS NEVER WAIT ON
+/// ONE NODE"): the writer's node at once (`writer` — its page is about to write); else the LOWEST placed member's at
+/// once, and the member of rank k (0 the lowest) once its node has seen the heads unresolved for k × `HEADS_WAIT` of
+/// its own wake-ups — an absent lowest node (a home machine asleep) never leaves a group with two heads and no
+/// generation to write with. A rank above 0 that resolves begins its wait again (its key change may meet another's:
+/// the lowest resolves those at once, the others wait again). (Before: the lowest only — G2c phase 1, sim self-enter
+/// seeds 5 and 24; its stated risk, an absent lowest node, is this.)
+/// `space`: `scope` is a space (its round marked to run again while it waits), else the account's tree (its round).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolves_heads<H: Host>(h: &mut H, member: &[u8; 32], scope: &[u8; 32], space: bool, placed: &[[u8; 32]], me: &[u8; 32], writer: bool) -> bool {
+    if writer {
+        heads_resolved(h, member, scope);
+        return true;
+    }
+    let mut sorted = placed.to_vec();
+    sorted.sort();
+    let Some(rank) = sorted.iter().position(|m| m == me) else { return false };
+    if rank == 0 {
+        return true;
+    }
+    #[cfg(test)]
+    if NO_HEADS_FALLBACK.with(|f| f.get()) {
+        return false;
+    }
+    let key = [HEADS_SINCE, &member[..], &scope[..]].concat();
+    let w = identity::upkeep_wakeups(h);
+    let since = match h.get_secret(&key).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes) {
+        Some(s) => s,
+        None => {
+            h.set_secret(&key, &w.to_le_bytes());
+            w
+        }
+    };
+    if w.saturating_sub(since) < rank as u64 * HEADS_WAIT {
+        // (Waiting its turn: its round run again at the next wake-up — no change may come to run it, the heads being the
+        // last one; at most `rank × HEADS_WAIT` wake-ups, on the door's copies.)
+        if space {
+            crate::upkeep::mark(h, vec![(*member, *scope)]);
+        } else {
+            crate::account_round::mark_changed(h, member);
+        }
+        return false;
+    }
+    h.set_secret(&key, &w.to_le_bytes());
+    true
+}
+/// One head read again: the wait forgotten.
+pub(crate) fn heads_resolved<H: Host>(h: &mut H, member: &[u8; 32], scope: &[u8; 32]) {
+    let key = [HEADS_SINCE, &member[..], &scope[..]].concat();
+    if h.get_secret(&key).is_some_and(|b| !b.is_empty()) {
+        h.set_secret(&key, &[]);
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL of the heads' fallback (`sim_tests`): the lowest placed member only, as before.
+    pub(crate) static NO_HEADS_FALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The negative controls of phase 2's other decisions (`sim_tests`): each one off.
+    pub(crate) static NO_CREATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static NO_ENTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// THE TREE MADE (members.js `reconcileNow`'s "only the creator makes the tree", space.js's create — G2c phase 2: the
+/// node made none, so a space whose creator's page closed before its first reconcile had no tree while every page was
+/// closed): by its CREATOR's node only (`Check::creator`: its owner, else the lowest listed — one root), on a whole
+/// picture whose tree places nobody and whose merge waits on nothing (an operation not merged is no proof there is
+/// none), naming the act that let it in (its owner: none). The root's operation.
+pub fn create(g: &mut Group, p: &SpacePicture, _: Proof, waiting: usize, space: &[u8; 32], seed: &[u8; 32]) -> Result<Option<Vec<u8>>, String> {
+    use craftworks_groups::Check;
+    #[cfg(test)]
+    if NO_CREATE.with(|f| f.get()) {
+        return Ok(None);
+    }
+    if waiting > 0 || g.placed() || !g.members().is_empty() {
+        return Ok(None);
+    }
+    let Some(me) = p.own.first().map(|c| c.0.clone()) else { return Ok(None) };
+    if p.list.creator().as_deref() != Some(me.as_str()) || !p.list.listed(&me) {
+        return Ok(None);
+    }
+    let act = if me == p.list.owner { [0; 32] } else { p.ins.get(&me).copied().ok_or("the creator's act letting it in is not read")? };
+    let (made, op) = Group::create_by(space, craftworks_groups::Account::of(seed), &act)?;
+    *g = made;
+    decided("create");
+    Ok(Some(op))
+}
+
+/// ENTERED BY ITSELF (members.js `reconcileNow`, K8.6/K8.7 — G2c phase 2: the node never entered, so an account the
+/// list let in whose admitter's node was not running stayed out — `KEYS_NOT_PLACED` — while every page was closed): this
+/// account, listed and not put out, not placed in a tree that exists, adds ITS OWN member (its published leaf, naming
+/// its latest act letting it in; the owner none) and makes one key change. Added meanwhile by another too, both adds
+/// converge (`groups` `a_device_added_while_it_enters_by_itself_converges`). Its operations.
+pub fn enter(g: &mut Group, p: &SpacePicture, proof: Proof, rand: [u8; 32]) -> Result<Vec<Vec<u8>>, String> {
+    #[cfg(test)]
+    if NO_ENTER.with(|f| f.get()) {
+        return Ok(Vec::new());
+    }
+    if g.placed() || g.members().is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some((me, id, leaf)) = p.own.first().cloned() else { return Ok(Vec::new()) };
+    if !p.list.listed(&me) || put_out(g, p, proof) {
+        return Ok(Vec::new());
+    }
+    // NEVER AGAIN, NEVER AS A REPLACED MEMBER (fx 11-29, k90's run, a space an earlier probe's rotation left: the node's
+    // member was one its account had REPLACED — K8.7, its card naming a newer one — so every round it entered, its add
+    // never placed it, and it entered again: an add and a key change every second wake-up): an account whose member here
+    // is superseded enters nothing (its new member is added as any listed member is), and one whose own add of itself is
+    // already on a feed and did not place it does not enter again — it waits or was refused, and another add of the same
+    // changes nothing.
+    if p.list.superseded.contains(&id) {
+        return Err("this node's member is one its account replaced: it enters nothing".into());
+    }
+    if p.ops.iter().any(|o| craftworks_groups::add_of(o) == Some((id, id))) {
+        return Err("its own add of itself is on a feed and did not place it: not entered again".into());
+    }
+    let act = if me == p.list.owner { [0; 32] } else { p.ins.get(&me).copied().unwrap_or([0; 32]) };
+    let mut ops = Vec::new();
+    if let Some(add) = g.add_member_raw(&id, &leaf, &act)? {
+        ops.push(add);
+    }
+    ops.push(g.rotate_seeded(blake3::derive_key("craftworks node enters by itself", &rand))?);
+    decided("enter");
+    Ok(ops)
 }
 /// THE ONE PLAN (`Group::reconcile`, the page's too): the listed placed, the put-out taken out by their act, one key change.
 pub fn reconcile(g: &mut Group, p: &SpacePicture, _: Proof, seed: [u8; 32]) -> Reconciled {
@@ -118,7 +262,7 @@ pub fn retire(g: &mut Group, _: Proof, retiring: &[[u8; 32]], seed: [u8; 32]) ->
 /// THE ACCOUNT TREE RECONCILED to its devices list (each current device with a signed leaf added, each placed one no
 /// longer current taken out — one key change), and concurrent heads resolved by the LOWEST placed device only (two at
 /// once fed each other key changes). `(what reconcile did, its operations and the heads' key change)`.
-pub fn account_reconcile(g: &mut Group, p: &AccountPicture, _: Proof, rand: [u8; 32], me: &[u8; 32]) -> (Reconciled, Vec<Vec<u8>>) {
+pub fn account_reconcile<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], g: &mut Group, p: &AccountPicture, _: Proof, rand: [u8; 32], me: &[u8; 32], writer: bool) -> (Reconciled, Vec<Vec<u8>>) {
     let hexs = |b: &[u8; 32]| identity::hex(b);
     let cards: Vec<craftworks_groups::Card> = p.leaves.iter().map(|(m, l)| (hexs(m), *m, *l)).collect();
     let listed: Vec<String> = p.current.iter().map(hexs).collect();
@@ -126,13 +270,28 @@ pub fn account_reconcile(g: &mut Group, p: &AccountPicture, _: Proof, rand: [u8;
     let outs: std::collections::BTreeMap<String, [u8; 32]> = p.leaves.keys().filter(|m| !p.current.contains(m)).map(|m| (hexs(m), [0; 32])).collect();
     let rec = g.reconcile(&cards, &|d| listed.iter().any(|l| l == d), &ins, &outs, rand);
     let mut ops = rec.ops.clone();
-    if g.members().into_iter().min() == Some(*me) && g.current_now().is_none() {
-        if let Ok(op) = g.rotate_seeded(blake3::derive_key("craftworks account tree heads", &rand)) {
-            ops.push(op);
+    // (CONCURRENT HEADS: `resolves_heads`, the spaces' rule — the lowest placed device at once, the writer's, the next
+    // after its wait: an absent lowest device never leaves the account with no generation to write with.)
+    if g.current_now().is_none() {
+        let placed = g.members();
+        if rec.ops.is_empty() && resolves_heads(h, member, did, false, &placed, me, writer) {
+            if let Ok(op) = g.rotate_seeded(blake3::derive_key("craftworks account tree heads", &rand)) {
+                ops.push(op);
+            }
         }
+    } else {
+        heads_resolved(h, member, did);
     }
     if !ops.is_empty() {
         decided("account reconcile");
     }
     (rec, ops)
+}
+
+/// THE DEVICES THE ACCOUNT's TREE STILL PLACES THAT ITS DEVICES LIST NO LONGER HOLDS (keys.js `rotateDataNow`'s
+/// `stray` gate, G2c phase 2 — the page's alone before): a new data seed is sealed only once there are none (10-28
+/// review: a page stopped after the key log, before the tree's removal, resumed and sealed the new seed with a
+/// generation the removed device still reached). From a whole picture only.
+pub fn strays(g: &mut Group, p: &AccountPicture, _: Proof) -> Vec<[u8; 32]> {
+    g.members().into_iter().filter(|m| !p.current.contains(m)).collect()
 }

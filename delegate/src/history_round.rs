@@ -179,6 +179,17 @@ fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
     }
     identity::upkeep_trace(h, &[format!("{head}: {} epoch(s) — {}", epochs.len(), each.join(", "))]);
     set_done(h, m, key);
+    // (ITS OWN ASK ANSWERED WITH NOTHING NEW by another account: asked no more — `ask`. An answer bringing epochs not held
+    // here keeps it asked at its next re-ask: its answerer may not have read every generation below the bound yet — a
+    // member's node answers from what it KEEPS at its wake-up, before its keys round reads (G2c phase 2, sim `enter`: the
+    // owner's node back after an absence answered with the generations it held before it).)
+    let me = identity::upkeep_account(h, m).map(|(d, _)| craftworks_account::did(&d));
+    if n == 0 && !epochs.is_empty() && v["from"].as_str() != me.as_deref() {
+        let k = asking_key(m, &sp);
+        if h.get_secret(&k).is_some_and(|b| !b.is_empty()) {
+            h.set_secret(&k, &[]);
+        }
+    }
     if n > 0 {
         crate::upkeep::followed(h, m, &sp, "history-received", &format!("{n} epoch(s) of its history kept by the node, handed by {}", v["from"].as_str().and_then(|f| f.get(12..20)).unwrap_or("?")));
     }
@@ -191,6 +202,8 @@ fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
 /// or whose key is not read yet, left pending (the keys round's read widens both).
 /// At most `ANSWERS_A_WAKEUP` answers in all; the rest carried, pending, oldest first at the next.
 pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
+    // (THIS NODE's OWN ASKS not answered: asked again — `reasks`.)
+    let re = reasks(h, now_ms);
     let mut io = Vec::new();
     for m in identity::upkeep_members(h) {
         let mut spaces: Vec<String> = Vec::new();
@@ -202,6 +215,7 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
         for sp in spaces {
             let left = ANSWERS_A_WAKEUP.saturating_sub(io.len());
             if left == 0 {
+                io.extend(re);
                 return io;
             }
             let Some(space) = identity::unhex32(&sp) else { continue };
@@ -211,6 +225,7 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             io.extend(answers(h, &m, &space, &roster, &keys, now_ms, left));
         }
     }
+    io.extend(re);
     io
 }
 
@@ -296,6 +311,12 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: 
             continue;
         }
         let a = ask_of(&s, &from, below, at);
+        // (THIS NODE's OWN ASK, read back from its own account's inbox: its other devices answer it, never itself — it
+        // holds none of what it asks.)
+        if from == me && asking(h, member, space).is_some() {
+            set_done(h, member, craftworks_rules::history::done_key(&a));
+            continue;
+        }
         // (Not on the list now: left pending, judged again each round — never answered while it is not.)
         if !roster.lists(&from) {
             keep.push((s, from, below, at));
@@ -334,4 +355,97 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: 
         set_pending(h, member, &keep);
     }
     io
+}
+
+// ---- THIS NODE's OWN ASKS (G2c phase 2: only a page asked — conversation.js's history-gap listener and `REASKS`) ----
+
+/// What this member's node ASKED for a space and has not been answered for: `(bound, the wake-up it asked at, re-asks
+/// made, whom: (DID, inbox key))`.
+const ASKING: &[u8] = b"identity_history/asking/";
+type Asking = (u64, u64, u32, Vec<(String, [u8; 32])>);
+fn asking_key(m: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
+    [ASKING, &m[..], &space[..]].concat()
+}
+fn asking<H: Host>(h: &H, m: &[u8; 32], space: &[u8; 32]) -> Option<Asking> {
+    h.get_secret(&asking_key(m, space)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
+/// AN ASK NOT ANSWERED IS ASKED AGAIN (FOUNDATION §3 R7: the asker retries — the side that sees whether an answer came;
+/// conversation.js `REASKS`, 15 s → 120 s, six times): at these wake-ups after the ask (each a minute at most apart, a
+/// live node's: the same reach), a new `at` each time — each answerer answers each ask once.
+pub const REASK_AT: [u64; 6] = [1, 2, 4, 6, 8, 10];
+/// The most members asked (the page's: twelve).
+pub const ASKED_AT_MOST: usize = 12;
+
+/// THIS ACCOUNT's HISTORY OF `space` ASKED (FOUNDATION "Members and keys" (f): a member that ENTERS a space's tree by
+/// itself asks for the history below its entry in that same step — `below`, past every generation its tree reaches):
+/// `{ kind: "history-ask", space, from, below, at }` sealed to each one's inbox key and dropped in its inbox — this
+/// account's own first (its other devices hold the space's whole history), then the owner, then the list — as the
+/// page's `conversation` does; asked again at `REASK_AT` while no answer is kept here, a higher bound replacing it. A
+/// bound at or below one asked already is covered by it. What goes out.
+#[allow(clippy::too_many_arguments)]
+pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roster: &std::collections::BTreeSet<String>, owner: &str, inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+    #[cfg(test)]
+    if NO_ASK.with(|f| f.get()) {
+        return Vec::new();
+    }
+    if asking(h, m, space).is_some_and(|(b, ..)| b >= below) {
+        return Vec::new();
+    }
+    let Some((did, data)) = identity::upkeep_account(h, m) else { return Vec::new() };
+    let me = craftworks_account::did(&did);
+    let kept: Vec<(String, [u8; 32])> = crate::picture::learn_inbox_keys(h, m, space, inbox_keys);
+    let mut to: Vec<(String, [u8; 32])> = vec![(me.clone(), identity::inbox_public(&data))];
+    for d in std::iter::once(owner.to_string()).chain(roster.iter().cloned()) {
+        if to.len() >= ASKED_AT_MOST || to.iter().any(|(x, _)| *x == d) {
+            continue;
+        }
+        if let Some((_, k)) = kept.iter().find(|(x, _)| *x == d) {
+            to.push((d, *k));
+        }
+    }
+    let w = identity::upkeep_wakeups(h);
+    h.set_secret(&asking_key(m, space), &bincode::serialize(&(below, w, 0u32, to.clone())).expect("an ask encodes"));
+    identity::upkeep_trace(h, &[format!("history [{}]: asked of {} (bound {below}) — it entered by itself", &identity::hex(space)[..12], to.len())]);
+    sealed_asks(h, &me, space, below, &to, now_ms)
+}
+/// Each ask sealed and dropped (`index.send`'s one write, page and node: a PUT of the bag's item).
+fn sealed_asks<H: Host>(h: &mut H, me: &str, space: &[u8; 32], below: u64, to: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+    let item = serde_json::json!({ "kind": "history-ask", "space": identity::hex(space), "from": me, "below": below, "at": now_ms }).to_string();
+    let mut io = Vec::new();
+    for (d, key) in to {
+        let (Some(to), Some(eph)) = (craftworks_account::did_bytes(d), identity::upkeep_random(h)) else { continue };
+        let sealed = identity::seal_to(key, item.as_bytes(), eph);
+        let address = identity::inbox_address(&to);
+        io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
+    }
+    io
+}
+/// This node's unanswered asks whose re-ask is due, asked again (each once at each of `REASK_AT`; past the last, given
+/// up — a later gap or entry asks anew).
+fn reasks<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
+    let mut io = Vec::new();
+    let w = identity::upkeep_wakeups(h);
+    for m in identity::upkeep_members(h) {
+        let Some((did, _)) = identity::upkeep_account(h, &m) else { continue };
+        let me = craftworks_account::did(&did);
+        for sp in identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default() {
+            let Some((below, at, tries, to)) = asking(h, &m, &sp.space) else { continue };
+            let Some(due) = REASK_AT.get(tries as usize) else {
+                h.set_secret(&asking_key(&m, &sp.space), &[]);
+                continue;
+            };
+            if w < at + due {
+                continue;
+            }
+            h.set_secret(&asking_key(&m, &sp.space), &bincode::serialize(&(below, at, tries + 1, to.clone())).expect("an ask encodes"));
+            identity::upkeep_trace(h, &[format!("history [{}]: not answered — asked again ({} of {})", &identity::hex(&sp.space)[..12], tries + 1, REASK_AT.len())]);
+            io.extend(sealed_asks(h, &me, &sp.space, below, &to, now_ms));
+        }
+    }
+    io
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (`sim_tests`): a node that enters by itself asks nothing — the rule before phase 2.
+    pub(crate) static NO_ASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

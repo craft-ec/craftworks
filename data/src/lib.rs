@@ -265,6 +265,19 @@ pub struct Flush {
     pub hash: [u8; 32],
     pub blocks: Vec<(Cid, Vec<u8>)>,
 }
+impl Flush {
+    /// WHERE EACH BLOCK GOES (page and node, the one placing — G2c phase 2: the node's flush knew only the sealed one,
+    /// so a PUBLIC feed due a flush — its own `pub-keyops`, 32 rows pending — refused every write): `(sealed, the
+    /// contract's params, the block's state)` — a sealed tree's at its address under the Sealed code, a public tree's in
+    /// the clear, the Block contract its id names.
+    pub fn placed(&self) -> Result<Vec<(bool, [u8; 32], &[u8])>, String> {
+        let tk = if self.sealed { Some(self.address_key.ok_or("this table's key is not held here")?) } else { None };
+        Ok(self.blocks.iter().map(|(cid, st)| match tk {
+            Some(tk) => (true, block_address(&tk, cid), st.as_slice()),
+            None => (false, *cid, st.as_slice()),
+        }).collect())
+    }
+}
 
 /// A group of a table's asset: `k` members, then their parity (none for a tree written before parity).
 #[derive(Debug, Clone, PartialEq, Eq)]

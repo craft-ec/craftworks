@@ -185,6 +185,13 @@ pub fn page_asked<H: Host>(c: &mut H) -> Vec<Io> {
     // (A page asked: it is open — `door::page_open` judges by its requests, never by its mandate alone.)
     crate::door::page_here(c);
     let mut out = page_said(c);
+    // THE PAGE ASKED THE NODE TO DECIDE (`Request::Decide`, G2c): that space's round — or the account's — run NOW, in
+    // this request, through the one door (a page open: what it reads is the page's to answer, `wanted`).
+    if let Some((member, space, why)) = identity::upkeep_take_decide(c) {
+        let now = clock_now(c);
+        let io = crate::upkeep::decide_now(c, member, space, why, now);
+        out.extend(pump(c, io));
+    }
     if let Some(member) = identity::upkeep_take_now(c) {
         let now = clock_now(c);
         let io = crate::upkeep::now(c, member, now);

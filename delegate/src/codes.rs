@@ -12,6 +12,10 @@ const IDLOG: &[u8] = include_bytes!("../../contracts/idlog.wasm");
 const BLOCK: &[u8] = include_bytes!("../../contracts/block.wasm");
 const DEVICES: &[u8] = include_bytes!("../../contracts/devices.wasm");
 
+/// THE BLOCK CODE ITSELF (a public tree's flush PUTs it — `upkeep::Code::Block`): `identity::UPKEEP_BLOCK` holds its
+/// hash only (a page hands the hash; this build carries the code).
+pub const BLOCK_CODE: &[u8] = b"identity_upkeep/block-code";
+
 /// The code `key` names (one of `identity::UPKEEP_*`'s): this build's own (a code, or — idlog, block, devices — its
 /// hash).
 pub fn get<H: Host>(_h: &H, key: &[u8]) -> Option<Vec<u8>> {
@@ -28,6 +32,7 @@ pub fn get<H: Host>(_h: &H, key: &[u8]) -> Option<Vec<u8>> {
         k if k == identity::UPKEEP_PIECE => PIECE.to_vec(),
         k if k == identity::UPKEEP_IDLOG => hash(IDLOG),
         k if k == identity::UPKEEP_BLOCK => hash(BLOCK),
+        k if k == BLOCK_CODE => BLOCK.to_vec(),
         k if k == identity::UPKEEP_DEVICES => hash(DEVICES),
         _ => return None,
     })
