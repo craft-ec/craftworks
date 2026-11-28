@@ -74,33 +74,33 @@ enum Step {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Round {
-    member: [u8; 32],
-    me: String,
-    space: [u8; 32],
+    pub(crate) member: [u8; 32],
+    pub(crate) me: String,
+    pub(crate) space: [u8; 32],
     /// The spaces still to visit after this one.
-    rest: Vec<[u8; 32]>,
-    reading: Reading,
+    pub(crate) rest: Vec<[u8; 32]>,
+    pub(crate) reading: Reading,
     step: Step,
     /// When the round last moved (the node's time, ms): one not moved for `STUCK_MS` is dropped — by TIME, never only by
     /// wake-ups (which may not come: I2).
     #[serde(default)]
-    moved_ms: u64,
+    pub(crate) moved_ms: u64,
     /// The wake-up count when the round last moved.
-    moved: u64,
+    pub(crate) moved: u64,
     /// K5: this read is by EVERY account the list ever named (a BeeKEM space: whom to add or take out are read by their
     /// cards — a newcomer is in no group yet).
     #[serde(default)]
-    by_list: bool,
+    pub(crate) by_list: bool,
     /// Key-operation files that did not read this round (not asked again until the next).
     #[serde(default)]
-    files_unread: Vec<String>,
+    pub(crate) files_unread: Vec<String>,
     /// The files this round wrote, to list in the space's `files` table (`k/<id>` rows) once its operations are written.
     #[serde(default)]
-    listing: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    pub(crate) listing: Vec<(Vec<u8>, Option<Vec<u8>>)>,
     /// The contracts this round's reading TOOK IN (its inputs): kept per space when it ends (`INPUTS`), so a change to
     /// one of them marks this space alone (FOUNDATION §3 R7 — a round runs on a change to ITS inputs).
     #[serde(default)]
-    inputs: Vec<[u8; 32]>,
+    pub(crate) inputs: Vec<[u8; 32]>,
 }
 
 pub const ROUND: &[u8] = b"identity_upkeep/round";
@@ -285,27 +285,8 @@ pub fn id_of(code_hash: &[u8; 32], params: &[u8]) -> [u8; 32] {
     contract_keys::instance(code_hash, params)
 }
 
-/// A space's READERS: the epochs held here and whose devices are read (`account::reading_dids`, the page's too: the
-/// list and the owner).
-pub(crate) fn readers<H: Host>(h: &H, member: &[u8; 32], m: &Mandate) -> (std::collections::BTreeMap<u64, [u8; 32]>, Vec<[u8; 32]>) {
-    let epochs = identity::epochs_below(h, member, m.space, u64::MAX).into_iter().collect();
-    // THE LIST (K8.1), as last read whole here (never an MLS group: K8.6).
-    // (Only accounts whose card names their member — `keys_round::known`: one never carded, or gone, is never read
-    // round after round; fx 10-18, the per-round cap.)
-    let known: Vec<String> = keys_round::known(h, member, &m.space).into_iter().map(|k| k.0).collect();
-    let mut listed: Vec<String> = roster_kept(h, member, &m.space).into_iter().filter(|d| known.contains(d)).collect();
-    // …and the accounts the writers bag NAMES that the list does not (K8.3, the page's rule — `storage.currentWriters`): a
-    // self-joiner's `join` act is in ITS OWN feed, read before the list names it; its devices confirm it (only the devices
-    // its key log and card name are read). (10-29, fz: B and C joined by a code; the node's list stayed the owner alone —
-    // their acts never read — and it never placed them, took nobody out, re-keyed nothing.)
-    for d in bag_named(h, member, &m.space) {
-        if !listed.contains(&d) {
-            listed.push(d);
-        }
-    }
-    let dids = craftworks_account::reading_dids(&listed, Some(&m.owner)).iter().filter_map(|d| craftworks_account::did_bytes(d)).collect();
-    (epochs, dids)
-}
+/// A space's READERS (`picture::readers`: the one builder of whom a space's round reads by).
+pub(crate) use crate::picture::readers;
 
 /// A space's round begun: its acts read, by its members' devices (the list's and its owner's).
 fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: Vec<[u8; 32]>) -> Vec<Io> {
@@ -377,14 +358,9 @@ pub(crate) fn governance<H: Host>(h: &mut H, r: &Round, now_ms: u64) -> Option<c
         }
         let _ = h.set_secret(&[BAG_NAMED, &r.member[..], &r.space[..]].concat(), &serde_json::to_vec(&named).unwrap_or_default());
     }
-    if whole(r, &gov).is_ok() {
-        let list: Vec<&String> = gov.roster.iter().collect();
-        // (WHO THIS READ LISTS FIRST: an asker among them is answered by this round — `history_round::listed`.)
-        let before = roster_kept(h, &r.member, &r.space);
-        let entered: Vec<String> = list.iter().filter(|d| !before.contains(**d)).map(|d| d.to_string()).collect();
-        crate::history_round::listed(h, &r.member, &r.space, &entered);
-        let _ = h.set_secret(&roster_key(&r.member, &r.space), &serde_json::to_vec(&list).unwrap_or_default());
-    }
+    // (KEPT only from a WHOLE picture of the list — `picture::keep_roster`, the one judge; WHO THIS READ LISTS FIRST
+    // handed to the history step: an asker among them is answered by this round.)
+    crate::picture::keep_roster(h, r, &gov);
     Some(gov)
 }
 /// A space's LIST as this node last read it whole (none yet: empty — its owner is read, and the list widens round by
@@ -459,6 +435,14 @@ pub(crate) fn read_got<H: Host>(h: &mut H, reading: &mut Reading, space: &[u8; 3
 pub(crate) fn named_unread<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> bool {
     h.get_secret(&[AGAIN, &member[..], &space[..]].concat()).is_some_and(|b| b == [1])
 }
+/// This space's round RUN AGAIN as it ends (`next_space`), marked too should it not end — its picture short of a reader
+/// it now names (`picture::space`).
+pub(crate) fn again<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
+    h.set_secret(&[AGAIN, &member[..], &space[..]].concat(), &[1]);
+    mark(h, vec![(*member, *space)]);
+}
+/// The wake-up a space's round last asked cards at (`member ‖ space`).
+const CARDS_AT: &[u8] = b"identity_upkeep/cards-at/";
 /// The accounts a space's writers bag NAMED at the last read that its list did not (`Reading::bag_dids`): read next round.
 const BAG_NAMED: &[u8] = b"identity_upkeep/bag-named/";
 /// A space whose round named an account it did not read: its round again as this one ends (`next_space`).
@@ -472,12 +456,6 @@ pub(crate) fn roster_key(member: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
 }
 pub(crate) fn roster_kept<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
     h.get_secret(&roster_key(member, space)).and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default()
-}
-
-/// The list read WHOLE (the guard): no feed silent, no act named and not held.
-pub(crate) fn whole(r: &Round, gov: &craftworks_gov::Gov) -> Result<(), String> {
-    let have: std::collections::BTreeSet<String> = r.reading.rows("acts").keys().chain(r.reading.rows("pub-acts").keys()).map(|k| String::from_utf8_lossy(k).into_owned()).collect();
-    craftworks_rules::guards::list_whole(&r.reading.devices_unread, &r.reading.feeds_unread, gov.missing(&have).len())
 }
 
 /// A WAKE-UP: a stuck round dropped (said why); else, none running, the next member's round begun (each in turn).
@@ -509,8 +487,18 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             Step::KeyFileWrite { .. } => "a key operation's file was never stored".into(),
             Step::ListFiles => "the space's files never answered".into(),
         };
-        followed(h, &r.member, &r.space, craftworks_rules::steps::STALLED, &format!("{}: the round stalled — {at}: dropped", hex(&r.space[..6])));
+        // A ROUND STALLED ON A READ RUNS AGAIN (G2c sim, 11-28: a read whose answer never came stalled the round; dropped,
+        // its space was marked by nothing — its inputs had not changed — so it never ran again: a kicked member never
+        // taken out, a member added never given the generation). Marked: the next pass reads it again, the door asking
+        // anew what it let go. (A round stalled on its own WRITE is not: run again while that write is still out, it
+        // decides on its feed without it and its write — past the identity's fork guard, `write::signed_with` — drops
+        // the rows the first one carried. That write's landing is a change: it begins the round itself.)
+        let on_read = matches!(r.step, Step::Acts | Step::ListFiles | Step::KeyFileRead { .. });
+        followed(h, &r.member, &r.space, craftworks_rules::steps::STALLED, &format!("{}: the round stalled — {at}: dropped{}", hex(&r.space[..6]), if on_read { ", its space marked" } else { "" }));
         keep(h, None);
+        if on_read {
+            mark(h, vec![(r.member, r.space)]);
+        }
     }
     // (Something changed, or none ever ran here: a pass. Else nothing — no sweep on the clock.)
     let ran = h.get_secret(PASS_AT).is_some_and(|b| !b.is_empty());
@@ -642,6 +630,15 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
                 // back a new member.)
                 want.sort_by_key(|d| (!first.contains(d), known.iter().find(|k| k.0 == *d).map_or(0, |k| k.3 + 1)));
                 want.truncate(keys_round::CARDS_A_ROUND);
+                // (ONE ROUND OF CARDS A WAKE-UP per space: a round run again at once — `again`, a reader it lacked — asks
+                // none; the rest are the next wake-up's — `k5_cards_a_round_are_bounded`, the duty budget.)
+                let at = [CARDS_AT, &r.member[..], &r.space[..]].concat();
+                let w_now = identity::upkeep_wakeups(h).to_le_bytes();
+                if h.get_secret(&at).is_some_and(|b| b == w_now) {
+                    want.clear();
+                } else if !want.is_empty() {
+                    h.set_secret(&at, &w_now);
+                }
                 let want: Vec<[u8; 32]> = want.iter().filter_map(|d| craftworks_account::did_bytes(d)).collect();
                 r.by_list = true;
                 if want.is_empty() {
@@ -667,6 +664,9 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
             waiting.retain(|w| *w != id);
             if !ok {
                 followed(h, &member, &r.space, craftworks_rules::steps::KEYS_REFUSED, &format!("{}: a key operation's write was refused: the next round reads again", m.name));
+                // (…and there IS a next round: its space marked — G2c sim, 11-28: a write refused because its page wrote
+                // the same feed first marked nothing, and the node never read that write, never holding its generation.)
+                mark(h, vec![(r.member, r.space)]);
                 return next_space(h, &c, r);
             }
             if !waiting.is_empty() {

@@ -197,6 +197,7 @@ pub fn page_asked<H: Host>(c: &mut H) -> Vec<Io> {
 pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     let now = clock_now(c);
     crate::door::written(c, &id);
+    crate::picture::written(c, &id, ok);
     let mut io = crate::upkeep::replied(c, Reply::Put { id, ok }, now);
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
@@ -206,6 +207,7 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
 /// An UPDATE's answer. `(what the rounds asked, what goes out)`.
 pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     let now = clock_now(c);
+    crate::picture::written(c, &id, ok);
     let mut io = crate::upkeep::replied(c, Reply::Updated { id, ok }, now);
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());

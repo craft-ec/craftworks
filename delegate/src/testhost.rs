@@ -2,7 +2,7 @@
 use craftworks_identity::Host;
 use std::collections::HashMap;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Map(pub HashMap<Vec<u8>, Vec<u8>>);
 impl Host for Map {
     fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {

@@ -205,9 +205,10 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
                 return io;
             }
             let Some(space) = identity::unhex32(&sp) else { continue };
-            let roster = crate::upkeep::roster_kept(h, &m, &space);
+            // (The list as a WHOLE picture last had it — `picture::roster`: answered against nothing else.)
+            let roster = crate::picture::roster(h, &m, &space);
             let keys = crate::upkeep::keys_round::inbox_keys_kept(h, &m, &space);
-            io.extend(answers(h, &m, &space, &|d| roster.iter().any(|x| x == d), &keys, now_ms, left));
+            io.extend(answers(h, &m, &space, &roster, &keys, now_ms, left));
         }
     }
     io
@@ -246,19 +247,27 @@ pub(crate) fn listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], entered
 /// read, past the cap) stays pending, the wake-up's history step's. Asks of askers listed before are never this
 /// round's: they stay the step's, under its one cap a wake-up (11-26).
 pub(crate) fn entered<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
-    let e = entered_kept(h, m, space);
-    if e.is_empty() {
+    // (Those a WHOLE picture listed first — `picture::entered`, the one judge's.)
+    let e = crate::picture::entered(h, m, space);
+    if e.dids().is_empty() {
         return Vec::new();
     }
-    h.set_secret(&entered_key(m, space), &bincode::serialize(&Vec::<String>::new()).expect("a list encodes"));
-    answers(h, m, space, &|d| e.iter().any(|x| x == d), inbox_keys, now_ms, ANSWERS_A_WAKEUP)
+    answers(h, m, space, &e, inbox_keys, now_ms, ANSWERS_A_WAKEUP)
+}
+/// The askers a whole read listed first, TAKEN (`picture::entered` wraps them: only a whole picture lists).
+pub(crate) fn take_entered<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
+    let e = entered_kept(h, m, space);
+    if !e.is_empty() {
+        h.set_secret(&entered_key(m, space), &bincode::serialize(&Vec::<String>::new()).expect("a list encodes"));
+    }
+    e
 }
 
 /// THE ANSWERS this member's node owes for `space`, from its keys round (`listed`: the space's list now; `inbox_keys`:
 /// each account's inbox key, from its card): each pending ask of a member now answered with every epoch held (past its
 /// bound too) — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
 /// yet, left pending (judged again each round). At most `limit` answers; past it, left pending — carried, in order.
-pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: &dyn Fn(&str) -> bool, inbox_keys: &[(String, [u8; 32])], now_ms: u64, limit: usize) -> Vec<Io> {
+pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &crate::picture::Roster, inbox_keys: &[(String, [u8; 32])], now_ms: u64, limit: usize) -> Vec<Io> {
     let sp = identity::hex(space);
     let p = pending(h, member);
     if !p.iter().any(|(s, ..)| *s == sp) {
@@ -281,14 +290,14 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], listed: 
         // (One replaced by its asker's newer ask: gone — the newest stands for it. Each inbox item is opened once, so it is
         // never kept again.)
         if (below, at) < newest(&from) {
-            if listed(&from) {
+            if roster.lists(&from) {
                 set_done(h, member, craftworks_rules::history::done_key(&ask_of(&s, &from, below, at)));
             }
             continue;
         }
         let a = ask_of(&s, &from, below, at);
         // (Not on the list now: left pending, judged again each round — never answered while it is not.)
-        if !listed(&from) {
+        if !roster.lists(&from) {
             keep.push((s, from, below, at));
             continue;
         }

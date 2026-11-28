@@ -12,14 +12,9 @@ use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
 use std::collections::HashMap;
 
-const TAIL: &[u8] = b"the tail contract's code";
-const BAG: &[u8] = b"the bag contract's code";
-const SEALED: &[u8] = b"the sealed contract's code";
-const BLOCK: &[u8] = b"the block contract's code";
-const IDLOG: &[u8] = b"the key log contract's code";
-const DEVICES: &[u8] = b"the devices contract's code";
-const PIECE: &[u8] = b"the piece contract's code";
-const SPACE: [u8; 32] = [0x5A; 32];
+/// (The tests' one network and the contracts' codes: `testnet` — the account round's and the simulation's too.)
+use crate::testnet::{id, Net, BAG, BLOCK, DEVICES, IDLOG, PIECE, SEALED, TAIL};
+pub(crate) const SPACE: [u8; 32] = [0x5A; 32];
 const SEED: [u8; 32] = [0x31; 32];
 const NOW: u64 = 1_800_000_000_000;
 
@@ -27,73 +22,17 @@ const NOW: u64 = 1_800_000_000_000;
 use crate::testhost::Map as Secrets;
 
 use craftworks_identity::hex;
-fn id(code: &[u8], params: &[u8]) -> [u8; 32] {
-    upkeep::id_of(&contract_keys::code_hash(code), params)
-}
-
-/// The network: contract id → state; a tail's params (its deltas applied by its contract); a bag merges what is put.
-#[derive(Default, Clone)]
-struct Net {
-    st: HashMap<[u8; 32], Vec<u8>>,
-    params: HashMap<[u8; 32], Vec<u8>>,
-}
-impl Net {
-    fn seed_tail(&mut self, o: &data::Open) {
-        self.params.insert(o.id_bytes(), o.params.clone());
-        self.st.insert(o.id_bytes(), o.state());
-    }
-    fn answer(&mut self, io: &Io) -> Reply {
-        use craftec_register_contract::wire::Params;
-        match io {
-            Io::Get { id, .. } => Reply::Got { id: *id, state: self.st.get(id).cloned() },
-            Io::Put { code, params, state } => {
-                let code_bytes: &[u8] = match code {
-                    Code::Tail => TAIL,
-                    Code::Bag => BAG,
-                    Code::Sealed => SEALED,
-                    Code::Piece => PIECE,
-                };
-                let id = id(code_bytes, params);
-                if *code == Code::Tail {
-                    self.params.insert(id, params.clone());
-                }
-                let st = if *code == Code::Bag {
-                    let mut items = self.st.get(&id).and_then(|s| craftworks_bag_contract::read(params, s)).unwrap_or_default();
-                    items.extend(craftworks_bag_contract::read(params, state).unwrap_or_default());
-                    craftworks_bag_contract::encode(params, &items)
-                } else {
-                    state.clone()
-                };
-                self.st.insert(id, st);
-                Reply::Put { id, ok: true }
-            }
-            Io::Update { id, delta } => {
-                let p = Params::parse(&self.params[id]).unwrap();
-                let held = self.st.get(id).and_then(|s| craftec_tail_contract::read(&self.params[id], s)).and_then(|(_, t)| t);
-                let next = craftec_tail_contract::absorb(held.clone(), delta, &p);
-                let ok = next.as_ref().map(|t| t.signed.seq) != held.as_ref().map(|t| t.signed.seq);
-                if let Some(t) = next {
-                    self.st.insert(*id, t.encode(&p.authority));
-                }
-                Reply::Updated { id: *id, ok }
-            }
-        }
-    }
-    fn bag_items(&self, address: [u8; 32]) -> Vec<Vec<u8>> {
-        self.st.get(&id(BAG, &address)).and_then(|s| craftworks_bag_contract::read(&address, s)).unwrap_or_default().iter().map(|p| craftworks_bag_contract::payload(p).to_vec()).collect()
-    }
-}
 
 /// An ACCOUNT from its words' entropy: its DID, data seed, key log, and its space member (MLS: its credential names the
 /// DID).
-struct Person {
-    entropy: [u8; 16],
-    did: [u8; 32],
-    data: [u8; 32],
-    log: craftworks_idlog_contract::Log,
-    mls_pub: [u8; 32],
+pub(crate) struct Person {
+    pub(crate) entropy: [u8; 16],
+    pub(crate) did: [u8; 32],
+    pub(crate) data: [u8; 32],
+    pub(crate) log: craftworks_idlog_contract::Log,
+    pub(crate) mls_pub: [u8; 32],
 }
-fn person(e: u8) -> Person {
+pub(crate) fn person(e: u8) -> Person {
     let entropy = [e; 16];
     let ev = craftworks_account::inception(&entropy).unwrap();
     let did = ev.id();
@@ -111,7 +50,7 @@ thread_local! {
     static PEOPLE: std::cell::RefCell<Vec<([u8; 32], [u8; 32])>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 impl Person {
-    fn id(&self) -> String {
+    pub(crate) fn id(&self) -> String {
         craftworks_account::did(&self.did)
     }
     /// Their key log and CARD on the network: the inbox key, and the devices (`nodes`) that write for them.
@@ -132,12 +71,12 @@ impl Person {
 }
 
 /// A writer's FEED of a space table, as a page writes it: sealed with the table's key and the epochs'.
-struct Feed {
-    key: SigningKey,
-    o: data::Open,
+pub(crate) struct Feed {
+    pub(crate) key: SigningKey,
+    pub(crate) o: data::Open,
 }
 impl Feed {
-    fn new(key: &SigningKey, table: &str, label: &str, epochs: &[(u64, [u8; 32])]) -> Feed {
+    pub(crate) fn new(key: &SigningKey, table: &str, label: &str, epochs: &[(u64, [u8; 32])]) -> Feed {
         let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), label);
         o.set_table_key(identity::space_table_key(&SPACE, table));
         for (e, s) in epochs {
@@ -145,7 +84,7 @@ impl Feed {
         }
         Feed { key: key.clone(), o }
     }
-    fn put(&mut self, k: &str, v: &str) {
+    pub(crate) fn put(&mut self, k: &str, v: &str) {
         let id = (self.key.verifying_key().to_bytes(), self.o.writer.seq() + 1);
         let env = craftworks_feed::envelope(id, None, Some(v.as_bytes()));
         let (seq, h) = self.o.prepare_row(k.as_bytes(), &env).unwrap();
@@ -153,7 +92,7 @@ impl Feed {
         self.o.commit(self.key.sign(&p.signed_message(false, seq, &h)).to_bytes()).unwrap();
     }
 }
-fn blinded(name: &str) -> String {
+pub(crate) fn blinded(name: &str) -> String {
     let t = table::table_name(&SPACE, name);
     identity::blind_name(&identity::space_table_key(&SPACE, &t), &t)
 }
@@ -170,7 +109,7 @@ struct World {
 }
 
 /// THE SPACE's FIRST EPOCH's secret (its pre-tree history: kept by the identity, read with no MLS code).
-const S0: [u8; 32] = [0xE0; 32];
+pub(crate) const S0: [u8; 32] = [0xE0; 32];
 /// …`inside`: the members its pre-tree history let in, one epoch each (an MLS-era space: no BeeKEM tree yet).
 fn world(acts: &[serde_json::Value], inside: &[&Person]) -> World {
     let owner = person(0x61);
@@ -294,7 +233,7 @@ use craftworks_groups as groups;
 
 impl Person {
     /// This account's BeeKEM member (one per account: from its space member seed).
-    fn bee(&self) -> groups::Account {
+    pub(crate) fn bee(&self) -> groups::Account {
         groups::Account::of(&identity::space_member_seed(&self.data))
     }
     /// Their CARD with their member on it, its rows FLUSHED into a tree (a card with many rows: what a node reads from
@@ -324,7 +263,7 @@ impl Person {
         self.publish_member_with(net, nodes, false)
     }
     /// …and, `inbox`, its INBOX key too (where a history answer to it is sealed — FOUNDATION (f)).
-    fn publish_member_with(&self, net: &mut Net, nodes: &[Vec<u8>], inbox: bool) {
+    pub(crate) fn publish_member_with(&self, net: &mut Net, nodes: &[Vec<u8>], inbox: bool) {
         net.st.insert(id(IDLOG, &self.did), self.log.encode());
         let key = SigningKey::from_bytes(&self.data);
         let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
@@ -608,7 +547,7 @@ fn the_node_answers_a_members_history_ask_once_per_ask() {
     assert_eq!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state), vec![(w.member, SPACE)], "the asks kept: their space marked");
     assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state).is_empty(), "kept once");
     let keys = vec![(c.id(), identity::inbox_public(&c.data)), (d.id(), identity::inbox_public(&d.data))];
-    let listed = |x: &str| x == c.id();
+    let listed = crate::picture::Roster::for_tests(vec![c.id()]);
     let to = identity::inbox_address(&c.did);
     let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW, crate::history_round::ANSWERS_A_WAKEUP);
     assert_eq!(io.len(), 1, "C answered, D not: {io:?}");

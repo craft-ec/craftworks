@@ -156,6 +156,10 @@ pub struct Reading {
     /// space reading that member and the node's own account round ask it once per card state, never each round.
     #[serde(default)]
     pub devices_absent: Vec<([u8; 32], [u8; 32], [u8; 32])>,
+    /// The members this read was BY (`of_members`: whose devices' feeds it asked) — `picture`: a member the list and the
+    /// cards name now that this read was not by is a reader unread.
+    #[serde(default)]
+    pub read_by: Vec<[u8; 32]>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
@@ -291,6 +295,7 @@ impl Reading {
             card_trees: Vec::new(),
             absent: Vec::new(),
             devices_absent: Vec::new(),
+            read_by: Vec::new(),
         };
         (r, vec![Io::Get { id: bag, subscribe: true }])
     }
@@ -300,6 +305,7 @@ impl Reading {
     /// `directory.devices`). Then the writers bag, as `new`.
     pub fn of_members(c: &Codes, space: [u8; 32], epochs: BTreeMap<u64, [u8; 32]>, members: &[[u8; 32]], tables: &[&str]) -> (Reading, Vec<Io>) {
         let (mut r, _) = Reading::new(c, space, epochs, Vec::new(), tables);
+        r.read_by = members.to_vec();
         let mut io = Vec::new();
         for did in members {
             let id = crate::upkeep::id_of(&c.idlog_hash, did);
@@ -767,6 +773,20 @@ impl Reading {
             }
         }
         merge(&feeds, &caps)
+    }
+
+    /// EVERY TAIL READ, by its contract id, with the seq of the state it was read at (`picture`: a tail read behind a
+    /// state this node read before makes the picture short).
+    pub fn seqs(&self, tail_code: &[u8]) -> Vec<([u8; 32], u64)> {
+        self.jobs
+            .iter()
+            .filter_map(|j| {
+                let st = j.state.as_ref()?;
+                let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
+                o.public = j.public;
+                o.absorb(st).then(|| (o.id_bytes(), o.seq()))
+            })
+            .collect()
     }
 
     /// A writer's tail of a table (`name`: short — `tables` its catalog), as read: its state (`None`: not there) and its

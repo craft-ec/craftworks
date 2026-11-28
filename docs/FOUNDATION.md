@@ -695,7 +695,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    is out of the keys once the BeeKEM tree no longer holds them (`members.holds`): the file re-key waits for that and
    for its table to seal with the newest generation; where their feeds stood is recorded while the tree (or, migrating,
    MLS) still holds them.
-   A REMOVAL IS ONE KEY CHANGE, MADE BY ITS REMOVER ON THE WHOLE TREE (11-27, page and node one rule). Two causes of a
+   A REMOVAL IS ONE KEY CHANGE, MADE BY ITS REMOVER ON THE WHOLE TREE (11-27, page and node one rule; on the node only
+   the remover's node takes the account out since G2c phase 1 — `SpacePicture::takes_out`, below). Two causes of a
    second one, both measured (k90-kick-closed on fz: 1 FAIL of 3 runs on 2cfae1b, and 1 of the 2 PASSes the same shape;
    the operations read back from the network): (1) THE PUT-OUT MEMBER WRITES NO KEY OPERATION (`Group::put_out`:
    `reconcile` does nothing, `due` is false, `members` makes no key change to write with): kicked B's page took ITSELF
@@ -998,6 +999,29 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    nobody honest seals for it. Whose a placed member is stays known when its card stops naming it (`Group::known`,
    recorded at every add offered, held ones too, and saved BESIDE the tree — the tree's own save stays what every build
    reads; the node: the members a card named before, kept): it is still judged, and taken out by its account's act.
+   ONE PICTURE, ONE DECIDER (G2c, 11-28; phase 1 built: the NODE's rounds). Every key decision of every group — a
+   space's tree and the account's: an add, a removal, a key change, resolving heads, the writing mark, a history
+   answer's roster, the re-key's members — is taken from ONE PICTURE of its inputs (`delegate::picture`: the acts, the
+   key operations, the cards, the members bound by their adds, the key logs, the devices list, the writers bag),
+   assembled once per round and carrying whether it is WHOLE and, if not, what it misses (`picture::Missing`: the list
+   read short, an account the writers bag names unread, the devices unread, a tail read BEHIND a state this node already
+   read or had its own write of taken, a tail its own write to is still out, a member the list and the cards name now
+   whose feeds the round did not read). A
+   decision takes the picture's proof of wholeness (`picture::Proof`, made only by `picture::judge`; the mark a
+   `picture::Settled`: whole and nothing waiting) and is made only in `delegate::decide`: a short picture merges and
+   holds, and decides nothing (I6) — by type, not by a check each caller remembers (a `compile_fail` doctest; no other
+   file of the delegate calls a deciding rule of `groups`). A REMOVAL IS MADE BY ITS REMOVER (`SpacePicture::takes_out`:
+   the author of the latest act putting the account out; it put out itself, or off the list: the owner, else the lowest
+   listed) — measured in the simulation (`delegate::sim_tests`, the real identity and delegate entry points over one
+   test network, a seeded scheduler delaying, dropping and staling answers, a v462 page deciding beside them): every
+   member's node took a kicked member out on its own whole picture, two at once making two removals and two key changes
+   for one kick. A round stalled on a READ, or whose write was refused, runs again (its space marked; the account round
+   begun again) — before, nothing marked it, its inputs unchanged, and a member added was never given the generation.
+   Phase 2 on: the PAGE decides none of them — it ASKS (`Decide`, in the request, so a node with no wake-ups still
+   decides while a page is open), answers the reads the node waits on (§2 "THE PAGE READS FIRST"), stores what only a
+   page can (an operation too large for a row), and SHOWS what the node said. Measured why (10-27 → 11-28): every key fix
+   of the month (16e4c01, 3a5501f, 05cfdaf, 2cfae1b, b13cd0e, 7146921, a484be4) was a page or a node deciding on a
+   picture it had gathered and judged whole itself, the other deciding beside it on its own.
    MARKED ONLY FROM A WHOLE MERGE (nothing waiting) and a list read whole: a tree stopped short, or a list read short,
    leaves the mark as it is (page and node alike). ONE RULE MOVES IT (`Group::mark`, page and node): a clean tree's
    current generation WRITES it; only a tree that judges and finds the list puts out someone it reaches — a member it

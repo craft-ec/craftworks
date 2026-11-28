@@ -10,13 +10,13 @@
 //!      putting it out); then ONE key change. No turns: several nodes doing it at once merge.
 //!   5. WRITTEN into this member's own `pub-keyops` (`write::rows`).
 
-use std::collections::BTreeMap;
 
-use craftworks_groups::{Account, Check, Group, ListCheck};
+use craftworks_groups::{Account, Group, ListCheck};
 use craftworks_identity::{self as identity, Host, Mandate};
-use sha2::Digest;
 
-use super::{followed, governance, hex, keep, next_space, whole, Io, Round, Step};
+use super::{followed, governance, hex, keep, next_space, Io, Round, Step};
+use crate::picture::{learn_inbox_keys};
+pub(crate) use crate::picture::{inbox_keys_kept, known};
 use crate::rekey_round::Held;
 use crate::file_io::{FileRead, FileWrite, Read, Wrote};
 use crate::write::{self, Next};
@@ -24,11 +24,6 @@ use craftworks_identity::unhex32;
 
 /// The most cards a round reads (the rest the next round): their decoding is the round's duty time.
 pub(crate) const CARDS_A_ROUND: usize = 8;
-/// What this node LEARNED of a space's members (`member ‖ space` → `[(DID, member id, leaf, ms read)]`): the time only
-/// orders the next reads (the longest ago first). (`KNOWN_BEFORE`: kept before with no time — read first.)
-const KNOWN: &[u8] = b"identity_upkeep/beekem-known2/";
-const KNOWN_BEFORE: &[u8] = b"identity_upkeep/beekem-known/";
-
 /// The accounts whose card is READ FIRST next round (`member ‖ space` → `[DID]`): those an operation waits on
 /// (`MergedAll::waiting_cards` — the one who added them read it). (10-29, fz: asked once before the card had its
 /// member, then held "none" ten minutes; the tree never placed them.) No time kept: a card not there is asked again the
@@ -41,79 +36,6 @@ fn set_first<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], dids: &[St
     h.set_secret(&[FIRST, &member[..], &space[..]].concat(), &bincode::serialize(dids).expect("a list encodes"));
 }
 
-/// A member learned: its DID, member id, leaf, and when its card was read.
-pub(crate) type Known = (String, [u8; 32], [u8; 32], u64);
-pub(crate) fn known<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<Known> {
-    if let Some(k) = h.get_secret(&[KNOWN, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()) {
-        return k;
-    }
-    let before: Vec<(String, [u8; 32], [u8; 32])> = h.get_secret(&[KNOWN_BEFORE, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    before.into_iter().map(|(d, id, leaf)| (d, id, leaf, 0)).collect()
-}
-/// The members their accounts REPLACED (K8.7), as learned from cards — KEPT (a card not read this round: its old member
-/// still authors its history in every fresh merge). `(DID, member id, leaf)`, grow-only.
-const SUPERSEDED: &[u8] = b"identity_keys/superseded/";
-fn learn_superseded<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[(String, [u8; 32], [u8; 32])]) -> Vec<(String, [u8; 32], [u8; 32])> {
-    let key = [SUPERSEDED, &member[..], &space[..]].concat();
-    let mut all: Vec<(String, [u8; 32], [u8; 32])> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let n = all.len();
-    for x in read {
-        if !all.iter().any(|k| k.1 == x.1) {
-            all.push(x.clone());
-        }
-    }
-    if all.len() != n {
-        h.set_secret(&key, &bincode::serialize(&all).expect("a list encodes"));
-    }
-    all
-}
-/// Each member account's DATA KEYS as its key log named them (#68: what a binding beside an add is verified against) —
-/// KEPT, grow-only (a key log not read this round still verifies a binding read now): `(DID, keys oldest first)`.
-const DATA_KEYS: &[u8] = b"identity_keys/data_keys/";
-fn learn_data_keys<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[(String, Vec<[u8; 32]>)]) -> Vec<(String, Vec<[u8; 32]>)> {
-    let key = [DATA_KEYS, &member[..], &space[..]].concat();
-    let mut all: Vec<(String, Vec<[u8; 32]>)> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let before = all.clone();
-    for (d, keys) in read {
-        match all.iter_mut().find(|(x, _)| x == d) {
-            // (A later read names every key its log ever named: the longer list, old ones kept.)
-            Some((_, kept)) => {
-                for k in keys {
-                    if !kept.contains(k) {
-                        kept.push(*k);
-                    }
-                }
-                // (The head stays last: its order is the log's.)
-                if let Some(head) = keys.last() {
-                    kept.retain(|k| k != head);
-                    kept.push(*head);
-                }
-            }
-            None => all.push((d.clone(), keys.clone())),
-        }
-    }
-    if all != before {
-        h.set_secret(&key, &bincode::serialize(&all).expect("a list encodes"));
-    }
-    all
-}
-/// Each card's member VALUE as read (`{ cred, leaf }`, by member id) — KEPT, grow-only: what this node writes beside an
-/// add it makes (#68), the card read in an earlier round.
-const VALUES: &[u8] = b"identity_keys/values/";
-fn learn_values<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[([u8; 32], Vec<u8>)]) -> Vec<([u8; 32], Vec<u8>)> {
-    let key = [VALUES, &member[..], &space[..]].concat();
-    let mut all: Vec<([u8; 32], Vec<u8>)> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let n = all.len();
-    for (id, v) in read {
-        if !all.iter().any(|(x, _)| x == id) {
-            all.push((*id, v.clone()));
-        }
-    }
-    if all.len() != n {
-        h.set_secret(&key, &bincode::serialize(&all).expect("a list encodes"));
-    }
-    all
-}
 /// The members this node has written a binding for, in its own feed (#68, `groups::bindings_owed`'s `mine`) — never
 /// written again.
 const BOUND: &[u8] = b"identity_keys/bound/";
@@ -142,53 +64,6 @@ fn owed_bindings(r: &Round, ops: &[Vec<u8>], placed: &[[u8; 32]], me: &[u8; 32],
         .filter_map(|m| values.iter().find(|(x, _)| *x == m).map(|(_, v)| (craftworks_rules::members::binding_key(&m).into_bytes(), Some(v.clone()))))
         .collect()
 }
-/// THE MEMBERS BOUND BY THEIR ADDS (#68): each `b/<member>` row of the key-operations feeds, verified against its
-/// account's data keys as kept (`account::beekem_bound`) — `(DID, member id, leaf, current)`. A row whose account's key
-/// log was never read here, or that does not verify, binds nobody.
-fn bound(r: &Round, data_keys: &[(String, Vec<[u8; 32]>)]) -> Vec<(String, [u8; 32], [u8; 32], bool)> {
-    let mut out = Vec::new();
-    for (k, row) in r.reading.rows("pub-keyops") {
-        let Some(member) = std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::binding_member) else { continue };
-        let Some(did) = craftworks_account::beekem_binding_did(&row.value) else { continue };
-        let name = craftworks_account::did(&did);
-        let Some((_, keys)) = data_keys.iter().find(|(d, _)| *d == name) else { continue };
-        if let Ok((id, leaf, current)) = craftworks_account::beekem_bound(&did, keys, &row.value) {
-            if id == member {
-                out.push((name, id, leaf, current));
-            }
-        }
-    }
-    out
-}
-fn learn<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[(String, [u8; 32], [u8; 32])], now_ms: u64) -> Vec<(String, [u8; 32], [u8; 32])> {
-    let mut all = known(h, member, space);
-    let mut earlier = earlier_members(h, member, space);
-    let n = earlier.len();
-    for (d, id, leaf) in read {
-        let m = (d.clone(), *id, *leaf, now_ms);
-        if let Some(at) = all.iter().position(|k| k.0 == *d) {
-            // (A card naming ANOTHER member now: the one it named before kept — whose it is, for every fresh merge of
-            // its history and to take it out: 10-28 review, a kicked member's card rewritten left its add waiting.)
-            if all[at].1 != *id && !earlier.iter().any(|e| e.1 == all[at].1) {
-                earlier.push((all[at].0.clone(), all[at].1, all[at].2));
-            }
-            all[at] = m;
-        } else {
-            all.push(m);
-        }
-    }
-    h.set_secret(&[KNOWN, &member[..], &space[..]].concat(), &bincode::serialize(&all).expect("a list encodes"));
-    if earlier.len() != n {
-        h.set_secret(&[EARLIER, &member[..], &space[..]].concat(), &bincode::serialize(&earlier).expect("a list encodes"));
-    }
-    all.into_iter().map(|(d, id, leaf, _)| (d, id, leaf)).collect()
-}
-/// The members a card NAMED BEFORE (`learn`): `(DID, member id, leaf)`, grow-only.
-const EARLIER: &[u8] = b"identity_keys/earlier/";
-fn earlier_members<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<(String, [u8; 32], [u8; 32])> {
-    h.get_secret(&[EARLIER, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
-}
-
 /// No act names the owner's own placement (its tree's first operation).
 
 
@@ -207,26 +82,6 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
     }
     io.extend(keys_reconcile(h, c, r, m, now_ms));
     io
-}
-/// Each account's INBOX key as its card names it (FOUNDATION (f): where the node's history answer is sealed) — KEPT, the
-/// newest read replacing what was: `(DID, key)`.
-const INBOX_KEYS: &[u8] = b"identity_keys/inbox/";
-/// The inbox keys KEPT for a space (what its rounds learned from cards).
-pub(crate) fn inbox_keys_kept<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<(String, [u8; 32])> {
-    h.get_secret(&[INBOX_KEYS, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
-}
-fn learn_inbox_keys<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], read: &[(String, [u8; 32])]) -> Vec<(String, [u8; 32])> {
-    let key = [INBOX_KEYS, &member[..], &space[..]].concat();
-    let mut all: Vec<(String, [u8; 32])> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let before = all.clone();
-    for (d, k) in read {
-        all.retain(|(x, _)| x != d);
-        all.push((d.clone(), *k));
-    }
-    if all != before {
-        h.set_secret(&key, &bincode::serialize(&all).expect("a list encodes"));
-    }
-    all
 }
 /// A SPACE's TREE as this member's keys round last merged it (`Group::save` and whose each member is), kept per space —
 /// written only when a merge took something new.
@@ -259,65 +114,16 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     // tree, verifying each signature again; the keys round's compute was most of a wake-up's 200–800 ms): the saved tree
     // (`Group::save`, the page's saved trees the same) taken, and only what it does not hold merged.
     let (mut g, saved) = tree_for(h, &r.member, &r.space, &seed);
-    // Every member LEARNED, this read's added (a card read now replaces what was kept).
-    let members = learn(h, &r.member, &r.space, &r.reading.beekem, now_ms);
-    // …and THIS NODE's OWN ACCOUNT: its member and leaf derive from its own seed — never waited on its card being read
-    // (10-29, fz: "679176a0's card not read" was the node's own account: it never saw itself placed, so it took nobody
-    // out and re-keyed nothing while every page was closed).
-    let own: Vec<(String, [u8; 32], [u8; 32])> = identity::upkeep_account(h, &r.member)
-        .map(|(did, _)| {
-            let me = Account::of(&seed);
-            (craftworks_account::did(&did), me.id.0.to_bytes(), me.leaf_key().to_bytes())
-        })
-        .into_iter()
-        .collect();
-    // …and the members their accounts REPLACED (K8.7): authors of their history, taken out with no act.
-    let superseded = learn_superseded(h, &r.member, &r.space, &r.reading.superseded);
-    // …each account's DATA KEYS and each card's member VALUE, kept (#68: a binding verified; one written beside an add).
-    let data_keys = learn_data_keys(h, &r.member, &r.space, &r.reading.data_keys);
-    let values = learn_values(h, &r.member, &r.space, &r.reading.beekem_values);
-    // OUR CHECK (`groups::ListCheck`, the page's too): each member's leaf as published — an add is taken only with it.
-    let mut list = ListCheck {
-        // (Every member a card names now, its account replaced, or a card named before: whose each is.)
-        by_member: earlier_members(h, &r.member, &r.space).iter().chain(&members).chain(&superseded).chain(&own).map(|(d, id, _)| (*id, d.clone())).collect(),
-        leaves: earlier_members(h, &r.member, &r.space).iter().chain(&members).chain(&superseded).chain(&own).map(|(_, id, leaf)| (*id, *leaf)).collect(),
-        superseded: superseded.iter().map(|(_, id, _)| *id).collect(),
-        listed: gov.roster.iter().cloned().collect(),
-        owner: m.owner.clone(),
-        acts: gov
-            .counted
-            .iter()
-            .filter_map(|a| Some((sha2::Sha256::digest(a.get("id")?.as_str()?.as_bytes()).into(), craftworks_gov::entry_move(a)?)))
-            .collect(),
-        // (An account the writers bag names unread: its acts are a missing input — what names one waits, `named_unread`.)
-        short: crate::upkeep::named_unread(h, &r.member, &r.space),
-        ..ListCheck::default()
+    // THE PICTURE (`picture::space`, G2c — the one builder of the space's key inputs, and the one judge of whether they
+    // are whole): our check (`groups::ListCheck`, the page's too: each member's leaf as published — an add is taken only
+    // with it), the members learned from cards, this node's own account, the members their accounts replaced, the
+    // members bound by their adds (#68), the operations (one large stored as a file: read first), whom the list lets in
+    // and puts out.
+    let pic = match crate::picture::space(h, &c.tail, &r, m, &gov, &seed, now_ms) {
+        Ok(p) => p,
+        Err(to_read) => return read_file(h, c, r, m, to_read),
     };
-    // …and the members BOUND BY THEIR ADDS (#68): taken only where no card names them (`ListCheck::bind`, the page's too).
-    for (d, id, leaf, current) in bound(&r, &data_keys) {
-        list.bind(&d, id, leaf, current);
-    }
-    // 1–2. THE OPERATIONS merged through our check, in any order (one ahead of its predecessors offered again).
-    // (`members::keyop_row`, the page's too: one in its row, or a large one stored as a FILE — read once by
-    // `file_io::FileRead`, then kept here by its key.)
-    use craftworks_rules::members::{keyop_row, KeyopRow};
-    let mut ops: Vec<Vec<u8>> = Vec::new();
-    let mut to_read: Vec<(String, String)> = Vec::new();
-    for (k, row) in r.reading.rows("pub-keyops") {
-        let (Ok(k), Ok(v)) = (std::str::from_utf8(&k), std::str::from_utf8(&row.value)) else { continue };
-        match keyop_row(v) {
-            Some(KeyopRow::Op(o)) => ops.push(o),
-            Some(KeyopRow::File(f)) => match h.get_secret(&file_op_key(k)).filter(|o| !o.is_empty()) {
-                Some(o) => ops.push(o),
-                None if !r.files_unread.iter().any(|x| x == k) => to_read.push((k.to_string(), f.to_string())),
-                None => {}
-            },
-            None => {}
-        }
-    }
-    if !to_read.is_empty() {
-        return read_file(h, c, r, m, to_read);
-    }
+    let (list, members, ops) = (&pic.list, &pic.members, &pic.ops);
     // (A measuring build names each operation read, by hash and issuer — 11-04: an add waited on "2 predecessor(s) on
     // no feed read here", and only this node's tree knew whose they were.)
     #[cfg(feature = "spend")]
@@ -326,14 +132,14 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
         identity::hex(&r.space[..6]),
         ops.iter().filter_map(|o| craftworks_groups::op_info(o)).map(|(hash, kind, preds, by)| format!("{}:{kind} by {} on [{}]", identity::hex(&hash[..4]), identity::hex(&by[..4]), preds.iter().map(|p| identity::hex(&p[..4])).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("; ")
     )]);
-    // (`Group::merge_all`: the one loop, the page's too.)
-    let mut merged = g.merge_all(&ops, &list);
+    // 1–2. THE OPERATIONS merged through our check, in any order (`Group::merge_all`: the one loop, the page's too).
+    let mut merged = g.merge_all(ops, list);
     // (The saved tree HOLDS what the read does not — its position is not the network's (a fork, a reorder): merged again
     // afresh, and said — from the read AND what it holds that our check admits (`Group::rebuilt`, the page's too: its
     // own key change, not read back yet, is never dropped).)
-    if saved && !g.unpublished(&ops, &list).is_empty() {
+    if saved && !g.unpublished(ops, list).is_empty() {
         identity::upkeep_trace(h, &[format!("keys [{}]: the saved tree holds operations the read does not — merged again afresh, those held too", identity::hex(&r.space[..6]))]);
-        (g, merged) = g.rebuilt(&r.space, &ops, &[], &list);
+        (g, merged) = g.rebuilt(&r.space, ops, &[], list);
         keep_tree(h, &r.member, &r.space, &g);
     } else if merged.fresh > 0 || !saved {
         keep_tree(h, &r.member, &r.space, &g);
@@ -341,59 +147,48 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     // (Each add waiting on a card: that account's card read next round — by the act the add names.)
     let card_now: Vec<String> = merged.waiting_cards.iter().filter_map(|a| list.acts.get(a)).filter(|(inn, _)| *inn).map(|(_, d)| d.clone()).collect();
     set_first(h, &r.member, &r.space, &card_now);
-    // A SHORT LIST still MERGES what our check takes (K4 fix, the page's too): an operation taken on a short read is taken
-    // on the whole one too; one it does not take waits for the whole list (DEFERRED, never refused). Its generations
-    // kept; nothing reconciled — judged against a list read short, the adds of every account it missed would be
-    // refused (R4). (Merging nothing deadlocked a member one generation behind: the acts sealed with the generation it
-    // lacked, its list never read whole.)
-    // (…and SHORT TOO while this round's writers bag names an account it did not read — `upkeep::named_unread`: its
-    // acts unread, an add naming one is a missing input, never a fact; the round that reads it runs at once. 11-27,
-    // k90-kick-closed on fz: the round that first named C took B out on a tree without A's add of C — refused "no act
-    // allowing it", C's join act in C's own feed, unread — so its removal sat beside that add, and the round run again
-    // for C, merging it, found two heads and made a SECOND key change; on fz in 1 of 3 runs, and 1 of the 2 passes too.)
-    let short = whole(&r, &gov).err().or_else(|| crate::upkeep::named_unread(h, &r.member, &r.space).then(|| "the writers bag names an account this round did not read (its acts unread): the round that reads it runs now".to_string()));
-    if let Some(why) = short {
-        crate::account_round::keep_generations(h, &r.member, Some(r.space), &mut g, None::<&ListCheck>);
-        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_SHORT, &format!("{}: {why} — what the check takes merged, {} deferred; nothing reconciled this round{}", m.name, merged.refused.len(), if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) }));
-        return next_space(h, c, r);
-    }
+    // A SHORT PICTURE still MERGES what our check takes (K4 fix, the page's too): an operation taken on a short read is
+    // taken on the whole one too; one it does not take waits for the whole list (DEFERRED, never refused). Its generations
+    // kept; nothing reconciled — judged against a list read short, the adds of every account it missed would be refused
+    // (R4). (Merging nothing deadlocked a member one generation behind: the acts sealed with the generation it lacked,
+    // its list never read whole.) SHORT TOO while this round's writers bag names an account it did not read
+    // (`Missing::AccountNamedUnread`: its acts unread, an add naming one is a missing input, never a fact; the round that
+    // reads it runs at once — 11-27, k90-kick-closed on fz: the round that first named C took B out on a tree without A's
+    // add of C, refused "no act allowing it", and the round run again for C found two heads and made a SECOND key change).
+    // No proof, no decision (`decide`).
+    let proof = match pic.whole() {
+        crate::picture::Whole::Whole(p) => p,
+        crate::picture::Whole::Short(missing) => {
+            crate::decide::keep_generations::<_, ListCheck>(h, &r.member, Some(r.space), &mut g, None);
+            followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_SHORT, &format!("{}: {} — what the check takes merged, {} deferred; nothing reconciled this round{}", m.name, crate::picture::said(&missing), merged.refused.len(), if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) }));
+            return next_space(h, c, r);
+        }
+    };
     let (refused, waiting) = (merged.refused.len(), merged.waiting);
     let why: Vec<String> = merged.refused.iter().take(2).map(|w| w.chars().take(80).collect()).collect();
-    // 3. THE GENERATIONS: the space's epochs on this node.
-    crate::account_round::keep_generations(h, &r.member, Some(r.space), &mut g, (merged.waiting == 0).then_some(&list));
+    // 3. THE GENERATIONS: the space's epochs on this node (the mark moved only from a SETTLED picture: nothing waiting).
+    let settled = crate::picture::settled(proof, &merged);
+    crate::decide::keep_generations(h, &r.member, Some(r.space), &mut g, settled.map(|s| (list, s)));
     let placed = g.members();
-    // 4. RECONCILE (the list read whole: checked before the merge).
+    // 4. RECONCILE (the picture whole: its proof).
     if !g.placed() {
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_NOT_PLACED, &format!("{}: this account is not in the tree yet ({} waiting: {}; {refused} refused: {}; {} card(s) name a member, {} operation row(s){})", m.name, waiting, merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / "), why.join(" / "), members.len(), r.reading.rows("pub-keyops").len(), if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) }));
         return next_space(h, c, r);
     }
-    // THE ONE PLAN (`Group::reconcile`, the page's too): the listed placed, the put-out taken out by their act.
-    // (Each account's LATEST act letting it in / putting it out: what an add or a removal names.)
-    let acts = |inn: bool| -> BTreeMap<String, [u8; 32]> {
-        gov.counted
-            .iter()
-            .filter_map(|a| match craftworks_gov::entry_move(a)? {
-                (i, did) if i == inn => Some((did, <[u8; 32]>::from(sha2::Sha256::digest(a.get("id")?.as_str()?.as_bytes())))),
-                _ => None,
-            })
-            .collect()
-    };
-    let (ins, outs) = (acts(true), acts(false));
-    // THIS NODE's ACCOUNT PUT OUT (`Group::put_out`, the page's too): it writes no key operation — its remover's
+    // THIS NODE's ACCOUNT PUT OUT (`decide::put_out`, the page's too): it writes no key operation — its remover's
     // reconcile takes it out with the one key change. (Its own card read or not: its account is `own`.)
-    let mine: Vec<(String, [u8; 32], [u8; 32])> = own.iter().chain(&members).cloned().collect();
-    if g.put_out(&mine, &|d| list.listed(d), &outs) {
+    if crate::decide::put_out(&g, &pic, proof) {
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: this account is put out of the space: it writes no key operation (its remover takes it out)", m.name));
         return next_space(h, c, r);
     }
     // THE BINDINGS THIS NODE OWES (#68): each member its tree places by an add it merged — none visible, or one that
     // entered by itself — bound in ITS feed too, once (`groups::bindings_owed`, the page's too).
     let my_id: [u8; 32] = Account::of(&seed).id.0.to_bytes();
-    let owed = owed_bindings(&r, &ops, &placed, &my_id, &bound_mine(h, &r.member, &r.space), &values);
+    let owed = owed_bindings(&r, ops, &placed, &my_id, &bound_mine(h, &r.member, &r.space), &pic.values);
     // (The REPLACED members still placed: taken out with the reconcile — K8.7.)
-    let retiring: Vec<[u8; 32]> = superseded.iter().map(|(_, id, _)| *id).filter(|id| placed.contains(id)).collect();
-    // (`Group::due`: reconcile's own conditions, the page's too.)
-    if retiring.is_empty() && !g.due(&members, &|d| list.listed(d), &outs) {
+    let retiring: Vec<[u8; 32]> = pic.superseded.iter().map(|(_, id, _)| *id).filter(|id| placed.contains(id)).collect();
+    // (`decide::due`: reconcile's own conditions, the page's too.)
+    if retiring.is_empty() && !crate::decide::due(&mut g, &pic, proof) {
         let waits_said = if merged.waits.is_empty() { String::new() } else { format!(": {}", merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / ")) };
         let cards_said = if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) };
         // (WHOM it reads by — the list, the members learned with their ids, this read's cards: where a card is lost, said.)
@@ -419,9 +214,9 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: the tree is not the list — no randomness yet (a page stirs the pool)", m.name));
         return next_space(h, c, r);
     };
-    let done = g.reconcile(&members, &|d| list.listed(d), &ins, &outs, rand);
+    let done = crate::decide::reconcile(&mut g, &pic, proof, rand);
     let mut ops = done.ops;
-    let retired = match g.retire_superseded(&retiring, blake3::derive_key("craftworks 2026-10-27 node retire", &rand)) {
+    let retired = match crate::decide::retire(&mut g, proof, &retiring, blake3::derive_key("craftworks 2026-10-27 node retire", &rand)) {
         Ok(o) => o,
         Err(why) => {
             followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: a replaced member not taken out — {why}", m.name));
@@ -436,7 +231,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: the key change has an operation too large for a row: a page stores it (a contract made here stays on this node)", m.name));
         return next_space(h, c, r);
     }
-    crate::account_round::keep_generations(h, &r.member, Some(r.space), &mut g, (merged.waiting == 0).then_some(&list));
+    crate::decide::keep_generations(h, &r.member, Some(r.space), &mut g, settled.map(|s| (list, s)));
     // Each operation in its row; a large one stored as a FILE first, its row naming it (`members::keyop_*`, the page's
     // too).
     let mut rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
@@ -456,7 +251,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now_ms: u
     for did in &done.added {
         for (_, id, _) in members.iter().filter(|(d, _, _)| d == did) {
             let key = craftworks_rules::members::binding_key(id).into_bytes();
-            if let Some((_, v)) = values.iter().find(|(x, _)| x == id).filter(|_| !have.contains(&key)) {
+            if let Some((_, v)) = pic.values.iter().find(|(x, _)| x == id).filter(|_| !have.contains(&key)) {
                 rows.push((key, Some(v.clone())));
             }
         }
@@ -498,7 +293,7 @@ thread_local! {
 }
 
 /// A key operation read from its file, kept here by its key (its bytes never change: content-addressed).
-fn file_op_key(key: &str) -> Vec<u8> {
+pub(crate) fn file_op_key(key: &str) -> Vec<u8> {
     [b"identity_upkeep/keyop-file/".as_slice(), key.as_bytes()].concat()
 }
 /// A large operation this round made, held until its file is stored.
@@ -653,11 +448,14 @@ pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, tab
     let nonce: [u8; 12] = identity::upkeep_random(h).map(|b| b[..12].try_into().expect("12")).unwrap_or([0; 12]);
     match write::rows(h, &r.member, &c.codes(), &mut r.reading, table, &rows, nonce, blocks_put, crate::upkeep::creates()) {
         Ok(Next::Done(sent)) => {
+            // (Each write OUT until answered — `picture::sent`: no picture of that tail decides meanwhile.)
+            crate::picture::sent(h, &r.member, &r.reading, &c.tail, &sent.confirm);
             r.step = Step::Keys { table: table.into(), rows: Vec::new(), waiting: sent.confirm, blocks: false };
             keep(h, Some(&r));
             sent.io
         }
         Ok(Next::More(sent)) => {
+            crate::picture::sent(h, &r.member, &r.reading, &c.tail, &sent.confirm);
             r.step = Step::Keys { table: table.into(), rows, waiting: sent.confirm, blocks: sent.blocks };
             keep(h, Some(&r));
             sent.io
@@ -666,25 +464,5 @@ pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, tab
             followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WRITE, &format!("{}: the key operations were not written — {why}", m.name));
             next_space(h, c, r)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A CARD NAMING ANOTHER MEMBER NOW (a kicked member's card rewritten — 10-28 review): the one it named before KEPT,
-    /// whose it is, for every fresh merge of its history and to take it out. CONTROL: the same member named again keeps
-    /// nothing apart.
-    #[test]
-    fn a_member_a_card_named_before_is_kept() {
-        let mut h = crate::testhost::Map::default();
-        let (me, space) = ([1u8; 32], [2u8; 32]);
-        learn(&mut h, &me, &space, &[("did:b".into(), [0xB1; 32], [0x11; 32])], 1);
-        learn(&mut h, &me, &space, &[("did:b".into(), [0xB1; 32], [0x11; 32])], 2);
-        assert!(earlier_members(&h, &me, &space).is_empty(), "control: the same member — nothing kept apart");
-        let now = learn(&mut h, &me, &space, &[("did:b".into(), [0xB2; 32], [0x12; 32])], 3);
-        assert_eq!(now, vec![("did:b".to_string(), [0xB2; 32], [0x12; 32])], "the card's member now");
-        assert_eq!(earlier_members(&h, &me, &space), vec![("did:b".to_string(), [0xB1; 32], [0x11; 32])], "the one it named before, kept");
     }
 }

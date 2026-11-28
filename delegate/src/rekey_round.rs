@@ -285,11 +285,12 @@ impl Held {
     }
 }
 
-/// A space's MEMBERS (DIDs): its LIST as the follower last read it whole (`upkeep::roster_kept` — K8.1, the list is who
+/// A space's MEMBERS (DIDs): its LIST as the follower last read it whole (`picture::roster`, kept only from a whole
+/// picture — K8.1, the list is who
 /// is in a space) and its owner; and the epoch secrets the member holds. (Never the MLS group: a space made since K8.3
 /// has none — 10-27, every such space read UNLOADABLE here and its files were never re-keyed with the pages closed.)
 pub(crate) fn space_of<H: Host>(h: &H, member: &[u8; 32], m: &identity::Mandate) -> (Vec<String>, std::collections::BTreeMap<u64, [u8; 32]>) {
-    let mut roster = crate::upkeep::roster_kept(h, member, &m.space);
+    let mut roster = crate::picture::roster(h, member, &m.space).dids().to_vec();
     if !m.owner.is_empty() && !roster.contains(&m.owner) {
         roster.push(m.owner.clone());
     }

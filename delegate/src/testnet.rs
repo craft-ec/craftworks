@@ -1,0 +1,85 @@
+//! THE TESTS' ONE NETWORK (G2c: the follower's, the account round's and the simulation's — before, each test file had its
+//! own copy): contract id → state, a tail's params (its deltas applied by its own contract, as a host does), a bag that
+//! merges what is put; and every state each contract HAD, in order (`history`: what a late or stale answer returns).
+
+use crate::upkeep::{Code, Io, Reply};
+use std::collections::HashMap;
+
+pub const TAIL: &[u8] = b"the tail contract's code";
+pub const BAG: &[u8] = b"the bag contract's code";
+pub const SEALED: &[u8] = b"the sealed contract's code";
+pub const BLOCK: &[u8] = b"the block contract's code";
+pub const IDLOG: &[u8] = b"the key log contract's code";
+pub const DEVICES: &[u8] = b"the devices contract's code";
+pub const PIECE: &[u8] = b"the piece contract's code";
+
+/// A contract's id from its code and params.
+pub fn id(code: &[u8], params: &[u8]) -> [u8; 32] {
+    crate::upkeep::id_of(&contract_keys::code_hash(code), params)
+}
+
+#[derive(Default, Clone)]
+pub struct Net {
+    pub st: HashMap<[u8; 32], Vec<u8>>,
+    pub params: HashMap<[u8; 32], Vec<u8>>,
+    /// Every state each contract had, oldest first (the current one last) — kept only once `keep_history` is on.
+    pub history: HashMap<[u8; 32], Vec<Vec<u8>>>,
+    pub keep_history: bool,
+}
+impl Net {
+    /// A tail as a page made it: its params and its state.
+    pub fn seed_tail(&mut self, o: &craftworks_data::Open) {
+        self.params.insert(o.id_bytes(), o.params.clone());
+        self.set(o.id_bytes(), o.state());
+    }
+    /// A contract's state set (and kept in its history).
+    pub fn set(&mut self, id: [u8; 32], state: Vec<u8>) {
+        if self.keep_history {
+            let h = self.history.entry(id).or_default();
+            if h.last() != Some(&state) {
+                h.push(state.clone());
+            }
+        }
+        self.st.insert(id, state);
+    }
+    pub fn answer(&mut self, io: &Io) -> Reply {
+        use craftec_register_contract::wire::Params;
+        match io {
+            Io::Get { id, .. } => Reply::Got { id: *id, state: self.st.get(id).cloned() },
+            Io::Put { code, params, state } => {
+                let code_bytes: &[u8] = match code {
+                    Code::Tail => TAIL,
+                    Code::Bag => BAG,
+                    Code::Sealed => SEALED,
+                    Code::Piece => PIECE,
+                };
+                let id = id(code_bytes, params);
+                if *code == Code::Tail {
+                    self.params.insert(id, params.clone());
+                }
+                let st = if *code == Code::Bag {
+                    let mut items = self.st.get(&id).and_then(|s| craftworks_bag_contract::read(params, s)).unwrap_or_default();
+                    items.extend(craftworks_bag_contract::read(params, state).unwrap_or_default());
+                    craftworks_bag_contract::encode(params, &items)
+                } else {
+                    state.clone()
+                };
+                self.set(id, st);
+                Reply::Put { id, ok: true }
+            }
+            Io::Update { id, delta } => {
+                let p = Params::parse(&self.params[id]).unwrap();
+                let held = self.st.get(id).and_then(|s| craftec_tail_contract::read(&self.params[id], s)).and_then(|(_, t)| t);
+                let next = craftec_tail_contract::absorb(held.clone(), delta, &p);
+                let ok = next.as_ref().map(|t| t.signed.seq) != held.as_ref().map(|t| t.signed.seq);
+                if let Some(t) = next {
+                    self.set(*id, t.encode(&p.authority));
+                }
+                Reply::Updated { id: *id, ok }
+            }
+        }
+    }
+    pub fn bag_items(&self, address: [u8; 32]) -> Vec<Vec<u8>> {
+        self.st.get(&id(BAG, &address)).and_then(|s| craftworks_bag_contract::read(&address, s)).unwrap_or_default().iter().map(|p| craftworks_bag_contract::payload(p).to_vec()).collect()
+    }
+}

@@ -3,29 +3,19 @@
 //! network. The node, A's page away, adds B (one key change), escrows the generations, keeps them as the account's.
 
 use super::account_round;
-use super::upkeep::{self, Code, Io, Reply};
+use super::upkeep::Io;
 use craftworks_data as data;
 use craftworks_groups::{Account as Member, Group};
 use craftworks_identity::{self as identity, hex, Host, Request};
 use ed25519_dalek::{Signer, SigningKey};
-use std::collections::HashMap;
 
-const TAIL: &[u8] = b"the tail contract's code";
-const BAG: &[u8] = b"the bag contract's code";
-const SEALED: &[u8] = b"the sealed contract's code";
-const BLOCK: &[u8] = b"the block contract's code";
-const IDLOG: &[u8] = b"the key log contract's code";
-const DEVICES: &[u8] = b"the devices contract's code";
-const PIECE: &[u8] = b"the piece contract's code";
+/// (The contracts' codes and a contract's id: `testnet`, the tests' one network.)
+use crate::testnet::{id, BAG, BLOCK, DEVICES, IDLOG, PIECE, SEALED, TAIL};
 const SEED: [u8; 32] = [0x31; 32];
 /// The account's MLS epochs this node's identity keeps (K8.6: frozen — no MLS code reads or moves them).
 const MLS_EARLIER: (u64, [u8; 32]) = (2, [0x2E; 32]);
 const MLS_LAST: (u64, [u8; 32]) = (3, [0x3E; 32]);
 use crate::testhost::Map as Secrets;
-
-fn id(code: &[u8], params: &[u8]) -> [u8; 32] {
-    upkeep::id_of(&contract_keys::code_hash(code), params)
-}
 
 /// A SAVED MLS STATE as a device from before the tree kept it (`CWMS`, then length-prefixed: the signer's secret, its
 /// public key, the credential, the group's store — empty here: nothing reads it since K8.6 6c), then not removed.
@@ -39,54 +29,22 @@ fn saved_mls_state(seed: &[u8; 32], public: &[u8; 32], cred: &[u8]) -> Vec<u8> {
     b
 }
 
-#[derive(Default)]
-struct Net {
-    st: HashMap<[u8; 32], Vec<u8>>,
-    params: HashMap<[u8; 32], Vec<u8>>,
-}
-impl Net {
-    fn answer(&mut self, io: &Io) -> Reply {
-        use craftec_register_contract::wire::Params;
-        match io {
-            Io::Get { id, .. } => Reply::Got { id: *id, state: self.st.get(id).cloned() },
-            Io::Put { code, params, state } => {
-                let c: &[u8] = match code {
-                    Code::Tail => TAIL,
-                    Code::Bag => BAG,
-                    Code::Sealed => SEALED,
-                    Code::Piece => PIECE,
-                };
-                let i = id(c, params);
-                self.st.insert(i, state.clone());
-                Reply::Put { id: i, ok: true }
-            }
-            Io::Update { id, delta } => {
-                let p = Params::parse(&self.params[id]).unwrap();
-                let held = self.st.get(id).and_then(|s| craftec_tail_contract::read(&self.params[id], s)).and_then(|(_, t)| t);
-                let next = craftec_tail_contract::absorb(held.clone(), delta, &p);
-                let ok = next.as_ref().map(|t| t.signed.seq) != held.as_ref().map(|t| t.signed.seq);
-                if let Some(t) = next {
-                    self.st.insert(*id, t.encode(&p.authority));
-                }
-                Reply::Updated { id: *id, ok }
-            }
-        }
-    }
-}
+/// (The tests' one network: `testnet`, the follower's and the simulation's too.)
+use crate::testnet::Net;
 
-struct World {
-    h: Secrets,
-    member: [u8; 32],
-    net: Net,
-    did: [u8; 32],
-    data: [u8; 32],
-    a: Member,
-    b: Member,
-    root: Vec<u8>,
+pub(crate) struct World {
+    pub(crate) h: Secrets,
+    pub(crate) member: [u8; 32],
+    pub(crate) net: Net,
+    pub(crate) did: [u8; 32],
+    pub(crate) data: [u8; 32],
+    pub(crate) a: Member,
+    pub(crate) b: Member,
+    pub(crate) root: Vec<u8>,
 }
 
 /// The channel as a page reads it: its rows (key → value).
-fn channel_rows(w: &World) -> std::collections::BTreeMap<String, String> {
+pub(crate) fn channel_rows(w: &World) -> std::collections::BTreeMap<String, String> {
     let data_pub = SigningKey::from_bytes(&w.data).verifying_key().to_bytes();
     let name = account_round::channel_name(&w.did);
     let mut o = data::Open::new(TAIL, &data_pub, &name);
@@ -96,7 +54,7 @@ fn channel_rows(w: &World) -> std::collections::BTreeMap<String, String> {
     rows.into_iter().map(|(k, v)| (String::from_utf8(k).unwrap(), String::from_utf8(v).unwrap())).collect()
 }
 
-fn world(b_current: bool) -> World {
+pub(crate) fn world(b_current: bool) -> World {
     let entropy = [0x77u8; 16];
     let ev = craftworks_account::inception(&entropy).unwrap();
     let did = ev.id();
@@ -174,7 +132,7 @@ fn put_card(net: &mut Net, data_seed: &[u8; 32], rows: &[(&str, String)]) -> [u8
     net.st.insert(o.id_bytes(), o.state());
     o.id_bytes()
 }
-fn devices_id(w: &World) -> [u8; 32] {
+pub(crate) fn devices_id(w: &World) -> [u8; 32] {
     id(DEVICES, &craftworks_devices_contract::params(&w.did, &contract_keys::code_hash(IDLOG)))
 }
 fn asked(sent: &[Io], x: &[u8; 32]) -> usize {
@@ -229,6 +187,10 @@ fn run(w: &mut World) -> Vec<Io> {
     let mut todo = account_round::start(&mut w.h, w.member);
     while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
         let reply = w.net.answer(&io);
+        // (A write's answer, as the node hands it: `node::put` / `updated` → `picture::written`.)
+        if let super::upkeep::Reply::Put { id, ok } | super::upkeep::Reply::Updated { id, ok } = &reply {
+            crate::picture::written(&mut w.h, id, *ok);
+        }
         sent.push(io);
         todo.extend(account_round::replied(&mut w.h, &reply));
     }
@@ -340,7 +302,10 @@ fn channel_with_no_operation(w: &mut World) {
     o.set_table_key(identity::table_key(&w.data, &name, 0));
     let (l, s) = w.a.signed_leaf();
     let rows = vec![(format!("d/{}", hex(&w.a.id.0.to_bytes())).into_bytes(), serde_json::json!({ "leaf": hex(&l), "sig": hex(&s) }).to_string().into_bytes())];
-    let (seq, hh) = o.prepare_rows(&rows).unwrap();
+    // (At a step past every one the node read — a channel emptied, not a stale copy of it: `picture` judges a state
+    // behind one read before short, and decides nothing on it.)
+    let _ = o.prepare_rows(&rows).unwrap();
+    let (seq, hh) = o.skip_to(9).unwrap();
     let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
     o.commit(data_key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
     w.net.st.insert(o.id_bytes(), o.state());
@@ -361,7 +326,7 @@ fn an_empty_read_of_the_accounts_channel_leaves_the_writing_mark() {
     run(&mut w);
     assert_eq!(identity::account_writing_epoch(&w.h, &w.member), marked, "an empty read: the mark left as it was");
     let trace = identity::upkeep_trace_lines(&w.h);
-    assert!(trace.iter().any(|l| l.contains("0 operation(s)") && l.contains(" seq 1,")), "the trace names the channel's seq: {:?}", trace.iter().rev().take(6).collect::<Vec<_>>());
+    assert!(trace.iter().any(|l| l.contains("0 operation(s)") && l.contains(" seq 10,")), "the trace names the channel's seq: {:?}", trace.iter().rev().take(6).collect::<Vec<_>>());
     assert!(trace.iter().any(|l| l.contains("mark left [account]")), "and why the mark was left");
     // CONTROL: this device put out (the list names B alone).
     let mut c = world(true);
@@ -507,4 +472,32 @@ fn a_round_read_unfollowed_begins_again_once_followed() {
     assert!(!again.is_empty() && again.iter().all(|s| *s), "followed since its round read: begun again, its reads subscribed: {again:?}");
     w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
     assert!(account_round::woke(&mut w.h).is_empty(), "served followed, nothing changed: nothing begun");
+}
+
+/// A PICTURE BEHIND WHAT THIS NODE SAW IS SHORT (G2c, `picture`): the account's channel read at an EARLIER state than
+/// one this node already read or wrote (a stale copy, a late answer) rebuilds a tree that does not place the device the
+/// node added since — judged whole, the round ADDED IT AGAIN (a second add and key change, written over a channel that
+/// moved on: a generation only this node holds) and MOVED THE WRITING MARK to it. Read behind, it decides nothing: the
+/// mark stays, nothing is written. CONTROL: the same read at the newest state — in step, nothing written, the mark kept.
+#[test]
+fn an_account_round_reading_its_channel_behind_what_it_saw_decides_nothing() {
+    let mut w = world(true);
+    let name = account_round::channel_name(&w.did);
+    let data_pub = SigningKey::from_bytes(&w.data).verifying_key().to_bytes();
+    let ch = data::Open::new(TAIL, &data_pub, &name).id_bytes();
+    let before = w.net.st[&ch].clone();
+    let sent = run(&mut w);
+    let writes = |s: &[Io]| s.iter().filter(|x| matches!(x, Io::Update { .. } | Io::Put { .. })).count();
+    assert_eq!(writes(&sent), 1, "B added: one channel step");
+    let marked = identity::account_writing_epoch(&w.h, &w.member);
+    assert!(marked.is_some(), "a whole tree: marked");
+    // CONTROL: the newest state read again — in step.
+    let again = run(&mut w);
+    assert_eq!(writes(&again), 0, "control: in step, nothing written");
+    assert_eq!(identity::account_writing_epoch(&w.h, &w.member), marked, "control: the mark kept");
+    // THE STALE READ: the channel as it stood before B's add (a copy behind the node's own write).
+    w.net.st.insert(ch, before);
+    let stale = run(&mut w);
+    assert_eq!(writes(&stale), 0, "a read behind: B is not added a second time ({} write(s))", writes(&stale));
+    assert_eq!(identity::account_writing_epoch(&w.h, &w.member), marked, "a read behind: the mark left as it was");
 }

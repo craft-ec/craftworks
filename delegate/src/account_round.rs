@@ -25,51 +25,15 @@ use crate::rekey_round::Held;
 use crate::upkeep::{id_of, Io, Reply};
 
 pub const ROUND: &[u8] = b"identity_account_tree/round/";
-/// THE GENERATIONS ON THIS NODE (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS", the page's
-/// `keepGenerations` too): every one reached HELD for reading; the one WRITTEN with a clean tree's current one only
-/// (`Group::writable` with our `check`; none: the writing mark stays).
-pub(crate) fn keep_generations<H: Host>(h: &mut H, member: &[u8; 32], space: Option<[u8; 32]>, g: &mut Group, check: Option<&impl craftworks_groups::Check>) {
-    for (n, k) in g.generations() {
-        identity::hold_epoch(h, member, space, n, &k);
-    }
-    // (Judged with a check — given only for a tree its merge left WHOLE, nothing waiting: a tree stopped short of
-    // operations is never marked from, 10-28 review — a clean tree's current generation; or, not clean, the mark
-    // CLEARED: nothing written with a generation one put out holds.)
-    // (ONE RULE, `Group::mark`: only a tree that judges and finds one the list puts out CLEARS it; a tree that does not
-    // place this device while the list lists it — an empty or short read — judges nothing and LEAVES it. 11-28: an empty
-    // read of the account's channel cleared the mark a fresh page had just set, and its first space save was refused.)
-    if let Some(c) = check {
-        let w = match g.mark(c) {
-            craftworks_groups::Mark::Write(n, k) => Some((n, k)),
-            craftworks_groups::Mark::Leave(why) => {
-                let at = space.map(|sp| sp[..6].iter().map(|b| format!("{b:02x}")).collect::<String>()).unwrap_or_else(|| "account".into());
-                identity::upkeep_trace(h, &[format!("mark left [{at}]: {why}")]);
-                return;
-            }
-            craftworks_groups::Mark::Clear(why) => {
-                if let Some(sp) = space {
-                    identity::upkeep_trace(h, &[format!("not marked clean [{}]: {why}", sp[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
-                }
-                None
-            }
-        };
-        identity::write_epoch(h, member, space, w.map(|(n, _)| n));
-        // (A space's: WHICH ACCOUNTS the clean tree placed at that mark — the re-key's gate, `clean_at`.)
-        if let (Some(sp), Some((n, _))) = (space, w) {
-            let placed: Vec<String> = g.members().iter().filter_map(|m| c.account_of(m).or_else(|| g.whose(m).map(str::to_string))).collect();
-            let moved = clean_at(h, member, &sp).map(|(was, _)| was) != Some(n);
-            let _ = h.set_secret(&[CLEAN_AT, &member[..], &sp[..]].concat(), &bincode::serialize(&(n, placed)).expect("encodes"));
-            // (A re-key held for this, or the generation MOVED — a removal's key change: the re-key begun now, never
-            // the next ten-minute round.)
-            crate::rekey_round::clean_now(h, member, &sp, moved);
-        }
-    }
-}
 /// A space's tree as last found CLEAN here: `(the generation marked, the accounts it placed)` (`keep_generations`).
 const CLEAN_AT: &[u8] = b"identity_keys/clean_at/";
+/// (Written only by the writing mark moved from a SETTLED picture: `decide::keep_generations`.)
+pub(crate) fn set_clean<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], n: u64, placed: Vec<String>) {
+    let _ = h.set_secret(&[CLEAN_AT, &member[..], &space[..]].concat(), &bincode::serialize(&(n, placed)).expect("encodes"));
+}
 #[cfg(test)]
 pub(crate) fn set_clean_at<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], n: u64, placed: Vec<String>) {
-    let _ = h.set_secret(&[CLEAN_AT, &member[..], &space[..]].concat(), &bincode::serialize(&(n, placed)).expect("encodes"));
+    set_clean(h, member, space, n, placed);
 }
 pub(crate) fn clean_at<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Option<(u64, Vec<String>)> {
     h.get_secret(&[CLEAN_AT, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok())
@@ -97,7 +61,8 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
         // was not followed subscribed nothing, so no change would ever begin it again: 11-25, k87-three on fz — the
         // session enlisted at its login, the round read once unfollowed (no handover yet, 17 members more recent), the
         // handover came 45 s later, and the removal's new key was never adopted with the page closed.)
-        if served(h, &member) && !changed(h, &member) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
+        // (…and one whose round STALLED — a read never answered: `reads::stalled`, begun again as a change begins one.)
+        if served(h, &member) && !changed(h, &member) && !reads::stalled(h, &round_of(&member)) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
             continue;
         }
         // (Why a member's round does not start, SAID each wake-up.) NOT KEPT OUT OF A PAGE's WAY (as a space's follower is
@@ -307,13 +272,8 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
             Some(Some(st)) => Some(Some(craftworks_devices_contract::decode(&st).ok_or("the account's devices contract does not read")?)),
         }
     };
-    // (Why there would be none, as the one step says it — `account::devices_step`, the page's too.)
-    if let craftworks_account::DevicesStep::Done { unread: Some(why), devices } = craftworks_account::devices_step(&did, Some(&log), Some((&card_creds, marked)), Some(contract.as_ref().and_then(|c| c.as_deref()))) {
-        if devices.is_empty() {
-            return Err(format!("the account's devices: {why}"));
-        }
-    }
-    let creds: Vec<Vec<u8>> = craftworks_account::device_creds(&did, &log, contract.as_ref().and_then(|c| c.as_deref()), &card_creds).0.to_vec();
+    // (Why there would be none, as the one step says it — `picture::account_devices`, the page's too.)
+    let creds = crate::picture::account_devices(&did, &log, &card_creds, marked, Some(contract.as_ref().and_then(|c| c.as_deref()))).map_err(|m| m.said())?;
     let Some(ch) = ch else { return Err("the account's channel is not there".into()) };
     let rows = match open_rows(r, &c, &mut o, &ch, "channel")? {
         Ok(rows) => rows,
@@ -328,34 +288,20 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     // told from another contract.)
     let read_of = format!("channel {} seq {}, round begun {} ms before", identity::hex(&ch_id[..4]), o.seq(), identity::upkeep_now_ms(h).saturating_sub(r.started_ms));
 
-    // 2. THE TREE through the account's check.
-    let current = craftworks_account::device_members(&did, &log, &creds);
-    let ever = craftworks_account::device_members_ever(&did, &log, &creds);
-    let mut ops = Vec::new();
-    let mut d_rows: Vec<(String, String)> = Vec::new();
-    let mut have: Vec<String> = Vec::new();
-    for (k, v) in &rows {
-        let (Some(k), Some(v)) = (text(k), text(v)) else { continue };
-        if let Some(rest) = k.strip_prefix("o/") {
-            if let Some(craftworks_rules::members::KeyopRow::Op(op)) = craftworks_rules::members::keyop_row(&v) {
-                ops.push(op);
-            }
-            have.push(format!("o/{rest}"));
-        } else if k.starts_with("d/") {
-            d_rows.push((k, v));
-        } else {
-            have.push(k);
-        }
-    }
-    // (The leaves and the root's makers: `groups::account_inputs`, the page's too.)
-    let (leaf_list, writers) = craftworks_groups::account_inputs(&ops, &d_rows);
-    let leaves: BTreeMap<[u8; 32], [u8; 32]> = leaf_list.into_iter().collect();
-    let check = AccountCheck { current: current.clone(), ever, writers, leaves: leaves.iter().map(|(m, l)| (*m, *l)).collect() };
+    // 2. THE TREE through the account's check — THE PICTURE (`picture::account`: the devices list, the channel's
+    // operations and signed leaves, and whether it is whole: never behind a state of the channel this node read).
+    let pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, o.seq(), &rows);
+    let (check, ops, leaves, current, have) = (&pic.check, &pic.ops, &pic.leaves, &pic.current, &pic.have);
     let mut g = Group::empty(&did, me);
-    let whole = g.merge_all(&ops, &check).waiting == 0;
+    let merged = g.merge_all(ops, check);
+    let whole = pic.whole();
+    let settled = match &whole {
+        crate::picture::Whole::Whole(p) => crate::picture::settled(*p, &merged),
+        crate::picture::Whole::Short(_) => None,
+    };
 
     // 3. ITS GENERATIONS, kept as the account's epochs (held; the clean one written with).
-    keep_generations(h, &member, None, &mut g, whole.then_some(&check));
+    crate::decide::keep_generations(h, &member, None, &mut g, settled.map(|s| (check, s)));
     // 3b. THE DATA KEY ROTATED (K8.7: a removal elsewhere): this device STAYS — its new seed is in the channel the key
     // log's head names (only the new key writes it; its table key the names seed's), sealed with a generation of the
     // tree: that channel's operations merged too (a device behind by more than one rotation reaches the newest at
@@ -422,6 +368,19 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
         crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &said);
         return Ok((Vec::new(), Vec::new(), Some(said)));
     }
+    // A SHORT PICTURE DECIDES NOTHING (G2c): merged and held above; no leaf, no reconcile, no mark — said, with what it
+    // misses (11-28: a channel read behind the node's own write added a device again and moved the mark to a
+    // generation only this node held).
+    let proof = match whole {
+        crate::picture::Whole::Whole(p) => p,
+        crate::picture::Whole::Short(missing) => {
+            let why = format!("its picture is short ({}; {read_of}): merged and held, nothing decided", crate::picture::said(&missing));
+            crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
+            // (READ AGAIN: begun again at the next wake-up — its stale copies let go by the picture, so it reads them anew.)
+            let _ = h.set_secret(&[CHANGED, &member[..]].concat(), &[1]);
+            return Ok((Vec::new(), Vec::new(), Some(why)));
+        }
+    };
     let mut out_rows: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     // (This device's own leaf, signed: what an add encrypts to.)
     if !leaves.contains_key(&my_id) {
@@ -436,20 +395,9 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     let mut said = String::new();
     if g.placed() {
         let rand = identity::upkeep_random(h).ok_or("no randomness armed")?;
-        let hexs = |b: &[u8; 32]| identity::hex(b);
-        let cards: Vec<craftworks_groups::Card> = leaves.iter().map(|(m, l)| (hexs(m), *m, *l)).collect();
-        let listed: Vec<String> = current.iter().map(hexs).collect();
-        let ins: BTreeMap<String, [u8; 32]> = current.iter().map(|m| (hexs(m), [0; 32])).collect();
-        let outs: BTreeMap<String, [u8; 32]> = leaves.keys().filter(|m| !current.contains(m)).map(|m| (hexs(m), [0; 32])).collect();
-        let rec = g.reconcile(&cards, &|d| listed.iter().any(|l| l == d), &ins, &outs, rand);
+        // (`decide::account_reconcile`: the reconcile, and concurrent heads resolved by the LOWEST placed device only.)
+        let (rec, new_ops) = crate::decide::account_reconcile(&mut g, &pic, proof, rand, &my_id);
         said = format!("{} added, {} removed{}", rec.added.len(), rec.removed.len(), if rec.not.is_empty() { format!(" — not: {}", rec.not.join("; ")) } else { String::new() });
-        let mut new_ops = rec.ops;
-        // (Only the LOWEST placed device resolves concurrent heads — two at once fed each other key changes.)
-        if g.members().into_iter().min() == Some(my_id) && g.current_now().is_none() {
-            if let Ok(op) = g.rotate_seeded(blake3::derive_key("craftworks account tree heads", &rand)) {
-                new_ops.push(op);
-            }
-        }
         for op in &new_ops {
             out_rows.push((format!("o/{}", craftworks_rules::members::keyop_key(op)).into_bytes(), identity::hex(op).into_bytes()));
         }
@@ -475,7 +423,7 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
         }
     }
     // (Kept again: the key change this round made is a generation too.)
-    keep_generations(h, &member, None, &mut g, whole.then_some(&check));
+    crate::decide::keep_generations(h, &member, None, &mut g, settled.map(|s| (check, s)));
     if out_rows.is_empty() {
         return Ok((Vec::new(), Vec::new(), None));
     }
@@ -485,6 +433,8 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     }
     let step = o.prepare_rows(&out_rows).ok_or("the account's channel would not take the rows")?;
     let io = crate::write::signed_with(h, &member, &mut o, step, identity::upkeep_sign_channel)?;
+    // (Its step SEEN once the write is taken — `picture::written`: a later read of the channel behind it decides nothing.)
+    crate::picture::writing(h, &member, &ch_id, o.seq());
     crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("{} row(s) written to the channel ({said}; {read_of})", out_rows.len()));
     Ok((vec![io], Vec::new(), None))
 }
