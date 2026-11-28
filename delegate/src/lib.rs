@@ -284,9 +284,13 @@ mod entry {
                     match identity::serve_bytes(&mut c, &m.payload, app) {
                         identity::Out::Answer(answer) => {
                             let mut out = vec![reply(answer)];
-                            // THE PAGE SAID what it read for the door (`FirstReads`): the rounds go on with it; and THE
-                            // FOLLOWER NOW (a page asked): its round begun at once, when none is running — one entry
-                            // (`node::page_asked`), the cost gate's.
+                            // (A tool on the node's own socket — no app origin — is no page: nothing more.)
+                            if app.is_none() {
+                                return Ok(out);
+                            }
+                            // A PAGE ASKED (it is open: `door::page_open`); THE PAGE SAID what it read for the door
+                            // (`FirstReads`): the rounds go on with it; and THE FOLLOWER NOW (a page asked): its round
+                            // begun at once, when none is running — one entry (`node::page_asked`), the cost gate's.
                             let io = crate::node::page_asked(&mut c);
                             traced(&mut c, "a page asked".into(), &io);
                             out.extend(send(&c, io));

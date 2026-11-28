@@ -33,9 +33,6 @@ export async function start(ctx) {
       await (await ctx.require("blog-press")).publishDue().catch(e => ctx.failed("upkeep", e, `blog drafts: ${e.message}`));
       // THE NODE's list first (before each space's slower work): what it keeps with no page open.
       await mandate(me).catch(e => ctx.failed("upkeep", e, `the mandate: ${e.message}`));
-      // (The mandate marks this page open to the delegate: what it waits on the page for, read now — never behind the
-      // spaces' slower work below.)
-      ctx.background("upkeep: first reads", firstReads());
       // One space at a time, each once the node is idle (BACKGROUND: a page's reads first).
       const node = await ctx.require("node");
       const servers = await space.mine.strict();
@@ -206,6 +203,11 @@ export async function start(ctx) {
   // account group a member) — paused, and said why, otherwise.
   const life = await ctx.require("lifecycle");
   const job = life.job("upkeep", { every: 30000, needs: () => keys.writable(), run: tick });
+  // THE PAGE READS FIRST, ITS OWN JOB (11-28, the owner's node on v461): what the delegate waits on this page for is
+  // asked every 30 s whatever the tick is doing — a first login's tick runs for minutes (a 60 s not-found per read before
+  // its mandate), and the delegate's rounds wait on these reads, never on the network, while this page asks it anything
+  // (`door::page_open`: judged by the page's requests).
+  life.job("upkeep: first reads", { every: 30000, needs: () => keys.writable(), run: () => firstReads() });
   addEventListener("craftworks:auth", () => job.now());
   return { tick };
 }

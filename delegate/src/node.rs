@@ -177,10 +177,13 @@ pub fn page_said<H: Host>(c: &mut H) -> Vec<Io> {
     out
 }
 
-/// A PAGE's REQUEST ANSWERED (`lib.rs`, after every `ApplicationMessage` the identity answered): what the page said
+/// A PAGE's REQUEST ANSWERED (`lib.rs`, after every `ApplicationMessage` of a web app of this node the identity answered —
+/// never a tool's on the node's own socket, which has no app origin): the page marked open (`door::page_here`); what the page said
 /// for the door taken (`page_said`), then the follower's round NOW when a page asked for it (`Request::FollowNow`) —
 /// both through the one door, a page open: nothing read from the network. What goes out.
 pub fn page_asked<H: Host>(c: &mut H) -> Vec<Io> {
+    // (A page asked: it is open — `door::page_open` judges by its requests, never by its mandate alone.)
+    crate::door::page_here(c);
     let mut out = page_said(c);
     if let Some(member) = identity::upkeep_take_now(c) {
         let now = clock_now(c);

@@ -124,6 +124,13 @@ struct Gate {
     /// Every network READ the delegate sent (a GET, with its SUBSCRIBE or not): where from, and whether a page of this
     /// node was open — on a live node each is a park while it is out (freenet 0.2.146 `MAX_NETWORK_CONTRACT_OPS_PER_PARK`).
     ops: Vec<NetOp>,
+    /// GROUND TRUTH, not the delegate's judgement: a page of this node is open now (its requests flowing) — set by the
+    /// shape driving it. `door::page_open` is what the delegate BELIEVES; a park with this set queues the page's requests.
+    page_on: bool,
+    /// Each RUN's network operations that can park the delegate on freenet 0.2.146 (a GET of a contract, a SUBSCRIBE —
+    /// `contract.rs` parks both on a local miss, at most `MAX_NETWORK_CONTRACT_OPS_PER_PARK`, 4, the rest refused):
+    /// `(what started it, page_on, ops)` — one entry per node call that sent any.
+    run_ops: Vec<(&'static str, bool, usize)>,
 }
 /// One network read the delegate sent.
 #[derive(Debug, Clone)]
@@ -134,6 +141,8 @@ struct NetOp {
     wake: u64,
     origin: &'static str,
     page_open: bool,
+    /// A page of this node truly open then (`Gate::page_on`).
+    page_on: bool,
     /// A bag a write held back waits on (`door::hold_first`).
     held_back_bag: bool,
     there: bool,
@@ -228,11 +237,19 @@ impl Gate {
         identity::upkeep_stir(&mut h, &[7; 32]);
         identity::upkeep_set_clock(&mut h, NOW / 1000);
         let seen = net.st.clone();
-        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new() }
+        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new() }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
+    /// One node call's output: its network operations that can park (each GET 1, its SUBSCRIBE 1 more), recorded.
+    fn ran(&mut self, out: &[Io]) {
+        let n: usize = out.iter().map(|x| if let Io::Get { subscribe, .. } = x { 1 + usize::from(*subscribe) } else { 0 }).sum();
+        if n > 0 {
+            self.run_ops.push((self.origin, self.page_on, n));
+        }
+    }
     fn drive(&mut self, mut out: Vec<Io>) {
+        self.ran(&out);
         let mut n = 0;
         while !out.is_empty() {
             n += 1;
@@ -240,7 +257,7 @@ impl Gate {
             let io = out.remove(0);
             if let Io::Get { id, subscribe } = &io {
                 self.sent.push((*id, identity::upkeep_wakeups(&self.h.m)));
-                self.ops.push(NetOp { id: *id, subscribe: *subscribe, wake: identity::upkeep_wakeups(&self.h.m), origin: self.origin, page_open: crate::door::page_open(&self.h.m), held_back_bag: crate::door::held_back_bags(&self.h.m).contains(id), there: self.net.st.contains_key(id) });
+                self.ops.push(NetOp { id: *id, subscribe: *subscribe, wake: identity::upkeep_wakeups(&self.h.m), origin: self.origin, page_open: crate::door::page_open(&self.h.m), page_on: self.page_on, held_back_bag: crate::door::held_back_bags(&self.h.m).contains(id), there: self.net.st.contains_key(id) });
             }
             if let Io::Get { id, subscribe: true } = &io {
                 self.subs.insert(*id);
@@ -252,11 +269,20 @@ impl Gate {
                         self.not_there.push(id);
                     }
                     if let Some((_, _, o)) = node::got(&mut self.h, id, state) {
+                        self.ran(&o);
                         out.extend(o);
                     }
                 }
-                Reply::Put { id, ok } => out.extend(node::put(&mut self.h, id, ok).1),
-                Reply::Updated { id, ok } => out.extend(node::updated(&mut self.h, id, ok).1),
+                Reply::Put { id, ok } => {
+                    let o = node::put(&mut self.h, id, ok).1;
+                    self.ran(&o);
+                    out.extend(o)
+                }
+                Reply::Updated { id, ok } => {
+                    let o = node::updated(&mut self.h, id, ok).1;
+                    self.ran(&o);
+                    out.extend(o)
+                }
             }
             self.h.end_run();
         }
@@ -528,13 +554,19 @@ fn cost_gate_the_accounts_devices_are_read_only_where_its_card_marks_them() {
 }
 
 /// THE PAGE (an account's page open on this node): it hands its mandate over every 30 s — twice a wake-up
-/// (`upkeep.js` tick: `upkeepMandate`, which marks the member's page as using the node, `upkeep_set_tick`) — and
+/// (`upkeep.js` tick: `upkeepMandate`, `upkeep_set_tick`; like every request of a page it marks the page open,
+/// `node::page_asked` → `door::page_here`) — and
 /// READS FIRST what its delegate would ask the network for (`first_reads`).
 impl Gate {
     fn page_tick(&mut self) {
         for a in &self.accts {
             identity::upkeep_set_tick(&mut self.h, &a.member);
         }
+        // (The mandate is a page's request: answered, then `page_asked` — as `lib.rs` runs it.)
+        let out = node::page_asked(&mut self.h);
+        self.h.end_run();
+        self.origin = "a page's request";
+        self.drive(out);
         self.first_reads();
     }
     /// The page asks what its delegate waits on it for (`Request::FirstReads`), reads each through its own door (the
@@ -624,6 +656,7 @@ fn cost_gate_first_reads_left_by_a_closed_page_go_out_at_its_wake_up() {
     // (The login's page ticked at `login`; no tick after — it closed.)
     let m = g.accts[0].member;
     identity::upkeep_set_tick(&mut g.h, &m);
+    crate::door::page_here(&mut g.h);
     g.wake();
     let waited = identity::upkeep_first_reads(&g.h.m);
     assert!(!waited.is_empty(), "the scenario: the login's first reads wait on its page");
@@ -788,6 +821,16 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
 }
 
 impl Gate {
+    /// A PAGE's REQUEST that is not the mandate (a status ask — any of the ~100 a minute a page makes: sign, keys,
+    /// epochs), and what the delegate does after every answer to a page (`lib.rs` `ApplicationMessage`: `page_asked`).
+    fn page_request(&mut self) {
+        let app = [1u8; 32];
+        identity::serve(&mut self.h, Request::UpkeepStatus, app);
+        let out = node::page_asked(&mut self.h);
+        self.h.end_run();
+        self.origin = "a page's request";
+        self.drive(out);
+    }
     /// A PAGE's REQUEST that asks the follower to run now (`Request::FollowNow`), and what the delegate does after
     /// every answer to a page (`lib.rs` `ApplicationMessage`: the page's word taken, then the round now).
     fn follow_now(&mut self) {
@@ -808,6 +851,14 @@ impl Gate {
 /// mid-way. `open`: the minutes the page is open (from the first). What every network read the delegate sent is
 /// recorded in `g.ops`.
 fn owner_shape(minutes: usize, open: usize) -> (Gate, Person) {
+    owner_shape_mandate_every(minutes, open, 1)
+}
+/// The same shape, the page's MANDATE handed over only every `every` minutes while its other requests keep flowing —
+/// as a first login's `upkeep.js` tick does: the mandate is one step of a tick that never overlaps itself
+/// (`if (running) return`), after the inbox, the card and the blog, each a read that can take a 60 s not-found — so
+/// one tick can run for minutes while the page asks its delegate ~100 times a minute (11-28, the owner's node on v461:
+/// 79–141 requests a minute executed).
+fn owner_shape_mandate_every(minutes: usize, open: usize, every: usize) -> (Gate, Person) {
     let spaces = 4;
     let mut g = Gate::with(1, spaces);
     for k in 0..spaces {
@@ -839,8 +890,15 @@ fn owner_shape(minutes: usize, open: usize) -> (Gate, Person) {
     let mut row = 0;
     for minute in 0..minutes {
         let page = minute < open;
+        g.page_on = page;
         if page {
-            g.page_tick();
+            if minute % every == 0 {
+                g.page_tick();
+            } else {
+                // (Its other requests, and what its delegate waits on it for asked on its own 30 s job — `upkeep.js`.)
+                g.page_request();
+                g.first_reads();
+            }
             if minute % 3 == 0 {
                 g.follow_now();
             }
@@ -862,9 +920,15 @@ fn owner_shape(minutes: usize, open: usize) -> (Gate, Person) {
         }
         g.wake();
         if page {
-            g.page_tick();
+            if every == 1 {
+                g.page_tick();
+            } else {
+                g.page_request();
+                g.first_reads();
+            }
         }
     }
+    g.page_on = false;
     (g, c)
 }
 fn ops_by_origin(ops: &[&NetOp]) -> BTreeMap<String, usize> {
@@ -908,3 +972,41 @@ fn cost_gate_owner_shape_with_a_page_open_the_delegate_reads_nothing_itself() {
     assert!(!away.is_empty() && g.ops.iter().all(|o| !o.page_open), "page away: the delegate reads the network itself");
 }
 
+
+/// WITH A PAGE OPEN NO DELEGATE RUN ISSUES ANYTHING THAT CAN PARK IT — whatever the page's mandate does (FOUNDATION §2
+/// "THE PAGE READS FIRST"). 11-28, the owner's node on v461 (5c94fb9, ebe2789's rule in): the page open and asking its
+/// delegate 79–141 times a minute, a run no page request started (none in the 3 s before it) sent 4 GETs that parked
+/// and 2 SUBSCRIBEs refused past `MAX_NETWORK_CONTRACT_OPS_PER_PARK` (05:24:41.76) — the park ran to `PARK_WORK_BUDGET`
+/// (05:25:56.77), the next began at its resume (to 05:27:12.72), 14 page requests refused, the page's queue (8) full.
+/// Every read passes `door::issue`, which sends nothing while it judges a page open — so it judged the page AWAY: it
+/// judged by the MANDATE's tick alone (`upkeep_since_tick < PAGE_AWAY`), and a first login's tick hands it over once
+/// in minutes. Here: the owner's shape, the page open 12 minutes, its mandate every 4 minutes, its other requests
+/// flowing. COUNTED: every run's network operations that can park (GET, SUBSCRIBE) while the page is open — must be 0,
+/// and the work still done. NEGATIVE CONTROL: the page away — the delegate reads the network itself.
+#[test]
+fn cost_gate_owner_shape_with_a_page_open_and_its_mandate_late_nothing_parks() {
+    let (g, c) = owner_shape_mandate_every(16, 12, 4);
+    let open: Vec<&(&str, bool, usize)> = g.run_ops.iter().filter(|r| r.1).collect();
+    let mut by: BTreeMap<&str, (usize, usize, usize)> = BTreeMap::new();
+    for (o, _, n) in &open {
+        let e = by.entry(o).or_default();
+        e.0 += 1;
+        e.1 += n;
+        e.2 = e.2.max(*n);
+    }
+    let total: usize = open.iter().map(|r| r.2).sum();
+    eprintln!("OWNER SHAPE, page open 12 min, mandate every 4: runs that sent parkable ops with the page open = {}, ops = {total}, (runs, ops, most in one run) by origin: {by:#?}; of its reads, the delegate believed the page open for {}", open.len(), g.ops.iter().filter(|o| o.page_on && o.page_open).count());
+    assert_eq!(total, 0, "with a page open the delegate issued {total} op(s) that park it on freenet 0.2.146, in {} run(s): {by:#?}", open.len());
+    let undecided: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::absent_of(&g.h.m, &g.accts[0].spaces[*k].id).is_empty()).collect();
+    assert!(undecided.is_empty(), "spaces whose listed never-made `pub-acts` was not decided absent: {undecided:?}");
+    let unrun: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::inputs_of(&g.h.m, &g.accts[0].member, &g.accts[0].spaces[*k].id).is_empty()).collect();
+    assert!(unrun.is_empty(), "spaces whose round never ran: {unrun:?}");
+    assert!(!g.net.bag_items(identity::inbox_address(&c.did)).is_empty(), "C's history ask was never answered");
+    let after: usize = g.run_ops.iter().filter(|r| !r.1).map(|r| r.2).sum();
+    assert!(after > 0, "the page closed: what its word made held is subscribed by the delegate itself");
+    // NEGATIVE CONTROL: the page away throughout — the delegate's own reads go out.
+    let (g, _) = owner_shape_mandate_every(12, 0, 4);
+    let away: usize = g.run_ops.iter().map(|r| r.2).sum();
+    eprintln!("NEGATIVE CONTROL, page away: parkable ops = {away} in {} run(s)", g.run_ops.len());
+    assert!(away > 0 && g.run_ops.iter().all(|r| !r.1), "page away: the delegate reads the network itself");
+}

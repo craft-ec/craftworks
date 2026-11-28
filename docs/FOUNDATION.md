@@ -174,11 +174,17 @@ t.onState(fn)
   MAKES A NETWORK READ (11-27): a park lasts as long as its operation, FOUND OR NOT — measured 11-27 on the owner's
   node after their v460 login (freenet 0.2.146), whose first reads the page said THERE and the door then asked of the
   network: 4 parks back to back, each to freenet's `PARK_WORK_BUDGET` (75 s) with 1–2 operations unanswered, 8
-  requests queued and 3 refused, the page's identity retries spent and the page quiet until a reload. Its door
-  (`door::page_open` — a member's page handed its mandate over within `PAGE_AWAY` wake-ups; it does every 30 s) sends
-  NO GET and NO SUBSCRIBE: whatever it cannot answer from its copies — a first read, a block a head names, a not-there
+  requests queued and 3 refused, the page's identity retries spent and the page quiet until a reload. A PAGE IS OPEN
+  WHILE IT ASKS (`door::page_open`: a request from a web app of this node answered within `PAGE_AWAY` wake-ups —
+  `door::page_here`, at the one entry every answered page request passes, `node::page_asked`; a tool on the node's own
+  socket has no app origin and is no page) — never the mandate alone (11-28, the owner's node on v461: the page asked
+  its delegate 79–141 times a minute while its mandate — one step of `upkeep.js`'s tick, which never overlaps itself and
+  on a first login runs for minutes, a 60 s not-found per read before it — aged past `PAGE_AWAY`; the door judged the
+  page away and one run no page request started sent 4 GETs that parked and 2 SUBSCRIBEs refused past
+  `MAX_NETWORK_CONTRACT_OPS_PER_PARK`: 2 parks to `PARK_WORK_BUDGET` back to back, 14 page requests refused). Its door
+  sends NO GET and NO SUBSCRIBE: whatever it cannot answer from its copies — a first read, a block a head names, a not-there
   due again, a held-back write's bag, a round a page's request began — waits on the page (`Request::FirstReads`: the
-  ids, answered to the page's upkeep tick, `upkeep.js`), which reads each ONCE through its own node (`node.get`, the
+  ids, asked by the page's own 30 s job, `upkeep.js` — never behind its tick), which reads each ONCE through its own node (`node.get`, the
   plain GET's one door: not followed — the delegate's read, no follow budget spent) and hands it over as soon as it is
   answered WITH ITS STATE, as the node sent it (`core.first_read` keeps it; one contract's state, ≤ 257 KiB — a tail,
   a sealed block, a piece — in one request: under the wire's 4 MiB frame and freenet's 64 MiB park bytes): THERE — held
@@ -199,7 +205,16 @@ t.onState(fn)
   reads with the page open 27 on 3a5501f (all the page's THERE asked again: 26 GET+SUBSCRIBE of rounds' reads, 1 the
   held-back write's bag; 0 from a page's follow-now) → 0, every listed table decided, every round run, the newcomer
   answered; the page closed, what its word made held subscribed at the next wake-up (21 GET+SUBSCRIBE); control — the
-  page away throughout: 30. (Not taken: carrying decisions in a field future builds read costs THIS release its parks
+  page away throughout: 30. And the owner's shape with its MANDATE LATE (`cost_gate_owner_shape_with_a_page_open_and_
+  its_mandate_late_nothing_parks`: the page open 12 minutes, its mandate every 4, its other requests flowing): the
+  network operations that can park, counted per run with the page open, 60 in 17 runs (up to 10 in one: past freenet's
+  4, refused) on 5c94fb9 → 0; control — the page away: 60. WHAT PARKS (freenet 0.2.146 `contract.rs`): a delegate's
+  GET or SUBSCRIBE of a contract its node's store lacks (parked, at most 4 a round trip, the rest refused), and a PUT or
+  UPDATE whose contract asks a RELATED contract the store lacks (`DeferRelated`); a PUT or UPDATE otherwise completes on
+  the node at once (an UPDATE of a contract it does not hold is answered with an error and a background fetch — not
+  parked). So WRITES pass the door with a page open: tails, bags, sealed blocks and pieces ask no related contract; the
+  keeper's and the witness's token-family UPDATEs ask what their round read first through this door (the definition,
+  the beacon) — with a page open read by the page through this same node, so held in its store. (Not taken: carrying decisions in a field future builds read costs THIS release its parks
   and keeps a second copy of a fact; never GETting what the node does not hold has no way to know what the node holds;
   "THERE, so nothing to park on" — a delegate's GET answers from its node's store only where it holds the state, and
   the park lasts as long as the operation whatever it finds.)

@@ -121,17 +121,34 @@ pub fn follows<H: Host>(h: &H, member: &[u8; 32]) -> bool {
 /// of a page queued behind it (8 at most, the rest refused). A park lasts as long as its operation, FOUND OR NOT (11-27,
 /// the owner's node on v460: 4 parks to the 75 s budget back to back, 1–2 operations out each, 3 page requests refused,
 /// the page quiet until a reload — its first reads said THERE and then asked of the network). A page's reads never park
-/// it. So WHILE A PAGE IS OPEN (a member's page handed its mandate over within `PAGE_AWAY` wake-ups — it does every
-/// 30 s) NO READ IS SENT: what the door cannot answer from its copies waits on the page (`UPKEEP_FIRST_READS`), which
+/// it. So WHILE A PAGE IS OPEN (a page of this node asked within `PAGE_AWAY` wake-ups — below) NO READ IS SENT: what the door cannot answer from its copies waits on the page (`UPKEEP_FIRST_READS`), which
 /// reads it through its own node and hands its STATE back (`FirstReads`): THERE — held here as if got (`got`); NOT
 /// THERE — answered as the network's "none" (its round decides it absent under its listing). A contract that can change
 /// held so is answered from that copy while a page is open and SUBSCRIBED at the next wake-up with none (`woke`,
 /// `LATER`) — the subscriptions already held are unchanged. No page open: asked as before (nobody's requests wait behind
 /// it). A round's every read passes here, so one rule covers them all — a new build's first wake-ups, a listing that
 /// moves, a block a head names, a held-back write's bag, a round a page's request begins.
+///
+/// A PAGE IS OPEN WHILE IT ASKS (11-28, the owner's node on v461): judged by the page's REQUESTS — any request a web app
+/// of this node sent (`page_here`, at the one entry every answered request passes, `node::page_asked`) within
+/// `PAGE_AWAY` wake-ups — never by the mandate alone. The mandate is one step of `upkeep.js`'s tick, which never overlaps
+/// itself and on a first login runs for minutes (a 60 s not-found per read before it): the page asked its delegate
+/// 79–141 times a minute while its mandate's tick aged past `PAGE_AWAY`, the door judged it away, and one run sent 4
+/// GETs that parked and 2 SUBSCRIBEs refused (05:24:41.76) — 2 parks to `PARK_WORK_BUDGET` back to back, 14 of the
+/// page's requests refused. Kept as the wake-up count of the last request (`PAGE`), written only when that count moved:
+/// at most one write a wake-up.
 pub const PAGE_AWAY: u64 = 2;
+const PAGE: &[u8] = b"door/page";
 pub fn page_open<H: Host>(h: &H) -> bool {
-    identity::upkeep_members(h).iter().any(|m| identity::upkeep_since_tick(h, m) < PAGE_AWAY)
+    let at = h.get_secret(PAGE).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes);
+    at.is_some_and(|at| identity::upkeep_wakeups(h).saturating_sub(at) < PAGE_AWAY)
+}
+/// A PAGE ASKED (a request from a web app of this node, answered): the page is open now.
+pub fn page_here<H: Host>(h: &mut H) {
+    let w = identity::upkeep_wakeups(h).to_le_bytes();
+    if h.get_secret(PAGE).as_deref() != Some(&w[..]) {
+        h.set_secret(PAGE, &w);
+    }
 }
 fn wait_on_page<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
     let mut w = identity::upkeep_first_reads(h);
@@ -813,7 +830,7 @@ mod tests {
         let m = [0x11; 32];
         wake(&mut h, 5);
         identity::upkeep_set_mandate(&mut h, &m, "did", &[]);
-        identity::upkeep_set_tick(&mut h, &m);
+        page_here(&mut h);
         assert!(page_open(&h));
         content_addressed(&mut h, &[[3; 32]]);
         let (out, here) = issue(&mut h, vec![get(1, true), get(2, true), get(3, false)]);
@@ -836,11 +853,11 @@ mod tests {
         assert_eq!(issue(&mut h, vec![get(4, true)]).0, vec![get(4, true)], "no page open: a first read goes out at once");
         // (A content-addressed read NOT THERE comes due with a page open again: it waits on the page, never sent.)
         assert!(got(&mut h, &[3; 32], None));
-        identity::upkeep_set_tick(&mut h, &m);
+        page_here(&mut h);
         assert!(page_open(&h));
         let due = (5 + PAGE_AWAY..5 + PAGE_AWAY + 3).find(|w| { wake(&mut h, *w); !woke(&mut h).due.is_empty() });
         assert!(due.is_some(), "its backoff came due");
-        identity::upkeep_set_tick(&mut h, &m);
+        page_here(&mut h);
         assert!(issue(&mut h, vec![get(3, false)]).0.is_empty(), "due with a page open: waits on the page");
         assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
     }
