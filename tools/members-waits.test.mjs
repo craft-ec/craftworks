@@ -100,7 +100,7 @@ function world() {
     storage: { table: async n => table(n), writersOf: async () => ({ byNode: new Map() }) },
     space: { tableOf: (_sp, n) => n, account: async () => ({ id: "did:C" }), mine: Object.assign(async () => [], { strict: async () => [] }) },
     directory: { onDevices: () => {}, card: async () => null, setMember: async () => {}, dataKey: async () => null },
-    auth: { check: async () => ({ did: "did:C" }), identity: { spaceMember: async () => ({ spaceMember: { seed: "00", credential: "c" } }), epochHold: async () => {}, epochWrite: async () => {}, readKeyLog: async () => null } },
+    auth: { check: async () => ({ did: "did:C" }), identity: { spaceMember: async () => ({ spaceMember: { seed: "00", credential: "c" } }), epochHold: async () => {}, readKeyLog: async () => null } },
     node: { glue: { keyop_row: v => JSON.stringify({ op: v }), entry_move: () => "null", check_dids: () => "[]", binding_member: () => null }, hex: x => String(x), bytes: x => x, core: {} },
     "groups-glue": G,
     "groups-wasm": null,

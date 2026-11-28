@@ -477,6 +477,32 @@ fn a_round_read_unfollowed_begins_again_once_followed() {
     assert!(account_round::woke(&mut w.h).is_empty(), "served followed, nothing changed: nothing begun");
 }
 
+/// A ROUND RUN WITH A PAGE OPEN IS SERVED UNFOLLOWED (G2c 3a, live k87-three on 2301): the page reads for it, nothing
+/// is subscribed — so once the page is away the next wake-up begins it again, its reads subscribed (its key log's change
+/// then begins it, the removal's new key adopted with the page closed). Before: recorded followed, never begun again.
+/// CONTROL: a round run with no page open, followed, is not begun again with nothing changed.
+#[test]
+fn a_round_run_with_a_page_open_begins_again_once_the_page_is_away() {
+    let mut w = world(true);
+    assert!(identity::upkeep_set_tick(&mut w.h, &w.member));
+    assert!(crate::door::follows(&w.h, &w.member), "followed");
+    let gets = |io: &[Io]| io.iter().filter_map(|x| if let Io::Get { subscribe, .. } = x { Some(*subscribe) } else { None }).collect::<Vec<bool>>();
+    // (A page here: its round run in its request — `Decide` for the account.)
+    crate::door::page_here(&mut w.h);
+    assert!(crate::door::page_open(&w.h));
+    let _ = account_round::start(&mut w.h, w.member);
+    w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
+    // (The page away: PAGE_AWAY wake-ups with no request.)
+    let wk = identity::upkeep_wakeups(&w.h) + crate::door::PAGE_AWAY + 1;
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &wk.to_le_bytes());
+    assert!(!crate::door::page_open(&w.h), "control: the page away");
+    let again = gets(&account_round::woke(&mut w.h));
+    assert!(!again.is_empty() && again.iter().all(|s| *s), "served with a page open: begun again once it is away, its reads subscribed: {again:?}");
+    // CONTROL: run so (no page), it is not begun again with nothing changed.
+    w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
+    assert!(account_round::woke(&mut w.h).is_empty(), "served followed with no page: nothing begun");
+}
+
 /// A PICTURE BEHIND WHAT THIS NODE SAW IS SHORT (G2c, `picture`): the account's channel read at an EARLIER state than
 /// one this node already read or wrote (a stale copy, a late answer) rebuilds a tree that does not place the device the
 /// node added since — judged whole, the round ADDED IT AGAIN (a second add and key change, written over a channel that

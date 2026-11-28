@@ -52,9 +52,11 @@ pub fn answer_json(a: &Answer) -> Value {
         Answer::Parked { builds } => json!({ "parked": builds.iter().map(|(b, dids)| json!({ "prior": b, "accounts": dids.as_ref().map(|d| d.iter().map(|x| account::did(x)).collect::<Vec<_>>()) })).collect::<Vec<_>>() }),
         Answer::InUse { priors } => json!({ "inUse": priors }),
         Answer::FirstReads { wanted } => json!({ "firstReads": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>() }),
-        // (`Decided`, G2c phase 2: no page asks `Decide` yet — its JSON and frame come with the page that does, phase 3a:
-        // the core package is at its 36-piece limit.)
-        Answer::Decided { .. } => json!({ "decided": true }),
+        // WHAT THE NODE DECIDED (`Decide`, G2c): as of its last round — `writing`, the mark (null: none to write with);
+        // `wanted`, the first reads its door waits on this page for (answered at once, then asked again).
+        Answer::Decided { seq, placed, writing, why, wanted } => {
+            json!({ "decided": { "seq": seq, "placed": placed, "writing": writing, "why": why, "wanted": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>() } })
+        }
         Answer::HandedNames { names, old } => json!({ "handedNames": { "names": names.map(|n| hex(&n)), "old": old.iter().map(|o| hex(o)).collect::<Vec<_>>() } }),
         Answer::Upkeep {
             wakeups,
@@ -1236,9 +1238,12 @@ mod js {
         pub fn frames_epoch_hold(&mut self, epoch: f64, secret: &[u8], space: &[u8]) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::EpochHold { space: space_of(space)?, epoch: epoch as u64, secret: b32(secret)? })
         }
-        /// THE GENERATION TO WRITE WITH (`EpochWrite`: a clean tree's current one, held already; negative: CLEARED).
-        pub fn frames_epoch_write(&mut self, epoch: f64, space: &[u8]) -> Result<js_sys::Array, JsValue> {
-            self.ask(Request::EpochWrite { space: space_of(space)?, epoch: (epoch >= 0.0).then_some(epoch as u64) })
+        /// THE NODE DECIDES, IN THIS REQUEST (`Decide`, G2c — FOUNDATION "ONE PICTURE, ONE DECIDER"): the round of
+        /// `space` (empty: the account's tree) run at once; `write`: this device is about to write (`DECIDE_WRITE`).
+        /// `stir`: 32 bytes of the page's randomness. (The page never sets the writing mark: `EpochWrite` is the node's.)
+        pub fn frames_decide(&mut self, space: &[u8], stir: &[u8], write: bool) -> Result<js_sys::Array, JsValue> {
+            let why = if write { craftworks_identity::DECIDE_WRITE } else { craftworks_identity::DECIDE_LOOK };
+            self.ask(Request::Decide { space: space_of(space)?, stir: b32(stir)?, why })
         }
         pub fn frames_inbox_key(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::InboxKey)
@@ -4872,5 +4877,11 @@ mod tests {
         );
         assert_eq!(bytes32("x", &hex(&[7; 32])).unwrap(), [7; 32]);
         assert!(bytes32("x", "zz").is_err());
+        // WHAT THE NODE DECIDED, whole (G2c 3a: the page's write seals with `writing`, answers `wanted`, says `why`).
+        let d = answer_json(&Answer::Decided { seq: 4, placed: true, writing: Some(9), why: "keys-reconciled: x".into(), wanted: vec![[5; 32]] });
+        assert_eq!(d["decided"]["writing"], 9);
+        assert_eq!(d["decided"]["wanted"][0], hex(&[5; 32]));
+        assert_eq!((d["decided"]["seq"].as_u64(), d["decided"]["placed"].as_bool(), d["decided"]["why"].as_str()), (Some(4), Some(true), Some("keys-reconciled: x")));
+        assert!(answer_json(&Answer::Decided { seq: 0, placed: false, writing: None, why: String::new(), wanted: vec![] })["decided"]["writing"].is_null(), "none marked: null");
     }
 }

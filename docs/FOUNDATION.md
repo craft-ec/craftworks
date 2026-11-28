@@ -989,13 +989,15 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    by who is listed now, nothing by an operation's own history: no fork, no stall.
    (b) A GENERATION IS WRITTEN WITH ONLY FROM A CLEAN TREE (`Group::writable`): the tree places nobody the list puts
    out NOW (`Check::in_now` — a space: its account on the roster, its member not one its account replaced; the
-   account's tree: a current device) — its current generation, then, is the one storage SEALS with (`EpochWrite`);
-   every other generation reached is kept for READING only (`EpochHold`; an MLS state saved, a build's handed keys:
-   held too — the mark moves ONLY by `EpochWrite`). A tree placing one out CLEARS the mark (`EpochWrite` none): nothing
-   is written — not even with the last clean generation, which a member just kicked held (10-28 review) — until the
-   tree is clean again: a WRITE first makes it so (`members.readyToWrite`: the reconcile takes them out — its removal,
-   then a key change; a removed member reads nothing after: BeeKEM, asserted — and the current generation marked, any
-   device resolving concurrent heads), within WAIT.answer, else it is REFUSED. A member placed by an operation it
+   account's tree: a current device) — its current generation, then, is the one storage SEALS with (the WRITING MARK,
+   set by the NODE alone: `decide::keep_generations` → `identity::write_epoch`; a PAGE's `EpochWrite` is REFUSED,
+   `Why::NodeOnly`, the mark untouched — G2c phase 3a); every other generation reached is kept for READING only
+   (`EpochHold`; an MLS state saved, a build's handed keys: held too — the mark moves ONLY by the node). A tree placing
+   one out CLEARS the mark: nothing is written — not even with the last clean generation, which a member just kicked
+   held (10-28 review) — until the tree is clean again: a WRITE ASKS THE NODE to make it so (`identity.writing`:
+   `Decide { why: write }` — its round takes them out, its removal then a key change; a removed member reads nothing
+   after: BeeKEM, asserted — resolves concurrent heads as the writer's node, and marks; the reads its door waits on
+   answered at once, asked again while it marks none), within WAIT.answer, else it is REFUSED naming the node's case. A member placed by an operation it
    should not have made (re-added by its own pre-removal view, a device taken off the list) reads nothing sealed:
    nobody honest seals for it. Whose a placed member is stays known when its card stops naming it (`Group::known`,
    recorded at every add offered, held ones too, and saved BESIDE the tree — the tree's own save stays what every build
@@ -1018,7 +1020,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    heads again, 50 key changes in a row (sim self-enter seeds 5, 24). CONCURRENT HEADS NEVER WAIT ON ONE NODE (G2c
    phase 2, `decide::resolves_heads` — spaces and the account's tree, one rule): the lowest placed member's node makes
    that key change AT ONCE; the WRITER's node at once too, on its page's `Decide{why: write}` (any device about to write
-   — the page's `generationToWrite` rule, now the node's); and the member of RANK k (0 the lowest, by member id) once its
+   — the deleted page `generationToWrite`'s rule, the node's alone since 3a); and the member of RANK k (0 the lowest, by member id) once its
    node has seen the heads unresolved for k × `HEADS_WAIT` (3) of its OWN wake-ups — its round marked to run again while
    it waits, the wait begun again after it resolves (its key change may meet another's: the lowest resolves those at
    once). Before, the lowest only: a lowest device asleep (a home machine) left the group with two heads and NO
@@ -1071,8 +1073,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    `enter` with I-f "a member that entered by itself holds every generation below its entry", `heads-down`,
    `long-feed`, I-g "a departure a node made is recorded") and a negative control that switches it off and is caught
    (`sim_negative_controls_of_each_phase_2_decision_are_caught`); the simulation's page stub asks `Decide`.
-   THE PAGE ASKS IN ITS REQUEST (`Request::Decide { space, stir, why }`, answered `Decided { seq, placed, writing, why,
-   wanted }` — the state as of the last round; `node::page_asked` then runs that space's round, or the account's, at
+   THE PAGE ASKS IN ITS REQUEST (`Request::Decide { space, stir, why }`, the core's `frames_decide`; answered `Decided {
+   seq, placed, writing, why, wanted }` whole to the page — the state as of the last round; `node::page_asked` then runs that space's round, or the account's, at
    once — R1: another member's round set aside, its own left to go on, the space marked next): a node with no wake-ups
    still decides while a page is open (`a_node_with_no_wake_ups_decides_in_its_pages_requests`). Measured in freenet
    0.2.146's source: a CLIENT-driven run (a page's request) is NEVER charged to the delegate's duty budget nor admitted
@@ -1085,7 +1087,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    of the month (16e4c01, 3a5501f, 05cfdaf, 2cfae1b, b13cd0e, 7146921, a484be4) was a page or a node deciding on a
    picture it had gathered and judged whole itself, the other deciding beside it on its own.
    MARKED ONLY FROM A WHOLE MERGE (nothing waiting) and a list read whole: a tree stopped short, or a list read short,
-   leaves the mark as it is (page and node alike). ONE RULE MOVES IT (`Group::mark`, page and node): a clean tree's
+   leaves the mark as it is. ONE RULE MOVES IT (`Group::mark`, in the node's `decide` — G2c 3a: the page's gone): a clean tree's
    current generation WRITES it; only a tree that judges and finds the list puts out someone it reaches — a member it
    places, this device itself, or a generation one put out held (no current root: a removal before its key change,
    concurrent heads) — CLEARS it; a tree that does NOT PLACE THIS DEVICE while the list lists it (an empty or short read
@@ -1093,10 +1095,42 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    channel with no operation yet — its trace now names the channel, its seq and the round's age — built an empty tree
    and cleared the mark the page had set 7 s before; the page's own copy of the mark still named the generation, so
    its first space save found none and was refused "someone put out is still in its tree", nobody being out). The mark
-   has ONE OWNER, the identity: the page's write path (`generationToWrite`) sends it from the tree every time, never
-   trusting what it sent before (what it last judged only spares an idle reconcile the same send); a write refused for
-   no generation names its case (what the tree said, or no answer in time). A write from inside a group's own queue never waits on that queue
-   (`readyToWrite` answers at once: refused for now). The node's new SALT is sealed only once its tree was found clean at
+   has ONE OWNER, the identity, and ONE SETTER, the node (G2c phase 3a): a page never computes or sends it — its write
+   with no generation to write with asks `Decide { why: write }` and seals with what the identity then holds (its
+   `sealNewest`, a request after the round the `Decide` ran — `Decided` is the state as of the round before); a space
+   the node is NOT HANDED (its mandate does not name it — a space made a moment ago) is answered `unmandated`, and the
+   page hands the mandate at once (`craftworks:mandate`); and a scope whose generations THIS PAGE's tree reached since
+   its node was last asked (`identity.unasked`: a generation held new — this page's own key change) asks its node first
+   on its next write, whatever mark it holds (live k85-two on fx/fy 11-29, before it: fy took fx out of the account's
+   tree, and its next write sealed with the generation fx still held — the node's mark from before, its round not yet
+   run on fy's key change; asking alone did not end it: on the re-run, a page loaded afresh, the write after still sealed with the generation from
+   before) —
+   and the IDENTITY CLEARS the mark when a PAGE's tree hands it a generation DEEPER than the mark (`EpochHold`, its
+   depth `n >> 24`, `groups::generation_number`): the mark predates that tree, so it is no longer known clean, and
+   nothing is written until the node marks again (the node's own holds leave it: its round marks after). And a
+   SHORT space picture LETS GO its inputs the door holds from the page's word with no subscription
+   (`door::let_go_page_copies`): the next round reads them from the page again — nothing else tells the door they
+   changed (with a page open it reads nothing itself, and nothing notifies an unsubscribed copy). Live k88-join-kick,
+   11-29: A's page wrote its kick into its acts and A's node decided "the list read SHORT" from the copy the page had said
+   before, every round, for minutes, every write refused. And such a copy is trusted for `door::SAID_FOR` (16) of the page's
+   `Decide`s since it was said (`identity::upkeep_decides`), then read from the page again: the account's picture lets
+   only its channel go, and on 2300 (the let-go alone) it read the channel at seq 11, below seq 16 its identity signed,
+   for five minutes (k85-two). (Trusted for ONE `Decide`, every input was re-read at every one; with several writes
+   asking at once a fresh space's picture stayed short, "their card not read", k87-three on 2299.) The page's reads for the node never wait on
+   themselves: a read is done once SAID, the reads named next go on their own (live k85-two on 2298: a node naming the
+   same read again had each read await its own promise, and a fresh account's first write waited out WAIT.answer); a
+   tree block a table of the page waits on too is matched by the `block` it names (the core answers it as that table's
+   view — k87-three on 2301: never said, the node wanted a card's blocks 80 times). An ACCOUNT round run with a page open
+   is served UNFOLLOWED (`account_round::start`): the page read for it, nothing was subscribed — so the first wake-up
+   with the page away begins it again, its reads subscribed (k87-three on 2301: recorded followed, never begun again, the
+   removal's new key not adopted with fz's page closed; release106 passed the same probe on the same nodes). A write
+   refused for no generation names the node's case (its
+   last `why`, or no answer in time). Deleted from the page (11-29): `members.generationToWrite`, `keepGenerations`'s
+   `EpochWrite` and its `judged` copy, `readyToWrite`, `currentGeneration` (→ `writing`: the node's mark, its secret
+   from the page's tree), storage's wait on the tree's queue and its readiness, the login's account readiness
+   (`auth.unlock`), `identity.epochWrite` and the core's `frames_epoch_write`. AN EARLIER BUILD's PAGE (v463/v464)
+   sends `EpochWrite` to ITS OWN build's identity (each build its own delegate — never this one): it marks there as it
+   always did, writes on there, and its node's retired build decides nothing; this build's mark is its node's. The node's new SALT is sealed only once its tree was found clean at
    the generation written with, placing no account off the list now (`clean_at`) — the page's gate too. Left by design:
    a sealer acts on a kick once it has READ it — between the act reaching it and its reconcile, it seals as before.
    THE KEY STORE (`identity::KEYSTORE`, `beekem`: the saved trees, their leaf secrets) is keyed by the DATA seed — not a

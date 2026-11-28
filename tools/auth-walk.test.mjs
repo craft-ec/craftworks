@@ -100,7 +100,6 @@ function node(holder) {
       if (n === "node") return { glue: { did_of: () => DID }, hex: x => x, bytes: () => new Uint8Array(1) };
       if (n === "lifecycle") return life;
       if (n === "fault") return fault;
-      if (n === "members") return { account: async () => ({ readyToWrite: async () => true }) };
       if (n === "space") return { mine: { strict: async () => [] } };
       throw new Error(`no ${n}`);
     },
@@ -163,7 +162,6 @@ function routed(builds, { current = [] } = {}) {
       if (n === "node") return { glue: { did_of: () => DID }, hex: x => x, bytes: () => new Uint8Array(1) };
       if (n === "lifecycle") return life;
       if (n === "fault") return fault;
-      if (n === "members") return { account: async () => ({ readyToWrite: async () => true }) };
       if (n === "space") return { mine: { strict: async () => [] } };
       throw new Error(`no ${n}`);
     },

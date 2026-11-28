@@ -341,9 +341,10 @@ pub enum Request {
     /// the WRITING mark untouched — a generation reached while the tree placed one the list puts out is never written
     /// with. Answered `MlsSaved`. Home only.
     EpochHold { space: Option<[u8; 32]>, epoch: u64, secret: [u8; 32] },
-    /// THE GENERATION TO WRITE WITH (`groups::Group::writable`: a clean tree's current one), held already: the writing
-    /// mark set to it — `None`: CLEARED (the tree places one the list puts out: nothing is written until it is clean).
-    /// Answered `MlsSaved`; not held: `Refused(NotSaved)`. Home only.
+    /// THE GENERATION TO WRITE WITH — the NODE's to set (G2c phase 3a, FOUNDATION "ONE PICTURE, ONE DECIDER": its
+    /// rounds' `decide::keep_generations`, through `write_epoch`). Asked by a page it is REFUSED (`Why::NodeOnly`), the
+    /// mark untouched: a page asks `Decide { why: write }` and seals with what the identity then holds. (Kept for its
+    /// index: every later variant's place.)
     EpochWrite { space: Option<[u8; 32]>, epoch: Option<u64> },
     /// THE NODE's DEBUG TRACE (`upkeep_trace`): its last lines. Answered `Trace`. (Appended LAST: indices kept.)
     UpkeepTrace,
@@ -397,6 +398,9 @@ pub enum Request {
 pub const DECIDE_LOOK: u8 = 0;
 /// `Request::Decide`'s `why`: this device is about to WRITE (its node resolves concurrent heads now).
 pub const DECIDE_WRITE: u8 = 1;
+/// `Decided`'s `why` for a space the node is NOT HANDED (its mandate does not name it): no round runs for it — the page
+/// hands the mandate (`upkeep.js`, `craftworks:mandate`). (Its prefix is what the page reads.)
+pub const DECIDE_UNMANDATED: &str = "unmandated: this node's mandate does not name the space yet";
 
 /// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
 /// (token, key log, bag, beacon), the beacon's and the $CRAFT pool's ids — and, for the EPOCH STATEMENT it builds and
@@ -592,6 +596,8 @@ pub enum Why {
     /// This member signed ANOTHER token entry at that chain place moments ago (another tab, another round): read the
     /// chain again and build the next entry.
     PlaceBusy,
+    /// Only the node sets this (the writing mark, G2c phase 3a): a page asks `Decide`. (Appended LAST.)
+    NodeOnly,
 }
 
 /// The most tables one grant names (an app's `uses`, asked in one prompt).
@@ -639,6 +645,12 @@ pub fn upkeep_take_now<H: Host>(h: &mut H) -> Option<[u8; KEY_LEN]> {
 /// A PAGE ASKED THE NODE TO DECIDE (`Request::Decide`): `(member, space — none: the account —, why)`, taken once by the
 /// delegate after it answers (`upkeep_take_decide`): that round run at once (G2c).
 pub const UPKEEP_DECIDE: &[u8] = b"identity_upkeep/decide";
+/// HOW MANY `Decide`s a page has asked here (G2c 3a): a copy the door holds from the page's word, unsubscribed, is
+/// trusted for `door::SAID_FOR` of them.
+pub const UPKEEP_DECIDES: &[u8] = b"identity_upkeep/decides";
+pub fn upkeep_decides<H: Host>(h: &H) -> u64 {
+    h.get_secret(UPKEEP_DECIDES).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0)
+}
 pub fn upkeep_take_decide<H: Host>(h: &mut H) -> Option<([u8; KEY_LEN], Option<[u8; 32]>, u8)> {
     let asked = h.get_secret(UPKEEP_DECIDE).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
     if asked.is_some() {
@@ -1773,21 +1785,21 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            if !hold_epoch(h, &a.public(), space, epoch, &secret) {
+            // A GENERATION DEEPER THAN THE MARK, reached by a PAGE's tree (G2c 3a — its own key change, a removal among
+            // them): the mark predates it, so it is no longer known clean — CLEARED, nothing written until the NODE marks
+            // (the page's write asks it: `Decide { why: write }`). Live k85-two on fx/fy, 11-29: fy's page took fx out
+            // of the account's tree, and its next write sealed with the node's mark from before, which fx held.
+            // (A generation's number is its depth in the history, `<< 24`: `groups::generation_number`.)
+            let m = a.public();
+            let past = latest_in(h, &m, &space).is_some_and(|l| epoch >> 24 > l >> 24);
+            if !hold_epoch(h, &m, space, epoch, &secret) || (past && !write_epoch(h, &m, space, None)) {
                 return Refused(Why::NotSaved);
             }
             MlsSaved
         }
-        Request::EpochWrite { space, epoch } => {
-            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
-            if a.home != app {
-                return Refused(Why::NotHome);
-            }
-            if !write_epoch(h, &a.public(), space, epoch) {
-                return Refused(Why::NotSaved);
-            }
-            MlsSaved
-        }
+        // THE WRITING MARK IS THE NODE's (G2c phase 3a): a page never sets it — refused, the mark as it was. (An earlier
+        // build's page sends it to its OWN build, never this one: each build is its own delegate.)
+        Request::EpochWrite { .. } => Refused(Why::NodeOnly),
         Request::Forget => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
             if a.home != app {
@@ -2118,10 +2130,16 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             }
             let m = a.public();
             upkeep_stir(h, &stir);
-            if !h.set_secret(UPKEEP_DECIDE, &bincode::serialize(&(m, space, why)).expect("a decide encodes")) {
+            if !h.set_secret(UPKEEP_DECIDES, &(upkeep_decides(h) + 1).to_le_bytes()) || !h.set_secret(UPKEEP_DECIDE, &bincode::serialize(&(m, space, why)).expect("a decide encodes")) {
                 return Refused(Why::NotSaved);
             }
-            upkeep_decided_answer(h, &m, space)
+            // (A SPACE THE NODE IS NOT HANDED — its mandate does not name it: no round runs for it. Said, so the page
+            // hands the mandate at once — a space made a moment ago, its first write waiting on the node's mark.)
+            let handed = space.is_none_or(|sp| upkeep_mandate(h, &m).is_some_and(|(_, all)| all.iter().any(|x| x.space == sp)));
+            match upkeep_decided_answer(h, &m, space) {
+                Decided { seq, placed, writing, wanted, .. } if !handed => Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted },
+                a => a,
+            }
         }
         Request::UpkeepStatus => upkeep_status(h, session(h, &app).map(|a| a.public()).as_ref()),
         Request::Accounts => Accounts { dids: accounts(h) },

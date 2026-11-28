@@ -13,6 +13,10 @@
 //!   I-c NO MARK CLEARED BY A SHORT READ: every `write_epoch(None)` a node made was taken on a whole picture.
 //!   I-d NO DECISION ON AN UN-WHOLE PICTURE: every reconcile, removal, retirement and mark a node made was taken on a
 //!       whole picture (and by type: `picture::Proof`).
+//!   I-h THE MARK IS THE NODE's (G2c phase 3a): a page never moves it — an old page's `EpochWrite` (a v463/v464 page's
+//!       write path, sending its own judgement) is refused and the mark stands; a page WRITES only through `Decide {
+//!       why: write }`, sealing with what its identity then holds; and at rest every listed node's mark is the current
+//!       generation (what a page there would seal with).
 //!
 //! The NEGATIVE CONTROL (`picture::SHORT_DECIDES`: a picture short only of an unread named account or by a stale state
 //! judged whole — the rules `picture` replaced) must be caught within the seeds, its seed printed.
@@ -74,6 +78,10 @@ struct World {
     acts: Vec<(String, serde_json::Value)>,
     /// The operations OLD-BUILD pages wrote (by hash) — the nodes' own are every other.
     page_ops: BTreeSet<[u8; 32]>,
+    /// I-h: a page's `EpochWrite` that MOVED its identity's mark (each said), and the page writes asked through
+    /// `Decide { why: write }` — `(asked, sealed with a mark)`.
+    page_marks_moved: Vec<String>,
+    page_writes: (usize, usize),
     pages_open: Vec<bool>,
     clock: u64,
     writers_in: BTreeSet<usize>,
@@ -175,7 +183,7 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         net.seed_tail(&k.o);
         nodes.push(Node { h, member, key, outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() });
     }
-    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), pages_open: vec![false; 4], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
     write_acts(&mut w);
     for i in std::iter::once(0).chain(writers.iter().copied()) {
         writer(&mut w, people, i);
@@ -290,6 +298,11 @@ fn old_page(w: &mut World, people: &People, rng: &mut Rng, i: usize) {
     if g.put_out(&cards, &listed, &outs) {
         return;
     }
+    // (ITS WRITE PATH SENDS ITS OWN MARK — a v463/v464 page's `generationToWrite`: a generation its own tree reaches,
+    // here the oldest, as if it reached this build's identity. Refused (`NodeOnly`), the mark untouched — I-h.)
+    if let Some((n, _)) = g.generations().first().copied() {
+        old_page_marks(w, i, n);
+    }
     let seed: [u8; 32] = blake3::derive_key("sim old page", &rng.next().to_le_bytes());
     let mut new = g.reconcile(&cards, &listed, &ins, &outs, seed).ops;
     if new.is_empty() && g.placed() && rng.chance(30) {
@@ -301,6 +314,20 @@ fn old_page(w: &mut World, people: &People, rng: &mut Rng, i: usize) {
         return;
     }
     page_write(w, i, &new);
+}
+/// AN OLD PAGE SENDS ITS MARK (`Request::EpochWrite`, generation `n`) to its node's identity: refused, the mark as it was
+/// — else recorded (I-h). (The negative control `PageMarks`: the identity before 3a, which took it — `write_epoch`.)
+fn old_page_marks(w: &mut World, i: usize, n: u64) {
+    let node = &mut w.nodes[i];
+    let before = identity::latest_epoch(&node.h, &node.member, SPACE);
+    let a = identity::serve(&mut node.h, Request::EpochWrite { space: Some(SPACE), epoch: Some(n) }, [9u8; 32]);
+    if CONTROL.with(|c| c.get()) == Control::PageMarks {
+        identity::write_epoch(&mut node.h, &node.member, Some(SPACE), Some(n));
+    }
+    let after = identity::latest_epoch(&node.h, &node.member, SPACE);
+    if after != before || a != identity::Answer::Refused(identity::Why::NodeOnly) {
+        w.page_marks_moved.push(format!("{}'s page sent mark {n}: answered {a:?}, the mark {before:?} → {after:?}", letter(i)));
+    }
 }
 /// A PAGE's WRITE of key operations (`new`) into its device's feed — the one its node writes — absorbing that feed as it
 /// is now on the network, signed through its identity's fork guard as `Request::Sign` signs a page's step (past a step
@@ -406,6 +433,15 @@ fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
         identity::serve(&mut node.h, Request::FirstReads { said }, app);
         let out = crate::node::page_asked(&mut node.h);
         node.outbox.extend(out);
+    }
+    // (A WRITE: sealed with what the identity holds now — the node's mark; the page computes and sends none. None: the
+    // write refused for now, as `storage` refuses it.)
+    if why == identity::DECIDE_WRITE {
+        let node = &w.nodes[n];
+        w.page_writes.0 += 1;
+        if identity::latest_epoch(&node.h, &node.member, SPACE).is_some() {
+            w.page_writes.1 += 1;
+        }
     }
 }
 fn wake(w: &mut World, n: usize) {
@@ -517,6 +553,9 @@ fn check_step(w: &World, people: &People, count: &mut Count, removals: &[[u8; 32
         }
     }
     let _ = people;
+    if let Some(v) = w.page_marks_moved.first() {
+        count.once("I-h", format!("step {}: I-h — {v}", count.steps));
+    }
     if let Some(v) = one_key_change(w, removals, false) {
         count.once("I-a", format!("step {}: I-a — {v}", count.steps));
     }
@@ -567,6 +606,25 @@ fn holds_its_keys(w: &World, people: &People) -> Option<String> {
             }
         } else if holds && w.acts.iter().any(|(_, a)| a["did"] == people.did(i)) {
             return Some(format!("put-out {} holds the current generation {n}", (b'A' + i as u8) as char));
+        }
+    }
+    None
+}
+
+/// I-h at quiescence: every listed node that is up MARKS the current generation — what its page's write seals with
+/// (`Decide { why: write }`, then the identity's mark).
+fn marks_at_rest(w: &World, people: &People) -> Option<String> {
+    let ops: Vec<Vec<u8>> = all_ops(w, &w.net.st).into_iter().map(|(_, o)| o).collect();
+    let check = truth(w, people);
+    let mut g = groups::Group::empty(&SPACE, people.0[0].bee());
+    g.merge_all(&ops, &check);
+    let (n, _) = g.writable(&check)?;
+    let list = roster(w, people);
+    for i in (0..4).filter(|i| !w.down.contains(i) && list.contains(&people.did(*i))) {
+        let node = &w.nodes[i];
+        let mark = identity::latest_epoch(&node.h, &node.member, SPACE);
+        if mark != Some(n) {
+            return Some(format!("listed {}'s node marks {mark:?}, the current generation is {n}: its page's write would not seal with it", letter(i)));
         }
     }
     None
@@ -782,6 +840,10 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         if let Some(v) = holds_its_keys(&w, people) {
             count.violations.push(format!("quiescence: I-b — {v}"));
         }
+        count.checks += 1;
+        if let Some(v) = marks_at_rest(&w, people) {
+            count.violations.push(format!("quiescence: I-h — {v}"));
+        }
         // (The nodes down for the run back up: a second rest — what they answer, what they read.)
         if !s.down_run.is_empty() {
             w.down = s.down_always.iter().copied().collect();
@@ -849,7 +911,7 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), pages_open: vec![false], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
     // (B added before the run: settled.)
     let mut c0 = Count::default();
     account_settle(&mut w, &base, &mut c0);
@@ -1021,6 +1083,10 @@ enum Control {
     NoHeadsFallback,
     NoPublicFlush,
     NoDeparted,
+    /// G2c 3a: the identity before 3a — a page's `EpochWrite` taken (`write_epoch`).
+    PageMarks,
+    /// G2c 3a: the node never marks (`decide::NO_MARK`) — only a page did, before.
+    NoNodeMark,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -1037,6 +1103,7 @@ fn set_control(c: Control) {
     crate::decide::NO_HEADS_FALLBACK.with(|f| f.set(c == Control::NoHeadsFallback));
     crate::write::NO_PUBLIC_FLUSH.with(|f| f.set(c == Control::NoPublicFlush));
     crate::upkeep::keys_round::NO_DEPARTED.with(|f| f.set(c == Control::NoDeparted));
+    crate::decide::NO_MARK.with(|f| f.set(c == Control::NoNodeMark));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -1117,6 +1184,23 @@ fn sim_negative_controls_of_each_phase_2_decision_are_caught() {
         }
     }
     assert!(missed.is_empty(), "every decision switched off must be caught: not caught — {missed:?}");
+}
+
+/// PHASE 3a's NEGATIVE CONTROLS (G2c 3a — I-h): the identity taking a page's mark (`PageMarks`: an old page's
+/// `EpochWrite` moves it — `re-key`, A's and B's pages open) and a node that never marks (`NoNodeMark`: at rest no
+/// listed node marks the current generation, so no page write would seal — `join`, every page closed) are each caught.
+#[test]
+fn sim_negative_controls_of_phase_3a_are_caught() {
+    let mut missed = Vec::new();
+    for (control, scenario) in [(Control::PageMarks, "re-key"), (Control::NoNodeMark, "join")] {
+        for (name, n, _, _, v, _) in run_all(control, Some(scenario)) {
+            eprintln!("sim control {control:?} on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+            if !v.iter().any(|x| x.contains("I-h")) {
+                missed.push(format!("{control:?} on {name}"));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "each 3a rule switched off must be caught by I-h: not caught — {missed:?}");
 }
 
 // ---- THE FINDINGS' FOCUSED TESTS (each seed's mechanism, offline: failed before its fix, passes after, its control) ----

@@ -40,6 +40,9 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
     if (f !== home) for (const m of hits) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
     else if (hits.length !== n) bad.push(`packages/${f}: ${hits.length} sites, the one implementation is ${n} — ${what}${hits.length ? ` (lines ${hits.map(m => lineOf(src, m.index)).join(", ")})` : ""}`);
   }
+  // THE WRITING MARK IS THE NODE's (G2c phase 3a): no page judges it (`.mark(` of a tree) or sends it (`epochWrite`) —
+  // a write asks `identity.writing` (`Decide { why: write }`). Every package, `members.js` included.
+  for (const m of src.matchAll(/\bepochWrite\b|\bframes_epoch_write\b|\b(?:g|tree)\.mark\(/g)) bad.push(`packages/${f}:${lineOf(src, m.index)}: the writing mark judged or sent by a page: the node's alone (G2c 3a — a write asks \`identity.writing\`)`);
   // (`members.js` is the BeeKEM door: a member ADDS who the list names there, by design — the MLS layer's bans are not
   // its rules.)
   if (f !== "members.js") for (const [re, what] of BANNED) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);

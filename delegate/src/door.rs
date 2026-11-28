@@ -69,6 +69,14 @@ const GONE: &[u8] = b"door/gone";
 /// Contracts that can change, HELD from the page's word with no subscription: subscribed at the next wake-up with no
 /// page open (`woke`).
 const LATER: &[u8] = b"door/later";
+/// The page's `Decide` count (`identity::upkeep_decides`) a copy was SAID at (G2c 3a): held from the page's word with no
+/// subscription, it is trusted for `SAID_FOR` of the page's `Decide`s, then read from the page again.
+const SAID_AT: &[u8] = b"door/said-at/";
+/// How many of the page's `Decide`s a copy it said is trusted for: past every read of one round with several writes
+/// asking at once (k87-three on 2298, 11-29: trusted for ONE, a fresh space's picture stayed short — "their card not
+/// read"), short of a page's minute of asking (k85-two on 2300: never re-read unless short, the account's channel read
+/// at seq 11 below seq 16 its identity signed for five minutes).
+pub const SAID_FOR: u64 = 16;
 
 fn key(p: &[u8], id: &[u8; 32]) -> Vec<u8> {
     [p, &id[..]].concat()
@@ -185,6 +193,9 @@ pub fn page_said<H: Host>(h: &mut H, said: Vec<([u8; 32], Option<Vec<u8>>)>) -> 
         }
         if e.follows && !e.subscribed && state.is_some() && !later.contains(&id) {
             later.push(id);
+        }
+        if e.follows && !e.subscribed {
+            h.set_secret(&key(SAID_AT, &id), &identity::upkeep_decides(h).to_le_bytes());
         }
         answers.push((id, state));
     }
@@ -435,8 +446,11 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
                 continue;
             }
             // HELD, NOT SUBSCRIBED, A PAGE OPEN (held from the page's word, or its subscription refused): answered from
-            // its copy — its subscription taken at the next wake-up with no page open (`LATER`), never with one.
-            Some(S::Held) if page => {
+            // its copy for `SAID_FOR` of the page's `Decide`s since it was said — then read from the page again — its
+            // subscription taken at the next wake-up with no page open (`LATER`), never with one. (A SHORT space picture
+            // lets such copies of its inputs go at once — `let_go_page_copies`.) Nothing else tells the door they
+            // changed: with a page open it reads nothing itself, and nothing notifies an unsubscribed copy.
+            Some(S::Held) if page && h.get_secret(&key(SAID_AT, &id)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).is_some_and(|at| identity::upkeep_decides(h).saturating_sub(at) < SAID_FOR) => {
                 here.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
                 later.push(id);
                 continue;
@@ -569,6 +583,20 @@ pub fn take_answered<H: Host>(h: &mut H) -> Vec<Reply> {
 
 /// A contract WRITTEN here (a PUT answered — its id known only then; an UPDATE is let go as it is sent): the door's
 /// copy is the old one — read again on the next ask.
+/// A SHORT PICTURE's INPUTS held from the PAGE's word with no subscription (G2c 3a): let go — the next round reads
+/// them from the page again (with a page open) or the network. Nothing else tells the door they changed: with a page
+/// open it reads nothing itself, and nothing notifies a copy it holds unsubscribed (live k88-join-kick on fx/fy, 11-29:
+/// A's page wrote its kick into its acts and A's node decided "the list read SHORT" from the acts copy the page had
+/// said before, every round, for minutes — every write refused; before 3a the page's own mark hid it). A subscribed
+/// copy stays: its changes are notified.
+pub fn let_go_page_copies<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
+    for id in ids {
+        if entry(h, id).is_some_and(|e| e.s == S::Held && e.follows && !e.subscribed) {
+            put_entry(h, id, None);
+            h.set_secret(&key(H, id), &[]);
+        }
+    }
+}
 pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
     if entry(h, id).is_some_and(|e| e.s == S::Held) {
         put_entry(h, id, None);
@@ -846,7 +874,24 @@ mod tests {
         assert_eq!(answers, vec![([1; 32], None), ([2; 32], Some(b"two".to_vec()))], "each as the network's answer; a word on nothing waiting moves nothing");
         assert!(got(&mut h, &[1; 32], None), "the page's NOT THERE answered as the door's own ask");
         assert!(got(&mut h, &[2; 32], Some(b"two")), "the page's STATE held as the door's own answer");
-        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![Reply::Got { id: [2; 32], state: Some(b"two".to_vec()) }]), "held from the page's word: answered from its copy, NOT read again with a page open");
+        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![Reply::Got { id: [2; 32], state: Some(b"two".to_vec()) }]), "held from the page's word: answered from its copy within the Decide it was said in, NOT sent with a page open");
+        assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
+        // (A SHORT picture lets it go — G2c 3a: read from the page again, never sent; said again, its new copy answers.
+        // CONTROL: a subscribed copy stays.)
+        // (Trusted for SAID_FOR of the page's Decides, then read from the page again — G2c 3a.)
+        h.set_secret(identity::UPKEEP_DECIDES, &(SAID_FOR - 1).to_le_bytes());
+        assert_eq!(issue(&mut h, vec![get(2, true)]).1, vec![Reply::Got { id: [2; 32], state: Some(b"two".to_vec()) }], "within SAID_FOR Decides: its copy answers");
+        h.set_secret(identity::UPKEEP_DECIDES, &SAID_FOR.to_le_bytes());
+        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![]), "SAID_FOR Decides later: read from the page again");
+        assert_eq!(page_said(&mut h, vec![([2; 32], Some(b"two".to_vec()))]).len(), 1);
+        assert!(got(&mut h, &[2; 32], Some(b"two")));
+        assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
+        let_go_page_copies(&mut h, &[[2; 32]]);
+        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![]), "let go by a short picture: the page's copy waits on the page again");
+        assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32], [2; 32]]);
+        assert_eq!(page_said(&mut h, vec![([2; 32], Some(b"two'".to_vec()))]), vec![([2; 32], Some(b"two'".to_vec()))]);
+        assert!(got(&mut h, &[2; 32], Some(b"two'")));
+        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![Reply::Got { id: [2; 32], state: Some(b"two'".to_vec()) }]), "its new copy answers");
         assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
         // (The page gone: what still waited on it is sent at the wake-up, and what its word made held is SUBSCRIBED.)
         wake(&mut h, 5 + PAGE_AWAY);
@@ -856,6 +901,11 @@ mod tests {
         assert!(identity::upkeep_first_reads(&h).is_empty());
         assert_eq!(issue(&mut h, left).0, vec![get(3, false), get(2, true)], "handed back unissued: the wake-up's one issue SENDS them (11-26: issued twice, they never went out)");
         assert_eq!(issue(&mut h, vec![get(4, true)]).0, vec![get(4, true)], "no page open: a first read goes out at once");
+        // (CONTROL of the let-go: a SUBSCRIBED copy — its changes notified — stays.)
+        assert!(got(&mut h, &[4; 32], Some(b"four")));
+        notified(&mut h, &[4; 32], b"four'");
+        let_go_page_copies(&mut h, &[[4; 32]]);
+        assert_eq!(issue(&mut h, vec![get(4, true)]).1, vec![Reply::Got { id: [4; 32], state: Some(b"four'".to_vec()) }], "control: a subscribed copy stays");
         // (A content-addressed read NOT THERE comes due with a page open again: it waits on the page, never sent.)
         assert!(got(&mut h, &[3; 32], None));
         page_here(&mut h);

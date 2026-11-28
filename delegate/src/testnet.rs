@@ -62,6 +62,15 @@ impl Net {
                     let mut items = self.st.get(&id).and_then(|s| craftworks_bag_contract::read(params, s)).unwrap_or_default();
                     items.extend(craftworks_bag_contract::read(params, state).unwrap_or_default());
                     craftworks_bag_contract::encode(params, &items)
+                } else if *code == Code::Tail && self.st.contains_key(&id) {
+                    // A TAIL PUT OVER ONE THAT IS THERE MERGES as the host does (`update_state`: the candidate whole
+                    // state wins only by rank — a lower seq never replaces a higher one). Before (G2c 3a, sim long-feed
+                    // seeds 202/331 at 1000 seeds): the sim REPLACED it — a node that took its own feed for absent PUT
+                    // seq 1 over seq 30, the network's tail went BACK, and another node's picture judged every read of
+                    // it "behind seq 30" for good, its mark never moved again.
+                    let p = Params::parse(params).unwrap();
+                    let held = craftec_tail_contract::read(params, &self.st[&id]).and_then(|(_, t)| t);
+                    craftec_tail_contract::absorb(held, state, &p).map(|t| t.encode(&p.authority)).unwrap_or_default()
                 } else {
                     state.clone()
                 };

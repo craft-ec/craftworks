@@ -21,6 +21,7 @@
 import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -79,14 +80,14 @@ const OWNER = {
   gap: 4, // sealed with, held by nobody
   gapTables: ["board", "messages"],
 };
-const KIND = { frames_table_key_at: "the key of “…”", frames_table_key: "the key of “…”", frames_epoch_hold: "keeping a generation's key to read", frames_epoch_keep: "keeping an earlier epoch's key", frames_epoch_write: "the generation to write with", frames_sign: "signing", frames_grant: "asking for “…”" };
+const KIND = { frames_table_key_at: "the key of “…”", frames_table_key: "the key of “…”", frames_epoch_hold: "keeping a generation's key to read", frames_epoch_keep: "keeping an earlier epoch's key", frames_decide: "the node deciding", frames_sign: "signing", frames_grant: "asking for “…”" };
 // (Which page path sends an ask — by what it asks: the newest key is `sealNewest`'s walk and an open's, a numbered
 // epoch's is `epochKeys` (an open's settle, `rekey` on every keys event), a table's own key is `access.key`.)
 const PATH = { frames_table_key_at: a => (a[1] === -1 ? "storage sealNewest/open: keyAt(-1)" : "storage epochKeys (settle/rekey): keyAt(epoch)"), frames_table_key: () => "access.key (open/reopen)", frames_epoch_hold: () => "epochHold (members/conversation keepHistory)" };
 
 // ONE OPEN PAGE on a fresh fake node. `mods`: which copy of each package (a mutant for a control). `owner`: the owner's
 // shape opened too, then lived in idle (assertion 5); `newGeneration`: a generation held mid-idle (held, not stale).
-async function livePage(mods = {}, { owner = false, newGeneration = false } = {}) {
+async function livePage(mods = {}, { owner = false, newGeneration = false, write = false } = {}) {
   // THE PAGE's EVENTS (the owner's shape: `craftworks:keys` is what walks its tables): a real bus; otherwise none.
   if (owner) {
     const bus = new EventTarget();
@@ -136,6 +137,7 @@ async function livePage(mods = {}, { owner = false, newGeneration = false } = {}
   // to write with.
   const holds = new Map(); // space → Map(epoch → secret label)
   const writing = new Map(); // space → epoch
+  const marksOnDecide = new Map(); // space → the epoch its node's round marks when its page asks `Decide { why: write }`
   const heldIn = sp => holds.get(sp) ?? (holds.set(sp, new Map()), holds.get(sp));
   const tkey = (sp, e, table) => hexOf(enc.encode(`${sp}/${e}/${table}`));
   // A space tail's epochs (what its rows are sealed with) and what this page gave the core for each.
@@ -257,12 +259,19 @@ async function livePage(mods = {}, { owner = false, newGeneration = false } = {}
         if (!owner || a[0] === "notes") answer = { tableKey: "7k".repeat(16), epoch: 7 };
         else {
           const h = heldIn(sp);
-          const e = a[1] === -1 ? (writing.get(sp) ?? (h.size ? Math.max(...h.keys()) : null)) : a[1];
+          // (The newest: the NODE's mark only — none marked, none to write with: never the newest held, G2c 3a.)
+          const e = a[1] === -1 ? (writing.get(sp) ?? null) : a[1];
           answer = e != null && h.has(e) ? { tableKey: tkey(sp, e, a[0]), epoch: e } : { refused: `no key for epoch ${a[1]}` };
         }
       }
       if (m.call === "frames_epoch_hold" || m.call === "frames_epoch_keep") (heldIn(String(a[2]).slice(1)).set(a[0], a[1]), (answer = { held: true }));
-      if (m.call === "frames_epoch_write") (writing.set(String(a[1]).slice(1), a[0]), (answer = {}));
+      // (THE MARK IS THE NODE's — G2c 3a: set by its rounds, `nodeMarks`; a page's `Decide` answered as of the last.)
+      // (The round it runs — in the request, after its answer — marks `marksOnDecide` for a write: the next request sees it.)
+      if (m.call === "frames_decide") {
+        const at = String(a[0]).slice(1);
+        answer = { decided: { seq: 0, placed: true, writing: writing.get(at) ?? null, why: "", wanted: [] } };
+        if (a[2] === true && marksOnDecide.has(at)) writing.set(at, marksOnDecide.get(at));
+      }
       return void setTimeout(() => (done(), reply({ kind: "identity", answers: [{ id: m.n, answer }] })), m.n ? (owner ? OWNER_IDENTITY_MS : IDENTITY_MS) : 0);
     }
   }
@@ -396,7 +405,7 @@ async function livePage(mods = {}, { owner = false, newGeneration = false } = {}
       return { c, minutes: MINUTES, passes: Math.floor(tick / 3) };
     }
     // THE OWNER's SHAPE OPENED: its spaces' generations and history handed to the identity as the page's members and
-    // conversation hand them (`members.keepGenerations`: each held, the newest marked to write with; `keepHistory`),
+    // conversation hand them (`members.keepGenerations`: each held; the newest marked by the NODE; `keepHistory`),
     // then every table opened through the storage (each space's by its writer, sealed with every generation and, for
     // some, the history gap).
     const did = s => reg(`space ${s}`);
@@ -405,7 +414,9 @@ async function livePage(mods = {}, { owner = false, newGeneration = false } = {}
     const handHistory = s =>
       Promise.all([...OWNER.generations, ...OWNER.history].map(e => identity.epochHold(e, secret(s, e), s ? did(s) : undefined))).then(() => keysEvent(s ? { space: hexOf(did(s)) } : null));
     await until(Promise.all([null, ...OWNER.spaces].map(handHistory)));
-    await until(Promise.all([null, ...OWNER.spaces].map(s => identity.epochWrite(OWNER.generations.at(-1), s ? did(s) : undefined))));
+    // (THE NODE marks each one's newest — its rounds, `decide::keep_generations`; the page sends no mark, G2c 3a.)
+    const nodeMarks = (e, s) => writing.set(s ? labelOf(did(s)) : "", e);
+    for (const s of [null, ...OWNER.spaces]) nodeMarks(OWNER.generations.at(-1), s);
     const opened = [];
     for (const s of OWNER.spaces) {
       const spObj = { id: hexOf(did(s)), idBytes: did(s), name: s, tables: {} };
@@ -430,6 +441,33 @@ async function livePage(mods = {}, { owner = false, newGeneration = false } = {}
     }
     const tables = await until(Promise.all(opened.map(p => p.catch(e => ({ failed: e?.message ?? String(e) })))));
     await run(60000);
+    // A WRITE WITH NO GENERATION TO WRITE WITH (G2c 3a): S1's mark CLEARED by its node (its round found one out), the
+    // page told (`keysMoved`, as `absorb` does) and its tables sealing with none; its node's round marks GEN+3 on the
+    // page's `Decide { why: write }`. Then one write to S1's acts: what it asked, and what it sealed with.
+    // `write: "moved"` (live k85-two, 11-29): the mark STANDS at GEN+3 while this page's own tree reaches GEN+4 (its key
+    // change — one put out holds GEN+3); its node marks GEN+4 once asked. The write must ask, and seal with GEN+4.
+    if (write) {
+      const s1 = labelOf(did("S1"));
+      const t = tables.find(x => x?.spaceId && hexOf(x.spaceId) === hexOf(did("S1")) && x.app === "acts") ?? tables.find(x => x?.spaceId && hexOf(x.spaceId) === hexOf(did("S1")));
+      if (write === "moved") {
+        // (A first write: whatever the setup's holds left unasked, asked — then the page's own key change.)
+        await until(t.put("w0", "v").catch(() => null));
+        await until(identity.epochHold(GEN + 4, secret("S1", GEN + 4), did("S1")).then(() => keysEvent({ space: hexOf(did("S1")) })));
+        await until(storage.sealNewest());
+        marksOnDecide.set(s1, GEN + 4);
+      } else {
+        writing.delete(s1);
+        identity.keysMoved(hexOf(did("S1")));
+        await until(storage.sealNewest());
+        marksOnDecide.set(s1, GEN + 3);
+      }
+      const before = t.sealing?.epoch;
+      const n0 = c.identity.length;
+      const r = await until(t.put("w1", "v").then(() => "written", e => String(e?.message ?? e)));
+      const asked = c.identity.slice(n0).map(x => x.call);
+      clearInterval(timer);
+      return { before, after: t.sealing?.epoch, asked, said: r };
+    }
     // IDLE: nothing changes. What the page does meanwhile (what fires on an owner's open page): a keys event every
     // minute (members, keys, auth, upkeep say one after their calls), each space's history answered again every 5
     // minutes (`conversation.keepHistory`: its every epoch handed again, then a keys event), the files' re-key walk
@@ -441,10 +479,10 @@ async function livePage(mods = {}, { owner = false, newGeneration = false } = {}
       keysEvent();
       if (n % 2 === 0) ctx.background("owner", storage.sealNewest());
       if (n % 5 === 0) for (const s of OWNER.spaces) ctx.background("owner", handHistory(s));
-      // HELD, NOT STALE: a new generation of S1 (the tree reached it — `members.keepGenerations`: held, marked to write
-      // with, a keys event).
+      // HELD, NOT STALE: a new generation of S1 (the tree reached it — `members.keepGenerations`: held; the NODE marks it
+      // to write with, its decision absorbed — `keysMoved` — and a keys event).
       if (newGeneration && n === 4)
-        ctx.background("owner", identity.epochHold(GEN + 4, secret("S1", GEN + 4), did("S1")).then(() => identity.epochWrite(GEN + 4, did("S1"))).then(() => keysEvent({ space: hexOf(did("S1")) })));
+        ctx.background("owner", identity.epochHold(GEN + 4, secret("S1", GEN + 4), did("S1")).then(() => (nodeMarks(GEN + 4, "S1"), identity.keysMoved(hexOf(did("S1"))))).then(() => keysEvent({ space: hexOf(did("S1")) })));
     }, 60000);
     await run(MINUTES * 60000);
     clearInterval(idle);
@@ -484,6 +522,51 @@ test(`the open page, idle ${MINUTES} minutes against a slow node: every assertio
     if (x.n) bad.push(name);
   }
   assert.deepEqual(bad, [], "the page's cost gate");
+});
+
+// A WRITE ASKS THE NODE, AND SENDS NO MARK (G2c phase 3a, FOUNDATION "ONE PICTURE, ONE DECIDER"): a write to a table
+// with no generation to write with (its space's mark cleared by its node) asks its node ONE `Decide { why: write }` —
+// never `EpochWrite`, never a tree of its own — and seals with the generation the node then marks. CONTROL: the build
+// before (7d583da's storage.js and identity.js, `WRITE_OLD_DIR`, else `git show`): it asks its own tree
+// (`members.readyToWrite`), the node is never asked, and the write is refused with no generation.
+const oldCopy = name => {
+  const dir = process.env.WRITE_OLD_DIR;
+  const text = dir ? readFileSync(join(dir, `${name}.js`), "utf8") : execFileSync("git", ["show", `7d583da:packages/${name}.js`], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8" });
+  const f = join(tmp, `old-${name}.mjs`);
+  writeFileSync(f, text);
+  return pathToFileURL(f).href;
+};
+test("a write with no generation to write with asks its node once and seals with the node's mark", async () => {
+  const r = await livePage({}, { owner: true, write: true });
+  const decides = r.asked.filter(x => x === "frames_decide").length;
+  console.log(`GATE write asks: ${JSON.stringify(r.asked)}; sealed with ${r.before} → ${r.after}; the write: ${r.said.slice(0, 120)}`);
+  assert.equal(r.before, -1, "the mark cleared: nothing to write with before the write");
+  assert.equal(decides, 1, "one Decide");
+  assert.ok(!r.asked.includes("frames_epoch_write"), "no mark sent by the page");
+  assert.equal(r.after, GEN + 3, "sealed with the generation the node marked");
+  assert.doesNotMatch(r.said, /no generation to write with/);
+});
+// A WRITE AFTER THIS PAGE's OWN KEY CHANGE ASKS ITS NODE FIRST (live k85-two on fx/fy, 11-29: fy took fx out of the
+// account's tree and its next write sealed with the generation fx held — the node's mark from before its key change).
+// CONTROL: the same page without the trigger (`identity.unasked` taken out of the write path) seals with the old one.
+test("a write after this page's tree reached a new generation asks its node, and seals with what it marks", async () => {
+  const r = await livePage({}, { owner: true, write: "moved" });
+  console.log(`GATE write after a key change here: ${JSON.stringify(r.asked)}; sealed with ${r.before} → ${r.after}`);
+  assert.equal(r.before, GEN + 3, "the mark before: the generation one put out holds");
+  assert.equal(r.asked.filter(x => x === "frames_decide").length, 1, "one Decide");
+  assert.equal(r.after, GEN + 4, "sealed with the generation the node marked once asked");
+});
+test("control — no trigger: the write after a key change seals with the mark from before", async () => {
+  const storage = mutant("storage", "t.sealing.epoch === -1 || auth.identity.unasked(t.sealing.space ?? undefined)", "t.sealing.epoch === -1");
+  const r = await livePage({ storage }, { owner: true, write: "moved" });
+  console.log(`CONTROL write after a key change, no trigger: ${JSON.stringify(r.asked)}; sealed with ${r.before} → ${r.after}`);
+  assert.equal(r.after, GEN + 3, "the control fires: sealed with the generation one put out holds");
+});
+test("control — the build before: the write never asks its node, and is refused", async () => {
+  const r = await livePage({ storage: oldCopy("storage"), identity: oldCopy("identity") }, { owner: true, write: true });
+  console.log(`CONTROL write asks (7d583da): ${JSON.stringify(r.asked)}; sealed with ${r.before} → ${r.after}; the write: ${r.said.slice(0, 160)}`);
+  assert.ok(!r.asked.includes("frames_decide"), "the old page asks no Decide");
+  assert.equal(r.after, -1, "the control fires: nothing sealed — its own tree was asked");
 });
 
 // THE DEVICES CONTRACT HAS ONE READER (`directory.devicesRead`): the page above drives it; every other package reaches

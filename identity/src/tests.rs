@@ -480,9 +480,9 @@ fn the_vault_keeps_mls_state_for_the_home_site_and_gives_epoch_table_keys_to_gra
     assert_eq!(serve(&mut m, Request::MlsSave { space: None, state: b"s1".to_vec(), epoch: 1, secret: [1; 32] }, APP), Answer::MlsSaved);
     assert_eq!(serve(&mut m, Request::MlsSave { space: None, state: b"s2".to_vec(), epoch: 2, secret: [2; 32] }, APP), Answer::MlsSaved);
     assert_eq!(serve(&mut m, Request::MlsLoad { space: None }, APP), Answer::MlsState { state: Some(b"s2".to_vec()) });
-    // (The state saved, its epochs HELD: none written with until one is named — `EpochWrite`.)
+    // (The state saved, its epochs HELD: none written with until the node names one — `write_epoch`.)
     assert_eq!(at(&mut m, APP, "notes", None), Answer::Refused(Why::NoEpoch), "saved: none to write with yet");
-    assert_eq!(serve(&mut m, Request::EpochWrite { space: None, epoch: Some(2) }, APP), Answer::MlsSaved);
+    assert!(write_epoch(&mut m, &public(ALICE), None, Some(2)));
     // The one written with by default; an older one by name (blocks sealed then).
     assert_eq!(at(&mut m, APP, "notes", None), Answer::TableKeyAt { epoch: 2, key: epoch_table_key(&[2; 32], "notes") });
     assert_eq!(at(&mut m, APP, "notes", Some(1)), Answer::TableKeyAt { epoch: 1, key: epoch_table_key(&[1; 32], "notes") });
@@ -593,9 +593,9 @@ fn a_joiner_signs_the_log_of_an_epoch_it_kept_before_it_has_a_group() {
     assert_eq!(serve(&mut m, Request::EpochKeep { space: None, epoch: 4, secret: [4; 32] }, APP), Answer::MlsSaved);
     assert!(matches!(sign(&mut m, APP, &log([4; 32]), 1, [1; 32]), Answer::Signed { .. }));
     assert!(matches!(sign(&mut m, APP, &log([3; 32]), 1, [1; 32]), Answer::Signed { .. }));
-    // Kept, none written with until named (`EpochWrite`); an OLDER one kept later does not move it.
+    // Kept, none written with until the node names it (`write_epoch`); an OLDER one kept later does not move it.
     assert_eq!(serve(&mut m, Request::TableKeyAt { table: "mls".into(), epoch: None, space: None }, APP), Answer::Refused(Why::NoEpoch));
-    assert_eq!(serve(&mut m, Request::EpochWrite { space: None, epoch: Some(4) }, APP), Answer::MlsSaved);
+    assert!(write_epoch(&mut m, &public(ALICE), None, Some(4)));
     assert_eq!(serve(&mut m, Request::EpochKeep { space: None, epoch: 1, secret: [1; 32] }, APP), Answer::MlsSaved);
     assert_eq!(serve(&mut m, Request::TableKeyAt { table: "mls".into(), epoch: None, space: None }, APP), Answer::TableKeyAt { epoch: 4, key: epoch_table_key(&[4; 32], "mls") });
 }
@@ -610,9 +610,9 @@ fn each_space_keeps_its_own_group_and_epochs_apart_and_forget_clears_them_all() 
     assert_eq!(save(&mut m, None, b"account", 4, [4; 32]), Answer::MlsSaved);
     assert_eq!(save(&mut m, x, b"server x", 1, [0x11; 32]), Answer::MlsSaved);
     assert_eq!(save(&mut m, y, b"server y", 7, [0x77; 32]), Answer::MlsSaved);
-    // (Each one's writing generation named — `EpochWrite`.)
+    // (Each one's writing generation named by the node — `write_epoch`.)
     for (sp, e) in [(None, 4), (x, 1), (y, 7)] {
-        assert_eq!(serve(&mut m, Request::EpochWrite { space: sp, epoch: Some(e) }, APP), Answer::MlsSaved);
+        assert!(write_epoch(&mut m, &public(ALICE), sp, Some(e)));
     }
     // Each its own state, newest epoch and keys.
     assert_eq!(load(&mut m, None), Answer::MlsState { state: Some(b"account".to_vec()) });
@@ -761,6 +761,51 @@ fn a_mandate_older_than_upkeep_s_own_group_is_not_taken() {
     upkeep_set_moved(&mut m, &me, &space, true);
     let Answer::Upkeep { groups, .. } = serve(&mut m, Request::UpkeepAck { groups: vec![space] }, APP) else { panic!("an upkeep answer") };
     assert!(groups.is_empty());
+}
+
+/// A PAGE's TREE REACHING A GENERATION DEEPER THAN THE MARK (G2c 3a, live k85-two 11-29: its own key change — a
+/// removal) CLEARS the mark: nothing is written with the generation from before until the node marks again. CONTROL: one
+/// of the same depth, or shallower (history), leaves it; the node's own `hold_epoch` leaves it (its round marks after).
+#[test]
+fn a_page_holding_a_deeper_generation_clears_the_mark() {
+    let mut m = provisioned(APP);
+    let me = public(ALICE);
+    let gen = |depth: u64, low: u64| depth << 24 | low;
+    for space in [None, Some([0x5D; 32])] {
+        let latest = |m: &Map| latest_in(m, &me, &space);
+        let hold = |m: &mut Map, e: u64| serve(m, Request::EpochHold { space, epoch: e, secret: [e as u8; 32] }, APP);
+        assert_eq!(hold(&mut m, gen(4, 7)), Answer::MlsSaved);
+        assert!(write_epoch(&mut m, &me, space, Some(gen(4, 7))));
+        assert_eq!(hold(&mut m, gen(4, 9)), Answer::MlsSaved, "same depth (a fork's other head)");
+        assert_eq!(hold(&mut m, gen(2, 1)), Answer::MlsSaved, "shallower (history)");
+        assert_eq!(latest(&m), Some(gen(4, 7)), "control: the mark stands");
+        assert!(hold_epoch(&mut m, &me, space, gen(5, 3), &[1; 32]), "the node's own hold");
+        assert_eq!(latest(&m), Some(gen(4, 7)), "control: the node's hold leaves it (its round marks)");
+        assert_eq!(hold(&mut m, gen(6, 2)), Answer::MlsSaved);
+        assert_eq!(latest(&m), None, "a page's deeper generation: the mark cleared");
+        assert!(write_epoch(&mut m, &me, space, Some(gen(6, 2))), "the node marks it");
+        assert_eq!(latest(&m), Some(gen(6, 2)));
+    }
+}
+
+/// A `Decide` FOR A SPACE THE NODE IS NOT HANDED (G2c 3a: a space made a moment ago, its first write asking) is answered
+/// `unmandated` — the page hands the mandate at once; once handed, said as the last round said (CONTROL); the account's
+/// tree (no space) is never unmandated.
+#[test]
+fn a_decide_for_a_space_not_handed_says_so() {
+    let mut m = provisioned(APP);
+    let space = [0x5B; 32];
+    let why_of = |a: Answer| match a {
+        Answer::Decided { why, .. } => why,
+        x => panic!("{x:?}"),
+    };
+    let decide = |m: &mut Map, space| serve(m, Request::Decide { space, stir: [1; 32], why: DECIDE_WRITE }, APP);
+    assert_eq!(why_of(decide(&mut m, Some(space))), DECIDE_UNMANDATED, "not handed: said");
+    assert_ne!(why_of(decide(&mut m, None)), DECIDE_UNMANDATED, "the account's tree: never");
+    let mandate = Mandate { space, name: "s".into(), kind: "server".into(), owner: "did:o".into(), nonce: None, channel: "c".into(), epoch: 0, state: vec![] };
+    serve(&mut m, Request::UpkeepMandate { me: "did:me".into(), spaces: vec![mandate], spent: vec![] }, APP);
+    assert_ne!(why_of(decide(&mut m, Some(space))), DECIDE_UNMANDATED, "control: handed — as the last round said");
+    assert_eq!(why_of(decide(&mut m, Some([0x5C; 32]))), DECIDE_UNMANDATED, "another space, not handed");
 }
 
 /// A TOKEN ENTRY is signed with the member's key for the home site only, and only a message under the token's domain.
@@ -1105,30 +1150,59 @@ fn a_rotation_begun_signs_with_its_pending_key_until_kept() {
     assert_eq!(serve(&mut m, Request::DataPendingRead, APP), Answer::DataPendingIs { pending: None }, "kept: no longer pending");
 }
 
-/// A GENERATION HELD FOR READING never becomes the one written with; the WRITING mark is set only to a held one, and may
-/// go below a generation held (a clean tree's current one under a rogue's deeper one). CONTROL: `EpochKeep` raises it.
+/// A GENERATION HELD FOR READING never becomes the one written with; the WRITING mark is set only to a held one (by the
+/// node, `write_epoch`), and may go below a generation held (a clean tree's current one under a rogue's deeper one).
+/// CONTROL: `EpochKeep` raises it.
 #[test]
 fn a_generation_held_for_reading_is_never_written_with() {
     let mut m = provisioned(APP);
     let me = public(ALICE);
     let latest = |m: &Map| latest_in(m, &me, &None);
-    // (`EpochKeep`, an earlier build's request: held too — the mark moves by `EpochWrite` alone.)
+    // (`EpochKeep`, an earlier build's request: held too — the mark moves by the node's `write_epoch` alone.)
     assert_eq!(serve(&mut m, Request::EpochKeep { space: None, epoch: 5, secret: [5; 32] }, APP), Answer::MlsSaved);
     assert_eq!(latest(&m), None, "kept: the writing mark untouched");
-    assert_eq!(serve(&mut m, Request::EpochWrite { space: None, epoch: Some(5) }, APP), Answer::MlsSaved);
+    assert!(write_epoch(&mut m, &me, None, Some(5)));
     assert_eq!(latest(&m), Some(5), "control: named — written with");
     assert_eq!(serve(&mut m, Request::EpochHold { space: None, epoch: 9, secret: [9; 32] }, APP), Answer::MlsSaved);
     assert_eq!(latest(&m), Some(5), "held for reading: the mark untouched");
     assert_eq!(account_epoch_secret(&m, &me, 9), Some([9; 32]), "…and it reads");
-    assert_eq!(serve(&mut m, Request::EpochWrite { space: None, epoch: Some(7) }, APP), Answer::Refused(Why::NotSaved), "not held: refused");
+    assert!(!write_epoch(&mut m, &me, None, Some(7)), "not held: refused");
     assert_eq!(serve(&mut m, Request::EpochHold { space: None, epoch: 7, secret: [7; 32] }, APP), Answer::MlsSaved);
-    assert_eq!(serve(&mut m, Request::EpochWrite { space: None, epoch: Some(7) }, APP), Answer::MlsSaved);
+    assert!(write_epoch(&mut m, &me, None, Some(7)));
     assert_eq!(latest(&m), Some(7), "written with: 7, below the 9 held");
-    assert!(matches!(serve(&mut m, Request::EpochWrite { space: None, epoch: Some(7) }, OTHER), Answer::Refused(_)), "another site: refused");
     // CLEARED (the tree not clean): no generation to write with; read still.
-    assert_eq!(serve(&mut m, Request::EpochWrite { space: None, epoch: None }, APP), Answer::MlsSaved);
+    assert!(write_epoch(&mut m, &me, None, None));
     assert_eq!(latest(&m), None, "cleared: nothing written with");
     assert_eq!(account_epoch_secret(&m, &me, 7), Some([7; 32]), "…held still");
+}
+
+/// THE WRITING MARK IS THE NODE's (G2c phase 3a): a PAGE's `EpochWrite` — a generation held, none (clear), its own home
+/// site or another — is REFUSED (`NodeOnly`) and moves nothing; the node's (`write_epoch`, its rounds'
+/// `decide::keep_generations`) is taken (CONTROL), for the account and a space alike.
+#[test]
+fn a_page_never_sets_the_writing_mark() {
+    let mut m = provisioned(APP);
+    let me = public(ALICE);
+    let sp = Some([0x51; 32]);
+    for space in [None, sp] {
+        let latest = |m: &Map| latest_in(m, &me, &space);
+        assert_eq!(serve(&mut m, Request::EpochHold { space, epoch: 3, secret: [3; 32] }, APP), Answer::MlsSaved);
+        assert_eq!(serve(&mut m, Request::EpochHold { space, epoch: 4, secret: [4; 32] }, APP), Answer::MlsSaved);
+        assert_eq!(serve(&mut m, Request::EpochWrite { space, epoch: Some(3) }, APP), Answer::Refused(Why::NodeOnly), "a page names a held one: refused");
+        assert_eq!(latest(&m), None, "...the mark untouched");
+        // CONTROL: the node's mark is taken.
+        assert!(write_epoch(&mut m, &me, space, Some(3)));
+        assert_eq!(latest(&m), Some(3), "control: the node's mark is the one written with");
+        // A page's — moving it on, clearing it, from another site — refused, the node's mark standing.
+        assert_eq!(serve(&mut m, Request::EpochWrite { space, epoch: Some(4) }, APP), Answer::Refused(Why::NodeOnly));
+        assert_eq!(serve(&mut m, Request::EpochWrite { space, epoch: None }, APP), Answer::Refused(Why::NodeOnly), "a page's clear: refused");
+        assert_eq!(serve(&mut m, Request::EpochWrite { space, epoch: Some(4) }, OTHER), Answer::Refused(Why::NodeOnly));
+        assert_eq!(latest(&m), Some(3), "the node's mark stands");
+        assert_eq!(serve(&mut m, Request::TableKeyAt { table: "notes".into(), epoch: None, space }, APP), Answer::TableKeyAt { epoch: 3, key: epoch_table_key(&[3; 32], "notes") }, "...and a write seals with it");
+        // (CONTROL: the node moves it on.)
+        assert!(write_epoch(&mut m, &me, space, Some(4)));
+        assert_eq!(latest(&m), Some(4));
+    }
 }
 
 /// THE KEY STORE is keyed by the DATA seed (a device removed holds the names seed for ever, never the new data seed —

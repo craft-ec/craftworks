@@ -93,10 +93,8 @@ export async function start(ctx) {
     // once (`login`), which ended this work when it ran behind (10-18, fx: no earlier build retired, epoch 0 never
     // recovered — the space's acts and channels unreadable after an update). Bounded: a build silent past it is left.
     if (r.unlocked) {
-      // THE ACCOUNT's GENERATION TO WRITE WITH marked first (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS":
-      // an earlier build's keys are only HELD here — its writes, the retirement's own moves among them, would wait on the
-      // account's first reconcile; 10-28 gate: the "retired" move waited past the bound below and was never kept).
-      await ctx.optional("auth: the account ready to write", async () => (await (await ctx.require("members")).account()).readyToWrite(), () => null);
+      // (The account's generation to write with is the NODE's mark — asked by the first write that needs it, the
+      // retirement's own moves among them: `storage` → `identity.writing`, G2c 3a. Nothing marked here.)
       let timer;
       await Promise.race([
         // (The account is known now, whichever way it was chosen: the walk asks only builds that may hold it.)

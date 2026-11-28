@@ -228,7 +228,7 @@ export async function start(ctx) {
         if (!w) continue;
         const e = await ctx.optional("storage: access.keyAt", access.keyAt(w.app, -1, { catalog: w.catalog, space: w.space }), () => ({}));
         // NO GENERATION TO WRITE WITH (the mark cleared: the tree places one the list puts out): nothing written until
-        // one is (`readyToWrite`, at the next write).
+        // the node marks one (asked by the next write: `identity.writing`).
         if (!e.key) {
           if (w.epoch !== -1) (core.tail_no_writing(bytes(idHex)), (w.epoch = -1), (w.key = null));
           continue;
@@ -619,8 +619,8 @@ export async function start(ctx) {
       if (k.key && !sealWith && !UNGROUPED.has(app) && !catalogKey && !app.endsWith(`-${CATALOG}`)) {
         // (SEALED BY THE GROUP: its table key reads what came before, never written with — `data::Open::group_sealed`.)
         core.tail_group_sealed(id);
-        // (A space's: its tree's generations reach the identity as it reconciles — `members.keepGenerations` — and
-        // writes move onto a newer one as it arrives: `sealNewest`. K8.6: nothing waits on an MLS group.)
+        // (A space's: its tree's generations reach the identity as it reconciles — held, `members.keepGenerations` —
+        // and writes move onto the one the NODE marks as it moves: `sealNewest`. K8.6: nothing waits on an MLS group.)
         if (!inSpace?.id && !catalogKey) await (await ctx.require("keys")).ready();
         mark("group");
         const e = await access.keyAt(app, -1, { catalog: catalogKey, space: spaceId });
@@ -804,22 +804,21 @@ export async function start(ctx) {
       if (now.s === "unreadable") throw new Fault("sealed", `${app}: not saved, its table unreadable here`, { message: `${app}: not saved — ${now.why}`, d: { app } });
       sealedBelow("not saved");
       if (t.refuse) throw new Error(t.refuse);
-      // NO GENERATION TO WRITE WITH (a group-sealed table): its tree made clean first — the reconcile, the current
-      // generation marked (`members.readyToWrite`) — within WAIT.answer; still none: refused, never sealed with a key
-      // one put out holds (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS").
-      if (t.sealing && t.sealing.epoch === -1) {
-        const members = await ctx.require("members");
-        // (A space's table: its tree; the account's: the account's tree; a space's catalog without the space here: none.)
-        const tree = t.sealing.sp ? members.group(t.sealing.sp) : t.sealing.space ? null : await members.account();
-        // (The group's queue let finish first — a space just made is making its tree — within WAIT.ask: a write from
-        // INSIDE that queue waits that long, then is refused, never on itself for ever.)
-        // (Refused, it NAMES THE CASE — what the tree said (`readyToWrite`'s `why`), or that it did not answer in time —
-        // never "someone put out" of a tree that places nobody out: 11-28, the upgrade gate's fresh account.)
-        let ready = tree ? undefined : { why: "no tree to write with here" };
-        if (tree) (await within(tree.idle(), WAIT.ask, null), (ready = await within(tree.readyToWrite(), WAIT.answer, undefined)));
+      // NO GENERATION TO WRITE WITH (a group-sealed table): THE NODE ASKED (G2c phase 3a, FOUNDATION "ONE PICTURE, ONE
+      // DECIDER" — `Decide { why: write }`: its round makes the tree clean, resolves concurrent heads, and MARKS the
+      // generation to write with; this page decides nothing and never sends the mark), within WAIT.answer; then sealed
+      // with what the identity holds. Still none: refused, naming the node's case — never sealed with a key one put out
+      // holds (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS"). (A space's table its space's; the account's,
+      // and a space's catalog, the scope it seals in.)
+      // (And a scope whose generations moved HERE since its node was last asked — this page's own key change: its node
+      // asked first, its mark then whatever the node set — `identity.unasked`; live k85-two 11-29.)
+      if (t.sealing && (t.sealing.epoch === -1 || auth.identity.unasked(t.sealing.space ?? undefined))) {
+        // (Marked: sealed with it — `sealNewest`, asked after the round its `Decide` ran.)
+        const marked = async () => (await sealNewest(idHex), t.sealing.epoch !== -1);
+        const said = await within(auth.identity.writing(t.sealing.space ?? undefined, marked), WAIT.answer, undefined);
         await sealNewest(idHex);
         if (t.sealing.epoch === -1) {
-          const why = ready === undefined ? "its keys did not answer in time" : (ready?.why ?? "the generation it named is not held by this device's identity");
+          const why = said === undefined ? "its keys did not answer in time" : (said?.why || "the node marked no generation to write with");
           throw new Fault("not-yet", `${app}: not saved, no generation to write with (${why})`, { message: `${app}: not saved — its keys are not ready to write with (${why}); try again in a moment`, d: { app } });
         }
       }

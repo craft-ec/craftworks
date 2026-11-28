@@ -31,8 +31,8 @@ export async function start(ctx) {
     // seals with its newest generation.)
     const tree = (await ctx.require("members")).group(sp);
     for (const did of [...r.goneList(), ...r.bannedList()]) if (await tree.holds(did)) return false;
-    // (The generation WRITTEN with — a clean tree's current one, marked: `currentGeneration` — and this table on it.)
-    const w = await ctx.optional("file keys: the generation to write with", tree.currentGeneration(), () => null);
+    // (The generation WRITTEN with — the NODE's mark, asked: `writing`, G2c 3a — and this table on it.)
+    const w = await ctx.optional("file keys: the generation to write with", tree.writing(), () => null);
     if (!w) return false;
     await storage.sealNewest();
     const t = await storage.table(space.tableOf(sp, "files"), sp);

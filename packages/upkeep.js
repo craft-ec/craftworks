@@ -145,32 +145,6 @@ export async function start(ctx) {
       }
     }
   }
-  // THE PAGE READS FIRST (FOUNDATION §2): while this page is open its delegate sends NO read to the network — a
-  // delegate's GET parks it as long as the operation lasts, found or not, and every request of this page queues behind
-  // (11-25, the owner's first login on v459: 4 parks, 15 requests refused; 11-27 on v460: 4 parks to freenet's 75 s
-  // budget, 3 refused, the page quiet until a reload). It hands those reads here: each read ONCE through this page's
-  // node (the one door for a plain GET, `node.get`: not followed — it is the delegate's read, no follow budget spent),
-  // and SAID as soon as it is answered — WITH ITS STATE as the node sent it (`core.first_read` keeps it), or NOT THERE
-  // (the node answered not found). A read whose wait ran out is not said: it is still waited on, read at the next tick.
-  // The answer names what it waits on next.
-  const firstReading = new Set();
-  async function firstReads(said = []) {
-    const wanted = (await auth.identity.firstReads(said))?.firstReads ?? [];
-    if (!wanted.length) return;
-    const node = await ctx.require("node");
-    for (const id of wanted) {
-      if (firstReading.has(id)) continue;
-      firstReading.add(id);
-      node.core.first_read(node.bytes(id));
-      const read = node.get(id, "a read for the node", {
-        match: x => x.id === id && (x.kind === "got" || x.kind === "get-failed" || String(x.kind).startsWith("tail")),
-      });
-      ctx.background(
-        "upkeep: a read for the node",
-        read.then(a => (a.waited ? null : firstReads([[id, a.kind !== "get-failed"]]))).finally(() => firstReading.delete(id)),
-      );
-    }
-  }
   const lastOut = new Map(); // space → how many the acts put out still held an entry last tick (the same)
   // THE MANDATE: every shared space this person is in, NAMED (its id, name, owner, channel) — never its member list (the
   // node reads that from the acts), never an MLS group (K8.6: epoch 0, no state — the fields stay in the wire).
@@ -207,7 +181,11 @@ export async function start(ctx) {
   // asked every 30 s whatever the tick is doing — a first login's tick runs for minutes (a 60 s not-found per read before
   // its mandate), and the delegate's rounds wait on these reads, never on the network, while this page asks it anything
   // (`door::page_open`: judged by the page's requests).
-  life.job("upkeep: first reads", { every: 30000, needs: () => keys.writable(), run: () => firstReads() });
+  // (Its one home is the identity's — `readsForNode`, a `Decide`'s too, G2c 3a: each read once, said once answered.)
+  life.job("upkeep: first reads", { every: 30000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: first reads", auth.identity.readsForNode()) });
+  // A SPACE THE NODE IS NOT HANDED (its `Decide` said so — a space made a moment ago, its first write asking): the
+  // mandate handed at once, never at the next tick (the write waits on the node's mark for it, G2c 3a).
+  addEventListener("craftworks:mandate", () => ctx.background("upkeep: mandate", space.account.strict().then(me => me && mandate(me))));
   addEventListener("craftworks:auth", () => job.now());
   return { tick };
 }

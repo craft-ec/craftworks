@@ -287,8 +287,89 @@ export async function start(ctx) {
   };
   // A call that changes keys: `sp` the space it moves (null: every key), before it is sent and once it is answered.
   const changing = (sp, p) => (moved(sp), p.finally(() => moved(sp)));
-  const hold = (epoch, secret, space, what = "keeping a generation's key to read") =>
-    handOnce("hold", epoch, secret, space, () => call(() => core.frames_epoch_hold(epoch, secret, space), what));
+  // THE PAGE READS FIRST (FOUNDATION §2): while this page is open its delegate sends NO read to the network — a
+  // delegate's GET parks it as long as the operation lasts, found or not, and every request of this page queues behind
+  // (11-25, the owner's first login on v459: 4 parks, 15 requests refused; 11-27 on v460: 4 parks to freenet's 75 s
+  // budget, 3 refused, the page quiet until a reload). It hands those reads here: each read ONCE through this page's
+  // node (the one door for a plain GET, `node.get`: not followed — it is the delegate's read, no follow budget spent),
+  // and SAID as soon as it is answered — WITH ITS STATE as the node sent it (`core.first_read` keeps it), or NOT THERE
+  // (the node answered not found). A read whose wait ran out is not said: it is still waited on, read at the next ask.
+  // The answer names what it waits on next. (One home: upkeep's job and a `Decide` both — G2c 3a, from upkeep.js.)
+  const reading = new Map(); // id hex → the read in flight, said once answered
+  const readForNode = wanted =>
+    Promise.all(wanted.map(id => {
+      if (reading.has(id)) return reading.get(id);
+      node.core.first_read(node.bytes(id));
+      const read = node.get(id, "a read for the node", {
+        // (A TREE BLOCK a table of this page waits on too is answered as that TABLE's view, naming the block it answers
+        // — `block` — never by its own id: matched by either. Live k87-three on 2301, 11-29: the node wanted a card's
+        // blocks 80 times over, each read of them waited out WAIT.ask unmatched and was never said; the fresh space's
+        // picture stayed short, "their card not read", and its first write was refused.)
+        match: x => (x.id === id || x.block === id) && (x.kind === "got" || x.kind === "get-failed" || String(x.kind).startsWith("tail")),
+      });
+      // (Resolved once SAID — never on the reads its answer names next: those go on their own, so a read never waits on
+      // itself — live k85-two on 2298, 11-29: a node naming the same reads again had each read await its own promise,
+      // and the account's first write waited out WAIT.answer on reads that never ended.)
+      const p = ctx.background("identity: a read for the node", read.then(a => (a.waited ? null : say([[id, a.kind !== "get-failed"]]))).finally(() => reading.delete(id)));
+      reading.set(id, p);
+      return p;
+    }));
+  // (What it said of them told — then what it still waits on read, on their own.)
+  const say = async said => {
+    const next = (await call(() => core.frames_first_reads(JSON.stringify(said)), "the node's first reads"))?.firstReads ?? [];
+    if (next.length) ctx.background("identity: the node's next reads", readForNode(next));
+  };
+  const sayRead = async said => readForNode((await call(() => core.frames_first_reads(JSON.stringify(said)), "the node's first reads"))?.firstReads ?? []);
+  // THE NODE DECIDES, IN THIS REQUEST (`Decide`): asked, the reads it names answered at once and asked again while it
+  // names any (each `Decide` runs the round on: its door holds what the page said) — `DECIDE_ROUNDS` at most.
+  // (The space's keys may move in it: `changing`, as any call that moves them.)
+  const DECIDE_ROUNDS = 8;
+  // (A space the node is NOT HANDED — its mandate does not name it yet, a space made a moment ago: said by the identity
+  // (`unmandated`), the mandate handed again by upkeep at once, `craftworks:mandate`.)
+  const UNMANDATED = "unmandated";
+  async function decide(space, write) {
+    const sp = spaceOf(space);
+    const ask = () => changing(sp, call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), write), write ? "the node deciding before a write" : "the node deciding")).then(r => r?.decided ?? null);
+    let d = await ask();
+    // (Each round's reads waited on WAIT.show at most — a contract not there costs the door a 60 s not-found, and a
+    // fresh account's node waits on several (live k85-two, 11-29: its first write refused, "did not answer in time"):
+    // they go on, said as each is answered; asked again once, and no more while all it names are still being read.)
+    for (let n = 0; d?.wanted?.length && n < DECIDE_ROUNDS; n++) {
+      ctx.log("node decides", { what: `${sp.slice(0, 6) || "account"}: it waits on ${d.wanted.length} read(s) of this page (${d.wanted.map(x => String(x).slice(0, 8)).join(" ")}), round ${n + 1}` });
+      await node.within(readForNode(d.wanted), node.WAIT.show, null);
+      d = await ask();
+      if (d?.wanted?.length && d.wanted.every(id => reading.has(id))) break;
+    }
+    if (String(d?.why ?? "").startsWith(UNMANDATED)) dispatchEvent(new CustomEvent("craftworks:mandate", { detail: { space: sp } }));
+    return d;
+  }
+  // THE MARK, AS THE NODE SETS IT: asked while it marks none (`not-yet`), within MARK_TRIES (its round may wait on its
+  // own write's answer — nothing the page can answer — or on a mandate just handed); then what it last said.
+  // (`Decided` is the state as of the round BEFORE the one this request runs: whether that round marked is the next
+  // request's to say — `marked`.)
+  const MARK_TRIES = 30;
+  async function writing(space, marked) {
+    let last = null;
+    const sp = spaceOf(space);
+    const asked = fault.attempt("identity", "the node's generation to write with", async () => {
+      unasked.delete(sp);
+      last = await decide(space, true);
+      if (!(await marked(last))) throw new fault.Fault("not-yet", "no generation to write with yet", { message: last?.why || "the node has marked none yet", d: { why: String(last?.why ?? "").slice(0, 80) } });
+      return last;
+    }, { policy: { "not-yet": { tries: MARK_TRIES, wait: () => 2000, report: "never" } } }).then(d => (ctx.log("node decides", { what: `${sp.slice(0, 6) || "account"}: asked before a write — its mark ${d?.writing ?? "none"} as of its last round` }), d));
+    return ctx.optional("identity: the node's generation to write with", asked, () => (last ? { ...last, writing: null } : { writing: null, why: "its keys did not answer" }));
+  }
+  // A GENERATION THIS PAGE's TREE REACHED, NOT ASKED OF THE NODE SINCE (G2c 3a, live k85-two on fx/fy 11-29: fy's page
+  // took fx out of the account's tree, and its next write sealed with the generation fx still held — the mark the
+  // node set before, its round not yet run on fy's key change): the scope's next WRITE asks its node first
+  // (`Decide { why: write }` — a change of what the node reads, a trigger), whatever mark it holds now.
+  const unasked = new Set(); // space hex ("" the account's)
+  const hold = (epoch, secret, space, what = "keeping a generation's key to read") => {
+    const sp = spaceOf(space);
+    const h = handed.get(`hold|${sp}|${epoch}`);
+    if (!h || h.secret !== (typeof secret === "string" ? secret : node.hex(secret))) unasked.add(sp);
+    return handOnce("hold", epoch, secret, space, () => call(() => core.frames_epoch_hold(epoch, secret, space), what));
+  };
   const keep = (epoch, secret, space) => handOnce("keep", epoch, secret, space, () => call(() => core.frames_epoch_keep(epoch, secret, space), "keeping an earlier epoch's key"));
   return {
     // This page's asks since the last call, by kind — the 8 most: `{ kind: n }` (counts reset).
@@ -363,11 +444,18 @@ export async function start(ctx) {
       hold(epoch, secret, space).then(r =>
         r?.refused ? Promise.reject(Object.assign(new Error(`holding epoch ${epoch}'s key: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : r,
       ),
-    // (`null`: CLEARED — the tree places one the list puts out: nothing written until it is clean.)
-    epochWrite: (epoch, space = NONE) =>
-      changing(spaceOf(space), call(() => core.frames_epoch_write(epoch ?? -1, space), "the generation to write with")).then(r =>
-        r?.refused ? Promise.reject(Object.assign(new Error(`writing with epoch ${epoch}: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : keysChanged(space)(r),
-      ),
+    // THE NODE DECIDES (G2c, FOUNDATION "ONE PICTURE, ONE DECIDER"): `space`'s round (none: the account's tree) run in
+    // this request; `write`: this device is about to write. What it said (`{ seq, placed, writing, why, wanted }`, as of
+    // its last round), the reads it waits on answered first. The page decides nothing and never sets the mark.
+    decide: (space = NONE, { write = false } = {}) => decide(space, write),
+    // THE GENERATION TO WRITE WITH, as the NODE marks it (G2c phase 3a): `Decide { why: write }` — its round makes the
+    // tree clean, resolves concurrent heads and marks, in that request — then `marked(said)` asks whether the identity
+    // holds a mark now (storage: its `sealNewest`, a request after the round; default: what the answer said); asked
+    // again while none, the one retry table's (`not-yet`, `MARK_TRIES` × 2 s). What the node said last.
+    writing: (space = NONE, marked = d => d?.writing != null) => writing(space, marked),
+    // Whether this page's tree reached a generation of `space` (none: the account's) its node was not asked of since —
+    // its next write asks first (`writing`).
+    unasked: (space = NONE) => unasked.has(spaceOf(space)),
     // A table's key in an MLS epoch (-1: the newest this node holds).
     // (HELD here once asked, its "no key" too: `heldKey` — asked again only once its space's keys can have changed.)
     tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`)),
@@ -412,9 +500,9 @@ export async function start(ctx) {
     upkeepMandate: (me, spaces) => call(() => core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
     // The groups this page loaded (space ids, hex): no longer reported as moved.
     upkeepAck: groups => call(() => core.frames_upkeep_ack(JSON.stringify(groups)), "telling upkeep what was loaded"),
-    // THE PAGE READS FIRST (FOUNDATION §2): what this page read for its delegate (`[[id hex, there]]` — the core hands
-    // each one's STATE over, as the node sent it), answered with the ids it still waits on the page for (`firstReads`).
-    firstReads: said => call(() => core.frames_first_reads(JSON.stringify(said)), "the node's first reads"),
+    // THE PAGE READS FIRST (FOUNDATION §2): what the delegate waits on this page for, each read once and said
+    // (`readForNode`, below). Resolves once each is said (or its wait ran out).
+    readsForNode: () => sayRead([]),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
     inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),

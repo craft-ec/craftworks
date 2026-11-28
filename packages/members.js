@@ -99,17 +99,8 @@ export async function start(ctx) {
     const meHere = () => (A ? sub.me() : me());
     let g = null;
     let queue = Promise.resolve();
-    // (`busy`: a task of this queue running — a write made from INSIDE it never waits on the queue: `readyToWrite`.)
-    let busy = 0;
     const once = f => {
-      const run = async x => {
-        busy += 1;
-        try {
-          return await f(x);
-        } finally {
-          busy -= 1;
-        }
-      };
+      const run = x => f(x);
       return (queue = queue.then(run, run));
     };
     // (`g2/`: a tree saved before only the creator's root was taken (10-19) may hold another member's root — rebuilt from
@@ -286,42 +277,13 @@ export async function start(ctx) {
     }
 
     // THE GENERATIONS (K4: a generation is the space's epoch — its number grows along the history): every one reached,
-    // handed to the identity as the space's epochs (`epochHold`; the clean one `epochWrite`), so the storage seals and reads this space's tables with
-    // them — writing with the newest. Each once; then the tables are told (`craftworks:keys`).
+    // HELD by the identity (`epochHold`: for reading — FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS"), so the
+    // storage reads this space's tables with them. Each once; then the tables are told (`craftworks:keys`). THE ONE
+    // WRITTEN WITH is the NODE's mark (G2c phase 3a: its rounds' `decide::keep_generations`; a write asks it —
+    // `identity.writing`): this page never sends one.
     const kept = new Set();
-    // THE GENERATION TO WRITE WITH, made now if none is current (`BeeGroup.current`, its key change sent): `[n, secret]`.
-    // (Called in the group's queue — `once`.)
-    async function generationToWrite() {
-      await load();
-      const c = await check();
-      // (PUT OUT — the list puts this account out: it writes no key operation, so no key change to write with — 11-27,
-      // `BeeGroup.put_out`, the node's too.)
-      if (g.put_out(c.cards, c.listedNow, c.outs)) throw new Error("this member is put out of the space: it writes nothing (its remover takes it out)");
-      // (Concurrent heads resolved HERE, by the device about to write — any device, not only the lowest: K8.6's
-      // lowest-only rule is the reconcile's, so an offline lowest device never stalls another's writes.)
-      const [, , op] = g.current();
-      if (op) (await send(op), await save());
-      // (THE WRITE PATH SENDS THE MARK ITSELF, from the tree — never trusting what this page sent before: the identity
-      // owns it, and the node's round moves it too.)
-      await keepGenerations(g, c, true);
-      // (Only a CLEAN tree's: one placing someone the list puts out is not written with — the reconcile first. Refused,
-      // it says WHICH case it is — 11-28: "someone put out is still in its tree" was said of a tree placing nobody out.)
-      if (!c.whole()) throw new Error("the list is not read whole yet: no generation judged to write with");
-      const m = g.mark(c.list);
-      if (m.leave) throw new Error(`no generation to write with yet — ${m.leave}`);
-      if (m.clear) throw new Error(`not written with until the reconcile makes the tree clean — ${m.clear}`);
-      return [String(m.write[0]), m.write[1]];
-    }
-    // (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS": every generation reached is HELD — for reading; the one
-    // WRITTEN with is a clean tree's current one only (`BeeGroup.writable`, with our check `c`: the tree places nobody
-    // the list puts out now) — never one reached while it placed someone out.)
-    // THE MARK's ONE OWNER IS THE IDENTITY (FOUNDATION "one owner per fact"): the node's round moves it too, so what this
-    // page last judged (`judged`) is never taken for what the identity holds — it only spares a reconcile sending the
-    // same judgement again (an idle page asks nothing); THE WRITE PATH (`send`: `generationToWrite`) sends it every time
-    // (11-28, upgrade gate on v459: the node cleared the mark after an empty read; the page's copy still named the
-    // generation, its write never sent it again, and its first space save was refused).
-    let judged = null;
-    async function keepGenerations(tree = g, c = null, send = false) {
+    // (`c`: our check, as read — the account's: its escrows owed, the MLS bridge open from ITS devices: `sub.kept`.)
+    async function keepGenerations(tree = g, c = null) {
       let n = 0;
       const where = A ? undefined : sp.idBytes;
       for (const [num, secret] of tree.generations()) {
@@ -329,19 +291,6 @@ export async function start(ctx) {
         await auth.identity.epochHold(Number(num), secret, where);
         kept.add(num);
         n += 1;
-      }
-      // (Judged with a check: its clean current generation written with — or, not clean, the mark CLEARED: nothing
-      // written with a generation one put out holds; a write first makes the tree clean — `readyToWrite`.)
-      // (A list read SHORT judges nothing — the mark left as it is, as the node leaves it; so does a tree that does not
-      // place this device while the list lists it: `BeeGroup.mark`, the node's one rule.)
-      if (c?.whole()) {
-        const m = tree.mark(c.list);
-        const now = m.write ? m.write[0] : m.clear != null ? "none" : null;
-        if (now != null && (send || now !== judged)) {
-          await auth.identity.epochWrite(m.write ? Number(m.write[0]) : null, where);
-          if (now !== judged) n += 1;
-          judged = now;
-        }
       }
       // (The account's: each generation's escrows owed — the words', and for the CURRENT MLS epoch, which moves without
       // a new generation — a first one's reseal: `sub.kept`, every time.)
@@ -730,20 +679,17 @@ export async function start(ctx) {
       placed: () => !!g?.placed(),
       // (Resolved once the tasks queued now are done: a write lets them finish first — `storage`.)
       idle: () => ctx.background("members: idle", queue),
-      // READY TO WRITE (storage, before a write with no generation to write with): the reconcile — out whom the list
-      // puts out — then the current generation, clean, marked to write with. `null`: not clean (one out it cannot take
-      // out: the write is refused, never sealed with a key one out holds).
-      readyToWrite: async () => {
-        // (Asked while this group's queue runs — a write from one of its own tasks, or beside one: never waits on it, which
-        // would wait on itself; the write is refused for now, made clean by the task's own reconcile.)
-        // (Not ready: `{ why }` — the write's refusal names the case.)
-        if (busy) return { why: "its keys are being worked on by this very write's group (asked from inside its queue)" };
-        await ctx.optional("members: reconcile before a write", once(reconcileNow), () => null);
-        let why = "no generation to write with";
-        return ctx.optional("members: the generation to write with", () => once(generationToWrite).catch(e => ((why = String(e?.message ?? e)), Promise.reject(e))), () => ({ why }));
+      // THE GENERATION TO WRITE WITH, as the NODE marks it (G2c phase 3a — asked, `identity.writing`: its round makes
+      // the tree clean and marks; this page decides nothing): `[n, secret]` — its secret from what this tree reaches.
+      // None marked, or one this tree does not reach: refused, naming the case.
+      writing: async () => {
+        const d = await auth.identity.writing(A ? undefined : sp.idBytes);
+        if (d?.writing == null) throw new Error(`no generation to write with yet — ${d?.why || "the node marked none"}`);
+        const tree = await once(load);
+        const secret = new Map(tree.generations().map(([n, k]) => [String(n), k])).get(String(d.writing));
+        if (!secret) throw new Error(`the node marks generation ${d.writing}, which this page's tree does not reach yet`);
+        return [String(d.writing), secret];
       },
-      // THE GENERATION TO WRITE WITH, made now if none is current (`BeeGroup.current`, its key change sent): `[n, secret]`.
-      currentGeneration: () => once(generationToWrite),
       // OPERATIONS read elsewhere (K8.7: the account's channel at its new address) merged through this tree's check.
       absorbOps: ops =>
         once(async () => {
@@ -956,7 +902,7 @@ export async function start(ctx) {
     // (The key: `rules::members::data_seal_key`, the node's too.)
     const dataKeyOf = async secret => hexOf(glue.account_data_seal_key(typeof secret === "string" ? bytes(secret) : secret));
     const sealRow = async (seq, seed) => {
-      const [n, secret] = await accountTree.currentGeneration();
+      const [n, secret] = await accountTree.writing();
       return [`k/${seq}/${n}`, hexOf(glue.bag_seal(await dataKeyOf(secret), 0, seed, crypto.getRandomValues(new Uint8Array(12))))];
     };
     // THE CHANNEL AS IT GOES TO THE NEW ADDRESS (K8.7 — read from the old one, which a removed device can still write):

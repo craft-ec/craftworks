@@ -139,8 +139,12 @@ pub(crate) fn mark_changed<H: Host>(h: &mut H, member: &[u8; 32]) {
 
 /// A round for `member` begun.
 pub fn start<H: Host>(h: &mut H, member: [u8; 32]) -> Vec<Io> {
-    // (Served FOLLOWED — its reads subscribed — or not: `woke` begins it again once it is followed.)
-    let _ = h.set_secret(&[SERVED, &member[..]].concat(), &[1 + u8::from(crate::door::follows(h, &member))]);
+    // (Served FOLLOWED — its reads subscribed — or not: `woke` begins it again once it is followed. A round run with a
+    // PAGE OPEN subscribes nothing — the page reads for it, `door::issue` — so it is served UNfollowed: G2c 3a, live
+    // k87-three on 2301, 11-29 — fz's page asked `Decide`s, its node's account rounds ran in them and were recorded
+    // followed, and with the page closed no wake-up began the round again: the removal's new key never adopted.)
+    let followed = crate::door::follows(h, &member) && !crate::door::page_open(h);
+    let _ = h.set_secret(&[SERVED, &member[..]].concat(), &[1 + u8::from(followed)]);
     let _ = h.set_secret(&[CHANGED, &member[..]].concat(), &[]);
     drive(h, Round { member, started: identity::upkeep_wakeups(h), started_ms: identity::upkeep_now_ms(h), ..Round::default() })
 }

@@ -40,9 +40,10 @@ fn decided(what: &str) {
     DECIDED.with(|d| d.borrow_mut().push((what.to_string(), crate::picture::judged())));
 }
 
-/// THE GENERATIONS ON THIS NODE (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS", the page's
-/// `keepGenerations` too): every one reached HELD for reading (no proof: a short picture holds too); the WRITING MARK
-/// moved only from a SETTLED picture (`judged`: its check and its proof — a tree stopped short of operations is never
+/// THE GENERATIONS ON THIS NODE (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS"; the page's
+/// `keepGenerations` holds too): every one reached HELD for reading (no proof: a short picture holds too); the WRITING
+/// MARK — the NODE's alone (G2c 3a: a page's `EpochWrite` is refused; a page's write asks `Decide`) — moved only from a
+/// SETTLED picture (`judged`: its check and its proof — a tree stopped short of operations is never
 /// marked from, 10-28 review) by the one rule, `Group::mark`: a clean tree's current generation written; not clean, the
 /// mark CLEARED (nothing written with a generation one put out holds); a tree that does not place this device while the
 /// list lists it — an empty or short read — judges nothing and LEAVES it (11-28: an empty read of the account's channel
@@ -52,6 +53,10 @@ pub(crate) fn keep_generations<H: Host, C: Check>(h: &mut H, member: &[u8; 32], 
         identity::hold_epoch(h, member, space, n, &k);
     }
     let Some((c, _)) = judged else { return };
+    #[cfg(test)]
+    if NO_MARK.with(|f| f.get()) {
+        return;
+    }
     let w = match g.mark(c) {
         Mark::Write(n, k) => Some((n, k)),
         Mark::Leave(why) => {
@@ -176,6 +181,8 @@ thread_local! {
     /// The negative controls of phase 2's other decisions (`sim_tests`): each one off.
     pub(crate) static NO_CREATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static NO_ENTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// G2c 3a's: the node never moves the writing mark (only a page did, before 3a).
+    pub(crate) static NO_MARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// THE TREE MADE (members.js `reconcileNow`'s "only the creator makes the tree", space.js's create — G2c phase 2: the
