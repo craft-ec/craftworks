@@ -284,19 +284,19 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
         }
         if let Some(b) = behind(h, &r.member, &id, seq) {
             missing.push(b);
-            // (Its stale copy let go — the door reads it anew — and the space marked: the next pass reads it again.)
+            // (Its stale copy let go — the door reads it anew — and READ AGAIN AT ONCE: `reread`.)
             crate::door::written(h, &id);
-            crate::upkeep::mark(h, vec![(r.member, r.space)]);
+            stale_again(h, &r.member, &r.space);
         }
     }
     // …and ITS OWN FEEDS READ AT LEAST AS FAR AS ITS IDENTITY SIGNED (`own_signed_unread`): the stale copy let go, the
-    // space marked — the next pass reads it again.
+    // space's round run again at once — it reads it anew (`reread`).
     if let Some(me) = identity::upkeep_space_writer(h, &r.member) {
         for (id, params, seq) in r.reading.own_steps(tail, &me) {
             if let Some(m) = own_signed_unread(h, &r.member, &id, &params, seq) {
                 missing.push(m);
                 crate::door::written(h, &id);
-                crate::upkeep::mark(h, vec![(r.member, r.space)]);
+                stale_again(h, &r.member, &r.space);
             }
         }
     }
@@ -412,6 +412,45 @@ const SEEN: &[u8] = b"identity_picture/seen/";
 fn seen_key(member: &[u8; 32], id: &[u8; 32]) -> Vec<u8> {
     [SEEN, &member[..], &id[..]].concat()
 }
+/// A PICTURE SHORT OF A COPY BEHIND (`StateBehind`, `OwnSignedUnread`) IS SETTLED BY A READ, NOT A WAIT (G2c 3b): the
+/// round reads exactly that contract again AT ONCE — in the same request when a page asked (`Decide`: with a page open
+/// the door hands the read to the page, and the request's answer names it, `wanted`), at the same wake-up otherwise —
+/// never "not ready" for staleness the node can resolve. ONCE A DECIDE OR A WAKE-UP for a group (`scope`): a read that
+/// comes back behind again (a step signed whose write has not landed) waits on what changes it (its write's answer, a
+/// change of the contract, the next `Decide` or wake-up), so the rounds never chase it read after read. (Live
+/// k95-long-tree on 16c3391, 11-29: the account's picture short of its own channel read at seq 7 below seq 77 its
+/// identity signed — the copy let go, the round begun again only at the NEXT wake-up; every `Decide` of the write's 30
+/// was answered "short".) `false`: already read again this time — wait.
+pub(crate) fn reread<H: Host>(h: &mut H, member: &[u8; 32], scope: &[u8; 32]) -> bool {
+    #[cfg(test)]
+    if NO_REREAD.with(|f| f.get()) {
+        return false;
+    }
+    let key = [REREAD, &member[..], &scope[..]].concat();
+    let at = [identity::upkeep_decides(h).to_le_bytes(), identity::upkeep_wakeups(h).to_le_bytes()].concat();
+    if h.get_secret(&key).as_deref() == Some(&at[..]) {
+        return false;
+    }
+    h.set_secret(&key, &at);
+    true
+}
+const REREAD: &[u8] = b"identity_picture/reread/";
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (G2c 3b): no read again at once — a short picture of a stale copy waits for the next
+    /// wake-up's round, as on 16c3391.
+    pub(crate) static NO_REREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// A SPACE's picture short of a stale copy: its round run again at once (`upkeep::again`, `reread`'s bound), else marked
+/// for the next pass.
+fn stale_again<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
+    if reread(h, member, space) {
+        crate::upkeep::again(h, member, space);
+    } else {
+        crate::upkeep::mark(h, vec![(*member, *space)]);
+    }
+}
+
 /// A STATE BEHIND ONE ALREADY READ (a tail's seq only grows): `Some(Missing)`; else the read recorded.
 fn behind<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], seq: u64) -> Option<Missing> {
     let seen = h.get_secret(&seen_key(member, id)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0);

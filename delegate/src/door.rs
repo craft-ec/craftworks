@@ -69,14 +69,47 @@ const GONE: &[u8] = b"door/gone";
 /// Contracts that can change, HELD from the page's word with no subscription: subscribed at the next wake-up with no
 /// page open (`woke`).
 const LATER: &[u8] = b"door/later";
-/// The page's `Decide` count (`identity::upkeep_decides`) a copy was SAID at (G2c 3a): held from the page's word with no
-/// subscription, it is trusted for `SAID_FOR` of the page's `Decide`s, then read from the page again.
-const SAID_AT: &[u8] = b"door/said-at/";
-/// How many of the page's `Decide`s a copy it said is trusted for: past every read of one round with several writes
-/// asking at once (k87-three on 2298, 11-29: trusted for ONE, a fresh space's picture stayed short — "their card not
-/// read"), short of a page's minute of asking (k85-two on 2300: never re-read unless short, the account's channel read
-/// at seq 11 below seq 16 its identity signed for five minutes).
-pub const SAID_FOR: u64 = 16;
+// A COPY HELD FROM THE PAGE's WORD (no subscription: nothing notifies it) IS CURRENT UNTIL WHAT CHANGES IT IS KNOWN
+// (G2c 3b — no count, no clock): THIS IDENTITY SIGNED A STEP OF IT (a page's `Sign` — `identity::upkeep_take_page_signed`,
+// let go in the page's request: `page_signed`; the node's own write lets its copy go as it passes, `issue`); THE PAGE's
+// TREE HELD A GENERATION THIS NODE DID NOT (`identity::upkeep_take_page_ahead`: the page read what the node's copies may
+// lack — every page copy let go, `page_ahead`); A ROUND FOUND IT BEHIND (`picture`: behind a state this node read, or
+// below a step its identity signed — read again at once, `picture::reread`); A SHORT SPACE PICTURE of it
+// (`let_go_page_copies`); or THE PAGE GONE (subscribed at the next wake-up, `LATER`). Before (3a): trusted for 16 of the
+// page's `Decide`s (`SAID_FOR`, a tuned number) — live k95-long-tree on 16c3391, 11-29: the page's 31 key changes asked
+// no `Decide`, so the account's channel copy stayed at seq 7 below seq 77 this identity signed; read again, its flushed
+// tree (a block a `Decide`) ran past the 16 and the channel was let go again mid-read, every write refused.
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (G2c 3b): nothing the page did lets a copy go (neither its signed steps nor its tree ahead).
+    pub(crate) static NO_AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn no_ahead() -> bool {
+    #[cfg(test)]
+    return NO_AHEAD.with(|f| f.get());
+    #[cfg(not(test))]
+    false
+}
+/// Whether what the page did lets copies go and begins the rounds that read them (off only in the negative control).
+pub fn page_rules() -> bool {
+    !no_ahead()
+}
+/// THE PAGE SIGNED steps of these contracts (`ids`): their copies from its word let go — read from the page again. What
+/// it let go: the caller begins the rounds that read them, as a notification of a change would (`node::page_asked`).
+pub fn page_signed<H: Host>(h: &mut H, ids: &[[u8; 32]]) -> Vec<[u8; 32]> {
+    if no_ahead() {
+        return Vec::new();
+    }
+    let held: Vec<[u8; 32]> = ids.iter().copied().filter(|id| entry(h, id).is_some_and(|e| e.s == S::Held && e.follows && !e.subscribed)).collect();
+    let_go_page_copies(h, &held);
+    held
+}
+/// THE PAGE's TREE HELD A GENERATION THIS NODE DID NOT: every copy from its word let go — read from the page again. What
+/// it let go (as `page_signed`).
+pub fn page_ahead<H: Host>(h: &mut H) -> Vec<[u8; 32]> {
+    let l: Vec<[u8; 32]> = list(h, LATER);
+    page_signed(h, &l)
+}
 
 fn key(p: &[u8], id: &[u8; 32]) -> Vec<u8> {
     [p, &id[..]].concat()
@@ -193,9 +226,6 @@ pub fn page_said<H: Host>(h: &mut H, said: Vec<([u8; 32], Option<Vec<u8>>)>) -> 
         }
         if e.follows && !e.subscribed && state.is_some() && !later.contains(&id) {
             later.push(id);
-        }
-        if e.follows && !e.subscribed {
-            h.set_secret(&key(SAID_AT, &id), &identity::upkeep_decides(h).to_le_bytes());
         }
         answers.push((id, state));
     }
@@ -446,11 +476,11 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
                 continue;
             }
             // HELD, NOT SUBSCRIBED, A PAGE OPEN (held from the page's word, or its subscription refused): answered from
-            // its copy for `SAID_FOR` of the page's `Decide`s since it was said — then read from the page again — its
-            // subscription taken at the next wake-up with no page open (`LATER`), never with one. (A SHORT space picture
-            // lets such copies of its inputs go at once — `let_go_page_copies`.) Nothing else tells the door they
-            // changed: with a page open it reads nothing itself, and nothing notifies an unsubscribed copy.
-            Some(S::Held) if page && h.get_secret(&key(SAID_AT, &id)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).is_some_and(|at| identity::upkeep_decides(h).saturating_sub(at) < SAID_FOR) => {
+            // its copy — CURRENT until what changes it is known (`page_signed`, `page_ahead`, a round finding it behind,
+            // a short space picture: each lets it go, and it is read from the page again) — its subscription taken at the
+            // next wake-up with no page open (`LATER`), never with one. (With a page open the door reads nothing itself,
+            // and nothing notifies an unsubscribed copy.)
+            Some(S::Held) if page => {
                 here.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
                 later.push(id);
                 continue;
@@ -878,11 +908,19 @@ mod tests {
         assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
         // (A SHORT picture lets it go — G2c 3a: read from the page again, never sent; said again, its new copy answers.
         // CONTROL: a subscribed copy stays.)
-        // (Trusted for SAID_FOR of the page's Decides, then read from the page again — G2c 3a.)
-        h.set_secret(identity::UPKEEP_DECIDES, &(SAID_FOR - 1).to_le_bytes());
-        assert_eq!(issue(&mut h, vec![get(2, true)]).1, vec![Reply::Got { id: [2; 32], state: Some(b"two".to_vec()) }], "within SAID_FOR Decides: its copy answers");
-        h.set_secret(identity::UPKEEP_DECIDES, &SAID_FOR.to_le_bytes());
-        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![]), "SAID_FOR Decides later: read from the page again");
+        // (CURRENT until what changes it is known — G2c 3b: any number of the page's Decides later, its copy answers (3a:
+        // read again after 16, mid-read — k95-long-tree); the page SIGNED a step of it — read from the page again; the
+        // page's tree AHEAD of the node — every copy from its word read again.)
+        h.set_secret(identity::UPKEEP_DECIDES, &1000u64.to_le_bytes());
+        assert_eq!(issue(&mut h, vec![get(2, true)]).1, vec![Reply::Got { id: [2; 32], state: Some(b"two".to_vec()) }], "a thousand Decides later: its copy answers");
+        page_signed(&mut h, &[[7; 32]]);
+        assert_eq!(issue(&mut h, vec![get(2, true)]).1.len(), 1, "control: a step of another contract signed — its copy answers");
+        page_signed(&mut h, &[[2; 32]]);
+        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![]), "the page signed a step of it: read from the page again");
+        assert_eq!(page_said(&mut h, vec![([2; 32], Some(b"two".to_vec()))]).len(), 1);
+        assert!(got(&mut h, &[2; 32], Some(b"two")));
+        page_ahead(&mut h);
+        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![]), "the page's tree ahead of the node: read from the page again");
         assert_eq!(page_said(&mut h, vec![([2; 32], Some(b"two".to_vec()))]).len(), 1);
         assert!(got(&mut h, &[2; 32], Some(b"two")));
         assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);

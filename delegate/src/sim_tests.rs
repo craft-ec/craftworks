@@ -976,13 +976,30 @@ fn remove_b(w: &mut World, base: &crate::account_tests::World) {
     w.net.set(crate::account_tests::devices_id(base), craftworks_devices_contract::encode(&creds));
 }
 fn ops_of_channel(w: &World, base: &crate::account_tests::World) -> Vec<Vec<u8>> {
+    let Some(mut o) = channel_open(w, base) else { return Vec::new() };
+    let Ok(data::Step::Ready(rows)) = o.opened() else { return Vec::new() };
+    rows.into_iter().filter(|(k, _)| k.starts_with(b"o/")).filter_map(|(_, v)| identity::unhex(std::str::from_utf8(&v).ok()?)).collect()
+}
+/// The account's channel as the network holds it, opened — its tree's blocks (once a page flushed it) fed in. `None`: a
+/// block not there.
+fn channel_open(w: &World, base: &crate::account_tests::World) -> Option<data::Open> {
     let data_pub = SigningKey::from_bytes(&base.data).verifying_key().to_bytes();
     let name = crate::account_round::channel_name(&base.did);
     let mut o = data::Open::new(TAIL, &data_pub, &name);
     o.set_table_key(identity::table_key(&base.data, &name, 0));
     o.absorb(&w.net.st[&o.id_bytes()]);
-    let Ok(data::Step::Ready(rows)) = o.opened() else { return Vec::new() };
-    rows.into_iter().filter(|(k, _)| k.starts_with(b"o/")).filter_map(|(_, v)| identity::unhex(std::str::from_utf8(&v).ok()?)).collect()
+    while let Ok(data::Step::Need(cids)) = o.opened() {
+        let mut fed = false;
+        for cid in cids {
+            let id = table::block_id(&o, &cid, &contract_keys::code_hash(SEALED), &contract_keys::code_hash(BLOCK))?;
+            fed |= w.net.st.get(&id).is_some_and(|st| o.absorb_block(&cid, st));
+        }
+        if !fed {
+            return None;
+        }
+    }
+    o.on_network = true;
+    Some(o)
 }
 /// The account's tree from its channel, judged by `current`: (its current generation, whom it places, one head).
 fn account_tree(w: &World, base: &crate::account_tests::World, current: &[[u8; 32]]) -> (Option<u64>, Vec<[u8; 32]>, bool) {
@@ -1039,10 +1056,17 @@ fn account_settle(w: &mut World, base: &crate::account_tests::World, count: &mut
     let mut quiet = 0;
     for _ in 0..120 {
         let before = w.net.st.clone();
+        // (Bounded, as the spaces' quiescence is: a node that never stops asking FAILS the run, never hangs it.)
+        let mut guard = 0;
         while !w.nodes[0].outbox.is_empty() {
             let io = w.nodes[0].outbox.remove(0);
             deliver(w, 0, io, false, &mut rng);
             account_check(w, base, count, true);
+            guard += 1;
+            if guard >= 20_000 {
+                count.violations.push("quiescence never reached: the node's asks never ended (20000 delivered)".into());
+                return;
+            }
         }
         notify(w, 0);
         wake(w, 0);
@@ -1056,6 +1080,253 @@ fn account_settle(w: &mut World, base: &crate::account_tests::World, count: &mut
         }
     }
     count.violations.push("quiescence never reached".into());
+}
+
+// ---- THE ACCOUNT's TREE WITH ITS PAGE OPEN: the page's own long run of key changes, its writes asking (G2c 3b) ----
+
+/// THE PAGE-OPEN ACCOUNT SCENARIO (`own-long-run`, live k95-long-tree on 16c3391): A's page open beside its node; at random
+/// it makes KEY CHANGES of the account's tree (merged from the channel as the network holds it, written as a step SIGNED
+/// by its identity — `Request::Sign`, the fork guard the node's writes share — and its generation HELD, `EpochHold`), and
+/// WRITES (`Decide { why: write }`, identity.js `decide`: each answer read after its round, the reads it names answered from
+/// the network, asked again while it names any); the scheduler wakes, notifies, delivers, delays, drops and stales the
+/// node's asks. I-i NO WRITE REFUSED WHILE THE NODE COULD SETTLE ITS PICTURE: a write's ask that ends with no mark never
+/// ends on a picture short only of a stale copy (`StateBehind`, `OwnSignedUnread`) — a read settles that. At rest (the
+/// page closed): one head, A and B placed, the mark the current generation (I-b); I-c, I-d as every scenario.
+/// A write's bound, in the scheduler's steps (identity.js `writing`'s `WAIT.answer`: a few of the node's wake-ups — each
+/// step wakes it about one time in eight).
+const WRITE_BOUND: usize = 30;
+fn run_account_page(seeds: u64) -> (u64, usize, usize, Vec<String>) {
+    let mut base = crate::account_tests::world(true);
+    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() };
+    let mut net = std::mem::take(&mut base.net);
+    for (id, st) in net.st.clone() {
+        net.history.insert(id, vec![st]);
+    }
+    net.keep_history = true;
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    // (The home page's grant of the account's channel: what its `Sign` of a step needs.)
+    assert!(matches!(identity::serve(&mut w.nodes[0].h, Request::Grant { tables: vec![identity::CHANNEL.into()] }, [9; 32]), identity::Answer::Granted { .. }));
+    let mut c0 = Count::default();
+    account_settle(&mut w, &base, &mut c0);
+    let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
+    assert!(account_tree(&w, &base, &[a, b]).1.contains(&b), "before the run: B placed");
+    // (THE SEEDS SPLIT OVER THREADS — each its own clone of the settled world: a seed's run is independent of the others,
+    // and one thread ran 1000 seeds in ~100 minutes. Their records — `decide::DECIDED`, `picture::JUDGED` — are per thread.)
+    let range = seed_range(seeds);
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8) as u64;
+    let chunk = (range.end - range.start).div_ceil(threads).max(1);
+    let control = CONTROL.with(|c| c.get());
+    let parts: Vec<(u64, usize, usize, Vec<String>)> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (range.start..range.end)
+            .step_by(chunk as usize)
+            .map(|from| {
+                let (w, base) = (&w, &base);
+                let to = (from + chunk).min(range.end);
+                sc.spawn(move || {
+                    set_control(control);
+                    run_account_page_seeds(w, base, from..to)
+                })
+            })
+            .collect();
+        hs.into_iter().map(|h| h.join().expect("a seed range ran")).collect()
+    });
+    let (mut steps, mut checks, mut violations, mut ran) = (0, 0, Vec::new(), 0);
+    for (n, s, c, v) in parts {
+        ran += n;
+        steps += s;
+        checks += c;
+        violations.extend(v);
+        if control_on() && !violations.is_empty() {
+            break;
+        }
+    }
+    (if control_on() && !violations.is_empty() { ran } else { seeds }, steps, checks, violations)
+}
+/// A SEED's BUDGET (the guard against a loop that never ends — a bounded wait must end in the simulation exactly as it
+/// would live): past it, the seed FAILS, said with its seed and step, instead of hanging the run. Seeds take 1–25 s here.
+const SEED_BUDGET: std::time::Duration = std::time::Duration::from_secs(300);
+fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range: std::ops::Range<u64>) -> (u64, usize, usize, Vec<String>) {
+    let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
+    let base = base;
+    let (mut steps, mut checks, mut violations) = (0, 0, Vec::new());
+    let mut slowest = (range.start, 0.0f64);
+    for seed in range.clone() {
+        let t0 = std::time::Instant::now();
+        let mut w = w0.clone();
+        w.pages_open = vec![true];
+        let mut rng = Rng::new(seed + 1);
+        let mut count = Count::default();
+        // (A WRITE waiting for the node's mark: the step it began — asked again every step, as identity.js `writing`
+        // asks again while none, within its bound.)
+        let mut writing_since: Option<usize> = None;
+        for step in 0..STEPS {
+            count.steps = step;
+            if t0.elapsed() > SEED_BUDGET {
+                count.violations.push(format!("step {step}: past its budget ({} s) — a loop that does not end", SEED_BUDGET.as_secs()));
+                break;
+            }
+            let r = rng.below(100);
+            if r < 20 {
+                page_key_change(&mut w, &base, &mut rng);
+            } else if writing_since.is_none() && r < 32 {
+                writing_since = Some(step);
+            } else {
+                account_act(&mut w, &mut rng);
+            }
+            if let Some(since) = writing_since {
+                let (writing, why, missing) = page_write_account(&mut w, &mut rng);
+                if writing.is_some() || step >= since + WRITE_BOUND {
+                    writing_since = None;
+                }
+                // (I-i, at each ask: its rounds judged their picture short ONLY of a stale copy THE NETWORK HOLDS PAST
+                // (a read settles it — a step signed whose write never landed does not), the answer names no mark, and
+                // no read is on its way — none handed to the page, none out to the network.)
+                count.checks += 1;
+                // (On its way: a read out to the network, or one the door waits on the page for — the channel, or a block
+                // of its tree the round walks.)
+                let reading = crate::door::outstanding(&w.nodes[0].h) || !identity::upkeep_first_reads(&w.nodes[0].h).is_empty();
+                // (The channel opened only when the rest holds — it is the costly part.)
+                let net_seq = || channel_open(&w, base).map_or(0, |o| o.seq());
+                let settles = |m: &crate::picture::Missing, net: u64| match m {
+                    crate::picture::Missing::StateBehind { seen, .. } => net >= *seen,
+                    crate::picture::Missing::OwnSignedUnread { signed, .. } => net >= *signed,
+                    _ => false,
+                };
+                if writing.is_none() && !reading && !missing.is_empty() && { let net = net_seq(); missing.iter().all(|m| settles(m, net)) } {
+                    count.once("I-i", format!("step {step}: I-i — a write refused while a read could settle its picture ({}): {why}", crate::picture::said(&missing)));
+                    // (A seed's trace, on asking: `SIM_TRACE=own-long-run:<seed>` — the node's recorded steps.)
+                    if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("own-long-run:{seed}")) {
+                        for l in identity::upkeep_trace_lines(&w.nodes[0].h) {
+                            eprintln!("  {l}");
+                        }
+                    }
+                }
+            }
+            account_check(&w, &base, &mut count, false);
+        }
+        w.pages_open = vec![false];
+        account_settle(&mut w, &base, &mut count);
+        count.checks += 1;
+        let (gen, placed, heads) = account_tree(&w, &base, &[a, b]);
+        let mark = identity::account_writing_epoch(&w.nodes[0].h, &w.nodes[0].member);
+        if placed.len() != 2 || !heads || gen.is_none() || mark != gen {
+            count.violations.push(format!("quiescence: I-b — placed {} member(s), one head {heads}, current {gen:?}, marked {mark:?}", placed.len()));
+        }
+        if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("own-long-run:{seed}")) {
+            eprintln!("--- at rest --- mark {:?} gen {gen:?} member {}", identity::account_writing_epoch(&w.nodes[0].h, &w.nodes[0].member), hex(&w.nodes[0].member[..4]));
+            for l in identity::upkeep_trace_lines(&w.nodes[0].h) {
+                eprintln!("  {l}");
+            }
+        }
+        steps += STEPS;
+        checks += count.checks;
+        if t0.elapsed().as_secs_f64() > slowest.1 {
+            slowest = (seed, t0.elapsed().as_secs_f64());
+        }
+        violations.extend(count.violations.into_iter().map(|v| format!("seed {seed}: {v}")));
+        if control_on() && !violations.is_empty() {
+            return (seed + 1 - range.start, steps, checks, violations);
+        }
+    }
+    eprintln!("sim own-long-run seeds {}..{}: slowest seed {} ({:.1} s)", range.start, range.end, slowest.0, slowest.1);
+    (range.end - range.start, steps, checks, violations)
+}
+/// THE PAGE's KEY CHANGE (members.js `account()`'s rotate) on the channel as the network holds it: written as a step
+/// signed by its identity (`Request::Sign` — refused past a step its node signed and has not landed: skipped), its
+/// generation held (`EpochHold`); the page's request answered (`node::page_asked`).
+fn page_key_change(w: &mut World, base: &crate::account_tests::World, rng: &mut Rng) {
+    let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
+    let check = groups::AccountCheck { current: vec![a, b], ever: vec![a, b], writers: vec![a], leaves: [(a, base.a.leaf_key().to_bytes()), (b, base.b.leaf_key().to_bytes())].into_iter().collect() };
+    let mut g = groups::Group::empty(&base.did, base.a.clone());
+    g.merge_all(&ops_of_channel(w, base), &check);
+    if !g.placed() {
+        return;
+    }
+    let Ok(op) = g.rotate_seeded(blake3::derive_key("sim page key change", &rng.next().to_le_bytes())) else { return };
+    let open = |w: &World| channel_open(w, base);
+    let app = [9u8; 32];
+    // ONE STEP signed by the page's identity (`Request::Sign`) and landed; `false`: refused (past a step its node
+    // signed that has not landed — the fork guard).
+    let step = |w: &mut World, o: &mut data::Open, (seq, value_hash): (u64, [u8; 32])| {
+        let identity::Answer::Signed { sig } = identity::serve(&mut w.nodes[0].h, Request::Sign { params: o.params.clone(), seq, value_hash, space: None, table: Some(identity::CHANNEL.into()) }, app) else { return false };
+        let Some(send) = o.commit(sig.try_into().expect("64")) else { return false };
+        let io = match send {
+            data::Send::Put(state) => Io::Put { code: crate::upkeep::Code::Tail, params: o.params.clone(), state },
+            data::Send::Update(delta) => Io::Update { id: o.id_bytes(), delta },
+        };
+        w.net.answer(&io);
+        true
+    };
+    let Some(mut o) = open(w) else { return };
+    // DUE A FLUSH (storage's, as a page does it — the node leaves the account's channel's flush to a page): its tree's
+    // blocks put, then the step naming its root.
+    if data::flush_due(o.pending_rows(), 1) {
+        let Ok(data::Step::Ready(f)) = o.flush() else { return };
+        for (sealed, params, state) in f.placed().expect("placed") {
+            w.net.answer(&Io::Put { code: if sealed { crate::upkeep::Code::Sealed } else { crate::upkeep::Code::Block }, params: params.to_vec(), state: state.to_vec() });
+        }
+        if !step(w, &mut o, (f.seq, f.hash)) {
+            return;
+        }
+        let Some(again) = open(w) else { return };
+        o = again;
+    }
+    let Some(rows) = o.prepare_rows(&[(format!("o/{}", craftworks_rules::members::keyop_key(&op)).into_bytes(), hex(&op).into_bytes())]) else { return };
+    if !step(w, &mut o, rows) {
+        return;
+    }
+    w.page_ops.insert(hash_of(&op));
+    let (epoch, secret) = g.generations().into_iter().max_by_key(|(e, _)| *e).expect("a generation");
+    let node = &mut w.nodes[0];
+    identity::serve(&mut node.h, Request::EpochHold { space: None, epoch, secret }, app);
+    let out = crate::node::page_asked(&mut node.h);
+    node.outbox.extend(out);
+}
+/// THE PAGE's WRITE (identity.js `decide`, one ask): `Decide { why: write }` answered after its round
+/// (`identity::decided_for`, as the delegate's entry answers it), the reads it names answered from the network and asked
+/// again — `DECIDE_ROUNDS` (8) at most. `(the mark it was answered, why, what the node's last picture missed)`.
+fn page_write_account(w: &mut World, rng: &mut Rng) -> (Option<u64>, String, Vec<crate::picture::Missing>) {
+    let app = [9u8; 32];
+    crate::picture::JUDGED.with(|j| j.borrow_mut().clear());
+    let mut answer: Option<identity::Answer> = None;
+    for _ in 0..1 + 8 {
+        if let Some(identity::Answer::Decided { wanted, .. }) = &answer {
+            if wanted.is_empty() {
+                break;
+            }
+            let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
+            let node = &mut w.nodes[0];
+            for (id, st) in &said {
+                if let Some(st) = st {
+                    node.told.insert(*id, st.clone());
+                }
+            }
+            identity::serve(&mut node.h, Request::FirstReads { said }, app);
+            let out = crate::node::page_asked(&mut node.h);
+            node.outbox.extend(out);
+        }
+        let stir: [u8; 32] = blake3::derive_key("sim page stir", &rng.next().to_le_bytes());
+        let node = &mut w.nodes[0];
+        identity::serve(&mut node.h, Request::Decide { space: None, stir, why: identity::DECIDE_WRITE }, app);
+        let out = crate::node::page_asked(&mut node.h);
+        node.outbox.extend(out);
+        answer = Some(identity::decided_for(&node.h, &node.member, None));
+        if std::env::var("SIM_TRACE").is_ok_and(|t| t.starts_with("own-long-run")) {
+            if let Some(identity::Answer::Decided { writing, why, wanted, .. }) = &answer {
+                eprintln!("write ask at w{} d{}: mark {writing:?}, wanted {:?} (net seq {:?}), outbox [{}], why {} — judged [{}]", identity::upkeep_wakeups(&w.nodes[0].h), identity::upkeep_decides(&w.nodes[0].h), wanted.iter().map(|x| hex(&x[..4])).collect::<Vec<_>>(), wanted.iter().map(|id| w.net.st.get(id).and_then(|s| w.net.params.get(id).and_then(|p| craftec_tail_contract::read(p, s))).and_then(|(_, t)| t).map(|t| t.signed.seq)).collect::<Vec<_>>(), w.nodes[0].outbox.iter().map(|x| format!("{x:?}").chars().take(60).collect::<String>()).collect::<Vec<_>>().join(" | "), why.chars().take(90).collect::<String>(), crate::picture::said(&crate::picture::judged()));
+            }
+        }
+    }
+    w.page_writes.0 += 1;
+    match answer {
+        Some(identity::Answer::Decided { writing, why, .. }) => {
+            if writing.is_some() {
+                w.page_writes.1 += 1;
+            }
+            (writing, why, crate::picture::judged())
+        }
+        a => panic!("a page's Decide is answered Decided: {a:?}"),
+    }
 }
 
 /// The seeds a run covers: `0..seeds`, or the one `SIM_SEED` names (a traced seed alone).
@@ -1087,6 +1358,9 @@ enum Control {
     PageMarks,
     /// G2c 3a: the node never marks (`decide::NO_MARK`) — only a page did, before.
     NoNodeMark,
+    /// G2c 3b: a stale copy neither read again at once (`picture::NO_REREAD`) nor let go by what the page did
+    /// (`door::NO_AHEAD`) — 16c3391's rules.
+    NoReread,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -1104,6 +1378,8 @@ fn set_control(c: Control) {
     crate::write::NO_PUBLIC_FLUSH.with(|f| f.set(c == Control::NoPublicFlush));
     crate::upkeep::keys_round::NO_DEPARTED.with(|f| f.set(c == Control::NoDeparted));
     crate::decide::NO_MARK.with(|f| f.set(c == Control::NoNodeMark));
+    crate::picture::NO_REREAD.with(|f| f.set(c == Control::NoReread));
+    crate::door::NO_AHEAD.with(|f| f.set(c == Control::NoReread));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -1129,6 +1405,14 @@ fn run_all(control: Control, only: Option<&str>) -> Vec<Ran> {
                 let t = std::time::Instant::now();
                 let (a, b, c, d) = run_account(n);
                 ("device-out".to_string(), a, b, c, d, t.elapsed().as_secs_f64())
+            }));
+        }
+        if only.is_none_or(|o| o == "own-long-run") {
+            hs.push(sc.spawn(move || {
+                set_control(control);
+                let t = std::time::Instant::now();
+                let (a, b, c, d) = run_account_page(n);
+                ("own-long-run".to_string(), a, b, c, d, t.elapsed().as_secs_f64())
             }));
         }
         hs.into_iter().map(|h| h.join().expect("a scenario ran")).collect()
@@ -1201,6 +1485,16 @@ fn sim_negative_controls_of_phase_3a_are_caught() {
         }
     }
     assert!(missed.is_empty(), "each 3a rule switched off must be caught by I-h: not caught — {missed:?}");
+}
+
+/// PHASE 3b's NEGATIVE CONTROL (G2c 3b — I-i): 16c3391's rules (`NoReread`: a stale copy neither read again at once nor
+/// let go by the page's signed steps or its tree ahead) — caught by I-i in `own-long-run`: a write refused while a read
+/// could settle its picture.
+#[test]
+fn sim_negative_control_of_phase_3b_is_caught() {
+    let (name, n, _, _, v, _) = run_all(Control::NoReread, Some("own-long-run")).pop().expect("the scenario ran");
+    eprintln!("sim control NoReread on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+    assert!(v.iter().any(|x| x.contains("I-i")), "16c3391's rules must be caught by I-i: {v:?}");
 }
 
 // ---- THE FINDINGS' FOCUSED TESTS (each seed's mechanism, offline: failed before its fix, passes after, its control) ----

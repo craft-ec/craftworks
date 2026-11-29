@@ -290,17 +290,24 @@ mod entry {
                     };
                     let mut c = Ctx(ctx);
                     match identity::serve_bytes(&mut c, &m.payload, app) {
-                        identity::Out::Answer(answer) => {
-                            let mut out = vec![reply(answer)];
+                        identity::Out::Answer(mut answer) => {
                             // (A tool on the node's own socket — no app origin — is no page: nothing more.)
                             if app.is_none() {
-                                return Ok(out);
+                                return Ok(vec![reply(answer)]);
                             }
                             // A PAGE ASKED (it is open: `door::page_open`); THE PAGE SAID what it read for the door
                             // (`FirstReads`): the rounds go on with it; and THE FOLLOWER NOW (a page asked): its round
                             // begun at once, when none is running — one entry (`node::page_asked`), the cost gate's.
-                            let io = crate::node::page_asked(&mut c);
+                            let (io, decided) = crate::node::page_asked_deciding(&mut c);
                             traced(&mut c, "a page asked".into(), &io);
+                            // A `Decide` ANSWERED AFTER ITS ROUND (G2c 3b, `node::decided_answer`): what this request
+                            // decided, and the reads its door waits on the page for NOW.
+                            if let Some((member, space)) = decided {
+                                if let Some((id, identity::Answer::Decided { .. })) = identity::decode_answer(&answer) {
+                                    answer = identity::encode_answer(id, &crate::node::decided_answer(&c, &member, space));
+                                }
+                            }
+                            let mut out = vec![reply(answer)];
                             out.extend(send(&c, io));
                             Ok(out)
                         }

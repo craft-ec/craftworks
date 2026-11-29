@@ -814,11 +814,13 @@ export async function start(ctx) {
       // asked first, its mark then whatever the node set — `identity.unasked`; live k85-two 11-29.)
       if (t.sealing && (t.sealing.epoch === -1 || auth.identity.unasked(t.sealing.space ?? undefined))) {
         // (Marked: sealed with it — `sealNewest`, asked after the round its `Decide` ran.)
+        // (It WAITS for the node's decision while the node can reach one — within WAIT.answer, `identity.writing`'s one
+        // bound: never refused for a short picture alone; past it, the node's case named — G2c 3b, live k95-long-tree.)
         const marked = async () => (await sealNewest(idHex), t.sealing.epoch !== -1);
-        const said = await within(auth.identity.writing(t.sealing.space ?? undefined, marked), WAIT.answer, undefined);
+        const said = await auth.identity.writing(t.sealing.space ?? undefined, marked, WAIT.answer);
         await sealNewest(idHex);
         if (t.sealing.epoch === -1) {
-          const why = said === undefined ? "its keys did not answer in time" : (said?.why || "the node marked no generation to write with");
+          const why = said?.why || "the node marked no generation to write with";
           throw new Fault("not-yet", `${app}: not saved, no generation to write with (${why})`, { message: `${app}: not saved — its keys are not ready to write with (${why}); try again in a moment`, d: { app } });
         }
       }

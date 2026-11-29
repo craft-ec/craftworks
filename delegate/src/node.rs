@@ -182,22 +182,64 @@ pub fn page_said<H: Host>(c: &mut H) -> Vec<Io> {
 /// for the door taken (`page_said`), then the follower's round NOW when a page asked for it (`Request::FollowNow`) —
 /// both through the one door, a page open: nothing read from the network. What goes out.
 pub fn page_asked<H: Host>(c: &mut H) -> Vec<Io> {
+    page_asked_deciding(c).0
+}
+/// `page_asked`, and the `Decide` it ran (`(member, scope)`) — the entry answers that request AFTER its round
+/// (`decided_answer`, G2c 3b).
+pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Option<[u8; 32]>)>) {
     // (A page asked: it is open — `door::page_open` judges by its requests, never by its mandate alone.)
     crate::door::page_here(c);
-    let mut out = page_said(c);
+    // (WHAT THE PAGE DID that changes the door's copies from its word — G2c 3b: a step this identity signed for it, its
+    // tree holding a generation this node did not — those copies let go, read from the page again.)
+    // AS A NOTIFICATION WOULD (`notified`): the rounds that read them begun again — a contract this identity signed a
+    // step of CHANGED, whatever the door held of it (sim own-long-run seed 885 at 1000 seeds: the page's last key change
+    // cleared the mark — its generation deeper — and with the page closed nothing began the account's round again, the
+    // copy unsubscribed: no mark at rest).
+    let mut changed: Vec<[u8; 32]> = Vec::new();
+    let signed = identity::upkeep_take_page_signed(c);
+    if !signed.is_empty() {
+        if let Some(held) = crate::rekey_round::Held::of(c) {
+            let code = contract_keys::code_hash(held.codes().tail);
+            let ids: Vec<[u8; 32]> = signed.iter().map(|p| contract_keys::instance(&code, p)).collect();
+            crate::door::page_signed(c, &ids);
+            if crate::door::page_rules() {
+                changed.extend(ids);
+            }
+        }
+    }
+    if identity::upkeep_take_page_ahead(c) {
+        changed.extend(crate::door::page_ahead(c));
+    }
+    let mut io = Vec::new();
+    for id in changed {
+        io.extend(crate::upkeep::notified_by(c, &id));
+        io.extend(crate::account_round::notified(c, &id));
+    }
+    let mut out = pump(c, io);
+    out.extend(page_said(c));
     // THE PAGE ASKED THE NODE TO DECIDE (`Request::Decide`, G2c): that space's round — or the account's — run NOW, in
     // this request, through the one door (a page open: what it reads is the page's to answer, `wanted`).
+    let mut decided = None;
     if let Some((member, space, why)) = identity::upkeep_take_decide(c) {
         let now = clock_now(c);
         let io = crate::upkeep::decide_now(c, member, space, why, now);
         out.extend(pump(c, io));
+        decided = Some((member, space));
     }
     if let Some(member) = identity::upkeep_take_now(c) {
         let now = clock_now(c);
         let io = crate::upkeep::now(c, member, now);
         out.extend(pump(c, io));
     }
-    out
+    (out, decided)
+}
+
+/// WHAT A `Decide` IS ANSWERED, AFTER THE ROUND IT RAN (`identity::decided_for` — G2c 3b; the entry, `lib.rs`, answers
+/// a page's `Decide` with it): what this request decided, and the reads its door waits on the page for now. Before, the
+/// identity's answer was the round BEFORE's (live k95-long-tree on 16c3391: "short" while this request's round was
+/// already reading its stale copy again, naming no read for the page).
+pub fn decided_answer<H: Host>(c: &H, member: &[u8; 32], space: Option<[u8; 32]>) -> identity::Answer {
+    identity::decided_for(c, member, space)
 }
 
 /// A WRITE's answer to a write the picture held OUT (`picture::written`): the rounds that read that tail run again —

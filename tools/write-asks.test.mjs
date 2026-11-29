@@ -137,6 +137,31 @@ test("a block the node waits on, answered as a table's view naming it, is said",
   assert.deepEqual(said, [[["b1", true]]], "the block said, with its state");
 });
 
+// A WRITE WAITS FOR THE NODE's DECISION WHILE IT CAN REACH ONE (G2c 3b, live k95-long-tree on 16c3391, 11-29: refused after
+// 30 tries — `MARK_TRIES` — every answer "its picture is short", the node still reading its channel): a node that says
+// "short" for 40 asks and then marks is waited for — never refused for "short" alone; past the write's one bound
+// (`wait`), refused naming the node's case and how long it was asked. NEGATIVE CONTROL: `IDENTITY_JS` = 16c3391's
+// identity.js — refused at its 30th try.
+test("a node still deciding is waited for within the write's bound, never refused for a short picture alone", async () => {
+  let decides = 0;
+  const short = "account-tree: its picture is short (its own feed read at seq 7, below seq 77 its identity signed)";
+  const w = world(call => {
+    if (call === "frames_decide") return (decides += 1), decided(decides > 40 ? 9 : null, [], decides > 40 ? "" : short);
+    if (call === "frames_who") return { who: true };
+    if (call === "frames_first_reads") return { firstReads: [] };
+    throw new Error(`the page asked ${call}`);
+  });
+  w.node.WAIT = { ...w.node.WAIT, hint: 1 };
+  const identity = await (await load(IDENTITY)).start(w.ctx);
+  const d = await identity.writing("s8", undefined, 20000);
+  assert.equal(d.writing, 9, `waited for the node's mark (${decides} asks): ${d.why}`);
+  // PAST THE BOUND: refused, naming the node's case and the time asked.
+  decides = -1e9;
+  const late = await identity.writing("s9", undefined, 300);
+  assert.equal(late.writing, null);
+  assert.match(String(late.why), /picture is short.*still undecided after \d+ s of asking/, "the refusal names the node's case and the wait");
+});
+
 test("a node that marks nothing: asked again within its bound, the write refused naming the node's case", async () => {
   let decides = 0;
   const w = world(call => {

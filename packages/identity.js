@@ -343,20 +343,30 @@ export async function start(ctx) {
     if (String(d?.why ?? "").startsWith(UNMANDATED)) dispatchEvent(new CustomEvent("craftworks:mandate", { detail: { space: sp } }));
     return d;
   }
-  // THE MARK, AS THE NODE SETS IT: asked while it marks none (`not-yet`), within MARK_TRIES (its round may wait on its
-  // own write's answer — nothing the page can answer — or on a mandate just handed); then what it last said.
-  // (`Decided` is the state as of the round BEFORE the one this request runs: whether that round marked is the next
-  // request's to say — `marked`.)
-  const MARK_TRIES = 30;
-  async function writing(space, marked) {
+  // THE MARK, AS THE NODE SETS IT (G2c 3b): the write WAITS FOR THE NODE's DECISION while it can still reach one — asked
+  // again while it marks none (its round may read again what it holds stale — the answer, given after the round, names
+  // the reads, `decide` answers them — or wait on its own write's answer, or on a mandate just handed), WITHIN
+  // `WAIT.answer` (the write's one bound); NEVER refused for a short picture alone. Past it: what the node last said,
+  // and how long it was asked (live k95-long-tree on 16c3391, 11-29: refused after 30 tries, "its picture is short", a
+  // node still reading). (`marked`: whether the identity holds a mark now — the caller seals with it.)
+  async function writing(space, marked, wait = node.WAIT.answer) {
     let last = null;
     const sp = spaceOf(space);
-    const asked = fault.attempt("identity", "the node's generation to write with", async () => {
-      unasked.delete(sp);
-      last = await decide(space, true);
-      if (!(await marked(last))) throw new fault.Fault("not-yet", "no generation to write with yet", { message: last?.why || "the node has marked none yet", d: { why: String(last?.why ?? "").slice(0, 80) } });
-      return last;
-    }, { policy: { "not-yet": { tries: MARK_TRIES, wait: () => 2000, report: "never" } } }).then(d => (ctx.log("node decides", { what: `${sp.slice(0, 6) || "account"}: asked before a write — its mark ${d?.writing ?? "none"} as of its last round` }), d));
+    // (The bound is the write's one wait — `within`'s, as storage bounded it — never a clock deciding a read.)
+    let over = false;
+    const bound = setTimeout(() => (over = true), wait);
+    // (Asked again by the one retry table — `not-yet`, no count: until marked or the bound — paced on the node, a hint's
+    // wait, so its next round can have run.)
+    const asked = fault
+      .attempt("identity", "the node's generation to write with", async () => {
+        unasked.delete(sp);
+        last = await decide(space, true);
+        if (await marked(last)) return last;
+        if (over) return { ...last, writing: null, why: `${last?.why || "the node marked no generation to write with"} — still undecided after ${Math.round(wait / 1000)} s of asking` };
+        throw new fault.Fault("not-yet", "no generation to write with yet", { message: last?.why || "the node has marked none yet", d: { why: String(last?.why ?? "").slice(0, 80) } });
+      }, { policy: { "not-yet": { tries: Infinity, wait: () => node.WAIT.hint, report: "never" } } })
+      .finally(() => clearTimeout(bound))
+      .then(d => (ctx.log("node decides", { what: `${sp.slice(0, 6) || "account"}: asked before a write — its mark ${d?.writing ?? "none"}` }), d));
     return ctx.optional("identity: the node's generation to write with", asked, () => (last ? { ...last, writing: null } : { writing: null, why: "its keys did not answer" }));
   }
   // A GENERATION THIS PAGE's TREE REACHED, NOT ASKED OF THE NODE SINCE (G2c 3a, live k85-two on fx/fy 11-29: fy's page
@@ -450,9 +460,9 @@ export async function start(ctx) {
     decide: (space = NONE, { write = false } = {}) => decide(space, write),
     // THE GENERATION TO WRITE WITH, as the NODE marks it (G2c phase 3a): `Decide { why: write }` — its round makes the
     // tree clean, resolves concurrent heads and marks, in that request — then `marked(said)` asks whether the identity
-    // holds a mark now (storage: its `sealNewest`, a request after the round; default: what the answer said); asked
-    // again while none, the one retry table's (`not-yet`, `MARK_TRIES` × 2 s). What the node said last.
-    writing: (space = NONE, marked = d => d?.writing != null) => writing(space, marked),
+    // holds a mark now (storage: its `sealNewest`; default: what the answer — given after the round — said); asked again
+    // while none, within `wait` (`WAIT.answer`): never refused for a short picture alone. What the node said last.
+    writing: (space = NONE, marked = d => d?.writing != null, wait) => writing(space, marked, wait),
     // Whether this page's tree reached a generation of `space` (none: the account's) its node was not asked of since —
     // its next write asks first (`writing`).
     unasked: (space = NONE) => unasked.has(spaceOf(space)),

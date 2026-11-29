@@ -65,14 +65,16 @@ pub(crate) fn keep_generations<H: Host, C: Check>(h: &mut H, member: &[u8; 32], 
             return;
         }
         Mark::Clear(why) => {
-            if let Some(sp) = space {
-                identity::upkeep_trace(h, &[format!("not marked clean [{}]: {why}", sp[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
-            }
+            // (Said for the account's tree too — G2c 3a.1: live k95-long-tree had no line saying why its mark stayed none.)
+            let at = space.map(|sp| sp[..6].iter().map(|b| format!("{b:02x}")).collect::<String>()).unwrap_or_else(|| "account".into());
+            identity::upkeep_trace(h, &[format!("not marked clean [{at}]: {why}")]);
             None
         }
     };
     decided(if w.is_some() { "mark" } else { "mark cleared" });
-    identity::write_epoch(h, member, space, w.map(|(n, _)| n));
+    if !identity::write_epoch(h, member, space, w.map(|(n, _)| n)) {
+        identity::upkeep_trace(h, &[format!("mark not written: generation {:?} not held here", w.map(|(n, _)| n))]);
+    }
     // (A space's: WHICH ACCOUNTS the clean tree placed at that mark — the re-key's gate, `account_round::clean_at`.)
     if let (Some(sp), Some((n, _))) = (space, w) {
         let placed: Vec<String> = g.members().iter().filter_map(|m| c.account_of(m).or_else(|| g.whose(m).map(str::to_string))).collect();

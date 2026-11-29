@@ -645,9 +645,48 @@ pub fn upkeep_take_now<H: Host>(h: &mut H) -> Option<[u8; KEY_LEN]> {
 /// A PAGE ASKED THE NODE TO DECIDE (`Request::Decide`): `(member, space — none: the account —, why)`, taken once by the
 /// delegate after it answers (`upkeep_take_decide`): that round run at once (G2c).
 pub const UPKEEP_DECIDE: &[u8] = b"identity_upkeep/decide";
-/// HOW MANY `Decide`s a page has asked here (G2c 3a): a copy the door holds from the page's word, unsubscribed, is
-/// trusted for `door::SAID_FOR` of them.
+/// HOW MANY `Decide`s a page has asked here (G2c 3a): with the wake-ups, WHEN a round may read a stale copy again at once
+/// (`picture::reread`: once a `Decide` or a wake-up).
 pub const UPKEEP_DECIDES: &[u8] = b"identity_upkeep/decides";
+/// THE ANSWER TO A `Decide` (`space`: none — the account's): what the node decided for it, as of its LAST round — the
+/// delegate's entry answers it again AFTER the round the request ran (`node::decided_answer`), so a page is told what
+/// THIS request decided and the reads it waits on now. A space the node is NOT HANDED (its mandate does not name it: no round
+/// runs for it) is said, so the page hands the mandate at once — a space made a moment ago, its first write waiting on
+/// the node's mark.
+pub fn decided_for<H: Host>(h: &H, m: &[u8; KEY_LEN], space: Option<[u8; 32]>) -> Answer {
+    let handed = space.is_none_or(|sp| upkeep_mandate(h, m).is_some_and(|(_, all)| all.iter().any(|x| x.space == sp)));
+    match upkeep_decided_answer(h, m, space) {
+        Answer::Decided { seq, placed, writing, wanted, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted },
+        a => a,
+    }
+}
+/// THE PAGE's TREE HELD A GENERATION THIS NODE DID NOT (`Request::EpochHold`): taken once by the delegate after it
+/// answers — every copy its door holds from the page's word read again (`door::page_ahead`, G2c 3b).
+pub const UPKEEP_PAGE_AHEAD: &[u8] = b"identity_upkeep/page-ahead";
+pub fn upkeep_take_page_ahead<H: Host>(h: &mut H) -> bool {
+    let ahead = h.get_secret(UPKEEP_PAGE_AHEAD).is_some_and(|b| b == [1]);
+    if ahead {
+        h.set_secret(UPKEEP_PAGE_AHEAD, &[]);
+    }
+    ahead
+}
+/// THE TAILS THIS IDENTITY SIGNED A STEP OF FOR A PAGE (`Request::Sign`: their params), since the delegate last took
+/// them — its door's copies of them, held from the page's word, are behind (`door::page_signed`, G2c 3b).
+pub const UPKEEP_PAGE_SIGNED: &[u8] = b"identity_upkeep/page-signed";
+fn note_page_signed<H: Host>(h: &mut H, params: &[u8]) {
+    let mut all: Vec<Vec<u8>> = h.get_secret(UPKEEP_PAGE_SIGNED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if !all.iter().any(|p| p == params) {
+        all.push(params.to_vec());
+        h.set_secret(UPKEEP_PAGE_SIGNED, &bincode::serialize(&all).expect("params encode"));
+    }
+}
+pub fn upkeep_take_page_signed<H: Host>(h: &mut H) -> Vec<Vec<u8>> {
+    let all: Vec<Vec<u8>> = h.get_secret(UPKEEP_PAGE_SIGNED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if !all.is_empty() {
+        h.set_secret(UPKEEP_PAGE_SIGNED, &[]);
+    }
+    all
+}
 pub fn upkeep_decides<H: Host>(h: &H) -> u64 {
     h.get_secret(UPKEEP_DECIDES).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0)
 }
@@ -1792,7 +1831,10 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             // (A generation's number is its depth in the history, `<< 24`: `groups::generation_number`.)
             let m = a.public();
             let past = latest_in(h, &m, &space).is_some_and(|l| epoch >> 24 > l >> 24);
-            if !hold_epoch(h, &m, space, epoch, &secret) || (past && !write_epoch(h, &m, space, None)) {
+            // (A GENERATION THIS NODE DID NOT HOLD: the page's tree read what the node's copies may lack — every copy held
+            // from the page's word read again, `upkeep_take_page_ahead`; G2c 3b.)
+            let ahead = secret_in(h, &m, &space, epoch).is_none();
+            if !hold_epoch(h, &m, space, epoch, &secret) || (past && !write_epoch(h, &m, space, None)) || (ahead && !h.set_secret(UPKEEP_PAGE_AHEAD, &[1])) {
                 return Refused(Why::NotSaved);
             }
             MlsSaved
@@ -2133,13 +2175,7 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             if !h.set_secret(UPKEEP_DECIDES, &(upkeep_decides(h) + 1).to_le_bytes()) || !h.set_secret(UPKEEP_DECIDE, &bincode::serialize(&(m, space, why)).expect("a decide encodes")) {
                 return Refused(Why::NotSaved);
             }
-            // (A SPACE THE NODE IS NOT HANDED — its mandate does not name it: no round runs for it. Said, so the page
-            // hands the mandate at once — a space made a moment ago, its first write waiting on the node's mark.)
-            let handed = space.is_none_or(|sp| upkeep_mandate(h, &m).is_some_and(|(_, all)| all.iter().any(|x| x.space == sp)));
-            match upkeep_decided_answer(h, &m, space) {
-                Decided { seq, placed, writing, wanted, .. } if !handed => Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted },
-                a => a,
-            }
+            decided_for(h, &m, space)
         }
         Request::UpkeepStatus => upkeep_status(h, session(h, &app).map(|a| a.public()).as_ref()),
         Request::Accounts => Accounts { dids: accounts(h) },
@@ -2360,7 +2396,12 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
                 return Refused(Why::NotGranted { table: table.into() });
             }
             match guarded(h, &p.hash, seq, &value_hash) {
-                Ok(()) => Signed { sig: key.sign(&p.signed_message(false, seq, &value_hash)).to_bytes().to_vec() },
+                Ok(()) => {
+                    // (A STEP THIS IDENTITY SIGNED for a page: the node's copy of that contract, held from the page's
+                    // word, is behind it — let go in this request, `upkeep_take_page_signed`; G2c 3b.)
+                    note_page_signed(h, &params);
+                    Signed { sig: key.sign(&p.signed_message(false, seq, &value_hash)).to_bytes().to_vec() }
+                }
                 Err(why) => Refused(why),
             }
         }

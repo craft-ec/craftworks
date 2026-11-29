@@ -549,3 +549,115 @@ fn an_account_round_merges_only_what_its_saved_tree_lacks() {
     let empty = merged_again(false);
     assert!(!empty.contains("account tree: 0 of ") && !empty.contains("from its saved tree"), "control: from empty, every operation again: {empty}");
 }
+
+// ---- G2c 3b: A LONG RUN OF THE PAGE's OWN STEPS PAST THE NODE's COPY (live k95-long-tree, 16c3391 / v465, 11-29) ----
+
+/// THE PAGE (this device's, open) ASKS ITS NODE TO DECIDE for the account (`Request::Decide`, identity.js `decide`): the
+/// request answered with what its round decided (read after the round, as the delegate's entry answers it — `lib.rs`),
+/// the reads the node waits on answered from the network as it stands (`FirstReads`, each SAID with its state), asked
+/// again while it names any — `DECIDE_ROUNDS` (8) at most. The node's writes land on the network. The last answer.
+fn page_decides_account(w: &mut World, write: bool) -> identity::Answer {
+    let app = [9u8; 32];
+    let why = if write { identity::DECIDE_WRITE } else { identity::DECIDE_LOOK };
+    let mut answer: Option<identity::Answer> = None;
+    for _ in 0..1 + 8 {
+        crate::door::page_here(&mut w.h);
+        if let Some(identity::Answer::Decided { wanted, .. }) = &answer {
+            if wanted.is_empty() {
+                break;
+            }
+            let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
+            identity::serve(&mut w.h, Request::FirstReads { said }, app);
+            let io = crate::node::page_asked(&mut w.h);
+            land(w, io);
+        }
+        let a = identity::serve(&mut w.h, Request::Decide { space: None, stir: [3; 32], why }, app);
+        assert!(matches!(a, identity::Answer::Decided { .. }), "{a:?}");
+        let io = crate::node::page_asked(&mut w.h);
+        land(w, io);
+        answer = Some(crate::node::decided_answer(&w.h, &w.member, None));
+    }
+    answer.expect("asked")
+}
+/// What the node sent, landed: its writes taken by the network and answered (`node::put` / `updated`); a read answered
+/// from the network (none goes out with a page open).
+fn land(w: &mut World, mut io: Vec<Io>) {
+    while let Some(x) = (!io.is_empty()).then(|| io.remove(0)) {
+        match w.net.answer(&x) {
+            super::upkeep::Reply::Put { id, ok } => io.extend(crate::node::put(&mut w.h, id, ok).1),
+            super::upkeep::Reply::Updated { id, ok } => io.extend(crate::node::updated(&mut w.h, id, ok).1),
+            super::upkeep::Reply::Got { id, state } => {
+                if let Some((_, _, o)) = crate::node::got(&mut w.h, id, state) {
+                    io.extend(o);
+                }
+            }
+        }
+    }
+}
+/// THE PAGE's KEY CHANGE of the account's tree (members.js `account()`'s rotate): merged from the channel as it is, one
+/// key change made, written as a step of the channel SIGNED THROUGH THIS IDENTITY's FORK GUARD (the page's `Sign` and
+/// the node's `upkeep_sign_channel` share it), and its new generation HELD here (`EpochHold`, as the page hands it).
+fn page_key_change(w: &mut World, n: u8) {
+    let (a, b) = (w.a.id.0.to_bytes(), w.b.id.0.to_bytes());
+    let check = craftworks_groups::AccountCheck { current: vec![a, b], ever: vec![a, b], writers: vec![a], leaves: [(a, w.a.leaf_key().to_bytes()), (b, w.b.leaf_key().to_bytes())].into_iter().collect() };
+    let rows = channel_rows(w);
+    let ops: Vec<Vec<u8>> = rows.iter().filter(|(k, _)| k.starts_with("o/")).map(|(_, v)| identity::unhex(v).unwrap()).collect();
+    let mut g = Group::empty(&w.did, w.a.clone());
+    g.merge_all(&ops, &check);
+    let op = g.rotate_seeded([n; 32]).expect("a key change");
+    let data_pub = SigningKey::from_bytes(&w.data).verifying_key().to_bytes();
+    let name = account_round::channel_name(&w.did);
+    let mut o = data::Open::new(TAIL, &data_pub, &name);
+    o.set_table_key(identity::table_key(&w.data, &name, 0));
+    o.absorb(&w.net.st[&o.id_bytes()]);
+    o.on_network = true;
+    let step = o.prepare_rows(&[(format!("o/{}", craftworks_rules::members::keyop_key(&op)).into_bytes(), hex(&op).into_bytes())]).unwrap();
+    let io = crate::write::signed_with(&mut w.h, &w.member, &mut o, step, identity::upkeep_sign_channel).expect("signed through the fork guard");
+    w.net.answer(&io);
+    let (epoch, secret) = g.generations().into_iter().max_by_key(|(e, _)| *e).expect("a generation");
+    assert_eq!(identity::serve(&mut w.h, Request::EpochHold { space: None, epoch, secret }, [9; 32]), identity::Answer::MlsSaved);
+}
+/// The page open: its node's account round run in its `Decide`s (B added, read again: in step, marked) — the channel's
+/// copy held from the page's word; then THE PAGE's OWN RUN of key changes (`changes`) past that copy; then ONE WRITE's
+/// `Decide { why: write }` (identity.js `decide`, its reads answered). What that one write's ask was answered.
+fn a_write_after_a_long_run_of_the_pages_own_steps(changes: u8) -> (Option<u64>, String) {
+    let mut w = world(true);
+    let _ = page_decides_account(&mut w, false);
+    let _ = page_decides_account(&mut w, false);
+    assert!(identity::account_writing_epoch(&w.h, &w.member).is_some(), "control: in step, marked");
+    for n in 0..changes {
+        page_key_change(&mut w, 0x50 + n);
+    }
+    match page_decides_account(&mut w, true) {
+        identity::Answer::Decided { writing, why, .. } => (writing, why),
+        a => panic!("{a:?}"),
+    }
+}
+
+/// A PICTURE SHORT ONLY BECAUSE A COPY IS BEHIND WHAT THIS NODE's IDENTITY SIGNED IS NEVER ANSWERED "NOT READY" WHILE A
+/// READ CAN SETTLE IT (G2c 3b, FOUNDATION "ONE PICTURE, ONE DECIDER"). Live k95-long-tree on 16c3391 (v465, 11-29): fx's
+/// page made 31 key changes of the account's tree — its channel from seq 7 to 77, each step signed by this identity —
+/// while its node held the channel at seq 7 from the page's word; the write after asked `Decide { why: write }` 30 times
+/// and every answer was "its own feed read at seq 7, below seq 77 its identity signed". Now (a) the round reads exactly
+/// that contract again AT ONCE (`picture::reread`: with the page open, the request's answer — given after its round,
+/// `node::decided_answer` — names it and the page reads it), and (b) a copy from the page's word is current until
+/// what changes it is known (the page's signed steps, its tree ahead: `door::page_signed`, `page_ahead`). FAILS on
+/// 16c3391 (one write's ask: no mark — "its own feed read at seq 2, below seq 14 its identity signed").
+/// NEGATIVE CONTROL: both off (`NO_REREAD`, `NO_AHEAD`) — refused for the stale copy; each alone settles it.
+#[test]
+fn a_write_after_a_long_run_of_the_pages_own_steps_is_decided_in_its_ask() {
+    let (writing, why) = a_write_after_a_long_run_of_the_pages_own_steps(12);
+    assert!(writing.is_some(), "the write's one ask found the node's mark: {why}");
+    for (reread, ahead) in [(true, false), (false, true), (false, false)] {
+        crate::picture::NO_REREAD.with(|f| f.set(!reread));
+        crate::door::NO_AHEAD.with(|f| f.set(!ahead));
+        let (writing, why) = a_write_after_a_long_run_of_the_pages_own_steps(12);
+        crate::picture::NO_REREAD.with(|f| f.set(false));
+        crate::door::NO_AHEAD.with(|f| f.set(false));
+        if reread || ahead {
+            assert!(writing.is_some(), "one rule alone (read again at once {reread}, copies let go {ahead}) settles it: {why}");
+        } else {
+            assert!(writing.is_none() && why.contains("below seq"), "negative control: both off — refused for a copy behind its own steps: {writing:?} {why}");
+        }
+    }
+}

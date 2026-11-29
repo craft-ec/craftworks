@@ -997,7 +997,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    held (10-28 review) — until the tree is clean again: a WRITE ASKS THE NODE to make it so (`identity.writing`:
    `Decide { why: write }` — its round takes them out, its removal then a key change; a removed member reads nothing
    after: BeeKEM, asserted — resolves concurrent heads as the writer's node, and marks; the reads its door waits on
-   answered at once, asked again while it marks none), within WAIT.answer, else it is REFUSED naming the node's case. A member placed by an operation it
+   answered at once, asked again while it marks none), within WAIT.answer — the write WAITS FOR THE NODE's DECISION while
+   it can reach one, never refused for a short picture alone (G2c 3b: before, 30 tries, `MARK_TRIES`) — else it is
+   REFUSED naming the node's case and how long it was asked. A member placed by an operation it
    should not have made (re-added by its own pre-removal view, a device taken off the list) reads nothing sealed:
    nobody honest seals for it. Whose a placed member is stays known when its card stops naming it (`Group::known`,
    recorded at every add offered, held ones too, and saved BESIDE the tree — the tree's own save stays what every build
@@ -1031,7 +1033,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    rounds that read its tail again (`node::written_out`): a round that read its own write landed, its answer not yet
    in, was short and nothing ran it again — no contract changed after its read (sim self-enter seed 633). Every
    invariant of the simulation is ENFORCED (none open): 0 violations over 1000 seeds of each of its six scenarios
-   (11-28; ten scenarios from phase 2, 11-29 — below). Its NEGATIVE CONTROL judges EVERY picture whole and is caught in
+   (11-28; ten scenarios from phase 2, 11-29 — below; eleven with 3a.1's `own-long-run`, 11-29: 0 violations over 1000
+   seeds of each; a seed past its budget, or a quiescence that never comes, FAILS with its seed). Its NEGATIVE CONTROL judges EVERY picture whole and is caught in
    EVERY scenario (phase 1's judged whole only one short of an unread named account or by a stale state, and was caught
    in two of six). A
    decision takes the picture's proof of wholeness (`picture::Proof`, made only by `picture::judge`; the mark a
@@ -1074,7 +1077,10 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    `long-feed`, I-g "a departure a node made is recorded") and a negative control that switches it off and is caught
    (`sim_negative_controls_of_each_phase_2_decision_are_caught`); the simulation's page stub asks `Decide`.
    THE PAGE ASKS IN ITS REQUEST (`Request::Decide { space, stir, why }`, the core's `frames_decide`; answered `Decided {
-   seq, placed, writing, why, wanted }` whole to the page — the state as of the last round; `node::page_asked` then runs that space's round, or the account's, at
+   seq, placed, writing, why, wanted }` whole to the page — ANSWERED AFTER THE ROUND IT RAN (G2c 3b, `node::decided_answer`
+   in the delegate's entry: what this request decided and the reads its door waits on the page for now; before, the round
+   before's — live k95-long-tree on 16c3391: "short" while this request's round was already reading its stale copy again,
+   naming no read); `node::page_asked` runs that space's round, or the account's, at
    once — R1: another member's round set aside, its own left to go on, the space marked next): a node with no wake-ups
    still decides while a page is open (`a_node_with_no_wake_ups_decides_in_its_pages_requests`). Measured in freenet
    0.2.146's source: a CLIENT-driven run (a page's request) is NEVER charged to the delegate's duty budget nor admitted
@@ -1097,7 +1103,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    its first space save found none and was refused "someone put out is still in its tree", nobody being out). The mark
    has ONE OWNER, the identity, and ONE SETTER, the node (G2c phase 3a): a page never computes or sends it — its write
    with no generation to write with asks `Decide { why: write }` and seals with what the identity then holds (its
-   `sealNewest`, a request after the round the `Decide` ran — `Decided` is the state as of the round before); a space
+   `sealNewest`, a request after the round the `Decide` ran); a space
    the node is NOT HANDED (its mandate does not name it — a space made a moment ago) is answered `unmandated`, and the
    page hands the mandate at once (`craftworks:mandate`); and a scope whose generations THIS PAGE's tree reached since
    its node was last asked (`identity.unasked`: a generation held new — this page's own key change) asks its node first
@@ -1112,11 +1118,33 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    (`door::let_go_page_copies`): the next round reads them from the page again — nothing else tells the door they
    changed (with a page open it reads nothing itself, and nothing notifies an unsubscribed copy). Live k88-join-kick,
    11-29: A's page wrote its kick into its acts and A's node decided "the list read SHORT" from the copy the page had said
-   before, every round, for minutes, every write refused. And such a copy is trusted for `door::SAID_FOR` (16) of the page's
-   `Decide`s since it was said (`identity::upkeep_decides`), then read from the page again: the account's picture lets
-   only its channel go, and on 2300 (the let-go alone) it read the channel at seq 11, below seq 16 its identity signed,
-   for five minutes (k85-two). (Trusted for ONE `Decide`, every input was re-read at every one; with several writes
-   asking at once a fresh space's picture stayed short, "their card not read", k87-three on 2299.) The page's reads for the node never wait on
+   before, every round, for minutes, every write refused. SUCH A COPY IS CURRENT UNTIL WHAT CHANGES IT IS KNOWN (G2c 3b —
+   no count, no clock; `door::issue`): THIS IDENTITY SIGNED A STEP OF IT for a page (`Request::Sign` notes its params —
+   `identity::upkeep_take_page_signed`, the copy let go in the page's request, `door::page_signed`; the node's own write
+   lets its copy go as it passes); THE PAGE's TREE HELD A GENERATION THIS NODE DID NOT (`EpochHold` of a new one —
+   `identity::upkeep_take_page_ahead`: the page read what the node's copies may lack, every copy from its word let go,
+   `door::page_ahead`); A ROUND FOUND IT BEHIND (a state this node read, or a step its identity signed); a short space
+   picture of it; or the page gone (subscribed at the next wake-up). Then it is read from the page again — and what the
+   page signed or let go BEGINS THE ROUNDS THAT READ IT, as a notification of a change would (`node::page_asked`: sim
+   own-long-run seed 885 at 1000 seeds — the page's last key change cleared the mark, its generation deeper, and with the
+   page closed nothing began the account's round again: no mark at rest). And A PICTURE
+   SHORT ONLY OF A STALE COPY IS SETTLED BY A READ, NOT A WAIT (`picture::reread`): the round reads exactly that contract
+   again AT ONCE — in a page's `Decide` the door hands the read to the page and the request's answer names it, so the
+   page reads it and the round decides in that same `Decide` sequence (the account's round asks its channel again in the
+   round; a space's round runs again as it ends, `upkeep::again`) — once a `Decide` or a wake-up for a group: a read that
+   comes back behind again (a step signed whose write has not landed) waits on what changes it, never chased read after
+   read. Measured why (live k95-long-tree on 16c3391, v465, 11-29): before, such a copy was trusted for `SAID_FOR` (16)
+   of the page's `Decide`s (a tuned number — trusted for ONE, every input was re-read at every one and with several
+   writes asking at once a fresh space's picture stayed short, "their card not read", k87-three on 2299; never re-read
+   unless short, the account's channel stayed at seq 11 below seq 16 its identity signed for five minutes, k85-two on
+   2300); fx's page made 31 key changes of the account's tree, asking no `Decide` (its channel seq 7 → 77, each step
+   signed by this identity), its node holding the channel at seq 7 from the page's word; the write after asked `Decide
+   { why: write }` 30 times, every answer "its own feed read at seq 7, below seq 77 its identity signed" — the copy let
+   go only once a round judged short, the round begun again only at the next wake-up, and the channel's flushed tree,
+   read one block a `Decide`, ran past the 16 and the channel was let go again mid-read. Offline:
+   `a_write_after_a_long_run_of_the_pages_own_steps_is_decided_in_its_ask` (fails on 16c3391; negative control: both
+   rules off; each alone settles it); the simulation's `own-long-run` (the page's key changes and writes beside its node,
+   I-i "no write refused while a read could settle its picture"; its control `NoReread` caught). The page's reads for the node never wait on
    themselves: a read is done once SAID, the reads named next go on their own (live k85-two on 2298: a node naming the
    same read again had each read await its own promise, and a fresh account's first write waited out WAIT.answer); a
    tree block a table of the page waits on too is matched by the `block` it names (the core answers it as that table's

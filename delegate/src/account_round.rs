@@ -161,7 +161,7 @@ pub fn replied<H: Host>(h: &mut H, reply: &Reply) -> Vec<Io> {
     out
 }
 
-fn drive<H: Host>(h: &mut H, r: Round) -> Vec<Io> {
+fn drive<H: Host>(h: &mut H, mut r: Round) -> Vec<Io> {
     let (out, want) = match step(h, &r) {
         Ok((out, want, own)) => {
             // (What the step said of itself — a rotated data key adopted — else what it did.)
@@ -177,6 +177,11 @@ fn drive<H: Host>(h: &mut H, r: Round) -> Vec<Io> {
             (Vec::new(), Vec::new())
         }
     };
+    // (A contract this round READ and wants again — a stale copy, `picture::reread`: its state read before dropped, so
+    // it is asked anew.)
+    for id in &want {
+        r.got.remove(id);
+    }
     // (Every contract this member's round reads, kept: a change to one of them starts the round — `notified`.)
     watch(h, &r.member, &want);
     let name = round_of(&r.member);
@@ -355,7 +360,14 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     if merged.fresh > 0 || !saved || !lost.is_empty() {
         keep_tree(h, &member, &g);
     }
-    identity::upkeep_trace(h, &[format!("account tree: {} of {} operation(s) merged new{} ({read_of})", merged.fresh, ops.len(), if saved { ", from its saved tree" } else { "" })]);
+    identity::upkeep_trace(h, &[format!(
+        "account tree: {} of {} operation(s) merged new{}{} ({read_of})",
+        merged.fresh,
+        ops.len(),
+        if saved { ", from its saved tree" } else { "" },
+        // (WHAT WAITS, said — a merge left waiting marks nothing: G2c 3a.1, its mark stayed none and no line said why.)
+        if merged.waiting > 0 { format!("; {} waiting: {}", merged.waiting, merged.waits.iter().take(2).map(|w| w.chars().take(120).collect::<String>()).collect::<Vec<_>>().join(" / ")) } else { String::new() }
+    )]);
     let whole = pic.whole();
     let settled = match &whole {
         crate::picture::Whole::Whole(p) => crate::picture::settled(*p, &merged),
@@ -436,6 +448,15 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     let proof = match whole {
         crate::picture::Whole::Whole(p) => p,
         crate::picture::Whole::Short(missing) => {
+            // SHORT ONLY OF A STALE COPY of its channel (`StateBehind`, `OwnSignedUnread` — let go by the picture): THE
+            // CHANNEL READ AGAIN AT ONCE, in this round (`picture::reread`: in a page's `Decide`, the page reads it — the
+            // request's answer names it — and the round decides on it). Never answered "not ready" for staleness a read
+            // settles (G2c 3b, live k95-long-tree on 16c3391).
+            let stale = missing.iter().all(|m| matches!(m, crate::picture::Missing::StateBehind { .. } | crate::picture::Missing::OwnSignedUnread { .. }));
+            if stale && crate::picture::reread(h, &member, &[0; 32]) {
+                let why = format!("its channel read again ({}; {read_of})", crate::picture::said(&missing));
+                return Ok((Vec::new(), vec![ch_id], Some(why)));
+            }
             let why = format!("its picture is short ({}; {read_of}): merged and held, nothing decided", crate::picture::said(&missing));
             crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
             // (READ AGAIN: begun again at the next wake-up — its stale copies let go by the picture, so it reads them anew.)
