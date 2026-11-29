@@ -122,6 +122,11 @@ pub fn go<H: Host>(h: &mut H, name: &[u8], mut r: Round, out: Vec<Io>, want: Vec
     save(h, name, Some(&r));
     // (FOLLOWED BY INTENT — `door::follows`: a dormant member's contracts are read, not followed.)
     let subscribe = crate::door::follows(h, &r.member);
+    // (…and what it reads that is not content-addressed — its round said which, `door::content_addressed` — CAN CHANGE,
+    // whether or not it is followed: never held for good from one read — `door::can_change`.)
+    if !subscribe {
+        crate::door::can_change(h, &ask);
+    }
     out.into_iter().chain(ask.into_iter().map(|id| Io::Get { id, subscribe })).collect()
 }
 

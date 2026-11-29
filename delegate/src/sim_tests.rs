@@ -130,6 +130,9 @@ fn world(people: &People, acts: &[serde_json::Value], writers: &[usize]) -> Worl
 struct Shape {
     no_root: bool,
     fill: usize,
+    /// Every card kept in a tree PAST ONE LEVEL (a page keeps writing its card — it flushes as it grows: k87-three on
+    /// 81eec94, fy's own card flushed so, its node read "still needs 1 block(s) after 1 fetched" for good).
+    deep_cards: bool,
 }
 fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], shape: Shape) -> World {
     let mut net = Net::default();
@@ -159,7 +162,11 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         let inbox = identity::inbox_address(&p.did);
         net.answer(&Io::Put { code: crate::upkeep::Code::Bag, params: inbox.to_vec(), state: craftworks_bag_contract::encode(&inbox, &[]) });
         let cred = identity::credential(&p.did, &member, &p.mls_pub, &craftworks_account::owner_seed(&p.entropy).unwrap());
-        p.publish_member_with(&mut net, &[cred], true);
+        if shape.deep_cards {
+            assert!(p.publish_member_flushed_deep(&mut net, &[cred], true, 6, 30) >= 2, "a card past one level");
+        } else {
+            p.publish_member_with(&mut net, &[cred], true);
+        }
         // (Its catalog lists its key operations; the feed is there — a row that is no operation.)
         let cat = table::table_name(&SPACE, "tables");
         let mut c = Feed::new(&key, &cat, &cat, &[(0, S0)]);
@@ -454,7 +461,16 @@ fn wake(w: &mut World, n: usize) {
     node.outbox.extend(out);
 }
 fn notify(w: &mut World, n: usize) {
-    let changed: Vec<([u8; 32], Vec<u8>)> = w.net.st.iter().filter(|(id, st)| (w.nodes[n].subs.contains(*id) && std::env::var("SIM_NOTIFY_HELD_ONLY").is_err() || crate::door::held(&w.nodes[n].h, id).is_some()) && w.nodes[n].told.get(*id) != Some(*st)).map(|(id, st)| (*id, st.clone())).collect();
+    // (WHAT IS NOTIFIED: what a node SUBSCRIBED, and — the model every scenario but `device-joins` runs — every copy
+    // its door HOLDS too (the expression reads `subs && !HELD_ONLY || held`). G2c 3a.2: the network notifies only what
+    // is subscribed; under that model (`SUBSCRIBED_ONLY`, `device-joins`) a copy held unsubscribed is stale until read
+    // again — live k95-long-tree's mechanism, which the union model could never produce. NOT YET the default: under it
+    // `a_node_with_no_wake_ups_decides_in_its_pages_requests` fails — a copy held from the page's word of ANOTHER
+    // member's feed is never let go while a page stays open and no wake-up runs (an open finding, `.claude/g2c-plan.md`
+    // 3a.2). `SIM_NOTIFY_HELD_ONLY=1`: held only.)
+    let held_only = std::env::var("SIM_NOTIFY_HELD_ONLY").is_ok();
+    let subscribed_only = SUBSCRIBED_ONLY.with(|f| f.get());
+    let changed: Vec<([u8; 32], Vec<u8>)> = w.net.st.iter().filter(|(id, st)| (if subscribed_only { w.nodes[n].subs.contains(*id) } else { w.nodes[n].subs.contains(*id) && !held_only || crate::door::held(&w.nodes[n].h, id).is_some() }) && w.nodes[n].told.get(*id) != Some(*st)).map(|(id, st)| (*id, st.clone())).collect();
     for (id, st) in changed {
         let node = &mut w.nodes[n];
         node.told.insert(id, st.clone());
@@ -757,7 +773,7 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         Scenario::of("re-key", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(30, removed(2, 20))], [true, true, false, false], vec![2]),
         // G2c PHASE 2 — what only a page decided before, every page closed (or one asking its node, `Decide`):
         // THE TREE MADE by its creator's node (no tree yet; B added).
-        Scenario { shape: Shape { no_root: true, fill: 0 }, ..Scenario::of("create", vec![], vec![], vec![(3, added(1, 10))], [false; 4], vec![]) },
+        Scenario { shape: Shape { no_root: true, ..Shape::default() }, ..Scenario::of("create", vec![], vec![], vec![(3, added(1, 10))], [false; 4], vec![]) },
         // A LISTED MEMBER ENTERS BY ITSELF and asks its history: the owner's node away (B placed before; C added by the
         // owner's page — then away); back at rest, it answers.
         Scenario { down_run: vec![0, 1], ..Scenario::of("enter", vec![added(1, 10)], vec![1], vec![(3, added(2, 11))], [false; 4], vec![]) },
@@ -766,7 +782,10 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         Scenario { down_always: vec![lowest], ..Scenario::of("heads-down", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(40, added(3, 12))], open, vec![]) },
         // A FEED PAST THE FLUSH MARK: every device's key operations with rows pending — the nodes' writes flush their
         // public trees first.
-        Scenario { shape: Shape { no_root: false, fill: 29 }, ..Scenario::of("long-feed", vec![], vec![], vec![(3, added(1, 10)), (20, added(2, 11))], [false; 4], vec![]) },
+        Scenario { shape: Shape { fill: 29, ..Shape::default() }, ..Scenario::of("long-feed", vec![], vec![], vec![(3, added(1, 10)), (20, added(2, 11))], [false; 4], vec![]) },
+        // EVERY CARD IN A TREE PAST ONE LEVEL (k87-three on 81eec94): members join and one is put out, pages open asking
+        // their nodes — every node reads every card whole.
+        Scenario { shape: Shape { deep_cards: true, ..Shape::default() }, ..Scenario::of("deep-card", vec![added(1, 10)], vec![1], vec![(3, added(2, 11)), (30, removed(1, 20))], [true, false, true, false], vec![1]) },
     ]
 }
 
@@ -803,7 +822,11 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
     }
     assert!(c0.violations.is_empty(), "{}: the world before the run is sound: {:?}", s.name, c0.violations);
     if !s.before.is_empty() {
-        assert_eq!(holds_its_keys(&base, people), None, "{}: before the run, every listed member holds its keys", s.name);
+        let held = holds_its_keys(&base, people);
+        if control_on() && held.is_some() {
+            return (0, 0, c0.checks, vec![format!("before the run: I-b — {}", held.expect("some"))]);
+        }
+        assert_eq!(held, None, "{}: before the run, every listed member holds its keys", s.name);
     }
     let removals: Vec<[u8; 32]> = s.put_out.iter().map(|&i| people.member(i)).collect();
     let (mut steps, mut checks, mut violations) = (0, 0, Vec::new());
@@ -1096,7 +1119,28 @@ fn account_settle(w: &mut World, base: &crate::account_tests::World, count: &mut
 /// step wakes it about one time in eight).
 const WRITE_BOUND: usize = 30;
 fn run_account_page(seeds: u64) -> (u64, usize, usize, Vec<String>) {
-    let mut base = crate::account_tests::world(true);
+    run_account_page_with(seeds, false)
+}
+/// THE SECOND DEVICE JOINS WHILE THE PAGE WRITES (`device-joins`, live k95-long-tree on 81eec94): the account's tree
+/// places A alone; its member NOT FOLLOWED YET (a fresh account before its mandate's first tick: `door::follows` false —
+/// its round's first reads unsubscribed); B's device CREDENTIALED at step `JOIN` (the devices list on the network gains
+/// it — another device's write, never this identity's); the member followed at `FOLLOWED` (its mandate handed); A's page
+/// then ADDS B in its next key change (members.js `account()`'s reconcile) and writes. At rest: A and B placed, one head,
+/// the mark the current generation (I-b) — before, the node held its first copy of the devices list for good, B's add
+/// refused by its check, nothing after it merged, no mark ever (the write refused after its bound).
+fn run_account_join(seeds: u64) -> (u64, usize, usize, Vec<String>) {
+    run_account_page_with(seeds, true)
+}
+const JOIN: usize = 4;
+const FOLLOWED: usize = 10;
+fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<String>) {
+    let mut base = crate::account_tests::world(!joins);
+    if joins {
+        // (NOT FOLLOWED YET: its mandate last handed past `ACTIVE` wake-ups ago.)
+        identity::upkeep_set_tick(&mut base.h, &base.member);
+        base.h.set_secret(identity::UPKEEP_WAKEUPS, &(30 + crate::door::ACTIVE + 1).to_le_bytes());
+        assert!(!crate::door::follows(&base.h, &base.member), "not followed yet");
+    }
     let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
@@ -1109,7 +1153,8 @@ fn run_account_page(seeds: u64) -> (u64, usize, usize, Vec<String>) {
     let mut c0 = Count::default();
     account_settle(&mut w, &base, &mut c0);
     let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
-    assert!(account_tree(&w, &base, &[a, b]).1.contains(&b), "before the run: B placed");
+    assert!(joins || account_tree(&w, &base, &[a, b]).1.contains(&b), "before the run: B placed");
+    assert!(!joins || !account_tree(&w, &base, &[a]).1.contains(&b), "before the run: B not placed");
     // (THE SEEDS SPLIT OVER THREADS — each its own clone of the settled world: a seed's run is independent of the others,
     // and one thread ran 1000 seeds in ~100 minutes. Their records — `decide::DECIDED`, `picture::JUDGED` — are per thread.)
     let range = seed_range(seeds);
@@ -1124,7 +1169,8 @@ fn run_account_page(seeds: u64) -> (u64, usize, usize, Vec<String>) {
                 let to = (from + chunk).min(range.end);
                 sc.spawn(move || {
                     set_control(control);
-                    run_account_page_seeds(w, base, from..to)
+                    SUBSCRIBED_ONLY.with(|f| f.set(joins));
+                    run_account_page_seeds(w, base, from..to, joins)
                 })
             })
             .collect();
@@ -1145,7 +1191,8 @@ fn run_account_page(seeds: u64) -> (u64, usize, usize, Vec<String>) {
 /// A SEED's BUDGET (the guard against a loop that never ends — a bounded wait must end in the simulation exactly as it
 /// would live): past it, the seed FAILS, said with its seed and step, instead of hanging the run. Seeds take 1–25 s here.
 const SEED_BUDGET: std::time::Duration = std::time::Duration::from_secs(300);
-fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range: std::ops::Range<u64>) -> (u64, usize, usize, Vec<String>) {
+fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range: std::ops::Range<u64>, joins: bool) -> (u64, usize, usize, Vec<String>) {
+    let name = if joins { "device-joins" } else { "own-long-run" };
     let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
     let base = base;
     let (mut steps, mut checks, mut violations) = (0, 0, Vec::new());
@@ -1165,6 +1212,16 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                 count.violations.push(format!("step {step}: past its budget ({} s) — a loop that does not end", SEED_BUDGET.as_secs()));
                 break;
             }
+            // (B's device credentialed — the devices list on the network; then the member followed.)
+            if joins && step == JOIN {
+                let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
+                let creds = vec![identity::credential(&base.did, &base.member, &a, &owner), identity::credential(&base.did, &[0xB1; 32], &b, &owner)];
+                w.net.set(crate::account_tests::devices_id(base), craftworks_devices_contract::encode(&creds));
+            }
+            if joins && step == FOLLOWED {
+                let m = w.nodes[0].member;
+                identity::upkeep_set_tick(&mut w.nodes[0].h, &m);
+            }
             let r = rng.below(100);
             if r < 20 {
                 page_key_change(&mut w, &base, &mut rng);
@@ -1174,7 +1231,17 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                 account_act(&mut w, &mut rng);
             }
             if let Some(since) = writing_since {
+                let m = w.nodes[0].member;
+                let before = identity::upkeep_decided(&w.nodes[0].h, &m).into_iter().filter(|d| d.space == [0; 32]).max_by_key(|d| d.seq).map(|d| d.seq);
                 let (writing, why, missing) = page_write_account(&mut w, &mut rng);
+                // (I-j, at each ask: a write answered NO MARK is answered by the case of a round OF THIS ASK — never a
+                // case left by a round before while this ask's rounds recorded nothing: the page names the node's case.)
+                count.checks += 1;
+                let after = identity::upkeep_decided(&w.nodes[0].h, &m).into_iter().filter(|d| d.space == [0; 32]).max_by_key(|d| d.seq);
+                let ran = !crate::picture::judged().is_empty() || !missing.is_empty();
+                if writing.is_none() && ran && identity::upkeep_first_reads(&w.nodes[0].h).is_empty() && !crate::door::outstanding(&w.nodes[0].h) && after.as_ref().map(|d| d.seq) == before && before.is_some() {
+                    count.once("I-j", format!("step {step}: I-j — a write answered no mark with a case its ask's rounds did not record: {}", why.chars().take(160).collect::<String>()));
+                }
                 if writing.is_some() || step >= since + WRITE_BOUND {
                     writing_since = None;
                 }
@@ -1195,7 +1262,7 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                 if writing.is_none() && !reading && !missing.is_empty() && { let net = net_seq(); missing.iter().all(|m| settles(m, net)) } {
                     count.once("I-i", format!("step {step}: I-i — a write refused while a read could settle its picture ({}): {why}", crate::picture::said(&missing)));
                     // (A seed's trace, on asking: `SIM_TRACE=own-long-run:<seed>` — the node's recorded steps.)
-                    if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("own-long-run:{seed}")) {
+                    if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{name}:{seed}")) {
                         for l in identity::upkeep_trace_lines(&w.nodes[0].h) {
                             eprintln!("  {l}");
                         }
@@ -1212,7 +1279,7 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
         if placed.len() != 2 || !heads || gen.is_none() || mark != gen {
             count.violations.push(format!("quiescence: I-b — placed {} member(s), one head {heads}, current {gen:?}, marked {mark:?}", placed.len()));
         }
-        if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("own-long-run:{seed}")) {
+        if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{name}:{seed}")) {
             eprintln!("--- at rest --- mark {:?} gen {gen:?} member {}", identity::account_writing_epoch(&w.nodes[0].h, &w.nodes[0].member), hex(&w.nodes[0].member[..4]));
             for l in identity::upkeep_trace_lines(&w.nodes[0].h) {
                 eprintln!("  {l}");
@@ -1228,7 +1295,7 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
             return (seed + 1 - range.start, steps, checks, violations);
         }
     }
-    eprintln!("sim own-long-run seeds {}..{}: slowest seed {} ({:.1} s)", range.start, range.end, slowest.0, slowest.1);
+    eprintln!("sim {name} seeds {}..{}: slowest seed {} ({:.1} s)", range.start, range.end, slowest.0, slowest.1);
     (range.end - range.start, steps, checks, violations)
 }
 /// THE PAGE's KEY CHANGE (members.js `account()`'s rotate) on the channel as the network holds it: written as a step
@@ -1236,13 +1303,31 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
 /// generation held (`EpochHold`); the page's request answered (`node::page_asked`).
 fn page_key_change(w: &mut World, base: &crate::account_tests::World, rng: &mut Rng) {
     let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
-    let check = groups::AccountCheck { current: vec![a, b], ever: vec![a, b], writers: vec![a], leaves: [(a, base.a.leaf_key().to_bytes()), (b, base.b.leaf_key().to_bytes())].into_iter().collect() };
+    // (THE PAGE's CHECK as it reads the devices list NOW — the network's: B current once credentialed.)
+    let b_now = w.net.st.get(&crate::account_tests::devices_id(base)).and_then(|st| craftworks_devices_contract::decode(st)).is_some_and(|c| c.len() > 1);
+    let current = if b_now { vec![a, b] } else { vec![a] };
+    let check = groups::AccountCheck { current: current.clone(), ever: current, writers: vec![a], leaves: [(a, base.a.leaf_key().to_bytes()), (b, base.b.leaf_key().to_bytes())].into_iter().collect() };
     let mut g = groups::Group::empty(&base.did, base.a.clone());
     g.merge_all(&ops_of_channel(w, base), &check);
     if !g.placed() {
         return;
     }
-    let Ok(op) = g.rotate_seeded(blake3::derive_key("sim page key change", &rng.next().to_le_bytes())) else { return };
+    // (B CURRENT AND NOT PLACED: the page adds it first — its reconcile — the key change after.)
+    // (Through the one door — the page's reconcile: B listed, not placed — added, its key change; else one key change.)
+    let mut ops: Vec<Vec<u8>> = Vec::new();
+    if b_now && !g.members().contains(&b) {
+        let cards: Vec<groups::Card> = [(a, base.a.leaf_key().to_bytes()), (b, base.b.leaf_key().to_bytes())].iter().map(|(m, l)| (hex(m), *m, *l)).collect();
+        let listed = [hex(&a), hex(&b)];
+        let ins: BTreeMap<String, [u8; 32]> = listed.iter().map(|d| (d.clone(), [0; 32])).collect();
+        let rec = g.reconcile(&cards, &|d| listed.iter().any(|l| l == d), &ins, &BTreeMap::new(), blake3::derive_key("sim page reconcile", &rng.next().to_le_bytes()));
+        if rec.ops.is_empty() {
+            return;
+        }
+        ops.extend(rec.ops);
+    } else {
+        let Ok(op) = g.rotate_seeded(blake3::derive_key("sim page key change", &rng.next().to_le_bytes())) else { return };
+        ops.push(op);
+    }
     let open = |w: &World| channel_open(w, base);
     let app = [9u8; 32];
     // ONE STEP signed by the page's identity (`Request::Sign`) and landed; `false`: refused (past a step its node
@@ -1260,7 +1345,7 @@ fn page_key_change(w: &mut World, base: &crate::account_tests::World, rng: &mut 
     let Some(mut o) = open(w) else { return };
     // DUE A FLUSH (storage's, as a page does it — the node leaves the account's channel's flush to a page): its tree's
     // blocks put, then the step naming its root.
-    if data::flush_due(o.pending_rows(), 1) {
+    if data::flush_due(o.pending_rows(), ops.len()) {
         let Ok(data::Step::Ready(f)) = o.flush() else { return };
         for (sealed, params, state) in f.placed().expect("placed") {
             w.net.answer(&Io::Put { code: if sealed { crate::upkeep::Code::Sealed } else { crate::upkeep::Code::Block }, params: params.to_vec(), state: state.to_vec() });
@@ -1271,11 +1356,14 @@ fn page_key_change(w: &mut World, base: &crate::account_tests::World, rng: &mut 
         let Some(again) = open(w) else { return };
         o = again;
     }
-    let Some(rows) = o.prepare_rows(&[(format!("o/{}", craftworks_rules::members::keyop_key(&op)).into_bytes(), hex(&op).into_bytes())]) else { return };
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = ops.iter().map(|op| (format!("o/{}", craftworks_rules::members::keyop_key(op)).into_bytes(), hex(op).into_bytes())).collect();
+    let Some(rows) = o.prepare_rows(&rows) else { return };
     if !step(w, &mut o, rows) {
         return;
     }
-    w.page_ops.insert(hash_of(&op));
+    for op in &ops {
+        w.page_ops.insert(hash_of(op));
+    }
     let (epoch, secret) = g.generations().into_iter().max_by_key(|(e, _)| *e).expect("a generation");
     let node = &mut w.nodes[0];
     identity::serve(&mut node.h, Request::EpochHold { space: None, epoch, secret }, app);
@@ -1361,6 +1449,15 @@ enum Control {
     /// G2c 3b: a stale copy neither read again at once (`picture::NO_REREAD`) nor let go by what the page did
     /// (`door::NO_AHEAD`) — 16c3391's rules.
     NoReread,
+    /// k87-three on 81eec94: a card's tree read one level only (`table::ONE_LEVEL_CARDS`).
+    OneLevelCards,
+    /// k95-long-tree on 81eec94: a door entry first made unsubscribed held as content-addressed for good
+    /// (`door::HELD_FOR_GOOD`).
+    HeldForGood,
+}
+thread_local! {
+    /// The network notifies only what a node SUBSCRIBED (`notify`) — `device-joins`.
+    static SUBSCRIBED_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -1380,6 +1477,8 @@ fn set_control(c: Control) {
     crate::decide::NO_MARK.with(|f| f.set(c == Control::NoNodeMark));
     crate::picture::NO_REREAD.with(|f| f.set(c == Control::NoReread));
     crate::door::NO_AHEAD.with(|f| f.set(c == Control::NoReread));
+    crate::table::ONE_LEVEL_CARDS.with(|f| f.set(c == Control::OneLevelCards));
+    crate::door::HELD_FOR_GOOD.with(|f| f.set(c == Control::HeldForGood));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -1395,7 +1494,31 @@ fn run_all(control: Control, only: Option<&str>) -> Vec<Ran> {
             hs.push(sc.spawn(move || {
                 set_control(control);
                 let t = std::time::Instant::now();
-                let (a, b, c, d) = run_scenario(people, s, n);
+                // (A SLOW SCENARIO's seeds split over threads — `deep-card` reads every card's tree, ~18 s a seed: each
+                // range its own clone of the settled world, as `own-long-run`'s.)
+                let (a, b, c, d) = if s.name == "deep-card" && !control_on() {
+                    let range = seed_range(n);
+                    let chunk = (range.end - range.start).div_ceil(8).max(1);
+                    let parts: Vec<(u64, usize, usize, Vec<String>)> = std::thread::scope(|sc2| {
+                        let hs2: Vec<_> = (range.start..range.end)
+                            .step_by(chunk as usize)
+                            .map(|from| {
+                                let to = (from + chunk).min(range.end);
+                                sc2.spawn(move || {
+                                    set_control(control);
+                                    run_scenario_seeds(people, s, from..to)
+                                })
+                            })
+                            .collect();
+                        hs2.into_iter().map(|h| h.join().expect("a seed range ran")).collect()
+                    });
+                    parts.into_iter().fold((n, 0, 0, Vec::new()), |(n, st, ch, mut v), (_, s2, c2, v2)| {
+                        v.extend(v2);
+                        (n, st + s2, ch + c2, v)
+                    })
+                } else {
+                    run_scenario(people, s, n)
+                };
                 (s.name.to_string(), a, b, c, d, t.elapsed().as_secs_f64())
             }));
         }
@@ -1405,6 +1528,14 @@ fn run_all(control: Control, only: Option<&str>) -> Vec<Ran> {
                 let t = std::time::Instant::now();
                 let (a, b, c, d) = run_account(n);
                 ("device-out".to_string(), a, b, c, d, t.elapsed().as_secs_f64())
+            }));
+        }
+        if only.is_none_or(|o| o == "device-joins") {
+            hs.push(sc.spawn(move || {
+                set_control(control);
+                let t = std::time::Instant::now();
+                let (a, b, c, d) = run_account_join(n);
+                ("device-joins".to_string(), a, b, c, d, t.elapsed().as_secs_f64())
             }));
         }
         if only.is_none_or(|o| o == "own-long-run") {
@@ -1495,6 +1626,31 @@ fn sim_negative_control_of_phase_3b_is_caught() {
     let (name, n, _, _, v, _) = run_all(Control::NoReread, Some("own-long-run")).pop().expect("the scenario ran");
     eprintln!("sim control NoReread on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
     assert!(v.iter().any(|x| x.contains("I-i")), "16c3391's rules must be caught by I-i: {v:?}");
+}
+
+/// k87-three's NEGATIVE CONTROL (81eec94's card reader: one level of a card's tree, a second `Need` a card that does not
+/// read) — caught in `deep-card`: every card kept past one level, the space's list never read whole, no node marks.
+#[test]
+fn sim_negative_control_of_deep_cards_is_caught() {
+    let (name, n, _, _, v, _) = run_all(Control::OneLevelCards, Some("deep-card")).pop().expect("the scenario ran");
+    eprintln!("sim control OneLevelCards on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+    assert!(!v.is_empty(), "81eec94's card reader must be caught in deep-card: {v:?}");
+}
+
+/// k95-long-tree's NEGATIVE CONTROL (81eec94's door) — caught in `device-joins`: `HeldForGood` (the devices list first
+/// read unsubscribed, held for good: B never current to the node, no mark at rest — I-b). (The answer's case — I-j, and
+/// `account_round::NO_MERGE_CASE` — is the offline `a_device_credentialed_while_the_page_writes_reaches_the_node`'s.)
+#[test]
+fn sim_negative_controls_of_the_device_join_are_caught() {
+    let mut missed = Vec::new();
+    for (control, inv) in [(Control::HeldForGood, "I-b")] {
+        let (name, n, _, _, v, _) = run_all(control, Some("device-joins")).pop().expect("the scenario ran");
+        eprintln!("sim control {control:?} on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+        if !v.iter().any(|x| x.contains(inv)) {
+            missed.push(format!("{control:?} ({inv})"));
+        }
+    }
+    assert!(missed.is_empty(), "81eec94's rules must be caught in device-joins: not caught — {missed:?}");
 }
 
 // ---- THE FINDINGS' FOCUSED TESTS (each seed's mechanism, offline: failed before its fix, passes after, its control) ----
@@ -1779,7 +1935,7 @@ fn rest_then_up(people: &People, w: &mut World, down: &[usize]) -> (Option<Strin
 fn the_creators_node_makes_the_tree_with_every_page_closed() {
     let people = People::new();
     let acts = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
-    let shape = Shape { no_root: true, fill: 0 };
+    let shape = Shape { no_root: true, ..Shape::default() };
     let mut w = world_shaped(&people, &acts, &[1], shape);
     let (_, rest, _) = rest_then_up(&people, &mut w, &[]);
     assert_eq!(rest, None, "the root made, B placed, every listed member holds its keys");

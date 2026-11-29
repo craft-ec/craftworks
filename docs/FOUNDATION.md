@@ -1148,12 +1148,39 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    themselves: a read is done once SAID, the reads named next go on their own (live k85-two on 2298: a node naming the
    same read again had each read await its own promise, and a fresh account's first write waited out WAIT.answer); a
    tree block a table of the page waits on too is matched by the `block` it names (the core answers it as that table's
-   view — k87-three on 2301: never said, the node wanted a card's blocks 80 times). An ACCOUNT round run with a page open
+   view — k87-three on 2301: never said, the node wanted a card's blocks 80 times). A MEMBER's CARD IS READ AS DEEP AS
+   ITS TREE (G2c 3a.2, `table::Reading`): every level of blocks fetched, each named by the one above — a block fetched
+   that does not take is a card that does not read, never asked again. Live k87-three on 81eec94: fy's own account card
+   flushed at seq 25 into a tree past one level; fy's node fetched one level and read "its tree's blocks missing — still
+   needs 1 block(s) after 1 fetched" 117 times, the new space's list SHORT every round, no generation marked, and the
+   space's first writes waited past the probe's 120 s (`space.create` never returned: the probe's "NO SPACE" and the
+   TypeError in `group()` are its missing id — no space was lost). Offline `k5_a_card_kept_in_a_deep_tree_is_read_whole`;
+   sim `deep-card` (control `OneLevelCards`). An ACCOUNT round run with a page open
    is served UNFOLLOWED (`account_round::start`): the page read for it, nothing was subscribed — so the first wake-up
    with the page away begins it again, its reads subscribed (k87-three on 2301: recorded followed, never begun again, the
-   removal's new key not adopted with fz's page closed; release106 passed the same probe on the same nodes). A write
-   refused for no generation names the node's case (its
-   last `why`, or no answer in time). Deleted from the page (11-29): `members.generationToWrite`, `keepGenerations`'s
+   removal's new key not adopted with fz's page closed; release106 passed the same probe on the same nodes). WHAT CAN
+   CHANGE IS NEVER HELD AS CONTENT-ADDRESSED (G2c 3a.2, `door`): only a read its round DECLARES content-addressed
+   (`door::content_addressed`: a tree block, a file piece) is held for good; every other contract can change — FOLLOWED
+   once any ask subscribes it, and one read unsubscribed (a member not followed: "read, not followed", `door::can_change`
+   from `reads::go`) is answered from its copy only while a page is open and nothing known changed it (the page's signed
+   steps, its tree ahead, a short picture: each lets it go — never an answer not taken yet: let go there, it was
+   answered NOT THERE and decided absent, sim `device-joins` seed 569 at 1000 seeds), READ AGAIN otherwise. Live k95-long-tree on 81eec94 (v465,
+   11-29): fx's node read the account's key log and card at 16:48:26 for its member not followed yet (a fresh account
+   before its mandate's first tick) and held both as content-addressed for good — every later `+sub` ask answered from
+   that copy, never let go by the page's 30 key changes — so fy's device, credentialed at 16:48:49, never reached its
+   check: the page's add of fy refused there, all 32 operations after it waiting, the merge never settled, no mark (the
+   page's deeper generation cleared it at 16:48:53), every write refused after WAIT.answer (offline
+   `a_device_credentialed_while_the_page_writes_reaches_the_node`, door `a_contract_first_read_unsubscribed_is_followed_once_asked_to_be`;
+   sim `device-joins`, control `HeldForGood`). THE ACCOUNT's INPUTS ONLY GROW — the key log's events, the card's step,
+   the devices list's credentials (the contract's merge is a UNION): one read below what this node already read is a
+   STALE copy (`picture::account`, `StateBehind`), let go and read again with the channel, never judged by (sim
+   `device-joins` seed 72 before it: a devices list answered from before B's credential, after one holding it, put B out
+   — the node removed a current device). A write refused for no generation names the node's case —
+   THIS round's: every account round that marks nothing records why, a whole picture whose merge waits too ("its tree's
+   merge waits (N waiting: <what they wait on at the ROOT>)", `account_round::root_waits`), and a case recorded again
+   becomes the LATEST (`identity::upkeep_decide` — before, a case already recorded was skipped wherever it stood: the
+   k95 write's answers said "its own feed read at seq 30, below seq 31" for 2 min 47 s while its rounds read the channel
+   whole at seq 85 and recorded nothing; step 31 had landed at 16:49:08) — or no answer in time. Deleted from the page (11-29): `members.generationToWrite`, `keepGenerations`'s
    `EpochWrite` and its `judged` copy, `readyToWrite`, `currentGeneration` (→ `writing`: the node's mark, its secret
    from the page's tree), storage's wait on the tree's queue and its readiness, the login's account readiness
    (`auth.unlock`), `identity.epochWrite` and the core's `frames_epoch_write`. AN EARLIER BUILD's PAGE (v463/v464)

@@ -207,6 +207,18 @@ pub fn sealed_bag_address(space: &[u8; 32], name: &str) -> [u8; 32] {
     identity::inbox_address(&digest)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (k87-three on 81eec94): a card's tree read ONE level only, as before — a second `Need` is a
+    /// card that does not read.
+    pub(crate) static ONE_LEVEL_CARDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn one_level_cards() -> bool {
+    #[cfg(test)]
+    return ONE_LEVEL_CARDS.with(|f| f.get());
+    #[cfg(not(test))]
+    false
+}
 /// Where a tail's tree BLOCK is (the one placing: this reader's and upkeep's card read): a sealed tree's under the
 /// Sealed code, a public one's under the Block code.
 pub fn block_id(o: &data::Open, cid: &[u8; 32], sealed_hash: &[u8; 32], block_hash: &[u8; 32]) -> Option<[u8; 32]> {
@@ -398,12 +410,19 @@ impl Reading {
                 };
                 let rows = match (absorbed, opened) {
                     (true, Ok(data::Step::Ready(rows))) => Some(rows),
-                    // ITS TREE's BLOCKS fetched (once: a block still missing after that is a card that does not read).
-                    (true, Ok(data::Step::Need(cids))) if tree.is_none() => {
-                        let want: Vec<([u8; 32], [u8; 32])> = cids.iter().filter_map(|cid| Some((block_id(&o, cid, &c.sealed_hash, &c.block_hash)?, *cid))).collect();
+                    // ITS TREE's BLOCKS fetched, LEVEL BY LEVEL (`opened` names the next level once the one above is in —
+                    // k87-three on 81eec94: fy's card flushed into a tree past one level, the node fetched one and read
+                    // "still needs 1 block(s) after 1 fetched" for good, the space's list short). Only blocks not fetched
+                    // yet are asked: a block fetched that did not take is a card that does not read, never asked again.
+                    (true, Ok(data::Step::Need(cids))) if tree.is_none() || !one_level_cards() => {
+                        let fetched = |cid: &[u8; 32]| tree.is_some_and(|k| self.card_trees[k].2.iter().any(|(x, _)| x == cid));
+                        let want: Vec<([u8; 32], [u8; 32])> = cids.iter().filter(|cid| !fetched(cid)).filter_map(|cid| Some((block_id(&o, cid, &c.sealed_hash, &c.block_hash)?, *cid))).collect();
                         if !want.is_empty() {
                             let io = want.iter().map(|(id, _)| Io::Get { id: *id, subscribe: false }).collect();
-                            self.card_trees.push((did, state.clone().expect("absorbed"), Vec::new(), want));
+                            match tree {
+                                Some(k) => self.card_trees[k].3 = want,
+                                None => self.card_trees.push((did, state.clone().expect("absorbed"), Vec::new(), want)),
+                            }
                             return io;
                         }
                         None

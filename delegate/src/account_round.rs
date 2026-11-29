@@ -128,6 +128,18 @@ fn keep_tree<H: Host>(h: &mut H, member: &[u8; 32], g: &Group) {
 }
 #[cfg(test)]
 thread_local! {
+    /// THE NEGATIVE CONTROL (k95-long-tree on 81eec94): a whole picture whose merge waits records no case — the answer
+    /// names a round's from before.
+    pub(crate) static NO_MERGE_CASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn no_merge_case() -> bool {
+    #[cfg(test)]
+    return NO_MERGE_CASE.with(|f| f.get());
+    #[cfg(not(test))]
+    false
+}
+#[cfg(test)]
+thread_local! {
     /// THE NEGATIVE CONTROL (`account_tests`): every round from an empty tree, as before.
     pub(crate) static NO_SAVED_TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -269,6 +281,25 @@ fn open_rows(r: &Round, c: &crate::table::Codes, o: &mut data::Open, st: &[u8], 
     }
 }
 
+/// WHAT A MERGE's WAITING OPERATIONS WAIT ON AT THEIR ROOT (`MergedAll::waits`): each distinct reason that is not "on a
+/// waiting operation" — a predecessor on no feed, a card or leaf not read, an act unread, a refused one built on — with
+/// how many say it; only chains (every one on a waiting operation): said so. (Live k95-long-tree on 81eec94: the trace
+/// named the first two of 32 waits, both "on a waiting operation" — the root not said anywhere.)
+pub(crate) fn root_waits(waits: &[String]) -> String {
+    let mut roots: Vec<(String, usize)> = Vec::new();
+    for w in waits.iter().filter(|w| !w.contains(": on a waiting operation")) {
+        let w: String = w.chars().take(160).collect();
+        match roots.iter_mut().find(|(x, _)| *x == w) {
+            Some((_, n)) => *n += 1,
+            None => roots.push((w, 1)),
+        }
+    }
+    if roots.is_empty() {
+        return format!("{} on a waiting operation, no root said", waits.len());
+    }
+    roots.iter().take(4).map(|(w, n)| if *n > 1 { format!("{w} (×{n})") } else { w.clone() }).collect::<Vec<_>>().join(" / ")
+}
+
 /// The state read of `id` this round: `Some(None)` read, not there; `None` not read yet.
 fn got(r: &Round, id: &[u8; 32]) -> Option<Option<Vec<u8>>> {
     r.got.get(id).map(|s| (!s.is_empty()).then(|| s.clone()))
@@ -347,7 +378,12 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
 
     // 2. THE TREE through the account's check — THE PICTURE (`picture::account`: the devices list, the channel's
     // operations and signed leaves, and whether it is whole: never behind a state of the channel this node read).
-    let pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, &o.params, o.seq(), &rows);
+    // (What only grows, read here: the key log's events, the card's step, the devices list's credentials.)
+    let mut grown = vec![(log_id, log.events.len() as u64), (card_id, card_o.seq())];
+    if let Some(Some(list)) = &contract {
+        grown.push((dev_id, list.len() as u64));
+    }
+    let pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, &o.params, o.seq(), &rows, &grown);
     let (check, ops, leaves, current, have) = (&pic.check, &pic.ops, &pic.leaves, &pic.current, &pic.have);
     // (FROM THE SAVED TREE: only what it lacks merged — and what it holds that the channel lacks, our check admitting
     // it, merged again afresh (`Group::rebuilt`) and written again from a whole picture below — the keys round's rule.)
@@ -361,12 +397,13 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
         keep_tree(h, &member, &g);
     }
     identity::upkeep_trace(h, &[format!(
-        "account tree: {} of {} operation(s) merged new{}{} ({read_of})",
+        "account tree: {} of {} operation(s) merged new{}{}{} ({read_of})",
         merged.fresh,
         ops.len(),
         if saved { ", from its saved tree" } else { "" },
         // (WHAT WAITS, said — a merge left waiting marks nothing: G2c 3a.1, its mark stayed none and no line said why.)
-        if merged.waiting > 0 { format!("; {} waiting: {}", merged.waiting, merged.waits.iter().take(2).map(|w| w.chars().take(120).collect::<String>()).collect::<Vec<_>>().join(" / ")) } else { String::new() }
+        if merged.waiting > 0 { format!("; {} waiting, at the root: {}", merged.waiting, root_waits(&merged.waits)) } else { String::new() },
+        if merged.refused.is_empty() { String::new() } else { format!("; {} refused: {}", merged.refused.len(), merged.refused[0].chars().take(120).collect::<String>()) }
     )]);
     let whole = pic.whole();
     let settled = match &whole {
@@ -455,7 +492,12 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
             let stale = missing.iter().all(|m| matches!(m, crate::picture::Missing::StateBehind { .. } | crate::picture::Missing::OwnSignedUnread { .. }));
             if stale && crate::picture::reread(h, &member, &[0; 32]) {
                 let why = format!("its channel read again ({}; {read_of})", crate::picture::said(&missing));
-                return Ok((Vec::new(), vec![ch_id], Some(why)));
+                // (Every input that only grows read again with it: the one behind was let go.)
+                let mut again = vec![log_id, card_id, ch_id];
+                if marked {
+                    again.push(dev_id);
+                }
+                return Ok((Vec::new(), again, Some(why)));
             }
             let why = format!("its picture is short ({}; {read_of}): merged and held, nothing decided", crate::picture::said(&missing));
             crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
@@ -464,6 +506,18 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
             return Ok((Vec::new(), Vec::new(), Some(why)));
         }
     };
+    // A WHOLE PICTURE WHOSE MERGE WAITS marks nothing (`picture::settled`) — and SAYS SO, with what the waiting operations
+    // wait on at their ROOT (`root_waits`: never only "on a waiting operation"). Every outcome that marks nothing is this
+    // round's case: a write's `Decide` is answered by it (`identity::upkeep_decided_answer` — the LAST recorded case).
+    // (Live k95-long-tree on 81eec94, 11-29: every round from 16:48:56 read the channel whole — at seq 85 by the end —
+    // and merged with 32 operations waiting, recording nothing; for 2 min 47 s the write's answers said "its own feed
+    // read at seq 30, below seq 31 its identity signed", a case of a round from before — its step 31 had landed at
+    // 16:49:08 — and its trace named only the first two waits, neither the root.)
+    if settled.is_none() && !no_merge_case() {
+        // (Said without the round's age: the same case recorded once, not once a round — `identity::upkeep_decide`.)
+        let why = format!("its tree's merge waits ({} of {} operation(s) waiting: {}): merged and held, nothing marked (channel {} seq {})", merged.waiting, ops.len(), root_waits(&merged.waits), identity::hex(&ch_id[..4]), o.seq());
+        crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
+    }
     let mut out_rows: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     // (Operations the saved tree holds and the channel does not: written again, their authors' signatures as they were.)
     for op in &lost {

@@ -335,9 +335,19 @@ fn an_empty_read_of_the_accounts_channel_leaves_the_writing_mark() {
     let mut c = world(true);
     run(&mut c);
     assert!(identity::account_writing_epoch(&c.h, &c.member).is_some());
-    let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
+    // (As `removeDevice` puts A out: the key log moved on — the data seed kept — and B alone credentialed again on its new
+    // key; the devices list a UNION — A's old credential stays in it, on the old key: no longer current.)
+    let entropy = [0x77u8; 16];
+    let owner = craftworks_account::owner_seed(&entropy).unwrap();
+    let lid = id(IDLOG, &c.did);
+    let log = craftworks_idlog_contract::read(&c.did, &c.net.st[&lid]).unwrap();
+    let rotated = craftworks_account::rotate_data(&log, &entropy, &c.data).unwrap();
+    c.net.st.insert(lid, rotated.encode());
+    let before = vec![identity::credential(&c.did, &c.member, &c.a.id.0.to_bytes(), &owner), identity::credential(&c.did, &[0xB1; 32], &c.b.id.0.to_bytes(), &owner)];
+    let mut creds = craftworks_account::reissue(&c.did, &rotated, &entropy, &before[1..]).expect("B credentialed again");
+    creds.extend(before);
     let dev = devices_id(&c);
-    c.net.st.insert(dev, craftworks_devices_contract::encode(&[identity::credential(&c.did, &[0xB1; 32], &c.b.id.0.to_bytes(), &owner)]));
+    c.net.st.insert(dev, craftworks_devices_contract::encode(&creds));
     channel_with_no_operation(&mut c);
     run(&mut c);
     assert_eq!(identity::account_writing_epoch(&c.h, &c.member), None, "control: this device put out — cleared");
@@ -660,4 +670,84 @@ fn a_write_after_a_long_run_of_the_pages_own_steps_is_decided_in_its_ask() {
             assert!(writing.is_none() && why.contains("below seq"), "negative control: both off — refused for a copy behind its own steps: {writing:?} {why}");
         }
     }
+}
+
+/// THE PAGE ADDS A DEVICE (members.js `account()`'s reconcile): B, current now, added to the tree as the channel holds
+/// it and a key change made — one step through this identity's fork guard, the new generation held (`EpochHold`).
+fn page_adds_b(w: &mut World) {
+    let (a, b) = (w.a.id.0.to_bytes(), w.b.id.0.to_bytes());
+    let check = craftworks_groups::AccountCheck { current: vec![a, b], ever: vec![a, b], writers: vec![a], leaves: [(a, w.a.leaf_key().to_bytes()), (b, w.b.leaf_key().to_bytes())].into_iter().collect() };
+    let rows = channel_rows(w);
+    let ops: Vec<Vec<u8>> = rows.iter().filter(|(k, _)| k.starts_with("o/")).map(|(_, v)| identity::unhex(v).unwrap()).collect();
+    let mut g = Group::empty(&w.did, w.a.clone());
+    g.merge_all(&ops, &check);
+    // (The page's reconcile, through the one door: B listed, not placed — added, one key change.)
+    let hexs = |m: &[u8; 32]| hex(m);
+    let cards: Vec<craftworks_groups::Card> = [(a, w.a.leaf_key().to_bytes()), (b, w.b.leaf_key().to_bytes())].iter().map(|(m, l)| (hexs(m), *m, *l)).collect();
+    let listed = [hexs(&a), hexs(&b)];
+    let ins: std::collections::BTreeMap<String, [u8; 32]> = listed.iter().map(|d| (d.clone(), [0; 32])).collect();
+    let rec = g.reconcile(&cards, &|d| listed.iter().any(|l| l == d), &ins, &Default::default(), [0x61; 32]);
+    assert!(!rec.added.is_empty() && rec.ops.len() >= 2, "B added, one key change: {:?}", rec.not);
+    let data_pub = SigningKey::from_bytes(&w.data).verifying_key().to_bytes();
+    let name = account_round::channel_name(&w.did);
+    let mut o = data::Open::new(TAIL, &data_pub, &name);
+    o.set_table_key(identity::table_key(&w.data, &name, 0));
+    o.absorb(&w.net.st[&o.id_bytes()]);
+    o.on_network = true;
+    let rows: Vec<(Vec<u8>, Vec<u8>)> = rec.ops.iter().map(|op| (format!("o/{}", craftworks_rules::members::keyop_key(op)).into_bytes(), hex(op).into_bytes())).collect();
+    let step = o.prepare_rows(&rows).unwrap();
+    let io = crate::write::signed_with(&mut w.h, &w.member, &mut o, step, identity::upkeep_sign_channel).expect("signed through the fork guard");
+    w.net.answer(&io);
+    let (epoch, secret) = g.generations().into_iter().max_by_key(|(e, _)| *e).expect("a generation");
+    assert_eq!(identity::serve(&mut w.h, Request::EpochHold { space: None, epoch, secret }, [9; 32]), identity::Answer::MlsSaved);
+}
+/// A fresh account, its member NOT FOLLOWED yet, its page open: its node's account round reads the devices list (A alone)
+/// in the page's `Decide`s; then B's device is CREDENTIALED (another device's write — never this identity's); the member
+/// followed (`followed_after`) or not; the page ADDS B (and changes the key); ONE WRITE asks. What it was answered.
+fn a_write_after_a_device_joined(followed_after: bool) -> (Option<u64>, String) {
+    let mut w = world(false);
+    identity::upkeep_set_tick(&mut w.h, &w.member);
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &(30 + crate::door::ACTIVE + 1).to_le_bytes());
+    assert!(!crate::door::follows(&w.h, &w.member), "not followed yet");
+    let _ = page_decides_account(&mut w, false);
+    let _ = page_decides_account(&mut w, false);
+    assert!(identity::account_writing_epoch(&w.h, &w.member).is_some(), "control: A alone, in step, marked");
+    let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
+    let creds = vec![identity::credential(&w.did, &w.member, &w.a.id.0.to_bytes(), &owner), identity::credential(&w.did, &[0xB1; 32], &w.b.id.0.to_bytes(), &owner)];
+    let dev = devices_id(&w);
+    w.net.st.insert(dev, craftworks_devices_contract::encode(&creds));
+    if followed_after {
+        let m = w.member;
+        identity::upkeep_set_tick(&mut w.h, &m);
+    }
+    page_adds_b(&mut w);
+    match page_decides_account(&mut w, true) {
+        identity::Answer::Decided { writing, why, .. } => (writing, why),
+        a => panic!("{a:?}"),
+    }
+}
+
+/// A DEVICE CREDENTIALED WHILE THE PAGE WRITES REACHES THE NODE (live k95-long-tree on 81eec94, 11-29): fx's node read the
+/// account's key log and card at 16:48:26 for a member not followed yet and held them AS CONTENT-ADDRESSED for good
+/// (`door::issue`: an entry first made by an unsubscribed ask), so fy's device — credentialed at 16:48:49 — never
+/// reached its check: the page's add of fy refused there, every operation after waiting on it, the merge never settled,
+/// no mark (cleared by the page's deeper generation), the write refused after 120 s, answered a case from before. Now
+/// what a round reads that is not content-addressed CAN CHANGE (`door::can_change`; followed once any ask subscribes
+/// it): the page's tree ahead lets the copy go — B current, its add merged, marked. Followed meanwhile or not.
+/// NEGATIVE CONTROL: 81eec94's door (`HELD_FOR_GOOD`) — no mark, the answer naming the merge's wait; with
+/// `NO_MERGE_CASE` too (81eec94's round) — answered a case from before.
+#[test]
+fn a_device_credentialed_while_the_page_writes_reaches_the_node() {
+    for followed in [false, true] {
+        let (writing, why) = a_write_after_a_device_joined(followed);
+        assert!(writing.is_some(), "followed meanwhile {followed}: the write's ask found the node's mark: {why}");
+    }
+    crate::door::HELD_FOR_GOOD.with(|f| f.set(true));
+    let (writing, why) = a_write_after_a_device_joined(true);
+    crate::account_round::NO_MERGE_CASE.with(|f| f.set(true));
+    let (writing2, why2) = a_write_after_a_device_joined(true);
+    crate::door::HELD_FOR_GOOD.with(|f| f.set(false));
+    crate::account_round::NO_MERGE_CASE.with(|f| f.set(false));
+    assert!(writing.is_none() && why.contains("merge waits"), "negative control: held for good — no mark, the merge's wait named: {writing:?} {why}");
+    assert!(writing2.is_none() && !why2.contains("merge waits"), "negative control: and no merge case — answered a case from before: {writing2:?} {why2}");
 }

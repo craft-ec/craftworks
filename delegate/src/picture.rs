@@ -534,7 +534,13 @@ pub(crate) fn sent<H: Host>(h: &mut H, member: &[u8; 32], reading: &crate::table
 /// THE ACCOUNT's PICTURE BUILT (was `account_round::step`'s gathering, account_round.rs:331–355 at 9c4a8f7, and its own
 /// completeness test `whole = waiting == 0`): from the devices credentials and the channel `ch` read at `seq`, its rows.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn account<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], log: &craftworks_idlog_contract::Log, creds: &[Vec<u8>], ch: &[u8; 32], params: &[u8], seq: u64, rows: &BTreeMap<Vec<u8>, Vec<u8>>) -> AccountPicture {
+/// `grown`: the account's OTHER inputs, each with a measure that only GROWS (the key log's events, the card's step, the
+/// devices list's credentials — a UNION, never taken from): one read below what this node already read is a STALE copy,
+/// as a channel behind is — let go and read again (`picture::reread`), never judged by. (G2c 3a.2, sim `device-joins`
+/// seed 72: a devices list answered from before B's credential, after one holding it, put B out — the node removed a
+/// current device.)
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn account<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], log: &craftworks_idlog_contract::Log, creds: &[Vec<u8>], ch: &[u8; 32], params: &[u8], seq: u64, rows: &BTreeMap<Vec<u8>, Vec<u8>>, grown: &[([u8; 32], u64)]) -> AccountPicture {
     let text = |k: &[u8]| String::from_utf8(k.to_vec()).ok();
     let current = craftworks_account::device_members(did, log, creds);
     let ever = craftworks_account::device_members_ever(did, log, creds);
@@ -562,6 +568,12 @@ pub(crate) fn account<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], log
     // (A STALE COPY LET GO: the door reads it anew at the next ask — `door::written`.)
     if !missing.is_empty() {
         crate::door::written(h, ch);
+    }
+    for (id, n) in grown {
+        if let Some(m) = behind(h, member, id, *n) {
+            crate::door::written(h, id);
+            missing.push(m);
+        }
     }
     if writing_out(h, member, ch) {
         missing.push(Missing::OwnWriteOut);

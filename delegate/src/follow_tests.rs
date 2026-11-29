@@ -258,6 +258,44 @@ impl Person {
         bare.absorb(&net.st[&o.id_bytes()]);
         assert!(matches!(bare.opened(), Ok(data::Step::Need(_))), "control: the card needs its blocks");
     }
+    /// …its tree DEEPER THAN ONE LEVEL (`rounds` flushes of `per` filler rows each — a card a page keeps writing: k87-three
+    /// on 81eec94, fy's card flushed into a tree whose root names inner blocks). The tree's depth (the reads it takes,
+    /// one level each) returned: a control that it is past one.
+    pub(crate) fn publish_member_flushed_deep(&self, net: &mut Net, nodes: &[Vec<u8>], inbox: bool, rounds: usize, per: usize) -> usize {
+        self.publish_member_with(net, nodes, inbox);
+        let key = SigningKey::from_bytes(&self.data);
+        let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
+        o.public = true;
+        assert!(o.absorb(&net.st[&o.id_bytes()]));
+        let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+        for r in 0..rounds {
+            let ops = (0..per).map(|i| tail::Op::Set { key: format!("x/{r:03}/{i:03}").into_bytes(), value: vec![b'a' + (i % 26) as u8; 300] }).collect();
+            let (seq, h) = o.prepare(ops).unwrap();
+            o.commit(key.sign(&p.signed_message(false, seq, &h)).to_bytes()).unwrap();
+            let Ok(data::Step::Ready(f)) = o.flush() else { panic!("the card flushes") };
+            for (cid, st) in &f.blocks {
+                let id = table::block_id(&o, cid, &contract_keys::code_hash(SEALED), &contract_keys::code_hash(BLOCK)).unwrap();
+                net.st.insert(id, st.clone());
+            }
+            o.commit(key.sign(&p.signed_message(false, f.seq, &f.hash)).to_bytes()).unwrap();
+        }
+        net.st.insert(o.id_bytes(), o.state());
+        // (Its depth: how many rounds of blocks a reader needs, each level named by the one above.)
+        let mut r = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
+        r.public = true;
+        r.absorb(&net.st[&o.id_bytes()]);
+        let mut levels = 0;
+        while let Ok(data::Step::Need(cids)) = r.opened() {
+            levels += 1;
+            for cid in cids {
+                let id = table::block_id(&r, &cid, &contract_keys::code_hash(SEALED), &contract_keys::code_hash(BLOCK)).unwrap();
+                assert!(r.absorb_block(&cid, &net.st[&id]), "a block of the card absorbs");
+            }
+            assert!(levels < 16, "the card's tree opens");
+        }
+        assert!(matches!(r.opened(), Ok(data::Step::Ready(_))), "the card opens whole");
+        levels
+    }
     /// Their CARD with their BeeKEM member on it (`beekem`: `{ cred, leaf }` — the page's `directory.setMember`).
     fn publish_member(&self, net: &mut Net, nodes: &[Vec<u8>]) {
         self.publish_member_with(net, nodes, false)
@@ -685,6 +723,31 @@ fn k5_a_card_kept_in_blocks_is_read_whole() {
     let before = owner_ops(&w).len();
     w.run();
     assert_eq!(owner_ops(&w).len(), before + 2, "B added from cards kept in blocks: {:?}", w.said());
+    assert!(merged(&b, &owner_ops(&w)).placed());
+}
+
+/// k87-three on 81eec94 (v465 chain, 11-29): A CARD WHOSE TREE IS DEEPER THAN ONE LEVEL is read whole — every level of
+/// blocks fetched, each named by the one above (`data::Open::opened` asks one level at a time). Before, the reader fetched
+/// ONE level and took a second `Need` for a card that does not read: fy's node read its own account's card (flushed at
+/// seq 25, its root naming inner blocks) "its tree's blocks missing — still needs 1 block(s) after 1 fetched" 117 times,
+/// the space's list SHORT every round, no generation marked, and fy's new space's writes waited past the probe's 120 s.
+/// CONTROL: the same card one level deep (`publish_member_flushed`) reads before and after.
+#[test]
+fn k5_a_card_kept_in_a_deep_tree_is_read_whole() {
+    let b = person(0x54);
+    let mut w = bee_world(&[json!({ "act": "added", "did": b.id(), "at": 10 })], &b);
+    let depth = b.publish_member_flushed_deep(&mut w.net, &[], false, 6, 30);
+    assert!(depth >= 2, "control: the card's tree is past one level ({depth})");
+    let cred = identity::credential(&w.owner.did, &w.member, &w.owner.mls_pub, &craftworks_account::owner_seed(&w.owner.entropy).unwrap());
+    let own = w.owner.publish_member_flushed_deep(&mut w.net, &[cred], false, 6, 30);
+    assert!(own >= 2, "control: the owner's card's tree is past one level ({own})");
+    let before = owner_ops(&w).len();
+    for _ in 0..4 {
+        w.run();
+    }
+    let said = w.said();
+    assert!(!said.iter().any(|s| s.contains("still needs")), "no card left unread for its tree's depth: {said:?}");
+    assert_eq!(owner_ops(&w).len(), before + 2, "B added from cards kept in deep trees: {said:?}");
     assert!(merged(&b, &owner_ops(&w)).placed());
 }
 

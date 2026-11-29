@@ -714,7 +714,10 @@ pub fn upkeep_placed<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>)
 /// `Decided` for a group (`scope`: a space, none: the account's tree), as of its last round.
 pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Answer {
     let at = scope.unwrap_or([0; 32]);
-    let last = upkeep_decided(h, m).into_iter().filter(|d| d.space == at).max_by_key(|d| d.seq);
+    // (The re-key's idle record is said under the account's scope — no space — but it is no case of the account's
+    // TREE: never what a write's `Decide` is answered by (live k95-long-tree on 3a.2's first build, 11-30: once a case
+    // recorded again became the latest, every answer said "rekey-idle: no spaces to re-key").)
+    let last = upkeep_decided(h, m).into_iter().filter(|d| d.space == at && !(scope.is_none() && d.step == "rekey-idle")).max_by_key(|d| d.seq);
     Answer::Decided {
         seq: last.as_ref().map(|d| d.seq).unwrap_or(0),
         placed: upkeep_placed(h, m, scope).unwrap_or(false),
@@ -831,9 +834,16 @@ pub fn upkeep_decided<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Vec<Decided> {
 /// last 128 kept.
 pub fn upkeep_decide<H: Host>(h: &mut H, m: &[u8; KEY_LEN], d: Decided) {
     let mut all = upkeep_decided(h, m);
-    if all.iter().any(|x| x.space == d.space && x.did == d.did && x.q == d.q && x.step == d.step && x.why == d.why) {
+    // THE SAME CASE AGAIN: kept once — but as the LATEST of its scope, so a `Decide` is answered by the case its round
+    // has NOW (`upkeep_decided_answer`: the newest record). Before, a case already recorded was skipped wherever it
+    // stood, and the answer named whatever came after it — a case of a round before (live k95-long-tree on 81eec94: the
+    // write's answers said "its own feed read at seq 30, below seq 31" for minutes while its rounds had moved on).
+    let same = |x: &Decided| x.space == d.space && x.did == d.did && x.q == d.q && x.step == d.step && x.why == d.why;
+    let latest = all.iter().filter(|x| x.space == d.space).max_by_key(|x| x.seq);
+    if latest.is_some_and(same) {
         return;
     }
+    all.retain(|x| !same(x));
     let seq = all.iter().map(|x| x.seq).max().unwrap_or(0).max(u64_of(h.get_secret(&of(UPKEEP_DECIDED_SEQ, m))).unwrap_or(0)) + 1;
     h.set_secret(&of(UPKEEP_DECIDED_SEQ, m), &seq.to_le_bytes());
     all.push(Decided { seq, ..d });
@@ -1834,6 +1844,12 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             // (A GENERATION THIS NODE DID NOT HOLD: the page's tree read what the node's copies may lack — every copy held
             // from the page's word read again, `upkeep_take_page_ahead`; G2c 3b.)
             let ahead = secret_in(h, &m, &space, epoch).is_none();
+            // (SAID — the node's trace: a mark cleared here left no line anywhere; live k95-long-tree on 3a.2's build,
+            // 11-30: the mark was there at 19:16:31.2 and gone at 19:16:32.8, nothing naming what cleared it.)
+            if past {
+                let was = latest_in(h, &m, &space);
+                upkeep_trace(h, &[format!("mark cleared by a page's deeper generation {epoch} (the mark {was:?}) [{}]", space.map(|s| hex(&s[..6])).unwrap_or_else(|| "account".into()))]);
+            }
             if !hold_epoch(h, &m, space, epoch, &secret) || (past && !write_epoch(h, &m, space, None)) || (ahead && !h.set_secret(UPKEEP_PAGE_AHEAD, &[1])) {
                 return Refused(Why::NotSaved);
             }
