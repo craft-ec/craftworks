@@ -255,7 +255,18 @@ export async function start(ctx) {
       }
       if (me < 0) {
         const ever = [...core.account_devices_ever(devicesCode, idlogCode, s.didBytes)].map(x => String(x).toLowerCase());
-        if (ever.includes(node)) return forget();
+        // A ROTATION BEGUN HERE (`DataPending`): the list on the key log's new key is being written by this very device —
+        // its own credential among those it reissues — so its absence there is the write not read back yet, never a
+        // removal: nothing forgotten, the list read again on the next read (live k87-three on 2375: fy, removing fx,
+        // read the devices "stale" right after its key log rotated, judged itself removed and forgot everything).
+        if (ever.includes(node)) {
+          const pending = await ctx.optional("keys: a rotation begun here", auth.identity.dataPendingRead(), () => null);
+          if (pending?.data) {
+            ctx.log("account keys", { what: "this device not on its devices list's new key yet — its own rotation is being written: read again" });
+            return null;
+          }
+          return forget();
+        }
         // Not credentialed here (yet): the session KEYLESS — said, never left looking logged in.
         if (!COMING.some(lifeIs) && life.state("session", ME).s !== "OPEN_KEYLESS") life.transition("session", ME, "keyless", { why: "this device holds no credential of the account" });
         return null;
@@ -419,7 +430,18 @@ export async function start(ctx) {
     const gone = before.members.find(m => m.index === index);
     readyShared = null;
     dispatchEvent(new CustomEvent("craftworks:devices"));
-    const st = await ready();
+    // (Read again a few times: the list on the new key is this device's own write, read back in a moment.)
+    const st = await attempt(
+      "account keys",
+      "the account's devices after the removal",
+      async () => {
+        readyShared = null;
+        const r = await ready();
+        if (!r) throw new Fault("not-yet", "the account's devices not read after the removal yet");
+        return r;
+      },
+      { policy: { "not-yet": { tries: 10, report: "never" } } },
+    ).catch(() => null);
     if (!st) throw new Error("the account's devices did not read after the removal");
     // (Its NODE takes it out of the account's tree — G2c 3d: asked here, its round run in the request.)
     const said = await auth.identity.decide();

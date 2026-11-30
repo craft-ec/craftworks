@@ -86,3 +86,46 @@ test("a words login hands its escrows to the identity, holds none itself, and as
   assert.ok(!calls.some(([c]) => c === "page tree reconcile"), "no tree on the page reconciled");
   assert.ok(calls.some(([c]) => c === "decide"), "its node asked to place it");
 });
+
+// A DEVICE IN THE MIDDLE OF ITS OWN ROTATION never judges itself removed (live k87-three on 2375): fy, removing fx, read
+// the devices list on the key log's NEW key before its own reissued credential was read back, found itself absent, and
+// FORGOT everything. With a rotation pending here (`DataPending`) it reads again instead. CONTROL: none pending — a
+// device off the list, credentialed once, is removed and forgets (the rule kept for a real removal).
+for (const pending of [true, false])
+  test(`a device absent from its devices list ${pending ? "during its own rotation reads again" : "with no rotation of its own is removed"}`, async () => {
+    const calls = [];
+    const node = "aa";
+    const identity = new Proxy(
+      {
+        deviceMember: async () => ({ deviceMember: { seed: "00" } }),
+        readKeyLog: async () => true,
+        dataPendingRead: async () => (pending ? { data: "11", seq: 1 } : null),
+        deviceCred: async () => null,
+        mlsLoad: async () => null,
+        forget: async () => (calls.push("forget"), { loggedOut: false }),
+        onWordsChanged: () => {},
+      },
+      { get: (o, k) => o[k] ?? (async () => null) },
+    );
+    const life = { state: () => ({ s: "MEMBER" }), transition: () => {}, on: () => {} };
+    const session = { did: "did:x", didBytes: "d", member: node, data: "dd" };
+    const mods = {
+      auth: { identity, onJoined: () => {}, check: Object.assign(async () => session, { strict: async () => session }), logout: async () => {} },
+      storage: { table: async () => ({ rows: () => [] }), refuse: () => calls.push("refuse") },
+      lifecycle: life,
+      fault: { Fault: class extends Error {}, attempt: async (_a, _b, f) => f(0) },
+      space: { tables: { channel: "ch" }, account: Object.assign(async () => null, { strict: async () => null }) },
+      ordering: {},
+      node: { core: { account_devices_now: () => JSON.stringify({ devices: [], seq: 1 }), account_devices_ever: () => [node] }, glue: {}, hex: x => String(x), bytes: x => x },
+      "idlog-wasm": null,
+      "devices-wasm": null,
+      directory: { devicesRead: async () => ({ creds: [], marked: true }), onDevices: () => {}, devicesPut: async () => {} },
+      theme: { ask: async () => {} },
+    };
+    const ctx = { require: async n => mods[n], optional: async (_w, p, fb) => { try { return await (typeof p === "function" ? p() : p); } catch { return fb(); } }, background: (_w, p) => Promise.resolve(p).catch(() => {}), log: () => {}, failed: () => {}, total: (_n, _fb, f) => f };
+    const keys = await (await load(KEYS)).start(ctx);
+    await keys.ready();
+    await new Promise(r => setImmediate(r));
+    if (pending) assert.deepEqual(calls, [], "nothing forgotten, nothing refused: read again");
+    else assert.ok(calls.includes("forget"), "control: no rotation of its own — removed, forgotten");
+  });
