@@ -720,8 +720,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    moved this account in or out (not listed, not its owner, no counted act letting it in or putting it out —
    `gov::entry_move`; an MLS-era member nobody listed) is
    taken out of this person's list as a removal is (`roles.unlisted`, `upkeep`), and so is a space with no BeeKEM tree
-   at all (`members.hasTree`: its key operations, read to a decision, hold none — an MLS-era space whose sealed acts a
-   member without MLS keys cannot even read whole; live, Wren in Ivvor's Space); a public space whose key operations
+   at all (its NODE's latest word on it `not-migrated` — G2c 3b; before, `members.hasTree`, the page's own read: its key
+   operations, read to a decision, hold none — an MLS-era space whose sealed acts a member without MLS keys cannot even
+   read whole; live, Wren in Ivvor's Space); a public space whose key operations
    hold no tree is not listed in Discover and does not open from outside (`items.opens`). THE NODE FOLLOWS NO MLS
    (K8.6's first step, 10-26): its upkeep keeps a space to its list by the BeeKEM tree alone — no MLS catch-up or
    follow-out; a space with no tree is said `not-migrated` and not followed. The catch-up read the NEXT MLS epoch's log
@@ -833,8 +834,10 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    `setList`, the `spacekeys` state, the self-entry and its retries, the node's moved groups adopted, the owner's
    branch/epoch announcements all gone; the build bans an MLS space entry on a page). A member's keys are the TREE's
    word (`keyStatus`, the `group` machine: held / not-held / unreadable). The bridge (`keys-history`) carries no MLS epoch
-   any more: what it holds from before is still read, a dropped tree generation kept as the epoch it is, a forked MLS
-   epoch's other branches as storage's own ALTERNATES (`storage.keepAlternates`). The NODE: its file re-key reads a
+   any more and NO PAGE WRITES IT (G2c 3b): what it holds from before is CROSSED BY THE NODE, once a space
+   (`keys_round::cross_bridge`: each MLS epoch `e<n>` and dropped tree generation `a<n>~` held by the identity), a forked
+   MLS epoch's other branches read by storage as its own ALTERNATES (`storage.readAlternates` → `keepAlternates`: a
+   second secret for one epoch number, which the identity does not hold). The NODE: its file re-key reads a
    space's members from the list it kept (`rekey_round::space_of` — before, from the mandate's MLS group, so every space
    since K8.3 was UNLOADABLE and never re-keyed with the pages closed); its dead MLS follower is gone; the mandate's
    `epoch`/`state` stay in the wire, always empty. An MLS-era space is not shown (K8.4's rule).
@@ -926,7 +929,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    afresh — one tree on every device. A saved tree that reaches generations the fresh merge does not (a branch on an
    operation the check now refuses — a member's stray root taken before the creator rule) is dropped; the bridge carries
    what was sealed with its generations as lost alternates, so every member reads it (Craftworks: the owner's other
-   device's catalog sealed with such a branch's generation, 104120349). AFRESH FROM WHAT IS HELD TOO (11-26,
+   device's catalog sealed with such a branch's generation, 104120349 — G2c 3b: a member lacking such a generation asks
+   its history, `history_round` answers with every epoch held). AFRESH FROM WHAT IS HELD TOO (11-26,
    `Group::rebuilt`, page and node one rule): the fresh merge takes the network's operations AND every operation held
    here that no feed holds yet and our check admits (the ones written again, above) — never the network's alone — and a
    member reaches its OWN update's generation from its own leaf secret (`PathChange::root_secret_from_leaf`: the maker
@@ -1089,7 +1093,30 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    to the delegate only. Phase 3 on: the PAGE decides none of them — it ASKS (`Decide`), answers the reads the node waits
    on (§2 "THE PAGE READS FIRST"), stores what only a page can (none on 0.2.146: a node's new contracts reach the
    network — `upkeep::NEW_CONTRACTS_REACH_THE_NETWORK` — so it stores a large operation as a file itself), and SHOWS
-   what the node said. Measured why (10-27 → 11-28): every key fix
+   what the node said. A SPACE's TREE IS THE NODE's ALONE (G2c 3b, 12-01): the page keeps no tree of a space — no merge,
+   check, reconcile, root, entry, binding, retirement, republish, generation held, bridge row, follow of its inputs or
+   10-minute pass (members.js at e5c00fe; the build bans each, `tools/group-check.mjs` `SPACE_DECISIONS`, a mutant putting
+   one back fails it — `tools/group-check.test.mjs`); `members.group(sp)` asks its node (`Decide` — on entering or
+   making a space, before a write) and shows `Decided` (`placed`, `members`: the ids its tree places, `writing`). A SPACE
+   MADE A MOMENT AGO is the OWNER's node's to give a tree: its key operations read WHOLE and empty, no epoch of it held
+   (a space from before K8.6 holds its MLS epochs: not migrated) — before, the node said `not-migrated` and the page made
+   the root. Each deleted page path has an offline test that the node ALONE reaches its result and fails with that twin
+   switched off (`follow_tests::g2c3b_*`, the phase-2 tests); the simulation's page stub of this build decides nothing
+   (I-e: the network unchanged by it), an OLD-BUILD tab (v465, still reconciling during the rollout) its own actor. A
+   GENERATION THE NODE HOLDS IS TOLD TO THE PAGE's TABLES as the page's own hold was (`craftworks:keys`): a read finding
+   no key for a space's epoch asks its node once per epoch and tells the tables when the identity then holds it, and
+   every space the node decided on since the page last LOOKED (its own mark of the node's sequence — never the
+   account's journal, which the account's OTHER devices write from their nodes' sequences) has its keys dropped and its
+   tables told — live k87-rot on fz (2357, 2358): the node held the space's generation, the board read once before it
+   was never read again — and a node answer naming a mark the page had not heard tells them too (k90-kick-closed on fx:
+   C's page, loaded after the kick, read before its node's round held the new generation). A SPACE's NEW SALT IS ITS
+   NODE's (`rekey_round`): a page writes none (k90-kick-closed: with the tree the node's, C's page saw B out at once and
+   wrote a salt 100 s before A's node wrote its own — two salts for one removal; the build bans `files.rotate(`). A WRITE
+   TO A SPACE THIS ACCOUNT WAS PUT OUT OF (its `group` REMOVED here) is refused at once, never waiting on a mark its node
+   will not set (k88-join-kick on fy: B kicked waited 120 s on "unmandated"). A NODE's OWN KEY-OPERATIONS FEED READ NOT THERE
+   below a step its identity signed is behind it (`Reading::own_steps` at seq 0 → `OwnSignedUnread`; k68-erase on fy: B's node
+   entered a space into a feed it made, read it absent, and wrote its entry again 22 times, refused `WouldFork`). The
+   ACCOUNT's tree is still merged on the page beside its node (Phase 3d). Measured why (10-27 → 11-28): every key fix
    of the month (16e4c01, 3a5501f, 05cfdaf, 2cfae1b, b13cd0e, 7146921, a484be4) was a page or a node deciding on a
    picture it had gathered and judged whole itself, the other deciding beside it on its own.
    MARKED ONLY FROM A WHOLE MERGE (nothing waiting) and a list read whole: a tree stopped short, or a list read short,

@@ -304,7 +304,9 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
         let space = rest.remove(0);
         let Some(m) = identity::upkeep_mandate(h, &member).and_then(|(_, ms)| ms.into_iter().find(|m| m.space == space)) else { continue };
         let (epochs, dids) = readers(h, &member, &m);
-        let (reading, io) = members_read(h, &member, &c.codes(), space, epochs, &dids, &["acts", "pub-acts", "pub-keyops"]);
+        // (…and its `keys-history` until its bridge is crossed — `keys_round::cross_bridge`, G2c 3b: once a space.)
+        let tables: &[&str] = if keys_round::crossed(h, &member, &space) { &["acts", "pub-acts", "pub-keyops"] } else { &["acts", "pub-acts", "pub-keyops", "keys-history"] };
+        let (reading, io) = members_read(h, &member, &c.codes(), space, epochs, &dids, tables);
         let r = Round { member, me, space, rest, reading, step: Step::Acts, moved_ms: identity::upkeep_now_ms(h), moved: identity::upkeep_wakeups(h), by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new(), then: Vec::new() };
         keep(h, Some(&r));
         return io;
@@ -698,8 +700,14 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
             if std::env::var("SIM_TRACE").is_ok() {
                 eprintln!("read done by {} at w{}: {} (absent {})", hex(&member[..4]), identity::upkeep_wakeups(h), r.reading.jobs_said(), r.reading.absent.len());
             }
-            // A SPACE WITH A BEEKEM TREE (its operations in `pub-keyops`): kept to the list here (K5), not by MLS.
-            if !r.reading.rows("pub-keyops").is_empty() {
+            // A SPACE WITH A BEEKEM TREE (its operations in `pub-keyops`): kept to the list here (K5), not by MLS — and A
+            // SPACE MADE A MOMENT AGO, its key operations read WHOLE and empty on its OWNER's node: no tree YET, the owner
+            // makes it (`decide::create`, the creator's alone — G2c 3b: space.js's create asked its page to make it, and
+            // a read of no operation was "not migrated" here; the page makes none now). A read with a feed unread is no
+            // proof there is none (one root: 10-19). A space from before K8.6 holds its MLS epochs here: not migrated,
+            // never a new space (`an_mls_era_space_is_not_followed`).
+            let new_space = m.owner == r.me && r.reading.no_epochs() && r.reading.table_whole("pub-keyops") && r.reading.feeds_unread.is_empty();
+            if !r.reading.rows("pub-keyops").is_empty() || new_space {
                 if r.by_list {
                     return keys_round::reconcile(h, &c, r, &m, now_ms);
                 }

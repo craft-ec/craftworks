@@ -1210,3 +1210,27 @@ fn a_departed_writer_first_asked_as_current_is_still_capped() {
     let keys: Vec<String> = r.rows("files").into_keys().map(|k| String::from_utf8(k).unwrap()).collect();
     assert_eq!(keys, vec!["k/a1".to_string(), "k/d1".to_string()], "D's op past its cap is not read");
 }
+
+/// A WRITER's OWN FEED READ ABSENT is at seq 0 in `own_steps` (G2c 3b, live k68-erase on fy: B's node entered a space by
+/// itself into a feed it made, its next round read that feed NOT THERE, and — `own_steps` skipping a feed with no state
+/// — judged its entry "on no feed", wrote it again and was refused `WouldFork { last_seq: 1 }` 22 times a wake-up: a
+/// read absent below a step its identity signed is now `Missing::OwnSignedUnread`). CONTROL: the feed there — its seq.
+#[test]
+fn a_writers_own_feed_read_absent_is_a_step_at_seq_zero() {
+    let a = writer(0xA7);
+    let epochs: BTreeMap<u64, [u8; 32]> = [(0, [0x10; 32])].into_iter().collect();
+    let steps = |net: &Net| {
+        let (mut r, first) = Reading::new(&codes(), SPACE, epochs.clone(), vec![pubkey(&a)], &["pub-keyops"]);
+        run(&mut r, first, net);
+        r.own_steps(TAIL, &pubkey(&a))
+    };
+    let mut net = Net::default();
+    catalog(&mut net, &a, &[(0, [0x10; 32])], &["pub-keyops"]);
+    writers_bag(&mut net, &[0x10; 32], &[pubkey(&a)]);
+    let absent = steps(&net);
+    assert!(absent.iter().any(|(_, _, seq)| *seq == 0), "the feed listed and absent: a step at seq 0 ({absent:?})");
+    let mut f = Feed::new(&a, &table::table_name(&SPACE, "pub-keyops"), &blinded("pub-keyops"), &[(0, [0x10; 32])]);
+    f.put(&mut net, "k", "v", None);
+    let there = steps(&net);
+    assert!(there.iter().any(|(_, _, seq)| *seq >= 1), "control: the feed there — its seq ({there:?})");
+}

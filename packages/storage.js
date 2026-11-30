@@ -124,8 +124,10 @@ export async function start(ctx) {
   // account moved the group), they are given it and read again: a device added while this page is open is read.
   const unkeyed = new Map();
   // A space table's ALTERNATE keys: another branch's key of a FORKED epoch (MLS, before the tree), as this table's key in
-  // that epoch — kept HERE (K8.6: no MLS group holds them), handed over from the space's `keys-history` by its members
-  // (`members` crossBridge → `keepAlternates`), so what was written on any branch reads.
+  // that epoch — kept HERE (K8.6: no MLS group holds them, and the identity holds ONE secret an epoch), READ from the
+  // space's `keys-history` (`a<epoch>~<tag>`, epoch below 2^24) once a space (`readAlternates`), so what was written on
+  // any branch reads. (The bridge's other rows — the MLS epochs, a dropped tree's generations — are the node's to hold:
+  // `keys_round::cross_bridge`, G2c 3b; this page writes no bridge row.)
   const alternateKeys = new Map(); // space id → [{ epoch, secret }]
   function keepAlternates(sp, list) {
     const had = alternateKeys.get(sp.id) ?? [];
@@ -136,7 +138,20 @@ export async function start(ctx) {
     dispatchEvent(new CustomEvent("craftworks:keys", { detail: { space: sp.id } }));
     return add.length;
   }
+  const alternatesRead = new Set(); // space ids whose `keys-history` was read for its alternates
+  async function readAlternates(sp) {
+    const t = await table(space.tableOf(sp, "keys-history"), sp);
+    await t.settled;
+    const list = [];
+    for (const x of t.rows()) {
+      const e = x.value && x.key.startsWith("a") ? Number(x.key.slice(1).split("~")[0]) : NaN;
+      if (Number.isInteger(e) && e < 2 ** 24) list.push({ epoch: e, secret: String(x.value) });
+    }
+    return list.length ? keepAlternates(sp, list) : 0;
+  }
   async function alternates(id, app, sp) {
+    // (Read once a space, in the background: its rows arriving say `craftworks:keys`, and its tables read again.)
+    if (!alternatesRead.has(sp.id)) (alternatesRead.add(sp.id), ctx.background("storage: a space's alternate keys", readAlternates(sp)));
     const lost = alternateKeys.get(sp.id) ?? [];
     for (const l of lost) core.tail_epoch_key_also(id, l.epoch, bytes(glue.epoch_table_key(bytes(l.secret), app)));
     return lost.length;
@@ -155,7 +170,7 @@ export async function start(ctx) {
     const d = { ep: Number.isFinite(e) ? e : null };
     if (!spObj) return d;
     const tree = (await ctx.require("members")).group(spObj);
-    const gens = tree.generationNumbers().map(Number);
+    const gens = (await tree.generationNumbers()).map(Number);
     d.at = gens.length ? Math.max(...gens) : null;
     d.placed = tree.placed();
     d.lost = (alternateKeys.get(spObj.id) ?? []).map(l => l.epoch).slice(-8);
@@ -812,6 +827,11 @@ export async function start(ctx) {
       // and a space's catalog, the scope it seals in.)
       // (And a scope whose generations moved HERE since its node was last asked — this page's own key change: its node
       // asked first, its mark then whatever the node set — `identity.unasked`; live k85-two 11-29.)
+      // A SPACE THIS ACCOUNT WAS PUT OUT OF (its `group` REMOVED here — its list says so, the space forgotten, its node
+      // no longer handed it): refused AT ONCE, never waiting on a mark its node will not set for it (G2c 3b, k88-join-kick
+      // on fy: B, kicked, waited 120 s on "unmandated" — its node had judged it put out and cleared its mark).
+      if (t.sealing?.space && (await ctx.require("lifecycle")).state("group", spaceKey(t.sealing.space))?.s === "REMOVED")
+        throw new Fault("sealed", `${app}: not saved, this account is out of its space`, { message: `${app}: not saved — this account is not a member of its space any more (put out, or it left)`, d: { app } });
       if (t.sealing && (t.sealing.epoch === -1 || auth.identity.unasked(t.sealing.space ?? undefined))) {
         // (Marked: sealed with it — `sealNewest`, asked after the round its `Decide` ran.)
         // (It WAITS for the node's decision while the node can reach one — within WAIT.answer, `identity.writing`'s one

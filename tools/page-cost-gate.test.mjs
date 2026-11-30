@@ -449,7 +449,13 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
     if (write) {
       const s1 = labelOf(did("S1"));
       const t = tables.find(x => x?.spaceId && hexOf(x.spaceId) === hexOf(did("S1")) && x.app === "acts") ?? tables.find(x => x?.spaceId && hexOf(x.spaceId) === hexOf(did("S1")));
-      if (write === "moved") {
+      if (write === "removed") {
+        // (G2c 3b, k88-join-kick: the space's group REMOVED here — put out — and its node's mark cleared.)
+        writing.delete(s1);
+        identity.keysMoved(hexOf(did("S1")));
+        await until(storage.sealNewest());
+        life.become("group", hexOf(did("S1")), "removed", { why: "put out (test)" });
+      } else if (write === "moved") {
         // (A first write: whatever the setup's holds left unasked, asked — then the page's own key change.)
         await until(t.put("w0", "v").catch(() => null));
         await until(identity.epochHold(GEN + 4, secret("S1", GEN + 4), did("S1")).then(() => keysEvent({ space: hexOf(did("S1")) })));
@@ -555,6 +561,21 @@ test("a write after this page's tree reached a new generation asks its node, and
   assert.equal(r.before, GEN + 3, "the mark before: the generation one put out holds");
   assert.equal(r.asked.filter(x => x === "frames_decide").length, 1, "one Decide");
   assert.equal(r.after, GEN + 4, "sealed with the generation the node marked once asked");
+});
+// A WRITE TO A SPACE THIS ACCOUNT WAS PUT OUT OF is refused AT ONCE, naming that, and asks its node nothing (G2c 3b,
+// k88-join-kick on fy, 12-01: B kicked waited 120 s on "unmandated" before its refusal). CONTROL: storage.js without
+// the rule asks the node and waits its whole bound.
+test("a write to a space this account was put out of is refused at once, asking its node nothing", async () => {
+  const r = await livePage({}, { owner: true, write: "removed" });
+  console.log(`GATE write after removal: ${JSON.stringify(r.asked)}; the write: ${r.said.slice(0, 140)}`);
+  assert.match(r.said, /not a member of its space any more/);
+  assert.ok(!r.asked.includes("frames_decide"), "its node not asked");
+});
+test("control — no such rule: the write to a space put out of asks its node", async () => {
+  const storage = mutant("storage", 'if (t.sealing?.space && (await ctx.require("lifecycle")).state("group", spaceKey(t.sealing.space))?.s === "REMOVED")', "if (false)");
+  const r = await livePage({ storage }, { owner: true, write: "removed" });
+  console.log(`CONTROL write after removal, no rule: ${JSON.stringify(r.asked)}; the write: ${r.said.slice(0, 140)}`);
+  assert.ok(r.asked.includes("frames_decide"), "the control fires: its node asked");
 });
 test("control — no trigger: the write after a key change seals with the mark from before", async () => {
   const storage = mutant("storage", "t.sealing.epoch === -1 || auth.identity.unasked(t.sealing.space ?? undefined)", "t.sealing.epoch === -1");

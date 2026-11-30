@@ -1,0 +1,73 @@
+// THE GROUP CHECK FAILS THE BUILD for every page decision on a space's tree that G2c 3b deleted (tools/group-check.mjs
+// `SPACE_DECISIONS` and the space handle's own check): a MUTANT putting one back must fail it, naming the site.
+// CONTROL: the tree as it is passes.
+// Run:   node --test tools/group-check.test.mjs
+// `OLD_MEMBERS_JS`: the members.js before 3b (default: e5c00fe's, from git) — every one of its space decisions caught.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const root = new URL("..", import.meta.url).pathname;
+const check = join(root, "tools", "group-check.mjs");
+// A copy of the packages (the Rust crates are not needed: none of these mutants touch them), `mutate`d.
+function run(mutate = () => {}) {
+  const dir = mkdtempSync(join(tmpdir(), "group-check-"));
+  try {
+    cpSync(join(root, "packages"), join(dir, "packages"), { recursive: true, filter: s => !s.includes(`${join("packages", "build")}`) });
+    mutate(dir);
+    const r = spawnSync(process.execPath, [check, dir], { encoding: "utf8" });
+    return { code: r.status, out: `${r.stdout}${r.stderr}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+const edit = (dir, f, change) => {
+  const p = join(dir, "packages", f);
+  writeFileSync(p, change(readFileSync(p, "utf8")));
+};
+
+test("control: the tree as it is passes", () => {
+  const r = run();
+  assert.equal(r.code, 0, r.out);
+});
+
+test("a mutant bringing back the 10-minute reconcile of every space fails the build", () => {
+  const r = run(d => edit(d, "members.js", s => s.replace("  return { group, account,", "  async function reconcileAll() {}\n  return { group, account,")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /members\.js:\d+: every space reconciled by the page on a 10-minute clock/);
+});
+
+test("a mutant whose space handle holds a generation itself (the page's keepGenerations) fails the build", () => {
+  const r = run(d => edit(d, "members.js", s => s.replace("    const handle = {\n      // ASKED", "    const keep = () => auth.identity.epochHold(1, \"00\", sp.idBytes);\n    const handle = {\n      // ASKED")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /members\.js:\d+: the space's handle decides \(`epochHold\(`\)/);
+});
+
+test("a mutant entering a space's tree by itself from the page (members.js:508-528 at e5c00fe) fails the build", () => {
+  const r = run(d => edit(d, "members.js", s => s.replace("    const handle = {\n      // ASKED", "    const enter = () => dispatchEvent(new CustomEvent(\"craftworks:history-gap\", { detail: { space: sp.id, below: 0, entered: true } }));\n    const handle = {\n      // ASKED")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /a page entering a space's tree by itself/);
+});
+
+test("a mutant making a key change of a space on demand from another package fails the build", () => {
+  const r = run(d => edit(d, "conversation.js", s => s.replace("ctx.require(\"members\").then(m => m.group(sp).reconcile())", "ctx.require(\"members\").then(m => m.group(sp).rotate())")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /conversation\.js:\d+: a space's key change made on demand by a page/);
+});
+
+test("members.js as it was before 3b: every deleted space decision named", () => {
+  const old = process.env.OLD_MEMBERS_JS ? readFileSync(process.env.OLD_MEMBERS_JS, "utf8") : execFileSync("git", ["-C", root, "show", "e5c00fe:packages/members.js"], { encoding: "utf8" });
+  const r = run(d => writeFileSync(join(d, "packages", "members.js"), old));
+  assert.equal(r.code, 1, r.out);
+  for (const what of [/10-minute clock/, /waitsFollowed/, /missingNamed/, /crossBridge/, /hasTree/, /new BeeList/, /binding judged or written/, /replaced member taken out/, /entering a space's tree by itself/, /space's handle decides/])
+    assert.match(r.out, what, `named: ${what}`);
+});
+
+test("a mutant writing a space's new salt from the page (file-keys `rotate`, before 3b) fails the build", () => {
+  const r = run(d => edit(d, "file-keys.js", s => s.replace("  async function rotate() {\n    return false;\n  }", "  async function rotate(sp, removals, secret) {\n    await files.rotate(sp, removals, secret);\n    return true;\n  }")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /file-keys\.js:\d+: a space's new salt written by a page/);
+});

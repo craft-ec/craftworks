@@ -2,7 +2,7 @@
 // access calls for — in the background, triggered, with no job list: the space's table `files` says which rows are DUE.
 //
 // - A member REMOVED, banned or LEFT: once the removal is in the group and the table writes with the newest epoch, a new salt
-//   (`files.rotate`); every row keyed under an older salt is due.
+//   — its NODE's (`rekey_round`, G2c 3b: this page writes none); every row keyed under an older salt is due.
 // - A row keyed PUBLIC whose items are no longer read by anyone (the policy narrowed, a post made private): due.
 // - A row ADOPTED from another space (keyed by that one's salt): due until copied. A row with no hash: hashed first.
 // - This person REMOVED from a space: the files they uploaded there are adopted into their own (and copied, while the
@@ -19,27 +19,15 @@ export async function start(ctx) {
   const label = sp => (shared(sp) ? space.shown(sp) : "your files");
   const failed = new Map(); // row → the trigger count it failed at
   let triggers = 0;
-  const { glue, bytes } = await ctx.require("node");
+  const { glue } = await ctx.require("node");
 
-  // A NEW SALT, when the plan says one is due (`rules::rekey::plan`): written once NOBODY PUT OUT still holds a place
-  // in the key group (their removal committed — 10-21: a circle's salt rotated while the unfriended still held the
-  // epoch it was sealed under) and this table seals with the newest epoch — else the next trigger (`craftworks:keys`).
-  async function rotate(sp, removals) {
-    const r = await roles.of.strict(sp);
-    await r.settled;
-    // (K8.2: the BeeKEM tree — the keys the content is sealed with — no longer holds anyone put out, and this table
-    // seals with its newest generation.)
-    const tree = (await ctx.require("members")).group(sp);
-    for (const did of [...r.goneList(), ...r.bannedList()]) if (await tree.holds(did)) return false;
-    // (The generation WRITTEN with — the NODE's mark, asked: `writing`, G2c 3a — and this table on it.)
-    const w = await ctx.optional("file keys: the generation to write with", tree.writing(), () => null);
-    if (!w) return false;
-    await storage.sealNewest();
-    const t = await storage.table(space.tableOf(sp, "files"), sp);
-    if (!t.sealing || t.sealing.epoch !== Number(w[0])) return false;
-    await files.rotate(sp, removals, typeof w[1] === "string" ? bytes(w[1]) : w[1]);
-    ctx.log("file keys", { what: `${label(sp)}: a member removed — a new salt; its files re-key` });
-    return true;
+  // A NEW SALT, when the plan says one is due (`rules::rekey::plan`): its NODE's to write (`rekey_round`: once nobody put
+  // out holds a place in the tree its round placed, under the generation it marks — `files-new-salt`); this page writes
+  // none, and the rows wait for it (they re-key under the new salt once it is read: the table's change triggers a pass).
+  // (G2c 3b, live k90-kick-closed on fx: with the space's tree the node's, C's page saw B out at once and wrote a salt
+  // 100 s before A's node wrote its own — two salts for one removal, C reading neither as the rotation.)
+  async function rotate() {
+    return false;
   }
 
   // THIS PERSON OUT of a space (removed, or left: not in their list): what they uploaded there adopted into their own
@@ -78,7 +66,7 @@ export async function start(ctx) {
       now: Date.now(),
     })));
     // (A rotation due and not written yet: the rows wait for it — they re-key under the new salt.)
-    if (plan.rotate != null && !(await rotate(sp, plan.rotate))) return true;
+    if (plan.rotate != null && !(await rotate())) return true;
     for (const { id, pub } of plan.due) {
       const row = rows.find(x => x.id === id);
       const k = `${sp?.id ?? ""}/${id}`;

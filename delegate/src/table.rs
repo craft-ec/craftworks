@@ -510,6 +510,10 @@ impl Reading {
     }
 
     /// Whether this read's member holds a key at a BeeKEM GENERATION (the space is on BeeKEM, whatever its feeds said).
+    /// No epoch of the space held at all — a space made after MLS (K8.6) before its tree's first generation.
+    pub fn no_epochs(&self) -> bool {
+        self.epochs.is_empty()
+    }
     pub fn holds_generation(&self) -> bool {
         self.epochs.keys().any(|e| *e >= craftworks_groups::FIRST_GENERATION)
     }
@@ -812,6 +816,18 @@ impl Reading {
         merge(&feeds, &caps)
     }
 
+    /// Whether every feed of a table this read asked was read to its end — opened, or not there (`false`: one is there
+    /// but did not open here: sealed with a key this node does not hold yet, or still on its way).
+    pub fn table_whole(&self, name: &str) -> bool {
+        let t = table_name(&self.space, name);
+        self.jobs.iter().filter(|j| j.table == t).all(|j| matches!(&j.rows, Some(Some(_))) || (j.rows.is_some() && j.state.is_none()))
+    }
+    /// Whether this read asks a table at all (`tables` it was begun with).
+    pub fn asks(&self, name: &str) -> bool {
+        let t = table_name(&self.space, name);
+        self.tables.iter().any(|x| *x == t)
+    }
+
     /// EVERY TAIL READ, by its contract id, with the seq of the state it was read at (`picture`: a tail read behind a
     /// state this node read before makes the picture short).
     pub fn seqs(&self, tail_code: &[u8]) -> Vec<([u8; 32], u64)> {
@@ -833,10 +849,18 @@ impl Reading {
             .iter()
             .filter(|j| j.owner == *owner)
             .filter_map(|j| {
-                let st = j.state.as_ref()?;
                 let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
                 o.public = j.public;
-                o.absorb(st).then(|| (o.id_bytes(), o.params.clone(), o.seq()))
+                // (READ NOT THERE — answered absent: at seq 0. A feed this identity signed a first step of and the read
+                // finds absent is behind that step, never "nothing there" — G2c 3b, k68-erase on fy: B's node entered by
+                // itself into a feed it made, read it absent, and wrote its entry again 22 times, refused WouldFork.)
+                match j.state.as_ref() {
+                    Some(st) => o.absorb(st).then(|| (o.id_bytes(), o.params.clone(), o.seq())),
+                    // (Its KEY OPERATIONS' feed only: there a write past the step drops operations others build on —
+                    // a departed feed read absent is the round's own first write still on its way, owed until taken:
+                    // judged behind, its departures were never written — sim deep-card seeds 615/727, I-g.)
+                    None => (j.rows.is_some() && j.table.ends_with("-pub-keyops")).then(|| (o.id_bytes(), o.params.clone(), 0)),
+                }
             })
             .collect()
     }

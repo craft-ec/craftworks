@@ -197,7 +197,8 @@ test("a space the node is not handed: the mandate handed at once (craftworks:man
 });
 
 // THE GROUP's generation to write with (`members.group(sp).writing()`, the files' re-key and the account's new seed):
-// the node's mark, its secret from what this page's tree reaches — the tree decides nothing, sends nothing.
+// the node's mark, its secret the identity's (G2c 3b: a space's tree is the node's — the page holds none) — the page
+// decides nothing, sends nothing.
 test("a group's generation to write with is the node's mark, never the page's", async () => {
   const SECRET = new Uint8Array(32).fill(7);
   const asked = [];
@@ -212,7 +213,8 @@ test("a group's generation to write with is the node's mark, never the page's", 
   const auth = {
     check: async () => ({ did: "did:C" }),
     identity: {
-      writing: async sp => (asked.push(sp), { writing: 7, why: "" }),
+      writing: async sp => (asked.push(sp), { writing: 2 ** 24 + 7, why: "" }),
+      epochSecrets: async () => [[2 ** 24 + 6, new Uint8Array(32).fill(6)], [2 ** 24 + 7, SECRET]],
       epochHold: async () => {},
       // (A page sending the mark: recorded — the build before sends it from its tree.)
       epochWrite: async e => asked.push(`epochWrite ${e}`),
@@ -248,5 +250,5 @@ test("a group's generation to write with is the node's mark, never the page's", 
   const g = members.group({ id: "s5", idBytes: "s5", name: "Space" });
   const w = await g.writing();
   assert.deepEqual(asked, ["s5"], "the node asked, for its space; nothing sent by the page");
-  assert.deepEqual(w, ["7", SECRET], "the node's generation, its secret from the tree");
+  assert.deepEqual(w, [String(2 ** 24 + 7), SECRET], "the node's generation, its secret the identity's");
 });

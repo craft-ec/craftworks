@@ -72,9 +72,8 @@ export async function start(ctx) {
     // (No MLS entry — K8.3: this account's BeeKEM member on its card and the space reconciled, below; listed by an
     // `added` act or its own `join` act.)
     await space.record(d.id, v);
-    // ITS BEEKEM GROUP at once (K4, 10-22): this account's member on its card (`members.me`, what any member adds) and
-    // the space reconciled — the add of this device merged as soon as it is written (measured: a newcomer's card had no
-    // member until the 10-minute pass, so nobody could add it and it read nothing).
+    // ITS BEEKEM GROUP at once (K4, 10-22): its NODE asked (`members.group(sp).reconcile()` — G2c 3b: the node's round
+    // for the space run in that request; its node enters by itself, the page decides nothing).
     ctx.background("conversation: members", ctx.require("members").then(m => m.group(sp).reconcile()));
     (await ctx.require("lifecycle")).transition("join", d.id, "joined", { s: d.id.slice(0, 6), why });
     return sp;
@@ -230,7 +229,9 @@ export async function start(ctx) {
   // line): `{ s, placed, e, u }` — whether its tree places this account, its newest generation, what it cannot read.
   async function selfState(sp) {
     const tree = (await ctx.require("members")).group(sp);
-    const gens = tree.generationNumbers().map(Number);
+    // (What its NODE says now — asked again once it decided on the space since: G2c 3b.)
+    await tree.said();
+    const gens = (await tree.generationNumbers()).map(Number);
     // UNREADABLE: this device's own key gaps only (another member's feed failing is theirs).
     const u = (await ctx.require("storage")).keyGapsIn(sp.id);
     return { s: sp.id.slice(0, 6), placed: tree.placed(), e: gens.length ? Math.max(...gens) : null, u };
@@ -330,7 +331,7 @@ export async function start(ctx) {
     const sp = (await space.mine.strict()).find(s => s.id === detail.space);
     if (!me || !sp) return;
     // (Up to the newest generation its tree reaches here, and past the epoch the gap names — K8.6: no MLS epoch.)
-    const gens = (await ctx.require("members")).group(sp).generationNumbers().map(Number);
+    const gens = (await (await ctx.require("members")).group(sp).generationNumbers()).map(Number);
     const below = Math.max(Number(detail.below) + 1 || 0, gens.length ? Math.max(...gens) + 1 : 0);
     if ((askedHistory.get(detail.space) ?? -1) >= below) return;
     askedHistory.set(detail.space, below);

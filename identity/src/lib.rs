@@ -548,7 +548,7 @@ pub enum Answer {
     /// loop ends when it is empty). (Appended LAST.)
     /// `follow`: the contracts its door holds from THIS PAGE's word that can change and it does not follow (G2c 3a.3)
     /// — the page follows each, and on its change says it again (`FirstReads`): the copy is current only so.
-    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]>, follow: Vec<[u8; 32]> },
+    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]>, follow: Vec<[u8; 32]>, members: Vec<[u8; 32]> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -658,7 +658,7 @@ pub const UPKEEP_DECIDES: &[u8] = b"identity_upkeep/decides";
 pub fn decided_for<H: Host>(h: &H, m: &[u8; KEY_LEN], space: Option<[u8; 32]>) -> Answer {
     let handed = space.is_none_or(|sp| upkeep_mandate(h, m).is_some_and(|(_, all)| all.iter().any(|x| x.space == sp)));
     match upkeep_decided_answer(h, m, space) {
-        Answer::Decided { seq, placed, writing, wanted, follow, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow },
+        Answer::Decided { seq, placed, writing, wanted, follow, members, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow, members },
         a => a,
     }
 }
@@ -713,6 +713,20 @@ pub fn upkeep_set_placed<H: Host>(h: &mut H, m: &[u8; KEY_LEN], scope: Option<[u
 pub fn upkeep_placed<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Option<bool> {
     h.get_secret(&placed_key(m, scope)).and_then(|b| b.first().map(|x| *x == 1))
 }
+/// THE MEMBERS THE GROUP's TREE PLACES as the node's last round left it (`scope`: a space, none: the account's tree) —
+/// written by the delegate's rounds, said in `Decided.members` (G2c 3b: the page shows the node's tree, never its own).
+const UPKEEP_TREE_MEMBERS: &[u8] = b"identity_upkeep/tree-members/";
+fn tree_members_key(m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Vec<u8> {
+    [UPKEEP_TREE_MEMBERS, &m[..], &scope.unwrap_or([0; 32])[..]].concat()
+}
+pub fn upkeep_set_tree_members<H: Host>(h: &mut H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>, members: &[[u8; 32]]) {
+    if upkeep_tree_members(h, m, scope) != members {
+        h.set_secret(&tree_members_key(m, scope), &bincode::serialize(members).expect("ids encode"));
+    }
+}
+pub fn upkeep_tree_members<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Vec<[u8; 32]> {
+    h.get_secret(&tree_members_key(m, scope)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
 /// `Decided` for a group (`scope`: a space, none: the account's tree), as of its last round.
 pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Answer {
     let at = scope.unwrap_or([0; 32]);
@@ -727,6 +741,7 @@ pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u
         why: last.map(|d| format!("{}: {}", d.step, d.why)).unwrap_or_default(),
         wanted: upkeep_first_reads(h),
         follow: h.get_secret(UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default(),
+        members: upkeep_tree_members(h, m, scope),
     }
 }
 /// THE COPIES ITS DOOR HOLDS FROM A PAGE's WORD that can change, unsubscribed (written by the door — `[id]`): the page

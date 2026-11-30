@@ -13,6 +13,10 @@
 //!   I-c NO MARK CLEARED BY A SHORT READ: every `write_epoch(None)` a node made was taken on a whole picture.
 //!   I-d NO DECISION ON AN UN-WHOLE PICTURE: every reconcile, removal, retirement and mark a node made was taken on a
 //!       whole picture (and by type: `picture::Proof`).
+//!   I-e NO KEY OPERATION, HOLD OR BRIDGE ROW BY THIS BUILD's PAGE (G2c 3b): a page stub of this build asks its node
+//!       (`Decide`), answers its reads and follows what it holds — the network is the same after it as before (every
+//!       key operation is a node's, or an OLD-BUILD page's: `old_page`, a v465 tab still reconciling during the rollout,
+//!       on a device of its own — `World::old_build`).
 //!   I-h THE MARK IS THE NODE's (G2c phase 3a): a page never moves it — an old page's `EpochWrite` (a v463/v464 page's
 //!       write path, sending its own judgement) is refused and the mark stands; a page WRITES only through `Decide {
 //!       why: write }`, sealing with what its identity then holds; and at rest every listed node's mark is the current
@@ -83,6 +87,11 @@ struct World {
     page_marks_moved: Vec<String>,
     page_writes: (usize, usize),
     pages_open: Vec<bool>,
+    /// THE OLD BUILD (G2c 3b's upgrade): which open pages are a v465 tab still reconciling on its own picture (drawn per
+    /// seed) — the others are this build's, which decide nothing.
+    old_build: Vec<bool>,
+    /// I-e: a page of THIS build that changed the network itself (each said).
+    stub_wrote: Vec<String>,
     clock: u64,
     writers_in: BTreeSet<usize>,
     /// Nodes NOT RUNNING now (their device off): never woken, notified or answered; their pages closed.
@@ -190,7 +199,7 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         net.seed_tail(&k.o);
         nodes.push(Node { h, member, key, outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() });
     }
-    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
     write_acts(&mut w);
     for i in std::iter::once(0).chain(writers.iter().copied()) {
         writer(&mut w, people, i);
@@ -386,12 +395,18 @@ fn act(w: &mut World, people: &People, rng: &mut Rng, faults: bool) {
         let open: Vec<usize> = up.iter().copied().filter(|&i| w.pages_open[i]).collect();
         if !open.is_empty() {
             let i = open[rng.below(open.len())];
-            // (An open page: the v462 page deciding beside its node, or — the node's own path, G2c phase 2 — asking its
-            // node to decide in its request, `Request::Decide`, and answering the reads it waits on.)
-            if rng.chance(50) {
+            // (An open page: THIS build's asks its node to decide in its request (`Request::Decide`) and answers the reads
+            // it waits on — it decides nothing (G2c 3b); an OLD BUILD's (v465 and before, during the rollout) decides beside
+            // its node on its own picture.)
+            if w.old_build[i] {
                 old_page(w, people, rng, i);
             } else {
+                let before = w.net.st.clone();
                 page_decides(w, rng, i);
+                if w.net.st != before {
+                    let changed = w.net.st.iter().filter(|(id, st)| before.get(*id) != Some(*st)).count() + before.keys().filter(|id| !w.net.st.contains_key(*id)).count();
+                    w.stub_wrote.push(format!("{}'s page (this build) changed {changed} contract(s) itself", letter(i)));
+                }
             }
         }
     } else {
@@ -583,6 +598,9 @@ fn check_step(w: &World, people: &People, count: &mut Count, removals: &[[u8; 32
     let _ = people;
     if let Some(v) = w.page_marks_moved.first() {
         count.once("I-h", format!("step {}: I-h — {v}", count.steps));
+    }
+    if let Some(v) = w.stub_wrote.first() {
+        count.once("I-e", format!("step {}: I-e — {v}", count.steps));
     }
     if let Some(v) = one_key_change(w, removals, false) {
         count.once("I-a", format!("step {}: I-a — {v}", count.steps));
@@ -847,6 +865,8 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         w.pages_open = s.pages_open.to_vec();
         w.down = s.down_run.iter().chain(&s.down_always).copied().collect();
         let mut rng = Rng::new(seed + 1);
+        // (Each open page this build's or an old build's tab, drawn for the seed.)
+        w.old_build = (0..4).map(|_| rng.chance(50)).collect();
         let mut count = Count::default();
         TRACING.with(|t| t.set(std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{}:{seed}", s.name))));
         for step in 0..STEPS {
@@ -946,7 +966,7 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
     // (B added before the run: settled.)
     let mut c0 = Count::default();
     account_settle(&mut w, &base, &mut c0);
@@ -1159,7 +1179,7 @@ fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<Str
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
     // (The home page's grant of the account's channel: what its `Sign` of a step needs.)
     assert!(matches!(identity::serve(&mut w.nodes[0].h, Request::Grant { tables: vec![identity::CHANNEL.into()] }, [9; 32]), identity::Answer::Granted { .. }));
     let mut c0 = Count::default();
@@ -1472,6 +1492,10 @@ enum Control {
     /// k95-long-tree on 81eec94: a door entry first made unsubscribed held as content-addressed for good
     /// (`door::HELD_FOR_GOOD`).
     HeldForGood,
+    /// G2c 3b: the node reconciles nothing (`decide::NO_RECONCILE`) — only a page did (members.js `reconcileNow`).
+    NoReconcile,
+    /// G2c 3b: the node holds no space generation (`decide::NO_HOLD`) — only a page did (members.js `keepGenerations`).
+    NoHold,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -1493,6 +1517,8 @@ fn set_control(c: Control) {
     crate::door::NO_AHEAD.with(|f| f.set(c == Control::NoReread));
     crate::table::ONE_LEVEL_CARDS.with(|f| f.set(c == Control::OneLevelCards));
     crate::door::HELD_FOR_GOOD.with(|f| f.set(c == Control::HeldForGood));
+    crate::decide::NO_RECONCILE.with(|f| f.set(c == Control::NoReconcile));
+    crate::decide::NO_HOLD.with(|f| f.set(c == Control::NoHold));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -1630,6 +1656,24 @@ fn sim_negative_controls_of_phase_3a_are_caught() {
         }
     }
     assert!(missed.is_empty(), "each 3a rule switched off must be caught by I-h: not caught — {missed:?}");
+}
+
+/// G2c 3b — THE PAGE PATHS DELETED, THE NODE's TWIN SWITCHED OFF, with this build's pages deciding nothing: the node
+/// reconciling nothing (`NoReconcile` — members.js `reconcileNow`'s `g.reconcile`: B never taken out in `kick`, I-a at
+/// rest) and holding no generation (`NoHold` — members.js `keepGenerations`: a listed member's node without its keys in
+/// `join`, I-b) are each caught.
+#[test]
+fn sim_negative_controls_of_phase_3b_page_paths_are_caught() {
+    let mut missed = Vec::new();
+    for (control, scenario, inv) in [(Control::NoReconcile, "kick", "I-a"), (Control::NoHold, "join", "I-b")] {
+        for (name, n, _, _, v, _) in run_all(control, Some(scenario)) {
+            eprintln!("sim control {control:?} on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+            if !v.iter().any(|x| x.contains(inv)) {
+                missed.push(format!("{control:?} on {name} ({inv})"));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "each 3b page path's node twin switched off must be caught: not caught — {missed:?}");
 }
 
 /// PHASE 3b's NEGATIVE CONTROL (G2c 3b — I-i): 16c3391's rules (`NoReread`: a stale copy neither read again at once nor

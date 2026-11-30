@@ -138,7 +138,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // its author's signature as it was: `Group::unpublished`, members.js's rule — G2c phase 2: the node merged them and
     // never wrote them, so an operation its own write lost — a fork past it — stayed on no feed while every page was
     // closed, and every operation built on it waited for good.)
-    let lost: Vec<Vec<u8>> = if saved { g.unpublished(ops, list) } else { Vec::new() };
+    let lost: Vec<Vec<u8>> = if saved && !no_republish() { g.unpublished(ops, list) } else { Vec::new() };
     // (The saved tree HOLDS what the read does not — its position is not the network's (a fork, a reorder): merged again
     // afresh, and said — from the read AND what it holds that our check admits (`Group::rebuilt`, the page's too: its
     // own key change, not read back yet, is never dropped).)
@@ -206,6 +206,13 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     }
     identity::upkeep_set_placed(h, &r.member, Some(r.space), g.placed());
     let placed = g.members();
+    // (WHOM the tree places, said to a page in `Decided.members` — G2c 3b: the page shows the node's tree.)
+    identity::upkeep_set_tree_members(h, &r.member, Some(r.space), &placed);
+    // THE BRIDGE CROSSED, once (`cross_bridge`, members.js `crossBridge` — G2c 3b).
+    let bridged = cross_bridge(h, &r);
+    if bridged > 0 {
+        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: {bridged} epoch(s) of its history kept from the bridge", m.name));
+    }
     // 4. RECONCILE (the picture whole: its proof).
     if !g.placed() {
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_NOT_PLACED, &format!("{}: this account is not in the tree yet ({} waiting: {}; {refused} refused: {}; {} card(s) name a member, {} operation row(s){})", m.name, waiting, merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / "), why.join(" / "), members.len(), r.reading.rows("pub-keyops").len(), if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) }));
@@ -220,7 +227,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // THE BINDINGS THIS NODE OWES (#68): each member its tree places by an add it merged — none visible, or one that
     // entered by itself — bound in ITS feed too, once (`groups::bindings_owed`, the page's too).
     let my_id: [u8; 32] = Account::of(&seed).id.0.to_bytes();
-    let owed = owed_bindings(&r, ops, &placed, &my_id, &bound_mine(h, &r.member, &r.space), &pic.values);
+    let owed = if no_bindings() { Vec::new() } else { owed_bindings(&r, ops, &placed, &my_id, &bound_mine(h, &r.member, &r.space), &pic.values) };
     // (The REPLACED members still placed: taken out with the reconcile — K8.7.)
     let retiring: Vec<[u8; 32]> = pic.superseded.iter().map(|(_, id, _)| *id).filter(|id| placed.contains(id)).collect();
     // WHAT THIS ROUND WRITES WHATEVER THE RECONCILE DOES: the tree's root or this account's own entry (its add, its key
@@ -232,7 +239,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
             extra.push((key, Some(hex(op).into_bytes())));
         }
     }
-    if entered {
+    if entered && !no_bindings() {
         let key = craftworks_rules::members::binding_key(&my_id).into_bytes();
         if let Some((_, v)) = pic.values.iter().find(|(x, _)| *x == my_id).filter(|_| !r.reading.rows("pub-keyops").contains_key(&key)) {
             extra.push((key, Some(v.clone())));
@@ -325,7 +332,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // BESIDE EACH ADD, ITS MEMBER's BINDING (#68, FOUNDATION "THE BINDING TRAVELS WITH THE ADD"): the card value this
     // node read for it (`b/<member>`), so no fresh merge waits on whose it is after its card stops naming it.
     let have: Vec<Vec<u8>> = r.reading.rows("pub-keyops").into_iter().map(|(k, _)| k).collect();
-    for did in &done.added {
+    for did in done.added.iter().filter(|_| !no_bindings()) {
         for (_, id, _) in members.iter().filter(|(d, _, _)| d == did) {
             let key = craftworks_rules::members::binding_key(id).into_bytes();
             if let Some((_, v)) = pic.values.iter().find(|(x, _)| x == id).filter(|_| !have.contains(&key)) {
@@ -378,6 +385,67 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     }
     asked.extend(write(h, c, r, m, "pub-keyops", rows, false));
     asked
+}
+
+/// THE BRIDGE CROSSED (members.js `crossBridge`, moved here — G2c 3b): the space's `keys-history` (sealed with a
+/// generation of its tree) carries the MLS epochs a space had before its tree (`e<epoch>`, written before K8.6 — nothing
+/// writes one since) and the generations of a tree the space no longer has (`a<n>~<tag>`, 2^24 and up): each one HELD
+/// by the identity for reading (`hold_epoch`), the storage then reads the space's history with it. Once per space and
+/// member, from a read of the table WHOLE (every feed opened or not there): `CROSSED` set, the table no longer read.
+/// (An `a<e>~` below 2^24 — another branch's key of a forked MLS epoch, a second secret for one epoch number — is no
+/// epoch the identity can hold beside the epoch's own: the page's storage reads it, `storage.alternatesOf`.)
+const CROSSED: &[u8] = b"identity_keys/bridge-crossed/";
+pub(crate) fn crossed<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> bool {
+    h.get_secret(&[CROSSED, &member[..], &space[..]].concat()).is_some_and(|b| b == [1])
+}
+const BELOW_TREE: u64 = 1 << 24;
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (G2c 3b): the node crosses no bridge — only a page did (members.js `crossBridge`).
+    pub(crate) static NO_CROSS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (G2c 3b): no operation no feed holds written again — only a page did (members.js `syncNow`).
+    pub(crate) static NO_REPUBLISH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (G2c 3b): no binding written beside an add or owed — only a page did (members.js `bind`).
+    pub(crate) static NO_BINDINGS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn no_cross() -> bool {
+    #[cfg(test)]
+    return NO_CROSS.with(|x| x.get());
+    #[cfg(not(test))]
+    false
+}
+fn no_republish() -> bool {
+    #[cfg(test)]
+    return NO_REPUBLISH.with(|x| x.get());
+    #[cfg(not(test))]
+    false
+}
+fn no_bindings() -> bool {
+    #[cfg(test)]
+    return NO_BINDINGS.with(|x| x.get());
+    #[cfg(not(test))]
+    false
+}
+/// The epochs the bridge's rows carry that this node held now (how many).
+fn cross_bridge<H: Host>(h: &mut H, r: &Round) -> usize {
+    if no_cross() || crossed(h, &r.member, &r.space) || !r.reading.asks("keys-history") || !r.reading.table_whole("keys-history") {
+        return 0;
+    }
+    let mut n = 0;
+    for (k, row) in r.reading.rows("keys-history") {
+        let Ok(k) = std::str::from_utf8(&k) else { continue };
+        let epoch = match k.as_bytes().first() {
+            Some(b'e') => k[1..].parse::<u64>().ok(),
+            Some(b'a') => k[1..].split('~').next().and_then(|e| e.parse::<u64>().ok()).filter(|e| *e >= BELOW_TREE),
+            _ => None,
+        };
+        let (Some(e), Some(secret)) = (epoch, std::str::from_utf8(&row.value).ok().and_then(unhex32)) else { continue };
+        if identity::epoch_secret(h, &r.member, r.space, e).is_none() && identity::hold_epoch(h, &r.member, Some(r.space), e, &secret) {
+            n += 1;
+        }
+    }
+    h.set_secret(&[CROSSED, &r.member[..], &r.space[..]].concat(), &[1]);
+    n
 }
 
 /// THE DEPARTURES RECORDED AND NOT WRITTEN YET (`member ‖ space` → `[(table, rows)]`): kept until each table's write is

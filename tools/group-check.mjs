@@ -28,6 +28,21 @@ const BANNED = [
   [/`c\/\$\{/g, "an ordered log's row built by hand: `rules::ordering` (`ordering_position_prefix`) — 10-15, a bare `c/<n>` no reader took"],
   [/\.remove\(\s*nodes\.map/g, "a member taken out of a space's group by a page: the node's follower does it (the acts decide)"],
 ];
+// EVERY PAGE DECISION ON A SPACE's TREE THAT G2c 3b DELETED (members.js at e5c00fe; each one's node twin with an offline
+// test that the node alone reaches its result — delegate/src/follow_tests.rs `g2c3b_*`, sim_tests):
+const SPACE_DECISIONS = [
+  [/\breconcileAll\b|"members reconcile"/g, "every space reconciled by the page on a 10-minute clock (`reconcileAll`)"],
+  [/\bwaitsFollowed\b|\bmergeAgain\b|\bwatchCard\b/g, "a page following a space's inputs to merge or reconcile again (`waitsFollowed`/`watchCard`)"],
+  [/\bmissingNamed\b/g, "a page reading every writer's key operations for a wait (`missingNamed`)"],
+  [/\bcrossBridge\b|\bbridge\(\)/g, "the bridge written or crossed by a page (`bridge`/`crossBridge`: the node's `cross_bridge`)"],
+  [/\bhasTree\b/g, "a space judged to have no tree from a page's own read (`hasTree`: the node's `not-migrated`)"],
+  [/\bnew (?:G\.)?BeeList\(/g, "a space's check assembled by a page (`new BeeList`: the node's `picture::space`)"],
+  [/\bbeekem_bindings_owed\b|\bglue\.binding_key\(|\bbeekem_bound\(/g, "a member's binding judged or written by a page (`bind`: the node's)"],
+  [/\b(?:g|tree)\.retire\(/g, "a replaced member taken out by a page (`retire`: the node's `decide::retire`)"],
+  [/\.group\([^)]*\)\.(?:create|add|remove|rotate|absorbOps|diagnose)\(/g, "a space's key change made on demand by a page"],
+  [/craftworks:history-gap[^\n]*entered:\s*true|\bentered:\s*true\b[^\n]*history-gap/g, "a page entering a space's tree by itself and asking its history (the node's `decide::enter` + `history_round::ask`)"],
+  [/\bfiles\.rotate\(/g, "a space's new salt written by a page (its node's `rekey_round`: live k90-kick-closed, two salts for one removal)"],
+];
 // Comments (a line's `//` on) are prose, not sites: blanked, lines kept.
 const code = src => src.replace(/(^|[^:"'`\\])\/\/[^\n]*/g, (m, a) => a + " ".repeat(m.length - a.length));
 for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
@@ -43,6 +58,17 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   // THE WRITING MARK IS THE NODE's (G2c phase 3a): no page judges it (`.mark(` of a tree) or sends it (`epochWrite`) —
   // a write asks `identity.writing` (`Decide { why: write }`). Every package, `members.js` included.
   for (const m of src.matchAll(/\bepochWrite\b|\bframes_epoch_write\b|\b(?:g|tree)\.mark\(/g)) bad.push(`packages/${f}:${lineOf(src, m.index)}: the writing mark judged or sent by a page: the node's alone (G2c 3a — a write asks \`identity.writing\`)`);
+  // A SPACE's KEYS ARE ITS NODE's (G2c 3b, FOUNDATION "ONE PICTURE, ONE DECIDER"): no page reconciles a space —
+  // every decision the page took on a space's tree (members.js at e5c00fe) is the node's alone; a site restoring one
+  // fails the build. Every package, `members.js` included.
+  for (const [re, what] of SPACE_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what} — a space's keys are its node's (G2c 3b: the page asks \`identity.decide\` and shows what it says)`);
+  // …and the SPACE's handle (`members.group(sp)`) holds no tree of its own: no BeeKEM, no write, no generation held.
+  if (f === "members.js") {
+    const at = src.search(/\n  function group\(sp[,)]/);
+    const end = at < 0 ? -1 : src.indexOf("\n  }\n", at + 1);
+    if (at < 0 || end < 0) bad.push(`packages/members.js: the space's handle \`function group(sp)\` not found — G2c 3b checks it holds no tree`);
+    else for (const m of src.slice(at, end).matchAll(/\bG\.|\.merge_all\(|\.reconcile\(c|\bepochHold\(|\.put\(|\bBeeGroup\b|\bBeeList\b/g)) bad.push(`packages/members.js:${lineOf(src, at + m.index)}: the space's handle decides (\`${m[0]}\`): it asks its node and shows what it says (G2c 3b)`);
+  }
   // (`members.js` is the BeeKEM door: a member ADDS who the list names there, by design — the MLS layer's bans are not
   // its rules.)
   if (f !== "members.js") for (const [re, what] of BANNED) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);

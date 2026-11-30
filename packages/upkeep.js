@@ -43,15 +43,16 @@ export async function start(ctx) {
       for (const sp of [...servers.filter(s => s.id === ctx.space), ...servers.filter(s => s.id !== ctx.space)]) {
         await node.idle();
         // REMOVED from it (the list says so — K8.2), or NOT MIGRATED — the list never moved this account in or out
-        // (`unlisted`), or the space has no BeeKEM tree at all (`members.hasTree`: an MLS-era space nobody moved, whose
-        // sealed acts this account cannot even read): no longer in this person's list — never left shown as theirs.
+        // (`unlisted`), or the space has no BeeKEM tree at all (its NODE's latest word on it `not-migrated` — G2c 3b: the
+        // node read its key operations to a decision and found none; this page reads no tree of its own): no longer in
+        // this person's list — never left shown as theirs.
         // (WHY it is taken out, recorded with the move — which rule said so.)
         const gone = async () => {
           const r = await roles.of(sp);
           await r?.settled;
           if (r?.left) return "left";
           if (r?.unlisted) return `unlisted (list of ${r.roster().length}, whole)`;
-          return (await (await ctx.require("members")).group(sp).hasTree()) === false ? "no tree (its owner's key operations read empty)" : null;
+          return nodeSaid.get(sp.id) === "not-migrated" ? "no tree (its node read no key operation: not migrated)" : null;
         };
         const why = await ctx.optional("upkeep: removed", gone(), () => null);
         if (why) {
@@ -67,7 +68,8 @@ export async function start(ctx) {
         // nothing here is unreadable, UNREADABLE when something is, NOT_HELD when the tree does not place it (K8.6: the
         // tree's word — no MLS epoch, branch or self-entry).
         const life = await ctx.require("lifecycle");
-        if (!self.why) life.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
+        // (What its NODE last said — G2c 3b: `placed` null while this page has not asked it: nothing moved from nothing.)
+        if (!self.why && self.placed != null) life.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
         await conversation.observe(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: observing members: ${e.message}`));
         const r = await roles.of(sp);
         // AN OPEN SPACE's roster public (the owner, once a page): who is in, seen from outside.
@@ -117,6 +119,19 @@ export async function start(ctx) {
     // ITS DECISIONS: moves of the `group` machine (by the node), reported like a page's — ONCE each: those past the newest
     // of the node's this journal holds, by the node's SEQUENCE (I5: never its clock).
     const life = await ctx.require("lifecycle");
+    // (Its LATEST word on each space, whatever this journal holds: `gone`'s "not migrated".)
+    for (const d of [...(st.decided ?? [])].sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0))) nodeSaid.set(String(d.space), d.step);
+    // EACH SPACE THE NODE DECIDED ON SINCE THIS PAGE LAST LOOKED — by THIS page's own mark of the node's sequence, never
+    // the journal's: the journal is the ACCOUNT's, written by its other devices' pages from THEIR nodes' sequences (G2c 3b,
+    // k87-rot on fz: fy's page had journaled fy's node's steps past fz's node's numbers, so none of fz's node's steps were
+    // "fresh" and nothing told fz's page its node now held the space's generation). Its keys dropped and its tables told
+    // (`members`: `craftworks:node-decided` → `craftworks:keys`) — once a space a look.
+    const moved = new Set((st.decided ?? []).filter(d => (Number(d.seq) || 0) > lookedSeq).map(d => String(d.space)));
+    lookedSeq = Math.max(lookedSeq, ...(st.decided ?? []).map(d => Number(d.seq) || 0));
+    for (const sp of moved) {
+      auth.identity.keysMoved(/^0+$/.test(sp) ? "" : sp);
+      dispatchEvent(new CustomEvent("craftworks:node-decided", { detail: { space: sp } }));
+    }
     const since = Math.max(0, ...(await life.journal()).filter(e => e.by === "node").map(e => Number(e.seq) || 0));
     const fresh = (st.decided ?? []).filter(d => (Number(d.seq) || 0) > since);
     // LOST to the node's limit (its newest 128 kept while no page reads them): how many, REPORTED — a gap in what the
@@ -129,9 +144,8 @@ export async function start(ctx) {
       const known = !!life.MACHINES.group.events[d.step] && !life.MACHINES.group.events[d.step].to;
       const detail = { by: "node", why: known ? d.why : `${d.step}: ${d.why}`, at: d.at, seq: d.seq, ...(d.did ? { to: d.did.replace(/^did:craftec:/, "").slice(0, 6) } : {}) };
       try {
-        // THE NODE MOVED ITS KEYS (it kept a history, took one out, placed one): the space's keys this page holds dropped
-        // (`identity.keysMoved` — the one holder; asked again at their next use). Once a decision, never every tick.
-        auth.identity.keysMoved(/^0+$/.test(String(d.space)) ? "" : d.space);
+        // (THE NODE MOVED ITS KEYS: the space's keys this page holds dropped, its tables told — above, by this page's own
+        // look at the node's sequence.)
         // (A step about no space — the node's keeper, witness, re-key turns: `steps::ACCOUNT` — is the account's.)
         life.transition("group", /^0+$/.test(String(d.space)) ? "account" : d.space, known ? d.step : "node-step", detail);
         // (A space's HISTORY kept by the node — an answer it found in this account's inbox, FOUNDATION (f): the space's
@@ -145,6 +159,8 @@ export async function start(ctx) {
       }
     }
   }
+  const nodeSaid = new Map(); // space id (hex) → the node's latest step on it
+  let lookedSeq = 0; // the node's newest decision this page has looked at (its own sequence)
   const lastOut = new Map(); // space → how many the acts put out still held an entry last tick (the same)
   // THE MANDATE: every shared space this person is in, NAMED (its id, name, owner, channel) — never its member list (the
   // node reads that from the acts), never an MLS group (K8.6: epoch 0, no state — the fields stay in the wire).

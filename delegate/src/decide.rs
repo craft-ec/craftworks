@@ -49,7 +49,11 @@ fn decided(what: &str) {
 /// list lists it — an empty or short read — judges nothing and LEAVES it (11-28: an empty read of the account's channel
 /// cleared the mark a fresh page had just set, and its first space save was refused).
 pub(crate) fn keep_generations<H: Host, C: Check>(h: &mut H, member: &[u8; 32], space: Option<[u8; 32]>, g: &mut Group, judged: Option<(&C, Settled)>) {
-    for (n, k) in g.generations() {
+    #[cfg(test)]
+    let hold = !(space.is_some() && NO_HOLD.with(|f| f.get()));
+    #[cfg(not(test))]
+    let hold = true;
+    for (n, k) in g.generations().into_iter().filter(|_| hold) {
         identity::hold_epoch(h, member, space, n, &k);
     }
     let Some((c, _)) = judged else { return };
@@ -185,6 +189,11 @@ thread_local! {
     pub(crate) static NO_ENTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// G2c 3a's: the node never moves the writing mark (only a page did, before 3a).
     pub(crate) static NO_MARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// G2c 3b's (each a page path deleted onto the node — members.js): the node reconciles nothing (`reconcileNow`'s
+    /// `g.reconcile`), retires no replaced member (`g.retire`), holds no space generation (`keepGenerations`).
+    pub(crate) static NO_RECONCILE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static NO_RETIRE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static NO_HOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// THE TREE MADE (members.js `reconcileNow`'s "only the creator makes the tree", space.js's create — G2c phase 2: the
@@ -252,6 +261,10 @@ pub fn enter(g: &mut Group, p: &SpacePicture, proof: Proof, rand: [u8; 32]) -> R
 }
 /// THE ONE PLAN (`Group::reconcile`, the page's too): the listed placed, the put-out taken out by their act, one key change.
 pub fn reconcile(g: &mut Group, p: &SpacePicture, _: Proof, seed: [u8; 32]) -> Reconciled {
+    #[cfg(test)]
+    if NO_RECONCILE.with(|f| f.get()) {
+        return Reconciled::default();
+    }
     let r = g.reconcile(&p.members, &|d| p.list.listed(d), &p.ins, &p.takes_out(), seed);
     if !r.ops.is_empty() {
         decided("reconcile");
@@ -261,6 +274,10 @@ pub fn reconcile(g: &mut Group, p: &SpacePicture, _: Proof, seed: [u8; 32]) -> R
 
 /// THE MEMBERS THEIR ACCOUNTS REPLACED (K8.7) still placed, taken out with the reconcile.
 pub fn retire(g: &mut Group, _: Proof, retiring: &[[u8; 32]], seed: [u8; 32]) -> Result<Vec<Vec<u8>>, String> {
+    #[cfg(test)]
+    if NO_RETIRE.with(|f| f.get()) {
+        return Ok(Vec::new());
+    }
     let ops = g.retire_superseded(retiring, seed)?;
     if !ops.is_empty() {
         decided("retire");

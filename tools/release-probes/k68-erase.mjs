@@ -92,7 +92,9 @@ const treeOf = u => u.ev(async id => {
   const g = (await app.require("members")).group(sp);
   const said = await g.reconcile();
   const me = await (await app.require("members")).me();
-  return { placed: g.placed(), members: g.members().map(x => String(x).slice(0, 8)), me: String(me.id).slice(0, 8), waiting: said?.waiting ?? null, waits: (said?.waits ?? []).slice(0, 3) };
+  // (G2c 3b: the merge is the NODE's — what waits is said in its case, `Decided.why`: "… (N placed, M waiting, …)".)
+  const w = /(\d+) waiting/.exec(String(said?.why ?? ""));
+  return { placed: g.placed(), members: g.members().map(x => String(x).slice(0, 8)), me: String(me.id).slice(0, 8), waiting: w ? Number(w[1]) : null, waits: [String(said?.why ?? "").slice(0, 200)] };
 }, sid).catch(e => ({ ERR: e.message }));
 const code = await A.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await app.require("conversation")).createInvite(sp, { uses: 1 }); }, sid);
 await step("B joins", B.ev(async c => (await app.require("conversation")).join(c), code), 180000).catch(e => say("join:", e.message));
