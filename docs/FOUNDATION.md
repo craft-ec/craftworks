@@ -779,16 +779,18 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      concurrent heads at once each made one the other then saw as concurrent (fx 10-26: a generation every ~6 s). Only
      the LOWEST placed device makes it at once; the others write with the newest generation they hold, which every
      device reads — and never wait on it for good: "CONCURRENT HEADS NEVER WAIT ON ONE NODE" (below, G2c phase 2).
-   - SAVED PER DEVICE (`g3/account/<member>` in the account's table, held form — below; `g2/` the whole tree builds
-     before saved): its members are devices — a tree saved in one shared row handed a second device the first's leaf
-     secrets (fx/fy 10-26; a space's tree is one member's, shared: `g3/<space>`).
+   - SAVED PER DEVICE, BY ITS NODE (`identity_account_tree/tree/<member>`, G2c phase 2 — the page's `g3/account/<member>`
+     row went with its tree in 3d): its members are devices — a tree saved in one shared row handed a second device the
+     first's leaf secrets (fx/fy 10-26; a space's tree is one member's).
    - ALSO SEALED FOR THE ACCOUNT's LAST MLS EPOCH (`m/<n>/<epoch>`: each generation under a key from the account's MLS
-     epoch, frozen since K8.6 — `keys.mlsNow`, read and never followed — written by whoever reconciles and holds it): a
-     device from before the tree that comes back unplaced and without the words opens the generations and reads
-     everything before anyone places it (fx/fy 10-26, the upgrade: PASS).
-   - A WORDS LOGIN opens every escrow in the channel BEFORE its walk (`keys.joinOrMake`): every table sealed with a
+     epoch, frozen since K8.6 — read and never followed — written by the node that reconciles and holds it): a device
+     from before the tree that comes back unplaced and without the words opens the generations — ITS NODE does
+     (`account_round::open_mls_sealed`, G2c 3d; the page's `openMlsSealed` before) — and reads everything before anyone
+     places it (fx/fy 10-26, the upgrade: PASS).
+   - A WORDS LOGIN opens every escrow in the channel BEFORE its walk (`keys` enroll): every table sealed with a
      generation reads at once (fx 10-26: without it, a device joined through MLS held epoch 0 only, and the account's
-     directory, resealed with the generation, did not read).
+     directory, resealed with the generation, did not read). THE IDENTITY OPENS AND HOLDS THEM (`AccountEscrowsOpen`:
+     the rows as read and the words' encryption seed handed over — G2c 3d; the page opened each and held it itself).
    - THE NODE's UPKEEP follows the account's tree as a space's (`keys_round::reconcile` with the devices list): a device
      added or removed while no page is open. Its member is THIS device's: the device seed the delegate KEEPS (`identity_device/`,
      set once — the signer seed of the account's MLS state if it has one, else a fresh seed the page stirs in:
@@ -995,8 +997,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    out NOW (`Check::in_now` — a space: its account on the roster, its member not one its account replaced; the
    account's tree: a current device) — its current generation, then, is the one storage SEALS with (the WRITING MARK,
    set by the NODE alone: `decide::keep_generations` → `identity::write_epoch`; a PAGE's `EpochWrite` is REFUSED,
-   `Why::NodeOnly`, the mark untouched — G2c phase 3a); every other generation reached is kept for READING only
-   (`EpochHold`; an MLS state saved, a build's handed keys: held too — the mark moves ONLY by the node). A tree placing
+   `Why::NodeOnly`, the mark untouched — G2c phase 3a); every other generation reached is kept for READING only — HELD BY
+   THE NODE (its rounds, its history step, a words login's escrows opened by the identity, `AccountEscrowsOpen`, a
+   build's handed keys, `EpochKeep`); a PAGE holds none: its `EpochHold` is REFUSED, `Why::NodeOnly` (G2c 3c/3d — the
+   last page hold, a history's keeping, CLEARED the node's mark: live k90-kick-closed run5) — the mark moves ONLY by
+   the node, one rule. A tree placing
    one out CLEARS the mark: nothing is written — not even with the last clean generation, which a member just kicked
    held (10-28 review) — until the tree is clean again: a WRITE ASKS THE NODE to make it so (`identity.writing`:
    `Decide { why: write }` — its round takes them out, its removal then a key change; a removed member reads nothing
@@ -1116,7 +1121,26 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    will not set (k88-join-kick on fy: B kicked waited 120 s on "unmandated"). A NODE's OWN KEY-OPERATIONS FEED READ NOT THERE
    below a step its identity signed is behind it (`Reading::own_steps` at seq 0 → `OwnSignedUnread`; k68-erase on fy: B's node
    entered a space into a feed it made, read it absent, and wrote its entry again 22 times, refused `WouldFork`). The
-   ACCOUNT's tree is still merged on the page beside its node (Phase 3d). Measured why (10-27 → 11-28): every key fix
+   ACCOUNT's TREE IS THE NODE's ALONE TOO (G2c 3d, 12-01): the page keeps no tree of the account — no merge, leaf,
+   escrow, `m/` copy opened, key change, generation held, channel cleaned, seed opened or 10-minute job (members.js
+   `accountTreeOf`/`account()` at 87c26f2; the build bans each, `tools/group-check.mjs` `NODE_DECISIONS`); `members.
+   account()` asks its node (`Decide`) and shows `Decided` (`placed` — no device the list put out placed — `members`,
+   `generations`); a key change of this device's own leaf is ASKED (`Decide { why: DECIDE_ROTATE }`) and made by the
+   node from a settled picture. THE REMOVER's NODE TAKES THE REMOVED DEVICE OUT ON THE OLD CHANNEL: its rotation pending
+   in the identity (`DataPending`) and named by the key log's head, it does not adopt (`account_round`), so the removal
+   is made where the devices read it; the channel's MOVE to the new address is judged by the node
+   (`Request::AccountChannelClean`, `account_round::clean_channel`: what the remover vouches for, each generation's
+   escrow made again, the new seed sealed with the node's mark), the page doing the IO; a device that stays has its
+   NODE adopt the new seed (the page asks and restarts once the identity holds it). THE NODE FLUSHES THE ACCOUNT's
+   CHANNEL (its blocks put, the step naming the root at a later event): left to a page, its rows stopped at 32 pending.
+   A REGISTRATION's CHANNEL is made by its node (a PUT of the tail, where no account generation is held: live k86-reg).
+   A REMOVAL reads the devices list FRESH before it credentials the devices that stay (`membership.remove`: live
+   k87-three, a copy kept from before a device's credential dropped that staying device, which forgot everything — the
+   page's tree used to refresh it by the way). A space's FILE SALT is made only from its table read whole (live
+   k90-kick-closed: a newcomer reading the owner's feed sealed made a second salt, the node's new one merged under it).
+   Live k87-three run5 (87c26f2): the account tree went 6 → 8 generations in a minute — both PAGES republished
+   operations "no feed held" from their own saved trees beside their nodes, two heads. A SPACE's HISTORY IS THE NODE's
+   ALONE (G2c 3c): below, (f). Measured why (10-27 → 11-28): every key fix
    of the month (16e4c01, 3a5501f, 05cfdaf, 2cfae1b, b13cd0e, 7146921, a484be4) was a page or a node deciding on a
    picture it had gathered and judged whole itself, the other deciding beside it on its own.
    MARKED ONLY FROM A WHOLE MERGE (nothing waiting) and a list read whole: a tree stopped short, or a list read short,
@@ -1132,15 +1156,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    with no generation to write with asks `Decide { why: write }` and seals with what the identity then holds (its
    `sealNewest`, a request after the round the `Decide` ran); a space
    the node is NOT HANDED (its mandate does not name it — a space made a moment ago) is answered `unmandated`, and the
-   page hands the mandate at once (`craftworks:mandate`); and a scope whose generations THIS PAGE's tree reached since
-   its node was last asked (`identity.unasked`: a generation held new — this page's own key change) asks its node first
-   on its next write, whatever mark it holds (live k85-two on fx/fy 11-29, before it: fy took fx out of the account's
-   tree, and its next write sealed with the generation fx still held — the node's mark from before, its round not yet
-   run on fy's key change; asking alone did not end it: on the re-run, a page loaded afresh, the write after still sealed with the generation from
-   before) —
-   and the IDENTITY CLEARS the mark when a PAGE's tree hands it a generation DEEPER than the mark (`EpochHold`, its
-   depth `n >> 24`, `groups::generation_number`): the mark predates that tree, so it is no longer known clean, and
-   nothing is written until the node marks again (the node's own holds leave it: its round marks after). And a
+   page hands the mandate at once (`craftworks:mandate`). (G2c 3a's two rules for a PAGE's own tree — a write asking its
+   node first after this page's key change, `identity.unasked`, and the identity CLEARING the mark when a page's hold
+   was deeper — went with the page's last tree, G2c 3d: no page holds a generation, `EpochHold` refused; the last page
+   hold, conversation.js `keepHistory`, cleared the node's mark for epochs the node held already — live k90-kick-closed
+   run5, "mark cleared by a page's deeper generation 55634267".) And a
    SHORT space picture LETS GO its inputs the door holds from the page's word with no subscription
    (`door::let_go_page_copies`): the next round reads them from the page again — nothing else tells the door they
    changed (with a page open it reads nothing itself, and nothing notifies an unsubscribed copy). Live k88-join-kick,
@@ -1148,9 +1168,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    before, every round, for minutes, every write refused. SUCH A COPY IS CURRENT UNTIL WHAT CHANGES IT IS KNOWN (G2c 3b —
    no count, no clock; `door::issue`): THIS IDENTITY SIGNED A STEP OF IT for a page (`Request::Sign` notes its params —
    `identity::upkeep_take_page_signed`, the copy let go in the page's request, `door::page_signed`; the node's own write
-   lets its copy go as it passes); THE PAGE's TREE HELD A GENERATION THIS NODE DID NOT (`EpochHold` of a new one —
-   `identity::upkeep_take_page_ahead`: the page read what the node's copies may lack, every copy from its word let go,
-   `door::page_ahead`); A ROUND FOUND IT BEHIND (a state this node read, or a step its identity signed); a short space
+   lets its copy go as it passes); (until G2c 3d: THE PAGE's TREE HELD A GENERATION THIS NODE DID NOT — `door::page_ahead`;
+   no page holds one now); A ROUND FOUND IT BEHIND (a state this node read, or a step its identity signed); a short space
    picture of it; THE PAGE's OWN FOLLOW OF IT PUSHED A CHANGE (G2c 3a.3 — the copy is current only while the page follows
    it: `Decided.follow` names every copy the door holds so, identity.js `followForNode` follows each through the page's
    one door and SAYS IT AGAIN on each push, `door::page_changed` takes the word as a notification and the rounds that read
@@ -1252,13 +1271,21 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    — still its history's author, taken out with no act, never in now); by a key the log never named, refused. The
    node keeps each account's data keys as it reads their key logs (grow-only, as the members a card named before), so
    checking a binding asks nothing new. Operations written before this carry none: they keep today's behaviour.
-   (f) A SPACE's HISTORY IS HANDED BY WHOEVER HOLDS IT, PAGE OR NODE (#68 live, 11-03). A member whose tables are
-   sealed with an epoch it was never given (`storage`: "no key for epoch e" — a newcomer placed after the generation that
-   seals the acts, so its list reads SHORT and every add before it waits) ASKS the space's members for its history —
-   once for each HIGHER bound (`below`: past the epoch missing, past every generation its tree reaches; a later gap asks
-   again, 11-03: asked once a page, a second gap was never asked and the newcomer was never placed). A MEMBER THAT
-   ENTERS A SPACE's TREE BY ITSELF ASKS FOR THE HISTORY BELOW ITS ENTRY IN THAT SAME STEP (`members` reconcile → the
-   same ask, `craftworks:history-gap`, bound past its entry generation), as an ADDED newcomer is handed it by its
+   (f) A SPACE's HISTORY IS ITS NODE's (#68 live, 11-03; G2c 3c, 12-01: the page asks, re-asks, answers and keeps
+   none — conversation.js's history-gap listener, `REASKS`, its `history-ask` answer judged by `r.members()` (the list as
+   the page last replayed it, with NO whole test) and `keepHistory` (a page `EpochHold`, which cleared the node's mark —
+   live k90-kick-closed run5) are deleted; each has a node twin with an offline test that fails with it off,
+   `follow_tests::g2c3c_*`). A member whose tables are sealed with an epoch it was never given (`storage`: "no key for
+   epoch e" — a newcomer placed after the generation that seals the acts, so its list reads SHORT and every add before it
+   waits): the IDENTITY notes the key missing as it answers none (`TableKeyAt` → `identity::KEY_MISSING`), and the NODE
+   ASKS the space's members for its history (`history_round::gaps`, at its wake-up and in the page's `Decide` — the page
+   only asks its node, `craftworks:key-missing`) — once for each HIGHER bound (`below`: past the epoch missing, past every
+   generation it holds; a later gap asks again, 11-03: asked once a page, a second gap was never asked and the newcomer
+   was never placed), re-asked at `REASK_AT` of its wake-ups while unanswered; an ask whose owner's inbox key the node
+   has not kept is made by the SPACE's ROUND with the keys its read learns (`gap_ask` — live k68-erase on 2373: a
+   newcomer's short rounds kept none, its asks reached its own account alone). A MEMBER THAT ENTERS A SPACE's TREE BY
+   ITSELF ASKS FOR THE HISTORY BELOW ITS ENTRY IN THAT SAME STEP (`decide::enter` → `history_round::ask`, bound past its
+   entry generation), as an ADDED newcomer is handed it by its
    admitter in the admitting run (below) — never only once a read fails: what the members wrote before it entered is
    sealed with generations it never held, and nothing may read that table until long after (11-27, gate 3 on 3a5501f:
    A's reconcile found "no member on its card yet" for B, so did not add B, and sealed the DM's `up` row with an A-only
@@ -1272,8 +1299,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    a first gap names an early epoch and the tables are then sealed with a later one, and a member of the list now is
    owed every generation, as its placement would give it the newest (11-03, k68 live: a second ask was never answered)
    — once for each (space, asker, bound) — `history:<space>|<from>|<below>`), as `{ kind: "history", space, from, epochs, at }`
-   sealed to the asker's inbox key (its card's `inbox`) in its inbox: the asker keeps it (`keepHistory`) whoever sent it.
-   THE NODE ANSWERS TOO (R7: it acts for its account with every page closed): it opens its account's inbox items with
+   sealed to the asker's inbox key (its card's `inbox`) in its inbox: the asker's NODE keeps it (`kept_history`, held —
+   the mark untouched) whoever sent it. THE NODE ANSWERS (R7: it acts for its account with every page closed): it opens
+   its account's inbox items with
    the identity's inbox keys (`identity::inbox_open`, the page's `InboxOpen` the same), keeps each ask pending, and the
    node answers it in ITS OWN STEP of every wake-up (`history_round::woke`) — never riding on the space's keys round
    (11-03, k68 e1: that round stalled on one device lookup and the newcomer's asks sat unanswered the whole run) —
@@ -1291,7 +1319,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    w26 01:05:20 → w27 01:10:52). Every PASS of the same 10: no skip, answered at N+2. The newcomer cannot read the act
    that admits it without its history — that act is written before its placement, sealed with a generation it never
    held — so the answer comes first, from the admitter, in the admitting run. A SELF-JOINER IS READ THE ROUND AFTER THE BAG
-   FIRST NAMES IT (`upkeep::readers` ← `bag_named`), so the round that first names it runs its space AGAIN as it ends
+   FIRST NAMES IT (`upkeep::readers` ← `bag_named`: every account the bag names that the list as last read WHOLE does
+   not hold — never judged against the round's own replay, short of every account it did not read: G2c 3c, live
+   k90-kick-closed run5 on fz, B and C joined by a code 5 s apart, a round reading [A, B] named only C, the next [A, C]
+   named only B, 89 rounds short in turn, A's tree placing A alone for minutes; `follow_tests::two_self_joiners_named_
+   by_the_bag_are_read_in_one_round_and_both_added`, control `NAMED_BY_REPLAY`), so the round that first names it runs its space AGAIN as it ends
    (`upkeep::governance` → `next_space`, 11-26; marked for the next pass too, should it not end) — and reconciles
    nothing itself (its list short for the keys: "A REMOVAL IS ONE KEY CHANGE", 11-27): before, nothing ran
    it — its feeds were no input of a round that never read them, and its asks begin a round only the FIRST time (v460

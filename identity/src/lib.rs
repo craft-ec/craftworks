@@ -392,12 +392,30 @@ pub enum Request {
     /// key change alone — concurrent heads — is THIS node's to make, members.js `generationToWrite`'s rule). Answered
     /// `Decided` — the state as of the last round. Home only. (Appended LAST.)
     Decide { space: Option<[u8; 32]>, stir: [u8; 32], why: u8 },
+    /// A WORDS LOGIN's ACCOUNT ESCROWS OPENED BY THE IDENTITY (G2c 3d — keys.js `enroll` opened each `g/<n>` itself and
+    /// held it with a page `EpochHold`): `enc`, the words' encryption seed (index 0: what `account::escrow_open` opens
+    /// with — the page holds the words, the identity's crate cannot derive it), `escrows` the channel's `g/<n>` rows as
+    /// read; each opening to a secret is HELD for reading (`hold_epoch`: a generation of the account's tree, numbered from
+    /// `FIRST_GENERATION`) — the writing mark untouched. Answered `EscrowsHeld`. Home only. (Appended LAST.)
+    AccountEscrowsOpen { enc: [u8; 32], escrows: Vec<(u64, Vec<u8>)> },
+    /// THE ACCOUNT's CHANNEL AS IT GOES TO ITS NEW ADDRESS (K8.7, a removal's rotation — G2c 3d: members.js
+    /// `cleanChannel` judged it on the page from its own tree): `rows` as read from the old address; answered by the
+    /// DELEGATE (`account_round::clean_channel` — it holds the groups' leaf check and the generations): only what the
+    /// remover vouches for, each generation's escrow made again to the key log's (`log`) encryption key, and the new
+    /// seed `seed` sealed for the devices that stay (`k/<seq>/<n>`, the node's mark) — refused while the node's tree still
+    /// places a device the list put out. `stir`: the page's randomness. Answered `ChannelCleaned`. Home only. (Appended
+    /// LAST.)
+    AccountChannelClean { rows: Vec<(String, String)>, seq: u32, seed: [u8; 32], log: Vec<u8>, stir: [u8; 32] },
 }
 
 /// `Request::Decide`'s `why`: entering, a change seen, showing.
 pub const DECIDE_LOOK: u8 = 0;
 /// `Request::Decide`'s `why`: this device is about to WRITE (its node resolves concurrent heads now).
 pub const DECIDE_WRITE: u8 = 1;
+/// `Request::Decide`'s `why` (the ACCOUNT's tree only): a key change of THIS DEVICE's own leaf, made by its node's round
+/// from a whole, settled picture (G2c 3d — the page's `account().rotate()` made one in its own tree; a probe drives a
+/// long-lived tree with it).
+pub const DECIDE_ROTATE: u8 = 2;
 /// `Decided`'s `why` for a space the node is NOT HANDED (its mandate does not name it): no round runs for it — the page
 /// hands the mandate (`upkeep.js`, `craftworks:mandate`). (Its prefix is what the page reads.)
 pub const DECIDE_UNMANDATED: &str = "unmandated: this node's mandate does not name the space yet";
@@ -548,7 +566,12 @@ pub enum Answer {
     /// loop ends when it is empty). (Appended LAST.)
     /// `follow`: the contracts its door holds from THIS PAGE's word that can change and it does not follow (G2c 3a.3)
     /// — the page follows each, and on its change says it again (`FirstReads`): the copy is current only so.
-    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]>, follow: Vec<[u8; 32]>, members: Vec<[u8; 32]> },
+    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]>, follow: Vec<[u8; 32]>, members: Vec<[u8; 32]>, generations: Vec<u64> },
+    /// `AccountEscrowsOpen`: how many generations were held. (Appended LAST.)
+    EscrowsHeld { n: u32 },
+    /// `AccountChannelClean`: the rows the new address takes — none, with `why`, while it may not move yet. (Appended
+    /// LAST.)
+    ChannelCleaned { rows: Vec<(String, String)>, why: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -658,7 +681,7 @@ pub const UPKEEP_DECIDES: &[u8] = b"identity_upkeep/decides";
 pub fn decided_for<H: Host>(h: &H, m: &[u8; KEY_LEN], space: Option<[u8; 32]>) -> Answer {
     let handed = space.is_none_or(|sp| upkeep_mandate(h, m).is_some_and(|(_, all)| all.iter().any(|x| x.space == sp)));
     match upkeep_decided_answer(h, m, space) {
-        Answer::Decided { seq, placed, writing, wanted, follow, members, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow, members },
+        Answer::Decided { seq, placed, writing, wanted, follow, members, generations, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow, members, generations },
         a => a,
     }
 }
@@ -672,6 +695,30 @@ pub fn upkeep_take_page_ahead<H: Host>(h: &mut H) -> bool {
     }
     ahead
 }
+/// A SPACE's EPOCH A PAGE's READ FOUND NO KEY FOR (G2c 3c — `Request::TableKeyAt` of that epoch answered `NoEpoch`): kept
+/// per member, `(space, the highest such epoch)`, until the node's history step asks the space's members for it
+/// (`history_round::gaps`, taken there) — the page asks nothing itself (conversation.js's history-gap listener and its
+/// re-asks, deleted). The newest `KEY_MISSING_KEPT` spaces.
+pub const KEY_MISSING: &[u8] = b"identity_upkeep/key-missing/";
+pub const KEY_MISSING_KEPT: usize = 64;
+pub fn upkeep_key_missing<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Vec<([u8; 32], u64)> {
+    h.get_secret(&[KEY_MISSING, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+pub fn upkeep_set_key_missing<H: Host>(h: &mut H, m: &[u8; KEY_LEN], all: &[([u8; 32], u64)]) {
+    let from = all.len().saturating_sub(KEY_MISSING_KEPT);
+    h.set_secret(&[KEY_MISSING, &m[..]].concat(), &bincode::serialize(&all[from..]).expect("a list encodes"));
+}
+/// One noted (written only when it changes the record: a page asks the same key again and again).
+fn note_key_missing<H: Host>(h: &mut H, m: &[u8; KEY_LEN], space: [u8; 32], epoch: u64) {
+    let mut all = upkeep_key_missing(h, m);
+    match all.iter_mut().find(|(s, _)| *s == space) {
+        Some((_, e)) if *e >= epoch => return,
+        Some((_, e)) => *e = epoch,
+        None => all.push((space, epoch)),
+    }
+    upkeep_set_key_missing(h, m, &all);
+}
+
 /// THE TAILS THIS IDENTITY SIGNED A STEP OF FOR A PAGE (`Request::Sign`: their params), since the delegate last took
 /// them — its door's copies of them, held from the page's word, are behind (`door::page_signed`, G2c 3b).
 pub const UPKEEP_PAGE_SIGNED: &[u8] = b"identity_upkeep/page-signed";
@@ -742,6 +789,8 @@ pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u
         wanted: upkeep_first_reads(h),
         follow: h.get_secret(UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default(),
         members: upkeep_tree_members(h, m, scope),
+        // (The generations of its tree this identity holds — numbers only: what a page shows.)
+        generations: kept_epochs(h, m, &scope).into_iter().filter(|e| *e >= FIRST_GENERATION).collect(),
     }
 }
 /// THE COPIES ITS DOOR HOLDS FROM A PAGE's WORD that can change, unsubscribed (written by the door — `[id]`): the page
@@ -935,6 +984,19 @@ pub fn latest_epoch<H: Host>(h: &H, m: &[u8; KEY_LEN], space: [u8; 32]) -> Optio
     latest_in(h, m, &Some(space))
 }
 /// THE ACCOUNT's generation WRITTEN WITH (its writing mark; none: nothing written).
+/// A ROTATION THIS MEMBER BEGAN and has not finished (`Request::DataPending`, K8.7): `(new data seed, key log seq)`.
+pub fn data_pending<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Option<([u8; 32], u32)> {
+    h.get_secret(&of(DATA_PENDING, m)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
+/// The member a HOME page's session is (none: no session, or a site not its home) — what the delegate serves a request
+/// it answers itself as (`AccountChannelClean`).
+pub fn home_member<H: Host>(h: &H, app: &[u8; 32]) -> Option<[u8; KEY_LEN]> {
+    session(h, app).filter(|a| a.home == *app).map(|a| a.public())
+}
+/// The account tree's GENERATIONS this member holds (numbered from `FIRST_GENERATION`), with their secrets, oldest first.
+pub fn account_generations<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Vec<(u64, [u8; 32])> {
+    kept_epochs(h, m, &None).into_iter().filter(|e| *e >= FIRST_GENERATION).filter_map(|e| secret_in(h, m, &None, e).map(|s| (e, s))).collect()
+}
 pub fn account_writing_epoch<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Option<u64> {
     latest_in(h, m, &None)
 }
@@ -1850,32 +1912,40 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             }
             MlsSaved
         }
-        Request::EpochHold { space, epoch, secret } => {
+        // A GENERATION IS HELD BY THE NODE ALONE (G2c 3c/3d, FOUNDATION "ONE PICTURE, ONE DECIDER"): a page holds none —
+        // its space trees (3b), its history's keeping (3c: conversation.js `keepHistory`) and its account tree (3d:
+        // members.js `keepGenerations`, `openMlsSealed`, keys.js's words escrows — now `AccountEscrowsOpen`) are gone.
+        // REFUSED, held nothing, the mark untouched: a page's hold of a generation DEEPER than the mark cleared it (3a's
+        // rule for a page's own key change), and the last page that held one — its history's — cleared the node's mark
+        // for epochs the node held already (live k90-kick-closed run5, 11-30: "mark cleared by a page's deeper generation
+        // 55634267"). (Kept for its index: every later variant's place. An earlier build's page sends it to its OWN build.)
+        Request::EpochHold { .. } => Refused(Why::NodeOnly),
+        // THE WORDS LOGIN's ESCROWS, opened and held by the identity (G2c 3d): each `g/<n>` of the account's tree that
+        // opens with the words' encryption seed — the page hands the rows it read and the seed; it holds nothing itself.
+        Request::AccountEscrowsOpen { enc, escrows } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            // A GENERATION DEEPER THAN THE MARK, reached by a PAGE's tree (G2c 3a — its own key change, a removal among
-            // them): the mark predates it, so it is no longer known clean — CLEARED, nothing written until the NODE marks
-            // (the page's write asks it: `Decide { why: write }`). Live k85-two on fx/fy, 11-29: fy's page took fx out
-            // of the account's tree, and its next write sealed with the node's mark from before, which fx held.
-            // (A generation's number is its depth in the history, `<< 24`: `groups::generation_number`.)
             let m = a.public();
-            let past = latest_in(h, &m, &space).is_some_and(|l| epoch >> 24 > l >> 24);
-            // (A GENERATION THIS NODE DID NOT HOLD: the page's tree read what the node's copies may lack — every copy held
-            // from the page's word read again, `upkeep_take_page_ahead`; G2c 3b.)
-            let ahead = secret_in(h, &m, &space, epoch).is_none();
-            // (SAID — the node's trace: a mark cleared here left no line anywhere; live k95-long-tree on 3a.2's build,
-            // 11-30: the mark was there at 19:16:31.2 and gone at 19:16:32.8, nothing naming what cleared it.)
-            if past {
-                let was = latest_in(h, &m, &space);
-                upkeep_trace(h, &[format!("mark cleared by a page's deeper generation {epoch} (the mark {was:?}) [{}]", space.map(|s| hex(&s[..6])).unwrap_or_else(|| "account".into()))]);
+            let mut n = 0u32;
+            for (num, blob) in escrows {
+                if num < FIRST_GENERATION {
+                    continue;
+                }
+                let Some(secret) = open_with(&enc, &blob).and_then(|s| <[u8; 32]>::try_from(s).ok()) else { continue };
+                if secret_in(h, &m, &None, num).is_none() {
+                    if !hold_epoch(h, &m, None, num, &secret) {
+                        return Refused(Why::NotSaved);
+                    }
+                    n += 1;
+                }
             }
-            if !hold_epoch(h, &m, space, epoch, &secret) || (past && !write_epoch(h, &m, space, None)) || (ahead && !h.set_secret(UPKEEP_PAGE_AHEAD, &[1])) {
-                return Refused(Why::NotSaved);
-            }
-            MlsSaved
+            EscrowsHeld { n }
         }
+        // (Answered by the DELEGATE — `account_round::clean_channel`: it holds the groups' leaf check; the identity's
+        // crate alone cannot judge it.)
+        Request::AccountChannelClean { .. } => Refused(Why::NodeOnly),
         // THE WRITING MARK IS THE NODE's (G2c phase 3a): a page never sets it — refused, the mark as it was. (An earlier
         // build's page sends it to its OWN build, never this one: each build is its own delegate.)
         Request::EpochWrite { .. } => Refused(Why::NodeOnly),
@@ -2338,13 +2408,21 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             if !may {
                 return Refused(Why::NotGranted { table });
             }
+            let asked = epoch;
             let epoch = match epoch.or_else(|| latest_in(h, &m, &space)) {
                 Some(e) => e,
                 None => return Refused(Why::NoEpoch),
             };
             match secret_in(h, &m, &space, epoch) {
                 Some(secret) => TableKeyAt { epoch, key: epoch_table_key(&secret, &table) },
-                None => Refused(Why::NoEpoch),
+                None => {
+                    // (A SPACE's epoch this member was never given — its HISTORY: noted for the node's history step,
+                    // which asks the space's members for it. G2c 3c: the page asked, re-asked and kept it itself.)
+                    if let (Some(sp), Some(e)) = (space, asked) {
+                        note_key_missing(h, &m, sp, e);
+                    }
+                    Refused(Why::NoEpoch)
+                }
             }
         }
         Request::TableKey { table, gen } => {

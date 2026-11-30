@@ -71,3 +71,33 @@ test("a mutant writing a space's new salt from the page (file-keys `rotate`, bef
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /file-keys\.js:\d+: a space's new salt written by a page/);
 });
+
+// ---- G2c 3c / 3d: a SPACE's HISTORY and the ACCOUNT's TREE are their node's ----
+
+test("conversation.js as it was before 3c: its history ask, answer and page hold named", () => {
+  const old = process.env.OLD_CONVERSATION_JS ? readFileSync(process.env.OLD_CONVERSATION_JS, "utf8") : execFileSync("git", ["-C", root, "show", "87c26f2:packages/conversation.js"], { encoding: "utf8" });
+  const r = run(d => writeFileSync(join(d, "packages", "conversation.js"), old));
+  assert.equal(r.code, 1, r.out);
+  for (const what of [/conversation\.js:\d+: a space's history asked or answered by a page/, /conversation\.js:\d+: a page asking, re-asking or keeping a space's history/, /conversation\.js:\d+: a generation held by a page/])
+    assert.match(r.out, what, `named: ${what}`);
+});
+
+test("members.js as it was before 3d: the account's tree on the page named", () => {
+  const old = process.env.OLD_MEMBERS_3D_JS ? readFileSync(process.env.OLD_MEMBERS_3D_JS, "utf8") : execFileSync("git", ["-C", root, "show", "87c26f2:packages/members.js"], { encoding: "utf8" });
+  const r = run(d => writeFileSync(join(d, "packages", "members.js"), old));
+  assert.equal(r.code, 1, r.out);
+  for (const what of [/members\.js:\d+: the account's tree kept by a page/, /members\.js:\d+: a BeeKEM tree merged or a leaf written by a page/, /members\.js:\d+: a generation held by a page/])
+    assert.match(r.out, what, `named: ${what}`);
+});
+
+test("a mutant holding the words' escrows from the page again (keys.js before 3d) fails the build", () => {
+  const r = run(d => edit(d, "keys.js", s => s.replace("    // THIS DEVICE's CREDENTIAL, signed with the words.", "    await auth.identity.epochHold(1, \"00\");\n    // THIS DEVICE's CREDENTIAL, signed with the words.")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /keys\.js:\d+: a generation held by a page/);
+});
+
+test("a mutant answering a member's history ask from the page fails the build", () => {
+  const r = run(d => edit(d, "conversation.js", s => s.replace("  // This person's conversations (Messages): direct ones and groups.", "  const answerHistory = it => glueOf().history_answer(JSON.stringify(it), true, \"[]\", \"\", 0);\n  // This person's conversations (Messages): direct ones and groups.")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /conversation\.js:\d+: a space's history asked or answered by a page/);
+});

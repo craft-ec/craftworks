@@ -108,6 +108,11 @@ export async function start(ctx) {
   // counting everywhere, and nothing it holds credentials it again); then out of the account's tree (a new generation:
   // it reads nothing written after) — its current rows adopted into this node's feeds before any of it — its removal told.
   async function remove(index, words) {
+    // WHO STAYS IS READ FRESH (G2c 3d, live k87-three on 2373): the devices that stay are credentialed again from THIS
+    // list — `keys`' copy, kept until the account's devices change, missed fz credentialed a minute before (its card's
+    // mark already set: no change seen), so fy's removal of fx credentialed fy alone and fz forgot everything. Before 3d
+    // the page's own account tree read the devices list on every reconcile and refreshed it by the way.
+    dispatchEvent(new CustomEvent("craftworks:devices"));
     const before = await keys.ready.strict();
     const node = before?.members.find(m => m.index === index)?.key;
     if (!node) throw new Error("no such node among the account's devices");
@@ -115,9 +120,9 @@ export async function start(ctx) {
     const me = await auth.check.strict();
     // ONLY A PLACED DEVICE TAKES ANOTHER OUT: it writes the removal in the account's tree in the same step — a device
     // off the devices list counts in the tree as history only with its removal on record (a removal is written by the device that makes it — FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS").
-    const tree = await (await ctx.require("members")).account();
-    await tree.sync();
-    if (!tree.placed()) throw new Error("this device is not in the account's tree yet — once it is, it can take another out");
+    // (As its NODE says — G2c 3d: the account's tree is the node's, asked in the request.)
+    const said = await auth.identity.decide();
+    if (!said?.placed) throw new Error("this device is not in the account's tree yet — once it is, it can take another out");
     // ITS ROWS ADOPTED FIRST, while its feed still counts (`storage.adopt`: "before it is removed"): the removal drops
     // its feed from every table's writers at once, and the rotation that follows takes this page over — adopted after,
     // nothing of it was found and what it wrote was gone for the devices that stay (11-03, k87-rot: fy lost fx's rows).

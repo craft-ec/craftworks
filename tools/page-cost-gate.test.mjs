@@ -270,7 +270,7 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
       if (m.call === "frames_decide") {
         const at = String(a[0]).slice(1);
         answer = { decided: { seq: 0, placed: true, writing: writing.get(at) ?? null, why: "", wanted: [] } };
-        if (a[2] === true && marksOnDecide.has(at)) writing.set(at, marksOnDecide.get(at));
+        if (a[2] === "write" && marksOnDecide.has(at)) writing.set(at, marksOnDecide.get(at));
       }
       return void setTimeout(() => (done(), reply({ kind: "identity", answers: [{ id: m.n, answer }] })), m.n ? (owner ? OWNER_IDENTITY_MS : IDENTITY_MS) : 0);
     }
@@ -404,15 +404,18 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
       await run(2 * IDENTITY_MS);
       return { c, minutes: MINUTES, passes: Math.floor(tick / 3) };
     }
-    // THE OWNER's SHAPE OPENED: its spaces' generations and history handed to the identity as the page's members and
-    // conversation hand them (`members.keepGenerations`: each held; the newest marked by the NODE; `keepHistory`),
-    // then every table opened through the storage (each space's by its writer, sealed with every generation and, for
-    // some, the history gap).
+    // THE OWNER's SHAPE OPENED: its spaces' generations and history HELD BY THE IDENTITY as its NODE holds them (its
+    // rounds and its history step — G2c 3c/3d: the page holds none), the newest marked by the NODE, then every table
+    // opened through the storage (each space's by its writer, sealed with every generation and, for some, the history
+    // gap).
     const did = s => reg(`space ${s}`);
     const secret = (s, e) => reg(`secret ${s ?? "account"} ${e}`);
     const keysEvent = detail => dispatchEvent(new CustomEvent("craftworks:keys", detail ? { detail } : undefined));
-    const handHistory = s =>
-      Promise.all([...OWNER.generations, ...OWNER.history].map(e => identity.epochHold(e, secret(s, e), s ? did(s) : undefined))).then(() => keysEvent(s ? { space: hexOf(did(s)) } : null));
+    const nodeHolds = (s, e) => heldIn(s ? labelOf(did(s)) : "").set(e, secret(s, e));
+    const handHistory = async s => {
+      for (const e of [...OWNER.generations, ...OWNER.history]) nodeHolds(s, e);
+      keysEvent(s ? { space: hexOf(did(s)) } : null);
+    };
     await until(Promise.all([null, ...OWNER.spaces].map(handHistory)));
     // (THE NODE marks each one's newest — its rounds, `decide::keep_generations`; the page sends no mark, G2c 3a.)
     const nodeMarks = (e, s) => writing.set(s ? labelOf(did(s)) : "", e);
@@ -455,12 +458,6 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
         identity.keysMoved(hexOf(did("S1")));
         await until(storage.sealNewest());
         life.become("group", hexOf(did("S1")), "removed", { why: "put out (test)" });
-      } else if (write === "moved") {
-        // (A first write: whatever the setup's holds left unasked, asked — then the page's own key change.)
-        await until(t.put("w0", "v").catch(() => null));
-        await until(identity.epochHold(GEN + 4, secret("S1", GEN + 4), did("S1")).then(() => keysEvent({ space: hexOf(did("S1")) })));
-        await until(storage.sealNewest());
-        marksOnDecide.set(s1, GEN + 4);
       } else {
         writing.delete(s1);
         identity.keysMoved(hexOf(did("S1")));
@@ -475,9 +472,9 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
       return { before, after: t.sealing?.epoch, asked, said: r };
     }
     // IDLE: nothing changes. What the page does meanwhile (what fires on an owner's open page): a keys event every
-    // minute (members, keys, auth, upkeep say one after their calls), each space's history answered again every 5
-    // minutes (`conversation.keepHistory`: its every epoch handed again, then a keys event), the files' re-key walk
-    // every 2 minutes (`file-keys` → `storage.sealNewest()`).
+    // minute (members, keys, auth, upkeep say one after their calls), each space's history kept again by its node every
+    // 5 minutes (its history step: the identity holds the same epochs again, upkeep's `history-received` a keys event),
+    // the files' re-key walk every 2 minutes (`file-keys` → `storage.sealNewest()`).
     const T1 = Date.now();
     let n = 0;
     const idle = setInterval(() => {
@@ -487,8 +484,7 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
       if (n % 5 === 0) for (const s of OWNER.spaces) ctx.background("owner", handHistory(s));
       // HELD, NOT STALE: a new generation of S1 (the tree reached it — `members.keepGenerations`: held; the NODE marks it
       // to write with, its decision absorbed — `keysMoved` — and a keys event).
-      if (newGeneration && n === 4)
-        ctx.background("owner", identity.epochHold(GEN + 4, secret("S1", GEN + 4), did("S1")).then(() => (nodeMarks(GEN + 4, "S1"), identity.keysMoved(hexOf(did("S1"))))).then(() => keysEvent({ space: hexOf(did("S1")) })));
+      if (newGeneration && n === 4) (nodeHolds("S1", GEN + 4), nodeMarks(GEN + 4, "S1"), identity.keysMoved(hexOf(did("S1"))), keysEvent({ space: hexOf(did("S1")) }));
     }, 60000);
     await run(MINUTES * 60000);
     clearInterval(idle);
@@ -552,16 +548,9 @@ test("a write with no generation to write with asks its node once and seals with
   assert.equal(r.after, GEN + 3, "sealed with the generation the node marked");
   assert.doesNotMatch(r.said, /no generation to write with/);
 });
-// A WRITE AFTER THIS PAGE's OWN KEY CHANGE ASKS ITS NODE FIRST (live k85-two on fx/fy, 11-29: fy took fx out of the
-// account's tree and its next write sealed with the generation fx held — the node's mark from before its key change).
-// CONTROL: the same page without the trigger (`identity.unasked` taken out of the write path) seals with the old one.
-test("a write after this page's tree reached a new generation asks its node, and seals with what it marks", async () => {
-  const r = await livePage({}, { owner: true, write: "moved" });
-  console.log(`GATE write after a key change here: ${JSON.stringify(r.asked)}; sealed with ${r.before} → ${r.after}`);
-  assert.equal(r.before, GEN + 3, "the mark before: the generation one put out holds");
-  assert.equal(r.asked.filter(x => x === "frames_decide").length, 1, "one Decide");
-  assert.equal(r.after, GEN + 4, "sealed with the generation the node marked once asked");
-});
+// (A WRITE AFTER THIS PAGE's OWN KEY CHANGE — live k85-two, 11-29 — asked its node first, `identity.unasked`: G2c 3d
+// deleted the page's last key change, so its trigger and this test with it; the node's own key change moves its mark in
+// the round that makes it.)
 // A WRITE TO A SPACE THIS ACCOUNT WAS PUT OUT OF is refused AT ONCE, naming that, and asks its node nothing (G2c 3b,
 // k88-join-kick on fy, 12-01: B kicked waited 120 s on "unmandated" before its refusal). CONTROL: storage.js without
 // the rule asks the node and waits its whole bound.
@@ -576,12 +565,6 @@ test("control — no such rule: the write to a space put out of asks its node", 
   const r = await livePage({ storage }, { owner: true, write: "removed" });
   console.log(`CONTROL write after removal, no rule: ${JSON.stringify(r.asked)}; the write: ${r.said.slice(0, 140)}`);
   assert.ok(r.asked.includes("frames_decide"), "the control fires: its node asked");
-});
-test("control — no trigger: the write after a key change seals with the mark from before", async () => {
-  const storage = mutant("storage", "t.sealing.epoch === -1 || auth.identity.unasked(t.sealing.space ?? undefined)", "t.sealing.epoch === -1");
-  const r = await livePage({ storage }, { owner: true, write: "moved" });
-  console.log(`CONTROL write after a key change, no trigger: ${JSON.stringify(r.asked)}; sealed with ${r.before} → ${r.after}`);
-  assert.equal(r.after, GEN + 3, "the control fires: sealed with the generation one put out holds");
 });
 test("control — the build before: the write never asks its node, and is refused", async () => {
   const r = await livePage({ storage: oldCopy("storage"), identity: oldCopy("identity") }, { owner: true, write: true });
@@ -688,7 +671,6 @@ test("the OWNER-shaped page: a new generation held is written with (held, not st
 });
 const OWNER_CONTROLS = [
   [OWNER_IDLE, "identity: the held key asked again every time", { identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "") }],
-  [OWNER_IDLE, "identity: a generation handed again sent again", { identity: () => mutant("identity", "if (h && h.secret === s) return h.p;", "") }],
   [OWNER_FRESH, "identity: a held key never let go when its space moves", { identity: () => mutant("identity", "if (h && h.era === at) return h.p;", "if (h) return h.p;") }, { newGeneration: true }],
 ];
 for (const [check, what, mods, opts = {}] of OWNER_CONTROLS)

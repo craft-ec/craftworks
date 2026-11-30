@@ -146,7 +146,7 @@ test("entering a space asks its node once and writes no key operation, holds no 
   assert.deepEqual(w.asks.map(([s]) => s), ["dm1"], "one Decide for the space");
   assert.deepEqual(w.writes, [], "no key operation, binding or bridge row written by the page");
   assert.deepEqual(w.holds, [], "no generation held by the page (the node's round holds them)");
-  assert.equal(events.filter(e => e.type === "craftworks:history-gap").length, 0, "no history ask from the page's own entry");
+  assert.equal(events.filter(e => e.type === "craftworks:history-gap" || e.type === "craftworks:key-missing").length, 0, "no history ask from the page's own entry");
 });
 
 test("what the page shows of a space's tree is what its node said", async () => {
@@ -181,13 +181,13 @@ test("a node decision on a space tells its tables their keys may have moved, and
 });
 
 // k87-rot on fz, its second run: a table of the space read once before the node's round held its generation, and nothing
-// asked the node again. A read finding no key for a space's epoch (`craftworks:history-gap`) asks the node, once per
+// asked the node again. A read finding no key for a space's epoch (`craftworks:key-missing`, G2c 3c) asks the node, once per
 // space and epoch, and tells the space's tables when the identity now holds it; an epoch it does not hold tells nothing.
 test("a read missing a space's key asks its node once, and its tables are told when the key is held", async () => {
   const w = world();
   w.ctx.require = (r => async n => (n === "space" ? { ...(await r("space")), mine: Object.assign(async () => [sp("dm4")], { strict: async () => [sp("dm4")] }) } : r(n)))(w.ctx.require);
   await (await load(MEMBERS)).start(w.ctx);
-  const gap = below => Promise.all((listeners.get("craftworks:history-gap") ?? []).map(f => f({ detail: { space: "dm4", below } })));
+  const gap = epoch => Promise.all((listeners.get("craftworks:key-missing") ?? []).map(f => f({ detail: { space: "dm4", epoch } })));
   const before = events.length;
   await gap(2 ** 24);
   await new Promise(r => setTimeout(r, 10));

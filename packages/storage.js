@@ -182,7 +182,7 @@ export async function start(ctx) {
     return d;
   }
   // `kind`: "key" (this device holds no key for the table at all — its keys UNREADABLE here), "history" (an earlier
-  // epoch's key not given: asked of the members), "sealed", "feed" (another member's feed failing: theirs).
+  // epoch's key not given: its node asks the members), "sealed", "feed" (another member's feed failing: theirs).
   const problem = (sp, what, spObj = null, table = null, kind = "sealed") => {
     const k = spaceKey(sp);
     if (!k) return;
@@ -209,11 +209,13 @@ export async function start(ctx) {
       else {
         u.epochs.add(e);
         ctx.log("table sealed", { what: `${app}: no key here for epoch ${e} (${k.why})` });
-        // (An EPOCH's key not here is its HISTORY — asked of the members below — never this device's keys unreadable.)
+        // (An EPOCH's key not here is its HISTORY — its node asks the members — never this device's keys unreadable.)
         problem(spaceId, `${app}: no key for epoch ${e} (${k.why})`, null, null, "history");
-        // A space's epoch this identity was never given (its history): ASKED of the space's members (`conversation`),
-        // then this table read again when the key arrives (`craftworks:keys`).
-        if (spaceId) dispatchEvent(new CustomEvent("craftworks:history-gap", { detail: { space: spaceKey(spaceId), below: e } }));
+        // A space's epoch this identity was never given (its history): the IDENTITY noted it as it answered no key
+        // (`TableKeyAt`), and the NODE asks the space's members for it (G2c 3c — `history_round::gaps`); this page only
+        // asks its node now (`members`, `craftworks:key-missing`), and reads this table again when the key arrives
+        // (`craftworks:keys`).
+        if (spaceId) dispatchEvent(new CustomEvent("craftworks:key-missing", { detail: { space: spaceKey(spaceId), epoch: e } }));
       }
       if (u.epochs.size) unkeyed.set(idHex, u);
       else unkeyed.delete(idHex);
@@ -825,14 +827,12 @@ export async function start(ctx) {
       // with what the identity holds. Still none: refused, naming the node's case — never sealed with a key one put out
       // holds (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS"). (A space's table its space's; the account's,
       // and a space's catalog, the scope it seals in.)
-      // (And a scope whose generations moved HERE since its node was last asked — this page's own key change: its node
-      // asked first, its mark then whatever the node set — `identity.unasked`; live k85-two 11-29.)
       // A SPACE THIS ACCOUNT WAS PUT OUT OF (its `group` REMOVED here — its list says so, the space forgotten, its node
       // no longer handed it): refused AT ONCE, never waiting on a mark its node will not set for it (G2c 3b, k88-join-kick
       // on fy: B, kicked, waited 120 s on "unmandated" — its node had judged it put out and cleared its mark).
       if (t.sealing?.space && (await ctx.require("lifecycle")).state("group", spaceKey(t.sealing.space))?.s === "REMOVED")
         throw new Fault("sealed", `${app}: not saved, this account is out of its space`, { message: `${app}: not saved — this account is not a member of its space any more (put out, or it left)`, d: { app } });
-      if (t.sealing && (t.sealing.epoch === -1 || auth.identity.unasked(t.sealing.space ?? undefined))) {
+      if (t.sealing && t.sealing.epoch === -1) {
         // (Marked: sealed with it — `sealNewest`, asked after the round its `Decide` ran.)
         // (It WAITS for the node's decision while the node can reach one — within WAIT.answer, `identity.writing`'s one
         // bound: never refused for a short picture alone; past it, the node's case named — G2c 3b, live k95-long-tree.)

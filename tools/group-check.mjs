@@ -43,6 +43,17 @@ const SPACE_DECISIONS = [
   [/craftworks:history-gap[^\n]*entered:\s*true|\bentered:\s*true\b[^\n]*history-gap/g, "a page entering a space's tree by itself and asking its history (the node's `decide::enter` + `history_round::ask`)"],
   [/\bfiles\.rotate\(/g, "a space's new salt written by a page (its node's `rekey_round`: live k90-kick-closed, two salts for one removal)"],
 ];
+// EVERY PAGE DECISION G2c 3c (a space's HISTORY: conversation.js at 87c26f2) AND 3d (the ACCOUNT's TREE: members.js
+// `accountTreeOf`/`account()`, keys.js's reconciles, its `stray` gate, the words' escrows held by the page) DELETED — each
+// one's node twin with an offline test that the node alone reaches its result (follow_tests `g2c3c_*`, account_tests
+// `g2c3d_*`); a site restoring one fails the build. Every package, `members.js` included.
+const NODE_DECISIONS = [
+  [/\bkind:\s*"history(?:-ask)?"|\bhistory_answer\(|\bhistory_ask_key\(/g, "a space's history asked or answered by a page (G2c 3c: the node's `history_round` — `gaps`/`ask`, `answers` from the list read WHOLE)"],
+  [/\bkeepHistory\b|\bREASKS\b|\baskAgainLater\b|craftworks:history-gap/g, "a page asking, re-asking or keeping a space's history (G2c 3c: `gaps`, `reasks`, `kept_history`)"],
+  [/\bepochHold\b|\bframes_epoch_hold\b/g, "a generation held by a page (G2c 3c/3d: `EpochHold` is refused — the node's rounds hold, its history step keeps, the identity opens a words login's escrows)"],
+  [/\baccountTreeOf\b|\bcleanChannel\b|\bopenMlsSealed\b|\bopenData\b|\baccountKept\b|"members: the account's tree"/g, "the account's tree kept by a page (G2c 3d: the node's account round — `account_round`, `clean_channel`)"],
+  [/\bBeeGroup\b|\.merge_all\(|\bBeeList\b|\bbeekem_signed_leaf\b|\bbeekem_account_inputs\b|\bbeekem_held_ops\b/g, "a BeeKEM tree merged or a leaf written by a page (G2c 3b/3d: every group's tree is its node's)"],
+];
 // Comments (a line's `//` on) are prose, not sites: blanked, lines kept.
 const code = src => src.replace(/(^|[^:"'`\\])\/\/[^\n]*/g, (m, a) => a + " ".repeat(m.length - a.length));
 for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
@@ -62,6 +73,9 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   // every decision the page took on a space's tree (members.js at e5c00fe) is the node's alone; a site restoring one
   // fails the build. Every package, `members.js` included.
   for (const [re, what] of SPACE_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what} — a space's keys are its node's (G2c 3b: the page asks \`identity.decide\` and shows what it says)`);
+  // A SPACE's HISTORY AND THE ACCOUNT's TREE ARE THEIR NODE's (G2c 3c, 3d): no page asks, answers or keeps a history,
+  // holds a generation, or keeps the account's tree.
+  for (const [re, what] of NODE_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
   // …and the SPACE's handle (`members.group(sp)`) holds no tree of its own: no BeeKEM, no write, no generation held.
   if (f === "members.js") {
     const at = src.search(/\n  function group\(sp[,)]/);

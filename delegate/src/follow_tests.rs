@@ -1286,6 +1286,57 @@ fn a_round_that_names_an_account_it_did_not_read_takes_nobody_out_one_key_change
     }
 }
 
+/// TWO SELF-JOINERS NAMED BY THE WRITERS BAG ARE READ IN ONE ROUND (G2c 3c — live k90-kick-closed run5 on fz, 11-30): B
+/// and C joined by a code 5 s apart, each `join` act in its own feed. A round that read [A, B] listed B, and judged the
+/// bag's named accounts against ITS OWN replay — naming C alone, B dropped from what the next round reads; that round
+/// read [A, C] and named B alone: 89 rounds short in turn, never one reading both, A's tree placing A alone for minutes
+/// while B's and C's placed all three. Named against the list as last read WHOLE (`roster_kept`), both are read
+/// together: the round is whole, both are added. CONTROL (`NAMED_BY_REPLAY`, the rule before): the readers flip, nobody
+/// is ever added.
+#[test]
+fn two_self_joiners_named_by_the_bag_are_read_in_one_round_and_both_added() {
+    let run = |off: bool| -> (bool, bool, Vec<String>) {
+        let invite = json!({ "act": "invite", "code": "abcd-efgh", "uses": 2, "at": 11 });
+        let mut w = bee_world(&[invite], &person(0x57));
+        w.run();
+        let b = person(0x58);
+        // B and C JOIN BY THE CODE: each its device, its card (its member), its catalog and acts feed (its `join` act),
+        // its item in the writers bag.
+        let c = person(0x79);
+        let address = table::sealed_bag_address(&SPACE, "writers");
+        for (p, dev, n) in [(&b, [0xB6u8; 32], 4u8), (&c, [0xC6u8; 32], 5u8)] {
+            let dev = SigningKey::from_bytes(&dev);
+            let cred = identity::credential(&p.did, &dev.verifying_key().to_bytes(), &p.mls_pub, &craftworks_account::owner_seed(&p.entropy).unwrap());
+            p.publish_member(&mut w.net, &[cred]);
+            let ep = [(0u64, S0)];
+            let cat = table::table_name(&SPACE, "tables");
+            let mut cc = Feed::new(&dev, &cat, &cat, &ep);
+            cc.put(&table::table_name(&SPACE, "acts"), r#"{"b":1}"#);
+            w.net.seed_tail(&cc.o);
+            let mut ca = Feed::new(&dev, &table::table_name(&SPACE, "acts"), &blinded("acts"), &ep);
+            ca.put(&format!("j{n}"), &json!({ "act": "join", "join": "code", "p": craftworks_gov::join_proof("abcd-efgh", &p.id()), "at": 12 + n as u64 }).to_string());
+            w.net.seed_tail(&ca.o);
+            let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&dev.verifying_key().to_bytes()), "did": p.id() }), [n; 12]);
+            w.net.answer(&Io::Put { code: Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+        }
+        // (THE LAST ROUND SAW THE BAG NAME B ALONE — C's item came after it: live, 5 s apart.)
+        upkeep::bag_named_for_tests(&mut w.h, &w.member, &SPACE, &[b.id()]);
+        let step = |w: &mut World| if off { with_switch(&upkeep::NAMED_BY_REPLAY, || w.run()) } else { w.run() };
+        for _ in 0..3 {
+            step(&mut w);
+        }
+        let ops = owner_ops(&w);
+        (merged(&b, &ops).placed(), merged(&c, &ops).placed(), w.said())
+    };
+    let (b_in, c_in, said) = run(false);
+    assert!(b_in && c_in, "both self-joiners added by the node (B {b_in}, C {c_in}): {said:?}");
+    // (The control's readers flip within one run until its round bound — "the round ends" — as live they flipped
+    // for 89 rounds over 8 minutes: caught, or ended with not both added.)
+    let control = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(true)));
+    upkeep::NAMED_BY_REPLAY.with(|f| f.set(false));
+    assert!(control.as_ref().map_or(true, |(b, c, _)| !(*b && *c)), "control (`NAMED_BY_REPLAY`): the readers flip, never both added: {:?}", control.map(|x| x.2));
+}
+
 /// THE COST GATE: the whole delegate on a node holding many accounts (`cost_gate_tests.rs`).
 #[path = "cost_gate_tests.rs"]
 mod cost_gate;
@@ -1486,3 +1537,160 @@ fn g2c3b_a_new_space_s_owner_node_makes_its_tree_with_every_page_closed() {
     assert!(!made, "control (`NO_CREATE`): no tree: {said:?}");
 }
 
+// ---- G2c 3c: THE PAGE's HISTORY PATHS DELETED (conversation.js — its history-gap listener and asks, `REASKS`, the
+// `history-ask` answer, `keepHistory`'s page `EpochHold`), THE NODE ALONE REACHES THEIR RESULT — every page closed, wake-
+// ups only: each test passes with the node's twin, and FAILS with that twin switched off (its `NO_*` control).
+
+/// A world whose kept list holds the owner and D, D's inbox key read — what the history step asks and answers from.
+fn history_world(d: &Person) -> World {
+    let mut w = world(&[], &[]);
+    w.h.set_secret(&upkeep::roster_key(&w.member, &SPACE), &serde_json::to_vec(&vec![w.owner.id(), d.id()]).unwrap());
+    w.h.set_secret(&[b"identity_keys/inbox/".as_slice(), &w.member[..], &SPACE[..]].concat(), &bincode::serialize(&vec![(d.id(), identity::inbox_public(&d.data))]).unwrap());
+    w
+}
+/// The history asks among `io` that D opens: their bounds.
+fn asks_to(io: &[Io], d: &Person) -> Vec<u64> {
+    let to = identity::inbox_address(&d.did);
+    io.iter()
+        .filter_map(|x| match x {
+            Io::Put { code: Code::Bag, params, state } if params.as_slice() == to.as_slice() => craftworks_bag_contract::read(&to, state),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|it| identity::open_with(&identity::inbox_seed(&d.data), craftworks_bag_contract::payload(&it)))
+        .filter_map(|o| serde_json::from_slice::<serde_json::Value>(&o).ok())
+        .filter(|v| v["kind"] == "history-ask" && v["space"] == hex(&SPACE))
+        .filter_map(|v| v["below"].as_u64())
+        .collect()
+}
+
+/// conversation.js's `craftworks:history-gap` listener (a table read with no key for an epoch: ALL the space's history
+/// up to it asked of its members — this account first, the owner, the list): the identity notes the key missing
+/// (`TableKeyAt`), the NODE asks (`history_round::gaps`) — D, on the list kept, asked for every epoch below the one
+/// missing. CONTROL (`NO_GAP_ASK`): nothing asked.
+#[test]
+fn g2c3c_the_node_alone_asks_the_members_for_a_key_a_read_found_missing() {
+    let run = |off: bool| {
+        let d = person(0x81);
+        let mut w = history_world(&d);
+        identity::upkeep_set_key_missing(&mut w.h, &w.member, &[(SPACE, 7)]);
+        let io = if off { with_switch(&crate::history_round::NO_GAP_ASK, || crate::history_round::woke(&mut w.h, NOW)) } else { crate::history_round::woke(&mut w.h, NOW) };
+        asks_to(&io, &d)
+    };
+    assert_eq!(run(false), vec![8], "D asked for every epoch below the one missing");
+    assert!(run(true).is_empty(), "control (`NO_GAP_ASK`): nothing asked");
+}
+
+/// conversation.js's `REASKS` / `askAgainLater` (an ask not answered asked again, 15 s → 120 s, six times): the node's
+/// `reasks`, at `REASK_AT` of its wake-ups, while no answer is kept. CONTROL (`NO_REASK`): asked once only.
+#[test]
+fn g2c3c_the_node_alone_asks_again_while_unanswered() {
+    let run = |off: bool| {
+        let d = person(0x82);
+        let mut w = history_world(&d);
+        identity::upkeep_set_key_missing(&mut w.h, &w.member, &[(SPACE, 7)]);
+        let first = asks_to(&crate::history_round::woke(&mut w.h, NOW), &d).len();
+        let mut again = 0;
+        for _ in 0..crate::history_round::REASK_AT[0] {
+            let wk = identity::upkeep_wakeups(&w.h) + 1;
+            w.h.set_secret(identity::UPKEEP_WAKEUPS, &wk.to_le_bytes());
+            let io = if off { with_switch(&crate::history_round::NO_REASK, || crate::history_round::woke(&mut w.h, NOW + 1)) } else { crate::history_round::woke(&mut w.h, NOW + 1) };
+            again += asks_to(&io, &d).len();
+        }
+        (first, again)
+    };
+    assert_eq!(run(false), (1, 1), "asked, then asked again at its first re-ask");
+    assert_eq!(run(true), (1, 0), "control (`NO_REASK`): never asked again");
+}
+
+/// conversation.js's `history-ask` branch (a member's ask answered with every epoch held, judged by `r.members()` — the
+/// list as the page last replayed it, with NO whole test): the node answers from the list as last read WHOLE
+/// (`picture::roster`), so an asker a SHORT read lists is NOT answered — a round whose writers bag names an account it
+/// cannot read is short, and lists C without keeping it — and the round that reads the list whole answers C.
+/// CONTROL (`NO_ANSWER`): a whole read, C listed, never answered.
+#[test]
+fn g2c3c_the_node_answers_an_asker_listed_whole_never_one_a_short_read_lists() {
+    let run = |unread: bool, off: bool| {
+        let c = person(0x83);
+        let added = json!({ "act": "added", "did": c.id(), "at": 10 });
+        let mut w = bee_world(&[added], &c);
+        c.publish_member_with(&mut w.net, &[], true);
+        if unread {
+            // (The bag names X, whose key log is nowhere: its acts never read — every round short.)
+            let x = person(0x84);
+            let address = table::sealed_bag_address(&SPACE, "writers");
+            let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&[0x84; 32]), "did": x.id() }), [8; 12]);
+            w.net.answer(&Io::Put { code: Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+        }
+        let bag = contract_keys::code_hash(BAG);
+        let mine = identity::inbox_address(&w.owner.did);
+        let v = json!({ "kind": "history-ask", "space": hex(&SPACE), "from": c.id(), "below": 5, "at": 1 }).to_string();
+        let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [0x83; 32]));
+        crate::history_round::inbox(&mut w.h, &bag, &upkeep::id_of(&bag, &mine), &craftworks_bag_contract::encode(&mine, &[item]));
+        let to_c = identity::inbox_address(&c.did);
+        w.net.st.insert(id(BAG, &to_c), craftworks_bag_contract::encode(&to_c, &[]));
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            let step = |w: &mut World| if off { with_switch(&crate::history_round::NO_ANSWER, || w.run()) } else { w.run() };
+            asked.extend(step(&mut w));
+            asked.extend(crate::door::pump(&mut w.h, Vec::new(), &mut |_, _, _| Vec::new()));
+            asked.extend(if off { with_switch(&crate::history_round::NO_ANSWER, || crate::history_round::woke(&mut w.h, NOW)) } else { crate::history_round::woke(&mut w.h, NOW) });
+        }
+        let answered = asked.iter().filter(|io| matches!(io, Io::Put { code: Code::Bag, params, .. } if params.as_slice() == to_c.as_slice())).count();
+        (answered, upkeep::roster_kept(&w.h, &w.member, &SPACE).contains(&c.id()), w.said())
+    };
+    let (answered, kept, said) = run(false, false);
+    assert!(kept && answered == 1, "a whole read lists C, C answered once (answered {answered}): {said:?}");
+    let (answered, kept, said) = run(true, false);
+    assert!(!kept && answered == 0, "a short read (X named, unread): C not kept, not answered (answered {answered}): {said:?}");
+    let (answered, kept, said) = run(false, true);
+    assert!(kept && answered == 0, "control (`NO_ANSWER`): C listed whole, never answered: {said:?}");
+}
+
+/// conversation.js's `keepHistory` (a history answer's epochs held by a PAGE's `EpochHold` — which, deeper than the
+/// node's mark, CLEARED it: live k90-kick-closed run5, "mark cleared by a page's deeper generation 55634267", the node
+/// holding all three already): the node keeps the answer itself (`kept_history`, `hold_epoch`: the mark untouched).
+/// CONTROL (`NO_KEEP`): nothing held.
+#[test]
+fn g2c3c_the_node_alone_keeps_a_history_answer_and_its_mark_stands() {
+    let run = |off: bool| {
+        let mut w = world(&[], &[]);
+        assert!(identity::write_epoch(&mut w.h, &w.member, Some(SPACE), Some(0)));
+        let bag = contract_keys::code_hash(BAG);
+        let mine = identity::inbox_address(&w.owner.did);
+        let deep = 5u64 << 24 | 1;
+        let v = json!({ "kind": "history", "space": hex(&SPACE), "from": "did:craftec:Sender", "epochs": [[deep, "55".repeat(32)]], "at": 3 }).to_string();
+        let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [3; 32]));
+        let state = craftworks_bag_contract::encode(&mine, &[item]);
+        let inbox_id = upkeep::id_of(&bag, &mine);
+        if off {
+            with_switch(&crate::history_round::NO_KEEP, || crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state));
+        } else {
+            crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state);
+        }
+        (identity::epoch_secret(&w.h, &w.member, SPACE, deep), identity::latest_epoch(&w.h, &w.member, SPACE))
+    };
+    assert_eq!(run(false), (Some([0x55; 32]), Some(0)), "the epoch held by the node, its mark standing");
+    assert_eq!(run(true).0, None, "control (`NO_KEEP`): nothing held");
+}
+
+
+/// …a NEWCOMER whose node has not kept the owner's inbox key (its rounds short — live k68-erase on 2373: C's asks reached
+/// its own account alone, never A's inbox): the wake-up's step leaves it to the SPACE's ROUND (marked), which asks with
+/// the inbox keys its read learns (`history_round::gap_ask`): D, the owner here, asked for every epoch below the one
+/// missing; the record taken. CONTROL (`NO_GAP_ASK`): nothing asked.
+#[test]
+fn g2c3c_the_space_s_round_asks_for_a_missing_key_with_the_keys_its_read_learned() {
+    let run = |off: bool| {
+        let d = person(0x85);
+        let mut w = world(&[], &[]);
+        identity::upkeep_set_key_missing(&mut w.h, &w.member, &[(SPACE, 7)]);
+        let roster: std::collections::BTreeSet<String> = [d.id()].into_iter().collect();
+        let keys = vec![(d.id(), identity::inbox_public(&d.data))];
+        let ask = |w: &mut World| crate::history_round::gap_ask(&mut w.h, &w.member, &SPACE, &roster, &d.id(), &keys, NOW);
+        let io = if off { with_switch(&crate::history_round::NO_GAP_ASK, || ask(&mut w)) } else { ask(&mut w) };
+        (asks_to(&io, &d), identity::upkeep_key_missing(&w.h, &w.member).is_empty())
+    };
+    assert_eq!(run(false), (vec![8], true), "the owner asked by the round, the record taken");
+    assert!(run(true).0.is_empty(), "control (`NO_GAP_ASK`): nothing asked");
+}

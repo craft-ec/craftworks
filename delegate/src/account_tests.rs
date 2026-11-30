@@ -50,7 +50,19 @@ pub(crate) fn channel_rows(w: &World) -> std::collections::BTreeMap<String, Stri
     let mut o = data::Open::new(TAIL, &data_pub, &name);
     o.set_table_key(identity::table_key(&w.data, &name, 0));
     o.absorb(&w.net.st[&o.id_bytes()]);
-    let Ok(data::Step::Ready(rows)) = o.opened() else { panic!("the channel opens") };
+    // (A flushed channel's tree read through its blocks, as the network holds them.)
+    let rows = loop {
+        match o.opened() {
+            Ok(data::Step::Ready(rows)) => break rows,
+            Ok(data::Step::Need(cids)) => {
+                for cid in cids {
+                    let bid = crate::table::block_id(&o, &cid, &contract_keys::code_hash(SEALED), &contract_keys::code_hash(BLOCK)).expect("a block's place");
+                    assert!(o.absorb_block(&cid, w.net.st.get(&bid).expect("the channel's block on the network")), "a block absorbed");
+                }
+            }
+            _ => panic!("the channel opens"),
+        }
+    };
     rows.into_iter().map(|(k, v)| (String::from_utf8(k).unwrap(), String::from_utf8(v).unwrap())).collect()
 }
 
@@ -572,6 +584,7 @@ fn page_decides_account(w: &mut World, write: bool) -> identity::Answer {
     let mut answer: Option<identity::Answer> = None;
     for _ in 0..1 + 8 {
         crate::door::page_here(&mut w.h);
+        page_follows(w);
         if let Some(identity::Answer::Decided { wanted, .. }) = &answer {
             if wanted.is_empty() {
                 break;
@@ -588,6 +601,18 @@ fn page_decides_account(w: &mut World, write: bool) -> identity::Answer {
         answer = Some(crate::node::decided_answer(&w.h, &w.member, None));
     }
     answer.expect("asked")
+}
+/// THE PAGE FOLLOWS WHAT ITS NODE HOLDS FROM ITS WORD (`Decided.follow`, identity.js `followForNode` — G2c 3a.3): each
+/// such copy changed on the network since is SAID AGAIN (`FirstReads`, its new state) — the page's own push of it.
+fn page_follows(w: &mut World) {
+    let held: Vec<[u8; 32]> = w.h.get_secret(identity::UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let said: Vec<([u8; 32], Option<Vec<u8>>)> = held.iter().filter_map(|id| w.net.st.get(id).filter(|st| crate::door::held(&w.h, id).as_ref() != Some(*st)).map(|st| (*id, Some(st.clone())))).collect();
+    if said.is_empty() {
+        return;
+    }
+    identity::serve(&mut w.h, Request::FirstReads { said }, [9; 32]);
+    let io = crate::node::page_asked(&mut w.h);
+    land(w, io);
 }
 /// What the node sent, landed: its writes taken by the network and answered (`node::put` / `updated`); a read answered
 /// from the network (none goes out with a page open).
@@ -624,13 +649,15 @@ fn page_key_change(w: &mut World, n: u8) {
     let step = o.prepare_rows(&[(format!("o/{}", craftworks_rules::members::keyop_key(&op)).into_bytes(), hex(&op).into_bytes())]).unwrap();
     let io = crate::write::signed_with(&mut w.h, &w.member, &mut o, step, identity::upkeep_sign_channel).expect("signed through the fork guard");
     w.net.answer(&io);
+    // (An OLD BUILD's page held the generation it reached — G2c 3d: this build's identity refuses it, holding nothing and
+    // leaving the mark; the node's round holds what its tree reaches.)
     let (epoch, secret) = g.generations().into_iter().max_by_key(|(e, _)| *e).expect("a generation");
-    assert_eq!(identity::serve(&mut w.h, Request::EpochHold { space: None, epoch, secret }, [9; 32]), identity::Answer::MlsSaved);
+    assert_eq!(identity::serve(&mut w.h, Request::EpochHold { space: None, epoch, secret }, [9; 32]), identity::Answer::Refused(identity::Why::NodeOnly));
 }
 /// The page open: its node's account round run in its `Decide`s (B added, read again: in step, marked) — the channel's
 /// copy held from the page's word; then THE PAGE's OWN RUN of key changes (`changes`) past that copy; then ONE WRITE's
 /// `Decide { why: write }` (identity.js `decide`, its reads answered). What that one write's ask was answered.
-fn a_write_after_a_long_run_of_the_pages_own_steps(changes: u8) -> (Option<u64>, String) {
+fn a_write_after_a_long_run_of_the_pages_own_steps(changes: u8) -> (Option<u64>, String, Option<u64>) {
     let mut w = world(true);
     let _ = page_decides_account(&mut w, false);
     let _ = page_decides_account(&mut w, false);
@@ -638,8 +665,12 @@ fn a_write_after_a_long_run_of_the_pages_own_steps(changes: u8) -> (Option<u64>,
     for n in 0..changes {
         page_key_change(&mut w, 0x50 + n);
     }
-    match page_decides_account(&mut w, true) {
-        identity::Answer::Decided { writing, why, .. } => (writing, why),
+    let answer = page_decides_account(&mut w, true);
+    // (THE CURRENT generation, as the channel's operations make it: the mark a write must find — G2c 3d, a page's hold
+    // refused, the mark from before stands until the node marks again.)
+    let newest = tree_from_channel(&w, &[w.a.id.0.to_bytes(), w.b.id.0.to_bytes()]).generations().into_iter().map(|(e, _)| e).max();
+    match answer {
+        identity::Answer::Decided { writing, why, .. } => (writing, why, newest),
         a => panic!("{a:?}"),
     }
 }
@@ -656,20 +687,25 @@ fn a_write_after_a_long_run_of_the_pages_own_steps(changes: u8) -> (Option<u64>,
 /// NEGATIVE CONTROL: both off (`NO_REREAD`, `NO_AHEAD`) — refused for the stale copy; each alone settles it.
 #[test]
 fn a_write_after_a_long_run_of_the_pages_own_steps_is_decided_in_its_ask() {
-    let (writing, why) = a_write_after_a_long_run_of_the_pages_own_steps(12);
-    assert!(writing.is_some(), "the write's one ask found the node's mark: {why}");
-    for (reread, ahead) in [(true, false), (false, true), (false, false)] {
+    let (writing, why, newest) = a_write_after_a_long_run_of_the_pages_own_steps(12);
+    assert!(writing.is_some() && writing == newest, "the write's one ask found the node's mark on the current generation ({newest:?}): {writing:?} {why}");
+    // (G2c 3d: the page also FOLLOWS what its node holds from its word — a third path; off in the controls.)
+    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(true));
+    // (Copies let go by the page's word ALONE no longer settle it: the page's hold of its tree's new generation — which
+    // let every copy go, `page_ahead` — is refused since 3d; this build's page makes no key change of its own.)
+    for (reread, ahead) in [(true, false), (false, false)] {
         crate::picture::NO_REREAD.with(|f| f.set(!reread));
         crate::door::NO_AHEAD.with(|f| f.set(!ahead));
-        let (writing, why) = a_write_after_a_long_run_of_the_pages_own_steps(12);
+        let (writing, why, newest) = a_write_after_a_long_run_of_the_pages_own_steps(12);
         crate::picture::NO_REREAD.with(|f| f.set(false));
         crate::door::NO_AHEAD.with(|f| f.set(false));
         if reread || ahead {
-            assert!(writing.is_some(), "one rule alone (read again at once {reread}, copies let go {ahead}) settles it: {why}");
+            assert!(writing.is_some() && writing == newest, "one rule alone (read again at once {reread}, copies let go {ahead}) settles it: {writing:?} {why}");
         } else {
-            assert!(writing.is_none() && why.contains("below seq"), "negative control: both off — refused for a copy behind its own steps: {writing:?} {why}");
+            assert!(writing != newest && why.contains("below seq"), "negative control: both off — no mark on the current generation, a copy behind its own steps: {writing:?} {why}");
         }
     }
+    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(false));
 }
 
 /// THE PAGE ADDS A DEVICE (members.js `account()`'s reconcile): B, current now, added to the tree as the channel holds
@@ -698,13 +734,15 @@ fn page_adds_b(w: &mut World) {
     let step = o.prepare_rows(&rows).unwrap();
     let io = crate::write::signed_with(&mut w.h, &w.member, &mut o, step, identity::upkeep_sign_channel).expect("signed through the fork guard");
     w.net.answer(&io);
+    // (An OLD BUILD's page held the generation it reached — G2c 3d: this build's identity refuses it, holding nothing and
+    // leaving the mark; the node's round holds what its tree reaches.)
     let (epoch, secret) = g.generations().into_iter().max_by_key(|(e, _)| *e).expect("a generation");
-    assert_eq!(identity::serve(&mut w.h, Request::EpochHold { space: None, epoch, secret }, [9; 32]), identity::Answer::MlsSaved);
+    assert_eq!(identity::serve(&mut w.h, Request::EpochHold { space: None, epoch, secret }, [9; 32]), identity::Answer::Refused(identity::Why::NodeOnly));
 }
 /// A fresh account, its member NOT FOLLOWED yet, its page open: its node's account round reads the devices list (A alone)
 /// in the page's `Decide`s; then B's device is CREDENTIALED (another device's write — never this identity's); the member
 /// followed (`followed_after`) or not; the page ADDS B (and changes the key); ONE WRITE asks. What it was answered.
-fn a_write_after_a_device_joined(followed_after: bool) -> (Option<u64>, String) {
+fn a_write_after_a_device_joined(followed_after: bool) -> (Option<u64>, String, Option<u64>) {
     let mut w = world(false);
     identity::upkeep_set_tick(&mut w.h, &w.member);
     w.h.set_secret(identity::UPKEEP_WAKEUPS, &(30 + crate::door::ACTIVE + 1).to_le_bytes());
@@ -721,8 +759,10 @@ fn a_write_after_a_device_joined(followed_after: bool) -> (Option<u64>, String) 
         identity::upkeep_set_tick(&mut w.h, &m);
     }
     page_adds_b(&mut w);
-    match page_decides_account(&mut w, true) {
-        identity::Answer::Decided { writing, why, .. } => (writing, why),
+    let answer = page_decides_account(&mut w, true);
+    let newest = tree_from_channel(&w, &[w.a.id.0.to_bytes(), w.b.id.0.to_bytes()]).generations().into_iter().map(|(e, _)| e).max();
+    match answer {
+        identity::Answer::Decided { writing, why, .. } => (writing, why, newest),
         a => panic!("{a:?}"),
     }
 }
@@ -739,15 +779,345 @@ fn a_write_after_a_device_joined(followed_after: bool) -> (Option<u64>, String) 
 #[test]
 fn a_device_credentialed_while_the_page_writes_reaches_the_node() {
     for followed in [false, true] {
-        let (writing, why) = a_write_after_a_device_joined(followed);
-        assert!(writing.is_some(), "followed meanwhile {followed}: the write's ask found the node's mark: {why}");
+        let (writing, why, newest) = a_write_after_a_device_joined(followed);
+        assert!(writing.is_some() && writing == newest, "followed meanwhile {followed}: the write's ask found the node's mark on the current generation ({newest:?}): {writing:?} {why}");
     }
+    // (G2c 3d: the page's own hold no longer lets the copies go — `EpochHold` refused — so the devices list reaches the
+    // node by the page FOLLOWING it, `page_follows`; with that word taken for nothing the copy stays as first read.)
     crate::door::HELD_FOR_GOOD.with(|f| f.set(true));
-    let (writing, why) = a_write_after_a_device_joined(true);
+    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(true));
+    let (writing, why, newest) = a_write_after_a_device_joined(true);
     crate::account_round::NO_MERGE_CASE.with(|f| f.set(true));
-    let (writing2, why2) = a_write_after_a_device_joined(true);
+    let (writing2, why2, _) = a_write_after_a_device_joined(true);
     crate::door::HELD_FOR_GOOD.with(|f| f.set(false));
+    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(false));
     crate::account_round::NO_MERGE_CASE.with(|f| f.set(false));
-    assert!(writing.is_none() && why.contains("merge waits"), "negative control: held for good — no mark, the merge's wait named: {writing:?} {why}");
-    assert!(writing2.is_none() && !why2.contains("merge waits"), "negative control: and no merge case — answered a case from before: {writing2:?} {why2}");
+    assert!(writing != newest && why.contains("merge waits"), "negative control: held for good, unfollowed — no mark on the current generation, the merge's wait named: {writing:?} {why}");
+    assert!(!why2.contains("merge waits"), "negative control: and no merge case — answered a case from before: {writing2:?} {why2}");
+}
+
+// ---- G2c 3d: THE PAGE's ACCOUNT TREE DELETED (members.js `accountTreeOf`/`account()`, keys.js's reconciles and its
+// `stray` gate, the 10-minute job) — THE NODE ALONE REACHES EACH RESULT; each test FAILS with its twin off (`NO_*`). ----
+
+/// Runs `f` with `flag` set, then clears it.
+fn with_switch<T>(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>, f: impl FnOnce() -> T) -> T {
+    flag.with(|x| x.set(true));
+    let out = f();
+    flag.with(|x| x.set(false));
+    out
+}
+/// The next wake-up (a new event: what the node's two-round flush waits for).
+fn next_wakeup(w: &mut World) {
+    let wk = identity::upkeep_wakeups(&w.h) + 1;
+    w.h.set_secret(identity::UPKEEP_WAKEUPS, &wk.to_le_bytes());
+}
+/// The account's tree as the channel's operations make it, merged as A (its check: `current`).
+fn tree_from_channel(w: &World, current: &[[u8; 32]]) -> Group {
+    let (a, b) = (w.a.id.0.to_bytes(), w.b.id.0.to_bytes());
+    let ops: Vec<Vec<u8>> = channel_rows(w).iter().filter(|(k, _)| k.starts_with("o/")).map(|(_, v)| identity::unhex(v).unwrap()).collect();
+    // (The root's makers as the channel holds them — `account_inputs`, page and node.)
+    let (_, writers) = craftworks_groups::account_inputs(&ops, &[]);
+    let check = craftworks_groups::AccountCheck { current: current.to_vec(), ever: vec![a, b], writers, leaves: [(a, w.a.leaf_key().to_bytes()), (b, w.b.leaf_key().to_bytes())].into_iter().collect() };
+    let mut g = Group::empty(&w.did, w.a.clone());
+    g.merge_all(&ops, &check);
+    g
+}
+
+/// keys.js `removeNow` → `tree.reconcile()` (the REMOVER's page took the removed device out of the account's tree,
+/// while its node's round stopped at the key log's new data key: "its new channel is not there yet"): the remover's node
+/// — its rotation pending in the identity (`DataPending`), named by the key log's head — stays on the OLD channel and
+/// takes B out there (one removal, one key change), and says the tree places no stray (`Decided.placed`: the gate the
+/// page's `stray` check was, so the new seed may be sealed). CONTROL (`NO_REMOVER_STAYS`): the node stops on the new
+/// key — B still placed.
+#[test]
+fn g2c3d_the_remover_s_node_takes_the_removed_device_out_on_its_old_channel() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        run(&mut w);
+        let (a, b) = (w.a.id.0.to_bytes(), w.b.id.0.to_bytes());
+        assert!(tree_from_channel(&w, &[a, b]).members().contains(&b), "before: B placed");
+        // THE REMOVAL (membership.remove → identity.removeDevice): the key log rotated to a new data key, A credentialed
+        // again on it, the new seed pending HERE.
+        let new = [0x6F; 32];
+        let lid = id(IDLOG, &w.did);
+        let log = craftworks_idlog_contract::read(&w.did, &w.net.st[&lid]).unwrap();
+        let rotated = craftworks_account::rotate_data(&log, &[0x77; 16], &new).unwrap();
+        w.net.st.insert(lid, rotated.encode());
+        let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
+        let again = craftworks_account::reissue(&w.did, &rotated, &[0x77; 16], &[identity::credential(&w.did, &w.member, &a, &owner)]).expect("A credentialed again");
+        // (The devices contract a grow-only set: the credentials on the old key stay beside the new one.)
+        let mut all = craftworks_devices_contract::decode(&w.net.st[&devices_id(&w)]).unwrap();
+        all.extend(again);
+        w.net.st.insert(devices_id(&w), craftworks_devices_contract::encode(&all));
+        assert!(matches!(identity::serve(&mut w.h, Request::DataPending { data: new, seq: rotated.head().seq }, [9; 32]), identity::Answer::DataPendingIs { pending: Some(_) }));
+        let step = |w: &mut World| if off { with_switch(&account_round::NO_REMOVER_STAYS, || run(w)) } else { run(w) };
+        step(&mut w);
+        step(&mut w);
+        (tree_from_channel(&w, &[a]).members().contains(&b), identity::upkeep_placed(&w.h, &w.member, None), identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>())
+    };
+    let (b_in, placed, said) = go(false);
+    assert!(!b_in && placed == Some(true), "the remover's node took B out on the old channel, no stray: {said:?}");
+    let (b_in, _, said) = go(true);
+    assert!(b_in, "control (`NO_REMOVER_STAYS`): the node stopped on the new key — B still placed: {said:?}");
+}
+
+/// THE ACCOUNT's CHANNEL DUE A FLUSH is flushed by its NODE (storage's flush of the page's own writes of key changes,
+/// before G2c 3d): 31 rows pending, the node's next rows (B's add) flush it first — its blocks put, then (another event)
+/// the step naming the root, then the rows. CONTROL (`NO_ACCOUNT_FLUSH`): left to a page — B never added.
+#[test]
+fn g2c3d_the_node_flushes_the_accounts_channel() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        // (28 rows more, as pages wrote them: 31 pending.)
+        let data_key = SigningKey::from_bytes(&w.data);
+        let name = account_round::channel_name(&w.did);
+        let mut o = data::Open::new(TAIL, &data_key.verifying_key().to_bytes(), &name);
+        o.set_table_key(identity::table_key(&w.data, &name, 0));
+        o.absorb(&w.net.st[&o.id_bytes()]);
+        let rows: Vec<(Vec<u8>, Vec<u8>)> = (0..28).map(|i| (format!("x/{i}").into_bytes(), b"filler".to_vec())).collect();
+        let (seq, hh) = o.prepare_rows(&rows).unwrap();
+        let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+        o.commit(data_key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+        w.net.st.insert(o.id_bytes(), o.state());
+        assert!(data::flush_due(o.pending_rows(), 2), "due a flush with the node's rows");
+        for _ in 0..4 {
+            if off {
+                with_switch(&account_round::NO_ACCOUNT_FLUSH, || run(&mut w));
+            } else {
+                run(&mut w);
+            }
+            next_wakeup(&mut w);
+        }
+        let (a, b) = (w.a.id.0.to_bytes(), w.b.id.0.to_bytes());
+        (tree_from_channel(&w, &[a, b]).members().contains(&b), identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>())
+    };
+    let (b_in, said) = go(false);
+    assert!(b_in, "flushed by the node, then B added: {said:?}");
+    let (b_in, said) = go(true);
+    assert!(!b_in, "control (`NO_ACCOUNT_FLUSH`): left to a page — B never added: {said:?}");
+}
+
+/// members.js `openMlsSealed` (a device from before the tree — it holds the account's MLS epochs — opens each
+/// generation's `m/<n>/<e>` copy and holds it): the node does, for a device NOT placed. Here A is not in the tree (B made
+/// the root); B's copy of its generation under the account's last MLS epoch is in the channel; A's node holds that
+/// generation. CONTROL (`NO_MLS_OPEN`): nothing held.
+#[test]
+fn g2c3d_a_device_from_before_the_tree_opens_the_mls_sealed_copies() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        let (mut g, root) = Group::create(&w.did, w.b.clone()).unwrap();
+        let rot = g.rotate_seeded([8; 32]).unwrap();
+        let (n, secret) = g.generations().into_iter().max_by_key(|(e, _)| *e).unwrap();
+        let sealed = identity::bag_seal(&craftworks_rules::members::mls_seal_key(&MLS_LAST.1), MLS_LAST.0 as u32, &secret, [6; 12]);
+        // (The channel afresh: B's root and B's copy; A's leaf signed.)
+        let data_key = SigningKey::from_bytes(&w.data);
+        let name = account_round::channel_name(&w.did);
+        let mut o = data::Open::new(TAIL, &data_key.verifying_key().to_bytes(), &name);
+        o.set_table_key(identity::table_key(&w.data, &name, 0));
+        let (l, sg) = w.a.signed_leaf();
+        let rows = vec![
+            (format!("o/{}", craftworks_rules::members::keyop_key(&root)).into_bytes(), hex(&root).into_bytes()),
+            (format!("o/{}", craftworks_rules::members::keyop_key(&rot)).into_bytes(), hex(&rot).into_bytes()),
+            (format!("m/{n}/{}", MLS_LAST.0).into_bytes(), hex(&sealed).into_bytes()),
+            (format!("d/{}", hex(&w.a.id.0.to_bytes())).into_bytes(), serde_json::json!({ "leaf": hex(&l), "sig": hex(&sg) }).to_string().into_bytes()),
+        ];
+        let (seq, hh) = o.prepare_rows(&rows).unwrap();
+        let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+        o.commit(data_key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+        w.net.st.insert(o.id_bytes(), o.state());
+        if off {
+            with_switch(&account_round::NO_MLS_OPEN, || run(&mut w));
+        } else {
+            run(&mut w);
+        }
+        (identity::account_epoch_secret(&w.h, &w.member, n), secret)
+    };
+    let (held, secret) = go(false);
+    assert_eq!(held, Some(secret), "the generation opened with the account's MLS epoch, held");
+    assert_eq!(go(true).0, None, "control (`NO_MLS_OPEN`): nothing held");
+}
+
+/// members.js `cleanChannel` (which rows of the old channel the remover vouches for, each generation's escrow made
+/// again, the new seed sealed with the mark — on the page, from its own tree): the node's `clean_channel`. Every
+/// operation, the signed leaves only, the words' escrows as they stand; no `m/`, nothing unknown; `g/<n>` for every
+/// generation held, to the key log's encryption key; `k/<seq>/<mark>` opening to the seed with the marked generation.
+/// REFUSED while its tree places a stray (CONTROL: `Decided.placed` false — no rows, its case said).
+#[test]
+fn g2c3d_the_node_cleans_the_channel_a_rotation_moves() {
+    let mut w = world(true);
+    run(&mut w);
+    run(&mut w);
+    let mark = identity::account_writing_epoch(&w.h, &w.member).expect("marked");
+    assert!(account_round::complete(&w.h, &w.member), "the round's gate: its tree places exactly the devices list");
+    let held = identity::account_generations(&w.h, &w.member);
+    let (l, sg) = w.a.signed_leaf();
+    let good = serde_json::json!({ "leaf": hex(&l), "sig": hex(&sg) }).to_string();
+    let bad = serde_json::json!({ "leaf": hex(&l), "sig": hex(&[7u8; 64]) }).to_string();
+    let rows: Vec<(String, String)> = vec![
+        ("o/aa".into(), "op".into()),
+        (format!("d/{}", hex(&w.a.id.0.to_bytes())), good),
+        (format!("d/{}", hex(&w.b.id.0.to_bytes())), bad),
+        ("e/000000000001".into(), "escrow".into()),
+        ("info".into(), "i".into()),
+        ("start".into(), "0".into()),
+        ("g/123".into(), "old".into()),
+        ("m/1/3".into(), "mls".into()),
+        ("zz".into(), "unknown".into()),
+    ];
+    let lid = id(IDLOG, &w.did);
+    let log = w.net.st[&lid].clone();
+    let seed = [0x5E; 32];
+    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, 2, seed, &log, [1; 32]) else { panic!("cleaned") };
+    assert!(why.is_empty(), "{why}");
+    let keys: Vec<&str> = out.iter().map(|(k, _)| k.as_str()).collect();
+    for k in ["o/aa", "e/000000000001", "info", "start"] {
+        assert!(keys.contains(&k), "{k} carried: {keys:?}");
+    }
+    assert!(keys.contains(&format!("d/{}", hex(&w.a.id.0.to_bytes())).as_str()), "a signed leaf carried");
+    assert!(!keys.contains(&format!("d/{}", hex(&w.b.id.0.to_bytes())).as_str()), "a leaf its member did not sign: dropped");
+    assert!(!keys.contains(&"m/1/3") && !keys.contains(&"zz") && !keys.contains(&"g/123"), "no m/, nothing unknown, no escrow carried as it was: {keys:?}");
+    for (n, _) in &held {
+        assert!(keys.contains(&format!("g/{n}").as_str()), "g/{n} made again");
+    }
+    // (Every operation the node's tree holds, though the page's rows lacked them — live k87-three on 2374: the removal
+    // written a moment before the page read the old channel. Fails without the rule: none of these is in `rows`.)
+    for k in channel_rows(&w).keys().filter(|k| k.starts_with("o/")) {
+        assert!(keys.contains(&k.as_str()), "{k}: the node's operation carried");
+    }
+    let k = out.iter().find(|(k, _)| *k == format!("k/2/{mark}")).expect("the seed sealed with the mark");
+    let secret = identity::account_epoch_secret(&w.h, &w.member, mark).unwrap();
+    assert_eq!(identity::bag_open(&craftworks_rules::members::data_seal_key(&secret), &identity::unhex(&k.1).unwrap()), Some(seed.to_vec()), "opens to the seed");
+    // CONTROL: a current device not placed yet (live k87-three on 2374) — refused, said.
+    account_round::set_complete_for_tests(&mut w.h, &w.member, false);
+    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, 2, seed, &log, [1; 32]) else { panic!("answered") };
+    assert!(out.is_empty() && why.contains("every device that stays"), "control: a staying device not placed — refused, said: {why}");
+    account_round::set_complete_for_tests(&mut w.h, &w.member, true);
+    identity::upkeep_set_placed(&mut w.h, &w.member, None, false);
+    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, 2, seed, &log, [1; 32]) else { panic!("answered") };
+    assert!(out.is_empty() && !why.is_empty(), "control: a stray placed — refused, said");
+}
+
+/// members.js `account().rotate()` (a key change of this device's own leaf, made in the page's tree — what a probe drives
+/// a long-lived tree with): the page ASKS (`Decide { why: DECIDE_ROTATE }`), the node makes it from a settled picture —
+/// one key change, marked. CONTROL: a `Decide` to look makes none.
+#[test]
+fn g2c3d_a_key_change_the_page_asks_is_made_by_the_node() {
+    let mut w = world(true);
+    let _ = page_decides_account(&mut w, false);
+    let _ = page_decides_account(&mut w, false);
+    let ops = |w: &World| channel_rows(w).keys().filter(|k| k.starts_with("o/")).count();
+    let (n0, m0) = (ops(&w), identity::account_writing_epoch(&w.h, &w.member));
+    let _ = page_decides_account(&mut w, false);
+    assert_eq!(ops(&w), n0, "control: a look makes no key change");
+    let app = [9u8; 32];
+    crate::door::page_here(&mut w.h);
+    identity::serve(&mut w.h, Request::Decide { space: None, stir: [4; 32], why: identity::DECIDE_ROTATE }, app);
+    let io = crate::node::page_asked(&mut w.h);
+    land(&mut w, io);
+    let _ = page_decides_account(&mut w, false);
+    assert_eq!(ops(&w), n0 + 1, "one key change, by the node");
+    let m1 = identity::account_writing_epoch(&w.h, &w.member);
+    assert!(m1.is_some() && m1 != m0, "marked its new generation: {m0:?} → {m1:?}");
+}
+
+/// A fresh account's channel: this device's signed leaf, no operation (a registration's, before any tree).
+fn fresh_channel(w: &mut World, root_by_b: bool) {
+    let data_key = SigningKey::from_bytes(&w.data);
+    let name = account_round::channel_name(&w.did);
+    let mut o = data::Open::new(TAIL, &data_key.verifying_key().to_bytes(), &name);
+    o.set_table_key(identity::table_key(&w.data, &name, 0));
+    let (l, sg) = w.a.signed_leaf();
+    let mut rows = vec![(format!("d/{}", hex(&w.a.id.0.to_bytes())).into_bytes(), serde_json::json!({ "leaf": hex(&l), "sig": hex(&sg) }).to_string().into_bytes())];
+    if root_by_b {
+        let (_, root) = Group::create(&w.did, w.b.clone()).unwrap();
+        rows.push((format!("o/{}", craftworks_rules::members::keyop_key(&root)).into_bytes(), hex(&root).into_bytes()));
+        let (lb, sb) = w.b.signed_leaf();
+        rows.push((format!("d/{}", hex(&w.b.id.0.to_bytes())).into_bytes(), serde_json::json!({ "leaf": hex(&lb), "sig": hex(&sb) }).to_string().into_bytes()));
+    }
+    let (seq, hh) = o.prepare_rows(&rows).unwrap();
+    let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+    o.commit(data_key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+    w.net.st.insert(o.id_bytes(), o.state());
+}
+
+/// members.js `account()` reconcile's ROOT ("only the creator makes the tree" — a registration's first reconcile, on the
+/// page): the device's NODE makes it (`decide::account_create`) — its channel read whole with no operation, this
+/// device current, no generation of the account held — one root, placed, marked. CONTROL (`NO_ACCOUNT_CREATE`): no tree.
+#[test]
+fn g2c3d_a_registration_s_node_makes_the_account_s_tree() {
+    let go = |off: bool| {
+        let mut w = world(false);
+        fresh_channel(&mut w, false);
+        for _ in 0..2 {
+            if off {
+                with_switch(&crate::decide::NO_ACCOUNT_CREATE, || run(&mut w));
+            } else {
+                run(&mut w);
+            }
+        }
+        let a = w.a.id.0.to_bytes();
+        // (Its roots: the adds — the root's key change, made by the heads' rule as the page's `current()` made it, beside.)
+        let ops = channel_rows(&w).iter().filter(|(k, _)| k.starts_with("o/")).filter(|(_, v)| groups_kind(v) == "add").count();
+        (ops, tree_from_channel(&w, &[a]).members().contains(&a), identity::account_writing_epoch(&w.h, &w.member))
+    };
+    let (ops, placed, mark) = go(false);
+    assert!(ops == 1 && placed && mark.is_some(), "one root, A placed, marked: {ops} {placed} {mark:?}");
+    let (ops, placed, _) = go(true);
+    assert!(ops == 0 && !placed, "control (`NO_ACCOUNT_CREATE`): no tree");
+}
+
+/// …and a registration's CHANNEL NOT THERE AT ALL (the page made it, writing the root into it — live k86-reg on 2372:
+/// "not yet placed in the account's tree (the account's channel is not there)"): the node makes it, a PUT of the tail
+/// with the root and this device's leaf. CONTROL (`NO_NEW_CHANNEL`): no channel.
+#[test]
+fn g2c3d_a_registration_s_node_makes_the_account_s_channel() {
+    let go = |off: bool| {
+        let mut w = world(false);
+        let data_pub = SigningKey::from_bytes(&w.data).verifying_key().to_bytes();
+        let ch = data::Open::new(TAIL, &data_pub, &account_round::channel_name(&w.did)).id_bytes();
+        w.net.st.remove(&ch);
+        for _ in 0..2 {
+            if off {
+                with_switch(&account_round::NO_NEW_CHANNEL, || run(&mut w));
+            } else {
+                run(&mut w);
+            }
+        }
+        if !w.net.st.contains_key(&ch) {
+            return (false, false);
+        }
+        let a = w.a.id.0.to_bytes();
+        (true, tree_from_channel(&w, &[a]).members().contains(&a))
+    };
+    assert_eq!(go(false), (true, true), "the channel made by the node, A placed");
+    assert_eq!(go(true), (false, false), "control (`NO_NEW_CHANNEL`): no channel");
+}
+
+/// members.js `account()` reconcile's ENTRY (K8.6: a words login with every placed device away — the page added its own
+/// member and changed the key): the device's NODE does (`decide::account_enter`) — B made the tree, A is current and not
+/// placed, B's node away: A adds itself, one key change, placed; never again on the next rounds. CONTROL
+/// (`NO_ACCOUNT_ENTER`): A stays out.
+#[test]
+fn g2c3d_a_current_device_s_node_enters_the_account_s_tree_by_itself() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        fresh_channel(&mut w, true);
+        for _ in 0..3 {
+            if off {
+                with_switch(&crate::decide::NO_ACCOUNT_ENTER, || run(&mut w));
+            } else {
+                run(&mut w);
+            }
+        }
+        let (a, b) = (w.a.id.0.to_bytes(), w.b.id.0.to_bytes());
+        let adds = channel_rows(&w).iter().filter(|(k, _)| k.starts_with("o/")).filter(|(_, v)| craftworks_groups::add_of(&identity::unhex(v).unwrap()) == Some((a, a))).count();
+        (adds, tree_from_channel(&w, &[a, b]).members().contains(&a))
+    };
+    let (adds, placed) = go(false);
+    assert!(adds == 1 && placed, "A entered by itself, once: {adds} add(s), placed {placed}");
+    let (adds, placed) = go(true);
+    assert!(adds == 0 && !placed, "control (`NO_ACCOUNT_ENTER`): A stays out");
+}
+fn groups_kind(v: &str) -> String {
+    identity::unhex(v).and_then(|op| craftworks_groups::op_info(&op)).map(|x| x.1.to_string()).unwrap_or_default()
 }

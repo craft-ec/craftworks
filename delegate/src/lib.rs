@@ -289,6 +289,15 @@ mod entry {
                         _ => None,
                     };
                     let mut c = Ctx(ctx);
+                    // THE ACCOUNT's CHANNEL MOVED BY A ROTATION, judged HERE (`account_round::clean_channel`, G2c 3d): the
+                    // delegate holds the groups' leaf check and the generations; the identity's crate alone cannot.
+                    if let (Some((id, identity::Request::AccountChannelClean { rows, seq, seed, log, stir })), Some(app)) = (identity::decode_request(&m.payload), app) {
+                        let answer = match identity::home_member(&c, &app) {
+                            Some(member) => crate::account_round::clean_channel(&c, &member, &rows, seq, seed, &log, stir),
+                            None => identity::Answer::Refused(identity::Why::NotHome),
+                        };
+                        return Ok(vec![reply(identity::encode_answer(id, &answer))]);
+                    }
                     match identity::serve_bytes(&mut c, &m.payload, app) {
                         identity::Out::Answer(mut answer) => {
                             // (A tool on the node's own socket — no app origin — is no page: nothing more.)

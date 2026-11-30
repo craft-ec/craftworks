@@ -267,7 +267,7 @@ export async function start(ctx) {
     keysHeld.set(k, { era: at, p });
     return p;
   };
-  // A GENERATION HANDED TO THE IDENTITY ONCE (to read: `hold`; an earlier epoch's: `keep`): the same secret for the same
+  // A GENERATION HANDED TO THE IDENTITY ONCE (an earlier build's, at a handover: `keep`): the same secret for the same
   // epoch of the same space again is not sent again — its answer is the one it had (11-25: a history answered again, a
   // walk repeated, sent every epoch it carried again). Another secret for it (a fork healed) is sent, and moves its space.
   const handed = new Map(); // `${how}|${space}|${epoch}` → { secret hex, p }
@@ -345,9 +345,9 @@ export async function start(ctx) {
   // (A space the node is NOT HANDED — its mandate does not name it yet, a space made a moment ago: said by the identity
   // (`unmandated`), the mandate handed again by upkeep at once, `craftworks:mandate`.)
   const UNMANDATED = "unmandated";
-  async function decide(space, write) {
+  async function decide(space, why) {
     const sp = spaceOf(space);
-    const ask = () => changing(sp, call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), write), write ? "the node deciding before a write" : "the node deciding")).then(r => r?.decided ?? null);
+    const ask = () => changing(sp, call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding")).then(r => r?.decided ?? null);
     let d = await ask();
     followForNode(d?.follow);
     // (Each round's reads waited on WAIT.show at most — a contract not there costs the door a 60 s not-found, and a
@@ -379,8 +379,7 @@ export async function start(ctx) {
     // wait, so its next round can have run.)
     const asked = fault
       .attempt("identity", "the node's generation to write with", async () => {
-        unasked.delete(sp);
-        last = await decide(space, true);
+        last = await decide(space, "write");
         if (await marked(last)) return last;
         if (over) return { ...last, writing: null, why: `${last?.why || "the node marked no generation to write with"} — still undecided after ${Math.round(wait / 1000)} s of asking` };
         throw new fault.Fault("not-yet", "no generation to write with yet", { message: last?.why || "the node has marked none yet", d: { why: String(last?.why ?? "").slice(0, 80) } });
@@ -389,17 +388,9 @@ export async function start(ctx) {
       .then(d => (ctx.log("node decides", { what: `${sp.slice(0, 6) || "account"}: asked before a write — its mark ${d?.writing ?? "none"}` }), d));
     return ctx.optional("identity: the node's generation to write with", asked, () => (last ? { ...last, writing: null } : { writing: null, why: "its keys did not answer" }));
   }
-  // A GENERATION THIS PAGE's TREE REACHED, NOT ASKED OF THE NODE SINCE (G2c 3a, live k85-two on fx/fy 11-29: fy's page
-  // took fx out of the account's tree, and its next write sealed with the generation fx still held — the mark the
-  // node set before, its round not yet run on fy's key change): the scope's next WRITE asks its node first
-  // (`Decide { why: write }` — a change of what the node reads, a trigger), whatever mark it holds now.
-  const unasked = new Set(); // space hex ("" the account's)
-  const hold = (epoch, secret, space, what = "keeping a generation's key to read") => {
-    const sp = spaceOf(space);
-    const h = handed.get(`hold|${sp}|${epoch}`);
-    if (!h || h.secret !== (typeof secret === "string" ? secret : node.hex(secret))) unasked.add(sp);
-    return handOnce("hold", epoch, secret, space, () => call(() => core.frames_epoch_hold(epoch, secret, space), what));
-  };
+  // (A PAGE HOLDS NO GENERATION — G2c 3c/3d: `EpochHold` is refused, the node's rounds hold what their trees reach and
+  // its history step what it is handed; a words login's escrows are opened by the identity, `accountEscrowsOpen`. An
+  // EARLIER BUILD's keys are carried by `keep` — `EpochKeep`, held only, the mark untouched — at a handover.)
   const keep = (epoch, secret, space) => handOnce("keep", epoch, secret, space, () => call(() => core.frames_epoch_keep(epoch, secret, space), "keeping an earlier epoch's key"));
   return {
     // This page's asks since the last call, by kind — the 8 most: `{ kind: n }` (counts reset).
@@ -463,29 +454,21 @@ export async function start(ctx) {
     // The ACCOUNT's pre-tree (MLS) epochs kept here, `[[epoch, secretHex]…]` oldest first: what the `m/` copies of the
     // account tree's generations are sealed and opened with (K8.6 6c — no MLS code).
     accountEpochSecrets: (below = 2 ** 24) => call(() => core.frames_account_epoch_secrets(below), "the account's earlier keys").then(r => r?.epochs ?? []),
-    // (A REFUSAL is an answer here, not a throw: said as a failure — 10-22, a key generation refused and counted as kept.)
-    epochKeep: (epoch, secret, space = NONE) =>
-      keep(epoch, secret, space).then(r =>
-        r?.refused ? Promise.reject(Object.assign(new Error(`keeping epoch ${epoch}'s key: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : keysChanged(space)(r),
-      ),
-    // A GENERATION KEPT FOR READING only (the writing mark untouched), and THE ONE TO WRITE WITH (a clean tree's current
-    // one: `groups::Group::writable` — FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS").
-    epochHold: (epoch, secret, space = NONE) =>
-      hold(epoch, secret, space).then(r =>
-        r?.refused ? Promise.reject(Object.assign(new Error(`holding epoch ${epoch}'s key: refused (${typeof r.refused === "string" ? r.refused : JSON.stringify(r.refused)})`), { kind: "refused" })) : r,
-      ),
+    // A WORDS LOGIN's ESCROWS (G2c 3d — keys.js `enroll` opened each and held it with a page `EpochHold`): the channel's
+    // `g/<n>` rows (`[[n, hex]…]`) and the words' encryption seed handed to the identity, which opens and holds each.
+    accountEscrowsOpen: (enc, escrows) => changing("", call(() => core.frames_account_escrows_open(enc, JSON.stringify(escrows)), "opening the account's escrows")).then(r => r?.escrowsHeld ?? 0),
+    // THE ACCOUNT's CHANNEL AS A ROTATION MOVES IT (G2c 3d — members.js `cleanChannel` judged it from the page's tree):
+    // judged by the node — `{ rows, why }` (no rows while it may not move yet: its case).
+    accountChannelClean: (rows, seq, seed, log) => call(() => core.frames_account_channel_clean(JSON.stringify(rows), seq, seed, log, crypto.getRandomValues(new Uint8Array(32))), "the account's channel moved by the node").then(r => r?.channelCleaned ?? { rows: [], why: r?.refused ? JSON.stringify(r.refused) : "not answered" }),
     // THE NODE DECIDES (G2c, FOUNDATION "ONE PICTURE, ONE DECIDER"): `space`'s round (none: the account's tree) run in
     // this request; `write`: this device is about to write. What it said (`{ seq, placed, writing, why, wanted }`, as of
     // its last round), the reads it waits on answered first. The page decides nothing and never sets the mark.
-    decide: (space = NONE, { write = false } = {}) => decide(space, write),
+    decide: (space = NONE, { write = false, rotate = false } = {}) => decide(space, write ? "write" : rotate ? "rotate" : "look"),
     // THE GENERATION TO WRITE WITH, as the NODE marks it (G2c phase 3a): `Decide { why: write }` — its round makes the
     // tree clean, resolves concurrent heads and marks, in that request — then `marked(said)` asks whether the identity
     // holds a mark now (storage: its `sealNewest`; default: what the answer — given after the round — said); asked again
     // while none, within `wait` (`WAIT.answer`): never refused for a short picture alone. What the node said last.
     writing: (space = NONE, marked = d => d?.writing != null, wait) => writing(space, marked, wait),
-    // Whether this page's tree reached a generation of `space` (none: the account's) its node was not asked of since —
-    // its next write asks first (`writing`).
-    unasked: (space = NONE) => unasked.has(spaceOf(space)),
     // A table's key in an MLS epoch (-1: the newest this node holds).
     // (HELD here once asked, its "no key" too: `heldKey` — asked again only once its space's keys can have changed.)
     tableKeyAt: (table, epoch = -1, space = NONE) => heldKey(spaceOf(space), table, epoch, () => call(() => core.frames_table_key_at(table, epoch, space), `the key of “${table}”`)),
@@ -549,12 +532,12 @@ export async function start(ctx) {
     moveKeysFrom: async (prior, pin, { epochsOnly = false } = {}) => {
       const bytes = node.bytes;
       // One group into this build: every epoch's secret, then its state with the newest one.
-      // (Each HELD — for reading: an earlier build's newest may be a generation reached while its tree placed one the
-      // list puts out; the generation to WRITE with is marked by this build's own clean tree, at its next reconcile or
-      // write — FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS". The MLS state with its newest MLS epoch:
+      // (Each KEPT — held for reading, `EpochKeep`: an earlier build's newest may be a generation reached while its tree
+      // placed one the list puts out; the generation to WRITE with is marked by this build's NODE, at its next round —
+      // FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS". The MLS state with its newest MLS epoch:
       // generations, 2^24 and up, are not its.)
       const keepGroup = async (mls, epochs, space) => {
-        for (const [e, secret] of epochs) await hold(e, bytes(secret), space, "keeping an epoch's key");
+        for (const [e, secret] of epochs) await keep(e, bytes(secret), space);
         const newest = epochs.filter(([e]) => e < 2 ** 24).reduce((a, x) => (!a || x[0] > a[0] ? x : a), null);
         if (mls && newest && !epochsOnly) await changing(spaceOf(space), call(() => core.frames_mls_save(bytes(mls), newest[0], bytes(newest[1]), space), "keeping a group's keys"));
         // (Told AT ONCE, not when the walk that gathers them ends — 11-06, v458: keys gathered at 17:27, the page told

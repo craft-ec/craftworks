@@ -93,7 +93,7 @@ test("a write's Decide: the reads its node waits on answered, asked again, then 
   assert.equal(decides, 2, "asked again once it was said, then no more");
   assert.equal(checks, 1, "the mark asked after the round");
   assert.equal(marked, 7);
-  assert.ok(w.sent.filter(x => x.call === "frames_decide").every(x => x.args[2] === true && x.args[0] === space), "each a write's Decide for its space");
+  assert.ok(w.sent.filter(x => x.call === "frames_decide").every(x => x.args[2] === "write" && x.args[0] === space), "each a write's Decide for its space");
   assert.ok(!w.sent.some(x => x.call === "frames_epoch_write"), "no mark sent by the page");
   assert.equal(d.why, "");
 });

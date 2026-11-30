@@ -76,9 +76,12 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
     // step, the next wake-ups were skipped — the admitting round had spent the duty budget — and C's answer missed the
     // probe's 4 minutes). Every other pending ask stays the wake-up's history step's (11-26: one cap a wake-up).
     let mut io = Vec::new();
-    if governance(h, &r, now_ms).is_some() {
+    if let Some(gov) = governance(h, &r, now_ms) {
         let keys = learn_inbox_keys(h, &r.member, &r.space, &r.reading.inbox_keys);
         io.extend(crate::history_round::entered(h, &r.member, &r.space, &keys, now_ms));
+        // (A KEY A READ HERE FOUND MISSING whose ask waited on the owner's inbox key — `history_round::gaps`: asked by
+        // this round, with the keys its read learned. G2c 3c.)
+        io.extend(crate::history_round::gap_ask(h, &r.member, &r.space, &gov.roster, &m.owner, &keys, now_ms));
     }
     io.extend(keys_reconcile(h, c, r, m, now_ms));
     io
@@ -253,7 +256,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     let mut asked: Vec<Io> = Vec::new();
     if entered {
         let below = g.generations().into_iter().map(|(n, _)| n).max().map_or(0, |n| n + 1);
-        asked = crate::history_round::ask(h, &r.member, &r.space, below, &gov.roster, &m.owner, &r.reading.inbox_keys, now_ms);
+        asked = crate::history_round::ask(h, &r.member, &r.space, below, &gov.roster, &m.owner, &r.reading.inbox_keys, now_ms, "it entered by itself");
     }
     // (A page about to write asked: a key change alone is this node's — `decide::due`.)
     let writer = crate::upkeep::take_writer(h, &r.member, &r.space);

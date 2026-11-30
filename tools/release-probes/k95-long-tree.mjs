@@ -1,9 +1,11 @@
-// A LONG-LIVED ACCOUNT's TREE STILL SAVES (FOUNDATION "A SAVED TREE HOLDS WHAT NO FEED HOLDS", 11-26), on fx/fy: fx
-// registers, fy logs in by the words, both are placed in the account's tree; then fx changes its key
-// until the WHOLE tree (what builds before this one saved, `g2/`) is past the tail's 64 KiB one-row limit — where every
-// save was refused (k87-three on fy, a87 measured ~21 operations). Each key change is saved (a refused save fails it);
-// the held row (`g3/account/<member>`) stays small; a page opened afresh restores the tree from it and the feeds — placed,
-// every generation reached before — and the two devices still read each other's rows written after.
+// A LONG-LIVED ACCOUNT's TREE, KEPT BY ITS NODES (G2c 3d — FOUNDATION "ONE PICTURE, ONE DECIDER"), on fx/fy: fx
+// registers, fy logs in by the words, both are placed in the account's tree by their nodes; then fx ASKS its node for
+// key changes (`members.account().rotate()` → `Decide { why: rotate }`: the node makes each from a settled picture) until
+// the account's channel has rows well past one flush (a page writes nothing to it now: the NODE flushes its tree —
+// before 3d a page did, and a node's rows stopped at 32 pending); each change written (one more operation); a page
+// opened afresh is placed, every generation held before still held; the two devices still read each other's rows written
+// after; one more key change from the restored page is made. (Before 3d this probe drove the PAGE's own tree and its
+// saved row, `g3/`, past the tail's one-row limit — the page keeps no tree now.)
 //   node k95-long-tree.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
@@ -11,7 +13,6 @@ const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
 const PIN = { a: `${fresh}1`, b: `${fresh}2` };
-const ROW = 64 * 1024;
 const SITE = "EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ";
 const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}`;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
@@ -77,18 +78,15 @@ async function byWords(u, words, pin) {
 const step = async (what, p, ms = 180000) => { say("…", what); let t; try { return await Promise.race([p, new Promise((_, no) => (t = setTimeout(() => no(new Error(`STALLED at: ${what}`)), ms)))]); } finally { clearTimeout(t); } };
 const fails = [];
 const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, JSON.stringify(got)?.slice(0, 400)), ok || fails.push(what));
-// The account's tree as this page holds it: placed, members, generations, the saved sizes, the channel's operations, the
-// held and whole rows in the `beekem` table.
-const tree = (u, reconcile = true) => u.ev(async rec => {
+// The account's tree as its NODE says it (asked — the account's round run in the request): placed, members, the
+// generations the identity holds, and the channel's rows as the page reads them (operations, all rows).
+const tree = u => u.ev(async () => {
   const t = await (await app.require("members")).account();
-  // (Reconciled, or synced: either loads the tree — a page opened afresh restores it from the held row and the feeds.)
-  await (rec ? t.reconcile() : t.sync());
-  const st = await (await app.require("storage")).table("beekem");
-  await st.settled;
+  const said = await t.reconcile();
   const ch = await (await app.require("storage")).table((await app.require("space")).tables.channel);
-  const rows = st.rows().filter(r => r.value && /^g[23]\/account\//.test(r.key)).map(r => [r.key.slice(0, 20), r.value.length]);
-  return { placed: t.placed(), members: t.members().length, gens: t.generationNumbers(), sizes: t.savedSizes(), ops: ch.rows().filter(r => r.key.startsWith("o/") && r.value).length, rows };
-}, reconcile);
+  await ch.settled;
+  return { placed: t.placed(), members: t.members().length, gens: t.generationNumbers(), why: String(said?.why ?? "").slice(0, 160), ops: ch.rows().filter(r => r.key.startsWith("o/") && r.value).length, rows: ch.rows().filter(r => r.value).length };
+});
 const pinOf = (u, key, ms) => u.ev(async ([key, ms]) => {
   for (const end = Date.now() + ms; ; ) {
     const v = await (await app.require("storage")).table("pins").then(t => t.rows().find(r => r.key === key)?.value ?? null, e => "ERR " + e.message);
@@ -117,44 +115,52 @@ for (let i = 0; i < 12 && !(f2?.placed && a2?.members === 2); i++) {
 }
 check("both devices placed", a2?.members === 2 && !!f2?.placed, { a2, f2 });
 
-// FX CHANGES THE KEY until the whole tree is past the one-row limit (at most 120 changes): each change SAVED — a refused
-// save rejects it. fy follows (a sync every few). (One device changes it: two changing it at once, as fast as a page
-// can, leave concurrent heads — another path, not the saved form's; a first run did that, and fy took ~4 min to get
-// fx's concurrent generation.)
-let n = 0, last = null, refused = null;
-for (; n < 120; n++) {
-  const u = A;
+// FX ASKS ITS NODE FOR KEY CHANGES until the account's channel holds well past one flush of rows (at most 60 asks; each
+// change adds an operation and its generation's escrow): each one MADE — its operation in the channel within 3 minutes.
+// fy's node follows. (One device changes it: two at once leave concurrent heads — the heads' rule, not this probe's.)
+const ROWS = 48;
+let n = 0, last = await tree(A), refused = null;
+for (; n < 60 && last.rows < ROWS; n++) {
   if (n % 6 === 5) await F.ev(async () => (await (await app.require("members")).account()).sync()).catch(() => null);
-  const r = await step(`key change ${n + 1} on ${u.port}`, u.ev(async () => { try { await (await (await app.require("members")).account()).rotate(); return null; } catch (e) { return String(e.message ?? e); } }), 180000).catch(e => e.message);
-  if (r) { refused = { at: n + 1, on: u.port, why: r.slice(0, 300) }; break; }
-  if (n % 6 === 5 || n >= 30) {
-    last = await tree(u, false);
-    say(`after ${n + 1} changes on ${u.port}:`, JSON.stringify(last.sizes), "ops", last.ops);
-    if (last.sizes.whole > ROW + 8192) { n += 1; break; }
+  const before = last.ops;
+  const r = await step(`key change ${n + 1} asked of fx's node`, A.ev(async () => { try { await (await (await app.require("members")).account()).rotate(); return null; } catch (e) { return String(e.message ?? e); } }), 180000).catch(e => e.message);
+  if (r) { refused = { at: n + 1, why: r.slice(0, 300) }; break; }
+  for (let i = 0; i < 36; i++) {
+    last = await tree(A);
+    if (last.ops > before) break;
+    await A.p.waitForTimeout(5000);
   }
+  if (last.ops <= before) { refused = { at: n + 1, why: `no new operation in 3 min: ${last.why}` }; break; }
+  if (n % 6 === 5) say(`after ${n + 1} changes:`, JSON.stringify({ ...last, gens: last.gens.length }));
 }
-check("every key change saved (none refused)", !refused, refused);
+check("every key change asked was made by fx's node", !refused, refused);
 const fa = await step("fx after", tree(A), 300000);
 const ff = await step("fy after", tree(F), 300000);
 say("fx:", JSON.stringify({ ...fa, gens: fa.gens.length }), "fy:", JSON.stringify({ ...ff, gens: ff.gens.length }));
-check(`the whole tree is past the one-row limit (the form before would be refused) after ${n} changes`, fa.sizes.whole > ROW && ff.sizes.whole > ROW, { fx: fa.sizes, fy: ff.sizes, ops: fa.ops });
-check("the held row is written and small, on both", [fa, ff].every(x => x.sizes.held && x.sizes.held < 16 * 1024 && x.rows.some(([k, len]) => k.startsWith("g3/account/") && len === x.sizes.held)), { fx: fa.rows, fy: ff.rows });
-check("both still placed, two members", fa.placed && ff.placed && fa.members === 2 && ff.members === 2, null);
+check(`the account's channel past ${ROWS} rows — flushed by the node (pages write none) — after ${n} changes`, fa.rows >= ROWS, { rows: fa.rows, ops: fa.ops });
+check("both still placed, two members", fa.placed && ff.placed && fa.members === 2 && ff.members === 2, { fa, ff });
 
-// A PAGE OPENED AFRESH on fx: the tree restored from the held row and the feeds.
+// A PAGE OPENED AFRESH on fx: placed, as its node says, every generation held before still held.
 const gensBefore = fa.gens;
 await A.ctx.close();
 const A2 = await open(17691);
-const r1 = await step("fx afresh: the account's tree restored", tree(A2, false), 300000).catch(e => ({ ERR: e.message }));
+const r1 = await step("fx afresh: the account's tree as its node says", tree(A2), 300000).catch(e => ({ ERR: e.message }));
 say("fx afresh:", JSON.stringify({ ...r1, gens: r1.gens?.length }));
-check("restored afresh: placed, every generation reached before", r1.placed && gensBefore.every(g => r1.gens.includes(g)), { before: gensBefore.length, after: r1.gens?.length, missing: gensBefore.filter(g => !r1.gens?.includes(g)).slice(0, 5) });
+check("afresh: placed, every generation held before", r1.placed && gensBefore.every(g => r1.gens.includes(g)), { before: gensBefore.length, after: r1.gens?.length, missing: gensBefore.filter(g => !r1.gens?.includes(g)).slice(0, 5) });
 // …and keys still work both ways.
 await step("fx writes", A2.ev(async () => (await (await app.require("storage")).table("pins")).put("k95a", "from fx, after a long life")));
 await step("fy writes", F.ev(async () => (await (await app.require("storage")).table("pins")).put("k95f", "from fy, after a long life")));
 check("fy reads fx's row written after", (await pinOf(F, "k95a", 240000)) === "from fx, after a long life", null);
 check("fx (afresh) reads fy's row written after", (await pinOf(A2, "k95f", 240000)) === "from fy, after a long life", null);
-// One more key change from the restored page: saved.
-const r2 = await step("fx afresh changes the key", A2.ev(async () => { try { await (await (await app.require("members")).account()).rotate(); return (await (await app.require("members")).account()).savedSizes(); } catch (e) { return { ERR: String(e.message ?? e) }; } }), 180000).catch(e => ({ ERR: e.message }));
-check("a key change from the restored page is saved", !r2.ERR && r2.held < 16 * 1024, r2);
+// One more key change asked from the restored page: made.
+const opsBefore = (await tree(A2)).ops;
+await step("fx afresh asks a key change", A2.ev(async () => { try { await (await (await app.require("members")).account()).rotate(); return null; } catch (e) { return String(e.message ?? e); } }), 180000).catch(e => e.message);
+let r2 = null;
+for (let i = 0; i < 36; i++) {
+  r2 = await tree(A2);
+  if (r2.ops > opsBefore) break;
+  await A2.p.waitForTimeout(5000);
+}
+check("a key change asked from the restored page is made", r2.ops > opsBefore, { before: opsBefore, after: r2.ops, why: r2.why });
 say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");
 await b.close();

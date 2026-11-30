@@ -282,6 +282,9 @@ pub const NEW_CONTRACTS_REACH_THE_NETWORK: bool = true;
 thread_local! {
     /// A test's network that does take them (the paths that create, exercised).
     pub static CREATES: std::cell::Cell<bool> = const { std::cell::Cell::new(NEW_CONTRACTS_REACH_THE_NETWORK) };
+    /// THE NEGATIVE CONTROL (G2c 3c, live k90-kick-closed run5): the writers bag's named accounts judged against THIS
+    /// round's replay of the list, as before — two self-joiners read in turn, never together.
+    pub(crate) static NAMED_BY_REPLAY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 pub fn creates() -> bool {
     #[cfg(test)]
@@ -377,6 +380,21 @@ pub(crate) fn take_writer<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32
 fn set_writer<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
     h.set_secret(&[WRITER, &member[..], &space[..]].concat(), &[1]);
 }
+/// A KEY CHANGE OF THIS DEVICE's OWN LEAF ASKED BY ITS PAGE (`Decide { why: DECIDE_ROTATE }`, the account's tree only —
+/// G2c 3d: the page's `account().rotate()` made it in the page's own tree): kept until the account's round makes it from
+/// a whole, settled picture (`account_round`, `decide::account_rotate`), taken there.
+const ROTATE: &[u8] = b"identity_upkeep/rotate/";
+pub(crate) fn take_rotate<H: Host>(h: &mut H, member: &[u8; 32]) -> bool {
+    let key = [ROTATE, &member[..]].concat();
+    let asked = h.get_secret(&key).is_some_and(|b| b == [1]);
+    if asked {
+        h.set_secret(&key, &[]);
+    }
+    asked
+}
+pub(crate) fn rotate_asked<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    h.get_secret(&[ROTATE, &member[..]].concat()).is_some_and(|b| b == [1])
+}
 
 /// A PAGE ASKED THE NODE TO DECIDE (`Request::Decide`, G2c — run inside the page's request, `node::page_asked`): THAT
 /// space's round now (R1: another member's round set aside, never its own — a round of its own running goes on, the
@@ -386,6 +404,9 @@ pub fn decide_now<H: Host>(h: &mut H, member: [u8; 32], space: Option<[u8; 32]>,
     let Some(sp) = space else {
         if why == identity::DECIDE_WRITE {
             set_writer(h, &member, &[0; 32]);
+        }
+        if why == identity::DECIDE_ROTATE {
+            h.set_secret(&[ROTATE, &member[..]].concat(), &[1]);
         }
         return crate::account_round::asked(h, member);
     };
@@ -421,7 +442,15 @@ pub(crate) fn governance<H: Host>(h: &mut H, r: &Round, now_ms: u64) -> Option<c
     let gov = crate::rekey::governance(&r.reading, &r.reading.writer_dids, &m.owner, now_ms);
     // (The bag's named accounts the list does not hold yet: the next round reads them — see `readers`.)
     if !r.reading.bag_dids.is_empty() {
-        let named: Vec<&String> = r.reading.bag_dids.iter().filter(|d| !gov.roster.contains(*d)).collect();
+        // (NAMED AGAINST THE LIST AS LAST READ WHOLE — `roster_kept` — never this round's replay, which is short of
+        // every account it did not read: G2c 3c, live k90-kick-closed run5 on fz — B and C joined by a code within
+        // 5 s; a round reading [A, B] listed B and named only C, the next read [A, C] and named only B, 89 rounds
+        // short in turn for 8 minutes, no round ever reading both: A's tree placed A alone while B's and C's placed
+        // all three. Against the kept list, every account the bag names that no whole read listed is read together.)
+        let kept = roster_kept(h, &r.member, &r.space);
+        #[cfg(test)]
+        let kept = if NAMED_BY_REPLAY.with(|f| f.get()) { gov.roster.iter().cloned().collect() } else { kept };
+        let named: Vec<&String> = r.reading.bag_dids.iter().filter(|d| !kept.contains(*d)).collect();
         // AN ACCOUNT NAMED FOR THE FIRST TIME — not read by this round (its readers came from the last): the space
         // MARKED, so the next pass reads it (R7: what the next round reads changed — its input). Before, nothing did:
         // its own feeds are no input of a round that never read them, and its history asks begin a round only the
@@ -527,6 +556,10 @@ const CARDS_AT: &[u8] = b"identity_upkeep/cards-at/";
 const BAG_NAMED: &[u8] = b"identity_upkeep/bag-named/";
 /// A space whose round named an account it did not read: its round again as this one ends (`next_space`).
 const AGAIN: &[u8] = b"identity_upkeep/again/";
+#[cfg(test)]
+pub(crate) fn bag_named_for_tests<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], named: &[String]) {
+    let _ = h.set_secret(&[BAG_NAMED, &member[..], &space[..]].concat(), &serde_json::to_vec(named).unwrap_or_default());
+}
 pub(crate) fn bag_named<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
     h.get_secret(&[BAG_NAMED, &member[..], &space[..]].concat()).and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default()
 }

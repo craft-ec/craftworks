@@ -147,6 +147,10 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
 /// A history answer in this account's inbox, kept: its space's epochs not held here yet, held for reading — for a space
 /// this account is in (its mandate) — once each answer (`history-kept:<space>|<from>|<at>`, the page's key).
 fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
+    #[cfg(test)]
+    if NO_KEEP.with(|f| f.get()) {
+        return;
+    }
     let (Some(sp), Some(epochs)) = (v["space"].as_str().and_then(identity::unhex32), v["epochs"].as_array()) else {
         identity::upkeep_trace(h, &["history answer: no space or epochs in it".to_string()]);
         return;
@@ -202,8 +206,10 @@ fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
 /// or whose key is not read yet, left pending (the keys round's read widens both).
 /// At most `ANSWERS_A_WAKEUP` answers in all; the rest carried, pending, oldest first at the next.
 pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
-    // (THIS NODE's OWN ASKS not answered: asked again — `reasks`.)
-    let re = reasks(h, now_ms);
+    // (THIS NODE's OWN ASKS not answered: asked again — `reasks`; and a space's epoch a page's read found no key for,
+    // asked — `gaps`.)
+    let mut re = reasks(h, now_ms);
+    re.extend(gaps(h, now_ms));
     let mut io = Vec::new();
     for m in identity::upkeep_members(h) {
         let mut spaces: Vec<String> = Vec::new();
@@ -283,6 +289,10 @@ pub(crate) fn take_entered<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32]) -
 /// bound too) — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
 /// yet, left pending (judged again each round). At most `limit` answers; past it, left pending — carried, in order.
 pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &crate::picture::Roster, inbox_keys: &[(String, [u8; 32])], now_ms: u64, limit: usize) -> Vec<Io> {
+    #[cfg(test)]
+    if NO_ANSWER.with(|f| f.get()) {
+        return Vec::new();
+    }
     let sp = identity::hex(space);
     let p = pending(h, member);
     if !p.iter().any(|(s, ..)| *s == sp) {
@@ -383,7 +393,7 @@ pub const ASKED_AT_MOST: usize = 12;
 /// page's `conversation` does; asked again at `REASK_AT` while no answer is kept here, a higher bound replacing it. A
 /// bound at or below one asked already is covered by it. What goes out.
 #[allow(clippy::too_many_arguments)]
-pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roster: &std::collections::BTreeSet<String>, owner: &str, inbox_keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roster: &std::collections::BTreeSet<String>, owner: &str, inbox_keys: &[(String, [u8; 32])], now_ms: u64, why: &str) -> Vec<Io> {
     #[cfg(test)]
     if NO_ASK.with(|f| f.get()) {
         return Vec::new();
@@ -405,8 +415,76 @@ pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roste
     }
     let w = identity::upkeep_wakeups(h);
     h.set_secret(&asking_key(m, space), &bincode::serialize(&(below, w, 0u32, to.clone())).expect("an ask encodes"));
-    identity::upkeep_trace(h, &[format!("history [{}]: asked of {} (bound {below}) — it entered by itself", &identity::hex(space)[..12], to.len())]);
+    identity::upkeep_trace(h, &[format!("history [{}]: asked of {} (bound {below}) — {why}", &identity::hex(space)[..12], to.len())]);
     sealed_asks(h, &me, space, below, &to, now_ms)
+}
+
+/// A SPACE's EPOCH A PAGE's READ FOUND NO KEY FOR (`identity::KEY_MISSING`, noted by `Request::TableKeyAt` — G2c 3c:
+/// conversation.js's history-gap listener asked the members itself, re-asked on its own clock and kept the answer with
+/// a page `EpochHold`, which cleared the node's mark — live k90-kick-closed run5): THE NODE ASKS, as `ask` does for an
+/// entry — its own account first, the owner, the list as last read whole, each whose inbox key it read — for every
+/// epoch below the one missing and past the newest it holds; re-asked at `REASK_AT`; the answer kept by `kept_history`.
+/// Taken once asked (a later read missing a key notes it again); one held by now, or of a space not in the mandate:
+/// dropped. What goes out.
+pub fn gaps<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
+    #[cfg(test)]
+    if NO_GAP_ASK.with(|f| f.get()) {
+        return Vec::new();
+    }
+    let mut io = Vec::new();
+    for m in identity::upkeep_members(h) {
+        let missing = identity::upkeep_key_missing(h, &m);
+        if missing.is_empty() {
+            continue;
+        }
+        let spaces = identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default();
+        let me = identity::upkeep_account(h, &m).map(|(d, _)| craftworks_account::did(&d)).unwrap_or_default();
+        let mut left = Vec::new();
+        for (space, e) in &missing {
+            let Some(sp) = spaces.iter().find(|s| s.space == *space) else { continue };
+            if identity::epoch_secret(h, &m, *space, *e).is_some() {
+                continue;
+            }
+            // (THE OWNER's INBOX KEY NOT READ HERE YET — a newcomer's rounds short, the owner's card never kept: its
+            // ask would reach its own account alone, live k68-erase on 2373, C's asks never in A's inbox. The SPACE's
+            // ROUND asks it instead, with the inbox keys its read learns — `gap_ask`; the space marked for it.)
+            let keys = crate::picture::inbox_keys_kept(h, &m, space);
+            if sp.owner != me && !keys.iter().any(|(d, _)| *d == sp.owner) {
+                crate::upkeep::mark(h, vec![(m, *space)]);
+                left.push((*space, *e));
+                continue;
+            }
+            let roster: std::collections::BTreeSet<String> = crate::picture::roster(h, &m, space).dids().iter().cloned().collect();
+            io.extend(ask_for(h, &m, space, *e, &roster, &sp.owner, &keys, now_ms));
+        }
+        if left != missing {
+            identity::upkeep_set_key_missing(h, &m, &left);
+        }
+    }
+    io
+}
+/// The ask for a key missing (`gaps`): every epoch below it and past the newest held.
+#[allow(clippy::too_many_arguments)]
+fn ask_for<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], e: u64, roster: &std::collections::BTreeSet<String>, owner: &str, keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+    let newest = identity::epochs_below(h, m, *space, u64::MAX).last().map_or(0, |(n, _)| n + 1);
+    ask(h, m, space, (e + 1).max(newest), roster, owner, keys, now_ms, "a read here found no key for its epoch")
+}
+/// A KEY MISSING ASKED BY THE SPACE's ROUND (`gaps` marked it: the owner's inbox key was not kept): with the list as this
+/// round read it and the inbox keys its read learned (the owner's card among them — `account::reading_dids`), the record
+/// for this space taken.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn gap_ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], roster: &std::collections::BTreeSet<String>, owner: &str, keys: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+    #[cfg(test)]
+    if NO_GAP_ASK.with(|f| f.get()) {
+        return Vec::new();
+    }
+    let missing = identity::upkeep_key_missing(h, m);
+    let Some((_, e)) = missing.iter().find(|(s, _)| s == space).copied() else { return Vec::new() };
+    identity::upkeep_set_key_missing(h, m, &missing.into_iter().filter(|(s, _)| s != space).collect::<Vec<_>>());
+    if identity::epoch_secret(h, m, *space, e).is_some() {
+        return Vec::new();
+    }
+    ask_for(h, m, space, e, roster, owner, keys, now_ms)
 }
 /// Each ask sealed and dropped (`index.send`'s one write, page and node: a PUT of the bag's item).
 fn sealed_asks<H: Host>(h: &mut H, me: &str, space: &[u8; 32], below: u64, to: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
@@ -423,6 +501,10 @@ fn sealed_asks<H: Host>(h: &mut H, me: &str, space: &[u8; 32], below: u64, to: &
 /// This node's unanswered asks whose re-ask is due, asked again (each once at each of `REASK_AT`; past the last, given
 /// up — a later gap or entry asks anew).
 fn reasks<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
+    #[cfg(test)]
+    if NO_REASK.with(|f| f.get()) {
+        return Vec::new();
+    }
     let mut io = Vec::new();
     let w = identity::upkeep_wakeups(h);
     for m in identity::upkeep_members(h) {
@@ -448,4 +530,11 @@ fn reasks<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
 thread_local! {
     /// THE NEGATIVE CONTROL (`sim_tests`): a node that enters by itself asks nothing — the rule before phase 2.
     pub(crate) static NO_ASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// G2c 3c's controls — each the node as it was while only a page did it: a key missing on a read asks nothing
+    /// (`NO_GAP_ASK`); an ask not answered is never asked again (`NO_REASK`); a member's ask is never answered
+    /// (`NO_ANSWER`); a history answer is never kept (`NO_KEEP`).
+    pub(crate) static NO_GAP_ASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static NO_REASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static NO_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static NO_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

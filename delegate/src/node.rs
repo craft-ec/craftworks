@@ -229,7 +229,10 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
     let mut decided = None;
     if let Some((member, space, why)) = identity::upkeep_take_decide(c) {
         let now = clock_now(c);
-        let io = crate::upkeep::decide_now(c, member, space, why, now);
+        let mut io = crate::upkeep::decide_now(c, member, space, why, now);
+        // (A key a read of this page found missing — its history — asked in the same request, not a wake-up later: the
+        // page's history-gap listener did it at once, G2c 3c.)
+        io.extend(crate::history_round::gaps(c, now));
         out.extend(pump(c, io));
         decided = Some((member, space));
     }

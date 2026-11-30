@@ -56,6 +56,14 @@ export async function start(ctx) {
     const t = await table(sp);
     const had = parseSalt(t.rows().find(r => r.key === "salt")?.value);
     if (had) return had;
+    // MADE ONLY FROM A TABLE READ WHOLE (live k90-kick-closed on 2373): newcomer C's page asked for the salt while the
+    // owner's feed of `files` was sealed with an epoch C did not hold yet — no salt row seen — and made a second one
+    // (n 0, its own secret) in its own feed; the owner's node's new salt after the kick (n 1) then merged under it, and C
+    // read n 0 for good. A table not read whole (`decided`: unreadable, unknown) makes none: asked again later.
+    const st = await t.decided?.();
+    if (st && st.s !== "present" && st.s !== "absent") throw new Error(`no salt made: the space's files table did not read whole yet (${st.why ?? st.s})`);
+    const seen = parseSalt(t.rows().find(r => r.key === "salt")?.value);
+    if (seen) return seen;
     const k = sp?.id ?? "";
     if (!making.has(k))
       making.set(

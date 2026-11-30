@@ -89,7 +89,7 @@ pub(crate) fn signed_with<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::O
 /// tree's Sealed contracts at the addresses its key gives, a PUBLIC tree's Block contracts by their ids — with the
 /// contract each lands in (what the write waits on). (G2c phase 2: only the sealed placing was here — the node's own
 /// `pub-keyops`, due a flush, refused every write "a space table's tree is sealed".)
-fn block_puts(c: &Codes, f: &data::Flush) -> Result<(Vec<Io>, Vec<[u8; 32]>), String> {
+pub(crate) fn block_puts(c: &Codes, f: &data::Flush) -> Result<(Vec<Io>, Vec<[u8; 32]>), String> {
     let placed = f.placed()?;
     #[cfg(test)]
     if NO_PUBLIC_FLUSH.with(|x| x.get()) && placed.iter().any(|(sealed, ..)| !sealed) {

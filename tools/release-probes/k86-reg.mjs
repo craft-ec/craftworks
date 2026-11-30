@@ -71,10 +71,17 @@ say("registered", did?.slice(0, 24));
 const r1 = await bounded("account tree reconcile", A.ev(async () => {
   const m = await app.require("members");
   const t = await m.account();
-  const said = await t.reconcile();
+  let said = await t.reconcile();
+  // (The tree is the NODE's — G2c 3d: its rows reach this page's copy of the channel as the node writes them; read
+  // again a while until they are there.)
   const ch = await (await app.require("storage")).table((await app.require("space")).tables.channel);
+  for (let i = 0; i < 30 && !(t.placed() && ["o/", "d/", "g/"].every(p => ch.rows().some(r => r.key.startsWith(p) && r.value))); i++) {
+    await new Promise(r => setTimeout(r, 4000));
+    await ch.reread?.();
+    said = await t.reconcile();
+  }
   const rows = ch.rows().map(r => r.key.slice(0, 2));
-  return { said: JSON.stringify(said).slice(0, 300), placed: t.placed(), gens: t.generationNumbers(), o: rows.filter(k => k === "o/").length, d: rows.filter(k => k === "d/").length, g: rows.filter(k => k === "g/").length };
+  return { placed: t.placed(), gens: t.generationNumbers(), o: rows.filter(k => k === "o/").length, d: rows.filter(k => k === "d/").length, g: rows.filter(k => k === "g/").length, why: String(said?.why ?? "").slice(0, 200) };
 }), 300000).catch(e => ({ ERR: e.message }));
 const k6 = await bounded("6a facts", A.ev(async () => {
   const keys = await app.require("keys");

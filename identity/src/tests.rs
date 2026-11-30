@@ -763,29 +763,51 @@ fn a_mandate_older_than_upkeep_s_own_group_is_not_taken() {
     assert!(groups.is_empty());
 }
 
-/// A PAGE's TREE REACHING A GENERATION DEEPER THAN THE MARK (G2c 3a, live k85-two 11-29: its own key change — a
-/// removal) CLEARS the mark: nothing is written with the generation from before until the node marks again. CONTROL: one
-/// of the same depth, or shallower (history), leaves it; the node's own `hold_epoch` leaves it (its round marks after).
+/// A PAGE HOLDS NO GENERATION (G2c 3c/3d): its `EpochHold` — of a space or the account, deeper than the mark, the same
+/// depth, shallower — is REFUSED (`NodeOnly`): nothing held, and the MARK NEVER MOVES BY IT. Before, a page's hold deeper
+/// than the mark cleared it (3a's rule for the page's own key change) — and the last page path that held, conversation.js
+/// `keepHistory`, cleared the node's mark for epochs the node held already (live k90-kick-closed run5, 11-30: "mark
+/// cleared by a page's deeper generation 55634267"). CONTROL: the node's own `hold_epoch` holds, `write_epoch` marks.
 #[test]
-fn a_page_holding_a_deeper_generation_clears_the_mark() {
+fn a_page_holds_no_generation_and_never_moves_the_mark() {
     let mut m = provisioned(APP);
     let me = public(ALICE);
     let gen = |depth: u64, low: u64| depth << 24 | low;
     for space in [None, Some([0x5D; 32])] {
         let latest = |m: &Map| latest_in(m, &me, &space);
         let hold = |m: &mut Map, e: u64| serve(m, Request::EpochHold { space, epoch: e, secret: [e as u8; 32] }, APP);
-        assert_eq!(hold(&mut m, gen(4, 7)), Answer::MlsSaved);
-        assert!(write_epoch(&mut m, &me, space, Some(gen(4, 7))));
-        assert_eq!(hold(&mut m, gen(4, 9)), Answer::MlsSaved, "same depth (a fork's other head)");
-        assert_eq!(hold(&mut m, gen(2, 1)), Answer::MlsSaved, "shallower (history)");
-        assert_eq!(latest(&m), Some(gen(4, 7)), "control: the mark stands");
-        assert!(hold_epoch(&mut m, &me, space, gen(5, 3), &[1; 32]), "the node's own hold");
-        assert_eq!(latest(&m), Some(gen(4, 7)), "control: the node's hold leaves it (its round marks)");
-        assert_eq!(hold(&mut m, gen(6, 2)), Answer::MlsSaved);
-        assert_eq!(latest(&m), None, "a page's deeper generation: the mark cleared");
-        assert!(write_epoch(&mut m, &me, space, Some(gen(6, 2))), "the node marks it");
-        assert_eq!(latest(&m), Some(gen(6, 2)));
+        assert!(hold_epoch(&mut m, &me, space, gen(4, 7), &[7; 32]), "control: the node's own hold");
+        assert!(write_epoch(&mut m, &me, space, Some(gen(4, 7))), "control: the node marks");
+        for e in [gen(6, 2), gen(4, 9), gen(2, 1)] {
+            assert_eq!(hold(&mut m, e), Answer::Refused(Why::NodeOnly), "a page's hold of {e}: refused");
+            assert!(secret_in(&m, &me, &space, e).is_none(), "…nothing held");
+            assert_eq!(latest(&m), Some(gen(4, 7)), "…the mark stands");
+        }
     }
+}
+
+/// A WORDS LOGIN's ESCROWS ARE OPENED BY THE IDENTITY (G2c 3d — keys.js `enroll` opened each `g/<n>` itself and held it
+/// with a page `EpochHold`): `AccountEscrowsOpen` holds every account generation whose escrow opens with the words'
+/// encryption seed — the mark untouched, a generation held already never replaced, an MLS epoch number (below the first
+/// generation) not taken. CONTROLS: another seed opens nothing; a site not the home is refused.
+#[test]
+fn a_words_login_s_escrows_are_opened_and_held_by_the_identity() {
+    let mut m = provisioned(APP);
+    let me = public(ALICE);
+    let enc = [0xE1; 32];
+    let public = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(enc)).to_bytes();
+    let g = |n: u64| FIRST_GENERATION + n;
+    let blob = |s: [u8; 32], eph: u8| seal_to(&public, &s, [eph; 32]);
+    assert!(hold_epoch(&mut m, &me, None, g(1), &[0x11; 32]));
+    let escrows = vec![(g(1), blob([0x99; 32], 1)), (g(2), blob([0x22; 32], 2)), (g(3), blob([0x33; 32], 3)), (5, blob([0x55; 32], 5))];
+    assert_eq!(serve(&mut m, Request::AccountEscrowsOpen { enc: [0xE2; 32], escrows: escrows.clone() }, APP), Answer::EscrowsHeld { n: 0 }, "control: another seed opens nothing");
+    assert_eq!(serve(&mut m, Request::AccountEscrowsOpen { enc, escrows: escrows.clone() }, OTHER), Answer::Refused(Why::NoSession), "control: not the home site (no session there)");
+    assert_eq!(serve(&mut m, Request::AccountEscrowsOpen { enc, escrows }, APP), Answer::EscrowsHeld { n: 2 });
+    assert_eq!(account_epoch_secret(&m, &me, g(2)), Some([0x22; 32]));
+    assert_eq!(account_epoch_secret(&m, &me, g(3)), Some([0x33; 32]));
+    assert_eq!(account_epoch_secret(&m, &me, g(1)), Some([0x11; 32]), "held already: never replaced");
+    assert_eq!(account_epoch_secret(&m, &me, 5), None, "an MLS epoch's number: not a generation");
+    assert_eq!(latest_in(&m, &me, &None), None, "the mark untouched");
 }
 
 /// A `Decide` FOR A SPACE THE NODE IS NOT HANDED (G2c 3a: a space made a moment ago, its first write asking) is answered
@@ -1163,11 +1185,11 @@ fn a_generation_held_for_reading_is_never_written_with() {
     assert_eq!(latest(&m), None, "kept: the writing mark untouched");
     assert!(write_epoch(&mut m, &me, None, Some(5)));
     assert_eq!(latest(&m), Some(5), "control: named — written with");
-    assert_eq!(serve(&mut m, Request::EpochHold { space: None, epoch: 9, secret: [9; 32] }, APP), Answer::MlsSaved);
+    assert!(hold_epoch(&mut m, &me, None, 9, &[9; 32]));
     assert_eq!(latest(&m), Some(5), "held for reading: the mark untouched");
     assert_eq!(account_epoch_secret(&m, &me, 9), Some([9; 32]), "…and it reads");
     assert!(!write_epoch(&mut m, &me, None, Some(7)), "not held: refused");
-    assert_eq!(serve(&mut m, Request::EpochHold { space: None, epoch: 7, secret: [7; 32] }, APP), Answer::MlsSaved);
+    assert!(hold_epoch(&mut m, &me, None, 7, &[7; 32]));
     assert!(write_epoch(&mut m, &me, None, Some(7)));
     assert_eq!(latest(&m), Some(7), "written with: 7, below the 9 held");
     // CLEARED (the tree not clean): no generation to write with; read still.
@@ -1186,8 +1208,8 @@ fn a_page_never_sets_the_writing_mark() {
     let sp = Some([0x51; 32]);
     for space in [None, sp] {
         let latest = |m: &Map| latest_in(m, &me, &space);
-        assert_eq!(serve(&mut m, Request::EpochHold { space, epoch: 3, secret: [3; 32] }, APP), Answer::MlsSaved);
-        assert_eq!(serve(&mut m, Request::EpochHold { space, epoch: 4, secret: [4; 32] }, APP), Answer::MlsSaved);
+        assert!(hold_epoch(&mut m, &me, space, 3, &[3; 32]));
+        assert!(hold_epoch(&mut m, &me, space, 4, &[4; 32]));
         assert_eq!(serve(&mut m, Request::EpochWrite { space, epoch: Some(3) }, APP), Answer::Refused(Why::NodeOnly), "a page names a held one: refused");
         assert_eq!(latest(&m), None, "...the mark untouched");
         // CONTROL: the node's mark is taken.
@@ -1432,4 +1454,28 @@ fn a_device_keeps_its_own_credential_and_only_its_own() {
     assert_eq!(serve(&mut m, Request::DeviceCredKeep { cred: forged }, APP), Answer::Refused(Why::NotThisKey), "control: a signature that does not hold");
     assert!(matches!(serve(&mut m, Request::DeviceCred, OTHER), Answer::Refused(_)), "control: another site reads nothing");
     assert_eq!(serve(&mut m, Request::DeviceCred, APP), Answer::DeviceCred { cred: Some(again) });
+}
+
+/// A READ MISSING A SPACE's EPOCH KEY IS NOTED FOR THE NODE (G2c 3c — the page's history-gap listener asked the members
+/// itself): `TableKeyAt` of a space's epoch not held answers `NoEpoch` and notes `(space, epoch)` — the highest per space,
+/// written only when it moves — for the node's history step. CONTROLS: an epoch held, the newest asked (`None`), the
+/// account's own table: nothing noted.
+#[test]
+fn a_read_missing_a_space_key_notes_it_for_the_node() {
+    let mut m = provisioned(APP);
+    let me = public(ALICE);
+    let sp = [0x5E; 32];
+    assert!(hold_epoch(&mut m, &me, Some(sp), 3, &[3; 32]));
+    assert!(write_epoch(&mut m, &me, Some(sp), Some(3)));
+    let at = |m: &mut Map, epoch: Option<u64>, space: Option<[u8; 32]>| serve(m, Request::TableKeyAt { table: "notes".into(), epoch, space }, APP);
+    assert!(matches!(at(&mut m, Some(3), Some(sp)), Answer::TableKeyAt { .. }), "control: held");
+    assert!(matches!(at(&mut m, None, Some(sp)), Answer::TableKeyAt { .. }), "control: the mark (None)");
+    assert_eq!(at(&mut m, Some(9), None), Answer::Refused(Why::NoEpoch), "control: the account's");
+    assert!(upkeep_key_missing(&m, &me).is_empty(), "controls: nothing noted");
+    assert_eq!(at(&mut m, Some(5), Some(sp)), Answer::Refused(Why::NoEpoch));
+    assert_eq!(upkeep_key_missing(&m, &me), vec![(sp, 5)], "a space's epoch not held: noted");
+    at(&mut m, Some(4), Some(sp));
+    assert_eq!(upkeep_key_missing(&m, &me), vec![(sp, 5)], "a lower one: covered");
+    at(&mut m, Some(8), Some(sp));
+    assert_eq!(upkeep_key_missing(&m, &me), vec![(sp, 8)], "a higher one: the bound moves");
 }

@@ -273,81 +273,12 @@ export async function start(ctx) {
   }
   // A member's devices NOW (not departed), from the one map.
   const devicesNow = (w, did) => [...w.byNode].filter(([, x]) => x.did === did && !x.caps).map(([n]) => n);
-  // A space's HISTORY handed over (an answer to a history ask): each earlier epoch's secret kept.
-  async function keepHistory(sp, history) {
-    if (!Array.isArray(history) || !history.length) return 0;
-    const identity = (await ctx.require("auth")).identity;
-    let n = 0;
-    for (const [e, s] of history) if (typeof e === "number" && typeof s === "string") await ctx.background("conversation: identity.epochHold", identity.epochHold(e, bytesOf(s), sp.idBytes).then(() => (n += 1)));
-    if (n) {
-      (await ctx.require("lifecycle")).transition("group", sp.id, "history-received", { space: sp.id, epochs: n, from: history.length ? `${history[0][0]}..${history.at(-1)[0]}` : null });
-      ctx.log("conversation", { what: `${sp.name ?? "a space"}: ${n} earlier epoch(s) of its history handed over` });
-      dispatchEvent(new CustomEvent("craftworks:keys"));
-    }
-    return n;
-  }
-  // A HISTORY GAP here (`keys`: its walk stopped; `storage`: a table sealed with an epoch never given): ALL of the
-  // space's history up to its epoch now asked — once a page — of its members, the owner and admins first (any member
-  // holding it answers: the owner need not be online).
-  // ASKED AGAIN for a HIGHER bound only (11-03, k68 live: a newcomer's first gap was an early epoch, answered; the
-  // space's tables were then sealed with a later generation — a second gap — and, asked once a page, it never asked
-  // again: its list read short for good). Each bound once; a lower or equal one is covered by what was asked.
-  const askedHistory = new Map(); // space → the highest bound asked
-  // AN ASK NOT ANSWERED IS ASKED AGAIN (FOUNDATION §3 R7 — the asker retries, the side that can see the host's copy;
-  // the answerer never checks its own copy, which already holds its item): a new `at` each time — each answerer answers
-  // each ask once (`rules::history::done_key`) — after 15 s, 30 s, 60 s, then every 120 s, at most `REASKS` times;
-  // until a history for the space is kept here or by this account's node (`craftworks:history-kept`), or a higher bound
-  // asks.
-  // (11-03, k68 x3: an answer accepted where it was sent never reached the host of the asker's inbox — asked once, the
-  // newcomer was never placed.)
-  const REASKS = [15, 30, 60, 120, 120, 120];
-  const unanswered = new Map(); // space → { below, to, tries, timer }
-  const answered = space => {
-    const u = unanswered.get(space);
-    if (u) clearTimeout(u.timer), unanswered.delete(space);
-  };
-  addEventListener("craftworks:history-kept", ({ detail }) => detail?.space && answered(detail.space));
-  const sendAsk = async (sp, me, to, below) => {
-    for (const did of to) await ctx.background("conversation: index.send", index.send(did, { kind: "history-ask", space: sp.id, from: me.id, below, at: Date.now() }));
-  };
-  const askAgainLater = (sp, me, to, below) => {
-    answered(sp.id);
-    const u = { below, to, tries: 0, timer: null };
-    const next = () => {
-      if (u.tries >= REASKS.length) return void unanswered.delete(sp.id);
-      u.timer = setTimeout(async () => {
-        if (unanswered.get(sp.id) !== u) return;
-        u.tries += 1;
-        await sendAsk(sp, me, to, below);
-        ctx.log("conversation", { what: `${sp.name}: its history (epochs below ${below}) not answered — asked again (${u.tries} of ${REASKS.length})` });
-        next();
-      }, REASKS[u.tries] * 1000);
-    };
-    unanswered.set(sp.id, u);
-    next();
-  };
-  addEventListener("craftworks:history-gap", async ({ detail }) => {
-    const me = await space.account.strict();
-    const sp = (await space.mine.strict()).find(s => s.id === detail.space);
-    if (!me || !sp) return;
-    // (Up to the newest generation its tree reaches here, and past the epoch the gap names — K8.6: no MLS epoch.)
-    const gens = (await (await ctx.require("members")).group(sp).generationNumbers()).map(Number);
-    const below = Math.max(Number(detail.below) + 1 || 0, gens.length ? Math.max(...gens) + 1 : 0);
-    if ((askedHistory.get(detail.space) ?? -1) >= below) return;
-    askedHistory.set(detail.space, below);
-    const r = await ctx.optional("conversation: of", (await ctx.require("roles")).of(sp), () => null);
-    const ranked = (r?.members() ?? []).sort((a, b) => r.isAdmin(b.did) - r.isAdmin(a.did)).map(m => m.did);
-    // THIS ACCOUNT FIRST (its other devices hold the space's whole history — 10-13: the owner's recovered device asked
-    // only the other members, who joined after the epochs it lacked; its own original device was never asked), then
-    // the owner and admins. (This device reads the ask too: it holds none of what it asks, and answers nothing.)
-    const to = [...new Set([me.id, sp.governance?.owner, ...ranked].filter(Boolean))].slice(0, 12);
-    await sendAsk(sp, me, to, below);
-    askAgainLater(sp, me, to, below);
-    ctx.log("conversation", { what: `${sp.name}: its history (epochs below ${below}) asked of ${to.length} member(s)${detail.entered ? " — it entered the tree by itself" : ""}` });
-  });
+  // A SPACE's HISTORY (FOUNDATION "Members and keys" (f)) is its NODE's alone (G2c 3c): a read here that finds no key for
+  // an epoch notes it with the identity (`TableKeyAt`), and the node's history step asks the members, asks again while
+  // unanswered, answers their asks from the list as last read WHOLE, and keeps what it is handed — none of it here.
   // TOLD and HANDED OVER, from this account's inbox — ONE AT A TIME (the chat page and upkeep both ask): each space it
-  // is TOLD it is in, entered by this device (`enterSpace`); a REJECTION of its request, ended; history asks answered;
-  // history handed over, kept. What it entered.
+  // is TOLD it is in, entered by this device (`enterSpace`); a REJECTION of its request, ended. (History asks and
+  // answers in the inbox are the node's — `history_round`.) What it entered.
   let accepting = null;
   let acceptAgain = false;
   const accept = () => {
@@ -406,33 +337,6 @@ export async function start(ctx) {
         await endAsk(it.space, "rejected", it.why ?? null);
         await once.put(k, String(Date.now()));
         continue;
-      }
-      // A HISTORY ASK (a member's tables sealed with an epoch it was never given): answered by the one rule
-      // (`rules::history`, the node's too) — a member now, every epoch held, once for each bound.
-      if (it.kind === "history-ask") {
-        const k = glueOf().history_ask_key(JSON.stringify(it));
-        const sp = mine.find(s => s.id === it.space);
-        if (!k || !sp || done(k)) continue;
-        const r = await ctx.optional("conversation: of", (await ctx.require("roles")).of(sp), () => null);
-        const member = !!r?.members().some(m => m.did === it.from);
-        const held = member ? await ctx.optional("conversation: identity", (await ctx.require("auth")).identity.epochSecrets(sp.idBytes, 2 ** 62), () => []) : [];
-        const answer = glueOf().history_answer(JSON.stringify(it), member, JSON.stringify(held), me.id, Date.now());
-        if (!member) continue;
-        if (answer) await ctx.background("conversation: index.send", index.send(it.from, JSON.parse(answer)));
-        const n = answer ? JSON.parse(answer).epochs.length : 0;
-        (await ctx.require("lifecycle")).transition("group", sp.id, "history-handed", { space: sp.id, to: it.from, epochs: n, below: it.below });
-        await once.put(k, String(Date.now()));
-        ctx.log("conversation", { what: `${sp.name}: ${n} earlier epoch(s) of its history handed to ${short(it.from)}` });
-        continue;
-      }
-      // A HISTORY handed over (an answer to this page's ask): kept, once each.
-      if (it.kind === "history" && Array.isArray(it.epochs)) {
-        const k = `history-kept:${it.space}|${it.from}|${it.at}`;
-        const sp = mine.find(s => s.id === it.space);
-        if (!sp || done(k)) continue;
-        await keepHistory(sp, it.epochs);
-        answered(sp.id);
-        await once.put(k, String(Date.now()));
       }
     }
     return out;

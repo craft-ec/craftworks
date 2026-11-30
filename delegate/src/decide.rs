@@ -314,6 +314,72 @@ pub fn account_reconcile<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], 
     (rec, ops)
 }
 
+/// THE ACCOUNT's TREE MADE (members.js `account()` reconcile's root — G2c 3d: only a page made it, the node said "not
+/// placed … nothing it can add" for a registration's empty channel): by THIS device, current, when the channel holds no
+/// operation (read whole: an operation not merged is no proof there is none) and its tree places nobody. Two devices at
+/// once both make one: the root kept is the LOWEST maker's (`AccountCheck::writers`), the other's tree dropped. NEVER
+/// where this identity holds a generation of the account's tree (`held`): it had a tree — an empty read of its channel
+/// is not "no tree" (the spaces' rule, `Reading::no_epochs`; the upgrade gate on v459: a fresh account's node read its
+/// channel before its first operation). The root's operation.
+#[allow(clippy::too_many_arguments)]
+pub fn account_create(g: &mut Group, p: &AccountPicture, _: Proof, waiting: usize, held: bool, did: &[u8; 32], seed: &[u8; 32], me: &[u8; 32]) -> Result<Option<Vec<u8>>, String> {
+    #[cfg(test)]
+    if NO_ACCOUNT_CREATE.with(|f| f.get()) {
+        return Ok(None);
+    }
+    if held || waiting > 0 || !p.ops.is_empty() || g.placed() || !g.members().is_empty() || !p.current.contains(me) {
+        return Ok(None);
+    }
+    let (made, op) = Group::create(did, craftworks_groups::Account::of(seed))?;
+    *g = made;
+    decided("account create");
+    Ok(Some(op))
+}
+
+/// THE ACCOUNT's TREE ENTERED BY THIS DEVICE (members.js `account()` reconcile's entry, K8.6 — G2c 3d: only a page did
+/// it — a words login with every placed device away stayed out): this device CURRENT in the devices list, not placed in
+/// a tree that exists, adds its own member (its signed leaf; no act — the account's check takes a current device) and
+/// makes one key change. Added meanwhile by a placed device too, both adds converge. NEVER AGAIN while its own add of
+/// itself is in the channel and did not place it (the spaces' rule, `enter`: fx 11-29, an add and a key change every
+/// second wake-up). Its operations.
+pub fn account_enter(g: &mut Group, p: &AccountPicture, _: Proof, seed: &[u8; 32], me: &[u8; 32], rand: [u8; 32]) -> Result<Vec<Vec<u8>>, String> {
+    #[cfg(test)]
+    if NO_ACCOUNT_ENTER.with(|f| f.get()) {
+        return Ok(Vec::new());
+    }
+    if g.placed() || g.members().is_empty() || !p.current.contains(me) {
+        return Ok(Vec::new());
+    }
+    if p.ops.iter().any(|o| craftworks_groups::add_of(o) == Some((*me, *me))) {
+        return Err("its own add of itself is in the channel and did not place it: not entered again".into());
+    }
+    let (leaf, _) = craftworks_groups::Account::of(seed).signed_leaf();
+    let mut ops = Vec::new();
+    if let Some(add) = g.add_member_raw(me, &leaf, &[0; 32])? {
+        ops.push(add);
+    }
+    ops.push(g.rotate_seeded(blake3::derive_key("craftworks node enters the account's tree by itself", &rand))?);
+    decided("account enter");
+    Ok(ops)
+}
+#[cfg(test)]
+thread_local! {
+    /// G2c 3d's controls: the node makes no account root (`NO_ACCOUNT_CREATE`) and never enters the account's tree by
+    /// itself (`NO_ACCOUNT_ENTER`) — only a page did, before.
+    pub(crate) static NO_ACCOUNT_CREATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static NO_ACCOUNT_ENTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A KEY CHANGE OF THIS DEVICE's OWN LEAF ASKED BY ITS PAGE (`Decide { why: DECIDE_ROTATE }` — G2c 3d: members.js
+/// `account().rotate()` made it in the page's own tree): made only on a whole picture, the tree in one head (a change
+/// on heads is the heads' rule's), nothing else made this round. The operation, or none.
+pub fn account_rotate(g: &mut Group, _: Proof, rand: [u8; 32]) -> Option<Vec<u8>> {
+    g.current_now()?;
+    let op = g.rotate_seeded(blake3::derive_key("craftworks account tree asked key change", &rand)).ok()?;
+    decided("account rotate");
+    Some(op)
+}
+
 /// THE DEVICES THE ACCOUNT's TREE STILL PLACES THAT ITS DEVICES LIST NO LONGER HOLDS (keys.js `rotateDataNow`'s
 /// `stray` gate, G2c phase 2 — the page's alone before): a new data seed is sealed only once there are none (10-28
 /// review: a page stopped after the key log, before the tree's removal, resumed and sealed the new seed with a

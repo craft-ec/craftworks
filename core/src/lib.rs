@@ -56,9 +56,15 @@ pub fn answer_json(a: &Answer) -> Value {
         // `wanted`, the first reads its door waits on this page for (answered at once, then asked again).
         // `follow`: what its door holds from this page's word that can change — the page follows it for the node.
         // `members`: the member ids the group's tree places as the node last merged it (G2c 3b — the page shows them).
-        Answer::Decided { seq, placed, writing, why, wanted, follow, members } => {
-            json!({ "decided": { "seq": seq, "placed": placed, "writing": writing, "why": why, "wanted": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>(), "follow": follow.iter().map(|id| hex(id)).collect::<Vec<_>>(), "members": members.iter().map(|id| hex(id)).collect::<Vec<_>>() } })
+        // `generations`: the numbers of its tree's generations the identity holds (G2c 3d — the page shows them; it holds
+        // no tree).
+        Answer::Decided { seq, placed, writing, why, wanted, follow, members, generations } => {
+            json!({ "decided": { "seq": seq, "placed": placed, "writing": writing, "why": why, "wanted": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>(), "follow": follow.iter().map(|id| hex(id)).collect::<Vec<_>>(), "members": members.iter().map(|id| hex(id)).collect::<Vec<_>>(), "generations": generations } })
         }
+        // A words login's escrows held by the identity (G2c 3d).
+        Answer::EscrowsHeld { n } => json!({ "escrowsHeld": n }),
+        // The account's channel as a rotation moves it, judged by the node (G2c 3d): its rows, or why not yet.
+        Answer::ChannelCleaned { rows, why } => json!({ "channelCleaned": { "rows": rows, "why": why } }),
         Answer::HandedNames { names, old } => json!({ "handedNames": { "names": names.map(|n| hex(&n)), "old": old.iter().map(|o| hex(o)).collect::<Vec<_>>() } }),
         Answer::Upkeep {
             wakeups,
@@ -1237,15 +1243,31 @@ mod js {
             })
         }
         /// A generation KEPT FOR READING (`EpochHold`: the writing mark untouched).
-        pub fn frames_epoch_hold(&mut self, epoch: f64, secret: &[u8], space: &[u8]) -> Result<js_sys::Array, JsValue> {
-            self.ask(Request::EpochHold { space: space_of(space)?, epoch: epoch as u64, secret: b32(secret)? })
-        }
         /// THE NODE DECIDES, IN THIS REQUEST (`Decide`, G2c — FOUNDATION "ONE PICTURE, ONE DECIDER"): the round of
-        /// `space` (empty: the account's tree) run at once; `write`: this device is about to write (`DECIDE_WRITE`).
-        /// `stir`: 32 bytes of the page's randomness. (The page never sets the writing mark: `EpochWrite` is the node's.)
-        pub fn frames_decide(&mut self, space: &[u8], stir: &[u8], write: bool) -> Result<js_sys::Array, JsValue> {
-            let why = if write { craftworks_identity::DECIDE_WRITE } else { craftworks_identity::DECIDE_LOOK };
+        /// `space` (empty: the account's tree) run at once; `why`: "write" — this device is about to write
+        /// (`DECIDE_WRITE`), "rotate" — a key change of this device's own leaf in the account's tree (`DECIDE_ROTATE`,
+        /// G2c 3d), else a look. `stir`: 32 bytes of the page's randomness. (The page never sets the writing mark nor
+        /// holds a generation: `EpochWrite`, `EpochHold` are refused — the node's.)
+        pub fn frames_decide(&mut self, space: &[u8], stir: &[u8], why: &str) -> Result<js_sys::Array, JsValue> {
+            let why = match why {
+                "write" => craftworks_identity::DECIDE_WRITE,
+                "rotate" => craftworks_identity::DECIDE_ROTATE,
+                _ => craftworks_identity::DECIDE_LOOK,
+            };
             self.ask(Request::Decide { space: space_of(space)?, stir: b32(stir)?, why })
+        }
+        /// A WORDS LOGIN's ESCROWS (G2c 3d): `escrows` — `[[n, hex]…]` as JSON, the channel's `g/<n>` rows — opened and
+        /// held by the identity with the words' encryption seed `enc` (`account_words_enc`).
+        pub fn frames_account_escrows_open(&mut self, enc: &[u8], escrows: &str) -> Result<js_sys::Array, JsValue> {
+            let list: Vec<(u64, String)> = serde_json::from_str(escrows).map_err(|e| err(format!("escrows: {e}")))?;
+            let escrows = list.into_iter().filter_map(|(n, h)| craftworks_identity::unhex(&h).map(|b| (n, b))).collect();
+            self.ask(Request::AccountEscrowsOpen { enc: b32(enc)?, escrows })
+        }
+        /// THE ACCOUNT's CHANNEL AS A ROTATION MOVES IT (G2c 3d): `rows` — `[[key, value]…]` as JSON, read from the old
+        /// address; `seq` the key log's rotation, `seed` the new data seed, `log` the key log's state; judged by the node.
+        pub fn frames_account_channel_clean(&mut self, rows: &str, seq: f64, seed: &[u8], log: &[u8], stir: &[u8]) -> Result<js_sys::Array, JsValue> {
+            let rows: Vec<(String, String)> = serde_json::from_str(rows).map_err(|e| err(format!("rows: {e}")))?;
+            self.ask(Request::AccountChannelClean { rows, seq: seq as u32, seed: b32(seed)?, log: log.to_vec(), stir: b32(stir)? })
         }
         pub fn frames_inbox_key(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::InboxKey)
@@ -1868,9 +1890,17 @@ mod js {
             let log = craftworks_idlog_contract::read(&did, lst).ok_or_else(|| err("the account's key log does not read".into()))?;
             Ok(js_sys::Uint8Array::from(&account::escrow_seal(&log.head().enc, &b32(secret)?, b32(eph)?)[..]))
         }
-        /// A GENERATION's secret out of its escrow, with the words (a words login: every generation at once).
+        /// An escrow's secret, with the words (the pre-tree history's walk when the words change: `e/<epoch>` and each
+        /// commit's escrowed next secret).
         pub fn account_escrow_open(entropy: &[u8], blob: &[u8]) -> Result<js_sys::Uint8Array, JsValue> {
             let s = account::escrow_open(entropy, blob).ok_or_else(|| err("that escrow does not open with these words".into()))?;
+            Ok(js_sys::Uint8Array::from(&s[..]))
+        }
+        /// THE WORDS' ENCRYPTION SEED (index 0: what an escrow opens with, `account::escrow_open`) — handed to the identity,
+        /// which opens a words login's escrows and holds them (`AccountEscrowsOpen`, G2c 3d: the page opened and held each
+        /// itself).
+        pub fn account_words_enc(entropy: &[u8]) -> Result<js_sys::Uint8Array, JsValue> {
+            let s = account::enc_seed_at(entropy, 0).ok_or_else(|| err("these words do not make an encryption key".into()))?;
             Ok(js_sys::Uint8Array::from(&s[..]))
         }
         /// NEW WORDS: an escrow sealed for the old words, sealed again for the new (both in hand while they change) —
@@ -4880,11 +4910,12 @@ mod tests {
         assert_eq!(bytes32("x", &hex(&[7; 32])).unwrap(), [7; 32]);
         assert!(bytes32("x", "zz").is_err());
         // WHAT THE NODE DECIDED, whole (G2c 3a: the page's write seals with `writing`, answers `wanted`, says `why`).
-        let d = answer_json(&Answer::Decided { seq: 4, placed: true, writing: Some(9), why: "keys-reconciled: x".into(), wanted: vec![[5; 32]], follow: vec![], members: vec![[6; 32]] });
+        let d = answer_json(&Answer::Decided { seq: 4, placed: true, writing: Some(9), why: "keys-reconciled: x".into(), wanted: vec![[5; 32]], follow: vec![], members: vec![[6; 32]], generations: vec![1 << 24] });
         assert_eq!(d["decided"]["writing"], 9);
         assert_eq!(d["decided"]["wanted"][0], hex(&[5; 32]));
         assert_eq!(d["decided"]["members"][0], hex(&[6; 32]), "the members the node's tree places (G2c 3b)");
+        assert_eq!(d["decided"]["generations"][0], 1u64 << 24, "the generations held (G2c 3d — the page shows them)");
         assert_eq!((d["decided"]["seq"].as_u64(), d["decided"]["placed"].as_bool(), d["decided"]["why"].as_str()), (Some(4), Some(true), Some("keys-reconciled: x")));
-        assert!(answer_json(&Answer::Decided { seq: 0, placed: false, writing: None, why: String::new(), wanted: vec![], follow: vec![], members: vec![] })["decided"]["writing"].is_null(), "none marked: null");
+        assert!(answer_json(&Answer::Decided { seq: 0, placed: false, writing: None, why: String::new(), wanted: vec![], follow: vec![], members: vec![], generations: vec![] })["decided"]["writing"].is_null(), "none marked: null");
     }
 }

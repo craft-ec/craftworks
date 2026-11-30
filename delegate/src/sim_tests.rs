@@ -1004,7 +1004,10 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         if removes != 1 {
             count.violations.push(format!("quiescence: I-a — {removes} removal(s) of B"));
         }
-        if placed != vec![a] || !heads || gen.is_none() || mark != gen {
+        if !heads {
+            count.violations.push(format!("quiescence: I-l — the account's tree in more than one head (current {gen:?})"));
+        }
+        if placed != vec![a] || gen.is_none() || mark != gen {
             count.violations.push(format!("quiescence: I-b — placed {} member(s), one head {heads}, current {gen:?}, marked {mark:?}", placed.len()));
         }
         steps += STEPS;
@@ -1234,6 +1237,10 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
         w.pages_open = vec![true];
         let mut rng = Rng::new(seed + 1);
         let mut count = Count::default();
+        // (THE OLD BUILD — a v465 tab still deciding on the account's tree beside its node during the rollout: drawn per
+        // seed, one seed in three.)
+        let old_tab = rng.chance(33);
+        w.old_build[0] = old_tab;
         // (A WRITE waiting for the node's mark: the step it began — asked again every step, as identity.js `writing`
         // asks again while none, within its bound.)
         let mut writing_since: Option<usize> = None;
@@ -1255,7 +1262,13 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
             }
             let r = rng.below(100);
             if r < 20 {
-                page_key_change(&mut w, &base, &mut rng);
+                // (THIS BUILD's page ASKS its node for a key change of its own leaf — `Decide { why: DECIDE_ROTATE }`, G2c
+                // 3d: it makes none itself; an OLD BUILD's tab (v465, drawn per seed) still makes its own, beside its node.)
+                if old_tab {
+                    page_key_change(&mut w, &base, &mut rng);
+                } else {
+                    page_asks_account(&mut w, &mut rng, identity::DECIDE_ROTATE);
+                }
             } else if writing_since.is_none() && r < 32 {
                 writing_since = Some(step);
             } else {
@@ -1307,13 +1320,26 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                 }
             }
             account_check(&w, &base, &mut count, false);
+            // (I-k: A MARK IS MOVED ONLY BY THE NODE's ONE RULE — `decide::keep_generations` through `write_epoch`; no page
+            // request moves it: an old tab's `EpochHold` of a deeper generation, its `EpochWrite`, refused, the mark as it
+            // stood — G2c 3c/3d, live k90-kick-closed run5: a page's history keeping cleared the node's mark.)
+            count.checks += 1;
+            if let Some(v) = w.page_marks_moved.first() {
+                count.once("I-k", format!("step {step}: I-k — a page request moved the mark: {v}"));
+            }
         }
         w.pages_open = vec![false];
         account_settle(&mut w, &base, &mut count);
         count.checks += 1;
         let (gen, placed, heads) = account_tree(&w, &base, &[a, b]);
         let mark = identity::account_writing_epoch(&w.nodes[0].h, &w.nodes[0].member);
-        if placed.len() != 2 || !heads || gen.is_none() || mark != gen {
+        // (I-l: THE ACCOUNT's TREE HAS ONE HEAD AT REST — G2c 3d, live k87-three run5: both pages republished operations
+        // beside their nodes, the tree 6 → 8 generations in a minute, "not marked clean: 2 heads".)
+        count.checks += 1;
+        if !heads {
+            count.violations.push(format!("quiescence: I-l — the account's tree in more than one head (current {gen:?})"));
+        }
+        if placed.len() != 2 || gen.is_none() || mark != gen {
             count.violations.push(format!("quiescence: I-b — placed {} member(s), one head {heads}, current {gen:?}, marked {mark:?}", placed.len()));
         }
         if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{name}:{seed}")) {
@@ -1401,9 +1427,23 @@ fn page_key_change(w: &mut World, base: &crate::account_tests::World, rng: &mut 
     for op in &ops {
         w.page_ops.insert(hash_of(op));
     }
+    // (ITS HOLD of the generation it reached — refused since G2c 3d, the mark as it stood: I-k.)
     let (epoch, secret) = g.generations().into_iter().max_by_key(|(e, _)| *e).expect("a generation");
     let node = &mut w.nodes[0];
-    identity::serve(&mut node.h, Request::EpochHold { space: None, epoch, secret }, app);
+    let before = identity::account_writing_epoch(&node.h, &node.member);
+    let a = identity::serve(&mut node.h, Request::EpochHold { space: None, epoch, secret }, app);
+    if CONTROL.with(|c| c.get()) == Control::PageHolds {
+        let m = node.member;
+        identity::hold_epoch(&mut node.h, &m, None, epoch, &secret);
+        if before.is_some_and(|l| epoch >> 24 > l >> 24) {
+            identity::write_epoch(&mut node.h, &m, None, None);
+        }
+    }
+    let after = identity::account_writing_epoch(&node.h, &node.member);
+    if after != before || a != identity::Answer::Refused(identity::Why::NodeOnly) {
+        w.page_marks_moved.push(format!("an old tab's hold of {epoch}: answered {a:?}, the mark {before:?} → {after:?}"));
+    }
+    let node = &mut w.nodes[0];
     let out = crate::node::page_asked(&mut node.h);
     node.outbox.extend(out);
 }
@@ -1411,6 +1451,16 @@ fn page_key_change(w: &mut World, base: &crate::account_tests::World, rng: &mut 
 /// (`identity::decided_for`, as the delegate's entry answers it), the reads it names answered from the network and asked
 /// again — `DECIDE_ROUNDS` (8) at most. `(the mark it was answered, why, what the node's last picture missed)`.
 fn page_write_account(w: &mut World, rng: &mut Rng) -> (Option<u64>, String, Vec<crate::picture::Missing>) {
+    let r = page_asks_account(w, rng, identity::DECIDE_WRITE);
+    w.page_writes.0 += 1;
+    if r.0.is_some() {
+        w.page_writes.1 += 1;
+    }
+    r
+}
+/// THE PAGE ASKS its node about the account's tree (`why`: a write, a key change of its own leaf — G2c 3d), as
+/// identity.js `decide` does: `(the mark it was answered, why, what the node's last picture missed)`.
+fn page_asks_account(w: &mut World, rng: &mut Rng, why: u8) -> (Option<u64>, String, Vec<crate::picture::Missing>) {
     let app = [9u8; 32];
     crate::picture::JUDGED.with(|j| j.borrow_mut().clear());
     let mut answer: Option<identity::Answer> = None;
@@ -1433,7 +1483,7 @@ fn page_write_account(w: &mut World, rng: &mut Rng) -> (Option<u64>, String, Vec
         }
         let stir: [u8; 32] = blake3::derive_key("sim page stir", &rng.next().to_le_bytes());
         let node = &mut w.nodes[0];
-        identity::serve(&mut node.h, Request::Decide { space: None, stir, why: identity::DECIDE_WRITE }, app);
+        identity::serve(&mut node.h, Request::Decide { space: None, stir, why }, app);
         let out = crate::node::page_asked(&mut node.h);
         node.outbox.extend(out);
         answer = Some(identity::decided_for(&node.h, &node.member, None));
@@ -1443,14 +1493,8 @@ fn page_write_account(w: &mut World, rng: &mut Rng) -> (Option<u64>, String, Vec
             }
         }
     }
-    w.page_writes.0 += 1;
     match answer {
-        Some(identity::Answer::Decided { writing, why, .. }) => {
-            if writing.is_some() {
-                w.page_writes.1 += 1;
-            }
-            (writing, why, crate::picture::judged())
-        }
+        Some(identity::Answer::Decided { writing, why, .. }) => (writing, why, crate::picture::judged()),
         a => panic!("a page's Decide is answered Decided: {a:?}"),
     }
 }
@@ -1496,6 +1540,9 @@ enum Control {
     NoReconcile,
     /// G2c 3b: the node holds no space generation (`decide::NO_HOLD`) — only a page did (members.js `keepGenerations`).
     NoHold,
+    /// G2c 3c/3d: the identity before them — a page's `EpochHold` held, and one deeper than the mark CLEARED it (the
+    /// k90-kick-closed run5 mechanism: conversation.js `keepHistory` cleared the node's mark).
+    PageHolds,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -1688,6 +1735,14 @@ fn sim_negative_control_of_phase_3b_is_caught() {
 
 /// k87-three's NEGATIVE CONTROL (81eec94's card reader: one level of a card's tree, a second `Need` a card that does not
 /// read) — caught in `deep-card`: every card kept past one level, the space's list never read whole, no node marks.
+/// G2c 3c/3d's NEGATIVE CONTROL: the identity before them (`PageHolds` — a page's hold of a deeper generation cleared
+/// the node's mark) is caught by I-k in `own-long-run`, an old tab's key change on some seed.
+#[test]
+fn sim_negative_control_of_phase_3c_3d_is_caught() {
+    let ran = run_all(Control::PageHolds, Some("own-long-run"));
+    assert!(ran.iter().any(|r| r.4.iter().any(|v| v.contains("I-k"))), "PageHolds caught by I-k: {:?}", ran.iter().map(|r| (&r.0, r.4.first())).collect::<Vec<_>>());
+}
+
 #[test]
 fn sim_negative_control_of_deep_cards_is_caught() {
     let (name, n, _, _, v, _) = run_all(Control::OneLevelCards, Some("deep-card")).pop().expect("the scenario ran");

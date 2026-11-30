@@ -1,12 +1,12 @@
 // KEYS, a capability: the account's DEVICES and their keys on this node (K8.6) — WHO the account's devices are is its
 // devices LIST (credentials on the key log's current key); each generation of the account's TREE (`members.account`)
-// is where its table keys come from. The identity delegate keeps this device's member seed and each epoch's secret,
-// and gives table keys to granted sites.
+// is where its table keys come from — the tree is its NODE's (G2c 3d: the page asks and shows). The identity delegate
+// keeps this device's member seed and each epoch's secret, and gives table keys to granted sites.
 //
 // - After a registration or a words login (`auth.onJoined`, while the words are in hand): the tree's generations are
-//   opened from their escrows (`g/`), and this device's CREDENTIAL written — the tree then places it.
+//   opened from their escrows (`g/`) by the identity, and this device's CREDENTIAL written — the node's tree places it.
 // - Whenever the page opens: the devices list is read (`ready`); a device removed forgets everything.
-// - A removal elsewhere rotated the data key: adopted (`adoptData`); one begun here and not finished: finished.
+// - A removal elsewhere rotated the data key: adopted by the node (`adoptData` asks it); one begun here: finished.
 // THE PRE-TREE HISTORY (an account's MLS epochs, K8.6 6c — no MLS code here): the epoch secrets the identity keeps,
 // and the words walk over the channel's escrow chain (`e/<epoch>`, each commit's escrowed next secret) when the words
 // change. A device from before the tree carries the credential its saved MLS state names into the devices list once.
@@ -60,8 +60,8 @@ export async function start(ctx) {
   // ENROLLED with the words (K8.6 — no MLS group made or joined): a REGISTRATION or a WORDS LOGIN opens every generation
   // of the account's tree from its escrow (a words login), then writes THIS DEVICE's CREDENTIAL — its node key and its
   // member in the tree (the seed its delegate keeps), signed by the key log's current owner key — into the account's
-  // devices contract. The tree then places it: the maker of the root (a registration), a placed device's reconcile, or
-  // it enters by itself (`members.account`).
+  // devices contract. The tree then places it: the maker of the root (a registration), a placed device's node, or its
+  // own node entering it by itself (the account's round — G2c 3d).
   auth.onJoined(({ entropy, did, node, fresh }) =>
     (busy = busy.then(async () => {
       // Only the home site keeps this device's member: anywhere else, nothing to do.
@@ -106,25 +106,14 @@ export async function start(ctx) {
       ), () => null);
     life.transition("account", ME, fresh ? "create" : "walk", { fresh: !!fresh, channel: chState });
     // THE ACCOUNT TREE's GENERATIONS FROM THE WORDS (K8.5): every escrow in the channel (`g/<n>`, sealed to the
-    // account's encryption key) opened with the words and kept as the account's epochs — BEFORE the walk, so every table
-    // a device sealed with a generation reads here at once (fx 10-26: a second device joined by MLS held only epoch 0, and
-    // the account's directory, resealed with the tree's generation, did not read: "tables: not saved").
+    // account's encryption key) — BEFORE the walk, so every table a device sealed with a generation reads here at once
+    // (fx 10-26: a second device joined by MLS held only epoch 0, and the account's directory, resealed with the tree's
+    // generation, did not read: "tables: not saved"). OPENED AND HELD BY THE IDENTITY (G2c 3d — this page opened each
+    // and held it with its own `EpochHold`): the rows as read and the words' encryption seed handed over.
     if (!fresh) {
-      let n = 0;
-      for (const r of channel.rows()) {
-        const num = Number(r.key.startsWith("g/") ? r.key.slice(2) : NaN);
-        if (!Number.isInteger(num) || !r.value) continue;
-        let s = null;
-        try {
-          s = glue.CraftworksCore.account_escrow_open(entropy, bytes(r.value));
-        } catch (e) {
-          ctx.log("account keys", { what: `the escrow of generation ${num} does not open with these words: ${String(e?.message ?? e).slice(0, 80)}` });
-          continue;
-        }
-        await auth.identity.epochHold(num, s);
-        n += 1;
-      }
-      if (n) (ctx.log("account keys", { what: `${n} generation(s) of the account's tree recovered from their escrows` }), dispatchEvent(new CustomEvent("craftworks:keys")));
+      const escrows = channel.rows().filter(r => r.key.startsWith("g/") && r.value && Number.isInteger(Number(r.key.slice(2)))).map(r => [Number(r.key.slice(2)), r.value]);
+      const n = escrows.length ? await auth.identity.accountEscrowsOpen(glue.CraftworksCore.account_words_enc(entropy), escrows) : 0;
+      if (n) (ctx.log("account keys", { what: `${n} generation(s) of the account's tree recovered from their escrows (opened by the identity)` }), dispatchEvent(new CustomEvent("craftworks:keys")));
     }
     // THIS DEVICE's CREDENTIAL, signed with the words.
     if (!fresh) life.transition("account", ME, "join", { channel: chState });
@@ -138,8 +127,9 @@ export async function start(ctx) {
     life.transition("account", ME, fresh ? "made" : "joined", { member: String(member).slice(0, 12) });
     ctx.log("account keys", { what: `this device's credential written (member ${String(member).slice(0, 12)}…): the account's tree places it` });
     ctx.background("keys: ctx.require", ctx.require("index").then(ix => ix.health({ k: "account-recovery", s: "", e: 0, why: `${fresh ? "registered" : "credentialed"}: member ${String(member).slice(0, 12)}`, d: { fresh: !!fresh, channelRows: channel.rows().length } })));
-    // PLACED by the account's tree (after this turn of the queue): its reconcile.
-    setTimeout(() => ctx.require("members").then(m => m.account()).then(t => t.reconcile()).catch(e => ctx.failed("account keys", e, `placing this device: ${e.message}`)));
+    // PLACED by the account's tree (after this turn of the queue): its NODE asked (G2c 3d — the round places it, or a
+    // placed device's node adds it).
+    setTimeout(() => auth.identity.decide().catch(e => ctx.failed("account keys", e, `placing this device: ${e.message}`)));
     if (!fresh) dispatchEvent(new CustomEvent("craftworks:keys"));
     // Every account has a CARD from the start (its inbox, its devices).
     setTimeout(() => ctx.require("directory").then(d => d.publish()).catch(e => ctx.failed("account keys", e, `the card: ${e.message}`)));
@@ -306,10 +296,12 @@ export async function start(ctx) {
     const a = life.state("account", ME).s;
     const s = life.state("session", ME).s;
     if (a !== "MEMBER" || s === "OPEN_KEYLESS") return `the account's keys are not held on this device (account ${a}, session ${s})`;
-    // PLACED by the account's tree (K8.6): a device credentialed but not yet placed reads, and writes nothing.
+    // PLACED by the account's tree (K8.6): a device credentialed but not yet placed reads, and writes nothing — as its
+    // NODE says (G2c 3d: `Decided.placed`; asked — the account's round run in the request — only while it has not said
+    // so, as the page's own tree was synced only while it did not place it).
     const tree = await ctx.optional("keys: the account's tree", ctx.require("members").then(m => m.account()), () => null);
-    if (tree && !tree.placed()) await ctx.optional("keys: the account's tree read", tree.sync(), () => null);
-    if (!tree?.placed()) return "this device is not yet placed in the account's tree";
+    if (tree && !tree.placed()) await ctx.optional("keys: the account's tree asked", tree.reconcile(), () => null);
+    if (!tree?.placed()) return `this device is not yet placed in the account's tree${tree?.said()?.why ? ` (${tree.said().why.slice(0, 120)})` : ""}`;
     return true;
   }
   async function mustWrite(what) {
@@ -347,22 +339,20 @@ export async function start(ctx) {
     }
     return adoptData(seq, headData);
   }
-  // A ROTATED DATA KEY (K8.7) adopted by a device that stays: the seed the key log's `seq` names, opened from the
-  // channel (`members.account().openData`), kept by the identity — its public key must be the head's — then the session
-  // starts again (`auth.restart`: its data key changed, as a login does). Once a page; said when it cannot yet.
+  // A ROTATED DATA KEY (K8.7) adopted by a device that stays: its NODE opens the seed the key log's `seq` names from the
+  // channel and keeps it (the account's round — G2c 3d: this page opened it from its own tree, `openData`); this page
+  // ASKS it (`decide`) and, once the identity holds the head's key, the session starts again on it (`auth.restart`).
+  // Once a page at a time; said when it cannot yet.
   let adopting = null;
   function adoptData(seq, headData) {
     return (adopting ??= (async () => {
-      const tree = await (await ctx.require("members")).account();
-      const seed = await tree.openData(seq, headData);
-      if (!seed) {
-        ctx.log("account keys", { what: `the account's data key moved (key log ${seq}): not opened here yet — this device's tree does not reach the removal's generation` });
+      const said = await auth.identity.decide();
+      const now = (await auth.identity.who())?.unlocked?.data;
+      if (String(now ?? "").toLowerCase() !== String(headData).toLowerCase()) {
+        ctx.log("account keys", { what: `the account's data key moved (key log ${seq}): not kept here yet — its node: ${String(said?.why ?? "nothing said").slice(0, 160)}` });
         return false;
       }
-      if (glue.data_public(seed) !== String(headData).toLowerCase()) throw new Error("the data seed in the channel is not the key log's");
-      const r = await auth.identity.dataKeep(seed);
-      if (!r?.unlocked) throw new Error(`the identity would not keep the new data key: ${r?.refused ?? JSON.stringify(r)}`);
-      ctx.log("account keys", { what: `the account's new data key kept (key log ${seq}): the session starts again on it` });
+      ctx.log("account keys", { what: `the account's new data key kept by its node (key log ${seq}): the session starts again on it` });
       await auth.restart(`the account's data key moved (key log ${seq})`);
       return true;
     })().finally(() => (adopting = null)));
@@ -380,24 +370,37 @@ export async function start(ctx) {
   }
   async function rotateDataNow(seq, seed) {
     const step = what => ctx.log("account keys", { what: `rotation (key log ${seq}): ${what}` });
-    step("the account's tree opening");
-    const tree = await (await ctx.require("members")).account();
     // THE REMOVED DEVICE OUT OF THE TREE FIRST (10-28 review: a page stopped after the key log, before the tree's
-    // removal, resumed and sealed the new seed with a generation the removed device still reached): the tree
-    // reconciled to the devices list, and nothing sealed while it places a device the list no longer holds.
-    step("the account's tree reconciling");
-    await tree.reconcile();
-    step("the devices read");
-    const st = await ready();
-    const current = new Set((st?.members ?? []).map(m => String(m.member).toLowerCase()));
-    const stray = tree.members().map(x => String(x).toLowerCase()).filter(m => !current.has(m));
-    if (!st || stray.length) throw new Error(`the account's tree still places ${stray.length} device(s) no longer the account's: the new key not sealed yet (asked again)`);
+    // removal, resumed and sealed the new seed with a generation the removed device still reached): its NODE takes it
+    // out — the remover's node stays on the old channel while this rotation is pending (G2c 3d) — and nothing is
+    // sealed while its tree places a device the list no longer holds (`Decided.placed`, the node's stray gate).
+    step("the account's tree asked of its node");
+    const me = await auth.check.strict();
+    const log = await keyLog(me.didBytes);
+    // (Asked again a few times — its removal written, a staying device added, the round that reads them back says so —
+    // before the rotation is left for the next load, `movedOn`. The node's gate: its tree places EXACTLY the devices
+    // list — its answer to a move of no rows says whether it would seal the seed now.)
+    await attempt(
+      "account keys",
+      "the account's tree placing exactly the devices that stay",
+      async () => {
+        const said = await auth.identity.decide();
+        const c = said?.placed ? await auth.identity.accountChannelClean([], seq, seed, log) : { rows: [], why: said?.why };
+        if (!c.rows?.length) throw new Fault("not-yet", "the account's tree does not place exactly the devices that stay yet", { message: `the account's tree does not place exactly the devices that stay yet: the new key not sealed (asked again) — ${String(c.why ?? "").slice(0, 160)}` });
+      },
+      { policy: { "not-yet": { tries: 10, report: "never" } } },
+    );
     // (Written under the new key BEFORE it is kept — the identity signs with a rotation's pending key — so `DataKeep` is
     // the one commit: a page stopped before it does all of this again on its next load, each step the same. The channel
-    // goes CLEANED, the new seed sealed in it for the devices that stay: `members.account().cleanChannel`.)
+    // goes CLEANED by the node — what the remover vouches for, the new seed sealed in it for the devices that stay:
+    // `identity.accountChannelClean`.)
     step("the tables moving to the new key");
     const move = await storage.moveShared();
-    const moved = await move.write(glue.data_public(seed), seq, rows => tree.cleanChannel(rows, seq, seed));
+    const moved = await move.write(glue.data_public(seed), seq, async rows => {
+      const c = await auth.identity.accountChannelClean(rows, seq, seed, log);
+      if (!c.rows?.length) throw new Error(`the account's channel not moved yet: ${c.why || "its node said nothing"} (asked again)`);
+      return c.rows;
+    });
     step(`${moved} table(s) moved: the new key kept`);
     const r = await auth.identity.dataKeep(seed);
     if (!r?.unlocked) throw new Error(`the identity would not keep the new data key: ${r?.refused ?? JSON.stringify(r)}`);
@@ -407,7 +410,7 @@ export async function start(ctx) {
 
   // REMOVE a node (lost, stolen, retired), after `membership` rotated the key log with the words and credentialed the
   // devices that stay (K8.6 — no MLS commit): the devices list read again (it no longer holds the removed one), and the
-  // account's tree takes it out with one key change (its reconcile) — it reads nothing written after.
+  // account's tree takes it out with one key change — its NODE's round (G2c 3d) — so it reads nothing written after.
   // (Through the DELETE machine: a device removed is gone from the account's tree.)
   const remove = index => life.deleting("device", `account#${index}`, () => removeNow(index));
   async function removeNow(index) {
@@ -418,9 +421,9 @@ export async function start(ctx) {
     dispatchEvent(new CustomEvent("craftworks:devices"));
     const st = await ready();
     if (!st) throw new Error("the account's devices did not read after the removal");
-    const tree = await (await ctx.require("members")).account();
-    await tree.reconcile();
-    ctx.log("account keys", { what: `a node removed (${String(gone?.key ?? "?").slice(0, 12)}…): key log at ${st.epoch}, ${st.members.length} node(s); the account's tree took it out` });
+    // (Its NODE takes it out of the account's tree — G2c 3d: asked here, its round run in the request.)
+    const said = await auth.identity.decide();
+    ctx.log("account keys", { what: `a node removed (${String(gone?.key ?? "?").slice(0, 12)}…): key log at ${st.epoch}, ${st.members.length} node(s); the account's tree: ${String(said?.why ?? "asked").slice(0, 160)}` });
     // (The card and the account's tables move with the data key next — `rotateData` — and the page loads again: no
     // card written here under the old key meanwhile, 10-28 review.)
     return st;
