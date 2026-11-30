@@ -77,7 +77,7 @@ const SPENT: &[u8] = b"door/spent";
 const GONE: &[u8] = b"door/gone";
 /// Contracts that can change, HELD from the page's word with no subscription: subscribed at the next wake-up with no
 /// page open (`woke`).
-const LATER: &[u8] = b"door/later";
+const LATER: &[u8] = identity::UPKEEP_PAGE_HELD;
 // A COPY HELD FROM THE PAGE's WORD (no subscription: nothing notifies it) IS CURRENT UNTIL WHAT CHANGES IT IS KNOWN
 // (G2c 3b — no count, no clock): THIS IDENTITY SIGNED A STEP OF IT (a page's `Sign` — `identity::upkeep_take_page_signed`,
 // let go in the page's request: `page_signed`; the node's own write lets its copy go as it passes, `issue`); THE PAGE's
@@ -98,6 +98,12 @@ thread_local! {
     /// THE NEGATIVE CONTROL (k95-long-tree on 81eec94): an entry's first ask decides for good whether it is followed —
     /// one made unsubscribed is held as content-addressed, every later `+sub` ask answered from its copy.
     pub(crate) static HELD_FOR_GOOD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (G2c 3a.3): a page's word on a copy held from it taken for nothing (`page_changed`) — the
+    /// copy current until this identity's own steps said otherwise, as on 6b53227.
+    pub(crate) static NO_PAGE_FOLLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 fn held_for_good() -> bool {
     #[cfg(test)]
@@ -280,6 +286,28 @@ pub fn page_said<H: Host>(h: &mut H, said: Vec<([u8; 32], Option<Vec<u8>>)>) -> 
         put_list(h, identity::UPKEEP_FIRST_READS, &fr);
     }
     answers
+}
+/// THE PAGE SAID AGAIN A COPY THIS DOOR HOLDS FROM ITS WORD (G2c 3a.3 — its own follow of it pushed a change:
+/// `Decided.follow`, identity.js `followForNode`): a contract that can change, held unsubscribed — its new state taken
+/// as a notification would be (the copy replaced). The ids whose copy CHANGED: the caller begins the rounds that read
+/// them (`node::page_said`). A copy held so is current only while the page follows it — before, it was current until
+/// THIS identity's own steps or the page's tree said otherwise, and another member's change to it reached the node only
+/// at a wake-up with no page open (sim `a_node_with_no_wake_ups_decides_in_its_pages_requests` under the network's
+/// real model: A's copy of B's key operations never let go, two heads for good).
+pub fn page_changed<H: Host>(h: &mut H, said: &[([u8; 32], Option<Vec<u8>>)]) -> Vec<[u8; 32]> {
+    let mut changed = Vec::new();
+    #[cfg(test)]
+    if NO_PAGE_FOLLOW.with(|f| f.get()) {
+        return changed;
+    }
+    for (id, state) in said {
+        let Some(st) = state else { continue };
+        if entry(h, id).is_some_and(|e| e.s == S::Held && e.changes() && !e.subscribed) && h.get_secret(&key(H, id)).as_deref() != Some(st.as_slice()) && !list::<H, [u8; 32]>(h, ASKED).contains(id) {
+            h.set_secret(&key(H, id), st);
+            changed.push(*id);
+        }
+    }
+    changed
 }
 /// No page open any more: the reads that waited on it, asked of the network (each as it was asked).
 fn page_gone<H: Host>(h: &mut H) -> Vec<Io> {

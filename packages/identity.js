@@ -319,6 +319,24 @@ export async function start(ctx) {
     const next = (await call(() => core.frames_first_reads(JSON.stringify(said)), "the node's first reads"))?.firstReads ?? [];
     if (next.length) ctx.background("identity: the node's next reads", readForNode(next));
   };
+  // WHAT THE NODE HOLDS FROM THIS PAGE's WORD IS CURRENT ONLY WHILE THIS PAGE FOLLOWS IT (G2c 3a.3): the copies its door
+  // holds so, that can change and it does not follow (`Decided.follow`), are FOLLOWED here (the one door, `node.read`:
+  // a member's read, followed by intent) and SAID AGAIN on each push (`readForNode`: its state as this page's node now
+  // holds it) — the node takes it as a notification. Before, such a copy of ANOTHER member's contract (their feed, the
+  // account's card another device wrote) was current until this identity's own steps said otherwise, and reached the
+  // node only at a wake-up with no page open (live k95-long-tree on 81eec94: fx's node never learned fy's device).
+  // (A push said once a second at most per contract: a run of pushes, one read.)
+  const followed = new Set(); // id hex
+  const againAt = new Map(); // id hex → timer
+  const sayAgain = id => againAt.has(id) || againAt.set(id, setTimeout(() => (againAt.delete(id), ctx.background("identity: a held read said again", readForNode([id]))), 1000));
+  const followForNode = ids => {
+    for (const id of ids ?? []) {
+      if (followed.has(id)) continue;
+      followed.add(id);
+      node.onContract(id, () => sayAgain(id));
+      ctx.background("identity: a held read followed for the node", node.read(node.bytes(id), "a read the node holds, followed for it"));
+    }
+  };
   const sayRead = async said => readForNode((await call(() => core.frames_first_reads(JSON.stringify(said)), "the node's first reads"))?.firstReads ?? []);
   // THE NODE DECIDES, IN THIS REQUEST (`Decide`): asked, the reads it names answered at once and asked again while it
   // names any (each `Decide` runs the round on: its door holds what the page said) — `DECIDE_ROUNDS` at most.
@@ -331,6 +349,7 @@ export async function start(ctx) {
     const sp = spaceOf(space);
     const ask = () => changing(sp, call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), write), write ? "the node deciding before a write" : "the node deciding")).then(r => r?.decided ?? null);
     let d = await ask();
+    followForNode(d?.follow);
     // (Each round's reads waited on WAIT.show at most — a contract not there costs the door a 60 s not-found, and a
     // fresh account's node waits on several (live k85-two, 11-29: its first write refused, "did not answer in time"):
     // they go on, said as each is answered; asked again once, and no more while all it names are still being read.)
@@ -338,6 +357,7 @@ export async function start(ctx) {
       ctx.log("node decides", { what: `${sp.slice(0, 6) || "account"}: it waits on ${d.wanted.length} read(s) of this page (${d.wanted.map(x => String(x).slice(0, 8)).join(" ")}), round ${n + 1}` });
       await node.within(readForNode(d.wanted), node.WAIT.show, null);
       d = await ask();
+      followForNode(d?.follow);
       if (d?.wanted?.length && d.wanted.every(id => reading.has(id))) break;
     }
     if (String(d?.why ?? "").startsWith(UNMANDATED)) dispatchEvent(new CustomEvent("craftworks:mandate", { detail: { space: sp } }));

@@ -416,7 +416,21 @@ fn act(w: &mut World, people: &People, rng: &mut Rng, faults: bool) {
 /// A PAGE ASKS ITS NODE TO DECIDE (`Request::Decide`, in its request — G2c phase 2), now and then as about to write; then
 /// answers at once the reads its node's door waits on it for (`FirstReads`), as `upkeep.js` does — each from the network
 /// as it stands.
+/// THE PAGE FOLLOWS WHAT ITS NODE HOLDS FROM ITS WORD (`Decided.follow`, identity.js `followForNode`): each such copy
+/// that changed on the network since is SAID AGAIN (`FirstReads`, its new state) — the page's own push of it.
+fn page_follows(w: &mut World, n: usize) {
+    let held: Vec<[u8; 32]> = w.nodes[n].h.get_secret(identity::UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let said: Vec<([u8; 32], Option<Vec<u8>>)> = held.iter().filter_map(|id| w.net.st.get(id).filter(|st| crate::door::held(&w.nodes[n].h, id).as_ref() != Some(*st)).map(|st| (*id, Some(st.clone())))).collect();
+    if said.is_empty() {
+        return;
+    }
+    let node = &mut w.nodes[n];
+    identity::serve(&mut node.h, Request::FirstReads { said }, [9u8; 32]);
+    let out = crate::node::page_asked(&mut node.h);
+    node.outbox.extend(out);
+}
 fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
+    page_follows(w, n);
     let why = if rng.chance(40) { identity::DECIDE_WRITE } else { identity::DECIDE_LOOK };
     let stir: [u8; 32] = blake3::derive_key("sim page stir", &rng.next().to_le_bytes());
     let app = [9u8; 32];
@@ -461,15 +475,13 @@ fn wake(w: &mut World, n: usize) {
     node.outbox.extend(out);
 }
 fn notify(w: &mut World, n: usize) {
-    // (WHAT IS NOTIFIED: what a node SUBSCRIBED, and — the model every scenario but `device-joins` runs — every copy
-    // its door HOLDS too (the expression reads `subs && !HELD_ONLY || held`). G2c 3a.2: the network notifies only what
-    // is subscribed; under that model (`SUBSCRIBED_ONLY`, `device-joins`) a copy held unsubscribed is stale until read
-    // again — live k95-long-tree's mechanism, which the union model could never produce. NOT YET the default: under it
-    // `a_node_with_no_wake_ups_decides_in_its_pages_requests` fails — a copy held from the page's word of ANOTHER
-    // member's feed is never let go while a page stays open and no wake-up runs (an open finding, `.claude/g2c-plan.md`
-    // 3a.2). `SIM_NOTIFY_HELD_ONLY=1`: held only.)
+    // (WHAT IS NOTIFIED: what a node SUBSCRIBED — the network's model (G2c 3a.3: every scenario). Before, the test read
+    // `subs && !HELD_ONLY || held`: every copy the door held was notified too, so a copy held unsubscribed was never
+    // stale here — live k95-long-tree's mechanism could not occur, nor a page-held copy of another member's feed never
+    // let go. A copy held from a page's word is followed by the PAGE (`page_follows`). `SIM_NOTIFY_UNION=1`: the old
+    // union model; `SIM_NOTIFY_HELD_ONLY=1` with it: held only.)
     let held_only = std::env::var("SIM_NOTIFY_HELD_ONLY").is_ok();
-    let subscribed_only = SUBSCRIBED_ONLY.with(|f| f.get());
+    let subscribed_only = !std::env::var("SIM_NOTIFY_UNION").is_ok();
     let changed: Vec<([u8; 32], Vec<u8>)> = w.net.st.iter().filter(|(id, st)| (if subscribed_only { w.nodes[n].subs.contains(*id) } else { w.nodes[n].subs.contains(*id) && !held_only || crate::door::held(&w.nodes[n].h, id).is_some() }) && w.nodes[n].told.get(*id) != Some(*st)).map(|(id, st)| (*id, st.clone())).collect();
     for (id, st) in changed {
         let node = &mut w.nodes[n];
@@ -1169,7 +1181,6 @@ fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<Str
                 let to = (from + chunk).min(range.end);
                 sc.spawn(move || {
                     set_control(control);
-                    SUBSCRIBED_ONLY.with(|f| f.set(joins));
                     run_account_page_seeds(w, base, from..to, joins)
                 })
             })
@@ -1239,7 +1250,11 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                 count.checks += 1;
                 let after = identity::upkeep_decided(&w.nodes[0].h, &m).into_iter().filter(|d| d.space == [0; 32]).max_by_key(|d| d.seq);
                 let ran = !crate::picture::judged().is_empty() || !missing.is_empty();
-                if writing.is_none() && ran && identity::upkeep_first_reads(&w.nodes[0].h).is_empty() && !crate::door::outstanding(&w.nodes[0].h) && after.as_ref().map(|d| d.seq) == before && before.is_some() {
+                // (The answer names THIS ask's case when it says what its rounds judged missing — recorded again it stays
+                // the latest, unchanged: `identity::upkeep_decide`.)
+                let names_its_case = !missing.is_empty() && why.contains(&crate::picture::said(&missing));
+                let on_its_way = !identity::upkeep_first_reads(&w.nodes[0].h).is_empty() || crate::door::outstanding(&w.nodes[0].h) || w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Get { .. }));
+                if writing.is_none() && ran && !names_its_case && !on_its_way && after.as_ref().map(|d| d.seq) == before && before.is_some() {
                     count.once("I-j", format!("step {step}: I-j — a write answered no mark with a case its ask's rounds did not record: {}", why.chars().take(160).collect::<String>()));
                 }
                 if writing.is_some() || step >= since + WRITE_BOUND {
@@ -1251,7 +1266,9 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                 count.checks += 1;
                 // (On its way: a read out to the network, or one the door waits on the page for — the channel, or a block
                 // of its tree the round walks.)
-                let reading = crate::door::outstanding(&w.nodes[0].h) || !identity::upkeep_first_reads(&w.nodes[0].h).is_empty();
+                // (…or one the scheduler still holds: a GET in the node's outbox is out to the network — G2c 3a.3, seed
+                // 746 under the network's model: the channel's read sat in the outbox, its door entry already answered.)
+                let reading = crate::door::outstanding(&w.nodes[0].h) || !identity::upkeep_first_reads(&w.nodes[0].h).is_empty() || w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Get { .. }));
                 // (The channel opened only when the rest holds — it is the costly part.)
                 let net_seq = || channel_open(&w, base).map_or(0, |o| o.seq());
                 let settles = |m: &crate::picture::Missing, net: u64| match m {
@@ -1378,6 +1395,7 @@ fn page_write_account(w: &mut World, rng: &mut Rng) -> (Option<u64>, String, Vec
     crate::picture::JUDGED.with(|j| j.borrow_mut().clear());
     let mut answer: Option<identity::Answer> = None;
     for _ in 0..1 + 8 {
+        page_follows(w, 0);
         if let Some(identity::Answer::Decided { wanted, .. }) = &answer {
             if wanted.is_empty() {
                 break;
@@ -1399,7 +1417,7 @@ fn page_write_account(w: &mut World, rng: &mut Rng) -> (Option<u64>, String, Vec
         let out = crate::node::page_asked(&mut node.h);
         node.outbox.extend(out);
         answer = Some(identity::decided_for(&node.h, &node.member, None));
-        if std::env::var("SIM_TRACE").is_ok_and(|t| t.starts_with("own-long-run")) {
+        if std::env::var("SIM_TRACE").is_ok_and(|t| t.starts_with("own-long-run") || t.starts_with("device-joins")) {
             if let Some(identity::Answer::Decided { writing, why, wanted, .. }) = &answer {
                 eprintln!("write ask at w{} d{}: mark {writing:?}, wanted {:?} (net seq {:?}), outbox [{}], why {} — judged [{}]", identity::upkeep_wakeups(&w.nodes[0].h), identity::upkeep_decides(&w.nodes[0].h), wanted.iter().map(|x| hex(&x[..4])).collect::<Vec<_>>(), wanted.iter().map(|id| w.net.st.get(id).and_then(|s| w.net.params.get(id).and_then(|p| craftec_tail_contract::read(p, s))).and_then(|(_, t)| t).map(|t| t.signed.seq)).collect::<Vec<_>>(), w.nodes[0].outbox.iter().map(|x| format!("{x:?}").chars().take(60).collect::<String>()).collect::<Vec<_>>().join(" | "), why.chars().take(90).collect::<String>(), crate::picture::said(&crate::picture::judged()));
             }
@@ -1454,10 +1472,6 @@ enum Control {
     /// k95-long-tree on 81eec94: a door entry first made unsubscribed held as content-addressed for good
     /// (`door::HELD_FOR_GOOD`).
     HeldForGood,
-}
-thread_local! {
-    /// The network notifies only what a node SUBSCRIBED (`notify`) — `device-joins`.
-    static SUBSCRIBED_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -2044,6 +2058,13 @@ fn a_node_with_no_wake_ups_decides_in_its_pages_requests() {
     assert!(rest.is_some(), "control: no Decide, no wake-up — nothing decided ({ops0} op(s))");
     let (_, rest) = run(true);
     assert_eq!(rest, None, "decided in the pages' requests alone: B placed, every listed member holds its keys");
+    // (G2c 3a.3 — the network notifies only what a node subscribed: a copy held from the page's word of ANOTHER
+    // member's feed is current only while the page follows it. CONTROL: its word on that copy taken for nothing — the
+    // copy never let go while the page stays open and no wake-up runs.)
+    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(true));
+    let (_, rest) = run(true);
+    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(false));
+    assert!(rest.is_some(), "control: the page's follow off — decided from a stale copy for as long as the page is open");
 }
 
 /// (Debugging a focused test: `SIM_DEBUG=1` — each node's trace and the operations at the end.)

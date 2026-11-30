@@ -1124,7 +1124,13 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    lets its copy go as it passes); THE PAGE's TREE HELD A GENERATION THIS NODE DID NOT (`EpochHold` of a new one —
    `identity::upkeep_take_page_ahead`: the page read what the node's copies may lack, every copy from its word let go,
    `door::page_ahead`); A ROUND FOUND IT BEHIND (a state this node read, or a step its identity signed); a short space
-   picture of it; or the page gone (subscribed at the next wake-up). Then it is read from the page again — and what the
+   picture of it; THE PAGE's OWN FOLLOW OF IT PUSHED A CHANGE (G2c 3a.3 — the copy is current only while the page follows
+   it: `Decided.follow` names every copy the door holds so, identity.js `followForNode` follows each through the page's
+   one door and SAYS IT AGAIN on each push, `door::page_changed` takes the word as a notification and the rounds that read
+   it begin again; the node itself still reads nothing with a page open. Found by the simulation under the network's real
+   model — notified only what a node SUBSCRIBED, every scenario since 3a.3: `a_node_with_no_wake_ups_decides_in_its_pages_requests`,
+   A's copy of B's key operations never let go while the pages stayed open, two heads for good; control `NO_PAGE_FOLLOW`); or the page
+   gone (subscribed at the next wake-up). Then it is read from the page again — and what the
    page signed or let go BEGINS THE ROUNDS THAT READ IT, as a notification of a change would (`node::page_asked`: sim
    own-long-run seed 885 at 1000 seeds — the page's last key change cleared the mark, its generation deeper, and with the
    page closed nothing began the account's round again: no mark at rest). And A PICTURE

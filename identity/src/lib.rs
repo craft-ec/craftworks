@@ -546,7 +546,9 @@ pub enum Answer {
     /// the generation the identity writes with (none: nothing written now); `why`, the last step said (`<step>: <why>`);
     /// `wanted`, the first reads the delegate's door waits on the page for (answered at once, then `Decide` again — the
     /// loop ends when it is empty). (Appended LAST.)
-    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]> },
+    /// `follow`: the contracts its door holds from THIS PAGE's word that can change and it does not follow (G2c 3a.3)
+    /// — the page follows each, and on its change says it again (`FirstReads`): the copy is current only so.
+    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]>, follow: Vec<[u8; 32]> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,7 +658,7 @@ pub const UPKEEP_DECIDES: &[u8] = b"identity_upkeep/decides";
 pub fn decided_for<H: Host>(h: &H, m: &[u8; KEY_LEN], space: Option<[u8; 32]>) -> Answer {
     let handed = space.is_none_or(|sp| upkeep_mandate(h, m).is_some_and(|(_, all)| all.iter().any(|x| x.space == sp)));
     match upkeep_decided_answer(h, m, space) {
-        Answer::Decided { seq, placed, writing, wanted, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted },
+        Answer::Decided { seq, placed, writing, wanted, follow, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow },
         a => a,
     }
 }
@@ -724,8 +726,12 @@ pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u
         writing: latest_in(h, m, &scope),
         why: last.map(|d| format!("{}: {}", d.step, d.why)).unwrap_or_default(),
         wanted: upkeep_first_reads(h),
+        follow: h.get_secret(UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default(),
     }
 }
+/// THE COPIES ITS DOOR HOLDS FROM A PAGE's WORD that can change, unsubscribed (written by the door — `[id]`): the page
+/// follows them for it (`Decided.follow`).
+pub const UPKEEP_PAGE_HELD: &[u8] = b"door/later";
 /// THE PAGE READS FIRST (`Request::FirstReads`): the first reads the delegate's door waits on the page for (written by
 /// the door: `[id]`), and what the page said of them (`[(id, state)]`, taken once by the delegate after it answers).
 pub const UPKEEP_FIRST_READS: &[u8] = b"identity_upkeep/first-reads";
@@ -2167,12 +2173,14 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            // (Only what the door waits on is kept: a word on anything else is not this delegate's to take.)
+            // (Only what the door waits on is kept, and what it holds from this page's word that the page follows for
+            // it — said again on its change, G2c 3a.3: a word on anything else is not this delegate's to take.)
             let wanted = upkeep_first_reads(h);
+            let held: Vec<[u8; 32]> = h.get_secret(UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
             let mut kept: Vec<([u8; 32], Option<Vec<u8>>)> = h.get_secret(UPKEEP_PAGE_SAID).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
             let n = kept.len();
             for (id, state) in said {
-                if wanted.contains(&id) && !kept.iter().any(|(k, _)| *k == id) {
+                if (wanted.contains(&id) || held.contains(&id) && state.is_some()) && !kept.iter().any(|(k, _)| *k == id) {
                     kept.push((id, state));
                 }
             }

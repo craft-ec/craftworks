@@ -168,7 +168,14 @@ pub fn page_said<H: Host>(c: &mut H) -> Vec<Io> {
     if said.is_empty() {
         return Vec::new();
     }
-    let mut out = Vec::new();
+    // (A copy held from its word SAID AGAIN — the page's follow of it pushed a change (`door::page_changed`): the
+    // rounds that read it begun again, as a notification would.)
+    let mut io = Vec::new();
+    for id in crate::door::page_changed(c, &said) {
+        io.extend(crate::upkeep::notified_by(c, &id));
+        io.extend(crate::account_round::notified(c, &id));
+    }
+    let mut out = pump(c, io);
     for (id, state) in crate::door::page_said(c, said) {
         if let Some((_, _, o)) = got(c, id, state) {
             out.extend(o);
