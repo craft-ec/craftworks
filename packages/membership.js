@@ -108,11 +108,9 @@ export async function start(ctx) {
   // counting everywhere, and nothing it holds credentials it again); then out of the account's tree (a new generation:
   // it reads nothing written after) — its current rows adopted into this node's feeds before any of it — its removal told.
   async function remove(index, words) {
-    // WHO STAYS IS READ FRESH (G2c 3d, live k87-three on 2373): the devices that stay are credentialed again from THIS
-    // list — `keys`' copy, kept until the account's devices change, missed fz credentialed a minute before (its card's
-    // mark already set: no change seen), so fy's removal of fx credentialed fy alone and fz forgot everything. Before 3d
-    // the page's own account tree read the devices list on every reconcile and refreshed it by the way.
-    dispatchEvent(new CustomEvent("craftworks:devices"));
+    // THE DEVICE REMOVED is the one the caller chose — its index in the list as the caller last read it (`nodes`), named
+    // by its KEY from here on: a list read again may order the devices otherwise (live k87-three on 2375: the index the
+    // probe read named fx in the list it had, and fy in the list read afresh — fy was left out of the devices that stay).
     const before = await keys.ready.strict();
     const node = before?.members.find(m => m.index === index)?.key;
     if (!node) throw new Error("no such node among the account's devices");
@@ -131,8 +129,16 @@ export async function start(ctx) {
     // THE DATA KEY ROTATES WITH IT (K8.7): a fresh seed, in the key log's new event (sealed there for the words).
     const seed = crypto.getRandomValues(new Uint8Array(32));
     const directory = await ctx.require("directory");
-    const { seq } = await auth.identity.removeDevice(me.didBytes, words, await credentials(index), seed, p => directory.devicesPut(me.didBytes, p));
-    const st = await keys.remove(index);
+    // WHO STAYS IS READ FRESH (G2c 3d, live k87-three on 2373): the devices that stay are credentialed again from the
+    // list as it stands NOW — `keys`' copy, kept until the account's devices change, missed fz credentialed a minute
+    // before (its card's mark already set: no change seen), so fy's removal of fx credentialed fy alone and fz forgot
+    // everything. Before 3d the page's own account tree read the devices list on every reconcile and refreshed it by the
+    // way. Every device but the one removed — by its key.
+    dispatchEvent(new CustomEvent("craftworks:devices"));
+    const now = await keys.ready.strict();
+    const stay = (now?.members ?? []).filter(m => m.cred && m.key !== node).map(m => bytes(m.cred));
+    const { seq } = await auth.identity.removeDevice(me.didBytes, words, stay, seed, p => directory.devicesPut(me.didBytes, p));
+    const st = await keys.remove(now?.members.find(m => m.key === node)?.index ?? index);
     await (await storage.table(MEMBERS)).put(`x/${node}`, JSON.stringify({ epoch: st.epoch, at: Date.now() }));
     // Its writing in every SPACE: recorded as departed, where it stood (`moderation.retire`, owner 10-16).
     await ctx.background("membership: moderation.retire", (await ctx.require("moderation")).retire());

@@ -24,8 +24,10 @@ globalThis.CustomEvent ??= class CustomEvent {
 
 test("a removal credentials again every device the devices list holds now", async () => {
   const dev = (index, key) => ({ index, key, cred: `cred-${key}` });
+  // (Read afresh, the list may ORDER the devices otherwise — live k87-three on 2375: the caller's index named fx in
+  // its list and fy in the fresh one, and fy was left out of the devices that stay.)
   const stale = { epoch: 0, me: 1, members: [dev(0, "fx"), dev(1, "fy")] };
-  const now = { epoch: 0, me: 1, members: [dev(0, "fx"), dev(1, "fy"), dev(2, "fz")] };
+  const now = { epoch: 0, me: 0, members: [dev(0, "fy"), dev(1, "fz"), dev(2, "fx")] };
   let copy = stale;
   addEventListener("craftworks:devices", () => (copy = now));
   let stayed = null;
@@ -60,5 +62,5 @@ test("a removal credentials again every device the devices list holds now", asyn
   };
   const membership = await (await load(MEMBERSHIP)).start(ctx);
   await membership.remove(0, "words");
-  assert.deepEqual(stayed, ["cred-fy", "cred-fz"], "fy and fz credentialed again — the list as it stands now, fz in it");
+  assert.deepEqual(stayed, ["cred-fy", "cred-fz"], "fy and fz credentialed again — the list as it stands now, fz in it, fx (the index the caller chose) out");
 });
