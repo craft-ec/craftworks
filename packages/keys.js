@@ -441,8 +441,7 @@ export async function start(ctx) {
         return r;
       },
       { policy: { "not-yet": { tries: 10, report: "never" } } },
-    ).catch(() => null);
-    if (!st) throw new Error("the account's devices did not read after the removal");
+    );
     // (Its NODE takes it out of the account's tree — G2c 3d: asked here, its round run in the request.)
     const said = await auth.identity.decide();
     ctx.log("account keys", { what: `a node removed (${String(gone?.key ?? "?").slice(0, 12)}…): key log at ${st.epoch}, ${st.members.length} node(s); the account's tree: ${String(said?.why ?? "asked").slice(0, 160)}` });
