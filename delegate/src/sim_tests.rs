@@ -1561,8 +1561,7 @@ fn set_control(c: Control) {
     crate::upkeep::keys_round::NO_DEPARTED.with(|f| f.set(c == Control::NoDeparted));
     crate::decide::NO_MARK.with(|f| f.set(c == Control::NoNodeMark));
     crate::picture::NO_REREAD.with(|f| f.set(c == Control::NoReread));
-    crate::door::NO_AHEAD.with(|f| f.set(c == Control::NoReread));
-    crate::table::ONE_LEVEL_CARDS.with(|f| f.set(c == Control::OneLevelCards));
+    crate::door::NO_AHEAD.with(|f| f.set(c == Control::NoReread));    crate::table::ONE_LEVEL_CARDS.with(|f| f.set(c == Control::OneLevelCards));
     crate::door::HELD_FOR_GOOD.with(|f| f.set(c == Control::HeldForGood));
     crate::decide::NO_RECONCILE.with(|f| f.set(c == Control::NoReconcile));
     crate::decide::NO_HOLD.with(|f| f.set(c == Control::NoHold));
@@ -1730,7 +1729,10 @@ fn sim_negative_controls_of_phase_3b_page_paths_are_caught() {
 fn sim_negative_control_of_phase_3b_is_caught() {
     let (name, n, _, _, v, _) = run_all(Control::NoReread, Some("own-long-run")).pop().expect("the scenario ran");
     eprintln!("sim control NoReread on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
-    assert!(v.iter().any(|x| x.contains("I-i")), "16c3391's rules must be caught by I-i: {v:?}");
+    // (Caught — by I-i, or since G2c 3d by I-b: no page writes the account's rows any more, and with the node's flush
+    // reading its blocks back a stale copy taken whole stalls the node's flush at rest. Measured 12-01: the control with
+    // the flush rules before it — 0 violations in 200 seeds, I-i nowhere; with them, I-b at seed 178.)
+    assert!(v.iter().any(|x| x.contains("I-i") || x.contains("I-b")), "16c3391's rules must be caught: {v:?}");
 }
 
 /// k87-three's NEGATIVE CONTROL (81eec94's card reader: one level of a card's tree, a second `Need` a card that does not

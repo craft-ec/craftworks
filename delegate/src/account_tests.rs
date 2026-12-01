@@ -203,6 +203,9 @@ fn run(w: &mut World) -> Vec<Io> {
         if let super::upkeep::Reply::Put { id, ok } | super::upkeep::Reply::Updated { id, ok } = &reply {
             crate::picture::written(&mut w.h, id, *ok);
         }
+        if let super::upkeep::Reply::Put { id, ok } = &reply {
+            account_round::block_put(&mut w.h, id, *ok);
+        }
         sent.push(io);
         todo.extend(account_round::replied(&mut w.h, &reply));
     }
@@ -895,6 +898,133 @@ fn g2c3d_the_node_flushes_the_accounts_channel() {
     assert!(b_in, "flushed by the node, then B added: {said:?}");
     let (b_in, said) = go(true);
     assert!(!b_in, "control (`NO_ACCOUNT_FLUSH`): left to a page — B never added: {said:?}");
+}
+
+/// THE FLUSH's STEP NEVER LANDS BEFORE ITS BLOCKS — signed once every block's PUT is answered (sim device-joins seeds
+/// 291/398 at 1000 seeds: the node signed the step at the next event while its blocks' PUTs were still out; the step
+/// landed first, its own round read a block NOT THERE and stopped for good — the mark ahead of the channel's generation at rest). Here every block PUT is HELD back for
+/// four wake-ups, then answered: the channel never names a root whose blocks the network lacks, and once they land the
+/// node flushes and adds B. CONTROL (`NO_FLUSH_ANSWERED`): the step signed at the next event — a root named, its
+/// blocks not there.
+#[test]
+fn g2c3d_the_accounts_channel_names_no_root_before_its_blocks_puts_are_answered() {
+    // (A run that answers everything but a block's PUT: those held.)
+    fn run_holding(w: &mut World, held: &mut Vec<Io>) {
+        let mut todo = account_round::start(&mut w.h, w.member);
+        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            if matches!(io, Io::Put { code: crate::upkeep::Code::Block | crate::upkeep::Code::Sealed, .. }) {
+                held.push(io);
+                continue;
+            }
+            let reply = w.net.answer(&io);
+            if let super::upkeep::Reply::Put { id, ok } | super::upkeep::Reply::Updated { id, ok } = &reply {
+                crate::picture::written(&mut w.h, id, *ok);
+            }
+            if let super::upkeep::Reply::Put { id, ok } = &reply {
+                account_round::block_put(&mut w.h, id, *ok);
+            }
+            todo.extend(account_round::replied(&mut w.h, &reply));
+        }
+    }
+    // (The channel on the network names a root a block of which is not there.)
+    fn names_a_missing_block(w: &World) -> bool {
+        let data_pub = SigningKey::from_bytes(&w.data).verifying_key().to_bytes();
+        let name = account_round::channel_name(&w.did);
+        let mut o = data::Open::new(TAIL, &data_pub, &name);
+        o.set_table_key(identity::table_key(&w.data, &name, 0));
+        o.absorb(&w.net.st[&o.id_bytes()]);
+        loop {
+            match o.opened() {
+                Ok(data::Step::Need(cids)) => {
+                    for cid in cids {
+                        let bid = crate::table::block_id(&o, &cid, &contract_keys::code_hash(SEALED), &contract_keys::code_hash(BLOCK)).expect("a block's place");
+                        let Some(st) = w.net.st.get(&bid) else { return true };
+                        o.absorb_block(&cid, st);
+                    }
+                }
+                _ => return false,
+            }
+        }
+    }
+    let go = |off: bool| {
+        let mut w = world(true);
+        let data_key = SigningKey::from_bytes(&w.data);
+        let name = account_round::channel_name(&w.did);
+        let mut o = data::Open::new(TAIL, &data_key.verifying_key().to_bytes(), &name);
+        o.set_table_key(identity::table_key(&w.data, &name, 0));
+        o.absorb(&w.net.st[&o.id_bytes()]);
+        let rows: Vec<(Vec<u8>, Vec<u8>)> = (0..28).map(|i| (format!("x/{i}").into_bytes(), b"filler".to_vec())).collect();
+        let (seq, hh) = o.prepare_rows(&rows).unwrap();
+        let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+        o.commit(data_key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+        w.net.st.insert(o.id_bytes(), o.state());
+        let mut held = Vec::new();
+        let mut missing_seen = false;
+        let body = |w: &mut World, held: &mut Vec<Io>, missing_seen: &mut bool| {
+            for i in 0..8 {
+                if i < 4 {
+                    run_holding(w, held);
+                } else {
+                    // (The held PUTs land, late.)
+                    for io in held.drain(..) {
+                        if let super::upkeep::Reply::Put { id, ok } = w.net.answer(&io) {
+                            account_round::block_put(&mut w.h, &id, ok);
+                        }
+                    }
+                    run(w);
+                }
+                *missing_seen |= names_a_missing_block(w);
+                next_wakeup(w);
+            }
+        };
+        if off {
+            with_switch(&account_round::NO_FLUSH_ANSWERED, || body(&mut w, &mut held, &mut missing_seen));
+        } else {
+            body(&mut w, &mut held, &mut missing_seen);
+        }
+        let (a, b) = (w.a.id.0.to_bytes(), w.b.id.0.to_bytes());
+        let b_in = !names_a_missing_block(&w) && tree_from_channel(&w, &[a, b]).members().contains(&b);
+        (missing_seen, b_in, identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>())
+    };
+    let (missing, b_in, said) = go(false);
+    assert!(!missing, "no root named before its blocks are there: {said:?}");
+    assert!(b_in, "its blocks landed: flushed, then B added: {said:?}");
+    let (missing, _, said) = go(true);
+    assert!(missing, "control (`NO_FLUSH_ANSWERED`): the step lands before its blocks: {said:?}");
+}
+
+/// MORE ROWS THAN ONE STEP HOLDS (sim device-joins seed 2 at 1000 seeds: 37 operations its saved tree kept while a
+/// flush waited on its blocks; the channel flushed, nothing pending, and the round asked a flush of an empty tail —
+/// "nothing to flush", for good, the mark ahead of the channel): written `FLUSH_AT - 1` a step, the channel flushed
+/// between. Here A's node holds 36 key changes the channel lacks: all reach the channel. CONTROL (`NO_ROWS_CAP`): never.
+#[test]
+fn g2c3d_more_rows_than_a_step_holds_reach_the_channel() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        run(&mut w);
+        run(&mut w);
+        let (a, b) = (w.a.id.0.to_bytes(), w.b.id.0.to_bytes());
+        let seed = identity::upkeep_device_seed(&w.h, &w.member).expect("A's seed");
+        let (mut g, saved) = account_round::saved_tree(&w.h, &w.member, &w.did, &seed);
+        assert!(saved && g.placed(), "A's node saved its tree");
+        let made: Vec<Vec<u8>> = (0..36u8).map(|i| g.rotate_seeded([i; 32]).expect("a key change")).collect();
+        account_round::keep_tree(&mut w.h, &w.member, &g);
+        for _ in 0..8 {
+            if off {
+                with_switch(&account_round::NO_ROWS_CAP, || run(&mut w));
+            } else {
+                run(&mut w);
+            }
+            next_wakeup(&mut w);
+        }
+        let on: Vec<String> = channel_rows(&w).into_iter().filter(|(k, _)| k.starts_with("o/")).map(|(_, v)| v).collect();
+        let _ = (a, b);
+        (made.iter().filter(|op| on.contains(&hex(op))).count(), identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>())
+    };
+    let (n, said) = go(false);
+    assert_eq!(n, 36, "every key change on the channel: {said:?}");
+    let (n, said) = go(true);
+    assert!(n < 36, "control (`NO_ROWS_CAP`): stopped short ({n}): {said:?}");
 }
 
 /// members.js `openMlsSealed` (a device from before the tree — it holds the account's MLS epochs — opens each

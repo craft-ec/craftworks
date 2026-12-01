@@ -107,7 +107,7 @@ pub fn asked<H: Host>(h: &mut H, member: [u8; 32]) -> Vec<Io> {
 /// hold merged.
 const TREE: &[u8] = b"identity_account_tree/tree/";
 const TREE_KNOWN: &[u8] = b"identity_account_tree/tree-known/";
-fn saved_tree<H: Host>(h: &H, member: &[u8; 32], did: &[u8; 32], seed: &[u8; 32]) -> (Group, bool) {
+pub(crate) fn saved_tree<H: Host>(h: &H, member: &[u8; 32], did: &[u8; 32], seed: &[u8; 32]) -> (Group, bool) {
     #[cfg(test)]
     if NO_SAVED_TREE.with(|f| f.get()) {
         return (Group::empty(did, Account::of(seed)), false);
@@ -120,7 +120,7 @@ fn saved_tree<H: Host>(h: &H, member: &[u8; 32], did: &[u8; 32], seed: &[u8; 32]
     }
     (Group::empty(did, Account::of(seed)), false)
 }
-fn keep_tree<H: Host>(h: &mut H, member: &[u8; 32], g: &Group) {
+pub(crate) fn keep_tree<H: Host>(h: &mut H, member: &[u8; 32], g: &Group) {
     if let Ok(b) = g.save() {
         h.set_secret(&[TREE, &member[..]].concat(), &b);
         h.set_secret(&[TREE_KNOWN, &member[..]].concat(), &g.save_known());
@@ -639,7 +639,19 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     }
     // 5. WRITTEN in one step — a channel DUE A FLUSH flushed first, by this node (G2c 3d: the page that flushed it as it
     // wrote its key changes holds no tree now; left to a page, the channel stopped taking the node's rows at 32).
-    if data::flush_due(o.pending_rows(), out_rows.len()) {
+    if data::flush_due(o.pending_rows(), out_rows.len()) && o.pending_rows() > 0 {
+        return flush(h, &member, &c, &mut o, &ch_id, &read_of);
+    }
+    // (MORE ROWS THAN ONE STEP HOLDS on a channel just flushed — operations its saved tree kept while the flush waited:
+    // the first `FLUSH_AT - 1` written, the rest the next round's — each kept in the saved tree or made again from what
+    // the channel holds. Sim at 1000 seeds: 37 waiting, a flush of an empty tail "nothing to flush", stopped for good.)
+    #[cfg(test)]
+    let cap = !NO_ROWS_CAP.with(|x| x.get());
+    #[cfg(not(test))]
+    let cap = true;
+    if cap && out_rows.len() >= data::FLUSH_AT {
+        out_rows.truncate(data::FLUSH_AT - 1);
+    } else if !cap && data::flush_due(o.pending_rows(), out_rows.len()) {
         return flush(h, &member, &c, &mut o, &ch_id, &read_of);
     }
     let step = o.prepare_rows(&out_rows).ok_or("the account's channel would not take the rows")?;
@@ -652,22 +664,52 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
 
 /// THE ACCOUNT's CHANNEL FLUSHED BY ITS NODE (G2c 3d), in two rounds as the page's `storage` does it — a tail never names
 /// a root whose blocks are not there: its new tree's BLOCKS put first (`write::block_puts`, the one placing) and the
-/// flush recorded (its root's hash); a LATER round (another event: their PUTs answered on this node) signs the step
-/// naming that root, the same flush made again from the same pending rows; the rows waiting written by the round after.
-/// Each round's channel read again (marked changed).
+/// flush recorded (its root's hash, the blocks' ids); a LATER round (another event) signs the step naming that root, the
+/// same flush made again from the same pending rows — once EVERY BLOCK's PUT IS ANSWERED (`block_put`, from
+/// `node::put`): a step signed at the next event, its PUTs still out, landed before them, a reader found a block NOT
+/// THERE and its round stopped for good (sim device-joins seeds 291/398 at 1000 seeds). A PUT refused, or unanswered at
+/// a later wake-up, is sent again. The rows waiting written by the round after. Each round's channel read again.
 const FLUSH: &[u8] = b"identity_account_tree/flush/";
+type FlushRecord = ([u8; 32], (u64, u64), Vec<[u8; 32]>);
+fn flush_record<H: Host>(h: &H, member: &[u8; 32]) -> Option<FlushRecord> {
+    h.get_secret(&[FLUSH, &member[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
+/// A PUT's ANSWER (`node::put`): a block of a member's pending flush answered taken is no longer waited on.
+pub fn block_put<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
+    if !ok {
+        return;
+    }
+    for member in identity::upkeep_members(h) {
+        let Some((root, at, mut left)) = flush_record(h, &member) else { continue };
+        if left.contains(id) {
+            left.retain(|x| x != id);
+            h.set_secret(&[FLUSH, &member[..]].concat(), &bincode::serialize(&(root, at, &left)).expect("a flush encodes"));
+            if left.is_empty() {
+                mark_changed(h, &member);
+            }
+        }
+    }
+}
 fn flush<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &mut data::Open, ch_id: &[u8; 32], read_of: &str) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option<String>), String> {
     #[cfg(test)]
     if NO_ACCOUNT_FLUSH.with(|f| f.get()) {
         return Err("the account's channel is due a flush: a page does it".into());
     }
-    let Ok(data::Step::Ready(f)) = o.flush() else { return Err("the account's channel is due a flush and would not flush".into()) };
+    let f = match o.flush() {
+        Ok(data::Step::Ready(f)) => f,
+        Ok(_) => return Err("the account's channel is due a flush and would not flush".into()),
+        Err(why) => return Err(format!("the account's channel is due a flush and would not flush: {why}")),
+    };
     let event = (identity::upkeep_wakeups(h), identity::upkeep_decides(h));
     let key = [FLUSH, &member[..]].concat();
-    let put: Option<([u8; 32], (u64, u64))> = h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
+    let put = flush_record(h, member);
     mark_changed(h, member);
+    #[cfg(test)]
+    let answered_only = !NO_FLUSH_ANSWERED.with(|x| x.get());
+    #[cfg(not(test))]
+    let answered_only = true;
     match put {
-        Some((root, at)) if root == f.hash && at != event => {
+        Some((root, at, left)) if root == f.hash && at != event && (left.is_empty() || !answered_only) => {
             let io = crate::write::signed_with(h, member, o, (f.seq, f.hash), identity::upkeep_sign_channel)?;
             crate::picture::writing(h, member, ch_id, o.seq());
             h.set_secret(&key, &[]);
@@ -675,11 +717,18 @@ fn flush<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &mut
             crate::upkeep::followed(h, member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
             Ok((vec![io], Vec::new(), Some(why)))
         }
-        Some((root, _)) if root == f.hash => Ok((Vec::new(), Vec::new(), Some("the channel's flush: its blocks put this event, its step next".into()))),
+        // (Its blocks' PUTs not all answered: sent again at a later wake-up — a PUT refused, or never answered.)
+        Some((root, at, left)) if root == f.hash && !left.is_empty() && at.0 != event.0 => {
+            let (all, ids) = crate::write::block_puts(c, &f)?;
+            let io: Vec<Io> = all.into_iter().zip(ids).filter(|(_, id)| left.contains(id)).map(|(io, _)| io).collect();
+            h.set_secret(&key, &bincode::serialize(&(root, event, &left)).expect("a flush encodes"));
+            Ok((io, Vec::new(), Some(format!("the channel's flush: {} block PUT(s) unanswered, sent again ({read_of})", left.len()))))
+        }
+        Some((root, _, left)) if root == f.hash => Ok((Vec::new(), Vec::new(), Some(format!("the channel's flush: its step once its blocks' PUTs are answered ({} left)", left.len())))),
         _ => {
-            let (io, _) = crate::write::block_puts(c, &f)?;
-            h.set_secret(&key, &bincode::serialize(&(f.hash, event)).expect("a flush encodes"));
-            let why = format!("the channel due a flush: {} tree block(s) put, its step next ({read_of})", io.len());
+            let (io, ids) = crate::write::block_puts(c, &f)?;
+            h.set_secret(&key, &bincode::serialize(&(f.hash, event, &ids)).expect("a flush encodes"));
+            let why = format!("the channel due a flush: {} tree block(s) put, its step once they are answered ({read_of})", io.len());
             crate::upkeep::followed(h, member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
             Ok((io, Vec::new(), Some(why)))
         }
@@ -786,6 +835,10 @@ thread_local! {
     pub(crate) static NO_MLS_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// …and a registration's channel is made by a page (`NO_NEW_CHANNEL`).
     pub(crate) static NO_NEW_CHANNEL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// …and a flush's step signed at the next event, its blocks' PUTs answered or not (`NO_FLUSH_ANSWERED`).
+    pub(crate) static NO_FLUSH_ANSWERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// …and more rows than a step holds on a tail with none pending: a flush of nothing, refused (`NO_ROWS_CAP`).
+    pub(crate) static NO_ROWS_CAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 fn no_new_channel() -> bool {
     #[cfg(test)]

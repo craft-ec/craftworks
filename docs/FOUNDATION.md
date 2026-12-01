@@ -1132,7 +1132,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    (`Request::AccountChannelClean`, `account_round::clean_channel`: what the remover vouches for, each generation's
    escrow made again, the new seed sealed with the node's mark), the page doing the IO; a device that stays has its
    NODE adopt the new seed (the page asks and restarts once the identity holds it). THE NODE FLUSHES THE ACCOUNT's
-   CHANNEL (its blocks put, the step naming the root at a later event): left to a page, its rows stopped at 32 pending.
+   CHANNEL (its blocks put, the step naming the root at a later event ONCE EVERY BLOCK's PUT IS ANSWERED — one
+   unanswered at a later wake-up sent again; sim device-joins seeds 291/398 at 1000 seeds: the step landed before its
+   blocks, the node's own read found one NOT THERE and its round stopped for good): left to a page, its rows stopped at 32 pending. MORE ROWS
+   THAN ONE STEP HOLDS on a tail with none pending (operations its saved tree kept while a flush waited) are written
+   `FLUSH_AT - 1` a step, the rest the next round's (sim device-joins seed 2: 37 waiting, "nothing to flush", for good).
    A REGISTRATION's CHANNEL is made by its node (a PUT of the tail, where no account generation is held: live k86-reg).
    A REMOVAL reads the devices list FRESH before it credentials the devices that stay (`membership.remove`: live
    k87-three, a copy kept from before a device's credential dropped that staying device, which forgot everything — the
