@@ -215,7 +215,9 @@ export async function start(ctx) {
         // (`TableKeyAt`), and the NODE asks the space's members for it (G2c 3c — `history_round::gaps`); this page only
         // asks its node now (`members`, `craftworks:key-missing`), and reads this table again when the key arrives
         // (`craftworks:keys`).
-        if (spaceId) dispatchEvent(new CustomEvent("craftworks:key-missing", { detail: { space: spaceKey(spaceId), epoch: e } }));
+        // (An ACCOUNT table's epoch — a generation of the account's tree its node has not reached yet — asked the same
+        // way, `space: null`: G2c 3d, the page holds no account tree to tell its tables.)
+        dispatchEvent(new CustomEvent("craftworks:key-missing", { detail: { space: spaceId ? spaceKey(spaceId) : null, epoch: e } }));
       }
       if (u.epochs.size) unkeyed.set(idHex, u);
       else unkeyed.delete(idHex);

@@ -1142,7 +1142,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    NEVER SEALS IT OVER OR FLUSHES IT (`storage.js`: the channel excluded from `sealOld` and the quiet flush — live
    k95-long-tree on 70109b6, twice: fy's page found the tree fx's node had flushed under another key than its own
    writes' and built it again whole, seq 24 and its history step 25 signed by fy's identity, a second writer of the
-   channel; fy's node's picture short of "seq 25 its identity signed" from then on). MORE ROWS
+   channel; fy's node's picture short of "seq 25 its identity signed" from then on). AN ACCOUNT TABLE READ SEALED WITH A
+   GENERATION NOT HELD asks the account's NODE (`craftworks:key-missing`, `space: null` → `members` `Decide`) until its
+   answer names it — again at each change of the account's channel, at most every 15 s, 20 asks — and then tells the
+   account's tables (`craftworks:keys`): with no page tree nothing else tells them (live k95-long-tree on 17a0280: fy's
+   node held fx's newest generation at 14:07:48, fy's `pins` stayed "no key here" past the probe's 4 minutes). MORE ROWS
    THAN ONE STEP HOLDS on a tail with none pending (operations its saved tree kept while a flush waited) are written
    `FLUSH_AT - 1` a step, the rest the next round's (sim device-joins seed 2: 37 waiting, "nothing to flush", for good).
    A REGISTRATION's CHANNEL is made by its node (a PUT of the tail, where no account generation is held: live k86-reg).

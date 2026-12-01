@@ -166,8 +166,39 @@ export async function start(ctx) {
   // epoch NOW, the space's tables told (`craftworks:keys`). Once per space and epoch a page. (A key it holds only later —
   // its history kept by the node — tells them through upkeep's `history-received`.)
   const gapAsked = new Set();
+  // AN ACCOUNT TABLE's GENERATION NOT HELD (`space: null` — a table sealed with a generation of the account's tree this
+  // identity lacks): the account's NODE asked (`Decide`: its round reads the channel in the request) until it holds that
+  // generation — again at each change of the account's channel, at most every `ACCOUNT_KEY_EVERY`, `ACCOUNT_KEY_ASKS`
+  // asks — and then the account's tables told (`craftworks:keys`). G2c 3d took the page's account tree, which told them
+  // as it kept a generation; nothing told them after (live k95-long-tree on 17a0280: fy's node held fx's newest
+  // generation at 14:07:48, fy's `pins` stayed "no key here for epoch 393403833" past the probe's 4 minutes).
+  const ACCOUNT_KEY_EVERY = 15000;
+  const ACCOUNT_KEY_ASKS = 20;
+  const accountAsked = new Set();
+  const accountKeyMissing = e => {
+    if (accountAsked.has(e)) return;
+    accountAsked.add(e);
+    ctx.background("members: the node asked for an account generation", (async () => {
+      const t = await account();
+      const channel = space.tables?.channel ? await ctx.optional("members: the account's channel", storage.table(space.tables.channel), () => null) : null;
+      for (let n = 0; n < ACCOUNT_KEY_ASKS; n++) {
+        await ctx.optional("members: the account's node asked", t.sync(), () => null);
+        if (t.generationNumbers().includes(String(e))) return void dispatchEvent(new CustomEvent("craftworks:keys", { detail: {} }));
+        // (Asked again when the channel changes, or after `ACCOUNT_KEY_EVERY` at most.)
+        await new Promise(r => {
+          let off = null;
+          const done = () => (clearTimeout(tm), typeof off === "function" && off(), r());
+          const tm = setTimeout(done, ACCOUNT_KEY_EVERY);
+          off = channel?.onChange?.(done);
+        });
+      }
+      ctx.log("members", { what: `the account's generation ${e} not held by its node after ${ACCOUNT_KEY_ASKS} asks: its tables read it once a change brings it` });
+      accountAsked.delete(e);
+    })());
+  };
   addEventListener("craftworks:key-missing", ({ detail }) => {
     const e = Number(detail?.epoch);
+    if (detail?.space == null && Number.isFinite(e)) return accountKeyMissing(e);
     const id = String(detail?.space ?? "");
     if (!id || !Number.isFinite(e) || gapAsked.has(`${id}|${e}`)) return;
     gapAsked.add(`${id}|${e}`);

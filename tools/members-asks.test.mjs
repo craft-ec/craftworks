@@ -216,3 +216,39 @@ test("an answer naming a new mark tells the space's tables, the same mark again 
   await g.reconcile();
   assert.equal(keys(), 1, "the same mark: nothing");
 });
+
+// k95-long-tree on 17a0280 (G2c 3d): fy's node came to hold fx's newest account generation minutes after fy's `pins`
+// read "no key here for epoch 393403833", and nothing told the account's tables (the page's account tree, which used
+// to, is gone). A read missing an ACCOUNT generation (`craftworks:key-missing`, `space: null`) asks the account's node
+// until its answer names that generation, then tells the account's tables; told once, not asked again.
+// (MEMBERS_JS = 17a0280's members.js: never asks — FAILS.)
+test("a read missing an account generation asks the account's node until it holds it, then tells the account's tables", async () => {
+  const w = world();
+  let held = ["16777216"];
+  w.ctx.require = (r => async n => {
+    const m = await r(n);
+    if (n !== "auth") return m;
+    return { ...m, identity: { ...m.identity, decide: async (space, o) => (w.asks.push([space, o]), w.asks.length >= 3 && (held = [...held, "77"]), { seq: 1, placed: true, members: ["aa"], generations: held }) } };
+  })(w.ctx.require);
+  w.ctx.require = (r => async n => (n === "space" ? { ...(await r("space")), tables: { channel: "channel" } } : r(n)))(w.ctx.require);
+  await (await load(MEMBERS)).start(w.ctx);
+  // (This instance's listener alone — the last registered: the earlier tests' instances would ask their own nodes.)
+  const mine = (listeners.get("craftworks:key-missing") ?? []).at(-1);
+  const gap = epoch => mine?.({ detail: { space: null, epoch } });
+  const before = events.length;
+  const channel = await (await w.ctx.require("storage")).table("channel");
+  let changed = [];
+  channel.onChange = f => (changed.push(f), () => (changed = changed.filter(x => x !== f)));
+  gap(77);
+  for (let i = 0; i < 4; i++) {
+    await new Promise(r => setTimeout(r, 20));
+    changed.forEach(f => f());
+  }
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(w.asks.length >= 3 && w.asks.every(([s]) => s === undefined), `the account's node asked until it held it (${w.asks.length})`);
+  assert.ok(events.slice(before).some(e => e.type === "craftworks:keys"), "held now: the account's tables told");
+  const n = w.asks.length;
+  gap(77);
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(w.asks.length, n, "the same generation, told: not asked again");
+});
