@@ -391,7 +391,11 @@ correlated request/response (an answer moves only the step that asked for it).
   addressed read (a tree block, a file piece) is held once got, never subscribed. NOT THERE: a block a head names is
   asked again on the door's one backoff (1, 2, 4, then every 8 wake-ups) while a round wants it; a LISTED contract (a
   writer's catalog, the bag or the open list names it — each written only once it is made, §2 R5) is DECIDED ABSENT
-  at its first NOT THERE and asked again only when its listing (held, followed) changes — the door never asks it again
+  at its first NOT THERE and asked again only when its listing (held, followed) changes — NEVER A TAIL THIS IDENTITY
+  SIGNED A STEP OF (`upkeep::read_got`: a feed the node makes is listed first, then PUT — a round reading between the
+  two found it listed and not there, and its PUT never moves the listing; live k88-join-kick and k90-kick-closed on
+  70109b6: the node's own feed read "at seq 0, below seq 1 its identity signed" for `WRITE_OUT` wake-ups after "1
+  binding(s) written") — the door never asks it again
   (11-05, the owner's node on v457: a listed contract asked 6 times on the backoff, ≥15 of them nobody made, parked the
   delegate 11 times in 15 min and the node refused 65 page requests, its queue full; the 11-01 retry stood in for a
   catalog that noted a table before its make). EVERY read while a page of this node is open is the PAGE's (§2 "THE
@@ -1134,7 +1138,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    NODE adopt the new seed (the page asks and restarts once the identity holds it). THE NODE FLUSHES THE ACCOUNT's
    CHANNEL (its blocks put, the step naming the root at a later event ONCE EVERY BLOCK's PUT IS ANSWERED — one
    unanswered at a later wake-up sent again; sim device-joins seeds 291/398 at 1000 seeds: the step landed before its
-   blocks, the node's own read found one NOT THERE and its round stopped for good): left to a page, its rows stopped at 32 pending. MORE ROWS
+   blocks, the node's own read found one NOT THERE and its round stopped for good): left to a page, its rows stopped at 32 pending. A PAGE
+   NEVER SEALS IT OVER OR FLUSHES IT (`storage.js`: the channel excluded from `sealOld` and the quiet flush — live
+   k95-long-tree on 70109b6, twice: fy's page found the tree fx's node had flushed under another key than its own
+   writes' and built it again whole, seq 24 and its history step 25 signed by fy's identity, a second writer of the
+   channel; fy's node's picture short of "seq 25 its identity signed" from then on). MORE ROWS
    THAN ONE STEP HOLDS on a tail with none pending (operations its saved tree kept while a flush waited) are written
    `FLUSH_AT - 1` a step, the rest the next round's (sim device-joins seed 2: 37 waiting, "nothing to flush", for good).
    A REGISTRATION's CHANNEL is made by its node (a PUT of the tail, where no account generation is held: live k86-reg).

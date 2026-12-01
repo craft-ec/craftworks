@@ -669,11 +669,16 @@ export async function start(ctx) {
         }
       }
       // Rows under an older key: sealed over now, a batch per step (in the write queue), where this node signs the tail.
+      // NEVER THE ACCOUNT's CHANNEL (G2c 3d: its node's account round alone flushes it and writes its rows — a page
+      // only reads it). Live k95-long-tree on 70109b6, twice: fy's page, its open of the channel queued behind a slow
+      // tree read, found the tree fx's NODE had just flushed sealed under another key than its own writes' (`rekey`) and
+      // BUILT IT AGAIN WHOLE — 45 blocks, seq 24, its history step seq 25, signed by fy's identity — a second writer of
+      // the channel beside fx's node, and fy's own node's picture short of "seq 25 its identity signed" from then on.
       const sp = await space.account.strict();
-      if ((legacy > 0 || reseal) && (owner === sp?.self || owner === sp?.shared)) queue = ctx.background("storage: queue", queue).then(sealOld);
+      if ((legacy > 0 || reseal) && (owner === sp?.self || owner === sp?.shared) && !CHANNELS.has(app)) queue = ctx.background("storage: queue", queue).then(sealOld);
       // Rows a page left in this node's own tail (it closed before its quiet flush): flushed once quiet here. A public
       // tail only after a write here (its writes need the person's grant, which a read of it does not show).
-      else if (!open && (owner === sp?.self || owner === sp?.shared) && !t.absent && core.tail_pending(id) > 0) whenQuiet();
+      else if (!open && (owner === sp?.self || owner === sp?.shared) && !CHANNELS.has(app) && !t.absent && core.tail_pending(id) > 0) whenQuiet();
       return t;
     })();
     tails.set(idHex, ready);

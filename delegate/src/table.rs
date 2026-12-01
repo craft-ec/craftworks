@@ -842,6 +842,15 @@ impl Reading {
             .collect()
     }
 
+    /// The PARAMS of a tail this read asked for, by its contract id (`None`: not one of its tails).
+    pub fn params_of(&self, tail_code: &[u8], id: &[u8; 32]) -> Option<Vec<u8>> {
+        self.jobs.iter().find_map(|j| {
+            let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
+            o.public = j.public;
+            (o.id_bytes() == *id).then(|| o.params.clone())
+        })
+    }
+
     /// `owner`'s TAILS READ (its own feeds, a node's — `picture`): each one's contract id, params, and the seq of the state
     /// it was read at.
     pub fn own_steps(&self, tail_code: &[u8], owner: &[u8; 32]) -> Vec<([u8; 32], Vec<u8>, u64)> {

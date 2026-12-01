@@ -21,7 +21,7 @@ fn codes() -> Codes<'static> {
 }
 
 /// The network: contract id → state.
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Net(HashMap<[u8; 32], Vec<u8>>);
 
 /// A writer's FEED of a space table, as a page writes it: sealed with the table's key and the newest epoch's.
@@ -1233,4 +1233,61 @@ fn a_writers_own_feed_read_absent_is_a_step_at_seq_zero() {
     f.put(&mut net, "k", "v", None);
     let there = steps(&net);
     assert!(there.iter().any(|(_, _, seq)| *seq >= 1), "control: the feed there — its seq ({there:?})");
+}
+
+/// A FEED THIS IDENTITY SIGNED A STEP OF IS NEVER DECIDED ABSENT (`upkeep::read_got`). A node making its own feed LISTS
+/// IT FIRST (`write::rows`: its catalog's step, then the feed's first PUT); a round reading between the two finds it
+/// listed and not there. Decided absent under that listing — which the PUT never changes — every later read answered
+/// "absent": live k88-join-kick and k90-kick-closed on 70109b6 (B's and C's nodes right after "1 binding(s) written
+/// (#68)", their rounds short "its own feed read at seq 0, below seq 1 its identity signed" for `WRITE_OUT` wake-ups).
+/// CONTROL (`NO_OWN_UNABSENT`): decided absent, the feed read absent after its PUT landed. And another writer's feed
+/// listed and not there IS decided absent (one GET per listing state, §2 R5).
+#[test]
+fn a_feed_this_identity_signed_a_step_of_is_never_decided_absent() {
+    let a = writer(0xA8);
+    let other = writer(0xA9);
+    let epochs: BTreeMap<u64, [u8; 32]> = [(0, [0x10; 32])].into_iter().collect();
+    let c = codes();
+    let mut net = Net::default();
+    catalog(&mut net, &a, &[(0, [0x10; 32])], &["pub-keyops"]);
+    catalog(&mut net, &other, &[(0, [0x10; 32])], &["pub-keyops"]);
+    writers_bag(&mut net, &[0x10; 32], &[pubkey(&a), pubkey(&other)]);
+    // THIS IDENTITY signed the first step of A's feed (its PUT on its way): the fork guard's record.
+    let name = table::table_name(&SPACE, "pub-keyops");
+    let feed_of = |k: &SigningKey| {
+        let mut f = Feed::new(k, &name, &name, &[(0, [0x10; 32])]);
+        f.o.public = true;
+        f
+    };
+    let own = feed_of(&a).o;
+    let p = craftec_register_contract::wire::Params::parse(&own.params).expect("a tail's params");
+    let read = |h: &mut crate::testhost::Map, net: &Net| {
+        let (mut r, first) = Reading::new(&c, SPACE, epochs.clone(), vec![pubkey(&a), pubkey(&other)], &["pub-keyops"]);
+        r.absent = upkeep::absent_of(h, &SPACE);
+        let mut todo = first;
+        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            let Io::Get { id, .. } = io else { panic!("a read only GETs") };
+            todo.extend(upkeep::read_got(h, &mut r, &SPACE, &c, id, net.0.get(&id).cloned()));
+        }
+        r.own_steps(TAIL, &pubkey(&a))
+    };
+    let go = |control: bool| {
+        let mut h = crate::testhost::Map::default();
+        h.0.insert([identity::GUARD, &p.hash[..]].concat(), [&1u64.to_le_bytes()[..], &[0u8; 32][..]].concat());
+        let mut net = net.clone();
+        upkeep::NO_OWN_UNABSENT.with(|f| f.set(control));
+        let between = read(&mut h, &net);
+        // …its PUT lands.
+        feed_of(&a).put(&mut net, "k", "v", None);
+        let after = read(&mut h, &net);
+        upkeep::NO_OWN_UNABSENT.with(|f| f.set(false));
+        let other_id = feed_of(&other).o.id_bytes();
+        (between, after, upkeep::absent_of(&h, &SPACE).iter().any(|(x, _)| *x == other_id))
+    };
+    let (between, after, other_absent) = go(false);
+    assert!(between.iter().any(|(id, _, seq)| *id == own.id_bytes() && *seq == 0), "read between: absent, at seq 0 ({between:?})");
+    assert!(after.iter().any(|(id, _, seq)| *id == own.id_bytes() && *seq >= 1), "after its PUT: read, its seq ({after:?})");
+    assert!(other_absent, "another writer's feed listed and not there: decided absent");
+    let (_, after, _) = go(true);
+    assert!(after.iter().any(|(id, _, seq)| *id == own.id_bytes() && *seq == 0), "control: decided absent — read absent after its PUT ({after:?})");
 }

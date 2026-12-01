@@ -530,6 +530,24 @@ pub(crate) fn read_got<H: Host>(h: &mut H, reading: &mut Reading, space: &[u8; 3
     let io = reading.got(c, id, state);
     // (A LISTED tail answered NOT THERE is DECIDED ABSENT at once — a listing names only what is made, §2 R5 — and
     // asked again only when what lists it changes: one GET per listing state.)
+    // NEVER A TAIL THIS IDENTITY SIGNED A STEP OF: a feed this node makes is LISTED FIRST (`write::rows` — its catalog's
+    // step, then the feed's first PUT), so a round reading between the two finds it listed and not there; decided absent
+    // under that listing, which its PUT never changes, every later read answered "absent" — its own feed read at seq 0
+    // below the step its identity signed, the round short for `WRITE_OUT` wake-ups and then written past (live k88-join-
+    // kick and k90-kick-closed on 70109b6: B's and C's nodes, right after "1 binding(s) written (#68)").
+    #[cfg(test)]
+    let own_absent_kept = NO_OWN_UNABSENT.with(|f| f.get());
+    #[cfg(not(test))]
+    let own_absent_kept = false;
+    if !own_absent_kept && reading.absent.len() > n {
+        let fresh: Vec<([u8; 32], [u8; 32])> = reading.absent.split_off(n);
+        for (x, l) in fresh {
+            let signed = reading.params_of(c.tail, &x).is_some_and(|p| identity::signed_seq(h, &p).is_some());
+            if !signed {
+                reading.absent.push((x, l));
+            }
+        }
+    }
     if reading.absent.len() != n {
         keep_absent(h, space, &reading.absent);
     }
@@ -556,6 +574,12 @@ const CARDS_AT: &[u8] = b"identity_upkeep/cards-at/";
 const BAG_NAMED: &[u8] = b"identity_upkeep/bag-named/";
 /// A space whose round named an account it did not read: its round again as this one ends (`next_space`).
 const AGAIN: &[u8] = b"identity_upkeep/again/";
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (live k88/k90 on 70109b6): a feed this identity signed a step of, read listed and not
+    /// there, decided absent like any other.
+    pub(crate) static NO_OWN_UNABSENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 #[cfg(test)]
 pub(crate) fn bag_named_for_tests<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], named: &[String]) {
     let _ = h.set_secret(&[BAG_NAMED, &member[..], &space[..]].concat(), &serde_json::to_vec(named).unwrap_or_default());
