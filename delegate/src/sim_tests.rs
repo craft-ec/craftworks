@@ -1342,7 +1342,7 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
         if placed.len() != 2 || gen.is_none() || mark != gen {
             count.violations.push(format!("quiescence: I-b — placed {} member(s), one head {heads}, current {gen:?}, marked {mark:?}", placed.len()));
         }
-        if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{name}:{seed}")) {
+        if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{name}:{seed}")) || (std::env::var("SIM_TRACE_FAILS").is_ok() && !count.violations.is_empty()) {
             eprintln!("--- at rest --- mark {:?} gen {gen:?} member {}", identity::account_writing_epoch(&w.nodes[0].h, &w.nodes[0].member), hex(&w.nodes[0].member[..4]));
             for l in identity::upkeep_trace_lines(&w.nodes[0].h) {
                 eprintln!("  {l}");
