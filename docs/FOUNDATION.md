@@ -865,7 +865,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      fresh seed's public key, its vault both seeds for the current words. ONE COMMIT: the new seed is kept as PENDING
      (`DataPending`) before the key log is put; its key signs the moved tables before it is kept; `DataKeep` — last —
      commits and clears it. A page stopped midway finds its pending seed is the head's and does it all again (each step
-     the same twice) — never sealing while the tree still places a device the list no longer holds. The NEW SEED to the
+     the same twice) — never sealing while the tree still places a device the list no longer holds, judged on the
+     rotation's own head (a gate judged on an earlier head seals nothing). The NEW SEED to the
      devices that stay: a row of the NEW channel (`k/<seq>/<n>`, the rotation event's seq) sealed with the account
      tree's generation made by the removal's key change — the new channel is at the head's key's address (anyone of
      the account reads it: its table key is the names seed's) and only the new key writes it, so the removed device can
@@ -1134,7 +1135,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    in the identity (`DataPending`) and named by the key log's head, it does not adopt (`account_round`), so the removal
    is made where the devices read it; the channel's MOVE to the new address is judged by the node
    (`Request::AccountChannelClean`, `account_round::clean_channel`: what the remover vouches for, each generation's
-   escrow made again, the new seed sealed with the node's mark), the page doing the IO; a device that stays has its
+   escrow made again, the new seed sealed with THE GENERATION OF THE TREE ITS ROUND JUDGED ON THIS ROTATION's KEY-LOG
+   HEAD to place exactly the devices list — `complete`: (head seq, generation); never a gate or a mark an earlier round
+   left: live k87-rot on 4aabd8d, 12-01, the remover's node's last whole round had judged the head BEFORE the removal, its
+   flag and mark stood, the seed was sealed with that generation, the removed fx's node opened it, kept the new data
+   key and read the space as the account's new member — sim `device-out-seed`, I-m), the page doing the IO; a device that stays has its
    NODE adopt the new seed (the page asks and restarts once the identity holds it). THE NODE FLUSHES THE ACCOUNT's
    CHANNEL (its blocks put, the step naming the root at a later event ONCE EVERY BLOCK's PUT IS ANSWERED — one
    unanswered at a later wake-up sent again; sim device-joins seeds 291/398 at 1000 seeds: the step landed before its

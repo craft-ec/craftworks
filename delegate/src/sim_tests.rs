@@ -433,9 +433,14 @@ fn act(w: &mut World, people: &People, rng: &mut Rng, faults: bool) {
 /// as it stands.
 /// THE PAGE FOLLOWS WHAT ITS NODE HOLDS FROM ITS WORD (`Decided.follow`, identity.js `followForNode`): each such copy
 /// that changed on the network since is SAID AGAIN (`FirstReads`, its new state) — the page's own push of it.
-fn page_follows(w: &mut World, n: usize) {
+/// THE PAGE's FOLLOW of what its node holds from its word (identity.js `followForNode`): a change its subscription
+/// notifies, said again to the node. (NOTIFIED LATE: the page's subscription is its node's freenet's — one change in two
+/// reaches it only at a later ask; live 12-01 its copy lagged for minutes. Before, every change was said at once and a
+/// node's copy never stood behind what the network held long enough for its re-read rule to matter: the 3b control
+/// `NoReread` was caught nowhere.)
+fn page_follows(w: &mut World, n: usize, rng: &mut Rng) {
     let held: Vec<[u8; 32]> = w.nodes[n].h.get_secret(identity::UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let said: Vec<([u8; 32], Option<Vec<u8>>)> = held.iter().filter_map(|id| w.net.st.get(id).filter(|st| crate::door::held(&w.nodes[n].h, id).as_ref() != Some(*st)).map(|st| (*id, Some(st.clone())))).collect();
+    let said: Vec<([u8; 32], Option<Vec<u8>>)> = held.iter().filter_map(|id| w.net.st.get(id).filter(|st| crate::door::held(&w.nodes[n].h, id).as_ref() != Some(*st)).map(|st| (*id, Some(st.clone())))).filter(|_| rng.below(2) == 0).collect();
     if said.is_empty() {
         return;
     }
@@ -445,7 +450,7 @@ fn page_follows(w: &mut World, n: usize) {
     node.outbox.extend(out);
 }
 fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
-    page_follows(w, n);
+    page_follows(w, n, rng);
     let why = if rng.chance(40) { identity::DECIDE_WRITE } else { identity::DECIDE_LOOK };
     let stir: [u8; 32] = blake3::derive_key("sim page stir", &rng.next().to_le_bytes());
     let app = [9u8; 32];
@@ -1033,6 +1038,135 @@ fn remove_b(w: &mut World, base: &crate::account_tests::World) {
     creds.extend(before);
     w.net.set(crate::account_tests::devices_id(base), craftworks_devices_contract::encode(&creds));
 }
+
+// ---- THE REMOVER's ROTATION: a NEW data seed, sealed for the devices that stay (`device-out-seed`) ----
+
+/// The new data seed of `device-out-seed`'s rotation.
+const NEW_SEED: [u8; 32] = [0x6F; 32];
+/// I-m A REMOVED DEVICE GETS NOTHING MADE AFTER ITS REMOVAL (FOUNDATION K8.7 "A REMOVAL TAKES BACK EVERYTHING"; live
+/// k87-rot on 4aabd8d, 12-01: the removed fx read a space row written after — its node had OPENED the rotation's new
+/// data seed, sealed with a generation of the account's tree fx still reached, and so derived the account's new space
+/// member): every generation the removed device's tree reaches — merged from every operation the old channel and the
+/// cleaned rows hold, as its node would — is one made before its removal; the new seed is never sealed with one of them,
+/// and at rest the tree is written with none of them.
+fn removed_reaches(w: &World, base: &crate::account_tests::World, extra: &[Vec<u8>]) -> Vec<u64> {
+    let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
+    let check = groups::AccountCheck { current: vec![a], ever: vec![a, b], writers: vec![a], leaves: [(a, base.a.leaf_key().to_bytes()), (b, base.b.leaf_key().to_bytes())].into_iter().collect() };
+    let mut g = groups::Group::empty(&base.did, base.b.clone());
+    let ops: Vec<Vec<u8>> = ops_of_channel(w, base).into_iter().chain(extra.iter().cloned()).collect();
+    g.merge_all(&ops, &check);
+    g.generations().into_iter().map(|(n, _)| n).collect()
+}
+/// B REMOVED BY THIS DEVICE (membership.remove → identity.removeDevice on A's page): the key log rotated to a NEW data
+/// key, A credentialed again on it (the devices contract a grow-only set), the new seed pending in A's identity
+/// (`DataPending`) — A's node stays on the old channel and takes B out there (`account_round`'s "the remover's own
+/// rotation").
+fn rotate_out_b(w: &mut World, base: &crate::account_tests::World) -> u32 {
+    let entropy = [0x77u8; 16];
+    let owner = craftworks_account::owner_seed(&entropy).unwrap();
+    let lid = crate::testnet::id(IDLOG, &base.did);
+    let log = craftworks_idlog_contract::read(&base.did, &w.net.st[&lid]).unwrap();
+    let rotated = craftworks_account::rotate_data(&log, &entropy, &NEW_SEED).unwrap();
+    w.net.set(lid, rotated.encode());
+    let again = craftworks_account::reissue(&base.did, &rotated, &entropy, &[identity::credential(&base.did, &base.member, &base.a.id.0.to_bytes(), &owner)]).expect("A credentialed again");
+    let did = crate::account_tests::devices_id(base);
+    let mut all = craftworks_devices_contract::decode(&w.net.st[&did]).unwrap_or_default();
+    all.extend(again);
+    w.net.set(did, craftworks_devices_contract::encode(&all));
+    let seq = rotated.head().seq;
+    let n = &mut w.nodes[0];
+    assert!(matches!(identity::serve(&mut n.h, Request::DataPending { data: NEW_SEED, seq }, [9; 32]), identity::Answer::DataPendingIs { pending: Some(_) }), "the rotation pending here");
+    seq
+}
+/// A's PAGE MOVES THE CHANNEL (keys.js `rotateDataNow`: it asks its node's gate — `AccountChannelClean` — until it seals,
+/// with the old channel's rows as it reads them and the key log as it stands): whether the node sealed; I-m on the answer.
+fn page_cleans(w: &World, base: &crate::account_tests::World, seq: u32, stir: [u8; 32], count: &mut Count) -> bool {
+    let Some(mut o) = channel_open(w, base) else { return false };
+    let Ok(data::Step::Ready(rows)) = o.opened() else { return false };
+    let rows: Vec<(String, String)> = rows.into_iter().filter_map(|(k, v)| Some((String::from_utf8(k).ok()?, String::from_utf8(v).ok()?))).collect();
+    let lid = crate::testnet::id(IDLOG, &base.did);
+    let identity::Answer::ChannelCleaned { rows: out, .. } = crate::account_round::clean_channel(&w.nodes[0].h, &w.nodes[0].member, &rows, seq, NEW_SEED, &w.net.st[&lid], stir) else { return false };
+    if out.is_empty() {
+        return false;
+    }
+    count.checks += 1;
+    let extra: Vec<Vec<u8>> = out.iter().filter(|(k, _)| k.starts_with("o/")).filter_map(|(_, v)| identity::unhex(v)).collect();
+    let reach = removed_reaches(w, base, &extra);
+    for (k, _) in out.iter().filter(|(k, _)| k.starts_with("k/")) {
+        if let Some(n) = k.rsplit('/').next().and_then(|n| n.parse::<u64>().ok()).filter(|n| reach.contains(n)) {
+            count.once("I-m", format!("step {}: I-m — the new data seed sealed with generation {n}, which the removed B reaches ({k})", count.steps));
+        }
+    }
+    true
+}
+/// THE REMOVER's SCENARIO (`device-out-seed`): `device-out`'s account (A's node, B placed), B REMOVED BY A at step 5 —
+/// a new data seed pending here — and A's page asking its node's gate at random steps after, as keys.js does, until it
+/// seals; every read under the same scheduler. I-m at each seal and at rest; at rest, as `device-out`: one removal of
+/// B (I-a), one head (I-l), A alone placed and marked (I-b) — and the page's gate sealed (the rotation finishes).
+fn run_account_seed(seeds: u64) -> (u64, usize, usize, Vec<String>) {
+    let mut base = crate::account_tests::world(true);
+    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() };
+    let mut net = std::mem::take(&mut base.net);
+    for (id, st) in net.st.clone() {
+        net.history.insert(id, vec![st]);
+    }
+    net.keep_history = true;
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut c0 = Count::default();
+    account_settle(&mut w, &base, &mut c0);
+    let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
+    assert!(account_tree(&w, &base, &[a, b]).1.contains(&b), "before the run: B placed");
+    let (mut steps, mut checks, mut violations) = (0, 0, Vec::new());
+    for seed in seed_range(seeds) {
+        let mut w = w.clone();
+        let mut rng = Rng::new(seed + 1);
+        let mut count = Count::default();
+        let (mut removed, mut seq, mut sealed) = (false, 0, false);
+        for step in 0..STEPS {
+            count.steps = step;
+            if step == 5 {
+                seq = rotate_out_b(&mut w, &base);
+                removed = true;
+            }
+            if removed && !sealed && rng.below(4) == 0 {
+                let stir = [rng.below(250) as u8; 32];
+                sealed = page_cleans(&w, &base, seq, stir, &mut count);
+            }
+            account_act(&mut w, &mut rng);
+            account_check(&w, &base, &mut count, removed);
+        }
+        account_settle(&mut w, &base, &mut count);
+        if !sealed {
+            sealed = page_cleans(&w, &base, seq, [3; 32], &mut count);
+        }
+        count.checks += 3;
+        if !sealed {
+            count.violations.push("quiescence: I-m — the rotation never sealed: the page's gate refused at rest".into());
+        }
+        let (gen, placed, heads) = account_tree(&w, &base, &[a]);
+        let mark = identity::account_writing_epoch(&w.nodes[0].h, &w.nodes[0].member);
+        if gen.is_some_and(|g| removed_reaches(&w, &base, &[]).contains(&g)) {
+            count.violations.push(format!("quiescence: I-m — the removed B reaches the generation the tree is written with ({gen:?})"));
+        }
+        let removes = ops_of_channel(&w, &base).iter().filter(|o| groups::op_info(o).is_some_and(|x| x.1 == "remove")).count();
+        if removes != 1 {
+            count.violations.push(format!("quiescence: I-a — {removes} removal(s) of B"));
+        }
+        if !heads {
+            count.violations.push(format!("quiescence: I-l — the account's tree in more than one head (current {gen:?})"));
+        }
+        if placed != vec![a] || gen.is_none() || mark != gen {
+            count.violations.push(format!("quiescence: I-b — placed {} member(s), one head {heads}, current {gen:?}, marked {mark:?}", placed.len()));
+        }
+        steps += STEPS;
+        checks += count.checks;
+        violations.extend(count.violations.into_iter().map(|v| format!("seed {seed}: {v}")));
+        if control_on() && !violations.is_empty() {
+            return (seed + 1, steps, checks, violations);
+        }
+    }
+    (seeds, steps, checks, violations)
+}
 fn ops_of_channel(w: &World, base: &crate::account_tests::World) -> Vec<Vec<u8>> {
     let Some(mut o) = channel_open(w, base) else { return Vec::new() };
     let Ok(data::Step::Ready(rows)) = o.opened() else { return Vec::new() };
@@ -1147,7 +1281,7 @@ fn account_settle(w: &mut World, base: &crate::account_tests::World, count: &mut
 /// by its identity — `Request::Sign`, the fork guard the node's writes share — and its generation HELD, `EpochHold`), and
 /// WRITES (`Decide { why: write }`, identity.js `decide`: each answer read after its round, the reads it names answered from
 /// the network, asked again while it names any); the scheduler wakes, notifies, delivers, delays, drops and stales the
-/// node's asks. I-i NO WRITE REFUSED WHILE THE NODE COULD SETTLE ITS PICTURE: a write's ask that ends with no mark never
+/// node's asks. I-i NO ASK LEFT SHORT WHILE THE NODE COULD SETTLE ITS PICTURE: a write's or a key change's ask never
 /// ends on a picture short only of a stale copy (`StateBehind`, `OwnSignedUnread`) — a read settles that. At rest (the
 /// page closed): one head, A and B placed, the mark the current generation (I-b); I-c, I-d as every scenario.
 /// A write's bound, in the scheduler's steps (identity.js `writing`'s `WAIT.answer`: a few of the node's wake-ups — each
@@ -1267,7 +1401,22 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                 if old_tab {
                     page_key_change(&mut w, &base, &mut rng);
                 } else {
-                    page_asks_account(&mut w, &mut rng, identity::DECIDE_ROTATE);
+                    let (_, why, missing) = page_asks_account(&mut w, &mut rng, identity::DECIDE_ROTATE);
+                    // (I-i FOR EVERY ASK, not the writes alone — G2c 3d: the page's key changes are ASKS now, and since 3a a
+                    // short picture leaves the mark as it stood, so a write is answered whatever the picture: an ask of a
+                    // key change its rounds left short ONLY of a copy the network holds past, no read on its way, is the
+                    // refusal I-i names — 16c3391's rules (`NoReread`) caught here.)
+                    count.checks += 1;
+                    let reading = crate::door::outstanding(&w.nodes[0].h) || !identity::upkeep_first_reads(&w.nodes[0].h).is_empty() || w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Get { .. }));
+                    let net = channel_open(&w, base).map_or(0, |o| o.seq());
+                    let settles = |m: &crate::picture::Missing| match m {
+                        crate::picture::Missing::StateBehind { seen, .. } => net >= *seen,
+                        crate::picture::Missing::OwnSignedUnread { signed, .. } => net >= *signed,
+                        _ => false,
+                    };
+                    if !reading && !missing.is_empty() && missing.iter().all(settles) {
+                        count.once("I-i", format!("step {step}: I-i — a key change asked, left undecided while a read could settle its picture ({}): {why}", crate::picture::said(&missing)));
+                    }
                 }
             } else if writing_since.is_none() && r < 32 {
                 writing_since = Some(step);
@@ -1294,8 +1443,10 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                     writing_since = None;
                 }
                 // (I-i, at each ask: its rounds judged their picture short ONLY of a stale copy THE NETWORK HOLDS PAST
-                // (a read settles it — a step signed whose write never landed does not), the answer names no mark, and
-                // no read is on its way — none handed to the page, none out to the network.)
+                // (a read settles it — a step signed whose write never landed does not), and no read is on its way —
+                // none handed to the page, none out to the network. WHATEVER THE MARK: since 3a a short picture leaves
+                // the mark as it stood, so a write is answered with the last one while its node never settles — asking
+                // "no mark" too, the 3b control `NoReread` was caught in no scenario at 200 seeds, 12-01.)
                 count.checks += 1;
                 // (On its way: a read out to the network, or one the door waits on the page for — the channel, or a block
                 // of its tree the round walks.)
@@ -1309,8 +1460,8 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                     crate::picture::Missing::OwnSignedUnread { signed, .. } => net >= *signed,
                     _ => false,
                 };
-                if writing.is_none() && !reading && !missing.is_empty() && { let net = net_seq(); missing.iter().all(|m| settles(m, net)) } {
-                    count.once("I-i", format!("step {step}: I-i — a write refused while a read could settle its picture ({}): {why}", crate::picture::said(&missing)));
+                if !reading && !missing.is_empty() && { let net = net_seq(); missing.iter().all(|m| settles(m, net)) } {
+                    count.once("I-i", format!("step {step}: I-i — a write's ask left short while a read could settle its picture ({}): {why}", crate::picture::said(&missing)));
                     // (A seed's trace, on asking: `SIM_TRACE=own-long-run:<seed>` — the node's recorded steps.)
                     if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{name}:{seed}")) {
                         for l in identity::upkeep_trace_lines(&w.nodes[0].h) {
@@ -1465,12 +1616,24 @@ fn page_asks_account(w: &mut World, rng: &mut Rng, why: u8) -> (Option<u64>, Str
     crate::picture::JUDGED.with(|j| j.borrow_mut().clear());
     let mut answer: Option<identity::Answer> = None;
     for _ in 0..1 + 8 {
-        page_follows(w, 0);
+        page_follows(w, 0, rng);
         if let Some(identity::Answer::Decided { wanted, .. }) = &answer {
             if wanted.is_empty() {
                 break;
             }
-            let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
+            // (THE PAGE's COPY CAN LAG THE NETWORK — its own node's freenet copy, as any read: live 12-01, fx's copy of
+            // fy's catalog never took fy's update for minutes, every GET "returning locally cached contract state". One
+            // answer in five is an EARLIER state the network held — what the node's re-read rule settles: a picture short
+            // of a copy behind one it read is read again at once, the page answering again. Before this, every page
+            // answer was the network's newest and the 3b control `NoReread` was caught nowhere.)
+            let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted
+                .iter()
+                .map(|id| {
+                    let hist = w.net.history.get(id).map(Vec::as_slice).unwrap_or_default();
+                    let st = if hist.len() > 1 && rng.below(5) == 0 { Some(hist[rng.below(hist.len() - 1)].clone()) } else { w.net.st.get(id).cloned() };
+                    (*id, st)
+                })
+                .collect();
             let node = &mut w.nodes[0];
             for (id, st) in &said {
                 if let Some(st) = st {
@@ -1616,6 +1779,14 @@ fn run_all(control: Control, only: Option<&str>) -> Vec<Ran> {
                 ("device-out".to_string(), a, b, c, d, t.elapsed().as_secs_f64())
             }));
         }
+        if only.is_none_or(|o| o == "device-out-seed") {
+            hs.push(sc.spawn(move || {
+                set_control(control);
+                let t = std::time::Instant::now();
+                let (a, b, c, d) = run_account_seed(n);
+                ("device-out-seed".to_string(), a, b, c, d, t.elapsed().as_secs_f64())
+            }));
+        }
         if only.is_none_or(|o| o == "device-joins") {
             hs.push(sc.spawn(move || {
                 set_control(control);
@@ -1723,15 +1894,15 @@ fn sim_negative_controls_of_phase_3b_page_paths_are_caught() {
 }
 
 /// PHASE 3b's NEGATIVE CONTROL (G2c 3b — I-i): 16c3391's rules (`NoReread`: a stale copy neither read again at once nor
-/// let go by the page's signed steps or its tree ahead) — caught by I-i in `own-long-run`: a write refused while a read
-/// could settle its picture.
+/// let go by the page's signed steps or its tree ahead) — caught by I-i in `own-long-run`: a write's (or a key change's)
+/// ask left short while a read could settle its picture.
 #[test]
 fn sim_negative_control_of_phase_3b_is_caught() {
     let (name, n, _, _, v, _) = run_all(Control::NoReread, Some("own-long-run")).pop().expect("the scenario ran");
     eprintln!("sim control NoReread on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
-    // (Caught — by I-i, or since G2c 3d by I-b: no page writes the account's rows any more, and with the node's flush
-    // reading its blocks back a stale copy taken whole stalls the node's flush at rest. Measured 12-01: the control with
-    // the flush rules before it — 0 violations in 200 seeds, I-i nowhere; with them, I-b at seed 178.)
+    // (Caught by I-i — or I-b. 12-01: with the flush's read-back form replaced (07002e0) it was caught NOWHERE in 200
+    // seeds: I-i asked only for a write answered NO mark, and since 3a a short picture leaves the mark standing. I-i now
+    // asks of every write's and key change's ask; the page's answers and its follow may lag the network as live ones do.)
     assert!(v.iter().any(|x| x.contains("I-i") || x.contains("I-b")), "16c3391's rules must be caught: {v:?}");
 }
 

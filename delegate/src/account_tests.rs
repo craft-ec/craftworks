@@ -1070,15 +1070,17 @@ fn g2c3d_a_device_from_before_the_tree_opens_the_mls_sealed_copies() {
 /// members.js `cleanChannel` (which rows of the old channel the remover vouches for, each generation's escrow made
 /// again, the new seed sealed with the mark — on the page, from its own tree): the node's `clean_channel`. Every
 /// operation, the signed leaves only, the words' escrows as they stand; no `m/`, nothing unknown; `g/<n>` for every
-/// generation held, to the key log's encryption key; `k/<seq>/<mark>` opening to the seed with the marked generation.
-/// REFUSED while its tree places a stray (CONTROL: `Decided.placed` false — no rows, its case said).
+/// generation held, to the key log's encryption key; `k/<seq>/<n>` opening to the seed with the generation of the tree
+/// its round judged ON THIS KEY LOG's HEAD. REFUSED while its tree places a stray (CONTROL: `Decided.placed` false — no
+/// rows, its case said), and — K8.7, live k87-rot on 4aabd8d — for a rotation's head no round has judged yet (CONTROL:
+/// the key log rotated after the round: before the rule the seed was sealed with the generation from before the
+/// removal, which the removed device reaches — sim `device-out-seed`, I-m).
 #[test]
 fn g2c3d_the_node_cleans_the_channel_a_rotation_moves() {
     let mut w = world(true);
     run(&mut w);
     run(&mut w);
-    let mark = identity::account_writing_epoch(&w.h, &w.member).expect("marked");
-    assert!(account_round::complete(&w.h, &w.member), "the round's gate: its tree places exactly the devices list");
+    let (judged, mark) = account_round::complete(&w.h, &w.member).expect("the round's gate: its tree places exactly the devices list");
     let held = identity::account_generations(&w.h, &w.member);
     let (l, sg) = w.a.signed_leaf();
     let good = serde_json::json!({ "leaf": hex(&l), "sig": hex(&sg) }).to_string();
@@ -1097,7 +1099,7 @@ fn g2c3d_the_node_cleans_the_channel_a_rotation_moves() {
     let lid = id(IDLOG, &w.did);
     let log = w.net.st[&lid].clone();
     let seed = [0x5E; 32];
-    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, 2, seed, &log, [1; 32]) else { panic!("cleaned") };
+    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, judged, seed, &log, [1; 32]) else { panic!("cleaned") };
     assert!(why.is_empty(), "{why}");
     let keys: Vec<&str> = out.iter().map(|(k, _)| k.as_str()).collect();
     for k in ["o/aa", "e/000000000001", "info", "start"] {
@@ -1114,17 +1116,25 @@ fn g2c3d_the_node_cleans_the_channel_a_rotation_moves() {
     for k in channel_rows(&w).keys().filter(|k| k.starts_with("o/")) {
         assert!(keys.contains(&k.as_str()), "{k}: the node's operation carried");
     }
-    let k = out.iter().find(|(k, _)| *k == format!("k/2/{mark}")).expect("the seed sealed with the mark");
+    let k = out.iter().find(|(k, _)| *k == format!("k/{judged}/{mark}")).expect("the seed sealed with the generation judged on this head");
     let secret = identity::account_epoch_secret(&w.h, &w.member, mark).unwrap();
     assert_eq!(identity::bag_open(&craftworks_rules::members::data_seal_key(&secret), &identity::unhex(&k.1).unwrap()), Some(seed.to_vec()), "opens to the seed");
     // CONTROL: a current device not placed yet (live k87-three on 2374) — refused, said.
-    account_round::set_complete_for_tests(&mut w.h, &w.member, false);
-    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, 2, seed, &log, [1; 32]) else { panic!("answered") };
+    account_round::set_complete_for_tests(&mut w.h, &w.member, None);
+    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, judged, seed, &log, [1; 32]) else { panic!("answered") };
     assert!(out.is_empty() && why.contains("every device that stays"), "control: a staying device not placed — refused, said: {why}");
-    account_round::set_complete_for_tests(&mut w.h, &w.member, true);
+    account_round::set_complete_for_tests(&mut w.h, &w.member, Some((judged, mark)));
     identity::upkeep_set_placed(&mut w.h, &w.member, None, false);
-    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, 2, seed, &log, [1; 32]) else { panic!("answered") };
+    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, judged, seed, &log, [1; 32]) else { panic!("answered") };
     assert!(out.is_empty() && !why.is_empty(), "control: a stray placed — refused, said");
+    // CONTROL (K8.7, live k87-rot): the key log ROTATED after the round that judged it — B removed, a new data key — and
+    // no round has judged the new head: refused, said (before: sealed with the generation from before the removal).
+    identity::upkeep_set_placed(&mut w.h, &w.member, None, true);
+    let rotated = craftworks_account::rotate_data(&craftworks_idlog_contract::read(&w.did, &log).unwrap(), &[0x77; 16], &[0x6F; 32]).unwrap();
+    let next = rotated.head().seq;
+    assert!(next > judged, "a new head");
+    let identity::Answer::ChannelCleaned { rows: out, why } = account_round::clean_channel(&w.h, &w.member, &rows, next, seed, &rotated.encode(), [1; 32]) else { panic!("answered") };
+    assert!(out.is_empty() && why.contains("not this rotation's head"), "control: a head no round judged — refused, said: {why}");
 }
 
 /// members.js `account().rotate()` (a key change of this device's own leaf, made in the page's tree — what a probe drives

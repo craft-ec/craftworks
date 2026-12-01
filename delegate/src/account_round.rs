@@ -624,7 +624,13 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     // generation, which fz — staying — never reached ("its new seed not opened here").
     let members_now = g.members();
     let unplaced = current.iter().filter(|c| leaves.contains_key(*c) && !members_now.contains(*c)).count();
-    set_complete(h, &member, g.placed() && strays.is_empty() && unplaced == 0);
+    // (…RECORDED WITH THE KEY LOG's HEAD it was judged on and THIS TREE's generation — the one the seed is sealed with:
+    // a gate is never carried from a round that judged another head, nor sealed with a mark an earlier tree left. Live
+    // k87-rot on 4aabd8d: fy's node's last whole round had judged the head BEFORE the removal — fx current, placed — and
+    // its flag and mark stood; the gate sealed the new seed with that generation, fx's node opened it, kept the new data
+    // key, and read the space as the account's new member.)
+    let gen = (g.placed() && strays.is_empty() && unplaced == 0).then(|| g.writable(check).map(|(n, _)| n)).flatten();
+    set_complete(h, &member, gen.map(|n| (log.head().seq, n)));
     if unplaced > 0 {
         identity::upkeep_trace(h, &[format!("account tree: {unplaced} current device(s) with a signed leaf not placed: no new data seed is sealed yet")]);
     }
@@ -774,21 +780,26 @@ fn open_mls_sealed<H: Host>(h: &mut H, member: &[u8; 32], rows: &BTreeMap<Vec<u8
 /// promoted into the channel only the new key writes): every operation (each merge judges it), a leaf only signed by
 /// its member, the pre-tree words escrows (`e/`, `info`, `start`: they open only with the words) as they stand; each
 /// generation's escrow MADE AGAIN from the generations this identity holds, to the key log's (`log`) encryption key;
-/// and the new seed sealed for the devices that stay with the NODE's mark (`k/<seq>/<n>` — the generation made after
-/// the removal's key change). REFUSED (no rows, its case said) while the node's tree places a device the list put out
-/// (`Decided.placed`: placed, no strays) or nothing is marked. No `m/`: after a removal the MLS bridge is closed for good.
+/// and the new seed sealed for the devices that stay with THE GENERATION OF THE TREE A ROUND JUDGED ON THIS KEY LOG's
+/// HEAD to place exactly its devices (`k/<seq>/<n>` — made after the removal's key change: the removed device never
+/// reaches it). REFUSED (no rows, its case said) while no round has judged this head so (`complete`), or its tree placed
+/// a device the list put out (`Decided.placed`). No `m/`: after a removal the MLS bridge is closed for good.
 pub fn clean_channel<H: Host>(h: &H, member: &[u8; 32], rows: &[(String, String)], seq: u32, seed: [u8; 32], log: &[u8], stir: [u8; 32]) -> identity::Answer {
     let no = |why: &str| identity::Answer::ChannelCleaned { rows: Vec::new(), why: why.to_string() };
     let Some((did, _)) = identity::upkeep_account(h, member) else { return no("the account's data key is not held here") };
+    let Some(log) = craftworks_idlog_contract::read(&did, log) else { return no("the key log does not read") };
     if !identity::upkeep_placed(h, member, None).unwrap_or(false) {
         return no("the account's tree still places a device no longer the account's, or not this one: its round has not taken it out yet");
     }
-    if !complete(h, member) {
-        return no("the account's tree does not place every device that stays yet: its round has not added it");
-    }
-    let Some(n) = identity::account_writing_epoch(h, member) else { return no("the node marked no generation of the account's tree yet") };
-    let Some(mark) = identity::account_epoch_secret(h, member, n) else { return no("the marked generation is not held here") };
-    let Some(log) = craftworks_idlog_contract::read(&did, log) else { return no("the key log does not read") };
+    // A REMOVAL TAKES BACK EVERYTHING (K8.7): the seed only with a generation judged on THIS head — never a gate or a
+    // mark an earlier round left (live k87-rot on 4aabd8d: sealed with the generation from before the removal, the
+    // removed fx's node opened it and kept the new data key).
+    let n = match complete(h, member) {
+        Some((judged, n)) if judged == log.head().seq && judged >= seq => n,
+        Some((judged, _)) => return no(&format!("the account's tree was last judged whole on key log {judged}, not this rotation's head {}: its round has not judged it yet", log.head().seq)),
+        None => return no("the account's tree does not place every device that stays yet: its round has not added it"),
+    };
+    let Some(mark) = identity::account_epoch_secret(h, member, n) else { return no("the generation its round judged is not held here") };
     let enc = log.head().enc;
     let mut out: Vec<(String, String)> = Vec::new();
     for (k, v) in rows {
@@ -848,17 +859,19 @@ fn no_new_channel() -> bool {
 }
 
 /// The account's tree, as its last whole round left it, PLACES EXACTLY THE DEVICES LIST (no stray, every current device
-/// with a signed leaf placed) — `clean_channel`'s gate. Written only when it changes.
+/// with a signed leaf placed) — `clean_channel`'s gate: `(the key log's head seq that round judged on, the generation
+/// that tree is written with)`; `None` not complete. Written only when it changes. (An earlier form — one flag, the
+/// seed sealed with the node's mark — stored `[1]`/`[0]`: read as not complete, the next whole round writes it anew.)
 const COMPLETE: &[u8] = b"identity_account_tree/complete/";
-fn set_complete<H: Host>(h: &mut H, member: &[u8; 32], yes: bool) {
-    if complete(h, member) != yes {
-        h.set_secret(&[COMPLETE, &member[..]].concat(), &[u8::from(yes)]);
+fn set_complete<H: Host>(h: &mut H, member: &[u8; 32], judged: Option<(u32, u64)>) {
+    if complete(h, member) != judged {
+        h.set_secret(&[COMPLETE, &member[..]].concat(), &bincode::serialize(&judged).expect("a gate encodes"));
     }
 }
-pub(crate) fn complete<H: Host>(h: &H, member: &[u8; 32]) -> bool {
-    h.get_secret(&[COMPLETE, &member[..]].concat()).is_some_and(|b| b == [1])
+pub(crate) fn complete<H: Host>(h: &H, member: &[u8; 32]) -> Option<(u32, u64)> {
+    h.get_secret(&[COMPLETE, &member[..]].concat()).filter(|b| b.len() > 1).and_then(|b| bincode::deserialize(&b).ok()).flatten()
 }
 #[cfg(test)]
-pub(crate) fn set_complete_for_tests<H: Host>(h: &mut H, member: &[u8; 32], yes: bool) {
-    set_complete(h, member, yes);
+pub(crate) fn set_complete_for_tests<H: Host>(h: &mut H, member: &[u8; 32], judged: Option<(u32, u64)>) {
+    set_complete(h, member, judged);
 }
