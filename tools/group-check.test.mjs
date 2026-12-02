@@ -119,3 +119,21 @@ test("a mutant forgetting a space on the page's own list read again fails the bu
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /upkeep\.js:\d+: a space judged not this person's from a page's own read/);
 });
+
+// ---- G2c 3c/3d.4: this account's member on its card is its NODE's write (`account_round::own_member`) ----
+
+test("directory.js and members.js as they were before 3c/3d.4 (8750b33): the page's card member write named", () => {
+  const show = f => execFileSync("git", ["-C", root, "show", `8750b33:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => {
+    writeFileSync(join(d, "packages", "directory.js"), show("directory.js"));
+    writeFileSync(join(d, "packages", "members.js"), show("members.js"));
+  });
+  assert.equal(r.code, 1, r.out);
+  for (const what of [/directory\.js:\d+: this account's member written on its card by a page/, /members\.js:\d+: this account's member written on its card by a page/]) assert.match(r.out, what, `named: ${what}`);
+});
+
+test("a mutant putting the member row on the card from a page fails the build", () => {
+  const r = run(d => edit(d, "directory.js", s => s.replace("  async function publish({ handle } = {}) {", "  async function publish({ handle } = {}) {\n    if (handle === 0) await (await storage.publicTail(CARD, null)).put(\"beekem\", \"{}\");")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /directory\.js:\d+: this account's member written on its card by a page/);
+});

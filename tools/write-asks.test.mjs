@@ -230,7 +230,7 @@ test("a group's generation to write with is the node's mark, never the page's", 
     "idlog-wasm": null,
     storage: { table: async () => ({ rows: () => [], put: async () => {}, settled: Promise.resolve(), onChange: () => {} }), writersOf: async () => ({ byNode: new Map() }) },
     space: { tableOf: (_sp, n) => n, account: async () => ({ id: "did:C" }), mine: Object.assign(async () => [], { strict: async () => [] }) },
-    directory: { onDevices: () => {}, card: async () => null, setMember: async () => {}, dataKey: async () => null },
+    directory: { onDevices: () => {}, card: async () => null, dataKey: async () => null },
     node: { glue: {}, hex: x => String(x), bytes: x => x, core: {} },
     lifecycle: { transition: () => {}, become: () => {}, job: () => {}, logOnce: () => {} },
   };

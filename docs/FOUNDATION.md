@@ -218,6 +218,22 @@ t.onState(fn)
   and keeps a second copy of a fact; never GETting what the node does not hold has no way to know what the node holds;
   "THERE, so nothing to park on" — a delegate's GET answers from its node's store only where it holds the state, and
   the park lasts as long as the operation whatever it finds.)
+- **A NODE's OWN WRITE GOES OUT IN THE RUN THAT DECIDES IT (12-02, G2c 3c/3d.4).** A write others need — a card's
+  member, a key change, a binding, `departed`, a flush — is in the output of the very run that decided it, page open or
+  not: writes pass the door (above; an UPDATE of a contract the node holds is a local upsert and a broadcast, it parks
+  nothing — 0.2.146, measured 3a), and nothing a round decides waits for a later run, a wake-up or a page's next write.
+  (The one wait: a write into a BAG this node does not hold is read first — `door::hold_first` — and sent the moment
+  the read answers.) THIS ACCOUNT's MEMBER ON ITS CARD (`beekem`: `{ cred, leaf }`, what anyone adding it reads) is its
+  NODE's: the account round that reads the card naming no member its data key signed writes it in that run
+  (`account_round::own_member` — the head's card only, never over a member there, never on a card due a flush); no
+  page writes it (group-check bans `setMember` and a page's `beekem` put). Measured on 8750b33 (k92 traces base3cd3,
+  final3cd3): the page wrote it only in `keys.js` `cardReady` after `directory.publish`, which a fresh registration
+  refuses ("not yet placed in the account's tree"), and the members job that also wrote it went with 3b — B's card
+  named NO member in 5 of 6 runs (A's node "no member on its card" to the end; both k92 FAILs among them). (The "card
+  member written a minute later by the node" read of those traces was two cards under one log name: A's card's pushes
+  and B's own flush when quiet.) Account tests `g2c3cd4_the_node_writes_its_member_on_its_card_in_the_run_that_reads_
+  it_missing` (page open and away; control: a member there, never written; `NO_OWN_MEMBER` — 8750b33 — none); sim I-o
+  (every account scenario begins from a fresh card; control `NoOwnMember` caught in device-out).
 - **ONE READ STATE, one mark (10-24).** What a read gives carries this state — `ctx.stated(value, state)` — and a read
   made of parts takes the LEAST decided of theirs (`ctx.least`: any `unknown` → `unknown`). Rooms, items, Discover's
   lists and an app's frame (across the host) pass it on; a failed part keeps its state (`ctx.total`), never a plain empty
@@ -891,7 +907,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      dropped. A removed device can still READ the new channel (the names seed and the head are its): every secret there
      is sealed row by row, so it sees the tree's shape and timing only — a row kind sealed with the table key alone
      must never be added to it. The account's SPACE MEMBER is the new seed's: its card names the new member (credential signed by the new
-     data key), and every space's tree takes the account's OLD member out and the new one in (one member per account: a
+     data key — written by the node once it holds the new key and reads that card naming none, `own_member`), and every space's tree takes the account's OLD member out and the new one in (one member per account: a
      placed member whose account's card names another is out). The inbox seals to the new key; the old seeds are kept
      (`DATA_OLD`) to open what was sealed before.
    - A TREE SAVED BY THE OLD MEMBER loads for the new one UNPLACED (`Group::load`: the operations kept, the owner the

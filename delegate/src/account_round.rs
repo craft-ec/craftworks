@@ -174,7 +174,10 @@ pub fn replied<H: Host>(h: &mut H, reply: &Reply) -> Vec<Io> {
 }
 
 fn drive<H: Host>(h: &mut H, mut r: Round) -> Vec<Io> {
-    let (out, want) = match step(h, &r) {
+    // (What this run DECIDED to write before its step ended — this account's member on its card — goes out with THIS
+    // run's output, whatever the rest of the step came to: a write held until a later run is a write others wait on.)
+    let mut first = Vec::new();
+    let (out, want) = match step(h, &r, &mut first) {
         Ok((out, want, own)) => {
             // (What the step said of itself — a rotated data key adopted — else what it did.)
             let said = own.unwrap_or_else(|| if !want.is_empty() { format!("reading {} contract(s)", want.len()) } else if out.is_empty() { "in step: nothing to write".into() } else { "wrote to the channel".into() });
@@ -189,6 +192,7 @@ fn drive<H: Host>(h: &mut H, mut r: Round) -> Vec<Io> {
             (Vec::new(), Vec::new())
         }
     };
+    let out: Vec<Io> = first.into_iter().chain(out).collect();
     // (A contract this round READ and wants again — a stale copy, `picture::reread`: its state read before dropped, so
     // it is asked anew.)
     for id in &want {
@@ -306,7 +310,7 @@ fn got(r: &Round, id: &[u8; 32]) -> Option<Option<Vec<u8>>> {
 }
 
 /// One pass over what is read: (what to send now, what to read first).
-fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option<String>), String> {
+fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option<String>), String> {
     let member = r.member;
     let held = Held::of(h).ok_or("the contracts' code is not held here yet")?;
     let c = held.codes();
@@ -344,6 +348,13 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
             return Ok((Vec::new(), want, None));
         }
     };
+    // 1b. THIS ACCOUNT's MEMBER ON ITS CARD (G2c 3c/3d.4) — what anyone adding it reads (`table::Reading` "no member on
+    // its card"), written by THIS NODE in the run that reads the card without it, and sent in that run's output (FOUNDATION
+    // "A NODE's OWN WRITE GOES OUT IN THE RUN THAT DECIDES IT"). Before, the page wrote it — `members.me` from `keys.js`
+    // `cardReady`, only after `directory.publish` passed, which a fresh registration refuses ("not yet placed in the
+    // account's tree"), and from the members job 3b deleted: live k92 on 8750b33, B's card named no member in 5 of 6
+    // runs, A's node "BMPP2YSp: no member on its card" to the end (base3cd3/new-r1, final3cd3/extra3: both FAILs).
+    own_member(h, &member, &did, &data_seed, &data_pub, &log, &mut card_o, &card_id, &card_rows, first);
     let (card_creds, marked) = crate::table::card_devices(&card_rows);
     let listing = crate::table::listing_hash(Some(&card));
     let contract: Option<Option<Vec<Vec<u8>>>> = if !marked {
@@ -668,6 +679,41 @@ fn step<H: Host>(h: &mut H, r: &Round) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option
     Ok((vec![io], Vec::new(), None))
 }
 
+/// THIS ACCOUNT's BEEKEM MEMBER written on its card by its node (step 1b): only on the card of the data key the key log's
+/// head names (a rotation's new card once this node holds the new key), only where the card names NO member its data key
+/// signed (`account::beekem_member` — the readers' one check: a member another device or build wrote stands), never on
+/// a card due a flush (its page flushes it when quiet). The value is the page's `{ cred, leaf }` (hex), byte for byte:
+/// the identity's `SpaceMember` credential and the member's first leaf key. Sent in the deciding run (`first`).
+#[allow(clippy::too_many_arguments)]
+fn own_member<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], data_seed: &[u8; 32], data_pub: &[u8; 32], log: &craftworks_idlog_contract::Log, card_o: &mut data::Open, card_id: &[u8; 32], rows: &BTreeMap<Vec<u8>, Vec<u8>>, first: &mut Vec<Io>) {
+    if log.head().data != *data_pub || rows.get(b"beekem".as_slice()).is_some_and(|v| craftworks_account::beekem_member(did, data_pub, v).is_ok()) {
+        return;
+    }
+    #[cfg(test)]
+    MEMBER_DECIDED.with(|d| d.borrow_mut().push(*card_id));
+    #[cfg(test)]
+    if NO_OWN_MEMBER.with(|f| f.get()) {
+        return;
+    }
+    if data::flush_due(card_o.pending_rows(), 1) {
+        identity::upkeep_trace(h, &["account card: names no member — due a flush, its page flushes it first".into()]);
+        return;
+    }
+    let seed = identity::space_member_seed(data_seed);
+    let public = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    let cred = identity::space_member_credential(did, data_seed, &public);
+    let leaf = Account::of(&seed).leaf_key().to_bytes();
+    let value = serde_json::json!({ "cred": identity::hex(&cred), "leaf": identity::hex(&leaf) }).to_string().into_bytes();
+    let said = match card_o.prepare_rows(&[(b"beekem".to_vec(), value)]).ok_or_else(|| "the card would not take the row".to_string()).and_then(|step| crate::write::signed_with(h, member, card_o, step, identity::upkeep_sign_channel)) {
+        Ok(io) => {
+            first.push(io);
+            format!("this account's member written on its card (card {} seq {})", identity::hex(&card_id[..4]), card_o.seq())
+        }
+        Err(why) => format!("this account's member NOT written on its card: {why}"),
+    };
+    identity::upkeep_trace(h, &[format!("account card: {said}")]);
+}
+
 /// THE ACCOUNT's CHANNEL FLUSHED BY ITS NODE (G2c 3d), in two rounds as the page's `storage` does it — a tail never names
 /// a root whose blocks are not there: its new tree's BLOCKS put first (`write::block_puts`, the one placing) and the
 /// flush recorded (its root's hash, the blocks' ids); a LATER round (another event) signs the step naming that root, the
@@ -850,6 +896,11 @@ thread_local! {
     pub(crate) static NO_FLUSH_ANSWERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// …and more rows than a step holds on a tail with none pending: a flush of nothing, refused (`NO_ROWS_CAP`).
     pub(crate) static NO_ROWS_CAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// …and this account's member left off its card by its node (8750b33: the page's write, skipped on a fresh
+    /// registration — `NO_OWN_MEMBER`).
+    pub(crate) static NO_OWN_MEMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE SIM's I-o: every card this node's round found naming no member (its id) — the run's output must carry it.
+    pub(crate) static MEMBER_DECIDED: std::cell::RefCell<Vec<[u8; 32]>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 fn no_new_channel() -> bool {
     #[cfg(test)]

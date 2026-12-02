@@ -103,7 +103,7 @@ function world() {
   const mods = {
     storage: { table: async n => table(n), writersOf: async () => ({ byNode: new Map() }), keepAlternates: () => 0, readOnly: () => ({ settled: Promise.resolve(), rows: () => [], state: { s: "present" } }) },
     space: { tableOf: (_sp, n) => n, account: async () => ({ id: "did:C" }), mine: Object.assign(async () => [], { strict: async () => [] }) },
-    directory: { onDevices: () => {}, card: async () => ({ beekem: "v", seq: 1 }), setMember: async () => {}, dataKey: async () => null },
+    directory: { onDevices: () => {}, card: async () => ({ beekem: "v", seq: 1 }), dataKey: async () => null },
     auth: {
       check: async () => ({ did: "did:C" }),
       identity: {

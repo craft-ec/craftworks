@@ -17,6 +17,10 @@
 //!       (`Decide`), answers its reads and follows what it holds — the network is the same after it as before (every
 //!       key operation is a node's, or an OLD-BUILD page's: `old_page`, a v465 tab still reconciling during the rollout,
 //!       on a device of its own — `World::old_build`).
+//!   I-o A NODE's DECIDED WRITE GOES OUT IN THE RUN THAT DECIDES IT (G2c 3c/3d.4): every account round that read its
+//!       card naming no member leaves that run with the card's UPDATE in its node's outbox (or the card naming one);
+//!       at rest the card of the data key the node holds names the account's member. (Account scenarios: each begins
+//!       from a fresh registration's card — devices, no member.)
 //!   I-n A LISTED ACCOUNT's SPACE IS NEVER SAID NOT ITS OWN (G2c 3c/3d.3): no node of an account listed (before the run,
 //!       and at rest) has `not-listed` as its latest word on the space — its page forgets a space on that word alone.
 //!   I-h THE MARK IS THE NODE's (G2c phase 3a): a page never moves it — an old page's `EpochWrite` (a v463/v464 page's
@@ -995,6 +999,7 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
 /// head, and the node writes with its current generation; I-c, I-d as the spaces'.
 fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
     let mut base = crate::account_tests::world(true);
+    fresh_card(&mut base);
     let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
@@ -1135,6 +1140,7 @@ fn page_cleans(w: &World, base: &crate::account_tests::World, seq: u32, stir: [u
 /// B (I-a), one head (I-l), A alone placed and marked (I-b) — and the page's gate sealed (the rotation finishes).
 fn run_account_seed(seeds: u64) -> (u64, usize, usize, Vec<String>) {
     let mut base = crate::account_tests::world(true);
+    fresh_card(&mut base);
     let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
@@ -1254,6 +1260,14 @@ fn account_act(w: &mut World, rng: &mut Rng) {
 }
 fn account_check(w: &World, base: &crate::account_tests::World, count: &mut Count, removed: bool) {
     count.checks += 1;
+    // I-o: a card this step's run read naming no member — its UPDATE left in this run's output (or the card names one).
+    let decided = crate::account_round::MEMBER_DECIDED.with(|d| std::mem::take(&mut *d.borrow_mut()));
+    for card in decided {
+        let sent = w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Update { id, .. } if *id == card));
+        if !sent && card_member(w, &base.did, &card) != Some(true) {
+            count.once("I-o", format!("step {}: I-o — the node read its card {} naming no member and its run sent no write of it", count.steps, hex(&card[..4])));
+        }
+    }
     let decided = crate::decide::DECIDED.with(|d| std::mem::take(&mut *d.borrow_mut()));
     for (what, missing) in decided {
         if !missing.is_empty() {
@@ -1295,6 +1309,15 @@ fn account_settle(w: &mut World, base: &crate::account_tests::World, count: &mut
         if w.net.st == before {
             quiet += 1;
             if quiet == 8 {
+                // I-o AT REST: the card of the data key this node holds names the account's member.
+                if let Some((_, data)) = identity::upkeep_account(&w.nodes[0].h, &w.nodes[0].member) {
+                    let data_pub = SigningKey::from_bytes(&data).verifying_key().to_bytes();
+                    let mut o = data::Open::new(TAIL, &data_pub, "card");
+                    o.public = true;
+                    if card_member(w, &base.did, &o.id_bytes()) == Some(false) {
+                        count.violations.push(format!("quiescence: I-o — the account's card {} names no member", hex(&o.id_bytes()[..4])));
+                    }
+                }
                 return;
             }
         } else {
@@ -1302,6 +1325,25 @@ fn account_settle(w: &mut World, base: &crate::account_tests::World, count: &mut
         }
     }
     count.violations.push("quiescence never reached".into());
+}
+
+/// A FRESH REGISTRATION's CARD (live k92 on 8750b33): devices marked, no member — what its node finds on its first round.
+fn fresh_card(base: &mut crate::account_tests::World) {
+    crate::account_tests::put_card_rows(&mut base.net, &base.data, &[("devices", "1".into())]);
+}
+/// Whether the card `id` on the network names a member its account's data key signed (`account::beekem_member`, the
+/// readers' check, under the key the card is at); `None`: not there or not read whole.
+fn card_member(w: &World, did: &[u8; 32], id: &[u8; 32]) -> Option<bool> {
+    let st = w.net.st.get(id)?;
+    let params = w.net.params.get(id)?;
+    let p = craftec_register_contract::wire::Params::parse(params)?;
+    let craftec_register_contract::wire::Authority::One(key) = &p.authority else { return None };
+    let data_pub = key.to_bytes();
+    let mut o = data::Open::new(TAIL, &data_pub, "card");
+    o.public = true;
+    o.absorb(st);
+    let Ok(data::Step::Ready(rows)) = o.opened() else { return None };
+    Some(rows.iter().any(|(k, v)| k == b"beekem" && craftworks_account::beekem_member(did, &data_pub, v).is_ok()))
 }
 
 // ---- THE ACCOUNT's TREE WITH ITS PAGE OPEN: the page's own long run of key changes, its writes asking (G2c 3b) ----
@@ -1334,6 +1376,7 @@ const JOIN: usize = 4;
 const FOLLOWED: usize = 10;
 fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<String>) {
     let mut base = crate::account_tests::world(!joins);
+    fresh_card(&mut base);
     if joins {
         // (NOT FOLLOWED YET: its mandate last handed past `ACTIVE` wake-ups ago.)
         identity::upkeep_set_tick(&mut base.h, &base.member);
@@ -1736,6 +1779,9 @@ enum Control {
     /// G2c 3c/3d: the identity before them — a page's `EpochHold` held, and one deeper than the mark CLEARED it (the
     /// k90-kick-closed run5 mechanism: conversation.js `keepHistory` cleared the node's mark).
     PageHolds,
+    /// G2c 3c/3d.4: the node decides its card names no member and writes nothing (`account_round::NO_OWN_MEMBER` —
+    /// 8750b33, where only the page wrote it).
+    NoOwnMember,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -1758,6 +1804,7 @@ fn set_control(c: Control) {
     crate::door::HELD_FOR_GOOD.with(|f| f.set(c == Control::HeldForGood));
     crate::decide::NO_RECONCILE.with(|f| f.set(c == Control::NoReconcile));
     crate::decide::NO_HOLD.with(|f| f.set(c == Control::NoHold));
+    crate::account_round::NO_OWN_MEMBER.with(|f| f.set(c == Control::NoOwnMember));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -1944,6 +1991,15 @@ fn sim_negative_control_of_phase_3b_is_caught() {
 fn sim_negative_control_of_phase_3c_3d_is_caught() {
     let ran = run_all(Control::PageHolds, Some("own-long-run"));
     assert!(ran.iter().any(|r| r.4.iter().any(|v| v.contains("I-k"))), "PageHolds caught by I-k: {:?}", ran.iter().map(|r| (&r.0, r.4.first())).collect::<Vec<_>>());
+}
+
+/// G2c 3c/3d.4's NEGATIVE CONTROL (`NoOwnMember`: 8750b33's node — it reads its card naming no member and writes
+/// nothing) — caught by I-o in `device-out`.
+#[test]
+fn sim_negative_control_of_phase_3c_3d_4_is_caught() {
+    let (name, n, _, _, v, _) = run_all(Control::NoOwnMember, Some("device-out")).pop().expect("the scenario ran");
+    eprintln!("sim control NoOwnMember on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+    assert!(v.iter().any(|x| x.contains("I-o")), "8750b33's node must be caught by I-o: {v:?}");
 }
 
 #[test]

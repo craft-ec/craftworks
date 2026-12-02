@@ -534,7 +534,10 @@ fn cost_gate_the_accounts_devices_are_read_only_where_its_card_marks_them() {
             let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
             o.public = true;
             let cred = identity::credential(&a.p.did, &a.member, &a.p.mls_pub, &craftworks_account::owner_seed(&a.p.entropy).unwrap());
-            let rows = vec![(b"nodes".to_vec(), serde_json::to_vec(&[hex(&cred)]).unwrap()), (b"devices".to_vec(), b"1".to_vec()), (b"handle".to_vec(), extra.into_bytes())];
+            // (Its MEMBER on it, as its node writes it once it reads the card without one — G2c 3c/3d.4: without it, the
+            // node's own write moves the card and the devices contract is rightly asked again under the new state.)
+            let member = crate::account_tests::member_value(&a.p.did, &a.p.data).into_bytes();
+            let rows = vec![(b"nodes".to_vec(), serde_json::to_vec(&[hex(&cred)]).unwrap()), (b"devices".to_vec(), b"1".to_vec()), (b"handle".to_vec(), extra.into_bytes()), (b"beekem".to_vec(), member)];
             let (seq, hh) = o.prepare_rows(&rows).unwrap();
             let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
             o.commit(key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();

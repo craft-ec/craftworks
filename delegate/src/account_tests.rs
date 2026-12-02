@@ -107,7 +107,7 @@ pub(crate) fn world(b_current: bool) -> World {
     }
     net.st.insert(id(DEVICES, &craftworks_devices_contract::params(&did, &contract_keys::code_hash(IDLOG))), craftworks_devices_contract::encode(&creds));
     // THE ACCOUNT's CARD, as a page writes it once it put the devices contract: `devices` marked (`directory.putNodes`).
-    put_card(&mut net, &data_seed, &[("devices", "1".into())]);
+    put_card(&mut net, &did, &data_seed, &[("devices", "1".into())]);
     // THE CHANNEL as pages write it: A's root, both leaves.
     let (_, root) = Group::create(&did, a.clone()).unwrap();
     let data_key = SigningKey::from_bytes(&data_seed);
@@ -131,8 +131,22 @@ pub(crate) fn world(b_current: bool) -> World {
     World { h, member, net, did, data: data_seed, a, b, root }
 }
 
-/// The account's CARD (public, under its data key) with these rows.
-fn put_card(net: &mut Net, data_seed: &[u8; 32], rows: &[(&str, String)]) -> [u8; 32] {
+/// The account's CARD (public, under its data key) with these rows — and its MEMBER (`beekem`), as its node writes it
+/// once it reads the card without one (G2c 3c/3d.4): a card as it stands after its account's first round.
+fn put_card(net: &mut Net, did: &[u8; 32], data_seed: &[u8; 32], rows: &[(&str, String)]) -> [u8; 32] {
+    let mut rows = rows.to_vec();
+    rows.push(("beekem", member_value(did, data_seed)));
+    put_card_rows(net, data_seed, &rows)
+}
+/// THIS ACCOUNT's MEMBER as its card names it — the page's form (`directory.setMember` before 3c/3d.4): `{ cred, leaf }`
+/// in hex, the identity's `SpaceMember` credential and the member's first leaf key.
+pub(crate) fn member_value(did: &[u8; 32], data_seed: &[u8; 32]) -> String {
+    let seed = identity::space_member_seed(data_seed);
+    let public = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    serde_json::json!({ "cred": hex(identity::space_member_credential(did, data_seed, &public)), "leaf": hex(Member::of(&seed).leaf_key().to_bytes()) }).to_string()
+}
+/// The account's CARD with exactly these rows (no member unless named).
+pub(crate) fn put_card_rows(net: &mut Net, data_seed: &[u8; 32], rows: &[(&str, String)]) -> [u8; 32] {
     let key = SigningKey::from_bytes(data_seed);
     let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
     o.public = true;
@@ -165,7 +179,7 @@ fn the_node_reads_the_accounts_devices_only_where_its_card_lists_them() {
     let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
     let creds = [identity::credential(&w.did, &w.member, &w.a.id.0.to_bytes(), &owner), identity::credential(&w.did, &[0xB1; 32], &w.b.id.0.to_bytes(), &owner)];
     w.net.st.remove(&dev);
-    put_card(&mut w.net, &w.data, &[("nodes", serde_json::to_string(&creds.iter().map(|c| hex(c)).collect::<Vec<_>>()).unwrap())]);
+    put_card(&mut w.net, &w.did, &w.data, &[("nodes", serde_json::to_string(&creds.iter().map(|c| hex(c)).collect::<Vec<_>>()).unwrap())]);
     let sent = run(&mut w);
     assert_eq!(asked(&sent, &dev), 0, "no mark on the card: the devices contract is never asked for: {sent:?}");
     assert_eq!(sent.iter().filter(|x| matches!(x, Io::Update { .. })).count(), 1, "B placed from the card's devices: {sent:?}");
@@ -185,7 +199,7 @@ fn a_marked_devices_contract_not_there_is_asked_once_per_card_state() {
         n += asked(&run(&mut w), &dev);
     }
     assert_eq!(n, 1, "marked, not there: asked once over 5 rounds");
-    put_card(&mut w.net, &w.data, &[("devices", "1".into()), ("handle", "ann".into())]);
+    put_card(&mut w.net, &w.did, &w.data, &[("devices", "1".into()), ("handle", "ann".into())]);
     let mut again = 0;
     for _ in 0..5 {
         again += asked(&run(&mut w), &dev);
@@ -210,6 +224,56 @@ fn run(w: &mut World) -> Vec<Io> {
         todo.extend(account_round::replied(&mut w.h, &reply));
     }
     sent
+}
+
+/// THE CARD's MEMBER IS WRITTEN IN THE RUN THAT READS IT MISSING (G2c 3c/3d.4, FOUNDATION "A NODE's OWN WRITE GOES OUT
+/// IN THE RUN THAT DECIDES IT"): a fresh registration's card — devices and inbox, no member (live k92 on 8750b33: B's
+/// page's `members.me` skipped behind a refused `publish`, the members job that also wrote it gone with 3b; A's node
+/// "no member on its card" to the end). ONE account round carries the card's UPDATE, and the card then names THIS
+/// account's member (`account::beekem_member` under its data key: the readers' check), byte for byte the page's value.
+/// Its PAGE OPEN changes nothing (a write passes the door). Run again: nothing more on the card. CONTROLS: a card naming
+/// a member already — never written; `NO_OWN_MEMBER` (8750b33: decided, not written) — the card names no member after.
+#[test]
+fn g2c3cd4_the_node_writes_its_member_on_its_card_in_the_run_that_reads_it_missing() {
+    let data_pub = |w: &World| SigningKey::from_bytes(&w.data).verifying_key().to_bytes();
+    let card_of = |w: &World| {
+        let mut o = data::Open::new(TAIL, &data_pub(w), "card");
+        o.public = true;
+        o.id_bytes()
+    };
+    let member_on = |w: &World| {
+        let mut o = data::Open::new(TAIL, &data_pub(w), "card");
+        o.public = true;
+        o.absorb(&w.net.st[&o.id_bytes()]);
+        let Ok(data::Step::Ready(rows)) = o.opened() else { panic!("the card opens") };
+        rows.into_iter().find(|(k, _)| k == b"beekem").map(|(_, v)| v)
+    };
+    let wrote = |sent: &[Io], card: &[u8; 32]| sent.iter().any(|x| matches!(x, Io::Update { id, .. } if id == card));
+    for page_open in [false, true] {
+        let mut w = world(true);
+        let card = put_card_rows(&mut w.net, &w.data, &[("devices", "1".into()), ("inbox", "ab".into())]);
+        assert_eq!(card, card_of(&w));
+        if page_open {
+            crate::door::page_here(&mut w.h);
+        }
+        let sent = run(&mut w);
+        assert!(wrote(&sent, &card), "page open {page_open}: the card's member written in this run: {sent:?}");
+        let v = member_on(&w).expect("the card names a member");
+        assert!(craftworks_account::beekem_member(&w.did, &data_pub(&w), &v).is_ok(), "its member reads under its data key");
+        assert_eq!(String::from_utf8(v).unwrap(), member_value(&w.did, &w.data), "the page's value, byte for byte");
+        assert!(!wrote(&run(&mut w), &card), "page open {page_open}: named now — never written again");
+    }
+    // CONTROL: the card names its member already (`world`'s card) — the round never writes it.
+    let mut w = world(true);
+    let card = card_of(&w);
+    assert!(!wrote(&run(&mut w), &card), "control: a member there — never written");
+    // NEGATIVE CONTROL (8750b33): the node decides and does not write — the card still names no member.
+    let mut w = world(true);
+    put_card_rows(&mut w.net, &w.data, &[("devices", "1".into()), ("inbox", "ab".into())]);
+    account_round::NO_OWN_MEMBER.with(|f| f.set(true));
+    let sent = run(&mut w);
+    account_round::NO_OWN_MEMBER.with(|f| f.set(false));
+    assert!(!wrote(&sent, &card) && member_on(&w).is_none(), "negative control: 8750b33's node leaves the card without its member");
 }
 
 /// THE NODE ADDS A CURRENT DEVICE: A's node, its page away, adds B (B's leaf signed, B current) with one key change;

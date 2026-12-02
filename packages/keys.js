@@ -464,10 +464,8 @@ export async function start(ctx) {
       .then(async d => {
         const me = await space.account.strict();
         if (me) await d.publish(); // writes only what is missing or changed: the inbox, the devices' credentials
-        // …and THIS ACCOUNT's MEMBER for groups (`members.me`: written when it changed — after a rotation, the new one
-        // at the card's new address, at once: 10-29 live, waiting for the first space to load, every space stayed
-        // unwritable until it did — its old member still placed, its new one on no card).
-        if (me) await (await ctx.require("members")).me();
+        // (THIS ACCOUNT's MEMBER for groups is its NODE's to write — after a rotation too, at the card's new address —
+        // in the round that reads the card without it: G2c 3c/3d.4, `account_round::own_member`.)
       })
       .catch(e => ctx.failed("account keys", e, `the card: ${e.message}`));
   const start = () =>

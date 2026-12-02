@@ -19,7 +19,9 @@ export async function start(ctx) {
   const bytes = node.bytes;
 
   // THIS ACCOUNT's member (one per account: every device derives it from the account's member seed) — its card says
-  // it, for whoever adds it.
+  // it, for whoever adds it: written there by THIS NODE, in the round that reads the card without it (G2c 3c/3d.4,
+  // `account_round::own_member`). The page never writes it (8750b33: written only after a `publish` a fresh
+  // registration refuses — B's card named no member in 5 of 6 live k92 runs).
   let mine = null;
   async function me() {
     if (mine) return mine;
@@ -29,8 +31,6 @@ export async function start(ctx) {
     if (!m) throw new Error(`no member for groups here: ${r?.refused ?? JSON.stringify(r)}`);
     const [id, leaf] = G.beekem_member(bytes(m.seed));
     mine = { seed: bytes(m.seed), id, leaf: hexOf(leaf), cred: m.credential };
-    // (Awaited: a card this account's member is not on cannot be added by anyone — a failure is said, not lost.)
-    await directory.setMember({ cred: mine.cred, leaf: mine.leaf });
     return mine;
   }
 
@@ -64,7 +64,7 @@ export async function start(ctx) {
       const m = await me();
       const idlogCode = await ctx.require("idlog-wasm");
       const was = (card?.was ?? []).map(v => JSON.parse(node.core.beekem_superseded(idlogCode, glue.did_bytes(did), v))).filter(x => !x.why).map(x => ({ did, id: x.id, leaf: x.leaf }));
-      // (`value`: its card's member value, as `directory.setMember` writes it — what an add's binding carries, #68.)
+      // (`value`: its card's member value, as its node writes it (`account_round::own_member`) — what an add's binding carries, #68.)
       return { did, id: m.id, leaf: m.leaf, was, value: JSON.stringify({ cred: m.cred, leaf: m.leaf }) };
     }
     if (!card) return { why: "no card" };
