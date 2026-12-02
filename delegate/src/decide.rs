@@ -94,6 +94,16 @@ pub(crate) fn keep_generations<H: Host, C: Check>(h: &mut H, member: &[u8; 32], 
 pub fn put_out(g: &Group, p: &SpacePicture, _: Proof) -> bool {
     g.put_out(&p.mine(), &|d| p.list.listed(d), &p.outs)
 }
+/// THIS NODE's ACCOUNT NOT ON THE SPACE's LIST — the one judge of a space no longer this person's (G2c: the page forgot
+/// a space on its OWN read — `roles.unlisted`, its list "whole" with its acts table open on 0 feeds while the writers bag
+/// named 2–3 — and lost a DM it was listed in: live upgrade gate and k90 extra2, 12-02). From a WHOLE picture only (its
+/// proof): not listed, not the owner, and no act there — counted or not — letting it in or putting it out (`named`: a
+/// newcomer's own `join` rests on keys still to come; a removal is the page's `left`). Said as `NOT_LISTED`; the page
+/// forgets the space on that word alone.
+pub fn not_listed(p: &SpacePicture, _: Proof, named: bool) -> bool {
+    let Some(me) = p.own.first().map(|c| c.0.as_str()) else { return false };
+    !named && !p.list.listed(me) && p.list.owner != me && !p.ins.contains_key(me) && !p.outs.contains_key(me)
+}
 /// WHETHER A RECONCILE WOULD CHANGE ANYTHING (`Group::due`: reconcile's own conditions) — taking out only whom this
 /// node is the remover of (`SpacePicture::takes_out`).
 ///

@@ -53,6 +53,7 @@ const NODE_DECISIONS = [
   [/\bepochHold\b|\bframes_epoch_hold\b/g, "a generation held by a page (G2c 3c/3d: `EpochHold` is refused — the node's rounds hold, its history step keeps, the identity opens a words login's escrows)"],
   [/\baccountTreeOf\b|\bcleanChannel\b|\bopenMlsSealed\b|\bopenData\b|\baccountKept\b|"members: the account's tree"/g, "the account's tree kept by a page (G2c 3d: the node's account round — `account_round`, `clean_channel`)"],
   [/\bBeeGroup\b|\.merge_all\(|\bBeeList\b|\bbeekem_signed_leaf\b|\bbeekem_account_inputs\b|\bbeekem_held_ops\b/g, "a BeeKEM tree merged or a leaf written by a page (G2c 3b/3d: every group's tree is its node's)"],
+  [/\bget unlisted\(\)|(?<!meta\??)\.unlisted\b|\bunlisted \(list of/g, "a space judged not this person's from a page's own read of its list (`unlisted`: G2c 3c/3d.3 — the node's `not-listed`, from its WHOLE picture; live upgrade gate 12-02, a DM forgotten on an acts table open on 0 feeds)"],
 ];
 // Comments (a line's `//` on) are prose, not sites: blanked, lines kept.
 const code = src => src.replace(/(^|[^:"'`\\])\/\/[^\n]*/g, (m, a) => a + " ".repeat(m.length - a.length));

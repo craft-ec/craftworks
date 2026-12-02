@@ -101,3 +101,21 @@ test("a mutant answering a member's history ask from the page fails the build", 
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /conversation\.js:\d+: a space's history asked or answered by a page/);
 });
+
+// ---- G2c 3c/3d.3: a space NOT this person's is its NODE's word (`not-listed`), never the page's own read ----
+
+test("upkeep.js and roles.js as they were before 3c/3d.3 (e0493c5): the page's own `unlisted` judgement named", () => {
+  const show = f => execFileSync("git", ["-C", root, "show", `e0493c5:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => {
+    writeFileSync(join(d, "packages", "upkeep.js"), process.env.OLD_UPKEEP_JS ? readFileSync(process.env.OLD_UPKEEP_JS, "utf8") : show("upkeep.js"));
+    writeFileSync(join(d, "packages", "roles.js"), process.env.OLD_ROLES_JS ? readFileSync(process.env.OLD_ROLES_JS, "utf8") : show("roles.js"));
+  });
+  assert.equal(r.code, 1, r.out);
+  for (const what of [/upkeep\.js:\d+: a space judged not this person's from a page's own read/, /roles\.js:\d+: a space judged not this person's from a page's own read/]) assert.match(r.out, what, `named: ${what}`);
+});
+
+test("a mutant forgetting a space on the page's own list read again fails the build", () => {
+  const r = run(d => edit(d, "upkeep.js", s => s.replace("          const said = nodeSaid.get(sp.id);", "          if (r?.unlisted) return \"gone\";\n          const said = nodeSaid.get(sp.id);")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /upkeep\.js:\d+: a space judged not this person's from a page's own read/);
+});

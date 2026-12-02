@@ -1694,3 +1694,83 @@ fn g2c3c_the_space_s_round_asks_for_a_missing_key_with_the_keys_its_read_learned
     assert_eq!(run(false), (vec![8], true), "the owner asked by the round, the record taken");
     assert!(run(true).0.is_empty(), "control (`NO_GAP_ASK`): nothing asked");
 }
+
+/// A SPACE NO LONGER THIS PERSON's IS THE NODE's WORD, from a WHOLE picture (G2c 3c/3d.3 — live upgrade gate and k90
+/// extra2, 12-02: B's freshly reloaded PAGE judged a DM's list whole with its acts table open on 0 feeds while the
+/// writers bag named 2, and forgot a DM it was listed in — "unlisted (list of 1, whole)"). The node's account (the
+/// world's `owner` person, its device the node) in a space ANOTHER owns, its list naming nobody else, read whole:
+/// `not-listed` said. CONTROLS: an act listing it (`added`) — not said; its own `join` there, NOT counted (a code no
+/// invite made: a newcomer's entry resting on keys still to come) — not said; the picture SHORT (the owner's key log not
+/// there: a listed member's devices unread) — not said.
+#[test]
+fn g2c3cd3_a_space_is_not_this_person_s_only_on_the_node_s_whole_picture() {
+    let other = person(0x91);
+    let said_then = |owners: &[serde_json::Value], mine: &[serde_json::Value], short: bool, later: &[serde_json::Value]| -> Vec<String> {
+        let mut w = world(mine, &[]);
+        let mut m = w.mandate();
+        m.owner = other.id();
+        let me = w.owner.id();
+        identity::upkeep_set_mandate(&mut w.h, &w.member, &me, &[m]);
+        // THE OWNER's DEVICE: its card (its member), its catalog, and its `pub-keyops` with the tree's root; the writers
+        // bag naming it.
+        let dev = SigningKey::from_bytes(&[0x9D; 32]);
+        let cred = identity::credential(&other.did, &dev.verifying_key().to_bytes(), &other.mls_pub, &craftworks_account::owner_seed(&other.entropy).unwrap());
+        other.publish_member(&mut w.net, &[cred]);
+        let cat = table::table_name(&SPACE, "tables");
+        let mut c = Feed::new(&dev, &cat, &cat, &[(0, S0)]);
+        c.put(&table::table_name(&SPACE, "pub-keyops"), r#"{"b":1}"#);
+        c.put(&table::table_name(&SPACE, "acts"), r#"{"b":1}"#);
+        w.net.seed_tail(&c.o);
+        let mut a = Feed::new(&dev, &table::table_name(&SPACE, "acts"), &blinded("acts"), &[(0, S0)]);
+        for (i, act) in owners.iter().enumerate() {
+            a.put(&format!("o{i}"), &act.to_string());
+        }
+        w.net.seed_tail(&a.o);
+        let (_, root) = groups::Group::create(&SPACE, other.bee()).unwrap();
+        let name = table::table_name(&SPACE, "pub-keyops");
+        let mut k = Feed::new(&dev, &name, &name, &[]);
+        k.o.public = true;
+        k.put(&hex(&sha2_of(&root)), &hex(&root));
+        w.net.seed_tail(&k.o);
+        let address = table::sealed_bag_address(&SPACE, "writers");
+        let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&dev.verifying_key().to_bytes()), "did": other.id() }), [5; 12]);
+        w.net.answer(&Io::Put { code: Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+        // (This device's own entry names its account, as a page's write puts it: its acts are read.)
+        let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&w.member), "did": me }), [6; 12]);
+        w.net.answer(&Io::Put { code: Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+        if short {
+            w.net.st.remove(&id(IDLOG, &other.did));
+        }
+        w.run();
+        // (`later`: the owner's acts feed now as a later state naming none of what it named — a read of an earlier list.)
+        if !later.is_empty() {
+            let mut a = Feed::new(&dev, &table::table_name(&SPACE, "acts"), &blinded("acts"), &[(0, S0)]);
+            for (i, act) in later.iter().enumerate() {
+                a.put(&format!("o{i}"), &act.to_string());
+            }
+            w.net.seed_tail(&a.o);
+            w.run();
+        }
+        w.said()
+    };
+    let said = |owners: &[serde_json::Value], mine: &[serde_json::Value], short: bool| said_then(owners, mine, short, &[]);
+    let me = person(0x61).id();
+    let not_listed = |s: &[String]| s.iter().filter(|x| x.starts_with("not-listed")).count();
+    let s = said(&[], &[], false);
+    assert_eq!(not_listed(&s), 1, "not on its list, read whole: said: {s:?}");
+    let s = said(&[json!({ "act": "added", "did": me, "at": 10 })], &[], false);
+    assert_eq!(not_listed(&s), 0, "control: listed — not said: {s:?}");
+    let s = said(&[], &[json!({ "act": "join", "join": "code", "p": "00", "at": 12 })], false);
+    assert_eq!(not_listed(&s), 0, "control: its own join there, not counted — not said: {s:?}");
+    let s = with_switch(&crate::upkeep::keys_round::NO_ACTS_NAMED, || said(&[], &[json!({ "act": "join", "join": "code", "p": "00", "at": 12 })], false));
+    assert_eq!(not_listed(&s), 1, "negative control (`NO_ACTS_NAMED`): the join there not looked at — said: {s:?}");
+    let s = said(&[], &[], true);
+    assert_eq!(not_listed(&s), 0, "control: a short picture — not said: {s:?}");
+    // LISTED ONCE BY A WHOLE PICTURE, a later whole read without it (an earlier state of the list — the list drops an
+    // account only by an act putting it out): never said. NEGATIVE CONTROL (`NO_LISTED_ONCE`): said.
+    let notes = [json!({ "act": "note", "at": 30 }), json!({ "act": "note", "at": 31 })];
+    let s = said_then(&[json!({ "act": "added", "did": me, "at": 10 })], &[], false, &notes);
+    assert_eq!(not_listed(&s), 0, "listed once by a whole read: never said after: {s:?}");
+    let s = with_switch(&crate::upkeep::keys_round::NO_LISTED_ONCE, || said_then(&[json!({ "act": "added", "did": me, "at": 10 })], &[], false, &notes));
+    assert_eq!(not_listed(&s), 1, "negative control (`NO_LISTED_ONCE`): said: {s:?}");
+}

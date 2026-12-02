@@ -64,6 +64,45 @@ fn owed_bindings(r: &Round, ops: &[Vec<u8>], placed: &[[u8; 32]], me: &[u8; 32],
         .filter_map(|m| values.iter().find(|(x, _)| *x == m).map(|(_, v)| (craftworks_rules::members::binding_key(&m).into_bytes(), Some(v.clone()))))
         .collect()
 }
+/// The spaces a WHOLE picture of this node listed its account in (`member ‖ space` → [1]): never said `not-listed` after.
+const LISTED_ONCE: &[u8] = b"identity_keys/listed-once/";
+fn listed_once<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
+    if !was_listed(h, member, space) {
+        h.set_secret(&[LISTED_ONCE, &member[..], &space[..]].concat(), &[1]);
+    }
+}
+fn was_listed<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> bool {
+    #[cfg(test)]
+    if NO_LISTED_ONCE.with(|f| f.get()) {
+        return false;
+    }
+    h.get_secret(&[LISTED_ONCE, &member[..], &space[..]].concat()).is_some_and(|b| b == [1])
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL: an act there and not counted names nobody (the counted list alone).
+    pub(crate) static NO_ACTS_NAMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL: a space this node's whole picture listed it in judged again from each read alone.
+    pub(crate) static NO_LISTED_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// WHETHER AN ACT THIS ROUND READ — counted or not — lets `did` in or puts it out (`gov::entry_move`; a row's `by` is its
+/// feed's writer's account, as the replay fills it): a newcomer's own `join`, resting on keys still to come, is one.
+fn acts_name(r: &Round, did: &str) -> bool {
+    #[cfg(test)]
+    if NO_ACTS_NAMED.with(|f| f.get()) {
+        return false;
+    }
+    let by: std::collections::BTreeMap<String, &String> = r.reading.writer_dids.iter().map(|(n, d)| (crate::table::hex(n), d)).collect();
+    r.reading.rows("acts").into_iter().chain(r.reading.rows("pub-acts")).any(|(_, row)| {
+        let Ok(mut a) = serde_json::from_slice::<serde_json::Value>(&row.value) else { return false };
+        if a.get("by").is_none() {
+            if let (Some(o), Some(d)) = (a.as_object_mut(), by.get(&crate::table::hex(&row.id.0))) {
+                o.insert("by".into(), serde_json::Value::String((*d).clone()));
+            }
+        }
+        craftworks_gov::entry_move(&a).is_some_and(|(_, d)| d == did)
+    })
+}
 /// No act names the owner's own placement (its tree's first operation).
 
 
@@ -179,6 +218,18 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // 3. THE GENERATIONS: the space's epochs on this node (the mark moved only from a SETTLED picture: nothing waiting).
     let settled = crate::picture::settled(proof, &merged);
     crate::decide::keep_generations(h, &r.member, Some(r.space), &mut g, settled.map(|s| (list, s)));
+    // NOT ON ITS LIST, read whole (`decide::not_listed`): said — the page forgets the space on this word, never on its
+    // own read — and nothing else decided here (it adds, enters, reconciles nothing).
+    // (…and never of a space a whole picture of this node's LISTED it in: the list drops an account only by an act putting
+    // it out — a whole read listing it no longer, with no such act, read an earlier state, never a fact.)
+    let me_did = pic.own.first().map(|c| c.0.clone()).unwrap_or_default();
+    if craftworks_groups::Check::listed(&pic.list, &me_did) {
+        listed_once(h, &r.member, &r.space);
+    }
+    if !was_listed(h, &r.member, &r.space) && crate::decide::not_listed(&pic, proof, acts_name(&r, &me_did)) {
+        followed(h, &r.member, &r.space, craftworks_rules::steps::NOT_LISTED, &format!("{}: this account is not on the space's list, read whole ({} listed): not this person's space", m.name, gov.roster.len()));
+        return next_space(h, c, r);
+    }
     // THE TREE MADE by its creator's node, or ENTERED BY ITSELF (`decide::create`, `decide::enter` — members.js
     // `reconcileNow`'s, G2c phase 2: the node did neither; with the creator's page or the admitter's node away the
     // account stayed out of the tree for good).

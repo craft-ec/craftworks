@@ -421,15 +421,15 @@ export async function start(ctx) {
       get left() {
         return left;
       },
-      // NOT MIGRATED here (owner 10-24: "hidden totally … won't even appear as open"): the list, read whole, never moved
-      // this account in or out — not listed, not the owner, no counted act letting it in or putting it out
-      // (`gov::entry_move`, the node's too; an MLS-era member the list never carried over — another act naming it, a
-      // rejection, moves nothing). A newcomer is moved in by its own join or its admission, so never this. Taken out of
-      // its list as a removal is (`upkeep`).
-      // (An act moving it in that is THERE, counted or not, names it too: a newcomer's own `join`, in its own feed, rests
-      // on an invite sealed with keys it is still to be given — not counted yet, and its space must stay. 10-25, fx.)
-      get unlisted() {
-        const moved = a => JSON.parse(node.glue.entry_move(JSON.stringify(a)) ?? "null")?.[1] === me?.id;
+      // AN ACT HERE NAMES THIS ACCOUNT — listed, the owner, or an act (counted or not) letting it in or putting it out
+      // (`gov::entry_move`; a newcomer's own `join`, in its own feed, rests on an invite sealed with keys it is still to be
+      // given — 10-25, fx). Evidence only, never a judgement that the space is not this person's: that is its NODE's word
+      // from its WHOLE picture (`not-listed`, `decide::not_listed` — G2c: this page's own "unlisted" read its list
+      // "whole" with its acts table open on 0 feeds while the writers bag named 2, and forgot a DM it was in; live upgrade
+      // gate and k90 extra2, 12-02). What this page holds can only KEEP a space its node judged on an older read.
+      get namesMe() {
+        if (!me) return false;
+        const moved = a => JSON.parse(node.glue.entry_move(JSON.stringify(a)) ?? "null")?.[1] === me.id;
         const present = () => t.rows().some(r => {
           try {
             // (A row names who wrote it by its feed, not in its act: `by` filled from `author`, as the replay does.)
@@ -439,7 +439,7 @@ export async function start(ctx) {
             return false;
           }
         });
-        return !!(me && !out && listWhole && !roster.has(me.id) && owner !== me.id && !counted.some(moved) && !present());
+        return roster.has(me.id) || owner === me.id || counted.some(moved) || present();
       },
       // Whether its members are KNOWN yet (its group read once — or, from outside, its roster).
       get membersKnown() {

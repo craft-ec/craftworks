@@ -723,7 +723,13 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    totally … won't even appear as open"): no MLS-era history is carried over. A space whose list, read whole, never
    moved this account in or out (not listed, not its owner, no counted act letting it in or putting it out —
    `gov::entry_move`; an MLS-era member nobody listed) is
-   taken out of this person's list as a removal is (`roles.unlisted`, `upkeep`), and so is a space with no BeeKEM tree
+   taken out of this person's list as a removal is — on its NODE's word alone, `not-listed`, said from a WHOLE picture
+   (`decide::not_listed`: no act there, counted or not, naming it; never of a space a whole picture of that node listed
+   it in — the list drops an account only by an act putting it out). The page judges none of it (G2c 3c/3d.3, 12-02:
+   the page's own `roles.unlisted` read a DM's list "whole" with its acts table open on 0 feeds while the writers bag
+   named 2, and forgot a DM it was in — upgrade gate, k90 extra2); what the page holds naming the account (`namesMe`,
+   a join just written) only KEEPS a space against an older word (`upkeep`; group-check bans `unlisted` on a page).
+   So is a space with no BeeKEM tree
    at all (its NODE's latest word on it `not-migrated` — G2c 3b; before, `members.hasTree`, the page's own read: its key
    operations, read to a decision, hold none — an MLS-era space whose sealed acts a member without MLS keys cannot even
    read whole; live, Wren in Ivvor's Space); a public space whose key operations

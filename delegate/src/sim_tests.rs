@@ -17,6 +17,8 @@
 //!       (`Decide`), answers its reads and follows what it holds — the network is the same after it as before (every
 //!       key operation is a node's, or an OLD-BUILD page's: `old_page`, a v465 tab still reconciling during the rollout,
 //!       on a device of its own — `World::old_build`).
+//!   I-n A LISTED ACCOUNT's SPACE IS NEVER SAID NOT ITS OWN (G2c 3c/3d.3): no node of an account listed (before the run,
+//!       and at rest) has `not-listed` as its latest word on the space — its page forgets a space on that word alone.
 //!   I-h THE MARK IS THE NODE's (G2c phase 3a): a page never moves it — an old page's `EpochWrite` (a v463/v464 page's
 //!       write path, sending its own judgement) is refused and the mark stands; a page WRITES only through `Decide {
 //!       why: write }`, sealing with what its identity then holds; and at rest every listed node's mark is the current
@@ -611,6 +613,23 @@ fn check_step(w: &World, people: &People, count: &mut Count, removals: &[[u8; 32
         count.once("I-a", format!("step {}: I-a — {v}", count.steps));
     }
 }
+/// I-n A LISTED ACCOUNT's SPACE IS NEVER SAID NOT ITS OWN (G2c 3c/3d.3 — live upgrade gate, 12-02: a page forgot a DM it
+/// was listed in on its own read): no node of an account in `listed` (listed before the run and still: every node read it
+/// whole before) has `not-listed` as its latest word on the space — its page would forget it. (Its rule's negative
+/// control is follow_tests `g2c3cd3_*`'s `NO_LISTED_ONCE`: in the sim a stale answer of a feed read before is caught by
+/// `picture::behind` first — measured 12-02, `NO_LISTED_ONCE` on, 20 seeds, every scenario: no I-n.)
+fn not_listed_said(w: &World, people: &People, listed: &[String]) -> Option<String> {
+    for (i, n) in w.nodes.iter().enumerate() {
+        if !listed.contains(&people.did(i)) {
+            continue;
+        }
+        let last = identity::upkeep_decided(&n.h, &n.member).into_iter().filter(|d| d.space == SPACE).max_by_key(|d| d.seq);
+        if let Some(d) = last.filter(|d| d.step == craftworks_rules::steps::NOT_LISTED) {
+            return Some(format!("node {} said its listed account's space is not its own: {}", (b'A' + i as u8) as char, d.why));
+        }
+    }
+    None
+}
 /// I-a: the nodes' removals of each put-out member (at most one; `done`: exactly one unless an old page removed it),
 /// and the key changes the nodes built on each removal (at most one).
 fn one_key_change(w: &World, removals: &[[u8; 32]], done: bool) -> Option<String> {
@@ -864,6 +883,8 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         assert_eq!(held, None, "{}: before the run, every listed member holds its keys", s.name);
     }
     let removals: Vec<[u8; 32]> = s.put_out.iter().map(|&i| people.member(i)).collect();
+    // (Listed before the run — each node read it whole while settling: I-n.)
+    let listed_before = roster(&base, people);
     let (mut steps, mut checks, mut violations) = (0, 0, Vec::new());
     for seed in range {
         let mut w = base.clone();
@@ -888,6 +909,11 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
             }
             act(&mut w, people, &mut rng, true);
             check_step(&w, people, &mut count, &removals);
+            count.checks += 1;
+            let still: Vec<String> = roster(&w, people).into_iter().filter(|d| listed_before.contains(d)).collect();
+            if let Some(v) = not_listed_said(&w, people, &still) {
+                count.once("I-n", format!("step {}: I-n — {v}", count.steps));
+            }
         }
         // (Pages closed: the nodes alone bring it to rest — the nodes down left down.)
         w.pages_open = vec![false; 4];
@@ -903,6 +929,10 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         count.checks += 1;
         if let Some(v) = marks_at_rest(&w, people) {
             count.violations.push(format!("quiescence: I-h — {v}"));
+        }
+        count.checks += 1;
+        if let Some(v) = not_listed_said(&w, people, &roster(&w, people)) {
+            count.violations.push(format!("quiescence: I-n — {v}"));
         }
         // (The nodes down for the run back up: a second rest — what they answer, what they read.)
         if !s.down_run.is_empty() {
@@ -2370,3 +2400,4 @@ fn long_feed_seeds_where_a_round_stalled_on_its_flush_come_to_rest() {
         assert!(v.is_empty(), "long-feed seed {seed}: {v:?}");
     }
 }
+

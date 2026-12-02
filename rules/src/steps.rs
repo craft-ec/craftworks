@@ -29,6 +29,9 @@ pub const KEYS_WRITE: &str = "keys-write";
 pub const KEYS_OPS_UNREAD: &str = "keys-ops-unread";
 /// A space with no BeeKEM tree (MLS-era, not migrated): not followed — no MLS catch-up (owner 10-24: dropped).
 pub const NOT_MIGRATED: &str = "not-migrated";
+/// This account not on the space's list, read WHOLE by its node (`decide::not_listed`): the page forgets the space on this
+/// word alone (G2c — never on its own read).
+pub const NOT_LISTED: &str = "not-listed";
 /// The node's round over the ACCOUNT's tree (K8.5): what stopped it.
 pub const ACCOUNT_TREE: &str = "account-tree";
 pub const NODE_STEP: &str = "node-step";
@@ -112,6 +115,7 @@ pub const ALL: &[(&str, bool)] = &[
     (KEYS_WRITE, false),
     (KEYS_OPS_UNREAD, false),
     (NOT_MIGRATED, false),
+    (NOT_LISTED, false),
     (ACCOUNT_TREE, false),
     (NODE_STEP, false),
     (NODE_DROPPED, false),

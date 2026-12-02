@@ -42,17 +42,19 @@ export async function start(ctx) {
       // The space open first.
       for (const sp of [...servers.filter(s => s.id === ctx.space), ...servers.filter(s => s.id !== ctx.space)]) {
         await node.idle();
-        // REMOVED from it (the list says so — K8.2), or NOT MIGRATED — the list never moved this account in or out
-        // (`unlisted`), or the space has no BeeKEM tree at all (its NODE's latest word on it `not-migrated` — G2c 3b: the
-        // node read its key operations to a decision and found none; this page reads no tree of its own): no longer in
-        // this person's list — never left shown as theirs.
+        // REMOVED from it (the list says so — K8.2), or NOT ON ITS LIST — its NODE's latest word on it `not-listed`, from
+        // its WHOLE picture (G2c: never this page's own read — one "whole" on an acts table open on 0 feeds forgot a DM;
+        // what this page holds naming this account keeps it, `namesMe`) — or the space has no BeeKEM tree at all (its
+        // NODE's latest word `not-migrated` — G2c 3b: the node read its key operations to a decision and found none; this
+        // page reads no tree of its own): no longer in this person's list — never left shown as theirs.
         // (WHY it is taken out, recorded with the move — which rule said so.)
         const gone = async () => {
           const r = await roles.of(sp);
           await r?.settled;
           if (r?.left) return "left";
-          if (r?.unlisted) return `unlisted (list of ${r.roster().length}, whole)`;
-          return nodeSaid.get(sp.id) === "not-migrated" ? "no tree (its node read no key operation: not migrated)" : null;
+          const said = nodeSaid.get(sp.id);
+          if (said === "not-listed" && r && !r.namesMe) return "not listed (its node read the list whole)";
+          return said === "not-migrated" ? "no tree (its node read no key operation: not migrated)" : null;
         };
         const why = await ctx.optional("upkeep: removed", gone(), () => null);
         if (why) {
