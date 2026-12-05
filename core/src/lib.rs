@@ -184,6 +184,8 @@ pub struct Core {
     /// (`frames_first_reads`): the delegate's door holds it as if it had got it.
     first_wanted: std::collections::HashSet<[u8; 32]>,
     first_got: std::collections::HashMap<[u8; 32], Vec<u8>>,
+    /// A WRITE IS SPACED (`data::update_wait`): when this page last sent an UPDATE of each tail (ms).
+    sent_at: std::collections::HashMap<[u8; 32], u64>,
 }
 
 impl Core {
@@ -203,6 +205,7 @@ impl Core {
             repairs: Default::default(),
             rebuilt: Default::default(),
             assets: Default::default(),
+            sent_at: Default::default(),
             first_wanted: Default::default(),
             first_got: Default::default(),
         }
@@ -484,6 +487,27 @@ impl Core {
                 s,
             ),
         }
+    }
+
+    /// A COMMITTED STEP SENT, SPACED (`data::update_wait`, FOUNDATION "A WRITE IS SPACED"): a PUT, or an UPDATE at least
+    /// `UPDATE_GAP_MS` after this page's last UPDATE of the tail — `Ok(Ok(frames))`, sent now; else `Ok(Err(wait_ms))`,
+    /// HELD: after the wait, `send_whole` sends the tail's LATEST whole state. `now_ms`: the page's clock.
+    pub fn send_spaced(&mut self, id: &[u8; 32], send: data::Send, now_ms: u64) -> Result<Result<Vec<Vec<u8>>, u64>, String> {
+        if let data::Send::Update(_) = send {
+            if let Some(wait) = data::update_wait(self.sent_at.get(id).copied(), now_ms) {
+                return Ok(Err(wait));
+            }
+            self.sent_at.insert(*id, now_ms);
+        }
+        self.frames_send(id, send).map(Ok)
+    }
+    /// A HELD write's turn (`send_spaced`): the tail's latest WHOLE state as one UPDATE, its time kept.
+    pub fn send_whole(&mut self, id: &[u8; 32], now_ms: u64) -> Result<Vec<Vec<u8>>, String> {
+        let state = self.tail(id)?.state();
+        self.sent_at.insert(*id, now_ms);
+        let s = self.stream();
+        let o = self.tail(id)?;
+        wire::frame_update_delta(wire::puts::contract(&o.code, &o.params, &[]).1.key(), state, s)
     }
 
     /// Frames of a GET of an open tail, subscribing (so other devices' writes arrive as they land).
@@ -2350,8 +2374,9 @@ mod js {
             }
         }
 
-        /// The delegate's signature (hex) for the prepared write: `[kind, frames]`, kind "put" or "update".
-        pub fn tail_commit(&mut self, id: &[u8], sig_hex: &str) -> Result<js_sys::Array, JsValue> {
+        /// The delegate's signature (hex) for the prepared write: `[kind, frames]`, kind "put" or "update" — or
+        /// `["held", wait_ms]`: an UPDATE within `data::UPDATE_GAP_MS` of this page's last one of the tail (`now_ms`).
+        pub fn tail_commit(&mut self, id: &[u8], sig_hex: &str, now_ms: f64) -> Result<js_sys::Array, JsValue> {
             let id = b32(id)?;
             let sig: [u8; 64] = unhex(sig_hex)
                 .and_then(|b| b.try_into().ok())
@@ -2371,10 +2396,17 @@ mod js {
             } else {
                 "update"
             };
-            let f = self.0.frames_send(&id, send).map_err(err)?;
-            Ok([JsValue::from(kind), JsValue::from(frames(f))]
-                .into_iter()
-                .collect())
+            // (A WRITE IS SPACED — `Core::send_spaced`: `["held", wait_ms]`, then `tail_send_whole` after the wait.)
+            match self.0.send_spaced(&id, send, now_ms as u64).map_err(err)? {
+                Ok(f) => Ok([JsValue::from(kind), JsValue::from(frames(f))].into_iter().collect()),
+                Err(wait) => Ok([JsValue::from("held"), JsValue::from(wait as f64)].into_iter().collect()),
+            }
+        }
+        /// A HELD write's turn (`tail_commit` answered `["held", wait_ms]`, the wait over): `["update", frames]` of the
+        /// tail's LATEST whole state.
+        pub fn tail_send_whole(&mut self, id: &[u8], now_ms: f64) -> Result<js_sys::Array, JsValue> {
+            let f = self.0.send_whole(&b32(id)?, now_ms as u64).map_err(err)?;
+            Ok([JsValue::from("update"), JsValue::from(frames(f))].into_iter().collect())
         }
 
         /// An open table's view, as JSON text: `{ kind: "tail", tail: { id, seq, rows: [{ key, value }], root,
@@ -4892,6 +4924,49 @@ mod tests {
         let put = c.tail_keep_put(&id, &lost_contract).expect("a put back is made");
         assert!(put.is_some(), "the rebuilt block is put back, under the address it was lost at");
         assert_eq!(put.unwrap().0, bs58::encode(lost_contract).into_string(), "at the very contract that was not there");
+    }
+
+    /// A WRITE IS SPACED (G2c 3c/3d.5, FOUNDATION; live k92 12-02: B's card seq 2 and 3 sent 87 ms apart, seq 3 dropped by
+    /// freenet's 100 ms rule at fx, never repaired): a second UPDATE of a tail within `UPDATE_GAP_MS` of this page's last
+    /// is HELD, and after the gap sent as the LATEST WHOLE state — which a host that MISSED a step still takes (a delta
+    /// would not apply there). CONTROL: a step past the gap goes out at once, as its delta.
+    #[test]
+    fn a_second_update_within_the_gap_is_held_and_sent_whole() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let code: &[u8] = b"\0asm\x01\0\0\0";
+        let key = SigningKey::from_bytes(&[5; 32]);
+        let member = key.verifying_key().to_bytes();
+        let sign = |o: &data::Open, seq: u64, h: [u8; 32]| {
+            let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+            key.sign(&p.signed_message(false, seq, &h)).to_bytes()
+        };
+        let mut c = Core::new(code);
+        let id = c.tail_open(code, &member, "card");
+        c.tail(&id).unwrap().set_table_key([7; 32]);
+        let step = |c: &mut Core, k: &str, now: u64| {
+            let o = c.tail(&id).unwrap();
+            let (seq, h) = o.prepare_row(k.as_bytes(), b"v").unwrap();
+            let sig = sign(o, seq, h);
+            let send = o.commit(sig).unwrap();
+            c.send_spaced(&id, send, now).unwrap()
+        };
+        // (Its first step a PUT — never spaced — then an UPDATE now, at t = 1000 ms.)
+        assert!(step(&mut c, "a", 900).is_ok(), "the first step (a PUT) goes out");
+        let host_before = c.tail(&id).unwrap().state();
+        assert!(step(&mut c, "b", 1000).is_ok(), "an UPDATE with none before it goes out at once");
+        // THE SECOND, 87 ms later: held to the gap's end.
+        assert_eq!(step(&mut c, "c", 1087), Err(13), "held 13 ms");
+        // …then sent WHOLE: a host holding only the first step (it missed "b") takes it.
+        let frames = c.send_whole(&id, 1100).expect("its turn: the whole state");
+        assert!(!frames.is_empty());
+        let whole = c.tail(&id).unwrap().state();
+        let mut host = data::Open::new(code, &member, "card");
+        host.set_table_key([7; 32]);
+        assert!(host.absorb(&host_before));
+        assert!(host.absorb(&whole), "a host that missed a step takes the whole state");
+        assert_eq!(host.writer.seq(), c.tail(&id).unwrap().writer.seq(), "…at the latest step");
+        // CONTROL: past the gap — at once.
+        assert!(step(&mut c, "d", 1300).is_ok(), "a step past the gap goes out at once");
     }
 
     #[test]

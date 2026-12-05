@@ -12,6 +12,9 @@ pub const BLOCK: &[u8] = b"the block contract's code";
 pub const IDLOG: &[u8] = b"the key log contract's code";
 pub const DEVICES: &[u8] = b"the devices contract's code";
 pub const PIECE: &[u8] = b"the piece contract's code";
+/// AN UPDATE THE RECEIVING PEER DROPPED (`sim_tests::emit`: the second of one contract in one run — freenet's 100 ms
+/// rule): answered ok to its sender, never applied; each counted (`dropped`).
+pub const DROPPED: &[u8] = b"SIM: dropped at the receiving peer (100 ms)";
 
 /// A contract's id from its code and params.
 pub fn id(code: &[u8], params: &[u8]) -> [u8; 32] {
@@ -25,6 +28,8 @@ pub struct Net {
     /// Every state each contract had, oldest first (the current one last) — kept only once `keep_history` is on.
     pub history: HashMap<[u8; 32], Vec<Vec<u8>>>,
     pub keep_history: bool,
+    /// The UPDATEs dropped at the receiving peer (`DROPPED`), by contract.
+    pub dropped: Vec<[u8; 32]>,
 }
 impl Net {
     /// A tail as a page made it: its params and its state.
@@ -76,6 +81,10 @@ impl Net {
                 };
                 self.set(id, st);
                 Reply::Put { id, ok: true }
+            }
+            Io::Update { id, delta } if delta.starts_with(DROPPED) => {
+                self.dropped.push(*id);
+                Reply::Updated { id: *id, ok: true }
             }
             Io::Update { id, delta } => {
                 let p = Params::parse(&self.params[id]).unwrap();

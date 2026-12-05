@@ -453,7 +453,7 @@ fn page_follows(w: &mut World, n: usize, rng: &mut Rng) {
     let node = &mut w.nodes[n];
     identity::serve(&mut node.h, Request::FirstReads { said }, [9u8; 32]);
     let out = crate::node::page_asked(&mut node.h);
-    node.outbox.extend(out);
+    emit(&mut node.outbox, out);
 }
 fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
     page_follows(w, n, rng);
@@ -464,7 +464,7 @@ fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
     let a = identity::serve(&mut node.h, Request::Decide { space: Some(SPACE), stir, why }, app);
     assert!(matches!(a, identity::Answer::Decided { .. }), "a page's Decide is answered Decided: {a:?}");
     let out = crate::node::page_asked(&mut node.h);
-    node.outbox.extend(out);
+    emit(&mut node.outbox, out);
     for _ in 0..4 {
         let wanted = identity::upkeep_first_reads(&w.nodes[n].h);
         if wanted.is_empty() {
@@ -479,7 +479,7 @@ fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
         }
         identity::serve(&mut node.h, Request::FirstReads { said }, app);
         let out = crate::node::page_asked(&mut node.h);
-        node.outbox.extend(out);
+        emit(&mut node.outbox, out);
     }
     // (A WRITE: sealed with what the identity holds now — the node's mark; the page computes and sends none. None: the
     // write refused for now, as `storage` refuses it.)
@@ -498,7 +498,7 @@ fn wake(w: &mut World, n: usize) {
     node.h.set_secret(identity::UPKEEP_WAKEUPS, &wk.to_le_bytes());
     identity::upkeep_set_clock(&mut node.h, w.clock);
     let (_, out) = crate::node::wakeup(&mut node.h);
-    node.outbox.extend(out);
+    emit(&mut node.outbox, out);
 }
 fn notify(w: &mut World, n: usize) {
     // (WHAT IS NOTIFIED: what a node SUBSCRIBED — the network's model (G2c 3a.3: every scenario). Before, the test read
@@ -516,7 +516,7 @@ fn notify(w: &mut World, n: usize) {
             eprintln!("notified {} at w{}: {}", (b'A' + n as u8) as char, identity::upkeep_wakeups(&node.h), hex(&id[..4]));
         }
         let (_, out) = crate::node::notified(&mut node.h, id, &st);
-        node.outbox.extend(out);
+        emit(&mut node.outbox, out);
     }
 }
 fn deliver(w: &mut World, n: usize, io: Io, stale: bool, rng: &mut Rng) {
@@ -556,11 +556,29 @@ fn deliver(w: &mut World, n: usize, io: Io, stale: bool, rng: &mut Rng) {
                 node.told.insert(id, st.clone());
             }
             if let Some((_, _, out)) = crate::node::got(&mut node.h, id, state) {
-                node.outbox.extend(out);
+                emit(&mut node.outbox, out);
             }
         }
-        Reply::Put { id, ok } => node.outbox.extend(crate::node::put(&mut node.h, id, ok).1),
-        Reply::Updated { id, ok } => node.outbox.extend(crate::node::updated(&mut node.h, id, ok).1),
+        Reply::Put { id, ok } => emit(&mut node.outbox, crate::node::put(&mut node.h, id, ok).1),
+        Reply::Updated { id, ok } => emit(&mut node.outbox, crate::node::updated(&mut node.h, id, ok).1),
+    }
+}
+
+/// A RUN's OUTPUT, into its node's outbox — under the network's 100 ms rule (FOUNDATION "A WRITE IS SPACED"; freenet
+/// 0.2.146 `node.rs:1763-1772`): a run's output leaves together, so a SECOND UPDATE of one contract in it reaches the
+/// receiving peer within 100 ms of the first and is DROPPED there — answered ok to its sender (its own node took it),
+/// never applied to the network (`testnet::DROPPED`), never repaired. Always on: it is how the network is
+/// (`SIM_NO_UPDATE_DROP=1`: off).
+fn emit(outbox: &mut Vec<Io>, out: Vec<Io>) {
+    if std::env::var("SIM_NO_UPDATE_DROP").is_ok() {
+        return outbox.extend(out);
+    }
+    let mut sent = BTreeSet::new();
+    for x in out {
+        match x {
+            Io::Update { id, delta } if !sent.insert(id) => outbox.push(Io::Update { id, delta: [crate::testnet::DROPPED, &delta[..]].concat() }),
+            x => outbox.push(x),
+        }
     }
 }
 
@@ -615,6 +633,15 @@ fn check_step(w: &World, people: &People, count: &mut Count, removals: &[[u8; 32
     }
     if let Some(v) = one_key_change(w, removals, false) {
         count.once("I-a", format!("step {}: I-a — {v}", count.steps));
+    }
+    dropped_update(w, count);
+}
+/// I-p EVERY UPDATE A NODE SENDS LANDS (G2c 3c/3d.5, FOUNDATION "A WRITE IS SPACED"): none is dropped at the receiving peer
+/// by freenet's 100 ms rule (`emit`) — a node's run sends at most one UPDATE of a contract. (On 9d8cf1e: a node's run
+/// stepped its own feed twice and sent both.)
+fn dropped_update(w: &World, count: &mut Count) {
+    if let Some(id) = w.net.dropped.first() {
+        count.once("I-p", format!("step {}: I-p — an UPDATE of {} dropped at the receiving peer: a second of that contract in one run ({} dropped so far)", count.steps, hex(&id[..4]), w.net.dropped.len()));
     }
 }
 /// I-n A LISTED ACCOUNT's SPACE IS NEVER SAID NOT ITS OWN (G2c 3c/3d.3 — live upgrade gate, 12-02: a page forgot a DM it
@@ -1260,6 +1287,7 @@ fn account_act(w: &mut World, rng: &mut Rng) {
 }
 fn account_check(w: &World, base: &crate::account_tests::World, count: &mut Count, removed: bool) {
     count.checks += 1;
+    dropped_update(w, count);
     // I-o: a card this step's run read naming no member — its UPDATE left in this run's output (or the card names one).
     let decided = crate::account_round::MEMBER_DECIDED.with(|d| std::mem::take(&mut *d.borrow_mut()));
     for card in decided {
@@ -1669,7 +1697,7 @@ fn page_key_change(w: &mut World, base: &crate::account_tests::World, rng: &mut 
     }
     let node = &mut w.nodes[0];
     let out = crate::node::page_asked(&mut node.h);
-    node.outbox.extend(out);
+    emit(&mut node.outbox, out);
 }
 /// THE PAGE's WRITE (identity.js `decide`, one ask): `Decide { why: write }` answered after its round
 /// (`identity::decided_for`, as the delegate's entry answers it), the reads it names answered from the network and asked
@@ -1715,13 +1743,13 @@ fn page_asks_account(w: &mut World, rng: &mut Rng, why: u8) -> (Option<u64>, Str
             }
             identity::serve(&mut node.h, Request::FirstReads { said }, app);
             let out = crate::node::page_asked(&mut node.h);
-            node.outbox.extend(out);
+            emit(&mut node.outbox, out);
         }
         let stir: [u8; 32] = blake3::derive_key("sim page stir", &rng.next().to_le_bytes());
         let node = &mut w.nodes[0];
         identity::serve(&mut node.h, Request::Decide { space: None, stir, why }, app);
         let out = crate::node::page_asked(&mut node.h);
-        node.outbox.extend(out);
+        emit(&mut node.outbox, out);
         answer = Some(identity::decided_for(&node.h, &node.member, None));
         if std::env::var("SIM_TRACE").is_ok_and(|t| t.starts_with("own-long-run") || t.starts_with("device-joins")) {
             if let Some(identity::Answer::Decided { writing, why, wanted, .. }) = &answer {
@@ -1782,6 +1810,8 @@ enum Control {
     /// G2c 3c/3d.4: the node decides its card names no member and writes nothing (`account_round::NO_OWN_MEMBER` —
     /// 8750b33, where only the page wrote it).
     NoOwnMember,
+    /// G2c 3c/3d.5: a node's run sends every UPDATE it makes, two of one contract included (`door::NO_SPACING` — 9d8cf1e).
+    NoSpacing,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -1805,6 +1835,7 @@ fn set_control(c: Control) {
     crate::decide::NO_RECONCILE.with(|f| f.set(c == Control::NoReconcile));
     crate::decide::NO_HOLD.with(|f| f.set(c == Control::NoHold));
     crate::account_round::NO_OWN_MEMBER.with(|f| f.set(c == Control::NoOwnMember));
+    crate::door::NO_SPACING.with(|f| f.set(c == Control::NoSpacing));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -2002,6 +2033,18 @@ fn sim_negative_control_of_phase_3c_3d_4_is_caught() {
     assert!(v.iter().any(|x| x.contains("I-o")), "8750b33's node must be caught by I-o: {v:?}");
 }
 
+/// G2c 3c/3d.5's NEGATIVE CONTROL (`NoSpacing`: 9d8cf1e's door — a run sends two UPDATEs of one contract, the second
+/// dropped at the receiving peer) — caught by I-p. `SIM_SPACING_SCENARIO`: one scenario (default: every one).
+#[test]
+fn sim_negative_control_of_phase_3c_3d_5_is_caught() {
+    let only = std::env::var("SIM_SPACING_SCENARIO").ok();
+    let ran = run_all(Control::NoSpacing, only.as_deref());
+    for (name, n, _, _, v, _) in &ran {
+        eprintln!("sim control NoSpacing on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+    }
+    assert!(ran.iter().any(|r| r.4.iter().any(|v| v.contains("I-p"))), "9d8cf1e's door must be caught by I-p");
+}
+
 #[test]
 fn sim_negative_control_of_deep_cards_is_caught() {
     let (name, n, _, _, v, _) = run_all(Control::OneLevelCards, Some("deep-card")).pop().expect("the scenario ran");
@@ -2135,14 +2178,14 @@ fn heads_resolved_with(concurrent: bool, down: Option<usize>, writer: Option<usi
         let why = if LOOK_NOT_WRITE.with(|f| f.get()) { identity::DECIDE_LOOK } else { identity::DECIDE_WRITE };
         identity::serve(&mut w.nodes[n].h, Request::Decide { space: Some(SPACE), stir: [0x98; 32], why }, app);
         let out = crate::node::page_asked(&mut w.nodes[n].h);
-        w.nodes[n].outbox.extend(out);
+        emit(&mut w.nodes[n].outbox, out);
         for _ in 0..40 {
             let wanted = identity::upkeep_first_reads(&w.nodes[n].h);
             if !wanted.is_empty() {
                 let said = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
                 identity::serve(&mut w.nodes[n].h, Request::FirstReads { said }, app);
                 let out = crate::node::page_asked(&mut w.nodes[n].h);
-                w.nodes[n].outbox.extend(out);
+                emit(&mut w.nodes[n].outbox, out);
             }
             while !w.nodes[n].outbox.is_empty() {
                 let io = w.nodes[n].outbox.remove(0);
@@ -2205,7 +2248,7 @@ fn a_write_answered_after_its_landing(answer: bool) -> (bool, bool, Option<Strin
     }
     if answer {
         let out = crate::node::updated(&mut w.nodes[0].h, id, ok).1;
-        w.nodes[0].outbox.extend(out);
+        emit(&mut w.nodes[0].outbox, out);
     }
     let after = marked(&w);
     (before, after, None)

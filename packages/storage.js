@@ -903,7 +903,7 @@ export async function start(ctx) {
       let commit = null;
       if (!refused) {
         try {
-          commit = core.tail_commit(id, r.signed);
+          commit = core.tail_commit(id, r.signed, Date.now());
         } catch (e) {
           core.tail_reset(id);
           await read(wait, { again: true });
@@ -911,6 +911,14 @@ export async function start(ctx) {
         }
       }
       if (!refused) {
+        // A WRITE IS SPACED (FOUNDATION; `data::update_wait`, the node's too): an UPDATE within 100 ms of this page's last
+        // one of the tail is HELD to the gap's end, then the tail's LATEST WHOLE state is sent — freenet drops a second
+        // UPDATE of one contract from one sender inside 100 ms and never repairs it (live k92, 12-02: B's card seq 3).
+        if (commit[0] === "held") {
+          ctx.log("write spaced", { what: `${app} seq ${p.seq}: held ${Math.round(commit[1])} ms after this page's last update of it, then sent whole` });
+          await new Promise(res => setTimeout(res, commit[1]));
+          commit = core.tail_send_whole(id, Date.now());
+        }
         const [k, frames] = commit;
         kind = k;
         const ok = k === "put" ? "put" : "updated";
@@ -1572,8 +1580,17 @@ export async function start(ctx) {
         if (pub) notOpened.set(o, byName);
         await byName();
         if (opened.has(o)) return;
+        // ITS CATALOG READ — EVERY OUTCOME SAID (FOUNDATION R5 "A WRITER FOUND LATE IS GATHERED AS ONE FOUND AT OPEN", G2c
+        // 3c/3d.5): not opened, unanswered, not there, unreadable, there and listing this table (its feed opened), there
+        // and not listing it yet (opened when it does) — never a silent stop (live upgrade gate on a63fd7c, 12-05: B's
+        // page found A's device after its tables opened, and A's catalog-listed feeds never opened, nothing said).
+        const who = `${name}: ${String(o).slice(0, 8)}'s catalog`;
         const c = await ctx.optional("storage: scope.catalogOf", scope.catalogOf(o), () => null);
-        if (!c) return;
+        if (!c) {
+          ctx.log("writer catalog", { what: `${who} did not open here: gathered again with the next writers check` });
+          seen.delete(o);
+          return;
+        }
         await c.answer();
         const open = async () => {
           // Listed in its catalog — else, a PUBLIC table, named in the open writers list.
@@ -1583,17 +1600,35 @@ export async function start(ctx) {
           ctx.log("feed opened", { what: `${name}: ${String(o).slice(0, 8)}'s feed (its catalog lists it)` });
           take(await theirs(o, true, c));
         };
-        c.onChange(() => ctx.background("storage: open", open()));
+        if (!onChangeOf.has(o)) (onChangeOf.add(o), c.onChange(() => ctx.background("storage: open", open())));
         if (pub) notOpened.set(o, open);
-        if (c.absent) {
-          // Listed, not there yet (being made as it was listed): asked again until it is. (A PUBLIC table named in the
-          // open list was read by its name above, its writer's catalog missing or evicted — 10-23.)
+        const st = c.state?.s ?? "unknown";
+        if (st === "unknown") {
+          // UNANSWERED (the node silent past the read's wait): followed, and asked again by the door on its one backoff
+          // (`node.contract`: an unanswered read is UNKNOWN, never "not there") — said; its listed feeds open as it lands.
+          ctx.log("writer catalog", { what: `${who} not answered: asked again by the door until it answers` });
           absentCatalog(c);
           return;
         }
+        if (st === "absent") {
+          // Listed, not there yet (being made as it was listed): asked again until it is. (A PUBLIC table named in the
+          // open list was read by its name above, its writer's catalog missing or evicted — 10-23.)
+          ctx.log("writer catalog", { what: `${who} not there yet: followed until it appears` });
+          absentCatalog(c);
+          return;
+        }
+        if (st === "unreadable") {
+          ctx.log("writer catalog", { what: `${who} unreadable here (${c.state.why ?? "?"}): read again when its keys arrive` });
+          sealedCatalogs.add(o);
+          return;
+        }
         found.add(o);
+        if (!opened.has(o) && !lists(c, name) && !(pub && namedOpen(o))) ctx.log("writer catalog", { what: `${who} (seq ${(() => { try { return c.tailNext() - 1; } catch { return "?"; } })()}) does not list ${name} yet: opened when it does` });
         await open();
       };
+      // (Its catalog followed once per writer.)
+      const onChangeOf = new Set();
+      const sealedCatalogs = new Set(); // writers whose catalog read unreadable: gathered again when keys arrive (R3)
       const found = new Set();
       // DEPARTED writers' feeds, capped where they stood when they left (a space's).
       const departedDone = new Set();
@@ -1615,7 +1650,17 @@ export async function start(ctx) {
           take(capped(f, cap));
         }
       };
-      const gathering = Promise.all([...others.filter(listed).map(o => ctx.background("storage: gather", gather(o))), gatherDeparted().catch(e => ctx.failed("feed not read", e, `${name}: departed writers: ${e.message}`))]);
+      // A WRITER GATHERED — ONE PATH, at the open and whenever one is found later (a bag push, a writers check): its
+      // catalog read and its listed feeds opened alike, said once (FOUNDATION R5; before, one found after the open was
+      // gathered only by the writers check, and a bag push gathered only writers the open had already named).
+      const admit = (o, why) => {
+        if (o === scope.self || seen.has(o)) return null;
+        seen.add(o);
+        if (why !== "open") ctx.log("writer gathered", { what: `${name}: ${String(o).slice(0, 8)} (${why})` });
+        return ctx.background("storage: gather", gather(o));
+      };
+      const seen = new Set();
+      const gathering = Promise.all([...others.filter(listed).map(o => admit(o, "open")).filter(Boolean), gatherDeparted().catch(e => ctx.failed("feed not read", e, `${name}: departed writers: ${e.message}`))]);
       const settled = soon(gathering, name);
       // GATHERED: every listed writer's feed tried (not merely shown-after-WAIT.hint): what DECIDES on the table waits
       // for it (R5) — 10-13: the spaces list "decided" after 1.5 s while the other device's feed was still being read
@@ -1628,7 +1673,7 @@ export async function start(ctx) {
           if (b) bagNow = b;
           // (A public table: a writer the open list names for it NOW counts too — named after this table opened.)
           const pubNow = o => scope.opts(name).public && !!b?.pub?.has(`${o}|${name}`);
-          set.forEach(o => o !== scope.self && (others.includes(o) || pubNow(o)) && !seen.has(o) && (seen.add(o), ctx.background("storage: gather", gather(o))));
+          set.forEach(o => (others.includes(o) || pubNow(o)) && admit(o, "the writers bag pushed"));
           // A PUBLIC table's writers found but not opened: the list may name it now (fx 10-18: named after this table
           // first looked, a newcomer read it only when the writer's catalog happened to change — or never).
           for (const [o, open] of notOpened) if (opened.has(o)) notOpened.delete(o);
@@ -1637,7 +1682,6 @@ export async function start(ctx) {
         });
       if (scope.departed?.(name)) ctx.background("storage: scope.departedTable", scope.departedTable().then(d => d.onChange(() => ctx.background("storage: gatherDeparted", gatherDeparted()))));
       // A WRITER NEW since the table opened (a member's new device, a new member): gathered when the scope says so.
-      const seen = new Set(others.filter(listed));
       // The bag AS HELD answers; read again only for a writer it does not list (10-15, owner's trace: every directory
       // change — each card read — read every space's bag again, one every ~5 s for as long as the page was open).
       // (Also when the WRITERS BAG changes — K8.3: a self-joiner's device names its account there, and its acts must be
@@ -1654,7 +1698,7 @@ export async function start(ctx) {
         let b = scope.bag ? await ctx.optional("storage: scope.bag", scope.bag(false), () => bag) : null;
         if (b && !b.blind && fresh.some(o => !b.set.has(o))) b = await ctx.optional("storage: scope.bag", scope.bag(true), () => b);
         const now = fresh.filter(o => !scope.bag || b?.blind || b?.set.has(o));
-        for (const o of now) seen.add(o), ctx.background("storage: gather", gather(o));
+        for (const o of now) admit(o, "found by the writers check");
         // A NEW WRITER of a space's table: read now, or not listed in its writers bag yet (read when it is) — said, so a
         // member's write that does not show is seen where it stopped (fx 10-17: one stopped here for minutes, unrecorded).
         // (Read: routine, journaled. One WAITING — not in the writers bag yet — REPORTED: what a user would otherwise only
@@ -1800,6 +1844,7 @@ export async function start(ctx) {
         },
         // R3: the writers whose feed did not open here, GATHERED AGAIN (keys arrived since).
         retryFailed: () => {
+          for (const o of [...sealedCatalogs]) (sealedCatalogs.delete(o), ctx.background("storage: gather", gather(o)));
           for (const o of [...failedOwners]) {
             failedOwners.delete(o);
             opened.delete(o);

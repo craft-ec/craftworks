@@ -1116,6 +1116,24 @@ pub enum Send {
     Update(Vec<u8>),
 }
 
+/// ONE SENDER, ONE UPDATE OF A CONTRACT PER `UPDATE_GAP_MS` (FOUNDATION "A WRITE IS SPACED", G2c 3c/3d.5): freenet 0.2.146
+/// drops a routed UPDATE that reaches a peer within 100 ms of the same sender's previous UPDATE of the same contract
+/// (`node.rs:1763-1772`, `update_rate_limit.rs:429-437`, class `request`) and never repairs it (`node.rs:1876-1881`) —
+/// live k92 (12-02, new-r1): B's card seq 2 and 3 sent 87 ms apart, seq 3 dropped at fx, fx never took B's card again.
+/// So a write of a contract sent less than the gap after this sender's last one is HELD to the gap's end and then sent
+/// as the LATEST WHOLE STATE (`spaced`): whatever else was committed meanwhile rides in it, and a peer that missed an
+/// earlier step still takes it (a whole state absorbs by rank; a delta only as the exact next seq). A write already
+/// spaced is sent as it is — the rule adds nothing then. The ONE rule of both writers of a tail: the page (`core`'s
+/// `tail_commit`) and the node (`delegate::write`, `door::issue`).
+pub const UPDATE_GAP_MS: u64 = 100;
+/// When this sender may send an UPDATE of a contract it last sent at `last_ms` (none: never): `None` — now; `Some(ms)`
+/// — held that long (then sent as the latest whole state).
+pub fn update_wait(last_ms: Option<u64>, now_ms: u64) -> Option<u64> {
+    let last = last_ms?;
+    let since = now_ms.saturating_sub(last);
+    (since < UPDATE_GAP_MS).then(|| UPDATE_GAP_MS - since)
+}
+
 
 #[cfg(test)]
 mod tests {

@@ -129,7 +129,16 @@ t.onState(fn)
   never remembered as "none".
 - **R5 — A merged table is decided when its own feed and every listed writer's feed are**; a sealed or unread writer
   list makes it `unreadable`, never an empty `present`. A writer named since it opened, its feed still opening, keeps
-  it `unknown` until that feed answers. A writer's feed that turns unreadable AFTER it was read (sealed past the keys held
+  it `unknown` until that feed answers. A WRITER FOUND LATE IS GATHERED AS ONE FOUND AT OPEN (12-05, G2c 3c/3d.5): the
+  open, a writers-bag push and a writers check all pass ONE door (`storage` `admit` → `gather`) — its catalog read and
+  its listed feeds opened alike — and EVERY OUTCOME OF THAT CATALOG READ IS SAID (`writer catalog`: did not open,
+  not answered — asked again by the door, as below; not there — followed until it appears;
+  unreadable — read again with its keys; there and not listing the table yet — opened when it does). An UNANSWERED
+  catalog is never taken for "not there": before, it was, and the door asks again only what the node ANSWERED not
+  there — the writer was never gathered and nothing was said (live upgrade gate on a63fd7c, 12-05: B's reloaded page
+  found A's device after its tables opened, "writers-found", and A's catalog-listed feeds never opened). Tests
+  `tools/storage-late-writer.test.mjs` (9d8cf1e's storage: FAILS; control: a catalog answered at once, both) and
+  `tools/node-door-silent.test.mjs` (the door's half, R6; 9d8cf1e's node.js: FAILS). A writer's feed that turns unreadable AFTER it was read (sealed past the keys held
   here — a kicked member's page) keeps its rows as last read and never fails the merge; a write to a merged table ends
   PLACED — merged from its own feed before it resolves — or is refused, never a success left out of the table (11-26,
   k88 on v459: the merge threw on the other feed, the kicked member's write resolved and showed nowhere). A list SHORT of whole never makes what was read unknown: what is listed and
@@ -218,6 +227,22 @@ t.onState(fn)
   and keeps a second copy of a fact; never GETting what the node does not hold has no way to know what the node holds;
   "THERE, so nothing to park on" — a delegate's GET answers from its node's store only where it holds the state, and
   the park lasts as long as the operation whatever it finds.)
+- **A WRITE IS SPACED (12-05, G2c 3c/3d.5).** freenet 0.2.146 DROPS a routed UPDATE that reaches a peer within 100 ms
+  of the same sender's previous UPDATE of the same contract (`node.rs:1763-1772`, `update_rate_limit.rs:429-437`, class
+  `request`) and never repairs it (`node.rs:1876-1881`) — live k92 (12-02, new-r1): B's card seq 2 and 3 sent 87 ms
+  apart, seq 3 dropped at fx, fx never took B's card again. ONE RULE, ONE SENDER, ONE UPDATE OF A CONTRACT PER 100 ms
+  (`data::update_wait`, `UPDATE_GAP_MS`): a later one is HELD to the gap's end and then the contract's LATEST WHOLE
+  state is sent — what was committed meanwhile rides in it, and a peer that missed an earlier step still takes it (a
+  whole tail absorbs by rank; a delta only as the exact next seq). Already spaced: sent as it is (the rule adds no
+  operation; held ones go out as one). The PAGE (`core` `send_spaced`/`send_whole`, storage's one `step`: "write
+  spaced") and the NODE (`door::spaced`: a run's output leaves together, so ONE UPDATE OF A CONTRACT A RUN — a tail the
+  run stepped twice goes out once, as its whole state, kept by `write` as it commits). Measured on 9d8cf1e (sim, 20
+  seeds, every scenario): a node's run sent two UPDATEs of one tail (`dd1927b5`, device-joins seed 4) — the second
+  dropped (I-p). Not covered (no shared clock): a page and its node's
+  delegate updating ONE contract inside 100 ms (the node is the sender of both), and two delegate runs inside 100 ms.
+  Tests: core `a_second_update_within_the_gap_is_held_and_sent_whole` (held 13 ms after 87; a host that missed a step
+  takes the whole; control: past the gap, at once); sim I-p (every UPDATE a node sends lands — the network's 100 ms
+  drop always on, `sim_tests::emit`; control `NoSpacing`).
 - **A NODE's OWN WRITE GOES OUT IN THE RUN THAT DECIDES IT (12-02, G2c 3c/3d.4).** A write others need — a card's
   member, a key change, a binding, `departed`, a flush — is in the output of the very run that decided it, page open or
   not: writes pass the door (above; an UPDATE of a contract the node holds is a local upsert and a broadcast, it parks
@@ -247,8 +272,9 @@ t.onState(fn)
   `node.contract(id)`, which keeps its read state per contract: `UNKNOWN → ASKED → HELD`, `ABSENT`, `STALE`. The first
   read SUBSCRIBES; a push keeps the core's copy current (`HeadChanged` stores the state for every contract, not only
   tails) and fires `node.onContract(id)`. A read of a `HELD` contract answers from that copy — no GET, whatever the
-  caller calls it (`fresh`, `strict`, a re-read on an event). `ABSENT` is asked again only by the door, on its one
-  backoff (5 s doubling to 5 min) while someone follows it. A reconnect marks every `HELD` contract `STALE`: read again
+  caller calls it (`fresh`, `strict`, a re-read on an event). `ABSENT` — and a read the node left UNANSWERED (12-05, G2c 3c/3d.5:
+  `UNKNOWN`, never "not there") — is asked again only by the door, on its one backoff (5 s doubling to 5 min) while
+  someone follows it. A reconnect marks every `HELD` contract `STALE`: read again
   once, subscribed again. Work done once per device (the key-history walk) is never re-derived on load. Content-addressed
   reads (tree blocks, file pieces, the site) never change: read once per page, held. A PAGE of a tail being read is
   JOINED by an identical ask (its range, start, order and limit — `storage.pageOf`), and a late page tells its readers

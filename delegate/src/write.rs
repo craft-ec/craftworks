@@ -81,7 +81,12 @@ pub(crate) fn signed_with<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::O
     };
     Ok(match o.commit(sig).ok_or("the tail would not take its own step")? {
         data::Send::Put(state) => Io::Put { code: Code::Tail, params: o.params.clone(), state },
-        data::Send::Update(delta) => Io::Update { id: o.id_bytes(), delta },
+        data::Send::Update(delta) => {
+            // (Its WHOLE state after this step, for the door: a second UPDATE of this tail in the same run goes out as
+            // the latest whole state — `door::spaced`, FOUNDATION "A WRITE IS SPACED".)
+            crate::door::whole_state(o.id_bytes(), o.state());
+            Io::Update { id: o.id_bytes(), delta }
+        }
     })
 }
 

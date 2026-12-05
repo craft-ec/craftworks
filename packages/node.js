@@ -233,8 +233,8 @@ export async function start(ctx) {
     if (r.s === "READ" && !upgrade && Date.now() - r.at < FRESH) return Promise.resolve({ held: true });
     if (r.s === "ASKED") return r.p;
     if (r.s === "ABSENT" && Date.now() - r.at < AGAIN(r.n)) return Promise.resolve(r.said);
-    const why = r.s === "UNKNOWN" ? "first" : r.s === "STALE" ? "stale" : upgrade ? "followed now" : r.s === "READ" ? "not followed, read again" : "absent again";
-    r.n = r.s === "ABSENT" ? r.n + 1 : 0;
+    const why = r.s === "UNKNOWN" ? (r.silent ? "not answered, asked again" : "first") : r.s === "STALE" ? "stale" : upgrade ? "followed now" : r.s === "READ" ? "not followed, read again" : "absent again";
+    r.n = r.s === "ABSENT" || r.silent ? r.n + 1 : 0;
     r.s = "ASKED";
     r.gets = (r.gets ?? 0) + 1;
     // (Followed while the budget lasts — a subscription asked is spent, answered or not.)
@@ -247,21 +247,27 @@ export async function start(ctx) {
       said => {
         r.said = said;
         r.at = Date.now();
+        r.silent = false;
         r.s = isAbsent(said) ? "ABSENT" : follow ? "HELD" : "READ";
         if (r.s === "ABSENT" && r.fns.size) again(hexId);
         return said;
       },
-      e => ((r.s = "UNKNOWN"), Promise.reject(e)),
+      // UNANSWERED (the node silent past the read's wait): UNKNOWN — never "not there" — and, followed, asked again on
+      // the same backoff as ABSENT (G2c 3c/3d.5: a writer's catalog found late and unanswered once was never asked
+      // again — its listed feeds never opened, nothing said).
+      e => ((r.s = "UNKNOWN"), (r.silent = true), r.fns.size && again(hexId), Promise.reject(e)),
     );
     return r.p;
   }
-  // ABSENT and followed: asked again on the backoff until it appears (then its followers are told), or nobody follows.
+  const askedAgain = r => r.s === "ABSENT" || (r.s === "UNKNOWN" && r.silent);
+  // ABSENT (or UNANSWERED) and followed: asked again on the backoff until it appears (then its followers are told), or
+  // nobody follows.
   function again(hexId) {
     const r = reads.get(hexId);
     if (!r || r.timer) return;
     r.timer = setTimeout(async () => {
       r.timer = null;
-      if (!r.fns.size || r.s !== "ABSENT") return;
+      if (!r.fns.size || !askedAgain(r)) return;
       const said = await ctx.optional("node: contract again", contract(hexId, r.what, r), () => null);
       if (said && !isAbsent(said)) for (const f of r.fns) f(said);
     }, AGAIN(r.n));
@@ -270,7 +276,7 @@ export async function start(ctx) {
     let r = reads.get(hexId);
     if (!r) reads.set(hexId, (r = { s: "UNKNOWN", n: 0, fns: new Set() }));
     r.fns.add(fn);
-    if (r.s === "ABSENT") again(hexId);
+    if (askedAgain(r)) again(hexId);
     return () => r.fns.delete(fn);
   }
   // (Its copy dropped too: the core's steps then want it read, and the door reads it — never a step on the old state.)

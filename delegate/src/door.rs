@@ -366,6 +366,81 @@ pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
 pub const PUMPS: usize = 32;
 const CARRY: &[u8] = b"door/carry";
 pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u8; 32], Option<Vec<u8>>) -> Vec<Io>) -> Vec<Io> {
+    let out = pump_inner(h, io, answered);
+    spaced(h, out)
+}
+
+/// A WRITE IS SPACED (FOUNDATION; `data::update_wait`, the page's too): freenet 0.2.146 drops a routed UPDATE reaching a
+/// peer within `data::UPDATE_GAP_MS` of the same sender's previous UPDATE of the same contract, and never repairs it. A
+/// run's output leaves together — inside that gap — so ONE UPDATE OF A CONTRACT A RUN: a tail this run stepped twice
+/// (or more) goes out once, as its LATEST WHOLE state (`whole_state`, kept by `write` as it commits; a whole state
+/// absorbs by rank, so a host holding any earlier step takes it), in the place of its last step. A contract with one
+/// UPDATE in the run: as it is (the rule adds nothing). (Measured on 9d8cf1e, the sim, 20 seeds: a node's run sent two
+/// UPDATEs of its own feed, `dd1927b5`, twice.)
+thread_local! {
+    static WHOLE: std::cell::RefCell<Vec<([u8; 32], Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// A tail's whole state after a step committed in this run (`write::signed_with`).
+pub fn whole_state(id: [u8; 32], state: Vec<u8>) {
+    WHOLE.with(|w| {
+        let mut w = w.borrow_mut();
+        w.retain(|(x, _)| *x != id);
+        w.push((id, state));
+    });
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (9d8cf1e's door): every UPDATE a run makes sent as it is, however many of one contract.
+    pub(crate) static NO_SPACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn spaced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
+    let whole = WHOLE.with(|w| std::mem::take(&mut *w.borrow_mut()));
+    #[cfg(test)]
+    if NO_SPACING.with(|f| f.get()) {
+        return out;
+    }
+    let mut n: std::collections::HashMap<[u8; 32], usize> = std::collections::HashMap::new();
+    for x in &out {
+        if let Io::Update { id, .. } = x {
+            *n.entry(*id).or_default() += 1;
+        }
+    }
+    if n.values().all(|c| *c < 2) {
+        return out;
+    }
+    let mut seen: std::collections::HashMap<[u8; 32], usize> = std::collections::HashMap::new();
+    let mut said = Vec::new();
+    let mut kept = Vec::with_capacity(out.len());
+    for x in out {
+        let Io::Update { id, delta } = x else {
+            kept.push(x);
+            continue;
+        };
+        let total = n[&id];
+        let i = seen.entry(id).or_default();
+        *i += 1;
+        if total < 2 {
+            kept.push(Io::Update { id, delta });
+            continue;
+        }
+        match whole.iter().find(|(w, _)| *w == id) {
+            // (Its earlier steps ride in the whole state sent in the place of its last.)
+            Some((_, st)) if *i == total => {
+                said.push(format!("{} ×{total} → one whole state", id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>()));
+                kept.push(Io::Update { id, delta: st.clone() });
+            }
+            Some(_) => {}
+            // (No whole state kept for it — not a tail `write` stepped: each sent as it is.)
+            None => kept.push(Io::Update { id, delta }),
+        }
+    }
+    if !said.is_empty() {
+        identity::upkeep_trace(h, &[format!("door: a write is spaced — {}", said.join(", "))]);
+    }
+    kept
+}
+
+fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u8; 32], Option<Vec<u8>>) -> Vec<Io>) -> Vec<Io> {
     let carried: Vec<([u8; 32], bool)> = list(h, CARRY);
     if !carried.is_empty() {
         put_list::<H, ([u8; 32], bool)>(h, CARRY, &[]);
