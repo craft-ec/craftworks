@@ -233,7 +233,8 @@ t.onState(fn)
   member written a minute later by the node" read of those traces was two cards under one log name: A's card's pushes
   and B's own flush when quiet.) Account tests `g2c3cd4_the_node_writes_its_member_on_its_card_in_the_run_that_reads_
   it_missing` (page open and away; control: a member there, never written; `NO_OWN_MEMBER` — 8750b33 — none); sim I-o
-  (every account scenario begins from a fresh card; control `NoOwnMember` caught in device-out).
+  (every account scenario begins from a fresh card; control `NoOwnMember` caught in device-out). Live (12-05, a63fd7c,
+  k92 ×5, all PASS): B's member on its card as fx reads it 8.5–13.7 s after B began registering (k92 `MEASURE`).
 - **ONE READ STATE, one mark (10-24).** What a read gives carries this state — `ctx.stated(value, state)` — and a read
   made of parts takes the LEAST decided of theirs (`ctx.least`: any `unknown` → `unknown`). Rooms, items, Discover's
   lists and an app's frame (across the host) pass it on; a failed part keeps its state (`ctx.total`), never a plain empty

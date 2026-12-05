@@ -78,7 +78,17 @@ const check = (what, ok, got) => (say(ok ? "PASS" : "FAIL", what, JSON.stringify
 const A = await open(17691);
 const aDid = await step("A registers on fx", register(A, PIN.a, "alice"), 300000);
 const B = await open(17692);
+const bT0 = Date.now();
 const bDid = await step("B registers on fy", register(B, PIN.b, "bob"), 300000);
+// MEASURED (G2c 3c/3d.4): when B's MEMBER reaches B's card as fx's node holds it — B's node writes it in the round that
+// reads the card without it; read fresh from A's page every 3 s (8750b33: in 5 of 6 runs never). Said, not checked.
+const memberOnFx = (async () => {
+  for (let end = Date.now() + 300000; Date.now() < end; await wait(3000)) {
+    const c = await A.ev(async did => { const x = await (await app.require("directory")).card(did, { fresh: true }); return x ? { beekem: !!x.beekem, seq: x.seq } : null; }, bDid).catch(() => null);
+    if (c?.beekem) return say(`MEASURE B's member on its card, read on fx: ${((Date.now() - bT0) / 1000).toFixed(1)} s after B began registering (card seq ${c.seq})`);
+  }
+  say("MEASURE B's member on its card, read on fx: NOT within 300 s");
+})();
 const sid = await step("A makes a space", A.ev(async () => (await (await app.require("space")).create("server", "React space")).id), 120000).catch(e => say("space:", e.message));
 const code = await A.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await app.require("conversation")).createInvite(sp, { uses: 1 }); }, sid);
 await step("B joins", B.ev(async c => (await app.require("conversation")).join(c), code), 180000).catch(e => say("join:", e.message));
@@ -114,6 +124,7 @@ check("A reads B's reaction on its message", !!aSees?.reactions?.some(x => x.ite
 await step("B takes it back", room(B, { react: [msgId, "👍", false] }), 120000);
 const aGone = await until2("A reads it gone", A, r => r?.reactions && !r.reactions.some(x => x.item === msgId && x.by === bDid.slice(12, 20)), 180000);
 check("A reads B's reaction gone", !!aGone?.reactions && !aGone.reactions.some(x => x.item === msgId && x.by === bDid.slice(12, 20)), aGone);
+await memberOnFx;
 say("RESULT", fails.length ? "FAIL " + fails.join("; ") : "PASS");
 await b.close();
 process.exit(0);
