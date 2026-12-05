@@ -127,7 +127,7 @@ export async function start(ctx) {
     if (!t || t.absent) return null;
     if (sure && (await t.decided?.())?.s !== "present") return null;
     // (`seq`: the card's sequence as read here, and `rowKeys` its rows — what a reader that finds no member says it read.)
-    return { did: typeof did === "string" ? did : glue.did_of(did), ...read(t), seq: (() => { try { return t.tailNext() - 1; } catch { return null; } })(), rowKeys: t.rows().filter(r => r.value).map(r => r.key) };
+    return { did: typeof did === "string" ? did : glue.did_of(did), ...read(t), seq: (() => { try { return t.tailNext() - 1; } catch { return null; } })(), rowKeys: t.rows().filter(r => r.value).map(r => r.key), state: t.state?.s ?? "?" };
   }
 
   // THIS person's card: its handle, its inbox, its devices. (Its MEMBER for groups — `beekem` — is its NODE's to write:
@@ -298,12 +298,24 @@ export async function start(ctx) {
           const r = await devicesRead(did, { fresh });
           const devicesCode = await ctx.require("devices-wasm");
           const s = JSON.parse(core.account_devices_step(devicesCode, idlogCode, didBytes(did), r?.creds ?? null, !!r?.marked, !!r?.asked));
-          if (s.unread) deviceWhy.set(did, s.unread);
+          if (s.unread) unread(did, s.unread, p);
           else deviceWhy.delete(did);
           return s.devices ?? [];
-        })().catch(e => (deviceWhy.set(did, `reading their devices: ${String(e?.message ?? e).slice(0, 80)}`), [])),
+        })().catch(e => (unread(did, `reading their devices: ${String(e?.message ?? e).slice(0, 80)}`, p), [])),
       );
-    return deviceSets.get(did);
+    const p = deviceSets.get(did);
+    return p;
+  }
+  // THEIR DEVICES NOT READ (R4 — a cache holds objects, never failures; G2c 3c/3d.5): SAID (once per reason) and NOT
+  // KEPT — the next ask reads them again, and their card / key log followed (`onDevices`) tells the watchers when it
+  // lands. Before, an unread read was kept as "no devices" until their card next changed: live upgrade gate on 82a575a,
+  // 12-06, B's reloaded page never counted A's device a writer of a space A owns — 1 writer device for 10 minutes, every
+  // feed of A's unopened, nothing said.
+  function unread(did, why, p) {
+    if (deviceWhy.get(did) !== why) ctx.log("devices unread", { what: `${String(did).slice(0, 12)}: ${why} — read again when asked or when their card or key log lands` });
+    deviceWhy.set(did, why);
+    if (deviceSets.get(did) === p) deviceSets.delete(did);
+    if (!deviceWatch.has(did)) onDevices(did, () => {});
   }
   const devicesWhy = did => deviceWhy.get(did) ?? null;
   // EVERY DEVICE they have had (their devices contract: a grow-only set — `craftworks_account::devices_ever`), current

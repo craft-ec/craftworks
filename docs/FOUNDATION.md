@@ -274,7 +274,16 @@ t.onState(fn)
   tails) and fires `node.onContract(id)`. A read of a `HELD` contract answers from that copy — no GET, whatever the
   caller calls it (`fresh`, `strict`, a re-read on an event). `ABSENT` — and a read the node left UNANSWERED (12-05, G2c 3c/3d.5:
   `UNKNOWN`, never "not there") — is asked again only by the door, on its one backoff (5 s doubling to 5 min) while
-  someone follows it. A reconnect marks every `HELD` contract `STALE`: read again
+  someone follows it — a TAIL so read is read again when it answers (`storage` `read`), as an absent one is. ONE COPY
+  PER CONTRACT (12-06, G2c 3c/3d.5): the core kept a contract's state in a TAIL when one was open and else as a plain
+  read (`got`); a tail opened after a plain read of the same contract (a read its node holds, followed for it —
+  `identity.followForNode`) held nothing, and the door's "held" answered it "present at seq 0, no rows". The core TAKES
+  the held state into the tail as it opens (`Core::tail_open`; core test
+  `a_tail_opened_after_a_plain_read_of_its_contract_holds_that_state`, negative control 82a575a's core). Live upgrade
+  gate on 82a575a (12-06, gate2 and gate3): B's reloaded page read A's card so, counted A no device, and opened no feed
+  of A's for 10 minutes ("its card read with no member — present at seq 0, rows none"). A person's DEVICES that did not
+  read are SAID and NOT KEPT (`directory` `unread`, R4): read again on the next ask, their card or key log followed. A
+  reconnect marks every `HELD` contract `STALE`: read again
   once, subscribed again. Work done once per device (the key-history walk) is never re-derived on load. Content-addressed
   reads (tree blocks, file pieces, the site) never change: read once per page, held. A PAGE of a tail being read is
   JOINED by an identical ask (its range, start, order and limit — `storage.pageOf`), and a late page tells its readers

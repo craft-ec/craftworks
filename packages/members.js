@@ -77,7 +77,7 @@ export async function start(ctx) {
     // (WHAT was read, said once per card state: its seq and rows — a member written there that a reader does not see is
     // told from one never written, 11-27.)
     if (!card.beekem) {
-      const said = `${did.slice(12, 20)}: its card read with no member — seq ${card.seq}, rows ${(card.rowKeys ?? []).filter(k => !k.startsWith("beekem-was/")).join(",") || "none"}`;
+      const said = `${did.slice(12, 20)}: its card read with no member — ${card.state ?? "?"} at seq ${card.seq}, rows ${(card.rowKeys ?? []).filter(k => !k.startsWith("beekem-was/")).join(",") || "none"}`;
       if (cardSaid.get(did) !== said) (cardSaid.set(did, said), ctx.log("members", { what: said }));
       return { why: "no member on its card yet (not opened since BeeKEM)", was };
     }

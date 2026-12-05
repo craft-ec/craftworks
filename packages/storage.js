@@ -719,6 +719,10 @@ export async function start(ctx) {
         ctx.log("table not found yet", { what: `${app}: ${e.message}; shown empty, not decided` }); // (counted in the visit's waits)
         answered = false;
         if (st.s === "unknown") t.absent = true;
+        // FOLLOWED AND UNANSWERED: the door asks it again on its backoff (`node.contract`, R6) — read when it answers, as
+        // an absent one is (G2c 3c/3d.5: a writer's card or catalog unanswered once was never read again — its devices
+        // and feeds never opened, nothing said).
+        if (follows && !stopAbsent) stopAbsent = onContract(idHex, () => ctx.background("storage: an unanswered read answered", read().then(() => answered && !t.absent && (stopAbsent?.(), (stopAbsent = null)))));
         return;
       }
       // The tail is there: its tree must load too. A tree that does not is an error, never an empty table (that

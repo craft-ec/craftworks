@@ -459,10 +459,26 @@ impl Core {
     }
 
     /// Open the account's table `table` under the data key `key` (idempotent). Returns its contract id.
+    ///
+    /// ONE COPY PER CONTRACT (G2c 3c/3d.5): a state this page already HOLDS for the contract as a plain read (`got` — a
+    /// read the node holds followed for it, `identity.followForNode`, before any table opened it) is TAKEN into the tail
+    /// as it opens. The door answers a held contract from "the core's copy" (R6) and the core kept two: an answer lands
+    /// in the tail only when one is open, else in `got` — a tail opened after held nothing, and its read answered
+    /// "present at seq 0, no rows" (live upgrade gate on 82a575a, 12-06: B's reloaded page read A's card so, counted A
+    /// no device, and never read a feed of A's).
     pub fn tail_open(&mut self, tail_code: &[u8], key: &[u8; 32], table: &str) -> [u8; 32] {
         let o = data::Open::new(tail_code, key, table);
         let id = o.id_bytes();
-        self.tails.entry(id).or_insert(o);
+        let t = self.tails.entry(id).or_insert(o);
+        #[cfg(test)]
+        let take = !NO_GOT_INTO_TAIL.with(|f| f.get());
+        #[cfg(not(test))]
+        let take = true;
+        if take && t.writer.seq() == 0 {
+            if let Some(st) = self.got.get(&id) {
+                t.absorb(st);
+            }
+        }
         id
     }
 
@@ -4822,8 +4838,50 @@ mod js {
 }
 
 #[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (82a575a's core): a tail opens empty whatever the page already holds of the contract.
+    static NO_GOT_INTO_TAIL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ONE COPY PER CONTRACT (live upgrade gate on 82a575a, 12-06): a contract read first as a PLAIN read (its answer in
+    /// `got`) and then opened as a tail reads its rows — never "present at seq 0, no rows". Negative control: the core
+    /// before (`NO_GOT_INTO_TAIL`) — the tail opens empty. Control: a tail with nothing held opens empty.
+    #[test]
+    fn a_tail_opened_after_a_plain_read_of_its_contract_holds_that_state() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let code: &[u8] = b"\0asm\x01\0\0\0";
+        let key = SigningKey::from_bytes(&[6; 32]);
+        let member = key.verifying_key().to_bytes();
+        let mut w = data::Open::new(code, &member, "card");
+        w.set_table_key([7; 32]);
+        let p = craftec_register_contract::wire::Params::parse(&w.params).unwrap();
+        for k in ["handle", "nodes"] {
+            let (seq, h) = w.prepare_row(k.as_bytes(), b"v").unwrap();
+            let sig = key.sign(&p.signed_message(false, seq, &h)).to_bytes();
+            w.commit(sig).unwrap();
+        }
+        let state = w.state();
+        let id = w.id_bytes();
+        let open = |no: bool| {
+            NO_GOT_INTO_TAIL.with(|f| f.set(no));
+            let mut c = Core::new(code);
+            c.got.insert(id, state.clone());
+            let got = c.tail_open(code, &member, "card");
+            assert_eq!(got, id, "the same contract");
+            let seq = c.tail(&id).unwrap().writer.seq();
+            NO_GOT_INTO_TAIL.with(|f| f.set(false));
+            seq
+        };
+        assert_eq!(open(false), 2, "the held state taken into the tail as it opens");
+        assert_eq!(open(true), 0, "NEGATIVE CONTROL (82a575a): the tail opens empty");
+        let mut c = Core::new(code);
+        c.tail_open(code, &member, "card");
+        assert_eq!(c.tail(&id).unwrap().writer.seq(), 0, "control: nothing held, nothing taken");
+    }
 
     #[test]
     fn identity_requests_frame_and_ids_advance() {
