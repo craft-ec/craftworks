@@ -334,6 +334,17 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
             missing.push(Missing::SetBehind("a member's devices as read lack a credential their card names".into()));
         }
     }
+    // …and THIS ACCOUNT's INBOX HOLDING EVERY ITEM A MEMBER NAMED IN IT (VERSIONED COPIES of a bag, G2c 3c/3d.7 —
+    // `history_round::ASK_ROW`, written in an entry's own step): one its copy lacks — the put's push lost, or late — read
+    // from its copy V(inbox, item); taken, the inbox is opened at the next wake-up and the ask answered. Not a shortness
+    // of this space's picture (the inbox decides nothing here). (Live k92 #3 on 9d8cf1e: B's asks unseen 328 s.)
+    if let Some((inbox, address, items)) = crate::history_round::named_in_mine(h, &r.member, &r.reading.rows("pub-keyops")) {
+        let held = crate::door::held(h, &inbox);
+        for i in items {
+            let has = craftworks_account::versioned::holds(craftworks_account::versioned::Kind::Bag, &address, held.as_deref(), &i);
+            crate::versioned::want_element(h, &inbox, craftworks_account::versioned::Kind::Bag, &address, has, &i, "a member's step names it");
+        }
+    }
     // …and NO FEED BEHIND A STEP ANOTHER FEED NAMES (VERSIONED COPIES, `table::Reading::named_behind`: a version naming
     // the one it replaced in a writer's feed past the state read here — that step exists): short, its copy read.
     // (Short only while its copy is wanted: one let go — an older build's step, which has none — leaves the read as it is.)

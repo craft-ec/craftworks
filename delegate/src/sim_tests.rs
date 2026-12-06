@@ -109,9 +109,46 @@ fn push_dropped(w: &World, n: usize, id: &[u8; 32], st: &[u8]) -> bool {
     hh.update(&w.nf.seed.to_le_bytes()).update(&[n as u8]).update(id).update(st);
     u64::from_le_bytes(hh.finalize().as_bytes()[..8].try_into().expect("8")) % DROP_IN == 0
 }
-/// An INBOX's change not seen by its owner's node yet (`INBOX_LATE_S`).
+/// An INBOX's change not seen by its owner's node yet (`INBOX_LATE_S`) — and, G2c 3c/3d.7, NOT AT ALL until freenet's
+/// heal (the heartbeat, the second rest): what heals an ask unseen at the FIRST rest is the node's own read of a named
+/// item's copy (`history_round::ASK_ROW`), never the clock.
 fn inbox_late(w: &World, n: usize, id: &[u8; 32]) -> bool {
-    std::env::var("SIM_NO_INBOX_LATE").is_err() && identity::upkeep_inbox(&w.nodes[n].h) == Some(*id) && w.nf.changed_at.get(id).is_some_and(|at| w.clock < at + INBOX_LATE_S)
+    std::env::var("SIM_NO_INBOX_LATE").is_err() && identity::upkeep_inbox(&w.nodes[n].h) == Some(*id) && w.nf.changed_at.get(id).is_some_and(|at| w.clock < at + INBOX_LATE_S || !w.nf.heartbeat)
+}
+/// The items of node `n`'s INBOX named by a member's step (`history_round::ASK_ROW` rows in every device's key
+/// operations as node `n` holds them): the asks it is owed.
+fn inbox_named(w: &World, people: &People, n: usize) -> Vec<[u8; 32]> {
+    let address = identity::inbox_address(&people.0[n].did);
+    let prefix = format!("{}{}/", crate::history_round::ASK_ROW, hex(address)).into_bytes();
+    let mut out = Vec::new();
+    for node in &w.nodes {
+        let name = table::table_name(&SPACE, "pub-keyops");
+        let mut o = data::Open::new(TAIL, &node.member, &name);
+        o.public = true;
+        // (A record node `n` HOLDS — its door's copy of that feed: what it read, as I-v judges.)
+        let Some(st) = crate::door::held(&w.nodes[n].h, &o.id_bytes()) else { continue };
+        let st = &st;
+        o.absorb(st);
+        let rows = loop {
+            match o.opened() {
+                Ok(data::Step::Ready(rows)) => break rows,
+                Ok(data::Step::Need(cids)) => {
+                    let mut fed = false;
+                    for cid in cids {
+                        if let Some(b) = w.net.st.get(&crate::testnet::id(BLOCK, &cid)) {
+                            fed |= o.absorb_block(&cid, b);
+                        }
+                    }
+                    if !fed {
+                        break Default::default();
+                    }
+                }
+                _ => break Default::default(),
+            }
+        };
+        out.extend(rows.keys().filter_map(|k| k.strip_prefix(prefix.as_slice())).filter_map(|h| identity::unhex(std::str::from_utf8(h).ok()?)?.try_into().ok()).collect::<Vec<[u8; 32]>>());
+    }
+    out
 }
 /// WHAT NODE n's FREENET ANSWERS A GET OF `id` WITH: its own copy where it holds one stale (a push lost, an inbox put not
 /// seen yet) — else the network's.
@@ -876,6 +913,16 @@ fn versions_held(w: &World, people: &People) -> Option<String> {
                 }
             }
         }
+        // (EVERY INBOX ITEM A MEMBER's STEP NAMES IS HELD — G2c 3c/3d.7: its push lost or late, the inbox's owner reads
+        // it from its copy, at the first rest, not on freenet's heal.)
+        if let Some(inbox) = identity::upkeep_inbox(&node.h) {
+            let address = identity::inbox_address(&people.0[i].did);
+            let held = crate::door::held(&node.h, &inbox);
+            let missing: Vec<String> = inbox_named(w, people, i).into_iter().filter(|e| !craftworks_account::versioned::holds(craftworks_account::versioned::Kind::Bag, &address, held.as_deref(), e)).map(|e| hex(&e[..4])).collect();
+            if !missing.is_empty() {
+                return Some(format!("{}'s node's inbox lacks item(s) [{}] a member's step names; {} push(es) lost this run", letter(i), missing.join(" "), w.nf.dropped));
+            }
+        }
         // (A copy still wanted at rest is judged by what it names — the checks above — never by the want itself: one asked
         // speculatively, `versioned::next`, may be for a step nobody made, let go on its backoff.)
     }
@@ -1154,6 +1201,15 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         count.checks += 1;
         if let Some(v) = versions_held(&w, people) {
             count.violations.push(format!("rest before freenet's heal: I-v — {v}"));
+        }
+        // (I-f AT THE FIRST REST too — G2c 3c/3d.7: an inbox put unseen until freenet's heal — an ask, an answer — is
+        // read from its copy by the name its putter wrote; history entered by itself held before the heartbeat. Not
+        // where the answerers are DOWN through this rest (`enter`: they answer at the second).)
+        if s.down_run.is_empty() {
+            count.checks += 1;
+            if let Some(v) = holds_its_history(&w, people) {
+                count.violations.push(format!("rest before freenet's heal: I-f — {v}"));
+            }
         }
         w.nf.heartbeat = std::env::var("SIM_NO_HEARTBEAT").is_err();
         settle(&mut w, people, &mut count, &removals);
@@ -2073,6 +2129,9 @@ enum Control {
     NoSpacing,
     /// G2c 3c/3d.6: no versioned copy written or read, no own copy kept (`versioned::NO_VERSIONED` — c32cb9e).
     NoVersioned,
+    /// G2c 3c/3d.7: an inbox item (a history ask, an answer) named nowhere and copied nowhere (`history_round::NO_NAMED`
+    /// — 85a5de0).
+    NoNamed,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -2098,6 +2157,7 @@ fn set_control(c: Control) {
     crate::account_round::NO_OWN_MEMBER.with(|f| f.set(c == Control::NoOwnMember));
     crate::door::NO_SPACING.with(|f| f.set(c == Control::NoSpacing));
     crate::versioned::NO_VERSIONED.with(|f| f.set(c == Control::NoVersioned));
+    crate::history_round::NO_NAMED.with(|f| f.set(c == Control::NoNamed));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -2317,6 +2377,22 @@ fn sim_negative_control_of_phase_3c_3d_6_is_caught() {
         eprintln!("sim control NoVersioned on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
     }
     assert!(ran.iter().any(|r| !r.4.is_empty()), "c32cb9e's node must be caught under lost pushes");
+}
+
+/// G2c 3c/3d.7's NEGATIVE CONTROL: an inbox item named nowhere (85a5de0) — a history ask or answer whose push is unseen
+/// until freenet's heal leaves the entered member without its history at the first rest (I-f), caught in the scenarios
+/// where a member enters by itself with its answerers up.
+#[test]
+fn sim_negative_control_of_named_inbox_items_is_caught() {
+    let mut missed = Vec::new();
+    for s in ["self-enter", "join"] {
+        let (name, n, _, _, v, _) = run_all(Control::NoNamed, Some(s)).pop().expect("the scenario ran");
+        eprintln!("sim control NoNamed on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+        if v.is_empty() {
+            missed.push(name);
+        }
+    }
+    assert!(missed.is_empty(), "the control: an inbox item named nowhere must be caught — not in {missed:?}");
 }
 
 #[test]

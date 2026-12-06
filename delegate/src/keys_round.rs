@@ -320,6 +320,9 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
         let below = g.generations().into_iter().map(|(n, _)| n).max().map_or(0, |n| n + 1);
         asked = crate::history_round::ask(h, &r.member, &r.space, below, &gov.roster, &m.owner, &r.reading.inbox_keys, now_ms, "it entered by itself");
     }
+    // (THE INBOX ITEMS THIS NODE PUT that it still owes a name — an entry's ask, an answer: written in this step, in its
+    // own key operations where their owners' rounds read — G2c 3c/3d.7, `history_round::owed_rows`.)
+    extra.extend(crate::history_round::owed_rows(h, &r.member, &r.space, &r.reading.rows("pub-keyops")));
     // (A page about to write asked: a key change alone is this node's — `decide::due`.)
     let writer = crate::upkeep::take_writer(h, &r.member, &r.space);
     // (The departures this node recorded and has not written yet — a round dropped midway, a write refused: every

@@ -356,6 +356,10 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: 
         // asks again while it is not answered, and each re-ask is answered again.)
         let address = identity::inbox_address(&to);
         io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
+        // (NAMED where the asker reads — its first answer from here, and copied: `owe`.)
+        if let Some(x) = io.last().cloned() {
+            owe(h, member, space, &x);
+        }
         set_done(h, member, craftworks_rules::history::done_key(&a));
         let handed: Vec<String> = answer["epochs"].as_array().map(|e| e.iter().filter_map(|x| x[0].as_u64()).map(|x| x.to_string()).collect()).unwrap_or_default();
         identity::upkeep_trace(h, &[format!("history [{}]: {} epoch(s) [{}] of {} handed to {} (bound {below}), sealed to its inbox key {}", &sp[..12], handed.len(), handed.join(" "), &sp[..12], from.get(12..20).unwrap_or(&from), &identity::hex(&key)[..8])]);
@@ -365,6 +369,84 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: 
         set_pending(h, member, &keep);
     }
     io
+}
+
+// ---- AN ASK NAMED WHERE ITS ANSWERER READS (VERSIONED COPIES of a bag, G2c 3c/3d.7) ----
+
+/// THE ROW naming an item this account put into another's INBOX, in its own key operations' feed (`pub-keyops` — what
+/// every member's round of the space reads, no new lookup): `inbox/<the inbox's address, hex>/<the item's hash, hex>` →
+/// `1` (a key per item: rows merge by key across the members' feeds).
+/// The inbox's owner, reading it, holds that item or reads it from its copy `V(inbox, item)` — a history ask whose push
+/// to the owner's node was lost (live k92 #3 on 9d8cf1e: B's asks in A's inbox unseen by A's node for 328 s) is answered
+/// within a round, never on freenet's heartbeat.
+pub const ASK_ROW: &str = "inbox/";
+
+/// ITEMS OWED A NAME (`member ‖ space` → `[(the inbox's address, the row's key)]`) — written by that space's next keys
+/// round in this member's key operations (`owed_rows`), dropped once its feed holds them; and the inboxes NAMED ONCE
+/// (`NAMED_TO`): one item named per inbox is enough — the first ask, the first answer — its copy heals a lost push.
+const OWED: &[u8] = b"identity_history/named-owed/";
+const NAMED_TO: &[u8] = b"identity_history/named-to/";
+type Owed = Vec<([u8; 32], Vec<u8>)>;
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (85a5de0's rule): an inbox item named nowhere, copied nowhere — healed only by freenet.
+    pub(crate) static NO_NAMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// A PUT INTO ANOTHER's INBOX (an entry's ask, an answer — `ask`, `answers`) NAMED: its copy `V(inbox, item)` beside it
+/// (`versioned::wrote_element`), and — the first to that inbox for this space — its row owed to this member's key
+/// operations, the space's round marked to write it (G2c 3c/3d.7: an answer's push lost is healed the same way an ask's
+/// is — the asker reads the answerer's feed).
+fn owe<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], x: &Io) {
+    #[cfg(test)]
+    if NO_NAMED.with(|f| f.get()) {
+        return;
+    }
+    let Io::Put { code: crate::upkeep::Code::Bag, params, state } = x else { return };
+    let Some(bag) = crate::rekey_round::Held::of(h).map(|c| c.bag) else { return };
+    let (Ok(address), Some(items)) = (<[u8; 32]>::try_from(params.as_slice()), craftworks_bag_contract::read(params, state)) else { return };
+    crate::versioned::wrote_element(h, &id_of(&bag, params), craftworks_account::versioned::Kind::Bag, params, state);
+    let to_key = [NAMED_TO, &m[..], &space[..]].concat();
+    let mut named_to: Vec<[u8; 32]> = h.get_secret(&to_key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if named_to.contains(&address) {
+        return;
+    }
+    named_to.push(address);
+    while named_to.len() > 64 {
+        named_to.remove(0);
+    }
+    h.set_secret(&to_key, &bincode::serialize(&named_to).expect("a list encodes"));
+    let key = [OWED, &m[..], &space[..]].concat();
+    let mut owed: Owed = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    for i in items {
+        owed.push((address, format!("{ASK_ROW}{}/{}", identity::hex(address), identity::hex(craftworks_bag_contract::hash(params, &i))).into_bytes()));
+    }
+    h.set_secret(&key, &bincode::serialize(&owed).expect("a list encodes"));
+    crate::upkeep::mark(h, vec![(*m, *space)]);
+}
+/// THE ROWS OWED (`owe`) that this member's feed (`rows`: the key operations as read, merged — each item's key is only
+/// its writer's) does not hold yet — for the keys round's step; those it holds, let go.
+pub fn owed_rows<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], rows: &std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let key = [OWED, &m[..], &space[..]].concat();
+    let owed: Owed = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if owed.is_empty() {
+        return Vec::new();
+    }
+    let left: Owed = owed.iter().filter(|(_, k)| !rows.contains_key(k)).cloned().collect();
+    if left.len() != owed.len() {
+        h.set_secret(&key, &bincode::serialize(&left).expect("a list encodes"));
+    }
+    left.into_iter().map(|(_, k)| (k, Some(b"1".to_vec()))).collect()
+}
+
+/// THE ITEMS OTHERS NAMED IN THIS ACCOUNT's INBOX (`ASK_ROW` rows of the key operations read — `rows`, merged): its
+/// inbox's contract id, its address, and each item's hash — the owner's evidence (`picture::space`).
+pub fn named_in_mine<H: Host>(h: &H, member: &[u8; 32], rows: &std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>) -> Option<([u8; 32], [u8; 32], Vec<[u8; 32]>)> {
+    let (did, _) = identity::upkeep_account(h, member)?;
+    let address = identity::inbox_address(&did);
+    let bag = crate::rekey_round::Held::of(h)?.bag;
+    let prefix = format!("{ASK_ROW}{}/", identity::hex(address)).into_bytes();
+    let items: Vec<[u8; 32]> = rows.keys().filter_map(|k| k.strip_prefix(prefix.as_slice())).filter_map(|v| identity::unhex(std::str::from_utf8(v).ok()?)?.try_into().ok()).collect();
+    (!items.is_empty()).then(|| (id_of(&bag, &address), address, items))
 }
 
 // ---- THIS NODE's OWN ASKS (G2c phase 2: only a page asked — conversation.js's history-gap listener and `REASKS`) ----
@@ -416,7 +498,12 @@ pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roste
     let w = identity::upkeep_wakeups(h);
     h.set_secret(&asking_key(m, space), &bincode::serialize(&(below, w, 0u32, to.clone())).expect("an ask encodes"));
     identity::upkeep_trace(h, &[format!("history [{}]: asked of {} (bound {below}) — {why}", &identity::hex(space)[..12], to.len())]);
-    sealed_asks(h, &me, space, below, &to, now_ms)
+    let io = sealed_asks(h, &me, space, below, &to, now_ms);
+    // (Each NAMED where its answerer reads, and copied — `owe`; re-asks are not: the first one's copy is enough.)
+    for x in &io {
+        owe(h, m, space, x);
+    }
+    io
 }
 
 /// A SPACE's EPOCH A PAGE's READ FOUND NO KEY FOR (`identity::KEY_MISSING`, noted by `Request::TableKeyAt` — G2c 3c:
