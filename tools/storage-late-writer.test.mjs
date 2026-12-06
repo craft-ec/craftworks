@@ -34,6 +34,7 @@ const core = proxied({
   tail_open: (_code, owner, label) => (opens.push([owner, label]), `t-${owner}-${label}`),
   tail_view: id => JSON.stringify(id.endsWith(CATALOG) && answering.has(id) ? { kind: "tail", id, tail: { id, seq: 1, rows: [{ key: BOARD, value: "blinded" }], root: null, pending: 1 } } : { kind: "get-failed", id }),
   tail_raw: () => [],
+  tail_seq: () => 0,
   tail_root_log: () => [],
   tail_next: () => 2,
 });
@@ -106,7 +107,7 @@ const ctx = {
     if (name === "access") return { key: async () => ({}), keyAt: async () => ({}) };
     if (name === "space") return { tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (_sp, n) => n, shared: s => !!s?.id, account: Object.assign(async () => null, { strict: async () => null }) };
     if (name === "blocks") return { fetch: async () => {} };
-    if (name === "feed-glue") return { default: async () => {}, merge_feeds: feeds => feeds.flatMap(([o]) => (answering.has(`t-${o}-${CATALOG}`) ? [{ key: new TextEncoder().encode(BOARD), value: new TextEncoder().encode("blinded") }] : [])) };
+    if (name === "feed-glue") return { default: async () => {}, named_behind_feeds: () => [], merge_feeds: feeds => feeds.flatMap(([o]) => (answering.has(`t-${o}-${CATALOG}`) ? [{ key: new TextEncoder().encode(BOARD), value: new TextEncoder().encode("blinded") }] : [])) };
     if (name === "lifecycle") return { on: () => {}, transition: () => {}, logOnce: () => {} };
     return anything;
   },

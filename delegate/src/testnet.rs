@@ -36,6 +36,11 @@ impl Net {
     pub fn seed_tail(&mut self, o: &craftworks_data::Open) {
         self.params.insert(o.id_bytes(), o.params.clone());
         self.set(o.id_bytes(), o.state());
+        // (A PAGE's write puts its VERSIONED COPY too — `core` `tail_versioned_put`, the one rule: FOUNDATION "VERSIONED
+        // COPIES".)
+        if let Some((params, state)) = o.versioned() {
+            self.set(id(SEALED, &params), state);
+        }
     }
     /// A contract's state set (and kept in its history).
     pub fn set(&mut self, id: [u8; 32], state: Vec<u8>) {

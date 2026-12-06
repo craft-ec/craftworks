@@ -1,0 +1,412 @@
+//! VERSIONED COPIES, THE NODE's HALF (FOUNDATION §2 "VERSIONED COPIES", G2c 3c/3d.6; the rule and the address are
+//! `data`'s, the page's too — `data::versioned_address`, `data::behind`, `data::Open::versioned`).
+//!
+//! - EVERY TAIL STEP THIS NODE SIGNS (`write::signed_with`, the one place a node's tail write is made) also PUTS its new
+//!   whole state as `V(X, seq)` — a Sealed contract (immutable, first state stays) — sent with the step, in the same run.
+//!   And the state it wrote is KEPT as its OWN COPY (`own`): an answer below it — the page's stale word, a GET its node
+//!   answers from an old copy, NOT THERE for a contract this node made — is merged with it by X's own rank, never taken
+//!   for less than this node wrote (live k94-keys-late, r3 on e6ff36a: a fresh account's node PUT its channel with its
+//!   first 4 rows, then read it "not there" for 7 minutes — the space's create refused).
+//! - A READER BEHIND (`want`): a round holding X at `held` with EVIDENCE of `named` — a record it holds naming that step
+//!   (`picture`: a state read before, its own identity's signed seq, a version in another feed naming the step it
+//!   replaced) — asks V(X, named): never held here, so the network answers (with a page open the door hands it to the
+//!   page, which reads it plainly, as every first read). The copy got: an UPDATE of X with it (its node merges it and
+//!   tells X's subscribers — its page too) and the door's copy of X merged, X's rounds begun again. Not there: asked
+//!   again on a backoff (1, 2, 4 wake-ups), `data::VERSIONED_TRIES` times, then said and let go — freenet's own heal
+//!   (its summary heartbeat) is then what is left.
+
+use crate::upkeep::{Code, Io};
+use craftworks_data as data;
+use craftworks_identity::{self as identity, Host};
+use serde::{Deserialize, Serialize};
+
+const WANTS: &[u8] = b"versioned/wants";
+const PUTS: &[u8] = b"versioned/puts";
+const OWN: &[u8] = b"versioned/own/";
+const OWN_IDS: &[u8] = b"versioned/own-ids";
+/// Copies LET GO (asked `VERSIONED_TRIES` times, not there): `(X, seq, the wake-up let go)` — not wanted again for
+/// `GONE_FOR` wake-ups (a step nobody had made when it was asked may be made later; the last `GONE_MAX`).
+const GONE: &[u8] = b"versioned/gone2";
+const GONE_MAX: usize = 256;
+pub const GONE_FOR: u64 = 8;
+/// An ask of a copy out this many wake-ups unanswered: a miss (`asks`).
+pub const OUT_FOR: u64 = 3;
+/// At most this many OWN COPIES kept (the oldest let go: its identity's signed seq is still evidence — `want`).
+pub const OWN_MAX: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Want {
+    /// V's contract id.
+    v: [u8; 32],
+    /// X: its contract id and params.
+    x: [u8; 32],
+    params: Vec<u8>,
+    seq: u64,
+    tries: u32,
+    /// The wake-up it may be asked (again) at.
+    due: u64,
+    /// The wake-up it was asked at (out, not answered yet): an ask unanswered `OUT_FOR` wake-ups is a miss.
+    #[serde(default)]
+    out: Option<u64>,
+}
+
+fn load<T: for<'a> Deserialize<'a>>(b: Option<Vec<u8>>) -> Vec<T> {
+    b.and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn wants<H: Host>(h: &H) -> Vec<Want> {
+    load(h.get_secret(WANTS))
+}
+fn set_wants<H: Host>(h: &mut H, w: &[Want]) {
+    h.set_secret(WANTS, &bincode::serialize(w).expect("a list encodes"));
+}
+fn sealed_hash<H: Host>(h: &H) -> Option<[u8; 32]> {
+    crate::rekey_round::Held::of(h).map(|x| x.codes().sealed_hash)
+}
+fn h8(id: &[u8; 32]) -> String {
+    identity::hex(&id[..4])
+}
+#[cfg(test)]
+thread_local! {
+    /// THE COST GATE's count of the copies put (how many, their bytes) on this thread.
+    pub(crate) static PUT_BYTES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (c32cb9e): no versioned copy written, none read, no own copy kept — a reader behind waits on
+    /// freenet's heartbeat.
+    pub(crate) static NO_VERSIONED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+fn env_off(k: &str) -> bool {
+    std::env::var(k).is_ok()
+}
+#[cfg(not(test))]
+fn env_off(_: &str) -> bool {
+    false
+}
+fn off() -> bool {
+    #[cfg(test)]
+    if NO_VERSIONED.with(|f| f.get()) {
+        return true;
+    }
+    false
+}
+
+/// A TAIL STEP THIS NODE SIGNED (`o` committed): its versioned copy queued to go out with the step (the run's pump), and
+/// its state kept as this node's OWN COPY.
+pub fn wrote<H: Host>(h: &mut H, o: &data::Open) {
+    if off() {
+        return;
+    }
+    let id = o.id_bytes();
+    if !env_off("SIM_V_NO_OWN") {
+        keep_own(h, &id, &o.params, &o.state());
+    }
+    if let Some((params, state)) = o.versioned().filter(|_| !env_off("SIM_V_NO_PUTS")) {
+        let mut puts: Vec<(Vec<u8>, Vec<u8>)> = load(h.get_secret(PUTS));
+        puts.push((params.to_vec(), state));
+        h.set_secret(PUTS, &bincode::serialize(&puts).expect("a list encodes"));
+    }
+}
+
+fn keep_own<H: Host>(h: &mut H, id: &[u8; 32], params: &[u8], state: &[u8]) {
+    let mut ids: Vec<[u8; 32]> = load(h.get_secret(OWN_IDS));
+    ids.retain(|x| x != id);
+    ids.push(*id);
+    while ids.len() > OWN_MAX {
+        let old = ids.remove(0);
+        h.set_secret(&[OWN, &old[..]].concat(), &[]);
+    }
+    h.set_secret(OWN_IDS, &bincode::serialize(&ids).expect("a list encodes"));
+    h.set_secret(&[OWN, &id[..]].concat(), &bincode::serialize(&(params.to_vec(), state.to_vec(), false)).expect("a record encodes"));
+}
+
+/// THIS NODE's WRITE of `id` ANSWERED (`node::put`, `node::updated`): taken (`ok`) — its own copy stands from now on;
+/// refused — let go (a step that never landed is never read back as if it had: built on, every later step of it would
+/// be refused — sim long-feed seed 9, A's key change refused for good on its own copy of a step the network never took).
+pub fn answered_write<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
+    let key = [OWN, &id[..]].concat();
+    let Some((params, state, _)) = h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize::<(Vec<u8>, Vec<u8>, bool)>(&b).ok()) else { return };
+    if ok {
+        h.set_secret(&key, &bincode::serialize(&(params, state, true)).expect("a record encodes"));
+    } else {
+        h.set_secret(&key, &[]);
+    }
+}
+
+/// The seq of a tail state under `params` (none: not a tail state, or empty).
+pub fn seq_of(params: &[u8], state: &[u8]) -> Option<u64> {
+    data::tail_state_seq(params, state)
+}
+
+/// AN ANSWER FOR `id` AGAINST THIS NODE's OWN COPY of it (none kept, or its write not answered taken: as it is): never
+/// less than what this node wrote — an answer below its step (or NOT THERE) reads as its write; one at its step or past
+/// it stands as answered.
+pub fn own_over<H: Host>(h: &H, id: &[u8; 32], state: Option<&[u8]>) -> Option<Vec<u8>> {
+    if off() {
+        return state.map(|s| s.to_vec());
+    }
+    // (Only a write ANSWERED taken — `answered_write`: one still out, or refused, is not what this node holds.)
+    let Some((params, own, true)) = h.get_secret(&[OWN, &id[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize::<(Vec<u8>, Vec<u8>, bool)>(&b).ok()) else {
+        return state.map(|s| s.to_vec());
+    };
+    // (BELOW its step only: an answer at its seq or past it stands as answered — another writer's step at that seq, the
+    // network's, is never displaced by this node's.)
+    let held = state.and_then(|s| seq_of(&params, s));
+    let mine = seq_of(&params, &own);
+    match (held, mine) {
+        (Some(a), Some(m)) if a >= m => state.map(|s| s.to_vec()),
+        (_, Some(_)) => Some(own),
+        _ => state.map(|s| s.to_vec()),
+    }
+}
+
+/// THE READ RULE on the node (`data::behind`): X held at `held`, a record naming `named` — V(X, named) asked (once:
+/// a higher version named replaces a lower one wanted). `why`: what named it, said. `true`: its copy is wanted (asked or
+/// to be) — `false`: nothing behind, or that copy was let go (not there after its asks: freenet's heal is left).
+pub fn want<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: Option<u64>, named: u64, why: &str) -> bool {
+    if off() {
+        return false;
+    }
+    if env_off("SIM_V_NO_WANTS") {
+        return false;
+    }
+    let Some(addr) = data::behind(x, held, named) else { return false };
+    let Some(sealed) = sealed_hash(h) else { return false };
+    let v = crate::upkeep::id_of(&sealed, &addr);
+    let gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
+    let now = identity::upkeep_wakeups(h);
+    if gone.iter().any(|(g, s, at)| g == x && *s == named && now < at + GONE_FOR) {
+        return false;
+    }
+    let mut w = wants(h);
+    if w.iter().any(|e| e.x == *x && e.seq >= named) {
+        return true;
+    }
+    w.retain(|e| e.x != *x);
+    w.push(Want { v, x: *x, params: params.to_vec(), seq: named, tries: 0, due: 0, out: None });
+    set_wants(h, &w);
+    crate::door::content_addressed(h, &[v]);
+    identity::upkeep_trace(h, &[format!("versioned: {} held at {} — {why} names seq {named}: its copy {} asked", h8(x), held.map_or("none".into(), |s| s.to_string()), h8(&v))]);
+    true
+}
+
+/// EVIDENCE WITH NO VERSION NAMED (an operation waiting on a predecessor no feed read here holds; this account not
+/// placed by what it read): every tail the read holds, its NEXT step read from its copy — `V(X, held + 1)`: a copy not
+/// there is a feed with no later step (let go after its asks, never asked again for that state).
+/// A STANDING CONDITION (it holds until a step is read): the space's round marked for the next pass, so it is judged
+/// again — and its copies asked again once their let-go has run out (`GONE_FOR`): a step made after the last ask is
+/// read then. (Sim enter seed 9: C judged not listed at w32, A's act listing it written and its push lost at w52 — C's
+/// round never ran again, nothing changed for it.)
+/// `standing`: the round ENDS on it (not placed, not listed) — marked; an operation waiting mid-round is not (its round
+/// may still write: run again while its write is out, it would decide on its feed without that write).
+pub fn next<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], reading: &crate::table::Reading, tail: &[u8], why: &str, standing: bool) {
+    if off() {
+        return;
+    }
+    for (id, seq) in reading.seqs(tail) {
+        if let Some(params) = reading.params_of(tail, &id) {
+            want(h, &id, &params, Some(seq), seq + 1, why);
+        }
+    }
+    if standing {
+        crate::upkeep::mark(h, vec![(*member, *space)]);
+    }
+}
+
+/// WHAT GOES OUT NOW (the door's pump, every call): the versioned copies of the steps signed, and the copies wanted that
+/// are due.
+pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {
+    let mut io = Vec::new();
+    let puts: Vec<(Vec<u8>, Vec<u8>)> = load(h.get_secret(PUTS));
+    if !puts.is_empty() {
+        h.set_secret(PUTS, &[]);
+        #[cfg(test)]
+        PUT_BYTES.with(|c| c.set((c.get().0 + puts.len(), c.get().1 + puts.iter().map(|(p, s)| p.len() + s.len()).sum::<usize>())));
+        io.extend(puts.into_iter().map(|(params, state)| Io::Put { code: Code::Sealed, params, state }));
+    }
+    let mut w = wants(h);
+    if w.is_empty() {
+        return io;
+    }
+    let now = identity::upkeep_wakeups(h);
+    let mut moved = false;
+    // (An ask out and unanswered `OUT_FOR` wake-ups — let go by the door, its round gone — is a miss: asked again, counted.)
+    let mut said = Vec::new();
+    w.retain_mut(|e| {
+        if e.out.is_some_and(|at| now >= at + OUT_FOR) {
+            e.out = None;
+            e.tries += 1;
+            moved = true;
+            if e.tries >= data::VERSIONED_TRIES {
+                said.push(format!("versioned: {} seq {}: its copy {} unanswered after {} asks — left to freenet's own heal", h8(&e.x), e.seq, h8(&e.v), e.tries));
+                return false;
+            }
+        }
+        true
+    });
+    for e in w.iter_mut().filter(|e| e.out.is_none() && now >= e.due) {
+        e.out = Some(now);
+        moved = true;
+        io.push(Io::Get { id: e.v, subscribe: false });
+    }
+    if moved {
+        set_wants(h, &w);
+    }
+    if !said.is_empty() {
+        identity::upkeep_trace(h, &said);
+    }
+    io
+}
+
+/// AN ANSWER: a versioned copy wanted (`id` V's) — got: X UPDATEd with it, the door's copy of X merged, X's rounds begun
+/// again; not there: asked again on its backoff, or let go and said. `None`: not a copy this node wanted.
+pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Option<Vec<Io>> {
+    let mut w = wants(h);
+    let i = w.iter().position(|e| e.v == *id)?;
+    let mut e = w.remove(i);
+    let x = e.x;
+    let mut io = Vec::new();
+    // (Taken only if it reads as X's state at the step named or past it — X's own check; anything else is a miss.)
+    match state.filter(|st| seq_of(&e.params, st).is_some_and(|s| s >= e.seq)) {
+        Some(st) => {
+            identity::upkeep_trace(h, &[format!("versioned: {} seq {} read from its copy {} — its node's copy updated", h8(&x), e.seq, h8(id))]);
+            crate::door::merge_copy(h, &x, &e.params, st);
+            io.push(Io::Update { id: x, delta: st.to_vec() });
+            io.extend(crate::upkeep::notified_by(h, &x));
+            io.extend(crate::account_round::notified(h, &x));
+        }
+        None => {
+            e.tries += 1;
+            if e.tries >= data::VERSIONED_TRIES {
+                identity::upkeep_trace(h, &[format!("versioned: {} seq {}: its copy {} not there after {} asks — left to freenet's own heal", h8(&x), e.seq, h8(id), e.tries)]);
+                let mut gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
+                gone.retain(|(g, s, _)| !(*g == x && *s == e.seq));
+                gone.push((x, e.seq, identity::upkeep_wakeups(h)));
+                if gone.len() > GONE_MAX {
+                    gone.remove(0);
+                }
+                h.set_secret(GONE, &bincode::serialize(&gone).expect("a list encodes"));
+            } else {
+                e.due = identity::upkeep_wakeups(h) + (1u64 << (e.tries - 1));
+                e.out = None;
+                w.push(e);
+            }
+        }
+    }
+    set_wants(h, &w);
+    Some(io)
+}
+
+/// Copies wanted and not got yet (a test's, a status line's).
+pub fn wanted<H: Host>(h: &H) -> usize {
+    wants(h).len()
+}
+
+#[cfg(test)]
+mod tests {
+    //! VERSIONED COPIES, the node's half (FOUNDATION §2): each write site puts its copy; the read rule reads one only
+    //! when a record names a step past what is held; an answer never goes below what this node wrote and saw taken.
+    //! Each with its negative control (`NO_VERSIONED`: c32cb9e's node).
+    use super::*;
+    use crate::follow_tests::{Feed, SPACE};
+    use crate::testnet::{Net, SEALED, TAIL};
+    use ed25519_dalek::SigningKey;
+
+    fn host() -> crate::testhost::Map {
+        let mut h = crate::testhost::Map::default();
+        for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, crate::testnet::BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, crate::testnet::PIECE)] {
+            h.set_secret(k, v);
+        }
+        h.set_secret(identity::UPKEEP_BLOCK, &contract_keys::code_hash(crate::testnet::BLOCK));
+        h.set_secret(identity::UPKEEP_DEVICES, &contract_keys::code_hash(crate::testnet::DEVICES));
+        h.set_secret(identity::UPKEEP_IDLOG, &contract_keys::code_hash(crate::testnet::IDLOG));
+        h
+    }
+    fn feed(steps: usize) -> Feed {
+        let name = crate::table::table_name(&SPACE, "pub-keyops");
+        let mut f = Feed::new(&SigningKey::from_bytes(&[0x42; 32]), &name, &name, &[]);
+        f.o.public = true;
+        for i in 0..steps {
+            f.put(&format!("k{i}"), "v");
+        }
+        f
+    }
+
+    /// A WRITE SITE (`write::signed_with` → `wrote`): its copy goes out with the run (`asks`), at V(X, seq), whole.
+    /// NEGATIVE CONTROL (`NO_VERSIONED`): nothing.
+    #[test]
+    fn a_step_signed_here_puts_its_copy_at_its_version() {
+        let mut h = host();
+        let f = feed(3);
+        wrote(&mut h, &f.o);
+        let io = asks(&mut h);
+        let addr = data::versioned_address(&f.o.id_bytes(), &data::tail_version(3));
+        assert!(matches!(&io[..], [Io::Put { code: Code::Sealed, params, state }] if params[..] == addr[..] && *state == f.o.state()), "{io:?}");
+        assert!(asks(&mut h).is_empty(), "sent once");
+        NO_VERSIONED.with(|x| x.set(true));
+        let mut h2 = host();
+        wrote(&mut h2, &f.o);
+        let none = asks(&mut h2);
+        NO_VERSIONED.with(|x| x.set(false));
+        assert!(none.is_empty(), "negative control: c32cb9e's node puts no copy");
+    }
+
+    /// THE OWN COPY (live k94-keys-late r3): this node made X and its write was answered taken — an answer NOT THERE, or
+    /// a state below it, reads as what it wrote. CONTROLS: a write not answered yet (or refused) — as answered; a later
+    /// state — the later one. NEGATIVE CONTROL: c32cb9e's node takes NOT THERE.
+    #[test]
+    fn an_answer_below_what_this_node_wrote_and_saw_taken_reads_as_its_write() {
+        let mut h = host();
+        let f1 = feed(1);
+        let f4 = feed(4);
+        let id = f4.o.id_bytes();
+        wrote(&mut h, &f4.o);
+        assert_eq!(own_over(&h, &id, None), None, "control: its write not answered yet — not what this node holds");
+        answered_write(&mut h, &id, true);
+        assert_eq!(own_over(&h, &id, None), Some(f4.o.state()), "NOT THERE for a contract it made and saw taken");
+        assert_eq!(own_over(&h, &id, Some(&f1.o.state())), Some(f4.o.state()), "a stale copy below its step");
+        let f6 = feed(6);
+        assert_eq!(own_over(&h, &id, Some(&f6.o.state())), Some(f6.o.state()), "control: a later state stands");
+        let mut h2 = host();
+        wrote(&mut h2, &f4.o);
+        answered_write(&mut h2, &id, false);
+        assert_eq!(own_over(&h2, &id, None), None, "control: a refused write is let go");
+        NO_VERSIONED.with(|x| x.set(true));
+        let old = own_over(&h, &id, None);
+        NO_VERSIONED.with(|x| x.set(false));
+        assert_eq!(old, None, "negative control: c32cb9e's node took NOT THERE");
+    }
+
+    /// THE READ RULE: held at 2, a record naming 5 — V(X, 5) asked; got — X UPDATEd with it; a forged copy is a miss,
+    /// asked again on its backoff. CONTROLS: held at 5 — nothing asked; NEGATIVE CONTROL — nothing asked.
+    #[test]
+    fn a_reader_behind_a_named_step_reads_its_copy_and_updates_its_node() {
+        let mut net = Net::default();
+        let f5 = feed(5);
+        net.seed_tail(&f5.o);
+        let x = f5.o.id_bytes();
+        let mut h = host();
+        assert!(!want(&mut h, &x, &f5.o.params, Some(5), 5, "test"), "control: held at the step named — nothing");
+        assert!(want(&mut h, &x, &f5.o.params, Some(2), 5, "test"));
+        let io = asks(&mut h);
+        let v = crate::testnet::id(SEALED, &data::versioned_address(&x, &data::tail_version(5)));
+        assert_eq!(io, vec![Io::Get { id: v, subscribe: false }]);
+        let st = net.st.get(&v).cloned();
+        assert!(st.is_some(), "the writer's copy is on the network");
+        let out = answered(&mut h, &v, st.as_deref()).expect("its answer");
+        assert!(out.iter().any(|x2| matches!(x2, Io::Update { id, delta } if *id == x && *delta == f5.o.state())), "{out:?}");
+        assert_eq!(wanted(&h), 0);
+        // (A forged copy: bytes that are no state of X — a miss, asked again.)
+        assert!(want(&mut h, &x, &f5.o.params, Some(2), 6, "test"));
+        let io = asks(&mut h);
+        let Io::Get { id: v6, .. } = io[0] else { panic!("{io:?}") };
+        assert_eq!(answered(&mut h, &v6, Some(b"not a state of X at all, padded past the minimum size of a copy")), Some(Vec::new()), "a forged copy is a miss");
+        assert_eq!(wanted(&h), 1, "asked again on its backoff");
+        NO_VERSIONED.with(|f| f.set(true));
+        let mut h2 = host();
+        let asked = want(&mut h2, &x, &f5.o.params, Some(2), 5, "test");
+        NO_VERSIONED.with(|f| f.set(false));
+        assert!(!asked, "negative control: c32cb9e's node reads no copy");
+    }
+}

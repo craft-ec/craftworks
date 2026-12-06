@@ -79,7 +79,10 @@ pub(crate) fn signed_with<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::O
             sign(h, member, &o.params, seq, &hash)?
         }
     };
-    Ok(match o.commit(sig).ok_or("the tail would not take its own step")? {
+    let send = o.commit(sig).ok_or("the tail would not take its own step")?;
+    // (VERSIONED COPIES — `versioned::wrote`: this step's copy goes out with it, its state kept as this node's own.)
+    crate::versioned::wrote(h, o);
+    Ok(match send {
         data::Send::Put(state) => Io::Put { code: Code::Tail, params: o.params.clone(), state },
         data::Send::Update(delta) => Io::Update { id: o.id_bytes(), delta },
     })

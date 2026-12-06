@@ -338,6 +338,44 @@ export async function start(ctx) {
     return oneGets.get(idHex);
   }
 
+  // VERSIONED COPIES — THE READ RULE, the page's one door (FOUNDATION §2 "VERSIONED COPIES"; `data::behind` in the core,
+  // the node's `versioned::want` the same rule): tail `idHex` held here below a step `named` some record names — its
+  // COPY V(id, named) read (a plain GET: never held, so the network answers, never this node's stale copy) and, got,
+  // taken into the tail here and UPDATEd on this page's node (merged there by the tail's contract, its subscribers told:
+  // its delegate too). Not there: asked again on the one backoff (5 s doubling), `TRIES` times, then said and let go —
+  // freenet's own heal (its summary heartbeat) is then what is left. Evidence-driven only: nothing behind, nothing asked.
+  const wantedCopies = new Map(); // tail id hex → { named, n, timer }
+  const COPY_TRIES = 4;
+  function versioned(idHex, named, why) {
+    const w = wantedCopies.get(idHex);
+    if (w && w.named >= named) return;
+    const copy = core.versioned_wanted(bytes(idHex), named);
+    if (!copy) return;
+    const e = { named, n: 0, timer: null };
+    wantedCopies.set(idHex, e);
+    ctx.log("read", { what: `${idHex.slice(0, 8)}: held below seq ${named} ${why} — its copy ${copy.slice(0, 8)} read` });
+    const attempt = async () => {
+      if (wantedCopies.get(idHex) !== e) return;
+      const a = await get(copy, `the copy of ${idHex.slice(0, 8)} at seq ${named}`);
+      const frames = a.kind === "got" ? core.versioned_take(bytes(idHex), copy, named) : null;
+      if (frames) {
+        wantedCopies.delete(idHex);
+        ctx.log("read", { what: `${idHex.slice(0, 8)} seq ${named}: read from its copy — its node's copy updated` });
+        dataChanged();
+        await ctx.optional("node: a copy's update", ask(Array.from(frames), x => x.kind === "updated" || x.kind === "refused", `the copy of ${idHex.slice(0, 8)} into its node`), () => null);
+        return;
+      }
+      e.n += 1;
+      if (e.n >= COPY_TRIES) {
+        wantedCopies.delete(idHex);
+        ctx.log("read", { what: `${idHex.slice(0, 8)} seq ${named}: its copy not there after ${e.n} asks — left to freenet's own heal` });
+        return;
+      }
+      e.timer = setTimeout(() => ctx.background("node: a copy asked again", attempt()), AGAIN(e.n - 1));
+    };
+    ctx.background("node: a copy read", attempt());
+  }
+
   async function read(id, what, { absent = false, ms = 30000 } = {}) {
     const hexId = hex(id);
     const said = await contract(hexId, what, { frames: () => core.frames_follow(id)[1], match: s => (s.kind === "got" || s.kind === "get-failed") && s.id === hexId, ms });
@@ -349,5 +387,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, read, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, read, versioned, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits };
 }

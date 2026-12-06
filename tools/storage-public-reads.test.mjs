@@ -30,6 +30,7 @@ const core = proxied({
   tail_open: (_code, owner, label) => (opens.push([owner, label]), `t-${owner}-${label}`),
   tail_view: id => JSON.stringify({ kind: "get-failed", id }),
   tail_raw: () => [],
+  tail_seq: () => 0,
   tail_root_log: () => [],
 });
 // THE WRITERS BAG: who has a catalog here, and (`pub`) the public tables each named in the open list.
@@ -80,7 +81,7 @@ const ctx = {
     if (name === "space") return { tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (_sp, n) => n, shared: s => !!s?.id, account: Object.assign(async () => null, { strict: async () => null }) };
     if (name === "directory") return { devices: Object.assign(async () => [], { strict: async () => [] }), onDevices: () => {}, rows: () => [] };
     if (name === "blocks") return { fetch: async () => {} };
-    if (name === "feed-glue") return { default: async () => {}, merge_feeds: () => [] };
+    if (name === "feed-glue") return { default: async () => {}, named_behind_feeds: () => [], merge_feeds: () => [] };
     if (name === "lifecycle") return { on: () => {}, transition: () => {} };
     return anything;
   },

@@ -78,6 +78,49 @@ struct Node {
     /// What the network has this node SUBSCRIBED to (a GET asking it, answered): freenet notifies a change of each —
     /// whatever the door holds of it (a late answer to an ask the door let go is subscribed too).
     subs: BTreeSet<[u8; 32]>,
+    /// PUSHES LOST (the fault "a push to a subscriber is dropped", G2c 3c/3d.6): each contract's state whose push never
+    /// reached this node — its freenet's copy stays `told` (what it last was told), and a GET of it is answered FROM THAT
+    /// COPY (freenet 0.2.146 `client_events.rs:180-187`: a held contract is answered locally), never again pushed; only a
+    /// later change, or this node's own write of it, moves its copy.
+    lost: HashMap<[u8; 32], Vec<u8>>,
+}
+
+/// THE NETWORK's FAULTS of G2c 3c/3d.6, on in a run's steps (never while settling — no new fault then; the losses stay):
+/// a push to a subscriber DROPPED 1 in `DROP_IN`; an INBOX put not seen by its owner's node for `INBOX_LATE_S` s. Drawn
+/// per (seed, node, contract, state) — the same in every replay of a seed.
+#[derive(Clone, Default)]
+struct NetFaults {
+    on: bool,
+    seed: u64,
+    /// When each contract last changed (the world's clock).
+    changed_at: HashMap<[u8; 32], u64>,
+    dropped: usize,
+    /// FREENET's OWN HEAL (its summary heartbeat, ≥ 300 s): a push lost delivered after all — off through the run and
+    /// the first rest (what I-v judges: the nodes alone, from what they hold), on for the second rest.
+    heartbeat: bool,
+}
+const DROP_IN: u64 = 10;
+const INBOX_LATE_S: u64 = 300;
+fn push_dropped(w: &World, n: usize, id: &[u8; 32], st: &[u8]) -> bool {
+    if !w.nf.on || std::env::var("SIM_NO_PUSH_DROP").is_ok() {
+        return false;
+    }
+    let mut hh = blake3::Hasher::new();
+    hh.update(&w.nf.seed.to_le_bytes()).update(&[n as u8]).update(id).update(st);
+    u64::from_le_bytes(hh.finalize().as_bytes()[..8].try_into().expect("8")) % DROP_IN == 0
+}
+/// An INBOX's change not seen by its owner's node yet (`INBOX_LATE_S`).
+fn inbox_late(w: &World, n: usize, id: &[u8; 32]) -> bool {
+    std::env::var("SIM_NO_INBOX_LATE").is_err() && identity::upkeep_inbox(&w.nodes[n].h) == Some(*id) && w.nf.changed_at.get(id).is_some_and(|at| w.clock < at + INBOX_LATE_S)
+}
+/// WHAT NODE n's FREENET ANSWERS A GET OF `id` WITH: its own copy where it holds one stale (a push lost, an inbox put not
+/// seen yet) — else the network's.
+fn node_copy(w: &World, n: usize, id: &[u8; 32]) -> Option<Vec<u8>> {
+    let node = &w.nodes[n];
+    if node.lost.contains_key(id) || inbox_late(w, n, id) {
+        return node.told.get(id).cloned();
+    }
+    w.net.st.get(id).cloned()
 }
 
 /// THE WORLD a run starts from (cloned per seed): the network, the nodes, the acts written so far, which pages are open.
@@ -102,6 +145,7 @@ struct World {
     writers_in: BTreeSet<usize>,
     /// Nodes NOT RUNNING now (their device off): never woken, notified or answered; their pages closed.
     down: BTreeSet<usize>,
+    nf: NetFaults,
 }
 
 /// The people: A (the space's owner), B, C, D.
@@ -203,9 +247,9 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
             k.put(&format!("fill{f:02}"), "not an operation");
         }
         net.seed_tail(&k.o);
-        nodes.push(Node { h, member, key, outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() });
+        nodes.push(Node { h, member, key, outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new(), lost: HashMap::new() });
     }
-    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default() };
     write_acts(&mut w);
     for i in std::iter::once(0).chain(writers.iter().copied()) {
         writer(&mut w, people, i);
@@ -446,7 +490,7 @@ fn act(w: &mut World, people: &People, rng: &mut Rng, faults: bool) {
 /// `NoReread` was caught nowhere.)
 fn page_follows(w: &mut World, n: usize, rng: &mut Rng) {
     let held: Vec<[u8; 32]> = w.nodes[n].h.get_secret(identity::UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let said: Vec<([u8; 32], Option<Vec<u8>>)> = held.iter().filter_map(|id| w.net.st.get(id).filter(|st| crate::door::held(&w.nodes[n].h, id).as_ref() != Some(*st)).map(|st| (*id, Some(st.clone())))).filter(|_| rng.below(2) == 0).collect();
+    let said: Vec<([u8; 32], Option<Vec<u8>>)> = held.iter().filter_map(|id| node_copy(w, n, id).filter(|st| crate::door::held(&w.nodes[n].h, id).as_ref() != Some(st)).map(|st| (*id, Some(st)))).filter(|_| rng.below(2) == 0).collect();
     if said.is_empty() {
         return;
     }
@@ -470,7 +514,7 @@ fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
         if wanted.is_empty() {
             break;
         }
-        let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
+        let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, node_copy(w, n, id))).collect();
         let node = &mut w.nodes[n];
         for (id, st) in &said {
             if let Some(st) = st {
@@ -508,9 +552,23 @@ fn notify(w: &mut World, n: usize) {
     // union model; `SIM_NOTIFY_HELD_ONLY=1` with it: held only.)
     let held_only = std::env::var("SIM_NOTIFY_HELD_ONLY").is_ok();
     let subscribed_only = !std::env::var("SIM_NOTIFY_UNION").is_ok();
-    let changed: Vec<([u8; 32], Vec<u8>)> = w.net.st.iter().filter(|(id, st)| (if subscribed_only { w.nodes[n].subs.contains(*id) } else { w.nodes[n].subs.contains(*id) && !held_only || crate::door::held(&w.nodes[n].h, id).is_some() }) && w.nodes[n].told.get(*id) != Some(*st)).map(|(id, st)| (*id, st.clone())).collect();
+    let changed: Vec<([u8; 32], Vec<u8>)> = w.net.st.iter().filter(|(id, st)| (if subscribed_only { w.nodes[n].subs.contains(*id) } else { w.nodes[n].subs.contains(*id) && !held_only || crate::door::held(&w.nodes[n].h, id).is_some() }) && w.nodes[n].told.get(*id) != Some(*st) && (w.nf.heartbeat || w.nodes[n].lost.get(*id) != Some(*st))).map(|(id, st)| (*id, st.clone())).collect();
     for (id, st) in changed {
+        // (THE FAULTS: an inbox put not seen yet — pushed later; a push DROPPED — lost for good, its copy stale.)
+        if inbox_late(w, n, &id) {
+            continue;
+        }
+        if push_dropped(w, n, &id, &st) {
+            w.nf.dropped += 1;
+            if TRACING.with(|t| t.get()) {
+                let seq = w.net.params.get(&id).and_then(|p| crate::versioned::seq_of(p, &st));
+                eprintln!("PUSH LOST to {} at w{}: {} seq {seq:?}", letter(n), identity::upkeep_wakeups(&w.nodes[n].h), hex(&id[..4]));
+            }
+            w.nodes[n].lost.insert(id, st);
+            continue;
+        }
         let node = &mut w.nodes[n];
+        node.lost.remove(&id);
         node.told.insert(id, st.clone());
         if TRACING.with(|t| t.get()) {
             eprintln!("notified {} at w{}: {}", (b'A' + n as u8) as char, identity::upkeep_wakeups(&node.h), hex(&id[..4]));
@@ -527,15 +585,37 @@ fn deliver(w: &mut World, n: usize, io: Io, stale: bool, rng: &mut Rng) {
             let st = if hist.len() > 1 { Some(hist[rng.below(hist.len() - 1)].clone()) } else { w.net.st.get(id).cloned() };
             Reply::Got { id: *id, state: st }
         }
+        // (A node's freenet answers what it holds — stale where a push was lost: `node_copy`.)
+        Io::Get { id, .. } if w.nodes[n].lost.contains_key(id) || inbox_late(w, n, id) => Reply::Got { id: *id, state: node_copy(w, n, id) },
         _ => {
             let before: Vec<[u8; 32]> = all_ops(w, &w.net.st).iter().map(|(_, o)| hash_of(o)).collect();
+            let st0 = w.net.st.clone();
             let r = w.net.answer(&io);
+            for (id, st) in &w.net.st {
+                if st0.get(id) != Some(st) {
+                    w.nf.changed_at.insert(*id, w.clock);
+                }
+            }
+            // (THIS node's own write moves its own copy: what it sent, merged there.)
+            let wrote = match &io {
+                Io::Update { id, .. } => Some(*id),
+                Io::Put { .. } => match &r { crate::upkeep::Reply::Put { id, .. } => Some(*id), _ => None },
+                _ => None,
+            };
+            if let Some(id) = wrote {
+                if let Some(st) = w.net.st.get(&id).cloned() {
+                    w.nodes[n].lost.remove(&id);
+                    w.nodes[n].told.insert(id, st);
+                }
+            }
             if TRACING.with(|t| t.get()) && !matches!(io, Io::Get { .. }) {
                 let after: Vec<[u8; 32]> = all_ops(w, &w.net.st).iter().map(|(_, o)| hash_of(o)).collect();
                 let gone: Vec<String> = before.iter().filter(|h| !after.contains(h)).map(|h| hex(&h[..4])).collect();
                 let new: Vec<String> = after.iter().filter(|h| !before.contains(h)).map(|h| hex(&h[..4])).collect();
                 if !gone.is_empty() || !new.is_empty() {
                     eprintln!("write by {} at w{}: {:?} new {new:?} GONE {gone:?}", (b'A' + n as u8) as char, identity::upkeep_wakeups(&w.nodes[n].h), r);
+                } else if std::env::var("SIM_TRACE_WRITES").is_ok() {
+                    eprintln!("wrote by {} at w{}: {:?}", (b'A' + n as u8) as char, identity::upkeep_wakeups(&w.nodes[n].h), r);
                 }
             }
             r
@@ -574,6 +654,15 @@ fn emit(outbox: &mut Vec<Io>, out: Vec<Io>) {
         return outbox.extend(out);
     }
     let mut sent = BTreeSet::new();
+    if TRACING.with(|t| t.get()) && std::env::var("SIM_TRACE_WRITES").is_ok() {
+        for x in &out {
+            match x {
+                Io::Put { code, params, .. } => eprintln!("  emit PUT {code:?} {}", hex(&params[..4.min(params.len())])),
+                Io::Update { id, delta } => eprintln!("  emit UPDATE {} {}B", hex(&id[..4]), delta.len()),
+                Io::Get { .. } => {}
+            }
+        }
+    }
     for x in out {
         match x {
             Io::Update { id, delta } if !sent.insert(id) => outbox.push(Io::Update { id, delta: [crate::testnet::DROPPED, &delta[..]].concat() }),
@@ -685,6 +774,59 @@ fn one_key_change(w: &World, removals: &[[u8; 32]], done: bool) -> Option<String
     None
 }
 /// I-b at quiescence.
+/// I-v EVERY VERSION A RECORD NAMES IS HELD (G2c 3c/3d.6, VERSIONED COPIES), at rest — within the settle's passes, no
+/// heartbeat: no node's copy of a tail it reads stands below a step a record it holds names — its own identity's signed
+/// step (its own write), a state it read before (`picture` seen) — and no versioned copy it wants is left unread.
+fn versions_held(w: &World, people: &People) -> Option<String> {
+    let listed = roster(w, people);
+    for (i, node) in w.nodes.iter().enumerate() {
+        if w.down.contains(&i) {
+            continue;
+        }
+        // (ITS OWN PICTURE NAMES A STEP IT LACKS — an operation waiting on a predecessor no feed read there holds, or its
+        // listed account not placed / not listed — while a tail it reads stands behind the network: that step was there
+        // to read.)
+        let last = identity::upkeep_decided(&node.h, &node.member).into_iter().filter(|d| d.space == SPACE).max_by_key(|d| d.seq);
+        let named = last.as_ref().is_some_and(|d| {
+            d.step == craftworks_rules::steps::KEYS_NOT_PLACED && listed.contains(&people.did(i))
+                || d.step == craftworks_rules::steps::NOT_LISTED && listed.contains(&people.did(i))
+                || d.why.contains(" waiting") && !d.why.contains(" 0 waiting")
+        });
+        if named {
+            let behind: Vec<String> = crate::upkeep::inputs_of(&node.h, &node.member, &SPACE)
+                .iter()
+                .filter_map(|id| {
+                    let p = w.net.params.get(id)?;
+                    let have = crate::door::held(&node.h, id).and_then(|st| crate::versioned::seq_of(p, &st)).unwrap_or(0);
+                    let net = w.net.st.get(id).and_then(|st| crate::versioned::seq_of(p, st)).unwrap_or(0);
+                    (net > have).then(|| format!("{} at {have} (network {net})", hex(&id[..4])))
+                })
+                .collect();
+            if !behind.is_empty() {
+                return Some(format!("{}'s node said \"{}\" holding {}; {} push(es) lost this run", letter(i), last.map(|d| d.why.chars().take(100).collect::<String>()).unwrap_or_default(), behind.join(", "), w.nf.dropped));
+            }
+        }
+        for (id, params) in &w.net.params {
+            let Some(held) = crate::door::held(&node.h, id) else { continue };
+            let Some(have) = crate::versioned::seq_of(params, &held) else { continue };
+            // (A STATE IT READ BEFORE — `picture` seen: its record that the step exists.)
+            let seen = crate::picture::seen_seq(&node.h, &node.member, id);
+            if seen > have {
+                return Some(format!("{}'s node holds {} at seq {have}, behind seq {seen} it read before; {} push(es) lost this run", letter(i), hex(&id[..4]), w.nf.dropped));
+            }
+            if let Some(signed) = identity::signed_seq(&node.h, params).filter(|s| *s > have) {
+                // (A step signed whose write never landed is no version anyone holds: only one the network holds counts.)
+                let net = w.net.st.get(id).and_then(|st| crate::versioned::seq_of(params, st)).unwrap_or(0);
+                if net >= signed {
+                    return Some(format!("{}'s node holds {} at seq {have}, its identity signed seq {signed} (the network at {net}); {} push(es) lost this run", letter(i), hex(&id[..4]), w.nf.dropped));
+                }
+            }
+        }
+        // (A copy still wanted at rest is judged by what it names — the checks above — never by the want itself: one asked
+        // speculatively, `versioned::next`, may be for a step nobody made, let go on its backoff.)
+    }
+    None
+}
 fn holds_its_keys(w: &World, people: &People) -> Option<String> {
     let ops: Vec<Vec<u8>> = all_ops(w, &w.net.st).into_iter().map(|(_, o)| o).collect();
     let check = truth(w, people);
@@ -926,6 +1068,7 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         w.old_build = (0..4).map(|_| rng.chance(50)).collect();
         let mut count = Count::default();
         TRACING.with(|t| t.set(std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{}:{seed}", s.name))));
+        w.nf = NetFaults { on: true, seed, ..NetFaults::default() };
         for step in 0..STEPS {
             count.steps = step;
             for (at, a) in &s.script {
@@ -946,8 +1089,18 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
                 count.once("I-n", format!("step {}: I-n — {v}", count.steps));
             }
         }
-        // (Pages closed: the nodes alone bring it to rest — the nodes down left down.)
+        // (Pages closed: the nodes alone bring it to rest — the nodes down left down. No new fault; the pushes lost stay
+        // lost, an inbox put not seen yet seen after its time — NO HEARTBEAT: I-v, every version a record names held by
+        // what the nodes do alone. Then freenet's own heal on, and the rest every other invariant judges.)
         w.pages_open = vec![false; 4];
+        w.nf.on = false;
+        w.nf.heartbeat = false;
+        settle(&mut w, people, &mut count, &removals);
+        count.checks += 1;
+        if let Some(v) = versions_held(&w, people) {
+            count.violations.push(format!("rest before freenet's heal: I-v — {v}"));
+        }
+        w.nf.heartbeat = std::env::var("SIM_NO_HEARTBEAT").is_err();
         settle(&mut w, people, &mut count, &removals);
         count.checks += 1;
         if let Some(v) = one_key_change(&w, &removals, true) {
@@ -1027,13 +1180,13 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
 fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
     let mut base = crate::account_tests::world(true);
     fresh_card(&mut base);
-    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() };
+    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new(), lost: HashMap::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default() };
     // (B added before the run: settled.)
     let mut c0 = Count::default();
     account_settle(&mut w, &base, &mut c0);
@@ -1168,13 +1321,13 @@ fn page_cleans(w: &World, base: &crate::account_tests::World, seq: u32, stir: [u
 fn run_account_seed(seeds: u64) -> (u64, usize, usize, Vec<String>) {
     let mut base = crate::account_tests::world(true);
     fresh_card(&mut base);
-    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() };
+    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new(), lost: HashMap::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default() };
     let mut c0 = Count::default();
     account_settle(&mut w, &base, &mut c0);
     let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
@@ -1411,13 +1564,13 @@ fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<Str
         base.h.set_secret(identity::UPKEEP_WAKEUPS, &(30 + crate::door::ACTIVE + 1).to_le_bytes());
         assert!(!crate::door::follows(&base.h, &base.member), "not followed yet");
     }
-    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new() };
+    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new(), lost: HashMap::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default() };
     // (The home page's grant of the account's channel: what its `Sign` of a step needs.)
     assert!(matches!(identity::serve(&mut w.nodes[0].h, Request::Grant { tables: vec![identity::CHANNEL.into()] }, [9; 32]), identity::Answer::Granted { .. }));
     let mut c0 = Count::default();
@@ -1812,6 +1965,8 @@ enum Control {
     NoOwnMember,
     /// G2c 3c/3d.5: a node's run sends every UPDATE it makes, two of one contract included (`door::NO_SPACING` — 9d8cf1e).
     NoSpacing,
+    /// G2c 3c/3d.6: no versioned copy written or read, no own copy kept (`versioned::NO_VERSIONED` — c32cb9e).
+    NoVersioned,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -1836,6 +1991,7 @@ fn set_control(c: Control) {
     crate::decide::NO_HOLD.with(|f| f.set(c == Control::NoHold));
     crate::account_round::NO_OWN_MEMBER.with(|f| f.set(c == Control::NoOwnMember));
     crate::door::NO_SPACING.with(|f| f.set(c == Control::NoSpacing));
+    crate::versioned::NO_VERSIONED.with(|f| f.set(c == Control::NoVersioned));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -2043,6 +2199,18 @@ fn sim_negative_control_of_phase_3c_3d_5_is_caught() {
         eprintln!("sim control NoSpacing on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
     }
     assert!(ran.iter().any(|r| r.4.iter().any(|v| v.contains("I-p"))), "9d8cf1e's door must be caught by I-p");
+}
+
+/// G2c 3c/3d.6: c32cb9e's node (no versioned copy, no own copy: `NoVersioned`) under the network's lost pushes and late
+/// inbox — caught (each scenario's first seed printed). `SIM_VERSIONED_SCENARIO`: one scenario (default: every one).
+#[test]
+fn sim_negative_control_of_phase_3c_3d_6_is_caught() {
+    let only = std::env::var("SIM_VERSIONED_SCENARIO").ok();
+    let ran = run_all(Control::NoVersioned, only.as_deref());
+    for (name, n, _, _, v, _) in &ran {
+        eprintln!("sim control NoVersioned on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+    }
+    assert!(ran.iter().any(|r| !r.4.is_empty()), "c32cb9e's node must be caught under lost pushes");
 }
 
 #[test]

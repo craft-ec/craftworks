@@ -464,7 +464,9 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     if !carried.is_empty() {
         put_list::<H, ([u8; 32], bool)>(h, CARRY, &[]);
     }
-    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(io).collect();
+    // (VERSIONED COPIES — `versioned::asks`: the copies of the steps this call signed, and the copies wanted now — go out
+    // with it.)
+    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(crate::versioned::asks(h)).chain(io).collect();
     let mut out = Vec::new();
     for _ in 0..PUMPS {
         let (net, here) = issue(h, io);
@@ -709,6 +711,10 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
 /// the door's ask (taken as it is).
 pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
     let Some(e) = entry(h, id) else { return false };
+    // (NEVER LESS THAN THIS NODE WROTE — `versioned::own_over`: an answer below its own step, or NOT THERE for a contract
+    // it made, merged with the state it wrote.)
+    let merged = crate::versioned::own_over(h, id, state);
+    let state = merged.as_deref();
     let w = identity::upkeep_wakeups(h);
     // (AN ANSWER WRITES ONLY ITSELF — its copy and its entry, FOUNDATION §3 R7: the asks list and the held blocks are
     // kept when the answers are TAKEN (`take_answered`), once a batch — 11-03, a GET answer's run wrote ~10 keys, 85–225 ms,
@@ -826,9 +832,27 @@ pub fn subscribed<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
 /// A CHANGE pushed: its new state held (a contract the door follows) — the rounds that read it wake on it.
 pub fn notified<H: Host>(h: &mut H, id: &[u8; 32], state: &[u8]) {
     if let Some(e) = entry(h, id) {
-        h.set_secret(&key(H, id), state);
+        let merged = crate::versioned::own_over(h, id, Some(state)).unwrap_or_else(|| state.to_vec());
+        h.set_secret(&key(H, id), &merged);
         put_entry(h, id, Some(Entry { s: S::Held, follows: true, subscribed: true, misses: 0, ..e }));
     }
+}
+
+/// A VERSIONED COPY GOT (`versioned::answered`): the door's HELD copy of tail `id` (`params`) moved to it — only past
+/// what it holds, never back. A copy not held here (let go, never asked) is left as it is: the UPDATE of X the copy went
+/// out with merges it into this node's own X first, which the next read is answered from — the door's states and
+/// subscriptions are never made here (sim device-joins seed 52: an entry made held, unsubscribed, here kept a page's
+/// key change waiting on the page's word).
+pub fn merge_copy<H: Host>(h: &mut H, id: &[u8; 32], params: &[u8], state: &[u8]) {
+    let Some(e) = entry(h, id).filter(|e| e.s == S::Held) else { return };
+    // (Taken only past what is held — a verified state, by its seq: `data::tail_state_seq`.)
+    let Some(got) = craftworks_data::tail_state_seq(params, state) else { return };
+    let held = h.get_secret(&key(H, id)).and_then(|s| craftworks_data::tail_state_seq(params, &s));
+    if held.is_some_and(|s| s >= got) {
+        return;
+    }
+    h.set_secret(&key(H, id), state);
+    put_entry(h, id, Some(Entry { misses: 0, ..e }));
 }
 
 /// A WAKE-UP: a new budget — the WANTED reads (and the first reads a page gone left) handed back to be asked by the

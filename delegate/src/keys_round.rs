@@ -191,6 +191,12 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     } else if merged.fresh > 0 || !saved {
         keep_tree(h, &r.member, &r.space, &g);
     }
+    // (AN OPERATION WAITING — on a predecessor no feed read here holds, or an act this read lacks: EVIDENCE that a feed
+    // read here stands behind a step its writer made — VERSIONED COPIES, `versioned::next`: each feed's next step read
+    // from its copy.)
+    if merged.waiting > 0 {
+        crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "an operation waits on what no feed read here holds", false);
+    }
     // (Each add waiting on a card: that account's card read next round — by the act the add names.)
     let card_now: Vec<String> = merged.waiting_cards.iter().filter_map(|a| list.acts.get(a)).filter(|(inn, _)| *inn).map(|(_, d)| d.clone()).collect();
     set_first(h, &r.member, &r.space, &card_now);
@@ -227,6 +233,9 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
         listed_once(h, &r.member, &r.space);
     }
     if !was_listed(h, &r.member, &r.space) && crate::decide::not_listed(&pic, proof, acts_name(&r, &me_did)) {
+        // (A SPACE ITS MANDATE NAMES, read whole without it: evidence an act listing it was not read here — each feed's
+        // next step read from its copy, `versioned::next`.)
+        crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "a space its mandate names lists it not", true);
         followed(h, &r.member, &r.space, craftworks_rules::steps::NOT_LISTED, &format!("{}: this account is not on the space's list, read whole ({} listed): not this person's space", m.name, gov.roster.len()));
         return next_space(h, c, r);
     }
@@ -269,6 +278,8 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     }
     // 4. RECONCILE (the picture whole: its proof).
     if !g.placed() {
+        // (NOT PLACED on a whole picture of a space its mandate names: evidence a step adding it was not read here.)
+        crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "this account is not placed in a space its mandate names", true);
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_NOT_PLACED, &format!("{}: this account is not in the tree yet ({} waiting: {}; {refused} refused: {}; {} card(s) name a member, {} operation row(s){})", m.name, waiting, merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / "), why.join(" / "), members.len(), r.reading.rows("pub-keyops").len(), if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) }));
         return next_space(h, c, r);
     }

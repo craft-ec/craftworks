@@ -852,6 +852,15 @@ impl Open {
 
     /// The signature for the prepared step. Returns what to send: `Put(state)` if the network has no tail yet, else
     /// `Update(delta)`.
+    /// This tail's VERSIONED COPY at its head (`versioned_address`, FOUNDATION "VERSIONED COPIES"): `(V's params, the
+    /// whole state)` — what every write of it also puts (page `core`, node `write::signed_with`: one rule). None before
+    /// a first step, or a state outside the copy's bounds.
+    pub fn versioned(&self) -> Option<([u8; 32], Vec<u8>)> {
+        let seq = self.seq();
+        let state = self.state();
+        (seq > 0 && versioned_fits(&state)).then(|| (versioned_address(&self.id_bytes(), &tail_version(seq)), state))
+    }
+
     pub fn commit(&mut self, sig: [u8; 64]) -> Option<Send> {
         let u = self.pending.take()?;
         let signed = Signed { terminal: false, seq: u.seq, value_hash: u.body.hash(), bitmap: 0, sigs: vec![sig] };
@@ -1116,6 +1125,51 @@ pub enum Send {
     Update(Vec<u8>),
 }
 
+/// VERSIONED COPIES (FOUNDATION §2 "VERSIONED COPIES", G2c 3c/3d.6). freenet 0.2.146 answers every GET of a contract a
+/// node HOLDS from that copy (`client_events.rs:180-187`, `1142-1171`; no GET option forces a network read), and a push
+/// it missed heals only by the summary heartbeat (≥ 300 s, 64 contracts a round — `node.rs:1872`, `3383`); a GET of a
+/// contract the node has NEVER held goes to the network. So every write of a followed tail ALSO puts its new whole state
+/// as an IMMUTABLE contract `V(X, version)` — the Sealed contract's code (first valid state stays; reused, no new code):
+/// params `versioned_address(X, version)`, state X's state at that version. Self-verifying: a reader takes it only as an
+/// UPDATE of X, which X's own contract validates (signature, chain) — a forged V is refused there and is only a miss. A
+/// reader holding X below a version some record names reads V (never held: the network answers) and UPDATEs its own
+/// node's X with it (merged by X's contract, its subscribers told — `executor_impl.rs:2376-2414`).
+///   Version per type: a TAIL — its `seq` (8 bytes, little-endian); a BAG — the item's hash (`bag_contract::hash`).
+///   Retention: a reader needs only the version named, and any later one serves it too — old V are never read again;
+///   unsubscribed, a node evicts them first (by count, least recently used).
+pub const VERSIONED_DOMAIN: &str = "craftworks 2026-12-06 versioned copy";
+/// The Sealed contract's bounds (`contracts-src/sealed`: `STATE_MIN`, `STATE_MAX`): a state outside them has no copy.
+pub const VERSIONED_MIN: usize = 1 + 1 + 24 + 16;
+pub const VERSIONED_MAX: usize = 256 * 1024 + 1024;
+/// V's PARAMS (its Sealed address) for contract `x` at `version`.
+pub fn versioned_address(x: &[u8; 32], version: &[u8]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new_derive_key(VERSIONED_DOMAIN);
+    h.update(x);
+    h.update(version);
+    *h.finalize().as_bytes()
+}
+/// The seq of a VERIFIED tail state under `params` (none: not one — a forged copy, another contract's state).
+pub fn tail_state_seq(params: &[u8], state: &[u8]) -> Option<u64> {
+    Writer::resume(params, state).map(|w| w.seq())
+}
+/// A tail's version: its seq.
+pub fn tail_version(seq: u64) -> [u8; 8] {
+    seq.to_le_bytes()
+}
+/// Whether a state can be held as a versioned copy (the Sealed contract's bounds).
+pub fn versioned_fits(state: &[u8]) -> bool {
+    (VERSIONED_MIN..=VERSIONED_MAX).contains(&state.len())
+}
+/// THE READ RULE — ONE, page and node: a reader holding X at `held` (none: not held, or held empty) with EVIDENCE of
+/// `named` (a record it holds naming that version) reads `V(X, named)` — `Some(its address)` — and nothing otherwise
+/// (zero cost when nothing is behind).
+pub fn behind(x: &[u8; 32], held: Option<u64>, named: u64) -> Option<[u8; 32]> {
+    (named > held.unwrap_or(0)).then(|| versioned_address(x, &tail_version(named)))
+}
+/// How many times a reader asks one V before it says so and stops (`VERSIONED_TRIES`): a V not there is a write whose
+/// copy never landed (or a forged one taken first) — the reader then waits on freenet's own heal, named.
+pub const VERSIONED_TRIES: u32 = 4;
+
 /// ONE SENDER, ONE UPDATE OF A CONTRACT PER `UPDATE_GAP_MS` (FOUNDATION "A WRITE IS SPACED", G2c 3c/3d.5): freenet 0.2.146
 /// drops a routed UPDATE that reaches a peer within 100 ms of the same sender's previous UPDATE of the same contract
 /// (`node.rs:1763-1772`, `update_rate_limit.rs:429-437`, class `request`) and never repairs it (`node.rs:1876-1881`) —
@@ -1150,6 +1204,20 @@ mod tests {
         }
     }
     /// One catalog place rule, page and node: written and read back; a row that is no place is listed by its name.
+    /// VERSIONED COPIES: one address per (contract, version), never another's; the read rule asks only when a record names
+    /// a version past what is held.
+    #[test]
+    fn a_versioned_copy_is_named_by_its_contract_and_version_and_read_only_when_behind() {
+        let (x, y) = ([1u8; 32], [2u8; 32]);
+        assert_ne!(super::versioned_address(&x, &super::tail_version(3)), super::versioned_address(&x, &super::tail_version(4)));
+        assert_ne!(super::versioned_address(&x, &super::tail_version(3)), super::versioned_address(&y, &super::tail_version(3)));
+        assert_eq!(super::behind(&x, Some(3), 3), None, "held at the version named: nothing read");
+        assert_eq!(super::behind(&x, Some(5), 3), None, "held past it: nothing read");
+        assert_eq!(super::behind(&x, Some(2), 3), Some(super::versioned_address(&x, &super::tail_version(3))));
+        assert_eq!(super::behind(&x, None, 1), Some(super::versioned_address(&x, &super::tail_version(1))), "not held: read");
+        assert_eq!(super::behind(&x, None, 0), None);
+        assert!(!super::versioned_fits(&[0; 10]) && super::versioned_fits(&[0; 100]));
+    }
     #[test]
     fn catalog_places_round_trip() {
         for p in [super::Place::Listed, super::Place::Blinded, super::Place::None] {

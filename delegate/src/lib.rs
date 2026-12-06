@@ -18,6 +18,7 @@ pub mod keeper_round;
 pub mod account_round;
 pub mod codes;
 pub mod door;
+pub mod versioned;
 pub mod history_round;
 pub mod node;
 #[cfg(feature = "spend")]

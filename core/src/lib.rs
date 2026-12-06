@@ -530,6 +530,44 @@ impl Core {
         self.frames_send(id, send)
     }
 
+    /// VERSIONED COPIES (FOUNDATION §2 "VERSIONED COPIES"): the frames of the PUT of tail `id`'s copy at its head — the
+    /// Sealed contract at `data::versioned_address(id, seq)`, its whole state (`data::Open::versioned`, the node's
+    /// `write::signed_with` too: one rule). None before a first step, or past the copy's bounds.
+    pub fn frames_tail_versioned(&mut self, id: &[u8; 32]) -> Result<Option<Vec<Vec<u8>>>, String> {
+        let Some((params, state)) = self.tail(id)?.versioned() else { return Ok(None) };
+        if self.sealed_code.is_empty() {
+            return Err("the Sealed code is not set (set_sealed_code)".into());
+        }
+        let s = self.stream();
+        let c = wire::block::block_contract(&self.sealed_code, &params);
+        wire::frame_put(c, freenet_stdlib::prelude::WrappedState::new(state), s).map(Some)
+    }
+    /// THE READ RULE, the page's half (`data::behind`, the node's `versioned::want` too): tail `id` as held here, a record
+    /// naming its step `named` — the contract id of V(id, named) to read (plainly: never held, the network answers), or
+    /// none (held at it or past it; the Sealed code not set).
+    pub fn versioned_wanted(&self, id: &[u8; 32], named: u64) -> Option<[u8; 32]> {
+        if self.sealed_code.is_empty() {
+            return None;
+        }
+        let held = self.tails.get(id).map(|o| o.seq());
+        let addr = data::behind(id, held, named)?;
+        let c = wire::block::block_contract(&self.sealed_code, &addr);
+        c.key().id().as_bytes().try_into().ok()
+    }
+    /// A COPY READ (`versioned_wanted`'s answer): taken into tail `id` here when it verifies as its state at `named` or
+    /// past it — and the frames of an UPDATE of `id` on this page's node with it (merged there by its contract, its
+    /// subscribers told: the node's delegate too). None: not such a state (a forged copy is a miss).
+    pub fn frames_versioned_take(&mut self, id: &[u8; 32], state: &[u8], named: u64) -> Result<Option<Vec<Vec<u8>>>, String> {
+        let s = self.stream();
+        let o = self.tail(id)?;
+        if data::tail_state_seq(&o.params, state).is_none_or(|q| q < named) {
+            return Ok(None);
+        }
+        o.absorb(state);
+        let key = wire::puts::contract(&o.code, &o.params, &[]).1.key();
+        wire::frame_update_delta(key, state.to_vec(), s).map(Some)
+    }
+
     /// Frames of a GET of an open tail, subscribing (so other devices' writes arrive as they land).
     pub fn frames_tail_get(&mut self, id: &[u8; 32]) -> Result<Vec<Vec<u8>>, String> {
         let s = self.stream();
@@ -2427,6 +2465,32 @@ mod js {
         pub fn tail_send_held(&mut self, id: &[u8], now_ms: f64) -> Result<js_sys::Array, JsValue> {
             let f = self.0.send_held(&b32(id)?, now_ms as u64).map_err(err)?;
             Ok([JsValue::from("update"), JsValue::from(frames(f))].into_iter().collect())
+        }
+
+        /// VERSIONED COPIES (`Core::frames_tail_versioned`): the PUT of tail `id`'s copy at its head, or null.
+        pub fn tail_versioned_put(&mut self, id: &[u8]) -> Result<JsValue, JsValue> {
+            Ok(match self.0.frames_tail_versioned(&b32(id)?).map_err(err)? {
+                Some(f) => frames(f).into(),
+                None => JsValue::NULL,
+            })
+        }
+        /// The seq tail `id` is held at here (0: none).
+        pub fn tail_seq(&mut self, id: &[u8]) -> Result<f64, JsValue> {
+            Ok(self.0.tail(&b32(id)?).map(|o| o.seq() as f64).unwrap_or(0.0))
+        }
+        /// THE READ RULE (`Core::versioned_wanted`): the copy to read (hex), or null.
+        pub fn versioned_wanted(&self, id: &[u8], named: f64) -> Result<JsValue, JsValue> {
+            Ok(self.0.versioned_wanted(&b32(id)?, named as u64).map(|v| JsValue::from(hex(&v))).unwrap_or(JsValue::NULL))
+        }
+        /// A COPY READ (`Core::frames_versioned_take`): the UPDATE frames, or null (not a state at `named` or past it).
+        /// Its state taken from what the node sent (`take_got` of the copy's id).
+        pub fn versioned_take(&mut self, id: &[u8], copy_hex: &str, named: f64) -> Result<JsValue, JsValue> {
+            let copy = bytes32("copy", copy_hex).map_err(err)?;
+            let Some(state) = self.0.take_got(&copy) else { return Ok(JsValue::NULL) };
+            Ok(match self.0.frames_versioned_take(&b32(id)?, &state, named as u64).map_err(err)? {
+                Some(f) => frames(f).into(),
+                None => JsValue::NULL,
+            })
         }
 
         /// An open table's view, as JSON text: `{ kind: "tail", tail: { id, seq, rows: [{ key, value }], root,
@@ -5036,6 +5100,45 @@ mod tests {
         assert_eq!(other, Some(1), "a delta never lands past a step its host lacks");
         // CONTROL: past the gap — at once.
         assert!(step(&mut c, "d", 1300).is_ok(), "a step past the gap goes out at once");
+    }
+
+    /// VERSIONED COPIES, the page's half (FOUNDATION §2): a step's copy is put at V(X, seq) with its whole state; a READER
+    /// held at seq 1 with a record naming seq 3 reads V(X, 3) — and takes it (into its tail, and as an UPDATE of X on its
+    /// node); a forged copy is not taken. CONTROLS: held at the step named — nothing read; no Sealed code — nothing.
+    #[test]
+    fn a_step_puts_its_copy_and_a_reader_behind_takes_it() {
+        use ed25519_dalek::{Signer, SigningKey};
+        let code: &[u8] = b"\0asm\x01\0\0\0";
+        let key = SigningKey::from_bytes(&[5; 32]);
+        let member = key.verifying_key().to_bytes();
+        let mut w = Core::new(code);
+        w.set_sealed_code(b"sealed code");
+        let id = w.tail_open(code, &member, "card");
+        w.tail(&id).unwrap().set_table_key([7; 32]);
+        let mut states = Vec::new();
+        for k in ["a", "b", "c"] {
+            let o = w.tail(&id).unwrap();
+            let (seq, h) = o.prepare_row(k.as_bytes(), b"v").unwrap();
+            let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+            let sig = key.sign(&p.signed_message(false, seq, &h)).to_bytes();
+            o.commit(sig).unwrap();
+            assert!(w.frames_tail_versioned(&id).unwrap().is_some(), "each step's copy put");
+            states.push(w.tail(&id).unwrap().state());
+        }
+        // THE READER: held at seq 1.
+        let mut r = Core::new(code);
+        let rid = r.tail_open(code, &member, "card");
+        assert!(r.tail(&rid).unwrap().absorb(&states[0]));
+        assert_eq!(r.versioned_wanted(&rid, 3), None, "control: no Sealed code — nothing read");
+        r.set_sealed_code(b"sealed code");
+        assert_eq!(r.versioned_wanted(&rid, 1), None, "control: held at the step named");
+        let v = r.versioned_wanted(&rid, 3).expect("behind: its copy read");
+        let addr = data::versioned_address(&rid, &data::tail_version(3));
+        assert_eq!(v[..], wire::block::block_contract(b"sealed code", &addr).key().id().as_bytes()[..32], "V(X, 3)");
+        assert!(r.frames_versioned_take(&rid, b"forged bytes, no state of this tail at all", 3).unwrap().is_none(), "a forged copy is a miss");
+        assert_eq!(r.tail(&rid).unwrap().seq(), 1);
+        assert!(r.frames_versioned_take(&rid, &states[2], 3).unwrap().is_some(), "taken: an UPDATE of X");
+        assert_eq!(r.tail(&rid).unwrap().seq(), 3, "and into its tail here");
     }
 
     #[test]

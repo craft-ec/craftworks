@@ -100,6 +100,28 @@ pub fn merge(feeds: &[([u8; 32], &BTreeMap<Vec<u8>, Vec<u8>>)]) -> BTreeMap<Vec<
     out
 }
 
+/// EVIDENCE OF A FEED BEHIND (FOUNDATION §2 "VERSIONED COPIES" — the one rule, page and node): every version names the
+/// one it replaced (`after`: its writer and the seq of THAT writer's feed it was written at). A version in any feed here
+/// naming `(w, s)` while `w`'s feed is held at a seq below `s` says `w`'s feed here is behind — the step at `s` exists.
+/// `feeds`: `(writer, its rows, the seq its feed is held at)`. Each writer behind once, with the highest seq named.
+/// (A writer not among `feeds` is not judged here: whose feeds a table reads is its listing's.)
+pub fn named_behind(feeds: &[([u8; 32], &BTreeMap<Vec<u8>, Vec<u8>>, u64)]) -> Vec<([u8; 32], u64)> {
+    let held: HashMap<[u8; 32], u64> = feeds.iter().map(|(w, _, s)| (*w, *s)).collect();
+    let mut out: BTreeMap<[u8; 32], u64> = BTreeMap::new();
+    for (writer, rows, _) in feeds {
+        for v in rows.values() {
+            let Some(ver) = open(v).filter(|ver| ver.id.0 == *writer) else { continue };
+            if let Some((w, s)) = ver.after {
+                if held.get(&w).is_some_and(|h| *h < s) {
+                    let e = out.entry(w).or_insert(s);
+                    *e = (*e).max(s);
+                }
+            }
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// EVERY VERSION of each row, best first — the order `merge` picks by (the longest chain, then the highest id), so the
 /// first is its current version. For a READER that refuses some (content's: an edit by one who may not edit, a version
 /// claiming another's item): the first version it admits is the row — a refused version never displaces the one it
@@ -125,7 +147,15 @@ fn best_first(vs: Vec<Version>) -> Vec<Version> {
         let mut n = 0;
         let mut seen = std::collections::HashSet::new();
         let mut at = Some(id);
-        while let Some(i) = at.filter(|i| by_id.contains_key(i) && seen.insert(*i)) {
+        while let Some(i) = at {
+            if !by_id.contains_key(&i) {
+                // (A PREDECESSOR NOT STORED counts: it was replaced — `unseen_counts`.)
+                n += u64::from(unseen_counts());
+                break;
+            }
+            if !seen.insert(i) {
+                break;
+            }
             n += 1;
             at = by_id[&i];
         }
@@ -134,6 +164,26 @@ fn best_first(vs: Vec<Version>) -> Vec<Version> {
     let mut ranked: Vec<(u64, Version)> = vs.into_iter().map(|v| (depth(v.id), v)).collect();
     ranked.sort_by(|(da, a), (db, b)| db.cmp(da).then(b.id.cmp(&a.id)));
     ranked.into_iter().map(|(_, v)| v).collect()
+}
+
+/// A PREDECESSOR NOT STORED COUNTS IN ITS CHAIN (G2c 3c/3d.6, live k90-kick-closed r1 on 82a575a, 12-06): a feed keeps ONE
+/// value per key, so a writer that replaces its OWN row drops the version it replaced — and its new version, naming a
+/// predecessor no feed stores any more, counted a chain of 1, tied with another writer's FIRST version of the row (`after`
+/// none) and lost to it by id. C's page made a salt (n 0) in its own feed; A's node re-keyed (n 1, replacing A's n 0 in
+/// A's feed); C read the re-keyed file row (only in A's feed: n 1) beside the salt n 0 — C's key the higher — for good.
+/// A version that names a predecessor replaced something: it counts that one (a chain of at least 2) — whatever it named
+/// is gone from view, never "nothing". Every reader stores the same feeds, so every reader picks the same.
+fn unseen_counts() -> bool {
+    #[cfg(test)]
+    if OLD_DEPTH.with(|f| f.get()) {
+        return false;
+    }
+    true
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL: a predecessor not stored counts nothing (the rule before 3c/3d.6).
+    static OLD_DEPTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The current version of one row: of the heads (versions nothing replaces), the longest chain, then the highest id.
@@ -161,8 +211,10 @@ fn current(vs: &[Version]) -> Option<&Version> {
             chain.push(i);
             at = by_id.get(&i).and_then(|v| v.after).filter(|a| by_id.contains_key(a));
         }
+        // (The oldest version known: 1, and 1 more when it names a predecessor not stored — `unseen_counts`.)
+        let base = chain.last().map_or(0, |o| u64::from(unseen_counts() && by_id.get(o).and_then(|v| v.after).is_some_and(|a| !by_id.contains_key(&a))));
         for (n, c) in chain.iter().rev().enumerate() {
-            depth.insert(*c, n as u64 + 1);
+            depth.insert(*c, base + n as u64 + 1);
         }
         depth[&id]
     };
@@ -269,6 +321,36 @@ mod tests {
         assert_eq!(values(&merge(&[(B, &forged)])), ["k=forged"]);
     }
 
+    /// 3c/3d.6 (live k90-kick-closed r1): A replaced its own salt (its feed stores only the new version, naming the old);
+    /// C, its key HIGHER, wrote a first salt of its own. The merge takes A's: it replaced one. CONTROL: a version naming
+    /// nothing against C's — C wins by id, as before; NEGATIVE CONTROL `OLD_DEPTH` — C's (n 0) wins.
+    #[test]
+    fn a_version_whose_predecessor_is_not_stored_outranks_a_first_version() {
+        let (a, c) = ([0x66; 32], [0xAE; 32]);
+        let fa = feed(&[("salt", envelope((a, 5), Some((a, 2)), Some(b"n1")))]);
+        let fc = feed(&[("salt", envelope((c, 2), None, Some(b"n0")))]);
+        let m = merge(&[(a, &fa), (c, &fc)]);
+        assert_eq!(m[b"salt".as_slice()].value, b"n1");
+        assert_eq!(ranked(&[(a, &fa), (c, &fc)])[b"salt".as_slice()][0].value.as_deref(), Some(b"n1".as_slice()));
+        let fa0 = feed(&[("salt", envelope((a, 5), None, Some(b"n1")))]);
+        assert_eq!(merge(&[(a, &fa0), (c, &fc)])[b"salt".as_slice()].value, b"n0", "control: two first versions, by id");
+        OLD_DEPTH.with(|f| f.set(true));
+        let old = merge(&[(a, &fa), (c, &fc)])[b"salt".as_slice()].value.clone();
+        OLD_DEPTH.with(|f| f.set(false));
+        assert_eq!(old, b"n0", "negative control: the rule before reads C's salt");
+    }
+
+    /// EVIDENCE OF A FEED BEHIND: B's version replaces A's at seq 7 while A's feed is held at 5 — A behind, 7; held at 7:
+    /// nothing. A version in its own feed names nothing of another's; a writer not read is not judged.
+    #[test]
+    fn a_version_naming_a_step_past_its_writers_feed_held_here_says_that_feed_is_behind() {
+        let fa = feed(&[("k", envelope((A, 5), None, Some(b"a")))]);
+        let fb = feed(&[("k", envelope((B, 2), Some((A, 7)), Some(b"b"))), ("j", envelope((B, 1), Some(([0xC; 32], 9)), Some(b"c")))]);
+        assert_eq!(named_behind(&[(A, &fa, 5), (B, &fb, 2)]), vec![(A, 7)]);
+        assert_eq!(named_behind(&[(A, &fa, 7), (B, &fb, 2)]), vec![], "held at the step named");
+        assert_eq!(named_behind(&[(A, &fa, 5)]), vec![], "control: no version names a step of another");
+    }
+
     #[test]
     fn a_writer_lying_about_after_neither_hangs_nor_wins() {
         // Two versions naming each other: a cycle, so neither is a head.
@@ -352,6 +434,20 @@ mod js {
             js_sys::Reflect::set(&o, &"value".into(), &js_sys::Uint8Array::from(&row.value[..]).into())?;
             js_sys::Reflect::set(&o, &"id".into(), &JsValue::from(id_hex(row.id)))?;
             out.push(&o);
+        }
+        Ok(out)
+    }
+
+    /// EVIDENCE OF A FEED BEHIND (`named_behind`, the node's too): `feeds` — `[writer, rows, the seq its feed is held at]`
+    /// each. Returns `[[writer hex, seq named]]`: each writer whose feed here stands below a step another version names.
+    #[wasm_bindgen]
+    pub fn named_behind_feeds(feeds: js_sys::Array) -> Result<js_sys::Array, JsValue> {
+        let owned = feeds_of(&feeds)?;
+        let seqs: Vec<u64> = feeds.iter().map(|f| js_sys::Array::from(&f).get(2).as_f64().unwrap_or(0.0) as u64).collect();
+        let refs: Vec<_> = owned.iter().zip(seqs).map(|((w, r), s)| (*w, r, s)).collect();
+        let out = js_sys::Array::new();
+        for (w, s) in named_behind(&refs) {
+            out.push(&[JsValue::from(w.iter().map(|b| format!("{b:02x}")).collect::<String>()), JsValue::from(s as f64)].into_iter().collect::<js_sys::Array>());
         }
         Ok(out)
     }

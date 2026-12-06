@@ -637,6 +637,18 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
         // generation the others went on to).
         let on_read = matches!(r.step, Step::Acts | Step::ListFiles | Step::KeyFileRead { .. } | Step::TableRead { .. } | Step::Keys { blocks: true, .. } | Step::KeyFileWrite { .. });
         followed(h, &r.member, &r.space, craftworks_rules::steps::STALLED, &format!("{}: the round stalled — {at}: dropped{}", hex(&r.space[..6]), if on_read { ", its space marked" } else { "" }));
+        // (ITS WRITE's LANDING BEGINS IT — as said above: so the contracts it waits on are among the space's INPUTS, which
+        // a change begins the round by (`notified_by`). G2c 3c/3d.6, sim long-feed seed 9: A's round gave way, then
+        // stalled on its key change's write; its inputs kept were the gave-way round's (cards and key logs only), the
+        // write's landing and B's next key change both began nothing, and A never held the generation B went on to.)
+        if let Step::Keys { waiting, .. } = &r.step {
+            let mut ins = inputs_of(h, &r.member, &r.space);
+            let n = ins.len();
+            ins.extend(waiting.iter().filter(|id| !ins.contains(id)).copied().collect::<Vec<_>>());
+            if ins.len() != n {
+                h.set_secret(&inputs_key(&r.member, &r.space), &bincode::serialize(&ins).expect("ids encode"));
+            }
+        }
         keep(h, None);
         if on_read {
             mark(h, vec![(r.member, r.space)]);

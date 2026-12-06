@@ -132,6 +132,10 @@ struct Gate {
     /// `(what started it, page_on, ops)` — one entry per node call that sent any.
     run_ops: Vec<(&'static str, bool, usize)>,
 }
+thread_local! {
+    /// Every write the node sent in a cost gate (how many, their bytes) on this thread.
+    static WRITE_BYTES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
 /// One network read the delegate sent.
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
@@ -255,6 +259,11 @@ impl Gate {
             n += 1;
             assert!(n < 20_000, "the calls end");
             let io = out.remove(0);
+            match &io {
+                Io::Put { params, state, .. } => WRITE_BYTES.with(|c| c.set((c.get().0 + 1, c.get().1 + params.len() + state.len()))),
+                Io::Update { delta, .. } => WRITE_BYTES.with(|c| c.set((c.get().0 + 1, c.get().1 + delta.len()))),
+                Io::Get { .. } => {}
+            }
             if let Io::Get { id, subscribe } = &io {
                 self.sent.push((*id, identity::upkeep_wakeups(&self.h.m)));
                 self.ops.push(NetOp { id: *id, subscribe: *subscribe, wake: identity::upkeep_wakeups(&self.h.m), origin: self.origin, page_open: crate::door::page_open(&self.h.m), page_on: self.page_on, held_back_bag: crate::door::held_back_bags(&self.h.m).contains(id), there: self.net.st.contains_key(id) });
@@ -975,7 +984,14 @@ fn ops_by_origin(ops: &[&NetOp]) -> BTreeMap<String, usize> {
 #[test]
 fn cost_gate_owner_shape_with_a_page_open_the_delegate_reads_nothing_itself() {
     // (12 minutes with the page open, then 4 with it closed: what its word made held is subscribed then.)
+    crate::versioned::PUT_BYTES.with(|c| c.set((0, 0)));
+    WRITE_BYTES.with(|c| c.set((0, 0)));
     let (g, c) = owner_shape(16, 12);
+    // VERSIONED COPIES' COST (FOUNDATION "VERSIONED COPIES"): one extra PUT per tail step the node signs — said per
+    // minute beside every write the node sent (the 16 minutes of the shape).
+    let ((vn, vb), (wn, wb)) = (crate::versioned::PUT_BYTES.with(|c| c.get()), WRITE_BYTES.with(|c| c.get()));
+    eprintln!("VERSIONED COPIES (owner shape, 16 min): {vn} copies put, {vb} B = {:.0} B/min; every write the node sent (copies included): {wn}, {wb} B = {:.0} B/min", vb as f64 / 16.0, wb as f64 / 16.0);
+    assert!(vn <= wn, "a copy per step at most");
     let open: Vec<&NetOp> = g.ops.iter().filter(|o| o.page_open).collect();
     eprintln!("OWNER SHAPE, page open 12 min: the delegate's network reads with the page open = {} (page's reads for it {}), by path: {:#?}", open.len(), g.page_read, ops_by_origin(&open));
     let after: Vec<&NetOp> = g.ops.iter().filter(|o| !o.page_open).collect();

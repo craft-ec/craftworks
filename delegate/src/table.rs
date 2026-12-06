@@ -842,6 +842,36 @@ impl Reading {
             .collect()
     }
 
+    /// EVIDENCE OF A FEED BEHIND (FOUNDATION "VERSIONED COPIES"; the one rule, `craftworks_feed::named_behind`, the
+    /// page's too): per table, a version in any feed read naming a step of another writer's feed past the state that
+    /// feed was read at — `(its contract id, params, the seq read, the seq named)`.
+    pub fn named_behind(&self, tail_code: &[u8]) -> Vec<([u8; 32], Vec<u8>, u64, u64)> {
+        let mut out = Vec::new();
+        let mut tables: Vec<&String> = self.jobs.iter().filter(|j| matches!(j.purpose, Purpose::Feed { .. })).map(|j| &j.table).collect();
+        tables.sort();
+        tables.dedup();
+        for t in tables {
+            let mut feeds = Vec::new();
+            let mut opens = Vec::new();
+            for j in self.jobs.iter().filter(|j| j.table == *t && matches!(j.purpose, Purpose::Feed { .. })) {
+                let (Some(st), Some(Some(rows))) = (&j.state, &j.rows) else { continue };
+                let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
+                o.public = j.public;
+                if !o.absorb(st) {
+                    continue;
+                }
+                feeds.push((j.owner, rows, o.seq()));
+                opens.push((j.owner, o.id_bytes(), o.params.clone(), o.seq()));
+            }
+            for (w, named) in craftworks_feed::named_behind(&feeds) {
+                if let Some((_, id, params, seq)) = opens.iter().find(|(o, ..)| *o == w) {
+                    out.push((*id, params.clone(), *seq, named));
+                }
+            }
+        }
+        out
+    }
+
     /// The PARAMS of a tail this read asked for, by its contract id (`None`: not one of its tails).
     pub fn params_of(&self, tail_code: &[u8], id: &[u8; 32]) -> Option<Vec<u8>> {
         self.jobs.iter().find_map(|j| {

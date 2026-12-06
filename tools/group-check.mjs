@@ -15,6 +15,12 @@ const lineOf = (src, i) => src.slice(0, i).split("\n").length;
 // [pattern, the one file it may be in, how many times there, what it is]
 const ONE = [
   [/\bglue\.ordering_entries\(/g, "ordering.js", 1, "a position's entries in the one order: `ordering` (`rules::ordering::order`)"],
+  // VERSIONED COPIES (FOUNDATION §2, G2c 3c/3d.6): ONE READ RULE on a page — a copy asked and taken only by the door
+  // (`node.versioned`); ONE WRITE — a step's copy put only by the one step (`storage`'s `step`).
+  [/\.versioned_wanted\(/g, "node.js", 1, "a versioned copy asked outside the one read rule (`node.versioned`)"],
+  [/\.versioned_take\(/g, "node.js", 1, "a versioned copy taken outside the one read rule (`node.versioned`)"],
+  [/\.tail_versioned_put\(/g, "storage.js", 1, "a step's versioned copy put outside the one write (`storage` `step`)"],
+  [/\.named_behind_feeds\(/g, "storage.js", 1, "a feed judged behind outside the merge (`storage` `remerge`, `feed::named_behind`)"],
 ];
 // The PAGE never adds, welcomes, asks for keys or takes anyone out of a space's group.
 const BANNED = [
@@ -114,6 +120,9 @@ for (const p of rs) {
   const inGroups = rel.startsWith(`groups${sep}`);
   for (const m of src.matchAll(/\bcraftworks_mls\b|\bmls_rs(_core|_crypto_rustcrypto)?::|external_commit_builder\(/g)) bad.push(`${rel}:${lineOf(src, m.index)}: MLS code: K8.6 6c removed it — the pre-tree history needs none (\`identity::mls_signer_seed\`/\`mls_credential\`, kept epochs, the words walk)`);
   if (!inGroups) for (const m of src.matchAll(/\.add_member\(|\.join_group\(|welcome_messages/g)) bad.push(`${rel}:${lineOf(src, m.index)}: an add or welcome outside the BeeKEM door: nobody adds anyone — a listed device enters by itself`);
+  // VERSIONED COPIES: the address derived only by the one rule (`data`), read only by the node's door
+  // (`delegate/src/versioned.rs`) and the page's core (`core`); a GET of a copy built anywhere else bypasses the read rule.
+  if (![join("data", "src", "lib.rs"), join("delegate", "src", "versioned.rs"), join("core", "src", "lib.rs"), join("delegate", "src", "testnet.rs")].includes(rel)) for (const m of src.matchAll(/\bversioned_address\(|\bdata::behind\(|\.versioned\(\)/g)) bad.push(`${rel}:${lineOf(src, m.index)}: a versioned copy named or read outside the one rule (\`data::behind\`, the node's \`versioned\`, the page's core) — FOUNDATION "VERSIONED COPIES"`);
   // ONE DOOR TO BEEKEM: the tree, its operations and its content API only through `groups` (our check before it).
   if (!inGroups) for (const m of src.matchAll(/\bbeekem::|\bCgka\b/g)) bad.push(`${rel}:${lineOf(src, m.index)}: BeeKEM used outside its one door: \`craftworks_groups\` (our check before it)`);
 }

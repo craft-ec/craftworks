@@ -66,7 +66,7 @@ impl Person {
         let (seq, h) = o.prepare(ops).unwrap();
         let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
         o.commit(key.sign(&p.signed_message(false, seq, &h)).to_bytes()).unwrap();
-        net.st.insert(o.id_bytes(), o.state());
+        net.seed_tail(&o);
     }
 }
 
@@ -257,7 +257,7 @@ impl Person {
         }
         let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
         o.commit(key.sign(&p.signed_message(false, f.seq, &f.hash)).to_bytes()).unwrap();
-        net.st.insert(o.id_bytes(), o.state());
+        net.seed_tail(&o);
         // (Its rows are in the tree now: a reader that does not fetch blocks reads no member.)
         let mut bare = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
         bare.public = true;
@@ -285,7 +285,7 @@ impl Person {
             }
             o.commit(key.sign(&p.signed_message(false, f.seq, &f.hash)).to_bytes()).unwrap();
         }
-        net.st.insert(o.id_bytes(), o.state());
+        net.seed_tail(&o);
         // (Its depth: how many rounds of blocks a reader needs, each level named by the one above.)
         let mut r = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
         r.public = true;
@@ -324,7 +324,7 @@ impl Person {
         let (seq, h) = o.prepare(ops).unwrap();
         let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
         o.commit(key.sign(&p.signed_message(false, seq, &h)).to_bytes()).unwrap();
-        net.st.insert(o.id_bytes(), o.state());
+        net.seed_tail(&o);
     }
 }
 

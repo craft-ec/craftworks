@@ -283,6 +283,10 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
             missing.push(Missing::OwnWriteOut);
         }
         if let Some(b) = behind(h, &r.member, &id, seq) {
+            // (EVIDENCE — VERSIONED COPIES: the step read before is read from its copy, never from this node's again.)
+            if let (Missing::StateBehind { seen, .. }, Some(params)) = (&b, r.reading.params_of(tail, &id)) {
+                crate::versioned::want(h, &id, &params, Some(seq), *seen, "a state read before");
+            }
             missing.push(b);
             // (Its stale copy let go — the door reads it anew — and READ AGAIN AT ONCE: `reread`.)
             crate::door::written(h, &id);
@@ -294,10 +298,21 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
     if let Some(me) = identity::upkeep_space_writer(h, &r.member) {
         for (id, params, seq) in r.reading.own_steps(tail, &me) {
             if let Some(m) = own_signed_unread(h, &r.member, &id, &params, seq) {
+                if let Missing::OwnSignedUnread { signed, .. } = m {
+                    crate::versioned::want(h, &id, &params, Some(seq), signed, "its identity's own step");
+                }
                 missing.push(m);
                 crate::door::written(h, &id);
                 stale_again(h, &r.member, &r.space);
             }
+        }
+    }
+    // …and NO FEED BEHIND A STEP ANOTHER FEED NAMES (VERSIONED COPIES, `table::Reading::named_behind`: a version naming
+    // the one it replaced in a writer's feed past the state read here — that step exists): short, its copy read.
+    // (Short only while its copy is wanted: one let go — an older build's step, which has none — leaves the read as it is.)
+    for (id, params, seq, named) in r.reading.named_behind(tail) {
+        if crate::versioned::want(h, &id, &params, Some(seq), named, "a version in another feed") {
+            missing.push(Missing::StateBehind { read: seq, seen: named });
         }
     }
     // …and EVERY READER READ: a member the list (kept whole) and the cards name NOW whose feeds this read was not by —
@@ -451,6 +466,11 @@ fn stale_again<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
     }
 }
 
+/// The seq of `id` this member's pictures last read (0: none) — the sim's I-v.
+#[cfg(test)]
+pub(crate) fn seen_seq<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32]) -> u64 {
+    h.get_secret(&seen_key(member, id)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0)
+}
 /// A STATE BEHIND ONE ALREADY READ (a tail's seq only grows): `Some(Missing)`; else the read recorded.
 fn behind<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], seq: u64) -> Option<Missing> {
     let seen = h.get_secret(&seen_key(member, id)).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0);
@@ -565,6 +585,12 @@ pub(crate) fn account<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], log
     let leaves: BTreeMap<[u8; 32], [u8; 32]> = leaf_list.into_iter().collect();
     let check = AccountCheck { current: current.clone(), ever, writers, leaves: leaves.iter().map(|(m, l)| (*m, *l)).collect() };
     let mut missing: Vec<Missing> = behind(h, member, ch, seq).into_iter().chain(own_signed_unread(h, member, ch, params, seq)).collect();
+    // (EVIDENCE — VERSIONED COPIES: the channel's step read before, or signed here, read from its copy.)
+    for m in &missing {
+        if let Missing::StateBehind { seen: n, .. } | Missing::OwnSignedUnread { signed: n, .. } = m {
+            crate::versioned::want(h, ch, params, Some(seq), *n, "the channel's step read or signed before");
+        }
+    }
     // (A STALE COPY LET GO: the door reads it anew at the next ask — `door::written`.)
     if !missing.is_empty() {
         crate::door::written(h, ch);

@@ -39,7 +39,8 @@ export async function start(ctx) {
   // A row as a VERSION, and the MERGE of feeds: its own package.
   const feed = await ctx.require("feed-glue");
   await feed.default({ module_or_path: await ctx.require("feed-wasm") });
-  const { bytes, hex } = await ctx.require("node");
+  const nodeDoor = await ctx.require("node");
+  const { bytes, hex } = nodeDoor;
   const QUIET_MS = 60000; // a tail with rows flushes after this long with no write
   const enc = new TextEncoder();
   const dec = new TextDecoder();
@@ -925,6 +926,12 @@ export async function start(ctx) {
         }
         const [k, frames] = commit;
         kind = k;
+        // VERSIONED COPIES (FOUNDATION §2): this step's copy put beside it — `core.tail_versioned_put`, the one rule (the
+        // node's `write::signed_with` too). Not waited on: a copy is for a reader behind, never for this write. (The
+        // lifecycle JOURNAL — `moves-<day>`, ~275 steps a probe — has none: no record anywhere names its steps, so no
+        // reader is ever behind one by evidence, and each copy is one more contract a node holds: nodes evict by count.)
+        const copy = /^moves-\d{8}$/.test(app) ? null : core.tail_versioned_put(id);
+        if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy), x => x.kind === "put" || x.kind === "refused", `${app}: its copy at seq ${p.seq}`, 60000), () => null));
         const ok = k === "put" ? "put" : "updated";
         const said = await ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, 60000);
         if (said.kind === "refused") refused = `the node said ${said.said}`;
@@ -1525,6 +1532,13 @@ export async function start(ctx) {
       const changed = [];
       const remerge = () => {
         rows = mergedRows(all.map(f => [bytes(f.owner), f.raw()]), admitRule);
+        // (EVIDENCE OF A FEED BEHIND — `feed::named_behind`, the node's too: a version naming a step of another writer's
+        // feed past the state held here — that feed's copy read, `node.versioned`.)
+        // (A departed writer's capped view has no tail of its own here: never judged behind.)
+        for (const [w, s] of Array.from(feed.named_behind_feeds(all.map(f => [bytes(f.owner), f.raw(), f.id ? core.tail_seq(f.id) : Number.MAX_SAFE_INTEGER])))) {
+          const f = all.find(x => x.owner === w);
+          if (f?.id) nodeDoor.versioned(hex(f.id), s, `(a version in another feed of ${name} names it)`);
+        }
         for (const f of changed) f();
       dataChanged(); // (a view reads it again only once it is here)
       };

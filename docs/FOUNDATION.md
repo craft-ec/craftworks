@@ -247,6 +247,53 @@ t.onState(fn)
   (held 13 ms after 87; the Tail contract's merge takes it on the step before and refuses it on a host that missed one;
   control: past the gap, at once); sim I-p (every UPDATE a node sends lands — the network's 100 ms drop always on,
   `sim_tests::emit`; control `NoSpacing`).
+- **VERSIONED COPIES (12-06, G2c 3c/3d.6) — a reader behind a step some record names reads that step from a contract it
+  never held.** THE GAP (freenet 0.2.146, read in its source): a node holding a copy of contract X with interest answers
+  every client and delegate GET of X FROM THAT COPY (`client_events.rs:180-187`, `1142-1171`; no GET option forces a
+  network read); a re-subscribe sends no state; a push it missed is healed only by the summary heartbeat (≥ 300 s, 64
+  contracts a round — `node.rs:1872`, `3383`). A GET of a contract the node has NEVER held goes to the network, and a
+  client UPDATE carrying a newer signed state is merged and tells local subscribers (`executor_impl.rs:2376-2414`).
+  Measured: k85-two (fy's directory UPDATE `BROADCAST_NO_TARGETS` though fx subscribed; fx saw it 139 s later), k92 #3
+  (B's history asks in A's inbox seen by A's node 328 s later), k87-rot/k90 tree gaps. THE RULE, ONE, page and node:
+  - WRITE: every tail step either writer makes ALSO puts its whole new state as `V(X, seq)` — the SEALED contract's code
+    (first valid state stays; no new contract code), params `data::versioned_address(X, seq)` (blake3 derive-key
+    "craftworks 2026-12-06 versioned copy" over X's id ‖ seq), state X's state at that step. ONE write site each: the
+    page's one step (`storage` `step` → `core.tail_versioned_put`), the node's one signer (`write::signed_with` →
+    `versioned::wrote`, sent with the run's output). Self-verifying: a reader takes a copy only as X's state at the step
+    named or past it (`data::tail_state_seq`: X's params, its signature) and only as an UPDATE of X, which X's own
+    contract validates — a forged V is a miss, never a state. Not copied: the lifecycle journal (`moves-<day>`, ~275
+    steps a probe) — no record names its steps, so no reader is ever behind one by evidence, and each copy is one more
+    contract a node holds (nodes evict by count). VERSION per type: a tail — its seq. (A bag — a set — has no seq; the
+    one bag whose lost push bit, an inbox, is still healed only by its asker's re-ask and freenet's heartbeat: no record
+    the owner's node reads names an inbox item yet — said, not built.)
+  - READ (`data::behind` — one rule; the page's door `node.versioned`, the node's `versioned::want`): a reader holding X
+    at `a` with EVIDENCE of `b > a` reads `V(X, b)` — never held, so the network answers — and takes it: into its copy
+    (the page's tail; the node's door copy, merged by X's rank, `door::merge_copy`) and as an UPDATE of X on its own
+    node (merged there, X's subscribers told). Evidence-driven only: nothing behind, nothing asked. EVIDENCE, every kind
+    the code has: (1) a VERSION in any feed of a table naming the step it replaced in another writer's feed past the state
+    held (`craftworks_feed::named_behind`, page `remerge` and node `picture::space`); (2) a state of X read before here
+    (`picture::behind`); (3) this identity's own signed step of X (`picture::own_signed_unread`); (4) a STANDING picture
+    that names a step without its seq — an operation waiting on a predecessor no feed read holds, this account not
+    placed in, or not listed on, a space its mandate names (`versioned::next`: each feed read, its NEXT step `V(X, a+1)`;
+    the round marked to judge again while it stands). Bounded: a copy not there is asked `data::VERSIONED_TRIES` (4)
+    times on the backoff (1, 2, 4 wake-ups; the page 5 s doubling), an ask unanswered 3 wake-ups is a miss, then SAID
+    ("its copy not there after N asks — left to freenet's own heal") and not asked again for that step for `GONE_FOR` (8)
+    wake-ups. With a page open the node's ask is the page's plain read (§2 "THE PAGE READS FIRST"), as every first read.
+  - THIS NODE's OWN COPY: the state a node wrote, once its write is ANSWERED TAKEN (`node::put`/`updated` ok), is never
+    read back as less — an answer below it, or NOT THERE for a contract it made, merges with it by X's rank
+    (`versioned::own_over`, in `door::got`/`notified`); a write refused or still out is not (a step never landed is never
+    built on — sim long-feed seed 9). (Live k94-keys-late r3 on e6ff36a: a fresh account's node PUT its channel with its
+    first 4 rows, then its page's reads for it answered "not there" for 7 minutes — on 0.2.146 a delegate-made contract
+    reaches its own node's client GETs only once another node has it, `upkeep::NEW_CONTRACTS_REACH_THE_NETWORK` — and
+    the space's create was refused every time; not reproduced in 3 runs on c32cb9e — the trace ring had rolled over.)
+  - RETENTION: a reader needs only the step named, and any later one serves it too: old V are never read again; being
+    unsubscribed, a node evicts them first. COST (cost gate, owner shape, 16 min): the node's copies 5 puts, 11 140 B =
+    696 B/min, of 1 167 B/min it writes in all (a copy is a whole state; a step a delta).
+  - THE RESIDUAL, stated: a push lost of a step NO record names (the last write of a bag — a writers bag, an inbox — with
+    nothing after it, and nothing standing that names it) is healed only by freenet's heartbeat. Sim (`sim_tests`, I-v):
+    pushes dropped 1 in 10 and an inbox put unseen 300 s, never healed during the run; at the first rest (no heartbeat)
+    no node holds less than a record it holds names; at the second (the heartbeat on) every invariant. Control
+    `NoVersioned` (c32cb9e's node): caught in every space scenario.
 - **A NODE's OWN WRITE GOES OUT IN THE RUN THAT DECIDES IT (12-02, G2c 3c/3d.4).** A write others need — a card's
   member, a key change, a binding, `departed`, a flush — is in the output of the very run that decided it, page open or
   not: writes pass the door (above; an UPDATE of a contract the node holds is a local upsert and a broadcast, it parks
@@ -264,6 +311,15 @@ t.onState(fn)
   it_missing` (page open and away; control: a member there, never written; `NO_OWN_MEMBER` — 8750b33 — none); sim I-o
   (every account scenario begins from a fresh card; control `NoOwnMember` caught in device-out). Live (12-05, a63fd7c,
   k92 ×5, all PASS): B's member on its card as fx reads it 8.5–13.7 s after B began registering (k92 `MEASURE`).
+- **A PREDECESSOR NOT STORED COUNTS (12-06, G2c 3c/3d.6, `craftworks_feed` — the merge every page and node runs).** A
+  feed keeps one value per key, so a writer replacing its OWN row drops the version it replaced; its new version, naming
+  a predecessor no feed stores, counted a chain of 1 and tied with another writer's FIRST version of the row — the higher
+  writer key won. Live k90-kick-closed r1 on 82a575a: newcomer C's page wrote a salt (n 0) in its own feed while the
+  owner's feed did not read there yet; the owner's node re-keyed (salt n 1, replacing its own n 0); C read the re-keyed
+  file row (n 1, only in the owner's feed) beside the salt n 0 for 120 s — C's key the higher (both passing runs: the
+  owner's key the higher). A version naming a predecessor replaced something: it counts it (`unseen_counts`), whatever
+  is no longer in view. Test `a_version_whose_predecessor_is_not_stored_outranks_a_first_version` (control: two first
+  versions by id; negative control: the rule before reads n 0).
 - **ONE READ STATE, one mark (10-24).** What a read gives carries this state — `ctx.stated(value, state)` — and a read
   made of parts takes the LEAST decided of theirs (`ctx.least`: any `unknown` → `unknown`). Rooms, items, Discover's
   lists and an app's frame (across the host) pass it on; a failed part keeps its state (`ctx.total`), never a plain empty

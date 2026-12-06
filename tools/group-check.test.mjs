@@ -137,3 +137,21 @@ test("a mutant putting the member row on the card from a page fails the build", 
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /directory\.js:\d+: this account's member written on its card by a page/);
 });
+
+// ---- G2c 3c/3d.6: VERSIONED COPIES — one read rule (`node.versioned`), one write (`storage` `step`) ----
+
+test("node.js and storage.js as they were before 3c/3d.6 (c32cb9e): no read rule, no copy written — named", () => {
+  const show = f => execFileSync("git", ["-C", root, "show", `c32cb9e:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => {
+    writeFileSync(join(d, "packages", "node.js"), show("node.js"));
+    writeFileSync(join(d, "packages", "storage.js"), show("storage.js"));
+  });
+  assert.equal(r.code, 1, r.out);
+  for (const what of [/node\.js: 0 sites, the one implementation is 1 — a versioned copy asked outside the one read rule/, /storage\.js: 0 sites, the one implementation is 1 — a step's versioned copy put outside the one write/]) assert.match(r.out, what, `named: ${what}`);
+});
+
+test("a mutant reading a versioned copy outside the door fails the build", () => {
+  const r = run(d => edit(d, "storage.js", s => s.replace("  const QUIET_MS", "  const sneak = id => nodeDoor.core.versioned_wanted(id, 1);\n  const QUIET_MS")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /storage\.js:\d+: a versioned copy asked outside the one read rule/);
+});
