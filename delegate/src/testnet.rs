@@ -45,6 +45,23 @@ impl Net {
             self.set(id(SEALED, &params), state);
         }
     }
+    /// A NODE's OWN COPY after its write (`sent`: a delta or a state) MERGED into what it held (`held`; none: nothing) by
+    /// the contract's own merge — a tail's rank, a bag's union. None: not a tail or a bag here (content-addressed: as the
+    /// network holds it).
+    pub fn merge_local(&self, id: &[u8; 32], held: Option<&[u8]>, sent: &[u8]) -> Option<Vec<u8>> {
+        use craftec_register_contract::wire::Params;
+        if let Some(a) = self.bags.get(id) {
+            let h = held.and_then(|s| craftworks_bag_contract::read(a, s)).unwrap_or_default();
+            return Some(craftworks_bag_contract::encode(a, &craftworks_bag_contract::merge(a, &h, &craftworks_bag_contract::read(a, sent).unwrap_or_default())));
+        }
+        let params = self.params.get(id)?;
+        let p = Params::parse(params)?;
+        let h = held.and_then(|s| craftec_tail_contract::read(params, s)).and_then(|(_, t)| t);
+        match craftec_tail_contract::absorb(h.clone(), sent, &p) {
+            Some(t) => Some(t.encode(&p.authority)),
+            None => held.map(<[u8]>::to_vec),
+        }
+    }
     /// A PAGE's TAIL STEP's VERSIONED COPY (`storage`'s `step` → `core.tail_versioned_put`, the one rule).
     pub fn put_tail_copy(&mut self, o: &craftworks_data::Open) {
         if let Some((params, state)) = o.versioned() {

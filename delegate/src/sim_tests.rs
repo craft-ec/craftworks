@@ -174,6 +174,8 @@ fn write_acts(w: &mut World) {
         a.put(key, &act.to_string());
     }
     w.net.seed_tail(&a.o);
+    // (The owner's page wrote them: on its own node first.)
+    page_lands(w, 0, &a.o.id_bytes());
 }
 
 /// THE WORLD BUILT: four accounts, each a node provisioned with its identity, the space in its mandate (owner A), the
@@ -272,6 +274,8 @@ fn writer(w: &mut World, people: &People, i: usize) {
     w.net.answer(&Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: state.clone() });
     // (A PAGE's bag write puts its VERSIONED COPY too — `index.drop`, the one rule: by the writer it lists.)
     w.net.put_set_copies(&crate::testnet::id(BAG, &address), craftworks_account::versioned::Kind::Writers, &[&address[..], &SPACE[..]].concat(), &state);
+    // (Its page wrote it: on its own node first.)
+    page_lands(w, i, &crate::testnet::id(BAG, &address));
 }
 
 /// THE LIST NOW, as the acts say: the owner, every account an `added` act let in and no later `remove` put out.
@@ -415,10 +419,29 @@ fn page_write(w: &mut World, i: usize, new: &[Vec<u8>]) -> bool {
     let step = o.prepare_rows(&rows).unwrap();
     let Ok(io) = crate::write::signed_with(&mut w.nodes[i].h, &member, &mut o, step, identity::upkeep_sign_space) else { return false };
     w.net.answer(&io);
+    // (ITS COPY PUT BESIDE IT, by the page — storage's `step`, at once: never left to its node's next run.)
+    w.net.put_tail_copy(&o);
+    page_lands(w, i, &o.id_bytes());
     for op in new {
         w.page_ops.insert(hash_of(op));
     }
     true
+}
+
+/// A PAGE's WRITE LANDS ON ITS OWN NODE FIRST (node `i`'s page wrote `id`): a client UPDATE or PUT is merged by that node
+/// and tells its local subscribers, its delegate among them (`executor_impl.rs:2376-2414`) — never a push lost THERE
+/// (the faults' drops are pushes between nodes). (Sim re-key seed 461, join seed 129 at 1000 seeds, G2c 3c/3d.7: A's node
+/// held its own feed — its acts — below the step its own page wrote, "pushed" to it and dropped; nothing ran its round
+/// again at rest.)
+fn page_lands(w: &mut World, i: usize, id: &[u8; 32]) {
+    let Some(st) = w.net.st.get(id).cloned() else { return };
+    let node = &mut w.nodes[i];
+    node.lost.remove(id);
+    if node.subs.contains(id) && node.told.get(id) != Some(&st) {
+        node.told.insert(*id, st.clone());
+        let (_, out) = crate::node::notified(&mut node.h, *id, &st);
+        emit(&mut node.outbox, out);
+    }
 }
 
 /// What a run counted.
@@ -602,16 +625,28 @@ fn deliver(w: &mut World, n: usize, io: Io, stale: bool, rng: &mut Rng) {
                     w.nf.changed_at.insert(*id, w.clock);
                 }
             }
-            // (THIS node's own write moves its own copy: what it sent, merged there.)
+            // (THIS node's own write moves its own copy: what it sent, MERGED INTO WHAT IT HELD — never the network's
+            // newest, which it may not have — and its local subscribers, its delegate, told of the merge (freenet
+            // `executor_impl.rs:2376-2414`). G2c 3c/3d.7, sim join seed 184 at 1000 seeds: B's node UPDATEd A's acts
+            // with a versioned copy of seq 1; the sim took B's copy for the network's seq 2 and never pushed seq 2 to
+            // it — B judged C unlisted for good.)
             let wrote = match &io {
-                Io::Update { id, .. } => Some(*id),
-                Io::Put { .. } => match &r { crate::upkeep::Reply::Put { id, .. } => Some(*id), _ => None },
+                Io::Update { id, delta } => Some((*id, delta.clone())),
+                Io::Put { state, .. } => match &r { crate::upkeep::Reply::Put { id, .. } => Some((*id, state.clone())), _ => None },
                 _ => None,
             };
-            if let Some(id) = wrote {
-                if let Some(st) = w.net.st.get(&id).cloned() {
+            if let Some((id, sent)) = wrote {
+                let held = w.nodes[n].told.get(&id).cloned();
+                let local = w.net.merge_local(&id, held.as_deref(), &sent).or_else(|| w.net.st.get(&id).cloned());
+                if let Some(st) = local {
                     w.nodes[n].lost.remove(&id);
-                    w.nodes[n].told.insert(id, st);
+                    if held.as_ref() != Some(&st) {
+                        w.nodes[n].told.insert(id, st.clone());
+                        if w.nodes[n].subs.contains(&id) {
+                            let (_, out) = crate::node::notified(&mut w.nodes[n].h, id, &st);
+                            emit(&mut w.nodes[n].outbox, out);
+                        }
+                    }
                 }
             }
             if TRACING.with(|t| t.get()) && !matches!(io, Io::Get { .. }) {
