@@ -260,6 +260,8 @@ mod entry {
                 InboundDelegateMsg::WakeupFired { .. } | InboundDelegateMsg::ApplicationMessage(_) | InboundDelegateMsg::UserResponse(_) | InboundDelegateMsg::PutContractResponse(_) | InboundDelegateMsg::UpdateContractResponse(_)
             ));
             unsafe { RUNS += 1 };
+            // (The run's clock, for the write spacing — `door::spaced`, FOUNDATION "A WRITE IS SPACED".)
+            crate::door::set_now_ms((freenet_stdlib::time::now().timestamp_micros().max(0) / 1000) as u64);
             #[cfg(feature = "spend")]
             let (kind, t0) = {
                 unsafe { STORE = crate::spend::Store::default() };

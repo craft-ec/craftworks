@@ -647,6 +647,7 @@ dependencies = [
  "chacha20poly1305",
  "contract-keys",
  "craftec-register-contract",
+ "craftec-tail-contract",
  "craftworks-account",
  "craftworks-allowance-contract",
  "craftworks-bag-contract",

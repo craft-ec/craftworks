@@ -231,18 +231,22 @@ t.onState(fn)
   of the same sender's previous UPDATE of the same contract (`node.rs:1763-1772`, `update_rate_limit.rs:429-437`, class
   `request`) and never repairs it (`node.rs:1876-1881`) — live k92 (12-02, new-r1): B's card seq 2 and 3 sent 87 ms
   apart, seq 3 dropped at fx, fx never took B's card again. ONE RULE, ONE SENDER, ONE UPDATE OF A CONTRACT PER 100 ms
-  (`data::update_wait`, `UPDATE_GAP_MS`): a later one is HELD to the gap's end and then the contract's LATEST WHOLE
-  state is sent — what was committed meanwhile rides in it, and a peer that missed an earlier step still takes it (a
-  whole tail absorbs by rank; a delta only as the exact next seq). Already spaced: sent as it is (the rule adds no
-  operation; held ones go out as one). The PAGE (`core` `send_spaced`/`send_whole`, storage's one `step`: "write
-  spaced") and the NODE (`door::spaced`: a run's output leaves together, so ONE UPDATE OF A CONTRACT A RUN — a tail the
-  run stepped twice goes out once, as its whole state, kept by `write` as it commits). Measured on 9d8cf1e (sim, 20
-  seeds, every scenario): a node's run sent two UPDATEs of one tail (`dd1927b5`, device-joins seed 4) — the second
-  dropped (I-p). Not covered (no shared clock): a page and its node's
-  delegate updating ONE contract inside 100 ms (the node is the sender of both), and two delegate runs inside 100 ms.
-  Tests: core `a_second_update_within_the_gap_is_held_and_sent_whole` (held 13 ms after 87; a host that missed a step
-  takes the whole; control: past the gap, at once); sim I-p (every UPDATE a node sends lands — the network's 100 ms
-  drop always on, `sim_tests::emit`; control `NoSpacing`).
+  (`data::update_wait`, `UPDATE_GAP_MS`): a later one is HELD to the gap's end and then sent AS ITS OWN DELTA. NEVER
+  FOLDED INTO A WHOLE STATE: a whole tail absorbs by RANK, so it overwrites a step ANOTHER device wrote at that seq (the
+  account's card and channel, a space feed: one data key, every device) where a delta is refused and the fork read
+  again. (The first build of this rule sent the latest whole state; live k95-long-tree on 68089d8, 12-06, lost an
+  operation of the account's tree for good — "1 predecessor on no feed read here" — in a run where both pages sent the
+  shared card as whole states. The overwrite is the rank merge's, shown by the core test; that run's lost step was not
+  traced further.) Already spaced: sent as it is (the rule adds no operation). The PAGE (`core`
+  `send_spaced`/`send_held`, storage's one `step`: "write spaced") and the NODE (`door::spaced`: a run's output leaves
+  together, so ONE UPDATE OF A CONTRACT A RUN and none within 100 ms of its last — by the run's clock,
+  `door::set_now_ms` — a later step HELD in order, `door/spaced`, and sent by the first run past the gap). Measured on
+  9d8cf1e (sim, 20 seeds, every scenario): a node's run sent two UPDATEs of one tail (`dd1927b5`, device-joins seed 4) —
+  the second dropped (I-p). Not covered: a page and its own node's delegate updating ONE contract inside 100 ms (the
+  node is the sender of both; no shared clock). Tests: core `a_second_update_within_the_gap_is_held_and_sent_as_its_delta`
+  (held 13 ms after 87; the Tail contract's merge takes it on the step before and refuses it on a host that missed one;
+  control: past the gap, at once); sim I-p (every UPDATE a node sends lands — the network's 100 ms drop always on,
+  `sim_tests::emit`; control `NoSpacing`).
 - **A NODE's OWN WRITE GOES OUT IN THE RUN THAT DECIDES IT (12-02, G2c 3c/3d.4).** A write others need — a card's
   member, a key change, a binding, `departed`, a flush — is in the output of the very run that decided it, page open or
   not: writes pass the door (above; an UPDATE of a contract the node holds is a local upsert and a broadcast, it parks

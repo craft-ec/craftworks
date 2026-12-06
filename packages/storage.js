@@ -916,12 +916,12 @@ export async function start(ctx) {
       }
       if (!refused) {
         // A WRITE IS SPACED (FOUNDATION; `data::update_wait`, the node's too): an UPDATE within 100 ms of this page's last
-        // one of the tail is HELD to the gap's end, then the tail's LATEST WHOLE state is sent — freenet drops a second
-        // UPDATE of one contract from one sender inside 100 ms and never repairs it (live k92, 12-02: B's card seq 3).
+        // one of the tail is HELD to the gap's end, then sent as its own delta — freenet drops a second UPDATE of one
+        // contract from one sender inside 100 ms and never repairs it (live k92, 12-02: B's card seq 3).
         if (commit[0] === "held") {
-          ctx.log("write spaced", { what: `${app} seq ${p.seq}: held ${Math.round(commit[1])} ms after this page's last update of it, then sent whole` });
+          ctx.log("write spaced", { what: `${app} seq ${p.seq}: held ${Math.round(commit[1])} ms after this page's last update of it` });
           await new Promise(res => setTimeout(res, commit[1]));
-          commit = core.tail_send_whole(id, Date.now());
+          commit = core.tail_send_held(id, Date.now());
         }
         const [k, frames] = commit;
         kind = k;

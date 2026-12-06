@@ -372,21 +372,23 @@ pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u
 
 /// A WRITE IS SPACED (FOUNDATION; `data::update_wait`, the page's too): freenet 0.2.146 drops a routed UPDATE reaching a
 /// peer within `data::UPDATE_GAP_MS` of the same sender's previous UPDATE of the same contract, and never repairs it. A
-/// run's output leaves together — inside that gap — so ONE UPDATE OF A CONTRACT A RUN: a tail this run stepped twice
-/// (or more) goes out once, as its LATEST WHOLE state (`whole_state`, kept by `write` as it commits; a whole state
-/// absorbs by rank, so a host holding any earlier step takes it), in the place of its last step. A contract with one
-/// UPDATE in the run: as it is (the rule adds nothing). (Measured on 9d8cf1e, the sim, 20 seeds: a node's run sent two
-/// UPDATEs of its own feed, `dd1927b5`, twice.)
-thread_local! {
-    static WHOLE: std::cell::RefCell<Vec<([u8; 32], Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
+/// run's output leaves together — inside that gap — so ONE UPDATE OF A CONTRACT A RUN, and none within the gap of this
+/// node's last one of it: a later step is HELD (`door/spaced`, in order) and sent AS ITS OWN DELTA by the first run
+/// past the gap — never folded into a whole state: a whole state absorbs by RANK and would overwrite a step another
+/// device wrote at that seq (live k95-long-tree on 68089d8, 12-06: whole-state sends of the account's shared card),
+/// where a delta is refused and the fork read again. A contract with one UPDATE and none held: as it is (the rule adds
+/// nothing). (Measured on 9d8cf1e, the sim, 20 seeds: a node's run sent two UPDATEs of one tail, device-joins seed 4.)
+const SPACED: &[u8] = b"door/spaced";
+/// The run's clock (ms; 0 — none known: the tests' scheduler, where a later run is past the gap), set by the delegate
+/// at each run (`lib.rs`, `freenet_stdlib::time`).
+static NOW_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub fn set_now_ms(ms: u64) {
+    NOW_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
 }
-/// A tail's whole state after a step committed in this run (`write::signed_with`).
-pub fn whole_state(id: [u8; 32], state: Vec<u8>) {
-    WHOLE.with(|w| {
-        let mut w = w.borrow_mut();
-        w.retain(|(x, _)| *x != id);
-        w.push((id, state));
-    });
+thread_local! {
+    /// When this node last sent an UPDATE of each contract (ms; or the run it went in, with no clock), this instance.
+    static LAST: std::cell::RefCell<std::collections::HashMap<[u8; 32], u64>> = std::cell::RefCell::new(std::collections::HashMap::new());
+    static RUN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 #[cfg(test)]
 thread_local! {
@@ -394,50 +396,67 @@ thread_local! {
     pub(crate) static NO_SPACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 fn spaced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
-    let whole = WHOLE.with(|w| std::mem::take(&mut *w.borrow_mut()));
     #[cfg(test)]
     if NO_SPACING.with(|f| f.get()) {
         return out;
     }
-    let mut n: std::collections::HashMap<[u8; 32], usize> = std::collections::HashMap::new();
-    for x in &out {
-        if let Io::Update { id, .. } = x {
-            *n.entry(*id).or_default() += 1;
+    let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let run = RUN.with(|r| {
+        r.set(r.get() + 1);
+        r.get()
+    });
+    let mut held: Vec<([u8; 32], Vec<u8>)> = list(h, SPACED);
+    if held.is_empty() && out.iter().filter(|x| matches!(x, Io::Update { .. })).count() < 2 {
+        // (The common run: one UPDATE or none, nothing held — as it is, its time kept.)
+        for x in &out {
+            if let Io::Update { id, .. } = x {
+                LAST.with(|l| l.borrow_mut().insert(*id, if now > 0 { now } else { run }));
+            }
         }
-    }
-    if n.values().all(|c| *c < 2) {
         return out;
     }
-    let mut seen: std::collections::HashMap<[u8; 32], usize> = std::collections::HashMap::new();
+    let n = held.len();
+    let mut sent: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
+    let past = |id: &[u8; 32]| LAST.with(|l| l.borrow().get(id).is_none_or(|t| if now > 0 { craftworks_data::update_wait(Some(*t), now).is_none() } else { *t < run }));
+    let mut kept = Vec::with_capacity(out.len() + 1);
+    // (HELD ones first, in order: one a contract, the gap past.)
+    let mut rest = Vec::new();
+    for (id, delta) in held.drain(..) {
+        if !sent.contains(&id) && !rest.iter().any(|(x, _): &([u8; 32], Vec<u8>)| *x == id) && past(&id) {
+            sent.insert(id);
+            kept.push(Io::Update { id, delta });
+        } else {
+            rest.push((id, delta));
+        }
+    }
     let mut said = Vec::new();
-    let mut kept = Vec::with_capacity(out.len());
     for x in out {
         let Io::Update { id, delta } = x else {
             kept.push(x);
             continue;
         };
-        let total = n[&id];
-        let i = seen.entry(id).or_default();
-        *i += 1;
-        if total < 2 {
+        if sent.contains(&id) || rest.iter().any(|(x, _)| *x == id) || !past(&id) {
+            said.push(id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>());
+            rest.push((id, delta));
+        } else {
+            sent.insert(id);
             kept.push(Io::Update { id, delta });
-            continue;
         }
-        match whole.iter().find(|(w, _)| *w == id) {
-            // (Its earlier steps ride in the whole state sent in the place of its last.)
-            Some((_, st)) if *i == total => {
-                said.push(format!("{} ×{total} → one whole state", id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>()));
-                kept.push(Io::Update { id, delta: st.clone() });
-            }
-            Some(_) => {}
-            // (No whole state kept for it — not a tail `write` stepped: each sent as it is.)
-            None => kept.push(Io::Update { id, delta }),
-        }
+    }
+    for id in &sent {
+        LAST.with(|l| l.borrow_mut().insert(*id, if now > 0 { now } else { run }));
+    }
+    if rest.len() != n || !rest.is_empty() {
+        put_list(h, SPACED, &rest);
     }
     if !said.is_empty() {
-        identity::upkeep_trace(h, &[format!("door: a write is spaced — {}", said.join(", "))]);
+        identity::upkeep_trace(h, &[format!("door: a write is spaced — held to the next run past 100 ms: {}", said.join(" "))]);
     }
     kept
+}
+/// UPDATEs held by the spacing rule (`spaced`), not sent yet — what the next run sends.
+pub fn spaced_held<H: Host>(h: &H) -> usize {
+    list::<H, ([u8; 32], Vec<u8>)>(h, SPACED).len()
 }
 
 fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u8; 32], Option<Vec<u8>>) -> Vec<Io>) -> Vec<Io> {

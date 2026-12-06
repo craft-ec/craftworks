@@ -184,8 +184,10 @@ pub struct Core {
     /// (`frames_first_reads`): the delegate's door holds it as if it had got it.
     first_wanted: std::collections::HashSet<[u8; 32]>,
     first_got: std::collections::HashMap<[u8; 32], Vec<u8>>,
-    /// A WRITE IS SPACED (`data::update_wait`): when this page last sent an UPDATE of each tail (ms).
+    /// A WRITE IS SPACED (`data::update_wait`): when this page last sent an UPDATE of each tail (ms), and the step
+    /// held to the gap's end.
     sent_at: std::collections::HashMap<[u8; 32], u64>,
+    held_send: std::collections::HashMap<[u8; 32], data::Send>,
 }
 
 impl Core {
@@ -206,6 +208,7 @@ impl Core {
             rebuilt: Default::default(),
             assets: Default::default(),
             sent_at: Default::default(),
+            held_send: Default::default(),
             first_wanted: Default::default(),
             first_got: Default::default(),
         }
@@ -507,23 +510,24 @@ impl Core {
 
     /// A COMMITTED STEP SENT, SPACED (`data::update_wait`, FOUNDATION "A WRITE IS SPACED"): a PUT, or an UPDATE at least
     /// `UPDATE_GAP_MS` after this page's last UPDATE of the tail — `Ok(Ok(frames))`, sent now; else `Ok(Err(wait_ms))`,
-    /// HELD: after the wait, `send_whole` sends the tail's LATEST whole state. `now_ms`: the page's clock.
+    /// HELD: after the wait, `send_held` sends it — AS ITS OWN DELTA, never folded into a whole state (a whole state
+    /// absorbs by rank and would overwrite another device's step at that seq: live k95-long-tree on 68089d8, 12-06, the
+    /// account's shared card). `now_ms`: the page's clock.
     pub fn send_spaced(&mut self, id: &[u8; 32], send: data::Send, now_ms: u64) -> Result<Result<Vec<Vec<u8>>, u64>, String> {
         if let data::Send::Update(_) = send {
             if let Some(wait) = data::update_wait(self.sent_at.get(id).copied(), now_ms) {
+                self.held_send.insert(*id, send);
                 return Ok(Err(wait));
             }
             self.sent_at.insert(*id, now_ms);
         }
         self.frames_send(id, send).map(Ok)
     }
-    /// A HELD write's turn (`send_spaced`): the tail's latest WHOLE state as one UPDATE, its time kept.
-    pub fn send_whole(&mut self, id: &[u8; 32], now_ms: u64) -> Result<Vec<Vec<u8>>, String> {
-        let state = self.tail(id)?.state();
+    /// A HELD write's turn (`send_spaced`): its own delta, its time kept.
+    pub fn send_held(&mut self, id: &[u8; 32], now_ms: u64) -> Result<Vec<Vec<u8>>, String> {
+        let send = self.held_send.remove(id).ok_or("no write of that tail is held")?;
         self.sent_at.insert(*id, now_ms);
-        let s = self.stream();
-        let o = self.tail(id)?;
-        wire::frame_update_delta(wire::puts::contract(&o.code, &o.params, &[]).1.key(), state, s)
+        self.frames_send(id, send)
     }
 
     /// Frames of a GET of an open tail, subscribing (so other devices' writes arrive as they land).
@@ -2412,16 +2416,16 @@ mod js {
             } else {
                 "update"
             };
-            // (A WRITE IS SPACED — `Core::send_spaced`: `["held", wait_ms]`, then `tail_send_whole` after the wait.)
+            // (A WRITE IS SPACED — `Core::send_spaced`: `["held", wait_ms]`, then `tail_send_held` after the wait.)
             match self.0.send_spaced(&id, send, now_ms as u64).map_err(err)? {
                 Ok(f) => Ok([JsValue::from(kind), JsValue::from(frames(f))].into_iter().collect()),
                 Err(wait) => Ok([JsValue::from("held"), JsValue::from(wait as f64)].into_iter().collect()),
             }
         }
-        /// A HELD write's turn (`tail_commit` answered `["held", wait_ms]`, the wait over): `["update", frames]` of the
-        /// tail's LATEST whole state.
-        pub fn tail_send_whole(&mut self, id: &[u8], now_ms: f64) -> Result<js_sys::Array, JsValue> {
-            let f = self.0.send_whole(&b32(id)?, now_ms as u64).map_err(err)?;
+        /// A HELD write's turn (`tail_commit` answered `["held", wait_ms]`, the wait over): `["update", frames]` of its
+        /// own delta.
+        pub fn tail_send_held(&mut self, id: &[u8], now_ms: f64) -> Result<js_sys::Array, JsValue> {
+            let f = self.0.send_held(&b32(id)?, now_ms as u64).map_err(err)?;
             Ok([JsValue::from("update"), JsValue::from(frames(f))].into_iter().collect())
         }
 
@@ -4986,10 +4990,11 @@ mod tests {
 
     /// A WRITE IS SPACED (G2c 3c/3d.5, FOUNDATION; live k92 12-02: B's card seq 2 and 3 sent 87 ms apart, seq 3 dropped by
     /// freenet's 100 ms rule at fx, never repaired): a second UPDATE of a tail within `UPDATE_GAP_MS` of this page's last
-    /// is HELD, and after the gap sent as the LATEST WHOLE state — which a host that MISSED a step still takes (a delta
-    /// would not apply there). CONTROL: a step past the gap goes out at once, as its delta.
+    /// is HELD, and after the gap sent AS ITS OWN DELTA — which a host holding the step before takes, and a host holding
+    /// ANOTHER device's step at that seq refuses (a whole state would have overwritten it by rank). CONTROL: a step past
+    /// the gap goes out at once.
     #[test]
-    fn a_second_update_within_the_gap_is_held_and_sent_whole() {
+    fn a_second_update_within_the_gap_is_held_and_sent_as_its_delta() {
         use ed25519_dalek::{Signer, SigningKey};
         let code: &[u8] = b"\0asm\x01\0\0\0";
         let key = SigningKey::from_bytes(&[5; 32]);
@@ -5008,21 +5013,27 @@ mod tests {
             let send = o.commit(sig).unwrap();
             c.send_spaced(&id, send, now).unwrap()
         };
-        // (Its first step a PUT — never spaced — then an UPDATE now, at t = 1000 ms.)
         assert!(step(&mut c, "a", 900).is_ok(), "the first step (a PUT) goes out");
-        let host_before = c.tail(&id).unwrap().state();
+        let after_a = c.tail(&id).unwrap().state();
         assert!(step(&mut c, "b", 1000).is_ok(), "an UPDATE with none before it goes out at once");
+        let after_b = c.tail(&id).unwrap().state();
         // THE SECOND, 87 ms later: held to the gap's end.
         assert_eq!(step(&mut c, "c", 1087), Err(13), "held 13 ms");
-        // …then sent WHOLE: a host holding only the first step (it missed "b") takes it.
-        let frames = c.send_whole(&id, 1100).expect("its turn: the whole state");
-        assert!(!frames.is_empty());
-        let whole = c.tail(&id).unwrap().state();
-        let mut host = data::Open::new(code, &member, "card");
-        host.set_table_key([7; 32]);
-        assert!(host.absorb(&host_before));
-        assert!(host.absorb(&whole), "a host that missed a step takes the whole state");
-        assert_eq!(host.writer.seq(), c.tail(&id).unwrap().writer.seq(), "…at the latest step");
+        let held = match c.held_send.get(&id) {
+            Some(data::Send::Update(d)) => d.clone(),
+            _ => panic!("the step is held as its delta"),
+        };
+        assert!(!c.send_held(&id, 1100).expect("its turn").is_empty());
+        // A HOST (the Tail contract's merge): at "b" it takes the held delta — at the latest step; at "a" (it missed "b")
+        // it does NOT — nothing is overwritten, the fork is read again (a whole state would have won by rank).
+        let params = c.tail(&id).unwrap().params.clone();
+        let p = craftec_register_contract::wire::Params::parse(&params).unwrap();
+        let at = |st: &[u8]| craftec_tail_contract::read(&params, st).and_then(|(_, t)| t);
+        let latest = c.tail(&id).unwrap().writer.seq();
+        let host = craftec_tail_contract::absorb(at(&after_b), &held, &p).map(|t| t.signed.seq);
+        assert_eq!(host, Some(latest), "a host at the step before takes it");
+        let other = craftec_tail_contract::absorb(at(&after_a), &held, &p).map(|t| t.signed.seq);
+        assert_eq!(other, Some(1), "a delta never lands past a step its host lacks");
         // CONTROL: past the gap — at once.
         assert!(step(&mut c, "d", 1300).is_ok(), "a step past the gap goes out at once");
     }
