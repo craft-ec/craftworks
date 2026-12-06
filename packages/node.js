@@ -344,36 +344,72 @@ export async function start(ctx) {
   // taken into the tail here and UPDATEd on this page's node (merged there by the tail's contract, its subscribers told:
   // its delegate too). Not there: asked again on the one backoff (5 s doubling), `TRIES` times, then said and let go —
   // freenet's own heal (its summary heartbeat) is then what is left. Evidence-driven only: nothing behind, nothing asked.
-  const wantedCopies = new Map(); // tail id hex → { named, n, timer }
+  const wantedCopies = new Map(); // tail id hex (a set's: `id|element`) → { named, n, timer }
+  // A COPY LET GO (not there after its asks): not asked again for `COPY_GONE_MS` — a step nobody had made when it was
+  // asked may be made later; evidence that stands (a writers check every 20 s) would otherwise ask it on a loop, each
+  // ask a network search (the node's `versioned::GONE_FOR`, 8 wake-ups).
+  const goneCopies = new Map(); // `key@named` → when let go
   const COPY_TRIES = 4;
-  function versioned(idHex, named, why) {
-    const w = wantedCopies.get(idHex);
-    if (w && w.named >= named) return;
-    const copy = core.versioned_wanted(bytes(idHex), named);
-    if (!copy) return;
+  const COPY_GONE_MS = 8 * 60000;
+  // ONE READ LOOP for a copy, tail or set: `copy` its V (hex), `take` its answer into this page's copy (→ the UPDATE's
+  // frames, or null: not the version named — a miss).
+  function copyRead(key, named, why, label, copy, take) {
+    const w = wantedCopies.get(key);
+    if (w && (typeof named !== "number" || w.named >= named)) return;
+    if (Date.now() - (goneCopies.get(`${key}@${named}`) ?? -Infinity) < COPY_GONE_MS) return;
     const e = { named, n: 0, timer: null };
-    wantedCopies.set(idHex, e);
-    ctx.log("read", { what: `${idHex.slice(0, 8)}: held below seq ${named} ${why} — its copy ${copy.slice(0, 8)} read` });
+    wantedCopies.set(key, e);
+    ctx.log("read", { what: `${label}: held without ${why} — its copy ${copy.slice(0, 8)} read` });
     const attempt = async () => {
-      if (wantedCopies.get(idHex) !== e) return;
-      const a = await get(copy, `the copy of ${idHex.slice(0, 8)} at seq ${named}`);
-      const frames = a.kind === "got" ? core.versioned_take(bytes(idHex), copy, named) : null;
+      if (wantedCopies.get(key) !== e) return;
+      const a = await get(copy, `the copy of ${label}`);
+      const frames = a.kind === "got" ? take() : null;
       if (frames) {
-        wantedCopies.delete(idHex);
-        ctx.log("read", { what: `${idHex.slice(0, 8)} seq ${named}: read from its copy — its node's copy updated` });
+        wantedCopies.delete(key);
+        ctx.log("read", { what: `${label}: read from its copy — its node's copy updated` });
         dataChanged();
-        await ctx.optional("node: a copy's update", ask(Array.from(frames), x => x.kind === "updated" && x.key === glue.CraftworksCore.id_name(bytes(idHex)), `the copy of ${idHex.slice(0, 8)} into its node`), () => null);
+        const idHex = key.split("|")[0];
+        await ctx.optional("node: a copy's update", ask(Array.from(frames), x => x.kind === "updated" && x.key === glue.CraftworksCore.id_name(bytes(idHex)), `the copy of ${label} into its node`), () => null);
         return;
       }
       e.n += 1;
       if (e.n >= COPY_TRIES) {
-        wantedCopies.delete(idHex);
-        ctx.log("read", { what: `${idHex.slice(0, 8)} seq ${named}: its copy not there after ${e.n} asks — left to freenet's own heal` });
+        wantedCopies.delete(key);
+        goneCopies.set(`${key}@${named}`, Date.now());
+        ctx.log("read", { what: `${label}: its copy not there after ${e.n} asks — left to freenet's own heal` });
         return;
       }
       e.timer = setTimeout(() => ctx.background("node: a copy asked again", attempt()), AGAIN(e.n - 1));
     };
     ctx.background("node: a copy read", attempt());
+  }
+  function versioned(idHex, named, why) {
+    const copy = core.versioned_wanted(bytes(idHex), named);
+    if (!copy) return;
+    copyRead(idHex, named, `seq ${named} ${why}`, `${idHex.slice(0, 8)} seq ${named}`, copy, () => core.versioned_take(bytes(idHex), copy, named));
+  }
+  // A SET's WRITE's COPIES — the page's one door for them (G2c 3c/3d.7, `account::versioned`; the node's
+  // `versioned::wrote_element` too): each element a write of set `idHex` (`kind`, `params`, the `state` its PUT carries)
+  // also PUT as `V(id, element)` — not waited on: a copy is for a reader behind, never for this write.
+  function setCopies(idHex, kind, params, state, what) {
+    // (A copy is never the write's: one that cannot be made — no state, no Sealed code — is said, and the write stands.)
+    let copies = [];
+    try {
+      copies = Array.from(core.set_versioned_puts(bytes(idHex), kind, params, state) ?? []);
+    } catch (e) {
+      ctx.log("write", { what: `${what}: its copies not made (${e?.message ?? e})` });
+    }
+    for (const [cname, cframes] of copies)
+      ctx.background("node: a set write's copy", ctx.optional("node: a set write's copy put", ask(Array.from(cframes), x => x.kind === "put" && x.key === cname, `${what}: its copy`, 60000), () => null));
+  }
+  // A SET's or a BAG's (G2c 3c/3d.7 — `data::behind_element`, the node's `versioned::want_element`): contract `idHex`
+  // (`kind`: "devices" | "writers" | "bag"; `params`: its params) as held here LACKS `element` (hex) a record names — its
+  // copy V(id, element) read and, got, taken (a one-element state, merged by the set's union) and UPDATEd on this node
+  // (`code`: the set's contract code — its UPDATE names it).
+  function versionedElement(idHex, code, kind, params, element, why) {
+    const copy = core.versioned_wanted_element(bytes(idHex), kind, params, bytes(element));
+    if (!copy) return;
+    copyRead(`${idHex}|${element}`, element, `${element.slice(0, 8)} ${why}`, `${idHex.slice(0, 8)} element ${element.slice(0, 8)}`, copy, () => core.versioned_take_element(code, kind, params, copy, bytes(element)));
   }
 
   async function read(id, what, { absent = false, ms = 30000 } = {}) {
@@ -387,5 +423,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, read, versioned, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits };
 }

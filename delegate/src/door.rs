@@ -454,6 +454,29 @@ fn spaced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     }
     kept
 }
+/// A RUN's WHOLE OUTPUT made of several pumps (a page's request: what it said, then the round it asked — `node::
+/// page_asked`): still ONE UPDATE OF A CONTRACT — a later one of a contract already in it HELD (`door/spaced`, in order)
+/// for the next run. With the run's clock each pump's `spaced` holds it already (one `now`, inside the gap); with none
+/// (the tests' scheduler) each pump counted as its own run, and a page's request sent two UPDATEs of the account's channel
+/// in one output — the second dropped at the receiving peer (sim own-long-run seed 9, device-joins seed 15: I-p).
+pub fn run_out<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
+    let mut seen: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
+    let mut held: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+    let mut kept = Vec::with_capacity(out.len());
+    for x in out {
+        match x {
+            Io::Update { id, delta } if !seen.insert(id) => held.push((id, delta)),
+            x => kept.push(x),
+        }
+    }
+    if !held.is_empty() {
+        let mut l: Vec<([u8; 32], Vec<u8>)> = list(h, SPACED);
+        identity::upkeep_trace(h, &[format!("door: a write is spaced — a second of one contract in this run, held to the next: {}", held.iter().map(|(id, _)| id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>()).collect::<Vec<_>>().join(" "))]);
+        l.extend(held);
+        put_list(h, SPACED, &l);
+    }
+    kept
+}
 /// UPDATEs held by the spacing rule (`spaced`), not sent yet — what the next run sends.
 pub fn spaced_held<H: Host>(h: &H) -> usize {
     list::<H, ([u8; 32], Vec<u8>)>(h, SPACED).len()
@@ -852,6 +875,19 @@ pub fn merge_copy<H: Host>(h: &mut H, id: &[u8; 32], params: &[u8], state: &[u8]
         return;
     }
     h.set_secret(&key(H, id), state);
+    put_entry(h, id, Some(Entry { misses: 0, ..e }));
+}
+
+/// A SET's VERSIONED COPY GOT (G2c 3c/3d.7, `versioned::answered`): the door's HELD copy of set `id` merged with its
+/// one-element state by the set's own union (`account::versioned::merge`) — never made here (as `merge_copy`).
+pub fn merge_set_copy<H: Host>(h: &mut H, id: &[u8; 32], kind: craftworks_account::versioned::Kind, params: &[u8], one: &[u8]) {
+    let Some(e) = entry(h, id).filter(|e| e.s == S::Held) else { return };
+    let held = h.get_secret(&key(H, id));
+    let Some(m) = craftworks_account::versioned::merge(kind, params, held.as_deref(), one) else { return };
+    if held.as_deref() == Some(&m[..]) {
+        return;
+    }
+    h.set_secret(&key(H, id), &m);
     put_entry(h, id, Some(Entry { misses: 0, ..e }));
 }
 

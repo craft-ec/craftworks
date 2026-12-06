@@ -1166,6 +1166,19 @@ pub fn versioned_fits(state: &[u8]) -> bool {
 pub fn behind(x: &[u8; 32], held: Option<u64>, named: u64) -> Option<[u8; 32]> {
     (named > held.unwrap_or(0)).then(|| versioned_address(x, &tail_version(named)))
 }
+/// A SET's or a BAG's version: the ELEMENT's identity, as a reader names it from a record it holds (FOUNDATION §2
+/// "VERSIONED COPIES" — sets and bags, G2c 3c/3d.7): a devices contract — the device's NODE key in its credential (what
+/// every reader counts devices by, and what a writers bag and a tree's credential name); a writers bag — the writer's
+/// node key its item names; any other bag (an inbox) — the item's hash (`bag_contract::hash`). V's state: a ONE-ELEMENT
+/// state of X (valid under X's own merge, a union): read, it is an UPDATE of X that adds that element.
+pub fn element_version(element: &[u8; 32]) -> [u8; 32] {
+    *element
+}
+/// THE READ RULE for a set or a bag (one rule with `behind`): a reader whose copy of X LACKS the element a record it
+/// holds names (`held_has` false) reads `V(X, element)`; holding it, nothing.
+pub fn behind_element(x: &[u8; 32], held_has: bool, element: &[u8; 32]) -> Option<[u8; 32]> {
+    (!held_has).then(|| versioned_address(x, &element_version(element)))
+}
 /// How many times a reader asks one V before it says so and stops (`VERSIONED_TRIES`): a V not there is a write whose
 /// copy never landed (or a forged one taken first) — the reader then waits on freenet's own heal, named.
 pub const VERSIONED_TRIES: u32 = 4;
@@ -1217,6 +1230,11 @@ mod tests {
         assert_eq!(super::behind(&x, None, 1), Some(super::versioned_address(&x, &super::tail_version(1))), "not held: read");
         assert_eq!(super::behind(&x, None, 0), None);
         assert!(!super::versioned_fits(&[0; 10]) && super::versioned_fits(&[0; 100]));
+        // (A set's: by its element — read only while the copy lacks it.)
+        let e = [5u8; 32];
+        assert_eq!(super::behind_element(&x, false, &e), Some(super::versioned_address(&x, &e)));
+        assert_eq!(super::behind_element(&x, true, &e), None, "control: held — nothing read");
+        assert_ne!(super::versioned_address(&x, &e), super::versioned_address(&x, &super::tail_version(5)));
     }
     #[test]
     fn catalog_places_round_trip() {

@@ -16,6 +16,7 @@
 //!   (its summary heartbeat) is then what is left.
 
 use crate::upkeep::{Code, Io};
+use craftworks_account::versioned as sets;
 use craftworks_data as data;
 use craftworks_identity::{self as identity, Host};
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,8 @@ const WANTS: &[u8] = b"versioned/wants";
 const PUTS: &[u8] = b"versioned/puts";
 const OWN: &[u8] = b"versioned/own/";
 const OWN_IDS: &[u8] = b"versioned/own-ids";
+/// This node's OWN ELEMENTS of sets (`wrote_element`): `(X, kind, params, one-element state, answered taken)`.
+const OWN_ELEMS: &[u8] = b"versioned/own-elems";
 /// Copies LET GO (asked `VERSIONED_TRIES` times, not there): `(X, seq, the wake-up let go)` — not wanted again for
 /// `GONE_FOR` wake-ups (a step nobody had made when it was asked may be made later; the last `GONE_MAX`).
 const GONE: &[u8] = b"versioned/gone2";
@@ -48,6 +51,10 @@ struct Want {
     /// The wake-up it was asked at (out, not answered yet): an ask unanswered `OUT_FOR` wake-ups is a miss.
     #[serde(default)]
     out: Option<u64>,
+    /// A SET's copy (G2c 3c/3d.7): its kind (`account::versioned::Kind::code`) and the element named — none: a tail's,
+    /// by `seq`.
+    #[serde(default)]
+    elem: Option<(u8, [u8; 32])>,
 }
 
 fn load<T: for<'a> Deserialize<'a>>(b: Option<Vec<u8>>) -> Vec<T> {
@@ -69,6 +76,8 @@ fn h8(id: &[u8; 32]) -> String {
 thread_local! {
     /// THE COST GATE's count of the copies put (how many, their bytes) on this thread.
     pub(crate) static PUT_BYTES: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+    /// …and of the copies READ (GETs of a V asked — `asks`) and how many answered NOT THERE (a miss).
+    pub(crate) static GETS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
 }
 #[cfg(test)]
 thread_local! {
@@ -125,6 +134,16 @@ fn keep_own<H: Host>(h: &mut H, id: &[u8; 32], params: &[u8], state: &[u8]) {
 /// refused — let go (a step that never landed is never read back as if it had: built on, every later step of it would
 /// be refused — sim long-feed seed 9, A's key change refused for good on its own copy of a step the network never took).
 pub fn answered_write<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
+    // (A set's own elements of `id`: taken — they stand; refused — let go.)
+    let mut own: Vec<([u8; 32], u8, Vec<u8>, Vec<u8>, bool)> = load(h.get_secret(OWN_ELEMS));
+    if own.iter().any(|(x, ..)| x == id) {
+        if ok {
+            own.iter_mut().filter(|(x, ..)| x == id).for_each(|o| o.4 = true);
+        } else {
+            own.retain(|(x, ..)| x != id);
+        }
+        h.set_secret(OWN_ELEMS, &bincode::serialize(&own).expect("a list encodes"));
+    }
     let key = [OWN, &id[..]].concat();
     let Some((params, state, _)) = h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize::<(Vec<u8>, Vec<u8>, bool)>(&b).ok()) else { return };
     if ok {
@@ -146,6 +165,19 @@ pub fn own_over<H: Host>(h: &H, id: &[u8; 32], state: Option<&[u8]>) -> Option<V
     if off() {
         return state.map(|s| s.to_vec());
     }
+    // (A SET this node wrote an element of, answered taken: an answer lacking it — or NOT THERE — merged with it, by X's
+    // union.)
+    let own: Vec<([u8; 32], u8, Vec<u8>, Vec<u8>, bool)> = load(h.get_secret(OWN_ELEMS));
+    if own.iter().any(|(x, .., ok)| x == id && *ok) {
+        let mut st = state.map(|s| s.to_vec());
+        for (_, k, params, one, _) in own.iter().filter(|(x, .., ok)| x == id && *ok) {
+            let Some(kind) = sets::Kind::of_code(*k) else { continue };
+            if let Some(m) = sets::merge(kind, params, st.as_deref(), one) {
+                st = Some(m);
+            }
+        }
+        return st;
+    }
     // (Only a write ANSWERED taken — `answered_write`: one still out, or refused, is not what this node holds.)
     let Some((params, own, true)) = h.get_secret(&[OWN, &id[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize::<(Vec<u8>, Vec<u8>, bool)>(&b).ok()) else {
         return state.map(|s| s.to_vec());
@@ -165,6 +197,7 @@ pub fn own_over<H: Host>(h: &H, id: &[u8; 32], state: Option<&[u8]>) -> Option<V
 /// a higher version named replaces a lower one wanted). `why`: what named it, said. `true`: its copy is wanted (asked or
 /// to be) — `false`: nothing behind, or that copy was let go (not there after its asks: freenet's heal is left).
 pub fn want<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: Option<u64>, named: u64, why: &str) -> bool {
+
     if off() {
         return false;
     }
@@ -180,15 +213,80 @@ pub fn want<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: Option<u64>, 
         return false;
     }
     let mut w = wants(h);
-    if w.iter().any(|e| e.x == *x && e.seq >= named) {
+    if w.iter().any(|e| e.x == *x && e.elem.is_none() && e.seq >= named) {
         return true;
     }
-    w.retain(|e| e.x != *x);
-    w.push(Want { v, x: *x, params: params.to_vec(), seq: named, tries: 0, due: 0, out: None });
+    w.retain(|e| !(e.x == *x && e.elem.is_none()));
+    w.push(Want { v, x: *x, params: params.to_vec(), seq: named, tries: 0, due: 0, out: None, elem: None });
     set_wants(h, &w);
     crate::door::content_addressed(h, &[v]);
     identity::upkeep_trace(h, &[format!("versioned: {} held at {} — {why} names seq {named}: its copy {} asked", h8(x), held.map_or("none".into(), |s| s.to_string()), h8(&v))]);
     true
+}
+
+/// A let-go copy's key in `GONE`: a tail's seq; a set's element folded to 8 bytes (its high bit set: never a seq).
+fn gone_key(e: &Want) -> u64 {
+    match e.elem {
+        None => e.seq,
+        Some((k, el)) => u64::from_le_bytes(el[..8].try_into().expect("8")) | (1 << 63) | (k as u64) << 56,
+    }
+}
+
+/// THE READ RULE FOR A SET (`data::behind_element`, the page's too — G2c 3c/3d.7): X (a `kind` set, `params`) as held
+/// here LACKS `element` (`held_has` false), which a record this node holds names — V(X, element)
+/// asked. `true`: its copy is wanted (asked or to be) — `false`: held already, or that copy let go.
+#[allow(clippy::too_many_arguments)]
+pub fn want_element<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], held_has: bool, element: &[u8; 32], why: &str) -> bool {
+
+    if off() || env_off("SIM_V_NO_WANTS") {
+        return false;
+    }
+    let Some(addr) = data::behind_element(x, held_has, element) else { return false };
+    let Some(sealed) = sealed_hash(h) else { return false };
+    let v = crate::upkeep::id_of(&sealed, &addr);
+    let e = Want { v, x: *x, params: params.to_vec(), seq: 0, tries: 0, due: 0, out: None, elem: Some((kind.code(), *element)) };
+    let gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
+    let now = identity::upkeep_wakeups(h);
+    let g = gone_key(&e);
+    if gone.iter().any(|(gx, s, at)| gx == x && *s == g && now < at + GONE_FOR) {
+        return false;
+    }
+    let mut w = wants(h);
+    if w.iter().any(|o| o.v == v) {
+        return true;
+    }
+    w.push(e);
+    set_wants(h, &w);
+    crate::door::content_addressed(h, &[v]);
+    identity::upkeep_trace(h, &[format!("versioned: {} lacks {} — {why}: its copy {} asked", h8(x), h8(element), h8(&v))]);
+    true
+}
+
+/// A SET WRITE THIS NODE MADE (`kind` X under `params`, the state its PUT carries — the writers bag item a writer lists
+/// itself by): each element's copy queued to go out with the write, and its one-element state kept as this node's OWN
+/// ELEMENT — an answer of X lacking it, once this write is answered taken, reads with it (`own_over`: never less than this
+/// node wrote — sim enter seed 36: C's own listing pushed to C's node and lost, C's round never read its own feeds).
+pub fn wrote_element<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], state: &[u8]) {
+    if off() {
+        return;
+    }
+    let mut puts: Vec<(Vec<u8>, Vec<u8>)> = load(h.get_secret(PUTS));
+    for (el, one) in sets::puts(kind, params, state) {
+        if !env_off("SIM_V_NO_OWN") {
+            let mut own: Vec<([u8; 32], u8, Vec<u8>, Vec<u8>, bool)> = load(h.get_secret(OWN_ELEMS));
+            if !own.iter().any(|(ox, _, _, o, _)| ox == x && *o == one) {
+                own.push((*x, kind.code(), params.to_vec(), one.clone(), false));
+                while own.len() > OWN_MAX {
+                    own.remove(0);
+                }
+                h.set_secret(OWN_ELEMS, &bincode::serialize(&own).expect("a list encodes"));
+            }
+        }
+        if data::versioned_fits(&one) && !env_off("SIM_V_NO_PUTS") {
+            puts.push((data::versioned_address(x, &data::element_version(&el)).to_vec(), one));
+        }
+    }
+    h.set_secret(PUTS, &bincode::serialize(&puts).expect("a list encodes"));
 }
 
 /// EVIDENCE WITH NO VERSION NAMED (an operation waiting on a predecessor no feed read here holds; this account not
@@ -204,14 +302,40 @@ pub fn next<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], reading: &c
     if off() {
         return;
     }
-    for (id, seq) in reading.seqs(tail) {
+    // (Only the feeds a waiting operation, a placement or a listing is WRITTEN in — key operations, acts, and the catalogs
+    // listing them (`Reading::seqs_judged`): any other table's next step names none; asked, a copy no one made is a miss —
+    // G2c 3c/3d.7, live k90 on 85a5de0.)
+    for (id, seq) in reading.seqs_judged(tail) {
         if let Some(params) = reading.params_of(tail, &id) {
             want(h, &id, &params, Some(seq), seq + 1, why);
         }
     }
+    // (…and THE WRITERS BAG BEHIND — a SET's copy, G2c 3c/3d.7: a member device the bag as read here does not list, so
+    // none of its feeds was asked — what is waited on may be in them. Its listing read from its copy V(bag, device).
+    // Sim join seed 9 on 85a5de0: the bag's push naming B lost to C, C judged on A's feeds alone for good.)
+    writers_lacked(h, reading, why);
     if standing {
         crate::upkeep::mark(h, vec![(*member, *space)]);
     }
+}
+
+/// THE WRITERS BAG LACKING A MEMBER DEVICE (`Reading::writers_bag_lacks`): each one's listing read from its copy.
+/// `true`: one is wanted (the picture is short while it is).
+pub fn writers_lacked<H: Host>(h: &mut H, reading: &crate::table::Reading, why: &str) -> bool {
+    let Some((bag, params, lacks)) = reading.writers_bag_lacks() else { return false };
+    let mut any = false;
+    for w in lacks {
+        any |= want_element(h, &bag, sets::Kind::Writers, &params, false, &w, why);
+    }
+    any
+}
+
+/// A WRITER LISTING ITSELF in a space's writers bag (`write::rows`' one bag item, the PUT `address`/`state`): its copy
+/// V(bag, writer) and its own element (`wrote_element`).
+pub fn wrote_writers<H: Host>(h: &mut H, space: &[u8; 32], address: &[u8], state: &[u8]) {
+    let Some(bag) = crate::rekey_round::Held::of(h).map(|c| c.bag) else { return };
+    let x = crate::upkeep::id_of(&bag, address);
+    wrote_element(h, &x, sets::Kind::Writers, &[address, &space[..]].concat(), state);
 }
 
 /// WHAT GOES OUT NOW (the door's pump, every call): the versioned copies of the steps signed, and the copies wanted that
@@ -239,7 +363,13 @@ pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {
             e.tries += 1;
             moved = true;
             if e.tries >= data::VERSIONED_TRIES {
-                said.push(format!("versioned: {} seq {}: its copy {} unanswered after {} asks — left to freenet's own heal", h8(&e.x), e.seq, h8(&e.v), e.tries));
+                said.push(format!("versioned: {} {}: its copy {} unanswered after {} asks — left to freenet's own heal", h8(&e.x), match e.elem { None => format!("seq {}", e.seq), Some((_, el)) => format!("element {}", h8(&el)) }, h8(&e.v), e.tries));
+                let mut gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
+                gone.push((e.x, gone_key(e), now));
+                if gone.len() > GONE_MAX {
+                    gone.remove(0);
+                }
+                h.set_secret(GONE, &bincode::serialize(&gone).expect("a list encodes"));
                 return false;
             }
         }
@@ -248,6 +378,8 @@ pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {
     for e in w.iter_mut().filter(|e| e.out.is_none() && now >= e.due) {
         e.out = Some(now);
         moved = true;
+        #[cfg(test)]
+        GETS.with(|c| c.set((c.get().0 + 1, c.get().1)));
         io.push(Io::Get { id: e.v, subscribe: false });
     }
     if moved {
@@ -267,22 +399,37 @@ pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Opti
     let mut e = w.remove(i);
     let x = e.x;
     let mut io = Vec::new();
-    // (Taken only if it reads as X's state at the step named or past it — X's own check; anything else is a miss.)
-    match state.filter(|st| seq_of(&e.params, st).is_some_and(|s| s >= e.seq)) {
+    // (Taken only if it reads as X's state at the step named or past it — X's own check; anything else is a miss. A
+    // SET's: a state of X holding the element named — its one-element state, merged by X's union.)
+    let taken: Option<Vec<u8>> = match e.elem {
+        None => state.filter(|st| seq_of(&e.params, st).is_some_and(|s| s >= e.seq)).map(|st| st.to_vec()),
+        Some((k, el)) => state.and_then(|st| sets::take(sets::Kind::of_code(k)?, &e.params, st, &el)),
+    };
+    let what = |e: &Want| match e.elem {
+        None => format!("seq {}", e.seq),
+        Some((_, el)) => format!("element {}", h8(&el)),
+    };
+    match taken.as_deref() {
         Some(st) => {
-            identity::upkeep_trace(h, &[format!("versioned: {} seq {} read from its copy {} — its node's copy updated", h8(&x), e.seq, h8(id))]);
-            crate::door::merge_copy(h, &x, &e.params, st);
+            identity::upkeep_trace(h, &[format!("versioned: {} {} read from its copy {} — its node's copy updated", h8(&x), what(&e), h8(id))]);
+            match e.elem {
+                None => crate::door::merge_copy(h, &x, &e.params, st),
+                Some((k, _)) => crate::door::merge_set_copy(h, &x, sets::Kind::of_code(k).expect("a kind asked"), &e.params, st),
+            }
             io.push(Io::Update { id: x, delta: st.to_vec() });
             io.extend(crate::upkeep::notified_by(h, &x));
             io.extend(crate::account_round::notified(h, &x));
         }
         None => {
+            #[cfg(test)]
+            GETS.with(|c| c.set((c.get().0, c.get().1 + 1)));
             e.tries += 1;
             if e.tries >= data::VERSIONED_TRIES {
-                identity::upkeep_trace(h, &[format!("versioned: {} seq {}: its copy {} not there after {} asks — left to freenet's own heal", h8(&x), e.seq, h8(id), e.tries)]);
+                identity::upkeep_trace(h, &[format!("versioned: {} {}: its copy {} not there after {} asks — left to freenet's own heal", h8(&x), what(&e), h8(id), e.tries)]);
                 let mut gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
-                gone.retain(|(g, s, _)| !(*g == x && *s == e.seq));
-                gone.push((x, e.seq, identity::upkeep_wakeups(h)));
+                let g_seq = gone_key(&e);
+                gone.retain(|(g, s, _)| !(*g == x && *s == g_seq));
+                gone.push((x, g_seq, identity::upkeep_wakeups(h)));
                 if gone.len() > GONE_MAX {
                     gone.remove(0);
                 }
@@ -376,6 +523,63 @@ mod tests {
         let old = own_over(&h, &id, None);
         NO_VERSIONED.with(|x| x.set(false));
         assert_eq!(old, None, "negative control: c32cb9e's node took NOT THERE");
+    }
+
+    /// A SET's COPIES (G2c 3c/3d.7): a writer listing itself (`wrote_writers`) puts its copy V(bag, writer) — and keeps
+    /// its own element, which an answer lacking it reads with once its write is answered taken. A reader whose bag lacks
+    /// that writer reads the copy (`want_element`), takes it (an UPDATE of the bag with it); a copy holding another writer
+    /// — a miss. CONTROLS: held already — nothing asked. NEGATIVE CONTROL (`NO_VERSIONED`, 85a5de0's node: no set copy) —
+    /// nothing put, nothing read, no own element.
+    #[test]
+    fn a_writers_bag_lacking_a_writer_reads_its_copy_and_a_writers_own_listing_stands() {
+        use craftworks_account::versioned::Kind;
+        let space = SPACE;
+        let address = crate::table::sealed_bag_address(&space, "writers");
+        let params = [&address[..], &space[..]].concat();
+        let bag = crate::testnet::id(crate::testnet::BAG, &address);
+        let item = |w: &[u8; 32], n: u8| {
+            let sealed = crate::table::seal_open_item(&space, &serde_json::json!({ "w": identity::hex(w) }), [n; 12]);
+            craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)])
+        };
+        let (me, other) = ([0xA1u8; 32], [0xB2u8; 32]);
+        let mine = item(&me, 1);
+        // THE WRITE SITE: its copy goes out with the run, at V(bag, me), its one-element state.
+        let mut h = host();
+        wrote_writers(&mut h, &space, &address, &mine);
+        let io = asks(&mut h);
+        let v_me = crate::testnet::id(SEALED, &data::versioned_address(&bag, &data::element_version(&me)));
+        assert!(matches!(&io[..], [Io::Put { code: Code::Sealed, params: p, state }] if crate::testnet::id(SEALED, p) == v_me && *state == mine), "{io:?}");
+        // ITS OWN ELEMENT: an answer lacking it — the bag's push lost — reads with it, once the write was answered taken.
+        let theirs = item(&other, 2);
+        assert_eq!(own_over(&h, &bag, Some(&theirs)), Some(theirs.clone()), "control: its write not answered yet");
+        answered_write(&mut h, &bag, true);
+        let read = own_over(&h, &bag, Some(&theirs)).expect("a state");
+        assert!(sets::holds(Kind::Writers, &params, Some(&read), &me) && sets::holds(Kind::Writers, &params, Some(&read), &other), "the answer lacking its own listing reads with it");
+        // THE READ RULE: a reader holding the bag without `other` reads V(bag, other).
+        let mut net = Net::default();
+        net.put_set_copies(&bag, Kind::Writers, &params, &theirs);
+        let mut r = host();
+        assert!(!want_element(&mut r, &bag, Kind::Writers, &params, true, &other, "test"), "control: held — nothing asked");
+        assert!(want_element(&mut r, &bag, Kind::Writers, &params, false, &other, "test"));
+        let io = asks(&mut r);
+        let v = crate::testnet::id(SEALED, &data::versioned_address(&bag, &data::element_version(&other)));
+        assert_eq!(io, vec![Io::Get { id: v, subscribe: false }]);
+        let out = answered(&mut r, &v, net.st.get(&v).map(|x| x.as_slice())).expect("its answer");
+        assert!(out.iter().any(|x| matches!(x, Io::Update { id, delta } if *id == bag && *delta == theirs)), "{out:?}");
+        // (A copy holding another writer — a miss, asked again.)
+        assert!(want_element(&mut r, &bag, Kind::Writers, &params, false, &[0xC3; 32], "test"));
+        let Io::Get { id: vc, .. } = asks(&mut r)[0] else { panic!() };
+        assert_eq!(answered(&mut r, &vc, Some(&theirs)), Some(Vec::new()), "another writer's item is no copy of this one");
+        // NEGATIVE CONTROL: 85a5de0's node — nothing put, nothing read, no own element.
+        NO_VERSIONED.with(|f| f.set(true));
+        let mut h2 = host();
+        wrote_writers(&mut h2, &space, &address, &mine);
+        let put = asks(&mut h2);
+        answered_write(&mut h2, &bag, true);
+        let own = own_over(&h2, &bag, Some(&theirs));
+        let asked = want_element(&mut h2, &bag, Kind::Writers, &params, false, &other, "test");
+        NO_VERSIONED.with(|f| f.set(false));
+        assert!(put.is_empty() && own == Some(theirs) && !asked, "negative control: no set copy on 85a5de0");
     }
 
     /// THE READ RULE: held at 2, a record naming 5 — V(X, 5) asked; got — X UPDATEd with it; a forged copy is a miss,

@@ -234,6 +234,9 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         }
         c.put(&table::table_name(&SPACE, "pub-keyops"), r#"{"b":1}"#);
         net.seed_tail(&c.o);
+        // (Written by its PAGE through the identity — its fork guard holds the catalog's last step, as a page's write
+        // leaves it: what the node knows it wrote here.)
+        let _ = identity::upkeep_sign_space(&mut h, &member, &c.o.params, c.o.seq(), &[0; 32]);
         let name = table::table_name(&SPACE, "pub-keyops");
         let mut k = Feed::new(&key, &name, &name, &[]);
         k.o.public = true;
@@ -265,7 +268,10 @@ fn writer(w: &mut World, people: &People, i: usize) {
     }
     let address = table::sealed_bag_address(&SPACE, "writers");
     let item = table::seal_open_item(&SPACE, &json!({ "w": hex(w.nodes[i].member), "did": people.did(i) }), [i as u8 + 1; 12]);
-    w.net.answer(&Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+    let state = craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]);
+    w.net.answer(&Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: state.clone() });
+    // (A PAGE's bag write puts its VERSIONED COPY too — `index.drop`, the one rule: by the writer it lists.)
+    w.net.put_set_copies(&crate::testnet::id(BAG, &address), craftworks_account::versioned::Kind::Writers, &[&address[..], &SPACE[..]].concat(), &state);
 }
 
 /// THE LIST NOW, as the acts say: the owner, every account an `added` act let in and no later `remove` put out.
@@ -665,7 +671,7 @@ fn emit(outbox: &mut Vec<Io>, out: Vec<Io>) {
     }
     for x in out {
         match x {
-            Io::Update { id, delta } if !sent.insert(id) => outbox.push(Io::Update { id, delta: [crate::testnet::DROPPED, &delta[..]].concat() }),
+            Io::Update { id, delta } if !sent.insert(id) => { if std::env::var("SIM_DUP_BT").is_ok() { eprintln!("DUP UPDATE {}: {}", hex(&id[..4]), std::backtrace::Backtrace::force_capture()); } outbox.push(Io::Update { id, delta: [crate::testnet::DROPPED, &delta[..]].concat() }) }
             x => outbox.push(x),
         }
     }
@@ -1039,6 +1045,7 @@ fn run_scenario(people: &People, s: &Scenario, seeds: u64) -> (u64, usize, usize
 }
 fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>) -> (u64, usize, usize, Vec<String>) {
     let seeds = range.end;
+    let first = range.start;
     // (The world before the run, settled once — every seed starts from it.)
     let mut base = world_shaped(people, &s.before, &s.before_writers, s.shape);
     let mut c0 = Count::default();
@@ -1167,9 +1174,13 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
             return (seed + 1, steps, checks, violations);
         }
     }
+    // (THE COPIES' READ COST under the faults — every node, every seed: GETs of a copy, and how many were not there.)
+    if !control_on() {
+        let (gets, misses) = crate::versioned::GETS.with(|c| c.replace((0, 0)));
+        eprintln!("sim {} copies read: {gets} GET(s), {misses} not there ({} seed(s))", s.name, seeds - first);
+    }
     (seeds, steps, checks, violations)
 }
-
 
 // ---- THE ACCOUNT's TREE: a device removed (the node's account round, `account_round`) ----
 
@@ -1198,6 +1209,10 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         let mut rng = Rng::new(seed + 1);
         let mut count = Count::default();
         let mut removed = false;
+        // (THE NETWORK's FAULTS of G2c 3c/3d.6 here too — G2c 3c/3d.7: pushes dropped 1 in 10 — the key log's, the devices
+        // set's, the card's — so a copy the node holds can stand behind what the page wrote: what a picture judged whole
+        // on it would decide on. Off at rest, freenet's heal on.)
+        w.nf = NetFaults { on: true, seed, ..NetFaults::default() };
         for step in 0..STEPS {
             count.steps = step;
             if step == 5 {
@@ -1207,6 +1222,8 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
             account_act(&mut w, &mut rng);
             account_check(&w, &base, &mut count, removed);
         }
+        w.nf.on = false;
+        w.nf.heartbeat = true;
         account_settle(&mut w, &base, &mut count);
         if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("device-out:{seed}")) {
             for l in identity::upkeep_trace_lines(&w.nodes[0].h) {
@@ -1250,8 +1267,40 @@ fn remove_b(w: &mut World, base: &crate::account_tests::World) {
     w.net.set(lid, rotated.encode());
     let before = vec![identity::credential(&base.did, &base.member, &base.a.id.0.to_bytes(), &owner), identity::credential(&base.did, &[0xB1; 32], &base.b.id.0.to_bytes(), &owner)];
     let mut creds = craftworks_account::reissue(&base.did, &rotated, &entropy, &before[..1]).expect("A credentialed again");
+    let card = creds.clone();
     creds.extend(before);
-    w.net.set(crate::account_tests::devices_id(base), craftworks_devices_contract::encode(&creds));
+    page_devices(w, base, craftworks_devices_contract::encode(&creds));
+    page_card_nodes(w, base, &card);
+}
+/// THE PAGE WRITES THE ACCOUNT's DEVICES (`identity.putDevices`): the set, and its versioned copies (`node.setCopies`,
+/// the one rule — G2c 3c/3d.7).
+fn page_devices(w: &mut World, base: &crate::account_tests::World, state: Vec<u8>) {
+    let id = crate::account_tests::devices_id(base);
+    let params = craftworks_devices_contract::params(&base.did, &contract_keys::code_hash(IDLOG));
+    w.net.put_set_copies(&id, craftworks_account::versioned::Kind::Devices, &params, &state);
+    w.net.set(id, state);
+}
+/// …and then its CARD's `nodes` (`directory.putNodes`: the credentials its tree's devices hold now, after the devices
+/// contract) — the record a reader whose devices copy lags reads the lack from (G2c 3c/3d.7).
+fn page_card_nodes(w: &mut World, base: &crate::account_tests::World, creds: &[Vec<u8>]) {
+    use ed25519_dalek::Signer;
+    let mut c: Vec<String> = creds.iter().map(hex).collect();
+    c.sort();
+    // (A STEP on the card as it stands — its other rows kept: `devices`, its member.)
+    let key = SigningKey::from_bytes(&base.data);
+    let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
+    o.public = true;
+    if let Some(st) = w.net.st.get(&o.id_bytes()).cloned() {
+        o.absorb(&st);
+    }
+    let Some((seq, hh)) = o.prepare_rows(&[(b"nodes".to_vec(), serde_json::to_string(&c).expect("a list").into_bytes())]) else { return };
+    let p = craftec_register_contract::wire::Params::parse(&o.params).expect("params");
+    if o.commit(key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).is_none() {
+        return;
+    }
+    w.net.params.insert(o.id_bytes(), o.params.clone());
+    w.net.set(o.id_bytes(), o.state());
+    w.net.put_tail_copy(&o);
 }
 
 // ---- THE REMOVER's ROTATION: a NEW data seed, sealed for the devices that stay (`device-out-seed`) ----
@@ -1286,8 +1335,9 @@ fn rotate_out_b(w: &mut World, base: &crate::account_tests::World) -> u32 {
     let again = craftworks_account::reissue(&base.did, &rotated, &entropy, &[identity::credential(&base.did, &base.member, &base.a.id.0.to_bytes(), &owner)]).expect("A credentialed again");
     let did = crate::account_tests::devices_id(base);
     let mut all = craftworks_devices_contract::decode(&w.net.st[&did]).unwrap_or_default();
-    all.extend(again);
-    w.net.set(did, craftworks_devices_contract::encode(&all));
+    all.extend(again.clone());
+    page_devices(w, base, craftworks_devices_contract::encode(&all));
+    page_card_nodes(w, base, &again);
     let seq = rotated.head().seq;
     let n = &mut w.nodes[0];
     assert!(matches!(identity::serve(&mut n.h, Request::DataPending { data: NEW_SEED, seq }, [9; 32]), identity::Answer::DataPendingIs { pending: Some(_) }), "the rotation pending here");
@@ -1338,6 +1388,8 @@ fn run_account_seed(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         let mut rng = Rng::new(seed + 1);
         let mut count = Count::default();
         let (mut removed, mut seq, mut sealed) = (false, 0, false);
+        // (The faults, as `run_account`.)
+        w.nf = NetFaults { on: true, seed, ..NetFaults::default() };
         for step in 0..STEPS {
             count.steps = step;
             if step == 5 {
@@ -1351,6 +1403,8 @@ fn run_account_seed(seeds: u64) -> (u64, usize, usize, Vec<String>) {
             account_act(&mut w, &mut rng);
             account_check(&w, &base, &mut count, removed);
         }
+        w.nf.on = false;
+        w.nf.heartbeat = true;
         account_settle(&mut w, &base, &mut count);
         if !sealed {
             sealed = page_cleans(&w, &base, seq, [3; 32], &mut count);
@@ -1642,7 +1696,7 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
             if joins && step == JOIN {
                 let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
                 let creds = vec![identity::credential(&base.did, &base.member, &a, &owner), identity::credential(&base.did, &[0xB1; 32], &b, &owner)];
-                w.net.set(crate::account_tests::devices_id(base), craftworks_devices_contract::encode(&creds));
+                page_devices(&mut w, base, craftworks_devices_contract::encode(&creds));
             }
             if joins && step == FOLLOWED {
                 let m = w.nodes[0].member;
@@ -1808,6 +1862,8 @@ fn page_key_change(w: &mut World, base: &crate::account_tests::World, rng: &mut 
             data::Send::Update(delta) => Io::Update { id: o.id_bytes(), delta },
         };
         w.net.answer(&io);
+        // (Its versioned copy beside it — the page's one step, FOUNDATION "VERSIONED COPIES".)
+        w.net.put_tail_copy(o);
         true
     };
     let Some(mut o) = open(w) else { return };
@@ -1918,9 +1974,11 @@ fn page_asks_account(w: &mut World, rng: &mut Rng, why: u8) -> (Option<u64>, Str
 
 /// The seeds a run covers: `0..seeds`, or the one `SIM_SEED` names (a traced seed alone).
 fn seed_range(seeds: u64) -> std::ops::Range<u64> {
+    // (`SIM_SEED_FROM=a`: the seeds a..`seeds` — one long scenario's run split across processes.)
+    let from = std::env::var("SIM_SEED_FROM").ok().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
     match std::env::var("SIM_SEED").ok().and_then(|s| s.parse::<u64>().ok()) {
         Some(s) => s..s + 1,
-        None => 0..seeds,
+        None => from.min(seeds)..seeds,
     }
 }
 fn seeds() -> u64 {

@@ -1277,6 +1277,19 @@ export async function start(ctx) {
     const d = await directory();
     const listed = d.rows().filter(r => r.key.startsWith("node:")).map(r => r.key.slice(5));
     const members = await ctx.optional("storage: writers", (await ctx.require("membership")).writers(), () => null);
+    // EVIDENCE OF THE DIRECTORY BEHIND (VERSIONED COPIES, FOUNDATION §2 — G2c 3c/3d.7): the account's tree places a
+    // device the directory as held here does not list — a device lists itself in the directory as it makes its catalog,
+    // so a step this copy lacks names it: the directory's NEXT step read from its copy (`node.versioned`), and again past
+    // it while the evidence stands. (Live k87-rot #1 on 85a5de0: fx's directory held at seq 3 for 2.5 min — fy's listing
+    // at seq 4 pushed to fx's node and lost — while its tree had placed fy: fy's pins feed never opened.)
+    const unlisted = (members ?? []).filter(k => k !== me && !listed.includes(k));
+    // (Evidence only: never the writers' answer — a copy that cannot be asked leaves it as it is.)
+    if (unlisted.length && d.id)
+      try {
+        nodeDoor.versioned(hex(d.id), core.tail_seq(d.id) + 1, `(the account's tree places ${unlisted.map(k => k.slice(0, 8)).join(",")}, its directory does not list it)`);
+      } catch (e) {
+        ctx.log("read", { what: `the directory's next step not asked: ${e?.message ?? e}` });
+      }
     return listed.filter(k => k !== me && (!members || members.includes(k)));
   }
 

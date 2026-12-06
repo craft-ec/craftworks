@@ -30,6 +30,9 @@ pub struct Net {
     pub keep_history: bool,
     /// The UPDATEs dropped at the receiving peer (`DROPPED`), by contract.
     pub dropped: Vec<[u8; 32]>,
+    /// Each BAG's address (its params), by its id: an UPDATE of one merges as the bag's contract does (a union — a
+    /// versioned copy of one item read and taken, G2c 3c/3d.7).
+    pub bags: HashMap<[u8; 32], Vec<u8>>,
 }
 impl Net {
     /// A tail as a page made it: its params and its state.
@@ -40,6 +43,18 @@ impl Net {
         // COPIES".)
         if let Some((params, state)) = o.versioned() {
             self.set(id(SEALED, &params), state);
+        }
+    }
+    /// A PAGE's TAIL STEP's VERSIONED COPY (`storage`'s `step` → `core.tail_versioned_put`, the one rule).
+    pub fn put_tail_copy(&mut self, o: &craftworks_data::Open) {
+        if let Some((params, state)) = o.versioned() {
+            self.answer(&Io::Put { code: Code::Sealed, params: params.to_vec(), state });
+        }
+    }
+    /// A PAGE's SET write's VERSIONED COPIES (`node.setCopies`, the one rule): each element as `V(x, element)`.
+    pub fn put_set_copies(&mut self, x: &[u8; 32], kind: craftworks_account::versioned::Kind, params: &[u8], state: &[u8]) {
+        for (el, one) in craftworks_account::versioned::puts(kind, params, state) {
+            self.answer(&Io::Put { code: Code::Sealed, params: craftworks_data::versioned_address(x, &craftworks_data::element_version(&el)).to_vec(), state: one });
         }
     }
     /// A contract's state set (and kept in its history).
@@ -68,6 +83,13 @@ impl Net {
                 if *code == Code::Tail {
                     self.params.insert(id, params.clone());
                 }
+                if *code == Code::Bag {
+                    self.bags.insert(id, params.clone());
+                }
+                // (A SEALED contract's first valid state stays — a versioned copy, a block: what is there is kept.)
+                if *code == Code::Sealed && self.st.contains_key(&id) {
+                    return Reply::Put { id, ok: true };
+                }
                 let st = if *code == Code::Bag {
                     let mut items = self.st.get(&id).and_then(|s| craftworks_bag_contract::read(params, s)).unwrap_or_default();
                     items.extend(craftworks_bag_contract::read(params, state).unwrap_or_default());
@@ -91,8 +113,18 @@ impl Net {
                 self.dropped.push(*id);
                 Reply::Updated { id: *id, ok: true }
             }
+            Io::Update { id, delta } if self.bags.contains_key(id) => {
+                let a = self.bags[id].clone();
+                let held = self.st.get(id).and_then(|s| craftworks_bag_contract::read(&a, s)).unwrap_or_default();
+                let next = craftworks_bag_contract::encode(&a, &craftworks_bag_contract::merge(&a, &held, &craftworks_bag_contract::read(&a, delta).unwrap_or_default()));
+                let ok = self.st.get(id) != Some(&next);
+                if ok {
+                    self.set(*id, next);
+                }
+                Reply::Updated { id: *id, ok }
+            }
             Io::Update { id, delta } => {
-                let p = Params::parse(&self.params[id]).unwrap();
+                let Some(p) = self.params.get(id).and_then(|p| Params::parse(p)) else { return Reply::Updated { id: *id, ok: false } };
                 let held = self.st.get(id).and_then(|s| craftec_tail_contract::read(&self.params[id], s)).and_then(|(_, t)| t);
                 let next = craftec_tail_contract::absorb(held.clone(), delta, &p);
                 let ok = next.as_ref().map(|t| t.signed.seq) != held.as_ref().map(|t| t.signed.seq);

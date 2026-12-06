@@ -263,9 +263,16 @@ t.onState(fn)
     named or past it (`data::tail_state_seq`: X's params, its signature) and only as an UPDATE of X, which X's own
     contract validates — a forged V is a miss, never a state. Not copied: the lifecycle journal (`moves-<day>`, ~275
     steps a probe) — no record names its steps, so no reader is ever behind one by evidence, and each copy is one more
-    contract a node holds (nodes evict by count). VERSION per type: a tail — its seq. (A bag — a set — has no seq; the
-    one bag whose lost push bit, an inbox, is still healed only by its asker's re-ask and freenet's heartbeat: no record
-    the owner's node reads names an inbox item yet — said, not built.)
+    contract a node holds (nodes evict by count). VERSION per type: a tail — its seq. A SET or a BAG (12-06, G2c
+    3c/3d.7 — one rule, `account::versioned`, `data::behind_element`): the ELEMENT's identity, as a reader names it from a
+    record it holds — a devices contract: the device's node key and the key-log key its credential is signed by
+    (`devices_element`; a rotation re-issues a credential: a new element, a new copy); a space's writers bag: the writer
+    its open item lists; any other bag: the item's hash. V's state: a ONE-ELEMENT state of X (valid under X's own merge,
+    a union); read, it is an UPDATE of X that adds it. Write sites, through the doors: the page's `node.setCopies` (from
+    `index.drop` — a writers list's open item — and `identity.putDevices`), the node's `versioned::wrote_element` (its one
+    writers-bag item, `write::rows`), each queued with the write. Not copied: an INBOX item — no record its owner's node
+    reads names one, so no reader is ever behind one by evidence: still healed by its asker's re-ask and freenet's
+    heartbeat (said, not built).
   - READ (`data::behind` — one rule; the page's door `node.versioned`, the node's `versioned::want`): a reader holding X
     at `a` with EVIDENCE of `b > a` reads `V(X, b)` — never held, so the network answers — and takes it: into its copy
     (the page's tail; the node's door copy, merged by X's rank, `door::merge_copy`) and as an UPDATE of X on its own
@@ -274,11 +281,23 @@ t.onState(fn)
     held (`craftworks_feed::named_behind`, page `remerge` and node `picture::space`); (2) a state of X read before here
     (`picture::behind`); (3) this identity's own signed step of X (`picture::own_signed_unread`); (4) a STANDING picture
     that names a step without its seq — an operation waiting on a predecessor no feed read holds, this account not
-    placed in, or not listed on, a space its mandate names (`versioned::next`: each feed read, its NEXT step `V(X, a+1)`;
-    the round marked to judge again while it stands). Bounded: a copy not there is asked `data::VERSIONED_TRIES` (4)
+    placed in, or not listed on, a space its mandate names (`versioned::next`: the feeds such a step is written in —
+    key operations, acts, and the catalogs that list them — each its NEXT step `V(X, a+1)`; and the writers bag's copy of
+    every member device it does not list; the round marked to judge again while it stands — 12-06: on 85a5de0 every feed
+    read was probed, live k90 9 misses of files' and other tables' steps; asked once instead of on the backoff, a step
+    made just after its one ask was never read at rest — sim kick seed 21, I-v — so the backoff stays);
+    (5) A SET LACKING AN ELEMENT A RECORD NAMES (12-06): the writers bag as read not listing THIS device though its
+    identity signed its catalog in the space (`picture::space`; sim enter seed 36 — the bag's push lost, C read only
+    the others' feeds and entered over its own entry, never placed), a member's devices contract lacking a credential
+    their card names (page `directory.devicesRead`, node `table::Reading::devices_lack`, the account round), the account's
+    devices lacking this device's own credential on the key log's current key (`account_round`: judged without itself
+    it took itself for gone) — `V(X, element)` read, the picture SHORT while it is wanted; the page's account directory
+    (a TAIL) not listing a device the account's tree places (`storage.writers`: its next step read — live k87-rot #1 on
+    85a5de0: fx's directory held at seq 3 for 2.5 min, fy's listing pushed and lost, fy's pins never opened). Bounded:
+    a copy not there is asked `data::VERSIONED_TRIES` (4)
     times on the backoff (1, 2, 4 wake-ups; the page 5 s doubling), an ask unanswered 3 wake-ups is a miss, then SAID
     ("its copy not there after N asks — left to freenet's own heal") and not asked again for that step for `GONE_FOR` (8)
-    wake-ups. With a page open the node's ask is the page's plain read (§2 "THE PAGE READS FIRST"), as every first read.
+    wake-ups (the page: 8 minutes). With a page open the node's ask is the page's plain read (§2 "THE PAGE READS FIRST"), as every first read.
   - THIS NODE's OWN COPY: the state a node wrote, once its write is ANSWERED TAKEN (`node::put`/`updated` ok), is never
     read back as less — an answer below it, or NOT THERE for a contract it made, merges with it by X's rank
     (`versioned::own_over`, in `door::got`/`notified`); a write refused or still out is not (a step never landed is never
@@ -289,8 +308,10 @@ t.onState(fn)
   - RETENTION: a reader needs only the step named, and any later one serves it too: old V are never read again; being
     unsubscribed, a node evicts them first. COST (cost gate, owner shape, 16 min): the node's copies 5 puts, 11 140 B =
     696 B/min, of 1 167 B/min it writes in all (a copy is a whole state; a step a delta).
-  - THE RESIDUAL, stated: a push lost of a step NO record names (the last write of a bag — a writers bag, an inbox — with
-    nothing after it, and nothing standing that names it) is healed only by freenet's heartbeat. Sim (`sim_tests`, I-v):
+  - THIS NODE's OWN ELEMENT: a set element a node wrote (its writers-bag item), its write answered taken, is never read
+    back as absent — an answer of X lacking it merges with it by X's union (`versioned::own_over`).
+  - THE RESIDUAL, stated: a push lost of a step NO record names (an inbox item; the last write of any contract with
+    nothing after it and nothing standing that names it) is healed only by freenet's heartbeat. Sim (`sim_tests`, I-v):
     pushes dropped 1 in 10 and an inbox put unseen 300 s, never healed during the run; at the first rest (no heartbeat)
     no node holds less than a record it holds names; at the second (the heartbeat on) every invariant. Control
     `NoVersioned` (c32cb9e's node): caught in every space scenario.

@@ -185,7 +185,7 @@ pub fn page_said<H: Host>(c: &mut H) -> Vec<Io> {
             out.extend(o);
         }
     }
-    out
+    crate::door::run_out(c, out)
 }
 
 /// A PAGE's REQUEST ANSWERED (`lib.rs`, after every `ApplicationMessage` of a web app of this node the identity answered —
@@ -245,7 +245,8 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
         let io = crate::upkeep::now(c, member, now);
         out.extend(pump(c, io));
     }
-    (out, decided)
+    // (One run's output, several pumps: still one UPDATE of a contract — `door::run_out`.)
+    (crate::door::run_out(c, out), decided)
 }
 
 /// WHAT A `Decide` IS ANSWERED, AFTER THE ROUND IT RAN (`identity::decided_for` — G2c 3b; the entry, `lib.rs`, answers

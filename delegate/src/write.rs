@@ -134,7 +134,12 @@ pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, n
             let mut io = Vec::new();
             // No catalog here at all: this writer listed in the writers bag BEFORE its catalog is made.
             if !matches!(cat, Some((Some(_), _))) {
-                io.push(bag_item(r, &me, nonce)?);
+                let item = bag_item(r, &me, nonce)?;
+                // (VERSIONED COPIES of a bag — its copy by this writer, and this node's own element: `versioned`.)
+                if let Io::Put { params, state, .. } = &item {
+                    crate::versioned::wrote_writers(h, &space, params, state);
+                }
+                io.push(item);
             }
             let current = match cat_o.opened() {
                 Ok(data::Step::Ready(rs)) => craftworks_feed::merge(&[(me, &rs)]).get(t.as_bytes()).map(|row| row.id),

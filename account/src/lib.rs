@@ -400,6 +400,9 @@ pub fn did_bytes(text: &str) -> Option<[u8; 32]> {
 // member in a space.
 pub use craftworks_identity::{credential, read_credential};
 
+/// VERSIONED COPIES of sets and bags: their elements (FOUNDATION §2, G2c 3c/3d.7).
+pub mod versioned;
+
 /// The node a credential makes a member of the account `did` whose key log is `log`: signed by the log's CURRENT owner
 /// key (owner 10-09: a rotation — changing the words, removing a device — leaves out every device not credentialed
 /// again; the devices that stay are, by [`reissue`], so nobody is orphaned — and a removed or stolen one is cut off).

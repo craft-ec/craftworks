@@ -393,7 +393,11 @@ pub fn account_rotate(g: &mut Group, _: Proof, rand: [u8; 32]) -> Option<Vec<u8>
 /// THE DEVICES THE ACCOUNT's TREE STILL PLACES THAT ITS DEVICES LIST NO LONGER HOLDS (keys.js `rotateDataNow`'s
 /// `stray` gate, G2c phase 2 — the page's alone before): a new data seed is sealed only once there are none (10-28
 /// review: a page stopped after the key log, before the tree's removal, resumed and sealed the new seed with a
-/// generation the removed device still reached). From a whole picture only.
+/// generation the removed device still reached). From a whole picture only. RECORDED as every decision is (`decided`):
+/// it sets the rotation's gate — a new seed sealed with the generation it judged (G2c 3c/3d.7: unrecorded, a gate set on
+/// a short picture — the devices list lacking this device's own credential, its push lost — was invisible to the
+/// simulation's I-d, and `ShortDecides` was caught nowhere in `device-out`).
 pub fn strays(g: &mut Group, p: &AccountPicture, _: Proof) -> Vec<[u8; 32]> {
+    decided("account gate");
     g.members().into_iter().filter(|m| !p.current.contains(m)).collect()
 }

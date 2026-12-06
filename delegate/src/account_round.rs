@@ -371,6 +371,19 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
             Some(Some(st)) => Some(Some(craftworks_devices_contract::decode(&st).ok_or("the account's devices contract does not read")?)),
         }
     };
+    // (EVIDENCE OF THE DEVICES CONTRACT BEHIND — VERSIONED COPIES of a set, G2c 3c/3d.7, the space rounds' and the page's
+    // too: the account's CARD names a credential (its page writes it from the tree, after the devices — `putNodes`) the
+    // devices contract as read lacks — each read from its copy; got, this round runs again (`versioned::answered` →
+    // `notified`). Short while one is wanted: judged on a devices list behind its card, a device that stays — this one
+    // among them — reads as gone. (Not this device's own credential on the key log's head by itself: a device PUT OUT
+    // has none either — `account_tests::an_empty_read_…`'s control clears its mark at once.)
+    let mut set_behind = false;
+    if let Some(Some(st)) = got(r, &dev_id).filter(|_| marked) {
+        let params = craftworks_devices_contract::params(&did, &c.idlog_hash);
+        for e in craftworks_account::versioned::devices_lacking(&params, Some(&st), &card_creds) {
+            set_behind |= crate::versioned::want_element(h, &dev_id, craftworks_account::versioned::Kind::Devices, &params, false, &e, "the account's card names it");
+        }
+    }
     // (Why there would be none, as the one step says it — `picture::account_devices`, the page's too.)
     let creds = crate::picture::account_devices(&did, &log, &card_creds, marked, Some(contract.as_ref().and_then(|c| c.as_deref()))).map_err(|m| m.said())?;
     // A REGISTRATION's CHANNEL NOT THERE YET (G2c 3d — the page made it, writing the root into it): THIS NODE makes it,
@@ -406,7 +419,10 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     // copy sealed with the account's LAST MLS epoch (`m/<n>/<e>`, written while the MLS bridge was open) opened with the
     // epoch the identity keeps, and HELD for reading — what this device reads before its leaf was placed.
     open_mls_sealed(h, &member, &rows);
-    let pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, &o.params, o.seq(), &rows, &grown);
+    let mut pic = crate::picture::account(h, &member, &did, &log, &creds, &ch_id, &o.params, o.seq(), &rows, &grown);
+    if set_behind {
+        pic.short_of(crate::picture::Missing::SetBehind("the account's devices as read lack a credential its card names".into()));
+    }
     let (check, ops, leaves, current, have) = (&pic.check, &pic.ops, &pic.leaves, &pic.current, &pic.have);
     // (FROM THE SAVED TREE: only what it lacks merged — and what it holds that the channel lacks, our check admitting
     // it, merged again afresh (`Group::rebuilt`) and written again from a whole picture below — the keys round's rule.)

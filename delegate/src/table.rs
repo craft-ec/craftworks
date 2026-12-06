@@ -160,6 +160,15 @@ pub struct Reading {
     /// cards name now that this read was not by is a reader unread.
     #[serde(default)]
     pub read_by: Vec<[u8; 32]>,
+    /// THE WRITERS BAG as read: the writers it lists (every item that opens here — the open list's and an epoch's).
+    /// (VERSIONED COPIES of a bag, G2c 3c/3d.7: a member device it lacks is evidence the bag's copy is behind.)
+    #[serde(default)]
+    pub bag_listed: Vec<[u8; 32]>,
+    /// A MEMBER's DEVICES CONTRACT as read lacking a credential their CARD names (VERSIONED COPIES of a set, G2c
+    /// 3c/3d.7 — `account::versioned::devices_lacking`, the page's `directory.devicesRead` too): `(its contract id, its
+    /// params, the element)` — each read from its copy (`picture`).
+    #[serde(default)]
+    pub devices_lack: Vec<([u8; 32], Vec<u8>, [u8; 32])>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
@@ -290,6 +299,8 @@ impl Reading {
             waiting: Vec::new(),
             bag: Some(bag),
             bag_read: false,
+            bag_listed: Vec::new(),
+            devices_lack: Vec::new(),
             departed_asked: false,
             departed_caps: BTreeMap::new(),
             resolving: Vec::new(),
@@ -482,6 +493,13 @@ impl Reading {
                 // (Listed, NOT THERE: decided absent under the card's state — `upkeep` keeps it under the account.)
                 if state.is_none() && !self.devices_absent.contains(&(did, dev, listing)) {
                     self.devices_absent.push((did, dev, listing));
+                }
+                // (EVIDENCE — the card names a credential the devices contract as read lacks: its copy read, `picture`.)
+                let params = craftworks_devices_contract::params(&did, &c.idlog_hash);
+                for e in state.as_deref().map(|st| craftworks_account::versioned::devices_lacking(&params, Some(st), &creds)).unwrap_or_default() {
+                    if !self.devices_lack.iter().any(|(d, _, x)| *d == dev && *x == e) {
+                        self.devices_lack.push((dev, params.clone(), e));
+                    }
                 }
                 craftworks_account::devices_step(&did, Some(&log), card_read.then_some((creds.as_slice(), marked)), Some(state.as_deref().and_then(craftworks_devices_contract::decode).as_deref()))
             }
@@ -740,6 +758,7 @@ impl Reading {
                     named.extend(v["pub"].as_str().map(|t| (w, t.to_string())));
                 }
             }
+            self.bag_listed = listed.iter().copied().collect();
             let cat = table_name(&self.space, "tables");
             let by_bag = Some(listing_hash(state.as_deref()));
             let mut io = Vec::new();
@@ -842,6 +861,29 @@ impl Reading {
             .collect()
     }
 
+    /// The tails read of the tables an OPERATION or an ACT lives in (`-pub-keyops`, `-acts`, `-pub-acts`: what a
+    /// standing picture's missing predecessor, a placement or a listing, is written in) and the CATALOGS that list them
+    /// (`-tables`: a step there may list the very feed that holds it — sim kick seed 13, B "not in the tree yet" holding
+    /// A's catalog one step behind), each with the seq read (`versioned::next`, G2c 3c/3d.7: the speculative next-step
+    /// read narrowed to them — live k90 on 85a5de0, 9 copy GETs of every feed read, files' and others' with no later
+    /// step, every one a miss). (`SIM_V_PROBE_ALL`, tests only: every tail, as on 85a5de0 — to measure the narrowing.)
+    pub fn seqs_judged(&self, tail_code: &[u8]) -> Vec<([u8; 32], u64)> {
+        #[cfg(test)]
+        if std::env::var("SIM_V_PROBE_ALL").is_ok() {
+            return self.seqs(tail_code);
+        }
+        self.jobs
+            .iter()
+            .filter(|j| ["-pub-keyops", "-acts", "-pub-acts", "-tables"].iter().any(|t| j.table.ends_with(t)))
+            .filter_map(|j| {
+                let st = j.state.as_ref()?;
+                let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
+                o.public = j.public;
+                o.absorb(st).then(|| (o.id_bytes(), o.seq()))
+            })
+            .collect()
+    }
+
     /// EVIDENCE OF A FEED BEHIND (FOUNDATION "VERSIONED COPIES"; the one rule, `craftworks_feed::named_behind`, the
     /// page's too): per table, a version in any feed read naming a step of another writer's feed past the state that
     /// feed was read at — `(its contract id, params, the seq read, the seq named)`.
@@ -870,6 +912,15 @@ impl Reading {
             }
         }
         out
+    }
+
+    /// THE WRITERS BAG this read asked (its contract id, and its params as a set — `account::versioned::Kind::Writers`:
+    /// its address ‖ the space) and the MEMBER DEVICES it does not list (none before it is read): each a writer whose
+    /// feeds this read did not ask — it never wrote here, or the bag's copy here is behind (VERSIONED COPIES, G2c 3c/3d.7).
+    pub fn writers_bag_lacks(&self) -> Option<([u8; 32], Vec<u8>, Vec<[u8; 32]>)> {
+        let id = self.bag.filter(|_| self.bag_read)?;
+        let params = [&sealed_bag_address(&self.space, "writers")[..], &self.space[..]].concat();
+        Some((id, params, self.writers.iter().filter(|w| !self.bag_listed.contains(w)).copied().collect()))
     }
 
     /// The PARAMS of a tail this read asked for, by its contract id (`None`: not one of its tails).

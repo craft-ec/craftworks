@@ -177,6 +177,11 @@ export async function start(ctx) {
   async function putDevices(did, p) {
     await put(p, "the account's devices");
     made.set(node.hex(did), (made.get(node.hex(did)) ?? 0) + 1);
+    // VERSIONED COPIES of the devices set (FOUNDATION §2, G2c 3c/3d.7 — `node.setCopies`): each credential put also as
+    // `V(devices, device ‖ its signing key)`, its one-credential state — a reader whose copy lacks a device a record names
+    // (its own tree placing it) reads it from there, never waits on freenet's heal.
+    core.set_sealed_code(await ctx.require("sealed-wasm"));
+    node.setCopies(node.hex(p.idBytes), "devices", p.params, p.state, "the account's devices");
   }
   const devicesMade = did => made.get(node.hex(did)) ?? 0;
   // Each device adds the account's credentials it holds (the node keeps the union).

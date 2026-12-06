@@ -286,7 +286,22 @@ export async function start(ctx) {
     const under = `${made}|${JSON.stringify(c)}`;
     const k = (await ctx.require("node")).hex(b);
     if (marked && devicesAbsent.get(k) !== under && !(await auth.identity.readDevices(b))) devicesAbsent.set(k, under);
-    return { card: c, creds: c ? (c.nodes ?? []).map(bytes) : null, marked, asked: marked };
+    const creds = c ? (c.nodes ?? []).map(bytes) : null;
+    // EVIDENCE OF THE DEVICES CONTRACT BEHIND (VERSIONED COPIES of a set, FOUNDATION §2 — G2c 3c/3d.7; the node's
+    // `Reading::resolved` too): their CARD names a credential (written from their account's tree) that their devices
+    // contract as held here lacks — that credential read from its copy V(devices, device ‖ key) and taken; the devices
+    // read again when it lands (`onDevices`: their key log / card followed; the copy's UPDATE tells the node's followers).
+    if (marked && creds?.length) {
+      const node = await ctx.require("node");
+      const devicesCode = await ctx.require("devices-wasm");
+      // (Evidence only: a lack that cannot be judged here asks nothing, and the read stands.)
+      let lack = null;
+      try {
+        lack = core.devices_lacking(devicesCode, idlogCode, b, creds);
+      } catch {}
+      for (const e of Array.from(lack?.elements ?? [])) node.versionedElement(lack.id, devicesCode, "devices", lack.params, e, "(their card names it)");
+    }
+    return { card: c, creds, marked, asked: marked };
   }
   function devices(did, fresh = false) {
     if (fresh || !deviceSets.has(did))

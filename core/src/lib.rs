@@ -570,6 +570,51 @@ impl Core {
         wire::frame_update_delta(key, state.to_vec(), s).map(Some)
     }
 
+    /// VERSIONED COPIES OF A SET (G2c 3c/3d.7, `account::versioned` — the node's `versioned::wrote_element` too): the PUTs
+    /// of the copies a write of set `x` (a `kind` set under `params`, the `state` its PUT carries) puts beside it — one
+    /// per element, `V(x, element)`, its one-element state: `(the copy contract's name, the PUT's frames)` each.
+    pub fn frames_set_versioned(&mut self, x: &[u8; 32], kind: account::versioned::Kind, params: &[u8], state: &[u8]) -> Result<Vec<(String, Vec<Vec<u8>>)>, String> {
+        if self.sealed_code.is_empty() {
+            return Err("the Sealed code is not set (set_sealed_code)".into());
+        }
+        let mut out = Vec::new();
+        for (el, one) in account::versioned::puts(kind, params, state) {
+            if !data::versioned_fits(&one) {
+                continue;
+            }
+            let s = self.stream();
+            let c = wire::block::block_contract(&self.sealed_code, &data::versioned_address(x, &data::element_version(&el)));
+            let name = c.key().id().encode();
+            out.push((name, wire::frame_put(c, freenet_stdlib::prelude::WrappedState::new(one), s)?));
+        }
+        Ok(out)
+    }
+    /// THE READ RULE FOR A SET, the page's half (`data::behind_element`, the node's `versioned::want_element`): set `x` as
+    /// the node last sent it here LACKS `element` a record names — the id of V(x, element) to read; none: held, or no
+    /// Sealed code set.
+    pub fn versioned_wanted_element(&self, x: &[u8; 32], kind: account::versioned::Kind, params: &[u8], element: &[u8; 32]) -> Option<[u8; 32]> {
+        if self.sealed_code.is_empty() {
+            return None;
+        }
+        let has = account::versioned::holds(kind, params, self.got(x).filter(|s| !s.is_empty()), element);
+        let addr = data::behind_element(x, has, element)?;
+        wire::block::block_contract(&self.sealed_code, &addr).key().id().as_bytes().try_into().ok()
+    }
+    /// A SET's COPY READ (`versioned_wanted_element`'s answer, `state`): taken when it holds `element` — merged into what
+    /// is held here by the set's union, and the frames of an UPDATE of `x` (`code` its contract's code) with its
+    /// one-element state on this page's node. None: a miss (another element, a forged copy).
+    pub fn frames_versioned_take_element(&mut self, code: &[u8], kind: account::versioned::Kind, params: &[u8], state: &[u8], element: &[u8; 32]) -> Result<Option<Vec<Vec<u8>>>, String> {
+        let Some(one) = account::versioned::take(kind, params, state, element) else { return Ok(None) };
+        let (_, c, _) = wire::puts::contract(code, params, &[]);
+        let x: [u8; 32] = c.key().id().as_bytes().try_into().map_err(|_| "a contract id is 32 bytes")?;
+        let held = self.got(&x).filter(|s| !s.is_empty()).map(<[u8]>::to_vec);
+        if let Some(m) = account::versioned::merge(kind, params, held.as_deref(), &one) {
+            self.got.insert(x, m);
+        }
+        let s = self.stream();
+        wire::frame_update_delta(c.key(), one, s).map(Some)
+    }
+
     /// Frames of a GET of an open tail, subscribing (so other devices' writes arrive as they land).
     pub fn frames_tail_get(&mut self, id: &[u8; 32]) -> Result<Vec<Vec<u8>>, String> {
         let s = self.stream();
@@ -1579,6 +1624,9 @@ mod js {
                 &"frames".into(),
                 &frames(self.0.frames_put(p).map_err(err)?).into(),
             )?;
+            // (Its STATE and PARAMS too: a set's write puts its versioned copies from them — `node.setCopies`.)
+            js_sys::Reflect::set(&o, &"state".into(), &js_sys::Uint8Array::from(p.state.as_ref()).into())?;
+            js_sys::Reflect::set(&o, &"params".into(), &js_sys::Uint8Array::from(p.contract.params().as_ref()).into())?;
             Ok(o.into())
         }
 
@@ -2135,7 +2183,7 @@ mod js {
                 &craftworks_identity::seal_to(&b32(public)?, data, b32(eph)?)[..],
             ))
         }
-
+        /// `[id hex, frames, the state put]`: ADD an item carrying `payload` to the bag at `address` (the work found here: the sender's
         /// `[id hex, frames]`: ADD an item carrying `payload` to the bag at `address` (the work found here: the sender's
         /// cost), as a PUT the host merges into what it holds. An empty payload: the empty bag (made).
         pub fn bag_add(
@@ -2159,7 +2207,7 @@ mod js {
                 .map_err(|_| err("a contract id is 32 bytes".into()))?;
             let s = self.0.stream();
             let f = wire::frame_put(c, w, s).map_err(err)?;
-            Ok([JsValue::from(hex(&id)), JsValue::from(frames(f))]
+            Ok([JsValue::from(hex(&id)), JsValue::from(frames(f)), JsValue::from(js_sys::Uint8Array::from(&state[..]))]
                 .into_iter()
                 .collect())
         }
@@ -2480,6 +2528,44 @@ mod js {
         /// The seq tail `id` is held at here (0: none).
         pub fn tail_seq(&mut self, id: &[u8]) -> Result<f64, JsValue> {
             Ok(self.0.tail(&b32(id)?).map(|o| o.seq() as f64).unwrap_or(0.0))
+        }
+        /// THE DEVICES a person's CARD names (`card`: its credentials, bytes each) that their devices contract as held
+        /// here lacks (`account::versioned::devices_lacking`, the node's too): `{ id, params, elements: [hex] }` — each
+        /// read from its copy (`node.versionedElement`).
+        pub fn devices_lacking(&self, devices_code: &[u8], idlog_code: &[u8], did: &[u8], card: js_sys::Array) -> Result<JsValue, JsValue> {
+            let did = b32(did)?;
+            let p = account::devices_put(devices_code, idlog_code, &did, &[]);
+            let params = p.contract.params().as_ref().to_vec();
+            let held = self.0.got(&p.id_bytes).filter(|s| !s.is_empty());
+            // (Only a devices contract READ here lacks anything: not read, or absent — its card names the devices itself.)
+            let els = held.map(|st| account::versioned::devices_lacking(&params, Some(st), &bytes_list(&card))).unwrap_or_default();
+            let o = js_sys::Object::new();
+            js_sys::Reflect::set(&o, &"id".into(), &hex(&p.id_bytes).into())?;
+            js_sys::Reflect::set(&o, &"params".into(), &js_sys::Uint8Array::from(&params[..]).into())?;
+            js_sys::Reflect::set(&o, &"elements".into(), &els.iter().map(|e| JsValue::from(hex(e))).collect::<js_sys::Array>().into())?;
+            Ok(o.into())
+        }
+        /// A SET's COPIES (`Core::frames_set_versioned`): `[[copy name, frames], …]` of a write of set `x` (`kind`:
+        /// "devices" | "writers" | "bag"; `params`; the `state` its PUT carries).
+        pub fn set_versioned_puts(&mut self, x: &[u8], kind: &str, params: &[u8], state: &[u8]) -> Result<js_sys::Array, JsValue> {
+            let k = account::versioned::Kind::parse(kind).ok_or_else(|| err(format!("not a set kind: {kind}")))?;
+            Ok(self.0.frames_set_versioned(&b32(x)?, k, params, state).map_err(err)?.into_iter().map(|(n, f)| [JsValue::from(n), JsValue::from(frames(f))].into_iter().collect::<js_sys::Array>()).collect())
+        }
+        /// THE READ RULE FOR A SET (`Core::versioned_wanted_element`): the copy to read (hex), or null.
+        pub fn versioned_wanted_element(&self, x: &[u8], kind: &str, params: &[u8], element: &[u8]) -> Result<JsValue, JsValue> {
+            let k = account::versioned::Kind::parse(kind).ok_or_else(|| err(format!("not a set kind: {kind}")))?;
+            Ok(self.0.versioned_wanted_element(&b32(x)?, k, params, &b32(element)?).map(|v| JsValue::from(hex(&v))).unwrap_or(JsValue::NULL))
+        }
+        /// A SET's COPY READ (`Core::frames_versioned_take_element`): the UPDATE frames, or null (a miss). Its state taken
+        /// from what the node sent (`take_got` of the copy's id); `code`: the set's contract code.
+        pub fn versioned_take_element(&mut self, code: &[u8], kind: &str, params: &[u8], copy_hex: &str, element: &[u8]) -> Result<JsValue, JsValue> {
+            let k = account::versioned::Kind::parse(kind).ok_or_else(|| err(format!("not a set kind: {kind}")))?;
+            let copy = bytes32("copy", copy_hex).map_err(err)?;
+            let Some(state) = self.0.take_got(&copy) else { return Ok(JsValue::NULL) };
+            Ok(match self.0.frames_versioned_take_element(code, k, params, &state, &b32(element)?).map_err(err)? {
+                Some(f) => frames(f).into(),
+                None => JsValue::NULL,
+            })
         }
         /// THE READ RULE (`Core::versioned_wanted`): the copy to read (hex), or null.
         pub fn versioned_wanted(&self, id: &[u8], named: f64) -> Result<JsValue, JsValue> {
@@ -5142,6 +5228,38 @@ mod tests {
         assert_eq!(r.tail(&rid).unwrap().seq(), 1);
         assert!(r.frames_versioned_take(&rid, &states[2], 3).unwrap().is_some(), "taken: an UPDATE of X");
         assert_eq!(r.tail(&rid).unwrap().seq(), 3, "and into its tail here");
+    }
+
+    /// VERSIONED COPIES OF A SET, the page's half (G2c 3c/3d.7): a bag write's copies — one per item, at V(bag, its
+    /// hash), its one-item state; a READER whose bag lacks the item named reads V(bag, item) and takes it (merged by the
+    /// union, an UPDATE of the bag); a copy of another item is a miss. CONTROLS: held — nothing read; no Sealed code —
+    /// nothing.
+    #[test]
+    fn a_bag_write_puts_a_copy_per_item_and_a_reader_lacking_one_takes_it() {
+        use account::versioned::Kind;
+        let code: &[u8] = b"\0asm\x01\0\0\0";
+        let bag_code: &[u8] = b"the bag's code";
+        let a = [3u8; 32];
+        let (x, y) = (craftworks_bag_contract::grind(&a, &[1; 48]), craftworks_bag_contract::grind(&a, &[2; 48]));
+        let both = craftworks_bag_contract::encode(&a, &[x.clone(), y.clone()]);
+        let only_y = craftworks_bag_contract::encode(&a, &[y.clone()]);
+        let (_, c, _) = wire::puts::contract(bag_code, &a, &[]);
+        let id: [u8; 32] = c.key().id().as_bytes().try_into().unwrap();
+        let mut w = Core::new(code);
+        assert!(w.frames_set_versioned(&id, Kind::Bag, &a, &both).is_err(), "control: no Sealed code");
+        w.set_sealed_code(b"sealed code");
+        assert_eq!(w.frames_set_versioned(&id, Kind::Bag, &a, &both).unwrap().len(), 2, "a copy per item");
+        let hx = craftworks_bag_contract::hash(&a, &x);
+        let mut r = Core::new(code);
+        r.set_sealed_code(b"sealed code");
+        r.got.insert(id, only_y.clone());
+        assert_eq!(r.versioned_wanted_element(&id, Kind::Bag, &a, &craftworks_bag_contract::hash(&a, &y)), None, "control: held");
+        let v = r.versioned_wanted_element(&id, Kind::Bag, &a, &hx).expect("lacking: its copy read");
+        assert_eq!(v[..], wire::block::block_contract(b"sealed code", &data::versioned_address(&id, &hx)).key().id().as_bytes()[..32]);
+        assert!(r.frames_versioned_take_element(bag_code, Kind::Bag, &a, &only_y, &hx).unwrap().is_none(), "another item's copy is a miss");
+        let one = craftworks_bag_contract::encode(&a, &[x.clone()]);
+        assert!(r.frames_versioned_take_element(bag_code, Kind::Bag, &a, &one, &hx).unwrap().is_some(), "taken: an UPDATE of the bag");
+        assert!(account::versioned::holds(Kind::Bag, &a, r.got(&id), &hx) && account::versioned::holds(Kind::Bag, &a, r.got(&id), &craftworks_bag_contract::hash(&a, &y)), "merged by the union here");
     }
 
     #[test]

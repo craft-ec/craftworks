@@ -67,6 +67,9 @@ pub enum Missing {
     /// an operation not merged is no proof there is none — G2c phase 2, the creator's node made a second root on a feed
     /// whose root was such a file.
     OpsUnread(usize),
+    /// A SET's copy here lacks an element a record names (VERSIONED COPIES, G2c 3c/3d.7): the writers bag not listing
+    /// this device though it wrote here — its copy V(bag, device) read; decided once read or let go.
+    SetBehind(String),
 }
 impl Missing {
     pub fn said(&self) -> String {
@@ -79,6 +82,7 @@ impl Missing {
             Missing::OwnSignedUnread { read, signed } => format!("its own feed read at seq {read}, below seq {signed} its identity signed (a page's write): decided once a read holds it"),
             Missing::ReadersUnread(n) => format!("{n} member(s) named now whose feeds this round did not read: the round that reads them runs now"),
             Missing::OpsUnread(n) => format!("{n} key operation(s) stored as files did not read: decided once they do"),
+            Missing::SetBehind(why) => format!("{why}: its copy read — decided once it is (or let go)"),
         }
     }
 }
@@ -307,6 +311,29 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
             }
         }
     }
+    // …and THIS DEVICE LISTED IN THE WRITERS BAG ONCE IT WROTE HERE (VERSIONED COPIES of a bag, G2c 3c/3d.7): its
+    // identity signed a step of its catalog in this space, so its listing was put first (`write::rows`, `index.spacePoint`)
+    // — a bag read here without it is behind: its own feeds were never asked, and what it wrote was decided without. Its
+    // listing read from its copy V(bag, device); short while that copy is wanted. (Sim enter seed 36 on 85a5de0: the bag's
+    // push listing C lost to C's node; C, reading A's and B's feeds only, entered the tree again over its own entry, the
+    // identity refused it — WouldFork — and C was never placed.)
+    if let Some(me) = identity::upkeep_space_writer(h, &r.member) {
+        if let Some((bag, params, lacks)) = r.reading.writers_bag_lacks() {
+            let cat = crate::table::table_name(&r.space, "tables");
+            let wrote = identity::signed_seq(h, &craftworks_data::Open::new(tail, &me, &cat).params).is_some_and(|s| s > 0);
+            if lacks.contains(&me) && wrote && crate::versioned::want_element(h, &bag, craftworks_account::versioned::Kind::Writers, &params, false, &me, "this device wrote here") {
+                missing.push(Missing::SetBehind("the writers bag as read here does not list this device, which wrote here".into()));
+            }
+        }
+    }
+    // …and NO MEMBER's DEVICES CONTRACT LACKING A CREDENTIAL ITS CARD NAMES (VERSIONED COPIES of a set): a device of
+    // theirs not counted — its feeds never asked. Its credential read from its copy V(devices, device ‖ key); short while
+    // that copy is wanted.
+    for (dev, params, e) in r.reading.devices_lack.clone() {
+        if crate::versioned::want_element(h, &dev, craftworks_account::versioned::Kind::Devices, &params, false, &e, "a member's card names it") {
+            missing.push(Missing::SetBehind("a member's devices as read lack a credential their card names".into()));
+        }
+    }
     // …and NO FEED BEHIND A STEP ANOTHER FEED NAMES (VERSIONED COPIES, `table::Reading::named_behind`: a version naming
     // the one it replaced in a writer's feed past the state read here — that step exists): short, its copy read.
     // (Short only while its copy is wanted: one let go — an older build's step, which has none — leaves the read as it is.)
@@ -420,6 +447,10 @@ pub struct AccountPicture {
 impl AccountPicture {
     pub fn whole(&self) -> Whole {
         judge(self.missing.clone())
+    }
+    /// What the round found short beside the picture's own reads (a set's copy behind — `account_round`).
+    pub(crate) fn short_of(&mut self, m: Missing) {
+        self.missing.push(m);
     }
 }
 /// What a picture's contract was last READ at here (its seq), per member: a later read behind it is SHORT.

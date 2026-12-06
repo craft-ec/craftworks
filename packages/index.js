@@ -33,9 +33,18 @@ export async function start(ctx) {
   const didBytes = (await ctx.require("node")).didBytes;
 
   // Drop an item (bytes) into the bag at `address`: a PUT the hosts merge.
-  async function drop(address, payload, what) {
-    const [idHex, frames] = core.bag_add(bagCode, address, payload);
+  // `copy`: VERSIONED COPIES of a bag (FOUNDATION §2, G2c 3c/3d.7 — `node.setCopies`, the node's
+  // `versioned::wrote_element` too): `{ kind, params }` — each element this write carries also PUT as `V(bag, element)`
+  // (its one-element state), named as a reader names it: a space's WRITERS list by the writer it lists (a reader whose
+  // copy of the bag lacks a writer that wrote reads it from there — sim enter seed 36). Only where a reader can name the
+  // element: an inbox item is named by no record its owner reads (said in FOUNDATION) — no copy.
+  async function drop(address, payload, what, { copy = null } = {}) {
+    const [idHex, frames, state] = core.bag_add(bagCode, address, payload);
     const name = Core.id_name(bytes(idHex));
+    if (copy && payload.length) {
+      core.set_sealed_code(await ctx.require("sealed-wasm"));
+      (await ctx.require("node")).setCopies(idHex, copy.kind, copy.params, state, what);
+    }
     const said = await ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", what, 60000);
     if (said.kind === "refused") throw new Error(`${what}: the node said ${said.said}`);
     wrote(idHex); // the door's copy is the old one: read again on the next ask
@@ -195,7 +204,10 @@ export async function start(ctx) {
     const k = isOpen(name) ? { epoch: OPEN, key: glue.bag_open_key(sp.idBytes) } : await access.keyAt(`bag-${name}`, epoch, { space: sp.idBytes });
     if (!k.key) throw new Error(`no key of the space here (${k.why})`);
     const out = glue.bag_seal(k.key, k.epoch, enc.encode(JSON.stringify(item)), crypto.getRandomValues(new Uint8Array(12)));
-    await drop(await sealedAddress(sp, name), out, `the space's ${name}`);
+    const address = await sealedAddress(sp, name);
+    // (The WRITERS list's open items: copied by the writer each names — `account::versioned::Kind::Writers`.)
+    const copy = name === "writers" && k.epoch === OPEN ? { kind: "writers", params: new Uint8Array([...address, ...sp.idBytes]) } : null;
+    await drop(address, out, `the space's ${name}`, { copy });
   }
   async function spacePointers(sp, name) {
     const access = await ctx.require("access");

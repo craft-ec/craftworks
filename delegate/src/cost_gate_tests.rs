@@ -985,6 +985,7 @@ fn ops_by_origin(ops: &[&NetOp]) -> BTreeMap<String, usize> {
 fn cost_gate_owner_shape_with_a_page_open_the_delegate_reads_nothing_itself() {
     // (12 minutes with the page open, then 4 with it closed: what its word made held is subscribed then.)
     crate::versioned::PUT_BYTES.with(|c| c.set((0, 0)));
+    crate::versioned::GETS.with(|c| c.set((0, 0)));
     WRITE_BYTES.with(|c| c.set((0, 0)));
     let (g, c) = owner_shape(16, 12);
     // VERSIONED COPIES' COST (FOUNDATION "VERSIONED COPIES"): one extra PUT per tail step the node signs — said per
@@ -992,6 +993,11 @@ fn cost_gate_owner_shape_with_a_page_open_the_delegate_reads_nothing_itself() {
     let ((vn, vb), (wn, wb)) = (crate::versioned::PUT_BYTES.with(|c| c.get()), WRITE_BYTES.with(|c| c.get()));
     eprintln!("VERSIONED COPIES (owner shape, 16 min): {vn} copies put, {vb} B = {:.0} B/min; every write the node sent (copies included): {wn}, {wb} B = {:.0} B/min", vb as f64 / 16.0, wb as f64 / 16.0);
     assert!(vn <= wn, "a copy per step at most");
+    // …and the copies READ (G2c 3c/3d.7): evidence-driven only — the owner's shape loses no push, so nothing it holds is
+    // behind a step a record names: no copy is read (on 85a5de0 the speculative next-step read asked every feed's).
+    let (gets, misses) = crate::versioned::GETS.with(|c| c.get());
+    eprintln!("VERSIONED COPIES READ (owner shape, 16 min): {gets} GET(s) of a copy, {misses} not there");
+    assert_eq!(gets, 0, "a copy read with nothing behind: {gets} GET(s), {misses} not there");
     let open: Vec<&NetOp> = g.ops.iter().filter(|o| o.page_open).collect();
     eprintln!("OWNER SHAPE, page open 12 min: the delegate's network reads with the page open = {} (page's reads for it {}), by path: {:#?}", open.len(), g.page_read, ops_by_origin(&open));
     let after: Vec<&NetOp> = g.ops.iter().filter(|o| !o.page_open).collect();
