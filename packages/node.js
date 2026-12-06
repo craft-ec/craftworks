@@ -362,7 +362,7 @@ export async function start(ctx) {
         wantedCopies.delete(idHex);
         ctx.log("read", { what: `${idHex.slice(0, 8)} seq ${named}: read from its copy — its node's copy updated` });
         dataChanged();
-        await ctx.optional("node: a copy's update", ask(Array.from(frames), x => x.kind === "updated" || x.kind === "refused", `the copy of ${idHex.slice(0, 8)} into its node`), () => null);
+        await ctx.optional("node: a copy's update", ask(Array.from(frames), x => x.kind === "updated" && x.key === glue.CraftworksCore.id_name(bytes(idHex)), `the copy of ${idHex.slice(0, 8)} into its node`), () => null);
         return;
       }
       e.n += 1;

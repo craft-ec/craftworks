@@ -533,14 +533,16 @@ impl Core {
     /// VERSIONED COPIES (FOUNDATION §2 "VERSIONED COPIES"): the frames of the PUT of tail `id`'s copy at its head — the
     /// Sealed contract at `data::versioned_address(id, seq)`, its whole state (`data::Open::versioned`, the node's
     /// `write::signed_with` too: one rule). None before a first step, or past the copy's bounds.
-    pub fn frames_tail_versioned(&mut self, id: &[u8; 32]) -> Result<Option<Vec<Vec<u8>>>, String> {
+    pub fn frames_tail_versioned(&mut self, id: &[u8; 32]) -> Result<Option<(String, Vec<Vec<u8>>)>, String> {
         let Some((params, state)) = self.tail(id)?.versioned() else { return Ok(None) };
         if self.sealed_code.is_empty() {
             return Err("the Sealed code is not set (set_sealed_code)".into());
         }
         let s = self.stream();
         let c = wire::block::block_contract(&self.sealed_code, &params);
-        wire::frame_put(c, freenet_stdlib::prelude::WrappedState::new(state), s).map(Some)
+        // (Named as the node names its answer — a waiter matches its OWN put, never the step's.)
+        let name = c.key().id().encode();
+        wire::frame_put(c, freenet_stdlib::prelude::WrappedState::new(state), s).map(|f| Some((name, f)))
     }
     /// THE READ RULE, the page's half (`data::behind`, the node's `versioned::want` too): tail `id` as held here, a record
     /// naming its step `named` — the contract id of V(id, named) to read (plainly: never held, the network answers), or
@@ -2467,10 +2469,11 @@ mod js {
             Ok([JsValue::from("update"), JsValue::from(frames(f))].into_iter().collect())
         }
 
-        /// VERSIONED COPIES (`Core::frames_tail_versioned`): the PUT of tail `id`'s copy at its head, or null.
+        /// VERSIONED COPIES (`Core::frames_tail_versioned`): `[its contract's name, the PUT's frames]` of tail `id`'s copy at
+        /// its head, or null.
         pub fn tail_versioned_put(&mut self, id: &[u8]) -> Result<JsValue, JsValue> {
             Ok(match self.0.frames_tail_versioned(&b32(id)?).map_err(err)? {
-                Some(f) => frames(f).into(),
+                Some((name, f)) => [JsValue::from(name), JsValue::from(frames(f))].into_iter().collect::<js_sys::Array>().into(),
                 None => JsValue::NULL,
             })
         }

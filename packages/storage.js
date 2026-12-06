@@ -931,7 +931,9 @@ export async function start(ctx) {
         // lifecycle JOURNAL — `moves-<day>`, ~275 steps a probe — has none: no record anywhere names its steps, so no
         // reader is ever behind one by evidence, and each copy is one more contract a node holds: nodes evict by count.)
         const copy = /^moves-\d{8}$/.test(app) ? null : core.tail_versioned_put(id);
-        if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy), x => x.kind === "put" || x.kind === "refused", `${app}: its copy at seq ${p.seq}`, 60000), () => null));
+        // (Its waiter matches ITS OWN put by name — a bare "put" matcher took the step's own answer: live k87-rot on 4411bbf,
+        // "saving to pins: no answer from the node in 60 s".)
+        if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, 60000), () => null));
         const ok = k === "put" ? "put" : "updated";
         const said = await ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, 60000);
         if (said.kind === "refused") refused = `the node said ${said.said}`;
