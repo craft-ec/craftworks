@@ -422,6 +422,19 @@ fn page_write(w: &mut World, i: usize, new: &[Vec<u8>]) -> bool {
     // (ITS COPY PUT BESIDE IT, by the page — storage's `step`, at once: never left to its node's next run.)
     w.net.put_tail_copy(&o);
     page_lands(w, i, &o.id_bytes());
+    // (A STEP ITS IDENTITY SIGNED FOR A PAGE — `Request::Sign` notes it, and the page's next request hands it to the node
+    // (`node::page_asked`: its copy let go, the rounds that read it begun again, G2c 3b). This path signs through the
+    // node's signer, so it says the same here. Sim re-key seed 192 at 1000 seeds, G2c 3c/3d.7: an old tab's key change
+    // of A's own feed, unsubscribed there, never began A's round again — A never held the generation it made.)
+    {
+        let id = o.id_bytes();
+        let h = &mut w.nodes[i].h;
+        crate::door::page_signed(h, &[id]);
+        let mut io = crate::upkeep::notified_by(h, &id);
+        io.extend(crate::account_round::notified(h, &id));
+        let out = crate::node::pump(h, io);
+        emit(&mut w.nodes[i].outbox, out);
+    }
     for op in new {
         w.page_ops.insert(hash_of(op));
     }

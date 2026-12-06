@@ -338,6 +338,27 @@ pub fn wrote_writers<H: Host>(h: &mut H, space: &[u8; 32], address: &[u8], state
     wrote_element(h, &x, sets::Kind::Writers, &[address, &space[..]].concat(), state);
 }
 
+/// A WAKE-UP: each copy whose let-go (`GONE_FOR`) ran out forgotten, and its contract X returned — the rounds that read X
+/// judge again (`node::wakeup` marks them): evidence that still stands asks it again. Before (G2c 3c/3d.7, sim self-enter
+/// seed 305 at 1000 seeds): a copy let go after 4 asks left unanswered — while a step was waited on mid-round, a picture
+/// that marks nothing — was never asked again: the node held A's key operations one step behind at rest.
+pub fn woke<H: Host>(h: &mut H) -> Vec<[u8; 32]> {
+    let gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
+    if gone.is_empty() {
+        return Vec::new();
+    }
+    let now = identity::upkeep_wakeups(h);
+    let (out, keep): (Vec<_>, Vec<_>) = gone.into_iter().partition(|(_, _, at)| now >= at + GONE_FOR);
+    if out.is_empty() {
+        return Vec::new();
+    }
+    h.set_secret(GONE, &bincode::serialize(&keep).expect("a list encodes"));
+    let mut ids: Vec<[u8; 32]> = out.into_iter().map(|(x, _, _)| x).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
 /// WHAT GOES OUT NOW (the door's pump, every call): the versioned copies of the steps signed, and the copies wanted that
 /// are due.
 pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {

@@ -94,6 +94,12 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     for id in &door.due {
         all.extend(crate::upkeep::notified_by(c, id));
     }
+    // (…and a VERSIONED COPY whose let-go ran out: the rounds that read its contract judge again — the evidence that
+    // named it, if it stands, asks it again, `versioned::woke`.)
+    for id in crate::versioned::woke(c) {
+        all.extend(crate::account_round::notified(c, &id));
+        all.extend(crate::upkeep::notified_by(c, &id));
+    }
     let now = clock_now(c);
     #[cfg(feature = "spend")]
     let mut steps: Vec<String> = vec![format!("taken+door {}", all.len())];
