@@ -297,7 +297,9 @@ t.onState(fn)
     a copy not there is asked `data::VERSIONED_TRIES` (4)
     times on the backoff (1, 2, 4 wake-ups; the page 5 s doubling), an ask unanswered 3 wake-ups is a miss, then SAID
     ("its copy not there after N asks — left to freenet's own heal") and not asked again for that step for `GONE_FOR` (8)
-    wake-ups (the page: 8 minutes). With a page open the node's ask is the page's plain read (§2 "THE PAGE READS FIRST"), as every first read.
+    wake-ups (the page: 8 minutes) — and when that runs out the rounds that read X judge again (`versioned::woke`): the
+    evidence, if it stands, asks it again (sim self-enter seed 305 at 1000 seeds: a copy let go mid-round, its four asks
+    unanswered, was never asked again — the node held a feed one step behind at rest). With a page open the node's ask is the page's plain read (§2 "THE PAGE READS FIRST"), as every first read.
   - THIS NODE's OWN COPY: the state a node wrote, once its write is ANSWERED TAKEN (`node::put`/`updated` ok), is never
     read back as less — an answer below it, or NOT THERE for a contract it made, merges with it by X's rank
     (`versioned::own_over`, in `door::got`/`notified`); a write refused or still out is not (a step never landed is never
