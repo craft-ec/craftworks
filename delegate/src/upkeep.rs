@@ -163,6 +163,17 @@ pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
             }
         }
     }
+    // (…and the space whose round is RUNNING, by what IT has read so far: a change to a contract it read already comes
+    // after its read — its decision is on the state before — and the inputs kept for the space are its LAST ENDED round's,
+    // which may lack it: a round that gave way keeps its partial reading, cards and key logs. G2c 3c/3d.7, sim deep-card
+    // seed 45 at 1000 seeds: the writers bag's push listing C reached A mid-round, after its read; the inputs kept were
+    // the gave-way round's, without the bag — nothing marked, A never ran again, never read C's key operations, where
+    // C's old tab made the key changes that followed: A never held the current generation.)
+    if let Some(r) = round(h) {
+        if r.inputs.contains(id) && !hit.contains(&(r.member, r.space)) && !running_ignores_changes() {
+            hit.push((r.member, r.space));
+        }
+    }
     // (Read by no round here: only the spaces whose round NEVER RAN here — no inputs kept: a member just handed over, a
     // space just joined — never the node. 11-04, k68 on fx: each new account's contracts marked the whole node, every
     // old member's every space ran 2–3 times a wake-up, and the duty budget skipped the wake-ups a newcomer's history
@@ -172,6 +183,18 @@ pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
     }
     mark(h, hit);
     Vec::new()
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (8476bff's rule): a change matched against the space's KEPT inputs only — never the running
+    /// round's reading (`SIM_NO_RUNNING_MARK` in the sim).
+    pub(crate) static NO_RUNNING_MARK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn running_ignores_changes() -> bool {
+    #[cfg(test)]
+    return NO_RUNNING_MARK.with(|c| c.get()) || std::env::var("SIM_NO_RUNNING_MARK").is_ok();
+    #[cfg(not(test))]
+    false
 }
 /// The spaces whose round never ran here (no inputs kept), of every member.
 fn never_ran<H: Host>(h: &H) -> Marked {
@@ -886,3 +909,39 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
     }
 }
 
+#[cfg(test)]
+mod running_mark_tests {
+    //! A CHANGE TO WHAT THE RUNNING ROUND READ MARKS ITS SPACE (G2c 3c/3d.7, sim deep-card seed 45 at 1000 seeds).
+    use super::*;
+    use crate::testnet::{SEALED, TAIL};
+
+    /// The space's kept inputs lack X (its last ended round gave way: cards and key logs only); the round RUNNING now
+    /// read X — a change to X notified now marks the space: its round runs again on the state after. CONTROLS: a
+    /// contract the running round did not read (and none kept) marks nothing. NEGATIVE CONTROL (`NO_RUNNING_MARK`,
+    /// 8476bff's rule: kept inputs only): nothing marked — the change is lost, the space never runs again.
+    #[test]
+    fn a_change_to_a_contract_the_running_round_read_marks_its_space() {
+        let mut h = crate::testhost::Map::default();
+        for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, crate::testnet::BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, crate::testnet::PIECE)] {
+            h.set_secret(k, v);
+        }
+        h.set_secret(identity::UPKEEP_BLOCK, &contract_keys::code_hash(crate::testnet::BLOCK));
+        h.set_secret(identity::UPKEEP_DEVICES, &contract_keys::code_hash(crate::testnet::DEVICES));
+        h.set_secret(identity::UPKEEP_IDLOG, &contract_keys::code_hash(crate::testnet::IDLOG));
+        let c = Held::of(&h).expect("codes held");
+        let (member, space, bag, other) = ([0xA1u8; 32], [0x5Au8; 32], [0xBAu8; 32], [0x0Cu8; 32]);
+        keep_inputs_for_tests(&mut h, &member, &space, &[[0x11; 32]]);
+        let (reading, _) = members_read(&h, &member, &c.codes(), space, std::collections::BTreeMap::new(), &[], &["acts"]);
+        let r = Round { member, me: String::new(), space, rest: Vec::new(), reading, step: Step::Acts, moved_ms: 0, moved: 0, by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: vec![bag], then: Vec::new() };
+        keep(&mut h, Some(&r));
+        notified_by(&mut h, &other);
+        assert_eq!(dirty_for_tests(&h), Vec::new(), "control: a contract the running round did not read — nothing");
+        NO_RUNNING_MARK.with(|f| f.set(true));
+        notified_by(&mut h, &bag);
+        let old = dirty_for_tests(&h);
+        NO_RUNNING_MARK.with(|f| f.set(false));
+        assert_eq!(old, Vec::new(), "negative control: 8476bff's rule marks nothing — the change after the read is lost");
+        notified_by(&mut h, &bag);
+        assert_eq!(dirty_for_tests(&h), vec![(member, space)], "the change after the running round's read marks its space");
+    }
+}

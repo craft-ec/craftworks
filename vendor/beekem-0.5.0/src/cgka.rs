@@ -256,6 +256,24 @@ impl Cgka {
         if self.record_root_secret_for(pcs_key, op_hash) { Ok((op_hash, pcs_key)) } else { Err("the root secret was not recorded".into()) }
     }
 
+    /// The CURRENT generation's UPDATE by structure alone — one head, one nearest update — whether or not its root
+    /// decrypts HERE (an observer holding none of a member's later leaf secrets still names it).
+    pub fn current_update(&mut self) -> Result<Digest<Signed<CgkaOperation>>, alloc::string::String> {
+        self.replay_if_pending().map_err(|e| alloc::format!("replay failed: {e}"))?;
+        let heads = self.ops_graph.cgka_op_heads.len();
+        if heads != 1 {
+            return Err(alloc::format!("{heads} heads"));
+        }
+        if !self.tree.has_root_key() {
+            return Err("the tree has no root key (no update since a change)".into());
+        }
+        let ancestors = self.ops_graph.nearest_update_ancestors(&self.ops_graph.cgka_op_heads);
+        if ancestors.len() != 1 {
+            return Err(alloc::format!("{} nearest updates", ancestors.len()));
+        }
+        Ok(*ancestors.iter().next().expect("one"))
+    }
+
     /// The current HEADS (what an update made now names as its predecessors), sorted — after a pending replay.
     pub fn current_heads(&mut self) -> Vec<Digest<Signed<CgkaOperation>>> {
         let _ = self.replay_if_pending();

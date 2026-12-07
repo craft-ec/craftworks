@@ -953,6 +953,19 @@ fn versions_held(w: &World, people: &People) -> Option<String> {
     }
     None
 }
+/// THE CURRENT GENERATION AS THE CHECKS OBSERVE IT (I-b, I-h): the network's tree read with A's account — clean (every
+/// placed member in now) and one head, one nearest update. When that root does not decrypt for the OBSERVER only — a
+/// leaf secret it never held, a node's own (G2c 3c/3d.7, sim deep-card seed 37: A's node resolved its old tab's two
+/// heads with an update of its own; C's node resolved that against C's old tab's concurrent one and sealed the root to
+/// A's leaf as A's node left it — A's and C's nodes in step and clean, the observer "SecretKey not found") — its number
+/// by the graph: whether each listed NODE holds it is what I-b and I-h then judge.
+fn observed_generation(g: &mut groups::Group, check: &impl groups::Check) -> Option<u64> {
+    match g.writable_why(check) {
+        Ok((n, _)) => Some(n),
+        Err(why) if why.starts_with("no current generation: the root does not decrypt here") && std::env::var("SIM_OBSERVER_DECRYPTS").is_err() => g.current_number().ok(),
+        Err(_) => None,
+    }
+}
 fn holds_its_keys(w: &World, people: &People) -> Option<String> {
     let ops: Vec<Vec<u8>> = all_ops(w, &w.net.st).into_iter().map(|(_, o)| o).collect();
     let check = truth(w, people);
@@ -961,7 +974,7 @@ fn holds_its_keys(w: &World, people: &People) -> Option<String> {
     if m.waiting > 0 {
         return Some(format!("{} operation(s) still waiting at quiescence: {:?}", m.waiting, m.waits));
     }
-    let Some((n, _)) = g.writable(&check) else { return Some(format!("no clean single head at quiescence ({} member(s), current {:?})", g.members().len(), g.current_now().is_some())) };
+    let Some(n) = observed_generation(&mut g, &check) else { return Some(format!("no clean single head at quiescence ({} member(s), current {:?}: {:?})", g.members().len(), g.current_now().is_some(), g.writable_why(&check).err())) };
     let list = roster(w, people);
     for i in (0..4).filter(|i| !w.down.contains(i)) {
         let node = &w.nodes[i];
@@ -987,7 +1000,7 @@ fn marks_at_rest(w: &World, people: &People) -> Option<String> {
     let check = truth(w, people);
     let mut g = groups::Group::empty(&SPACE, people.0[0].bee());
     g.merge_all(&ops, &check);
-    let (n, _) = g.writable(&check)?;
+    let n = observed_generation(&mut g, &check)?;
     let list = roster(w, people);
     for i in (0..4).filter(|i| !w.down.contains(i) && list.contains(&people.did(*i))) {
         let node = &w.nodes[i];

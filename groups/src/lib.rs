@@ -756,6 +756,12 @@ impl Group {
         let (h, k) = self.cgka.current_generation()?;
         Some((self.number(&h), k.0.to_bytes()))
     }
+    /// The current generation's NUMBER by the graph alone (one head, one nearest update), whether or not its root
+    /// decrypts for this member here — an observer's (the sim's checks: whether each NODE holds it is judged on the node).
+    pub fn current_number(&mut self) -> Result<u64, String> {
+        let h = self.cgka.current_update()?;
+        Ok(self.number(&h))
+    }
     /// EVERY GENERATION this member reaches (reading: history included): `(number, secret)`.
     pub fn generations(&mut self) -> Vec<(u64, [u8; 32])> {
         self.cgka.reachable_generations().into_iter().map(|(h, k)| (self.number(&h), k.0.to_bytes())).collect()
