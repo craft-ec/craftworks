@@ -504,6 +504,20 @@ pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Opti
             io.push(Io::Update { id: x, delta: st.to_vec() });
             io.extend(crate::upkeep::notified_by(h, &x));
             io.extend(crate::account_round::notified(h, &x));
+            // (A STANDING wait on a TAIL follows its chain at once: the step after the one taken asked now — not at the
+            // next round's evidence, a wake-up later. Live k90 #5 on e6660ae: A's catalog several steps ahead of B's
+            // node, its pushes lost; one step read a wake-up, B's node reached the step listing A's public acts at
+            // 14:20, past the probe's check — never placed by its own page in time. Not there: the chain's end, on the
+            // short backoff while the wait stands.)
+            if let (None, Some(stood)) = (e.elem, e.stood) {
+                let next = seq_of(&e.params, st).unwrap_or(e.seq) + 1;
+                if let (Some(addr), Some(sealed)) = (data::behind(&x, Some(next - 1), next), sealed_hash(h)) {
+                    let v = crate::upkeep::id_of(&sealed, &addr);
+                    w.retain(|o| !(o.x == x && o.elem.is_none()));
+                    w.push(Want { v, x, params: e.params.clone(), seq: next, tries: 0, due: 0, out: None, elem: None, stood: Some(stood) });
+                    crate::door::content_addressed(h, &[v]);
+                }
+            }
         }
         None => {
             #[cfg(test)]
@@ -700,7 +714,7 @@ mod tests {
                     read = Some(k);
                 }
                 for id in std::mem::take(&mut out) {
-                    let st = (k >= 14).then(|| f4.o.state());
+                    let st = (id == v4 && k >= 14).then(|| f4.o.state());
                     let io = answered(&mut h, &id, st.as_deref()).expect("its answer");
                     if io.iter().any(|o| matches!(o, Io::Update { id, .. } if *id == x)) {
                         read = Some(k);
@@ -708,8 +722,9 @@ mod tests {
                 }
                 for io in asks(&mut h) {
                     let Io::Get { id, .. } = io else { continue };
-                    assert_eq!(id, v4);
-                    asked.push(k);
+                    if id == v4 {
+                        asked.push(k);
+                    }
                     out.push(id);
                 }
                 if read.is_none() && k < ends {
@@ -743,6 +758,41 @@ mod tests {
         let (asked, read, _) = run(false, u64::MAX, 1, None);
         assert_eq!(asked.len(), data::VERSIONED_TRIES as usize, "the old rule's four asks: {asked:?}");
         assert_eq!(read, None, "negative control: let go, the step made at pass 14 not read by pass 19: {asked:?}");
+    }
+
+    /// A STANDING WAIT FOLLOWS ITS CHAIN (live k90 #5 on e6660ae): X held at 3, the network three steps ahead (4, 5, 6 made,
+    /// pushes lost) — each step taken asks the next at once: 4, 5 and 6 read on consecutive pumps of ONE pass, 7 asked
+    /// (not there: the chain's end). CONTROL (a non-standing want, the read rule's): 4 read, nothing chained.
+    #[test]
+    fn a_standing_wait_on_a_tail_reads_its_chain_at_once() {
+        let feeds: Vec<Feed> = (4..=6).map(feed).collect();
+        let x = feeds[0].o.id_bytes();
+        let v = |s: u64| crate::testnet::id(SEALED, &data::versioned_address(&x, &data::tail_version(s)));
+        let run = |standing: bool| {
+            let mut h = host();
+            crate::door::issue(&mut h, vec![Io::Get { id: x, subscribe: true }]);
+            assert!(crate::door::got(&mut h, &x, Some(&feed(3).o.state())));
+            want_in(&mut h, &x, &feeds[0].o.params, Some(3), 4, "test", standing);
+            let (mut read, mut asked) = (Vec::new(), Vec::new());
+            // (ONE pass: pumped until nothing more goes out.)
+            for _ in 0..8 {
+                let gets: Vec<[u8; 32]> = asks(&mut h).into_iter().filter_map(|io| if let Io::Get { id, .. } = io { Some(id) } else { None }).collect();
+                if gets.is_empty() {
+                    break;
+                }
+                for id in gets {
+                    let s = (4..=7).find(|s| v(*s) == id).expect("a copy of X");
+                    asked.push(s);
+                    let st = feeds.iter().find(|f| f.o.seq() == s).map(|f| f.o.state());
+                    if answered(&mut h, &id, st.as_deref()).is_some_and(|io| io.iter().any(|o| matches!(o, Io::Update { .. }))) {
+                        read.push(s);
+                    }
+                }
+            }
+            (read, asked)
+        };
+        assert_eq!(run(true), (vec![4, 5, 6], vec![4, 5, 6, 7]), "the chain read in one pass, its end asked");
+        assert_eq!(run(false), (vec![4], vec![4]), "control: the read rule's want reads the step named, nothing chained");
     }
 
     /// THE READ RULE: held at 2, a record naming 5 — V(X, 5) asked; got — X UPDATEd with it; a forged copy is a miss,
