@@ -115,28 +115,27 @@ fn push_dropped(w: &World, n: usize, id: &[u8; 32], st: &[u8]) -> bool {
 fn inbox_late(w: &World, n: usize, id: &[u8; 32]) -> bool {
     std::env::var("SIM_NO_INBOX_LATE").is_err() && identity::upkeep_inbox(&w.nodes[n].h) == Some(*id) && w.nf.changed_at.get(id).is_some_and(|at| w.clock < at + INBOX_LATE_S || !w.nf.heartbeat)
 }
-/// The items of node `n`'s INBOX named by a member's step (`history_round::ASK_ROW` rows in every device's key
-/// operations as node `n` holds them): the asks it is owed.
+/// The items of node `n`'s INBOX named by a member (`history_round::ASK_ROW` rows on every account's CARD as node `n`
+/// holds it — its door's copy, the tree's blocks the network's): the asks and answers it is owed.
 fn inbox_named(w: &World, people: &People, n: usize) -> Vec<[u8; 32]> {
     let address = identity::inbox_address(&people.0[n].did);
     let prefix = format!("{}{}/", crate::history_round::ASK_ROW, hex(address)).into_bytes();
     let mut out = Vec::new();
-    for node in &w.nodes {
-        let name = table::table_name(&SPACE, "pub-keyops");
-        let mut o = data::Open::new(TAIL, &node.member, &name);
+    for p in &people.0 {
+        let mut o = data::Open::new(TAIL, &SigningKey::from_bytes(&p.data).verifying_key().to_bytes(), "card");
         o.public = true;
-        // (A record node `n` HOLDS — its door's copy of that feed: what it read, as I-v judges.)
         let Some(st) = crate::door::held(&w.nodes[n].h, &o.id_bytes()) else { continue };
-        let st = &st;
-        o.absorb(st);
+        o.absorb(&st);
         let rows = loop {
             match o.opened() {
                 Ok(data::Step::Ready(rows)) => break rows,
                 Ok(data::Step::Need(cids)) => {
                     let mut fed = false;
                     for cid in cids {
-                        if let Some(b) = w.net.st.get(&crate::testnet::id(BLOCK, &cid)) {
-                            fed |= o.absorb_block(&cid, b);
+                        for code in [BLOCK, SEALED] {
+                            if let Some(b) = w.net.st.get(&crate::testnet::id(code, &cid)) {
+                                fed |= o.absorb_block(&cid, b);
+                            }
                         }
                     }
                     if !fed {

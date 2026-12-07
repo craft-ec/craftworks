@@ -210,6 +210,10 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
     // asked — `gaps`.)
     let mut re = reasks(h, now_ms);
     re.extend(gaps(h, now_ms));
+    // (Names still owed — the card not held when the item went out: written now.)
+    for m in identity::upkeep_members(h) {
+        re.extend(card_step(h, &m));
+    }
     let mut io = Vec::new();
     for m in identity::upkeep_members(h) {
         let mut spaces: Vec<String> = Vec::new();
@@ -219,7 +223,8 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             }
         }
         for sp in spaces {
-            let left = ANSWERS_A_WAKEUP.saturating_sub(io.len());
+            // (Answers counted — a card step naming them is not one.)
+            let left = ANSWERS_A_WAKEUP.saturating_sub(io.iter().filter(|x| matches!(x, Io::Put { code: crate::upkeep::Code::Bag, .. })).count());
             if left == 0 {
                 io.extend(re);
                 return io;
@@ -356,7 +361,7 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: 
         // asks again while it is not answered, and each re-ask is answered again.)
         let address = identity::inbox_address(&to);
         io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
-        // (NAMED where the asker reads — its first answer from here, and copied: `owe`.)
+        // (NAMED where the asker reads — its first answer from here, and copied: `owe`, `card_step`.)
         if let Some(x) = io.last().cloned() {
             owe(h, member, space, &x);
         }
@@ -368,23 +373,27 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: 
     if keep != p {
         set_pending(h, member, &keep);
     }
+    // (The answers' names, one card step for them all, in this run — `card_step`.)
+    io.extend(card_step(h, member));
     io
 }
 
 // ---- AN ASK NAMED WHERE ITS ANSWERER READS (VERSIONED COPIES of a bag, G2c 3c/3d.7) ----
 
-/// THE ROW naming an item this account put into another's INBOX, in its own key operations' feed (`pub-keyops` — what
-/// every member's round of the space reads, no new lookup): `inbox/<the inbox's address, hex>/<the item's hash, hex>` →
-/// `1` (a key per item: rows merge by key across the members' feeds).
-/// The inbox's owner, reading it, holds that item or reads it from its copy `V(inbox, item)` — a history ask whose push
-/// to the owner's node was lost (live k92 #3 on 9d8cf1e: B's asks in A's inbox unseen by A's node for 328 s) is answered
-/// within a round, never on freenet's heartbeat.
+/// THE ROW naming an item this account put into another's INBOX, on its own CARD (the account's public tail — what every
+/// member's round of every space reads of each listed account, writers bag or not; no new lookup):
+/// `inbox/<the inbox's address, hex>/<the item's hash, hex>` → `1` (a key per item). The inbox's owner, reading it, holds
+/// that item or reads it from its copy `V(inbox, item)` — a history ask whose push to the owner's node was lost (live k92
+/// #3 on 9d8cf1e: B's asks in A's inbox unseen by A's node for 328 s) is answered within a round, never on freenet's
+/// heartbeat. (First on the key operations' feed — sim long-feed seed 358 at 1000 seeds: the owner's writers bag lacked
+/// the asker, its feed never read, the name unseen; the card is read whatever the bag says.)
 pub const ASK_ROW: &str = "inbox/";
 
-/// ITEMS OWED A NAME (`member ‖ space` → `[(the inbox's address, the row's key)]`) — written by that space's next keys
-/// round in this member's key operations (`owed_rows`), dropped once its feed holds them; and the inboxes NAMED ONCE
-/// (`NAMED_TO`): one item named per inbox is enough — the first ask, the first answer — its copy heals a lost push.
-const OWED: &[u8] = b"identity_history/named-owed/";
+/// ITEMS OWED A NAME on this member's card (`member` → `[(the inbox's address, the row's key)]`) — written by
+/// `card_step` in the run that puts the item (and at each wake-up while the card is not held), dropped once it holds them; and the inboxes NAMED ONCE
+/// (`NAMED_TO`, per space): one item named per inbox is enough — an entry's first ask, the first answer — its copy heals a
+/// lost push.
+const OWED: &[u8] = b"identity_history/named-owed2/";
 const NAMED_TO: &[u8] = b"identity_history/named-to/";
 type Owed = Vec<([u8; 32], Vec<u8>)>;
 #[cfg(test)]
@@ -393,9 +402,9 @@ thread_local! {
     pub(crate) static NO_NAMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// A PUT INTO ANOTHER's INBOX (an entry's ask, an answer — `ask`, `answers`) NAMED: its copy `V(inbox, item)` beside it
-/// (`versioned::wrote_element`), and — the first to that inbox for this space — its row owed to this member's key
-/// operations, the space's round marked to write it (G2c 3c/3d.7: an answer's push lost is healed the same way an ask's
-/// is — the asker reads the answerer's feed).
+/// (`versioned::wrote_element`), and — the first to that inbox for this space — its row owed to this member's card
+/// (`card_step`, in the same run — G2c 3c/3d.7: an answer's push lost is healed as an ask's — the asker reads the
+/// answerer's card).
 fn owe<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], x: &Io) {
     #[cfg(test)]
     if NO_NAMED.with(|f| f.get()) {
@@ -415,37 +424,61 @@ fn owe<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], x: &Io) {
         named_to.remove(0);
     }
     h.set_secret(&to_key, &bincode::serialize(&named_to).expect("a list encodes"));
-    let key = [OWED, &m[..], &space[..]].concat();
+    let key = [OWED, &m[..]].concat();
     let mut owed: Owed = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     for i in items {
         owed.push((address, format!("{ASK_ROW}{}/{}", identity::hex(address), identity::hex(craftworks_bag_contract::hash(params, &i))).into_bytes()));
     }
     h.set_secret(&key, &bincode::serialize(&owed).expect("a list encodes"));
-    crate::upkeep::mark(h, vec![(*m, *space)]);
 }
-/// THE ROWS OWED (`owe`) that this member's feed (`rows`: the key operations as read, merged — each item's key is only
-/// its writer's) does not hold yet — for the keys round's step; those it holds, let go.
-pub fn owed_rows<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], rows: &std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-    let key = [OWED, &m[..], &space[..]].concat();
+/// THE NAMES OWED WRITTEN on this member's CARD — one step, sent in this run (FOUNDATION "A NODE's OWN WRITE GOES OUT IN
+/// THE RUN THAT DECIDES IT"): the rows owed (`owe`) its card as this node's door holds it lacks; those it holds let go.
+/// Nothing while the card is not held here (asked again at each wake-up — `woke`) or due a flush (its page flushes it).
+pub fn card_step<H: Host>(h: &mut H, m: &[u8; 32]) -> Option<Io> {
+    let key = [OWED, &m[..]].concat();
     let owed: Owed = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     if owed.is_empty() {
-        return Vec::new();
+        return None;
     }
-    let left: Owed = owed.iter().filter(|(_, k)| !rows.contains_key(k)).cloned().collect();
+    let (_, data) = identity::upkeep_account(h, m)?;
+    let held = crate::rekey_round::Held::of(h)?;
+    let data_pub = ed25519_dalek::SigningKey::from_bytes(&data).verifying_key().to_bytes();
+    let mut o = craftworks_data::Open::new(held.codes().tail, &data_pub, "card");
+    o.public = true;
+    let st = crate::door::held(h, &o.id_bytes())?;
+    if !o.absorb(&st) {
+        return None;
+    }
+    let Ok(craftworks_data::Step::Ready(rows)) = o.opened() else { return None };
+    let have = craftworks_feed::merge(&[(data_pub, &rows)]);
+    let left: Owed = owed.iter().filter(|(_, k)| !have.contains_key(k) && !rows.contains_key(k)).cloned().collect();
     if left.len() != owed.len() {
         h.set_secret(&key, &bincode::serialize(&left).expect("a list encodes"));
     }
-    left.into_iter().map(|(_, k)| (k, Some(b"1".to_vec()))).collect()
+    if left.is_empty() || craftworks_data::flush_due(o.pending_rows(), left.len()) {
+        return None;
+    }
+    let step = o.prepare_rows(&left.iter().map(|(_, k)| (k.clone(), b"1".to_vec())).collect::<Vec<_>>())?;
+    match crate::write::signed_with(h, m, &mut o, step, identity::upkeep_sign_channel) {
+        Ok(io) => {
+            identity::upkeep_trace(h, &[format!("history: {} put(s) into others' inboxes named on this account's card (seq {})", left.len(), o.seq())]);
+            Some(io)
+        }
+        Err(why) => {
+            identity::upkeep_trace(h, &[format!("history: puts into others' inboxes NOT named on this account's card: {why}")]);
+            None
+        }
+    }
 }
 
-/// THE ITEMS OTHERS NAMED IN THIS ACCOUNT's INBOX (`ASK_ROW` rows of the key operations read — `rows`, merged): its
+/// THE ITEMS OTHERS NAMED IN THIS ACCOUNT's INBOX (`ASK_ROW` keys of the cards a round read — `Reading::card_named`): its
 /// inbox's contract id, its address, and each item's hash — the owner's evidence (`picture::space`).
-pub fn named_in_mine<H: Host>(h: &H, member: &[u8; 32], rows: &std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>) -> Option<([u8; 32], [u8; 32], Vec<[u8; 32]>)> {
+pub fn named_in_mine<H: Host>(h: &H, member: &[u8; 32], keys: &[Vec<u8>]) -> Option<([u8; 32], [u8; 32], Vec<[u8; 32]>)> {
     let (did, _) = identity::upkeep_account(h, member)?;
     let address = identity::inbox_address(&did);
     let bag = crate::rekey_round::Held::of(h)?.bag;
     let prefix = format!("{ASK_ROW}{}/", identity::hex(address)).into_bytes();
-    let items: Vec<[u8; 32]> = rows.keys().filter_map(|k| k.strip_prefix(prefix.as_slice())).filter_map(|v| identity::unhex(std::str::from_utf8(v).ok()?)?.try_into().ok()).collect();
+    let items: Vec<[u8; 32]> = keys.iter().filter_map(|k| k.strip_prefix(prefix.as_slice())).filter_map(|v| identity::unhex(std::str::from_utf8(v).ok()?)?.try_into().ok()).collect();
     (!items.is_empty()).then(|| (id_of(&bag, &address), address, items))
 }
 
@@ -503,6 +536,8 @@ pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roste
     for x in &io {
         owe(h, m, space, x);
     }
+    let mut io = io;
+    io.extend(card_step(h, m));
     io
 }
 

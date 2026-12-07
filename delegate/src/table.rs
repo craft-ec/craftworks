@@ -169,6 +169,9 @@ pub struct Reading {
     /// params, the element)` — each read from its copy (`picture`).
     #[serde(default)]
     pub devices_lack: Vec<([u8; 32], Vec<u8>, [u8; 32])>,
+    /// The INBOX ITEMS the cards read NAME (`history_round::ASK_ROW` keys): what a member put in another's inbox.
+    #[serde(default)]
+    pub card_named: Vec<Vec<u8>>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
@@ -301,6 +304,7 @@ impl Reading {
             bag_read: false,
             bag_listed: Vec::new(),
             devices_lack: Vec::new(),
+            card_named: Vec::new(),
             departed_asked: false,
             departed_caps: BTreeMap::new(),
             resolving: Vec::new(),
@@ -441,6 +445,11 @@ impl Reading {
                     _ => None,
                 };
                 let (creds, marked) = rows.as_ref().map(card_devices).unwrap_or_default();
+                for k in rows.iter().flat_map(|r| r.keys()).filter(|k| k.starts_with(crate::history_round::ASK_ROW.as_bytes())) {
+                    if !self.card_named.contains(k) {
+                        self.card_named.push(k.clone());
+                    }
+                }
                 // (Its INBOX key: where a history answer to it is sealed — FOUNDATION (f).)
                 if let Some(k) = rows.as_ref().and_then(|r| r.get(b"inbox".as_slice())).and_then(unhex32) {
                     self.inbox_keys.retain(|(d, _)| *d != name);
