@@ -369,6 +369,21 @@ export async function start(ctx) {
         ctx.log("read", { what: `${label}: read from its copy — its node's copy updated` });
         dataChanged();
         const idHex = key.split("|")[0];
+        // (ITS FOLLOWERS TOLD, as a push tells them — the core holds the new state: live k90 #4 on 120de5a, B's page took
+        // A's catalog's next step from its copy at 09:48:40 and its tables waiting on that catalog heard nothing until
+        // 09:54:34.)
+        // A tail's view — what a push carries — to every listener (`storage`'s tails settle it), and its followers.
+        let said = { kind: "changed", id: idHex };
+        if (!key.includes("|"))
+          try {
+            said = JSON.parse(core.tail_view(bytes(idHex)));
+          } catch {}
+        for (const f of listeners) f(said);
+        const r = reads.get(idHex);
+        if (r) {
+          if (r.s !== "ASKED") r.s = "HELD";
+          for (const f of r.fns) f(said);
+        }
         await ctx.optional("node: a copy's update", ask(Array.from(frames), x => x.kind === "updated" && x.key === glue.CraftworksCore.id_name(bytes(idHex)), `the copy of ${label} into its node`), () => null);
         return;
       }
