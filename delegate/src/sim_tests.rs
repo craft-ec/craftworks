@@ -681,13 +681,49 @@ fn notify(w: &mut World, n: usize) {
         emit(&mut node.outbox, out);
     }
 }
+/// A PEER's STALE answer `picked` for `id` as the node's delegate sees it: merged into the node's own copy (`held`) by
+/// the contract's rule (`merged`; false — the old model: as picked, the node's copy moved back to it).
+fn stale_through_node(net: &Net, id: &[u8; 32], held: Option<&[u8]>, picked: Option<Vec<u8>>, merged: bool) -> Option<Vec<u8>> {
+    match (held, picked) {
+        (Some(held), Some(st)) if merged => net.merge_local(id, Some(held), &st).or(Some(st)),
+        (Some(held), None) if merged => Some(held.to_vec()),
+        (_, st) => st,
+    }
+}
+#[test]
+fn a_stale_answer_reaches_the_delegate_merged_into_its_nodes_copy() {
+    // A tail at seq 1 and 2 (A's acts, say): the node holds seq 2, a peer answers seq 1.
+    let mut f = crate::follow_tests::Feed::new(&SigningKey::from_bytes(&[0x51; 32]), "acts", "acts", &[]);
+    f.put("k1", "v");
+    let one = f.o.state();
+    f.put("k2", "v");
+    let two = f.o.state();
+    let mut net = Net::default();
+    net.seed_tail(&f.o);
+    let id = f.o.id_bytes();
+    let seq = |s: &Option<Vec<u8>>| s.as_deref().and_then(|s| crate::versioned::seq_of(&f.o.params, s));
+    // THE RULE: never below the node's own copy — a stale state, or none.
+    assert_eq!(seq(&stale_through_node(&net, &id, Some(&two), Some(one.clone()), true)), Some(2), "a stale answer merged into the node's seq 2");
+    assert_eq!(seq(&stale_through_node(&net, &id, Some(&two), None, true)), Some(2), "not there over a held copy: the held copy");
+    // CONTROL: an answer past the node's copy stands; a node holding nothing takes it as it is.
+    assert_eq!(seq(&stale_through_node(&net, &id, Some(&one), Some(two.clone()), true)), Some(2));
+    assert_eq!(seq(&stale_through_node(&net, &id, None, Some(one.clone()), true)), Some(1));
+    // NEGATIVE CONTROL (d72a7cb's model, `SIM_STALE_UNMERGED`): the node's seq 2 answered as seq 1.
+    assert_eq!(seq(&stale_through_node(&net, &id, Some(&two), Some(one), false)), Some(1));
+}
 fn deliver(w: &mut World, n: usize, io: Io, stale: bool, rng: &mut Rng) {
     use crate::upkeep::Reply;
     let reply = match &io {
         Io::Get { id, .. } if stale => {
             let hist = w.net.history.get(id).cloned().unwrap_or_default();
             let st = if hist.len() > 1 { Some(hist[rng.below(hist.len() - 1)].clone()) } else { w.net.st.get(id).cloned() };
-            Reply::Got { id: *id, state: st }
+            // (A PEER's STALE STATE reaches the delegate through ITS NODE's copy: freenet merges an answer into what the
+            // node holds by the contract's own rule (`update_state` — a tail's rank, a bag's union) and answers the
+            // merge — never below what the node held. G2c 3c/3d.8, sim join 206 / long-feed 900 at 1000 seeds: C's node
+            // held A's acts at seq 2 (its versioned copy's UPDATE, merged), a stale GET answered seq 1 AND moved the
+            // node's own copy back to it — C judged "not on the space's list" one step behind its own node's copy, to
+            // the first rest. `SIM_STALE_UNMERGED=1`: the old model.)
+            Reply::Got { id: *id, state: stale_through_node(&w.net, id, w.nodes[n].told.get(id).map(|v| &v[..]), st, std::env::var("SIM_STALE_UNMERGED").is_err()) }
         }
         // (A node's freenet answers what it holds — stale where a push was lost: `node_copy`.)
         Io::Get { id, .. } if w.nodes[n].lost.contains_key(id) || inbox_late(w, n, id) => Reply::Got { id: *id, state: node_copy(w, n, id) },
