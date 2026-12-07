@@ -1656,7 +1656,17 @@ export async function start(ctx) {
           return;
         }
         found.add(o);
-        if (!opened.has(o) && !lists(c, name) && !(pub && namedOpen(o))) ctx.log("writer catalog", { what: `${who} (seq ${(() => { try { return c.tailNext() - 1; } catch { return "?"; } })()}) does not list ${name} yet: opened when it does` });
+        if (!opened.has(o) && !lists(c, name) && !(pub && namedOpen(o))) {
+          ctx.log("writer catalog", { what: `${who} (seq ${(() => { try { return c.tailNext() - 1; } catch { return "?"; } })()}) does not list ${name} yet: opened when it does` });
+          // A TABLE THE SPACE's LIST IS READ FROM (acts, public acts, key operations) NOT LISTED YET — a standing wait (the
+          // node's `versioned::next` too): the catalog's NEXT step read from its copy, `node.versioned` (let go 8 min when
+          // not there). Live k90 #3 on c366b24, 12-07: B's page held A's catalog at seq 3 for 4.5 min, its step listing
+          // A's public acts pushed and lost — B read the list short and was never placed by its own page.
+          if (SELF_JUDGED.test(name) && c.id)
+            try {
+              nodeDoor.versioned(hex(c.id), c.tailNext(), `(${name.slice(-12)} not listed yet — a table the list is read from)`);
+            } catch {}
+        }
         await open();
       };
       // (Its catalog followed once per writer.)
