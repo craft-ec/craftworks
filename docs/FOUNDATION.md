@@ -270,9 +270,16 @@ t.onState(fn)
     its open item lists; any other bag: the item's hash. V's state: a ONE-ELEMENT state of X (valid under X's own merge,
     a union); read, it is an UPDATE of X that adds it. Write sites, through the doors: the page's `node.setCopies` (from
     `index.drop` — a writers list's open item — and `identity.putDevices`), the node's `versioned::wrote_element` (its one
-    writers-bag item, `write::rows`), each queued with the write. Not copied: an INBOX item — no record its owner's node
-    reads names one, so no reader is ever behind one by evidence: still healed by its asker's re-ask and freenet's
-    heartbeat (said, not built).
+    writers-bag item, `write::rows`), each queued with the write. An INBOX item is NAMED by its putter where the inbox's
+    owner reads (12-07): a history ask — an entry's first — and the first answer to each inbox write a row
+    `inbox/<address>/<item hash>` on the putter's CARD (`history_round::ASK_ROW`; `owe`, then `card_step` in the same
+    run) — the card every member's round reads of each listed account whatever the writers bag holds (first on the key
+    operations' feed: sim long-feed seed 358 at 1000 seeds, the owner's bag lacked the asker, its feed never read) — and
+    put `V(inbox, item)`; the owner's round reads a named item its inbox copy lacks from its copy (`picture::space`,
+    `Reading::card_named`) and opens it at the next wake-up (live k92 #3: B's asks in A's inbox unseen 328 s). Sim: an
+    inbox put unseen until freenet's heal; I-v (every named item held) and I-f (history entered by itself held) at the
+    FIRST rest; control `NoNamed` caught (self-enter, join). A PAGE's own sends (a friend, an invite, a circle's
+    credential — `index.send`) are named nowhere yet: still healed by freenet's heartbeat (said, not built).
   - READ (`data::behind` — one rule; the page's door `node.versioned`, the node's `versioned::want`): a reader holding X
     at `a` with EVIDENCE of `b > a` reads `V(X, b)` — never held, so the network answers — and takes it: into its copy
     (the page's tail; the node's door copy, merged by X's rank, `door::merge_copy`) and as an UPDATE of X on its own
@@ -312,8 +319,8 @@ t.onState(fn)
     696 B/min, of 1 167 B/min it writes in all (a copy is a whole state; a step a delta).
   - THIS NODE's OWN ELEMENT: a set element a node wrote (its writers-bag item), its write answered taken, is never read
     back as absent — an answer of X lacking it merges with it by X's union (`versioned::own_over`).
-  - THE RESIDUAL, stated: a push lost of a step NO record names (an inbox item; the last write of any contract with
-    nothing after it and nothing standing that names it) is healed only by freenet's heartbeat. Sim (`sim_tests`, I-v):
+  - THE RESIDUAL, stated: a push lost of a step NO record names (a page's own inbox send; the last write of any contract
+    with nothing after it and nothing standing that names it) is healed only by freenet's heartbeat. Sim (`sim_tests`, I-v):
     pushes dropped 1 in 10 and an inbox put unseen 300 s, never healed during the run; at the first rest (no heartbeat)
     no node holds less than a record it holds names; at the second (the heartbeat on) every invariant. Control
     `NoVersioned` (c32cb9e's node): caught in every space scenario.

@@ -37,7 +37,8 @@ export async function start(ctx) {
   // `versioned::wrote_element` too): `{ kind, params }` — each element this write carries also PUT as `V(bag, element)`
   // (its one-element state), named as a reader names it: a space's WRITERS list by the writer it lists (a reader whose
   // copy of the bag lacks a writer that wrote reads it from there — sim enter seed 36). Only where a reader can name the
-  // element: an inbox item is named by no record its owner reads (said in FOUNDATION) — no copy.
+  // element: the node's history asks and answers name theirs in its key operations (`history_round::ASK_ROW`); a page's
+  // own sends here (a friend, an invite, a circle's credential) are named nowhere yet — no copy (FOUNDATION, residual).
   async function drop(address, payload, what, { copy = null } = {}) {
     const [idHex, frames, state] = core.bag_add(bagCode, address, payload);
     const name = Core.id_name(bytes(idHex));
