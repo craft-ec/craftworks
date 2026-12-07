@@ -1658,13 +1658,15 @@ export async function start(ctx) {
         found.add(o);
         if (!opened.has(o) && !lists(c, name) && !(pub && namedOpen(o))) {
           ctx.log("writer catalog", { what: `${who} (seq ${(() => { try { return c.tailNext() - 1; } catch { return "?"; } })()}) does not list ${name} yet: opened when it does` });
-          // A TABLE THE SPACE's LIST IS READ FROM (acts, public acts, key operations) NOT LISTED YET — a standing wait (the
-          // node's `versioned::next` too): the catalog's NEXT step read from its copy, `node.versioned` (let go 8 min when
-          // not there). Live k90 #3 on c366b24, 12-07: B's page held A's catalog at seq 3 for 4.5 min, its step listing
-          // A's public acts pushed and lost — B read the list short and was never placed by its own page.
-          if (SELF_JUDGED.test(name) && c.id)
+          // A TABLE OPEN HERE A CURRENT WRITER's CATALOG DOES NOT LIST YET — a standing wait (the node's `versioned::next`
+          // too): the catalog's NEXT step read from its copy, `node.versioned` — ONE ask a catalog step however many tables
+          // wait on it, let go 8 min when not there (a writer that never writes the table: one GET per 8 min). Live, 12-07
+          // on c366b24: k90 #3, B's page held A's catalog at seq 3 for 4.5 min, its step listing A's public acts pushed
+          // and lost — B read the list short, never placed; k92 #1, A's page held B's catalog at seq 1 for 5 min, B's
+          // reaction's table listed at seq 5 — A never read it.
+          if (c.id)
             try {
-              nodeDoor.versioned(hex(c.id), c.tailNext(), `(${name.slice(-12)} not listed yet — a table the list is read from)`);
+              nodeDoor.versioned(hex(c.id), c.tailNext(), `(${name.slice(-12)} not listed yet — open here)`);
             } catch {}
         }
         await open();
