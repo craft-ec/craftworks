@@ -197,6 +197,12 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     if merged.waiting > 0 {
         crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "an operation waits on what no feed read here holds", false);
     }
+    // (ITS HISTORY ASKED AND NOT ANSWERED — a standing picture too: an answer's name is on its answerer's card, a step
+    // this read may stand behind, its push lost — G2c 3c/3d.7, sim create seed 160 at 1000 seeds: A's card naming its
+    // answer to B pushed to B and lost, B waited on freenet's heal. Each card's and feed's next step read; judged again.)
+    else if crate::history_round::asking_now(h, &r.member, &r.space) {
+        crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "its history asked and not answered", true);
+    }
     // (Each add waiting on a card: that account's card read next round — by the act the add names.)
     let card_now: Vec<String> = merged.waiting_cards.iter().filter_map(|a| list.acts.get(a)).filter(|(inn, _)| *inn).map(|(_, d)| d.clone()).collect();
     set_first(h, &r.member, &r.space, &card_now);
@@ -325,9 +331,11 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
         #[cfg(not(test))]
         let named = true;
         if named {
-            extra.extend(crate::history_round::named(&asked));
+            crate::history_round::named(h, &r.member, &r.space, &asked);
         }
     }
+    // (The names still owed this member's feed — this step's asks, or an earlier entry's not yet held: `feed_owed`.)
+    extra.extend(crate::history_round::feed_owed(h, &r.member, &r.space, &r.reading.rows("pub-keyops")));
 
     // (A page about to write asked: a key change alone is this node's — `decide::due`.)
     let writer = crate::upkeep::take_writer(h, &r.member, &r.space);

@@ -467,9 +467,38 @@ pub fn card_step<H: Host>(h: &mut H, m: &[u8; 32]) -> Option<Io> {
 }
 
 /// AN ENTRY's ASKS NAMED IN THE ENTRY's OWN STEP too (its key operations — `keys_round`): a reader that sees the entry
-/// sees its asks' names in the same state, atomically; the card's name (`card_step`) reaches one that reads the card
-/// (its writers bag lacking the entrant). (Sim heads-down seed 12: the card's push naming D's ask lost to A.)
-pub fn named(asked: &[Io]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+/// sees its asks' names in the same state; the card's name (`card_step`) reaches one that reads the card (its writers bag
+/// lacking the entrant). (Sim heads-down seed 12: the card's push naming D's ask lost to A.) KEPT until this member's
+/// feed holds them (`feed_owed`): an entry written again later — its first write refused — carries them too (sim
+/// long-feed seed 862 at 1000 seeds).
+const FEED_OWED: &[u8] = b"identity_history/feed-owed/";
+pub fn named<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], asked: &[Io]) {
+    let rows = named_rows(asked);
+    if rows.is_empty() {
+        return;
+    }
+    let key = [FEED_OWED, &m[..], &space[..]].concat();
+    let mut owed: Vec<Vec<u8>> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    owed.extend(rows.into_iter().map(|(k, _)| k));
+    owed.sort();
+    owed.dedup();
+    h.set_secret(&key, &bincode::serialize(&owed).expect("a list encodes"));
+}
+/// The names still owed this member's key operations of `space` (`rows`: as read, merged — each item's key only its
+/// writer's): for the keys round's step; those its feed holds, let go.
+pub fn feed_owed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], rows: &std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let key = [FEED_OWED, &m[..], &space[..]].concat();
+    let owed: Vec<Vec<u8>> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if owed.is_empty() {
+        return Vec::new();
+    }
+    let left: Vec<Vec<u8>> = owed.iter().filter(|k| !rows.contains_key(*k)).cloned().collect();
+    if left.len() != owed.len() {
+        h.set_secret(&key, &bincode::serialize(&left).expect("a list encodes"));
+    }
+    left.into_iter().map(|k| (k, Some(b"1".to_vec()))).collect()
+}
+fn named_rows(asked: &[Io]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
     let mut rows = Vec::new();
     for x in asked {
         let Io::Put { code: crate::upkeep::Code::Bag, params, state } = x else { continue };
@@ -499,6 +528,10 @@ const ASKING: &[u8] = b"identity_history/asking/";
 type Asking = (u64, u64, u32, Vec<(String, [u8; 32])>);
 fn asking_key(m: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
     [ASKING, &m[..], &space[..]].concat()
+}
+/// Whether this member's node asked `space`'s history and holds no answer yet (`asking`).
+pub fn asking_now<H: Host>(h: &H, m: &[u8; 32], space: &[u8; 32]) -> bool {
+    asking(h, m, space).is_some()
 }
 fn asking<H: Host>(h: &H, m: &[u8; 32], space: &[u8; 32]) -> Option<Asking> {
     h.get_secret(&asking_key(m, space)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
