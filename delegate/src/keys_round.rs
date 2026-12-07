@@ -84,6 +84,14 @@ thread_local! {
     pub(crate) static NO_ACTS_NAMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL: a space this node's whole picture listed it in judged again from each read alone.
     pub(crate) static NO_LISTED_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (d72a7cb): an operation waiting asks its feeds' next steps four times, then lets them go.
+    pub(crate) static WAITING_LET_GO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn waiting_let_go() -> bool {
+    #[cfg(test)]
+    return WAITING_LET_GO.with(|f| f.get()) || std::env::var("SIM_WAITING_LET_GO").is_ok();
+    #[cfg(not(test))]
+    false
 }
 /// WHETHER AN ACT THIS ROUND READ — counted or not — lets `did` in or puts it out (`gov::entry_move`; a row's `by` is its
 /// feed's writer's account, as the replay fills it): a newcomer's own `join`, resting on keys still to come, is one.
@@ -194,8 +202,14 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // (AN OPERATION WAITING — on a predecessor no feed read here holds, or an act this read lacks: EVIDENCE that a feed
     // read here stands behind a step its writer made — VERSIONED COPIES, `versioned::next`: each feed's next step read
     // from its copy.)
+    // A STANDING WAIT (G2c 3c/3d.8 — the one rule: a picture reads until it holds every version a record it holds
+    // names; an operation names its predecessors): its feeds' next steps asked while it waits, never let go, the space
+    // judged again at the next pass. (Sim kick+join seed 749 at 1000 seeds: D's push of A's key operations' seq 3 lost;
+    // C's key change built on A's update there waited at D; the four asks of seq 3 went out before A made it, then the
+    // let-go (`GONE_FOR`, 8 wake-ups) — D held "1 waiting" one step behind through the first rest. Its own write still
+    // out is no reason to wait less: the picture is short for it until it is answered — `Missing::OwnWriteOut`.)
     if merged.waiting > 0 {
-        crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "an operation waits on what no feed read here holds", false);
+        crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "an operation waits on what no feed read here holds", !waiting_let_go());
     }
     // (ITS HISTORY ASKED AND NOT ANSWERED — a standing picture too: an answer's name is on its answerer's card, a step
     // this read may stand behind, its push lost — G2c 3c/3d.7, sim create seed 160 at 1000 seeds: A's card naming its

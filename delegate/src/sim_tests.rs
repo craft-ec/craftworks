@@ -723,7 +723,7 @@ fn deliver(w: &mut World, n: usize, io: Io, stale: bool, rng: &mut Rng) {
             // held A's acts at seq 2 (its versioned copy's UPDATE, merged), a stale GET answered seq 1 AND moved the
             // node's own copy back to it — C judged "not on the space's list" one step behind its own node's copy, to
             // the first rest. `SIM_STALE_UNMERGED=1`: the old model.)
-            Reply::Got { id: *id, state: stale_through_node(&w.net, id, w.nodes[n].told.get(id).map(|v| &v[..]), st, std::env::var("SIM_STALE_UNMERGED").is_err()) }
+            Reply::Got { id: *id, state: stale_through_node(&w.net, id, w.nodes[n].told.get(id).map(|v| &v[..]), st, !STALE_UNMERGED.with(|f| f.get()) && std::env::var("SIM_STALE_UNMERGED").is_err()) }
         }
         // (A node's freenet answers what it holds — stale where a push was lost: `node_copy`.)
         Io::Get { id, .. } if w.nodes[n].lost.contains_key(id) || inbox_late(w, n, id) => Reply::Got { id: *id, state: node_copy(w, n, id) },
@@ -2921,6 +2921,41 @@ fn long_feed_seeds_where_a_round_stalled_on_its_flush_come_to_rest() {
     for seed in [439u64, 617, 728] {
         let (_, _, _, v) = run_scenario_seeds(&people, &s, seed..seed + 1);
         assert!(v.is_empty(), "long-feed seed {seed}: {v:?}");
+    }
+}
+
+thread_local! {
+    /// (The old stale model on this thread — `SIM_STALE_UNMERGED` for one test: a stale answer as picked.)
+    static STALE_UNMERGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// THE SEEDS OF G2c 3c/3d.8 (the 1000-seed run on d72a7cb, each I-v/I-f at the first rest), each at rest now — and
+/// each failing again with its rule's negative control:
+/// - join 206, long-feed 900, kick 334: a stale answer merged into the node's copy (`stale_through_node`) — control the
+///   old model (`STALE_UNMERGED`);
+/// - self-enter 522: an inbox item a held record names, a standing wait — control `versioned::NAMED_LET_GO`;
+/// - kick+join 749: an operation waiting, a standing wait — control `keys_round::WAITING_LET_GO`.
+#[test]
+fn the_seeds_of_3d8_come_to_rest_and_fail_with_their_rule_off() {
+    let people = People::new();
+    let all = scenarios(&people);
+    let run = |name: &str, seed: u64| -> Vec<String> {
+        let s = all.iter().find(|s| s.name == name).expect("the scenario");
+        run_scenario_seeds(&people, s, seed..seed + 1).3
+    };
+    let cases: [(&str, u64, fn(bool)); 5] = [
+        ("join", 206, |on| STALE_UNMERGED.with(|f| f.set(on))),
+        ("long-feed", 900, |on| STALE_UNMERGED.with(|f| f.set(on))),
+        ("kick", 334, |on| STALE_UNMERGED.with(|f| f.set(on))),
+        ("self-enter", 522, |on| crate::versioned::NAMED_LET_GO.with(|f| f.set(on))),
+        ("kick+join", 749, |on| crate::upkeep::keys_round::WAITING_LET_GO.with(|f| f.set(on))),
+    ];
+    for (name, seed, control) in cases {
+        let v = run(name, seed);
+        assert!(v.is_empty(), "{name} {seed}: at rest — {v:?}");
+        control(true);
+        let v = run(name, seed);
+        control(false);
+        assert!(!v.is_empty(), "{name} {seed}: NEGATIVE CONTROL — its rule off, the seed fails again");
     }
 }
 
