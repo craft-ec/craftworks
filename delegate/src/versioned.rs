@@ -34,6 +34,10 @@ const GONE_MAX: usize = 256;
 pub const GONE_FOR: u64 = 8;
 /// An ask of a copy out this many wake-ups unanswered: a miss (`asks`).
 pub const OUT_FOR: u64 = 3;
+/// A node's wake-up, nominally (its only clock: a standing wait's re-ask in wake-ups, `data::standing_again_wakeups`).
+pub const WAKE_MS: u64 = 60_000;
+/// A standing wait not stood again (its round no longer ends on it) for this many wake-ups: ended, nothing asked again.
+pub const STAND_GRACE: u64 = 4;
 /// At most this many OWN COPIES kept (the oldest let go: its identity's signed seq is still evidence — `want`).
 pub const OWN_MAX: usize = 64;
 
@@ -55,6 +59,10 @@ struct Want {
     /// by `seq`.
     #[serde(default)]
     elem: Option<(u8, [u8; 32])>,
+    /// A STANDING WAIT's (`next` with `standing`, `data::standing_again_ms`): the wake-up it last stood — asked again on
+    /// the short backoff while it stands, never let go; not stood again past `STAND_GRACE` wake-ups: the wait ended.
+    #[serde(default)]
+    stood: Option<u64>,
 }
 
 fn load<T: for<'a> Deserialize<'a>>(b: Option<Vec<u8>>) -> Vec<T> {
@@ -197,6 +205,14 @@ pub fn own_over<H: Host>(h: &H, id: &[u8; 32], state: Option<&[u8]>) -> Option<V
 /// a higher version named replaces a lower one wanted). `why`: what named it, said. `true`: its copy is wanted (asked or
 /// to be) — `false`: nothing behind, or that copy was let go (not there after its asks: freenet's heal is left).
 pub fn want<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: Option<u64>, named: u64, why: &str) -> bool {
+    want_in(h, x, params, held, named, why, false)
+}
+
+/// `want`, for a STANDING WAIT (`standing`): never refused by a let-go, the wait stood again each call — its copy asked
+/// on the short backoff while it stands (`data::standing_again_ms`).
+fn want_in<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: Option<u64>, named: u64, why: &str, standing: bool) -> bool {
+    // (`SIM_V_NO_STANDING`: the one-ask rule before — 8476bff's node, a trace's comparison.)
+    let standing = standing && !env_off("SIM_V_NO_STANDING");
 
     if off() {
         return false;
@@ -209,15 +225,19 @@ pub fn want<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: Option<u64>, 
     let v = crate::upkeep::id_of(&sealed, &addr);
     let gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
     let now = identity::upkeep_wakeups(h);
-    if gone.iter().any(|(g, s, at)| g == x && *s == named && now < at + GONE_FOR) {
+    if !standing && gone.iter().any(|(g, s, at)| g == x && *s == named && now < at + GONE_FOR) {
         return false;
     }
     let mut w = wants(h);
-    if w.iter().any(|e| e.x == *x && e.elem.is_none() && e.seq >= named) {
+    if let Some(e) = w.iter_mut().find(|e| e.x == *x && e.elem.is_none() && e.seq >= named) {
+        if standing && e.stood != Some(now) {
+            e.stood = Some(now);
+            set_wants(h, &w);
+        }
         return true;
     }
     w.retain(|e| !(e.x == *x && e.elem.is_none()));
-    w.push(Want { v, x: *x, params: params.to_vec(), seq: named, tries: 0, due: 0, out: None, elem: None });
+    w.push(Want { v, x: *x, params: params.to_vec(), seq: named, tries: 0, due: 0, out: None, elem: None, stood: standing.then_some(now) });
     set_wants(h, &w);
     crate::door::content_addressed(h, &[v]);
     identity::upkeep_trace(h, &[format!("versioned: {} held at {} — {why} names seq {named}: its copy {} asked", h8(x), held.map_or("none".into(), |s| s.to_string()), h8(&v))]);
@@ -237,6 +257,11 @@ fn gone_key(e: &Want) -> u64 {
 /// asked. `true`: its copy is wanted (asked or to be) — `false`: held already, or that copy let go.
 #[allow(clippy::too_many_arguments)]
 pub fn want_element<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], held_has: bool, element: &[u8; 32], why: &str) -> bool {
+    want_element_in(h, x, kind, params, held_has, element, why, false)
+}
+#[allow(clippy::too_many_arguments)]
+fn want_element_in<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], held_has: bool, element: &[u8; 32], why: &str, standing: bool) -> bool {
+    let standing = standing && !env_off("SIM_V_NO_STANDING");
 
     if off() || env_off("SIM_V_NO_WANTS") {
         return false;
@@ -244,15 +269,19 @@ pub fn want_element<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: 
     let Some(addr) = data::behind_element(x, held_has, element) else { return false };
     let Some(sealed) = sealed_hash(h) else { return false };
     let v = crate::upkeep::id_of(&sealed, &addr);
-    let e = Want { v, x: *x, params: params.to_vec(), seq: 0, tries: 0, due: 0, out: None, elem: Some((kind.code(), *element)) };
-    let gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
     let now = identity::upkeep_wakeups(h);
+    let e = Want { v, x: *x, params: params.to_vec(), seq: 0, tries: 0, due: 0, out: None, elem: Some((kind.code(), *element)), stood: standing.then_some(now) };
+    let gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
     let g = gone_key(&e);
-    if gone.iter().any(|(gx, s, at)| gx == x && *s == g && now < at + GONE_FOR) {
+    if !standing && gone.iter().any(|(gx, s, at)| gx == x && *s == g && now < at + GONE_FOR) {
         return false;
     }
     let mut w = wants(h);
-    if w.iter().any(|o| o.v == v) {
+    if let Some(o) = w.iter_mut().find(|o| o.v == v) {
+        if standing && o.stood != Some(now) {
+            o.stood = Some(now);
+            set_wants(h, &w);
+        }
         return true;
     }
     w.push(e);
@@ -305,20 +334,22 @@ pub fn next<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], reading: &c
     // (Only the feeds a waiting operation, a placement or a listing is WRITTEN in — key operations, acts, and the catalogs
     // listing them (`Reading::seqs_judged`): any other table's next step names none; asked, a copy no one made is a miss —
     // G2c 3c/3d.7, live k90 on 85a5de0.)
+    // (A STANDING wait — the round ends on it — asks its copies while it stands, on the short backoff, never let go:
+    // `data::standing_again_ms`; G2c 3c/3d.7, live k90 r5 #2 — the step waited on made just after the one ask.)
     for (id, seq) in reading.seqs_judged(tail) {
         if let Some(params) = reading.params_of(tail, &id) {
-            want(h, &id, &params, Some(seq), seq + 1, why);
+            want_in(h, &id, &params, Some(seq), seq + 1, why, standing);
         }
     }
     // (…and the CARDS read: a card's step names a member, and what its account put in an inbox — G2c 3c/3d.7, sim
     // deep-card seed 6: B "not in the tree yet" holding C's card one step behind, its push lost.)
     for (id, params, seq) in reading.cards_read.clone() {
-        want(h, &id, &params, Some(seq), seq + 1, why);
+        want_in(h, &id, &params, Some(seq), seq + 1, why, standing);
     }
     // (…and THE WRITERS BAG BEHIND — a SET's copy, G2c 3c/3d.7: a member device the bag as read here does not list, so
     // none of its feeds was asked — what is waited on may be in them. Its listing read from its copy V(bag, device).
     // Sim join seed 9 on 85a5de0: the bag's push naming B lost to C, C judged on A's feeds alone for good.)
-    writers_lacked(h, reading, why);
+    writers_lacked_in(h, reading, why, standing);
     if standing {
         crate::upkeep::mark(h, vec![(*member, *space)]);
     }
@@ -327,10 +358,13 @@ pub fn next<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], reading: &c
 /// THE WRITERS BAG LACKING A MEMBER DEVICE (`Reading::writers_bag_lacks`): each one's listing read from its copy.
 /// `true`: one is wanted (the picture is short while it is).
 pub fn writers_lacked<H: Host>(h: &mut H, reading: &crate::table::Reading, why: &str) -> bool {
+    writers_lacked_in(h, reading, why, false)
+}
+fn writers_lacked_in<H: Host>(h: &mut H, reading: &crate::table::Reading, why: &str, standing: bool) -> bool {
     let Some((bag, params, lacks)) = reading.writers_bag_lacks() else { return false };
     let mut any = false;
     for w in lacks {
-        any |= want_element(h, &bag, sets::Kind::Writers, &params, false, &w, why);
+        any |= want_element_in(h, &bag, sets::Kind::Writers, &params, false, &w, why, standing);
     }
     any
 }
@@ -381,6 +415,27 @@ pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {
     }
     let now = identity::upkeep_wakeups(h);
     let mut moved = false;
+    // (A STANDING wait SATISFIED — the step it waits on held here (a push, another read) — or ENDED — not stood again
+    // `STAND_GRACE` wake-ups, its round no longer ends on it: nothing asked again. Never one whose ask is out: its answer
+    // would find no want. (Sim kick seed 13 at 200 seeds: the wake-up count steps 2 a pass, a grace of 1 dropped all ten
+    // wants each pass before its GET went out — 44 GETs, B held A's tables behind at rest.))
+    let before = w.len();
+    w.retain(|e| {
+        let Some(at) = e.stood else { return true };
+        if e.out.is_some() {
+            return true;
+        }
+        let held = crate::door::held(h, &e.x);
+        let has = match e.elem {
+            None => held.as_deref().and_then(|st| seq_of(&e.params, st)).is_some_and(|s| s >= e.seq),
+            Some((k, el)) => sets::Kind::of_code(k).is_some_and(|kind| sets::holds(kind, &e.params, held.as_deref(), &el)),
+        };
+        !has && now <= at + STAND_GRACE
+    });
+    if w.len() != before {
+        moved = true;
+        identity::upkeep_trace(h, &[format!("versioned: {} standing wait(s) held or ended — nothing asked again", before - w.len())]);
+    }
     // (An ask out and unanswered `OUT_FOR` wake-ups — let go by the door, its round gone — is a miss: asked again, counted.)
     let mut said = Vec::new();
     w.retain_mut(|e| {
@@ -388,6 +443,10 @@ pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {
             e.out = None;
             e.tries += 1;
             moved = true;
+            if e.stood.is_some() {
+                e.due = now + data::standing_again_wakeups(e.tries - 1, WAKE_MS);
+                return true;
+            }
             if e.tries >= data::VERSIONED_TRIES {
                 said.push(format!("versioned: {} {}: its copy {} unanswered after {} asks — left to freenet's own heal", h8(&e.x), match e.elem { None => format!("seq {}", e.seq), Some((_, el)) => format!("element {}", h8(&el)) }, h8(&e.v), e.tries));
                 let mut gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
@@ -450,7 +509,12 @@ pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Opti
             #[cfg(test)]
             GETS.with(|c| c.set((c.get().0, c.get().1 + 1)));
             e.tries += 1;
-            if e.tries >= data::VERSIONED_TRIES {
+            if e.stood.is_some() {
+                // (A STANDING wait's: asked again on the short backoff while it stands — never let go.)
+                e.due = identity::upkeep_wakeups(h) + data::standing_again_wakeups(e.tries - 1, WAKE_MS);
+                e.out = None;
+                w.push(e);
+            } else if e.tries >= data::VERSIONED_TRIES {
                 identity::upkeep_trace(h, &[format!("versioned: {} {}: its copy {} not there after {} asks — left to freenet's own heal", h8(&x), what(&e), h8(id), e.tries)]);
                 let mut gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
                 let g_seq = gone_key(&e);
@@ -606,6 +670,79 @@ mod tests {
         let asked = want_element(&mut h2, &bag, Kind::Writers, &params, false, &other, "test");
         NO_VERSIONED.with(|f| f.set(false));
         assert!(put.is_empty() && own == Some(theirs) && !asked, "negative control: no set copy on 85a5de0");
+    }
+
+    /// A STANDING WAIT (G2c 3c/3d.7, live k90 r5 #2 on 8476bff — `data::standing_again_ms`): X held at 3, a round ending
+    /// on its next step (not placed, not listed) — V(X, 4) asked each wake-up the wait stands, NEVER let go; the writer
+    /// makes step 4 at wake-up 8 (after the old rule's four asks): read at wake-up 8, nothing asked after. The wait ended
+    /// (not stood again): nothing asked. CONTROL: nothing standing — no ask. NEGATIVE CONTROL (the one-ask rule, `want`:
+    /// 8476bff's): four asks, let go at wake-up 7 for `GONE_FOR` — step 4 not read by wake-up 14.
+    #[test]
+    fn a_standing_wait_asks_its_next_step_while_it_stands_and_stops_when_read_or_ended() {
+        let f4 = feed(4);
+        let x = f4.o.id_bytes();
+        let v4 = crate::testnet::id(SEALED, &data::versioned_address(&x, &data::tail_version(4)));
+        let at = |h: &mut crate::testhost::Map, n: u64| h.set_secret(identity::UPKEEP_WAKEUPS, &n.to_le_bytes());
+        // Passes 0..20 as the node runs them (the wake-up count stepping `step` a pass): the network's answers to the
+        // last pass's GETs, then the pump (`asks`), then the round — which stands again until pass `ends` (its wants go out
+        // at the NEXT pass's pump). The copy made at pass 14 (past the old rule's four asks); `pushed`: step 4 reaches this node by its push at that pass.
+        // → (the passes a GET went out at, the pass step 4 was read at, wants left).
+        let run = |standing: bool, ends: u64, step: u64, pushed: Option<u64>| {
+            let mut h = host();
+            // (X held here at 3, followed — the door's copy.)
+            crate::door::issue(&mut h, vec![Io::Get { id: x, subscribe: true }]);
+            assert!(crate::door::got(&mut h, &x, Some(&feed(3).o.state())));
+            let (mut asked, mut read, mut out) = (Vec::new(), None, Vec::new());
+            for k in 0..20u64 {
+                at(&mut h, k * step);
+                if pushed == Some(k) {
+                    crate::door::notified(&mut h, &x, &f4.o.state());
+                    read = Some(k);
+                }
+                for id in std::mem::take(&mut out) {
+                    let st = (k >= 14).then(|| f4.o.state());
+                    let io = answered(&mut h, &id, st.as_deref()).expect("its answer");
+                    if io.iter().any(|o| matches!(o, Io::Update { id, .. } if *id == x)) {
+                        read = Some(k);
+                    }
+                }
+                for io in asks(&mut h) {
+                    let Io::Get { id, .. } = io else { continue };
+                    assert_eq!(id, v4);
+                    asked.push(k);
+                    out.push(id);
+                }
+                if read.is_none() && k < ends {
+                    want_in(&mut h, &x, &f4.o.params, Some(3), 4, "test", standing);
+                }
+            }
+            (asked, read, wanted(&h))
+        };
+        // (Whatever the wake-up count steps a pass — sim kick seed 13 at 200 seeds: 2, and a grace of 1 dropped every
+        // standing want before its GET went out: none ever read.)
+        for step in [1, 2] {
+            let (asked, read, left) = run(true, u64::MAX, step, None);
+            assert_eq!(read, Some(14), "step {step}: the step made at pass 14 read at the answer to the ask out then: {asked:?}");
+            assert_eq!(asked, vec![1, 3, 5, 7, 9, 11, 13], "step {step}: asked while it stood, on the short backoff — never let go");
+            assert_eq!(left, 0, "read: nothing wanted after");
+        }
+        // THE WAIT ENDED after pass 2 (its round no longer ends on it): nothing asked past its grace.
+        let (asked, read, left) = run(true, 3, 1, None);
+        assert_eq!((read, left), (None, 0), "{asked:?}");
+        assert!(!asked.is_empty() && asked.iter().all(|&k| k <= 3 + STAND_GRACE), "nothing asked once the wait ended and its grace ran: {asked:?}");
+        // SATISFIED by a push at pass 5: nothing asked from then.
+        let (asked, _, left) = run(true, u64::MAX, 1, Some(5));
+        assert!(!asked.is_empty() && asked.iter().all(|&k| k < 5) && left == 0, "held — nothing asked again: {asked:?}, {left} left");
+        // CONTROL: nothing standing — nothing asked.
+        let mut h = host();
+        for n in 0..5 {
+            at(&mut h, n);
+            assert!(asks(&mut h).is_empty(), "no wait, no ask");
+        }
+        // NEGATIVE CONTROL: the one-ask rule (8476bff) — four asks, let go: the step made at pass 14 never read here.
+        let (asked, read, _) = run(false, u64::MAX, 1, None);
+        assert_eq!(asked.len(), data::VERSIONED_TRIES as usize, "the old rule's four asks: {asked:?}");
+        assert_eq!(read, None, "negative control: let go, the step made at pass 14 not read by pass 19: {asked:?}");
     }
 
     /// THE READ RULE: held at 2, a record naming 5 — V(X, 5) asked; got — X UPDATEd with it; a forged copy is a miss,

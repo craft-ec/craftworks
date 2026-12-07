@@ -2567,6 +2567,10 @@ mod js {
                 None => JsValue::NULL,
             })
         }
+        /// A STANDING WAIT's RE-ASK (`data::standing_again_ms`, one rule page and node): ms after its `misses`-th miss.
+        pub fn standing_again_ms(&self, misses: u32) -> f64 {
+            data::standing_again_ms(misses) as f64
+        }
         /// THE READ RULE (`Core::versioned_wanted`): the copy to read (hex), or null.
         pub fn versioned_wanted(&self, id: &[u8], named: f64) -> Result<JsValue, JsValue> {
             Ok(self.0.versioned_wanted(&b32(id)?, named as u64).map(|v| JsValue::from(hex(&v))).unwrap_or(JsValue::NULL))

@@ -1182,6 +1182,20 @@ pub fn behind_element(x: &[u8; 32], held_has: bool, element: &[u8; 32]) -> Optio
 /// How many times a reader asks one V before it says so and stops (`VERSIONED_TRIES`): a V not there is a write whose
 /// copy never landed (or a forged one taken first) — the reader then waits on freenet's own heal, named.
 pub const VERSIONED_TRIES: u32 = 4;
+/// A STANDING WAIT's RE-ASK — ONE RULE, page and node (G2c 3c/3d.7, live k90 r5 #2 on 8476bff): a wait that stands on a
+/// step NOBODY HAS MADE YET (a table open here a writer's catalog does not list; a round ending not placed) asks that
+/// step's copy again `standing_again_ms(misses)` after its `misses`-th "not there" — 2, 4, 8, 16, then every 30 s —
+/// for as long as the wait stands, never let go (the writer may list it a minute later: k90 r5 #2, A's catalog step
+/// listing its public acts made after B's one ask — B let it go for 8 minutes and was never placed by its own page).
+/// It stops the moment the step is held or the wait ends: nothing stands, nothing asked.
+pub const STANDING_AGAIN_MS: [u64; 5] = [2_000, 4_000, 8_000, 16_000, 30_000];
+pub fn standing_again_ms(misses: u32) -> u64 {
+    STANDING_AGAIN_MS[(misses as usize).min(STANDING_AGAIN_MS.len() - 1)]
+}
+/// …in a node's wake-ups (`wake_ms` each, its only clock): at least one.
+pub fn standing_again_wakeups(misses: u32, wake_ms: u64) -> u64 {
+    standing_again_ms(misses).div_ceil(wake_ms.max(1)).max(1)
+}
 
 /// ONE SENDER, ONE UPDATE OF A CONTRACT PER `UPDATE_GAP_MS` (FOUNDATION "A WRITE IS SPACED", G2c 3c/3d.5): freenet 0.2.146
 /// drops a routed UPDATE that reaches a peer within 100 ms of the same sender's previous UPDATE of the same contract
@@ -1235,6 +1249,15 @@ mod tests {
         assert_eq!(super::behind_element(&x, false, &e), Some(super::versioned_address(&x, &e)));
         assert_eq!(super::behind_element(&x, true, &e), None, "control: held — nothing read");
         assert_ne!(super::versioned_address(&x, &e), super::versioned_address(&x, &super::tail_version(5)));
+    }
+    /// A STANDING WAIT's re-ask: 2, 4, 8, 16, then every 30 s — bounded, never let go; a node's in wake-ups, at least one.
+    #[test]
+    fn a_standing_wait_reasks_on_a_short_bounded_backoff() {
+        let s: Vec<u64> = (0..8).map(super::standing_again_ms).collect();
+        assert_eq!(s, vec![2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000, 30_000]);
+        assert_eq!(super::standing_again_wakeups(0, 60_000), 1);
+        assert_eq!(super::standing_again_wakeups(9, 60_000), 1);
+        assert_eq!(super::standing_again_wakeups(4, 10_000), 3);
     }
     #[test]
     fn catalog_places_round_trip() {

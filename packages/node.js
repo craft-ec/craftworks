@@ -351,6 +351,29 @@ export async function start(ctx) {
   const goneCopies = new Map(); // `key@named` → when let go
   const COPY_TRIES = 4;
   const COPY_GONE_MS = 8 * 60000;
+  // A COPY TAKEN (a copy read's, a standing wait's): this page's node's copy UPDATEd with it, and its listeners and
+  // followers told as a push tells them.
+  async function tookCopy(key, label, frames) {
+    ctx.log("read", { what: `${label}: read from its copy — its node's copy updated` });
+    dataChanged();
+    const idHex = key.split("|")[0];
+    // (ITS FOLLOWERS TOLD, as a push tells them — the core holds the new state: live k90 #4 on 120de5a, B's page took
+    // A's catalog's next step from its copy at 09:48:40 and its tables waiting on that catalog heard nothing until
+    // 09:54:34.)
+    // A tail's view — what a push carries — to every listener (`storage`'s tails settle it), and its followers.
+    let said = { kind: "changed", id: idHex };
+    if (!key.includes("|"))
+      try {
+        said = JSON.parse(core.tail_view(bytes(idHex)));
+      } catch {}
+    for (const f of listeners) f(said);
+    const r = reads.get(idHex);
+    if (r) {
+      if (r.s !== "ASKED") r.s = "HELD";
+      for (const f of r.fns) f(said);
+    }
+    await ctx.optional("node: a copy's update", ask(Array.from(frames), x => x.kind === "updated" && x.key === glue.CraftworksCore.id_name(bytes(idHex)), `the copy of ${label} into its node`), () => null);
+  }
   // ONE READ LOOP for a copy, tail or set: `copy` its V (hex), `take` its answer into this page's copy (→ the UPDATE's
   // frames, or null: not the version named — a miss).
   function copyRead(key, named, why, label, copy, take) {
@@ -366,25 +389,7 @@ export async function start(ctx) {
       const frames = a.kind === "got" ? take() : null;
       if (frames) {
         wantedCopies.delete(key);
-        ctx.log("read", { what: `${label}: read from its copy — its node's copy updated` });
-        dataChanged();
-        const idHex = key.split("|")[0];
-        // (ITS FOLLOWERS TOLD, as a push tells them — the core holds the new state: live k90 #4 on 120de5a, B's page took
-        // A's catalog's next step from its copy at 09:48:40 and its tables waiting on that catalog heard nothing until
-        // 09:54:34.)
-        // A tail's view — what a push carries — to every listener (`storage`'s tails settle it), and its followers.
-        let said = { kind: "changed", id: idHex };
-        if (!key.includes("|"))
-          try {
-            said = JSON.parse(core.tail_view(bytes(idHex)));
-          } catch {}
-        for (const f of listeners) f(said);
-        const r = reads.get(idHex);
-        if (r) {
-          if (r.s !== "ASKED") r.s = "HELD";
-          for (const f of r.fns) f(said);
-        }
-        await ctx.optional("node: a copy's update", ask(Array.from(frames), x => x.kind === "updated" && x.key === glue.CraftworksCore.id_name(bytes(idHex)), `the copy of ${label} into its node`), () => null);
+        await tookCopy(key, label, frames);
         return;
       }
       e.n += 1;
@@ -398,10 +403,69 @@ export async function start(ctx) {
     };
     ctx.background("node: a copy read", attempt());
   }
-  function versioned(idHex, named, why) {
+  // A STANDING WAIT (`data::standing_again_ms`, the node's `versioned::want` with `standing` the same rule — G2c
+  // 3c/3d.7, live k90 r5 #2 on 8476bff: B's page asked A's catalog's next step once, not there, let it go for 8 min; A
+  // listed its public acts in that step just after — B was never placed by its own page): a wait on a tail's NEXT step
+  // that nobody may have made yet. `stands()`: the step it waits on now (the tail's next), or null — the wait ended (what
+  // it waited for is read). Its copy asked at once, then again 2, 4, 8, 16, then every 30 s after each "not there" —
+  // never let go while it stands; ONE wait a tail however many wait on it (their `stands` together: it stands while any
+  // does). Ended — nothing asked again: zero cost when nothing waits.
+  const standingCopies = new Map(); // tail id hex → { fns, named, n, timer }
+  function standing(idHex, why, stands) {
+    const had = standingCopies.get(idHex);
+    if (had) return void had.fns.add(stands);
+    const e = { fns: new Set([stands]), named: null, n: 0, timer: null };
+    standingCopies.set(idHex, e);
+    const label = `${idHex.slice(0, 8)} (a standing wait ${why})`;
+    const step = async () => {
+      if (standingCopies.get(idHex) !== e) return;
+      let named = null;
+      for (const f of [...e.fns]) {
+        let at = null;
+        try {
+          at = f();
+        } catch {}
+        if (typeof at === "number") named = Math.max(named ?? 0, at);
+        else e.fns.delete(f);
+      }
+      if (named === null) {
+        standingCopies.delete(idHex);
+        ctx.log("read", { what: `${label}: ended — nothing asked again` });
+        return;
+      }
+      if (named !== e.named) {
+        if (e.named !== null) e.n = 0;
+        e.named = named;
+      }
+      // (Held at the step waited on already — a push, a copy: no GET; its waiters read it, and judge again next time.)
+      const { copy, take } = tailCopy(idHex, named);
+      if (copy) {
+        if (e.n === 0) ctx.log("read", { what: `${label}: seq ${named} — its copy ${copy.slice(0, 8)} read while the wait stands` });
+        const a = await get(copy, `the copy of ${label} seq ${named}`);
+        const frames = a.kind === "got" ? take() : null;
+        if (frames) {
+          e.n = 0;
+          await tookCopy(idHex, `${label} seq ${named}`, frames);
+          // (Its waiters judge the step taken at once: listing what they wait for, the wait ends; else the next step.)
+          return void (e.timer = setTimeout(() => ctx.background("node: a standing wait", step()), 0));
+        }
+        e.n += 1;
+      }
+      if (standingCopies.get(idHex) === e) e.timer = setTimeout(() => ctx.background("node: a standing wait", step()), core.standing_again_ms(Math.max(e.n - 1, 0)));
+    };
+    ctx.background("node: a standing wait", step());
+  }
+  // THE READ RULE for a tail (`data::behind`): its copy to read for step `named` (null: held — nothing behind), and its
+  // take.
+  function tailCopy(idHex, named) {
     const copy = core.versioned_wanted(bytes(idHex), named);
+    return { copy, take: () => core.versioned_take(bytes(idHex), copy, named) };
+  }
+  function versioned(idHex, named, why, stands = null) {
+    if (stands) return standing(idHex, why, stands);
+    const { copy, take } = tailCopy(idHex, named);
     if (!copy) return;
-    copyRead(idHex, named, `seq ${named} ${why}`, `${idHex.slice(0, 8)} seq ${named}`, copy, () => core.versioned_take(bytes(idHex), copy, named));
+    copyRead(idHex, named, `seq ${named} ${why}`, `${idHex.slice(0, 8)} seq ${named}`, copy, take);
   }
   // A SET's WRITE's COPIES — the page's one door for them (G2c 3c/3d.7, `account::versioned`; the node's
   // `versioned::wrote_element` too): each element a write of set `idHex` (`kind`, `params`, the `state` its PUT carries)
