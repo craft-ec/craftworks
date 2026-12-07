@@ -319,6 +319,14 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     if entered {
         let below = g.generations().into_iter().map(|(n, _)| n).max().map_or(0, |n| n + 1);
         asked = crate::history_round::ask(h, &r.member, &r.space, below, &gov.roster, &m.owner, &r.reading.inbox_keys, now_ms, "it entered by itself");
+        // (…its asks NAMED in the entry's own step too — `history_round::named`.)
+        #[cfg(test)]
+        let named = !crate::history_round::NO_NAMED.with(|f| f.get());
+        #[cfg(not(test))]
+        let named = true;
+        if named {
+            extra.extend(crate::history_round::named(&asked));
+        }
     }
 
     // (A page about to write asked: a key change alone is this node's — `decide::due`.)

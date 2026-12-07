@@ -30,6 +30,12 @@ lto = true
 # dependencies — the page's too (groups, data) — stay at "s".
 [profile.release.package.craftworks-delegate]
 opt-level = "z"
+# …and the IDENTITY's and the ACCOUNT's (G2c 3c/3d.7, 12-07: the sets' versioned copies and the inbox names put
+# identity.wasm at 3,537,564 B — 1,380 B under the 36-piece limit). Rarely run on a page's hot path.
+[profile.release.package.craftworks-identity]
+opt-level = "z"
+[profile.release.package.craftworks-account]
+opt-level = "z"
 
 # THE TESTS' CRYPTO OPTIMISED (G2c simulation, 11-28: the delegate's seeded simulation spends most of its time in
 # signature checks and tree math, unoptimised in a debug build — dependencies and the vendored tree built at -O2 for

@@ -147,6 +147,32 @@ fn inbox_named(w: &World, people: &People, n: usize) -> Vec<[u8; 32]> {
         };
         out.extend(rows.keys().filter_map(|k| k.strip_prefix(prefix.as_slice())).filter_map(|h| identity::unhex(std::str::from_utf8(h).ok()?)?.try_into().ok()).collect::<Vec<[u8; 32]>>());
     }
+    // (…and in every device's key operations as node `n` holds them: an entry's step names its asks too.)
+    for node in &w.nodes {
+        let name = table::table_name(&SPACE, "pub-keyops");
+        let mut o = data::Open::new(TAIL, &node.member, &name);
+        o.public = true;
+        let Some(st) = crate::door::held(&w.nodes[n].h, &o.id_bytes()) else { continue };
+        o.absorb(&st);
+        let rows = loop {
+            match o.opened() {
+                Ok(data::Step::Ready(rows)) => break rows,
+                Ok(data::Step::Need(cids)) => {
+                    let mut fed = false;
+                    for cid in cids {
+                        if let Some(b) = w.net.st.get(&crate::testnet::id(BLOCK, &cid)) {
+                            fed |= o.absorb_block(&cid, b);
+                        }
+                    }
+                    if !fed {
+                        break Default::default();
+                    }
+                }
+                _ => break Default::default(),
+            }
+        };
+        out.extend(rows.keys().filter_map(|k| k.strip_prefix(prefix.as_slice())).filter_map(|h| identity::unhex(std::str::from_utf8(h).ok()?)?.try_into().ok()).collect::<Vec<[u8; 32]>>());
+    }
     out
 }
 /// WHAT NODE n's FREENET ANSWERS A GET OF `id` WITH: its own copy where it holds one stale (a push lost, an inbox put not

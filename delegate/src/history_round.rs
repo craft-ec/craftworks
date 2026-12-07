@@ -445,23 +445,18 @@ pub fn card_step<H: Host>(h: &mut H, m: &[u8; 32]) -> Option<Io> {
     let data_pub = ed25519_dalek::SigningKey::from_bytes(&data).verifying_key().to_bytes();
     let mut o = craftworks_data::Open::new(held.codes().tail, &data_pub, "card");
     o.public = true;
+    // (Its state as held here — a card with a tree (`deep` cards) included: a step adds rows to its pending ones, no
+    // block read.)
     let st = crate::door::held(h, &o.id_bytes())?;
-    if !o.absorb(&st) {
+    if !o.absorb(&st) || craftworks_data::flush_due(o.pending_rows(), owed.len()) {
         return None;
     }
-    let Ok(craftworks_data::Step::Ready(rows)) = o.opened() else { return None };
-    let have = craftworks_feed::merge(&[(data_pub, &rows)]);
-    let left: Owed = owed.iter().filter(|(_, k)| !have.contains_key(k) && !rows.contains_key(k)).cloned().collect();
-    if left.len() != owed.len() {
-        h.set_secret(&key, &bincode::serialize(&left).expect("a list encodes"));
-    }
-    if left.is_empty() || craftworks_data::flush_due(o.pending_rows(), left.len()) {
-        return None;
-    }
-    let step = o.prepare_rows(&left.iter().map(|(_, k)| (k.clone(), b"1".to_vec())).collect::<Vec<_>>())?;
+    let step = o.prepare_rows(&owed.iter().map(|(_, k)| (k.clone(), b"1".to_vec())).collect::<Vec<_>>())?;
     match crate::write::signed_with(h, m, &mut o, step, identity::upkeep_sign_channel) {
         Ok(io) => {
-            identity::upkeep_trace(h, &[format!("history: {} put(s) into others' inboxes named on this account's card (seq {})", left.len(), o.seq())]);
+            // (Sent: let go — a re-ask is asked again, and the entry's own step names its asks too: `named`.)
+            h.set_secret(&key, &[]);
+            identity::upkeep_trace(h, &[format!("history: {} put(s) into others' inboxes named on this account's card (seq {})", owed.len(), o.seq())]);
             Some(io)
         }
         Err(why) => {
@@ -469,6 +464,20 @@ pub fn card_step<H: Host>(h: &mut H, m: &[u8; 32]) -> Option<Io> {
             None
         }
     }
+}
+
+/// AN ENTRY's ASKS NAMED IN THE ENTRY's OWN STEP too (its key operations — `keys_round`): a reader that sees the entry
+/// sees its asks' names in the same state, atomically; the card's name (`card_step`) reaches one that reads the card
+/// (its writers bag lacking the entrant). (Sim heads-down seed 12: the card's push naming D's ask lost to A.)
+pub fn named(asked: &[Io]) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let mut rows = Vec::new();
+    for x in asked {
+        let Io::Put { code: crate::upkeep::Code::Bag, params, state } = x else { continue };
+        for i in craftworks_bag_contract::read(params, state).unwrap_or_default() {
+            rows.push((format!("{ASK_ROW}{}/{}", identity::hex(params), identity::hex(craftworks_bag_contract::hash(params, &i))).into_bytes(), Some(b"1".to_vec())));
+        }
+    }
+    rows
 }
 
 /// THE ITEMS OTHERS NAMED IN THIS ACCOUNT's INBOX (`ASK_ROW` keys of the cards a round read — `Reading::card_named`): its

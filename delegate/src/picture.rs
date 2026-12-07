@@ -338,7 +338,8 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
     // `history_round::ASK_ROW`, on the putter's card): one its copy lacks — the put's push lost, or late — read
     // from its copy V(inbox, item); taken, the inbox is opened at the next wake-up and the ask answered. Not a shortness
     // of this space's picture (the inbox decides nothing here). (Live k92 #3 on 9d8cf1e: B's asks unseen 328 s.)
-    if let Some((inbox, address, items)) = crate::history_round::named_in_mine(h, &r.member, &r.reading.card_named) {
+    let named: Vec<Vec<u8>> = r.reading.card_named.iter().cloned().chain(r.reading.rows("pub-keyops").into_keys()).collect();
+    if let Some((inbox, address, items)) = crate::history_round::named_in_mine(h, &r.member, &named) {
         let held = crate::door::held(h, &inbox);
         for i in items {
             let has = craftworks_account::versioned::holds(craftworks_account::versioned::Kind::Bag, &address, held.as_deref(), &i);

@@ -310,6 +310,11 @@ pub fn next<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], reading: &c
             want(h, &id, &params, Some(seq), seq + 1, why);
         }
     }
+    // (…and the CARDS read: a card's step names a member, and what its account put in an inbox — G2c 3c/3d.7, sim
+    // deep-card seed 6: B "not in the tree yet" holding C's card one step behind, its push lost.)
+    for (id, params, seq) in reading.cards_read.clone() {
+        want(h, &id, &params, Some(seq), seq + 1, why);
+    }
     // (…and THE WRITERS BAG BEHIND — a SET's copy, G2c 3c/3d.7: a member device the bag as read here does not list, so
     // none of its feeds was asked — what is waited on may be in them. Its listing read from its copy V(bag, device).
     // Sim join seed 9 on 85a5de0: the bag's push naming B lost to C, C judged on A's feeds alone for good.)

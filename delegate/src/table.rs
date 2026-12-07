@@ -172,6 +172,10 @@ pub struct Reading {
     /// The INBOX ITEMS the cards read NAME (`history_round::ASK_ROW` keys): what a member put in another's inbox.
     #[serde(default)]
     pub card_named: Vec<Vec<u8>>,
+    /// The CARDS read: `(contract id, params, the seq read)` — the speculative next-step read covers them too (a card's
+    /// step names what its account put in an inbox — `versioned::next`).
+    #[serde(default)]
+    pub cards_read: Vec<([u8; 32], Vec<u8>, u64)>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
@@ -305,6 +309,7 @@ impl Reading {
             bag_listed: Vec::new(),
             devices_lack: Vec::new(),
             card_named: Vec::new(),
+            cards_read: Vec::new(),
             departed_asked: false,
             departed_caps: BTreeMap::new(),
             resolving: Vec::new(),
@@ -408,6 +413,11 @@ impl Reading {
                     return Vec::new();
                 }
                 let absorbed = state.as_ref().is_some_and(|st| o.absorb(st));
+                if absorbed {
+                    let id = o.id_bytes();
+                    self.cards_read.retain(|(x, ..)| *x != id);
+                    self.cards_read.push((id, o.params.clone(), o.seq()));
+                }
                 if let Some(k) = tree {
                     for (cid, st) in &self.card_trees[k].2 {
                         o.absorb_block(cid, st);
