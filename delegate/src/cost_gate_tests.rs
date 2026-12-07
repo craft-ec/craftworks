@@ -10,7 +10,7 @@
 use super::*;
 use crate::node;
 use craftworks_identity::Answer;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The host, every write COUNTED by its key — and each RUN's CHARGED writes as the node makes them (`lib.rs` `flush`:
 /// each key written in a run kept ONCE at its end, and not at all if it holds what the store held): a run is one call
@@ -107,8 +107,8 @@ struct Sp {
 struct Gate {
     h: Counting,
     net: Net,
-    subs: HashSet<[u8; 32]>,
-    seen: HashMap<[u8; 32], Vec<u8>>,
+    subs: BTreeSet<[u8; 32]>,
+    seen: BTreeMap<[u8; 32], Vec<u8>>,
     accts: Vec<Acct>,
     /// Every GET answered NOT THERE, in order (each a 60–75 s not-found parking the delegate on a real node).
     not_there: Vec<[u8; 32]>,
@@ -241,7 +241,7 @@ impl Gate {
         identity::upkeep_stir(&mut h, &[7; 32]);
         identity::upkeep_set_clock(&mut h, NOW / 1000);
         let seen = net.st.clone();
-        Gate { h, net, subs: HashSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new() }
+        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new() }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.

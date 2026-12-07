@@ -10,7 +10,7 @@
 //! does it now; the k-th once it has not moved for k × TAKEOVER (a member away). Rows only move forward, so a member
 //! on an older view never undoes one, and two doing one make the same pieces (the key is derived).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use serde_json::Value;
 
@@ -98,7 +98,7 @@ pub fn governance(r: &Reading, writers: &[([u8; 32], String)], owner: &str, now_
             writer: Some(crate::table::hex(&row.id.0)),
         })
         .collect();
-    let map: HashMap<String, String> = writers.iter().map(|(w, d)| (crate::table::hex(w), d.clone())).collect();
+    let map: BTreeMap<String, String> = writers.iter().map(|(w, d)| (crate::table::hex(w), d.clone())).collect();
     craftworks_gov::Gov::replay(&gov_rows, &map, Some(owner), now_ms as f64)
 }
 

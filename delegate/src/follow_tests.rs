@@ -10,7 +10,7 @@ use craftworks_data as data;
 use craftworks_identity::{self as identity, Host, Mandate, Request};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 /// (The tests' one network and the contracts' codes: `testnet` — the account round's and the simulation's too.)
 use crate::testnet::{id, Net, BAG, BLOCK, DEVICES, IDLOG, PIECE, SEALED, TAIL};
@@ -105,7 +105,7 @@ struct World {
     member: [u8; 32],
     owner: Person,
     /// The network's states as the last run left them: what changed since is NOTIFIED to the door (freenet's push).
-    seen: HashMap<[u8; 32], Vec<u8>>,
+    seen: BTreeMap<[u8; 32], Vec<u8>>,
 }
 
 /// THE SPACE's FIRST EPOCH's secret (its pre-tree history: kept by the identity, read with no MLS code).
@@ -161,7 +161,7 @@ fn world_of(acts: &[serde_json::Value], inside: &[&Person], s0: bool) -> World {
     let address = table::sealed_bag_address(&SPACE, "writers");
     let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&member) }), [1; 12]);
     net.st.insert(id(BAG, &address), craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]));
-    World { h, net, member, owner, seen: HashMap::new() }
+    World { h, net, member, owner, seen: BTreeMap::new() }
 }
 
 impl World {

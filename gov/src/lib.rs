@@ -14,7 +14,7 @@
 //! role they hold may. Any policy may name a role (`role:<id>`): its holders pass it — and the owner and admins.
 
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A clock ahead by more than this is not followed by `Gov::stamp`.
 pub const AHEAD_MS: f64 = 3_600_000.0;
@@ -214,14 +214,14 @@ impl Invite {
 pub struct Gov {
     pub owner: Option<String>,
     /// Roles set by acts: `Some(role)`, or `None` for one removed (or banned).
-    pub roles: HashMap<String, Option<String>>,
+    pub roles: BTreeMap<String, Option<String>>,
     pub invites: BTreeMap<String, Invite>,
     /// Insertion order kept: `invites()` lists them as made.
     invite_order: Vec<String>,
-    pub apps: HashMap<String, bool>,
-    pub configs: HashMap<String, Value>,
+    pub apps: BTreeMap<String, bool>,
+    pub configs: BTreeMap<String, Value>,
     /// `path|action` → [(at, who)], in the order they counted; `None`: inherit.
-    history: HashMap<String, Vec<(f64, Option<String>)>>,
+    history: BTreeMap<String, Vec<(f64, Option<String>)>>,
     /// The DIDs the acts name as members (the owner, added, admitted, rostered), less the removed.
     pub roster: BTreeSet<String>,
     pub bans: BTreeSet<String>,
@@ -230,7 +230,7 @@ pub struct Gov {
     pub gone: BTreeSet<String>,
     /// Composed roles (id → role), and who holds which (DID → role ids).
     pub defined: BTreeMap<String, Role>,
-    pub held: HashMap<String, BTreeSet<String>>,
+    pub held: BTreeMap<String, BTreeSet<String>>,
     /// Lists of named people (id → (who made it, its people)): `list:<id>` passes them and its maker.
     pub lists: BTreeMap<String, (String, BTreeSet<String>)>,
     /// The acts that counted, in order: each with `id` and `by` set.
@@ -470,7 +470,7 @@ impl Gov {
     /// count (a refused act moves nobody's clock).
     pub fn stamp(&self, mut act: Value, now: f64) -> Value {
         let at = |e: &Value| e.get("at").and_then(Value::as_f64).filter(|x| x.is_finite()).unwrap_or(0.0);
-        let named: std::collections::HashSet<&str> = self.counted.iter().flat_map(|e| deps_of(e)).collect();
+        let named: std::collections::BTreeSet<&str> = self.counted.iter().flat_map(|e| deps_of(e)).collect();
         let latest = self.counted.iter().map(at).filter(|t| *t <= now + AHEAD_MS).fold(0.0, f64::max);
         let mut heads: Vec<&Value> = self.counted.iter().filter(|e| s(e, "id").is_some_and(|id| !named.contains(id))).collect();
         heads.sort_by(|a, b| at(b).partial_cmp(&at(a)).unwrap_or(std::cmp::Ordering::Equal).then_with(|| s(a, "id").cmp(&s(b, "id"))));
@@ -493,7 +493,7 @@ impl Gov {
 
     /// THE REPLAY. `first`: the space's first owner (its id proves it). `writers`: node key → DID. `now`: the time an
     /// admission carrying none is judged at (the caller's clock).
-    pub fn replay(rows: &[Row], writers: &HashMap<String, String>, first: Option<&str>, now: f64) -> Gov {
+    pub fn replay(rows: &[Row], writers: &BTreeMap<String, String>, first: Option<&str>, now: f64) -> Gov {
         let mut g = Gov { owner: first.map(str::to_string), ..Gov::default() };
         let parsed: Vec<(&Row, Value)> = rows.iter().filter_map(|r| Some((r, serde_json::from_str::<Value>(&r.value).ok().filter(Value::is_object)?))).collect();
         // Removed, banned and leaving members' nodes, as their act names them: theirs (what they wrote still counts as

@@ -17,7 +17,7 @@ use freenet_prolly::range::{range, read_value, PageEnd, Range, RangeError};
 use freenet_prolly::store::{MemBlocks, ReadError};
 use freenet_prolly::Cid;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use tail::{Op, Unsigned, Writer};
 use ::hex::encode as hex;
 
@@ -238,7 +238,7 @@ pub struct Open {
     /// under and its value. Sealed over by `migrate`; a write of the same row deletes them in its own step.
     stale: BTreeMap<Vec<u8>, (Vec<Vec<u8>>, Vec<u8>)>,
     /// Sealed blocks fetched before their epoch's key was held: opened when it is.
-    locked: HashMap<Cid, Vec<u8>>,
+    locked: BTreeMap<Cid, Vec<u8>>,
     /// The key this tail is under: its writer's.
     pub writer_key: [u8; 32],
     /// A PUBLIC tail (a person's card, a board's public copies): rows in the clear, readable by anyone who can name
@@ -251,7 +251,7 @@ pub struct Open {
     pub group: bool,
     /// What this page's flushes put, by block id (the tests' network).
     #[cfg(test)]
-    sent: HashMap<Cid, Vec<u8>>,
+    sent: BTreeMap<Cid, Vec<u8>>,
 }
 
 /// A flush, ready: the blocks to put FIRST (by id, the state to store: sealed whole), then the step to sign.
@@ -330,12 +330,12 @@ impl Open {
             no_key: BTreeSet::new(),
             writes: None,
             stale: BTreeMap::new(),
-            locked: HashMap::new(),
+            locked: BTreeMap::new(),
             writer_key: *key,
             public: false,
             group: false,
             #[cfg(test)]
-            sent: HashMap::new(),
+            sent: BTreeMap::new(),
         }
     }
 
@@ -1621,7 +1621,7 @@ mod tests {
         let key = SigningKey::from_bytes(&[5; 32]);
         let mut o = Open::new(CODE, &key.verifying_key().to_bytes(), "notes");
         o.set_table_key([7; 32]);
-        let mut put: std::collections::HashSet<Cid> = Default::default();
+        let mut put: std::collections::BTreeSet<Cid> = Default::default();
         let mut flush = |o: &mut Open, round: usize, n: usize, size: usize| {
             for i in 0..n {
                 write(&key, o, &format!("{round:02}-{i:03}"), &"x".repeat(size));
@@ -1696,7 +1696,7 @@ mod tests {
         let root = o.writer.body().root.unwrap();
         let ids = o.root_parity_ids();
         assert_eq!(ids.len(), freenet_prolly::parity::PARITY, "the tail names the root's parity");
-        let put: std::collections::HashSet<Cid> = f.blocks.iter().map(|(c, _)| *c).collect();
+        let put: std::collections::BTreeSet<Cid> = f.blocks.iter().map(|(c, _)| *c).collect();
         assert!(ids.iter().all(|i| put.contains(i)), "and the flush put every one");
         assert_eq!(o.pending_rows(), 0, "the root-parity row is not a pending row");
         // The control: with the root there, no repair.
@@ -1911,7 +1911,7 @@ mod tests {
             o.rows().unwrap();
         }
         // Where each block of the losing tree lives, as the tail names it.
-        let before: HashMap<Cid, [u8; 32]> = o.blocks.0.keys().filter_map(|c| Some((*c, o.block_params(c)?.1))).collect();
+        let before: BTreeMap<Cid, [u8; 32]> = o.blocks.0.keys().filter_map(|c| Some((*c, o.block_params(c)?.1))).collect();
         flush(&key, &mut o);
         // Sealed over WHOLE under the winner's key, at the winner's addresses: a block whose bytes did not change is
         // never put where its losing copy is (a Sealed contract keeps the first state it is given).
@@ -2265,7 +2265,7 @@ mod history_tests {
         let member = key.verifying_key().to_bytes();
         let mut o = Open::new(CODE, &member, "notes");
         o.set_table_key([7; 32]);
-        let mut net: HashMap<Cid, Vec<u8>> = HashMap::new();
+        let mut net: BTreeMap<Cid, Vec<u8>> = BTreeMap::new();
         write(&key, &mut o, "a", "v1");
         net.extend(flush(&key, &mut o));
         let r1 = o.root().expect("a root after the first flush");

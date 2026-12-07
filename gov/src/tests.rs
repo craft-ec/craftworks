@@ -5,7 +5,7 @@ const A: &str = "did:a";
 const M: &str = "did:m";
 const X: &str = "did:x";
 
-fn w() -> HashMap<String, String> {
+fn w() -> BTreeMap<String, String> {
     [("no", O), ("na", A), ("nm", M), ("nx", X)].iter().map(|(n, d)| (n.to_string(), d.to_string())).collect()
 }
 /// An act by `node`, made at `at`.
@@ -171,7 +171,7 @@ fn a_leave_and_a_ban_name_their_nodes_so_their_rows_stay_theirs() {
         act("2", "no", 2, json!({"act":"ban","did":X,"nodes":["nx2"]})),
     ];
     let g = gov(&rows);
-    let learned: HashMap<_, _> = g.learned.iter().cloned().collect();
+    let learned: BTreeMap<_, _> = g.learned.iter().cloned().collect();
     assert_eq!(learned.get("nm3").map(String::as_str), Some(M), "a leaver out of the group: its nodes from its own act");
     assert!(g.gone.contains(M));
     // Naming nodes it was not written by: nothing learned (and not counted: its writer is nobody's).

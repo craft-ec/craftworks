@@ -42,7 +42,7 @@ use craftworks_identity::{self as identity, hex, Host, Mandate, Request};
 use ed25519_dalek::SigningKey;
 use serde_json::json;
 use sha2::Digest;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 const NOW_S: u64 = 1_800_000_000;
 
@@ -74,7 +74,7 @@ struct Node {
     member: [u8; 32],
     key: SigningKey,
     outbox: Vec<Io>,
-    told: HashMap<[u8; 32], Vec<u8>>,
+    told: BTreeMap<[u8; 32], Vec<u8>>,
     /// What the network has this node SUBSCRIBED to (a GET asking it, answered): freenet notifies a change of each —
     /// whatever the door holds of it (a late answer to an ask the door let go is subscribed too).
     subs: BTreeSet<[u8; 32]>,
@@ -82,7 +82,7 @@ struct Node {
     /// reached this node — its freenet's copy stays `told` (what it last was told), and a GET of it is answered FROM THAT
     /// COPY (freenet 0.2.146 `client_events.rs:180-187`: a held contract is answered locally), never again pushed; only a
     /// later change, or this node's own write of it, moves its copy.
-    lost: HashMap<[u8; 32], Vec<u8>>,
+    lost: BTreeMap<[u8; 32], Vec<u8>>,
 }
 
 /// THE NETWORK's FAULTS of G2c 3c/3d.6, on in a run's steps (never while settling — no new fault then; the losses stay):
@@ -93,7 +93,7 @@ struct NetFaults {
     on: bool,
     seed: u64,
     /// When each contract last changed (the world's clock).
-    changed_at: HashMap<[u8; 32], u64>,
+    changed_at: BTreeMap<[u8; 32], u64>,
     dropped: usize,
     /// FREENET's OWN HEAL (its summary heartbeat, ≥ 300 s): a push lost delivered after all — off through the run and
     /// the first rest (what I-v judges: the nodes alone, from what they hold), on for the second rest.
@@ -314,7 +314,7 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
             k.put(&format!("fill{f:02}"), "not an operation");
         }
         net.seed_tail(&k.o);
-        nodes.push(Node { h, member, key, outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new(), lost: HashMap::new() });
+        nodes.push(Node { h, member, key, outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() });
     }
     let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default() };
     write_acts(&mut w);
@@ -369,7 +369,7 @@ fn acts_of(w: &World, inn: bool) -> BTreeMap<String, [u8; 32]> {
 }
 
 /// Every key operation in device `i`'s feed of `st` (the network's states, or an earlier view of them).
-fn ops_in(st: &HashMap<[u8; 32], Vec<u8>>, member: &[u8; 32]) -> Vec<Vec<u8>> {
+fn ops_in(st: &BTreeMap<[u8; 32], Vec<u8>>, member: &[u8; 32]) -> Vec<Vec<u8>> {
     let name = table::table_name(&SPACE, "pub-keyops");
     let mut o = data::Open::new(TAIL, member, &name);
     o.public = true;
@@ -401,7 +401,7 @@ fn ops_in(st: &HashMap<[u8; 32], Vec<u8>>, member: &[u8; 32]) -> Vec<Vec<u8>> {
         })
         .collect()
 }
-fn all_ops(w: &World, st: &HashMap<[u8; 32], Vec<u8>>) -> Vec<(usize, Vec<u8>)> {
+fn all_ops(w: &World, st: &BTreeMap<[u8; 32], Vec<u8>>) -> Vec<(usize, Vec<u8>)> {
     (0..w.nodes.len()).flat_map(|i| ops_in(st, &w.nodes[i].member).into_iter().map(move |o| (i, o))).collect()
 }
 fn hash_of(op: &[u8]) -> [u8; 32] {
@@ -1333,7 +1333,7 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
 fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
     let mut base = crate::account_tests::world(true);
     fresh_card(&mut base);
-    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new(), lost: HashMap::new() };
+    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
         net.history.insert(id, vec![st]);
@@ -1513,7 +1513,7 @@ fn page_cleans(w: &World, base: &crate::account_tests::World, seq: u32, stir: [u
 fn run_account_seed(seeds: u64) -> (u64, usize, usize, Vec<String>) {
     let mut base = crate::account_tests::world(true);
     fresh_card(&mut base);
-    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new(), lost: HashMap::new() };
+    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
         net.history.insert(id, vec![st]);
@@ -1760,7 +1760,7 @@ fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<Str
         base.h.set_secret(identity::UPKEEP_WAKEUPS, &(30 + crate::door::ACTIVE + 1).to_le_bytes());
         assert!(!crate::door::follows(&base.h, &base.member), "not followed yet");
     }
-    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: HashMap::new(), subs: BTreeSet::new(), lost: HashMap::new() };
+    let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() };
     let mut net = std::mem::take(&mut base.net);
     for (id, st) in net.st.clone() {
         net.history.insert(id, vec![st]);

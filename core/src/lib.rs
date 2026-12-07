@@ -4789,7 +4789,7 @@ mod js {
         ) -> Result<Governance, JsValue> {
             let rows: Vec<(String, String, Option<String>)> =
                 serde_json::from_str(rows).map_err(|e| err(e.to_string()))?;
-            let writers: std::collections::HashMap<String, String> =
+            let writers: std::collections::BTreeMap<String, String> =
                 serde_json::from_str(writers).map_err(|e| err(e.to_string()))?;
             let rows: Vec<craftworks_gov::Row> = rows
                 .into_iter()

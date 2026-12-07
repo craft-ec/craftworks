@@ -3,7 +3,7 @@
 //! governance says of it, one JSON line per case.
 use craftworks_gov::{Gov, Row, ACTIONS};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::io::BufRead;
 
 fn main() {
@@ -15,7 +15,7 @@ fn main() {
             .iter()
             .map(|r| Row { id: r[0].as_str().unwrap().into(), value: r[1].as_str().unwrap().into(), writer: r[2].as_str().map(str::to_string) })
             .collect();
-        let writers: HashMap<String, String> = serde_json::from_value(c["writers"].clone()).unwrap();
+        let writers: BTreeMap<String, String> = serde_json::from_value(c["writers"].clone()).unwrap();
         let g = Gov::replay(&rows, &writers, c["first"].as_str(), c["now"].as_f64().unwrap());
         let dids: Vec<&str> = c["dids"].as_array().unwrap().iter().map(|d| d.as_str().unwrap()).collect();
         let times: Vec<f64> = c["times"].as_array().unwrap().iter().map(|t| t.as_f64().unwrap()).collect();

@@ -3,7 +3,9 @@
 //! merges what is put; and every state each contract HAD, in order (`history`: what a late or stale answer returns).
 
 use crate::upkeep::{Code, Io, Reply};
-use std::collections::HashMap;
+// (ORDERED maps — G2c 3c/3d.8: a HashMap here ordered what a node was told by the process's random hash seed; one
+// seed replayed differently in every process.)
+use std::collections::BTreeMap;
 
 pub const TAIL: &[u8] = b"the tail contract's code";
 pub const BAG: &[u8] = b"the bag contract's code";
@@ -23,16 +25,16 @@ pub fn id(code: &[u8], params: &[u8]) -> [u8; 32] {
 
 #[derive(Default, Clone)]
 pub struct Net {
-    pub st: HashMap<[u8; 32], Vec<u8>>,
-    pub params: HashMap<[u8; 32], Vec<u8>>,
+    pub st: BTreeMap<[u8; 32], Vec<u8>>,
+    pub params: BTreeMap<[u8; 32], Vec<u8>>,
     /// Every state each contract had, oldest first (the current one last) — kept only once `keep_history` is on.
-    pub history: HashMap<[u8; 32], Vec<Vec<u8>>>,
+    pub history: BTreeMap<[u8; 32], Vec<Vec<u8>>>,
     pub keep_history: bool,
     /// The UPDATEs dropped at the receiving peer (`DROPPED`), by contract.
     pub dropped: Vec<[u8; 32]>,
     /// Each BAG's address (its params), by its id: an UPDATE of one merges as the bag's contract does (a union — a
     /// versioned copy of one item read and taken, G2c 3c/3d.7).
-    pub bags: HashMap<[u8; 32], Vec<u8>>,
+    pub bags: BTreeMap<[u8; 32], Vec<u8>>,
 }
 impl Net {
     /// A tail as a page made it: its params and its state.
