@@ -339,11 +339,21 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
     // from its copy V(inbox, item); taken, the inbox is opened at the next wake-up and the ask answered. Not a shortness
     // of this space's picture (the inbox decides nothing here). (Live k92 #3 on 9d8cf1e: B's asks unseen 328 s.)
     let named: Vec<Vec<u8>> = r.reading.card_named.iter().cloned().chain(r.reading.rows("pub-keyops").into_keys()).collect();
+    // A STANDING WAIT (G2c 3c/3d.8 — the one rule: read until every version a held record names is held): while the
+    // name stands and the inbox lacks the item, its copy is asked on the short backoff, never let go, and the space
+    // judged again at the next pass (as `versioned::next`'s standing waits). Sim self-enter seed 522 at 1000 seeds: C's
+    // entry step named its ask into A's inbox; the step reached A before C's copy V(inbox, item) did (one run's output,
+    // delivered in any order) — A asked the copy four times before it was there, let it go for `GONE_FOR`, and held
+    // its inbox without the item (and C without the history it asked) to the first rest.
     if let Some((inbox, address, items)) = crate::history_round::named_in_mine(h, &r.member, &named) {
         let held = crate::door::held(h, &inbox);
+        let mut stands = false;
         for i in items {
             let has = craftworks_account::versioned::holds(craftworks_account::versioned::Kind::Bag, &address, held.as_deref(), &i);
-            crate::versioned::want_element(h, &inbox, craftworks_account::versioned::Kind::Bag, &address, has, &i, "a member's step names it");
+            stands |= crate::versioned::want_element_standing(h, &inbox, craftworks_account::versioned::Kind::Bag, &address, has, &i, "a member's step names it");
+        }
+        if stands {
+            crate::upkeep::mark(h, vec![(r.member, r.space)]);
         }
     }
     // …and NO FEED BEHIND A STEP ANOTHER FEED NAMES (VERSIONED COPIES, `table::Reading::named_behind`: a version naming

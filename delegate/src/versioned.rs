@@ -92,6 +92,8 @@ thread_local! {
     /// THE NEGATIVE CONTROL (c32cb9e): no versioned copy written, none read, no own copy kept — a reader behind waits on
     /// freenet's heartbeat.
     pub(crate) static NO_VERSIONED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (d72a7cb): an inbox item a held record names, its copy let go after its asks.
+    pub(crate) static NAMED_LET_GO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 #[cfg(test)]
 fn env_off(k: &str) -> bool {
@@ -258,6 +260,16 @@ fn gone_key(e: &Want) -> u64 {
 #[allow(clippy::too_many_arguments)]
 pub fn want_element<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], held_has: bool, element: &[u8; 32], why: &str) -> bool {
     want_element_in(h, x, kind, params, held_has, element, why, false)
+}
+/// `want_element`, for a STANDING WAIT (a held record names the element; the reader holds the set without it): never
+/// refused by a let-go, asked on the short backoff while it stands. `true`: wanted.
+#[allow(clippy::too_many_arguments)]
+pub fn want_element_standing<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], held_has: bool, element: &[u8; 32], why: &str) -> bool {
+    #[cfg(test)]
+    let standing = !NAMED_LET_GO.with(|f| f.get());
+    #[cfg(not(test))]
+    let standing = true;
+    want_element_in(h, x, kind, params, held_has, element, why, standing) && standing
 }
 #[allow(clippy::too_many_arguments)]
 fn want_element_in<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], held_has: bool, element: &[u8; 32], why: &str, standing: bool) -> bool {
@@ -758,6 +770,59 @@ mod tests {
         let (asked, read, _) = run(false, u64::MAX, 1, None);
         assert_eq!(asked.len(), data::VERSIONED_TRIES as usize, "the old rule's four asks: {asked:?}");
         assert_eq!(read, None, "negative control: let go, the step made at pass 14 not read by pass 19: {asked:?}");
+    }
+
+    /// AN INBOX ITEM A HELD RECORD NAMES IS READ WHILE THE NAME STANDS (G2c 3c/3d.8, sim self-enter seed 522): the inbox
+    /// held without the item, its copy V(inbox, item) made only at pass 14 (the name reached here first) — asked on the
+    /// short backoff and read at 14. CONTROL: nothing named — no ask. NEGATIVE CONTROL (`NAMED_LET_GO`, d72a7cb's rule):
+    /// four asks, let go — the copy made at 14 never read.
+    #[test]
+    fn an_inbox_item_a_record_names_is_read_while_the_name_stands() {
+        let address = [7u8; 32];
+        let item = craftworks_bag_contract::grind(&address, b"a history ask");
+        let full = craftworks_bag_contract::encode(&address, &[item]);
+        let (el, one) = sets::puts(sets::Kind::Bag, &address, &full).into_iter().next().expect("one element");
+        let x = [9u8; 32];
+        let v = crate::testnet::id(SEALED, &data::versioned_address(&x, &data::element_version(&el)));
+        let at = |h: &mut crate::testhost::Map, n: u64| h.set_secret(identity::UPKEEP_WAKEUPS, &n.to_le_bytes());
+        let run = |named: bool, let_go: bool| {
+            NAMED_LET_GO.with(|f| f.set(let_go));
+            let mut h = host();
+            crate::door::issue(&mut h, vec![Io::Get { id: x, subscribe: true }]);
+            assert!(crate::door::got(&mut h, &x, Some(&craftworks_bag_contract::encode(&address, &[]))));
+            let (mut asked, mut read, mut out) = (Vec::new(), None, Vec::new());
+            for k in 0..20u64 {
+                at(&mut h, k);
+                for id in std::mem::take(&mut out) {
+                    let st = (id == v && k >= 14).then(|| one.clone());
+                    if answered(&mut h, &id, st.as_deref()).is_some() && st.is_some() && read.is_none() {
+                        read = Some(k);
+                    }
+                }
+                for io in asks(&mut h) {
+                    let Io::Get { id, .. } = io else { continue };
+                    if id == v {
+                        asked.push(k);
+                    }
+                    out.push(id);
+                }
+                // (The picture each pass: the name held, the inbox lacking the item — as `picture::space` judges it.)
+                let has = sets::holds(sets::Kind::Bag, &address, crate::door::held(&h, &x).as_deref(), &el);
+                if named && read.is_none() {
+                    want_element_standing(&mut h, &x, sets::Kind::Bag, &address, has, &el, "test");
+                }
+            }
+            NAMED_LET_GO.with(|f| f.set(false));
+            (asked, read)
+        };
+        let (asked, read) = run(true, false);
+        assert_eq!(read, Some(14), "the item copied at pass 14 read then: {asked:?}");
+        assert!(asked.len() > data::VERSIONED_TRIES as usize, "asked past the old four, never let go: {asked:?}");
+        // CONTROL: nothing named, nothing asked.
+        assert_eq!(run(false, false), (vec![], None));
+        // NEGATIVE CONTROL: the old rule — four asks, let go, the copy made at 14 never read.
+        let (asked, read) = run(true, true);
+        assert_eq!((asked.len(), read), (data::VERSIONED_TRIES as usize, None), "negative control: {asked:?}");
     }
 
     /// A STANDING WAIT FOLLOWS ITS CHAIN (live k90 #5 on e6660ae): X held at 3, the network three steps ahead (4, 5, 6 made,
