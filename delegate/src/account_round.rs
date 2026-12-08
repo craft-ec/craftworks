@@ -669,6 +669,15 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
         keep_tree(h, &member, &g);
     }
     if out_rows.is_empty() {
+        // IN STEP, NOTHING TO WRITE — THIS ROUND's CASE, recorded (a write's `Decide` is answered by the LATEST case,
+        // `identity::upkeep_decided_answer`): live k94 on cf22cd6, 12-08 — a fresh account's node wrote its channel's
+        // first rows, and every later round (244, whole and settled, its mark written) recorded nothing; the page's 79
+        // asks were each answered the FIRST round's "4 row(s) written … seq 0", a case three minutes old.
+        // (Only a SETTLED round is in step: one whose merge waits has said so above — that case stands.)
+        if settled.is_some() {
+            let mark = identity::account_writing_epoch(h, &member).map(|n| format!("generation {n} marked")).unwrap_or_else(|| "no generation marked".into());
+            crate::upkeep::followed_now(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("in step, nothing to write — {mark} (channel {} seq {})", identity::hex(&ch_id[..4]), o.seq()));
+        }
         return Ok((Vec::new(), Vec::new(), None));
     }
     // 5. WRITTEN in one step — a channel DUE A FLUSH flushed first, by this node (G2c 3d: the page that flushed it as it

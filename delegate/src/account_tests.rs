@@ -1325,3 +1325,42 @@ fn g2c3d_a_current_device_s_node_enters_the_account_s_tree_by_itself() {
 fn groups_kind(v: &str) -> String {
     identity::unhex(v).and_then(|op| craftworks_groups::op_info(&op)).map(|x| x.1.to_string()).unwrap_or_default()
 }
+
+/// A FRESH ACCOUNT's `Decide` IS ANSWERED BY THE ROUND IT RAN (live k94-keys-late on cf22cd6, 12-08): a registration's
+/// node reads its channel NOT THERE and its card naming no member — writes both in its first round (the channel's first
+/// rows, a PUT; its member on the card) — then reads them back in step. Every later round is whole and settled, its
+/// mark written; before, none recorded a case, so the page's every ask was answered the FIRST round's "rows written …
+/// seq 0" (a case minutes old) and no line said the mark moved. Now the answer names THIS round's case — in step, the
+/// generation marked — and the trace says the mark once, as it moves. With the page open (its `Decide`s) and closed (wake-ups).
+/// CONTROL: the node's own writes read back as what they wrote (the card's member, the channel's root): nothing is
+/// written again after the first round, and the mark is the channel's current generation.
+#[test]
+fn g2c3d8_a_fresh_accounts_decide_is_answered_by_the_round_it_ran() {
+    for page in [true, false] {
+        let mut w = world(false);
+        let data_pub = SigningKey::from_bytes(&w.data).verifying_key().to_bytes();
+        let ch = data::Open::new(TAIL, &data_pub, &account_round::channel_name(&w.did)).id_bytes();
+        w.net.st.remove(&ch);
+        let card = put_card_rows(&mut w.net, &w.data, &[("devices", "1".into())]);
+        let mut answer = None;
+        let mut states = Vec::new();
+        for _ in 0..4 {
+            if page {
+                answer = Some(page_decides_account(&mut w, true));
+            } else {
+                run(&mut w);
+                next_wakeup(&mut w);
+                answer = Some(crate::node::decided_answer(&w.h, &w.member, None));
+            }
+            states.push((w.net.st.get(&ch).cloned(), w.net.st.get(&card).cloned()));
+        }
+        let Some(identity::Answer::Decided { writing, why, .. }) = answer else { panic!("{answer:?}") };
+        let newest = tree_from_channel(&w, &[w.a.id.0.to_bytes()]).generations().into_iter().map(|(e, _)| e).max();
+        assert!(writing.is_some() && writing == newest, "page {page}: marked on the channel's generation ({newest:?}): {writing:?}");
+        assert!(why.starts_with("account-tree: in step, nothing to write") && why.contains(&format!("generation {} marked", writing.unwrap())), "page {page}: answered THIS round's case: {why}");
+        let tr = identity::upkeep_trace_lines(&w.h);
+        assert_eq!(tr.iter().filter(|l| l.contains("mark written [account]")).count(), 1, "page {page}: the mark said once, as it moved: {tr:#?}");
+        assert_eq!(tr.iter().filter(|l| l.contains("account-tree [000000000000]: in step")).count(), 1, "page {page}: the case said once, not every round");
+        assert!(states.windows(2).skip(1).all(|x| x[0] == x[1]), "control (page {page}): its own writes read back as written — nothing written again after the first rounds");
+    }
+}

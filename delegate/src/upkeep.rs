@@ -289,6 +289,17 @@ fn mandate<H: Host>(h: &H, r: &Round) -> Option<Mandate> {
 
 /// THE ROUND's step over a space (`identity::Decided`: the `group` lifecycle's `follow-<step>` move, by the node — its
 /// plan, its commit, an entry skipped, a stall, each with why). Never free text beside it.
+/// …a round's case that RECURS (said each round it holds — an account in step): recorded as the latest of its scope
+/// (`identity::upkeep_decide` keeps the same case once), its trace line written only as it BECOMES the latest.
+pub(crate) fn followed_now<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], step: &str, why: &str) {
+    let scope = (*space != [0; 32]).then_some(*space);
+    if let identity::Answer::Decided { why: last, .. } = identity::upkeep_decided_answer(h, member, scope) {
+        if last == format!("{step}: {why}") {
+            return;
+        }
+    }
+    followed(h, member, space, step, why);
+}
 pub(crate) fn followed<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], step: &str, why: &str) {
     identity::upkeep_trace(h, &[format!("decided {step} [{}]: {why}", space[..6].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
     let at = identity::upkeep_now_ms(h);
