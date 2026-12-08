@@ -250,9 +250,12 @@ export async function start(ctx) {
         // NO GENERATION TO WRITE WITH (the mark cleared: the tree places one the list puts out): nothing written until
         // the node marks one (asked by the next write: `identity.writing`).
         if (!e.key) {
+          // (WHY none, kept: a write still unmarked names it — `identity.writing`'s wait never said what refused it.)
+          w.why = String(e.why ?? "no key");
           if (w.epoch !== -1) (core.tail_no_writing(bytes(idHex)), (w.epoch = -1), (w.key = null));
           continue;
         }
+        w.why = null;
         // ANOTHER generation to write with — the mark moves either way (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE
         // WHO SEALS": a clean tree's current one may be below one held to read) — or the SAME epoch with another key (a
         // fork healed: the winner's key for that epoch).
@@ -848,7 +851,16 @@ export async function start(ctx) {
         // (Marked: sealed with it — `sealNewest`, asked after the round its `Decide` ran.)
         // (It WAITS for the node's decision while the node can reach one — within WAIT.answer, `identity.writing`'s one
         // bound: never refused for a short picture alone; past it, the node's case named — G2c 3b, live k95-long-tree.)
-        const marked = async () => (await sealNewest(idHex), t.sealing.epoch !== -1);
+        // (Still unmarked HERE while the node answers a mark — or the table this write holds not the one sealed: SAID,
+        // once per change — live k94 on cf22cd6: 79 asks, the node's mark and this page's refusal never named.)
+        let saidUnmarked = null;
+        const marked = async d => {
+          await sealNewest(idHex);
+          if (t.sealing.epoch !== -1) return true;
+          const s = `${app}: the node's mark ${d?.writing ?? "none"}; its key here: ${t.sealing.why ?? "not asked"}${live.get(idHex) === t ? "" : " (this write's table is not the one open: reopened)"}`;
+          if (s !== saidUnmarked) ctx.log("table sealing", { what: (saidUnmarked = s) });
+          return false;
+        };
         const said = await auth.identity.writing(t.sealing.space ?? undefined, marked, WAIT.answer);
         await sealNewest(idHex);
         if (t.sealing.epoch === -1) {

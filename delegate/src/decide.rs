@@ -76,8 +76,17 @@ pub(crate) fn keep_generations<H: Host, C: Check>(h: &mut H, member: &[u8; 32], 
         }
     };
     decided(if w.is_some() { "mark" } else { "mark cleared" });
+    let was = match space {
+        Some(sp) => identity::latest_epoch(h, member, sp),
+        None => identity::account_writing_epoch(h, member),
+    };
     if !identity::write_epoch(h, member, space, w.map(|(n, _)| n)) {
         identity::upkeep_trace(h, &[format!("mark not written: generation {:?} not held here", w.map(|(n, _)| n))]);
+    } else if let Some((n, _)) = w.filter(|(n, _)| was != Some(*n)) {
+        // (A MARK MOVED IS SAID — once, as it moves: live k94 on cf22cd6, 12-08, 244 rounds of a whole, settled account
+        // picture wrote its mark and no line said so, while the page's write waited on a mark it never saw.)
+        let at = space.map(|sp| sp[..6].iter().map(|b| format!("{b:02x}")).collect::<String>()).unwrap_or_else(|| "account".into());
+        identity::upkeep_trace(h, &[format!("mark written [{at}]: generation {n} (was {was:?})")]);
     }
     // (A space's: WHICH ACCOUNTS the clean tree placed at that mark — the re-key's gate, `account_round::clean_at`.)
     if let (Some(sp), Some((n, _))) = (space, w) {
