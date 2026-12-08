@@ -5,7 +5,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -113,21 +113,21 @@ await dlg.locator("form.words textarea[name=words]").fill(words);
 await dlg.locator("form.words input[name=pin]").fill(PIN.b);
 await dlg.locator("form.words input[name=again]").fill(PIN.b);
 await dlg.locator("form.words button[type=submit], form.words button:not([type])").first().click();
-for (let i = 0; i < 60; i++) { await F.p.waitForTimeout(5000); if (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { await F.p.waitForTimeout(5000); if (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
 check("fy is the same account", (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) === aDid, null);
 for (let i = 0; i < 24; i++) { if (await F.ev(async () => !!(await (await app.require("keys")).ready())).catch(() => false)) break; await F.p.waitForTimeout(5000); }
 // fy writes its leaf (not placed yet); fx adds it; fy is placed.
 const f1 = await step("fy: first reconcile", tree(F), 300000).catch(e => ({ ERR: e.message }));
 say("fy first:", JSON.stringify(f1).slice(0, 300));
 let a2 = null, f2 = null;
-for (let i = 0; i < 12 && !(f2?.placed && a2?.members === 2); i++) {
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end && !(f2?.placed && a2?.members === 2); ) {
   a2 = await step("fx reconciles", tree(A), 300000).catch(e => ({ ERR: e.message }));
   await F.p.waitForTimeout(8000);
   f2 = await step("fy reconciles", tree(F), 300000).catch(e => ({ ERR: e.message }));
 }
 check("fx adds fy: two members", a2?.members === 2, a2);
 check("fy placed in the account's tree", !!f2?.placed, f2);
-const read = await step("fy reads fx's row", F.ev(async () => { for (let i = 0; i < 24; i++) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85a")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }), 200000).catch(e => e.message);
+const read = await step("fy reads fx's row", F.ev(async ms => { for (const end = Date.now() + ms; Date.now() < end; ) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85a")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }, CROSS_DEVICE_MS), CROSS_DEVICE_MS + 30000).catch(e => e.message);
 check("fy reads what fx wrote", read === "from fx", read);
 // (fy's own steps from its write on: when it lists itself — directory, catalog, credential — against the write.)
 await F.ev(() => { window.__fyAll = []; app.on(e => window.__fyAll.push([Date.now(), e])); window.__fyFrom = window.__fyAll.length; window.__fyT0 = Date.now(); });
@@ -143,7 +143,7 @@ const fyPins = await F.ev(async () => { const S = await app.require("storage"); 
 const fyNodeP = F.ev(async id => { const n = await app.require("node"); for (let i = 0; i < 120; i++) { const said = await n.ask(n.core.frames_get(n.bytes(id))[1], x => x.id === id, "raw get", 10000).catch(e => ({ ERR: e.message })); if (JSON.stringify(said).includes("k85f")) return Date.now(); await new Promise(r => setTimeout(r, 500)); } return null; }, fyPins).catch(e => "ERR " + e.message);
 const fyCatIds = await F.ev(async () => { const S = await app.require("storage"); const n = await app.require("node"); return (await S.own()).filter(x => /tables/.test(x.app)).map(x => n.hex(x.id)); }).catch(() => []);
 await A.ev(ids => (window.__fyCats = ids), fyCatIds);
-const back = await step("fx reads fy's row", A.ev(async id => {
+const back = await step("fx reads fy's row", A.ev(async ([id, ms]) => {
   const n = await app.require("node");
   const t0 = Date.now(), line = [], ev = []; window.__fxT0 = t0;
   // (fx's own discovery steps as they happen: writers checked, catalogs read, tables opened.)
@@ -159,7 +159,7 @@ const back = await step("fx reads fy's row", A.ev(async id => {
   const catRoot = async c => { const j = JSON.stringify(await n.ask(n.core.frames_get(n.bytes(c))[1], x => x.id === c, "raw get", 10000).catch(() => null)); return j ? Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(j)))).slice(0, 4).map(x => x.toString(16).padStart(2, "0")).join("") : null; };
   const roots0 = Object.fromEntries(await Promise.all(cats.map(async c => [c, await catRoot(c)])));
   const catPoll = setInterval(() => cats.forEach(async c => { const r = await catRoot(c); if (r && r !== roots0[c] && !catAt[c]) catAt[c] = `${Date.now() - t0}ms ${roots0[c]}→${r}`; }), 1000);
-  for (let i = 0; i < 60 && pageAt === null; i++) {
+  for (const end = t0 + ms; Date.now() < end && pageAt === null; ) {
     if (nodeAt === null && id) {
       const said = await n.ask(n.core.frames_get(n.bytes(id))[1], x => x.id === id, "raw get", 10000).catch(e => ({ ERR: e.message }));
       if (JSON.stringify(said).includes("k85f")) nodeAt = Date.now() - t0;
@@ -171,7 +171,7 @@ const back = await step("fx reads fy's row", A.ev(async id => {
   }
   clearInterval(catPoll);
   return { v, nodeAt, pageAt, catAt, roots0, misses: line.slice(0, 2), replayed: from, ev: evNow().slice(0, 50) };
-}, fyPins), 200000).catch(e => ({ ERR: e.message }));
+}, [fyPins, CROSS_DEVICE_MS]), CROSS_DEVICE_MS + 30000).catch(e => ({ ERR: e.message }));
 const fyNodeAt = await fyNodeP; const fxT0 = await A.ev(() => window.__fxT0).catch(() => null);
 say("fy node holds row at (ms from fx t0):", typeof fyNodeAt === "number" && fxT0 ? fyNodeAt - fxT0 : fyNodeAt);
 say("fx read timeline:", JSON.stringify({ ...back, ev: undefined }));

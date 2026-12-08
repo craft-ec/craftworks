@@ -41,6 +41,11 @@ export async function nodeTrace(u, label, dir) {
   return lines?.length ?? 0;
 }
 
+// ONE DEVICE's CHANGE SEEN ON ANOTHER (owner 12-08: "a correct result must reach other devices within 5 minutes, on
+// every run" — anything slower is a bug): every cross-device propagation check in the probes and the upgrade gate waits
+// this long at most, and no longer. Within-device checks keep their own limits.
+export const CROSS_DEVICE_MS = 300000;
+
 // WAITED ON A CONDITION, never a clock (owner 10-30: "put and get is fast — what is the wait for?"): `check` asked every
 // half second until it gives something; past `ms`, an error naming what was waited for.
 // WAITED FOR A CONDITION, `ms` at most (the one loop every probe waits with — 11-01: two probes kept their own):

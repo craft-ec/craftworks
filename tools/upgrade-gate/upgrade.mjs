@@ -13,7 +13,7 @@ let SID = null;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 // EVERY PAGE's WHOLE TRACE kept (<OUT>/upgrade-trace/<port>-<n>.trace), as the probes keep theirs: a failure READ, never
 // re-run (10-31, gate 2: B's login retired nothing, and nothing said where its walk was).
-const { traced, traceDir } = await import(new URL("../release-probes/trace.mjs", import.meta.url));
+const { traced, traceDir, CROSS_DEVICE_MS } = await import(new URL("../release-probes/trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -135,7 +135,7 @@ const deep = (u, id) => u.ev(async id => { const s = (await (await app.require("
 // the last read: `<value> (readable N s after …)` / `NOT READABLE: …`.
 const DM_KEY = "dm";
 const DM_WANT = "a direct message on the old build";
-const DM_WITHIN = 300000;
+const DM_WITHIN = CROSS_DEVICE_MS;
 const readable = async (u, id, table, key, want, since, from) => {
   let last = null;
   const v = await until(`B reads ${table}/${key}`, async () => ((last = await row(u, id, table, key).catch(e => "ERR " + e.message)), last === want ? last : null), DM_WITHIN, 5000).catch(() => null);
@@ -159,15 +159,15 @@ try {
     say("0c B's own card:", await cardSays(KB, bDid));
     // B's CARD WITH ITS INBOX, as A sees it, before A writes to B (11-28, gate 2: B's page reloaded after its login, the
     // card publish lost its page, and A's direct message was refused — "that person has no card with an inbox yet").
-    // The page publishes its card itself on its next tick; waited for, 4 min, and failed by name when it never comes.
-    await until("B's card has its inbox, as A reads it", async () => / inbox yes/.test(await cardSays(KA, bDid)) || null, 240000, 10000)
+    // The page publishes its card itself on its next tick; waited for, CROSS_DEVICE_MS, and failed by name when it never comes.
+    await until("B's card has its inbox, as A reads it", async () => / inbox yes/.test(await cardSays(KA, bDid)) || null, CROSS_DEVICE_MS, 10000)
       .catch(async e => { throw new Error(`${e.message} — B's own card: ${await cardSays(KB, bDid)}; A's copy: ${await cardSays(KA, bDid)}`); });
     say("0d A's copy of B's card:", await cardSays(KA, bDid));
     const sid = await KA.ev(async () => (await (await app.require("space")).create("server", "Upgrade space")).id);
     await KA.ev(async ([id, d]) => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("conversation")).invite(s, d); }, [sid, bDid]);
-    await until("A reconciles B in", async () => { const r = await reconcile(KA, sid); return r?.added?.length || (r?.placed !== false && (await KA.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("members")).group(s).members().length; }, sid)) >= 2); }, 300000, 20000);
-    await until("B in the space", async () => (await acceptRun(KB), await KB.ev(async id => !!(await (await app.require("space")).mine()).find(x => x.id === id), sid)), 300000);
-    await until("B placed", async () => { const r = await reconcile(KB, sid); return KB.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("members")).group(s).placed(); }, sid); }, 400000, 20000);
+    await until("A reconciles B in", async () => { const r = await reconcile(KA, sid); return r?.added?.length || (r?.placed !== false && (await KA.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("members")).group(s).members().length; }, sid)) >= 2); }, CROSS_DEVICE_MS, 20000);
+    await until("B in the space", async () => (await acceptRun(KB), await KB.ev(async id => !!(await (await app.require("space")).mine()).find(x => x.id === id), sid)), CROSS_DEVICE_MS);
+    await until("B placed", async () => { const r = await reconcile(KB, sid); return KB.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("members")).group(s).placed(); }, sid); }, CROSS_DEVICE_MS, 20000);
     say("1 put before:", await put(KA, sid, "up", "before", "written on the old build"));
     await aOfB("before the DM");
     const dm = await KA.ev(async d => (await (await app.require("conversation")).direct(d)).id, bDid).catch(e => "ERR " + e.message);
@@ -175,8 +175,8 @@ try {
     await aOfB("after the DM");
     say("   dm put:", await put(KA, dm, "up", "dm", "a direct message on the old build"));
     const dmAt = Date.now();
-    await until("B sees the channel list", async () => { const c = await channels(KB, sid); return Array.isArray(c) && c.length ? c : null; }, 400000, 20000).catch(e => say("   (no channel list on the old build:", e.message, ")"));
-    const before = { channels: await channels(KB, sid), aChannels: await channels(KA, sid), aDeep: await deep(KA, sid), bDeep: await deep(KB, sid), row: await until("B reads 'before'", async () => { const v = await row(KB, sid, "up", "before"); return String(v).startsWith("MISSING") ? null : v; }, 400000, 20000).catch(e => e.message), aSpaces: await mine(KA), bSpaces: await mine(KB) };
+    await until("B sees the channel list", async () => { const c = await channels(KB, sid); return Array.isArray(c) && c.length ? c : null; }, CROSS_DEVICE_MS, 20000).catch(e => say("   (no channel list on the old build:", e.message, ")"));
+    const before = { channels: await channels(KB, sid), aChannels: await channels(KA, sid), aDeep: await deep(KA, sid), bDeep: await deep(KB, sid), row: await until("B reads 'before'", async () => { const v = await row(KB, sid, "up", "before"); return String(v).startsWith("MISSING") ? null : v; }, CROSS_DEVICE_MS, 20000).catch(e => e.message), aSpaces: await mine(KA), bSpaces: await mine(KB) };
     say("3 OLD BUILD, B sees:", JSON.stringify(before));
     // B READS THE DM ON THE OLD BUILD TOO (11-27, gate 3 on 3a5501f: nothing checked it before the upgrade — B had
     // entered the DM's tree by itself, asked for no history, and first failed to read the DM 6 min later, after it).
@@ -241,7 +241,7 @@ try {
     say("   B reconciles:", JSON.stringify(await reconcile(KB, st.sid)).slice(0, 300));
     say("6 after reconcile:", JSON.stringify(await check()));
     say("7 A puts after:", await put(KA, st.sid, "up", "after", "written on the new build"));
-    const after = await until("B reads 'after'", async () => { const v = await row(KB, st.sid, "up", "after"); return String(v).startsWith("MISSING") ? null : v; }, 300000, 20000).catch(e => e.message);
+    const after = await until("B reads 'after'", async () => { const v = await row(KB, st.sid, "up", "after"); return String(v).startsWith("MISSING") ? null : v; }, CROSS_DEVICE_MS, 20000).catch(e => e.message);
     say("8 B reads after:", after, `(${Math.round((Date.now() - t0) / 1000)} s)`);
     // THE DM POLLED, as "before" and "after" are — never one read (11-27, gate 3 on 3a5501f: B's one read at the end came
     // 20 s before the history it had just asked for arrived): readable within the deadline, or the gate fails.

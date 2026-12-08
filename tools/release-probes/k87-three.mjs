@@ -8,7 +8,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, nodeTrace, pageReady, until, nodeTraceRaw } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, nodeTrace, pageReady, until, nodeTraceRaw, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -115,7 +115,7 @@ async function wordsLogin(u, pin) {
   await d.locator("form.words input[name=pin]").fill(pin);
   await d.locator("form.words input[name=again]").fill(pin);
   await d.locator("form.words button[type=submit], form.words button:not([type])").first().click();
-  for (let i = 0; i < 60; i++) { await u.p.waitForTimeout(5000); if (await u.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
+  for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { await u.p.waitForTimeout(5000); if (await u.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
   for (let i = 0; i < 24; i++) { if (await u.ev(async () => !!(await (await app.require("keys")).ready())).catch(() => false)) break; await u.p.waitForTimeout(5000); }
 }
 // fy: the same account by its WORDS.
@@ -137,24 +137,24 @@ await dlg.locator("form.words textarea[name=words]").fill(words);
 await dlg.locator("form.words input[name=pin]").fill(PIN.b);
 await dlg.locator("form.words input[name=again]").fill(PIN.b);
 await dlg.locator("form.words button[type=submit], form.words button:not([type])").first().click();
-for (let i = 0; i < 60; i++) { await F.p.waitForTimeout(5000); if (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { await F.p.waitForTimeout(5000); if (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
 check("fy is the same account", (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) === aDid, null);
 for (let i = 0; i < 24; i++) { if (await F.ev(async () => !!(await (await app.require("keys")).ready())).catch(() => false)) break; await F.p.waitForTimeout(5000); }
 // fy writes its leaf (not placed yet); fx adds it; fy is placed.
 const f1 = await step("fy: first reconcile", tree(F), 300000).catch(e => ({ ERR: e.message }));
 say("fy first:", JSON.stringify(f1).slice(0, 300));
 let a2 = null, f2 = null;
-for (let i = 0; i < 12 && !(f2?.placed && a2?.members === 2); i++) {
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end && !(f2?.placed && a2?.members === 2); ) {
   a2 = await step("fx reconciles", tree(A), 300000).catch(e => ({ ERR: e.message }));
   await F.p.waitForTimeout(8000);
   f2 = await step("fy reconciles", tree(F), 300000).catch(e => ({ ERR: e.message }));
 }
 check("fx adds fy: two members", a2?.members === 2, a2);
 check("fy placed in the account's tree", !!f2?.placed, f2);
-const read = await step("fy reads fx's row", F.ev(async () => { for (let i = 0; i < 24; i++) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85a")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }), 200000).catch(e => e.message);
+const read = await step("fy reads fx's row", F.ev(async ms => { for (const end = Date.now() + ms; Date.now() < end; ) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85a")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }, CROSS_DEVICE_MS), CROSS_DEVICE_MS + 30000).catch(e => e.message);
 check("fy reads what fx wrote", read === "from fx", read);
 await step("fy writes", F.ev(async () => (await (await app.require("storage")).table("pins")).put("k85f", "from fy")));
-const back = await step("fx reads fy's row", A.ev(async () => { for (let i = 0; i < 24; i++) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85f")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }), 200000).catch(e => e.message);
+const back = await step("fx reads fy's row", A.ev(async ms => { for (const end = Date.now() + ms; Date.now() < end; ) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85f")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }, CROSS_DEVICE_MS), CROSS_DEVICE_MS + 30000).catch(e => e.message);
 check("fx reads what fy wrote", back === "from fy", back);
 if (back !== "from fy") {
   const dump = u => u.ev(async () => {
@@ -192,7 +192,7 @@ const Z = await open(17693);
 await step("fz logs in with the words", wordsLogin(Z, PIN.z), 420000).catch(e => say("fz login:", e.message));
 check("fz is the same account", (await Z.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) === aDid, null);
 let z1 = null;
-for (let i = 0; i < 12 && !z1?.placed; i++) { z1 = await step("fz reconciles", tree(Z), 300000).catch(e => ({ ERR: e.message })); await step("fy reconciles", tree(F), 300000).catch(() => {}); await Z.p.waitForTimeout(5000); }
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end && !z1?.placed; ) { z1 = await step("fz reconciles", tree(Z), 300000).catch(e => ({ ERR: e.message })); await step("fy reconciles", tree(F), 300000).catch(() => {}); await Z.p.waitForTimeout(5000); }
 check("fz placed in the account's tree", !!z1?.placed, z1);
 // A SPACE fy makes before the removal, a row in it.
 const sid = await step("fy makes a space", F.ev(async () => (await (await app.require("space")).create("server", "Rotation space")).id), 120000).catch(e => say("space:", e.message));
@@ -248,12 +248,12 @@ say("fy's space tree after:", JSON.stringify(t1));
 check("the space places the account's NEW member, the old one out", t1?.placed && t1.me !== t0?.me && !t1.members.includes(t0?.me), { t0, t1 });
 const rows = await board(F, ["rot-after", "written after the rotation"]);
 check("fy reads the space's rows before and after", Array.isArray(rows) && rows.includes("rot-before") && rows.includes("rot-after"), rows);
-// fz: its NODE adopted the new key with its page closed? (Up to 8 minutes of wake-ups.) Then its page opened again.
+// fz: its NODE adopted the new key with its page closed? (Up to CROSS_DEVICE_MS of wake-ups.) Then its page opened again.
 await step("fy writes after the removal", F.ev(async () => (await (await app.require("storage")).table("pins")).put("k87after", "from fy after the rotation")), 60000).catch(e => say("fy write:", e.message));
 // fz's PAGE stays CLOSED until fz's NODE says it adopted the new key — read from its own trace with no page
-// (`nodeTraceRaw`; 10-30: was a flat 8 minutes), deadline 10 min — THEN opened, its log watched: a page that finds its
+// (`nodeTraceRaw`; 10-30: was a flat 8 minutes), deadline CROSS_DEVICE_MS — THEN opened, its log watched: a page that finds its
 // session already on the new key adopted nothing itself.
-const adopted = await until("fz's node adopting the new data key (its trace)", () => nodeTraceRaw(17693).find(l => wakeOf(l) > wBefore && /account \[[0-9a-f]+\]: the account's data key moved .*new seed kept/.test(l)), 600000).catch(e => (say(e.message), null));
+const adopted = await until("fz's node adopting the new data key (its trace)", () => nodeTraceRaw(17693).find(l => wakeOf(l) > wBefore && /account \[[0-9a-f]+\]: the account's data key moved .*new seed kept/.test(l)), CROSS_DEVICE_MS).catch(e => (say(e.message), null));
 say("fz's node:", adopted ?? "no adoption in its trace");
 const Z2ctx = await b.newContext();
 const Z2p = await Z2ctx.newPage();
@@ -274,7 +274,7 @@ check("fz's NODE adopted the new data key with its page closed", /adopted by the
 const zf = await until("fz's page reading the new data key", async () => { const f = await facts(Z2); return f?.head && f.head === f.session && f.seq >= 1 ? f : null; }, 120000).catch(async () => facts(Z2));
 say("fz after:", JSON.stringify(zf));
 check("fz holds the new data key", zf.head && zf.head === zf.session && zf.seq >= 1, zf);
-const zRead = await step("fz reads fy's row after", Z2.ev(async () => { for (let i = 0; i < 24; i++) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k87after")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }), 200000).catch(e => e.message);
+const zRead = await step("fz reads fy's row after", Z2.ev(async ms => { for (const end = Date.now() + ms; Date.now() < end; ) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k87after")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }, CROSS_DEVICE_MS), CROSS_DEVICE_MS + 30000).catch(e => e.message);
 check("fz reads what fy wrote after the rotation", zRead === "from fy after the rotation", zRead);
 clearInterval(zallow);
 const fxNow = await step("fx status", A.ev(async () => (await (await app.require("keys")).ready())?.removed ?? "no status"), 30000).catch(e => "ERR " + e.message);

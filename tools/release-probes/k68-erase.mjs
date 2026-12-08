@@ -4,7 +4,7 @@
 // operation waits on B's history (the add's binding, `b/<member>` in the adder's feed, says whose B's member is).
 //   node k68-erase.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -99,7 +99,7 @@ const treeOf = u => u.ev(async id => {
 const code = await A.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await app.require("conversation")).createInvite(sp, { uses: 1 }); }, sid);
 await step("B joins", B.ev(async c => (await app.require("conversation")).join(c), code), 180000).catch(e => say("join:", e.message));
 let tA = null, tB = null;
-for (let i = 0; i < 18; i++) {
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) {
   tA = await step("A's space tree", treeOf(A), 120000).catch(e => ({ ERR: e.message }));
   tB = await step("B's space tree", treeOf(B), 120000).catch(e => ({ ERR: e.message }));
   if (tA?.members?.length === 2 && tB?.placed) break;
@@ -132,11 +132,11 @@ const Z = await open(17693);
 const cDid = await step("C registers on fz", register(Z, PIN.z, "carol"), 300000);
 // (Control: the card C reads for B really has no member now — else this run tests nothing.)
 let bCard = null;
-for (let i = 0; i < 24; i++) { bCard = await Z.ev(async d => { const c = await (await app.require("directory")).card(d, { fresh: true }); return c ? { beekem: c.beekem ?? null } : null; }, bDid).catch(e => ({ ERR: e.message })); if (bCard && !bCard.beekem) break; await wait(5000); }
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { bCard = await Z.ev(async d => { const c = await (await app.require("directory")).card(d, { fresh: true }); return c ? { beekem: c.beekem ?? null } : null; }, bDid).catch(e => ({ ERR: e.message })); if (bCard && !bCard.beekem) break; await wait(5000); }
 check("control: C reads B's card without its member", !!bCard && !bCard.beekem, bCard);
 await step("C joins", Z.ev(async c => (await app.require("conversation")).join(c), code2), 180000).catch(e => say("join C:", e.message));
 let tZ = null;
-for (let i = 0; i < 24; i++) {
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) {
   tZ = await step("C's space tree", treeOf(Z), 120000).catch(e => ({ ERR: e.message }));
   if (tZ?.placed && tZ.waiting === 0) break;
   await wait(10000);

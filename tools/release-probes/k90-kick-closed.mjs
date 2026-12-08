@@ -4,7 +4,7 @@
 // files: their feeds change while closed (raw GETs from B's page), then C, reopened, reads (no reconcile) B out and the
 // file under the new salt.   node k90-kick-closed.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, nodeTrace, pageReady, until, nodeTraceRaw } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, nodeTrace, pageReady, until, nodeTraceRaw, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -103,7 +103,7 @@ const treeOf = (u, reconcile = true) => u.ev(async ([id, reconcile]) => {
   return { placed: g.placed(), members: g.members().map(x => String(x).slice(0, 8)), me: String(me.id).slice(0, 8) };
 }, [sid, reconcile]).catch(e => ({ ERR: e.message }));
 let tA = null, tB = null, tC = null;
-for (let i = 0; i < 18; i++) {
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) {
   [tA, tB, tC] = [await treeOf(A), await treeOf(B), await treeOf(C)];
   if (tA?.members?.length === 3 && tB?.placed && tC?.placed) break;
   await wait(10000);
@@ -123,7 +123,7 @@ const filesOf = u => u.ev(async id => {
   return { salt: salt ? JSON.parse(salt.value).n : null, files };
 }, sid).catch(e => "ERR " + e.message);
 let f0 = null;
-for (let i = 0; i < 12; i++) { f0 = await filesOf(C); if (f0?.files?.length) break; await wait(10000); }
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { f0 = await filesOf(C); if (f0?.files?.length) break; await wait(10000); }
 check("C sees the file under the space's salt", f0?.files?.length >= 1 && f0.files[0].n === f0.salt, { f0, fileRef: JSON.stringify(fileRef).slice(0, 120) });
 // THE FEEDS WATCHED: A's and C's own feeds of the space's key operations and files.
 const feedsOf = u => u.ev(async id => {
@@ -151,10 +151,10 @@ await C.p.goto("about:blank");
 const tClosed = Date.now();
 say("closed", Math.round((tClosed - tKick) / 1000), "s after the kick began");
 // WAITED ON THE FILES FEED MOVING from the still baseline, then STILL again (the node's new salt and the row it
-// re-keyed — one wake-up, one or two updates; 10-29: waiting for two sat out the deadline). Deadline 15 min.
+// re-keyed — one wake-up, one or two updates; 10-29: waiting for two sat out the deadline). Deadline CROSS_DEVICE_MS.
 const changes = {}, last = { ...base };
 let filesMoved = false;
-for (let end = Date.now() + 900000; Date.now() < end; ) {
+for (let end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) {
   await wait(10000);
   const now = await fp();
   let movedNow = false;
@@ -194,7 +194,7 @@ const heldOf = u => u.ev(async id => {
 }, sid).catch(e => ({ ERR: e.message }));
 let tK = null;
 const reads = [];
-for (let end = Date.now() + 120000, first = true; ; first = false) {
+for (let end = Date.now() + CROSS_DEVICE_MS, first = true; ; first = false) {
   tK = first ? await treeOf(C, false) : await heldOf(C);
   reads.push(`${tK?.held ? "held" : "merged"}:${(tK?.members ?? []).length}`);
   if (outOk(tK) || Date.now() > end) break;
@@ -205,7 +205,7 @@ check("B is out of the space's tree (read by C, no reconcile)", outOk(tK), { tK,
 // node's `files-rekeyed`, C held the new salt and a pending row while the file's own row was still on its way.)
 // (At least one file row: 11-01, `.every` over none was true while the file's row was still on its way.)
 const rekeyed = f => { const ks = f?.files?.filter(x => x.key.startsWith("k/")) ?? []; return f?.salt > f0?.salt && ks.length > 0 && ks.every(x => x.n === f.salt); };
-const f1 = await until("C reading the file re-keyed", async () => { const f = await filesOf(C); return rekeyed(f) ? f : null; }, 120000).catch(async () => filesOf(C));
+const f1 = await until("C reading the file re-keyed", async () => { const f = await filesOf(C); return rekeyed(f) ? f : null; }, CROSS_DEVICE_MS).catch(async () => filesOf(C));
 check("the file is re-keyed under a new salt", rekeyed(f1), { f0, f1 });
 // C — on another node — READS the file as it is now (its re-keyed pieces fetched over the network): the bytes A put.
 // (Waited for, bounded: its re-keyed pieces reach C's node over seconds — "not found on the network (yet)" read once.)
@@ -214,7 +214,7 @@ const readOnce = () => C.ev(async ref => {
   const got = new Uint8Array(await (await F.get(await F.current(ref))).arrayBuffer());
   return { size: got.length, same: got.length === 200000 && got.every((x, i) => x === ((i * 31) & 255)), ref: JSON.stringify(await F.current(ref)).slice(0, 120) };
 }, fileRef).catch(e => ({ ERR: e.message }));
-const readBack = await until("C reading the re-keyed file's bytes", async () => { const r = await readOnce(); return r?.same ? r : null; }, 120000).catch(readOnce);
+const readBack = await until("C reading the re-keyed file's bytes", async () => { const r = await readOnce(); return r?.same ? r : null; }, CROSS_DEVICE_MS).catch(readOnce);
 check("C reads the file's bytes after the re-key (from another node)", readBack?.same === true, readBack);
 // THE NODES' OWN RECORD (always): what each node's rounds decided — the judge of who did it.
 const nodeOf = u => u.ev(async () => (await (await app.require("auth")).identity.upkeepStatus())?.upkeep ?? null).catch(e => ({ ERR: e.message }));

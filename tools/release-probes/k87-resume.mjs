@@ -8,7 +8,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -116,24 +116,24 @@ await dlg.locator("form.words textarea[name=words]").fill(words);
 await dlg.locator("form.words input[name=pin]").fill(PIN.b);
 await dlg.locator("form.words input[name=again]").fill(PIN.b);
 await dlg.locator("form.words button[type=submit], form.words button:not([type])").first().click();
-for (let i = 0; i < 60; i++) { await F.p.waitForTimeout(5000); if (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { await F.p.waitForTimeout(5000); if (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
 check("fy is the same account", (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) === aDid, null);
 for (let i = 0; i < 24; i++) { if (await F.ev(async () => !!(await (await app.require("keys")).ready())).catch(() => false)) break; await F.p.waitForTimeout(5000); }
 // fy writes its leaf (not placed yet); fx adds it; fy is placed.
 const f1 = await step("fy: first reconcile", tree(F), 300000).catch(e => ({ ERR: e.message }));
 say("fy first:", JSON.stringify(f1).slice(0, 300));
 let a2 = null, f2 = null;
-for (let i = 0; i < 12 && !(f2?.placed && a2?.members === 2); i++) {
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end && !(f2?.placed && a2?.members === 2); ) {
   a2 = await step("fx reconciles", tree(A), 300000).catch(e => ({ ERR: e.message }));
   await F.p.waitForTimeout(8000);
   f2 = await step("fy reconciles", tree(F), 300000).catch(e => ({ ERR: e.message }));
 }
 check("fx adds fy: two members", a2?.members === 2, a2);
 check("fy placed in the account's tree", !!f2?.placed, f2);
-const read = await step("fy reads fx's row", F.ev(async () => { for (let i = 0; i < 24; i++) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85a")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }), 200000).catch(e => e.message);
+const read = await step("fy reads fx's row", F.ev(async ms => { for (const end = Date.now() + ms; Date.now() < end; ) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85a")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }, CROSS_DEVICE_MS), CROSS_DEVICE_MS + 30000).catch(e => e.message);
 check("fy reads what fx wrote", read === "from fx", read);
 await step("fy writes", F.ev(async () => (await (await app.require("storage")).table("pins")).put("k85f", "from fy")));
-const back = await step("fx reads fy's row", A.ev(async () => { for (let i = 0; i < 24; i++) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85f")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }), 200000).catch(e => e.message);
+const back = await step("fx reads fy's row", A.ev(async ms => { for (const end = Date.now() + ms; Date.now() < end; ) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85f")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }, CROSS_DEVICE_MS), CROSS_DEVICE_MS + 30000).catch(e => e.message);
 check("fx reads what fy wrote", back === "from fy", back);
 // WHERE IT STOPS: each side's view of the account's devices, fy's own pins feed, fx's view of fy's.
 const view = u => u.ev(async () => {

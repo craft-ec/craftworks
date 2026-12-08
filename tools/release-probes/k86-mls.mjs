@@ -5,7 +5,7 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until, pinSpray, pinOnListing } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, pinSpray, pinOnListing, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -185,7 +185,7 @@ await dlg.locator("form.words textarea[name=words]").fill(words);
 await dlg.locator("form.words input[name=pin]").fill(PIN.b);
 await dlg.locator("form.words input[name=again]").fill(PIN.b);
 await dlg.locator("form.words button[type=submit], form.words button:not([type])").first().click();
-for (let i = 0; i < 60; i++) { await F.p.waitForTimeout(5000); if (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { await F.p.waitForTimeout(5000); if (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
 check("fy is the same account (old build)", (await F.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) === aDid, null);
 for (let i = 0; i < 24; i++) { if ((await F.ev(async () => (await (await app.require("keys")).ready())?.members?.length ?? 0).catch(() => 0)) >= 2) break; await F.p.waitForTimeout(5000); }
 await F.p.goto("about:blank");
@@ -204,7 +204,7 @@ await A.p.goto("about:blank");
 await unlockAs(F, BP, PIN.b, aDid);
 await F.ev(() => { window.__mls = []; app.on(e => /opened with its MLS epoch|recovered from their escrows/.test(String(e.what ?? "")) && window.__mls.push(`${e.t} ${e.what}`)); });
 check("fy, reloaded, is the same account", (await didOf(F)) === aDid, { now: (await didOf(F))?.slice(12, 20), registered: aDid.slice(12, 20) });
-const got = await step("fy reads fx's row", F.ev(async () => { for (let i = 0; i < 36; i++) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85m")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }), 240000).catch(e => e.message);
+const got = await step("fy reads fx's row", F.ev(async ms => { for (const end = Date.now() + ms; Date.now() < end; ) { const v = (await (await app.require("storage")).table("pins")).rows().find(r => r.key === "k85m")?.value; if (v) return v; await new Promise(r => setTimeout(r, 5000)); } return null; }, CROSS_DEVICE_MS), CROSS_DEVICE_MS + 30000).catch(e => e.message);
 const fyPlaced = await F.ev(async () => (await (await app.require("members")).account()).placed()).catch(e => e.message);
 const how = await F.ev(() => window.__mls).catch(() => []);
 check("fy (a device from before the tree, no words) reads what fx sealed with the generation", got === "sealed with the generation", { got, how });

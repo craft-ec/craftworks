@@ -2,7 +2,7 @@
 // each reads what the other writes after the join. A KICKS B: the space's tree takes B out, A writes on, B reads
 // nothing A writes after, and what B writes after is not read by A.   node k88-join-kick.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -108,7 +108,7 @@ say("A rows before the join:", JSON.stringify(await board(A, ["a-before", "writt
 const code = await A.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await app.require("conversation")).createInvite(sp, { uses: 1 }); }, sid);
 await step("B joins", B.ev(async c => (await app.require("conversation")).join(c), code), 180000).catch(e => say("join:", e.message));
 let tA = null, tB = null;
-for (let i = 0; i < 18; i++) {
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) {
   tA = await step("A's space tree", treeOf(A), 120000).catch(e => ({ ERR: e.message }));
   tB = await step("B's space tree", treeOf(B), 120000).catch(e => ({ ERR: e.message }));
   if (tA?.members?.length === 2 && tB?.placed) break;
@@ -118,9 +118,9 @@ check("A's tree places B", tA?.members?.length === 2 && tA.members.includes(tB?.
 check("B is placed in the space's tree", !!tB?.placed, tB);
 // AFTER THE JOIN: each reads what the other writes.
 await board(A, ["a-joined", "A after B joined"]);
-check("B reads what A writes after the join", await seen(B, "a-joined", 120000), await board(B));
+check("B reads what A writes after the join", await seen(B, "a-joined", CROSS_DEVICE_MS), await board(B));
 await board(B, ["b-member", "B as a member"]);
-check("A reads what B writes", await seen(A, "b-member", 120000), await board(A));
+check("A reads what B writes", await seen(A, "b-member", CROSS_DEVICE_MS), await board(A));
 say("B reads A's row from before it joined:", await seen(B, "a-before", 5000));
 // THE KICK: A removes B; A's tree takes B's member out.
 await step("A kicks B", A.ev(async ([id, did]) => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await (await app.require("moderation")).of(sp)).remove(did); }, [sid, bDid]), 180000).catch(e => say("kick:", e.message));

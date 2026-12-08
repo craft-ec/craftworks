@@ -76,7 +76,7 @@ const sid = await A.ev(async d => { const S = await app.require("space"); const 
 // (K8.3: keys are the BeeKEM tree — B placed in it before; A's tree no longer holding B after the removal.)
 const placedB = () => B.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return sp ? (await app.require("members")).group(sp).placed() : null; }, sid);
 const holdsB = () => A.ev(async ([id, d]) => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await app.require("members")).group(sp).holds(d); }, [sid, bDid]);
-const inB = await until("B enters and is placed", async () => (await B.ev(async () => (await app.require("conversation")).accept()).catch(() => null), (await placedB()) ? true : null), 600000);
+const inB = await until("B enters and is placed", async () => (await B.ev(async () => (await app.require("conversation")).accept()).catch(() => null), (await placedB()) ? true : null), T.CROSS_DEVICE_MS);
 check("control: B is in (placed in the tree)", inB === true, inB);
 await A.ev(async ([id, d]) => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await (await app.require("moderation")).of(sp)).remove(d); }, [sid, bDid]);
 const t0 = Date.now();

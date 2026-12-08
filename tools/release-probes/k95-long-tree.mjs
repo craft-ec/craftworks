@@ -8,7 +8,7 @@
 // saved row, `g3/`, past the tail's one-row limit — the page keeps no tree now.)
 //   node k95-long-tree.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
@@ -72,7 +72,7 @@ async function byWords(u, words, pin) {
   await dlg.locator("form.words input[name=pin]").fill(pin);
   await dlg.locator("form.words input[name=again]").fill(pin);
   await dlg.locator("form.words button[type=submit], form.words button:not([type])").first().click();
-  for (let i = 0; i < 60; i++) { await u.p.waitForTimeout(5000); if (await u.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
+  for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { await u.p.waitForTimeout(5000); if (await u.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null)) break; }
   return u.ev(async () => (await (await app.require("space")).account())?.id).catch(() => null);
 }
 const step = async (what, p, ms = 180000) => { say("…", what); let t; try { return await Promise.race([p, new Promise((_, no) => (t = setTimeout(() => no(new Error(`STALLED at: ${what}`)), ms)))]); } finally { clearTimeout(t); } };
@@ -108,7 +108,7 @@ check("fx makes the tree", a1.placed, a1);
 const F = await open(17692);
 check("fy is the same account", (await byWords(F, words, PIN.b)) === aDid, null);
 let a2 = null, f2 = null;
-for (let i = 0; i < 12 && !(f2?.placed && a2?.members === 2); i++) {
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end && !(f2?.placed && a2?.members === 2); ) {
   a2 = await step("fx reconciles", tree(A), 300000).catch(e => ({ ERR: e.message }));
   await F.p.waitForTimeout(8000);
   f2 = await step("fy reconciles", tree(F), 300000).catch(e => ({ ERR: e.message }));
@@ -150,8 +150,8 @@ check("afresh: placed, every generation held before", r1.placed && gensBefore.ev
 // …and keys still work both ways.
 await step("fx writes", A2.ev(async () => (await (await app.require("storage")).table("pins")).put("k95a", "from fx, after a long life")));
 await step("fy writes", F.ev(async () => (await (await app.require("storage")).table("pins")).put("k95f", "from fy, after a long life")));
-check("fy reads fx's row written after", (await pinOf(F, "k95a", 240000)) === "from fx, after a long life", null);
-check("fx (afresh) reads fy's row written after", (await pinOf(A2, "k95f", 240000)) === "from fy, after a long life", null);
+check("fy reads fx's row written after", (await pinOf(F, "k95a", CROSS_DEVICE_MS)) === "from fx, after a long life", null);
+check("fx (afresh) reads fy's row written after", (await pinOf(A2, "k95f", CROSS_DEVICE_MS)) === "from fy, after a long life", null);
 // One more key change asked from the restored page: made.
 const opsBefore = (await tree(A2)).ops;
 await step("fx afresh asks a key change", A2.ev(async () => { try { await (await (await app.require("members")).account()).rotate(); return null; } catch (e) { return String(e.message ?? e); } }), 180000).catch(e => e.message);

@@ -2,7 +2,7 @@
 // code. A posts a message in the space's first channel; B reads it and reacts; A reads B's reaction on it; B takes it
 // back; A reads it gone. (Reported broken before the 11-01 fixes — task #56.)   node k92-react.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
@@ -110,19 +110,19 @@ const room = (u, act) => u.ev(async ([id, act]) => {
 }, [sid, act]).catch(e => ({ ERR: e.message }));
 const until2 = async (what, u, ok, ms) => { let r = null; for (let end = Date.now() + ms; Date.now() < end; ) { r = await room(u); if (ok(r)) return r; await wait(5000); } return r; };
 let bIn = null;
-for (let i = 0; i < 24; i++) { bIn = await room(B); if (!bIn?.ERR) break; await wait(10000); }
+for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { bIn = await room(B); if (!bIn?.ERR) break; await wait(10000); }
 check("B opens the space's channel", !bIn?.ERR, bIn);
 const posted = await step("A posts", room(A, { post: "react to this" }), 120000);
 const msgId = posted?.out;
 check("A's message is in the channel", !!msgId && posted.items.some(x => x.id === msgId), posted);
-const bSees = await until2("B reads A's message", B, r => r?.items?.some(x => x.id === msgId), 180000);
+const bSees = await until2("B reads A's message", B, r => r?.items?.some(x => x.id === msgId), CROSS_DEVICE_MS);
 check("B reads A's message", !!bSees?.items?.some(x => x.id === msgId), bSees);
 const reacted = await step("B reacts", room(B, { react: [msgId, "👍", true] }), 120000);
 check("B's reaction is on B's side", !!reacted?.reactions?.some(x => x.item === msgId && x.emoji === "👍" && x.by === bDid.slice(12, 20)), reacted);
-const aSees = await until2("A reads B's reaction", A, r => r?.reactions?.some(x => x.item === msgId && x.emoji === "👍" && x.by === bDid.slice(12, 20)), 180000);
+const aSees = await until2("A reads B's reaction", A, r => r?.reactions?.some(x => x.item === msgId && x.emoji === "👍" && x.by === bDid.slice(12, 20)), CROSS_DEVICE_MS);
 check("A reads B's reaction on its message", !!aSees?.reactions?.some(x => x.item === msgId && x.emoji === "👍" && x.by === bDid.slice(12, 20)), aSees);
 await step("B takes it back", room(B, { react: [msgId, "👍", false] }), 120000);
-const aGone = await until2("A reads it gone", A, r => r?.reactions && !r.reactions.some(x => x.item === msgId && x.by === bDid.slice(12, 20)), 180000);
+const aGone = await until2("A reads it gone", A, r => r?.reactions && !r.reactions.some(x => x.item === msgId && x.by === bDid.slice(12, 20)), CROSS_DEVICE_MS);
 check("A reads B's reaction gone", !!aGone?.reactions && !aGone.reactions.some(x => x.item === msgId && x.by === bDid.slice(12, 20)), aGone);
 await memberOnFx;
 say("RESULT", fails.length ? "FAIL " + fails.join("; ") : "PASS");
