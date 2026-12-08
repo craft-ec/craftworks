@@ -334,7 +334,10 @@ fn subscribe_later<H: Host>(h: &mut H) -> Vec<Io> {
         return Vec::new();
     }
     put_list::<H, [u8; 32]>(h, LATER, &[]);
-    l.into_iter().filter(|id| entry(h, id).is_some_and(|e| e.s == S::Held && e.follows && !e.subscribed)).map(|id| Io::Get { id, subscribe: true }).collect()
+    let io: Vec<Io> = l.into_iter().filter(|id| entry(h, id).is_some_and(|e| e.s == S::Held && e.follows && !e.subscribed)).map(|id| Io::Get { id, subscribe: true }).collect();
+    // (A copy held already, its subscription taken now: LOW in the run's limit — `metered`.)
+    low(io.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
+    io
 }
 
 /// CONTENT-ADDRESSED ids (tree blocks, file pieces) — never subscribed: said by the round that asks for them, before it
@@ -406,18 +409,16 @@ fn spaced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
         r.get()
     });
     let mut held: Vec<([u8; 32], Vec<u8>)> = list(h, SPACED);
-    if held.is_empty() && out.iter().filter(|x| matches!(x, Io::Update { .. })).count() < 2 {
-        // (The common run: one UPDATE or none, nothing held — as it is, its time kept.)
-        for x in &out {
-            if let Io::Update { id, .. } = x {
-                LAST.with(|l| l.borrow_mut().insert(*id, if now > 0 { now } else { run }));
-            }
-        }
+    // (An UPDATE of a contract whose earlier UPDATE the run's limit holds (`metered`): never past — it waits behind it.)
+    let metering: Vec<[u8; 32]> = list::<H, Queued>(h, QUEUED).into_iter().filter_map(|q| if let Q::Update(id, _) = q.op { Some(id) } else { None }).collect();
+    if held.is_empty() && out.iter().filter(|x| matches!(x, Io::Update { .. })).count() < 2 && !out.iter().any(|x| matches!(x, Io::Update { id, .. } if metering.contains(id))) {
+        // (The common run: one UPDATE or none, nothing held — as it is. Its time is kept as it GOES: `metered`.)
+        let _ = (now, run);
         return out;
     }
     let n = held.len();
     let mut sent: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
-    let past = |id: &[u8; 32]| LAST.with(|l| l.borrow().get(id).is_none_or(|t| if now > 0 { craftworks_data::update_wait(Some(*t), now).is_none() } else { *t < run }));
+    let past = |id: &[u8; 32]| !metering.contains(id) && gap_past(id, now, run);
     let mut kept = Vec::with_capacity(out.len() + 1);
     // (HELD ones first, in order: one a contract, the gap past.)
     let mut rest = Vec::new();
@@ -442,9 +443,6 @@ fn spaced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
             sent.insert(id);
             kept.push(Io::Update { id, delta });
         }
-    }
-    for id in &sent {
-        LAST.with(|l| l.borrow_mut().insert(*id, if now > 0 { now } else { run }));
     }
     if rest.len() != n || !rest.is_empty() {
         put_list(h, SPACED, &rest);
@@ -481,6 +479,171 @@ pub fn run_out<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
 pub fn spaced_held<H: Host>(h: &H) -> usize {
     list::<H, ([u8; 32], Vec<u8>)>(h, SPACED).len()
 }
+/// Whether this node's last UPDATE of `id` is past the network's gap (with the run's clock; with none — the tests'
+/// scheduler — a later run is past it).
+fn gap_past(id: &[u8; 32], now: u64, run: u64) -> bool {
+    LAST.with(|l| l.borrow().get(id).is_none_or(|t| if now > 0 { craftworks_data::update_wait(Some(*t), now).is_none() } else { *t < run }))
+}
+
+/// A RUN SENDS AT MOST `MAX_OPS_PER_RUN` NETWORK OPERATIONS (v466 check, 12-08: fy's 6EqC delegate, its first wake-up
+/// after the page closed, sent ONE output of ~50 GETs — the reads that waited on the page (`page_gone`), the copies held
+/// from its word subscribed (`subscribe_later`), the versioned copies (`versioned::asks`); freenet refused 6 GETs and a
+/// SUBSCRIBE past its limit and answered them `state: None` — "not there" for what exists). freenet 0.2.146
+/// (`contract/delegate_park.rs:235` `MAX_NETWORK_CONTRACT_OPS_PER_PARK = 4`; `contract.rs` ~1939 GET, ~2408 SUBSCRIBE,
+/// ~2159 UPDATE's self-heal GET) admits 4 operations that reach the network per ITERATION of a delegate's round trip —
+/// one `inbound_app_message`: a fresh wasm instance (`runtime.rs` `prepare_delegate_call` → `RunningInstance::new`) that
+/// runs EVERY inbound message of the batch (`delegate/interface.rs:99`, e.g. 141 GET answers in one) — the rest REFUSED,
+/// never queued. What counts: a GET or a SUBSCRIBE of a contract the node's store lacks, an UPDATE of one it lacks (its
+/// self-heal GET); a PUT never (a local upsert). The delegate cannot see the store (a contract read before may have been
+/// evicted since), so EVERY GET counts 1, its SUBSCRIBE 1 more, every UPDATE 1, a PUT 0 — and the count is the
+/// INSTANCE's (a static: every message of the batch shares it). Past it, the rest is QUEUED IN ORDER (`door/queued`) and
+/// goes out in the following runs — every operation sent is answered, and each answer's run (`node::got`, `put`,
+/// `updated`, `subscribed`) takes the next ones, as a wake-up and a page's request do; NOTHING IS DROPPED. Priority: the
+/// rounds' own reads and writes first, then the low ones (`low`: versioned copies and standing waits, the subscriptions
+/// of copies held from a page's word), each in order. An UPDATE keeps the spacing rule: one of a contract a run, past the
+/// gap from the last one sent (`LAST` stamped when it actually goes).
+pub const MAX_OPS_PER_RUN: usize = 4;
+const QUEUED: &[u8] = b"door/queued";
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum Q {
+    Get([u8; 32], bool),
+    Update([u8; 32], Vec<u8>),
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Queued {
+    low: bool,
+    op: Q,
+}
+thread_local! {
+    /// This instance's operations sent (freenet's count is the iteration's: a fresh wasm instance each).
+    static INSTANCE_OPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The LOW reads of this run (`low`): versioned copies, standing waits, a page-held copy's subscription.
+    static LOW: std::cell::RefCell<std::collections::BTreeSet<[u8; 32]>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (a6d986e's door): a run's whole output sent as it is, however many operations.
+    pub(crate) static NO_METER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// What one operation costs against freenet's limit.
+pub fn ops_of(x: &Io) -> usize {
+    match x {
+        Io::Get { subscribe, .. } => 1 + usize::from(*subscribe),
+        Io::Update { .. } => 1,
+        Io::Put { .. } => 0,
+    }
+}
+/// These reads are LOW (copies, standing waits, a held copy's subscription): after the rounds' own, in the run's limit.
+pub fn low(ids: impl IntoIterator<Item = [u8; 32]>) {
+    LOW.with(|l| l.borrow_mut().extend(ids));
+}
+/// Operations queued by the limit, not sent yet.
+pub fn queued<H: Host>(h: &H) -> usize {
+    list::<H, Queued>(h, QUEUED).len()
+}
+/// THE RUN's OUTPUT UNDER THE LIMIT (`MAX_OPS_PER_RUN`): every entry's last step (`node::*`). What goes out now.
+pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
+    // (Natively — the tests' scheduler — each entry call is its own instance: one message a run.)
+    #[cfg(not(target_family = "wasm"))]
+    INSTANCE_OPS.with(|s| s.set(0));
+    let low = LOW.with(|l| std::mem::take(&mut *l.borrow_mut()));
+    #[cfg(test)]
+    if NO_METER.with(|f| f.get()) {
+        return out;
+    }
+    let queued: Vec<Queued> = list(h, QUEUED);
+    if queued.is_empty() && out.iter().map(ops_of).sum::<usize>() + INSTANCE_OPS.with(|s| s.get()) <= MAX_OPS_PER_RUN {
+        // (The common run: within the limit, nothing waiting — as it is; its UPDATEs stamped.)
+        let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
+        let run = RUN.with(|r| r.get());
+        for x in &out {
+            if let Io::Update { id, .. } = x {
+                LAST.with(|l| l.borrow_mut().insert(*id, if now > 0 { now } else { run }));
+            }
+        }
+        INSTANCE_OPS.with(|s| s.set(s.get() + out.iter().map(ops_of).sum::<usize>()));
+        return out;
+    }
+    let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let run = RUN.with(|r| r.get());
+    let n_queued = queued.len();
+    let (mut sent, mut high, mut lows) = (Vec::new(), Vec::new(), Vec::new());
+    for q in queued {
+        let x = match q.op {
+            Q::Get(id, subscribe) => Io::Get { id, subscribe },
+            Q::Update(id, delta) => Io::Update { id, delta },
+        };
+        if q.low { lows.push(x) } else { high.push(x) }
+    }
+    let mut fresh = 0;
+    for x in out {
+        match x {
+            Io::Put { .. } => sent.push(x),
+            Io::Get { id, .. } if low.contains(&id) => {
+                fresh += 1;
+                lows.push(x)
+            }
+            x => {
+                fresh += 1;
+                high.push(x)
+            }
+        }
+    }
+    let mut spent = INSTANCE_OPS.with(|s| s.get());
+    let mut updated: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
+    let mut held_updates: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
+    let mut keep: Vec<Queued> = Vec::new();
+    let mut full = false;
+    #[cfg(test)]
+    let spacing = !NO_SPACING.with(|f| f.get());
+    #[cfg(not(test))]
+    let spacing = true;
+    for (is_low, x) in high.into_iter().map(|x| (false, x)).chain(lows.into_iter().map(|x| (true, x))) {
+        let c = ops_of(&x);
+        let go = !full
+            && spent + c <= MAX_OPS_PER_RUN
+            && match &x {
+                // (One UPDATE of a contract a run, past the gap, never ahead of an earlier one held.)
+                Io::Update { id, .. } => !spacing || !updated.contains(id) && !held_updates.contains(id) && gap_past(id, now, run),
+                _ => true,
+            };
+        if go {
+            spent += c;
+            if let Io::Update { id, .. } = &x {
+                updated.insert(*id);
+                LAST.with(|l| l.borrow_mut().insert(*id, if now > 0 { now } else { run }));
+            }
+            sent.push(x);
+            continue;
+        }
+        // (IN ORDER: a read that does not fit stops the reads behind it; an UPDATE held by its spacing holds only its
+        // own contract's.)
+        match x {
+            Io::Get { id, subscribe } => {
+                full = true;
+                keep.push(Queued { low: is_low, op: Q::Get(id, subscribe) });
+            }
+            Io::Update { id, delta } => {
+                if spent + c > MAX_OPS_PER_RUN {
+                    full = true;
+                }
+                held_updates.insert(id);
+                keep.push(Queued { low: is_low, op: Q::Update(id, delta) });
+            }
+            Io::Put { .. } => unreachable!("a PUT passes"),
+        }
+    }
+    INSTANCE_OPS.with(|s| s.set(spent));
+    if keep.len() != n_queued || !keep.is_empty() {
+        put_list(h, QUEUED, &keep);
+    }
+    // (Said only when this run's own operations wait — a trace line is a store write.)
+    let waits = keep.len().saturating_sub(n_queued.min(keep.len()));
+    if fresh > 0 && waits > 0 && is_loud() {
+        identity::upkeep_trace(h, &[format!("door: {} network operation(s) this run, {} queued to the next runs (freenet answers past {MAX_OPS_PER_RUN} a run as not there)", spent, keep.len())]);
+    }
+    sent
+}
 
 fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u8; 32], Option<Vec<u8>>) -> Vec<Io>) -> Vec<Io> {
     let carried: Vec<([u8; 32], bool)> = list(h, CARRY);
@@ -489,7 +652,10 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     }
     // (VERSIONED COPIES — `versioned::asks`: the copies of the steps this call signed, and the copies wanted now — go out
     // with it.)
-    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(crate::versioned::asks(h)).chain(io).collect();
+    // (Their reads are LOW in the run's limit — `metered`: after the rounds' own.)
+    let copies = crate::versioned::asks(h);
+    low(copies.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
+    let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(copies).chain(io).collect();
     let mut out = Vec::new();
     for _ in 0..PUMPS {
         let (net, here) = issue(h, io);
@@ -630,6 +796,8 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
     // (This wake-up's spend so far — derived — and what this call adds to it.)
     let mut used = spent(h);
+    let mut subs: Vec<[u8; 32]> = list(h, SUBS);
+    let mut subs_full: Vec<[u8; 32]> = Vec::new();
     let page = page_open(h);
     let mut first = Vec::new();
     let mut later: Vec<[u8; 32]> = Vec::new();
@@ -706,11 +874,22 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             continue;
         }
         used += cost;
-        put_entry(h, &id, Some(Entry { s: S::Asked(w), follows: subscribe || e.is_some_and(|e| e.follows), subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), fixed: e.is_some_and(|e| e.fixed), mutable: e.is_some_and(|e| e.mutable) }));
+        // (THE DELEGATE's SUBSCRIPTIONS kept within `SUBS_MAX`: past it, read — not followed — and read again when
+        // asked, never held as content-addressed.)
+        let sub_now = subscribe && !e.is_some_and(|e| e.subscribed) && sub_room(&mut subs, &id);
+        let over = subscribe && !e.is_some_and(|e| e.subscribed) && !sub_now;
+        if over {
+            subs_full.push(id);
+        }
+        put_entry(h, &id, Some(Entry { s: S::Asked(w), follows: subscribe || e.is_some_and(|e| e.follows), subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), fixed: e.is_some_and(|e| e.fixed), mutable: e.is_some_and(|e| e.mutable) || over }));
         if !asked.contains(&id) {
             asked.push(id);
         }
-        out.push(Io::Get { id, subscribe: subscribe && !e.is_some_and(|e| e.subscribed) });
+        out.push(Io::Get { id, subscribe: sub_now });
+    }
+    put_list(h, SUBS, &subs);
+    if !subs_full.is_empty() && is_loud() {
+        identity::upkeep_trace(h, &[format!("door: {} read(s) not followed — this delegate holds {} subscriptions, freenet's limit {SUBS_LIMIT} (kept at {SUBS_MAX})", subs_full.len(), subs.len())]);
     }
     put_list(h, WANTED, &wanted);
     put_list(h, ASKED, &asked);
@@ -845,11 +1024,46 @@ pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
     }
 }
 
-/// A SUBSCRIPTION's answer: taken (a held copy is now current), or refused (asked again with the next read of it).
+/// A SUBSCRIPTION's answer: taken (a held copy is now current), or refused (asked again with the next read of it — its
+/// place among `SUBS_MAX` given back).
 pub fn subscribed<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
     if let Some(e) = entry(h, id) {
         put_entry(h, id, Some(Entry { subscribed: ok, ..e }));
     }
+    if !ok {
+        let mut subs: Vec<[u8; 32]> = list(h, SUBS);
+        let n = subs.len();
+        subs.retain(|x| x != id);
+        if subs.len() != n {
+            put_list(h, SUBS, &subs);
+        }
+    }
+}
+
+/// THE DELEGATE's SUBSCRIPTIONS (freenet 0.2.146 `wasm_runtime/delegate_subscriptions.rs:178`
+/// `MAX_CONTRACT_SUBSCRIPTIONS_PER_DELEGATE = 256`, durable per delegate key): past it freenet EVICTS the coldest one to
+/// admit a new one and never tells the delegate (v466 check, fy 16:34:21: "Delegate at its contract-subscription cap;
+/// evicted its coldest subscription") — a copy this door holds as current, then never notified again. freenet 0.2.146
+/// cannot unsubscribe (`UnsubscribeContractRequest` fails the run, #5600), so a subscription once taken is held for good:
+/// the door keeps the list of the ones it took (`door/subs`) and takes a new one only while it holds fewer than
+/// `SUBS_MAX` — past it, a contract that can change is READ, not followed (re-read on each ask, as a dormant member's).
+/// A refused subscription gives its place back (`subscribed`).
+pub const SUBS_LIMIT: usize = 256;
+pub const SUBS_MAX: usize = 240;
+const SUBS: &[u8] = b"door/subs";
+fn sub_room(subs: &mut Vec<[u8; 32]>, id: &[u8; 32]) -> bool {
+    if subs.contains(id) {
+        return true;
+    }
+    if subs.len() >= SUBS_MAX {
+        return false;
+    }
+    subs.push(*id);
+    true
+}
+/// The subscriptions this delegate took (at most `SUBS_MAX`).
+pub fn subscriptions<H: Host>(h: &H) -> usize {
+    list::<H, [u8; 32]>(h, SUBS).len()
 }
 
 /// A CHANGE pushed: its new state held (a contract the door follows) — the rounds that read it wake on it.

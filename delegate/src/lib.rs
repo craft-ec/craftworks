@@ -231,6 +231,7 @@ mod entry {
     // THROUGH THE DOOR (`node::pump` — the cost gate drives the same): what goes out, as the node's messages.
     fn pump(c: &mut Ctx, io: Vec<crate::upkeep::Io>) -> Vec<OutboundDelegateMsg> {
         let net = crate::node::pump(c, io);
+        let net = crate::door::metered(c, net);
         send(c, net)
     }
 
@@ -375,9 +376,9 @@ mod entry {
                 InboundDelegateMsg::SubscribeContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *r.contract_id;
-                    crate::door::subscribed(&mut c, &id, r.result.is_ok());
+                    let out = crate::node::subscribed(&mut c, id, r.result.is_ok());
                     traced(&mut c, format!("SUBSCRIBED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), match &r.result { Ok(()) => "ok".to_string(), Err(e) => format!("REFUSED {e}") }), &[]);
-                    Ok(Vec::new())
+                    Ok(send(&c, out))
                 }
                 InboundDelegateMsg::ContractNotification(n) => {
                     let mut c = Ctx(ctx);

@@ -131,6 +131,9 @@ struct Gate {
     /// `contract.rs` parks both on a local miss, at most `MAX_NETWORK_CONTRACT_OPS_PER_PARK`, 4, the rest refused):
     /// `(what started it, page_on, ops)` — one entry per node call that sent any.
     run_ops: Vec<(&'static str, bool, usize)>,
+    /// Each RUN's network operations as freenet 0.2.146 counts them against its limit of 4 a run (a GET 1, its SUBSCRIBE
+    /// 1 more, an UPDATE 1 — its self-heal GET when the store lacks it; a PUT 0): `(what started it, ops)`.
+    run_all: Vec<(&'static str, usize)>,
 }
 thread_local! {
     /// Every write the node sent in a cost gate (how many, their bytes) on this thread.
@@ -241,7 +244,7 @@ impl Gate {
         identity::upkeep_stir(&mut h, &[7; 32]);
         identity::upkeep_set_clock(&mut h, NOW / 1000);
         let seen = net.st.clone();
-        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new() }
+        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new() }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -251,6 +254,12 @@ impl Gate {
         if n > 0 {
             self.run_ops.push((self.origin, self.page_on, n));
         }
+        let all: usize = out.iter().map(|x| match x {
+            Io::Get { subscribe, .. } => 1 + usize::from(*subscribe),
+            Io::Update { .. } => 1,
+            Io::Put { .. } => 0,
+        }).sum();
+        self.run_all.push((self.origin, all));
     }
     fn drive(&mut self, mut out: Vec<Io>) {
         self.ran(&out);
@@ -303,7 +312,8 @@ impl Gate {
             let (_, out) = if self.inbox_on_notify && identity::upkeep_inbox(&self.h) == Some(id) {
                 crate::door::notified(&mut self.h, &id, &st);
                 let io = node::answered(&mut self.h, id, Some(st.clone()));
-                ((), node::pump(&mut self.h, io))
+                let out = node::pump(&mut self.h, io);
+                ((), crate::door::metered(&mut self.h, out))
             } else {
                 ((), node::notified(&mut self.h, id, &st).1)
             };
@@ -1079,4 +1089,87 @@ fn cost_gate_owner_shape_with_its_page_asking_decisions_nothing_parks() {
     let (g, _) = owner_shape_mandate_every(16, 12, 4);
     let control: usize = g.run_ops.iter().filter(|r| r.1).map(|r| r.2).sum();
     assert_eq!(control, 0, "control: the shape without Decides");
+}
+
+/// NO RUN SENDS MORE THAN freenet's FOUR NETWORK OPERATIONS (v466 check, 12-08: fy's delegate 6EqC, at its first wake-up
+/// after the page closed (w371), sent ONE output of ~50 GETs — the reads that waited on the page (`door::page_gone`), the
+/// copies held from its word subscribed (`subscribe_later`), the versioned copies (`versioned::asks`) — and freenet
+/// 0.2.146 refused 6 GETs and a SUBSCRIBE past `MAX_NETWORK_CONTRACT_OPS_PER_PARK` (4 a run), answering "not there" for
+/// what exists). Here: 2 accounts, 6 spaces each; a login's page open — its first reads said, its copies held from its
+/// word — then gone; wake-ups to rest. Every node call's output counted as freenet counts it (`run_all`): at most 4. And
+/// NOTHING DROPPED: nothing left queued, every round ran, every NOT THERE a listed absent table.
+/// NEGATIVE CONTROL (`door::NO_METER`, a6d986e's door): the same shape sends a run past 4.
+#[test]
+fn cost_gate_no_run_sends_more_than_freenets_four_network_operations() {
+    fn shape() -> Gate {
+        let mut g = Gate::with(2, 6);
+        let members: Vec<[u8; 32]> = g.accts.iter().map(|a| a.member).collect();
+        for m in &members {
+            identity::upkeep_set_tick(&mut g.h, m);
+        }
+        crate::door::page_here(&mut g.h);
+        g.page_on = true;
+        g.wake();
+        g.page_tick();
+        g.page_tick();
+        g.page_on = false;
+        while crate::door::page_open(&g.h.m) {
+            g.wake();
+        }
+        for _ in 0..6 {
+            g.wake();
+        }
+        g
+    }
+    let g = shape();
+    let most = g.run_all.iter().max_by_key(|r| r.1).copied().unwrap_or(("none", 0));
+    let over: Vec<&(&str, usize)> = g.run_all.iter().filter(|r| r.1 > 4).collect();
+    eprintln!("NETWORK OPERATIONS A RUN: {} run(s), the most {} (from {}), {} run(s) past 4", g.run_all.len(), most.1, most.0, over.len());
+    assert!(over.is_empty(), "{} run(s) sent more than freenet's 4 network operations — the most {} (from {})", over.len(), most.1, most.0);
+    let a: Vec<String> = g.accts.iter().flat_map(|a| a.spaces.iter().filter(|s| upkeep::inputs_of(&g.h.m, &a.member, &s.id).is_empty()).map(|s| hex(&s.id[..4]))).collect();
+    assert!(a.is_empty(), "every space's round ran: {a:?}");
+    assert!(g.unlisted().is_empty(), "every NOT THERE was a listed absent table (none refused): {:?}", g.unlisted());
+    assert_eq!(crate::door::queued(&g.h.m), 0, "nothing left queued");
+    // NEGATIVE CONTROL: a6d986e's door — every run's output sent as it is.
+    crate::door::NO_METER.with(|f| f.set(true));
+    let g = shape();
+    crate::door::NO_METER.with(|f| f.set(false));
+    let most = g.run_all.iter().map(|r| r.1).max().unwrap_or(0);
+    eprintln!("NEGATIVE CONTROL (no limit): the most network operations in one run = {most}");
+    assert!(most > 4, "control: the shape sends a run past 4 without the limit ({most})");
+}
+
+/// THE DELEGATE's SUBSCRIPTIONS STAY WITHIN freenet's 256 (`door::SUBS_MAX`): past it a contract that can change is
+/// READ, not followed — and read again when asked (its copy never answered as current: nothing notifies it).
+#[test]
+fn the_door_never_takes_more_subscriptions_than_freenet_holds() {
+    let mut h = Secrets::default();
+    let n = crate::door::SUBS_MAX + 20;
+    let mut subscribed = 0;
+    for i in 0..n {
+        let mut id = [0u8; 32];
+        id[..4].copy_from_slice(&(i as u32).to_le_bytes());
+        id[31] = 0x5B;
+        let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+        if out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })) {
+            subscribed += 1;
+        }
+        assert!(crate::door::got(&mut h, &id, Some(b"state")));
+        crate::door::take_answered(&mut h);
+        crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
+    }
+    eprintln!("SUBSCRIPTIONS: {subscribed} taken for {n} contracts that can change (freenet's limit {})", crate::door::SUBS_LIMIT);
+    assert_eq!(subscribed, crate::door::SUBS_MAX, "at most SUBS_MAX subscriptions");
+    assert_eq!(crate::door::subscriptions(&h), crate::door::SUBS_MAX);
+    // (One past the limit, asked again: read again — not answered from a copy nothing notifies.)
+    let mut id = [0u8; 32];
+    id[..4].copy_from_slice(&((n - 1) as u32).to_le_bytes());
+    id[31] = 0x5B;
+    let (out, here) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+    assert_eq!((out, here.len()), (vec![Io::Get { id, subscribe: false }], 0), "read again, not followed");
+    // (A subscribed one asked again: answered from its copy.)
+    let mut id0 = [0u8; 32];
+    id0[31] = 0x5B;
+    let (out, here) = crate::door::issue(&mut h, vec![Io::Get { id: id0, subscribe: true }]);
+    assert!(out.is_empty() && here.len() == 1, "followed: answered from its copy");
 }
