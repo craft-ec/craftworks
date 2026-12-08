@@ -16,7 +16,16 @@ CHROME=${CHROME:-$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-
 SITE=${SITE:-EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ}
 # (The live site WITH its entries — `previous-site.sh`: what is up is judged by its pieces' addresses, 10-31.)
 pub() { bash "$here/../previous-site.sh" "http://127.0.0.1:17691/v1/contract/web/$SITE" "$OUT/live" > /dev/null 2>&1 || { mkdir -p "$OUT/live"; echo '{}' > "$OUT/live/manifest.json"; }; (cd "$1" && PUBLISHED_MANIFEST="$OUT/live/manifest.json" CRAFTWORKS_TOKEN=off lockf -t 600 /tmp/craftworks-realnet.lock "$1/target/debug/publish-craftworks" "$WS" "$1" > "$2" 2>&1); local rc=$?; echo "publish $(basename "$1"): $rc $(grep -E '^site craftworks' "$2")"; [ "$rc" = 0 ] || { echo "GATE: publishing $(basename "$1") failed: $(tail -1 "$2")"; exit 1; }; }
-fails() { for d in "$FX_LOG" "$FY_LOG"; do f=$(ls -t "$d"/freenet.*.log | grep -v error | head -1); echo "$(basename "$(dirname "$d")") failed=$(grep -c 'Delegate operation failed' "$f") park=$(grep -c PARK_WORK_BUDGET "$f") cap=$(grep -c MAX_NETWORK_CONTRACT_OPS_PER_PARK "$f")"; done; }
+# THE GATE's OWN COUNTERS (v466 check, 12-08: the newest hour file was counted WHOLE — fx cap=4 and fy cap=6 from two
+# extras runs before the gate began, fy cap=13 in all, where the gate's own window held 7): only the lines logged SINCE
+# THE GATE BEGAN (`GATE_START`, UTC, against each line's own timestamp), from every log file written since it began (an
+# hour turning over mid-gate starts a new file); `cap` only for the CANDIDATE's identity delegate (`CAND_DELEGATE`, its key;
+# computed from NEW's identity.wasm when not given).
+[ -n "${GATE_MARK:-}" ] || { GATE_MARK=$OUT/.gate-start; touch "$GATE_MARK"; }; GATE_START=${GATE_START:-$(date -u +%Y-%m-%dT%H:%M:%S)}
+CAND_DELEGATE=${CAND_DELEGATE:-$(cargo run -q --release --manifest-path "$here/../node-io/Cargo.toml" --example delegate_key -- "$NEW/packages/build/identity.wasm" 2>/dev/null | cut -d: -f1)}
+[ -n "$CAND_DELEGATE" ] || { echo "GATE: the candidate's delegate key could not be computed"; exit 1; }
+since() { find "$1" -maxdepth 1 -name 'freenet.*.log' ! -name '*error*' -newer "$GATE_MARK" | sort | xargs cat 2>/dev/null; }
+fails() { for d in "$FX_LOG" "$FY_LOG"; do echo "$(basename "$(dirname "$d")") $(since "$d" | awk -v s="$GATE_START" -v k="$CAND_DELEGATE" '$1 >= s { if (/Delegate operation failed/) f++; if (/PARK_WORK_BUDGET/) p++; if (/MAX_NETWORK_CONTRACT_OPS_PER_PARK/ && index($0, k)) c++ } END { printf "failed=%d park=%d cap=%d", f, p, c }')"; done; }
 # THE RUN's ID (its PINs: <F>a1, <F>a2): never one an earlier run took — the date and the second, not the clock's HH:MM
 # (11-27, gate107-1: `u2300a1` was taken on fx's v459 build by a run two days before at 23:00, A's registration came
 # back "PIN taken", the old phase failed, and the new phase unlocked the run before's accounts).
