@@ -201,7 +201,7 @@ export async function start(ctx) {
   };
   const solved = (sp, prefix) => problems.get(spaceKey(sp))?.forEach((_, w, m) => w.startsWith(prefix) && m.delete(w));
   async function epochKeys(idHex, epochs, app) {
-    const spaceId = live.get(idHex)?.spaceId ?? null;
+    const spaceId = spaceOfTail.get(idHex) ?? null;
     for (const e of epochs) {
       const k = await access.keyAt(app, e, { catalog: app === CATALOG, space: spaceId });
       core.tail_epoch_key(bytes(idHex), e, k.key ? bytes(k.key) : new Uint8Array(0), false);
@@ -231,11 +231,13 @@ export async function start(ctx) {
   // pass in flight, which asked some tables before the keys came (11-25, k94 on fz: an account's tree made mid-pass;
   // the tables the pass had already asked kept "no generation to write with" and every write to them was refused).
   let resealAgain = false;
-  // `only`: one table's (a write checks the table it writes — 10-22, measured: a chat send waited ~20 s while every
-  // table open on the page asked the identity for its newest key, one after another; the walk over all of them is
-  // the keys' event's, below).
-  const sealNewest = (only = null) => {
-    if (only) return sealTables([[only, live.get(only)]]);
+  // A WRITE SEALS ITS OWN TABLE (`sealOwn`: the table object it writes — 10-22, measured: a chat send waited ~20 s
+  // while every table open on the page asked the identity for its newest key, one after another; the walk over all of
+  // them is the keys' event's, below). Never a lookup by its id: the table open under that id may be ANOTHER object
+  // (12-08, k94-keys-late #3 on c2d4b87: `spaces` left behind by a reopen while its write held it; the write sealed the
+  // new one, its own stayed "no generation to write with" for good).
+  const sealOwn = (idHex, t) => sealTables([[idHex, t]]);
+  const sealNewest = () => {
     if (resealing) return (resealAgain = true), resealing;
     resealing = sealTables(live).finally(() => ((resealing = null), resealAgain && ((resealAgain = false), sealNewest())));
     return resealing;
@@ -316,7 +318,9 @@ export async function start(ctx) {
   const waiting = new Set(); // id hex of tails read unreadable
   const mergedNow = new Map(); // at → the merged table, once open
   let reopenedAt = 0;
+  let reopenPasses = 0; // passes begun (an open that ends keyless after one began during it asks again: `tailAt`)
   async function reopenAfterKeys() {
+    reopenPasses += 1;
     // UNREADABLE ones: read again IN PLACE — a table that opens now changes, and whoever reads it draws again. A space
     // table first takes its space's alternates as they are NOW (another branch's keys a member handed over the bridge).
     for (const idHex of [...waiting]) {
@@ -329,17 +333,18 @@ export async function start(ctx) {
     // Opened with NO KEY: left behind only when its key is held NOW (its key is set when it opens) — one still without
     // a key stays as it is (never a loop of reopening what cannot open).
     const out = [];
+    const how = []; // per table left behind: whether its open had ENDED (k94 on c2d4b87: one dropped mid-open, inferred)
     for (const [idHex, t] of [...live]) {
       if (!t.keyless?.()) continue;
       const k = await ctx.optional("storage: access.key", access.key(t.app, { space: t.spaceId }), () => ({}));
-      if (k.key) out.push(idHex);
+      if (k.key) (out.push(idHex), how.push(`${t.app}: its open ${t.opening?.() ? "still running" : "ended"}`));
     }
     if (!out.length) return 0;
     for (const idHex of out) (tails.delete(idHex), live.delete(idHex), waiting.delete(idHex), unkeyed.delete(idHex));
     for (const [k, p] of [...opening]) ctx.background("storage: p.then", p.then(t => out.includes(hexOf(t.id)) && opening.get(k) === p && opening.delete(k)));
     for (const [at, m] of [...mergedNow]) if (m.built.some(id => out.includes(id))) (tables.delete(at), mergedNow.delete(at));
     if (directoryTail && out.includes(hexOf(directoryTail.id))) (directoryOpen = null), (directoryTail = null);
-    ctx.log("tables reopened", { what: `${out.length} table(s) opened before their key was held: opened again with it` });
+    ctx.log("tables reopened", { what: `${out.length} table(s) opened before their key was held: opened again with it (${how.join("; ")})` });
     tellReopen(out.length);
     return out.length;
   }
@@ -356,6 +361,9 @@ export async function start(ctx) {
   addEventListener("craftworks:keys", reopenSoon);
   ctx.background("storage: ctx.require", ctx.require("lifecycle").then(l => l.on("account", (_, to) => to === "MEMBER" && reopenSoon())));
   const live = new Map(); // id hex -> tail, for what the node pushes
+  // A TAIL's SPACE, by its id — a fact of the id (its owner and label), kept for good: `epochKeys` asks a read's epoch
+  // keys in the right scope even while its table is left behind by a reopen (`live` then holds none, or another object).
+  const spaceOfTail = new Map(); // id hex -> space id bytes (or null: the account's)
   const ownKeys = new Set(); // this node's writer keys in the spaces opened (its own feeds)
   listen(said => {
     const t = (said.kind === "tail" || said.kind === "tail-need" || said.kind === "tail-keys") && live.get(said.id);
@@ -689,9 +697,18 @@ export async function start(ctx) {
     })();
     tails.set(idHex, ready);
     live.set(idHex, t);
+    spaceOfTail.set(idHex, spaceId ?? null);
     // R4: a failed open is never kept — the next asks again.
     ctx.optional("storage: ready", ready, () => tails.get(idHex) === ready && (tails.delete(idHex), live.delete(idHex)));
-    t.keyless = () => !open && !t.sealed;
+    // A TABLE STILL OPENING IS NEVER KEYLESS (never left behind by a reopen): `t.sealed` is set only once its key
+    // answers, so a pass during the open took it for keyless and dropped it while its caller held it (12-08, k94 #3 on
+    // c2d4b87, the page's own words: "spaces: its open still running"). One that ENDS keyless after a pass ran during
+    // its open (its key asked before the keys came) is asked again then — never kept keyless because the pass skipped it.
+    let openEnded = false;
+    const passesAtOpen = reopenPasses;
+    ctx.background("storage: open ended", ready.finally(() => (openEnded = true)).then(() => t.keyless() && reopenPasses !== passesAtOpen && reopenSoon()));
+    t.opening = () => !openEnded;
+    t.keyless = () => !open && openEnded && !t.sealed;
 
     const allowed = () => (catalogKey || spaceId ? Promise.resolve(true) : access.allowed(app));
     // EVERY WRITE IS A SAVE (FOUNDATION §3 `save`): OWED, then HELD or REFUSED with its fault's words — the lifecycle
@@ -855,14 +872,14 @@ export async function start(ctx) {
         // once per change — live k94 on cf22cd6: 79 asks, the node's mark and this page's refusal never named.)
         let saidUnmarked = null;
         const marked = async d => {
-          await sealNewest(idHex);
+          await sealOwn(idHex, t);
           if (t.sealing.epoch !== -1) return true;
           const s = `${app}: the node's mark ${d?.writing ?? "none"}; its key here: ${t.sealing.why ?? "not asked"}${live.get(idHex) === t ? "" : " (this write's table is not the one open: reopened)"}`;
           if (s !== saidUnmarked) ctx.log("table sealing", { what: (saidUnmarked = s) });
           return false;
         };
         const said = await auth.identity.writing(t.sealing.space ?? undefined, marked, WAIT.answer);
-        await sealNewest(idHex);
+        await sealOwn(idHex, t);
         if (t.sealing.epoch === -1) {
           const why = said?.why || "the node marked no generation to write with";
           throw new Fault("not-yet", `${app}: not saved, no generation to write with (${why})`, { message: `${app}: not saved — its keys are not ready to write with (${why}); try again in a moment`, d: { app } });
@@ -1816,7 +1833,7 @@ export async function start(ctx) {
         // A newer epoch just learned: the open tails move onto it before this is sealed — the ACCOUNT's tables too
         // (K8.5: a write right after a device was removed went out under the generation before, which the removed
         // device holds, and it read it — fx/fy 10-27; under MLS the account's writes waited on its group instead).
-        await ctx.background("storage: sealNewest", sealNewest(hexOf(me.id)));
+        await ctx.background("storage: sealNewest", sealOwn(hexOf(me.id), me));
         const out = await versioned(me, key, value, await currentId(key), user);
         // THE WRITE ENDS PLACED: merged in from this writer's own feed NOW — never left to a change its feed tells (one
         // told while a merge failed was taken as told already, and the table kept its rows: 11-26, k88 on v459, a kicked
