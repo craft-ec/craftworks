@@ -3,9 +3,14 @@
 # a channel, a row, a DM); the CANDIDATE published over it; each account unlocks with its PIN and every read and write
 # is checked, with the login's `build` moves (RETIRED: yes) and fx/fy's delegate failures.
 #   OLD=<live release tree> NEW=<candidate tree> FX_LOG=<fx log dir> FY_LOG=<fy log dir> tools/upgrade-gate/run.sh
+# THE THREE-HOP GATE (BIRTH=<an earlier release tree>, 12-09: on v465 a FRESH account's card is never written, so the
+# two-hop gate's old phase cannot make the accounts the live build's users have — theirs were made on earlier builds):
+# the accounts and the old-phase data made on BIRTH; OLD (= MID, the live build) published over it, both accounts log
+# in there and every old-phase read is checked (their space, the row, the DM) — the population that lives on the live
+# build; then NEW published and the new phase run as in the two-hop gate. BIRTH unset: the two-hop gate.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-OLD=${OLD:?the live release tree}; NEW=${NEW:?the candidate tree}; FX_LOG=${FX_LOG:?fx log dir}; FY_LOG=${FY_LOG:?fy log dir}
+BIRTH=${BIRTH:-}; OLD=${OLD:?the live release tree}; NEW=${NEW:?the candidate tree}; FX_LOG=${FX_LOG:?fx log dir}; FY_LOG=${FY_LOG:?fy log dir}
 OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-upgrade}; mkdir -p "$OUT"; export OUT
 WS='ws://127.0.0.1:17691/v1/contract/command?encodingProtocol=native'
 CHROME=${CHROME:-$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell | tail -1)}; export CHROME
@@ -32,18 +37,35 @@ fails() { for d in "$FX_LOG" "$FY_LOG"; do echo "$(basename "$(dirname "$d")") $
 F=u$(date +%y%m%d%H%M%S); export UPGRADE_RUN=$F
 # THE STATE BETWEEN THE PHASES: this run's (under OUT), cleared first — never the one another run (or agent) left.
 export UPGRADE_STATE=$OUT/state.json; rm -f "$UPGRADE_STATE"
-pub "$OLD" "$OUT/pub-old.log"
+# THE BUILD THE ACCOUNTS ARE MADE ON: BIRTH in the three-hop gate, OLD in the two-hop one.
+FIRST=${BIRTH:-$OLD}; FIRSTN=$([ -n "$BIRTH" ] && echo birth || echo old); [ -n "$BIRTH" ] && echo "three-hop gate: BIRTH $(basename "$BIRTH") → MID $(basename "$OLD") → NEW $(basename "$NEW")"
+pub "$FIRST" "$OUT/pub-$FIRSTN.log"
 # THE VERSION JUST PUBLISHED (its manifest's siteV): what the phase's pages must run before anything is made there.
-site=$(grep -oE "OPEN: /v1/contract/web/[^/]+" "$OUT/pub-old.log" | head -1 | sed 's|.*/||')
+site=$(grep -oE "OPEN: /v1/contract/web/[^/]+" "$OUT/pub-$FIRSTN.log" | head -1 | sed 's|.*/||')
 vOf() { curl -sf -m 120 "http://127.0.0.1:17691/v1/contract/web/$site/manifest.json" | shasum -a 256 | cut -c1-12; }
-export WANT_V=$(vOf); echo "old version: $WANT_V"
+# A login retires the build before only when the identity build moved (the same build: nothing to retire, not waited for).
+retire() { cmp -s "$1/packages/build/identity.wasm" "$2/packages/build/identity.wasm" && echo 0 || echo 1; }
+export WANT_V=$(vOf); echo "$FIRSTN version: $WANT_V"
 UP_PHASE=old perl -e 'alarm 2400; exec @ARGV' node "$here/upgrade.mjs" "${F}a" > "$OUT/old.log" 2>&1
-grep -E "^[0-9:]+ ([0-3][cd]? |   dm|   A's|FAILED)" "$OUT/old.log" | cut -c1-300
+grep -E "^[0-9:]+ ([0-3][cdr]? |   dm|   A's|FAILED)" "$OUT/old.log" | cut -c1-300
 # THE OLD PHASE FAILED: nothing to upgrade — the new phase is not run (it would test another run's accounts).
 grep -q "FAILED" "$OUT/old.log" && { echo "GATE: the old phase failed: $(grep -m1 FAILED "$OUT/old.log" | cut -c1-200)"; exit 1; }
 [ -s "$UPGRADE_STATE" ] || { echo "GATE: the old phase wrote no state"; exit 1; }
 # B READS THE DM ON THE OLD BUILD (11-27): polled to a deadline by the phase — not readable there, the gate stops.
 grep -q "^[0-9:]* 3d OLD BUILD, B reads the DM: a direct message on the old build (readable" "$OUT/old.log" || { echo "GATE: B did not read the DM on the old build"; exit 1; }
+# THE MIDDLE HOP (three-hop gate): MID published over BIRTH as a release is (the identity builds the site before knows
+# taken), both accounts log in there and every old-phase read must answer — else the gate stops here, by name.
+if [ -n "$BIRTH" ]; then
+  bash "$here/../previous-site.sh" "http://127.0.0.1:17691/v1/contract/web/$site" "$OUT/previous-birth" > /dev/null || { echo "GATE: the BIRTH site could not be read"; exit 1; }
+  PREVIOUS_SITE="$OUT/previous-birth" pub "$OLD" "$OUT/pub-old.log"
+  export WANT_V=$(vOf); echo "mid version: $WANT_V"
+  UP_RETIRE=$(retire "$BIRTH" "$OLD") UP_PHASE=mid perl -e 'alarm 2400; exec @ARGV' node "$here/upgrade.mjs" "${F}m" > "$OUT/mid.log" 2>&1
+  grep -E "^[0-9:]+ (m[0-9][a-z]? |FAILED)" "$OUT/mid.log" | cut -c1-400
+  grep -q "FAILED" "$OUT/mid.log" && { echo "GATE: the mid phase failed: $(grep -m1 FAILED "$OUT/mid.log" | cut -c1-300)"; exit 1; }
+  grep -q "^[0-9:]* m5d MID BUILD, B reads the DM: a direct message on the old build (readable" "$OUT/mid.log" || { echo "GATE: B did not read the DM on the MID build"; exit 1; }
+  grep -q '"aBefore":"written on the old build","bBefore":"written on the old build"' "$OUT/mid.log" || { echo "GATE: a read failed on the MID build"; exit 1; }
+  echo "after the mid phase: $(fails | tr '\n' ' ')"
+fi
 # The candidate takes every identity build the site before it knows, as a release does (PREVIOUS_SITE; 10-20: v409's
 # build missing from a copied history, and every v409 member's PIN read as wrong).
 bash "$here/../previous-site.sh" "http://127.0.0.1:17691/v1/contract/web/$site" "$OUT/previous" > /dev/null || { echo "GATE: the site before could not be read"; exit 1; }
@@ -51,7 +73,7 @@ PREVIOUS_SITE="$OUT/previous" pub "$NEW" "$OUT/pub-new.log"
 export WANT_V=$(vOf); echo "new version: $WANT_V"
 grep -E "^identity: every build" "$OUT/pub-new.log"
 echo "before the new phase: $(fails | tr '\n' ' ')"
-UP_PHASE=new perl -e 'alarm 2400; exec @ARGV' node "$here/upgrade.mjs" "${F}b" > "$OUT/new.log" 2>&1
+UP_RETIRE=$(retire "$OLD" "$NEW") UP_PHASE=new perl -e 'alarm 2400; exec @ARGV' node "$here/upgrade.mjs" "${F}b" > "$OUT/new.log" 2>&1
 grep -E "^[0-9:]+ ([4-9]d? |   [AB] rec|FAILED|RESULT)" -A12 "$OUT/new.log" | grep -vE "^\s+\[|journal" | cut -c1-400 | head -80
 echo "after the new phase: $(fails | tr '\n' ' ')"
 grep -q "FAILED" "$OUT/new.log" && exit 1

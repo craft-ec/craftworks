@@ -54,19 +54,43 @@ async function register(u, pin, handle) {
     await u.p.waitForTimeout(25000);
   }
   const dlg = u.f.locator(".auth-dialog");
-  await dlg.locator("[data-tab=register]").click();
-  await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
-  await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
-  await dlg.locator('[data-panel=register] button:has-text("Next")').click();
-  await u.p.waitForTimeout(5000);
-  await dlg.locator("input[name=kept]").check();
-  await dlg.locator('button:has-text("Create my account")').click();
-  // Logged in (the account known), not a fixed wait: registration waits on the identity build up to 180 s.
-  for (let i = 0; i < 48; i++) {
+  // THE PAGE MAY RELOAD UNDER THE REGISTRATION (12-09, gate 3 with OLD=v459: the identity build registered, register-wasm
+  // loaded, the page reloaded — the dialog filled before it was gone, nothing submitted, and the harness waited out its
+  // 300 s for an account that was never asked for). A mark in the app frame's window before each submission: the mark
+  // gone and no account = the page reloaded and the submission was lost — submitted again, at most REG_RESUBMITS times,
+  // each named. A registration that never completes still fails, by name.
+  const REG_RESUBMITS = 2;
+  const hasAccount = () => u.ev(async () => typeof app?.require === "function" && !!(await (await app.require("space")).account())).catch(() => false);
+  const submit = async () => {
+    await u.ev(() => (window.__upRegistering = true)).catch(() => null);
+    await dlg.locator("[data-tab=register]").click();
+    await dlg.locator("[data-panel=register] input[name=pin]").fill(pin);
+    await dlg.locator("[data-panel=register] input[name=again]").fill(pin);
+    await dlg.locator('[data-panel=register] button:has-text("Next")').click();
     await u.p.waitForTimeout(5000);
-    if (/PIN is taken/.test((await dlg.innerText().catch(() => "")) ?? "")) throw new Error(`${handle}'s PIN ${pin} is taken on ${u.port}: not registered`);
-    if (await u.ev(async () => !!(await (await app.require("space")).account())).catch(() => false)) break;
+    await dlg.locator("input[name=kept]").check();
+    await dlg.locator('button:has-text("Create my account")').click();
+  };
+  await submit();
+  // Logged in (the account known), not a fixed wait: registration waits on the identity build up to 180 s.
+  let resubmits = 0, registered = false;
+  for (let i = 0; i < 48 && !registered; i++) {
+    await u.p.waitForTimeout(5000);
+    if (/PIN is taken/.test((await dlg.innerText().catch(() => "")) ?? "")) throw new Error(`${handle}'s PIN ${pin} is taken on ${u.port}: not registered${resubmits ? ` (after ${resubmits} resubmit(s): an earlier submission registered it before the reload)` : ""}`);
+    if (await hasAccount()) { registered = true; break; }
+    // (false = this frame's window has no mark: a new page; null = no frame to ask yet — undecided, asked again.)
+    if ((await u.ev(() => window.__upRegistering === true).catch(() => null)) !== false) continue;
+    // RELOADED: a login's own reload carries an account once its app is up — waited for (60 s) before resubmitting.
+    let up = false;
+    for (let end = Date.now() + 60000; Date.now() < end && !up; ) { await u.p.waitForTimeout(3000); up = await hasAccount(); }
+    if (up) { say(`0r ${handle}: the page reloaded after registering on ${u.port} — logged in`); registered = true; break; }
+    if (resubmits >= REG_RESUBMITS) throw new Error(`${handle}: registration lost to a page reload ${resubmits + 1} time(s) on ${u.port} (${REG_RESUBMITS} resubmit(s) made): not registered`);
+    resubmits++;
+    say(`0r ${handle}: the page reloaded during registration on ${u.port} (identity build registered → reload), no account — resubmitting (${resubmits} of ${REG_RESUBMITS})`);
+    await submit();
+    i = 0;
   }
+  if (!registered) throw new Error(`${handle}: registration on ${u.port} never completed (no account 240 s after the last submission; ${resubmits} resubmit(s))`);
   await u.p.waitForTimeout(10000);
   // THE PAGE MAY RELOAD after its login (11-28, gate 1: the card publish lost its page to a navigation, and the id read
   // then ran in the new frame before its app was there — "app.require is not a function"). Each step waits for the
@@ -80,7 +104,8 @@ async function register(u, pin, handle) {
     }
   };
   await known();
-  await u.ev(async () => (await app.require("directory")).publish()).catch(e => say(handle, "card publish:", e.message));
+  // (Bounded: a publish that never answers must not eat the registration's budget — the card is waited for by name below.)
+  await sub(`${handle}'s card publish`, u.ev(async () => (await app.require("directory")).publish()), 60000).catch(e => say(handle, "card publish:", e.message));
   return known();
 }
 const epochOf = (u, id) => u.ev(async id => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return sp ? (await (await app.require("keys")).group(sp).ready())?.epoch ?? null : null; }, id);
@@ -143,6 +168,54 @@ const readable = async (u, id, table, key, want, since, from) => {
   return v ? `${v} (readable ${s} s after ${from})` : `NOT READABLE within ${DM_WITHIN / 1000} s (${s} s; last read: ${String(last).slice(0, 120)})`;
 };
 const mine = u => u.ev(async () => (await (await app.require("space")).mine()).map(s => `${s.kind}:${s.id.slice(0, 8)}`)).catch(e => "ERR " + e.message);
+// BOTH ACCOUNTS LOG IN with their PINs on the build just published (`label`), and each login's retirement of the build
+// before is watched (`retireMs`; 0 = the same identity build, nothing to retire). Only the moves SINCE THIS LOGIN count:
+// the journal is the account's, and in the three-hop gate it already holds the MID login's retirement of BIRTH's build.
+async function loginBoth(st, label, tag, retireMs = 300000) {
+  const loginAt = {};
+  // (LOGIN IS THE NODE'S: whoever is logged in there from an earlier run logs out first — else the unlock below
+  // tests that account, not this one.)
+  for (const [n, u, pin, did] of [["A", KA, st.pins.a, st.aDid], ["B", KB, st.pins.b, st.bDid]]) {
+    // (LOGGED IN decided by auth, once it has started — 10-31, k86-mls: the button looked for before auth started missed a
+    // session an earlier run left in a build registered again.)
+    if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
+      await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
+      await u.p.waitForTimeout(10000);
+      await u.p.goto("about:blank");
+      await u.p.goto(site(u.port) + "#/settings");
+      await u.p.waitForTimeout(25000);
+    }
+    loginAt[n] = Date.now();
+    const r = await sub(`${n} unlocks`, u.ev(async ([pin, did]) => (await app.require("auth")).unlock(pin, did).then(x => JSON.stringify(x).slice(0, 200), e => "ERR " + e.message), [pin, did]), 300000).catch(e => e.message);
+    // (A session opened: the page loaded again, as a login does.)
+    await u.p.goto("about:blank");
+    await u.p.goto(site(u.port) + "#/settings");
+    await u.p.waitForTimeout(40000);
+    const who = await u.ev(async () => (await (await app.require("space")).account())?.id ?? null).catch(e => "ERR " + e.message);
+    // THE ACCOUNT's KEYS after the login, traced (a run of 7 on 10-19 lost the account's own epoch 0 — "another
+    // branch's" — after a relogin; this is what tells why if it happens again).
+    const trace = await u.ev(() => new Promise(r => { const o = []; app.on(e => /lifecycle (account|session)|account keys|account's|recover|keys:|epoch 0|sealed|fork|branch/i.test(`${e.step} ${e.what ?? ""}`) && o.push(`${e.t ?? ""} ${e.step}: ${String(e.what ?? "").slice(0, 200)}`)); setTimeout(() => r(o.slice(-25)), 50); })).catch(e => ["ERR " + e.message]);
+    say(`${tag}t ${n} account trace:\n     ` + trace.join("\n     "));
+    say(`${tag} ${n} unlocks on the ${label} build: ${r}; account ${who === did ? "is " + n + "'s" : "WRONG: " + who}`);
+    if (who !== did) throw new Error(`${n}'s unlock did not open ${n}'s account`);
+  }
+  // THE RECOVERY (after a login): watched until the login RETIRED the old build (its keys gathered on the way), its log
+  // printed. (Was "holds epoch 0 again": a space has had no MLS epochs since K8.6 — its epochs are the tree's
+  // generations — so it waited 300 s per account on every run, gate86 included, for what is never built.)
+  // The login's work on the earlier builds: its LIFECYCLE moves (`build`: retired / silent / stopped / keys / epochs),
+  // the not-here ones counted — and the member move from the trace.
+  const logOf = async (u, since) => {
+    const moves = await u.ev(async since => (await (await app.require("lifecycle")).journal()).filter(e => e.m === "build" && e.at >= since), since).catch(e => [{ event: "ERR " + e.message }]);
+    const notHere = moves.filter(e => e.event === "not-here").length;
+    const lines = moves.filter(e => e.event !== "not-here").map(e => `build ${String(e.key).slice(0, 10)} ${e.event} ${e.from}>${e.to} ${JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => !["m", "key", "from", "to", "event", "at", "v"].includes(k))))}`);
+    const moved = await u.ev(() => new Promise(r => { const o = []; app.on(e => /member moved/i.test(`${e.step}`) && o.push(`${e.step}: ${String(e.what ?? "").slice(0, 220)}`)); setTimeout(() => r(o.slice(-4)), 50); })).catch(e => ["ERR " + e.message]);
+    return [...moved, ...lines, `(${notHere} build(s) not on this node)`, moves.some(e => e.event === "retired") ? "RETIRED: yes" : "RETIRED: NONE"];
+  };
+  for (const [n, u] of [["A", KA], ["B", KB]]) {
+    const got = !retireMs ? "(the same identity build: nothing to retire)" : await until(`${n}'s login retired the old build`, async () => (await u.ev(async since => (await (await app.require("lifecycle")).journal()).filter(e => e.m === "build" && e.event === "retired" && e.at >= since).map(e => String(e.key).slice(0, 10)), loginAt[n]).catch(() => [])).join(",") || null, retireMs, 5000).catch(e => e.message);
+    say(`${tag}b ${n} recovery: ${JSON.stringify(got).slice(0, 200)}\n     ` + (await logOf(u, loginAt[n])).join("\n     "));
+  }
+}
 try {
   if (upPhase === "old") {
     clearState(STATE);
@@ -182,52 +255,32 @@ try {
     // entered the DM's tree by itself, asked for no history, and first failed to read the DM 6 min later, after it).
     say("3d OLD BUILD, B reads the DM:", await readable(KB, dm, "up", DM_KEY, DM_WANT, dmAt, "A wrote it"));
     writeState(STATE, RUN, { sid, dm, aDid, bDid, pins: PIN, before });
+  } else if (upPhase === "mid") {
+    // THE THREE-HOP GATE's MIDDLE (BIRTH → MID → NEW): the accounts made on BIRTH log in on MID — the population that
+    // lives on the live build — and every old-phase read is checked there: their space, the row, the DM.
+    const st = readState(STATE, RUN);
+    Object.assign(PIN, st.pins);
+    KA = await open(17691, "#/settings");
+    KB = await open(17692, "#/settings");
+    await loginBoth(st, "MID", "m4", process.env.UP_RETIRE === "0" ? 0 : 300000);
+    const t0 = Date.now();
+    const has = async (u, id) => { const m = await mine(u); return Array.isArray(m) && m.some(x => x.endsWith(`:${id.slice(0, 8)}`)); };
+    const holds = async (u, who) => until(`${who} holds the space on MID`, () => has(u, st.sid), CROSS_DEVICE_MS, 10000).catch(e => e.message);
+    const reads = async (u, who) => { let last = null; return until(`${who} reads 'before' on MID`, async () => ((last = await row(u, st.sid, "up", "before")), last === "written on the old build" ? last : null), CROSS_DEVICE_MS, 10000).catch(e => `${e.message} (last read: ${String(last).slice(0, 160)})`); };
+    const spaces = { a: await holds(KA, "A"), b: await holds(KB, "B") };
+    const mid = { spaces, aBefore: await reads(KA, "A"), bBefore: await reads(KB, "B"), aSpaces: await mine(KA), bSpaces: await mine(KB), aChannels: await channels(KA, st.sid), bChannels: await channels(KB, st.sid), aDm: await row(KA, st.dm, "up", DM_KEY), aDeep: await deep(KA, st.sid), bDeep: await deep(KB, st.sid) };
+    say("m5 MID BUILD reads:", JSON.stringify(mid));
+    const dmRead = await readable(KB, st.dm, "up", DM_KEY, DM_WANT, t0, "the mid phase's checks began");
+    say("m5d MID BUILD, B reads the DM:", dmRead);
+    const bad = [spaces.a !== true && `A's space: ${spaces.a}`, spaces.b !== true && `B's space: ${spaces.b}`, mid.aBefore !== "written on the old build" && `A's row: ${mid.aBefore}`, mid.bBefore !== "written on the old build" && `B's row: ${mid.bBefore}`, !dmRead.startsWith(DM_WANT + " (readable") && `B's DM: ${dmRead}`].filter(Boolean);
+    if (bad.length) throw new Error(`MID build: an old-phase read failed — ${bad.join("; ")}`);
+    K3.mid = "every old-phase read on MID";
   } else {
     const st = readState(STATE, RUN);
     Object.assign(PIN, st.pins);
     KA = await open(17691, "#/settings");
     KB = await open(17692, "#/settings");
-    // (LOGIN IS THE NODE'S: whoever is logged in there from an earlier run logs out first — else the unlock below
-    // tests that account, not this one.)
-    for (const [n, u, pin, did] of [["A", KA, st.pins.a, st.aDid], ["B", KB, st.pins.b, st.bDid]]) {
-      // (LOGGED IN decided by auth, once it has started — 10-31, k86-mls: the button looked for before auth started missed a
-  // session an earlier run left in a build registered again.)
-  if ((await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) || (await u.f.getByRole("button", { name: "Log out" }).count())) {
-        await u.f.getByRole("button", { name: "Log out" }).first().click({ force: true });
-        await u.p.waitForTimeout(10000);
-        await u.p.goto("about:blank");
-        await u.p.goto(site(u.port) + "#/settings");
-        await u.p.waitForTimeout(25000);
-      }
-      const r = await sub(`${n} unlocks`, u.ev(async ([pin, did]) => (await app.require("auth")).unlock(pin, did).then(x => JSON.stringify(x).slice(0, 200), e => "ERR " + e.message), [pin, did]), 300000).catch(e => e.message);
-      // (A session opened: the page loaded again, as a login does.)
-      await u.p.goto("about:blank");
-      await u.p.goto(site(u.port) + "#/settings");
-      await u.p.waitForTimeout(40000);
-      const who = await u.ev(async () => (await (await app.require("space")).account())?.id ?? null).catch(e => "ERR " + e.message);
-      // THE ACCOUNT's KEYS after the login, traced (a run of 7 on 10-19 lost the account's own epoch 0 — "another
-      // branch's" — after a relogin; this is what tells why if it happens again).
-      const trace = await u.ev(() => new Promise(r => { const o = []; app.on(e => /lifecycle (account|session)|account keys|account's|recover|keys:|epoch 0|sealed|fork|branch/i.test(`${e.step} ${e.what ?? ""}`) && o.push(`${e.t ?? ""} ${e.step}: ${String(e.what ?? "").slice(0, 200)}`)); setTimeout(() => r(o.slice(-25)), 50); })).catch(e => ["ERR " + e.message]);
-      say(`4t ${n} account trace:\n     ` + trace.join("\n     "));
-      say(`4 ${n} unlocks on the NEW build: ${r}; account ${who === did ? "is " + n + "'s" : "WRONG: " + who}`);
-      if (who !== did) throw new Error(`${n}'s unlock did not open ${n}'s account`);
-    }
-    // THE RECOVERY (after a login): watched until the login RETIRED the old build (its keys gathered on the way), its log
-    // printed. (Was "holds epoch 0 again": a space has had no MLS epochs since K8.6 — its epochs are the tree's
-    // generations — so it waited 300 s per account on every run, gate86 included, for what is never built.)
-    // The login's work on the earlier builds: its LIFECYCLE moves (`build`: retired / silent / stopped / keys / epochs),
-    // the not-here ones counted — and the member move from the trace.
-    const logOf = async u => {
-      const moves = await u.ev(async () => (await (await app.require("lifecycle")).journal()).filter(e => e.m === "build")).catch(e => [{ event: "ERR " + e.message }]);
-      const notHere = moves.filter(e => e.event === "not-here").length;
-      const lines = moves.filter(e => e.event !== "not-here").map(e => `build ${String(e.key).slice(0, 10)} ${e.event} ${e.from}>${e.to} ${JSON.stringify(Object.fromEntries(Object.entries(e).filter(([k]) => !["m", "key", "from", "to", "event", "at", "v"].includes(k))))}`);
-      const moved = await u.ev(() => new Promise(r => { const o = []; app.on(e => /member moved/i.test(`${e.step}`) && o.push(`${e.step}: ${String(e.what ?? "").slice(0, 220)}`)); setTimeout(() => r(o.slice(-4)), 50); })).catch(e => ["ERR " + e.message]);
-      return [...moved, ...lines, `(${notHere} build(s) not on this node)`, moves.some(e => e.event === "retired") ? "RETIRED: yes" : "RETIRED: NONE"];
-    };
-    for (const [n, u] of [["A", KA], ["B", KB]]) {
-      const got = await until(`${n}'s login retired the old build`, async () => (await u.ev(async () => (await (await app.require("lifecycle")).journal()).filter(e => e.m === "build" && e.event === "retired").map(e => String(e.key).slice(0, 10))).catch(() => [])).join(",") || null, 300000, 5000).catch(e => e.message);
-      say(`4b ${n} recovery: ${JSON.stringify(got).slice(0, 200)}\n     ` + (await logOf(u)).join("\n     "));
-    }
+    await loginBoth(st, "NEW", "4", process.env.UP_RETIRE === "0" ? 0 : 300000);
     const t0 = Date.now();
     const check = async () => ({
       aSpaces: await mine(KA), bSpaces: await mine(KB),
