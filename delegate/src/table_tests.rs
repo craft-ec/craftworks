@@ -704,7 +704,29 @@ fn round_after_a_removal_with(creates: bool, strays: bool) -> AfterRound {
 fn round_after_a_removal_full(creates: bool, strays: bool, clean: bool) -> AfterRound {
     round_of_shape(creates, strays, clean, Shape::Removal)
 }
+/// The world a re-key round finds: the node's secrets, the network, the file (its content, hash, old key and root), the
+/// member's key and its epochs.
+struct World {
+    h: Secrets,
+    n: Host2,
+    content: Vec<u8>,
+    hsh: [u8; 32],
+    old_key: [u8; 32],
+    root0: [u8; 32],
+    me_key: SigningKey,
+    ep: Vec<(u64, [u8; 32])>,
+}
 fn round_of_shape(creates: bool, strays: bool, clean: bool, shape: Shape) -> AfterRound {
+    let World { mut h, mut n, content, hsh, old_key, root0, me_key, ep } = world_of_shape(creates, clean, shape);
+    round_in(&mut h, &mut n, strays);
+    let said = crate::testhost::said(&h);
+    AfterRound { h, net: n.net, said, content, hsh, old_key, root0, me: me_key.verifying_key().to_bytes(), ep, gets: GETS.with(|g| g.take()), batches: BATCHES.with(|b| b.take()) }
+}
+thread_local! {
+    static GETS: std::cell::RefCell<Vec<[u8; 32]>> = const { std::cell::RefCell::new(Vec::new()) };
+    static BATCHES: std::cell::RefCell<Vec<Vec<[u8; 32]>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+fn world_of_shape(creates: bool, clean: bool, shape: Shape) -> World {
     use craftworks_identity::{Host, Mandate};
     upkeep::CREATES.with(|c| c.set(creates));
     // The member on this node: a real account (its DID, data seed), its MLS member, a space it owns.
@@ -795,10 +817,12 @@ fn round_of_shape(creates: bool, strays: bool, clean: bool, shape: Shape) -> Aft
     let pp = craftec_register_contract::wire::Params::parse(&card.params).unwrap();
     card.commit(data_key.sign(&pp.signed_message(false, seq, &hh)).to_bytes()).unwrap();
     n.net.0.insert(card.id_bytes(), card.state());
-
-    // THE ROUND: woken, every answer routed through upkeep (side by side with admissions).
+    World { h, n, content, hsh, old_key, root0, me_key, ep: ep.to_vec() }
+}
+/// THE ROUND: woken, every answer routed through upkeep (side by side with admissions).
+fn round_in(h: &mut Secrets, n: &mut Host2, strays: bool) {
     let now = 1_800_000_000_000;
-    let mut todo = crate::rekey_round::woke(&mut h);
+    let mut todo = crate::rekey_round::woke(h);
     assert!(!todo.is_empty(), "a round begins: the page is away");
     let mut steps = 0;
     let mut first: Option<upkeep::Reply> = None;
@@ -817,8 +841,8 @@ fn round_of_shape(creates: bool, strays: bool, clean: bool, shape: Shape) -> Aft
                 if !asking(&io) && !todo.iter().any(asking) {
                     use craftworks_identity::Host;
                     let before = (h.get_secret(crate::rekey_round::ROUND), h.get_secret(upkeep::ROUND));
-                    identity::upkeep_set_clock(&mut h, now / 1000 + steps as u64 * 8 + 6);
-                    assert!(upkeep::replied(&mut h, late.clone(), now).is_empty(), "a late answer sent something");
+                    identity::upkeep_set_clock(h, now / 1000 + steps as u64 * 8 + 6);
+                    assert!(upkeep::replied(h, late.clone(), now).is_empty(), "a late answer sent something");
                     assert_eq!((h.get_secret(crate::rekey_round::ROUND), h.get_secret(upkeep::ROUND)), before, "a late answer changed a round (R2)");
                 }
             }
@@ -835,8 +859,8 @@ fn round_of_shape(creates: bool, strays: bool, clean: bool, shape: Shape) -> Aft
                 };
                 let before = (h.get_secret(crate::rekey_round::ROUND), h.get_secret(upkeep::ROUND));
                 // (The node's clock a second on: an answer that refreshed a round's moved time would show.)
-                identity::upkeep_set_clock(&mut h, now / 1000 + steps as u64 * 8 + kind as u64);
-                assert!(upkeep::replied(&mut h, stray.clone(), now).is_empty(), "a stray {stray:?} sent something");
+                identity::upkeep_set_clock(h, now / 1000 + steps as u64 * 8 + kind as u64);
+                assert!(upkeep::replied(h, stray.clone(), now).is_empty(), "a stray {stray:?} sent something");
                 assert_eq!((h.get_secret(crate::rekey_round::ROUND), h.get_secret(upkeep::ROUND)), before, "a stray {stray:?} changed a round (R2)");
             }
         }
@@ -844,13 +868,12 @@ fn round_of_shape(creates: bool, strays: bool, clean: bool, shape: Shape) -> Aft
         if first.is_none() && matches!(reply, upkeep::Reply::Got { .. }) {
             first = Some(reply.clone());
         }
-        let next = upkeep::replied(&mut h, reply, now);
+        let next = upkeep::replied(h, reply, now);
         batches.push(next.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }).collect());
         todo.extend(next);
     }
-    // What upkeep last said (for a failure's message).
-    let said = crate::testhost::said(&h);
-    AfterRound { h, net: n.net, said, content, hsh, old_key, root0, me: me_key.verifying_key().to_bytes(), ep: ep.to_vec(), gets, batches }
+    GETS.with(|g| *g.borrow_mut() = gets);
+    BATCHES.with(|b| *b.borrow_mut() = batches);
 }
 
 /// Read back as any member would: the space's `files`.
@@ -1290,4 +1313,108 @@ fn a_feed_this_identity_signed_a_step_of_is_never_decided_absent() {
     assert!(other_absent, "another writer's feed listed and not there: decided absent");
     let (_, after, _) = go(true);
     assert!(after.iter().any(|(id, _, seq)| *id == own.id_bytes() && *seq == 0), "control: decided absent — read absent after its PUT ({after:?})");
+}
+
+/// A host that METERS each RUN's charged writes (freenet 0.2.146 charges a delegate's wake-up runs and their resumed
+/// legs — every PUT, UPDATE and GET answer a round waits on — their wall time, 10 ms/s, a 10 s burst, and SKIPS a
+/// wake-up while that is spent; a run's time is nearly all its secret writes, FOUNDATION §3 R7), both ways: as the node
+/// flushed before 12-10 (each changed key its own write) and as it commits now (`commit::flush`: one journal write, the
+/// entries it writes out past its bound, the trace).
+#[derive(Default)]
+struct Metered {
+    m: Secrets,
+    run: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
+    kept: Secrets,
+    j: crate::commit::Journal,
+    /// Each run's `(writes before, writes now)`.
+    runs: Vec<(usize, usize)>,
+    /// Each run's time here (µs), from the run before's end.
+    us: Vec<u128>,
+    since: Option<std::time::Instant>,
+}
+impl craftworks_identity::Host for Metered {
+    fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.m.get_secret(key)
+    }
+    fn set_secret(&mut self, key: &[u8], value: &[u8]) -> bool {
+        if !self.run.contains_key(key) {
+            let old = self.m.get_secret(key);
+            self.run.insert(key.to_vec(), old);
+        }
+        self.m.set_secret(key, value)
+    }
+    fn run_writes(&self) -> usize {
+        self.run.len()
+    }
+}
+impl Metered {
+    fn end(&mut self) {
+        use craftworks_identity::Host;
+        let run = std::mem::take(&mut self.run);
+        let before = run.iter().filter(|(k, old)| self.m.get_secret(k) != **old).count();
+        let writes: BTreeMap<Vec<u8>, Vec<u8>> = run.keys().map(|k| (k.clone(), self.m.get_secret(k).unwrap_or_default())).collect();
+        let now = crate::commit::flush(&mut self.kept, &mut self.j, writes);
+        for k in run.keys() {
+            assert_eq!(crate::commit::view(&self.kept, &self.j, k), self.m.get_secret(k), "the journal over the store reads a key wrong");
+        }
+        self.runs.push((before, now));
+        let t = std::time::Instant::now();
+        self.us.push(self.since.map_or(0, |s| t.duration_since(s).as_micros()));
+        self.since = Some(t);
+    }
+}
+
+/// A FILES RE-KEY WITH NO PAGE OPEN, through the node's own entry points (`node::wakeup`, `got`, `put`, `updated` —
+/// what freenet's messages call), every run metered. Live k90 r5 (12-09, fz = A's node): the removal's wake-up (w26)
+/// re-keyed the space's file — 21 piece PUTs, 23 old pieces burned, the salt, the row — and its answers came back as
+/// 102 charged runs before w27; fz then skipped three of this delegate's wake-ups ("Skipping a wake-up that could not
+/// start", `parked=false`: its duty budget spent), A's history answer to C went out at w28 instead of w26, and C's node
+/// read it ~4 min late. THE GATE: each run commits in one write (and at most `commit::OUT_A_RUN` of the journal's
+/// entries written out), the whole re-key at most half what it charged before; CONTROL: as flushed before (each changed
+/// key its own write), the same runs charged past two minutes' refill (`REFILL_WRITES`, 10 ms/s at 10 ms a write).
+#[test]
+fn a_files_rekey_with_no_page_open_charges_its_runs_one_write_each() {
+    use craftworks_identity::Host;
+    const REFILL_WRITES: usize = 60;
+    let World { h, mut n, .. } = world_of_shape(true, true, Shape::Removal);
+    let mut g = Metered { m: h, ..Default::default() };
+    // (The world's making is no run: what it wrote is the store the node starts from, no journal.)
+    g.kept = g.m.clone();
+    let mut wakes = 0;
+    let mut todo: Vec<Io> = Vec::new();
+    for w in 0..12u64 {
+        identity::upkeep_set_clock(&mut g.m, 1_800_000_000 + 60 * w);
+        let (_, out) = crate::node::wakeup(&mut g);
+        g.end();
+        wakes += 1;
+        todo.extend(out);
+        let mut steps = 0;
+        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            steps += 1;
+            assert!(steps < 5000, "the calls end");
+            let out = match n.answer(&io) {
+                upkeep::Reply::Got { id, state } => crate::node::got(&mut g, id, state).map(|x| x.2).unwrap_or_default(),
+                upkeep::Reply::Put { id, ok } => crate::node::put(&mut g, id, ok).1,
+                upkeep::Reply::Updated { id, ok } => crate::node::updated(&mut g, id, ok).1,
+            };
+            g.end();
+            todo.extend(out);
+        }
+        let said = crate::testhost::said(&g.m);
+        if said.iter().any(|l| l.starts_with("files-burned")) {
+            break;
+        }
+    }
+    let said = crate::testhost::said(&g.m);
+    assert!(said.iter().any(|l| l.starts_with("files-rekeyed")) && said.iter().any(|l| l.starts_with("files-burned")), "re-keyed and burned through the node's entry points in {wakes} wake-up(s): {said:?}");
+    let before: usize = g.runs.iter().map(|r| r.0).sum();
+    let now: usize = g.runs.iter().map(|r| r.1).sum();
+    let most = g.runs.iter().map(|r| r.1).max().unwrap_or(0);
+    let mut slow: Vec<u128> = g.us.clone();
+    slow.sort_by(|a, b| b.cmp(a));
+    eprintln!("FILES RE-KEY, time here: {} µs in all; the slowest runs {:?}", g.us.iter().sum::<u128>(), &slow[..slow.len().min(8)]);
+    eprintln!("FILES RE-KEY, no page open: {} runs over {wakes} wake-up(s); charged writes as flushed before {before} (most in a run {}), as committed now {now} (most in a run {most}); the journal {} B", g.runs.len(), g.runs.iter().map(|r| r.0).max().unwrap_or(0), g.j.bytes());
+    assert!(most <= 1 + crate::commit::OUT_A_RUN, "a run charged {most} writes");
+    assert!(2 * now <= before, "the re-key charged {now} writes, {before} before: not halved");
+    assert!(before > 2 * REFILL_WRITES, "control: flushed key by key, the same runs charged {before}");
 }

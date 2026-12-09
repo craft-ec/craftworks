@@ -166,6 +166,11 @@ mod entry {
         }
     }
 
+    /// Whether this run changed any key (a write of what is there changes nothing).
+    fn moved(c: &Ctx) -> bool {
+        pending().iter().any(|(k, v)| journal().get(k).cloned().or_else(|| stored(c.0, k)).as_deref() != Some(v.as_slice()))
+    }
+
     /// The run's writes kept (at its end): its changes committed in ONE write, the journal (`commit::flush`).
     fn flush(ctx: &mut DelegateCtx) {
         let writes = std::mem::take(pending());
@@ -388,14 +393,20 @@ mod entry {
                     let mut c = Ctx(ctx);
                     let (id, ok): ([u8; 32], bool) = (*r.contract_id, r.result.is_ok());
                     let (io, out) = crate::node::put(&mut c, id, ok);
-                    traced(&mut c, format!("PUT {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), if ok { "ok" } else { "REFUSED" }), &io);
+                    // (An answer that moved nothing — a burned piece's, a write nobody waits on: its run writes nothing,
+                    // not even its line — the journal's one write would be the trace's alone, FOUNDATION §3 R7.)
+                    if !ok || !io.is_empty() || !out.is_empty() || moved(&c) {
+                        traced(&mut c, format!("PUT {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), if ok { "ok" } else { "REFUSED" }), &io);
+                    }
                     Ok(send(&c, out))
                 }
                 InboundDelegateMsg::UpdateContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let (id, ok): ([u8; 32], bool) = (*r.contract_id, r.result.is_ok());
                     let (io, out) = crate::node::updated(&mut c, id, ok);
-                    traced(&mut c, format!("UPDATED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), if ok { "ok" } else { "REFUSED" }), &io);
+                    if !ok || !io.is_empty() || !out.is_empty() || moved(&c) {
+                        traced(&mut c, format!("UPDATED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), if ok { "ok" } else { "REFUSED" }), &io);
+                    }
                     Ok(send(&c, out))
                 }
                 // A SUBSCRIPTION's answer (the door's copy current once taken) and a SUBSCRIBED contract's change (the
