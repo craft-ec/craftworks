@@ -64,12 +64,17 @@ export async function start(ctx) {
           await space.forget(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: ${e.message}`));
           continue;
         }
-        // ITS DESCRIPTION IN IT (once): what rebuilds this row should the list lose it (`described`, below).
-        describeIn(sp, me);
         // What this page cannot read here, reported into the space (seen by any member on Members & roles).
         await conversation.reportReads(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: reporting reads: ${e.message}`));
         const self = await conversation.selfState(sp).catch(e => ({ s: sp.id.slice(0, 6), why: String(e?.message ?? e).slice(0, 80) }));
         seen.push(self);
+        // ITS DESCRIPTION IN IT (once): what rebuilds this row should the list lose it (`described`, below) — written only
+        // into a space HELD here (its tree places this device, nothing unreadable): a write waits on the node's generation
+        // to write with, asked again until it is marked, and a device not yet placed has none to mark (12-09, k90 on
+        // 613ba1e: B's page, joined and waiting on its history, asked its node to decide 522 times in 8 minutes for its
+        // description, refused every 150 s and begun again each tick; fy skipped its wake-ups meanwhile, so A's history
+        // answer sat unread in B's inbox until after the kick — B never placed by its own page).
+        if (!self.why && self.placed === true && !self.u?.length) describeIn(sp, me);
         // ITS GROUP HERE, as a lifecycle state (FOUNDATION.md §3: `group`): HELD when its tree places this account and
         // nothing here is unreadable, UNREADABLE when something is, NOT_HELD when the tree does not place it (K8.6: the
         // tree's word — no MLS epoch, branch or self-entry).

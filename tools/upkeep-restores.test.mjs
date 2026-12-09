@@ -25,7 +25,7 @@ const idOf = async (owner, nonce) => hex(await crypto.subtle.digest("SHA-256", n
 // answers the KNOWN space it is handed with `said`. `marks`: the account's kept-once rows (`left:` — left on purpose).
 // THE OWNER's CASE (`owner`: this account is A, who made the DM — never invited, no earlier version of its row): its row
 // from the space's DESCRIPTION held in it (`about`: `abouts` — its rows, keyed by the describing account).
-async function ticks({ said, marks = [], early = false, owner = false, abouts = [], held = false }) {
+async function ticks({ said, marks = [], early = false, owner = false, abouts = [], held = false, placed = null }) {
   const me = { id: owner ? "did:A" : "did:B" };
   const desc = { kind: "direct", name: "#7Qwvx6", owner: "did:A", nonce: "n1" };
   desc.id = await idOf(desc.owner, desc.nonce);
@@ -64,7 +64,7 @@ async function ticks({ said, marks = [], early = false, owner = false, abouts = 
       accept: async () => [],
       rowOf: (d, extra = {}) => ({ kind: d.kind, name: d.name, owner: d.owner, nonce: d.nonce ?? null, ...extra }),
       reportReads: nop,
-      selfState: async () => ({ placed: null }),
+      selfState: async () => ({ placed, u: [] }),
       observe: nop,
       relist: nop,
       lapse: nop,
@@ -171,8 +171,19 @@ test("control: a description whose owner and nonce do not prove the id is never 
   assert.deepEqual(list, []);
 });
 
-test("a space on the list: its description written into it once, keyed by this account", async () => {
-  const { desc, described, kept } = await ticks({ said: "listed", held: true });
+test("a space on the list, its tree placing this device: its description written into it once, keyed by this account", async () => {
+  const { desc, described, kept } = await ticks({ said: "listed", held: true, placed: true });
   assert.deepEqual(described, [["did:B", { kind: "direct", name: "#7Qwvx6", owner: "did:A", nonce: "n1", by: "did:B", with: "did:A" }]], "written once over two ticks");
   assert.ok(kept.includes(`about:${desc.id}`), `kept once: ${kept}`);
+});
+
+// 12-09, k90 on 613ba1e: B, joined and not yet placed (its history still in its inbox), wrote its description into the
+// space - a write that waits on the node's generation to write with, asked again ~every 1.6 s for 150 s, refused, and
+// begun again each tick: its node, deciding for it the whole time, skipped its wake-ups and never opened the history.
+test("a space on the list its tree does not place this device in yet: no description written (no write waits on keys)", async () => {
+  for (const placed of [false, null]) {
+    const { described, kept } = await ticks({ said: "listed", held: true, placed });
+    assert.deepEqual(described, [], `placed ${placed}: nothing written`);
+    assert.ok(!kept.some(k => k.startsWith("about:")), `placed ${placed}: not kept as written: ${kept}`);
+  }
 });
