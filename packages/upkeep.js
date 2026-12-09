@@ -64,6 +64,8 @@ export async function start(ctx) {
           await space.forget(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: ${e.message}`));
           continue;
         }
+        // ITS DESCRIPTION IN IT (once): what rebuilds this row should the list lose it (`described`, below).
+        describeIn(sp, me);
         // What this page cannot read here, reported into the space (seen by any member on Members & roles).
         await conversation.reportReads(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: reporting reads: ${e.message}`));
         const self = await conversation.selfState(sp).catch(e => ({ s: sp.id.slice(0, 6), why: String(e?.message ?? e).slice(0, 80) }));
@@ -171,12 +173,18 @@ export async function start(ctx) {
   // purpose (`left:`, `space.leave`), handed to its node as KNOWN (`identity::MANDATE_KNOWN`) — judged there from its
   // WHOLE picture: `listed` puts it back on this person's list by the list's one write (`space.record`); `not-listed`
   // (a real kick) leaves it out, that deletion marked judged (`known-out:`). Never this page's own judgement.
-  // Its row: an invite in this account's inbox naming it (no lookup), else the row's own last version (`history`) —
-  // either only as its id proves (`space.idOf`).
+  // Its row: an invite in this account's inbox naming it (no lookup), else the row's own last version (`history`), else
+  // the space's DESCRIPTION held IN the space (`about`, below) — each only as its id proves (`space.idOf`).
+  // THE OWNER's CASE (12-09, gate107-3: A's v465 page forgot the DM A made; on the next build nothing was handed): the
+  // owner was never invited (no invite), and its row lived only in its feed's tail — added and deleted before the table
+  // was first flushed, so no tree it logged ever held it (`history` empty). Its nonce was in no record of A's at all. The
+  // space describes itself to its members: each member's page writes its row's description into the space once (`about`,
+  // sealed with its keys — the owner's own the moment it upkeeps it), and a lost row is rebuilt from any description there
+  // whose owner and nonce prove the id — the owner's own, or (a space described before this build) another member's.
   const KNOWN = "6b6e6f776e"; // `identity::MANDATE_KNOWN` ("known"), hex: as the mandate carries a state
   const KNOWN_TICKS = 20; // handed at most this many times a page without a word (a picture never read whole)
   const known = new Map(); // id → { v: its row, ver: its deletion's id, handed: the node's seq then, ticks }
-  const tried = new Set(); // `${id}|${ver}`: looked for its row once a page
+  const looks = new Map(); // `${id}|${ver}` → times its row was looked for this page (KNOWN_TICKS at most)
   async function gather() {
     const storage = await ctx.require("storage");
     const [t, once] = await Promise.all([storage.table("spaces"), storage.table("keypacks")]);
@@ -189,12 +197,16 @@ export async function start(ctx) {
     for (const id of [...known.keys()]) if (listed.has(id)) known.delete(id);
     let inbox = null;
     for (const { key: id, id: ver } of t.removed?.() ?? []) {
-      if (listed.has(id) || known.has(id) || tried.has(`${id}|${ver}`) || marked(`left:${id}`) || marked(`known-out:${id}|${ver}`)) continue;
-      tried.add(`${id}|${ver}`);
+      const tk = `${id}|${ver}`;
+      const n = looks.get(tk) ?? 0;
+      if (listed.has(id) || known.has(id) || n >= KNOWN_TICKS || marked(`left:${id}`) || marked(`known-out:${id}|${ver}`)) continue;
+      looks.set(tk, n + 1);
       inbox ??= await ctx.optional("upkeep: inbox", index.inbox.strict(), () => []);
       const it = inbox.find(x => x.kind === "invited" && x.desc?.id === id);
       let v = it ? conversation.rowOf(it.desc, it.desc.kind === "direct" ? { with: it.from } : {}) : null;
-      if (!v) {
+      // (Its earlier versions fetched once a page — a lookup; the space's description read each tick: a member's arrives
+      // when its page upkeeps the space.)
+      if (!v && n === 0) {
         const h = await ctx.optional("upkeep: history", Promise.resolve(t.history?.(id) ?? []), () => []);
         const last = [...h].sort((a, b) => b.at - a.at)[0];
         try {
@@ -203,9 +215,64 @@ export async function start(ctx) {
           v = null;
         }
       }
-      if (!v?.owner || !v.nonce || (await space.idOf(v.owner, v.nonce)) !== id) continue;
+      if (!v?.owner || !v.nonce || (await space.idOf(v.owner, v.nonce)) !== id) v = await ctx.optional("upkeep: described", described(id), () => null);
+      if (!v) {
+        if (n === 0) ctx.log("upkeep", { what: `${id.slice(0, 12)}: a space this list lost — no row for it held yet (no invite, no earlier version, no description in it): looked for again each tick` });
+        continue;
+      }
       known.set(id, { v, ver, handed: null, ticks: 0 });
     }
+  }
+  // A SPACE's DESCRIPTION, IN THE SPACE (`about`: one row per member, keyed by its account — sealed with the space's
+  // keys, so only its members read it): what this account's row says of it, written once a space (`about:<id>`, kept once).
+  const ABOUT = "about";
+  const describing = new Set(); // spaces whose description this page is writing now
+  function describeIn(sp, me) {
+    const g = sp.governance;
+    if (!g?.owner || !g.nonce || describing.has(sp.id)) return;
+    describing.add(sp.id);
+    // (In the background: a write waits for its group's tree to be clean — never the tick.)
+    ctx.background(
+      "upkeep: about",
+      (async () => {
+        const storage = await ctx.require("storage");
+        const once = await storage.table("keypacks");
+        await once.settled;
+        if (once.rows().some(r => r.key === `about:${sp.id}` && r.value)) return;
+        const d = { kind: sp.kind, name: sp.name, owner: g.owner, nonce: g.nonce, by: me.id, ...(sp.with ? { with: sp.with } : {}), ...(sp.circle ? { circle: sp.circle } : {}), ...(sp.group ? { group: sp.group } : {}) };
+        await (await storage.table(space.tableOf(sp, ABOUT), sp)).put(me.id, JSON.stringify(d));
+        await once.put(`about:${sp.id}`, String(Date.now()));
+      })()
+        .catch(e => ctx.failed("upkeep", e, `${sp.name}: its description: ${e?.message ?? e}`))
+        .finally(() => describing.delete(sp.id)),
+    );
+  }
+  // ITS ROW REBUILT from a description in the space whose owner and nonce prove its id (null: none read). A direct
+  // conversation's other: the one of its owner, its describer's other and its describer that is not this account.
+  async function described(id) {
+    const me = await space.account.strict();
+    if (!me) return null;
+    const storage = await ctx.require("storage");
+    const sp = await space.describe(id, { kind: "server", name: "", owner: null, nonce: null });
+    const t = await storage.table(space.tableOf(sp, ABOUT), sp);
+    let timer;
+    await Promise.race([t.settled, new Promise(r => (timer = setTimeout(r, 20000)))]).finally(() => clearTimeout(timer));
+    for (const r of t.rows()) {
+      let d;
+      try {
+        d = JSON.parse(r.value);
+      } catch {
+        continue;
+      }
+      if (!d?.owner || !d.nonce || (await space.idOf(d.owner, d.nonce)) !== id) continue;
+      if (d.kind !== "direct") return conversation.rowOf(d);
+      const other = [d.owner, d.with, d.by].find(x => x && x !== me.id);
+      if (!other) continue;
+      const directory = await ctx.require("directory");
+      const name = d.by === me.id ? d.name : directory.shown(other, (await ctx.optional("upkeep: card", directory.card(other), () => null))?.handle);
+      return conversation.rowOf({ ...d, name }, { with: other });
+    }
+    return null;
   }
   async function settle(decided) {
     for (const [id, k] of known) {

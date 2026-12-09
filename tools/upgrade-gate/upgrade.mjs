@@ -263,15 +263,19 @@ try {
     KA = await open(17691, "#/settings");
     KB = await open(17692, "#/settings");
     await loginBoth(st, "MID", "m4", process.env.UP_RETIRE === "0" ? 0 : 300000);
-    // RUN 3's SHAPE, ASKED FOR (`UP_MID_RELOADS=n`): B's MID page reloaded up to n times, each given 60 s of upkeep —
+    // RUN 3's SHAPE, ASKED FOR (`UP_MID_RELOADS=n`): A's and B's MID pages reloaded up to n times, each given 60 s of upkeep —
     // run 3's loss came from a reload while the owner's key operations read empty. Stops at the first space lost.
+    // BOTH accounts' pages (12-09, gate107-3: the OWNER, A, lost the DM it made — the case that matters most: the product
+    // owner owns spaces), reloaded together; stops once either has lost one.
     for (let i = 1; i <= Number(process.env.UP_MID_RELOADS ?? 0); i++) {
-      await KB.p.goto("about:blank");
-      await KB.p.goto(site(17692) + "#/settings");
+      await Promise.all([[KA, 17691], [KB, 17692]].map(async ([u, port]) => {
+        await u.p.goto("about:blank");
+        await u.p.goto(site(port) + "#/settings");
+      }));
       await KB.p.waitForTimeout(60000);
-      const m = await mine(KB);
-      say(`m4r B reload ${i}: ${JSON.stringify(m)}`);
-      if (Array.isArray(m) && [st.sid, st.dm].some(id => !m.some(x => x.endsWith(`:${id.slice(0, 8)}`)))) break;
+      const ms = { a: await mine(KA), b: await mine(KB) };
+      say(`m4r reload ${i}: ${JSON.stringify(ms)}`);
+      if (Object.values(ms).some(m => Array.isArray(m) && [st.sid, st.dm].some(id => !m.some(x => x.endsWith(`:${id.slice(0, 8)}`))))) break;
     }
     const t0 = Date.now();
     const has = async (u, id) => { const m = await mine(u); return Array.isArray(m) && m.some(x => x.endsWith(`:${id.slice(0, 8)}`)); };
@@ -295,7 +299,9 @@ try {
       say("m6 LOST on MID (the new phase must restore):", JSON.stringify(lost));
       writeState(STATE, RUN, { ...st, midLost: lost });
     }
-    const bad = [!lost.a && spaces.a !== true && `A's space: ${spaces.a}`, !lost.b && spaces.b !== true && `B's space: ${spaces.b}`, !lost.a && mid.aBefore !== "written on the old build" && `A's row: ${mid.aBefore}`, !lost.b && mid.bBefore !== "written on the old build" && `B's row: ${mid.bBefore}`, !lost.b && !dmRead.startsWith(DM_WANT + " (readable") && `B's DM: ${dmRead}`].filter(Boolean);
+    // (B's read of the DM on MID excused too when its OWNER, A, lost it there — 12-09, the owner's gate-1: A's v465 page
+    // forgot the DM after a reload and B no longer read A's message on MID; the new phase must read it again, 8d.)
+    const bad = [!lost.a && spaces.a !== true && `A's space: ${spaces.a}`, !lost.b && spaces.b !== true && `B's space: ${spaces.b}`, !lost.a && mid.aBefore !== "written on the old build" && `A's row: ${mid.aBefore}`, !lost.b && mid.bBefore !== "written on the old build" && `B's row: ${mid.bBefore}`, !lost.b && !lost.a?.includes(st.dm) && !dmRead.startsWith(DM_WANT + " (readable") && `B's DM: ${dmRead}`].filter(Boolean);
     if (bad.length) throw new Error(`MID build: an old-phase read failed — ${bad.join("; ")}`);
     K3.mid = Object.keys(lost).length ? `LOST on MID: ${JSON.stringify(lost)}` : "every old-phase read on MID";
   } else {

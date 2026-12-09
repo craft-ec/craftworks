@@ -1355,7 +1355,9 @@ export async function start(ctx) {
   // THE TABLES JUDGED ROW BY ROW (the acts by the replay, key operations by our check): read from every device the
   // writers bag names with its account, its devices confirming it — a self-joiner's `join` act is read before the list
   // names it (K8.3: no MLS entry brings their feeds in any more). Every other table: the list's.
-  const SELF_JUDGED = /-(acts|pub-acts|pub-keyops)$/;
+  // (A space's `about` too — each row its description, taken only where its owner and nonce prove the id (`upkeep`):
+  // read by an account whose list lost the space, before any list of it is read here — 12-09, the owner's gate-2.)
+  const SELF_JUDGED = /-(acts|pub-acts|pub-keyops|about)$/;
   async function currentWriters(sp, name = "") {
     const directory = await ctx.require("directory");
     let listed = rosters.get(sp.id) ?? [];

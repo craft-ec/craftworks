@@ -23,11 +23,14 @@ const idOf = async (owner, nonce) => hex(await crypto.subtle.digest("SHA-256", n
 
 // Two ticks of upkeep for B, whose list LOST a DM A told it of (its row deleted; the invite still in B's inbox). The node
 // answers the KNOWN space it is handed with `said`. `marks`: the account's kept-once rows (`left:` — left on purpose).
-async function ticks({ said, marks = [], early = false }) {
-  const me = { id: "did:B" };
+// THE OWNER's CASE (`owner`: this account is A, who made the DM — never invited, no earlier version of its row): its row
+// from the space's DESCRIPTION held in it (`about`: `abouts` — its rows, keyed by the describing account).
+async function ticks({ said, marks = [], early = false, owner = false, abouts = [], held = false }) {
+  const me = { id: owner ? "did:A" : "did:B" };
   const desc = { kind: "direct", name: "#7Qwvx6", owner: "did:A", nonce: "n1" };
   desc.id = await idOf(desc.owner, desc.nonce);
   const list = [];
+  const described = [];
   const recorded = [];
   const handed = [];
   const decides = [];
@@ -42,14 +45,18 @@ async function ticks({ said, marks = [], early = false }) {
   const tables = {
     spaces: { settled: Promise.resolve(), removed: () => list.some(s => s.id === desc.id) ? [] : [{ key: desc.id, id: "del1" }], history: async () => [] },
     keypacks: { settled: Promise.resolve(), rows: () => kept, put: async (key, value) => void kept.push({ key, value }) },
+    [`x${desc.id.slice(0, 12)}-about`]: { settled: Promise.resolve(), rows: () => abouts, put: async (k, v) => void described.push([k, JSON.parse(v)]) },
   };
-  const made = (id, v) => ({ id, idBytes: id, name: v.name, kind: v.kind, governance: { owner: v.owner, nonce: v.nonce }, tables: { channel: `x${id.slice(0, 12)}-log` } });
+  const made = (id, v) => ({ id, idBytes: id, name: v.name, kind: v.kind, with: v.with ?? null, governance: { owner: v.owner, nonce: v.nonce }, tables: { channel: `x${id.slice(0, 12)}-log` } });
+  // (`held`: the space on this list all along — its description written into it once.)
+  if (held) list.push(made(desc.id, { ...desc, with: "did:A" }));
   const mods = {
     space: {
       account: { strict: async () => me },
       mine: { strict: async () => [...list] },
       forget: nop,
       idOf,
+      tableOf: (sp, name) => `x${sp.id.slice(0, 12)}-${name}`,
       describe: async (id, v) => made(id, v),
       record: async (id, v) => (recorded.push([id, v]), list.push(made(id, v))),
     },
@@ -65,7 +72,7 @@ async function ticks({ said, marks = [], early = false }) {
     },
     roles: { of: async () => ({ settled: Promise.resolve(), left: false, namesMe: true, roster: () => [], role: () => null, policy: () => "members" }) },
     keys: { writable: async () => true },
-    storage: { table: async n => tables[n] },
+    storage: { table: async n => tables[n] ?? { settled: Promise.resolve(), rows: () => [], put: nop } },
     auth: {
       identity: {
         upkeepStatus: async () => ({ upkeep: { decided: [...decided] } }),
@@ -82,11 +89,11 @@ async function ticks({ said, marks = [], early = false }) {
         keysMoved: () => {},
       },
     },
-    index: { health: nop, inbox: { strict: async () => [{ kind: "invited", from: "did:A", desc, at: 5 }] } },
+    index: { health: nop, inbox: { strict: async () => (owner ? [] : [{ kind: "invited", from: "did:A", desc, at: 5 }]) } },
     moderation: { of: async () => ({ enforce: async () => 0 }) },
     lifecycle: { job: (name, o) => ((run ??= o.run), { now: () => {} }), become: () => {}, transition: () => {}, journal: async () => [], logOnce: () => {}, MACHINES: { group: { events: {} } } },
     node: { idle: nop },
-    directory: { publish: nop },
+    directory: { publish: nop, shown: (did, handle) => `${handle ?? ""}#${did.slice(4, 10)}`, card: async did => ({ handle: did === "did:B" ? "bee" : null }) },
     "blog-press": { publishDue: nop },
     circles: { sync: nop },
     items: { syncPublic: nop },
@@ -104,7 +111,7 @@ async function ticks({ said, marks = [], early = false }) {
   await run();
   await run();
   await new Promise(r => setTimeout(r, 0));
-  return { desc, list: list.map(s => s.id), recorded, handed, decides, kept: kept.map(r => r.key) };
+  return { desc, list: list.map(s => s.id), recorded, handed, decides, described, kept: kept.map(r => r.key) };
 }
 
 test("a space its list lost, its node's whole picture listing this account: put back", async () => {
@@ -131,4 +138,41 @@ test("control: a space left on purpose is never handed", async () => {
 test("its node's word said before this page handed it (a reload; the case kept once): put back", async () => {
   const { desc, list } = await ticks({ said: "listed", early: true });
   assert.deepEqual(list, [desc.id]);
+});
+
+// THE OWNER (12-09, gate107-3): A's v465 page forgot the DM A made; A was never invited and no tree of its list ever held
+// the row (added and deleted in the tail before the first flush). Its row: from the description B's page wrote in the DM.
+test("the owner's space its list lost, described in the space by its other member: put back with its own row", async () => {
+  const d = { kind: "direct", name: "#A0", owner: "did:A", nonce: "n1", by: "did:B", with: "did:A" };
+  const { desc, list, recorded, handed } = await ticks({ said: "listed", owner: true, abouts: [{ key: "did:B", value: JSON.stringify(d), id: "b1" }] });
+  assert.deepEqual(handed.slice(0, 1), [desc.id], "handed to its node as a space known of");
+  assert.deepEqual(list, [desc.id], "back on the owner's list");
+  assert.deepEqual(recorded[0][1], { kind: "direct", name: "bee#B", owner: "did:A", nonce: "n1", with: "did:B" }, "its row: the owner's own, with the other member");
+});
+
+test("the owner's space described by the owner itself: put back with the row it wrote", async () => {
+  const d = { kind: "direct", name: "#7Qwvx6", owner: "did:A", nonce: "n1", by: "did:A", with: "did:B" };
+  const { desc, list, recorded } = await ticks({ said: "listed", owner: true, abouts: [{ key: "did:A", value: JSON.stringify(d), id: "a1" }] });
+  assert.deepEqual(list, [desc.id]);
+  assert.deepEqual(recorded[0][1], { kind: "direct", name: "#7Qwvx6", owner: "did:A", nonce: "n1", with: "did:B" });
+});
+
+test("control: an owner's space LEFT on purpose (`left:`) stays out, its description there or not", async () => {
+  const d = { kind: "direct", name: "#A0", owner: "did:A", nonce: "n1", by: "did:B", with: "did:A" };
+  const { list, handed } = await ticks({ said: "listed", owner: true, marks: [`left:${await idOf("did:A", "n1")}`], abouts: [{ key: "did:B", value: JSON.stringify(d), id: "b1" }] });
+  assert.deepEqual(handed, []);
+  assert.deepEqual(list, []);
+});
+
+test("control: a description whose owner and nonce do not prove the id is never taken", async () => {
+  const d = { kind: "direct", name: "#A0", owner: "did:A", nonce: "n2", by: "did:B", with: "did:A" };
+  const { list, handed } = await ticks({ said: "listed", owner: true, abouts: [{ key: "did:B", value: JSON.stringify(d), id: "b1" }] });
+  assert.deepEqual(handed, []);
+  assert.deepEqual(list, []);
+});
+
+test("a space on the list: its description written into it once, keyed by this account", async () => {
+  const { desc, described, kept } = await ticks({ said: "listed", held: true });
+  assert.deepEqual(described, [["did:B", { kind: "direct", name: "#7Qwvx6", owner: "did:A", nonce: "n1", by: "did:B", with: "did:A" }]], "written once over two ticks");
+  assert.ok(kept.includes(`about:${desc.id}`), `kept once: ${kept}`);
 });
