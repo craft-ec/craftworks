@@ -207,6 +207,17 @@ fn yes() -> bool {
 pub fn table_name(space: &[u8; 32], name: &str) -> String {
     format!("x{}-{name}", &hex(space)[..12])
 }
+/// WHAT FOLLOWING A SPACE's FEED IS WORTH (`door::Worth`): its acts and key operations drive the decisions, and a
+/// writer's catalog — what lists them (a feed made later is found only by its listing: cost gate "listed absent"); every
+/// other table — rows, history tails, the departed — is low.
+pub(crate) fn feed_worth(table: &str) -> crate::door::Worth {
+    // (`table_name`'s shape: `x<space>-<name>` — `-acts` is `pub-acts`'s ending too.)
+    if table.ends_with("-acts") || table.ends_with("-pub-keyops") || table.ends_with("-tables") {
+        crate::door::Worth::Decides
+    } else {
+        crate::door::Worth::Low
+    }
+}
 /// A table found by its NAME, never blinded: the space's own (catalog, members, log) and its public ones (`-pub-`).
 fn by_name(space: &[u8; 32], table: &str) -> bool {
     ["tables", "members", "log"].iter().any(|n| table == table_name(space, n)) || is_public(space, table)
@@ -731,6 +742,7 @@ impl Reading {
             return Vec::new();
         }
         self.waiting.push((id, i, None));
+        crate::door::worth([id], feed_worth(table));
         vec![Io::Get { id, subscribe: self.follow }]
     }
 

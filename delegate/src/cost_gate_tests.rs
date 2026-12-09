@@ -168,6 +168,11 @@ impl Gate {
     }
     /// `n` accounts, `per` spaces each.
     fn with(n: usize, per: usize) -> Gate {
+        Gate::shaped(n, per, false)
+    }
+    /// …`low`: each space's catalog lists its `files` and `keys-history` too (rows and a history tail: LOW to follow —
+    /// `door::Worth`) and its `pub-acts`, each feed there.
+    fn shaped(n: usize, per: usize, low: bool) -> Gate {
         let mut h = Counting::default();
         for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, PIECE)] {
             h.set_secret(k, v);
@@ -216,6 +221,21 @@ impl Gate {
                 let mut cat = SFeed::new(&me_key, &sp, &catn, &catn, &[(0, s0)]);
                 cat.put(&table::table_name(&sp, "acts"), r#"{"b":1}"#);
                 cat.put(&table::table_name(&sp, "pub-keyops"), r#"{"b":1}"#);
+                if low {
+                    for t in ["files", "keys-history"] {
+                        cat.put(&table::table_name(&sp, t), r#"{"b":1}"#);
+                        let mut f = SFeed::new(&me_key, &sp, &table::table_name(&sp, t), &sblinded(&sp, t), &[(0, s0)]);
+                        f.put("note", "{}");
+                        net.seed_tail(&f.o);
+                    }
+                    // (…and its public acts: a decision input too.)
+                    let pn = table::table_name(&sp, "pub-acts");
+                    cat.put(&pn, r#"{"b":1}"#);
+                    let mut pa = SFeed::new(&me_key, &sp, &pn, &pn, &[]);
+                    pa.o.public = true;
+                    pa.put("note", "{}");
+                    net.seed_tail(&pa.o);
+                }
                 net.seed_tail(&cat.o);
                 let mut acts = SFeed::new(&me_key, &sp, &table::table_name(&sp, "acts"), &sblinded(&sp, "acts"), &[(0, s0)]);
                 acts.put("a0", &json!({ "act": "named", "did": p.id(), "at": 1 }).to_string());
@@ -1173,3 +1193,42 @@ fn the_door_never_takes_more_subscriptions_than_freenet_holds() {
     let (out, here) = crate::door::issue(&mut h, vec![Io::Get { id: id0, subscribe: true }]);
     assert!(out.is_empty() && here.len() == 1, "followed: answered from its copy");
 }
+
+/// SUBSCRIPTION PRIORITY (12-09, live k90 r1 on 5d54195: fx at the 240-subscription cap, C's node's re-read of A's key
+/// operations "not followed"). An OWNER-SHAPE node — one account, 40 spaces, each catalog listing its rows (`files`) and
+/// its history tail (`keys-history`) beside its acts and key operations: more contracts to follow than `SUBS_MAX`. The
+/// slots go to the DECISION INPUTS first — every space's writers bag, acts (both) and key operations followed — the LOW ones
+/// only to what the reserve leaves (`door::reserved`). CONTROL (`door::NO_WORTH`, 5d54195's door:
+/// first come, first served): decision inputs left unfollowed.
+#[test]
+fn cost_gate_an_owner_shape_node_follows_its_decision_inputs_first() {
+    fn run(control: bool) -> (usize, usize, [usize; 2], usize) {
+        crate::door::NO_WORTH.with(|f| f.set(control));
+        let mut g = Gate::shaped(1, 40, true);
+        g.settle();
+        crate::door::NO_WORTH.with(|f| f.set(false));
+        let by = crate::door::subscriptions_by_worth(&mut g.h.m);
+        let free = crate::door::SUBS_MAX - crate::door::reserved(&g.h.m);
+        assert!(control || by[1] <= free, "the low ones within what the reserve leaves ({free}): {by:?}");
+        let bag = |sp: &[u8; 32]| upkeep::id_of(&contract_keys::code_hash(BAG), &table::sealed_bag_address(sp, "writers"));
+        let pub_acts = |s: &Sp| data::Open::new(TAIL, &s.keyops.key.verifying_key().to_bytes(), &table::table_name(&s.id, "pub-acts")).id_bytes();
+        let decisions: Vec<[u8; 32]> = g.accts[0].spaces.iter().flat_map(|s| [bag(&s.id), s.acts.o.id_bytes(), s.keyops.o.id_bytes(), pub_acts(s)]).collect();
+        let followed = decisions.iter().filter(|id| g.subs.contains(*id)).count();
+        let read = g.ops.iter().map(|o| o.id).collect::<BTreeSet<_>>().len();
+        eprintln!(
+            "OWNER SHAPE ({}): {read} contract(s) read, {} subscribed — decision inputs {followed}/{} followed; held by worth [decision, low] = {by:?}",
+            if control { "control: first come" } else { "by worth" },
+            g.subs.len(),
+            decisions.len()
+        );
+        (decisions.len(), followed, by, g.subs.len())
+    }
+    let (n, followed, by, subs) = run(false);
+    assert!(subs <= crate::door::SUBS_MAX, "never past SUBS_MAX: {subs}");
+    assert_eq!(by[0], subs, "with 40 spaces held, every slot reserved for decision inputs — no low one followed: {by:?}");
+    assert_eq!(followed, n, "every space's writers bag, acts and key operations followed");
+    let (n, followed, _, subs) = run(true);
+    assert_eq!(subs, crate::door::SUBS_MAX, "control: the cap reached");
+    assert!(followed < n, "control: first come, first served leaves decision inputs unfollowed ({followed}/{n})");
+}
+

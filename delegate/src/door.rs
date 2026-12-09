@@ -66,6 +66,8 @@ struct Entry {
     /// never held as content-addressed — its copy answered only while current (a page open, nothing known to change it),
     /// read again otherwise.
     mutable: bool,
+    /// What following it is WORTH (`Worth`, as its round declared it; 0 — a decision input — undeclared).
+    worth: u8,
 }
 
 const E: &[u8] = b"door/e/";
@@ -153,7 +155,7 @@ pub fn can_change<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
     }
     for id in ids {
         match entry(h, id) {
-            None => put_entry(h, id, Some(Entry { s: S::New, follows: false, subscribed: false, misses: 0, fixed: false, mutable: true })),
+            None => put_entry(h, id, Some(Entry { s: S::New, follows: false, subscribed: false, misses: 0, fixed: false, mutable: true, worth: 0 })),
             Some(e) if !e.fixed && !e.mutable => put_entry(h, id, Some(Entry { mutable: true, ..e })),
             _ => {}
         }
@@ -345,7 +347,7 @@ fn subscribe_later<H: Host>(h: &mut H) -> Vec<Io> {
 pub fn content_addressed<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
     for id in ids {
         if entry(h, id).is_none() {
-            put_entry(h, id, Some(Entry { s: S::New, follows: false, subscribed: false, misses: 0, fixed: true, mutable: false }));
+            put_entry(h, id, Some(Entry { s: S::New, follows: false, subscribed: false, misses: 0, fixed: true, mutable: false, worth: 0 }));
         }
     }
 }
@@ -547,6 +549,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     #[cfg(not(target_family = "wasm"))]
     INSTANCE_OPS.with(|s| s.set(0));
     let low = LOW.with(|l| std::mem::take(&mut *l.borrow_mut()));
+    WORTH.with(|m| m.borrow_mut().clear());
     #[cfg(test)]
     if NO_METER.with(|f| f.get()) {
         return out;
@@ -798,6 +801,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let mut used = spent(h);
     let mut subs: Vec<[u8; 32]> = list(h, SUBS);
     let mut subs_full: Vec<[u8; 32]> = Vec::new();
+    let mut reserve: Option<usize> = None;
     let page = page_open(h);
     let mut first = Vec::new();
     let mut later: Vec<[u8; 32]> = Vec::new();
@@ -830,6 +834,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         // tree on 81eec94, fx's node held the account's key log and card from 16:48:26 for good — `+sub` asks answered
         // from that copy, never let go by what the page did — and never learned fy's device, credentialed at 16:48:49.)
         let subscribe = subscribe && e.is_none_or(|e| if held_for_good() { e.follows } else { !e.fixed });
+        let worth = if WORTH.with(|m| m.borrow().contains(&id)) { Worth::Low as u8 } else { e.map_or(0, |e| e.worth) };
         match e.map(|e| e.s) {
             // HELD: answered here while it is current — a contract that can change only once its subscription is taken.
             Some(S::Held) if e.is_some_and(|e| e.subscribed) || !subscribe && !e.is_some_and(|e| e.mutable) || held_for_good() && !subscribe => {
@@ -860,7 +865,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             // ANY READ WITH A PAGE OPEN — a first, a block a head names, a not-there due again, one let go: NOT SENT —
             // the page reads it and hands its state back (`page_open`).
             _ if page => {
-                put_entry(h, &id, Some(Entry { s: S::Page { at: w }, follows: subscribe || e.is_some_and(|e| e.follows), subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), fixed: e.is_some_and(|e| e.fixed), mutable: e.is_some_and(|e| e.mutable) }));
+                put_entry(h, &id, Some(Entry { s: S::Page { at: w }, follows: subscribe || e.is_some_and(|e| e.follows), subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), fixed: e.is_some_and(|e| e.fixed), mutable: e.is_some_and(|e| e.mutable), worth }));
                 first.push(id);
                 continue;
             }
@@ -876,12 +881,12 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         used += cost;
         // (THE DELEGATE's SUBSCRIPTIONS kept within `SUBS_MAX`: past it, read — not followed — and read again when
         // asked, never held as content-addressed.)
-        let sub_now = subscribe && !e.is_some_and(|e| e.subscribed) && sub_room(&mut subs, &id);
+        let sub_now = subscribe && !e.is_some_and(|e| e.subscribed) && sub_room(&mut subs, &id, worth, &mut || *reserve.get_or_insert_with(|| reserved(h)));
         let over = subscribe && !e.is_some_and(|e| e.subscribed) && !sub_now;
         if over {
             subs_full.push(id);
         }
-        put_entry(h, &id, Some(Entry { s: S::Asked(w), follows: subscribe || e.is_some_and(|e| e.follows), subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), fixed: e.is_some_and(|e| e.fixed), mutable: e.is_some_and(|e| e.mutable) || over }));
+        put_entry(h, &id, Some(Entry { s: S::Asked(w), follows: subscribe || e.is_some_and(|e| e.follows), subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), fixed: e.is_some_and(|e| e.fixed), mutable: e.is_some_and(|e| e.mutable) || over, worth }));
         if !asked.contains(&id) {
             asked.push(id);
         }
@@ -889,7 +894,9 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     }
     put_list(h, SUBS, &subs);
     if !subs_full.is_empty() && is_loud() {
-        identity::upkeep_trace(h, &[format!("door: {} read(s) not followed — this delegate holds {} subscriptions, freenet's limit {SUBS_LIMIT} (kept at {SUBS_MAX})", subs_full.len(), subs.len())]);
+        put_list(h, SUBS, &subs);
+        let [d, o] = subscriptions_by_worth(h);
+        identity::upkeep_trace(h, &[format!("door: {} read(s) not followed — this delegate holds {} subscriptions ({d} decision input(s), {o} low; {} reserved for decisions), freenet's limit {SUBS_LIMIT} (kept at {SUBS_MAX})", subs_full.len(), subs.len(), reserved(h))]);
     }
     put_list(h, WANTED, &wanted);
     put_list(h, ASKED, &asked);
@@ -1051,15 +1058,69 @@ pub fn subscribed<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
 pub const SUBS_LIMIT: usize = 256;
 pub const SUBS_MAX: usize = 240;
 const SUBS: &[u8] = b"door/subs";
-fn sub_room(subs: &mut Vec<[u8; 32]>, id: &[u8; 32]) -> bool {
+/// WHAT A SUBSCRIPTION IS WORTH — the order `SUBS_MAX`'s slots go in (12-09, live k90 r1 on 5d54195: fx at the cap, C's
+/// node's re-read of A's key operations "not followed" while its slots held whatever came first). Since none is ever
+/// given back, the slots the DECISION INPUTS will need are RESERVED for them from the start — `RESERVE_A_SPACE` for each
+/// space a mandate here names (its writers bag, its writers' catalogs, key operations and acts, its members' cards) and
+/// `RESERVE_A_MEMBER` for each member here (its account's channel, key log, card and devices), with the inbox — measured on fx 12-09 (39 spaces, 14 members: 41 key-operation feeds, 20 public
+/// acts, 34 bags, 14 channels among the 240 the cap held, the key operations of 18 of its spaces not followed at all).
+/// What DRIVES DECISIONS — each held space's key operations, acts, writers bag and catalogs (what lists the feeds), its
+/// members' key logs, cards and devices contracts, the account's channel, directory and devices (`reads::go`), the inbox
+/// — takes a slot up to `SUBS_MAX`; the LOW — rows (`files`), history tails (`keys-history`), the departed tables, every
+/// other table — only while fewer than `SUBS_MAX` less the reserve are held. (Versioned copies are never subscribed.) A
+/// decision input past `SUBS_MAX` is read, not followed: never answered from a copy nothing notifies — read again each
+/// time its round runs (`mutable`) — and, where what the node holds is evidence of a step it lacks, read by that evidence
+/// as a standing wait (`versioned::next`; `keys_round`'s "placed but not in now"). Not on every pass with no evidence:
+/// measured 12-09 (cost gate at 20 accounts, past the cap) — a space round run each pass for its unfollowed inputs never
+/// lets an idle node rest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Worth {
+    Decides,
+    Low,
+}
+pub const RESERVE_A_SPACE: usize = 6;
+pub const RESERVE_A_MEMBER: usize = 4;
+/// The slots reserved for decision inputs: by the mandates held here (above), at most `SUBS_MAX`.
+pub fn reserved<H: Host>(h: &H) -> usize {
+    let ms = identity::upkeep_members(h);
+    let spaces: usize = ms.iter().filter_map(|m| identity::upkeep_mandate(h, m)).map(|(_, s)| s.len()).sum();
+    (1 + RESERVE_A_MEMBER * ms.len() + RESERVE_A_SPACE * spaces).min(SUBS_MAX)
+}
+thread_local! {
+    /// The reads of this run declared LOW (`worth`).
+    static WORTH: std::cell::RefCell<std::collections::BTreeSet<[u8; 32]>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (5d54195's door): every subscription first come, first served, whatever it is worth.
+    pub(crate) static NO_WORTH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// THESE READS ARE WORTH `w` (said by the round that asks them, before it asks — as `content_addressed`): kept on their
+/// entries when asked, so an ask carried to a later run keeps it.
+pub fn worth(ids: impl IntoIterator<Item = [u8; 32]>, w: Worth) {
+    if w != Worth::Decides {
+        WORTH.with(|m| m.borrow_mut().extend(ids));
+    }
+}
+fn sub_room(subs: &mut Vec<[u8; 32]>, id: &[u8; 32], worth: u8, reserve: &mut dyn FnMut() -> usize) -> bool {
     if subs.contains(id) {
         return true;
     }
-    if subs.len() >= SUBS_MAX {
+    #[cfg(test)]
+    let worth = if NO_WORTH.with(|f| f.get()) { 0 } else { worth };
+    if worth > 0 && subs.len() >= SUBS_MAX - reserve() || subs.len() >= SUBS_MAX {
         return false;
     }
     subs.push(*id);
     true
+}
+/// The subscriptions held, by worth `[decision inputs, low]`.
+pub fn subscriptions_by_worth<H: Host>(h: &H) -> [usize; 2] {
+    let mut n = [0; 2];
+    for id in list::<H, [u8; 32]>(h, SUBS) {
+        n[entry(h, &id).map_or(0, |e| e.worth.min(1) as usize)] += 1;
+    }
+    n
 }
 /// The subscriptions this delegate took (at most `SUBS_MAX`).
 pub fn subscriptions<H: Host>(h: &H) -> usize {
