@@ -1856,6 +1856,8 @@ export async function start(ctx) {
         admit: rule => ((admitRule = rule), remerge()),
         // A KEY's VERSIONS here, best first (`feed::ranked`) — what its admission judged (to see why a row reads as it does).
         versions: key => (Array.from(feed.ranked_feeds(all.map(f => [bytes(f.owner), f.raw()]))).find(k => dec.decode(k.key) === key)?.versions ?? []).map(x => ({ value: x.value == null ? null : dec.decode(x.value), id: x.id })),
+        // THE ROWS TAKEN OUT here — a key whose best version is a deletion: `[{ key, id }]` (`id`: that deletion's).
+        removed: () => Array.from(feed.ranked_feeds(all.map(f => [bytes(f.owner), f.raw()]))).filter(k => k.versions.length && k.versions[0].value == null).map(k => ({ key: dec.decode(k.key), id: k.versions[0].id })),
         // What each writer's feed is here (to see why a table reads as it does).
         feedsNow: () => all.map(f => ({ owner: f.owner.slice(0, 12), absent: !!f.absent, lazy: !!f.lazy, state: f.state?.s ?? null, info: f.info ?? null })),
         // THIS WRITER's own feed read whole (a lazy table: what it copies or checks of its own), the others as paged.

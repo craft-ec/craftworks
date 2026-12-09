@@ -84,6 +84,8 @@ thread_local! {
     pub(crate) static NO_ACTS_NAMED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL: a space this node's whole picture listed it in judged again from each read alone.
     pub(crate) static NO_LISTED_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (recovery, 12-09): a space only known of judged `listed` whatever its list says.
+    pub(crate) static KNOWN_ALL_LISTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (d72a7cb): an operation waiting asks its feeds' next steps four times, then lets them go.
     pub(crate) static WAITING_LET_GO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -123,7 +125,8 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
     // step, the next wake-ups were skipped — the admitting round had spent the duty budget — and C's answer missed the
     // probe's 4 minutes). Every other pending ask stays the wake-up's history step's (11-26: one cap a wake-up).
     let mut io = Vec::new();
-    if let Some(gov) = governance(h, &r, now_ms) {
+    // (A space only KNOWN OF — `identity::MANDATE_KNOWN` — is judged, never answered or asked for: `keys_reconcile`.)
+    if let Some(gov) = governance(h, &r, now_ms).filter(|_| m.state != identity::MANDATE_KNOWN) {
         let keys = learn_inbox_keys(h, &r.member, &r.space, &r.reading.inbox_keys);
         io.extend(crate::history_round::entered(h, &r.member, &r.space, &keys, now_ms));
         // (A KEY A READ HERE FOUND MISSING whose ask waited on the owner's inbox key — `history_round::gaps`: asked by
@@ -249,8 +252,19 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // (…and never of a space a whole picture of this node's LISTED it in: the list drops an account only by an act putting
     // it out — a whole read listing it no longer, with no such act, read an earlier state, never a fact.)
     let me_did = pic.own.first().map(|c| c.0.clone()).unwrap_or_default();
-    if craftworks_groups::Check::listed(&pic.list, &me_did) {
+    let on = craftworks_groups::Check::listed(&pic.list, &me_did);
+    if on {
         listed_once(h, &r.member, &r.space);
+    }
+    // A SPACE THIS ACCOUNT KNOWS OF AND DOES NOT LIST (`identity::MANDATE_KNOWN` — a row its list held, taken out: a v465
+    // page forgot every space whose owner's key operations it read empty, 12-09 gate-3): JUDGED from this whole picture,
+    // its word each round — `listed` (the page puts it back) or `not-listed` (it stays out: a real kick) — nothing else.
+    if m.state == identity::MANDATE_KNOWN {
+        #[cfg(test)]
+        let on = on || KNOWN_ALL_LISTED.with(|f| f.get());
+        let on = on || pic.list.owner == me_did;
+        followed(h, &r.member, &r.space, if on { craftworks_rules::steps::LISTED } else { craftworks_rules::steps::NOT_LISTED }, &format!("{}: a space this account knows of, {} its list read whole", m.name, if on { "on" } else { "not on" }));
+        return next_space(h, c, r);
     }
     if !was_listed(h, &r.member, &r.space) && crate::decide::not_listed(&pic, proof, acts_name(&r, &me_did)) {
         // (A SPACE ITS MANDATE NAMES, read whole without it: evidence an act listing it was not read here — each feed's

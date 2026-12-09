@@ -1774,3 +1774,66 @@ fn g2c3cd3_a_space_is_not_this_person_s_only_on_the_node_s_whole_picture() {
     let s = with_switch(&crate::upkeep::keys_round::NO_LISTED_ONCE, || said_then(&[json!({ "act": "added", "did": me, "at": 10 })], &[], false, &notes));
     assert_eq!(not_listed(&s), 1, "negative control (`NO_LISTED_ONCE`): said: {s:?}");
 }
+
+/// RECOVERY (12-09, gate-3 run 3: a v465 page forgot both of B's spaces — "no tree (its owner's key operations read
+/// empty)" — and the next build brought neither back). A space this account KNOWS OF and does not list, handed to its node
+/// as `identity::MANDATE_KNOWN`: judged from the node's WHOLE picture — `listed` when its list names this account (the
+/// page puts it back on that word), `not-listed` when an act put it out (a real kick: it stays out) — and nothing else
+/// decided there (no tree entered). CONTROLS: the same space handed as one of its list — never `listed` (the word is the
+/// known space's only); the picture short — neither said.
+#[test]
+fn recovery_a_known_space_is_judged_listed_only_on_the_node_s_whole_picture() {
+    let other = person(0x91);
+    let said = |owners: &[serde_json::Value], known: bool, short: bool| -> Vec<String> {
+        let mut w = world(&[], &[]);
+        let mut m = w.mandate();
+        m.owner = other.id();
+        if known {
+            m.state = identity::MANDATE_KNOWN.to_vec();
+        }
+        let me = w.owner.id();
+        identity::upkeep_set_mandate(&mut w.h, &w.member, &me, &[m]);
+        let dev = SigningKey::from_bytes(&[0x9D; 32]);
+        let cred = identity::credential(&other.did, &dev.verifying_key().to_bytes(), &other.mls_pub, &craftworks_account::owner_seed(&other.entropy).unwrap());
+        other.publish_member(&mut w.net, &[cred]);
+        let cat = table::table_name(&SPACE, "tables");
+        let mut c = Feed::new(&dev, &cat, &cat, &[(0, S0)]);
+        c.put(&table::table_name(&SPACE, "pub-keyops"), r#"{"b":1}"#);
+        c.put(&table::table_name(&SPACE, "acts"), r#"{"b":1}"#);
+        w.net.seed_tail(&c.o);
+        let mut a = Feed::new(&dev, &table::table_name(&SPACE, "acts"), &blinded("acts"), &[(0, S0)]);
+        for (i, act) in owners.iter().enumerate() {
+            a.put(&format!("o{i}"), &act.to_string());
+        }
+        w.net.seed_tail(&a.o);
+        let (_, root) = groups::Group::create(&SPACE, other.bee()).unwrap();
+        let name = table::table_name(&SPACE, "pub-keyops");
+        let mut k = Feed::new(&dev, &name, &name, &[]);
+        k.o.public = true;
+        k.put(&hex(&sha2_of(&root)), &hex(&root));
+        w.net.seed_tail(&k.o);
+        let address = table::sealed_bag_address(&SPACE, "writers");
+        let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&dev.verifying_key().to_bytes()), "did": other.id() }), [5; 12]);
+        w.net.answer(&Io::Put { code: Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+        let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&w.member), "did": me }), [6; 12]);
+        w.net.answer(&Io::Put { code: Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+        if short {
+            w.net.st.remove(&id(IDLOG, &other.did));
+        }
+        w.run();
+        w.said()
+    };
+    let me = person(0x61).id();
+    let n = |s: &[String], step: &str| s.iter().filter(|x| x.split(':').next() == Some(step)).count();
+    let added = json!({ "act": "added", "did": me, "at": 10 });
+    let s = said(&[added.clone()], true, false);
+    assert_eq!(n(&s, "listed"), 1, "known of, on its list read whole: `listed` — said: {s:?}");
+    assert_eq!(n(&s, "not-listed") + n(&s, "keys-reconciled"), 0, "known of: nothing else decided: {s:?}");
+    let s = said(&[added.clone(), json!({ "act": "remove", "did": me, "at": 20 })], true, false);
+    assert_eq!(n(&s, "listed"), 0, "control: put out by an act (a real kick) — never `listed`: {s:?}");
+    assert_eq!(n(&s, "not-listed"), 1, "the kick said: {s:?}");
+    let s = said(&[added.clone()], false, false);
+    assert_eq!(n(&s, "listed"), 0, "control: a space of its list — the word is the known space's only: {s:?}");
+    let s = said(&[added], true, true);
+    assert_eq!(n(&s, "listed") + n(&s, "not-listed"), 0, "control: a short picture — neither said: {s:?}");
+}

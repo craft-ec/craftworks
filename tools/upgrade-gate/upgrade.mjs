@@ -263,6 +263,16 @@ try {
     KA = await open(17691, "#/settings");
     KB = await open(17692, "#/settings");
     await loginBoth(st, "MID", "m4", process.env.UP_RETIRE === "0" ? 0 : 300000);
+    // RUN 3's SHAPE, ASKED FOR (`UP_MID_RELOADS=n`): B's MID page reloaded up to n times, each given 60 s of upkeep —
+    // run 3's loss came from a reload while the owner's key operations read empty. Stops at the first space lost.
+    for (let i = 1; i <= Number(process.env.UP_MID_RELOADS ?? 0); i++) {
+      await KB.p.goto("about:blank");
+      await KB.p.goto(site(17692) + "#/settings");
+      await KB.p.waitForTimeout(60000);
+      const m = await mine(KB);
+      say(`m4r B reload ${i}: ${JSON.stringify(m)}`);
+      if (Array.isArray(m) && [st.sid, st.dm].some(id => !m.some(x => x.endsWith(`:${id.slice(0, 8)}`)))) break;
+    }
     const t0 = Date.now();
     const has = async (u, id) => { const m = await mine(u); return Array.isArray(m) && m.some(x => x.endsWith(`:${id.slice(0, 8)}`)); };
     const holds = async (u, who) => until(`${who} holds the space on MID`, () => has(u, st.sid), CROSS_DEVICE_MS, 10000).catch(e => e.message);
@@ -272,9 +282,22 @@ try {
     say("m5 MID BUILD reads:", JSON.stringify(mid));
     const dmRead = await readable(KB, st.dm, "up", DM_KEY, DM_WANT, t0, "the mid phase's checks began");
     say("m5d MID BUILD, B reads the DM:", dmRead);
-    const bad = [spaces.a !== true && `A's space: ${spaces.a}`, spaces.b !== true && `B's space: ${spaces.b}`, mid.aBefore !== "written on the old build" && `A's row: ${mid.aBefore}`, mid.bBefore !== "written on the old build" && `B's row: ${mid.bBefore}`, !dmRead.startsWith(DM_WANT + " (readable") && `B's DM: ${dmRead}`].filter(Boolean);
+    // A SPACE LOST ON MID (12-09, gate-3 run 3: B's v465 page forgot both its spaces after a reload — "no tree (its
+    // owner's key operations read empty)"): which of the run's spaces each account's list no longer holds — recorded in
+    // the state, the reads that rest on it excused here; the NEW phase must find them restored (4r), else it fails.
+    const lost = {};
+    for (const [n, u] of [["a", KA], ["b", KB]]) {
+      const m = await mine(u);
+      const gone = [st.sid, st.dm].filter(id => Array.isArray(m) && !m.some(x => x.endsWith(`:${id.slice(0, 8)}`)));
+      if (gone.length) lost[n] = gone;
+    }
+    if (Object.keys(lost).length) {
+      say("m6 LOST on MID (the new phase must restore):", JSON.stringify(lost));
+      writeState(STATE, RUN, { ...st, midLost: lost });
+    }
+    const bad = [!lost.a && spaces.a !== true && `A's space: ${spaces.a}`, !lost.b && spaces.b !== true && `B's space: ${spaces.b}`, !lost.a && mid.aBefore !== "written on the old build" && `A's row: ${mid.aBefore}`, !lost.b && mid.bBefore !== "written on the old build" && `B's row: ${mid.bBefore}`, !lost.b && !dmRead.startsWith(DM_WANT + " (readable") && `B's DM: ${dmRead}`].filter(Boolean);
     if (bad.length) throw new Error(`MID build: an old-phase read failed — ${bad.join("; ")}`);
-    K3.mid = "every old-phase read on MID";
+    K3.mid = Object.keys(lost).length ? `LOST on MID: ${JSON.stringify(lost)}` : "every old-phase read on MID";
   } else {
     const st = readState(STATE, RUN);
     Object.assign(PIN, st.pins);
@@ -282,6 +305,14 @@ try {
     KB = await open(17692, "#/settings");
     await loginBoth(st, "NEW", "4", process.env.UP_RETIRE === "0" ? 0 : 300000);
     const t0 = Date.now();
+    // THE SPACES LOST ON MID (m6), RESTORED: each back on its account's list within CROSS_DEVICE_MS — by its node's word
+    // (`listed`, upkeep's spaces known of) — else the gate fails here, by name.
+    for (const [n, ids] of Object.entries(st.midLost ?? {})) {
+      const u = n === "a" ? KA : KB;
+      const back = await until(`${n.toUpperCase()}'s spaces lost on MID back on its list`, async () => { const m = await mine(u); return Array.isArray(m) && ids.every(id => m.some(x => x.endsWith(`:${id.slice(0, 8)}`))) ? m : null; }, CROSS_DEVICE_MS, 10000).catch(e => e.message);
+      if (!Array.isArray(back)) throw new Error(`NEW build: ${n.toUpperCase()}'s spaces lost on MID not restored — ${back}`);
+      say(`4r ${n.toUpperCase()}'s spaces lost on MID RESTORED (${Math.round((Date.now() - t0) / 1000)} s): ${JSON.stringify(back)}`);
+    }
     const check = async () => ({
       aSpaces: await mine(KA), bSpaces: await mine(KB),
       aChannels: await channels(KA, st.sid), bChannels: await channels(KB, st.sid),

@@ -32,6 +32,9 @@ pub const NOT_MIGRATED: &str = "not-migrated";
 /// This account not on the space's list, read WHOLE by its node (`decide::not_listed`): the page forgets the space on this
 /// word alone (G2c — never on its own read).
 pub const NOT_LISTED: &str = "not-listed";
+/// A space this account KNOWS OF and does not list (`identity::MANDATE_KNOWN`), its list read WHOLE by its node naming
+/// it: the page puts it back on this person's list on this word alone (a v465 page's forget, 12-09).
+pub const LISTED: &str = "listed";
 /// The node's round over the ACCOUNT's tree (K8.5): what stopped it.
 pub const ACCOUNT_TREE: &str = "account-tree";
 pub const NODE_STEP: &str = "node-step";
@@ -116,6 +119,7 @@ pub const ALL: &[(&str, bool)] = &[
     (KEYS_OPS_UNREAD, false),
     (NOT_MIGRATED, false),
     (NOT_LISTED, false),
+    (LISTED, false),
     (ACCOUNT_TREE, false),
     (NODE_STEP, false),
     (NODE_DROPPED, false),

@@ -471,10 +471,13 @@ pub struct Mandate {
     pub nonce: Option<String>,
     /// The table its epoch logs are named by (the space's channel).
     pub channel: String,
-    /// The group: its epoch and its MLS state.
+    /// The group: its epoch and its MLS state — or `MANDATE_KNOWN`.
     pub epoch: u64,
     pub state: Vec<u8>,
 }
+/// A space this account KNOWS OF (a row its list held, taken out) and does not list: its node only JUDGES it from a whole
+/// picture — `listed` or `not-listed` — and decides nothing else there (the page puts it back on `listed`).
+pub const MANDATE_KNOWN: &[u8] = b"known";
 
 /// What the identity answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

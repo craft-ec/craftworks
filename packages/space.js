@@ -216,6 +216,9 @@ export async function start(ctx) {
       const nodes = await ctx.optional("space: devices", (await ctx.require("directory")).devices(me), () => []);
       if (r && !r.left && r.role(me) && r.role(me) !== "owner") await r.act({ act: "leave", did: me, nodes });
     }
+    // LEFT ON PURPOSE, marked (the account's `keypacks`, kept once): a space whose list still names this person — an owner
+    // alone in it — is never put back as one its list lost (`upkeep`'s spaces known of).
+    await (await (await ctx.require("storage")).table("keypacks")).put(`left:${sp.id}`, String(Date.now()));
     await (await (await ctx.require("storage")).table(SPACES)).remove(sp.id);
     ctx.log("space", { what: `left ${sp.kind} “${sp.name}”` });
   }

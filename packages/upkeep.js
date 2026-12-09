@@ -22,6 +22,8 @@ export async function start(ctx) {
       const me = await space.account.strict();
       if (!me) return;
       await absorb().catch(e => ctx.failed("upkeep", e, `what the delegate did: ${e.message}`));
+      // THE SPACES THIS ACCOUNT KNOWS OF AND DOES NOT LIST, gathered (handed to its node with the mandate, below).
+      await gather().catch(e => ctx.failed("upkeep", e, `spaces known of: ${e.message}`));
       // THE CARD as it should be (once a page): its inbox and devices.
       if (!renewed) {
         renewed = true;
@@ -123,6 +125,8 @@ export async function start(ctx) {
     const life = await ctx.require("lifecycle");
     // (Its LATEST word on each space, whatever this journal holds: `gone`'s "not migrated".)
     for (const d of [...(st.decided ?? [])].sort((a, b) => (Number(a.seq) || 0) - (Number(b.seq) || 0))) nodeSaid.set(String(d.space), d.step);
+    // (Each space known of, settled by its node's word since it was handed: put back, or left out.)
+    await settle(st.decided ?? []).catch(e => ctx.failed("upkeep", e, `spaces known of: ${e.message}`));
     // EACH SPACE THE NODE DECIDED ON SINCE THIS PAGE LAST LOOKED — by THIS page's own mark of the node's sequence, never
     // the journal's: the journal is the ACCOUNT's, written by its other devices' pages from THEIR nodes' sequences (G2c 3b,
     // k87-rot on fz: fy's page had journaled fy's node's steps past fz's node's numbers, so none of fz's node's steps were
@@ -161,6 +165,62 @@ export async function start(ctx) {
   const nodeSaid = new Map(); // space id (hex) → the node's latest step on it
   let lookedSeq = 0; // the node's newest decision this page has looked at (its own sequence)
   const lastOut = new Map(); // space → how many the acts put out still held an entry last tick (the same)
+  // THE SPACES THIS ACCOUNT KNOWS OF AND DOES NOT LIST (12-09, gate-3 run 3: a v465 page forgot both of B's spaces — "no
+  // tree (its owner's key operations read empty)" — and nothing brought them back). RESTORED BY ONE RULE, ITS NODE's: a
+  // space this account's list held and took out (its row's DELETION in `spaces` — what a forget leaves), not left on
+  // purpose (`left:`, `space.leave`), handed to its node as KNOWN (`identity::MANDATE_KNOWN`) — judged there from its
+  // WHOLE picture: `listed` puts it back on this person's list by the list's one write (`space.record`); `not-listed`
+  // (a real kick) leaves it out, that deletion marked judged (`known-out:`). Never this page's own judgement.
+  // Its row: an invite in this account's inbox naming it (no lookup), else the row's own last version (`history`) —
+  // either only as its id proves (`space.idOf`).
+  const KNOWN = "6b6e6f776e"; // `identity::MANDATE_KNOWN` ("known"), hex: as the mandate carries a state
+  const KNOWN_TICKS = 20; // handed at most this many times a page without a word (a picture never read whole)
+  const known = new Map(); // id → { v: its row, ver: its deletion's id, handed: the node's seq then, ticks }
+  const tried = new Set(); // `${id}|${ver}`: looked for its row once a page
+  async function gather() {
+    const storage = await ctx.require("storage");
+    const [t, once] = await Promise.all([storage.table("spaces"), storage.table("keypacks")]);
+    await Promise.all([t.settled, once.settled]);
+    const mine = await space.mine.strict();
+    // (Only from the list read COMPLETE — R5: a device's list still arriving is never "taken out".)
+    if (mine.complete === false) return;
+    const listed = new Set(mine.map(s => s.id));
+    const marked = k => once.rows().some(r => r.key === k && r.value);
+    for (const id of [...known.keys()]) if (listed.has(id)) known.delete(id);
+    let inbox = null;
+    for (const { key: id, id: ver } of t.removed?.() ?? []) {
+      if (listed.has(id) || known.has(id) || tried.has(`${id}|${ver}`) || marked(`left:${id}`) || marked(`known-out:${id}|${ver}`)) continue;
+      tried.add(`${id}|${ver}`);
+      inbox ??= await ctx.optional("upkeep: inbox", index.inbox.strict(), () => []);
+      const it = inbox.find(x => x.kind === "invited" && x.desc?.id === id);
+      let v = it ? conversation.rowOf(it.desc, it.desc.kind === "direct" ? { with: it.from } : {}) : null;
+      if (!v) {
+        const h = await ctx.optional("upkeep: history", Promise.resolve(t.history?.(id) ?? []), () => []);
+        const last = [...h].sort((a, b) => b.at - a.at)[0];
+        try {
+          v = last ? JSON.parse(last.value) : null;
+        } catch {
+          v = null;
+        }
+      }
+      if (!v?.owner || !v.nonce || (await space.idOf(v.owner, v.nonce)) !== id) continue;
+      known.set(id, { v, ver, handed: null, ticks: 0 });
+    }
+  }
+  async function settle(decided) {
+    for (const [id, k] of known) {
+      if (k.handed == null) continue;
+      const d = decided
+        .filter(x => String(x.space) === id && (Number(x.seq) || 0) > k.handed && ["listed", "not-listed", "not-migrated"].includes(x.step))
+        .sort((a, b) => (Number(b.seq) || 0) - (Number(a.seq) || 0))[0];
+      if (!d) continue;
+      known.delete(id);
+      if (d.step === "listed") {
+        await space.record(id, k.v);
+        ctx.log("upkeep", { what: `${k.v.name}: put back on this person's list — its node read its list whole, naming this account` });
+      } else await (await (await ctx.require("storage")).table("keypacks")).put(`known-out:${id}|${k.ver}`, String(Date.now()));
+    }
+  }
   // THE MANDATE: every shared space this person is in, NAMED (its id, name, owner, channel) — never its member list (the
   // node reads that from the acts), never an MLS group (K8.6: epoch 0, no state — the fields stay in the wire).
   async function mandate(me) {
@@ -169,7 +229,18 @@ export async function start(ctx) {
     for (const sp of await space.mine.strict()) {
       spaces.push({ space: sp.id, name: sp.name, kind: sp.kind, owner: sp.governance.owner, nonce: sp.governance.nonce ?? null, channel: sp.tables.channel, epoch: 0, state: "" });
     }
+    // …and each space KNOWN OF (below), to be judged only — while it waits for its node's word (KNOWN_TICKS at most).
+    const look = [];
+    for (const [id, k] of known) {
+      if (k.ticks++ >= KNOWN_TICKS) continue;
+      const sp = await space.describe(id, k.v);
+      k.handed ??= lookedSeq;
+      look.push(sp.idBytes);
+      spaces.push({ space: id, name: sp.name, kind: sp.kind, owner: k.v.owner, nonce: k.v.nonce, channel: sp.tables.channel, epoch: 0, state: KNOWN });
+    }
     const r = await auth.identity.upkeepMandate(me.id, spaces);
+    // (Each known one judged NOW — its node asked, as a space just joined is: a round runs on a change to its inputs.)
+    for (const id of look) ctx.background("upkeep: known", Promise.resolve().then(() => auth.identity.decide(id)));
     const said = spaces.map(x => x.name).join(", ");
     (await ctx.require("lifecycle")).logOnce("upkeep", "mandate", `the node upkeeps ${spaces.length} space(s): ${said}`);
   }

@@ -62,8 +62,14 @@ if [ -n "$BIRTH" ]; then
   UP_RETIRE=$(retire "$BIRTH" "$OLD") UP_PHASE=mid perl -e 'alarm 2400; exec @ARGV' node "$here/upgrade.mjs" "${F}m" > "$OUT/mid.log" 2>&1
   grep -E "^[0-9:]+ (m[0-9][a-z]? |FAILED)" "$OUT/mid.log" | cut -c1-400
   grep -q "FAILED" "$OUT/mid.log" && { echo "GATE: the mid phase failed: $(grep -m1 FAILED "$OUT/mid.log" | cut -c1-300)"; exit 1; }
-  grep -q "^[0-9:]* m5d MID BUILD, B reads the DM: a direct message on the old build (readable" "$OUT/mid.log" || { echo "GATE: B did not read the DM on the MID build"; exit 1; }
-  grep -q '"aBefore":"written on the old build","bBefore":"written on the old build"' "$OUT/mid.log" || { echo "GATE: a read failed on the MID build"; exit 1; }
+  # A SPACE LOST ON MID (m6 — 12-09, gate-3 run 3: the live build's page forgot B's spaces): its reads excused here, the
+  # new phase must find it restored (4r) — else the gate fails there.
+  if grep -q "^[0-9:]* m6 LOST on MID" "$OUT/mid.log"; then
+    MID_LOST=1; echo "mid phase: $(grep -m1 "m6 LOST on MID" "$OUT/mid.log" | cut -c1-300)"
+  else
+    grep -q "^[0-9:]* m5d MID BUILD, B reads the DM: a direct message on the old build (readable" "$OUT/mid.log" || { echo "GATE: B did not read the DM on the MID build"; exit 1; }
+    grep -q '"aBefore":"written on the old build","bBefore":"written on the old build"' "$OUT/mid.log" || { echo "GATE: a read failed on the MID build"; exit 1; }
+  fi
   echo "after the mid phase: $(fails | tr '\n' ' ')"
 fi
 # The candidate takes every identity build the site before it knows, as a release does (PREVIOUS_SITE; 10-20: v409's
@@ -77,6 +83,8 @@ UP_RETIRE=$(retire "$OLD" "$NEW") UP_PHASE=new perl -e 'alarm 2400; exec @ARGV' 
 grep -E "^[0-9:]+ ([4-9]d? |   [AB] rec|FAILED|RESULT)" -A12 "$OUT/new.log" | grep -vE "^\s+\[|journal" | cut -c1-400 | head -80
 echo "after the new phase: $(fails | tr '\n' ' ')"
 grep -q "FAILED" "$OUT/new.log" && exit 1
+# What MID lost, back on NEW (the new phase fails by name otherwise — this its line, said).
+[ -z "${MID_LOST:-}" ] || { grep -E "^[0-9:]+ 4r " "$OUT/new.log" | cut -c1-300; grep -q "^[0-9:]* 4r .* RESTORED" "$OUT/new.log" || { echo "GATE: a space lost on MID was not restored"; exit 1; }; }
 # A NEW identity build: each login must retire the old one (the same build: nothing to retire).
 if ! cmp -s "$OLD/packages/build/identity.wasm" "$NEW/packages/build/identity.wasm"; then
   [ "$(grep -c 'RETIRED: yes' "$OUT/new.log")" -ge 2 ] || { echo "GATE: an account did not retire the old build"; exit 1; }

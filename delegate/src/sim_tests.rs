@@ -640,6 +640,43 @@ fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
         }
     }
 }
+/// A page asking its node to decide, LOOKING (no write) — the reads it names answered (`page_decides`' loop).
+fn page_looks(w: &mut World, n: usize) {
+    let app = [9u8; 32];
+    let node = &mut w.nodes[n];
+    let a = identity::serve(&mut node.h, Request::Decide { space: Some(SPACE), stir: [0x5A; 32], why: identity::DECIDE_LOOK }, app);
+    assert!(matches!(a, identity::Answer::Decided { .. }), "a page's Decide is answered Decided: {a:?}");
+    let out = crate::node::page_asked(&mut node.h);
+    emit(&mut node.outbox, out);
+    for _ in 0..4 {
+        let wanted = identity::upkeep_first_reads(&w.nodes[n].h);
+        if wanted.is_empty() {
+            break;
+        }
+        let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, node_copy(w, n, id))).collect();
+        let node = &mut w.nodes[n];
+        identity::serve(&mut node.h, Request::FirstReads { said }, app);
+        let out = crate::node::page_asked(&mut node.h);
+        emit(&mut node.outbox, out);
+    }
+}
+/// I-r: each node up, since `since` (its sequence when the space became one it only knows of): its latest word `listed`
+/// where the list names its account (the owner's too), and never `listed` where it does not.
+fn known_judged(w: &World, people: &People, since: &[u64]) -> Option<String> {
+    let listed = roster(w, people);
+    for (i, n) in w.nodes.iter().enumerate().filter(|(i, _)| !w.down.contains(i)) {
+        let words: Vec<_> = identity::upkeep_decided(&n.h, &n.member).into_iter().filter(|d| d.space == SPACE && d.seq > since[i] && [craftworks_rules::steps::LISTED, craftworks_rules::steps::NOT_LISTED].contains(&d.step.as_str())).collect();
+        let last = words.iter().max_by_key(|d| d.seq).map(|d| d.step.clone());
+        if i == 0 || listed.contains(&people.did(i)) {
+            if last.as_deref() != Some(craftworks_rules::steps::LISTED) {
+                return Some(format!("node {} — its account on the list — said {last:?}, not `listed`", letter(i)));
+            }
+        } else if words.iter().any(|d| d.step == craftworks_rules::steps::LISTED) {
+            return Some(format!("node {} — its account not on the list — said `listed`", letter(i)));
+        }
+    }
+    None
+}
 fn wake(w: &mut World, n: usize) {
     w.clock += 20;
     let node = &mut w.nodes[n];
@@ -1173,10 +1210,12 @@ struct Scenario {
     down_run: Vec<usize>,
     /// Nodes down for good (their account's lowest device, asleep: concurrent heads never wait on it).
     down_always: Vec<usize>,
+    /// At rest, every account's list LOSES the space (a v465 page's forget, 12-09): handed to each node as KNOWN — I-r.
+    lost: bool,
 }
 impl Scenario {
     fn of(name: &'static str, before: Vec<serde_json::Value>, before_writers: Vec<usize>, script: Vec<(usize, serde_json::Value)>, pages_open: [bool; 4], put_out: Vec<usize>) -> Scenario {
-        Scenario { name, before, before_writers, script, pages_open, put_out, shape: Shape::default(), down_run: Vec::new(), down_always: Vec::new() }
+        Scenario { name, before, before_writers, script, pages_open, put_out, shape: Shape::default(), down_run: Vec::new(), down_always: Vec::new(), lost: false }
     }
 }
 
@@ -1344,6 +1383,25 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         count.checks += 1;
         if let Some(v) = departures_recorded(&w, people, &s.put_out) {
             count.violations.push(format!("quiescence: I-g — {v}"));
+        }
+        // I-r (RECOVERY, 12-09): every account's list LOSES the space at rest — each node handed it as KNOWN
+        // (`identity::MANDATE_KNOWN`), its page asking (`Decide`) — and at the next rest each node said, since: `listed`
+        // of an account the list names, never `listed` of one it does not (a real kick stays out).
+        if s.lost {
+            let since: Vec<u64> = w.nodes.iter().map(|n| identity::upkeep_decided(&n.h, &n.member).iter().map(|d| d.seq).max().unwrap_or(0)).collect();
+            for n in 0..w.nodes.len() {
+                let node = &mut w.nodes[n];
+                if let Some((me, mut ms)) = identity::upkeep_mandate(&node.h, &node.member) {
+                    ms.iter_mut().for_each(|m| m.state = identity::MANDATE_KNOWN.to_vec());
+                    identity::upkeep_set_mandate(&mut node.h, &node.member, &me, &ms);
+                }
+                page_looks(&mut w, n);
+            }
+            settle(&mut w, people, &mut count, &removals);
+            count.checks += 1;
+            if let Some(v) = known_judged(&w, people, &since) {
+                count.violations.push(format!("lost list: I-r — {v}"));
+            }
         }
         // (A seed's trace, on asking: `SIM_TRACE=<scenario>:<seed>` — each node's recorded steps, in order.)
         if std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{}:{seed}", s.name)) {
@@ -3016,6 +3074,27 @@ fn sim_a_run_past_four_network_operations_is_caught() {
     assert!(iq(&v), "control: without the limit a run sends past 4 — {v:?}");
     let (_, _, _, v) = run_scenario_seeds(&people, &s, 0..1);
     assert!(!iq(&v), "under the limit no run sends past 4: {v:?}");
+}
+
+/// RECOVERY's SCENARIO (12-09, gate-3 run 3): the kick's shape (B and C added, B put out at step 5), then at rest EVERY
+/// account's list loses the space — each node handed it as KNOWN, its page asking. I-r: A (the owner) and C say `listed`
+/// (their pages put it back), B never does (the kick stays), and D (never listed) never does. Every other invariant as
+/// the run's. NEGATIVE CONTROL (`KNOWN_ALL_LISTED`): a known space judged listed whatever its list says — caught.
+/// (`SIM_SEEDS`: its seeds — 40 at most by default.)
+#[test]
+fn sim_a_lost_list_is_judged_by_each_node_s_whole_picture() {
+    let people = People::new();
+    let added = |i: usize, at: u64| json!({ "act": "added", "did": people.did(i), "at": at });
+    let s = Scenario { lost: true, ..Scenario::of("lost-list", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, json!({ "act": "remove", "did": people.did(1), "at": 20 }))], [false; 4], vec![1]) };
+    let t = std::time::Instant::now();
+    let (n, steps, checks, v) = run_scenario(&people, &s, seeds().min(40));
+    eprintln!("sim lost-list seeds {n}, steps {steps}, invariant checks {checks}, violations {} ({:.1} s){}", v.len(), t.elapsed().as_secs_f64(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+    assert!(v.is_empty(), "{} violation(s): {:?}", v.len(), v.iter().take(5).collect::<Vec<_>>());
+    crate::upkeep::keys_round::KNOWN_ALL_LISTED.with(|f| f.set(true));
+    let (_, _, _, v) = run_scenario_seeds(&people, &s, 0..1);
+    crate::upkeep::keys_round::KNOWN_ALL_LISTED.with(|f| f.set(false));
+    eprintln!("sim lost-list control (KNOWN_ALL_LISTED), seed 0: {:?}", v.iter().find(|x| x.contains("I-r")));
+    assert!(v.iter().any(|x| x.contains("I-r") && x.contains("node B")), "control: the kicked B judged listed must be caught: {v:?}");
 }
 
 
