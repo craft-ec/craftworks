@@ -1,6 +1,7 @@
 //! THE IDENTITY DELEGATE the node runs: the identity's rules (`craftworks_identity::serve_bytes`) over the real delegate
 //! context, and UPKEEP when the node wakes it. The entry is behind `freenet-main-delegate` (OFF natively).
 
+pub mod commit;
 pub mod file_io;
 pub mod recode;
 pub mod rekey;
@@ -41,6 +42,8 @@ mod statement_tests;
 mod keeper_tests;
 #[cfg(test)]
 mod account_tests;
+#[cfg(test)]
+mod commit_tests;
 
 // A delegate has no randomness of its own: upkeep's pool (stirred by the page, ratcheted per draw: `identity::
 // upkeep_random`) ARMS a stream here before MLS draws; nothing is drawn unarmed.
@@ -91,10 +94,16 @@ mod entry {
     // store's own persistence, measured 11-03 — a read ~0.02 ms): every write of the run lands here, every read sees
     // it, and at the run's end (`flush`) each key is written ONCE — and not at all if the store holds those bytes
     // already. A round stepped again and again in one run (its answers taken from the door's copies, `pump`) writes its
-    // state once, not once a step. (A run that traps before its end writes nothing — but one freenet KILLS DURING the
-    // flush (its 5 s execution backstop) keeps the keys written so far, in key order: two keys that must agree may not —
-    // live k90 on 09084ec, 12-10, a door entry kept without the list naming it; its reader heals it, `door::issue`.)
+    // state once, not once a step. A RUN COMMITS IN ONE WRITE (`commit`): its changes go into the JOURNAL — one secret,
+    // read over the store — so a run freenet KILLS during its flush (its 5 s backstop) leaves every key old or every key
+    // new, never a prefix (live k90 on 09084ec, 12-10: a door entry kept without the list naming it).
     static mut PENDING: Option<std::collections::BTreeMap<Vec<u8>, Vec<u8>>> = None;
+    /// THE JOURNAL as this run read it (`commit::load`, at its start).
+    static mut JOURNAL: Option<crate::commit::Journal> = None;
+    #[allow(static_mut_refs)]
+    fn journal() -> &'static mut crate::commit::Journal {
+        unsafe { JOURNAL.get_or_insert_with(Default::default) }
+    }
     /// The runs this instance of the module served (the trace says it: an instance kept across a park's answers shows
     /// more than one — what a write held over those answers would rest on).
     static mut RUNS: u64 = 0;
@@ -135,23 +144,19 @@ mod entry {
         ctx.get_secret(key)
     }
 
-    /// The run's writes kept (at its end): each key once, none the store already holds.
-    fn flush(ctx: &mut DelegateCtx) {
-        let writes = std::mem::take(pending());
-        for (key, value) in writes {
-            if stored(ctx, &key).as_deref() == Some(value.as_slice()) {
-                #[cfg(feature = "spend")]
-                unsafe {
-                    STORE.same += 1
-                };
-                continue;
-            }
+    /// THE STORE AS KEPT (`commit`): its reads the store's own; each write one host call (timed in a `spend` build).
+    struct Raw<'a>(&'a mut DelegateCtx);
+    impl crate::commit::Store for Raw<'_> {
+        fn stored(&self, key: &[u8]) -> Option<Vec<u8>> {
+            stored(self.0, key)
+        }
+        fn keep(&mut self, key: &[u8], value: &[u8]) {
             #[cfg(feature = "spend")]
             let t0 = clock_us();
-            assert!(ctx.set_secret(&key, &value), "the secret store did not keep a secret");
+            assert!(self.0.set_secret(key, value), "the secret store did not keep a secret");
             #[cfg(feature = "spend")]
             {
-                crate::spend::wrote(&key);
+                crate::spend::wrote(key);
                 unsafe {
                     STORE.sets += 1;
                     STORE.bytes += value.len() as u64;
@@ -161,9 +166,24 @@ mod entry {
         }
     }
 
+    /// The run's writes kept (at its end): its changes committed in ONE write, the journal (`commit::flush`).
+    fn flush(ctx: &mut DelegateCtx) {
+        let writes = std::mem::take(pending());
+        #[cfg(feature = "spend")]
+        let n = writes.len() as u64;
+        let _made = crate::commit::flush(&mut Raw(ctx), journal(), writes);
+        #[cfg(feature = "spend")]
+        unsafe {
+            STORE.same += n.saturating_sub(_made as u64)
+        };
+    }
+
     impl identity::Host for Ctx<'_> {
         fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
             if let Some(v) = pending().get(key) {
+                return Some(v.clone());
+            }
+            if let Some(v) = journal().get(key) {
                 return Some(v.clone());
             }
             stored(self.0, key)
@@ -171,6 +191,9 @@ mod entry {
         fn set_secret(&mut self, key: &[u8], value: &[u8]) -> bool {
             pending().insert(key.to_vec(), value.to_vec());
             true
+        }
+        fn run_writes(&self) -> usize {
+            pending().len()
         }
     }
 
@@ -258,6 +281,8 @@ mod entry {
             // back and kept ONCE at its end (`flush`). A measuring build (`spend`) times each run with the node's own
             // clock and says it at the next wake-up.
             pending().clear();
+            // (The journal read first: the newest value of the keys runs changed lately — `commit`.)
+            *journal() = crate::commit::load(&Raw(ctx));
             // (The runs that DRIVE say their lines; an answer's, a push's, a subscription's own run does not.)
             crate::door::loud(matches!(
                 inbound,

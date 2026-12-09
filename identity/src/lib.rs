@@ -654,6 +654,11 @@ pub fn decode_answer(b: &[u8]) -> Option<(u32, Answer)> {
 pub trait Host {
     fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>>;
     fn set_secret(&mut self, key: &[u8], value: &[u8]) -> bool;
+    /// The keys THIS RUN has written so far, where a host holds a run's writes to its end (the node's delegate: each a
+    /// secret write at the end — what a run's time is made of). 0: not counted here.
+    fn run_writes(&self) -> usize {
+        0
+    }
 }
 
 /// UPKEEP's own record (no page open: the node wakes this delegate): the inbox contract to watch, how many wake-ups

@@ -158,10 +158,21 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
         taken.sort_by_key(|r| matches!(r, Reply::Got { state: Some(_), .. }));
         let n = taken.len();
         let mut io = Vec::new();
+        let mut later = Vec::new();
         for r in taken {
+            // (A RUN's WORK BOUNDED BY ITS WRITES, `door::RUN_WRITES`: past it, an answer HELD is carried — the next call
+            // answers it from the door's copy.)
+            if matches!(r, Reply::Got { state: Some(_), .. }) && crate::door::over(c) {
+                later.push(r);
+                continue;
+            }
             if let Reply::Got { id, state } = r {
                 io.extend(answered(c, id, state));
             }
+        }
+        if !later.is_empty() {
+            let k = crate::door::carry(c, &[], &later);
+            identity::upkeep_trace(c, &[format!("door: this run wrote {} keys (bound {}) — {} taken answer(s) carried to the next call ({k} carried)", c.run_writes(), crate::door::RUN_WRITES, later.len())]);
         }
         let out = pump(c, io.clone());
         return Some((n, io, crate::door::metered(c, out)));

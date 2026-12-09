@@ -672,7 +672,9 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     low(copies.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
     let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(copies).chain(io).collect();
     let mut out = Vec::new();
+    let mut bounded = false;
     for _ in 0..PUMPS {
+        let asked: Vec<([u8; 32], bool)> = io.iter().filter_map(|x| if let Io::Get { id, subscribe } = x { Some((*id, *subscribe)) } else { None }).collect();
         let (net, here) = issue(h, io);
         said(h, &net, &here);
         out.extend(net);
@@ -680,21 +682,51 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
             return out;
         }
         io = Vec::new();
+        // A RUN's WORK BOUNDED BY ITS WRITES (`RUN_WRITES`): past it, the rest of what the door answered from its
+        // copies is carried to the next call, as past the cap — what the answers stepped so far asks goes on below.
+        let mut left = Vec::new();
         for r in here {
+            if !left.is_empty() || over(h) {
+                left.push(r);
+                continue;
+            }
             if let Reply::Got { id, state } = r {
                 io.extend(answered(h, id, state));
             }
         }
+        if !left.is_empty() {
+            carry(h, &asked, &left);
+            bounded = true;
+            break;
+        }
     }
-    // (THE CAP: the network's requests out now; what the door answers from its copies carried to the next call — each
-    // read as it was asked, followed or not.)
+    // (THE CAP, or THE BOUND: the network's requests out now; what the door answers from its copies carried to the next
+    // call — each read as it was asked, followed or not.)
     let asked: Vec<([u8; 32], bool)> = io.iter().filter_map(|x| if let Io::Get { id, subscribe } = x { Some((*id, *subscribe)) } else { None }).collect();
     let (net, here) = issue(h, io);
     said(h, &net, &here);
     out.extend(net);
+    let carried = carry(h, &asked, &here);
+    let why = if bounded { format!("wrote {} keys in one run (bound {RUN_WRITES})", h.run_writes()) } else { format!("answered from its copies {PUMPS} times in one call") };
+    identity::upkeep_trace(h, &[format!("door: {why} — {} sent, {carried} carried to the next call", out.len())]);
+    out
+}
+
+/// A RUN's WRITES, BOUNDED (freenet 0.2.146 KILLS a run past 5 s — its epoch backstop — and a run's time on the node is
+/// nearly all its secret writes, 6–12 ms each, FOUNDATION §3 R7): a run that has written `RUN_WRITES` keys steps no
+/// more rounds — what the door would answer from its copies is CARRIED (`door/carry`), answered first by the next call.
+/// (Measured 12-10, the cost gate's node of 20 accounts settling: one GET answer's run took its batch together and
+/// stepped every account's round — 473 keys, 2.8–5.7 s of writes.)
+pub const RUN_WRITES: usize = 120;
+pub fn over<H: Host>(h: &H) -> bool {
+    h.run_writes() >= RUN_WRITES
+}
+/// Answers the door has (`here`, from its copies) carried to the next call, each read as it was asked (`asked`: followed
+/// or not; not named there — as an unfollowed read). How many are carried now.
+pub fn carry<H: Host>(h: &mut H, asked: &[([u8; 32], bool)], here: &[Reply]) -> usize {
     let mut carry: Vec<([u8; 32], bool)> = list(h, CARRY);
     let n = carry.len();
-    for r in &here {
+    for r in here {
         if let Reply::Got { id, .. } = r {
             let subscribe = asked.iter().any(|(a, s)| a == id && *s);
             if !carry.iter().any(|(c, _)| c == id) {
@@ -705,8 +737,7 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     if carry.len() != n {
         put_list(h, CARRY, &carry);
     }
-    identity::upkeep_trace(h, &[format!("door: answered from its copies {PUMPS} times in one call — {} sent, {} carried to the next call", out.len(), carry.len())]);
-    out
+    carry.len()
 }
 /// A WRITE INTO A BAG IS MADE INTO THE BAG'S REAL COPY (FOUNDATION §3 R7). A delegate's PUT is, BY DESIGN, a local upsert
 /// then a broadcast (freenet `contract.rs:1758`): into a contract its node does not hold, the upsert makes a new local

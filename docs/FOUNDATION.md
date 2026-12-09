@@ -580,7 +580,20 @@ correlated request/response (an answer moves only the step that asked for it).
   more than it changes stalls R7. AFTER (fx, skipped wake-ups an hour): 26 and 28 before → 3 with it, all three in a
   third probe run back to back (each run follows new accounts). A RUN's WRITES ARE HELD AND KEPT ONCE AT ITS END
   (`lib.rs` `flush`, behind `Host::set_secret`: a key written ten times in a run is written once, an equal value not at
-  all; a run that traps keeps nothing). A RUN IS ONE ANSWER: measured 11-03 (fx, a run counter in the trace) — a batch
+  all; a run that traps keeps nothing). A RUN COMMITS IN ONE WRITE (12-10, `commit`): freenet 0.2.146 has no batch
+  write and KILLS a run past 5 s (its epoch backstop) — written key by key, a kill mid-flush kept a PREFIX (live k90 on
+  09084ec: a door entry kept without the list naming it; `door/e` Held before its copy `door/h`, the read "not there").
+  So a run's changes go into ONE secret, the JOURNAL (`identity_upkeep/journal`), read over the store for the keys it
+  names: kept whole or not at all, every invariant that spans keys is old or new, never a mix — nothing to repair or
+  replay. Past 512 KB its oldest entries are written out to their own keys (each the value it says: nothing read
+  moves; ≤32 a run). One exception: a door's COPY (`door/h/<id>`, a state got — read only through its entry) goes to
+  its own key before the commit; its entry rides in it. And the journal is the duty budget's lever: a run that changed
+  N keys pays one write, not N (the history-ask burst's minute-0 wake-up 54 → 15 charged writes; a files re-key with
+  no page open, through the node's entry points, 307 → 119 over its 89 runs). A RUN's WORK IS BOUNDED
+  (`door::RUN_WRITES`, 120 keys): past it the door carries what it would answer from its copies to the next call
+  (measured: a node of 20 accounts settling — one GET answer's run stepped every account's round, 473 keys, 2.8–5.7 s
+  of writes at 6–12 ms — the kill's own range; bounded, the heaviest run 145 keys, gate
+  `cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds`). A RUN IS ONE ANSWER: measured 11-03 (fx, a run counter in the trace) — a batch
   of GETs is answered on one fresh instance of the module (runs 1–4, then its SUBSCRIBEs 5–8), and a GET sent from
   within one of those runs is answered on ANOTHER fresh instance; nothing says an instance's last answer has come, so a
   write held past its run would be lost. A round waiting on N answers therefore still keeps its state N times — once

@@ -12,9 +12,9 @@ use crate::node;
 use craftworks_identity::Answer;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The host, every write COUNTED by its key — and each RUN's CHARGED writes as the node makes them (`lib.rs` `flush`:
-/// each key written in a run kept ONCE at its end, and not at all if it holds what the store held): a run is one call
-/// freenet makes (`node::*`), ended by `end_run`.
+/// The host, every write COUNTED by its key — and each RUN's CHARGED writes as the node makes them (`lib.rs` `flush`,
+/// `commit::flush` on a store of its own: a run's changes committed in one write, the journal; its oldest entries
+/// written out past its bound; the trace after): a run is one call freenet makes (`node::*`), ended by `end_run`.
 #[derive(Default)]
 struct Counting {
     m: Secrets,
@@ -23,8 +23,18 @@ struct Counting {
     run: BTreeMap<Vec<u8>, Option<Vec<u8>>>,
     /// Each ended run's charged writes.
     runs: Vec<usize>,
+    /// …of them, the journal's entries written out (`commit`: what earlier runs changed, paid now).
+    out: Vec<usize>,
+    /// Each ended run's keys CHANGED (what it would write key by key, the flush before 12-10).
+    changed: Vec<usize>,
     /// Every charged write's key, in order.
     charged: Vec<Vec<u8>>,
+    /// The node's store as `commit` keeps it, and its journal.
+    kept: Secrets,
+    journal: crate::commit::Journal,
+    /// Each ended run's `(µs from the run before's end, charged writes)` (`cost_gate_the_heaviest_runs`).
+    timed: Vec<(u128, usize)>,
+    since: Option<std::time::Instant>,
 }
 impl Host for Counting {
     fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
@@ -38,13 +48,38 @@ impl Host for Counting {
         }
         self.m.set_secret(key, value)
     }
+    fn run_writes(&self) -> usize {
+        self.run.len()
+    }
 }
 impl Counting {
     /// A run ended: its charged writes (each key once, an unchanged one not at all).
     fn end_run(&mut self) -> usize {
         let run = std::mem::take(&mut self.run);
-        let kept: Vec<Vec<u8>> = run.into_iter().filter(|(k, old)| self.m.get_secret(k) != *old).map(|(k, _)| k).collect();
+        self.changed.push(run.iter().filter(|(k, old)| self.m.get_secret(k) != **old).count());
+        let writes: BTreeMap<Vec<u8>, Vec<u8>> = run.keys().map(|k| (k.clone(), self.m.get_secret(k).unwrap_or_default())).collect();
+        struct Rec<'a>(&'a mut Secrets, Vec<Vec<u8>>);
+        impl crate::commit::Store for Rec<'_> {
+            fn stored(&self, key: &[u8]) -> Option<Vec<u8>> {
+                self.0.get_secret(key)
+            }
+            fn keep(&mut self, key: &[u8], value: &[u8]) {
+                self.1.push(key.to_vec());
+                self.0.set_secret(key, value);
+            }
+        }
+        let mut rec = Rec(&mut self.kept, Vec::new());
+        crate::commit::flush(&mut rec, &mut self.journal, writes);
+        let kept = rec.1;
+        // (What `commit` keeps reads as what the rounds wrote.)
+        for k in run.keys() {
+            assert_eq!(crate::commit::view(&self.kept, &self.journal, k), self.m.get_secret(k), "the journal over the store reads {} wrong", name(k));
+        }
         self.runs.push(kept.len());
+        self.out.push(kept.iter().filter(|k| k.as_slice() != crate::commit::JOURNAL).count());
+        let now = std::time::Instant::now();
+        self.timed.push((self.since.map_or(0, |t| now.duration_since(t).as_micros()), kept.len()));
+        self.since = Some(now);
         self.charged.extend(kept);
         self.runs[self.runs.len() - 1]
     }
@@ -264,6 +299,9 @@ impl Gate {
         identity::upkeep_stir(&mut h, &[7; 32]);
         identity::upkeep_set_clock(&mut h, NOW / 1000);
         let seen = net.st.clone();
+        // (The world's making is no run: what it wrote is the store the node starts from, no journal.)
+        h.kept = h.m.clone();
+        h.run.clear();
         Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new() }
     }
 
@@ -737,6 +775,10 @@ const BURST_WAKEUP_WRITES: usize = REFILL_WRITES;
 struct Burst {
     /// Each notification run's charged writes.
     notified: Vec<usize>,
+    /// …of each, its own commit (the journal's entries it wrote out apart: earlier runs' changes).
+    notified_own: Vec<usize>,
+    /// …and the keys each CHANGED.
+    notified_keys: Vec<usize>,
     /// Each minute's notification runs' charged writes, together.
     notified_minute: Vec<usize>,
     /// Each minute's wake-up's charged writes (the wake-up run and every run it drove).
@@ -798,7 +840,7 @@ fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
     let answered = |g: &Gate| askers.iter().all(|c| !g.net.bag_items(identity::inbox_address(&c.did)).is_empty());
     let opened = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("inbox item")).count();
     let o0 = opened(&g);
-    let mut b = Burst { notified: Vec::new(), notified_minute: Vec::new(), woke: Vec::new(), opened: 0, asked: 0, all_answered: None, left: Vec::new(), first: BTreeMap::new() };
+    let mut b = Burst { notified_keys: Vec::new(), notified_own: Vec::new(), notified: Vec::new(), notified_minute: Vec::new(), woke: Vec::new(), opened: 0, asked: 0, all_answered: None, left: Vec::new(), first: BTreeMap::new() };
     let everyone: Vec<&Person> = askers.iter().chain([&d]).collect();
     for minute in 0..9 {
         let c0 = g.h.charged.len();
@@ -809,7 +851,10 @@ fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
         };
         b.notified_minute.push(0);
         for i in 0..n {
+            let r0 = g.h.runs.len();
             let runs = ask(&mut g, everyone[i % everyone.len()]);
+            b.notified_own.extend((r0..g.h.runs.len()).map(|r| g.h.runs[r] - g.h.out[r]));
+            b.notified_keys.extend(g.h.changed[r0..].iter().copied());
             *b.notified_minute.last_mut().unwrap() += runs.iter().sum::<usize>();
             b.notified.extend(runs);
             b.asked += 1;
@@ -844,7 +889,9 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
         let b = history_burst(n, 6, false);
         let minutes: Vec<usize> = b.woke.clone();
         eprintln!("HISTORY BURST of {n} (6 listed askers + 1 not): notification runs' charged writes {:?} (sum {}); wake-ups' {:?}; opened {} of {} asks; every listed asker answered by wake-up {:?}; left {:?}\n  the burst's minute by key: {:?}", b.notified, b.notified.iter().sum::<usize>(), minutes, b.opened, b.asked, b.all_answered, b.left, b.first);
-        assert!(b.notified.iter().all(|w| *w <= 1), "{n} asks: a notification charged more than the door's copy: {:?}", b.notified);
+        assert!(b.notified_own.iter().all(|w| *w <= 1), "{n} asks: a notification charged more than its one commit: {:?}", b.notified_own);
+        assert!(b.notified_keys.iter().all(|w| *w <= 1), "{n} asks: a notification changed more than the door's copy: {:?}", b.notified_keys);
+        assert!(b.notified.iter().all(|w| *w <= 1 + crate::commit::OUT_A_RUN), "{n} asks: a notification charged more than its copy and the journal's bounded write-out: {:?}", b.notified);
         assert!(b.woke.iter().all(|w| *w <= BURST_WAKEUP_WRITES), "{n} asks: a wake-up charged past {BURST_WAKEUP_WRITES}: {:?}", b.woke);
         let per_minute: Vec<usize> = (1..b.woke.len()).map(|i| b.woke[i] + b.notified_minute[i]).collect();
         assert!(per_minute.iter().all(|w| *w <= REFILL_WRITES), "{n} asks: a minute after the burst past the refill ({REFILL_WRITES}): {per_minute:?}");
@@ -858,8 +905,8 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
     assert!(woke_first[1] <= woke_first[0] + 2, "the burst's wake-up grows with the burst: {woke_first:?}");
     // NEGATIVE CONTROL: the inbox read on every notification — each charges its read, its trace, its pending list.
     let b = history_burst(9, 6, true);
-    eprintln!("CONTROL (inbox read on every notification): notification runs' charged writes {:?}", b.notified);
-    assert!(b.notified.iter().any(|w| *w > 1), "control: reading the inbox on every notification must fire the gate: {:?}", b.notified);
+    eprintln!("CONTROL (inbox read on every notification): notification runs' keys changed {:?}", b.notified_keys);
+    assert!(b.notified_keys.iter().any(|w| *w > 1), "control: reading the inbox on every notification must fire the gate: {:?}", b.notified_keys);
 }
 
 impl Gate {
@@ -1232,3 +1279,34 @@ fn cost_gate_an_owner_shape_node_follows_its_decision_inputs_first() {
     assert!(followed < n, "control: first come, first served leaves decision inputs unfollowed ({followed}/{n})");
 }
 
+
+/// A SECRET WRITE on the node, at its worst (FOUNDATION §3 R7, measured 11-03: 6–12 ms — the store's own fsync).
+const WRITE_MS_WORST: usize = 12;
+/// THE HEAVIEST RUNS (freenet 0.2.146 KILLS a run past 5 s — "WASM execution timed out … epoch backstop" — and charges a
+/// delegate's unprompted runs their wall time against its duty budget): each run's charged writes, the cost that
+/// dominates a run on the node, and its time here — for a node of 20 accounts settling (every account's every space
+/// run once: the heaviest wake-ups there are), and the owner's shape with its page open and asking a `Decide` of each
+/// space every minute (the heaviest page requests). Each run's writes at their worst stay under half the 5 s.
+#[test]
+fn cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds() {
+    let top = |name: &str, t: &[(u128, usize)]| {
+        let mut by_w: Vec<(u128, usize)> = t.to_vec();
+        by_w.sort_by(|a, b| b.1.cmp(&a.1));
+        let mut by_t: Vec<(u128, usize)> = t.to_vec();
+        by_t.sort_by(|a, b| b.0.cmp(&a.0));
+        eprintln!("{name}: {} runs; heaviest by charged writes (µs here, writes): {:?}; by time here: {:?}", t.len(), &by_w[..by_w.len().min(6)], &by_t[..by_t.len().min(6)]);
+        by_w.first().map_or(0, |x| x.1)
+    };
+    let mut g = Gate::new(20);
+    let made = g.h.timed.len();
+    g.settle();
+    let settle = top("20 accounts settling", &g.h.timed[made..]);
+    eprintln!("its journal at the end: {} entries, {} B", g.h.journal.len(), g.h.journal.bytes());
+    DECIDES.with(|d| d.set(true));
+    let (o, _) = owner_shape(16, 12);
+    DECIDES.with(|d| d.set(false));
+    let owner = top("owner shape, a Decide of each space every minute", &o.h.timed[1..]);
+    let worst = settle.max(owner);
+    eprintln!("the heaviest run: {worst} charged writes — {} ms at {WRITE_MS_WORST} ms a write", worst * WRITE_MS_WORST);
+    assert!(worst * WRITE_MS_WORST <= 2500, "a run whose writes alone may take {} ms: bound its work", worst * WRITE_MS_WORST);
+}
