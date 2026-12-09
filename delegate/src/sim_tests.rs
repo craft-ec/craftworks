@@ -102,6 +102,9 @@ struct NetFaults {
 const DROP_IN: u64 = 10;
 const INBOX_LATE_S: u64 = 300;
 fn push_dropped(w: &World, n: usize, id: &[u8; 32], st: &[u8]) -> bool {
+    if !w.nf.heartbeat && w.unfollowed.contains(&(n, *id)) {
+        return true;
+    }
     if !w.nf.on || std::env::var("SIM_NO_PUSH_DROP").is_ok() {
         return false;
     }
@@ -208,6 +211,9 @@ struct World {
     /// Nodes NOT RUNNING now (their device off): never woken, notified or answered; their pages closed.
     down: BTreeSet<usize>,
     nf: NetFaults,
+    /// PUSHES LOST FOR GOOD until freenet's heal (`Scenario::unfollowed`): `(node, contract)` — every change of that
+    /// contract never pushed to that node, its GETs answered from its node's stale copy (a reader not following it).
+    unfollowed: Vec<(usize, [u8; 32])>,
 }
 
 /// The people: A (the space's owner), B, C, D.
@@ -316,7 +322,7 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         net.seed_tail(&k.o);
         nodes.push(Node { h, member, key, outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() });
     }
-    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default() };
+    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new() };
     write_acts(&mut w);
     for i in std::iter::once(0).chain(writers.iter().copied()) {
         writer(&mut w, people, i);
@@ -991,6 +997,27 @@ fn one_key_change(w: &World, removals: &[[u8; 32]], done: bool) -> Option<String
 /// step (its own write), a state it read before (`picture` seen) — and no versioned copy it wants is left unread.
 fn versions_held(w: &World, people: &People) -> Option<String> {
     let listed = roster(w, people);
+    // (A REMOVAL ON THE NETWORK A LISTED NODE's TREE LACKS WHILE ITS OWN LIST PUTS THE MEMBER OUT — its last round's
+    // whole list (`listed …` of its in-step word) does not name the member, the network's tree no longer places it, and
+    // this node's tree still does: its list was evidence of a step it never read. A node whose own list still names the
+    // member — its acts' push lost too, nothing it holds naming their step — is freenet's heal's (kick+join seeds 14, 27:
+    // C's acts' push lost with the key operations').)
+    {
+        let ops: Vec<Vec<u8>> = all_ops(w, &w.net.st).into_iter().map(|(_, o)| o).collect();
+        let mut g = groups::Group::empty(&SPACE, people.0[0].bee());
+        g.merge_all(&ops, &truth(w, people));
+        let net = g.members();
+        for (i, node) in w.nodes.iter().enumerate().filter(|(i, _)| !w.down.contains(i) && listed.contains(&people.did(*i))) {
+            let placed = identity::upkeep_tree_members(&node.h, &node.member, Some(SPACE));
+            let last = identity::upkeep_decided(&node.h, &node.member).into_iter().filter(|d| d.space == SPACE).max_by_key(|d| d.seq);
+            // (Its own list as its last in-step word said it — `listed` by each account's short name.)
+            let Some(own) = last.as_ref().filter(|d| d.step == craftworks_rules::steps::KEYS_IN_STEP).and_then(|d| d.why.split("; listed ").nth(1)).map(|l| l.split(';').next().unwrap_or("").split(',').map(str::to_string).collect::<Vec<_>>()) else { continue };
+            let short = |d: String| d.get(12..20).map(str::to_string).unwrap_or(d);
+            if let Some(j) = (0..4).find(|&j| !listed.contains(&people.did(j)) && !own.contains(&short(people.did(j))) && !net.contains(&people.member(j)) && placed.contains(&people.member(j))) {
+                return Some(format!("{}'s node's tree places {}, whom its list puts out and the network's tree removed; {} push(es) lost this run", letter(i), letter(j), w.nf.dropped));
+            }
+        }
+    }
     for (i, node) in w.nodes.iter().enumerate() {
         if w.down.contains(&i) {
             continue;
@@ -1048,6 +1075,11 @@ fn versions_held(w: &World, people: &People) -> Option<String> {
         // speculatively, `versioned::next`, may be for a step nobody made, let go on its backoff.)
     }
     None
+}
+/// A DEVICE's KEY OPERATIONS feed (its `pub-keyops` tail's contract id).
+fn keyops_of(w: &World, i: usize) -> [u8; 32] {
+    let name = table::table_name(&SPACE, "pub-keyops");
+    data::Open::new(TAIL, &w.nodes[i].member, &name).id_bytes()
 }
 /// THE CURRENT GENERATION AS THE CHECKS OBSERVE IT (I-b, I-h): the network's tree read with A's account — clean (every
 /// placed member in now) and one head, one nearest update. When that root does not decrypt for the OBSERVER only — a
@@ -1212,10 +1244,14 @@ struct Scenario {
     down_always: Vec<usize>,
     /// At rest, every account's list LOSES the space (a v465 page's forget, 12-09): handed to each node as KNOWN — I-r.
     lost: bool,
+    /// `(reader, writer)`: every change of the writer's key operations NEVER PUSHED to the reader until freenet's heal,
+    /// and its reads of them answered from its node's stale copy — a reader not following them (live k90 r1 on 5d54195:
+    /// fx at the 240-subscription cap, A's removal of B in its key operations' seq 3 never reached C's node).
+    unfollowed: Option<(usize, usize)>,
 }
 impl Scenario {
     fn of(name: &'static str, before: Vec<serde_json::Value>, before_writers: Vec<usize>, script: Vec<(usize, serde_json::Value)>, pages_open: [bool; 4], put_out: Vec<usize>) -> Scenario {
-        Scenario { name, before, before_writers, script, pages_open, put_out, shape: Shape::default(), down_run: Vec::new(), down_always: Vec::new(), lost: false }
+        Scenario { name, before, before_writers, script, pages_open, put_out, shape: Shape::default(), down_run: Vec::new(), down_always: Vec::new(), lost: false, unfollowed: None }
     }
 }
 
@@ -1250,6 +1286,10 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         // EVERY CARD IN A TREE PAST ONE LEVEL (k87-three on 81eec94): members join and one is put out, pages open asking
         // their nodes — every node reads every card whole.
         Scenario { shape: Shape { deep_cards: true, ..Shape::default() }, ..Scenario::of("deep-card", vec![added(1, 10)], vec![1], vec![(3, added(2, 11)), (30, removed(1, 20))], [true, false, true, false], vec![1]) },
+        // THE KICK, ITS REMOVAL NEVER PUSHED TO A READER NOT FOLLOWING IT (live k90 r1 on 5d54195): A's key operations
+        // never pushed to C until freenet's heal, C's reads of them answered from its stale copy. C's whole list puts B
+        // out; at the first rest C's tree must not place B (I-v).
+        Scenario { unfollowed: Some((2, 0)), ..Scenario::of("kick-unfollowed", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
     ]
 }
 
@@ -1309,6 +1349,7 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
         TRACING.with(|t| t.set(std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{}:{seed}", s.name))));
         w.nf = NetFaults { on: true, seed, ..NetFaults::default() };
+        w.unfollowed = s.unfollowed.map(|(reader, writer)| vec![(reader, keyops_of(&w, writer))]).unwrap_or_default();
         for step in 0..STEPS {
             count.steps = step;
             for (at, a) in &s.script {
@@ -1458,7 +1499,7 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new() };
     // (B added before the run: settled.)
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
     let mut c0 = Count::default();
@@ -1640,7 +1681,7 @@ fn run_account_seed(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new() };
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
     let mut c0 = Count::default();
     account_settle(&mut w, &base, &mut c0);
@@ -1889,7 +1930,7 @@ fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<Str
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new() };
     // (The home page's grant of the account's channel: what its `Sign` of a step needs.)
     assert!(matches!(identity::serve(&mut w.nodes[0].h, Request::Grant { tables: vec![identity::CHANNEL.into()] }, [9; 32]), identity::Answer::Granted { .. }));
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
@@ -3019,9 +3060,10 @@ thread_local! {
 }
 /// THE SEEDS OF G2c 3c/3d.8 (the 1000-seed run on d72a7cb, each I-v/I-f at the first rest), each at rest now — and
 /// each failing again with its rule's negative control:
-/// - join 206, long-feed 900, kick 228: a stale answer merged into the node's copy (`stale_through_node`) — control the
+/// - join 206, long-feed 900, kick 101: a stale answer merged into the node's copy (`stale_through_node`) — control the
 ///   old model (`STALE_UNMERGED`) (kick 334 until the run's limit, `door::metered`, moved its schedule: 12-09, its control
-///   no longer caught there; 228 is the first kick seed the control catches and the rule brings to rest);
+///   no longer caught there; then 228, until the list's evidence — `keys_round` "placed but not in now", 12-09 — healed
+///   that one too: 101 is the one kick seed of 0..200 the control catches now, at rest with the rule);
 /// - self-enter 522: an inbox item a held record names, a standing wait — control `versioned::NAMED_LET_GO`;
 /// - kick+join 749: an operation waiting, a standing wait — control `keys_round::WAITING_LET_GO`. SINCE THE RUN's LIMIT
 ///   (`door::metered`, 12-09) that control is caught on NO seed scanned: kick+join 0..800, join, self-enter, kick, enter,
@@ -3039,7 +3081,7 @@ fn the_seeds_of_3d8_come_to_rest_and_fail_with_their_rule_off() {
     let cases: [(&str, u64, fn(bool)); 4] = [
         ("join", 206, |on| STALE_UNMERGED.with(|f| f.set(on))),
         ("long-feed", 900, |on| STALE_UNMERGED.with(|f| f.set(on))),
-        ("kick", 228, |on| STALE_UNMERGED.with(|f| f.set(on))),
+        ("kick", 101, |on| STALE_UNMERGED.with(|f| f.set(on))),
         ("self-enter", 522, |on| crate::versioned::NAMED_LET_GO.with(|f| f.set(on))),
     ];
     let v = run("kick+join", 749);
@@ -3098,3 +3140,29 @@ fn sim_a_lost_list_is_judged_by_each_node_s_whole_picture() {
 }
 
 
+
+/// EVIDENCE FROM THE LIST (live k90 r1 on 5d54195): the kick, A's key operations NEVER PUSHED to C until freenet's heal
+/// and C's reads of them answered from its node's stale copy (`kick-unfollowed`). C's whole list puts B out, its tree
+/// still places B ("placed but not in now"), the removal A's: that IS evidence of A's step — C reads each feed's next
+/// step from its copy, standing, until its tree holds the removal. I-v at the first rest (before freenet's heal): no
+/// listed node's tree places a member its own list puts out and the network's tree removed.
+/// FAILS BEFORE (`NO_LIST_EVIDENCE` — 5d54195's keys round, which asks nothing on it): caught at seed 0. CONTROL: the
+/// plain kick (every push but the faults' delivered) passes with the rule off too — the lost push is what it rests on.
+#[test]
+fn sim_a_whole_list_putting_out_a_placed_member_reads_its_removers_step() {
+    let people = People::new();
+    let all = scenarios(&people);
+    let s = all.iter().find(|s| s.name == "kick-unfollowed").expect("the scenario");
+    let iv = |v: &[String]| v.iter().any(|x| x.contains("I-v") && x.contains("C's node's tree places B"));
+    let (_, _, _, v) = run_scenario_seeds(&people, s, 0..4);
+    eprintln!("sim kick-unfollowed seeds 0..4: {} violation(s){}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
+    assert!(v.is_empty(), "with the rule, C's tree holds the removal at the first rest: {v:?}");
+    crate::upkeep::keys_round::NO_LIST_EVIDENCE.with(|f| f.set(true));
+    let (_, _, _, before) = run_scenario_seeds(&people, s, 0..1);
+    let plain = all.iter().find(|s| s.name == "kick").expect("the kick");
+    let (_, _, _, control) = run_scenario_seeds(&people, plain, 0..1);
+    crate::upkeep::keys_round::NO_LIST_EVIDENCE.with(|f| f.set(false));
+    eprintln!("sim kick-unfollowed, the rule off (5d54195), seed 0: {:?}", before.iter().find(|x| x.contains("I-v")).map(|x| x.chars().take(240).collect::<String>()));
+    assert!(iv(&before), "fails before: without the rule C waits on a push that never comes — {before:?}");
+    assert!(control.is_empty(), "control: the plain kick, the rule off, seed 0 — {control:?}");
+}

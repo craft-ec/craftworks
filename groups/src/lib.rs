@@ -587,12 +587,17 @@ impl Group {
         if !check.whole() {
             return Err("the check judges nothing (no current device)".into());
         }
-        let out: Vec<String> = self.members().iter().filter(|m| !self.in_now(check, m)).map(|m| ::hex::encode(&m[..4])).collect();
+        let out: Vec<String> = self.out_now(check).iter().map(|m| ::hex::encode(&m[..4])).collect();
         if !out.is_empty() {
             return Err(format!("placed but not in now: {}", out.join(",")));
         }
         let (h, k) = self.cgka.current_generation_why().map_err(|e| format!("no current generation: {e}"))?;
         Ok((self.number(&h), k.0.to_bytes()))
+    }
+    /// THE MEMBERS THIS TREE PLACES THAT THE LIST PUTS OUT NOW ("placed but not in now"): a removal the list says exists
+    /// and the tree does not hold yet.
+    pub fn out_now(&mut self, check: &impl Check) -> Vec<[u8; 32]> {
+        self.members().into_iter().filter(|m| !self.in_now(check, m)).collect()
     }
     /// IN NOW (`Check::in_now`) — a member no card names any more judged by WHOSE it was when taken (`known`): listed now,
     /// or not (then out — the reconcile takes it out by its account's act).

@@ -88,6 +88,15 @@ thread_local! {
     pub(crate) static KNOWN_ALL_LISTED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (d72a7cb): an operation waiting asks its feeds' next steps four times, then lets them go.
     pub(crate) static WAITING_LET_GO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (5d54195): a tree placing a member its whole list puts out, the removal another's, asks
+    /// nothing — it waits on a push.
+    pub(crate) static NO_LIST_EVIDENCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn no_list_evidence() -> bool {
+    #[cfg(test)]
+    return NO_LIST_EVIDENCE.with(|f| f.get()) || std::env::var("SIM_NO_LIST_EVIDENCE").is_ok();
+    #[cfg(not(test))]
+    false
 }
 fn waiting_let_go() -> bool {
     #[cfg(test)]
@@ -372,6 +381,15 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     r.then = departed_owed(h, &r.member, &r.space);
     // (`decide::due`: reconcile's own conditions, the page's too — and whose a key change alone is.)
     if retiring.is_empty() && !crate::decide::due(h, &r.member, &r.space, &mut g, &pic, proof, writer) {
+        // (PLACED BUT NOT IN NOW, the removal ANOTHER's — its remover's, `SpacePicture::takes_out`: the whole list no
+        // longer naming a member the tree places IS EVIDENCE a step removing it exists — a STANDING WAIT: each key-
+        // operations, acts and catalog feed's next step read from its copy, the round judged again each pass until the
+        // tree holds the removal. Live k90 r1 on 5d54195: A's node removed B in its key operations' seq 3; C's node held
+        // them at seq 2 (the push lost, its re-read queued and not followed — the 240-subscription cap) and said "3
+        // placed; listed 2" every round, asking nothing: nothing it held named seq 3.)
+        if !g.out_now(list).is_empty() && !no_list_evidence() {
+            crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "placed but not in now: its removal is its remover's", true);
+        }
         let waits_said = if merged.waits.is_empty() { String::new() } else { format!(": {}", merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / ")) };
         let cards_said = if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) };
         // (WHOM it reads by — the list, the members learned with their ids, this read's cards: where a card is lost, said.)
