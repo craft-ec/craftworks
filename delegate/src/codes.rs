@@ -8,9 +8,9 @@ const BAG: &[u8] = include_bytes!("../../contracts/bag.wasm");
 const TAIL: &[u8] = include_bytes!("../../contracts/tail.wasm");
 const SEALED: &[u8] = include_bytes!("../../contracts/sealed.wasm");
 const PIECE: &[u8] = include_bytes!("../../contracts/piece.wasm");
-const IDLOG: &[u8] = include_bytes!("../../contracts/idlog.wasm");
 const BLOCK: &[u8] = include_bytes!("../../contracts/block.wasm");
-const DEVICES: &[u8] = include_bytes!("../../contracts/devices.wasm");
+// idlog and devices: named by hash only — the hash of the same file, computed by `build.rs` (their code not carried).
+include!(concat!(env!("OUT_DIR"), "/code_hashes.rs"));
 
 /// THE BLOCK CODE ITSELF (a public tree's flush PUTs it — `upkeep::Code::Block`): `identity::UPKEEP_BLOCK` holds its
 /// hash only (a page hands the hash; this build carries the code).
@@ -30,10 +30,26 @@ pub fn get<H: Host>(_h: &H, key: &[u8]) -> Option<Vec<u8>> {
         k if k == identity::UPKEEP_TAIL => TAIL.to_vec(),
         k if k == identity::UPKEEP_SEALED => SEALED.to_vec(),
         k if k == identity::UPKEEP_PIECE => PIECE.to_vec(),
-        k if k == identity::UPKEEP_IDLOG => hash(IDLOG),
+        k if k == identity::UPKEEP_IDLOG => IDLOG_HASH.to_vec(),
         k if k == identity::UPKEEP_BLOCK => hash(BLOCK),
         k if k == BLOCK_CODE => BLOCK.to_vec(),
-        k if k == identity::UPKEEP_DEVICES => hash(DEVICES),
+        k if k == identity::UPKEEP_DEVICES => DEVICES_HASH.to_vec(),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    /// The hashes `build.rs` carries are `code_hash` of the same files.
+    #[test]
+    fn carried_hashes_are_the_files_code_hashes() {
+        assert_eq!(
+            super::IDLOG_HASH,
+            contract_keys::code_hash(include_bytes!("../../contracts/idlog.wasm"))
+        );
+        assert_eq!(
+            super::DEVICES_HASH,
+            contract_keys::code_hash(include_bytes!("../../contracts/devices.wasm"))
+        );
+    }
 }
