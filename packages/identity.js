@@ -315,7 +315,9 @@ export async function start(ctx) {
       // (Resolved once SAID — never on the reads its answer names next: those go on their own, so a read never waits on
       // itself — live k85-two on 2298, 11-29: a node naming the same reads again had each read await its own promise,
       // and the account's first write waited out WAIT.answer on reads that never ended.)
-      const p = ctx.background("identity: a read for the node", read.then(a => (a.waited ? null : say([[id, a.kind !== "get-failed"]]))).finally(() => reading.delete(id)));
+      // (ONE NOT SAID is said here — 12-10, k90 on 09084ec: the node waited nine wake-ups on one block, nothing on the
+      // page saying whether it read it.)
+      const p = ctx.background("identity: a read for the node", read.then(a => (a.waited ? ctx.log("read for the node", { what: `${id.slice(0, 8)}: not answered in time — asked again at the next ask` }) : say([[id, a.kind !== "get-failed"]]))).finally(() => reading.delete(id)));
       reading.set(id, p);
       return p;
     }));

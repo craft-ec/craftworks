@@ -644,7 +644,8 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
                 let mut gw = gave_way(h);
                 gw.push(r.space);
                 h.set_secret(GAVE_WAY, &bincode::serialize(&gw).expect("ids encode"));
-                identity::upkeep_trace(h, &[format!("gave way [{}]: waiting on the network ({}) — the pass goes on, back to it at its end", hex(&r.space[..6]), r.reading.waiting_for())]);
+                let line = format!("gave way [{}]: waiting on the network ({}) — the pass goes on, back to it at its end", hex(&r.space[..6]), r.reading.waiting_for(&|id| crate::door::entry_said(h, id)));
+                identity::upkeep_trace(h, &[line]);
                 let mut r = r;
                 r.rest.push(r.space);
                 return next_space(h, &c, r);
@@ -652,7 +653,7 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             return Vec::new();
         }
         let at = match &r.step {
-            Step::Acts => format!("the space's acts never answered whole ({})", r.reading.waiting_for()),
+            Step::Acts => format!("the space's acts never answered whole ({})", r.reading.waiting_for(&|id| crate::door::entry_said(h, id))),
             Step::Keys { .. } => "a key operation's write never answered".into(),
             Step::KeyFileRead { .. } => "a key operation's file never answered".into(),
             Step::KeyFileWrite { .. } => "a key operation's file was never stored".into(),

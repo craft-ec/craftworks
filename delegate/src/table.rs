@@ -274,8 +274,10 @@ pub fn seal_open_item(space: &[u8; 32], value: &serde_json::Value, nonce: [u8; 1
 impl Reading {
     /// What it still WAITS for (a stalled round says it): GETs out — how many, of tails and of blocks — and whether
     /// the writers bag is read.
-    pub fn waiting_for(&self) -> String {
+    pub fn waiting_for(&self, door: &dyn Fn(&[u8; 32]) -> String) -> String {
         let blocks = self.waiting.iter().filter(|(_, _, b)| b.is_some()).count();
+        // (EACH READ OUT, named with its door state — 12-10, k90: one block unanswered nine wake-ups, unnamed.)
+        let reads: Vec<String> = self.waiting.iter().map(|(w, _, _)| format!("{} {}", &hex(w)[..8], door(w))).collect();
         let bag = match (self.bag.is_some(), self.bag_read) {
             (_, true) => "read",
             (true, false) if self.resolving.is_empty() => "asked, not answered",
@@ -300,7 +302,7 @@ impl Reading {
                 format!("{}: {step} {}", who.get(12..20).unwrap_or(&who), h8(w))
             })
             .collect();
-        format!("{} read(s) unanswered ({} tail(s), {blocks} block(s)), {} member device lookup(s) out [{}], writers bag {bag}", self.waiting.len(), self.waiting.len() - blocks, self.resolving.len(), out.join("; "))
+        format!("{} read(s) unanswered ({} tail(s), {blocks} block(s): [{}]), {} member device lookup(s) out [{}], writers bag {bag}", self.waiting.len(), self.waiting.len() - blocks, reads.join("; "), self.resolving.len(), out.join("; "))
     }
     /// A read of `tables` (their short names: `files`, `acts`…) of `space`, as a member holding `epochs`, whose group's
     /// writers are `writers`. The first GET: the writers bag.

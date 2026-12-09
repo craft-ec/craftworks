@@ -91,7 +91,9 @@ mod entry {
     // store's own persistence, measured 11-03 — a read ~0.02 ms): every write of the run lands here, every read sees
     // it, and at the run's end (`flush`) each key is written ONCE — and not at all if the store holds those bytes
     // already. A round stepped again and again in one run (its answers taken from the door's copies, `pump`) writes its
-    // state once, not once a step. (A run that traps writes nothing: nothing half-kept.)
+    // state once, not once a step. (A run that traps before its end writes nothing — but one freenet KILLS DURING the
+    // flush (its 5 s execution backstop) keeps the keys written so far, in key order: two keys that must agree may not —
+    // live k90 on 09084ec, 12-10, a door entry kept without the list naming it; its reader heals it, `door::issue`.)
     static mut PENDING: Option<std::collections::BTreeMap<Vec<u8>, Vec<u8>>> = None;
     /// The runs this instance of the module served (the trace says it: an instance kept across a park's answers shows
     /// more than one — what a write held over those answers would rest on).

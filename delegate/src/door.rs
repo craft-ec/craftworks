@@ -106,6 +106,14 @@ thread_local! {
     /// THE NEGATIVE CONTROL (G2c 3a.3): a page's word on a copy held from it taken for nothing (`page_changed`) — the
     /// copy current until this identity's own steps said otherwise, as on 6b53227.
     pub(crate) static NO_PAGE_FOLLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (09084ec's door): a read's entry alone says it waits — listed or not.
+    pub(crate) static UNLISTED_WAITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn waits_unlisted() -> bool {
+    #[cfg(test)]
+    return UNLISTED_WAITS.with(|f| f.get());
+    #[cfg(not(test))]
+    false
 }
 fn held_for_good() -> bool {
     #[cfg(test)]
@@ -167,10 +175,14 @@ fn key(p: &[u8], id: &[u8; 32]) -> Vec<u8> {
 fn entry<H: Host>(h: &H, id: &[u8; 32]) -> Option<Entry> {
     h.get_secret(&key(E, id)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
 }
-/// (Tests: a contract's door entry, said.)
-#[cfg(test)]
+/// A contract's door entry, SAID — and whether the page is asked it (`first`) and whether it is out (`asked`): a stalled
+/// round names what each read it waits on is waiting for (12-10, k90 on 09084ec: "1 block(s)" unanswered for nine
+/// wake-ups, nothing naming which, nor whether it was out, parked on the page, or answered to no one).
 pub fn entry_said<H: Host>(h: &H, id: &[u8; 32]) -> String {
-    entry(h, id).map(|e| format!("{:?}{}", e.s, if e.subscribed { "+sub" } else { "" })).unwrap_or_else(|| "-".into())
+    let e = entry(h, id).map(|e| format!("{:?}{}", e.s, if e.subscribed { "+sub" } else { "" })).unwrap_or_else(|| "-".into());
+    let first = if identity::upkeep_first_reads(h).contains(id) { " first" } else { "" };
+    let out = if list::<H, [u8; 32]>(h, ASKED).contains(id) { " asked" } else { "" };
+    format!("{e}{first}{out}")
 }
 fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
     h.set_secret(&key(E, id), &e.map(|e| bincode::serialize(&e).expect("an entry encodes")).unwrap_or_default());
@@ -855,8 +867,16 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
                 later.push(id);
                 continue;
             }
-            // ASKED: its answer is on its way (every round sees it). WAITING ON THE PAGE: its word is.
-            Some(S::Asked(_) | S::Page { .. }) => continue,
+            // ASKED: its answer is on its way (every round sees it). WAITING ON THE PAGE: its word is. — ONLY WHILE IT IS
+            // LISTED WHERE THAT ANSWER COMES FROM (the asks out; the page's first reads): the entry and its list are two
+            // keys, and a run freenet KILLS MID-FLUSH keeps one without the other (its 5 s backstop: `lib.rs` writes a
+            // run's keys at its end, in order — `door/e/…` before `identity_upkeep/first-reads`). Live k90 on 09084ec,
+            // 12-10: C's node's page request ran past 5 s at w77 (fx.log 16:21:59, "WASM execution timed out"); a block
+            // of the space's acts tree stayed waiting on the page, named in no list — never sent, never read by the
+            // page, every round's ask of it swallowed here — and the round stalled from w78 to the run's end, C never
+            // placed. An entry its list lost is asked again now, as a first ask is.
+            Some(S::Asked(_)) if asked.contains(&id) || waits_unlisted() => continue,
+            Some(S::Page { .. }) if first.contains(&id) || identity::upkeep_first_reads(h).contains(&id) || waits_unlisted() => continue,
             // NOT THERE (content-addressed), not due again yet: answered here.
             Some(S::Gone { at }) if !subscribe && w < at + again_after(e.map_or(1, |e| e.misses)) => {
                 here.push(Reply::Got { id, state: None });
@@ -1397,6 +1417,45 @@ mod tests {
         assert_eq!(followed, (4..20).collect::<Vec<u8>>(), "the 16 most recent");
         wake(&mut h, 19 + ACTIVE + 1);
         assert!(!follows(&h, &m(19)), "dormant past ACTIVE");
+    }
+
+    /// A READ WAITS ONLY WHILE IT IS LISTED WHERE ITS ANSWER COMES FROM (live k90 on 09084ec, 12-10: a run killed by
+    /// freenet's 5 s backstop mid-flush kept a block's entry — waiting on the page — and not the first-reads list naming
+    /// it; every later ask of it was swallowed and the space's round stalled for good). The killed flush is played by
+    /// dropping the list key alone. Waiting on the page: the next ask lists it again. Asked of the network: sent again.
+    /// CONTROL: a listed wait is still never asked twice. NEGATIVE CONTROL (`UNLISTED_WAITS`, 09084ec's door): both
+    /// swallowed, nothing listed, nothing sent.
+    #[test]
+    fn a_wait_its_list_lost_is_asked_again() {
+        let run = |unlisted: bool| {
+            UNLISTED_WAITS.with(|f| f.set(unlisted));
+            let mut h = Map::default();
+            wake(&mut h, 5);
+            identity::upkeep_set_mandate(&mut h, &[0x11; 32], "did", &[]);
+            page_here(&mut h);
+            content_addressed(&mut h, &[[3; 32]]);
+            assert_eq!(issue(&mut h, vec![get(3, false)]), (vec![], vec![]));
+            assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
+            assert_eq!(issue(&mut h, vec![get(3, false)]), (vec![], vec![]), "CONTROL: listed, waiting — not asked twice");
+            assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]], "CONTROL: not listed twice");
+            // (The killed flush: the entry kept, the list not.)
+            put_list::<Map, [u8; 32]>(&mut h, identity::UPKEEP_FIRST_READS, &[]);
+            assert_eq!(entry_said(&h, &[3; 32]), "Page { at: 5 }");
+            assert_eq!(issue(&mut h, vec![get(3, false)]), (vec![], vec![]), "a page open: never sent");
+            let page = identity::upkeep_first_reads(&h);
+            // No page open: a read asked of the network, its asks list lost the same way.
+            wake(&mut h, 5 + PAGE_AWAY);
+            assert!(!page_open(&h));
+            let (out, _) = issue(&mut h, vec![get(4, false)]);
+            assert_eq!(out, vec![get(4, false)]);
+            assert_eq!(issue(&mut h, vec![get(4, false)]).0, vec![], "CONTROL: asked, listed — not sent twice");
+            put_list::<Map, [u8; 32]>(&mut h, ASKED, &[[3; 32]]);
+            let again = issue(&mut h, vec![get(4, false)]).0;
+            UNLISTED_WAITS.with(|f| f.set(false));
+            (page, again)
+        };
+        assert_eq!(run(false), (vec![[3; 32]], vec![get(4, false)]), "each asked again: listed on the page, sent to the network");
+        assert_eq!(run(true), (vec![], vec![]), "NEGATIVE CONTROL: the entry alone — swallowed for good");
     }
 
     /// THE PAGE READS FIRST: with a page open NO read is sent — a first read, a block, a not-there due again: each waits
