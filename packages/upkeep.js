@@ -210,10 +210,12 @@ export async function start(ctx) {
   async function settle(decided) {
     for (const [id, k] of known) {
       if (k.handed == null) continue;
-      const d = decided
-        .filter(x => String(x.space) === id && (Number(x.seq) || 0) > k.handed && ["listed", "not-listed", "not-migrated"].includes(x.step))
-        .sort((a, b) => (Number(b.seq) || 0) - (Number(a.seq) || 0))[0];
-      if (!d) continue;
+      // (Its node's LATEST word on it, whenever said — the node keeps a case said again ONCE, at its first sequence: gate-4
+      // 12-10, the page reloaded after its node said `listed`, handed it again, and waited for a later word that never
+      // came. A word older than this page's hand-over is the node's latest still: a space put back and kicked since has
+      // later words — the kick's — as its latest.)
+      const d = decided.filter(x => String(x.space) === id).sort((a, b) => (Number(b.seq) || 0) - (Number(a.seq) || 0))[0];
+      if (!d || !["listed", "not-listed", "not-migrated"].includes(d.step)) continue;
       known.delete(id);
       if (d.step === "listed") {
         await space.record(id, k.v);

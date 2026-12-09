@@ -23,7 +23,7 @@ const idOf = async (owner, nonce) => hex(await crypto.subtle.digest("SHA-256", n
 
 // Two ticks of upkeep for B, whose list LOST a DM A told it of (its row deleted; the invite still in B's inbox). The node
 // answers the KNOWN space it is handed with `said`. `marks`: the account's kept-once rows (`left:` — left on purpose).
-async function ticks({ said, marks = [] }) {
+async function ticks({ said, marks = [], early = false }) {
   const me = { id: "did:B" };
   const desc = { kind: "direct", name: "#7Qwvx6", owner: "did:A", nonce: "n1" };
   desc.id = await idOf(desc.owner, desc.nonce);
@@ -35,6 +35,9 @@ async function ticks({ said, marks = [] }) {
   let run = null;
   let seq = 7;
   const decided = [{ seq, space: "00".repeat(32), step: "rekey-idle", why: "x", at: 1 }];
+  // (`early`: its node said it BEFORE this page handed it — an earlier page's hand-over, then a reload — and keeps that
+  // case once: no later word comes, gate-4 12-10.)
+  if (early) decided.push({ seq: ++seq, space: desc.id, step: said, why: "x", at: 1 });
   const nop = async () => {};
   const tables = {
     spaces: { settled: Promise.resolve(), removed: () => list.some(s => s.id === desc.id) ? [] : [{ key: desc.id, id: "del1" }], history: async () => [] },
@@ -68,7 +71,7 @@ async function ticks({ said, marks = [] }) {
         upkeepStatus: async () => ({ upkeep: { decided: [...decided] } }),
         // THE NODE: a KNOWN space handed is judged (`said`), a word with a later sequence.
         upkeepMandate: async (_, spaces) => {
-          for (const s of spaces.filter(s => s.state === "6b6e6f776e")) handed.push(s.space), decided.push({ seq: ++seq, space: s.space, step: said, why: "x", at: 2 });
+          for (const s of spaces.filter(s => s.state === "6b6e6f776e")) handed.push(s.space), early || decided.push({ seq: ++seq, space: s.space, step: said, why: "x", at: 2 });
           return {};
         },
         followNow: nop,
@@ -123,4 +126,9 @@ test("control: a space left on purpose is never handed", async () => {
   const { list, handed } = await ticks({ said: "listed", marks: [`left:${await idOf(desc.owner, desc.nonce)}`] });
   assert.deepEqual(handed, []);
   assert.deepEqual(list, []);
+});
+
+test("its node's word said before this page handed it (a reload; the case kept once): put back", async () => {
+  const { desc, list } = await ticks({ said: "listed", early: true });
+  assert.deepEqual(list, [desc.id]);
 });
