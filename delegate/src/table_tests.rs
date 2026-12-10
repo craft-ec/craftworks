@@ -1618,6 +1618,7 @@ fn a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve() {
 /// `start` µs: `(lowest balance µs, wake-ups skipped, the wake-up it re-keyed by, burned by, charged µs by kind, free runs)`.
 type Opened = (i64, Vec<u64>, Option<u64>, Option<u64>, BTreeMap<&'static str, (usize, i64)>, usize);
 fn rekey_with_a_page_open(start: i64) -> Opened {
+    use craftworks_identity::Host;
     let World { mut h, mut n, old_key, root0, .. } = world_of_shape(true, true, Shape::Removal);
     let mut b = Bucket { bal: start, t_ms: 0, min: start, skipped: Vec::new(), spent: 0 };
     identity::upkeep_set_clock(&mut h, 1_800_000_000);
@@ -1670,6 +1671,25 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
             b.to(t);
             free_runs += 1;
             todo.extend(crate::node::page_asked(&mut h));
+            // (THE PAGE READS FIRST — `upkeep.js`'s first reads: what the door waits on the page for, read from the
+            // network and said back in the page's next request, as the page does — a few rounds of it.)
+            for _ in 0..8 {
+                let wanted = identity::upkeep_first_reads(&h);
+                if wanted.is_empty() {
+                    break;
+                }
+                let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, n.net.0.get(id).cloned())).collect();
+                h.set_secret(identity::UPKEEP_PAGE_SAID, &bincode::serialize(&said).expect("ids and states encode"));
+                free_runs += 1;
+                let out = crate::node::page_asked(&mut h);
+                todo.extend(out);
+                while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+                    t += 30;
+                    b.to(t);
+                    let out = answer(&mut h, &mut b, &mut n, &io, &mut by, &mut free_runs);
+                    todo.extend(out);
+                }
+            }
         }
         while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
             t += 30;
@@ -1689,8 +1709,8 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
 }
 
 /// THE k90-SHAPED COST GATE (FOUNDATION §3 R7, "FREE WORK WHEN A PAGE IS OPEN"): the duty gate's re-key — the bucket at
-/// 6 s after the joins — with a page of the node open. The page's requests carry it (`node::carry`), and every leg of
-/// their chains is free: the file is re-keyed within 300 s (5 wake-ups), its old pieces burned, no wake-up skipped, and
+/// 6 s after the joins — with a page of the node open. The page's requests carry it (`node::carry`), the page reads what
+/// the door hands it (its first reads, said back in its next request), and every leg of their chains is free: the file is re-keyed within 300 s (5 wake-ups), its old pieces burned, no wake-up skipped, and
 /// the runs charged besides the wake-ups themselves (a GET's, a PUT's, an UPDATE's answer to an unprompted run) are ~0
 /// for the re-key. CONTROL: the same re-key with no page open (the duty gate's) — charged its seconds. (Each on its own
 /// thread: the delegate's per-instance state — `duty`'s carried time, `door`'s spacing — starts fresh, as an instance.)

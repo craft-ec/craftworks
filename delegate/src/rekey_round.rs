@@ -296,20 +296,10 @@ fn paced<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
     let (reads, pieces) = part_cost(&r, gets.len());
     let bal = crate::duty::balance(h) - owed;
     r.owed = owed;
-    // (A FREE run: no budget to keep — its chain's bound, `duty::chain_takes`: a read and the piece it becomes.)
-    if crate::duty::free() {
-        if r.held.is_empty() && crate::duty::chain_takes(h, 2 * gets.len() as u32) {
-            keep(h, Some(&r));
-            // (A file's pieces — content-addressed, made before they are read — go out with the chain, a page open or
-            // not, `door::direct`: the page may close before it would read them, k90.)
-            crate::door::direct(gets.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
-            return rest.into_iter().chain(gets).collect();
-        }
-        r.held.extend(gets);
-        identity::upkeep_trace(h, &[format!("{}: piece reads held for the next page request — {} (this one's chain took its share)", r.name, r.held.len())]);
-        keep(h, Some(&r));
-        return rest;
-    }
+    // (A FREE run's piece reads are admitted as any run's: by the budget as this node accounts it. Sent out of a page's
+    // chain they shared freenet's four network operations a park with the page's own and came back "none" — live k90 on
+    // 388b38f, fz: 21 let out by a page request, "0 of 13 pieces found after 3 rounds", the file not re-keyed. With a page
+    // open the door hands them to the page, as before; the legs their answers wake are free.)
     if r.held.is_empty() && crate::duty::admits(bal, reads + pieces, false) {
         r.owed += pieces;
         keep(h, Some(&r));
@@ -346,17 +336,6 @@ pub fn let_held_now<H: Host>(h: &mut H) -> Vec<Io> {
 /// The held reads let out, when the budget takes them now (a wake-up) or a page's request carries them. What goes out.
 fn let_held<H: Host>(h: &mut H, mut r: Round) -> Vec<Io> {
     let (reads, pieces) = part_cost(&r, r.held.len());
-    // (A FREE run — a page's request: its chain's bound, never the budget.)
-    if crate::duty::free() {
-        if !crate::duty::chain_takes(h, 2 * r.held.len() as u32) {
-            return Vec::new();
-        }
-        let io = std::mem::take(&mut r.held);
-        crate::door::direct(io.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
-        identity::upkeep_trace(h, &[format!("{}: piece reads let out by a page request — {}", r.name, io.len())]);
-        keep(h, Some(&r));
-        return io;
-    }
     if !crate::duty::admits(crate::duty::balance(h) - r.owed, reads + pieces, false) {
         return Vec::new();
     }

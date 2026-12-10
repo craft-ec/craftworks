@@ -684,13 +684,15 @@ correlated request/response (an answer moves only the step that asked for it).
   (`runtime/delegates.rs:461-469`), so the delegate KEEPS the contracts a free run sent (`duty::sent`, with the answers
   each owes) and a run answering one is free in turn. A free run is never charged in the ledger and never held for the
   budget: its background goes out as its CHAIN takes it (`duty::CHAIN_OPS`, 48 — the page waits for its request's ONE
-  answer until the chain ends, `:5380`, and freenet cuts a chain past 100 legs), the rest held for the next request; a
-  file's piece reads in a free run go out with the chain even with the page open (`door::direct`: content-addressed,
-  and the page may close first — k90). A page's request CARRIES the wake-up's background — the files re-key (a pass
+  answer until the chain ends, `:5380`, and freenet cuts a chain past 100 legs), the rest held for the next request. A
+  file's PIECE READS are admitted by the budget in every run, free or not: sent out of a page's chain they shared
+  freenet's four network operations a park with the page's own and came back "none" (live k90 on 388b38f, fz: 21 let
+  out by a page request, "0 of 13 pieces found after 3 rounds", the file not re-keyed; 2 FAIL of 4) — with a page open
+  the door hands them to the page, the legs their answers wake free. A page's request CARRIES the wake-up's background — the files re-key (a pass
   when due, its held reads), the history step — once a wake-up (`node::carry`); a wake-up with a page open leaves them
   to it. Gate `a_files_rekey_with_a_page_open_is_carried_free_by_its_requests` (the bucket at 6 s, a page asking twice
-  a minute): re-keyed and burned by wake-up 0, no wake-up skipped, the runs charged besides the wake-ups 0.55 s;
-  control (no page open) 4.85 s, re-keyed by wake-up 4.
+  a minute, reading what the door hands it): re-keyed and burned by wake-up 4, no wake-up skipped, the runs charged
+  besides the wake-ups 0.55 s; control (no page open) 4.85 s, re-keyed by wake-up 4.
   A DELEGATE WRITES INTO A BAG ONLY ONCE ITS NODE HOLDS IT (`door::issue` → `hold_first`, every delegate PUT of a bag —
   history answers, writers-bag entries, every round's): not held, the write is kept PENDING and the bag READ through the
   door (GET + subscribe); the read landing HELD, the write goes — an upsert that merges into the copy the network holds;

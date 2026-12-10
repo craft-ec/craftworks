@@ -200,7 +200,6 @@ thread_local! {
 /// This run is a page's request (`true`) or unprompted (`false`).
 pub fn set_free(free: bool) {
     FREE.with(|f| f.set(free));
-    crate::door::direct_clear();
 }
 /// Whether this run is free.
 pub fn free() -> bool {

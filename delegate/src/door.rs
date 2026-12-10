@@ -434,21 +434,6 @@ thread_local! {
     /// This run's operations declared background: `(which, deferrable)`.
     static BACKGROUND: std::cell::RefCell<Vec<(Bg, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
-thread_local! {
-    /// This run's BACKGROUND READS that a free run sends itself, a page open or not (`issue`).
-    static DIRECT: std::cell::RefCell<Vec<[u8; 32]>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-/// These reads are background, sent by a free run itself (`rekey_round::issue`).
-pub fn direct(ids: impl IntoIterator<Item = [u8; 32]>) {
-    DIRECT.with(|d| d.borrow_mut().extend(ids));
-}
-fn is_direct(id: &[u8; 32]) -> bool {
-    DIRECT.with(|d| d.borrow().contains(id))
-}
-/// A run begins: no read marked direct.
-pub fn direct_clear() {
-    DIRECT.with(|d| d.borrow_mut().clear());
-}
 /// These operations are BACKGROUND (`deferrable`: only with the budget high).
 pub fn background(io: &[Io], deferrable: bool) {
     BACKGROUND.with(|b| b.borrow_mut().extend(io.iter().map(|x| (bg_key(x), deferrable))));
@@ -1040,9 +1025,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             }
             // ANY READ WITH A PAGE OPEN — a first, a block a head names, a not-there due again, one let go: NOT SENT —
             // the page reads it and hands its state back (`page_open`).
-            // (…but a BACKGROUND read of a FREE run — a re-key's, in a page's request or a leg of one, `direct` — goes out
-            // with its chain: it costs nothing, and the page may close before it would read it, k90.)
-            _ if page && !(crate::duty::free() && is_direct(&id)) => {
+            _ if page => {
                 put_entry(h, &id, Some(Entry { s: S::Page { at: w }, follows: subscribe || e.is_some_and(|e| e.follows), subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), fixed: e.is_some_and(|e| e.fixed), mutable: e.is_some_and(|e| e.mutable), worth }));
                 first.push(id);
                 continue;
