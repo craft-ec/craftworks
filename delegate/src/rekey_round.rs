@@ -240,23 +240,26 @@ fn issued<H: Host>(h: &H) -> Vec<[u8; 32]> {
     h.get_secret(ISSUED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
 /// What a round sends: each contract it names noted as the round's (its answer routed here).
+/// The contract an operation names (a PUT's: its code's hash and its parameters).
+pub(crate) fn id_of_io(c: &Held, x: &Io) -> [u8; 32] {
+    match x {
+        Io::Get { id, .. } | Io::Update { id, .. } => *id,
+        Io::Put { code, params, .. } => {
+            let hash = match code {
+                crate::upkeep::Code::Tail => contract_keys::code_hash(&c.tail),
+                crate::upkeep::Code::Bag => c.bag,
+                crate::upkeep::Code::Sealed => c.sealed,
+                crate::upkeep::Code::Piece => c.piece,
+                crate::upkeep::Code::Block => c.block,
+            };
+            crate::upkeep::id_of(&hash, params)
+        }
+    }
+}
 fn issue<H: Host>(h: &mut H, c: &Held, io: Vec<Io>) -> Vec<Io> {
     let mut all = issued(h);
     for x in &io {
-        let id = match x {
-            Io::Get { id, .. } | Io::Update { id, .. } => *id,
-            Io::Put { code, params, .. } => {
-                let hash = match code {
-                    crate::upkeep::Code::Tail => contract_keys::code_hash(&c.tail),
-                    crate::upkeep::Code::Bag => c.bag,
-                    crate::upkeep::Code::Sealed => c.sealed,
-                    crate::upkeep::Code::Piece => c.piece,
-                    crate::upkeep::Code::Block => c.block,
-                };
-                crate::upkeep::id_of(&hash, params)
-            }
-        };
-        all.push(id);
+        all.push(id_of_io(c, x));
     }
     let over = all.len().saturating_sub(ISSUED_MAX);
     all.drain(..over);
@@ -293,6 +296,20 @@ fn paced<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
     let (reads, pieces) = part_cost(&r, gets.len());
     let bal = crate::duty::balance(h) - owed;
     r.owed = owed;
+    // (A FREE run: no budget to keep — its chain's bound, `duty::chain_takes`: a read and the piece it becomes.)
+    if crate::duty::free() {
+        if r.held.is_empty() && crate::duty::chain_takes(h, 2 * gets.len() as u32) {
+            keep(h, Some(&r));
+            // (A file's pieces — content-addressed, made before they are read — go out with the chain, a page open or
+            // not, `door::direct`: the page may close before it would read them, k90.)
+            crate::door::direct(gets.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
+            return rest.into_iter().chain(gets).collect();
+        }
+        r.held.extend(gets);
+        identity::upkeep_trace(h, &[format!("{}: piece reads held for the next page request — {} (this one's chain took its share)", r.name, r.held.len())]);
+        keep(h, Some(&r));
+        return rest;
+    }
     if r.held.is_empty() && crate::duty::admits(bal, reads + pieces, false) {
         r.owed += pieces;
         keep(h, Some(&r));
@@ -319,9 +336,27 @@ fn part_cost(r: &Round, n: usize) -> (i64, i64) {
         _ => (n * crate::duty::GET_US, 0),
     }
 }
-/// The held reads let out, when the budget takes them now (a wake-up). What goes out.
+/// A page's request (`node::carry`): the round's held reads, let out as its chain takes them. What goes out.
+pub fn let_held_now<H: Host>(h: &mut H) -> Vec<Io> {
+    match load(h) {
+        Some(r) if !r.held.is_empty() => let_held(h, r),
+        _ => Vec::new(),
+    }
+}
+/// The held reads let out, when the budget takes them now (a wake-up) or a page's request carries them. What goes out.
 fn let_held<H: Host>(h: &mut H, mut r: Round) -> Vec<Io> {
     let (reads, pieces) = part_cost(&r, r.held.len());
+    // (A FREE run — a page's request: its chain's bound, never the budget.)
+    if crate::duty::free() {
+        if !crate::duty::chain_takes(h, 2 * r.held.len() as u32) {
+            return Vec::new();
+        }
+        let io = std::mem::take(&mut r.held);
+        crate::door::direct(io.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
+        identity::upkeep_trace(h, &[format!("{}: piece reads let out by a page request — {}", r.name, io.len())]);
+        keep(h, Some(&r));
+        return io;
+    }
     if !crate::duty::admits(crate::duty::balance(h) - r.owed, reads + pieces, false) {
         return Vec::new();
     }

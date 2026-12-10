@@ -1612,6 +1612,105 @@ fn a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve() {
     assert!(control.0 < GATE_RESERVE_US, "control: unpaced, the re-key kept the bucket at {} ms", control.0 / 1000);
 }
 
+/// What a node did to freenet's bucket doing a FILES RE-KEY WITH A PAGE OF IT OPEN — the page asking twice a minute (its
+/// first reads every 30 s), each request and EVERY LEG OF IT free as freenet runs them (`contract.rs:5357`, `:5697`: an
+/// answer to what a free run sent is free; only wake-ups, notifications and their legs are charged) — the bucket at
+/// `start` µs: `(lowest balance µs, wake-ups skipped, the wake-up it re-keyed by, burned by, charged µs by kind, free runs)`.
+type Opened = (i64, Vec<u64>, Option<u64>, Option<u64>, BTreeMap<&'static str, (usize, i64)>, usize);
+fn rekey_with_a_page_open(start: i64) -> Opened {
+    let World { mut h, mut n, old_key, root0, .. } = world_of_shape(true, true, Shape::Removal);
+    let mut b = Bucket { bal: start, t_ms: 0, min: start, skipped: Vec::new(), spent: 0 };
+    identity::upkeep_set_clock(&mut h, 1_800_000_000);
+    crate::duty::charge(&mut h, 10_000_000 - start);
+    let (mut rekeyed, mut burned) = (None, None);
+    let mut by: BTreeMap<&'static str, (usize, i64)> = BTreeMap::new();
+    let mut free_runs = 0usize;
+    // (Each run: free — nothing charged — or charged as freenet charges it, by kind.)
+    type By = BTreeMap<&'static str, (usize, i64)>;
+    fn answer(h: &mut Secrets, b: &mut Bucket, n: &mut Host2, io: &Io, by: &mut By, free_runs: &mut usize) -> Vec<Io> {
+        let (kind, out) = match n.answer(io) {
+            upkeep::Reply::Got { id, state } => ("got", crate::node::got(h, id, state).map(|x| x.2).unwrap_or_default()),
+            upkeep::Reply::Put { id, ok } => ("put", crate::node::put(h, id, ok).1),
+            upkeep::Reply::Updated { id, ok } => ("updated", crate::node::updated(h, id, ok).1),
+        };
+        if crate::duty::free() {
+            *free_runs += 1;
+        } else {
+            let before = b.bal;
+            b.run(kind, &out);
+            let e = by.entry(kind).or_default();
+            *e = (e.0 + 1, e.1 + before - b.bal);
+        }
+        out
+    }
+    for w in 0..30u64 {
+        identity::upkeep_set_clock(&mut h, 1_800_000_000 + 60 * w);
+        let Some(mut t) = b.admits(60_000 * w) else {
+            b.skipped.push(w);
+            continue;
+        };
+        let (_, out) = crate::node::wakeup(&mut h);
+        let before = b.bal;
+        b.run("wake", &out);
+        let e = by.entry("wake").or_default();
+        *e = (e.0 + 1, e.1 + before - b.bal);
+        let mut todo: Vec<Io> = out;
+        // (The page's requests this minute: at +5 s and +35 s.)
+        for k in 0..2u64 {
+            let mut steps = 0;
+            while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+                steps += 1;
+                assert!(steps < 5000, "the calls end");
+                t += 30;
+                b.to(t);
+                let out = answer(&mut h, &mut b, &mut n, &io, &mut by, &mut free_runs);
+                todo.extend(out);
+            }
+            t = 60_000 * w + 5_000 + 30_000 * k;
+            b.to(t);
+            free_runs += 1;
+            todo.extend(crate::node::page_asked(&mut h));
+        }
+        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            t += 30;
+            b.to(t);
+            let out = answer(&mut h, &mut b, &mut n, &io, &mut by, &mut free_runs);
+            todo.extend(out);
+        }
+        let said = crate::testhost::said(&h);
+        if rekeyed.is_none() && said.iter().any(|l| l.starts_with("files-rekeyed")) {
+            rekeyed = Some(w);
+        }
+        if burned.is_none() && read_file(&n.net, &old_key, &root0).is_none() {
+            burned = Some(w);
+        }
+    }
+    (b.min, b.skipped, rekeyed, burned, by, free_runs)
+}
+
+/// THE k90-SHAPED COST GATE (FOUNDATION §3 R7, "FREE WORK WHEN A PAGE IS OPEN"): the duty gate's re-key — the bucket at
+/// 6 s after the joins — with a page of the node open. The page's requests carry it (`node::carry`), and every leg of
+/// their chains is free: the file is re-keyed within 300 s (5 wake-ups), its old pieces burned, no wake-up skipped, and
+/// the runs charged besides the wake-ups themselves (a GET's, a PUT's, an UPDATE's answer to an unprompted run) are ~0
+/// for the re-key. CONTROL: the same re-key with no page open (the duty gate's) — charged its seconds. (Each on its own
+/// thread: the delegate's per-instance state — `duty`'s carried time, `door`'s spacing — starts fresh, as an instance.)
+#[test]
+fn a_files_rekey_with_a_page_open_is_carried_free_by_its_requests() {
+    const START: i64 = 6_000_000;
+    let (min, skipped, rekeyed, burned, by, free_runs) = std::thread::spawn(|| rekey_with_a_page_open(START)).join().expect("the run");
+    let wakes = by.get("wake").map_or(0, |x| x.0) as i64;
+    let charged: i64 = by.iter().filter(|(k, _)| **k != "wake").map(|(_, x)| x.1).sum();
+    eprintln!("RE-KEY WITH A PAGE OPEN (the bucket at {} ms): lowest balance {} ms, skipped {skipped:?}, re-keyed by wake-up {rekeyed:?}, burned by {burned:?}; charged besides the {wakes} wake-ups {} ms ({by:?}); {free_runs} free runs", START / 1000, min / 1000, charged / 1000);
+    let control = std::thread::spawn(|| rekey_then_join(300_000, START)).join().expect("the control");
+    let control_charged: i64 = control.4.iter().filter(|(k, _)| **k != "wake").map(|(_, x)| x.1).sum();
+    eprintln!("CONTROL (no page open): lowest {} ms, re-keyed by {:?}, charged besides the wake-ups {} ms ({:?})", control.0 / 1000, control.2, control_charged / 1000, control.4);
+    assert!(skipped.is_empty(), "wake-ups skipped: {skipped:?}");
+    assert!(rekeyed.is_some_and(|w| w <= 5), "re-keyed by wake-up {rekeyed:?}: past 300 s");
+    assert!(burned.is_some(), "its old pieces never burned");
+    assert!(charged <= 1_000_000, "the runs besides the wake-ups were charged {} ms: the re-key was not carried free", charged / 1000);
+    assert!(control_charged > 3 * charged, "control: with no page open the re-key is charged ({} ms vs {} ms)", control_charged / 1000, charged / 1000);
+}
+
 thread_local! {
     /// How many files the test space holds (`world_of_shape`: the first of 300 KB, the others 60 KB).
     static FILES: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };

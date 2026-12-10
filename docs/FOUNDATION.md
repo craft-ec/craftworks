@@ -678,6 +678,19 @@ correlated request/response (an answer moves only the step that asked for it).
   `a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve` (freenet's bucket modelled, each run charged
   as measured, the bucket at 6 s after a run's joins): 9ed1d7e 0.67 s; paced 4.1 s, no wake-up skipped, re-keyed by
   the 4th wake-up, burned by the 12th; control (nothing paced) 0.67 s.
+  FREE WORK WHEN A PAGE IS OPEN (12-10, `duty::free`, `node::carry`). freenet charges no page's request NOR ANY LEG OF
+  IT — each answer to what it sent, inline or resumed after a park, runs as the request did (`contract.rs:4680`
+  `is_unprompted_run`, `:5357`, `:5697`); an unprompted run is handed the web app's inherited origin too
+  (`runtime/delegates.rs:461-469`), so the delegate KEEPS the contracts a free run sent (`duty::sent`, with the answers
+  each owes) and a run answering one is free in turn. A free run is never charged in the ledger and never held for the
+  budget: its background goes out as its CHAIN takes it (`duty::CHAIN_OPS`, 48 — the page waits for its request's ONE
+  answer until the chain ends, `:5380`, and freenet cuts a chain past 100 legs), the rest held for the next request; a
+  file's piece reads in a free run go out with the chain even with the page open (`door::direct`: content-addressed,
+  and the page may close first — k90). A page's request CARRIES the wake-up's background — the files re-key (a pass
+  when due, its held reads), the history step — once a wake-up (`node::carry`); a wake-up with a page open leaves them
+  to it. Gate `a_files_rekey_with_a_page_open_is_carried_free_by_its_requests` (the bucket at 6 s, a page asking twice
+  a minute): re-keyed and burned by wake-up 0, no wake-up skipped, the runs charged besides the wake-ups 0.55 s;
+  control (no page open) 4.85 s, re-keyed by wake-up 4.
   A DELEGATE WRITES INTO A BAG ONLY ONCE ITS NODE HOLDS IT (`door::issue` → `hold_first`, every delegate PUT of a bag —
   history answers, writers-bag entries, every round's): not held, the write is kept PENDING and the bag READ through the
   door (GET + subscribe); the read landing HELD, the write goes — an upsert that merges into the copy the network holds;

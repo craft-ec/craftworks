@@ -756,23 +756,27 @@ fn a_write_after_a_long_run_of_the_pages_own_steps(changes: u8) -> (Option<u64>,
 fn a_write_after_a_long_run_of_the_pages_own_steps_is_decided_in_its_ask() {
     let (writing, why, newest) = a_write_after_a_long_run_of_the_pages_own_steps(12);
     assert!(writing.is_some() && writing == newest, "the write's one ask found the node's mark on the current generation ({newest:?}): {writing:?} {why}");
-    // (G2c 3d: the page also FOLLOWS what its node holds from its word — a third path; off in the controls.)
-    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(true));
+    // (G2c 3d: the page also FOLLOWS what its node holds from its word — a third path; off in the controls. And a page's
+    // request CARRIES the wake-up's background — a fourth; off too. Each run on its own thread: the delegate's
+    // per-instance state — `door`'s spacing of a contract's UPDATEs — starts fresh, as an instance's does.)
     // (Copies let go by the page's word ALONE no longer settle it: the page's hold of its tree's new generation — which
     // let every copy go, `page_ahead` — is refused since 3d; this build's page makes no key change of its own.)
     for (reread, ahead) in [(true, false), (false, false)] {
-        crate::picture::NO_REREAD.with(|f| f.set(!reread));
-        crate::door::NO_AHEAD.with(|f| f.set(!ahead));
-        let (writing, why, newest) = a_write_after_a_long_run_of_the_pages_own_steps(12);
-        crate::picture::NO_REREAD.with(|f| f.set(false));
-        crate::door::NO_AHEAD.with(|f| f.set(false));
+        let (writing, why, newest) = std::thread::spawn(move || {
+            crate::door::NO_PAGE_FOLLOW.with(|f| f.set(true));
+            crate::node::NO_CARRY.with(|f| f.set(true));
+            crate::picture::NO_REREAD.with(|f| f.set(!reread));
+            crate::door::NO_AHEAD.with(|f| f.set(!ahead));
+            a_write_after_a_long_run_of_the_pages_own_steps(12)
+        })
+        .join()
+        .expect("the run");
         if reread || ahead {
             assert!(writing.is_some() && writing == newest, "one rule alone (read again at once {reread}, copies let go {ahead}) settles it: {writing:?} {why}");
         } else {
             assert!(writing != newest && why.contains("below seq"), "negative control: both off — no mark on the current generation, a copy behind its own steps: {writing:?} {why}");
         }
     }
-    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(false));
 }
 
 /// THE PAGE ADDS A DEVICE (members.js `account()`'s reconcile): B, current now, added to the tree as the channel holds

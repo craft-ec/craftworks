@@ -61,6 +61,7 @@ pub fn pump<H: Host>(c: &mut H, io: Vec<Io>) -> Vec<Io> {
 /// A WAKE-UP: counted; the account's inbox read (and watched, so the node keeps it current); every round's wake-up
 /// step. `(what the rounds asked, what goes out)`.
 pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
+    crate::duty::set_free(false);
     // (What every kind of run spent since the last wake-up: the duty budget's account, `spend`.)
     #[cfg(feature = "spend")]
     crate::spend::report(c);
@@ -117,12 +118,16 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     }
     all.extend(crate::upkeep::woke(c, now));
     step!("follow");
-    // RE-KEYS (a space's files after a removal), side by side with admissions.
-    all.extend(crate::rekey_round::woke(c));
-    step!("rekey");
-    // HISTORY ASKS answered — their own step, whatever the keys round does (FOUNDATION (f)).
-    all.extend(crate::history_round::woke(c, now));
-    step!("history");
+    // FREE WORK WHEN A PAGE IS OPEN (FOUNDATION §3 R7): the re-key and the history step are a page's request's to carry
+    // (`carry`, free — freenet charges no page's request nor any leg of it); a wake-up does them only with no page open.
+    if !crate::door::page_open(c) || !carries() {
+        // RE-KEYS (a space's files after a removal), side by side with admissions.
+        all.extend(crate::rekey_round::woke(c));
+        step!("rekey");
+        // HISTORY ASKS answered — their own step, whatever the keys round does (FOUNDATION (f)).
+        all.extend(crate::history_round::woke(c, now));
+        step!("history");
+    }
     // WITNESSING (TOKEN §7a), by the member's mandate, with no page open.
     all.extend(crate::witness_round::woke(c));
     step!("witness");
@@ -143,6 +148,14 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
 /// the run CHARGED to the ledger as freenet charges it (`duty::ran`). A page's run is never charged: its output only
 /// metered.
 fn unprompted<H: Host>(c: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
+    // (A LEG OF A PAGE's REQUEST — an answer to what a free run sent, `duty::answer_for`: free too — its background sent
+    // as its chain takes it (`door::paced`), what it sends kept as the chain's, nothing charged.)
+    if crate::duty::free() {
+        let out = crate::door::paced(c, out);
+        let out = crate::door::metered(c, out);
+        crate::duty::sent(c, &out);
+        return out;
+    }
     let out = crate::door::paced(c, out);
     let out = crate::door::metered(c, out);
     crate::duty::ran(c, kind, out)
@@ -152,6 +165,7 @@ fn unprompted<H: Host>(c: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
 /// is still out and nothing was driven yet; what the rounds asked; what goes out — the operations the run's limit queued
 /// among them, `door::metered`)`.
 pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(usize, Vec<Io>, Vec<Io>)> {
+    crate::duty::answer_for(c, &id);
     got_in(c, id, state, true)
 }
 /// `got`, in an unprompted run (`charged`: freenet charges it — its output paced and accounted, `unprompted`) or in a
@@ -233,6 +247,9 @@ pub fn page_asked<H: Host>(c: &mut H) -> Vec<Io> {
 /// `page_asked`, and the `Decide` it ran (`(member, scope)`) — the entry answers that request AFTER its round
 /// (`decided_answer`, G2c 3b).
 pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Option<[u8; 32]>)>) {
+    // (A PAGE's REQUEST IS FREE — freenet charges neither it nor any leg of it, `contract.rs:5357`: its chain begins.)
+    crate::duty::set_free(true);
+    crate::duty::chain_begin(c);
     // (A page asked: it is open — `door::page_open` judges by its requests, never by its mandate alone.)
     crate::door::page_here(c);
     // (WHAT THE PAGE DID that changes the door's copies from its word — G2c 3b: a step this identity signed for it, its
@@ -280,9 +297,44 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
         let io = crate::upkeep::now(c, member, now);
         out.extend(pump(c, io));
     }
+    // FREE WORK WHEN A PAGE IS OPEN (FOUNDATION §3 R7): the background a wake-up would do — the files re-key (its held
+    // reads let out, a pass begun when due), the history step — CARRIED by the page's request, once a wake-up (its count
+    // moved since the last carry): free, as every leg of its chain. A wake-up with a page open leaves them to it.
+    let carried = carry(c);
+    if !carried.is_empty() {
+        out.extend(pump(c, carried));
+    }
+    // (…and the background a run before held for the budget, as this chain takes it: `door::paced`, free.)
+    let out = if crate::duty::free() { crate::door::paced(c, out) } else { out };
     // (One run's output, several pumps: still one UPDATE of a contract — `door::run_out`.)
     let out = crate::door::run_out(c, out);
-    (crate::door::metered(c, out), decided)
+    let out = crate::door::metered(c, out);
+    crate::duty::sent(c, &out);
+    (out, decided)
+}
+
+/// What a page's request CARRIES of a wake-up's background (`page_asked_deciding`): a re-key's held reads, let out as
+/// the chain takes them, every request; the re-key's and the history's wake-up steps once a wake-up. What the rounds ask.
+const CARRIED: &[u8] = b"identity_upkeep/carried";
+#[cfg(test)]
+thread_local! {
+    /// (Tests: a page's request carries nothing — the negative controls of rules a carry would also settle.)
+    pub(crate) static NO_CARRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub fn carry<H: Host>(c: &mut H) -> Vec<Io> {
+    #[cfg(test)]
+    if NO_CARRY.with(|f| f.get()) {
+        return Vec::new();
+    }
+    let w = identity::upkeep_wakeups(c).to_le_bytes();
+    if c.get_secret(CARRIED).as_deref() == Some(&w[..]) {
+        return crate::rekey_round::let_held_now(c);
+    }
+    c.set_secret(CARRIED, &w);
+    let now = clock_now(c);
+    let mut io = crate::rekey_round::woke(c);
+    io.extend(crate::history_round::woke(c, now));
+    io
 }
 
 /// WHAT A `Decide` IS ANSWERED, AFTER THE ROUND IT RAN (`identity::decided_for` — G2c 3b; the entry, `lib.rs`, answers
@@ -306,6 +358,7 @@ fn written_out<H: Host>(c: &mut H, id: &[u8; 32], ok: bool) -> Vec<Io> {
 
 /// A PUT's answer. `(what the rounds asked, what goes out)`.
 pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
+    crate::duty::answer_for(c, &id);
     let now = clock_now(c);
     crate::versioned::answered_write(c, &id, ok);
     crate::door::written(c, &id);
@@ -319,6 +372,7 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
 
 /// An UPDATE's answer. `(what the rounds asked, what goes out)`.
 pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
+    crate::duty::answer_for(c, &id);
     let now = clock_now(c);
     crate::versioned::answered_write(c, &id, ok);
     let mut io = crate::upkeep::replied(c, Reply::Updated { id, ok }, now);
@@ -331,6 +385,7 @@ pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>)
 /// A SUBSCRIBED contract's CHANGE: the door's copy replaced; the spaces whose rounds read it marked, the follower's and
 /// the files round's, and the account rounds that read it (R7). `(what the rounds asked, what goes out)`.
 pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
+    crate::duty::set_free(false);
     crate::door::notified(c, &id, state);
     // (THE INBOX changed: only its copy kept — read at the next wake-up, everything that came in the minute together; a
     // burst of asks costs one write each here, never a read, an opening and a round each. Nothing else reads it.)
@@ -347,6 +402,16 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
 /// A SUBSCRIPTION's answer (`door::subscribed`): and the operations the run's limit queued (`door::metered`) take this
 /// run's. What goes out.
 pub fn subscribed<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> Vec<Io> {
+    crate::duty::answer_for(c, &id);
     crate::door::subscribed(c, &id, ok);
     unprompted(c, "subscribed", Vec::new())
+}
+
+/// Whether a page's request carries the wake-up's background (always, but in the tests' negative controls).
+fn carries() -> bool {
+    #[cfg(test)]
+    if NO_CARRY.with(|f| f.get()) {
+        return false;
+    }
+    true
 }

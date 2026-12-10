@@ -149,6 +149,10 @@ pub fn charge<H: Host>(h: &mut H, us: i64) {
 /// AN UNPROMPTED RUN of `kind` ENDS, sending `out`: charged what freenet charges it (a page's run never is:
 /// `contract.rs:5357`). What goes out.
 pub fn ran<H: Host>(h: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
+    // (A free run — a page's request or a leg of one — is never charged.)
+    if free() {
+        return out;
+    }
     let began = RUN_BEGAN_US.load(std::sync::atomic::Ordering::Relaxed);
     let own = match CLOCK.get() {
         Some(now) if began > 0 => (now() - began).max(0),
@@ -175,4 +179,96 @@ pub fn ran<H: Host>(h: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
 /// Whether work of `us` is admitted now: the balance after it at `RESERVE_US` (`deferrable`: above `HIGH_US`).
 pub fn admits(bal: i64, us: i64, deferrable: bool) -> bool {
     bal - us >= if deferrable { HIGH_US } else { RESERVE_US }
+}
+
+// ---- FREE WORK: A PAGE's REQUEST AND EVERY LEG OF IT ----
+//
+// freenet 0.2.146 charges ONLY unprompted runs (`contract.rs:4680` `is_unprompted_run`: a wake-up, a notification and
+// the legs they resume); a page's request runs `InterDelegateDispatch::Allowed` (`:5357`) and so does EVERY LEG OF IT —
+// each answer to what it sent, inline or resumed after a park (`:5697`: "a resumed run is classified like the run it
+// continues"). So the work a page's request sends, and the work its answers send in turn, is FREE: never charged here,
+// never held for the budget. The delegate cannot tell a leg by its origin (an unprompted run is handed the web app's
+// inherited origin too, `runtime/delegates.rs:461-469`): it keeps the contracts a FREE run sent (`LEGS`, with the answers
+// each still owes), and a run answering one of them is free in turn. FREE WORK IS BOUNDED BY ITS CHAIN, NOT THE BUDGET:
+// the page waits for its request's ONE answer until the whole chain ends (`:5380`), and freenet cuts a chain past 100
+// legs — a chain takes at most `CHAIN_OPS` background operations; the rest held for the next page request.
+
+thread_local! {
+    /// Whether this run is free (a page's request, or an answer to what a free run sent).
+    static FREE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// This run is a page's request (`true`) or unprompted (`false`).
+pub fn set_free(free: bool) {
+    FREE.with(|f| f.set(free));
+    crate::door::direct_clear();
+}
+/// Whether this run is free.
+pub fn free() -> bool {
+    FREE.with(|f| f.get())
+}
+const LEGS: &[u8] = b"identity_upkeep/duty/legs";
+/// The contracts a free run sent, kept at most (oldest let go: its answer, if it comes, is charged — never the reverse).
+const LEGS_MAX: usize = 256;
+type Legs = Vec<([u8; 32], u8)>;
+fn legs<H: Host>(h: &H) -> Legs {
+    h.get_secret(LEGS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// AN ANSWER for contract `id` begins this run (a GET's, a PUT's, an UPDATE's, a subscription's): free when a free run
+/// sent it — the answer it owed taken.
+pub fn answer_for<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
+    let mut l = legs(h);
+    let free = match l.iter().position(|(x, _)| x == id) {
+        Some(i) => {
+            l[i].1 = l[i].1.saturating_sub(1);
+            if l[i].1 == 0 {
+                l.remove(i);
+            }
+            h.set_secret(LEGS, &bincode::serialize(&l).expect("ids encode"));
+            true
+        }
+        None => false,
+    };
+    set_free(free);
+    self::free()
+}
+/// What a FREE run sends: each operation's contract kept with the answers it owes (a GET that subscribes: two).
+pub fn sent<H: Host>(h: &mut H, out: &[Io]) {
+    if !free() || out.is_empty() {
+        return;
+    }
+    let Some(c) = crate::rekey_round::Held::of(h) else { return };
+    let mut l = legs(h);
+    for x in out {
+        let id = crate::rekey_round::id_of_io(&c, x);
+        let n = match x {
+            Io::Get { subscribe: true, .. } => 2,
+            _ => 1,
+        };
+        match l.iter_mut().find(|(y, _)| *y == id) {
+            Some(e) => e.1 = e.1.saturating_add(n),
+            None => l.push((id, n)),
+        }
+    }
+    let over = l.len().saturating_sub(LEGS_MAX);
+    l.drain(..over);
+    h.set_secret(LEGS, &bincode::serialize(&l).expect("ids encode"));
+}
+/// The background operations a page request's chain takes at most (a file's part — 4 reads, their pieces, its end —
+/// is ~12; the chain's legs stay far under freenet's 100).
+pub const CHAIN_OPS: u32 = 48;
+const CHAIN: &[u8] = b"identity_upkeep/duty/chain";
+/// A PAGE's REQUEST begins a chain.
+pub fn chain_begin<H: Host>(h: &mut H) {
+    if h.get_secret(CHAIN).is_some_and(|b| b != 0u32.to_le_bytes()) {
+        h.set_secret(CHAIN, &0u32.to_le_bytes());
+    }
+}
+/// Whether this free run's chain takes `n` background operations more (taken if so).
+pub fn chain_takes<H: Host>(h: &mut H, n: u32) -> bool {
+    let used = h.get_secret(CHAIN).and_then(|b| b.try_into().ok()).map(u32::from_le_bytes).unwrap_or(0);
+    if used + n > CHAIN_OPS {
+        return false;
+    }
+    h.set_secret(CHAIN, &(used + n).to_le_bytes());
+    true
 }
