@@ -85,6 +85,11 @@ impl Recode {
         Ok((Recode { id: id.to_string(), row: row.to_string(), old_key, new_key, burn, secret, n, h, read, write: None, root: None }, io))
     }
 
+    /// The file's size (as its index says; 0 before it is read).
+    pub fn size(&self) -> u64 {
+        self.read.size()
+    }
+
     /// Whether it waits on contract `id`.
     pub fn wants(&self, id: &[u8; 32]) -> bool {
         self.read.wants(id) || self.write.as_ref().is_some_and(|w| w.wants(id))

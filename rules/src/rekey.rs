@@ -30,12 +30,14 @@ pub fn subject(dom: Option<&str>, app: Option<&str>) -> String {
     }
 }
 
-/// One row due: what it becomes (public, or sealed under the salt now), this member's turn, the wait from `moved`.
+/// One row due: what it becomes (public, or sealed under the salt now), this member's TURN for it (0: first — every
+/// member ranks the members for a row the same way, `admission::turn`), the wait from `moved`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Due {
     pub id: String,
     pub public: bool,
     pub moved: u64,
+    pub turn: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,14 +61,17 @@ pub fn plan(salt: Option<(i64, usize)>, out: &[String], members: &[String], gone
     for row in rows {
         let public = row.public && reads_anyone(&row.app);
         let is_due = row.n == -2 || (if row.n == -1 { !public } else { row.n < n_now });
-        // (Only one who may — never one put out. NO TURNS: a re-key is the same pieces whoever makes it — key and secret
-        // from the file and the salt — so each who sees a row due re-keys it AT ONCE; 10-29: a 2-minute takeover timer
-        // held the node behind a member whose page was closed.)
-        if admission::turn(&row.id, &ranked, me) < 0 {
+        // (Only one who may — never one put out. A re-key is the same pieces whoever makes it — key and secret from the
+        // file and the salt. Each due row carries this member's TURN: a PAGE re-keys every due row at once (10-29: a
+        // page's 2-minute takeover held behind a member whose page was closed); a NODE takes its own share first and
+        // another's only once that one's owner has not done it — `rekey_round::plan`, FOUNDATION "A FILES RE-KEY IS
+        // SHARED".)
+        let turn = admission::turn(&row.id, &ranked, me);
+        if turn < 0 {
             continue;
         }
         if is_due {
-            due.push(Due { id: row.id.clone(), public: row.n == -2 && public, moved: row.moved });
+            due.push(Due { id: row.id.clone(), public: row.n == -2 && public, moved: row.moved, turn });
         }
     }
     Plan { rotate, due }

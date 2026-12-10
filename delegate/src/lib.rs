@@ -19,6 +19,7 @@ pub mod keeper_round;
 pub mod account_round;
 pub mod codes;
 pub mod door;
+pub mod duty;
 pub mod versioned;
 pub mod history_round;
 pub mod node;
@@ -285,6 +286,11 @@ mod entry {
             // skips a wake-up while it is spent — nearly all of it the secret store's writes): the run's writes held
             // back and kept ONCE at its end (`flush`). A measuring build (`spend`) times each run with the node's own
             // clock and says it at the next wake-up.
+            // (THE RUN's CLOCK from its first instruction: what freenet charges an unprompted run is its wall time — `duty`.)
+            crate::duty::set_clock(|| freenet_stdlib::time::now().timestamp_micros());
+            crate::duty::run_began(freenet_stdlib::time::now().timestamp_micros());
+            #[cfg(feature = "spend")]
+            let entry_us = clock_us();
             pending().clear();
             // (The journal read first: the newest value of the keys runs changed lately — `commit`.)
             *journal() = crate::commit::load(&Raw(ctx));
@@ -302,12 +308,32 @@ mod entry {
                 (crate::spend::kind(&inbound), clock_us())
             };
             let out = run(ctx, origin, inbound);
+            #[cfg(feature = "spend")]
+            let f0 = clock_us();
             flush(ctx);
             #[cfg(feature = "spend")]
             {
-                let us = clock_us().saturating_sub(t0).max(0) as u64;
+                let exit_us = clock_us();
+                let us = exit_us.saturating_sub(t0).max(0) as u64;
                 let store = unsafe { STORE };
+                let mut sent = crate::spend::Sent::default();
+                if let Ok(o) = &out {
+                    for m in o {
+                        match m {
+                            OutboundDelegateMsg::PutContractRequest(p) => {
+                                sent.puts += 1;
+                                sent.put_kb += (p.state.as_ref().len() / 1024) as u32;
+                            }
+                            OutboundDelegateMsg::UpdateContractRequest(_) => sent.updates += 1,
+                            OutboundDelegateMsg::GetContractRequest(_) => sent.gets += 1,
+                            OutboundDelegateMsg::SubscribeContractRequest(_) => sent.subs += 1,
+                            _ => {}
+                        }
+                    }
+                }
                 crate::spend::add(&mut Ctx(ctx), kind, us, store);
+                // (Its measuring flush, below, is as long as the run's own: taken out of the next gap.)
+                crate::spend::whole(&mut Ctx(ctx), kind, entry_us, exit_us, exit_us - f0, sent);
                 flush(ctx);
             }
             out

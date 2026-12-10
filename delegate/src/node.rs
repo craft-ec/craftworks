@@ -135,19 +135,35 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     #[cfg(feature = "spend")]
     identity::upkeep_trace(c, &[format!("wake-up steps (requests each): {}", steps.join(", "))]);
     let out = pump(c, all.clone());
-    (all, crate::door::metered(c, out))
+    (all, unprompted(c, "wake", out))
+}
+
+/// AN UNPROMPTED RUN's OUTPUT (a wake-up, a notification, an answer to what one sent — freenet 0.2.146 charges each its
+/// wall time, `duty`): its background PACED (`door::paced`), the run's limit (`door::metered`), and
+/// the run CHARGED to the ledger as freenet charges it (`duty::ran`). A page's run is never charged: its output only
+/// metered.
+fn unprompted<H: Host>(c: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
+    let out = crate::door::paced(c, out);
+    let out = crate::door::metered(c, out);
+    crate::duty::ran(c, kind, out)
 }
 
 /// A GET's ANSWER from the network: `(answers taken together — none when it was not the door's, or another of its asks
 /// is still out and nothing was driven yet; what the rounds asked; what goes out — the operations the run's limit queued
 /// among them, `door::metered`)`.
 pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(usize, Vec<Io>, Vec<Io>)> {
+    got_in(c, id, state, true)
+}
+/// `got`, in an unprompted run (`charged`: freenet charges it — its output paced and accounted, `unprompted`) or in a
+/// page's (`page_said`: its output is the page's request's).
+fn got_in<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>, charged: bool) -> Option<(usize, Vec<Io>, Vec<Io>)> {
+    let end = |c: &mut H, out: Vec<Io>| if charged { unprompted(c, "got", out) } else { crate::door::metered(c, out) };
     // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
     // rounds driven once no ask is out — every answer taken together, from the door's copies.
     if crate::door::got(c, &id, state.as_deref()) {
         if crate::door::outstanding(c) {
             // (Nothing driven yet — but the operations the run's limit queued take this run's: `door::metered`.)
-            return Some((0, Vec::new(), crate::door::metered(c, Vec::new())));
+            return Some((0, Vec::new(), end(c, Vec::new())));
         }
         crate::door::loud(true);
         let mut taken = crate::door::take_answered(c);
@@ -175,11 +191,11 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
             identity::upkeep_trace(c, &[format!("door: this run wrote {} keys (bound {}) — {} taken answer(s) carried to the next call ({k} carried)", c.run_writes(), crate::door::RUN_WRITES, later.len())]);
         }
         let out = pump(c, io.clone());
-        return Some((n, io, crate::door::metered(c, out)));
+        return Some((n, io, end(c, out)));
     }
     let io = answered(c, id, state);
     let out = pump(c, io.clone());
-    Some((0, io, crate::door::metered(c, out)))
+    Some((0, io, end(c, out)))
 }
 
 /// THE PAGE SAID what it read for the door (`Request::FirstReads`, `door::page_open`): each answered through the
@@ -200,7 +216,7 @@ pub fn page_said<H: Host>(c: &mut H) -> Vec<Io> {
     }
     let mut out = pump(c, io);
     for (id, state) in crate::door::page_said(c, said) {
-        if let Some((_, _, o)) = got(c, id, state) {
+        if let Some((_, _, o)) = got_in(c, id, state, false) {
             out.extend(o);
         }
     }
@@ -298,7 +314,7 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     io.extend(written_out(c, &id, ok));
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
-    (io, crate::door::metered(c, out))
+    (io, unprompted(c, "put", out))
 }
 
 /// An UPDATE's answer. `(what the rounds asked, what goes out)`.
@@ -309,7 +325,7 @@ pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>)
     io.extend(written_out(c, &id, ok));
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
-    (io, crate::door::metered(c, out))
+    (io, unprompted(c, "updated", out))
 }
 
 /// A SUBSCRIBED contract's CHANGE: the door's copy replaced; the spaces whose rounds read it marked, the follower's and
@@ -319,18 +335,18 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
     // (THE INBOX changed: only its copy kept — read at the next wake-up, everything that came in the minute together; a
     // burst of asks costs one write each here, never a read, an opening and a round each. Nothing else reads it.)
     if identity::upkeep_inbox(c) == Some(id) {
-        return (Vec::new(), crate::door::metered(c, Vec::new()));
+        return (Vec::new(), unprompted(c, "notified", Vec::new()));
     }
     crate::rekey_round::notified_by(c, &id);
     let mut io = crate::upkeep::notified_by(c, &id);
     io.extend(crate::account_round::notified(c, &id));
     let out = pump(c, io.clone());
-    (io, crate::door::metered(c, out))
+    (io, unprompted(c, "notified", out))
 }
 
 /// A SUBSCRIPTION's answer (`door::subscribed`): and the operations the run's limit queued (`door::metered`) take this
 /// run's. What goes out.
 pub fn subscribed<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> Vec<Io> {
     crate::door::subscribed(c, &id, ok);
-    crate::door::metered(c, Vec::new())
+    unprompted(c, "subscribed", Vec::new())
 }

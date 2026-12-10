@@ -402,6 +402,95 @@ static NOW_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(
 pub fn set_now_ms(ms: u64) {
     NOW_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
 }
+/// The run's clock (ms; 0: none known).
+pub fn now_ms() -> u64 {
+    NOW_MS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// BACKGROUND WRITES ARE PACED (FOUNDATION §3 R7, `duty`): what a round DECLARES background (`background`: a
+/// history ask asked again (never a step's versioned copy: it goes with its step); `deferrable`: a burn of old pieces) goes out of an unprompted run only
+/// while the duty budget, as this node accounts it, stays at its reserve after it (a deferrable one: high) — the rest
+/// HELD in order (`door/paced`) and let out by the next runs as the budget refills. A file's pieces are paced by their
+/// round, a part at a time (`rekey_round::paced`). Everything else passes as it is: an answer to an ask, a round's
+/// decision, never held behind it.
+const PACED: &[u8] = b"door/paced";
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+enum Bg {
+    Id([u8; 32]),
+    Put(crate::upkeep::Code, Vec<u8>),
+}
+fn bg_key(x: &Io) -> Bg {
+    match x {
+        Io::Get { id, .. } | Io::Update { id, .. } => Bg::Id(*id),
+        Io::Put { code, params, .. } => Bg::Put(*code, params.clone()),
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (9ed1d7e's door): nothing paced — every background operation out with its run.
+    pub(crate) static NO_PACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+thread_local! {
+    /// This run's operations declared background: `(which, deferrable)`.
+    static BACKGROUND: std::cell::RefCell<Vec<(Bg, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+/// These operations are BACKGROUND (`deferrable`: only with the budget high).
+pub fn background(io: &[Io], deferrable: bool) {
+    BACKGROUND.with(|b| b.borrow_mut().extend(io.iter().map(|x| (bg_key(x), deferrable))));
+}
+/// AN UNPROMPTED RUN's OUTPUT, PACED (`duty::admits`): the held background WRITES first, in order, then this run's own —
+/// each admitted while the balance after it stays at the reserve (a deferrable one: high); what is not, held (a burn, a
+/// copy, an ask again: small). What goes out now.
+pub fn paced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
+    let declared = BACKGROUND.with(|b| std::mem::take(&mut *b.borrow_mut()));
+    #[cfg(test)]
+    if NO_PACE.with(|f| f.get()) {
+        return out;
+    }
+    let held: Vec<(Io, bool)> = list(h, PACED);
+    if held.is_empty() && declared.is_empty() {
+        return out;
+    }
+    let n_held = held.len();
+    let mut bal = crate::duty::balance(h);
+    let (mut sent, mut keep) = (Vec::new(), Vec::new());
+    // (In order within each kind: one held stops those behind it; a deferrable one never holds the rest.)
+    let (mut stop, mut stop_def) = (false, false);
+    let mut fresh = Vec::new();
+    for x in out {
+        // (Declared twice — a round's every operation background, its burns deferrable too — the deferrable word holds.)
+        let k = bg_key(&x);
+        let mut ds = declared.iter().filter(|(d, _)| *d == k).map(|(_, d)| *d).peekable();
+        match ds.peek() {
+            Some(_) => fresh.push((x, ds.any(|d| d))),
+            None => sent.push(x),
+        }
+    }
+    for (x, d) in held.into_iter().chain(fresh) {
+        // (A READ is never held here: the door marks it asked as it is issued, and the answers its rounds take together
+        // wait for every ask out — a round paces its own reads, `rekey_round::paced`.)
+        if matches!(x, Io::Get { .. }) {
+            sent.push(x);
+            continue;
+        }
+        let c = crate::duty::cost(&x);
+        let blocked = if d { stop_def } else { stop };
+        if !blocked && crate::duty::admits(bal, c, d) {
+            bal -= c;
+            sent.push(x);
+        } else {
+            if d { stop_def = true } else { stop = true }
+            keep.push((x, d));
+        }
+    }
+    if keep.len() != n_held || !keep.is_empty() {
+        put_list(h, PACED, &keep);
+    }
+    if !keep.is_empty() && keep.len() > n_held && is_loud() {
+        identity::upkeep_trace(h, &[format!("door: background paced — {} operation(s) held for the duty budget (balance {} ms, reserve {} ms)", keep.len(), bal / 1000, crate::duty::RESERVE_US / 1000)]);
+    }
+    sent
+}
 thread_local! {
     /// When this node last sent an UPDATE of each contract (ms; or the run it went in, with no clock), this instance.
     static LAST: std::cell::RefCell<std::collections::HashMap<[u8; 32], u64>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -562,6 +651,8 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     INSTANCE_OPS.with(|s| s.set(0));
     let low = LOW.with(|l| std::mem::take(&mut *l.borrow_mut()));
     WORTH.with(|m| m.borrow_mut().clear());
+    // (What a page's run declared background is not paced — a page's run is not charged — and never outlives its run.)
+    BACKGROUND.with(|b| b.borrow_mut().clear());
     #[cfg(test)]
     if NO_METER.with(|f| f.get()) {
         return out;

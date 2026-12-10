@@ -6,9 +6,10 @@
 //! - A row keyed PUBLIC whose app no longer reads in public: due (sealed for the members).
 //! - A row ADOPTED from another space (`n` -2): due (copied under this space's salt).
 //!
-//! WHO DOES A ROW: every member ranks the members for it the same way (FNV-1a of `id|did`, as pages do) — the first
-//! does it now; the k-th once it has not moved for k × TAKEOVER (a member away). Rows only move forward, so a member
-//! on an older view never undoes one, and two doing one make the same pieces (the key is derived).
+//! WHO DOES A ROW: every member ranks the members for it the same way (FNV-1a of `id|did`, `admission::turn`) — the
+//! first member's node does it now; the k-th's once it has been due here k × `rekey_round::TAKEOVER_MS` (its owner away
+//! or throttled — the evidence: the row still due). Rows only move forward, so a member on an older view never undoes
+//! one, and two doing one make the same pieces (the key is derived).
 
 use std::collections::BTreeMap;
 
@@ -56,6 +57,8 @@ pub struct Due {
     pub row: KeyRow,
     pub public: bool,
     pub moved: u64,
+    /// This member's turn for it (`rules::rekey::Due::turn`: 0 — its own share).
+    pub turn: i64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,7 +118,7 @@ pub fn plan(r: &Reading, g: &craftworks_gov::Gov, members: &[String], me: &str, 
     let reads_anyone = |app: &str| g.effective(app, "read", f64::INFINITY) == "anyone";
     let (gone, bans): (Vec<String>, Vec<String>) = (g.gone.iter().cloned().collect(), g.bans.iter().cloned().collect());
     let p = craftworks_rules::rekey::plan(salt(&files).map(|s| (s.n, s.removals)), &out, members, &gone, &bans, &input, &reads_anyone, me, now_ms);
-    let due = p.due.into_iter().filter_map(|d| Some(Due { row: rows.iter().find(|k| k.id == d.id)?.clone(), public: d.public, moved: d.moved })).collect();
+    let due = p.due.into_iter().filter_map(|d| Some(Due { row: rows.iter().find(|k| k.id == d.id)?.clone(), public: d.public, moved: d.moved, turn: d.turn })).collect();
     Plan { rotate: p.rotate, due }
 }
 

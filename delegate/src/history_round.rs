@@ -278,7 +278,7 @@ pub(crate) fn entered<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], inbox_
     if e.dids().is_empty() {
         return Vec::new();
     }
-    answers(h, m, space, &e, inbox_keys, now_ms, ANSWERS_A_WAKEUP)
+    answers_by(h, m, space, &e, inbox_keys, now_ms, ANSWERS_A_WAKEUP, false)
 }
 /// The askers a whole read listed first, TAKEN (`picture::entered` wraps them: only a whole picture lists).
 pub(crate) fn take_entered<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
@@ -289,11 +289,56 @@ pub(crate) fn take_entered<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32]) -
     e
 }
 
+/// A HISTORY ASK HAS A FIRST RESPONDER (FOUNDATION "Members and keys" (f)): the members on the list but the asker and
+/// any account asking this space's history here itself, ranked for this ask (`rules::admission::turn` of `history:<space>|<asker>`, every member the same); the k-th answers
+/// once the ask has waited here `k × ANSWER_TAKEOVER_MS` since this node first saw it (`FIRST`). Not on the list here: at
+/// once (no rank to wait on).
+pub const ANSWER_TAKEOVER_MS: u64 = 45_000;
+const FIRST: &[u8] = b"identity_history/first/";
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (9ed1d7e's answers): every member's node answers at once.
+    pub(crate) static NO_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn first_responder<H: Host>(h: &mut H, member: &[u8; 32], me: &str, roster: &crate::picture::Roster, a: &craftworks_rules::history::Ask, now_ms: u64) -> bool {
+    #[cfg(test)]
+    if NO_FIRST.with(|f| f.get()) {
+        return true;
+    }
+    // (Ranked among those who can answer: never an account asking this space's history here itself — a newcomer holds
+    // none of it.)
+    let asking: Vec<String> = pending(h, member).into_iter().filter(|(s, ..)| *s == a.space).map(|(_, f, ..)| f).collect();
+    let others: Vec<String> = roster.dids().iter().filter(|d| **d != a.from && !asking.contains(d)).cloned().collect();
+    let turn = craftworks_rules::admission::turn(&format!("history:{}|{}", a.space, a.from), &others, me);
+    if turn <= 0 {
+        return true;
+    }
+    let key = [FIRST, &member[..]].concat();
+    let mut first: Vec<(String, String, u64)> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let since = match first.iter().find(|(s, f, _)| *s == a.space && *f == a.from) {
+        Some(x) => x.2,
+        None => {
+            // (Kept bounded: the oldest let go — a day's asks.)
+            first.retain(|(_, _, t)| now_ms.saturating_sub(*t) < 24 * 3600 * 1000);
+            first.push((a.space.clone(), a.from.clone(), now_ms));
+            h.set_secret(&key, &bincode::serialize(&first).expect("a list encodes"));
+            now_ms
+        }
+    };
+    now_ms.saturating_sub(since) >= turn as u64 * ANSWER_TAKEOVER_MS
+}
+
 /// THE ANSWERS this member's node owes for `space`, from its keys round (`listed`: the space's list now; `inbox_keys`:
 /// each account's inbox key, from its card): each pending ask of a member now answered with every epoch held (past its
 /// bound too) — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
 /// yet, left pending (judged again each round). At most `limit` answers; past it, left pending — carried, in order.
 pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &crate::picture::Roster, inbox_keys: &[(String, [u8; 32])], now_ms: u64, limit: usize) -> Vec<Io> {
+    answers_by(h, member, space, roster, inbox_keys, now_ms, limit, true)
+}
+/// `answers`; `ranked`: by the first-responder rule (`first_responder`) — never the ADMITTING round's (`entered`: the
+/// newcomer it lists first is answered in its run, whatever the rank — 11-27, the admitter's answer first).
+#[allow(clippy::too_many_arguments)]
+fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &crate::picture::Roster, inbox_keys: &[(String, [u8; 32])], now_ms: u64, limit: usize, ranked: bool) -> Vec<Io> {
     #[cfg(test)]
     if NO_ANSWER.with(|f| f.get()) {
         return Vec::new();
@@ -334,6 +379,13 @@ pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: 
         }
         // (Not on the list now: left pending, judged again each round — never answered while it is not.)
         if !roster.lists(&from) {
+            keep.push((s, from, below, at));
+            continue;
+        }
+        // (A FIRST RESPONDER, THE OTHERS AFTER A BOUND — FOUNDATION "A HISTORY ASK HAS A FIRST RESPONDER": every member
+        // ranks the members for an ask the same way; the first answers at once, the k-th once it has waited here
+        // `k × ANSWER_TAKEOVER_MS` — the first away or throttled. Answers are idempotent: two answering is no harm.)
+        if ranked && !first_responder(h, member, &me, roster, &a, now_ms) {
             keep.push((s, from, below, at));
             continue;
         }
@@ -683,11 +735,23 @@ fn reasks<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             if w < at + due {
                 continue;
             }
+            // (ASKED AGAIN OF MORE: every member on the list as kept here whose inbox key is known NOW — an ask's first
+            // recipients may all be away (its owner's node down for good, G2c sim `kick+join-down`: the newcomer's first
+            // ask reached its own account and the owner alone); nothing a newcomer needs waits on one node.)
+            let mut to = to;
+            let roster = crate::upkeep::roster_kept(h, &m, &sp.space);
+            for (d, k) in crate::upkeep::keys_round::inbox_keys_kept(h, &m, &sp.space) {
+                if to.len() < ASKED_AT_MOST && d != me && roster.contains(&d) && !to.iter().any(|(x, _)| *x == d) {
+                    to.push((d, k));
+                }
+            }
             h.set_secret(&asking_key(&m, &sp.space), &bincode::serialize(&(below, at, tries + 1, to.clone())).expect("an ask encodes"));
             identity::upkeep_trace(h, &[format!("history [{}]: not answered — asked again ({} of {})", &identity::hex(&sp.space)[..12], tries + 1, REASK_AT.len())]);
             io.extend(sealed_asks(h, &me, &sp.space, below, &to, now_ms));
         }
     }
+    // (An ask ASKED AGAIN is background — its first went out at once: paced by the duty budget, `door::paced`.)
+    crate::door::background(&io, false);
     io
 }
 #[cfg(test)]
@@ -701,4 +765,41 @@ thread_local! {
     pub(crate) static NO_REASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static NO_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static NO_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+mod first_responder_tests {
+    use super::*;
+
+    /// A HISTORY ASK HAS A FIRST RESPONDER (FOUNDATION "Members and keys" (f)): of three members who hold a space's
+    /// history, the one ranked first for an ask answers at once; the 2nd only after `ANSWER_TAKEOVER_MS`, the 3rd after
+    /// twice that — the first away or throttled, the ask is still answered, by a node of the list, within
+    /// `CROSS_DEVICE_MS`. Each node judges the same ranks. An account itself asking is never ranked (a newcomer holds
+    /// none). CONTROL (9ed1d7e: every node answers at once): all three at once.
+    #[test]
+    fn the_first_ranked_member_answers_at_once_the_others_after_a_bound() {
+        let did = |b: u8| craftworks_account::did(&[b; 32]);
+        let (a, b, c, asker, other_asker) = (did(0x31), did(0x32), did(0x33), did(0x34), did(0x35));
+        let roster = crate::picture::Roster::for_tests(vec![a.clone(), b.clone(), c.clone(), asker.clone(), other_asker.clone()]);
+        let ask = craftworks_rules::history::Ask { space: "5a".repeat(32), from: asker.clone(), below: 3, at: 1 };
+        let m = [7u8; 32];
+        let mut answers_at = Vec::new();
+        for me in [&a, &b, &c] {
+            let mut h = crate::testhost::Map::default();
+            // (The other asker's own ask pending here: never ranked.)
+            set_pending(&mut h, &m, &vec![(ask.space.clone(), other_asker.clone(), 3, 1)]);
+            let t0 = 1_800_000_000_000u64;
+            let at = (0..10u64).map(|k| t0 + k * 15_000).find(|t| first_responder(&mut h, &m, me, &roster, &ask, *t)).map(|t| t - t0);
+            answers_at.push(at);
+        }
+        let mut sorted = answers_at.clone();
+        sorted.sort();
+        eprintln!("FIRST RESPONDER: each member answers after {answers_at:?} ms");
+        assert_eq!(sorted, vec![Some(0), Some(ANSWER_TAKEOVER_MS), Some(2 * ANSWER_TAKEOVER_MS)], "one at once, the others a bound apart: {answers_at:?}");
+        assert!(2 * ANSWER_TAKEOVER_MS < 300_000, "the last within CROSS_DEVICE_MS");
+        NO_FIRST.with(|f| f.set(true));
+        let all: Vec<bool> = [&a, &b, &c].iter().map(|me| first_responder(&mut crate::testhost::Map::default(), &m, me, &roster, &ask, 1_800_000_000_000)).collect();
+        NO_FIRST.with(|f| f.set(false));
+        assert_eq!(all, vec![true, true, true], "control: every node at once");
+    }
 }

@@ -1,0 +1,178 @@
+//! THE DUTY BUDGET, ACCOUNTED (FOUNDATION §3 R7, "A NODE's BACKGROUND WORK IS PACED"). freenet 0.2.146 keeps, per
+//! delegate, a bucket of loop time (`contract/delegate_capabilities.rs:688-690`: refilled 10 ms a second, at most 10 s;
+//! `:833-840`: a run that overspends leaves it in debt, floored at −5 s) and admits a WAKE-UP only while it is positive
+//! (`:807-821`; `contract.rs:5046-5062`: refused, the fire is retried at 15 s three times and then SKIPPED). It charges
+//! the WALL TIME of every unprompted run on its loop — a wake-up (`contract.rs:5107-5126`), a subscribed contract's
+//! notification (`:4540-4585`, `:5953-5983`) and each resumed leg of one (`:5697-5823`) — from its first instance to
+//! its last answer: every iteration of `handle_delegate_with_contract_requests` (`:1457`), i.e. the delegate's own
+//! run on a fresh instance (`execute_delegate_request` → `runtime.rs` `prepare_delegate_call`) AND, between two of
+//! them, the node's own work for what the run sent: a PUT's or an UPDATE's upsert inline (`:1769-1790`, the contract's
+//! code and the state store), a local GET, a subscription's registration. A PAGE's request (`contract.rs:5357`,
+//! `InterDelegateDispatch::Allowed`) and its resumed legs (`:5697`, `is_unprompted_run`) are never charged.
+//!
+//! MEASURED (12-10, fz, k90 ×5 back to back, the `spend` build timing each run from its first instruction and every gap
+//! between two runs on the node's clock): the window of a files re-key with no page open charged ~4.2 s on a fresh
+//! build (150 runs' own time 3.1 s, the node's inline work between them 1.1 s: a PUT's upsert ~15 ms — 20 pieces of
+//! 16 KB in 446 ms — an instance ~2–3 ms), ~7.0 s by the 2nd re-key, as the node's accounts grew (a GET's answer
+//! 41–51 ms, a PUT's 38–41, an UPDATE's 22–41, a subscription's 21–25, a notification's 12–14, a wake-up 43–120). The
+//! 4th run's window — the 3rd re-key and the next run's joins, 01:50–01:58 — charged ≥ 9.1 s (225 runs) and fz skipped
+//! three wake-ups (01:54:06, 01:55:57, 01:57:45, `parked=false`): no wake-up ran for 8.5 minutes. 683 page runs in that
+//! window (21 s of the delegate's time) charged nothing.
+//!
+//! SO THE DELEGATE ACCOUNTS ITS OWN BUCKET (`LEDGER`): every UNPROMPTED run is charged at its end what freenet charges it
+//! (`ran`) — its OWN WALL TIME on the node's clock (from its first instruction, `run_began`; with no clock — the tests'
+//! scheduler — its kind's measured time, `RUN_US`), its commit (`FLUSH_US`), an instance (`INSTANCE_US`), and the node's
+//! inline work for what it sends (`inline`: a PUT's or an UPDATE's upsert). A run that writes nothing and sends nothing
+//! keeps its time in the instance (`CARRIED`) for the next run that writes — never a write of its own for it. What the
+//! node spends unasked that no run of ours sees (a run not charged here, the node's own work around a leg) is kept out
+//! of the refill the ledger counts on (`UNASKED_US_PER_S`). BACKGROUND work is ADMITTED only while the balance after it
+//! — PREDICTED, `cost` — stays at `RESERVE_US`: a file's pieces a PART at a time — its reads, the pieces they become
+//! and the runs their answers wake, priced together before its first read goes (`rekey_round::paced`, held in the round
+//! and let out by a wake-up); a history ask asked again as it goes (`door::paced`; a step's versioned copy never — it goes with its step); what is
+//! DEFERRABLE — the old pieces' burns — only above `HIGH_US`. Decision-critical work (an answer to an ask, a round's
+//! reads and writes, a page's `Decide`) is never held. A run's work is already batched as freenet allows (every inline
+//! answer of an iteration on one instance, `delegate/interface.rs:62`): an instance costs ~2–3 ms against a run's
+//! 12–51, so fewer runs would buy little.
+
+use crate::upkeep::{Code, Io};
+use craftworks_identity::Host;
+use serde::{Deserialize, Serialize};
+
+/// freenet's bucket (`delegate_capabilities.rs:689-690`, `:838`): refill a second, its size, the debt floor (µs).
+pub const REFILL_US_PER_S: i64 = 10_000;
+pub const BURST_US: i64 = 10_000_000;
+pub const FLOOR_US: i64 = -BURST_US / 2;
+/// What a node spends UNASKED a second that no run of ours accounts (idle wake-ups ~45 ms a minute; notifications ~12 ms
+/// each, up to 18 a minute measured 12-10 on fz; the node's work before a leg's first instance and after its last):
+/// kept out of the refill the ledger counts on.
+pub const UNASKED_US_PER_S: i64 = 4_000;
+/// THE RESERVE: background work stops where the balance would go under it. What it must hold: the decision-critical
+/// work that follows a removal or comes with the next joins — measured 12-10, fz, the next run's joins ~3.5 s in three
+/// minutes (≈ 1.8 s of it refilled) — and the wake-ups meanwhile (~0.05–0.12 s each). A wake-up is refused only at ≤ 0.
+pub const RESERVE_US: i64 = 3_000_000;
+/// Deferrable work (a burn of old pieces) only while the balance stays above this.
+pub const HIGH_US: i64 = 6_000_000;
+/// The node's inline work for a PUT or an UPDATE a run sends (its upsert: ~15 ms, +0.5 ms a KB put — 20 pieces of 16 KB
+/// in 446 ms), an instance, a run's own commit (one journal write, 6–12 ms).
+pub const UPSERT_US: i64 = 15_000;
+pub const PUT_US_PER_KB: i64 = 500;
+pub const INSTANCE_US: i64 = 3_000;
+pub const FLUSH_US: i64 = 10_000;
+/// A run's own time by its kind, where no clock times it (the tests' scheduler): the highest measured 12-10 on fz.
+pub fn run_us(kind: &str) -> i64 {
+    match kind {
+        "wake" => 120_000,
+        "got" => 51_000,
+        "put" | "updated" => 41_000,
+        "subscribed" => 25_000,
+        _ => 14_000,
+    }
+}
+/// PREDICTED, what sending `x` will cost (pacing's price): the node's inline work for it and the run its answer wakes.
+pub const GET_US: i64 = 55_000;
+pub const SUBSCRIBE_US: i64 = 25_000;
+pub const PUT_US: i64 = 60_000;
+pub const UPDATE_US: i64 = 60_000;
+pub fn cost(x: &Io) -> i64 {
+    match x {
+        Io::Get { subscribe, .. } => GET_US + if *subscribe { SUBSCRIBE_US } else { 0 },
+        Io::Put { state, code, .. } => PUT_US + PUT_US_PER_KB * (state.len() as i64 / 1024) + if *code == Code::Piece { 5_000 } else { 0 },
+        Io::Update { .. } => UPDATE_US,
+    }
+}
+/// The node's inline work for what a run sends (charged to that run's leg).
+fn inline(out: &[Io]) -> i64 {
+    out.iter()
+        .map(|x| match x {
+            Io::Put { state, .. } => UPSERT_US + PUT_US_PER_KB * (state.len() as i64 / 1024),
+            Io::Update { .. } => UPSERT_US,
+            Io::Get { .. } => 0,
+        })
+        .sum()
+}
+
+const LEDGER: &[u8] = b"identity_upkeep/duty";
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Ledger {
+    /// The balance (µs) as of `at_ms`.
+    bal: i64,
+    at_ms: u64,
+}
+
+/// THE RUN's CLOCK (µs; set by the delegate's entry, `lib.rs`: freenet's time): when this run began, and the clock.
+static RUN_BEGAN_US: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+static CLOCK: std::sync::OnceLock<fn() -> i64> = std::sync::OnceLock::new();
+pub fn set_clock(f: fn() -> i64) {
+    let _ = CLOCK.set(f);
+}
+pub fn run_began(us: i64) {
+    RUN_BEGAN_US.store(us, std::sync::atomic::Ordering::Relaxed);
+}
+thread_local! {
+    /// Time of this instance's runs that wrote nothing, not charged yet (µs).
+    static CARRIED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+}
+
+/// The clock the ledger refills by (ms): the run's own (freenet's, `door::now_ms`) or, with none (the tests' scheduler),
+/// the node's upkeep clock.
+fn now_ms<H: Host>(h: &H) -> u64 {
+    match crate::door::now_ms() {
+        0 => crate::node::clock_now(h),
+        t => t,
+    }
+}
+fn read<H: Host>(h: &H) -> Ledger {
+    h.get_secret(LEDGER).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or(Ledger { bal: BURST_US, at_ms: now_ms(h) })
+}
+/// The ledger brought to now: refilled, less what the node spends unasked.
+fn current<H: Host>(h: &H) -> Ledger {
+    let mut l = read(h);
+    let now = now_ms(h);
+    let secs = now.saturating_sub(l.at_ms) as i64;
+    l.bal = (l.bal + secs * (REFILL_US_PER_S - UNASKED_US_PER_S) / 1000).min(BURST_US).max(FLOOR_US);
+    l.at_ms = now.max(l.at_ms);
+    l
+}
+/// The balance now, as this node accounts it (µs).
+pub fn balance<H: Host>(h: &H) -> i64 {
+    current(h).bal
+}
+/// `us` charged now.
+pub fn charge<H: Host>(h: &mut H, us: i64) {
+    if us <= 0 {
+        return;
+    }
+    let mut l = current(h);
+    l.bal = (l.bal - us).max(FLOOR_US);
+    h.set_secret(LEDGER, &bincode::serialize(&l).expect("a ledger encodes"));
+}
+/// AN UNPROMPTED RUN of `kind` ENDS, sending `out`: charged what freenet charges it (a page's run never is:
+/// `contract.rs:5357`). What goes out.
+pub fn ran<H: Host>(h: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
+    let began = RUN_BEGAN_US.load(std::sync::atomic::Ordering::Relaxed);
+    let own = match CLOCK.get() {
+        Some(now) if began > 0 => (now() - began).max(0),
+        _ => run_us(kind),
+    };
+    let us = own + INSTANCE_US + inline(&out);
+    // (A run that changed nothing of its own and sends nothing — an idle wake-up writes only its count, a notification
+    // only the door's copy — is carried, no write for it (R7: idle writes nothing; a notification one write); a fresh
+    // instance's carry is lost: an idle wake-up's ~45 ms and a notification's ~12 ms are in what is kept out of the
+    // refill, `UNASKED_US_PER_S`.)
+    let idle = match kind {
+        "notified" => usize::MAX,
+        "wake" => 1,
+        _ => 0,
+    };
+    if h.run_writes() <= idle && out.is_empty() {
+        CARRIED.with(|c| c.set(c.get() + us));
+        return out;
+    }
+    let carried = CARRIED.with(|c| c.replace(0));
+    charge(h, us + carried + FLUSH_US);
+    out
+}
+/// Whether work of `us` is admitted now: the balance after it at `RESERVE_US` (`deferrable`: above `HIGH_US`).
+pub fn admits(bal: i64, us: i64, deferrable: bool) -> bool {
+    bal - us >= if deferrable { HIGH_US } else { RESERVE_US }
+}

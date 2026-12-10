@@ -26,7 +26,7 @@ pub(crate) use keys_round::ALL_AS_FILES;
 use crate::table::Reading;
 
 /// What upkeep asks of the network.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Io {
     /// GET (and follow: a request bag stays current on this node) a contract's state.
     Get { id: [u8; 32], subscribe: bool },

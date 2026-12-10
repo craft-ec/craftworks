@@ -420,6 +420,8 @@ pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {
         #[cfg(test)]
         PUT_BYTES.with(|c| c.set((c.get().0 + puts.len(), c.get().1 + puts.iter().map(|(p, s)| p.len() + s.len()).sum::<usize>())));
         io.extend(puts.into_iter().map(|(params, state)| Io::Put { code: Code::Sealed, params, state }));
+        // (A step's VERSIONED COPY goes WITH its step, never paced: a reader that finds the step names it — G2c sim
+        // heads-down I-v at 10 seeds with it paced, 12-10.)
     }
     let mut w = wants(h);
     if w.is_empty() {

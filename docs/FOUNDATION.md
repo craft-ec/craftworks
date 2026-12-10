@@ -622,7 +622,8 @@ correlated request/response (an answer moves only the step that asked for it).
   the empty one. (x3 and z2's lost history answers were not this: fx and fz held 3 ring connections each throughout
   — fz's copy of C's inbox was its owner's.)
   THE BUDGET's BAR (11-04): freenet 0.2.146 charges a delegate's duty only for its wake-up, notification and
-  resumed-parked runs (a page's request is not charged unless it parks). Its 10 s burst absorbs a LOAD BURST — k68's
+  resumed-parked runs (a page's request is never charged, parked or not — its resumed leg is not unprompted,
+  `contract.rs:5697`). Its 10 s burst absorbs a LOAD BURST — k68's
   ~24 new contracts a run, each read once; what must hold is (i) the rounds never starved under it (k68-erase 6/6 back
   to back) and (ii) STEADY USE under it: a node idle with a logged-in page open, 0 skipped wake-ups and the charged
   spend per interval under 0.6 s on average. Measured (spend build, fx, 10 min idle with one page): a wake-up 20–43 ms
@@ -639,6 +640,33 @@ correlated request/response (an answer moves only the step that asked for it).
   charged spend much on fx (1–2 spaces a pass; wake-ups 124–898 ms, GET answers 1.3–1.6 s a busy interval) — the work
   is change-driven; they bound a node with many spaces. Release (1910): k68-erase 6/6 back to back, 2 skips in run 6;
   idle 15 min after it, 3 skips in its first 6 min (the burst's budget refilling), 0 after.
+  A NODE's BACKGROUND WORK IS PACED (12-10, `duty`). WHAT IS CHARGED (0.2.146 source): per delegate a bucket of loop
+  time, refilled 10 ms a second up to 10 s, a debt floored at −5 s (`delegate_capabilities.rs:688-690, 833-840`); a
+  wake-up starts only while it is positive, else retried at 15 s three times and SKIPPED (`:807-821`, `contract.rs:
+  5046-5062`). Each unprompted run is charged its WALL TIME on the node's loop (`contract.rs:5107-5126` wake-up,
+  `:4540-4585`/`:5953-5983` notification, `:5697-5823` a resumed leg): every iteration of the run loop (`:1457`) — the
+  delegate's own run on a fresh instance AND the node's work between two of them for what it sent: a PUT's or
+  UPDATE's upsert inline (`:1769-1790`), a local GET, a subscription. MEASURED (spend build timing each run from its
+  first instruction and every gap between runs, fz, k90 ×5 back to back on 9ed1d7e): a re-key window ~4.2 s on a fresh
+  build (own time 3.1 s, the node's inline work 1.1 s: a PUT's upsert ~15 ms, an instance 2–3 ms), ~7 s by the 2nd as
+  the node's accounts grew (a GET's answer 41–51 ms, a PUT's 38–41); the 4th run's window — the 3rd re-key and the
+  next run's joins — ≥ 9.1 s in ~3 minutes: fz skipped 3 wake-ups (no wake-up for 8.5 min) and B and C were placed
+  late (FAIL); the 5th skipped 4–6. Most of the charge is the delegate's OWN time (~80%); page runs — 683 in that
+  window, 21 s of the delegate's time — cost nothing. THE RULE: the delegate ACCOUNTS ITS BUCKET (`duty::ran`: every
+  unprompted run charged at its end its own wall time on the node's clock from its first instruction, its commit, an
+  instance and the upserts of what it sent; a run that writes and sends nothing carries its time to the next that
+  writes — an idle wake-up and a notification that sends nothing never write for it; 4 ms a second kept out of the refill for what no run
+  of ours sees) and admits BACKGROUND work only while the
+  balance after it — predicted — stays at the RESERVE (3 s: the next run's joins, ~3.5 s in three minutes, half of it
+  refilled, and the wake-ups meanwhile): a file's piece reads, priced with the pieces they become and the file's end
+  (`rekey_round::paced`, held in the round as GET ids and let out by a wake-up — never parked in the door's asked
+  state, whose answers are taken together), a history ask asked again (`door::paced`; never a step's versioned copy — it goes with its step: sim heads-down I-v with it paced); a
+  DEFERRABLE burn of old pieces only above 6 s. An answer to an ask, a round's reads and writes, a page's `Decide` are
+  never held. (A first ledger charging each operation's predicted cost as it went read 0.6–0.9 s on fz while freenet
+  never skipped: too pessimistic — a back-to-back run's re-key held past k90's window.) Gate
+  `a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve` (freenet's bucket modelled, each run charged
+  as measured, the bucket at 6 s after a run's joins): 9ed1d7e 0.67 s; paced 4.1 s, no wake-up skipped, re-keyed by
+  the 4th wake-up, burned by the 12th; control (nothing paced) 0.67 s.
   A DELEGATE WRITES INTO A BAG ONLY ONCE ITS NODE HOLDS IT (`door::issue` → `hold_first`, every delegate PUT of a bag —
   history answers, writers-bag entries, every round's): not held, the write is kept PENDING and the bag READ through the
   door (GET + subscribe); the read landing HELD, the write goes — an upsert that merges into the copy the network holds;
@@ -1204,7 +1232,35 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    generation to write with for as long as it slept (sim `heads-down`, `concurrent_heads_never_wait_on_an_absent_lowest_node`:
    two heads for good with the fallback off). The stagger is each node's own wake-ups, so two nodes resolving at once
    needs the lowest absent AND two ranks' waits ending in the same pass — then the lowest's rule resolves the two (the
-   account tree's 10-26 storm needed every device resolving at once). A WRITE ANSWERED that its picture held out runs the
+   account tree's 10-26 storm needed every device resolving at once). NOTHING A NEWCOMER's PLACEMENT NEEDS WAITS ON ONE
+   NODE, AND NO NODE PAYS FOR ALL (12-10, owner: a distributed system has no holding point — measured: k90 ×5 back to
+   back on 9ed1d7e, every member's node re-keying the same file at once, each paying the whole ~7 s; fz skipped 3–6
+   wake-ups and the newcomer's history answer came late). The heads' pattern, one rule each: (1) A FILES RE-KEY IS
+   SHARED (`rekey_round::share`): every member ranks the members for a row the same way (`rules::rekey::Due::turn`,
+   `admission::turn`); a member's node re-keys its own share at once and the k-th's once that row has been due here
+   k × `TAKEOVER_MS` (90 s) — the evidence its owner is away or throttled: the row still due; the space read again then
+   (`RECHECK`). Burns follow whoever re-keyed (deferrable, `duty`). A page re-keys every due row at once, as before.
+   Measured (gate `a_files_rekey_is_shared_and_an_absent_members_share_is_taken_over`, 6 files, 3 members): this node
+   paid 8.5 s for its share of 3, the whole 16.4 s on 9ed1d7e's plan; the two others absent, every file re-keyed here
+   by the 3rd wake-up. (2) A HISTORY ASK HAS A FIRST RESPONDER (`history_round::first_responder`): the members on the
+   list but the asker and any account itself asking, ranked for the ask; the first answers at once, the k-th once it
+   has waited k × `ANSWER_TAKEOVER_MS` (45 s) — answers are idempotent; the ADMITTING round's answer to the newcomer it
+   lists first stays in its run, whatever the rank (11-27). A RE-ASK ASKS MORE: every member on the list as kept whose
+   inbox key is known now (before: the first recipients again — all of them may be away). (3) OPEN — A REMOVAL WAITS ON
+   ITS REMOVER's NODE: a put-out member the tree still places is taken out only by its remover (the act's writer, else
+   the owner — `SpacePicture::takes_out`). Sim (owner's node away for good during a kick, 12-10): B never taken out,
+   "1 put out, 0 removal(s)" at every rest. A takeover by the other placed members in turn after a wait was built and
+   MEASURED UNSAFE: the full sim at 200 seeds made TWO removals of one member — at 3 wake-ups a rank in ~110 seeds of
+   `kick`, `kick+join`, `kick-unfollowed`, at 10 still in 3 + 3 seeds — the remover alive but slow, its removal not yet
+   in the taker's copy; a time-out cannot tell AWAY from SLOW. Not shipped; it needs evidence the remover is away, not a
+   wait. THE AUDIT — every "made by node X" a placement rests on, and its fallback: concurrent heads
+   (the lowest placed; rank k × `HEADS_WAIT`); a removal (its remover — OPEN, (3)); a files re-key (every node at once before,
+   paying the whole; (1)); a history answer (every recipient at once before; (2), and a re-ask reaches every listed
+   member it can); an admission (any placed member's node reconciles — a key change, concurrent ones the heads' rule);
+   the next salt (anyone: `next_salt` is the same whoever makes it); a file read back on another node (every other
+   member's node); a SPACE's first tree (its owner's node — nobody is in it yet, so nobody waits); an invite's bag (made
+   by its inviter before its code is shown — nobody holds the code before). Sim `kick+join-down` (C's node away for
+   good during a kick and a join): 200 seeds, 0 violations. A WRITE ANSWERED that its picture held out runs the
    rounds that read its tail again (`node::written_out`): a round that read its own write landed, its answer not yet
    in, was short and nothing ran it again — no contract changed after its read (sim self-enter seed 633). Every
    invariant of the simulation is ENFORCED (none open): 0 violations over 1000 seeds of each of its six scenarios

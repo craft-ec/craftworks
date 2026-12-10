@@ -1270,6 +1270,10 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         Scenario::of("self-enter", vec![], vec![], vec![(3, added(2, 10))], [false, false, true, false], vec![]),
         Scenario::of("kick", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]),
         Scenario::of("kick+join", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20)), (5, added(3, 21))], [false; 4], vec![1]),
+        // NOTHING A NEWCOMER's PLACEMENT NEEDS WAITS ON ONE NODE (FOUNDATION, 12-10): a kick and a join with a MEMBER's
+        // node away for good (C: the owner's node removes, admits and answers; C's share of anything taken over). (The
+        // OWNER's node away for good is OPEN: its removal is its alone — FOUNDATION, the audit.)
+        Scenario { down_always: vec![2], ..Scenario::of("kick+join-down", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20)), (5, added(3, 21))], [false; 4], vec![1]) },
         Scenario::of("re-key", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(30, removed(2, 20))], [true, true, false, false], vec![2]),
         // G2c PHASE 2 — what only a page decided before, every page closed (or one asking its node, `Decide`):
         // THE TREE MADE by its creator's node (no tree yet; B added).
