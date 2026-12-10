@@ -1270,15 +1270,28 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    list but the asker and any account itself asking, ranked for the ask; the first answers at once, the k-th once it
    has waited k × `ANSWER_TAKEOVER_MS` (45 s) — answers are idempotent; the ADMITTING round's answer to the newcomer it
    lists first stays in its run, whatever the rank (11-27). A RE-ASK ASKS MORE: every member on the list as kept whose
-   inbox key is known now (before: the first recipients again — all of them may be away). (3) OPEN — A REMOVAL WAITS ON
-   ITS REMOVER's NODE: a put-out member the tree still places is taken out only by its remover (the act's writer, else
-   the owner — `SpacePicture::takes_out`). Sim (owner's node away for good during a kick, 12-10): B never taken out,
-   "1 put out, 0 removal(s)" at every rest. A takeover by the other placed members in turn after a wait was built and
+   inbox key is known now (before: the first recipients again — all of them may be away). (3) A REMOVAL WAITS ON
+   ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (`keys_round::takeover`, 12-10): a put-out member the tree
+   still places is taken out by its remover (the act's writer, else the owner — `SpacePicture::takes_out`). Before,
+   with that node away for good, by nobody (sim: "1 put out, 0 removal(s)" at every rest). A takeover after a WAIT was
    MEASURED UNSAFE: the full sim at 200 seeds made TWO removals of one member — at 3 wake-ups a rank in ~110 seeds of
    `kick`, `kick+join`, `kick-unfollowed`, at 10 still in 3 + 3 seeds — the remover alive but slow, its removal not yet
-   in the taker's copy; a time-out cannot tell AWAY from SLOW. Not shipped; it needs evidence the remover is away, not a
-   wait. THE AUDIT — every "made by node X" a placement rests on, and its fallback: concurrent heads
-   (the lowest placed; rank k × `HEADS_WAIT`); a removal (its remover — OPEN, (3)); a files re-key (every node at once before,
+   in the taker's copy; a time-out cannot tell AWAY from SLOW. THE EVIDENCE: the standing wait reads every key-
+   operations, acts and catalog feed's NEXT STEP from its versioned copy — content-addressed, so a step the remover
+   made answers the ask whatever push was lost. ONE successor (`SpacePicture::successor_of`: the lowest listed account
+   but the remover and the put-out one — the same on every node) takes the removal over only when it has stood in the
+   wait `TAKEOVER_WAKES` (10) of its own wake-ups AND every next step it waits on has been asked `TAKEOVER_MISSES` (3)
+   times and never there (`versioned::stall`); a feed that MOVES (a step found: its wait at 0 asks again) starts the
+   wait again, and a removal the remover makes ends it (the member no longer placed). THE TWO NEVER OVERLAP, BY THE
+   ACT's OWN TIME (its `at`, the same on every node — sim kick-unfollowed seed 36 at 200 seeds: the remover's node ran
+   no wake-up for ~17 min, its successor took over, the remover came back and removed too): the remover removes at once
+   while the act is younger than 5 min (`REMOVER_FRESH_MS`); older, only after its own fresh read of every next step
+   over 2 of its wake-ups (`FRESH_WAKES`, none there — a successor's removal would be one); never yielding for good
+   (its successor may be away too: a "never past 10 min" rule left B placed in 24 of 200 seeds of kick+join-down).
+   The successor takes over only from 15 min (`TAKEOVER_AGE_MS`). Sim `kick-remover-down` (the owner kicks B, the owner's
+   node away for good): B taken out once, by C; control (no takeover) "1 put out, 0 removal(s)"; the wait alone (no
+   evidence) 6 double removals in 40 seeds of kick / kick+join / kick-unfollowed. THE AUDIT — every "made by node X" a placement rests on, and its fallback: concurrent heads
+   (the lowest placed; rank k × `HEADS_WAIT`); a removal (its remover; its node away by the evidence, its one successor — (3)); a files re-key (every node at once before,
    paying the whole; (1)); a history answer (every recipient at once before; (2), and a re-ask reaches every listed
    member it can); an admission (any placed member's node reconciles — a key change, concurrent ones the heads' rule);
    the next salt (anyone: `next_salt` is the same whoever makes it); a file read back on another node (every other

@@ -894,3 +894,16 @@ mod tests {
         assert!(!asked, "negative control: c32cb9e's node reads no copy");
     }
 }
+
+/// THE EVIDENCE A FEED IS NOT ADVANCING (`keys_round::takeover`): every standing wait on the next step of the feeds
+/// `xs` — tails, by seq — asked at least `misses` times and never there (its copy content-addressed: a step its writer
+/// made answers the ask whatever push was lost; one answered starts a new wait at 0). `false` while none stands.
+pub fn stalled<H: Host>(h: &H, xs: &[[u8; 32]], misses: u32) -> bool {
+    let (n, least) = stall(h, xs);
+    n > 0 && least >= misses
+}
+/// The standing waits on the next step of the feeds `xs`: how many, and the fewest times one was asked and not there.
+pub fn stall<H: Host>(h: &H, xs: &[[u8; 32]]) -> (usize, u32) {
+    let w: Vec<Want> = wants(h).into_iter().filter(|e| e.elem.is_none() && e.stood.is_some() && xs.contains(&e.x)).collect();
+    (w.len(), w.iter().map(|e| e.tries).min().unwrap_or(0))
+}

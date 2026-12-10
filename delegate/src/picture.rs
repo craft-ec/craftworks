@@ -212,6 +212,9 @@ pub(crate) fn readers<H: Host>(h: &H, member: &[u8; 32], m: &Mandate) -> (BTreeM
     (epochs, dids)
 }
 
+/// An act's `at` a page's clock can give (ms: 2017-07-14); anything earlier is no time.
+pub const ACT_EPOCH_MS: u64 = 1_500_000_000_000;
+
 /// A SPACE's KEY PICTURE for one round: OUR CHECK (`groups::ListCheck`, the page's too), whom it may add (the members
 /// learned from cards), this node's own account, the members their accounts replaced, the operations read, whom the
 /// list lets in and puts out (each account's LATEST act), and what it misses.
@@ -230,6 +233,13 @@ pub struct SpacePicture {
     pub outs: BTreeMap<String, [u8; 32]>,
     /// Each put-out account's REMOVER (the author of the latest act putting it out).
     pub removers: BTreeMap<String, String>,
+    /// The put-out accounts whose removal THIS node TOOK OVER — its remover's node away by the evidence
+    /// (`keys_round::takeover`): this node their successor.
+    pub taken: Vec<String>,
+    /// Each put-out account's latest act putting it out: its time (ms, the act's `at` — the same on every node).
+    pub removed_at: BTreeMap<String, u64>,
+    /// This round's clock (ms).
+    pub now_ms: u64,
     missing: Vec<Missing>,
 }
 impl SpacePicture {
@@ -240,17 +250,43 @@ impl SpacePicture {
     /// whose remover is this node's account — or, its remover put out itself or off the list (a self-leave, an admin
     /// gone), the space's owner (none: the lowest listed). (G2c sim, 11-28: every member's node took a kicked member out
     /// on its own whole picture — two at once made two removals and two key changes for one kick.)
+    /// …AND each one whose removal this node TOOK OVER (`taken`): its remover's node away by the evidence, this node
+    /// its successor (`successor_of`) — FOUNDATION "A REMOVAL WAITS ON ITS REMOVER's NODE … UNTIL THE EVIDENCE".
     pub fn takes_out(&self) -> BTreeMap<String, [u8; 32]> {
         let Some(me) = self.own.first().map(|c| c.0.clone()) else { return BTreeMap::new() };
-        let fallback = Some(self.list.owner.clone()).filter(|o| !o.is_empty() && self.list.listed.contains(o)).or_else(|| self.list.listed.iter().min().cloned());
         self.outs
             .iter()
             .filter(|(did, _)| {
-                let remover = self.removers.get(*did).filter(|r| *r != *did && self.list.listed.contains(r)).cloned().or_else(|| fallback.clone());
-                remover.as_deref() == Some(me.as_str())
+                if self.remover_of(did).as_deref() == Some(me.as_str()) {
+                    // (ITS REMOVER, on the act's age — `keys_round::REMOVER_FRESH_MS`: fresh, at once; older, only after
+                    // a fresh read of every next step — a successor's removal would be one (`taken`, `keys_round::takeover`).)
+                    return match self.age_of(did) {
+                        None => true,
+                        Some(a) if a < crate::upkeep::keys_round::REMOVER_FRESH_MS => true,
+                        Some(_) => self.taken.contains(*did),
+                    };
+                }
+                self.taken.contains(*did) && self.successor_of(did).as_deref() == Some(me.as_str())
             })
             .map(|(d, a)| (d.clone(), *a))
             .collect()
+    }
+    /// How long ago the act putting `did` out was made (ms; `None`: it says no time — or none a page's clock gives, before
+    /// `ACT_EPOCH_MS`: a hand-made act's small number).
+    pub fn age_of(&self, did: &str) -> Option<u64> {
+        self.removed_at.get(did).filter(|at| **at >= ACT_EPOCH_MS).map(|at| self.now_ms.saturating_sub(*at))
+    }
+    /// A put-out account's REMOVER: the author of the latest act putting it out — or, that author put out itself or off
+    /// the list (a self-leave, an admin gone), the space's owner (none: the lowest listed).
+    pub fn remover_of(&self, did: &str) -> Option<String> {
+        let fallback = Some(self.list.owner.clone()).filter(|o| !o.is_empty() && self.list.listed.contains(o)).or_else(|| self.list.listed.iter().min().cloned());
+        self.removers.get(did).filter(|r| r.as_str() != did && self.list.listed.contains(r)).cloned().or(fallback)
+    }
+    /// Its SUCCESSOR, the one node that may take a removal over (`keys_round::takeover`): the lowest listed account but
+    /// its remover and itself — the same on every node that reads the same list.
+    pub fn successor_of(&self, did: &str) -> Option<String> {
+        let r = self.remover_of(did)?;
+        self.list.listed.iter().filter(|x| **x != r && x.as_str() != did).min().cloned()
     }
     /// This node's account and every carded member (whose this node is: `Group::put_out`).
     pub fn mine(&self) -> Vec<Card> {
@@ -439,7 +475,15 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
             removers.insert(did, by.to_string());
         }
     }
-    Ok(SpacePicture { list, members, own, superseded, data_keys, values, ops, ins, outs, removers, missing })
+    let taken = crate::upkeep::keys_round::taken(h, &r.member, &r.space);
+    // (Each put-out account's latest act putting it out: its time.)
+    let mut removed_at = BTreeMap::new();
+    for a in &gov.counted {
+        if let (Some((false, did)), Some(at)) = (craftworks_gov::entry_move(a), a.get("at").and_then(|x| x.as_f64())) {
+            removed_at.insert(did, at.max(0.0) as u64);
+        }
+    }
+    Ok(SpacePicture { list, members, own, superseded, data_keys, values, ops, ins, outs, removers, taken, removed_at, now_ms, missing })
 }
 
 // ---- THE ACCOUNT's PICTURE ----
@@ -884,7 +928,7 @@ mod tests {
             if superseded {
                 list.superseded.insert(bi);
             }
-            SpacePicture { list, members: Vec::new(), own: vec![("did:b".into(), bi, bl)], superseded: Vec::new(), data_keys: Vec::new(), values: Vec::new(), ops, ins: BTreeMap::new(), outs: BTreeMap::new(), removers: BTreeMap::new(), missing: Vec::new() }
+            SpacePicture { list, members: Vec::new(), own: vec![("did:b".into(), bi, bl)], superseded: Vec::new(), data_keys: Vec::new(), values: Vec::new(), ops, ins: BTreeMap::new(), outs: BTreeMap::new(), removers: BTreeMap::new(), taken: Vec::new(), removed_at: BTreeMap::new(), now_ms: 0, missing: Vec::new() }
         };
         let tree = |p: &SpacePicture| {
             let mut g = Group::empty(&space, b.clone());

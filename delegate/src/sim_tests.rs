@@ -1272,8 +1272,12 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         Scenario::of("kick+join", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20)), (5, added(3, 21))], [false; 4], vec![1]),
         // NOTHING A NEWCOMER's PLACEMENT NEEDS WAITS ON ONE NODE (FOUNDATION, 12-10): a kick and a join with a MEMBER's
         // node away for good (C: the owner's node removes, admits and answers; C's share of anything taken over). (The
-        // OWNER's node away for good is OPEN: its removal is its alone — FOUNDATION, the audit.)
+        // OWNER's node away for good: `kick-remover-down`, below.)
         Scenario { down_always: vec![2], ..Scenario::of("kick+join-down", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20)), (5, added(3, 21))], [false; 4], vec![1]) },
+        // A REMOVAL WITH ITS REMOVER's NODE AWAY FOR GOOD (FOUNDATION, the audit's (3)): the owner's page kicks B, the
+        // owner's node — B's remover — away for good; its successor C takes the removal over by the evidence
+        // (`keys_round::takeover`), once.
+        Scenario { down_always: vec![0], ..Scenario::of("kick-remover-down", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
         Scenario::of("re-key", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(30, removed(2, 20))], [true, true, false, false], vec![2]),
         // G2c PHASE 2 — what only a page decided before, every page closed (or one asking its node, `Decide`):
         // THE TREE MADE by its creator's node (no tree yet; B added).
@@ -1359,6 +1363,13 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
             for (at, a) in &s.script {
                 if *at == step {
                     let i = (0..4).find(|&i| a["did"] == people.did(i)).unwrap();
+                    // (A REMOVAL made NOW: its `at` the world's clock, as a page's act carries its device's — the age a
+                    // removal is judged by, `keys_round::REMOVER_FRESH_MS`. Other acts as scripted: their seeds' paths
+                    // unchanged.)
+                    let mut a = a.clone();
+                    if a["act"] == "remove" {
+                        a["at"] = json!(w.clock * 1000);
+                    }
                     w.acts.push((format!("a{}", w.acts.len()), a.clone()));
                     write_acts(&mut w);
                     if a["act"] == "added" {
@@ -3169,4 +3180,36 @@ fn sim_a_whole_list_putting_out_a_placed_member_reads_its_removers_step() {
     eprintln!("sim kick-unfollowed, the rule off (5d54195), seed 0: {:?}", before.iter().find(|x| x.contains("I-v")).map(|x| x.chars().take(240).collect::<String>()));
     assert!(iv(&before), "fails before: without the rule C waits on a push that never comes — {before:?}");
     assert!(control.is_empty(), "control: the plain kick, the rule off, seed 0 — {control:?}");
+}
+
+/// A REMOVAL WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (`keys_round::takeover`): the owner kicks
+/// B and its node — B's remover — is away for good; at every rest B is taken out ONCE, by its successor C (`SIM_SEEDS`
+/// seeds). NEGATIVE CONTROL (6adc7a6, no takeover): "1 put out, 0 removal(s)" at rest. THE WAIT ALONE (the takeover
+/// measured unsafe 12-10, no evidence of away — `TAKEOVER_BY_WAIT`): the kick scenarios with the remover UP, slow under
+/// the faults, are run with it over 12 seeds and their double removals counted (said, not asserted: the evidence's own
+/// gate is the full sim, every scenario 0 violations; measured 12-10 over 40 seeds: 6 double removals).
+#[test]
+fn sim_a_removal_whose_remover_is_away_is_taken_over_once() {
+    let people = People::new();
+    let all = scenarios(&people);
+    let n = seeds().min(40);
+    let s = all.iter().find(|s| s.name == "kick-remover-down").expect("the scenario");
+    let v = run_scenario_seeds(&people, s, 0..n).3;
+    eprintln!("kick-remover-down, {n} seeds: {} violation(s) {:?}", v.len(), v.iter().take(4).collect::<Vec<_>>());
+    assert!(v.is_empty(), "kick-remover-down: {v:?}");
+    crate::upkeep::keys_round::NO_TAKEOVER.with(|f| f.set(true));
+    let c = run_scenario_seeds(&people, s, 0..4).3;
+    crate::upkeep::keys_round::NO_TAKEOVER.with(|f| f.set(false));
+    eprintln!("CONTROL (no takeover), 4 seeds: {:?}", c.iter().take(2).collect::<Vec<_>>());
+    assert!(c.iter().any(|x| x.contains("I-a") && x.contains("0 removal")), "control: with no takeover B is never taken out: {c:?}");
+    crate::upkeep::keys_round::TAKEOVER_BY_WAIT.with(|f| f.set(true));
+    let mut doubles = 0;
+    let m = n.min(12);
+    for name in ["kick", "kick+join", "kick-unfollowed"] {
+        let s = all.iter().find(|s| s.name == name).expect("the scenario");
+        let v = run_scenario_seeds(&people, s, 0..m).3;
+        doubles += v.iter().filter(|x| x.contains("removal(s) by the nodes")).count();
+    }
+    crate::upkeep::keys_round::TAKEOVER_BY_WAIT.with(|f| f.set(false));
+    eprintln!("THE WAIT ALONE (no evidence of away), kick / kick+join / kick-unfollowed over {m} seeds: {doubles} double removal(s)");
 }

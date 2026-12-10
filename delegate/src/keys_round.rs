@@ -387,9 +387,12 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
         // tree holds the removal. Live k90 r1 on 5d54195: A's node removed B in its key operations' seq 3; C's node held
         // them at seq 2 (the push lost, its re-read queued and not followed — the 240-subscription cap) and said "3
         // placed; listed 2" every round, asking nothing: nothing it held named seq 3.)
-        if !g.out_now(list).is_empty() && !no_list_evidence() {
+        let out_now = g.out_now(list);
+        if !out_now.is_empty() && !no_list_evidence() {
             crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "placed but not in now: its removal is its remover's", true);
         }
+        // (…and ITS REMOVER's NODE AWAY BY THE EVIDENCE: its successor takes the removal over — `takeover`.)
+        takeover(h, &r, &c.tail, &pic, &out_now);
         let waits_said = if merged.waits.is_empty() { String::new() } else { format!(": {}", merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / ")) };
         let cards_said = if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) };
         // (WHOM it reads by — the list, the members learned with their ids, this read's cards: where a card is lost, said.)
@@ -805,5 +808,112 @@ pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, tab
             followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WRITE, &format!("{}: the key operations were not written — {why}", m.name));
             next_space(h, c, r)
         }
+    }
+}
+
+/// A REMOVAL WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (FOUNDATION §3, the audit's (3)). A put-out
+/// account the tree still places is taken out by its remover alone (`SpacePicture::takes_out`); with its remover's node
+/// away for good it stayed placed for good (sim, 12-10). A takeover after a WAIT was measured unsafe — two removals of one
+/// member in ~110 of 200 seeds at 3 wake-ups, 6 at 10: a wait cannot tell AWAY from SLOW (the remover's removal made,
+/// not in the taker's copy yet). THE EVIDENCE OF AWAY, then: the standing wait reads each key-operations, acts and
+/// catalog feed's NEXT STEP from its versioned copy (`versioned::next`) — content-addressed: a step the remover made
+/// answers the ask, its push lost or not. Its SUCCESSOR (`SpacePicture::successor_of`: the lowest listed account but the
+/// remover and the put-out one — one node, the same on every node) takes the removal over only when (a) it has stood in
+/// this wait `TAKEOVER_WAKES` of its own wake-ups and (b) every next step it waits on has been asked `TAKEOVER_MISSES`
+/// times and never there (`versioned::stall`) — a feed that MOVED (a step found: its wait begins again at 0 asks, the
+/// fewest asks falling) starts (a) again. A removal the remover makes
+/// meanwhile answers the wait: the member no longer placed, nothing taken over. AND THE TWO NEVER OVERLAP, BY THE ACT's
+/// OWN TIME (its `at`, the same on every node — sim kick-unfollowed seed 36 at 200 seeds: the remover's node ran no
+/// wake-up for ~17 minutes, its successor took over, and the remover, back, removed too): the REMOVER removes at once
+/// while the act is younger than `REMOVER_FRESH_MS`; older, only after its own FRESH READ of every next step over
+/// `FRESH_WAKES` of its wake-ups (each asked `FRESH_WAKES` times, none there — a successor's removal would be one). It
+/// never yields for good: its successor may be away too (sim kick+join-down, a "never past 10 min" rule: B left placed
+/// in 24 of 200 seeds). The SUCCESSOR takes over only once the act is `TAKEOVER_AGE_MS` old.
+pub const REMOVER_FRESH_MS: u64 = 5 * 60_000;
+pub const FRESH_WAKES: u64 = 2;
+pub const TAKEOVER_AGE_MS: u64 = 15 * 60_000;
+pub const TAKEOVER_WAKES: u64 = 10;
+pub const TAKEOVER_MISSES: u32 = 3;
+const TAKE_SINCE: &[u8] = b"identity_keys/takeover-since/";
+const TAKEN: &[u8] = b"identity_keys/taken-over/";
+fn take_key(p: &[u8], member: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
+    [p, &member[..], &space[..]].concat()
+}
+/// The put-out accounts whose removal this node took over in `space` (`SpacePicture::taken`).
+pub(crate) fn taken<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
+    h.get_secret(&take_key(TAKEN, member, space)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (6adc7a6): no takeover — a removal waits on its remover's node for good.
+    pub(crate) static NO_TAKEOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE UNSAFE CONTROL (measured 12-10): a takeover after the wait alone, no evidence of away.
+    pub(crate) static TAKEOVER_BY_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn takeover<H: Host>(h: &mut H, r: &Round, tail: &[u8], pic: &crate::picture::SpacePicture, out_now: &[[u8; 32]]) {
+    #[cfg(test)]
+    if NO_TAKEOVER.with(|f| f.get()) {
+        return;
+    }
+    let Some(me) = pic.own.first().map(|c| c.0.clone()) else { return };
+    // (The put-out accounts the tree still places whose removal waits on this node's evidence: its own as remover, the act
+    // past `REMOVER_FRESH_MS` (a fresh read first); another's as its successor, the act past `TAKEOVER_AGE_MS`.)
+    let placed = |did: &str| pic.mine().iter().chain(&pic.superseded).any(|(d, id, _)| d == did && out_now.contains(id));
+    let age = |d: &str| pic.age_of(d).unwrap_or(0);
+    let remover = |d: &str| pic.remover_of(d).as_deref() == Some(me.as_str());
+    let mine: Vec<String> = pic
+        .outs
+        .keys()
+        .filter(|d| placed(d))
+        .filter(|d| if remover(d) { age(d) >= REMOVER_FRESH_MS } else { pic.successor_of(d).as_deref() == Some(me.as_str()) && age(d) >= TAKEOVER_AGE_MS })
+        .cloned()
+        .collect();
+    let (sk, tk) = (take_key(TAKE_SINCE, &r.member, &r.space), take_key(TAKEN, &r.member, &r.space));
+    // (Each one waited on: the wake-up its wait began, and the fewest asks of its feeds' next steps seen last.)
+    let mut since: Vec<(String, u64, u32)> = h.get_secret(&sk).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let mut taken = taken(h, &r.member, &r.space);
+    let (s0, t0) = (since.clone(), taken.clone());
+    since.retain(|(d, ..)| mine.contains(d));
+    taken.retain(|d| pic.outs.contains_key(d));
+    let w = identity::upkeep_wakeups(h);
+    let feeds: Vec<[u8; 32]> = r.reading.seqs_judged(tail).into_iter().map(|(id, _)| id).collect();
+    #[allow(unused_mut)]
+    let (n, mut least) = crate::versioned::stall(h, &feeds);
+    #[allow(unused_mut)]
+    let mut stalled = n > 0 && least >= TAKEOVER_MISSES;
+    #[cfg(test)]
+    if TAKEOVER_BY_WAIT.with(|f| f.get()) {
+        (stalled, least) = (true, u32::MAX);
+    }
+    for d in &mine {
+        if taken.contains(d) {
+            continue;
+        }
+        match since.iter_mut().find(|(x, ..)| x == d) {
+            None => since.push((d.clone(), w, least)),
+            // (A feed MOVED — a step found, its wait begun again: the fewest asks fell — the wait begins again.)
+            Some(e) if least < e.2 => (e.1, e.2) = (w, least),
+            Some(e) if !stalled => e.2 = least,
+            // (Its remover: a fresh read of every next step, none there.)
+            Some(e) if remover(d) => {
+                if n > 0 && least as u64 >= FRESH_WAKES && w >= e.1 + FRESH_WAKES {
+                    taken.push(d.clone());
+                    identity::upkeep_trace(h, &[format!("keys [{}]: {} put out {} s ago — every next step read afresh, none there: removed here", hex(&r.space[..6]), d.get(12..20).unwrap_or(d), age(d) / 1000)]);
+                    crate::upkeep::mark(h, vec![(r.member, r.space)]);
+                }
+            }
+            Some(e) if w >= e.1 + TAKEOVER_WAKES => {
+                taken.push(d.clone());
+                identity::upkeep_trace(h, &[format!("keys [{}]: {} put out, its remover {}'s node away by the evidence ({} wake-ups waiting, every next step asked {}+ times and not there): its removal taken over here", hex(&r.space[..6]), d.get(12..20).unwrap_or(d), pic.remover_of(d).as_deref().and_then(|x| x.get(12..20)).unwrap_or("?"), w - e.1, TAKEOVER_MISSES)]);
+                crate::upkeep::mark(h, vec![(r.member, r.space)]);
+            }
+            Some(e) => e.2 = least,
+        }
+    }
+    if since != s0 {
+        h.set_secret(&sk, &bincode::serialize(&since).expect("a list encodes"));
+    }
+    if taken != t0 {
+        h.set_secret(&tk, &bincode::serialize(&taken).expect("a list encodes"));
     }
 }
