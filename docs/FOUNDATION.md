@@ -583,10 +583,21 @@ correlated request/response (an answer moves only the step that asked for it).
   all; a run that traps keeps nothing). A RUN COMMITS IN ONE WRITE (12-10, `commit`): freenet 0.2.146 has no batch
   write and KILLS a run past 5 s (its epoch backstop) — written key by key, a kill mid-flush kept a PREFIX (live k90 on
   09084ec: a door entry kept without the list naming it; `door/e` Held before its copy `door/h`, the read "not there").
-  So a run's changes go into ONE secret, the JOURNAL (`identity_upkeep/journal`), read over the store for the keys it
-  names: kept whole or not at all, every invariant that spans keys is old or new, never a mix — nothing to repair or
-  replay. Past 512 KB its oldest entries are written out to their own keys (each the value it says: nothing read
-  moves; ≤32 a run). One exception: a door's COPY (`door/h/<id>`, a state got — read only through its entry) goes to
+  So a run's changes are kept in ONE write, the JOURNAL's, read over the store for the keys it names: kept whole or
+  not at all, every invariant that spans keys is old or new, never a mix — nothing to repair or replay. THE WRITE IS
+  THE RUN's CHANGES, NOT THE JOURNAL (12-10: the whole journal, ~50 KB, rewritten by every run was 66–76% of a file
+  piece's run on fz): the journal is a BASE (`identity_upkeep/journal`) and the SEGMENTS after it — a run's commit is
+  ONE segment holding only what it changed (a key's value, or a door copy's entry let go), kept in a ring of
+  `SEG_HARD` (24) slots each carrying its number (freenet 0.2.146 records every NEW secret key in its redb index and
+  snapshots every overwrite: a slot is written over, never a key made or removed a run); a run reads the base, then
+  the segments in order up to the first slot whose number is not the next. A COMPACTION writes the base (the whole
+  journal, this run's changes in it, naming the next segment) in one write — every `SEG_SOFT` (8) segments when the
+  run may spend (a page's request, or the duty budget high), every `SEG_HARD` whatever it is, or past 512 KB, its
+  oldest entries written out to their own keys first (each the value it says: nothing read moves; ≤32 a run).
+  Measured (gate `a_files_rekey_with_no_page_open_charges_its_runs_one_write_each`, 6adc7a6 → segments): a piece
+  answer run's commit 20,770 → 136 B (its 19.5 KB copy apart, the same both ways); the whole re-key's commits
+  8,371,960 → 982,292 B, 93 writes both ways; kill test: 800 runs, every prefix of every run's calls, old or new.
+  One exception: a door's COPY (`door/h/<id>`, a state got — read only through its entry) goes to
   its own key before the commit; its entry rides in it. And the journal is the duty budget's lever: a run that changed
   N keys pays one write, not N (the history-ask burst's minute-0 wake-up 54 → 15 charged writes; a files re-key with
   no page open, through the node's entry points, 307 → 119 over its 89 runs). A RUN's WORK IS BOUNDED

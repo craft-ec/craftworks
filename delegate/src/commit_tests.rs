@@ -3,7 +3,7 @@
 //! 2, … all — the next run begins (`commit::load`: the journal over the store) and its state and decisions are checked:
 //! the run's OLD state or its NEW one, never a mix.
 
-use crate::commit::{self, Journal, Store, JOURNAL};
+use crate::commit::{self, Journal, Store};
 use crate::testhost::Map;
 use crate::upkeep::{Io, Reply};
 use craftworks_identity::Host;
@@ -33,7 +33,7 @@ impl Node {
     /// Every key as read (the journal itself apart) — a door's copy only where its entry names it Held (`door::held`:
     /// nothing reads it otherwise).
     fn state(&self) -> BTreeMap<Vec<u8>, Vec<u8>> {
-        let all: BTreeMap<Vec<u8>, Vec<u8>> = self.m.0.keys().chain(self.j.keys()).filter(|k| k.as_slice() != JOURNAL).map(|k| (k.clone(), commit::view(&self.m, &self.j, k).unwrap())).collect();
+        let all: BTreeMap<Vec<u8>, Vec<u8>> = self.m.0.keys().chain(self.j.keys()).filter(|k| !commit::is_journal(k)).map(|k| (k.clone(), commit::view(&self.m, &self.j, k).unwrap())).collect();
         all.into_iter()
             .filter(|(k, _)| match k.strip_prefix(b"door/h/".as_slice()).and_then(|id| <[u8; 32]>::try_from(id).ok()) {
                 Some(id) => crate::door::held(&Run { node: self, pending: BTreeMap::new() }, &id).is_some(),
@@ -83,10 +83,10 @@ impl Store for Killed {
     }
 }
 /// `writes` flushed onto `node`, killed after `k` host calls: the node the next run finds.
-fn killed(node: &Node, writes: &BTreeMap<Vec<u8>, Vec<u8>>, k: usize) -> Node {
+fn killed(node: &Node, writes: &BTreeMap<Vec<u8>, Vec<u8>>, k: usize, spare: bool) -> Node {
     let mut s = Killed { m: node.m.clone(), left: k, made: 0 };
     let mut j = node.j.clone();
-    commit::flush(&mut s, &mut j, writes.clone());
+    commit::flush(&mut s, &mut j, writes.clone(), spare);
     Node::of(s.m)
 }
 
@@ -119,18 +119,18 @@ fn a_run_killed_after_any_prefix_of_its_writes_leaves_the_door_old_or_new() {
     let mut out = Vec::new();
     let w = run(&base, |r| out = crate::door::issue(r, vec![Io::Get { id, subscribe: false }]).0);
     assert_eq!(out.len(), 1, "sent");
-    commit::flush(&mut base.m, &mut base.j, w);
+    commit::flush(&mut base.m, &mut base.j, w, false);
     let base = Node::of(base.m);
     assert_eq!(door_answer(&base, &id), None, "control: before its answer, still out");
     // ITS ANSWER's RUN: what it writes.
     let writes = run(&base, |r| assert!(crate::door::got(r, &id, Some(&copy))));
     assert!(writes.len() >= 2, "an answer writes its copy and its entry: {:?}", writes.keys().map(|k| String::from_utf8_lossy(k).to_string()).collect::<Vec<_>>());
     let mut whole = base.clone();
-    let n = commit::flush(&mut whole.m, &mut whole.j, writes.clone());
+    let n = commit::flush(&mut whole.m, &mut whole.j, writes.clone(), false);
     let whole = Node::of(whole.m);
     assert_eq!(door_answer(&whole, &id), Some(Some(copy.clone())), "control: the whole flush answers from the copy");
     for k in 0..=n {
-        let next = killed(&base, &writes, k);
+        let next = killed(&base, &writes, k, false);
         let st = next.state();
         assert!(st == base.state() || st == whole.state(), "killed after {k} of {n} host calls: neither the old state nor the new");
         let said = door_answer(&next, &id);
@@ -166,7 +166,7 @@ fn runs_killed_at_every_write_never_leave_a_mix() {
         seed % n
     };
     let mut node = Node::default();
-    let (mut kills, mut evicted, mut runs) = (0, 0, 0);
+    let (mut kills, mut evicted, mut runs, mut compactions) = (0, 0, 0, 0);
     for _ in 0..800 {
         let size = [0, 1, 1, 2, 3, 5, 9, 30][rnd(8) as usize];
         let mut writes = BTreeMap::new();
@@ -176,24 +176,40 @@ fn runs_killed_at_every_write_never_leave_a_mix() {
             writes.insert(keys[rnd(keys.len() as u64) as usize].clone(), vec![fill; len]);
         }
         let old = node.state();
+        // (A run that may spend compacts at `SEG_SOFT` segments; one that may not, at `SEG_HARD`.)
+        let spare = rnd(3) == 0;
         let mut whole = node.clone();
-        let n = commit::flush(&mut whole.m, &mut whole.j, writes.clone());
-        let whole = Node::of(whole.m);
-        let new = whole.state();
-        if n > 1 {
-            evicted += n - 1;
+        let segs = whole.j.segments();
+        let n = commit::flush(&mut whole.m, &mut whole.j, writes.clone(), spare);
+        if whole.j.segments() < segs + 1 && n > 0 {
+            compactions += 1;
         }
-        for k in 0..n {
-            let st = killed(&node, &writes, k).state();
-            // (Every call before the last is a journal entry written out — what the journal said — and the last is the
-            // commit.)
-            assert_eq!(st, old, "a kill after {k} of {n} host calls left a state that is not the old one");
+        let flushed = whole.j.clone();
+        let whole = Node::of(whole.m);
+        assert!(flushed.segments() == whole.j.segments() && flushed.len() == whole.j.len() && flushed.keys().all(|k| flushed.get(k) == whole.j.get(k)), "the journal read back is the one written");
+        let new = whole.state();
+        evicted += whole.m.0.keys().filter(|k| !commit::is_journal(k) && !node.m.0.contains_key(*k)).count();
+        // (Every call before the commit is a journal entry written out — what the journal said; the commit — a segment or
+        // the base, the last call — makes the new state.)
+        let mut seen_new = false;
+        for k in 0..=n {
+            let st = killed(&node, &writes, k, spare).state();
+            if st == new && (k > 0 || n == 0) {
+                seen_new = true;
+            } else {
+                assert!(!seen_new, "a kill after {k} of {n} host calls went back to the old state");
+                assert_eq!(st, old, "a kill after {k} of {n} host calls left a state that is neither old nor new");
+            }
             kills += 1;
         }
+        assert!(seen_new || old == new, "no kill point gave the new state");
         assert!(n == 0 || new != old || writes.is_empty(), "a commit changed nothing it was asked to");
         node = whole;
         runs += 1;
     }
-    eprintln!("{runs} runs: {kills} kill points checked; {evicted} journal entries written out");
+    eprintln!("{runs} runs: {kills} kill points checked; {evicted} keys written out of the journal; {compactions} compactions; {} segments now", node.j.segments());
     assert!(evicted > 50, "the journal passed its bound and wrote entries out");
+    assert!(compactions > 20, "the journal compacted");
+    let slots = node.m.0.keys().filter(|k| k.starts_with(b"identity_upkeep/journal/s/")).count() as u64;
+    assert!(slots <= commit::SEG_HARD, "the segments are a ring: {slots} slots");
 }

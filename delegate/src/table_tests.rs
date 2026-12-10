@@ -1338,6 +1338,8 @@ struct Metered {
     j: crate::commit::Journal,
     /// Each run's `(writes before, writes now)`.
     runs: Vec<(usize, usize)>,
+    /// Each run's `(bytes written as committed at 6adc7a6 — the whole journal —, bytes written now)`.
+    bytes: Vec<(usize, usize, bool)>,
     /// Each run's time here (µs), from the run before's end.
     us: Vec<u128>,
     since: Option<std::time::Instant>,
@@ -1363,7 +1365,29 @@ impl Metered {
         let run = std::mem::take(&mut self.run);
         let before = run.iter().filter(|(k, old)| self.m.get_secret(k) != **old).count();
         let writes: BTreeMap<Vec<u8>, Vec<u8>> = run.keys().map(|k| (k.clone(), self.m.get_secret(k).unwrap_or_default())).collect();
-        let now = crate::commit::flush(&mut self.kept, &mut self.j, writes);
+        // (Each run's BYTES written: as it commits now — its segment, a compaction's base, its copies — and as the
+        // commit of 6adc7a6 did, the whole journal rewritten with its copies.)
+        struct Bytes<'a>(&'a mut Secrets, usize, usize);
+        impl crate::commit::Store for Bytes<'_> {
+            fn stored(&self, key: &[u8]) -> Option<Vec<u8>> {
+                crate::commit::Store::stored(&*self.0, key)
+            }
+            fn keep(&mut self, key: &[u8], value: &[u8]) {
+                self.1 += value.len();
+                if key.starts_with(b"door/h/") {
+                    self.2 += value.len();
+                }
+                crate::commit::Store::keep(&mut *self.0, key, value)
+            }
+        }
+        let segs = self.j.segments();
+        let mut b = Bytes(&mut self.kept, 0, 0);
+        let now = crate::commit::flush(&mut b, &mut self.j, writes, false);
+        let (wrote, copies) = (b.1, b.2);
+        // (The COMMIT's bytes — the copies apart, the same both ways.)
+        if wrote > copies || self.j.segments() != segs {
+            self.bytes.push((crate::commit::whole_journal_bytes(&self.j), wrote - copies, copies > 0));
+        }
         for k in run.keys() {
             assert_eq!(crate::commit::view(&self.kept, &self.j, k), self.m.get_secret(k), "the journal over the store reads a key wrong");
         }
@@ -1426,6 +1450,20 @@ fn a_files_rekey_with_no_page_open_charges_its_runs_one_write_each() {
     eprintln!("FILES RE-KEY, no page open: {} runs over {wakes} wake-up(s); charged writes as flushed before {before} (most in a run {}), as committed now {now} (most in a run {most}); the journal {} B", g.runs.len(), g.runs.iter().map(|r| r.0).max().unwrap_or(0), g.j.bytes());
     assert!(most <= 1 + crate::commit::OUT_A_RUN, "a run charged {most} writes");
     assert!(2 * now <= before, "the re-key charged {now} writes, {before} before: not halved");
+    // THE COMMIT's BYTES (rule 2): a run writes its changes, not the journal. Each committing run's commit as 6adc7a6
+    // wrote it (the whole journal) and now (its segment; a compaction's base) — door copies apart, the same both ways.
+    let med = |v: &mut Vec<usize>| {
+        v.sort();
+        v.get(v.len() / 2).copied().unwrap_or(0)
+    };
+    let (b0, b1): (usize, usize) = g.bytes.iter().fold((0, 0), |a, (x, y, _)| (a.0 + x, a.1 + y));
+    let mut was: Vec<usize> = g.bytes.iter().map(|(x, _, _)| *x).collect();
+    let mut per: Vec<usize> = g.bytes.iter().map(|(_, y, _)| *y).collect();
+    let mut was_piece: Vec<usize> = g.bytes.iter().filter(|b| b.2).map(|(x, _, _)| *x).collect();
+    let mut per_piece: Vec<usize> = g.bytes.iter().filter(|b| b.2).map(|(_, y, _)| *y).collect();
+    let pieces = per_piece.len();
+    eprintln!("FILES RE-KEY BYTES: {} committing runs; written as 6adc7a6 {b0} B (median a run {} B), now {b1} B (median a run {} B, most {} B); PIECE runs ({pieces}, a door copy each) median commit 6adc7a6 {} B, now {} B", g.bytes.len(), med(&mut was), med(&mut per), per.iter().max().copied().unwrap_or(0), med(&mut was_piece), med(&mut per_piece));
+    assert!(4 * b1 <= b0, "the re-key wrote {b1} B, 6adc7a6 {b0} B: not a quarter");
     assert!(before > 2 * REFILL_WRITES, "control: flushed key by key, the same runs charged {before}");
 }
 

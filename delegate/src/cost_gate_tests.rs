@@ -69,14 +69,14 @@ impl Counting {
             }
         }
         let mut rec = Rec(&mut self.kept, Vec::new());
-        crate::commit::flush(&mut rec, &mut self.journal, writes);
+        crate::commit::flush(&mut rec, &mut self.journal, writes, false);
         let kept = rec.1;
         // (What `commit` keeps reads as what the rounds wrote.)
         for k in run.keys() {
             assert_eq!(crate::commit::view(&self.kept, &self.journal, k), self.m.get_secret(k), "the journal over the store reads {} wrong", name(k));
         }
         self.runs.push(kept.len());
-        self.out.push(kept.iter().filter(|k| k.as_slice() != crate::commit::JOURNAL).count());
+        self.out.push(kept.iter().filter(|k| !crate::commit::is_journal(k)).count());
         let now = std::time::Instant::now();
         self.timed.push((self.since.map_or(0, |t| now.duration_since(t).as_micros()), kept.len()));
         self.since = Some(now);

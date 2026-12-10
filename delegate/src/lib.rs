@@ -172,12 +172,18 @@ mod entry {
         pending().iter().any(|(k, v)| journal().get(k).cloned().or_else(|| stored(c.0, k)).as_deref() != Some(v.as_slice()))
     }
 
-    /// The run's writes kept (at its end): its changes committed in ONE write, the journal (`commit::flush`).
+    /// Whether this run is FREE (freenet never charges it: a page's request and every leg of it — `contract.rs:5357`,
+    /// `is_unprompted_run`): set at its start.
+    static mut FREE: bool = false;
+
+    /// The run's writes kept (at its end): its changes committed in ONE write — a segment of the journal, or its
+    /// compaction where the run may spend: a free run, or the duty budget high (`commit::flush`).
     fn flush(ctx: &mut DelegateCtx) {
+        let spare = unsafe { FREE } || crate::duty::balance(&Ctx(ctx)) >= crate::duty::HIGH_US;
         let writes = std::mem::take(pending());
         #[cfg(feature = "spend")]
         let n = writes.len() as u64;
-        let _made = crate::commit::flush(&mut Raw(ctx), journal(), writes);
+        let _made = crate::commit::flush(&mut Raw(ctx), journal(), writes, spare);
         #[cfg(feature = "spend")]
         unsafe {
             STORE.same += n.saturating_sub(_made as u64)
@@ -294,6 +300,7 @@ mod entry {
             pending().clear();
             // (The journal read first: the newest value of the keys runs changed lately — `commit`.)
             *journal() = crate::commit::load(&Raw(ctx));
+            unsafe { FREE = matches!(inbound, InboundDelegateMsg::ApplicationMessage(_) | InboundDelegateMsg::UserResponse(_)) };
             // (The runs that DRIVE say their lines; an answer's, a push's, a subscription's own run does not.)
             crate::door::loud(matches!(
                 inbound,
