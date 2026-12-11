@@ -390,6 +390,10 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
         let out_now = g.out_now(list);
         if !out_now.is_empty() && !no_list_evidence() {
             crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "placed but not in now: its removal is its remover's", true);
+            // (…JUDGED AGAIN EVERY WAKE-UP, not on a standing turn (`upkeep::stand`): this wait is BOUNDED — it ends by a
+            // removal, its remover's or its successor's — and the takeover's evidence counts the wake-ups it ran
+            // (`takeover`: sim kick-remover-down, a re-judge every 3 wake-ups left B placed at rest in 5 of 40 seeds).)
+            crate::upkeep::mark(h, vec![(r.member, r.space)]);
         }
         // (…and ITS REMOVER's NODE AWAY BY THE EVIDENCE: its successor takes the removal over — `takeover`.)
         takeover(h, &r, &c.tail, &pic, &out_now);

@@ -971,6 +971,54 @@ fn a_push_marks_only_the_spaces_that_read_it() {
     assert_eq!(passes(&w.h).len(), n, "no pass: {:?}", passes(&w.h).last());
 }
 
+/// A STANDING WAIT's SPACE IS JUDGED AGAIN ON ITS TURN, NOT EVERY WAKE-UP (`upkeep::stand`, `versioned::STAND_EVERY` —
+/// 12-11, fy on 86237ec: two spaces whose account's add was refused for good stood every pass, each re-run every
+/// wake-up from unchanged copies; the candidate's delegate spent its duty budget at rest and freenet skipped 1–6 of its
+/// wake-ups in k68, k92 and the three-hop gate). The space's round ran here and ended standing: the wake-ups after it
+/// begin no pass until its turn, `STAND_EVERY` wake-ups on, which runs that space alone; a push of what it read begins
+/// it at once. NEGATIVE CONTROL (`STAND_EVERY_WAKE`, 86237ec's rule): a pass at the very next wake-up.
+#[test]
+fn a_standing_space_is_judged_again_on_its_turn_not_every_wake_up() {
+    let run = |every_wake: bool| {
+        upkeep::STAND_EVERY_WAKE.with(|f| f.set(every_wake));
+        let b = person(0x57);
+        let mut w = bee_world(&[json!({ "act": "added", "did": b.id(), "at": 10 })], &b);
+        let _ = w.run_at(NOW);
+        upkeep::keep_round_none_for_tests(&mut w.h);
+        let passes = |h: &crate::testhost::Map| identity::upkeep_trace_lines(h).into_iter().filter(|l| l.contains(" pass: ")).collect::<Vec<_>>();
+        let wk = u64::from_le_bytes(w.h.get_secret(identity::UPKEEP_WAKEUPS).unwrap().try_into().unwrap());
+        // (The round ended STANDING, as `versioned::next` ends one: not placed in, or not listed on, a space its mandate
+        // names.)
+        upkeep::stand(&mut w.h, &w.member, &SPACE);
+        let mut ran_at = Vec::new();
+        for k in 1..=crate::versioned::STAND_EVERY + 1 {
+            let n = passes(&w.h).len();
+            w.h.set_secret(identity::UPKEEP_WAKEUPS, &(wk + k).to_le_bytes());
+            let _ = upkeep::woke(&mut w.h, NOW);
+            upkeep::keep_round_none_for_tests(&mut w.h);
+            if passes(&w.h).len() > n {
+                assert!(passes(&w.h).last().unwrap().contains("— 1 space(s) marked"), "that space alone: {:?}", passes(&w.h).last());
+                ran_at.push(k);
+            }
+        }
+        // (A push of what it read, while it waits for its turn: begun at once.)
+        upkeep::stand(&mut w.h, &w.member, &SPACE);
+        let ins = upkeep::inputs_of(&w.h, &w.member, &SPACE);
+        assert!(upkeep::notified_by(&mut w.h, &ins[0]).is_empty());
+        let n = passes(&w.h).len();
+        w.h.set_secret(identity::UPKEEP_WAKEUPS, &(wk + crate::versioned::STAND_EVERY + 2).to_le_bytes());
+        let _ = upkeep::woke(&mut w.h, NOW);
+        let pushed = passes(&w.h).len() > n;
+        upkeep::STAND_EVERY_WAKE.with(|f| f.set(false));
+        (ran_at, pushed)
+    };
+    let (ran_at, pushed) = run(false);
+    assert_eq!(ran_at, vec![crate::versioned::STAND_EVERY], "judged again on its turn alone, never at the wake-ups before it");
+    assert!(pushed, "a push of what it read begins it at once");
+    let (ran_at, _) = run(true);
+    assert_eq!(ran_at, vec![1], "negative control (86237ec): judged again at the very next wake-up");
+}
+
 /// AN ACCOUNT WHOSE INPUTS DID NOT CHANGE IS NOT IN THE PASS (FOUNDATION §3 R7 — 11-04, k68 on fx: nine accounts with no
 /// page open, every new account's contracts marked the whole node, each old member's every space ran 2–3 times a
 /// wake-up and the duty budget skipped the wake-ups that mattered). N idle members, each space's round run here (its

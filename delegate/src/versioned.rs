@@ -36,8 +36,16 @@ pub const GONE_FOR: u64 = 8;
 pub const OUT_FOR: u64 = 3;
 /// A node's wake-up, nominally (its only clock: a standing wait's re-ask in wake-ups, `data::standing_again_wakeups`).
 pub const WAKE_MS: u64 = 60_000;
-/// A standing wait not stood again (its round no longer ends on it) for this many wake-ups: ended, nothing asked again.
-pub const STAND_GRACE: u64 = 4;
+/// A STANDING WAIT's SPACE IS JUDGED AGAIN this many wake-ups after its round last stood on it — not every wake-up
+/// (`upkeep::stand`; 12-11, fy on 86237ec: two spaces whose account's add was refused for good stood every pass, their
+/// rounds re-run each wake-up from unchanged copies — the delegate's duty budget spent at rest, its wake-ups skipped
+/// through k68, k92 and the three-hop gate, and once with nothing else running). What can MOVE such a round comes by
+/// itself and begins it at once: a push of what it read (`notified_by`), a wanted copy answered (`answered`), a read
+/// not there coming due (`door::woke`). Its copies are asked on their own backoff meanwhile (`asks`).
+pub const STAND_EVERY: u64 = 3;
+/// A standing wait not stood again (its round no longer ends on it) for this many wake-ups: ended, nothing asked again
+/// (past `STAND_EVERY`, the round's re-judging, with room for a pass begun late).
+pub const STAND_GRACE: u64 = STAND_EVERY + 3;
 /// At most this many OWN COPIES kept (the oldest let go: its identity's signed seq is still evidence — `want`).
 pub const OWN_MAX: usize = 64;
 
@@ -363,7 +371,7 @@ pub fn next<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], reading: &c
     // Sim join seed 9 on 85a5de0: the bag's push naming B lost to C, C judged on A's feeds alone for good.)
     writers_lacked_in(h, reading, why, standing);
     if standing {
-        crate::upkeep::mark(h, vec![(*member, *space)]);
+        crate::upkeep::stand(h, member, space);
     }
 }
 
@@ -711,8 +719,9 @@ mod tests {
         let x = f4.o.id_bytes();
         let v4 = crate::testnet::id(SEALED, &data::versioned_address(&x, &data::tail_version(4)));
         let at = |h: &mut crate::testhost::Map, n: u64| h.set_secret(identity::UPKEEP_WAKEUPS, &n.to_le_bytes());
-        // Passes 0..20 as the node runs them (the wake-up count stepping `step` a pass): the network's answers to the
-        // last pass's GETs, then the pump (`asks`), then the round — which stands again until pass `ends` (its wants go out
+        // Passes 0..16 + STAND_GRACE as the node runs them — the chain's next want, asked once step 4 is read, ended by
+        // its grace before the last (the wake-up count stepping `step` a pass): the network's answers to the last pass's
+        // GETs, then the pump (`asks`), then the round — which stands again until pass `ends` (its wants go out
         // at the NEXT pass's pump). The copy made at pass 14 (past the old rule's four asks); `pushed`: step 4 reaches this node by its push at that pass.
         // → (the passes a GET went out at, the pass step 4 was read at, wants left).
         let run = |standing: bool, ends: u64, step: u64, pushed: Option<u64>| {
@@ -721,7 +730,7 @@ mod tests {
             crate::door::issue(&mut h, vec![Io::Get { id: x, subscribe: true }]);
             assert!(crate::door::got(&mut h, &x, Some(&feed(3).o.state())));
             let (mut asked, mut read, mut out) = (Vec::new(), None, Vec::new());
-            for k in 0..20u64 {
+            for k in 0..16 + STAND_GRACE {
                 at(&mut h, k * step);
                 if pushed == Some(k) {
                     crate::door::notified(&mut h, &x, &f4.o.state());
@@ -770,8 +779,8 @@ mod tests {
         }
         // NEGATIVE CONTROL: the one-ask rule (8476bff) — four asks, let go: the step made at pass 14 never read here.
         let (asked, read, _) = run(false, u64::MAX, 1, None);
-        assert_eq!(asked.len(), data::VERSIONED_TRIES as usize, "the old rule's four asks: {asked:?}");
-        assert_eq!(read, None, "negative control: let go, the step made at pass 14 not read by pass 19: {asked:?}");
+        assert_eq!(asked.iter().filter(|&&k| k < 20).count(), data::VERSIONED_TRIES as usize, "the old rule's four asks by pass 19 (then let go for `GONE_FOR`): {asked:?}");
+        assert_eq!(read, None, "negative control: let go, the step made at pass 14 not read by the last pass: {asked:?}");
     }
 
     /// AN INBOX ITEM A HELD RECORD NAMES IS READ WHILE THE NAME STANDS (G2c 3c/3d.8, sim self-enter seed 522): the inbox

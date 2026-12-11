@@ -221,6 +221,49 @@ pub(crate) fn mark<H: Host>(h: &mut H, hit: Marked) {
         h.set_secret(DIRTY, &bincode::serialize(&d).expect("ids encode"));
     }
 }
+/// A STANDING WAIT's SPACE (`versioned::next`, the inbox's in `picture::space`): its round judged again
+/// `versioned::STAND_EVERY` wake-ups after it last stood (`woke`), never every wake-up — what can move it begins it
+/// at once by itself (a push of what it read, a wanted copy answered, a read not there come due). Before (12-11, fy on
+/// 86237ec): marked at once, each such space ran every wake-up from unchanged copies for as long as it stood — two
+/// spaces whose account's add was refused for good, at rest, spent the duty budget and freenet skipped the delegate's
+/// wake-ups. Stood again, its turn moves out.
+const STANDS: &[u8] = b"identity_upkeep/stands";
+fn stands<H: Host>(h: &H) -> Vec<(([u8; 32], [u8; 32]), u64)> {
+    h.get_secret(STANDS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+pub(crate) fn stand<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
+    #[cfg(test)]
+    if STAND_EVERY_WAKE.with(|f| f.get()) || std::env::var("SIM_STAND_EVERY_WAKE").is_ok() {
+        return mark(h, vec![(*member, *space)]);
+    }
+    let due = identity::upkeep_wakeups(h) + crate::versioned::STAND_EVERY;
+    let mut s = stands(h);
+    match s.iter_mut().find(|(x, _)| *x == (*member, *space)) {
+        Some((_, d)) if *d == due => return,
+        Some((_, d)) => *d = due,
+        None => s.push(((*member, *space), due)),
+    }
+    h.set_secret(STANDS, &bincode::serialize(&s).expect("ids encode"));
+}
+/// The standing spaces whose turn came (`stand`): marked for this wake-up's pass.
+fn stands_due<H: Host>(h: &mut H) {
+    let s = stands(h);
+    if s.is_empty() {
+        return;
+    }
+    let now = identity::upkeep_wakeups(h);
+    let (due, rest): (Vec<_>, Vec<_>) = s.into_iter().partition(|(_, d)| now >= *d);
+    if due.is_empty() {
+        return;
+    }
+    h.set_secret(STANDS, &bincode::serialize(&rest).expect("ids encode"));
+    mark(h, due.into_iter().map(|(x, _)| x).collect());
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (86237ec's rule): a standing wait's space marked at once — run every wake-up it stands.
+    pub(crate) static STAND_EVERY_WAKE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// (Tests: the spaces marked for the next pass.)
 #[cfg(test)]
 pub(crate) fn dirty_for_tests<H: Host>(h: &H) -> Marked {
@@ -689,6 +732,8 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             mark(h, vec![(r.member, r.space)]);
         }
     }
+    // (…and a standing wait's space whose turn came: judged again — `stand`.)
+    stands_due(h);
     // (Something changed, or none ever ran here: a pass. Else nothing — no sweep on the clock.)
     let ran = h.get_secret(PASS_AT).is_some_and(|b| !b.is_empty());
     let changed = h.get_secret(CHANGED).is_some_and(|b| b == [1]) || !marked(h, DIRTY).is_empty();
