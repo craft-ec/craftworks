@@ -658,6 +658,58 @@ fn the_wake_up_answers_a_pending_history_ask_from_what_the_node_keeps() {
     assert!(crate::history_round::woke(&mut w.h, NOW).is_empty(), "once");
 }
 
+/// AN ASKER THE LIST AND THE WRITERS BAG DO NOT NAME — ITS LISTING READ FROM ITS COPY (G2c 3c/3d.7; 12-11 probes106
+/// k92-react: B joined by a code, its listing in the writers bag pushed from fy at 15:59:26 reached fx's copy at
+/// 16:04:21; A's node opened B's ask and its re-asks at w224–w228 and judged "listed 23x3CWQN" from the stale copy each
+/// time — B placed at 16:07, past CROSS_DEVICE_MS). An ask names its asker's device (`w`); the answering node whose kept
+/// list and bag both lack the asker wants V(bag, device) — once, a re-ask asks nothing more. CONTROLS: an asker the
+/// kept list names, and an ask naming no device (an older build's), want nothing. The asking side: this node's own ask
+/// names its device.
+#[test]
+fn an_unlisted_askers_device_is_read_from_its_writers_bag_copy() {
+    let mut w = world(&[], &[]);
+    let (c, d, e) = (person(0x77), person(0x78), person(0x79));
+    let bag = contract_keys::code_hash(BAG);
+    let mine = identity::inbox_address(&w.owner.did);
+    let inbox_id = upkeep::id_of(&bag, &mine);
+    let ask = |p: &Person, at: u64, dev: Option<[u8; 32]>| {
+        let mut v = json!({ "kind": "history-ask", "space": hex(&SPACE), "from": p.id(), "below": 5, "at": at });
+        if let Some(dev) = dev {
+            v["w"] = hex(dev).into();
+        }
+        craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.to_string().as_bytes(), [p.did[0] ^ at as u8; 32]))
+    };
+    // (D on the list as kept here.)
+    w.h.set_secret(&upkeep::roster_key(&w.member, &SPACE), &serde_json::to_vec(&vec![w.owner.id(), d.id()]).unwrap());
+    let before = crate::versioned::wanted(&w.h);
+    let st = craftworks_bag_contract::encode(&mine, &[ask(&c, 1, Some([0xC7; 32]))]);
+    crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &st);
+    assert_eq!(crate::versioned::wanted(&w.h), before + 1, "C's listing wanted from its copy V(bag, C's device): {:?}", w.said());
+    let gets = crate::versioned::asks(&mut w.h);
+    assert_eq!(gets.iter().filter(|io| matches!(io, Io::Get { subscribe: false, .. })).count(), 1, "…and asked: {gets:?}");
+    // (A re-ask while it is wanted: nothing more.)
+    let st = craftworks_bag_contract::encode(&mine, &[ask(&c, 1, Some([0xC7; 32])), ask(&c, 2, Some([0xC7; 32]))]);
+    crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &st);
+    assert_eq!(crate::versioned::wanted(&w.h), before + 1, "a re-ask wants it once");
+    // CONTROLS: D (listed) and E's ask naming no device — nothing wanted.
+    let st = craftworks_bag_contract::encode(&mine, &[ask(&d, 1, Some([0xD8; 32])), ask(&e, 1, None)]);
+    crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &st);
+    assert_eq!(crate::versioned::wanted(&w.h), before + 1, "control: a listed asker and a deviceless ask want nothing");
+    // CONTROL: an ask naming a space this account is not in — nothing wanted.
+    let v = json!({ "kind": "history-ask", "space": hex([0x5E; 32]), "from": e.id(), "below": 5, "at": 7, "w": hex([0xE9; 32]) }).to_string();
+    let other = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [0x5E; 32]));
+    crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &craftworks_bag_contract::encode(&mine, &[other]));
+    assert_eq!(crate::versioned::wanted(&w.h), before + 1, "control: a space not in the mandate wants nothing");
+    // THE ASKING SIDE: this node's own ask (into its own inbox first) names its device.
+    let roster = std::collections::BTreeSet::new();
+    let io = crate::history_round::ask(&mut w.h, &w.member, &SPACE, 9, &roster, &w.owner.id(), &[], NOW, "test");
+    let put = io.iter().find_map(|x| match x { Io::Put { code: Code::Bag, params, state } if params.as_slice() == mine.as_slice() => Some(state.clone()), _ => None }).expect("an ask into its own inbox");
+    let items = craftworks_bag_contract::read(&mine, &put).expect("a bag state");
+    let opened = identity::open_with(&identity::inbox_seed(&w.owner.data), craftworks_bag_contract::payload(&items[0])).expect("sealed to its own account");
+    let v: serde_json::Value = serde_json::from_slice(&opened).unwrap();
+    assert_eq!(v["w"], hex(w.member), "the ask names this node's device: {v}");
+}
+
 /// AN ASK ANSWERED BY THE ROUND THAT LISTS ITS ASKER (FOUNDATION "Members and keys" (f) — 11-27, k68-erase on fx, 5 of 5
 /// failures: the wake-up's history step ran BEFORE the round that admitted newcomer C, so C's answer waited for the
 /// next wake-up — skipped by freenet, the admitting round having spent the duty budget). C's ask pending, C not on the

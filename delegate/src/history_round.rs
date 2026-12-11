@@ -116,6 +116,22 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
         if d.contains(&craftworks_rules::history::done_key(&a)) {
             continue;
         }
+        // AN ASKER NEITHER THE LIST AS KEPT HERE NOR THE WRITERS BAG AS READ HERE NAMES (VERSIONED COPIES of a bag, G2c
+        // 3c/3d.7): a self-joiner lists its device in the space's writers bag BEFORE it asks, so a bag read here without
+        // it is behind — its `join` act, in its own feed, is never read and it is never placed. Its listing read from
+        // its copy V(bag, device), the device its ask names (`w`), on the first ask and each re-ask while it lacks it;
+        // taken, the rounds that read the bag begin again. (12-11, probes106 k92-react: B's listing pushed from fy
+        // at 15:59:26 reached fx's copy at 16:04:21; A's node opened B's ask and 3 re-asks at w224–w228 and judged
+        // "listed 23x3CWQN" from the stale copy each time — B placed at 16:07, past CROSS_DEVICE_MS.)
+        if let Some((sp, w)) = identity::unhex32(&a.space).zip(v["w"].as_str().and_then(identity::unhex32)) {
+            // (Only a space this account is in — its mandate: an ask naming any other wants nothing.)
+            let mandated = identity::upkeep_mandate(h, &m).is_some_and(|(_, s)| s.iter().any(|x| x.space == sp));
+            if mandated && !crate::upkeep::roster_kept(h, &m, &sp).contains(&a.from) && !crate::upkeep::bag_named(h, &m, &sp).contains(&a.from) {
+                let address = crate::table::sealed_bag_address(&sp, "writers");
+                let x = id_of(bag_hash, &address);
+                crate::versioned::want_element(h, &x, craftworks_account::versioned::Kind::Writers, &[&address[..], &sp[..]].concat(), false, &w, "an asker the list and the bag do not name: its ask names its device");
+            }
+        }
         // ONE PENDING ASK AN ASKER A SPACE — its newest (the highest bound, then the latest `at`): a re-ask REPLACES the
         // one it follows, never queues beside it, so a burst of re-asks costs one answer (R7: answered once a wake-up,
         // by the newest — it holds every epoch a lower bound asked for, and a re-ask is answered again).
@@ -625,7 +641,7 @@ pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roste
     let w = identity::upkeep_wakeups(h);
     h.set_secret(&asking_key(m, space), &bincode::serialize(&(below, w, 0u32, to.clone())).expect("an ask encodes"));
     identity::upkeep_trace(h, &[format!("history [{}]: asked of {} (bound {below}) — {why}", &identity::hex(space)[..12], to.len())]);
-    let io = sealed_asks(h, &me, space, below, &to, now_ms);
+    let io = sealed_asks(h, m, &me, space, below, &to, now_ms);
     // (Each NAMED where its answerer reads, and copied — `owe`; re-asks are not: the first one's copy is enough.)
     for x in &io {
         owe(h, m, space, x);
@@ -702,9 +718,15 @@ pub(crate) fn gap_ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], roster
     }
     ask_for(h, m, space, e, roster, owner, keys, now_ms)
 }
-/// Each ask sealed and dropped (`index.send`'s one write, page and node: a PUT of the bag's item).
-fn sealed_asks<H: Host>(h: &mut H, me: &str, space: &[u8; 32], below: u64, to: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
-    let item = serde_json::json!({ "kind": "history-ask", "space": identity::hex(space), "from": me, "below": below, "at": now_ms }).to_string();
+/// Each ask sealed and dropped (`index.send`'s one write, page and node: a PUT of the bag's item). It names this node's
+/// DEVICE in the space (`w`, its writer — what it listed in the space's writers bag): an answerer whose bag as read lacks
+/// it reads that listing from its copy (`inbox`).
+fn sealed_asks<H: Host>(h: &mut H, m: &[u8; 32], me: &str, space: &[u8; 32], below: u64, to: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
+    let mut item = serde_json::json!({ "kind": "history-ask", "space": identity::hex(space), "from": me, "below": below, "at": now_ms });
+    if let Some(w) = identity::upkeep_space_writer(h, m) {
+        item["w"] = identity::hex(w).into();
+    }
+    let item = item.to_string();
     let mut io = Vec::new();
     for (d, key) in to {
         let (Some(to), Some(eph)) = (craftworks_account::did_bytes(d), identity::upkeep_random(h)) else { continue };
@@ -747,7 +769,7 @@ fn reasks<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             }
             h.set_secret(&asking_key(&m, &sp.space), &bincode::serialize(&(below, at, tries + 1, to.clone())).expect("an ask encodes"));
             identity::upkeep_trace(h, &[format!("history [{}]: not answered — asked again ({} of {})", &identity::hex(&sp.space)[..12], tries + 1, REASK_AT.len())]);
-            io.extend(sealed_asks(h, &me, &sp.space, below, &to, now_ms));
+            io.extend(sealed_asks(h, &m, &me, &sp.space, below, &to, now_ms));
         }
     }
     // (An ask ASKED AGAIN is background — its first went out at once: paced by the duty budget, `door::paced`.)

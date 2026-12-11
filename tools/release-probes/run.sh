@@ -19,6 +19,10 @@ OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-probes}; mkdir -p "$OUT"
 ALL="k86-reg k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k68-erase k92-react k90-kick-closed k91-parked k93-newest-member k94-keys-late k95-long-tree k86-mls"
 PROBES=${*:-$ALL}
 pass=0; fail=0
+# A RUN's FRESH ID — its PINs (`<fresh>1`…) stay registered on the nodes for good: unique across runs, never 15 random
+# bits (12-11, probes106 k95-long-tree: fresh r28236 drawn again a day after a996's k68-erase registered PIN r282361 on
+# fx — "PinTaken", and the probe waited out its 300 s step on a registration already refused).
+fresh_id() { printf 'r%s%05d' "$(date +%s)" "$RANDOM"; }
 idb() { [ -f "$1/packages/build/identity.wasm" ] && shasum -a 256 "$1/packages/build/identity.wasm" | cut -c1-16; }
 # THE EARLIER IDENTITY BUILD (above): its tree, or nothing (said on stderr). identity_old [<identity build to differ from too>]
 identity_old() {
@@ -48,18 +52,18 @@ for p in $PROBES; do
     [ -n "${PARKED_OLD:-}${IDENTITY_OLD:-}" ] || { echo "$p: FAIL (PARKED_OLD — a built tree of the build before — not given)"; fail=$((fail + 1)); continue; }
     old=$(identity_old) || { echo "$p: FAIL (no earlier identity build — see above)"; fail=$((fail + 1)); continue; }
     echo "$p: OLD $old (identity $(idb "$old")), this tree's $(idb "$tree")" > "$OUT/$p.log"
-    OLD="$old" NEW="$tree" perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "r$(printf %05d $RANDOM)" >> "$OUT/$p.log" 2>&1
+    OLD="$old" NEW="$tree" perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "$(fresh_id)" >> "$OUT/$p.log" 2>&1
   elif [ "$p" = k93-newest-member ]; then
     # (Three identity builds: the oldest cannot say whom it holds, the one before lists them, this tree over both.)
     [ -n "${MLS_OLD:-}" ] && [ -n "${PARKED_OLD:-}${IDENTITY_OLD:-}" ] || { echo "$p: FAIL (MLS_OLD and PARKED_OLD — its two earlier builds — not given)"; fail=$((fail + 1)); continue; }
     mid=$(identity_old "$(idb "$MLS_OLD")") || { echo "$p: FAIL (no MID identity build distinct from OLDEST and this tree — see above)"; fail=$((fail + 1)); continue; }
     echo "$p: OLDEST $MLS_OLD (identity $(idb "$MLS_OLD")), MID $mid (identity $(idb "$mid")), this tree's $(idb "$tree")" > "$OUT/$p.log"
-    OLDEST="$MLS_OLD" MID="$mid" NEW="$tree" perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "r$(printf %05d $RANDOM)" >> "$OUT/$p.log" 2>&1
+    OLDEST="$MLS_OLD" MID="$mid" NEW="$tree" perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "$(fresh_id)" >> "$OUT/$p.log" 2>&1
   elif [ "$p" = k86-mls ]; then
     [ -n "${MLS_OLD:-}" ] || { echo "$p: FAIL (MLS_OLD — a built v446 tree — not given)"; fail=$((fail + 1)); continue; }
-    OLD="$MLS_OLD" NEW="$tree" perl -e 'alarm 5400; exec @ARGV' node "$here/$p.mjs" "r$(printf %05d $RANDOM)" > "$OUT/$p.log" 2>&1
+    OLD="$MLS_OLD" NEW="$tree" perl -e 'alarm 5400; exec @ARGV' node "$here/$p.mjs" "$(fresh_id)" > "$OUT/$p.log" 2>&1
   else
-    perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "r$(printf %05d $RANDOM)" > "$OUT/$p.log" 2>&1
+    perl -e 'alarm 3600; exec @ARGV' node "$here/$p.mjs" "$(fresh_id)" > "$OUT/$p.log" 2>&1
   fi
   # EVERY RUN KEEPS ITS EVIDENCE (owner 11-04: "why running blind without log or debug?"): beside its page traces,
   # <OUT>/<probe>-trace/ holds the nodes' own log lines for its window (NODE_LOGS: name=log-dir pairs; default the four
