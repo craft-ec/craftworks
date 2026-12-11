@@ -691,6 +691,9 @@ correlated request/response (an answer moves only the step that asked for it).
   the ledger was MEASURED to miss of a part by freenet's own word (a first cut let a part out at the floor at 6.08 s, the
   ledger said 2.77 s after it, and freenet refused the delegate's next wake-up ~50 s later and 4 in all: 2.8 s) — 3.1 s
   — and only where the reserve would not take it a minute later (`duty::admits_floor`).
+  ITS LIMIT IS 15 MINUTES (owner 12-11): a removal keeps RE-ENCRYPTING the existing files, paced under freenet's duty
+  budget, shared by members, free while a page is open; a FILE RE-KEY's result (new salt, a node re-keyed, its bytes
+  read back) is due within `REKEY_MS` (15 min) — placement, messages and every other cross-device result keep 5 min.
   ANOTHER MEMBER's share taken over, and a file another node re-keyed read back here, go at the floor at once (their
   owner had its time; a read back makes that node's pieces servable). A node's OWN share waits two wake-ups — the
   other member's node takes it over meanwhile, on its own budget — then the space is READ AGAIN once (`woke`): re-keyed

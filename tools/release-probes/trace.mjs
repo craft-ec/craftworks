@@ -45,6 +45,11 @@ export async function nodeTrace(u, label, dir) {
 // every run" — anything slower is a bug): every cross-device propagation check in the probes and the upgrade gate waits
 // this long at most, and no longer. Within-device checks keep their own limits.
 export const CROSS_DEVICE_MS = 300000;
+// A FILE RE-KEY's RESULT SEEN (owner 12-11: removal keeps RE-ENCRYPTING existing files, paced under freenet's duty
+// budget, shared by members): a check that waits on a file re-key completing — the file under a new salt, a NODE
+// re-keyed it, its re-keyed bytes read back — waits this long at most. Every other cross-device check keeps
+// CROSS_DEVICE_MS.
+export const REKEY_MS = 900000;
 
 // WAITED ON A CONDITION, never a clock (owner 10-30: "put and get is fast — what is the wait for?"): `check` asked every
 // half second until it gives something; past `ms`, an error naming what was waited for.
