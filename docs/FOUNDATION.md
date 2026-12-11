@@ -666,18 +666,42 @@ correlated request/response (an answer moves only the step that asked for it).
   window, 21 s of the delegate's time — cost nothing. THE RULE: the delegate ACCOUNTS ITS BUCKET (`duty::ran`: every
   unprompted run charged at its end its own wall time on the node's clock from its first instruction, its commit, an
   instance and the upserts of what it sent; a run that writes and sends nothing carries its time to the next that
-  writes — an idle wake-up and a notification that sends nothing never write for it; 4 ms a second kept out of the refill for what no run
+  writes — an idle wake-up and a notification that sends nothing never write for it; 3 ms a second kept out of the refill for what no run
   of ours sees) and admits BACKGROUND work only while the
-  balance after it — predicted — stays at the RESERVE (3 s: the next run's joins, ~3.5 s in three minutes, half of it
-  refilled, and the wake-ups meanwhile): a file's piece reads, priced with the pieces they become and the file's end
+  balance after it — predicted — stays at the RESERVE (4.8 s: the next join and two wake-ups, measured): a file's piece reads, priced with the pieces they become and the file's end
   (`rekey_round::paced`, held in the round as GET ids and let out by a wake-up — never parked in the door's asked
   state, whose answers are taken together), a history ask asked again (`door::paced`; never a step's versioned copy — it goes with its step: sim heads-down I-v with it paced); a
   DEFERRABLE burn of old pieces only above 6 s. An answer to an ask, a round's reads and writes, a page's `Decide` are
   never held. (A first ledger charging each operation's predicted cost as it went read 0.6–0.9 s on fz while freenet
   never skipped: too pessimistic — a back-to-back run's re-key held past k90's window.) Gate
   `a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve` (freenet's bucket modelled, each run charged
-  as measured, the bucket at 6 s after a run's joins): 9ed1d7e 0.67 s; paced 4.1 s, no wake-up skipped, re-keyed by
-  the 4th wake-up, burned by the 12th; control (nothing paced) 0.67 s.
+  as measured, the bucket at 8 s — measured at a re-key's start after a run's joins): re-keyed by the 2nd wake-up, the
+  bucket never under the reserve, no wake-up skipped; control (nothing paced) 2.6 s.
+  THE MODEL CALIBRATED (12-11, a spend build on 8d4486a, k90 ×5 back to back; each wake-up says the ledger's charge of
+  the minute before beside freenet's as measured — every charged run's whole on the node's clock + an instance + the
+  chain's inline gap before it — and a SHADOW of freenet's bucket kept by its own rule, `spend::calib`). The ledger
+  charged 0.58–1.10 of the measured per run (commits past `FLUSH_US`, runs it never sees); the residual, ≤ 3.0 ms/s per
+  node and run, is what is kept out of the refill (was 4, a guess: the ledger sat 0.6–2 s under the shadow at every
+  hold). Each operation's price is its answer run's measured mean × 1.44 (the p95/mean of a part's bootstrapped charge:
+  21 reads + 21 pieces, mean 1.85 s, p95 2.66 s): a read 72 ms, a 16 KB piece 54. THE RESERVE: the heaviest minute of
+  each run on each node (its joins and the kick: 2.3–4.5 s) + two idle wake-ups at p95 (138 ms). Freenet's bucket, as
+  the shadow kept it, never went under 4.3 s and skipped no wake-up: the re-key was held by the model alone.
+  A FILES RE-KEY FINISHES IN TIME (12-11, `rekey_round::HELD_MAX_MS`, `duty::FLOOR_KEEP_US`). A part held for the budget
+  goes, past a bound, once the balance after it stays at the FLOOR, not the reserve: two wake-ups' p95 (0.3 s) + what
+  the ledger was MEASURED to miss of a part by freenet's own word (a first cut let a part out at the floor at 6.08 s, the
+  ledger said 2.77 s after it, and freenet refused the delegate's next wake-up ~50 s later and 4 in all: 2.8 s) — 3.1 s
+  — and only where the reserve would not take it a minute later (`duty::admits_floor`).
+  ANOTHER MEMBER's share taken over, and a file another node re-keyed read back here, go at the floor at once (their
+  owner had its time; a read back makes that node's pieces servable). A node's OWN share waits two wake-ups — the
+  other member's node takes it over meanwhile, on its own budget — then the space is READ AGAIN once (`woke`): re-keyed
+  by another node, it is read back, never re-keyed twice; still due, it goes at the floor. Its reads let out and answered NONE are asked again priced as ONE part — what the
+  batch before still owed is void once a new batch comes (8d4486a kept it: fz "let out — 21" at w23, held again at w24
+  at "4441 ms after what is owed", 6474 ms less 2033 owed by reads that never became pieces) — and wait for the door's
+  not-there to come due (asked in the same chain, the door answers each none from its record: every round at once, the
+  file not re-keyed). Gates `piece_reads_let_out_and_answered_none_are_priced_once_when_asked_again` (fails on 8d4486a:
+  owed 3.8 s, more than a part) and `a_files_rekey_with_no_page_open_finishes_in_time_back_to_back` (ledger and bucket
+  at the levels measured at a hold: own share at 5.65 s re-keyed by the 5th wake-up, the space read again first; taken
+  over at 7.0 s by the 2nd; none skipped; control, no floor: the 9th / 7th).
   FREE WORK WHEN A PAGE IS OPEN (12-10, `duty::free`, `node::carry`). freenet charges no page's request NOR ANY LEG OF
   IT — each answer to what it sent, inline or resumed after a park, runs as the request did (`contract.rs:4680`
   `is_unprompted_run`, `:5357`, `:5697`); an unprompted run is handed the web app's inherited origin too
@@ -1264,7 +1288,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    wake-ups and the newcomer's history answer came late). The heads' pattern, one rule each: (1) A FILES RE-KEY IS
    SHARED (`rekey_round::share`): every member ranks the members for a row the same way (`rules::rekey::Due::turn`,
    `admission::turn`); a member's node re-keys its own share at once and the k-th's once that row has been due here
-   k × `TAKEOVER_MS` (90 s) — the evidence its owner is away or throttled: the row still due; the space read again then
+   k × `TAKEOVER_MS` (60 s, 12-11; was 90) — counted from when this node first saw the REMOVAL that made it due (`ROT_SEEN`:
+   a node whose own new salt was refused saw its rows due a wake-up late) — the evidence its owner is away or throttled:
+   the row still due; the space read again then
    (`RECHECK`). Burns follow whoever re-keyed (deferrable, `duty`). A page re-keys every due row at once, as before.
    Measured (gate `a_files_rekey_is_shared_and_an_absent_members_share_is_taken_over`, 6 files, 3 members): this node
    paid 8.5 s for its share of 3, the whole 16.4 s on 9ed1d7e's plan; the two others absent, every file re-keyed here

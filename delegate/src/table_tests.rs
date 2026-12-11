@@ -1492,25 +1492,21 @@ impl Bucket {
         self.bal = (self.bal + (t_ms.saturating_sub(self.t_ms) as i64) * 10).min(10_000_000);
         self.t_ms = t_ms.max(self.t_ms);
     }
-    fn run(&mut self, kind: &str, out: &[Io]) {
-        // (Each kind's own time at its highest measured: the node's accounts grow it.)
-        let own: i64 = match kind {
-            "wake" => 120_000,
-            "got" => 51_000,
-            "put" => 41_000,
-            "updated" => 41_000,
-            _ => 25_000,
+    fn run(&mut self, kind: &str, _out: &[Io]) {
+        // (CALIBRATED 12-11, spend build on 8d4486a, k90 ×5 back to back, fz and fx: each kind's run as freenet's loop
+        // pays it — its whole + an instance + the chain's gap before it, where the node's upserts of what the run before
+        // sent fall — at its MEAN × 1.44, the p95/mean of a re-key part's bootstrapped charge: wake 110 ms mean, got 50,
+        // put 38, updated 30, subscribed 23, notified 34. `duty::GET_US`/`PUT_US`… are priced the same way.)
+        let us: i64 = match kind {
+            "wake" => 158_000,
+            "got" => 72_000,
+            "put" => 54_000,
+            "updated" => 43_000,
+            "subscribed" => 33_000,
+            _ => 48_000,
         };
-        let inline: i64 = out
-            .iter()
-            .map(|x| match x {
-                Io::Put { state, .. } => 15_000 + 450 * (state.len() as i64 / 1024),
-                Io::Update { .. } => 15_000,
-                Io::Get { .. } => 0,
-            })
-            .sum();
-        self.bal = (self.bal - own - 3_000 - inline).max(-5_000_000);
-        self.spent += own + 3_000 + inline;
+        self.bal = (self.bal - us).max(-5_000_000);
+        self.spent += us;
         self.min = self.min.min(self.bal);
     }
     /// A wake-up's fire at `t_ms`: when it starts (retried at 15 s three times), or `None` — skipped.
@@ -1525,7 +1521,7 @@ impl Bucket {
     }
 }
 /// The gate's reserve (the delegate's own, `duty::RESERVE_US`, checked equal in the gate).
-const GATE_RESERVE_US: i64 = 3_000_000;
+const GATE_RESERVE_US: i64 = 4_800_000;
 
 /// What a node did to freenet's bucket doing a FILES RE-KEY with no page open — the bucket at `start` µs (what the node
 /// spent just before: the run before's joins, measured), the delegate's own account the same — then the wake-ups a JOIN
@@ -1593,12 +1589,15 @@ fn rekey_then_join(size: u32, start: i64) -> Joined {
 /// then waits through the wake-ups a join needs. On freenet's bucket as 0.2.146 keeps it, each run charged as measured:
 /// the balance never goes under the reserve and no wake-up is skipped; the file is still re-keyed within
 /// `CROSS_DEVICE_MS` (5 wake-ups) and its old pieces burned by the end. CONTROL: the same node with nothing paced
-/// (9ed1d7e's door) — the re-key spends the bucket past the reserve.
+/// (9ed1d7e's door) — the re-key spends the bucket past the reserve. The bucket at START is MEASURED (12-11, spend
+/// build on 8d4486a, k90 ×5 back to back: freenet's bucket as its shadow kept it, at the wake-up a node's re-key began
+/// after that run's joins — fz 8.06 s in run 2); the reserve the calibrated one (`duty::RESERVE_US`). (From the lowest
+/// measured — a held part going at the floor — the k90-shaped gate below.)
 #[test]
 fn a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve() {
     assert_eq!(crate::duty::RESERVE_US, GATE_RESERVE_US);
     const SIZE: u32 = 300_000;
-    const START: i64 = 6_000_000;
+    const START: i64 = 8_000_000;
     let (min, skipped, rekeyed, burned, by) = rekey_then_join(SIZE, START);
     eprintln!("RE-KEY THEN JOIN ({SIZE} B, the bucket at {} ms, paced): lowest balance {} ms, skipped wake-ups {skipped:?}, re-keyed by wake-up {rekeyed:?}, burned by {burned:?}; charged by kind {by:?}", START / 1000, min / 1000);
     crate::door::NO_PACE.with(|f| f.set(true));
@@ -1610,6 +1609,93 @@ fn a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve() {
     assert!(rekeyed.is_some_and(|w| w <= 5), "re-keyed by wake-up {rekeyed:?}: past 300 s");
     assert!(burned.is_some(), "its old pieces never burned");
     assert!(control.0 < GATE_RESERVE_US, "control: unpaced, the re-key kept the bucket at {} ms", control.0 / 1000);
+}
+
+/// LET OUT, THEN HELD AGAIN (live k90 on 8d4486a, fz: "piece reads let out — 21" at w23, "paced — 21 held … balance 4441
+/// ms after what is owed, these ~3188 ms" at w24, and again at w38): a part's reads HELD for the budget and let out by a
+/// wake-up come back NONE, so the part asks its missing ones again (`file_io` `ask_fragments`). That ask again must be
+/// priced as what it is — one part — not one part plus the pieces the none-answered reads were to become: those never
+/// will. The ledger is set so a part's reads are held, then just over one part + the reserve + the none answers'
+/// charges at the wake-up that lets them out: the ask again is never held for the budget, waits only for the door's
+/// not-there to come due (the next wake-up — asked in the same chain the door answers it none from its record, every
+/// round at once: "0 of 16 pieces found after 3 rounds"), and the file is re-keyed by then. (Fails on 8d4486a:
+/// `Round::owed` kept the let-out batch's pieces, the ask again held for the budget at `rekey_round::paced`.)
+#[test]
+fn piece_reads_let_out_and_answered_none_are_priced_once_when_asked_again() {
+    let World { mut h, mut n, .. } = world_of_shape(true, true, Shape::Removal);
+    identity::upkeep_set_clock(&mut h, 1_800_000_000);
+    // (Over the reserve by more than a root's or a leaf's read, under it by a part's: the part's reads held.)
+    crate::duty::set_balance_for_tests(&mut h, crate::duty::RESERVE_US + 1_000_000);
+    let lines = |h: &Secrets, what: &str| identity::upkeep_trace_lines(h).into_iter().filter(|l| l.contains(what)).collect::<Vec<_>>();
+    let (mut part_ms, mut let_out_at, mut rekeyed_at): (Option<i64>, Option<u64>, Option<u64>) = (None, None, None);
+    let mut held_after: Vec<String> = Vec::new();
+    let mut max_owed = 0i64;
+    let mut todo: Vec<Io> = Vec::new();
+    for w in 0..12u64 {
+        identity::upkeep_set_clock(&mut h, 1_800_000_000 + 60 * w);
+        // (Held once — its price said — the ledger is set to one part + the reserve + 2.5 s before the next wake-up: the
+        // none answers and the wake-up charge ~1.5 s of it, so one part asked again fits; one part + what the none-
+        // answered reads owed (~2 s more) does not.)
+        if let_out_at.is_none() {
+            if let Some(ms) = part_ms {
+                crate::duty::set_balance_for_tests(&mut h, (ms + 2_500) * 1000 + crate::duty::RESERVE_US);
+            }
+        }
+        let out_before = lines(&h, "piece reads let out").len();
+        let (_, out) = crate::node::wakeup(&mut h);
+        // (The FIRST let-out only: its reads are the ones answered none.)
+        let let_out_now = let_out_at.is_none() && lines(&h, "piece reads let out").len() > out_before;
+        if let_out_now {
+            let_out_at = Some(w);
+        }
+        let held_before = lines(&h, "piece reads paced").len();
+        // (Every piece read of that wake-up answered NONE the first time it is asked — the batch let out, and the
+        // reads the door sends after it as its per-run cap lets them go; asked again, answered.)
+        let mut asked_once: Vec<[u8; 32]> = Vec::new();
+        todo.extend(out);
+        let mut steps = 0;
+        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            steps += 1;
+            assert!(steps < 5000, "the calls end");
+            let reply = match &io {
+                Io::Get { id, subscribe: false } if let_out_now && !asked_once.contains(id) => {
+                    asked_once.push(*id);
+                    upkeep::Reply::Got { id: *id, state: None }
+                }
+                _ => n.answer(&io),
+            };
+            let out = match reply {
+                upkeep::Reply::Got { id, state } => crate::node::got(&mut h, id, state).map(|x| x.2).unwrap_or_default(),
+                upkeep::Reply::Put { id, ok } => crate::node::put(&mut h, id, ok).1,
+                upkeep::Reply::Updated { id, ok } => crate::node::updated(&mut h, id, ok).1,
+            };
+            todo.extend(out);
+            max_owed = max_owed.max(crate::rekey_round::owed_for_tests(&h));
+        }
+        if part_ms.is_none() {
+            part_ms = lines(&h, "piece reads paced").first().and_then(|l| l.split("these ~").nth(1)).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok());
+        }
+        if let_out_at.is_some() {
+            held_after.extend(lines(&h, "piece reads paced")[held_before..].iter().cloned());
+        }
+        if rekeyed_at.is_none() && crate::testhost::said(&h).iter().any(|l| l.starts_with("files-rekeyed")) {
+            rekeyed_at = Some(w);
+        }
+        if rekeyed_at.is_some() {
+            break;
+        }
+    }
+    let again = lines(&h, "piece reads asked again");
+    eprintln!("LET OUT, THEN NONE: a part ~{part_ms:?} ms; let out at wake-up {let_out_at:?}; held for the budget after it: {held_after:?}; asked again {again:?}; re-keyed at {rekeyed_at:?}; said {:?}", crate::testhost::said(&h).iter().filter(|l| l.starts_with("files")).collect::<Vec<_>>());
+    assert!(part_ms.is_some() && let_out_at.is_some(), "the part was held, then let out");
+    assert!(held_after.is_empty(), "the ask again after none answers was held for the budget: {held_after:?}");
+    // (THE STATE THAT FLIPPED THE ADMISSION: what the reads out owe is ONE part's pieces at most, never the none-answered
+    // batch's again on top.)
+    let part_us = part_ms.unwrap_or(0) * 1000;
+    eprintln!("most owed at once: {} ms (one part, reads and pieces: {} ms)", max_owed / 1000, part_us / 1000);
+    assert!(max_owed <= part_us, "the reads out owed {} ms at once — more than one part's {} ms: the none-answered batch's pieces kept", max_owed / 1000, part_us / 1000);
+    // (The ask again waits for the door's not-there to come due — one wake-up — then goes to the network.)
+    assert!(rekeyed_at.is_some_and(|w| w <= let_out_at.unwrap_or(0) + 1), "re-keyed by the wake-up after the one that let its reads out: {rekeyed_at:?}");
 }
 
 /// What a node did to freenet's bucket doing a FILES RE-KEY WITH A PAGE OF IT OPEN — the page asking twice a minute (its
@@ -1786,6 +1872,83 @@ fn shared_rekey(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>) {
         }
     }
     (share, before, spent_before, all)
+}
+
+/// THE k90 SHAPE, NO PAGE OPEN, BACK TO BACK: one file, two members left (this node's and one other — the kicked one
+/// gone), this node's ledger LOW from the runs before (`start` µs: live k90 r3 on 8d4486a, A at 4.9 s, C at 3.5 s), freenet's
+/// bucket at `start` too. `turn`: whether the file is this node's own share (0) or the other's, taken over here (1 — its
+/// owner throttled or away). `(the wake-up it re-keyed by, the bucket's lowest µs, the wake-ups skipped)`.
+fn k90_shaped(start: i64, turn: i64) -> (Option<u64>, i64, Vec<u64>) {
+    use craftworks_identity::Host;
+    let World { mut h, n: mut n2, .. } = world_of_shape(true, true, Shape::Removal);
+    let member = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
+    let (did, _) = identity::upkeep_account(&h, &member).expect("the account");
+    let me = craftworks_account::did(&did);
+    let other = (0x51u8..0xff).map(|b| craftworks_account::did(&[b; 32])).find(|o| craftworks_rules::admission::turn("file1", &[me.clone(), o.clone()], &me) == turn).expect("a member of that turn");
+    h.set_secret(&upkeep::roster_key(&member, &SPACE), &serde_json::to_vec(&vec![me.clone(), other]).unwrap());
+    identity::upkeep_set_clock(&mut h, 1_800_000_000);
+    crate::duty::set_balance_for_tests(&mut h, start);
+    let mut b = Bucket { bal: start, t_ms: 0, min: start, skipped: Vec::new(), spent: 0 };
+    let mut rekeyed = None;
+    let mut todo: Vec<Io> = Vec::new();
+    for w in 0..10u64 {
+        identity::upkeep_set_clock(&mut h, 1_800_000_000 + 60 * w);
+        let Some(mut t) = b.admits(60_000 * w) else {
+            b.skipped.push(w);
+            continue;
+        };
+        let (_, out) = crate::node::wakeup(&mut h);
+        b.run("wake", &out);
+        todo.extend(out);
+        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            t += 30;
+            b.to(t);
+            let (kind, out) = match n2.answer(&io) {
+                upkeep::Reply::Got { id, state } => ("got", crate::node::got(&mut h, id, state).map(|x| x.2).unwrap_or_default()),
+                upkeep::Reply::Put { id, ok } => ("put", crate::node::put(&mut h, id, ok).1),
+                upkeep::Reply::Updated { id, ok } => ("updated", crate::node::updated(&mut h, id, ok).1),
+            };
+            b.run(kind, &out);
+            todo.extend(out);
+        }
+        if rekeyed.is_none() && crate::testhost::said(&h).iter().any(|l| l.starts_with("files-rekeyed")) {
+            rekeyed = Some(w);
+        }
+    }
+    if std::env::var("K90_TRACE").is_ok() {
+        for l in identity::upkeep_trace_lines(&h).iter().filter(|l| l.contains("Makers") || l.contains("door: background")) {
+            eprintln!("   {l}");
+        }
+    }
+    (rekeyed, b.min, b.skipped)
+}
+
+/// A FILES RE-KEY FINISHES IN TIME (FOUNDATION §3), the k90 shape with NO page open, back to back: this node's ledger low
+/// from the runs before. Whether the file is this node's own share or the other member's taken over, it is re-keyed
+/// within `CROSS_DEVICE_MS` (300 s: 5 wake-ups from the removal's) and freenet's bucket skips no wake-up. A part held for
+/// the budget goes at the floor once held `HELD_MAX_MS` (its own share, the space read again first) or at once (a
+/// takeover). The starts are the ledger's MEASURED at a hold, live k90 back to back on this build's first cut: A (fz)
+/// 5.65 s (r3), 5.15 s (r5); C's node, taking over, at the median of its lowest per run in the 12-11 spend series, 7.0 s.
+/// (From 3.5–4.9 s — 8d4486a's r3 — a part cannot go without freenet refusing wake-ups, `duty::FLOOR_KEEP_US`: there the
+/// other member's node takes it, on its own budget.) CONTROL: held for the reserve as 8d4486a held it (no floor) — not
+/// re-keyed within 300 s from the same start.
+#[test]
+fn a_files_rekey_with_no_page_open_finishes_in_time_back_to_back() {
+    // (`by`: the wake-up it must be re-keyed by — 5, inside the 300 s; from 5.15 s its own share alone takes longer, 10:
+    // in k90 the other member's node has taken it over by then, on its own budget — the 7.0 s case.)
+    for (start, turn, by) in [(5_650_000, 0, 5), (7_000_000, 1, 5), (5_150_000, 0, 10)] {
+        let (rekeyed, min, skipped) = k90_shaped(start, turn);
+        crate::rekey_round::NO_FLOOR.with(|f| f.set(true));
+        let control = k90_shaped(start, turn);
+        crate::rekey_round::NO_FLOOR.with(|f| f.set(false));
+        eprintln!("k90 SHAPE (ledger and bucket at {} ms, turn {turn}): re-keyed by wake-up {rekeyed:?}, bucket lowest {} ms, skipped {skipped:?}; CONTROL (no floor): {:?}, lowest {} ms, skipped {:?}", start / 1000, min / 1000, control.0, control.1 / 1000, control.2);
+        // (Turn 1: taken over `TAKEOVER_MS` after first seen due — wake-up 2 — so 5 wake-ups from the removal's.)
+        assert!(rekeyed.is_some_and(|w| w <= by), "start {} ms, turn {turn}: re-keyed by {rekeyed:?}, past wake-up {by}", start / 1000);
+        assert!(skipped.is_empty(), "start {} ms, turn {turn}: wake-ups skipped {skipped:?}", start / 1000);
+        if turn == 0 {
+            assert!(control.0.is_none_or(|w| w > by), "control: held for the reserve, re-keyed by {:?}", control.0);
+        }
+    }
 }
 
 /// A FILES RE-KEY IS SHARED (FOUNDATION §3): a space of 6 files and 3 members, this member's node one of them (nothing

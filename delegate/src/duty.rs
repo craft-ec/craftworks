@@ -42,14 +42,27 @@ use serde::{Deserialize, Serialize};
 pub const REFILL_US_PER_S: i64 = 10_000;
 pub const BURST_US: i64 = 10_000_000;
 pub const FLOOR_US: i64 = -BURST_US / 2;
-/// What a node spends UNASKED a second that no run of ours accounts (idle wake-ups ~45 ms a minute; notifications ~12 ms
-/// each, up to 18 a minute measured 12-10 on fz; the node's work before a leg's first instance and after its last):
-/// kept out of the refill the ledger counts on.
-pub const UNASKED_US_PER_S: i64 = 4_000;
-/// THE RESERVE: background work stops where the balance would go under it. What it must hold: the decision-critical
-/// work that follows a removal or comes with the next joins — measured 12-10, fz, the next run's joins ~3.5 s in three
-/// minutes (≈ 1.8 s of it refilled) — and the wake-ups meanwhile (~0.05–0.12 s each). A wake-up is refused only at ≤ 0.
-pub const RESERVE_US: i64 = 3_000_000;
+/// CALIBRATED 12-11 (spend build on 8d4486a, k90 ×5 back to back, fz = A and fx = C; each wake-up said the ledger's charge
+/// of the minute before beside freenet's as measured — every charged run's whole on the node's clock + an instance + the
+/// chain's inline gap before it — and a SHADOW of freenet's bucket kept by its own rule; `spend::calib`). Per run the
+/// ledger charged 0.58–1.10 of the measured (A 19.3 s of 26.4 s, C 22.0 s of 25.5 s over the five): commits past
+/// `FLUSH_US` (a got run's 118 writes 1.49 s) and runs it never sees. That RESIDUAL, (measured − ledger) a second per run
+/// and node: A −0.9 / 2.6 / 3.0 / 1.8 / 2.3, C 0.6 / 0.9 / 0.7 / 1.2 / 1.4 ms/s — kept out of the refill at its highest
+/// (it was 4 ms/s, a guess: the ledger then sat 0.6–2 s under the shadow at every hold).
+pub const UNASKED_US_PER_S: i64 = 3_000;
+/// THE RESERVE: background work stops where the balance would go under it — what the next JOIN and two wake-ups need,
+/// MEASURED (12-11, the same series): the heaviest minute of each run on each node (its joins and the kick: A 3.6 / 2.6 /
+/// 4.5 / 2.6 / 4.0 s, C 2.3 / 2.5 / 2.7 / 2.9 / 3.2 s — 4.52 s at most) + two idle wake-ups at their p95 (138 ms each).
+/// A wake-up is refused only at ≤ 0; a re-key held past `rekey_round::HELD_MAX_MS` goes at `FLOOR_KEEP_US` instead.
+pub const RESERVE_US: i64 = 4_800_000;
+/// THE FLOOR a re-key part goes at once held `rekey_round::HELD_MAX_MS` (FOUNDATION §3 "A FILES RE-KEY FINISHES IN TIME"):
+/// what freenet needs to START the next two wake-ups and run them (it starts one while the bucket is above 0) — two idle
+/// wake-ups at their measured p95, 138 ms each — PLUS what this ledger is measured to MISS of a part, by freenet's own
+/// word (12-11, live k90 r5 on this build's first cut, fz): a part let out at the floor then (0.3 s) at a ledger of
+/// 6.08 s left the ledger at 2.77 s, and freenet refused this delegate's very next wake-up ~50 s later (its 15 s retries
+/// from 02:23:53, "Skipping a wake-up" 02:24:38; 4 skipped in all, B and C placed late) — its bucket at or under 0 where
+/// the ledger said ≥ 2.77 s: 2.8 s missed.
+pub const FLOOR_KEEP_US: i64 = 3_100_000;
 /// Deferrable work (a burn of old pieces) only while the balance stays above this.
 pub const HIGH_US: i64 = 6_000_000;
 /// The node's inline work for a PUT or an UPDATE a run sends (its upsert: ~15 ms, +0.5 ms a KB put — 20 pieces of 16 KB
@@ -69,10 +82,15 @@ pub fn run_us(kind: &str) -> i64 {
     }
 }
 /// PREDICTED, what sending `x` will cost (pacing's price): the node's inline work for it and the run its answer wakes.
-pub const GET_US: i64 = 55_000;
-pub const SUBSCRIBE_US: i64 = 25_000;
-pub const PUT_US: i64 = 60_000;
-pub const UPDATE_US: i64 = 60_000;
+/// CALIBRATED 12-11 (the series above): each answer run measured whole + an instance + its chain's gap (the upserts of
+/// what the run before it sent) — got mean 50 ms (p50 35, p95 125, n 130), put 38 (26 / 98, n 128), updated 30 (24 / 65),
+/// subscribed 23 (21 / 33) — priced at its MEAN × 1.44, the p95/mean of a part's charge (21 reads + 21 pieces of 16 KB
+/// drawn from those runs 20000 times: mean 1848 ms, p95 2662): a part 21 × (72 + 54) = 2.65 s, its measured p95. (Before:
+/// 55 + 73 a read and its piece — the same sum, split the other way.)
+pub const GET_US: i64 = 72_000;
+pub const SUBSCRIBE_US: i64 = 33_000;
+pub const PUT_US: i64 = 41_000;
+pub const UPDATE_US: i64 = 43_000;
 pub fn cost(x: &Io) -> i64 {
     match x {
         Io::Get { subscribe, .. } => GET_US + if *subscribe { SUBSCRIBE_US } else { 0 },
@@ -137,6 +155,13 @@ fn current<H: Host>(h: &H) -> Ledger {
 pub fn balance<H: Host>(h: &H) -> i64 {
     current(h).bal
 }
+/// (Tests: the ledger set to `bal` µs now.)
+#[cfg(test)]
+pub fn set_balance_for_tests<H: Host>(h: &mut H, bal: i64) {
+    let mut l = current(h);
+    l.bal = bal;
+    h.set_secret(LEDGER, &bincode::serialize(&l).expect("a ledger encodes"));
+}
 /// `us` charged now.
 pub fn charge<H: Host>(h: &mut H, us: i64) {
     if us <= 0 {
@@ -170,11 +195,21 @@ pub fn ran<H: Host>(h: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
     };
     if h.run_writes() <= idle && out.is_empty() {
         CARRIED.with(|c| c.set(c.get() + us));
+        #[cfg(feature = "spend")]
+        crate::spend::model(h, us, true);
         return out;
     }
     let carried = CARRIED.with(|c| c.replace(0));
     charge(h, us + carried + FLUSH_US);
+    #[cfg(feature = "spend")]
+    crate::spend::model(h, us + carried + FLUSH_US, false);
     out
+}
+/// Whether a re-key part held past its bound (`rekey_round::at_floor`) goes now at the FLOOR: the balance after it at
+/// `FLOOR_KEEP_US` — and the reserve would NOT take it by the next wake-up (a minute's refill as the ledger counts it):
+/// a part the reserve takes a minute later waits that minute, the reserve kept.
+pub fn admits_floor(bal: i64, us: i64) -> bool {
+    bal - us >= FLOOR_KEEP_US && bal + 60 * (REFILL_US_PER_S - UNASKED_US_PER_S) - us < RESERVE_US
 }
 /// Whether work of `us` is admitted now: the balance after it at `RESERVE_US` (`deferrable`: above `HIGH_US`).
 pub fn admits(bal: i64, us: i64, deferrable: bool) -> bool {

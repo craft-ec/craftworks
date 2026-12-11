@@ -368,6 +368,13 @@ fn again_after(misses: u32) -> u64 {
     (1u64 << misses.saturating_sub(1).min(3)).min(AGAIN_MAX)
 }
 
+/// Whether a read of content-addressed `id` would be answered NOT THERE here now (its last answer so, its backoff not
+/// due): asked now, it never reaches the network.
+pub fn not_there_yet<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    let w = identity::upkeep_wakeups(h);
+    entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { at } if w < at + again_after(e.misses)))
+}
+
 /// The held state of `id`, if the door holds it.
 pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
     entry(h, id).filter(|e| e.s == S::Held).and_then(|_| h.get_secret(&key(H, id)))

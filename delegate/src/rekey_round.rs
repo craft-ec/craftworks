@@ -164,6 +164,11 @@ fn set_taken<H: Host>(h: &mut H, space: &[u8; 32], id: &str, key: [u8; 32]) {
 pub(crate) fn taken_for_tests<H: Host>(h: &H, space: &[u8; 32]) -> Vec<(String, [u8; 32])> {
     taken(h, space)
 }
+/// (Tests: what the round's reads out still owe the duty budget, µs — none with no round.)
+#[cfg(test)]
+pub(crate) fn owed_for_tests<H: Host>(h: &H) -> i64 {
+    load(h).map_or(0, |r| r.owed)
+}
 
 /// A row to take: its id, key and root.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -228,6 +233,13 @@ struct Round {
     /// What the piece reads out still OWE the duty budget (µs): the pieces they become, charged only as they go.
     #[serde(default)]
     owed: i64,
+    /// When the file in hand was first held for the budget (the node's time, ms; 0: not held) — past `HELD_MAX_MS` its
+    /// parts go at the floor (`at_floor`); a takeover starts aged.
+    #[serde(default)]
+    held_ms: u64,
+    /// The rows due here that are OTHER members' shares taken over (`share`).
+    #[serde(default)]
+    over: Vec<String>,
 }
 
 fn load<H: Host>(h: &H) -> Option<Round> {
@@ -280,8 +292,14 @@ fn paced<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
     }
     // (The pieces going now pay what their reads owed.)
     let putting: i64 = io.iter().filter(|x| matches!(x, Io::Put { code: crate::upkeep::Code::Piece, .. })).map(crate::duty::cost).sum();
-    let owed = (r.owed - putting).max(0);
     let (gets, rest): (Vec<Io>, Vec<Io>) = io.into_iter().partition(|x| matches!(x, Io::Get { subscribe, .. } if !subscribe));
+    // (A NEW BATCH of piece reads comes only once every read of the batch before is answered — a part's reads ask the
+    // next part after its pieces are put, or ask its missing ones again once all came back (`FileRead::got_`). So what
+    // the batch before still owes is VOID here: the pieces it became were paid as they went, and a read that came back
+    // none never becomes one. Kept, it was priced again with every ask again — live k90 on 8d4486a, fz w23→w24: 21
+    // reads let out, answered none, asked again and HELD at "balance 4441 ms after what is owed" — 6474 ms less the
+    // 2033 ms the none-answered reads still owed, under 3188 + 3000; and held so at every later ask again.)
+    let owed = if gets.is_empty() { (r.owed - putting).max(0) } else { 0 };
     #[cfg(test)]
     if crate::door::NO_PACE.with(|f| f.get()) {
         return rest.into_iter().chain(gets).collect();
@@ -296,19 +314,60 @@ fn paced<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
     let (reads, pieces) = part_cost(&r, gets.len());
     let bal = crate::duty::balance(h) - owed;
     r.owed = owed;
+    // (AN ASK AGAIN OF READS ANSWERED NONE waits for the door's backoff: asked in the same chain, the door answers each
+    // NOT THERE from its own record (`door::issue`, not due yet) and the part's every round comes back none at once —
+    // "0 of 16 pieces found after 3 rounds", the file not re-keyed. Held to a later wake-up, it reaches the network.)
+    if r.held.is_empty() && gets.iter().any(|x| matches!(x, Io::Get { id, .. } if crate::door::not_there_yet(h, id))) {
+        r.held.extend(gets);
+        identity::upkeep_trace(h, &[format!("{}: piece reads asked again — {} held to a later wake-up (answered none; the door's not-there not due yet)", r.name, r.held.len())]);
+        keep(h, Some(&r));
+        return rest;
+    }
     // (A FREE run's piece reads are admitted as any run's: by the budget as this node accounts it. Sent out of a page's
     // chain they shared freenet's four network operations a park with the page's own and came back "none" — live k90 on
     // 388b38f, fz: 21 let out by a page request, "0 of 13 pieces found after 3 rounds", the file not re-keyed. With a page
     // open the door hands them to the page, as before; the legs their answers wake are free.)
-    if r.held.is_empty() && crate::duty::admits(bal, reads + pieces, false) {
+    if r.held.is_empty() && (crate::duty::admits(bal, reads + pieces, false) || at_floor(h, &r) && crate::duty::admits_floor(bal, reads + pieces)) {
         r.owed += pieces;
         keep(h, Some(&r));
         return rest.into_iter().chain(gets).collect();
     }
     r.held.extend(gets);
+    if r.held_ms == 0 {
+        r.held_ms = identity::upkeep_now_ms(h).max(1);
+        if let Step::Recoding { due, .. } = &r.step {
+            held_since_set(h, &r.space, &due.id, r.held_ms, false);
+        }
+    }
     identity::upkeep_trace(h, &[format!("{}: piece reads paced — {} held for the duty budget (balance {} ms after what is owed, these ~{} ms, reserve {} ms)", r.name, r.held.len(), bal / 1000, (reads + pieces) / 1000, crate::duty::RESERVE_US / 1000)]);
     keep(h, Some(&r));
     rest
+}
+/// A RE-KEY's PART HELD FOR THE BUDGET IS HELD AT MOST THIS LONG (FOUNDATION §3 "A FILES RE-KEY FINISHES IN TIME"): past
+/// it, its reads go once the balance after them stays at `duty::FLOOR_KEEP_US` — what freenet needs to start the next
+/// wake-ups — not at the reserve. A removal's re-key is the space's security; the reserve is a margin for what may come.
+/// Live k90 ×5 back to back on 8d4486a, r3–r5: A's share held at 4.9 s and C's takeover at 3.5 s against 3.2 s + the
+/// 3 s reserve, never let out in the window — no node re-keyed; freenet skipped none of their wake-ups (its bucket, as
+/// the spend build's shadow kept it, never under 4.3 s). THE OTHER MEMBER FIRST: its node takes the share over
+/// `TAKEOVER_MS` after it sees it due — aged, at the floor, on ITS budget (live, this build's first cut: A's own share at
+/// the floor after 120 s in 3 runs in a row, and freenet then refused A 4 wake-ups — a part costs freenet more than the
+/// ledger sees, `duty::FLOOR_KEEP_US`); its owner goes at the floor after two wake-ups, the space read again first
+/// (`woke`) so a share another node re-keyed meanwhile is read back, never re-keyed twice. (Three wake-ups, live: the
+/// removal lands ~120 s after k90's kick, so the owner's re-key landed at 302–303 s — the 300 s gone.)
+pub const HELD_MAX_MS: u64 = 120_000;
+/// Whether the file in hand goes at the floor now: held `HELD_MAX_MS` since its first hold — or another member's share
+/// taken over here (its owner had its time already: `next_due` starts it aged).
+fn at_floor<H: Host>(h: &H, r: &Round) -> bool {
+    #[cfg(test)]
+    if NO_FLOOR.with(|f| f.get()) {
+        return false;
+    }
+    r.held_ms > 0 && identity::upkeep_now_ms(h).saturating_sub(r.held_ms) >= HELD_MAX_MS
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (8d4486a's hold): a held part goes only at the reserve, however long held.
+    pub(crate) static NO_FLOOR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// What `n` piece reads of the round's step will cost the duty budget: `(the reads, what follows from them)` —
 /// re-keyed, each a piece put under the new key (its size the file's chunk), and a part's reads (more than one) the
@@ -335,13 +394,21 @@ pub fn let_held_now<H: Host>(h: &mut H) -> Vec<Io> {
 }
 /// The held reads let out, when the budget takes them now (a wake-up) or a page's request carries them. What goes out.
 fn let_held<H: Host>(h: &mut H, mut r: Round) -> Vec<Io> {
+    // (An ask again waits while the door would still answer it not there — `paced`.)
+    if r.held.iter().any(|x| matches!(x, Io::Get { id, .. } if crate::door::not_there_yet(h, id))) {
+        return Vec::new();
+    }
     let (reads, pieces) = part_cost(&r, r.held.len());
-    if !crate::duty::admits(crate::duty::balance(h) - r.owed, reads + pieces, false) {
+    let bal = crate::duty::balance(h) - r.owed;
+    // (Held past `HELD_MAX_MS`, or a takeover: at the floor, not the reserve.)
+    let ok = crate::duty::admits(bal, reads + pieces, false) || at_floor(h, &r) && crate::duty::admits_floor(bal, reads + pieces);
+    if !ok {
         return Vec::new();
     }
     let io = std::mem::take(&mut r.held);
     r.owed += pieces;
-    identity::upkeep_trace(h, &[format!("{}: piece reads let out — {} (the budget refilled)", r.name, io.len())]);
+    let why = if crate::duty::admits(bal, reads + pieces, false) { "the budget refilled".to_string() } else { format!("held {} s: at the floor, balance {} ms", identity::upkeep_now_ms(h).saturating_sub(r.held_ms) / 1000, bal / 1000) };
+    identity::upkeep_trace(h, &[format!("{}: piece reads let out — {} ({why})", r.name, io.len())]);
     keep(h, Some(&r));
     io
 }
@@ -398,7 +465,7 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, space: [u8;
     // Its WRITERS: each member's devices (a page writes a space under its member key, one per device).
     let dids: Vec<[u8; 32]> = roster.iter().filter_map(|d| craftworks_account::did_bytes(d)).collect();
     let (reading, io) = crate::upkeep::members_read(h, &member, &c.codes(), space, epochs, &dids, &["files", "acts", "pub-acts"]);
-    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), owed: 0 };
+    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), owed: 0, held_ms: 0, over: Vec::new() };
     keep(h, Some(&r));
     io
 }
@@ -419,17 +486,30 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     if let Some(mut r) = load(h) {
         // (A PART HELD FOR THE BUDGET — `paced` — WAITS, NOT STUCK: let out once the budget takes it (it refills 10 ms a
         // second — a bound), its answers moving the round on; till then its time is the budget's. R3: it leaves by them.)
-        if !r.held.is_empty() {
+        // (Its OWN share come to the floor: the space READ AGAIN first, once — another member's node may have taken it
+        // over meanwhile, its row re-keyed: then it is read back here, never re-keyed twice; still due, the round
+        // begun again starts the file at the floor, `next_due`.)
+        let rescan = match &r.step {
+            Step::Recoding { due, .. } if !r.held.is_empty() && !r.over.contains(&due.id) && at_floor(h, &r) => held_since(h, &r.space, &due.id).is_some_and(|x| !x.1).then(|| due.id.clone()),
+            _ => None,
+        };
+        if let Some(id) = rescan {
+            held_since_set(h, &r.space, &id, r.held_ms, true);
+            identity::upkeep_trace(h, &[format!("{}: {}…: held {} s — the space read again before it goes at the floor", r.name, &id[..id.len().min(8)], identity::upkeep_now_ms(h).saturating_sub(r.held_ms) / 1000)]);
+            keep(h, None);
+            mark(h, vec![(r.member, r.space)]);
+        } else if !r.held.is_empty() {
             r.moved = identity::upkeep_wakeups(h);
             r.moved_ms = identity::upkeep_now_ms(h);
             keep(h, Some(&r));
             return let_held(h, r);
+        } else {
+            if !crate::upkeep::stuck(h, r.moved, r.moved_ms) {
+                return Vec::new();
+            }
+            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::STALLED, &format!("{}: its files' re-key round did not finish: dropped", r.name));
+            keep(h, None);
         }
-        if !crate::upkeep::stuck(h, r.moved, r.moved_ms) {
-            return Vec::new();
-        }
-        crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::STALLED, &format!("{}: its files' re-key round did not finish: dropped", r.name));
-        keep(h, None);
     }
     // (A share whose owner has had its time: its space read again — `share`.)
     rechecks_due(h);
@@ -678,6 +758,12 @@ fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
     let p = rekey::plan(&r.reading, &g, &r.roster, &r.me, now_ms);
     let st = rekey::salt(&r.reading.rows("files"));
     if let (Some(removals), Some(was)) = (p.rotate, st.clone()) {
+        // (The removal SEEN here now: its rows due from now, whoever writes the new salt — `share`.)
+        let mut rs = rot_seen(h);
+        if !rs.iter().any(|(s, _)| *s == r.space) {
+            rs.push((r.space, now_ms));
+            h.set_secret(ROT_SEEN, &bincode::serialize(&rs).expect("ids encode"));
+        }
         // (THE KEY TREE CLEAN FIRST — the page's gate too: the new salt sealed with the generation written with only once
         // the tree found clean at THAT mark placed no account off the list now; else the keys round goes first — 10-28
         // review: the salt was sealed with a generation the one removed held.)
@@ -709,7 +795,10 @@ fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
     }
     r.salt = st.map(|s| (s.s, s.n));
     // THIS NODE's SHARE now, another's once its owner has not done it (`share`, FOUNDATION "A FILES RE-KEY IS SHARED").
-    let queue: Vec<Task> = share(h, &r, &p.due, now_ms).iter().map(Task::of).collect();
+    let mine = share(h, &r, &p.due, now_ms);
+    held_since_keep(h, &r.space, &mine.iter().map(|d| d.row.id.clone()).collect::<Vec<_>>());
+    r.over = mine.iter().filter(|d| d.turn > 0).map(|d| d.row.id.clone()).collect();
+    let queue: Vec<Task> = mine.iter().map(Task::of).collect();
     // What it found, SAID — always (a round that does nothing is otherwise silent): what it read, what is due.
     {
         let name = r.name.clone();
@@ -747,9 +836,41 @@ fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
 /// same way (`rules::rekey::Due::turn`); a member's NODE re-keys its own share (turn 0) at once and the k-th's once that
 /// row has been due here `k × TAKEOVER_MS` — its owner away or throttled, the evidence the row still due — so a
 /// removal's re-key costs each node its share, not the whole, and no node is the one it waits on. A row's first time
-/// seen due here is kept (`DUE_SEEN`); the space read again when the next takes over (`RECHECK`, `woke`).
-pub const TAKEOVER_MS: u64 = 90_000;
+/// seen due here is kept (`DUE_SEEN`) — no later than when this node first saw the REMOVAL that made it due
+/// (`ROT_SEEN`: its own new salt refused because another node wrote it first, live k90 r3 on this build's second cut,
+/// fx w22, the rows first seen due a wake-up later, at w23 — 211 s after the kick, too late to take over in the 300 s);
+/// the space read again when the next takes over (`RECHECK`, `woke`). One wake-up: k90's removal lands ~120 s after the
+/// kick, the takeover by ~240 s (90 s put it at 300 s).
+pub const TAKEOVER_MS: u64 = 60_000;
+/// When this node first saw a space's REMOVAL (its rows due from then): (space, the node's ms) — let go with its rows.
+const ROT_SEEN: &[u8] = b"identity_upkeep/rekey/rot-seen";
+fn rot_seen<H: Host>(h: &H) -> Vec<([u8; 32], u64)> {
+    h.get_secret(ROT_SEEN).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
 const DUE_SEEN: &[u8] = b"identity_upkeep/rekey/due-seen";
+/// THIS NODE's OWN SHARE first held for the budget: (space, row, when — the node's ms, whether the space was read again
+/// at the floor) — kept across the round begun again (`woke`), let go when the row is written or no longer due.
+const HELD_SINCE: &[u8] = b"identity_upkeep/rekey/held-since";
+type HeldSince = Vec<([u8; 32], String, u64, bool)>;
+fn held_since<H: Host>(h: &H, space: &[u8; 32], id: &str) -> Option<(u64, bool)> {
+    let v: HeldSince = h.get_secret(HELD_SINCE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    v.into_iter().find(|(s, i, _, _)| s == space && i == id).map(|(_, _, ms, again)| (ms, again))
+}
+fn held_since_set<H: Host>(h: &mut H, space: &[u8; 32], id: &str, ms: u64, again: bool) {
+    let mut v: HeldSince = h.get_secret(HELD_SINCE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    v.retain(|(s, i, _, _)| !(s == space && i == id));
+    v.push((*space, id.to_string(), ms, again));
+    h.set_secret(HELD_SINCE, &bincode::serialize(&v).expect("rows encode"));
+}
+/// A space's rows let go of `HELD_SINCE` but those still `due`.
+fn held_since_keep<H: Host>(h: &mut H, space: &[u8; 32], due: &[String]) {
+    let Some(v) = h.get_secret(HELD_SINCE).and_then(|b| bincode::deserialize::<HeldSince>(&b).ok()) else { return };
+    let n = v.len();
+    let v: HeldSince = v.into_iter().filter(|(s, i, _, _)| s != space || due.contains(i)).collect();
+    if v.len() != n {
+        h.set_secret(HELD_SINCE, &bincode::serialize(&v).expect("rows encode"));
+    }
+}
 const RECHECK: &[u8] = b"identity_upkeep/rekey/recheck";
 #[cfg(test)]
 thread_local! {
@@ -763,6 +884,13 @@ fn share<H: Host>(h: &mut H, r: &Round, due: &[rekey::Due], now_ms: u64) -> Vec<
     }
     let mut seen: Vec<([u8; 32], String, u64)> = h.get_secret(DUE_SEEN).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     let n = seen.clone();
+    // (The removal first seen here: no row of it is due here later than that. None due: let go.)
+    let mut rs = rot_seen(h);
+    let removal_seen = rs.iter().find(|(s, _)| *s == r.space).map(|x| x.1);
+    if due.is_empty() && removal_seen.is_some() {
+        rs.retain(|(s, _)| *s != r.space);
+        h.set_secret(ROT_SEEN, &bincode::serialize(&rs).expect("ids encode"));
+    }
     // (Rows of this space no longer due: forgotten.)
     seen.retain(|(s, id, _)| *s != r.space || due.iter().any(|d| d.row.id == *id));
     let (mut mine, mut next): (Vec<rekey::Due>, Option<u64>) = (Vec::new(), None);
@@ -774,8 +902,9 @@ fn share<H: Host>(h: &mut H, r: &Round, due: &[rekey::Due], now_ms: u64) -> Vec<
         let first = match seen.iter().find(|(s, id, _)| *s == r.space && *id == d.row.id) {
             Some(x) => x.2,
             None => {
-                seen.push((r.space, d.row.id.clone(), now_ms));
-                now_ms
+                let first = removal_seen.map_or(now_ms, |t| t.min(now_ms));
+                seen.push((r.space, d.row.id.clone(), first));
+                first
             }
         };
         let at = first + d.turn as u64 * TAKEOVER_MS;
@@ -821,6 +950,9 @@ fn next_take<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
     let (read, io) = FileRead::start(TAKE_SLOT, &c.piece, take.key, take.root);
     let (mut out, mut queued) = (0, Vec::new());
     let io = let_out(h, &mut out, &mut queued, io);
+    // (A READ BACK completes another node's re-key — its pieces servable here, where that node's pages read them: aged,
+    // it goes at the floor.)
+    r.held_ms = identity::upkeep_now_ms(h).saturating_sub(HELD_MAX_MS).max(1);
     r.step = Step::Taking { read, take, out, queued };
     keep(h, Some(&r));
     io
@@ -850,6 +982,9 @@ fn next_due<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
                     crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_LEFT, &format!("{}: {}…: its new pieces would stay on this node", r.name, due.short()));
                     continue;
                 }
+                // (A FILE's hold begins with it; another member's share taken over starts AGED — its owner had its time,
+                // so its parts go at the floor at once, `at_floor`.)
+                r.held_ms = if r.over.contains(&due.id) { now_ms.saturating_sub(HELD_MAX_MS).max(1) } else { held_since(h, &r.space, &due.id).map_or(0, |x| x.0) };
                 r.step = Step::Recoding { rec, due };
                 keep(h, Some(&r));
                 return io;
