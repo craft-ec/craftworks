@@ -67,7 +67,13 @@ if [ -n "$BIRTH" ]; then
   if grep -q "^[0-9:]* m6 LOST on MID" "$OUT/mid.log"; then
     MID_LOST=1; echo "mid phase: $(grep -m1 "m6 LOST on MID" "$OUT/mid.log" | cut -c1-300)"
   else
-    grep -q "^[0-9:]* m5d MID BUILD, B reads the DM: a direct message on the old build (readable" "$OUT/mid.log" || { echo "GATE: B did not read the DM on the MID build"; exit 1; }
+    # B's DM HELD BUT UNREAD ON MID (m7 — 12-12, gate107-3: v465's silent stop on a writer's catalog, 5ccbf79 in the
+    # candidate): said here, the new phase must read it (8u READ on NEW) — else the gate fails there.
+    if grep -q "^[0-9:]* m7 UNREAD on MID" "$OUT/mid.log"; then
+      MID_UNREAD=1; echo "mid phase: $(grep -m1 "m7 UNREAD on MID" "$OUT/mid.log" | cut -c1-300)"
+    else
+      grep -q "^[0-9:]* m5d MID BUILD, B reads the DM: a direct message on the old build (readable" "$OUT/mid.log" || { echo "GATE: B did not read the DM on the MID build"; exit 1; }
+    fi
     grep -q '"aBefore":"written on the old build","bBefore":"written on the old build"' "$OUT/mid.log" || { echo "GATE: a read failed on the MID build"; exit 1; }
   fi
   echo "after the mid phase: $(fails | tr '\n' ' ')"
@@ -85,6 +91,7 @@ echo "after the new phase: $(fails | tr '\n' ' ')"
 grep -q "FAILED" "$OUT/new.log" && exit 1
 # What MID lost, back on NEW (the new phase fails by name otherwise — this its line, said).
 [ -z "${MID_LOST:-}" ] || { grep -E "^[0-9:]+ 4r " "$OUT/new.log" | cut -c1-300; grep -q "^[0-9:]* 4r .* RESTORED" "$OUT/new.log" || { echo "GATE: a space lost on MID was not restored"; exit 1; }; }
+[ -z "${MID_UNREAD:-}" ] || { grep -E "^[0-9:]+ 8u " "$OUT/new.log" | cut -c1-300; grep -q "^[0-9:]* 8u B's DM unread on MID READ on NEW" "$OUT/new.log" || { echo "GATE: the DM unread on MID was not read on NEW"; exit 1; }; }
 # A NEW identity build: each login must retire the old one (the same build: nothing to retire).
 if ! cmp -s "$OLD/packages/build/identity.wasm" "$NEW/packages/build/identity.wasm"; then
   [ "$(grep -c 'RETIRED: yes' "$OUT/new.log")" -ge 2 ] || { echo "GATE: an account did not retire the old build"; exit 1; }

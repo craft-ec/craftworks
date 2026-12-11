@@ -299,11 +299,21 @@ try {
       say("m6 LOST on MID (the new phase must restore):", JSON.stringify(lost));
       writeState(STATE, RUN, { ...st, midLost: lost });
     }
+    // B's DM HELD BUT UNREAD ON MID (12-12, gate107-3 on 510d376): B's v465 page held the DM, its `up` table "present",
+    // A's feed never gathered — v465's `gatherOne` stops silently on a writer's catalog not there / not listing / sealed
+    // here and never gathers it again (5ccbf79, in the candidate: every outcome said, a sealed catalog gathered again
+    // when its keys arrive). The MID build's defect, recorded and said (m7) — the NEW phase must read the DM (8d, 300 s),
+    // else the gate fails there. Only that shape: the space on B's list, the row MISSING from a present table.
+    const unread = !lost.b && !lost.a?.includes(st.dm) && !dmRead.startsWith(DM_WANT + " (readable") && /last read: MISSING \(\{"s":"present"/.test(dmRead) ? [st.dm] : null;
+    if (unread) {
+      say("m7 UNREAD on MID (the new phase must read it):", JSON.stringify({ b: unread }), dmRead);
+      writeState(STATE, RUN, { ...readState(STATE, RUN), midUnread: { b: unread } });
+    }
     // (B's read of the DM on MID excused too when its OWNER, A, lost it there — 12-09, the owner's gate-1: A's v465 page
     // forgot the DM after a reload and B no longer read A's message on MID; the new phase must read it again, 8d.)
-    const bad = [!lost.a && spaces.a !== true && `A's space: ${spaces.a}`, !lost.b && spaces.b !== true && `B's space: ${spaces.b}`, !lost.a && mid.aBefore !== "written on the old build" && `A's row: ${mid.aBefore}`, !lost.b && mid.bBefore !== "written on the old build" && `B's row: ${mid.bBefore}`, !lost.b && !lost.a?.includes(st.dm) && !dmRead.startsWith(DM_WANT + " (readable") && `B's DM: ${dmRead}`].filter(Boolean);
+    const bad = [!lost.a && spaces.a !== true && `A's space: ${spaces.a}`, !lost.b && spaces.b !== true && `B's space: ${spaces.b}`, !lost.a && mid.aBefore !== "written on the old build" && `A's row: ${mid.aBefore}`, !lost.b && mid.bBefore !== "written on the old build" && `B's row: ${mid.bBefore}`, !unread && !lost.b && !lost.a?.includes(st.dm) && !dmRead.startsWith(DM_WANT + " (readable") && `B's DM: ${dmRead}`].filter(Boolean);
     if (bad.length) throw new Error(`MID build: an old-phase read failed — ${bad.join("; ")}`);
-    K3.mid = Object.keys(lost).length ? `LOST on MID: ${JSON.stringify(lost)}` : "every old-phase read on MID";
+    K3.mid = Object.keys(lost).length || unread ? `${Object.keys(lost).length ? `LOST on MID: ${JSON.stringify(lost)}` : ""}${unread ? ` UNREAD on MID: B's DM` : ""}`.trim() : "every old-phase read on MID";
   } else {
     const st = readState(STATE, RUN);
     Object.assign(PIN, st.pins);
@@ -336,7 +346,10 @@ try {
     // THE DM POLLED, as "before" and "after" are — never one read (11-27, gate 3 on 3a5501f: B's one read at the end came
     // 20 s before the history it had just asked for arrived): readable within the deadline, or the gate fails.
     // (`UP_CONTROL_DM_KEY`: the POSITIVE CONTROL — a row never written, read on the new build: the gate must FAIL.)
-    say("8d B reads the DM:", await readable(KB, st.dm, "up", process.env.UP_CONTROL_DM_KEY ?? DM_KEY, DM_WANT, t0, "the new phase's checks began"));
+    const dmNew = await readable(KB, st.dm, "up", process.env.UP_CONTROL_DM_KEY ?? DM_KEY, DM_WANT, t0, "the new phase's checks began");
+    say("8d B reads the DM:", dmNew);
+    // (The DM B held but could not read on MID (m7): read here, or the gate fails — said by name.)
+    if (st.midUnread?.b) say(`8u B's DM unread on MID ${dmNew.startsWith(DM_WANT + " (readable") ? "READ on NEW" : "STILL UNREAD on NEW"}`);
     K3.final = await check();
     K3.after = after;
     for (const [n, u] of [["A", KA], ["B", KB]]) {
