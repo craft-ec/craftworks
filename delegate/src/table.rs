@@ -66,6 +66,9 @@ struct Job {
     /// catalog). `None`: not remembered absent.
     #[serde(default)]
     listed_by: Option<[u8; 32]>,
+    /// Its rows this node could not open (`data::Open::unreadable`: sealed under a key not held — a fork's other branch).
+    #[serde(default)]
+    unread: usize,
 }
 
 /// A READ of some of a space's tables, in progress.
@@ -623,6 +626,7 @@ impl Reading {
             match o.opened() {
                 Ok(data::Step::Ready(rows)) => {
                     self.jobs[i].rows = Some(Some(rows));
+                    self.jobs[i].unread = o.unreadable();
                     return self.finished(c, i);
                 }
                 Ok(data::Step::Need(cids)) => {
@@ -736,7 +740,7 @@ impl Reading {
             return Vec::new();
         }
         let public = is_public(&self.space, table);
-        self.jobs.push(Job { owner, table: table.to_string(), label, public, purpose, state: None, blocks: Vec::new(), rows: None, listed_by });
+        self.jobs.push(Job { owner, table: table.to_string(), label, public, purpose, state: None, blocks: Vec::new(), rows: None, listed_by, unread: 0 });
         let i = self.jobs.len() - 1;
         let id = data::Open::new(_c.tail, &owner, &self.jobs[i].label).id_bytes();
         if listed_by.is_some_and(|l| self.absent.contains(&(id, l))) {
@@ -874,6 +878,12 @@ impl Reading {
         let t = table_name(&self.space, name);
         self.jobs.iter().filter(|j| j.table == t).all(|j| matches!(&j.rows, Some(Some(_))) || (j.rows.is_some() && j.state.is_none()))
     }
+    /// Whether `owner`'s feed of a table was read WHOLE here — opened with every row (none sealed under a key not held),
+    /// or not there.
+    pub fn own_whole(&self, owner: &[u8; 32], name: &str) -> bool {
+        let t = table_name(&self.space, name);
+        self.jobs.iter().filter(|j| j.owner == *owner && j.table == t).all(|j| (matches!(&j.rows, Some(Some(_))) && j.unread == 0) || (j.rows.is_some() && j.state.is_none()))
+    }
     /// Whether this read asks a table at all (`tables` it was begun with).
     pub fn asks(&self, name: &str) -> bool {
         let t = table_name(&self.space, name);
@@ -965,6 +975,23 @@ impl Reading {
         })
     }
 
+    /// `owner`'s TAILS of the tables ending `suffix` (`-files`): each one's contract id, params and the seq read — read
+    /// NOT THERE, at 0 (its first step is the next: `rekey_round::salt_takeover`).
+    pub fn steps_of(&self, tail_code: &[u8], owner: &[u8; 32], suffix: &str) -> Vec<([u8; 32], Vec<u8>, u64)> {
+        self.jobs
+            .iter()
+            .filter(|j| j.owner == *owner && j.table.ends_with(suffix))
+            .filter_map(|j| {
+                let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
+                o.public = j.public;
+                match j.state.as_ref() {
+                    Some(st) => o.absorb(st).then(|| (o.id_bytes(), o.params.clone(), o.seq())),
+                    None => Some((o.id_bytes(), o.params.clone(), 0)),
+                }
+            })
+            .collect()
+    }
+
     /// `owner`'s TAILS READ (its own feeds, a node's — `picture`): each one's contract id, params, and the seq of the state
     /// it was read at.
     pub fn own_steps(&self, tail_code: &[u8], owner: &[u8; 32]) -> Vec<([u8; 32], Vec<u8>, u64)> {
@@ -1029,6 +1056,7 @@ impl Reading {
                 blocks,
                 rows: None,
                 listed_by: None,
+                unread: 0,
                 });
                 self.jobs.len() - 1
             }
@@ -1038,6 +1066,7 @@ impl Reading {
             Ok(data::Step::Ready(rows)) => Some(rows),
             _ => None,
         });
+        self.jobs[i].unread = o.unreadable();
     }
 
     /// A writer's feed of a table that was asked and did NOT read (sealed with a key not held, broken).

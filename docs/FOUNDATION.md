@@ -1416,7 +1416,13 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    the node that took it over by the evidence its remover is away, never a successor by the act's age alone — from the
    secret of THE FIRST KEY CHANGE ON THE REMOVAL (the remover's own first, `Group::removal_generation`), not the
    generation each writer writes with (sim re-key seed 14: two nodes a few key changes apart, two salts; kick-open
-   seed 20: a successor by age alone, a second). Simulation I-a's salts — every salt
+   seed 20: a successor by age alone, a second). ITS REMOVER's NODE AWAY AFTER THE REMOVAL, BEFORE THE SALT (the
+   removal takeover covers only a member still placed): the removal's successor — the same one node — takes THE SALT
+   over by the same evidence (`rekey_round::salt_takeover`: every next step of the remover's files feeds and catalogs,
+   from their copies, asked `TAKEOVER_MISSES` times and not there over `TAKEOVER_WAKES` wake-ups, the act
+   `TAKEOVER_AGE_MS` old, and the remover's files feed read WHOLE here — a row sealed under a key not held may already
+   be the salt: kick-open seed 10's second), from the same first key change — a late remover writes the same salt, never a second (sim
+   `kick-remover-leaves`, `kick-remover-back`; control `NoSaltTakeover`: unsalted at rest). Simulation I-a's salts — every salt
    any device holds for one number the same secret, none past the removals, the removals' count at rest — over `kick`
    (pages closed) and `kick-open` (the two who stay open), each control caught (`NoRotate`, `EveryNodeSalts`:
    `one_salt_per_removal_with_two_nodes_pages_closed_and_open`); the build bans `files.rotate(`, `file_rotation(`, a

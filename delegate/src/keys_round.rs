@@ -640,7 +640,59 @@ fn name_salt<H: Host>(h: &mut H, r: &Round, pic: &crate::picture::SpacePicture, 
     let writes = latest_out.is_some_and(|d| {
         pic.remover_of(d).as_deref() == Some(me.as_str()) || taken(h, &r.member, &r.space).contains(d)
     });
-    set_salt_generation(h, &r.member, &r.space, if writes { g.removal_generation().map(|(n, _)| n) } else { None });
+    let generation = g.removal_generation().map(|(n, _)| n);
+    set_salt_generation(h, &r.member, &r.space, if writes { generation } else { None });
+    // (…AND THE SALT's OWN TAKEOVER, G2c 3e's open item: the remover's node made the removal and went away BEFORE its
+    // salt — the removal takeover covers only a member still placed, so no node wrote the salt and the space's files were
+    // never re-keyed. This node the removal's SUCCESSOR (`SpacePicture::successor_of`, the same one node as the removal
+    // takeover's), the member no longer placed, the first key change on the removal held here: its heir to the salt —
+    // `rekey_round` takes it over by the same evidence its remover is away (`salt_takeover`). The salt the same one
+    // either way: `next_salt` from the salt before and THIS generation — a late remover and its successor converge.)
+    let heir = latest_out.filter(|d| {
+        !writes
+            && generation.is_some()
+            && pic.remover_of(d).as_deref() != Some(me.as_str())
+            && pic.successor_of(d).as_deref() == Some(me.as_str())
+            && !pic.mine().iter().chain(&pic.superseded).any(|(x, id, _)| x == *d && g.members().contains(id))
+    });
+    let heir: Option<SaltHeir> = heir.map(|d| SaltHeir { out: d.clone(), remover: pic.remover_of(d).unwrap_or_default(), removed_at: pic.removed_at.get(d).copied().filter(|at| *at >= crate::picture::ACT_EPOCH_MS) });
+    set_salt_heir(h, &r.member, &r.space, heir.as_ref());
+}
+
+/// THIS NODE THE HEIR TO A REMOVAL's SALT (`name_salt`): the put-out account, its remover, the act's time (ms; none: it
+/// says none a page's clock gives — never taken over, as `takeover`'s age).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct SaltHeir {
+    pub out: String,
+    pub remover: String,
+    pub removed_at: Option<u64>,
+}
+const SALT_HEIR: &[u8] = b"identity_keys/salt-heir/";
+pub(crate) fn salt_heir<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Option<SaltHeir> {
+    h.get_secret(&take_key(SALT_HEIR, member, space)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
+fn set_salt_heir<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], heir: Option<&SaltHeir>) {
+    if salt_heir(h, member, space).as_ref() != heir {
+        h.set_secret(&take_key(SALT_HEIR, member, space), &heir.map(|x| bincode::serialize(x).expect("an heir encodes")).unwrap_or_default());
+        // (Named heir: the space's files round run — it judges the salt owed, and waits on the evidence from there. Its
+        // files round may not run again by itself: nothing it reads moves while the remover is away — sim
+        // kick-remover-leaves seed 27, C's files round last ran before the removal reached it.)
+        if heir.is_some() {
+            crate::rekey_round::salt_not_known(h, member, space);
+            crate::rekey_round::clean_now(h, member, space, true);
+        }
+    }
+}
+/// A REMOVAL's SALT TAKEN OVER here (`rekey_round::salt_takeover`, by the evidence): its put-out account added to the
+/// removals this node took over (`taken`) — `name_salt` names the salt's generation for it from now on, the keys round run
+/// again for it.
+pub(crate) fn take_salt<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], out: &str) {
+    let mut t = taken(h, member, space);
+    if !t.iter().any(|d| d == out) {
+        t.push(out.to_string());
+        h.set_secret(&take_key(TAKEN, member, space), &bincode::serialize(&t).expect("a list encodes"));
+        crate::upkeep::mark(h, vec![(*member, *space)]);
+    }
 }
 
 /// THE DEPARTED ROWS (moderation.js `departed`, the page's one shape — `table`'s reader caps by it): for each device of

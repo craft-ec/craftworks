@@ -236,7 +236,26 @@ try {
     await until("B's card has its inbox, as A reads it", async () => / inbox yes/.test(await cardSays(KA, bDid)) || null, CROSS_DEVICE_MS, 10000)
       .catch(async e => { throw new Error(`${e.message} — B's own card: ${await cardSays(KB, bDid)}; A's copy: ${await cardSays(KA, bDid)}`); });
     say("0d A's copy of B's card:", await cardSays(KA, bDid));
-    const sid = await KA.ev(async () => (await (await app.require("space")).create("server", "Upgrade space")).id);
+    // THE SPACE MADE — RETRIED AS ITS PAGE TELLS THE PERSON (gate-1 of 12-12 on release105: "spaces: not saved — this
+    // space's keys are being brought in step …; try again in a moment"). BIRTH's node (release105, account_round.rs:342
+    // → :44) cleared the account's writing mark from a read of the account's channel with NO operations yet (whole: 0
+    // waiting) — the page had marked it 6 s before and does not mark the same generation again — so the account-sealed
+    // `spaces` write found no generation (storage.js:818). Fixed since 11-28 in the node this gate upgrades to
+    // (`decide::keep_generations`: an empty or short read LEAVES the mark); BIRTH's own build is what it is. Only that
+    // refusal is retried, every 15 s within CROSS_DEVICE_MS — what a person does; any other error, or still refused at
+    // the deadline, fails the phase as before. Nothing after it checks less.
+    const createdBy = Date.now() + CROSS_DEVICE_MS;
+    let sid = null;
+    for (let n = 1; !sid; n++) {
+      try {
+        sid = await KA.ev(async () => (await (await app.require("space")).create("server", "Upgrade space")).id);
+        if (n > 1) say(`0e A's space made on try ${n}, ${Math.round((Date.now() - (createdBy - CROSS_DEVICE_MS)) / 1000)} s after the first`);
+      } catch (e) {
+        if (!/try again in a moment/.test(e.message) || Date.now() > createdBy) throw e;
+        say(`0e A's space save refused on the birth build (try ${n}) — retried in 15 s, as its page says: ${String(e.message).split("\n")[0].slice(0, 200)}`);
+        await wait(15000);
+      }
+    }
     await KA.ev(async ([id, d]) => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("conversation")).invite(s, d); }, [sid, bDid]);
     await until("A reconciles B in", async () => { const r = await reconcile(KA, sid); return r?.added?.length || (r?.placed !== false && (await KA.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("members")).group(s).members().length; }, sid)) >= 2); }, CROSS_DEVICE_MS, 20000);
     await until("B in the space", async () => (await acceptRun(KB), await KB.ev(async id => !!(await (await app.require("space")).mine()).find(x => x.id === id), sid)), CROSS_DEVICE_MS);

@@ -237,6 +237,8 @@ pub struct Open {
     /// Tail rows the last read found under an OLDER key than `writes` (or plaintext): by row, the stored keys it is
     /// under and its value. Sealed over by `migrate`; a write of the same row deletes them in its own step.
     stale: BTreeMap<Vec<u8>, (Vec<Vec<u8>>, Vec<u8>)>,
+    /// Tail rows the last read could not open here (sealed under a key not held: a group fork's other branch).
+    unreadable: usize,
     /// Sealed blocks fetched before their epoch's key was held: opened when it is.
     locked: BTreeMap<Cid, Vec<u8>>,
     /// The key this tail is under: its writer's.
@@ -330,6 +332,7 @@ impl Open {
             no_key: BTreeSet::new(),
             writes: None,
             stale: BTreeMap::new(),
+            unreadable: 0,
             locked: BTreeMap::new(),
             writer_key: *key,
             public: false,
@@ -1087,11 +1090,17 @@ impl Open {
         Ok(match self.collect()? {
             Step::Ready(r) => {
                 self.stale = r.stale;
+                self.unreadable = r.unreadable;
                 Step::Ready(r.rows)
             }
             Step::Need(x) => Step::Need(x),
             Step::Keys(k) => Step::Keys(k),
         })
+    }
+
+    /// Tail rows the last `opened` could not open here (sealed under a key not held).
+    pub fn unreadable(&self) -> usize {
+        self.unreadable
     }
 
     /// The rows, for the page. `Need` names the tree blocks to fetch first, `Keys` the epochs whose keys to get

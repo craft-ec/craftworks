@@ -216,6 +216,10 @@ struct World {
     /// PUSHES LOST FOR GOOD until freenet's heal (`Scenario::unfollowed`): `(node, contract)` — every change of that
     /// contract never pushed to that node, its GETs answered from its node's stale copy (a reader not following it).
     unfollowed: Vec<(usize, [u8; 32])>,
+    /// A node whose FILES' writes are SLOW to go out (`Scenario::leaves` — live k90: the remover's files round re-keyed
+    /// 109–403 s after the kick, its departures seconds after its removal): held back while the run's scheduler has other
+    /// work; at rest, sent as any write.
+    slow_files: Option<usize>,
 }
 
 /// The people: A (the space's owner), B, C, D.
@@ -338,7 +342,7 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         }
         nodes.push(Node { h, member, key, outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() });
     }
-    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new() };
+    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None };
     write_acts(&mut w);
     for i in std::iter::once(0).chain(writers.iter().copied()) {
         writer(&mut w, people, i);
@@ -590,7 +594,11 @@ fn act(w: &mut World, people: &People, rng: &mut Rng, faults: bool) {
         let n = pending[rng.below(pending.len())];
         let k = rng.below(w.nodes[n].outbox.len());
         let f = if faults { rng.below(100) } else { 0 };
-        if f >= 65 && f < 80 {
+        if w.slow_files == Some(n) && files_write(w, n, &w.nodes[n].outbox[k]) {
+            // SLOW: its files' writes to the back, every time (`World::slow_files`).
+            let io = w.nodes[n].outbox.remove(k);
+            w.nodes[n].outbox.push(io);
+        } else if f >= 65 && f < 80 {
             // DELAYED: to the back.
             let io = w.nodes[n].outbox.remove(k);
             w.nodes[n].outbox.push(io);
@@ -1043,6 +1051,24 @@ fn salts(w: &World) -> Vec<(usize, i64, String)> {
     }
     out
 }
+/// A WRITE of node `i`'s FILES feed (`Scenario::leaves`): its UPDATE, its first PUT, or its versioned copy (a Sealed put
+/// whose state is a step of that feed).
+fn files_write(w: &World, i: usize, io: &Io) -> bool {
+    let o = data::Open::new(TAIL, &w.nodes[i].member, &blinded("files"));
+    let id = o.id_bytes();
+    match io {
+        Io::Update { id: x, .. } => *x == id,
+        Io::Put { params, state, .. } => {
+            if crate::testnet::id(TAIL, params) == id {
+                return true;
+            }
+            let mut f = data::Open::new(TAIL, &w.nodes[i].member, &blinded("files"));
+            f.set_table_key(identity::space_table_key(&SPACE, &table::table_name(&SPACE, "files")));
+            f.absorb(state)
+        }
+        Io::Get { .. } => false,
+    }
+}
 /// I-a's SALTS (G2c 3e): ONE SALT PER REMOVAL — every salt held for a number `n` the same secret (whoever wrote it:
 /// `rules::rekey::next_salt` from the salt before and the generation written with), none numbered past the removals;
 /// `done` (at quiescence, a world with files): the salt numbered the removals' count.
@@ -1348,10 +1374,14 @@ struct Scenario {
     /// and its reads of them answered from its node's stale copy — a reader not following them (live k90 r1 on 5d54195:
     /// fx at the 240-subscription cap, A's removal of B in its key operations' seq 3 never reached C's node).
     unfollowed: Option<(usize, usize)>,
+    /// `(node, back)`: that node LEAVES once its removal is on the network — before its salt (G2c 3e's open item: the
+    /// remover away after the removal, before the salt); `back`: up again after the rest, its writes held meanwhile
+    /// landing late (a late remover — I-a's salts judged again).
+    leaves: Option<(usize, bool)>,
 }
 impl Scenario {
     fn of(name: &'static str, before: Vec<serde_json::Value>, before_writers: Vec<usize>, script: Vec<(usize, serde_json::Value)>, pages_open: [bool; 4], put_out: Vec<usize>) -> Scenario {
-        Scenario { name, before, before_writers, script, pages_open, put_out, shape: Shape::default(), down_run: Vec::new(), down_always: Vec::new(), lost: false, unfollowed: None }
+        Scenario { name, before, before_writers, script, pages_open, put_out, shape: Shape::default(), down_run: Vec::new(), down_always: Vec::new(), lost: false, unfollowed: None, leaves: None }
     }
 }
 
@@ -1400,6 +1430,12 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         // THE KICK, ITS REMOVAL NEVER PUSHED TO A READER NOT FOLLOWING IT (live k90 r1 on 5d54195): A's key operations
         // never pushed to C until freenet's heal, C's reads of them answered from its stale copy. C's whole list puts B
         // out; at the first rest C's tree must not place B (I-v).
+        // THE REMOVER LEAVES AFTER THE REMOVAL, BEFORE THE SALT (G2c 3e's open item): the owner's node removes B, its
+        // removal on the network, and goes away before its salt; its successor C takes the SALT over by the evidence
+        // (`rekey_round::salt_takeover`) — one salt, the files re-keyed. Back after the rest, the owner's node's writes
+        // held meanwhile land late: the same salt, never a second (`kick-remover-leaves` stays away for good).
+        Scenario { leaves: Some((0, false)), ..Scenario::of("kick-remover-leaves", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
+        Scenario { leaves: Some((0, true)), ..Scenario::of("kick-remover-back", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
         Scenario { unfollowed: Some((2, 0)), ..Scenario::of("kick-unfollowed", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
     ]
 }
@@ -1417,6 +1453,9 @@ fn scenarios(people: &People) -> Vec<Scenario> {
 thread_local! {
     /// (The seed being traced: its writes said as they land — `SIM_TRACE`.)
     static TRACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// (`Scenario::leaves`: the seeds whose remover left with its removal on the network and no salt for it yet — the
+    /// case exercised, counted.)
+    static LEFT_UNSALTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 const SEEDS: u64 = 200;
 const STEPS: usize = 120;
@@ -1461,6 +1500,7 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
         TRACING.with(|t| t.set(std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{}:{seed}", s.name))));
         w.nf = NetFaults { on: true, seed, ..NetFaults::default() };
+        w.slow_files = s.leaves.map(|(i, _)| i);
         w.unfollowed = s.unfollowed.map(|(reader, writer)| vec![(reader, keyops_of(&w, writer))]).unwrap_or_default();
         for step in 0..STEPS {
             count.steps = step;
@@ -1482,6 +1522,19 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
                 }
             }
             act(&mut w, people, &mut rng, true);
+            // (THE REMOVER LEAVES once its removal's round is done on the network — its key operations' step and copy, its
+            // departures — every write it still has to send its FILES' (a salt; slow, `World::slow_files`) —
+            // `Scenario::leaves`: those held while it is away (sent late if it comes back; never, if not). Left before its
+            // salt is on the network: counted.)
+            if let Some((i, _)) = s.leaves {
+                let other = departures_recorded(&w, people, &s.put_out).is_some() || w.nodes[i].outbox.iter().any(|io| !matches!(io, Io::Get { .. }) && !files_write(&w, i, io));
+                if !w.down.contains(&i) && !other && ops_in(&w.net.st, &w.nodes[i].member).iter().any(|o| groups::op_info(o).is_some_and(|x| x.1 == "remove")) {
+                    w.down.insert(i);
+                    if salts(&w).iter().all(|(_, n, _)| *n < removals.len() as i64) {
+                        LEFT_UNSALTED.with(|c| c.set(c.get() + 1));
+                    }
+                }
+            }
             check_step(&w, people, &mut count, &removals);
             count.checks += 1;
             let still: Vec<String> = roster(&w, people).into_iter().filter(|d| listed_before.contains(d)).collect();
@@ -1496,6 +1549,14 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         w.nf.on = false;
         w.nf.heartbeat = false;
         settle(&mut w, people, &mut count, &removals);
+        // (THE REMOVER AWAY — `Scenario::leaves`: the others run on while it is, past a takeover's age and wake-ups
+        // (`keys_round::TAKEOVER_AGE_MS`, `TAKEOVER_WAKES`) — a rest's quiet passes alone end before them.)
+        if s.leaves.is_some() {
+            let until = w.clock + 2 * crate::upkeep::keys_round::TAKEOVER_AGE_MS / 1000;
+            while w.clock < until {
+                settle(&mut w, people, &mut count, &removals);
+            }
+        }
         count.checks += 1;
         if let Some(v) = versions_held(&w, people) {
             count.violations.push(format!("rest before freenet's heal: I-v — {v}"));
@@ -1530,6 +1591,19 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         count.checks += 1;
         if let Some(v) = not_listed_said(&w, people, &roster(&w, people)) {
             count.violations.push(format!("quiescence: I-n — {v}"));
+        }
+        // (THE REMOVER BACK — `Scenario::leaves`: its writes held while away land late; one salt still.)
+        if let Some((i, true)) = s.leaves {
+            w.down.remove(&i);
+            settle(&mut w, people, &mut count, &removals);
+            count.checks += 1;
+            if let Some(v) = one_salt(&w, removals.len(), true) {
+                count.violations.push(format!("the remover back: I-a — {v}"));
+            }
+            count.checks += 1;
+            if let Some(v) = one_key_change(&w, &removals, true) {
+                count.violations.push(format!("the remover back: I-a — {v}"));
+            }
         }
         // (The nodes down for the run back up: a second rest — what they answer, what they read.)
         if !s.down_run.is_empty() {
@@ -1622,7 +1696,7 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None };
     // (B added before the run: settled.)
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
     let mut c0 = Count::default();
@@ -1804,7 +1878,7 @@ fn run_account_seed(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None };
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
     let mut c0 = Count::default();
     account_settle(&mut w, &base, &mut c0);
@@ -2053,7 +2127,7 @@ fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<Str
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new() };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None };
     // (The home page's grant of the account's channel: what its `Sign` of a step needs.)
     assert!(matches!(identity::serve(&mut w.nodes[0].h, Request::Grant { tables: vec![identity::CHANNEL.into()] }, [9; 32]), identity::Answer::Granted { .. }));
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
@@ -2463,6 +2537,8 @@ enum Control {
     NoRotate,
     /// G2c 3e: every node salts from the generation it writes with (`rekey_round::EVERY_NODE_SALTS` — 230c9c6's rule).
     EveryNodeSalts,
+    /// G2c 3e's open item: no takeover of a removal's salt (`rekey_round::NO_SALT_TAKEOVER` — 3877f1d's rule).
+    NoSaltTakeover,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -2491,6 +2567,7 @@ fn set_control(c: Control) {
     crate::history_round::NO_NAMED.with(|f| f.set(c == Control::NoNamed));
     crate::rekey_round::NO_ROTATE.with(|f| f.set(c == Control::NoRotate));
     crate::rekey_round::EVERY_NODE_SALTS.with(|f| f.set(c == Control::EveryNodeSalts));
+    crate::rekey_round::NO_SALT_TAKEOVER.with(|f| f.set(c == Control::NoSaltTakeover));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -2645,6 +2722,41 @@ fn one_salt_per_removal_with_two_nodes_pages_closed_and_open() {
         caught.push((control, salt.is_some()));
     }
     assert!(caught.iter().all(|(_, c)| *c), "every control must be caught by I-a's salts: {caught:?}");
+}
+
+/// A REMOVAL's SALT WITH ITS REMOVER's NODE GONE AFTER THE REMOVAL (G2c 3e's open item): the owner's node removes B and
+/// leaves, its removal on the network, before its salt — its successor C takes the salt over by the evidence
+/// (`rekey_round::salt_takeover`): at rest one salt, numbered 1 (the files re-keyed from it); `kick-remover-back`: the
+/// owner's node back, its writes held meanwhile landing late — still one salt. Exercised: seeds where the remover left
+/// with no salt on the network, counted (> 0). CONTROL (`NoSaltTakeover`, 3877f1d's rule): the salt never written —
+/// caught by I-a's salts at quiescence ("the newest salt numbered 0").
+#[test]
+fn a_removals_salt_is_taken_over_when_its_remover_leaves_before_it() {
+    let mut failed = Vec::new();
+    for only in ["kick-remover-leaves", "kick-remover-back"] {
+        for (name, n, _, checks, v, _) in run_all(Control::None, Some(only)) {
+            eprintln!("salt takeover: {name} seeds {n}, checks {checks}, violations {}", v.len());
+            for x in v.iter().take(5) {
+                eprintln!("    {x}");
+            }
+            failed.extend(v.iter().map(|x| format!("{name}: {x}")));
+        }
+    }
+    assert!(failed.is_empty(), "{} violation(s), first: {:?}", failed.len(), failed.iter().take(5).collect::<Vec<_>>());
+    // (The case exercised — counted on one thread: the scenario run here.)
+    let people = People::new();
+    let s = scenarios(&people).into_iter().find(|s| s.name == "kick-remover-leaves").expect("the scenario");
+    LEFT_UNSALTED.with(|c| c.set(0));
+    let (n, ..) = run_scenario(&people, &s, seeds());
+    let left = LEFT_UNSALTED.with(|c| c.get());
+    eprintln!("salt takeover: kick-remover-leaves — {left} of {n} seed(s) the remover left with its removal on the network and no salt");
+    assert!(left > 0, "the case is exercised: the remover left before its salt in some seed");
+    set_control(Control::NoSaltTakeover);
+    let v = run_scenario(&people, &s, seeds()).3;
+    set_control(Control::None);
+    let salt = v.iter().find(|x| x.contains("I-a") && x.contains("salt"));
+    eprintln!("salt takeover: control NoSaltTakeover — {} violation(s){}", v.len(), salt.map(|x| format!(", first of salts: {x}")).unwrap_or_default());
+    assert!(salt.is_some(), "the control (no salt takeover) must leave the space unsalted, caught by I-a's salts: {v:?}");
 }
 
 /// PHASE 3a's NEGATIVE CONTROLS (G2c 3a — I-h): the identity taking a page's mark (`PageMarks`: an old page's
