@@ -385,7 +385,15 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
         let Some(m) = identity::upkeep_mandate(h, &member).and_then(|(_, ms)| ms.into_iter().find(|m| m.space == space)) else { continue };
         let (epochs, dids) = readers(h, &member, &m);
         // (…and its `keys-history` until its bridge is crossed — `keys_round::cross_bridge`, G2c 3b: once a space.)
-        let tables: &[&str] = if keys_round::crossed(h, &member, &space) { &["acts", "pub-acts", "pub-keyops"] } else { &["acts", "pub-acts", "pub-keyops", "keys-history"] };
+        let mut tables: Vec<&str> = vec!["acts", "pub-acts", "pub-keyops"];
+        if !keys_round::crossed(h, &member, &space) {
+            tables.push("keys-history");
+        }
+        // (…and `pub-departed` while this node stands on a removal's departed record — `keys_round::departed_takeover`.)
+        if keys_round::departed_heir(h, &member, &space) {
+            tables.push("pub-departed");
+        }
+        let tables = tables.as_slice();
         let (reading, io) = members_read(h, &member, &c.codes(), space, epochs, &dids, tables);
         let r = Round { member, me, space, rest, reading, step: Step::Acts, moved_ms: identity::upkeep_now_ms(h), moved: identity::upkeep_wakeups(h), by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new(), then: Vec::new() };
         keep(h, Some(&r));

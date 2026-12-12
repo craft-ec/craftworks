@@ -467,7 +467,12 @@ async fn main() -> Result<()> {
     // The node's signer within SIGNER_WAIT_S (60 s by default; a loaded node answers slower); SIGNER_ONLY=1 stops once it
     // has (how long it took said): the signer checked without publishing anything.
     let signer_wait = std::env::var("SIGNER_WAIT_S").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
-    d.drive("the signer", Duration::from_secs(signer_wait), |io| io.provisioned() && io.register_params_known()).await?;
+    // (A signer that HOLDS NO KEY answers at once — `begin`'s NeedsKey — and nothing more comes: said as such, never
+    // waited out as "not within 60s". 12-12, fz: its signer was never provisioned; two publishes timed out on it.)
+    d.drive("the signer", Duration::from_secs(signer_wait), |io| io.needs_key() || (io.provisioned() && io.register_params_known())).await?;
+    if d.io.needs_key() {
+        bail!("the node's signer holds no publishing key (never provisioned on this node): a private test node is provisioned once with PUBLISH_KEY_SEED, the seed its other nodes' site was made from");
+    }
     println!("signer: answered in {} ms", t0.elapsed().as_millis());
     if std::env::var("SIGNER_ONLY").as_deref() == Ok("1") {
         return Ok(());

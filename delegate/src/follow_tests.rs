@@ -418,9 +418,11 @@ fn owner_ops(w: &World) -> Vec<Vec<u8>> {
     o.public = true;
     o.absorb(&w.net.st[&o.id_bytes()]);
     let Ok(data::Step::Ready(rows)) = o.opened() else { panic!("the feed reads") };
-    // (A row is its operation, or names its file: read back. A member's binding beside its add — #68 — is neither.)
+    // (A row is its operation, or names its file: read back. A member's binding beside its add — #68 — is neither, nor a
+    // departed device's record beside a removal.)
     rows.iter()
         .filter(|(k, _)| craftworks_rules::members::binding_member(std::str::from_utf8(k).unwrap_or("")).is_none())
+        .filter(|(k, _)| craftworks_rules::members::departed_device(std::str::from_utf8(k).unwrap_or("")).is_none())
         .filter_map(|(_, env)| craftworks_feed::open(env).and_then(|r| r.value))
         .map(|v| match craftworks_rules::members::keyop_row(std::str::from_utf8(&v).unwrap()).expect("a key operation's row") {
             craftworks_rules::members::KeyopRow::Op(o) => o,

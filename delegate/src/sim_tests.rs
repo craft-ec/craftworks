@@ -1069,6 +1069,28 @@ fn files_write(w: &World, i: usize, io: &Io) -> bool {
         Io::Get { .. } => false,
     }
 }
+/// A WRITE of node `i`'s `departed` or `pub-departed` feed (`Scenario::early`): its UPDATE, its first PUT, or its
+/// versioned copy.
+fn departed_write(w: &World, i: usize, io: &Io) -> bool {
+    let feeds = || {
+        let d = {
+            let mut o = data::Open::new(TAIL, &w.nodes[i].member, &blinded("departed"));
+            o.set_table_key(identity::space_table_key(&SPACE, &table::table_name(&SPACE, "departed")));
+            o
+        };
+        let mut p = data::Open::new(TAIL, &w.nodes[i].member, &table::table_name(&SPACE, "pub-departed"));
+        p.public = true;
+        [d, p]
+    };
+    match io {
+        Io::Update { id: x, .. } => feeds().iter().any(|o| o.id_bytes() == *x),
+        Io::Put { params, state, .. } => {
+            let id = crate::testnet::id(TAIL, params);
+            feeds().iter().any(|o| o.id_bytes() == id) || feeds().into_iter().any(|mut o| o.absorb(state))
+        }
+        Io::Get { .. } => false,
+    }
+}
 /// I-a's SALTS (G2c 3e): ONE SALT PER REMOVAL — every salt held for a number `n` the same secret (whoever wrote it:
 /// `rules::rekey::next_salt` from the salt before and the generation written with), none numbered past the removals;
 /// `done` (at quiescence, a world with files): the salt numbered the removals' count.
@@ -1331,6 +1353,65 @@ fn departures_recorded(w: &World, people: &People, put_out: &[usize]) -> Option<
     None
 }
 
+/// I-g's RECORD (12-12): every `pub-departed` row naming an account put out, in ANY member's feed, is ONE record per
+/// device — the same bytes wherever written (a late remover and its successor converge, never two) — and its devices
+/// are exactly that account's (each with where its feeds stood: heads named), never empty rows. A record beside a
+/// removal (`members::departed_key`) is the same bytes too.
+fn departures_one_record(w: &World, people: &People, put_out: &[usize]) -> Option<String> {
+    let mut seen: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> = BTreeMap::new();
+    for t in ["pub-departed", "pub-keyops"] {
+        let name = table::table_name(&SPACE, t);
+        for i in 0..4 {
+            let mut o = data::Open::new(TAIL, &w.nodes[i].member, &name);
+            o.public = true;
+            let Some(st) = w.net.st.get(&o.id_bytes()) else { continue };
+            o.absorb(st);
+            let Ok(data::Step::Ready(rows)) = o.opened() else { continue };
+            for (k, env) in rows {
+                let Some(v) = craftworks_feed::open(&env).and_then(|r| r.value) else { continue };
+                let key = if t == "pub-keyops" {
+                    match std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::departed_device) {
+                        Some(d) => hex(&d).into_bytes(),
+                        None => continue,
+                    }
+                } else {
+                    k.clone()
+                };
+                seen.entry(key).or_default().insert(v);
+            }
+        }
+    }
+    for &j in put_out {
+        let did = people.did(j);
+        let devices: BTreeSet<Vec<u8>> = [hex(&w.nodes[j].member).into_bytes()].into_iter().collect();
+        let mut by_key: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> = BTreeMap::new();
+        for (k, vs) in &seen {
+            for v in vs {
+                let Ok(x) = serde_json::from_slice::<serde_json::Value>(v) else { continue };
+                if x["did"] != did {
+                    continue;
+                }
+                if x["heads"].as_object().is_none_or(|h| h.is_empty()) {
+                    return Some(format!("{} recorded departed with no heads: {}", letter(j), String::from_utf8_lossy(v)));
+                }
+                by_key.entry(k.clone()).or_default().insert(v.clone());
+            }
+        }
+        if by_key.is_empty() {
+            continue;
+        }
+        let keys: BTreeSet<Vec<u8>> = by_key.keys().cloned().collect();
+        let short = |k: &Vec<u8>| String::from_utf8_lossy(&k[..k.len().min(8)]).to_string();
+        if keys != devices {
+            return Some(format!("{} recorded departed for devices {:?}, its devices {:?}", letter(j), keys.iter().map(short).collect::<Vec<_>>(), devices.iter().map(short).collect::<Vec<_>>()));
+        }
+        if let Some((k, vs)) = by_key.iter().find(|(_, vs)| vs.len() > 1) {
+            return Some(format!("{} recorded departed {} different ways for device {}", letter(j), vs.len(), short(k)));
+        }
+    }
+    None
+}
+
 /// (The trace's LEGEND: each contract id's first 4 bytes, named — whose key log, card, catalog, feed; the writers bag.)
 fn legend(w: &World, people: &People) {
     let h4 = |id: &[u8; 32]| hex(&id[..4]);
@@ -1378,10 +1459,13 @@ struct Scenario {
     /// remover away after the removal, before the salt); `back`: up again after the rest, its writes held meanwhile
     /// landing late (a late remover — I-a's salts judged again).
     leaves: Option<(usize, bool)>,
+    /// `Scenario::leaves` EARLY: the node leaves once its removal is on the network, BEFORE its departed record (I-g's
+    /// open item: nobody wrote it) — its successor writes the record carried beside the removal.
+    early: bool,
 }
 impl Scenario {
     fn of(name: &'static str, before: Vec<serde_json::Value>, before_writers: Vec<usize>, script: Vec<(usize, serde_json::Value)>, pages_open: [bool; 4], put_out: Vec<usize>) -> Scenario {
-        Scenario { name, before, before_writers, script, pages_open, put_out, shape: Shape::default(), down_run: Vec::new(), down_always: Vec::new(), lost: false, unfollowed: None, leaves: None }
+        Scenario { name, before, before_writers, script, pages_open, put_out, shape: Shape::default(), down_run: Vec::new(), down_always: Vec::new(), lost: false, unfollowed: None, leaves: None, early: false }
     }
 }
 
@@ -1435,6 +1519,12 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         // (`rekey_round::salt_takeover`) — one salt, the files re-keyed. Back after the rest, the owner's node's writes
         // held meanwhile land late: the same salt, never a second (`kick-remover-leaves` stays away for good).
         Scenario { leaves: Some((0, false)), ..Scenario::of("kick-remover-leaves", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
+        // THE REMOVER LEAVES AFTER THE REMOVAL, BEFORE ITS DEPARTED RECORD (I-g): the owner's node removes B and goes away
+        // before writing where B's feeds stood; its successor C writes the record carried beside the removal
+        // (`keys_round::departed_takeover`) — B's devices, once. Back after the rest (`-back`), the owner's node's own
+        // write lands late: the same record, never a second.
+        Scenario { leaves: Some((0, false)), early: true, ..Scenario::of("kick-remover-leaves-early", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
+        Scenario { leaves: Some((0, true)), early: true, ..Scenario::of("kick-remover-early-back", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
         Scenario { leaves: Some((0, true)), ..Scenario::of("kick-remover-back", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
         Scenario { unfollowed: Some((2, 0)), ..Scenario::of("kick-unfollowed", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
     ]
@@ -1456,6 +1546,8 @@ thread_local! {
     /// (`Scenario::leaves`: the seeds whose remover left with its removal on the network and no salt for it yet — the
     /// case exercised, counted.)
     static LEFT_UNSALTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// (`Scenario::early`: the seeds whose remover left with its removal on the network and no departed record yet.)
+    static LEFT_UNRECORDED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 const SEEDS: u64 = 200;
 const STEPS: usize = 120;
@@ -1527,9 +1619,17 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
             // `Scenario::leaves`: those held while it is away (sent late if it comes back; never, if not). Left before its
             // salt is on the network: counted.)
             if let Some((i, _)) = s.leaves {
-                let other = departures_recorded(&w, people, &s.put_out).is_some() || w.nodes[i].outbox.iter().any(|io| !matches!(io, Io::Get { .. }) && !files_write(&w, i, io));
+                // (EARLY: once its removal's step and copy are out — its departed record's writes, and its files', held.)
+                let other = if s.early {
+                    w.nodes[i].outbox.iter().any(|io| !matches!(io, Io::Get { .. }) && !files_write(&w, i, io) && !departed_write(&w, i, io))
+                } else {
+                    departures_recorded(&w, people, &s.put_out).is_some() || w.nodes[i].outbox.iter().any(|io| !matches!(io, Io::Get { .. }) && !files_write(&w, i, io))
+                };
                 if !w.down.contains(&i) && !other && ops_in(&w.net.st, &w.nodes[i].member).iter().any(|o| groups::op_info(o).is_some_and(|x| x.1 == "remove")) {
                     w.down.insert(i);
+                    if departures_recorded(&w, people, &s.put_out).is_some() {
+                        LEFT_UNRECORDED.with(|c| c.set(c.get() + 1));
+                    }
                     if salts(&w).iter().all(|(_, n, _)| *n < removals.len() as i64) {
                         LEFT_UNSALTED.with(|c| c.set(c.get() + 1));
                     }
@@ -1604,6 +1704,10 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
             if let Some(v) = one_key_change(&w, &removals, true) {
                 count.violations.push(format!("the remover back: I-a — {v}"));
             }
+            count.checks += 1;
+            if let Some(v) = departures_one_record(&w, people, &s.put_out) {
+                count.violations.push(format!("the remover back: I-g — {v}"));
+            }
         }
         // (The nodes down for the run back up: a second rest — what they answer, what they read.)
         if !s.down_run.is_empty() {
@@ -1620,6 +1724,10 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         }
         count.checks += 1;
         if let Some(v) = departures_recorded(&w, people, &s.put_out) {
+            count.violations.push(format!("quiescence: I-g — {v}"));
+        }
+        count.checks += 1;
+        if let Some(v) = departures_one_record(&w, people, &s.put_out) {
             count.violations.push(format!("quiescence: I-g — {v}"));
         }
         // I-r (RECOVERY, 12-09): every account's list LOSES the space at rest — each node handed it as KNOWN
@@ -2539,6 +2647,8 @@ enum Control {
     EveryNodeSalts,
     /// G2c 3e's open item: no takeover of a removal's salt (`rekey_round::NO_SALT_TAKEOVER` — 3877f1d's rule).
     NoSaltTakeover,
+    /// I-g's open item: no takeover of a removal's departed record (`keys_round::NO_DEPARTED_TAKEOVER` — 0887edd's rule).
+    NoDepartedTakeover,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -2568,6 +2678,7 @@ fn set_control(c: Control) {
     crate::rekey_round::NO_ROTATE.with(|f| f.set(c == Control::NoRotate));
     crate::rekey_round::EVERY_NODE_SALTS.with(|f| f.set(c == Control::EveryNodeSalts));
     crate::rekey_round::NO_SALT_TAKEOVER.with(|f| f.set(c == Control::NoSaltTakeover));
+    crate::upkeep::keys_round::NO_DEPARTED_TAKEOVER.with(|f| f.set(c == Control::NoDepartedTakeover));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -2757,6 +2868,40 @@ fn a_removals_salt_is_taken_over_when_its_remover_leaves_before_it() {
     let salt = v.iter().find(|x| x.contains("I-a") && x.contains("salt"));
     eprintln!("salt takeover: control NoSaltTakeover — {} violation(s){}", v.len(), salt.map(|x| format!(", first of salts: {x}")).unwrap_or_default());
     assert!(salt.is_some(), "the control (no salt takeover) must leave the space unsalted, caught by I-a's salts: {v:?}");
+}
+
+/// A REMOVAL's DEPARTED RECORD WITH ITS REMOVER's NODE GONE AFTER THE REMOVAL (I-g's open item): the owner's node
+/// removes B and leaves at once, its removal on the network, before writing where B's feeds stood — its successor C
+/// writes the record carried beside the removal (`keys_round::departed_takeover`): at rest B's record in `pub-departed`,
+/// its devices exactly B's, one record (I-g, `departures_one_record`); `kick-remover-early-back`: the owner's node back,
+/// its own record landing late — the same bytes. Exercised: seeds where the remover left with no record on the network,
+/// counted (> 0). CONTROL (`NoDepartedTakeover`, 0887edd's rule): nobody writes it — caught by I-g at quiescence.
+#[test]
+fn a_removals_departed_record_is_taken_over_when_its_remover_leaves_before_it() {
+    let mut failed = Vec::new();
+    for only in ["kick-remover-leaves-early", "kick-remover-early-back"] {
+        for (name, n, _, checks, v, _) in run_all(Control::None, Some(only)) {
+            eprintln!("departed takeover: {name} seeds {n}, checks {checks}, violations {}", v.len());
+            for x in v.iter().take(5) {
+                eprintln!("    {x}");
+            }
+            failed.extend(v.iter().map(|x| format!("{name}: {x}")));
+        }
+    }
+    assert!(failed.is_empty(), "{} violation(s), first: {:?}", failed.len(), failed.iter().take(5).collect::<Vec<_>>());
+    let people = People::new();
+    let s = scenarios(&people).into_iter().find(|s| s.name == "kick-remover-leaves-early").expect("the scenario");
+    LEFT_UNRECORDED.with(|c| c.set(0));
+    let (n, ..) = run_scenario(&people, &s, seeds());
+    let left = LEFT_UNRECORDED.with(|c| c.get());
+    eprintln!("departed takeover: kick-remover-leaves-early — {left} of {n} seed(s) the remover left with its removal on the network and no departed record");
+    assert!(left > 0, "the case is exercised: the remover left before its departed record in some seed");
+    set_control(Control::NoDepartedTakeover);
+    let v = run_scenario(&people, &s, seeds()).3;
+    set_control(Control::None);
+    let g = v.iter().find(|x| x.contains("I-g"));
+    eprintln!("departed takeover: control NoDepartedTakeover — {} violation(s){}", v.len(), g.map(|x| format!(", first of I-g: {x}")).unwrap_or_default());
+    assert!(g.is_some(), "the control (no departed takeover) must leave B's record unwritten, caught by I-g: {v:?}");
 }
 
 /// PHASE 3a's NEGATIVE CONTROLS (G2c 3a — I-h): the identity taking a page's mark (`PageMarks`: an old page's

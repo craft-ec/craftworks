@@ -384,6 +384,8 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     let writer = crate::upkeep::take_writer(h, &r.member, &r.space);
     // (The departures this node recorded and has not written yet — a round dropped midway, a write refused: every
     // decided round of the space writes them, after its key operations — `Round::then`.)
+    // (…and a removal's departed record its remover's node never wrote, this node its successor — `departed_takeover`.)
+    departed_takeover(h, &r, &c.tail, &pic);
     r.then = departed_owed(h, &r.member, &r.space);
     // (`decide::due`: reconcile's own conditions, the page's too — and whose a key change alone is.)
     if retiring.is_empty() && !crate::decide::due(h, &r.member, &r.space, &mut g, &pic, proof, writer) {
@@ -506,6 +508,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     let recorded = !NO_DEPARTED.with(|x| x.get());
     #[cfg(not(test))]
     let recorded = true;
+    let mut rows_beside: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     if recorded && !done.removed.is_empty() {
         let at = identity::upkeep_now_ms(h);
         let rows = departed_rows(&r, &done.removed, at);
@@ -519,7 +522,24 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
                 }
             }
             set_departed_owed(h, &r.member, &r.space, &owed);
+            // …AND THE RECORD TRAVELS WITH THE REMOVAL (I-g, `members::departed_key`): each device's row beside the
+            // removal, in this same key-operations step — the bytes owed (a round dropped and run again keeps the first),
+            // so a remover away before its `departed` write leaves the record to its successor, who writes the SAME one
+            // (`departed_takeover`).
+            if let Some((_, owed_rows)) = owed.iter().find(|(t, _)| t == "departed") {
+                for (k, _) in &rows {
+                    let Some(dev) = std::str::from_utf8(k).ok().and_then(unhex32) else { continue };
+                    if let Some((_, v)) = owed_rows.iter().find(|(x, _)| x == k) {
+                        rows_beside.push((craftworks_rules::members::departed_key(&dev).into_bytes(), v.clone()));
+                    }
+                }
+            }
             r.then = owed;
+        }
+    }
+    for row in rows_beside {
+        if !rows.iter().any(|(k, _)| *k == row.0) {
+            rows.push(row);
         }
     }
     if !large.is_empty() {
@@ -693,6 +713,120 @@ pub(crate) fn take_salt<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32],
         h.set_secret(&take_key(TAKEN, member, space), &bincode::serialize(&t).expect("a list encodes"));
         crate::upkeep::mark(h, vec![(*member, *space)]);
     }
+}
+
+/// A REMOVAL's DEPARTED RECORD WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (I-g; FOUNDATION "A
+/// REMOVAL WAITS ON ITS REMOVER's NODE"). The remover writes `departed`/`pub-departed` AFTER its removal (`Round::then`);
+/// away between the two, nobody wrote them. The record is no reading of the successor's own (its read of the space no
+/// longer names the put-out member, so not its devices — the first attempt wrote empty rows): it is the one the remover
+/// wrote BESIDE ITS REMOVAL (`members::departed_key`, the same key-operations step). THE SAME RULE as the removal's and
+/// the salt's: this node the put-out account's SUCCESSOR (`SpacePicture::successor_of`), a `d/` row naming an account
+/// put out and its record in neither table (nor owed here), the act `TAKEOVER_AGE_MS` old — it stands on the NEXT STEP of
+/// each of the remover's devices' `departed`/`pub-departed` feeds and catalogs (read WHOLE here: a row not opened may be
+/// the record), from their versioned copies, and takes the record over only once it has stood `TAKEOVER_WAKES` of its
+/// own wake-ups with every such next step asked `TAKEOVER_MISSES` times and never there (a feed that MOVED begins the
+/// wait again). Taken: the `d/` row's bytes added to what this node owes (`departed_owed`), each table lacking it —
+/// written by `Round::then` as a remover's. A late remover writes the same bytes: one record, never two.
+const DEPARTED_SINCE: &[u8] = b"identity_keys/departed-since/";
+/// THIS NODE STANDS ON A REMOVAL's DEPARTED RECORD (`departed_takeover`): its space's round reads `pub-departed` too.
+const DEPARTED_HEIR: &[u8] = b"identity_keys/departed-heir/";
+pub(crate) fn departed_heir<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> bool {
+    h.get_secret(&take_key(DEPARTED_HEIR, member, space)).is_some_and(|b| b == [1])
+}
+fn set_departed_heir<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], on: bool) {
+    if departed_heir(h, member, space) != on {
+        h.set_secret(&take_key(DEPARTED_HEIR, member, space), if on { &[1] } else { &[] });
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (0887edd): no takeover of a departed record — its remover away after the removal, nobody
+    /// writes it.
+    pub(crate) static NO_DEPARTED_TAKEOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn departed_takeover<H: Host>(h: &mut H, r: &Round, tail: &[u8], pic: &crate::picture::SpacePicture) {
+    #[cfg(test)]
+    if NO_DEPARTED_TAKEOVER.with(|f| f.get()) {
+        return;
+    }
+    let sk = take_key(DEPARTED_SINCE, &r.member, &r.space);
+    let Some(me) = pic.own.first().map(|c| c.0.clone()) else { return };
+    let tables = ["departed", "pub-departed"];
+    let have: Vec<std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>> = tables.iter().map(|t| r.reading.rows(t)).collect();
+    let mut owed = departed_owed(h, &r.member, &r.space);
+    let in_owed = |owed: &Owed, t: &str, k: &[u8]| owed.iter().any(|(x, rows)| x == t && rows.iter().any(|(y, _)| y == k));
+    // (Each record due here: its put-out account, remover, `departed` row key and bytes, the tables lacking it.)
+    let mut due: Vec<(String, String, Vec<u8>, Vec<u8>, Vec<&str>)> = Vec::new();
+    for (k, row) in r.reading.rows("pub-keyops") {
+        let Some(dev) = std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::departed_device) else { continue };
+        let Some(did) = serde_json::from_slice::<serde_json::Value>(&row.value).ok().and_then(|v| v["did"].as_str().map(str::to_string)) else { continue };
+        // (Put out, its removal not this node's own — as remover or by a takeover: what it owes covers it.)
+        if !pic.outs.contains_key(&did) || pic.taken.contains(&did) {
+            continue;
+        }
+        let Some(remover) = pic.remover_of(&did) else { continue };
+        if remover == me || pic.successor_of(&did).as_deref() != Some(me.as_str()) {
+            continue;
+        }
+        let key = hex(&dev).into_bytes();
+        let lacking: Vec<&str> = tables.iter().zip(&have).filter(|(t, rows)| !rows.contains_key(&key) && !in_owed(&owed, t, &key)).map(|(t, _)| *t).collect();
+        if !lacking.is_empty() {
+            due.push((did, remover, key, row.value.clone(), lacking));
+        }
+    }
+    set_departed_heir(h, &r.member, &r.space, !due.is_empty());
+    if due.is_empty() {
+        h.set_secret(&sk, &[]);
+        return;
+    }
+    // (Its round judged again by itself — `pub-departed` read from the next one on.)
+    crate::upkeep::stand(h, &r.member, &r.space);
+    // (Its evidence counted from the first sighting; the record TAKEN only from a read that holds `pub-departed` too —
+    // what each table lacks known. Sim kick-remover-leaves-early seed 187: counted from the read after, the wait ran past
+    // the remover's whole absence by a wake-up.)
+    let both_read = r.reading.asks("pub-departed");
+    // (The removers' devices' departed feeds — and their catalogs: a device with no such feed lists one there first —
+    // each one READ WHOLE here, each one's next step stood on from its copy.)
+    let removers: Vec<&String> = due.iter().map(|d| &d.1).collect();
+    let devices: Vec<[u8; 32]> = r.reading.writer_dids.iter().filter(|(_, d)| removers.contains(&d)).map(|(n, _)| *n).collect();
+    if devices.is_empty() || devices.iter().any(|n| tables.iter().any(|t| !r.reading.own_whole(n, t))) {
+        h.set_secret(&sk, &[]);
+        return;
+    }
+    let feeds: Vec<([u8; 32], Vec<u8>, u64)> = devices.iter().flat_map(|n| [r.reading.steps_of(tail, n, "-departed"), r.reading.steps_of(tail, n, "-tables")].concat()).collect();
+    crate::versioned::next_steps(h, &feeds, "a removal's departed record, its remover's node silent since the removal");
+    let ids: Vec<[u8; 32]> = feeds.iter().map(|(id, _, _)| *id).collect();
+    let (n, least) = crate::versioned::stall(h, &ids);
+    let stalled = n > 0 && least >= TAKEOVER_MISSES;
+    let w = identity::upkeep_wakeups(h);
+    let old = due.iter().all(|(d, ..)| pic.age_of(d).is_some_and(|a| a >= TAKEOVER_AGE_MS));
+    let keys: Vec<Vec<u8>> = due.iter().map(|d| d.2.clone()).collect();
+    // (Its wait: the records waited on, the wake-up it began, the fewest asks seen last.)
+    let was: Option<(Vec<Vec<u8>>, u64, u32)> = h.get_secret(&sk).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
+    let now = match was {
+        Some((k, since, last)) if k == keys => {
+            if least < last {
+                (k, w, least)
+            } else if stalled && old && both_read && w >= since + TAKEOVER_WAKES {
+                h.set_secret(&sk, &[]);
+                for (did, remover, key, value, lacking) in &due {
+                    identity::upkeep_trace(h, &[format!("keys [{}]: {} put out, where its device {} stood not recorded — its remover {}'s node away by the evidence ({} wake-ups waiting, every next step of its departed asked {}+ times and not there): the record beside its removal written here ({})", hex(&r.space[..6]), did.get(12..20).unwrap_or(did), String::from_utf8_lossy(&key[..key.len().min(8)]), remover.get(12..20).unwrap_or("?"), w - since, TAKEOVER_MISSES, lacking.join(", "))]);
+                    for t in lacking {
+                        match owed.iter_mut().find(|(x, _)| x == t) {
+                            Some((_, rows)) => rows.push((key.clone(), Some(value.clone()))),
+                            None => owed.push((t.to_string(), vec![(key.clone(), Some(value.clone()))])),
+                        }
+                    }
+                }
+                set_departed_owed(h, &r.member, &r.space, &owed);
+                return;
+            } else {
+                (k, since, least)
+            }
+        }
+        _ => (keys, w, least),
+    };
+    h.set_secret(&sk, &bincode::serialize(&now).expect("a wait encodes"));
 }
 
 /// THE DEPARTED ROWS (moderation.js `departed`, the page's one shape — `table`'s reader caps by it): for each device of

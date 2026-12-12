@@ -1368,7 +1368,14 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    page's row shape `{ did, heads, at }` from the feeds the round read of each of its devices — its acts, its key
    operations: the tables a key decision reads; each table read before it is written, `Step::TableRead`; OWED until each
    write is taken, `identity_keys/departed-owed/` — written only in the removing round, a dropped read of `pub-departed`
-   lost them in ~30 % of the simulation's kick seeds — and since G2c 3e NO PAGE records them: `moderation`'s removal
+   lost them in ~30 % of the simulation's kick seeds — THE RECORD TRAVELS WITH THE REMOVAL: each device's row also in
+   the removal's own key-operations step, `d/<device>` (`members::departed_key`, the bytes owed); its remover's node away
+   after the removal, before its `departed` write, the removal's SUCCESSOR writes those same bytes by the salt's evidence
+   (`keys_round::departed_takeover`: the remover's departed feeds and catalogs read whole, every next step asked
+   `TAKEOVER_MISSES` times over `TAKEOVER_WAKES` wake-ups, the act `TAKEOVER_AGE_MS` old; `pub-departed` read while it
+   stands) — never a record of its own reading, which no longer names the put-out member's devices; a late remover
+   writes the same record (sim `kick-remover-leaves-early`, `kick-remover-early-back`, I-g's one record of exactly the
+   member's devices; control `NoDepartedTakeover`) — and since G2c 3e NO PAGE records them: `moderation`'s removal
    writes the act alone, its `enforce` and the upkeep tick's count of "put out, still in the tree" deleted); the account's
    round merging from its SAVED tree (`identity_account_tree/tree/`, R7 — before, from empty every round); the ROTATION's
    gate (`decide::strays`: the tree places no device the devices list no longer holds — said in the account's

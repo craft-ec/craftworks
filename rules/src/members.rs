@@ -76,6 +76,17 @@ pub fn binding_key(member: &[u8; 32]) -> String {
 pub fn binding_member(key: &str) -> Option<[u8; 32]> {
     craftworks_identity::unhex(key.strip_prefix(BINDING)?).and_then(|b| b.try_into().ok())
 }
+/// A DEPARTED DEVICE's RECORD BESIDE ITS REMOVAL (G2c 3e, I-g): the row `d/<device hex>` in the remover's key-operations
+/// feed, written in the SAME step as the removal, its value the `departed` row the remover records for that device
+/// (`{ did, heads, at }`). The record travels with the removal: a remover away before its `departed` write leaves it to
+/// its successor, who writes the same bytes. (Not an operation: `keyop_row` reads none from it — older readers skip it.)
+pub const DEPARTED: &str = "d/";
+pub fn departed_key(device: &[u8; 32]) -> String {
+    format!("{DEPARTED}{}", craftworks_identity::hex(device))
+}
+pub fn departed_device(key: &str) -> Option<[u8; 32]> {
+    craftworks_identity::unhex(key.strip_prefix(DEPARTED)?).and_then(|b| b.try_into().ok())
+}
 /// A file's bytes taken as its row's operation: only when they hash to the row's key.
 pub fn keyop_file_ok(key: &str, bytes: &[u8]) -> bool {
     keyop_key(bytes) == key
@@ -107,6 +118,12 @@ mod tests {
         assert_eq!(keyop_row(r#"{"file":{"r":"x"}}"#), Some(KeyopRow::File(serde_json::json!({ "r": "x" }))));
         assert_eq!(keyop_row("zz"), None);
         assert!(keyop_file_ok(&keyop_key(&op), &op) && !keyop_file_ok(&keyop_key(&op), &[9]));
+        // (A departed record beside a removal is no operation, its key no binding's.)
+        assert_eq!(keyop_row(r#"{"did":"did:craftec:x","heads":{"t":3},"at":1}"#), None);
+        let dev = [7u8; 32];
+        assert_eq!(departed_device(&departed_key(&dev)), Some(dev));
+        assert_eq!(binding_member(&departed_key(&dev)), None);
+        assert_eq!(departed_device(&binding_key(&dev)), None);
     }
     use super::*;
 
