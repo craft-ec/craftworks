@@ -7,7 +7,9 @@
 //! rotates). Invariants after every step:
 //!
 //!   I-a ONE KEY CHANGE PER REMOVAL: the nodes remove a put-out member at most once (exactly once at quiescence unless an
-//!       old page did), and build at most one key change on each removal.
+//!       old page did), and build at most one key change on each removal. AND ONE SALT PER REMOVAL (G2c 3e: a space's
+//!       files re-key is its nodes' alone — `rekey_round`): every salt any device's `files` holds for a number `n` is
+//!       the same secret, no number past the removals, and at quiescence the salt's number is the removals' count.
 //!   I-b A PLACED MEMBER HOLDS EVERY KEY IT NEEDS (at quiescence): one head; every listed account's node holds the
 //!       current generation and writes with it; a put-out one holds nothing of it.
 //!   I-c NO MARK CLEARED BY A SHORT READ: every `write_epoch(None)` a node made was taken on a whole picture.
@@ -262,6 +264,9 @@ struct Shape {
     /// Every card kept in a tree PAST ONE LEVEL (a page keeps writing its card — it flushes as it grows: k87-three on
     /// 81eec94, fy's own card flushed so, its node read "still needs 1 block(s) after 1 fetched" for good).
     deep_cards: bool,
+    /// A `files` table with a SALT (n 0, in the owner's feed — its first upload's): the nodes' files re-key rounds
+    /// rotate it after each removal (I-a's salts). On in every scenario that puts someone out.
+    files: bool,
 }
 fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], shape: Shape) -> World {
     let mut net = Net::default();
@@ -301,6 +306,9 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         let mut c = Feed::new(&key, &cat, &cat, &[(0, S0)]);
         if i == 0 {
             c.put(&table::table_name(&SPACE, "acts"), r#"{"b":1}"#);
+            if shape.files {
+                c.put(&table::table_name(&SPACE, "files"), r#"{"b":1}"#);
+            }
         }
         c.put(&table::table_name(&SPACE, "pub-keyops"), r#"{"b":1}"#);
         net.seed_tail(&c.o);
@@ -320,6 +328,14 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
             k.put(&format!("fill{f:02}"), "not an operation");
         }
         net.seed_tail(&k.o);
+        // (The owner's FIRST UPLOAD's salt, n 0 — written by its page through the identity, as its catalog.)
+        if i == 0 && shape.files {
+            let mut f = Feed::new(&key, &table::table_name(&SPACE, "files"), &blinded("files"), &[(0, S0)]);
+            f.put("salt/0", &hex(SALT0));
+            f.put("salt", &json!({ "s": hex(SALT0), "n": 0, "removals": 0 }).to_string());
+            net.seed_tail(&f.o);
+            let _ = identity::upkeep_sign_space(&mut h, &member, &f.o.params, f.o.seq(), &[0; 32]);
+        }
         nodes.push(Node { h, member, key, outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() });
     }
     let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new() };
@@ -931,6 +947,9 @@ fn check_step(w: &World, people: &People, count: &mut Count, removals: &[[u8; 32
     if let Some(v) = one_key_change(w, removals, false) {
         count.once("I-a", format!("step {}: I-a — {v}", count.steps));
     }
+    if let Some(v) = one_salt(w, removals.len(), false) {
+        count.once("I-a", format!("step {}: I-a — {v}", count.steps));
+    }
     dropped_update(w, count);
     over_ops(count);
 }
@@ -965,6 +984,87 @@ fn not_listed_said(w: &World, people: &People, listed: &[String]) -> Option<Stri
         if let Some(d) = last.filter(|d| d.step == craftworks_rules::steps::NOT_LISTED) {
             return Some(format!("node {} said its listed account's space is not its own: {}", (b'A' + i as u8) as char, d.why));
         }
+    }
+    None
+}
+/// The SALT of the space's files the owner's first upload made (n 0).
+const SALT0: [u8; 32] = [0x55; 32];
+/// EVERY SALT ANY DEVICE's `files` HOLDS: `(device, n, secret hex)` — its `salt` row and each `salt/<n>` kept — read with
+/// every generation any node holds (a rotation is sealed with the generation its writer wrote with).
+fn salts(w: &World) -> Vec<(usize, i64, String)> {
+    let name = table::table_name(&SPACE, "files");
+    let mut keys: BTreeMap<u64, [u8; 32]> = [(0, S0)].into_iter().collect();
+    for n in &w.nodes {
+        for e in identity::kept_epochs(&n.h, &n.member, &Some(SPACE)) {
+            if let Some(sec) = identity::epoch_secret(&n.h, &n.member, SPACE, e) {
+                keys.insert(e, sec);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (i, node) in w.nodes.iter().enumerate() {
+        let mut o = data::Open::new(TAIL, &node.member, &blinded("files"));
+        o.set_table_key(identity::space_table_key(&SPACE, &name));
+        for (e, sec) in &keys {
+            o.epoch_key(*e, Some(identity::epoch_table_key(sec, &name)), false);
+        }
+        let Some(st) = w.net.st.get(&o.id_bytes()) else { continue };
+        o.absorb(st);
+        let rows = loop {
+            match o.opened() {
+                Ok(data::Step::Ready(rows)) => break rows,
+                Ok(data::Step::Need(cids)) => {
+                    let mut fed = false;
+                    for cid in cids {
+                        for code in [BLOCK, SEALED] {
+                            if let Some(b) = w.net.st.get(&crate::testnet::id(code, &cid)) {
+                                fed |= o.absorb_block(&cid, b);
+                            }
+                        }
+                    }
+                    if !fed {
+                        break Default::default();
+                    }
+                }
+                _ => break Default::default(),
+            }
+        };
+        for (k, env) in rows {
+            let Some(v) = craftworks_feed::open(&env).and_then(|r| r.value) else { continue };
+            let (Ok(k), Ok(v)) = (String::from_utf8(k), String::from_utf8(v)) else { continue };
+            if k == "salt" {
+                if let Some((sec, n, _)) = craftworks_rules::rekey::parse_salt(&v) {
+                    out.push((i, n, hex(sec)));
+                }
+            } else if let Some(n) = k.strip_prefix("salt/").and_then(|n| n.parse::<i64>().ok()) {
+                out.push((i, n, v));
+            }
+        }
+    }
+    out
+}
+/// I-a's SALTS (G2c 3e): ONE SALT PER REMOVAL — every salt held for a number `n` the same secret (whoever wrote it:
+/// `rules::rekey::next_salt` from the salt before and the generation written with), none numbered past the removals;
+/// `done` (at quiescence, a world with files): the salt numbered the removals' count.
+fn one_salt(w: &World, removals: usize, done: bool) -> Option<String> {
+    let all = salts(w);
+    if all.is_empty() {
+        return None;
+    }
+    let mut by_n: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
+    for (_, n, sec) in &all {
+        by_n.entry(*n).or_default().insert(sec.clone());
+    }
+    if let Some((n, secs)) = by_n.iter().find(|(_, x)| x.len() > 1) {
+        let who: Vec<String> = all.iter().filter(|(_, m, _)| m == n).map(|(i, _, sec)| format!("{} {}", letter(*i), &sec[..8])).collect();
+        return Some(format!("{} different salts numbered {n} ({}) — two salts for one removal", secs.len(), who.join(", ")));
+    }
+    let top = by_n.keys().max().copied().unwrap_or(0);
+    if top > removals as i64 {
+        return Some(format!("a salt numbered {top} for {removals} removal(s)"));
+    }
+    if done && top != removals as i64 {
+        return Some(format!("{removals} removal(s), the newest salt numbered {top} at quiescence"));
     }
     None
 }
@@ -1270,6 +1370,9 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         Scenario::of("self-enter", vec![], vec![], vec![(3, added(2, 10))], [false, false, true, false], vec![]),
         Scenario::of("kick", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]),
         Scenario::of("kick+join", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20)), (5, added(3, 21))], [false; 4], vec![1]),
+        // THE KICK WITH THE TWO WHO STAY's PAGES OPEN (G2c 3e: live k90-kick-closed, C's page wrote a salt 100 s before
+        // A's node wrote its own): one salt for the one removal, its nodes' alone — `kick` is the same, every page closed.
+        Scenario::of("kick-open", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [true, false, true, false], vec![1]),
         // NOTHING A NEWCOMER's PLACEMENT NEEDS WAITS ON ONE NODE (FOUNDATION, 12-10): a kick and a join with a MEMBER's
         // node away for good (C: the owner's node removes, admits and answers; C's share of anything taken over). (The
         // OWNER's node away for good: `kick-remover-down`, below.)
@@ -1326,7 +1429,8 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
     let seeds = range.end;
     let first = range.start;
     // (The world before the run, settled once — every seed starts from it.)
-    let mut base = world_shaped(people, &s.before, &s.before_writers, s.shape);
+    // (A scenario that puts someone out: its space has files — a salt the nodes rotate, I-a's salts.)
+    let mut base = world_shaped(people, &s.before, &s.before_writers, Shape { files: s.shape.files || !s.put_out.is_empty(), ..s.shape });
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
     let mut c0 = Count::default();
     settle(&mut base, people, &mut c0, &[]);
@@ -1409,6 +1513,10 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         settle(&mut w, people, &mut count, &removals);
         count.checks += 1;
         if let Some(v) = one_key_change(&w, &removals, true) {
+            count.violations.push(format!("quiescence: I-a — {v}"));
+        }
+        count.checks += 1;
+        if let Some(v) = one_salt(&w, removals.len(), true) {
             count.violations.push(format!("quiescence: I-a — {v}"));
         }
         count.checks += 1;
@@ -2351,6 +2459,10 @@ enum Control {
     /// G2c 3c/3d.7: an inbox item (a history ask, an answer) named nowhere and copied nowhere (`history_round::NO_NAMED`
     /// — 85a5de0).
     NoNamed,
+    /// G2c 3e: the node never rotates a removal's salt (`rekey_round::NO_ROTATE`) — only a page did, before.
+    NoRotate,
+    /// G2c 3e: every node salts from the generation it writes with (`rekey_round::EVERY_NODE_SALTS` — 230c9c6's rule).
+    EveryNodeSalts,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -2377,6 +2489,8 @@ fn set_control(c: Control) {
     crate::door::NO_SPACING.with(|f| f.set(c == Control::NoSpacing));
     crate::versioned::NO_VERSIONED.with(|f| f.set(c == Control::NoVersioned));
     crate::history_round::NO_NAMED.with(|f| f.set(c == Control::NoNamed));
+    crate::rekey_round::NO_ROTATE.with(|f| f.set(c == Control::NoRotate));
+    crate::rekey_round::EVERY_NODE_SALTS.with(|f| f.set(c == Control::EveryNodeSalts));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -2505,6 +2619,32 @@ fn sim_negative_controls_of_each_phase_2_decision_are_caught() {
         }
     }
     assert!(missed.is_empty(), "every decision switched off must be caught: not caught — {missed:?}");
+}
+
+/// ONE SALT PER REMOVAL WITH TWO NODES, PAGES CLOSED AND OPEN (G2c 3e): B put out of A's space, A and C stay — each
+/// one's node runs the files re-key; `kick` with every page closed, `kick-open` with A's and C's open (this build's or
+/// an old build's tab, drawn per seed). At every step and at rest every salt for one number is the same secret, and at
+/// rest the space's salt is numbered 1 (I-a's salts). CONTROLS, each caught within the seeds: the node never rotating
+/// (`NoRotate`, the page's rotation gone with 3e — no salt at rest), every node salting from the generation it writes
+/// with (`EveryNodeSalts`, 230c9c6's rule — two salts for one removal where the tree moved between two nodes' salts).
+#[test]
+fn one_salt_per_removal_with_two_nodes_pages_closed_and_open() {
+    let mut failed = Vec::new();
+    for only in ["kick", "kick-open"] {
+        for (name, n, _, checks, v, _) in run_all(Control::None, Some(only)) {
+            eprintln!("one salt: {name} seeds {n}, checks {checks}, violations {}", v.len());
+            failed.extend(v.iter().map(|x| format!("{name}: {x}")));
+        }
+    }
+    assert!(failed.is_empty(), "{} violation(s), first: {:?}", failed.len(), failed.iter().take(5).collect::<Vec<_>>());
+    let mut caught = Vec::new();
+    for control in [Control::NoRotate, Control::EveryNodeSalts] {
+        let v: Vec<String> = ["kick", "kick-open", "re-key"].iter().flat_map(|only| run_all(control, Some(only))).flat_map(|(name, _, _, _, v, _)| v.into_iter().map(move |x| format!("{name}: {x}"))).collect();
+        let salt = v.iter().find(|x| x.contains("I-a") && x.contains("salt"));
+        eprintln!("one salt: control {control:?} — {} violation(s){}", v.len(), salt.map(|x| format!(", first of salts: {x}")).unwrap_or_default());
+        caught.push((control, salt.is_some()));
+    }
+    assert!(caught.iter().all(|(_, c)| *c), "every control must be caught by I-a's salts: {caught:?}");
 }
 
 /// PHASE 3a's NEGATIVE CONTROLS (G2c 3a — I-h): the identity taking a page's mark (`PageMarks`: an old page's
@@ -3078,7 +3218,9 @@ thread_local! {
 /// - join 206, long-feed 900, kick 101: a stale answer merged into the node's copy (`stale_through_node`) — control the
 ///   old model (`STALE_UNMERGED`) (kick 334 until the run's limit, `door::metered`, moved its schedule: 12-09, its control
 ///   no longer caught there; then 228, until the list's evidence — `keys_round` "placed but not in now", 12-09 — healed
-///   that one too: 101 is the one kick seed of 0..200 the control catches now, at rest with the rule);
+///   that one too: 101 was the one kick seed of 0..200 the control caught — until G2c 3e seeded kick's files (its salt,
+///   sim I-a's salts): that moved its schedule, and the control is caught on NO kick seed of 0..200 (scanned 12-12);
+///   101 is kept as a seed that must come to rest, its control asserted on join 206 and long-feed 900);
 /// - self-enter 522: an inbox item a held record names, a standing wait — control `versioned::NAMED_LET_GO`;
 /// - kick+join 749: an operation waiting, a standing wait — control `keys_round::WAITING_LET_GO`. SINCE THE RUN's LIMIT
 ///   (`door::metered`, 12-09) that control is caught on NO seed scanned: kick+join 0..800, join, self-enter, kick, enter,
@@ -3093,14 +3235,15 @@ fn the_seeds_of_3d8_come_to_rest_and_fail_with_their_rule_off() {
         let s = all.iter().find(|s| s.name == name).expect("the scenario");
         run_scenario_seeds(&people, s, seed..seed + 1).3
     };
-    let cases: [(&str, u64, fn(bool)); 4] = [
+    let cases: [(&str, u64, fn(bool)); 3] = [
         ("join", 206, |on| STALE_UNMERGED.with(|f| f.set(on))),
         ("long-feed", 900, |on| STALE_UNMERGED.with(|f| f.set(on))),
-        ("kick", 101, |on| STALE_UNMERGED.with(|f| f.set(on))),
         ("self-enter", 522, |on| crate::versioned::NAMED_LET_GO.with(|f| f.set(on))),
     ];
     let v = run("kick+join", 749);
     assert!(v.is_empty(), "kick+join 749: at rest — {v:?}");
+    let v = run("kick", 101);
+    assert!(v.is_empty(), "kick 101: at rest — {v:?}");
     for (name, seed, control) in cases {
         let v = run(name, seed);
         assert!(v.is_empty(), "{name} {seed}: at rest — {v:?}");
@@ -3213,3 +3356,4 @@ fn sim_a_removal_whose_remover_is_away_is_taken_over_once() {
     crate::upkeep::keys_round::TAKEOVER_BY_WAIT.with(|f| f.set(false));
     eprintln!("THE WAIT ALONE (no evidence of away), kick / kick+join / kick-unfollowed over {m} seeds: {doubles} double removal(s)");
 }
+

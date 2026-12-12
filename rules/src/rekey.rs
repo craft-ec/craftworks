@@ -79,10 +79,11 @@ pub fn plan(salt: Option<(i64, usize)>, out: &[String], members: &[String], gone
 
 /// A space's SALT row of `files` (page and node): the secret (64 hex — the first shape is that alone), how many salts
 /// it has had (`n`), the removals it was made after. None: not a salt.
-/// THE NEXT SALT after a removal (page and node — one rule, 11-01): the salt before and the secret of the generation it
-/// is written with — held by every member who stays, never by one removed — so whoever makes it, it is the SAME salt,
-/// and two writers of `salt/<n+1>` write one value. (Before: each its own random salt; the page and the node, both
-/// re-keying after a removal, keyed files under two.)
+/// THE NEXT SALT after a removal (the node's alone since G2c 3e — one rule, 11-01): the salt before and the secret of
+/// THE FIRST KEY CHANGE ON THE LATEST REMOVAL (`groups::Group::removal_generation`) — held by every member who stays,
+/// never by one removed — so whoever makes it, it is the SAME salt, and two writers of `salt/<n+1>` write one value.
+/// (Before 11-01: each its own random salt; the page and the node, both re-keying after a removal, keyed files under
+/// two. Before G2c 3e: the generation each writer wrote with — two nodes a few key changes apart, two salts.)
 pub fn next_salt(was: &[u8; 32], n: i64, generation_secret: &[u8; 32]) -> [u8; 32] {
     use sha2::Digest;
     let mut d = sha2::Sha256::new();

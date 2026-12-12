@@ -58,8 +58,9 @@ pub fn answer_json(a: &Answer) -> Value {
         // `members`: the member ids the group's tree places as the node last merged it (G2c 3b — the page shows them).
         // `generations`: the numbers of its tree's generations the identity holds (G2c 3d — the page shows them; it holds
         // no tree).
-        Answer::Decided { seq, placed, writing, why, wanted, follow, members, generations } => {
-            json!({ "decided": { "seq": seq, "placed": placed, "writing": writing, "why": why, "wanted": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>(), "follow": follow.iter().map(|id| hex(id)).collect::<Vec<_>>(), "members": members.iter().map(|id| hex(id)).collect::<Vec<_>>(), "generations": generations } })
+        // `accounts`: the accounts (DIDs) its tree places, from the node's whole picture (G2c 3e — whose keys are current).
+        Answer::Decided { seq, placed, writing, why, wanted, follow, members, generations, accounts } => {
+            json!({ "decided": { "seq": seq, "placed": placed, "writing": writing, "why": why, "wanted": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>(), "follow": follow.iter().map(|id| hex(id)).collect::<Vec<_>>(), "members": members.iter().map(|id| hex(id)).collect::<Vec<_>>(), "generations": generations, "accounts": accounts } })
         }
         // A words login's escrows held by the identity (G2c 3d).
         Answer::EscrowsHeld { n } => json!({ "escrowsHeld": n }),
@@ -2913,14 +2914,6 @@ mod js {
     pub fn account_mls_seal_key(secret: &[u8]) -> Result<Vec<u8>, JsValue> {
         Ok(craftworks_rules::members::mls_seal_key(&b32(secret)?).to_vec())
     }
-    /// THE NEXT SALT and the ROWS it writes (`rules::rekey::next_salt`, `rotation_rows` — the node's too): `[[key,
-    /// value]…]` JSON. `old_kept`: `salt/<n>` is in the table already.
-    #[wasm_bindgen]
-    pub fn file_rotation(was: &[u8], n: f64, old_kept: bool, generation_secret: &[u8], removals: f64) -> Result<String, JsValue> {
-        let (was, secret) = (b32(was)?, b32(generation_secret)?);
-        let new = craftworks_rules::rekey::next_salt(&was, n as i64, &secret);
-        Ok(serde_json::to_string(&craftworks_rules::rekey::rotation_rows(&was, n as i64, old_kept, &new, removals as usize)).expect("rows encode"))
-    }
     /// A KEY ROW WRITTEN (`rules::rekey::key_row_write`, the node's too): `[key, value]` for its fields (JSON).
     #[wasm_bindgen]
     pub fn file_key_row_write(id: &str, fields: &str, at: f64) -> Result<Vec<String>, JsValue> {
@@ -5282,12 +5275,12 @@ mod tests {
         assert_eq!(bytes32("x", &hex(&[7; 32])).unwrap(), [7; 32]);
         assert!(bytes32("x", "zz").is_err());
         // WHAT THE NODE DECIDED, whole (G2c 3a: the page's write seals with `writing`, answers `wanted`, says `why`).
-        let d = answer_json(&Answer::Decided { seq: 4, placed: true, writing: Some(9), why: "keys-reconciled: x".into(), wanted: vec![[5; 32]], follow: vec![], members: vec![[6; 32]], generations: vec![1 << 24] });
+        let d = answer_json(&Answer::Decided { seq: 4, placed: true, writing: Some(9), why: "keys-reconciled: x".into(), wanted: vec![[5; 32]], follow: vec![], members: vec![[6; 32]], generations: vec![1 << 24], accounts: vec!["did:craftec:x".into()] });
         assert_eq!(d["decided"]["writing"], 9);
         assert_eq!(d["decided"]["wanted"][0], hex(&[5; 32]));
         assert_eq!(d["decided"]["members"][0], hex(&[6; 32]), "the members the node's tree places (G2c 3b)");
         assert_eq!(d["decided"]["generations"][0], 1u64 << 24, "the generations held (G2c 3d — the page shows them)");
         assert_eq!((d["decided"]["seq"].as_u64(), d["decided"]["placed"].as_bool(), d["decided"]["why"].as_str()), (Some(4), Some(true), Some("keys-reconciled: x")));
-        assert!(answer_json(&Answer::Decided { seq: 0, placed: false, writing: None, why: String::new(), wanted: vec![], follow: vec![], members: vec![], generations: vec![] })["decided"]["writing"].is_null(), "none marked: null");
+        assert!(answer_json(&Answer::Decided { seq: 0, placed: false, writing: None, why: String::new(), wanted: vec![], follow: vec![], members: vec![], generations: vec![], accounts: vec![] })["decided"]["writing"].is_null(), "none marked: null");
     }
 }

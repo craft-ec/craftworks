@@ -771,6 +771,15 @@ impl Group {
     pub fn generations(&mut self) -> Vec<(u64, [u8; 32])> {
         self.cgka.reachable_generations().into_iter().map(|(h, k)| (self.number(&h), k.0.to_bytes())).collect()
     }
+    /// THE GENERATION A SPACE's NEW FILES SALT IS MADE FROM (G2c 3e, `rules::rekey::next_salt`): the first key change on
+    /// the latest removal — the same for every member who stays whatever key changes came after it (before: the
+    /// generation each writer wrote with, and two nodes a few key changes apart wrote two salts for one removal — sim
+    /// I-a's salts, re-key seed 14). `None`: no removal, or this member does not reach that generation (it joined after).
+    pub fn removal_generation(&mut self) -> Option<(u64, [u8; 32])> {
+        let h = self.cgka.first_update_on_last_removal()?;
+        let n = self.number(&h);
+        self.generations().into_iter().find(|(x, _)| *x == n)
+    }
     fn number(&self, h: &keyhive_crypto::digest::Digest<Signed<CgkaOperation>>) -> u64 {
         generation_number(self.cgka.ops_graph_depth(h), h)
     }

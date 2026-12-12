@@ -314,6 +314,12 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     let placed = g.members();
     // (WHOM the tree places, said to a page in `Decided.members` — G2c 3b: the page shows the node's tree.)
     identity::upkeep_set_tree_members(h, &r.member, Some(r.space), &placed);
+    // (…and WHOSE: each placed member's account as this whole picture's list names it — `Decided.accounts`, G2c 3e: the
+    // page shows whose keys are current from this, never from a card it reads itself.)
+    let accounts: Vec<String> = placed.iter().filter_map(|id| list.by_member.get(id).cloned()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    identity::upkeep_set_tree_accounts(h, &r.member, Some(r.space), &accounts);
+    // (…and THE GENERATION a new files salt is made from — `name_salt`.)
+    name_salt(h, &r, &pic, &mut g);
     // THE BRIDGE CROSSED, once (`cross_bridge`, members.js `crossBridge` — G2c 3b).
     let bridged = cross_bridge(h, &r);
     if bridged > 0 {
@@ -451,6 +457,8 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
         return next_space(h, c, r);
     }
     crate::decide::keep_generations(h, &r.member, Some(r.space), &mut g, settled.map(|s| (list, s)));
+    // (A removal made in this round: the salt's generation named from the tree that holds it — `name_salt`.)
+    name_salt(h, &r, &pic, &mut g);
     // Each operation in its row; a large one stored as a FILE first, its row naming it (`members::keyop_*`, the page's
     // too).
     let mut rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = extra.into_iter().filter(|(k, _)| !ops.iter().any(|o| craftworks_rules::members::keyop_key(o).as_bytes() == k.as_slice())).collect();
@@ -602,6 +610,37 @@ pub(super) fn departed_written<H: Host>(h: &mut H, member: &[u8; 32], space: &[u
     if owed.len() != n {
         set_departed_owed(h, member, space, &owed);
     }
+}
+
+/// THE GENERATION A SPACE's NEW FILES SALT IS MADE FROM (`Group::removal_generation`, G2c 3e), as this node's last whole
+/// picture named it — none: no removal in its tree, or one this member does not reach.
+const SALT_GEN: &[u8] = b"identity_keys/salt-gen/";
+pub(crate) fn salt_generation<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Option<u64> {
+    h.get_secret(&[SALT_GEN, &member[..], &space[..]].concat()).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)
+}
+/// (Named anew: the files round begun for that space — a re-key it held for the salt goes on, `rekey_round::clean_now`.)
+pub(crate) fn set_salt_generation<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], n: Option<u64>) {
+    if salt_generation(h, member, space) != n {
+        h.set_secret(&[SALT_GEN, &member[..], &space[..]].concat(), &n.map(|n| n.to_le_bytes().to_vec()).unwrap_or_default());
+        if n.is_some() {
+            crate::rekey_round::clean_now(h, member, space, true);
+        }
+    }
+}
+/// THE GENERATION A NEW FILES SALT IS MADE FROM — the first key change on the latest removal (`Group::removal_generation`)
+/// — named only where THIS node writes it: the removal's own rule, ONE WRITER (G2c 3e — sim kick-open seed 0: A's node
+/// salted from the first key change on B's removal it had read, C's node later from an old tab's concurrent one at the
+/// same depth: two salts for one removal). The writer: the latest put-out account's REMOVER's node, or the node that TOOK
+/// THE REMOVAL OVER by the evidence its remover is away (`takeover`) — never a successor by the act's age alone (sim
+/// kick-open seed 20: C's node, the act 17 min old and A's salt unread, wrote a second; A's own old tab, the same member,
+/// had made a concurrent key change on the removal). (Named from a whole picture only.)
+fn name_salt<H: Host>(h: &mut H, r: &Round, pic: &crate::picture::SpacePicture, g: &mut craftworks_groups::Group) {
+    let me = pic.own.first().map(|c| c.0.clone()).unwrap_or_default();
+    let latest_out = pic.outs.keys().max_by_key(|d| (pic.removed_at.get(*d).copied().unwrap_or(0), (*d).clone()));
+    let writes = latest_out.is_some_and(|d| {
+        pic.remover_of(d).as_deref() == Some(me.as_str()) || taken(h, &r.member, &r.space).contains(d)
+    });
+    set_salt_generation(h, &r.member, &r.space, if writes { g.removal_generation().map(|(n, _)| n) } else { None });
 }
 
 /// THE DEPARTED ROWS (moderation.js `departed`, the page's one shape — `table`'s reader caps by it): for each device of

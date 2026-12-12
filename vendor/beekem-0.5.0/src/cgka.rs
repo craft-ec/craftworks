@@ -287,6 +287,43 @@ impl Cgka {
         self.ops_graph.depth_of(op).unwrap_or(0)
     }
 
+    /// THE FIRST KEY CHANGE ON THE LATEST REMOVAL, by the graph alone (craftworks G2c 3e): of the Remove operations, the
+    /// deepest (then the highest digest); of the updates whose ancestry holds it, the shallowest (then the lowest
+    /// digest). Every member reading the same graph names the same update — whatever key changes came after it — and
+    /// one removed by it never reaches its secret.
+    pub fn first_update_on_last_removal(&self) -> Option<Digest<Signed<CgkaOperation>>> {
+        let g = &self.ops_graph;
+        let depth = |h: &Digest<Signed<CgkaOperation>>| g.depth_of(h).unwrap_or(0);
+        let removal = g.cgka_ops.keys().copied().filter(|h| matches!(g.cgka_ops.get(h).map(|o| &o.payload), Some(CgkaOperation::Remove { .. }))).max_by_key(|h| (depth(h), *h))?;
+        let descends = |from: &Digest<Signed<CgkaOperation>>| {
+            let mut seen = BTreeSet::new();
+            let mut frontier = Vec::from_iter([*from]);
+            while let Some(c) = frontier.pop() {
+                if c == removal {
+                    return true;
+                }
+                if !seen.insert(c) {
+                    continue;
+                }
+                if let Some(o) = g.cgka_ops.get(&c) {
+                    frontier.extend(o.payload.predecessors());
+                }
+            }
+            false
+        };
+        // (The REMOVER's own key change first — signed by the removal's signer, written with it: a concurrent update
+        // another member made at the same depth, read by some members and not others, never changes the choice.)
+        let signer = g.cgka_ops.get(&removal).map(|o| o.issuer)?;
+        let on: Vec<Digest<Signed<CgkaOperation>>> = g
+            .cgka_ops
+            .keys()
+            .copied()
+            .filter(|h| *h != removal && matches!(g.cgka_ops.get(h).map(|o| &o.payload), Some(CgkaOperation::Update { .. })) && descends(h))
+            .collect();
+        let by = |h: &Digest<Signed<CgkaOperation>>| g.cgka_ops.get(h).is_some_and(|o| o.issuer == signer);
+        on.iter().copied().filter(by).min_by_key(|h| (depth(h), *h)).or_else(|| on.iter().copied().min_by_key(|h| (depth(h), *h)))
+    }
+
     /// Every generation this member REACHES cheaply — recorded, decrypted from its update's path, or through the
     /// predecessor-secret chain (history). (Never a full rebuild per update: that is the cost of an update no route
     /// reaches, retried — measured at seconds.)

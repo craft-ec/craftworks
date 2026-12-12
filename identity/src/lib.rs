@@ -569,7 +569,9 @@ pub enum Answer {
     /// loop ends when it is empty). (Appended LAST.)
     /// `follow`: the contracts its door holds from THIS PAGE's word that can change and it does not follow (G2c 3a.3)
     /// — the page follows each, and on its change says it again (`FirstReads`): the copy is current only so.
-    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]>, follow: Vec<[u8; 32]>, members: Vec<[u8; 32]>, generations: Vec<u64> },
+    /// `accounts`: the ACCOUNTS (DIDs) the tree places, as the node's last whole picture named each placed member's
+    /// account (G2c 3e — the page shows whose keys are current from this, never from a card it reads itself).
+    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]>, follow: Vec<[u8; 32]>, members: Vec<[u8; 32]>, generations: Vec<u64>, accounts: Vec<String> },
     /// `AccountEscrowsOpen`: how many generations were held. (Appended LAST.)
     EscrowsHeld { n: u32 },
     /// `AccountChannelClean`: the rows the new address takes — none, with `why`, while it may not move yet. (Appended
@@ -689,7 +691,7 @@ pub const UPKEEP_DECIDES: &[u8] = b"identity_upkeep/decides";
 pub fn decided_for<H: Host>(h: &H, m: &[u8; KEY_LEN], space: Option<[u8; 32]>) -> Answer {
     let handed = space.is_none_or(|sp| upkeep_mandate(h, m).is_some_and(|(_, all)| all.iter().any(|x| x.space == sp)));
     match upkeep_decided_answer(h, m, space) {
-        Answer::Decided { seq, placed, writing, wanted, follow, members, generations, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow, members, generations },
+        Answer::Decided { seq, placed, writing, wanted, follow, members, generations, accounts, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow, members, generations, accounts },
         a => a,
     }
 }
@@ -782,6 +784,20 @@ pub fn upkeep_set_tree_members<H: Host>(h: &mut H, m: &[u8; KEY_LEN], scope: Opt
 pub fn upkeep_tree_members<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Vec<[u8; 32]> {
     h.get_secret(&tree_members_key(m, scope)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
+/// THE ACCOUNTS THE GROUP's TREE PLACES (DIDs), as the node's last WHOLE picture named each placed member's account —
+/// said in `Decided.accounts` (G2c 3e: a page shows whose keys are current from the node's word alone).
+const UPKEEP_TREE_ACCOUNTS: &[u8] = b"identity_upkeep/tree-accounts/";
+fn tree_accounts_key(m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Vec<u8> {
+    [UPKEEP_TREE_ACCOUNTS, &m[..], &scope.unwrap_or([0; 32])[..]].concat()
+}
+pub fn upkeep_set_tree_accounts<H: Host>(h: &mut H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>, accounts: &[String]) {
+    if upkeep_tree_accounts(h, m, scope) != accounts {
+        h.set_secret(&tree_accounts_key(m, scope), &bincode::serialize(accounts).expect("ids encode"));
+    }
+}
+pub fn upkeep_tree_accounts<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Vec<String> {
+    h.get_secret(&tree_accounts_key(m, scope)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
 /// `Decided` for a group (`scope`: a space, none: the account's tree), as of its last round.
 pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u8; 32]>) -> Answer {
     let at = scope.unwrap_or([0; 32]);
@@ -799,6 +815,7 @@ pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u
         members: upkeep_tree_members(h, m, scope),
         // (The generations of its tree this identity holds — numbers only: what a page shows.)
         generations: kept_epochs(h, m, &scope).into_iter().filter(|e| *e >= FIRST_GENERATION).collect(),
+        accounts: upkeep_tree_accounts(h, m, scope),
     }
 }
 /// THE COPIES ITS DOOR HOLDS FROM A PAGE's WORD that can change, unsubscribed (written by the door — `[id]`): the page

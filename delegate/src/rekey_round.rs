@@ -751,12 +751,22 @@ fn old_key_of(d: &Task) -> [u8; 32] {
     serde_json::from_str::<serde_json::Value>(&d.row).ok().and_then(|v| v["key"].as_str().and_then(unhex32)).unwrap_or_default()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (G2c 3e — before it a PAGE wrote a removal's salt too): the node never rotates the salt.
+    pub(crate) static NO_ROTATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (230c9c6's rule): EVERY node salts, from the generation it writes with — not the removal's one
+    /// writer from the first key change on it (sim re-key seed 14: two salts for one removal).
+    pub(crate) static EVERY_NODE_SALTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// THE PLAN: a new salt first; else the rows due whose turn it is now, one by one.
 fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
     // Whose acts are whose: each device read → its member's DID.
     let g = rekey::governance(&r.reading, &r.reading.writer_dids, &r.owner, now_ms);
     let p = rekey::plan(&r.reading, &g, &r.roster, &r.me, now_ms);
     let st = rekey::salt(&r.reading.rows("files"));
+    #[cfg(test)]
+    let p = if NO_ROTATE.with(|f| f.get()) { rekey::Plan { rotate: None, ..p } } else { p };
     if let (Some(removals), Some(was)) = (p.rotate, st.clone()) {
         // (The removal SEEN here now: its rows due from now, whoever writes the new salt — `share`.)
         let mut rs = rot_seen(h);
@@ -785,9 +795,19 @@ fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
             }
             return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
         }
-        // (THE ONE NEXT SALT — `rules::rekey::next_salt`, the page's too: from the salt before and the secret of the
-        // generation it is written with, so a page re-keying at once writes the same one.)
-        let Some(secret) = latest.and_then(|n| identity::epoch_secret(h, &r.member, r.space, n)) else { return next_space(h, c, r.member, r.me.clone(), r.rest.clone()) };
+        // (THE ONE NEXT SALT — `rules::rekey::next_salt`: from the salt before and the secret of THE FIRST KEY CHANGE ON
+        // THE LATEST REMOVAL (`Group::removal_generation`, as this node's keys round last named it from a whole picture),
+        // so every node that writes it writes the same one, whatever key changes came after (G2c 3e — sim I-a's salts,
+        // re-key seed 14: from each writer's own generation, A's node at depth 5 and B's at depth 8 wrote two salts for one
+        // removal). ONE WRITER, the removal's (`keys_round::set_salt_generation`): any other node — or one that does not
+        // reach that generation — writes none, and reads the writer's.)
+        let named = crate::upkeep::keys_round::salt_generation(h, &r.member, &r.space);
+        #[cfg(test)]
+        let named = if EVERY_NODE_SALTS.with(|f| f.get()) { latest } else { named };
+        let Some(secret) = named.and_then(|n| identity::epoch_secret(h, &r.member, r.space, n)) else {
+            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: a member removed — the new salt is its remover's node's (or the first key change on the removal is not held here)", r.name));
+            return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+        };
         let new = craftworks_rules::rekey::next_salt(&was.s, was.n, &secret);
         crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{}: a member removed: a new salt (the space's files re-key)", r.name));
         let rows = rekey::rotation(&r.reading.rows("files"), &was, new, removals);

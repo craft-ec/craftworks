@@ -752,6 +752,9 @@ fn world_of_shape(creates: bool, clean: bool, shape: Shape) -> World {
     if clean {
         crate::account_round::set_clean_at(&mut h, &member, &SPACE, epoch, vec![me_did.clone()]);
     }
+    // (This node the removal's remover — the owner's — and the first key change on it the generation written with: its
+    // keys round names it the salt's, `keys_round::set_salt_generation`.)
+    crate::upkeep::keys_round::set_salt_generation(&mut h, &member, &SPACE, Some(epoch));
     h.set_secret(identity::UPKEEP_WAKEUPS, &30u64.to_le_bytes()); // the page last ticked long ago
     identity::upkeep_stir(&mut h, &[7; 32]);
     for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, PIECE)] {
