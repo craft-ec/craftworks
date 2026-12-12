@@ -22,11 +22,12 @@
 export async function start(ctx) {
   const [roles, directory, storage, space] = await Promise.all(["roles", "directory", "storage", "space"].map(n => ctx.require(n)));
 
-  // DEPARTED — the one record of a writer that stopped being a member's: a member put out (before the commit takes
-  // their nodes out), OR a device dropped from its account (`nodes`: those; owner 10-16). Where each of its feeds stands
-  // — so what it wrote still counts, up to there, for everyone who opens the space later, never after (the space's
-  // table `departed`, read by `storage.writersOf`; its public copy `pub-departed`, for whoever reads the space from
-  // outside — Discover, a guest: its public acts' authors).
+  // DEPARTED — the one record of a writer that stopped being a member's: where each of its feeds stands, so what it wrote
+  // still counts, up to there, for everyone who opens the space later, never after (the space's table `departed`, read by
+  // `storage.writersOf`; its public copy `pub-departed`, for whoever reads the space from outside — Discover, a guest:
+  // its public acts' authors). A MEMBER PUT OUT: its NODE's, beside the removal it makes (`keys_round` `departed_rows`,
+  // G2c phase 2; this page writes none — G2c 3e). A DEVICE DROPPED from this account (`nodes`: those; owner 10-16):
+  // here, `retire` (no node twin yet — G2c Phase 4).
   async function departed(sp, did, nodes = null) {
     nodes ??= await directory.devices.strict(did);
     if (!nodes.length) return 0;
@@ -44,32 +45,16 @@ export async function start(ctx) {
     return n;
   }
 
-  // Whether where `did`'s feeds stood is recorded in the space already (`departed`).
-  async function recorded(sp, did) {
-    const t = await storage.table(space.tableOf(sp, "departed"), sp);
-    await t.settled;
-    return t.rows().some(x => {
-      try {
-        return x.value && JSON.parse(x.value)?.did === did;
-      } catch {
-        return false;
-      }
-    });
-  }
-
   async function of(sp) {
     const r = await roles.of.strict(sp);
-    // STILL IN THE KEYS (K8.2): the BeeKEM tree holds them.
-    const holdsKeys = async did => await (await ctx.require("members")).group(r.space).holds(did);
-    // OUT: the act — naming their devices, so what they wrote stays theirs after they leave — and where their feeds
-    // stand recorded; the KEYS FOLLOW the list (FOUNDATION "Members and keys": the node's follower takes their entries
-    // out — asked to run now). A ban of someone already out is the act alone.
+    // OUT: the act — naming their devices, so what they wrote stays theirs after they leave. The rest is the NODE's
+    // (FOUNDATION "Members and keys", G2c 3e): its keys round takes their entries out of the tree and records where
+    // their feeds stood (`departed`) beside that removal — asked to run now. A ban of someone already out is the act alone.
     async function out(did, act) {
       await r.refresh();
       // ON THE LIST (the replay's roster) — whether or not they hold keys yet.
       if (!r.roster().includes(did) && act !== "ban") throw new Error("they are not in this space");
       await r.act({ act, did, nodes: await directory.devices.strict(did) });
-      if (await holdsKeys(did)) await departed(r.space, did).catch(e => ctx.failed("moderation", e, `where their feeds stand: ${e.message}`));
       await ctx.background("moderation: followNow", (await ctx.require("auth")).identity.followNow());
       await r.refresh();
     }
@@ -79,18 +64,6 @@ export async function start(ctx) {
       remove: did => out(did, "remove"),
       ban: did => out(did, "ban"),
       unban: did => r.act({ act: "unban", did }),
-      // Anyone the acts put out (banned, removed, left) still in the group: where their feeds stand recorded (what they
-      // wrote stays theirs); their entries are the node's follower's to take out. How many.
-      enforce: async () => {
-        await r.refresh();
-        const all = [...new Set([...r.bannedList(), ...r.goneList()])];
-        const held = await Promise.all(all.map(holdsKeys));
-        const out = all.filter((_, i) => held[i]);
-        // ONCE per member (where their feeds stood when they went out — a later pass would move it on, counting what
-        // they wrote after as theirs).
-        for (const did of out) if (!(await recorded(r.space, did))) await departed(r.space, did).catch(e => ctx.failed("moderation", e, `where their feeds stand: ${e.message}`));
-        return out.length;
-      },
       onChange: f => r.onChange(f),
       settled: r.settled,
     };

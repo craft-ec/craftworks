@@ -88,15 +88,11 @@ export async function start(ctx) {
           published.add(sp.id);
           await r.publish().catch(e => ctx.failed("upkeep", e, `${sp.name}: publishing its roster: ${e.message}`));
         }
-        // Whoever the acts put out (banned, removed, left) still in the group: where their feeds stand recorded — their
-        // entries are the node's follower's to take out.
+        // (Whoever the acts put out is its NODE's to take out of the tree and record as departed — G2c 3e: this page
+        // judges none of it, `moderation`.)
         if (r && !r.left && r.role(me.id)) {
           // A space made before its members were listed: they put on its list (by one who may list).
           await conversation.relist(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: its list carried over: ${e.message}`));
-          const n = await (await ctx.require("moderation")).of(sp).then(m => m.enforce()).catch(e => (ctx.failed("upkeep", e, `${sp.name}: those out: ${e.message}`), 0));
-          // (The node asked when that count CHANGES — never every tick while it waits its turn.)
-          if (n !== (lastOut.get(sp.id) ?? 0) && n > 0) (follow = true), ctx.log("upkeep", { what: `${sp.name}: ${n} put out by the acts still in its group — the node takes them out` });
-          lastOut.set(sp.id, n);
           // A LEVEL GROUP: whoever's card no longer reaches its level, taken out (in turn).
           await conversation.lapse(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: lapses: ${e.message}`));
           // AUDIENCES (a restricted channel's, a post's: a role, admins, chosen people): in step with who passes now — by
@@ -171,7 +167,6 @@ export async function start(ctx) {
   }
   const nodeSaid = new Map(); // space id (hex) → the node's latest step on it
   let lookedSeq = 0; // the node's newest decision this page has looked at (its own sequence)
-  const lastOut = new Map(); // space → how many the acts put out still held an entry last tick (the same)
   // THE SPACES THIS ACCOUNT KNOWS OF AND DOES NOT LIST (12-09, gate-3 run 3: a v465 page forgot both of B's spaces — "no
   // tree (its owner's key operations read empty)" — and nothing brought them back). RESTORED BY ONE RULE, ITS NODE's: a
   // space this account's list held and took out (its row's DELETION in `spaces` — what a forget leaves), not left on

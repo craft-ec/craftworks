@@ -111,7 +111,7 @@ function world() {
         epochHold: async (...a) => holds.push(a),
         epochSecrets: async () => [[2 ** 24, "s0"]],
         readKeyLog: async () => null,
-        decide: async (space, o) => (asks.push([space, o]), { seq: 1, placed: true, writing: 2 ** 24, why: "keys-in-step: x", wanted: [], follow: [], members: ["aa", "cc"] }),
+        decide: async (space, o) => (asks.push([space, o]), { seq: 1, placed: true, writing: 2 ** 24, why: "keys-in-step: x", wanted: [], follow: [], members: ["aa", "cc"], accounts: ["did:A", "did:C"] }),
         writing: async () => ({ placed: true, writing: 2 ** 24, members: ["aa", "cc"] }),
       },
     },
@@ -157,7 +157,9 @@ test("what the page shows of a space's tree is what its node said", async () => 
   await g.sync();
   assert.equal(g.placed(), true);
   assert.deepEqual(g.members(), ["aa", "cc"], "the members the node's tree places");
-  assert.equal(await g.holds("did:C"), true, "C's card names cc, which the node's tree places");
+  // (Whose keys are current: the NODE's word, `Decided.accounts` — G2c 3e: no card read by the page to judge it.)
+  assert.equal(await g.holds("did:C"), true, "C: among the accounts the node says its tree places");
+  assert.equal(await g.holds("did:B"), false, "B: not among them");
   assert.deepEqual(await g.writing(), [String(2 ** 24), "s0"], "the node's mark, its secret the identity's");
   assert.deepEqual(w.writes, [], "and nothing written");
 });

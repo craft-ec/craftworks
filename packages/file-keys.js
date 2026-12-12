@@ -1,18 +1,18 @@
-// FILE KEYS, a capability (ARCHITECTURE §6 Access): keeps every file of every space this person is in on the key its
-// access calls for — in the background, triggered, with no job list: the space's table `files` says which rows are DUE.
+// FILE KEYS, a capability (ARCHITECTURE §6 Access): what of a person's files stays on THIS PAGE — everything a SPACE's
+// files are keyed by is its NODE's (G2c 3e, FOUNDATION "ONE PICTURE, ONE DECIDER"): `rekey_round` writes a removal's new
+// salt, re-keys every row due in the space (the old salt's, a row no longer read in public, a row adopted from another
+// space) and takes a row another node re-keyed — this page decides none of it and writes no salt and no row there (live
+// k90-kick-closed on fx, G2c 3b: C's page saw B out at once and wrote a salt 100 s before A's node wrote its own — two
+// salts for one removal).
 //
-// - A member REMOVED, banned or LEFT: once the removal is in the group and the table writes with the newest epoch, a new salt
-//   — its NODE's (`rekey_round`, G2c 3b: this page writes none); every row keyed under an older salt is due.
-// - A row keyed PUBLIC whose items are no longer read by anyone (the policy narrowed, a post made private): due.
-// - A row ADOPTED from another space (keyed by that one's salt): due until copied. A row with no hash: hashed first.
-// - This person REMOVED from a space: the files they uploaded there are adopted into their own (and copied, while the
-//   old key still reads) — an uploader keeps their files.
+// Left here (no node twin yet — G2c Phase 4, `.claude/g2c-plan.md`):
+// - This person's OWN files (the account's `files`, no space): a row ADOPTED from another space copied under its own
+//   key, a row with no hash hashed first (`rules::rekey::plan` with no salt — never a rotation).
+// - This person OUT of a space (removed, or left: not in their list): the files they uploaded there adopted into their
+//   own (copied while the old key still reads) — an uploader keeps their files.
 //
-// Rows only move forward (salt `n` up, public to salted, adopted to owned), so a member on an older view never undoes
-// one. WHO DOES A ROW: every member who sees it due, at once (`rules::rekey::plan`, the node's too) — two doing one
-// row make the same fragments (key and secret derived from the file and the salt): no turns, no timer (10-29: a
-// 2-minute takeover held a node behind a closed page). Triggers: the page's start, each space's table and roles
-// changing, a new epoch (`craftworks:keys`). A row that failed is tried again on the next trigger, not in a loop.
+// Triggers: the page's start, the account's `files` and each space's roles changing, a new epoch (`craftworks:keys`). A
+// row that failed is tried again on the next trigger, not in a loop.
 export async function start(ctx) {
   const [space, files, roles, storage, driveStore] = await Promise.all(["space", "files", "roles", "storage", "drive-store"].map(n => ctx.require(n)));
   const shared = space.shared;
@@ -20,15 +20,6 @@ export async function start(ctx) {
   const failed = new Map(); // row → the trigger count it failed at
   let triggers = 0;
   const { glue } = await ctx.require("node");
-
-  // A NEW SALT, when the plan says one is due (`rules::rekey::plan`): its NODE's to write (`rekey_round`: once nobody put
-  // out holds a place in the tree its round placed, under the generation it marks — `files-new-salt`); this page writes
-  // none, and the rows wait for it (they re-key under the new salt once it is read: the table's change triggers a pass).
-  // (G2c 3b, live k90-kick-closed on fx: with the space's tree the node's, C's page saw B out at once and wrote a salt
-  // 100 s before A's node wrote its own — two salts for one removal, C reading neither as the rotation.)
-  async function rotate() {
-    return false;
-  }
 
   // THIS PERSON OUT of a space (removed, or left: not in their list): what they uploaded there adopted into their own
   // space (copied while the old key reads) — an uploader keeps their files.
@@ -40,36 +31,33 @@ export async function start(ctx) {
     }
   }
 
+  // A SPACE: whether this person is still in it (its files are its node's). THE ACCOUNT's own files: the one plan
+  // (`rules::rekey::plan`, no salt: adopted and unhashed rows only) and the rows due re-keyed here.
   async function pass(sp) {
-    let r = null;
     if (shared(sp)) {
-      r = await roles.of.strict(sp);
+      const r = await roles.of.strict(sp);
       await r.settled;
-      if (r.left) return false;
+      return !r.left;
     }
     const me = await space.me.strict();
-    // THE ONE PLAN (`rules::rekey::plan`, the node's too): a new salt due, and the rows due with this page's turn.
-    const st = await files.salt(sp);
     const rows = await files.rows.strict(sp);
-    // What the policy may be asked about for these rows (each row's SUBJECT is chosen by the one rule,
-    // `rules::rekey::subject`: its item's domain, else its app) — every name they carry, asked here (the IO).
-    const apps = [...new Set(rows.flatMap(x => [x.dom, x.app ?? "drive"].filter(Boolean)).concat("file"))];
+    // (Every name its rows carry reads in public here: a person's own files have no policy — the one rule's subject,
+    // `rules::rekey::subject`.)
+    const anyone = [...new Set(rows.flatMap(x => [x.dom, x.app ?? "drive"].filter(Boolean)).concat("file"))];
     const plan = JSON.parse(glue.rekey_plan(JSON.stringify({
-      salt: r ? { n: st.n, removals: st.removals } : null,
-      out: r ? r.outActs().map(a => a.did ?? a.by) : [],
-      members: r ? r.members().map(m => m.did) : [me],
-      gone: r ? r.goneList() : [],
-      banned: r ? r.bannedList() : [],
+      salt: null,
+      out: [],
+      members: [me],
+      gone: [],
+      banned: [],
       rows: await Promise.all(rows.map(async x => ({ id: x.id, n: x.n ?? -2, pub: !!x.pub, app: x.app ?? "drive", ...(x.dom ? { dom: x.dom } : {}), moved: await files.lastMoved(sp, x) }))),
-      anyone: apps.filter(a => !shared(sp) || !!r?.readsAnyone(a)),
+      anyone,
       me,
       now: Date.now(),
     })));
-    // (A rotation due and not written yet: the rows wait for it — they re-key under the new salt.)
-    if (plan.rotate != null && !(await rotate())) return true;
     for (const { id, pub } of plan.due) {
       const row = rows.find(x => x.id === id);
-      const k = `${sp?.id ?? ""}/${id}`;
+      const k = `/${id}`;
       if (!row || failed.get(k) === triggers) continue;
       try {
         await files.recode(sp, row, { pub });
@@ -106,7 +94,7 @@ export async function start(ctx) {
     })()).finally(() => (running = null));
   }
 
-  // TRIGGERS: each space's table and roles changing; a new epoch; the start (or the login, when nobody is yet).
+  // TRIGGERS: the account's table and each space's roles changing; a new epoch; the start (or the login, when nobody is yet).
   const watched = new Set();
   async function watch() {
     const mine = (await space.mine()).filter(s => s.kind === "server");
@@ -114,9 +102,8 @@ export async function start(ctx) {
       const k = sp?.id ?? "";
       if (watched.has(k)) continue;
       watched.add(k);
-      const t = shared(sp) ? await storage.table(space.tableOf(sp, "files"), sp) : await storage.table("files");
-      t.onChange(kick);
       if (shared(sp)) (await roles.of.strict(sp)).onChange(kick);
+      else (await storage.table("files")).onChange(kick);
     }
   }
   let started = false;

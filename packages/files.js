@@ -44,7 +44,8 @@ export async function start(ctx) {
   };
   // A SPACE's dedup SALT: a secret in its table `files` — `{ s, n, removals }` (n counts the salts it has had; removals:
   // the removals it was made after) — made by the first upload there (two made at once: the merge keeps one, and a
-  // file keyed by the other is still the file it is). A new one after a removal (`rotate`, by `file-keys`).
+  // file keyed by the other is still the file it is). A new one after a removal: its NODE's alone (`rekey_round`,
+  // `rules::rekey::next_salt` — G2c 3e: no page writes one).
   // (`rules::rekey::parse_salt`, the node's too.)
   const parseSalt = v => {
     const o = v ? glue.file_salt_parse(v) : null;
@@ -76,17 +77,6 @@ export async function start(ctx) {
         })().finally(() => making.delete(k)),
       );
     return making.get(k);
-  }
-  // THE NEXT SALT and its rows — the one rule (`rules::rekey::next_salt`, `rotation_rows`; the node's too): from the salt
-  // before and the secret of the generation it is written with (`generationSecret`), so the node re-keying at once
-  // writes the same salt. Each salt KEPT (`salt/<n>`): burning a file keyed under an older one needs it.
-  async function rotate(sp, removals, generationSecret) {
-    const t = await table(sp);
-    const was = await salt(sp);
-    const oldKept = t.rows().some(r => r.key === `salt/${was.n}` && r.value);
-    const rows = JSON.parse(glue.file_rotation(was.s, was.n, oldKept, generationSecret, removals));
-    for (const [k, v] of rows) await t.put(k, v);
-    return parseSalt(rows.find(([k]) => k === "salt")[1]);
   }
   // BURNING (the `piece` contract): a file's pieces name the sha-256 of a SECRET only its space's salt then gives; a
   // public file names zero (never burned). A file keyed before burning has none: its pieces only fade.
@@ -665,5 +655,5 @@ export async function start(ctx) {
   }
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { keep, keepAt, pieces, listing, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, rotate, recode, lastMoved, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { keep, keepAt, pieces, listing, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, recode, lastMoved, plan: size => JSON.parse(glue.file_plan(size)) };
 }

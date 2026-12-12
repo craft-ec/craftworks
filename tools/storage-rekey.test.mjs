@@ -195,3 +195,101 @@ test("a feed whose tree turns unreadable here answers its rows as last read — 
   rawRows.set(id, []);
   assert.deepEqual(t.raw(), []);
 });
+
+// ---- G2c 3e: A SPACE's FILES RE-KEY IS ITS NODE's — the page writes NO SALT ----
+// Live k90-kick-closed on fx (G2c 3b): C's page saw B out at once and wrote a salt 100 s before A's node wrote its own —
+// two salts for one removal. `file-keys` (a removal in, the plan's rotation due, the tree clean, the table sealing with the
+// node's mark: everything the page's old `rotate` waited for) writes no salt row, asks `files.rotate` never, and re-keys
+// no row of the space (its node's `rekey_round`); `files` has no `rotate` at all.
+// `FILE_KEYS_JS` / `FILES_JS`: another copy of either (the MUTANT CONTROL: 87c26f2^'s file-keys.js — its page wrote the
+// salt through `files.rotate` — or 230c9c6's files.js, which still had `rotate`): this test FAILS on it.
+const fileKeysMod = await load(process.env.FILE_KEYS_JS ?? new URL("../packages/file-keys.js", import.meta.url).href);
+const filesMod = await load(process.env.FILES_JS ?? new URL("../packages/files.js", import.meta.url).href);
+
+test("a removal in a space: the page writes no salt and re-keys no row of it (G2c 3e) — and `files` has no rotate", async () => {
+  const SP = { id: "sp1", kind: "server", name: "Makers", idBytes: new Uint8Array(32) };
+  let saltNow = { s: new Uint8Array(32), n: 0, removals: 0 };
+  const writes = []; // [table, key] every row this page put
+  const asked = []; // what `files` was asked to do
+  const table = name => ({ rows: () => [], settled: Promise.resolve(), sealing: { epoch: 5 }, decided: async () => ({ s: "present" }), onChange: () => {}, put: async k => writes.push([name, k]) });
+  const roles = {
+    settled: Promise.resolve(),
+    left: false,
+    outActs: () => [{ act: "remove", did: "did:b" }],
+    members: () => [{ did: "did:a" }],
+    goneList: () => ["did:b"],
+    bannedList: () => [],
+    readsAnyone: () => false,
+    onChange: () => {},
+  };
+  const mods = {
+    space: {
+      shared: sp => !!sp,
+      shown: sp => sp.name,
+      tableOf: (_sp, n) => n,
+      me: Object.assign(async () => "did:a", { strict: async () => "did:a" }),
+      mine: Object.assign(async () => [SP], { strict: async () => Object.assign([SP], { complete: true }) }),
+      account: async () => ({ id: "did:a" }),
+    },
+    roles: { of: Object.assign(async () => roles, { strict: async () => roles }) },
+    storage: { table: async n => table(n), sealNewest: async () => {} },
+    files: {
+      salt: async () => saltNow,
+      rows: Object.assign(async sp => (sp ? [{ id: "f1", n: 0, app: "drive" }] : []), { strict: async sp => (sp ? [{ id: "f1", n: 0, app: "drive" }] : []) }),
+      lastMoved: async () => 0,
+      recode: async (sp, row) => asked.push(["recode", sp?.id ?? null, row.id]),
+      rotate: async (sp, n) => (asked.push(["rotate", sp?.id ?? null, n]), writes.push(["files", "salt"])),
+      adopt: async ref => ref,
+    },
+    "drive-store": { list: async () => [], add: async () => {} },
+    // (The tree clean and the node's mark at the table's generation: the page's old gate passes.)
+    members: { group: () => ({ holds: async () => false, writing: async () => ["5", new Uint8Array(32)] }) },
+    // (The one plan: a removal in and the group moved — a new salt due; once the salt counts it, the old salt's row due.)
+    node: {
+      glue: {
+        rekey_plan: s => {
+          const i = JSON.parse(s);
+          if (!i.salt) return JSON.stringify({ rotate: null, due: [] });
+          return JSON.stringify(i.salt.removals < i.out.length ? { rotate: i.out.length, due: [{ id: "f1", pub: false }] } : { rotate: null, due: [{ id: "f1", pub: false }] });
+        },
+      },
+      bytes: x => x,
+    },
+  };
+  const fctx = {
+    require: async n => mods[n] ?? anything,
+    log: () => {},
+    failed: (_w, e) => asked.push(["failed", String(e?.message ?? e)]),
+    background: (_w, p) => Promise.resolve(p).catch(() => {}),
+    optional: async (_w, p, fb) => {
+      try {
+        return await p;
+      } catch {
+        return typeof fb === "function" ? fb() : fb;
+      }
+    },
+    total: (_n, _fb, f) => f,
+  };
+  const fk = await fileKeysMod.start(fctx);
+  fk.kick();
+  dispatchEvent(new CustomEvent("craftworks:keys", { detail: {} }));
+  await sleep(100);
+  assert.deepEqual(writes.filter(([, k]) => String(k).startsWith("salt")), [], `no salt row written by the page (asked: ${JSON.stringify(asked)})`);
+  assert.deepEqual(asked.filter(([w]) => w === "rotate"), [], "files.rotate never asked");
+  assert.deepEqual(asked.filter(([w, sp]) => w === "recode" && sp), [], "no row of the space re-keyed by the page");
+  // THE NODE's NEW SALT LANDED (n 1 after the one removal): the old salt's row due — its node's to re-key, never this page's.
+  saltNow = { s: new Uint8Array(32).fill(1), n: 1, removals: 1 };
+  fk.kick();
+  await sleep(100);
+  assert.deepEqual(asked.filter(([w, sp]) => w === "recode" && sp), [], `the row due under the node's salt not re-keyed by the page (asked: ${JSON.stringify(asked)})`);
+  // `files` — the page's one door to a space's salt — has no rotation at all.
+  const fmods = {
+    node: { core: { set_sealed_code: () => {}, set_piece_code: () => {} }, glue: { file_constants: () => JSON.stringify({ inlineMax: 1, gen: 1, extra: 1 }), file_salt_parse: v => v }, hex: b => Buffer.from(b).toString("hex"), bytes: x => x },
+    storage: { table: async n => table(n) },
+    space: { shared: () => true, tableOf: (_sp, n) => n },
+    "sealed-wasm": null,
+    "piece-wasm": null,
+  };
+  const files = await filesMod.start({ require: async n => fmods[n] ?? {}, optional: fctx.optional, background: () => {}, log: () => {}, failed: () => {}, total: (_n, _fb, f) => f });
+  assert.equal(files.rotate, undefined, "files has no rotate: a new salt is its node's");
+});

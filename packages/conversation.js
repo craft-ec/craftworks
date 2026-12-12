@@ -200,14 +200,15 @@ export async function start(ctx) {
   }
 
   // EVERY MEMBER's KEYS (K8.6: the space's BeeKEM tree — no MLS epoch, branch or announcement): each one IN the tree,
-  // NOT in it, or their devices not read here — and what their page reported it cannot read (`reportReads`).
+  // NOT in it, or their devices not read here — and what their page reported it cannot read (`reportReads`). IN THE
+  // TREE is the NODE's word (`Decided.accounts`, asked: G2c 3e — this page reads no tree and no card to judge it).
   // `Map did → { state, why, devs, unread, reported }`.
   async function keyStatus(sp) {
     const r = await (await ctx.require("roles")).of.strict(sp);
     await r.settled;
     const members = await ctx.require("members");
     const tree = members.group(sp);
-    await ctx.optional("conversation: the tree read", tree.sync(), () => null);
+    await ctx.optional("conversation: its node asked", tree.said(), () => null);
     const ptrs = await index.spacePointers(sp, "writers");
     const out = new Map();
     const w = await storage.writersOf(sp);
@@ -229,9 +230,10 @@ export async function start(ctx) {
   // line): `{ s, placed, e, u }` — whether its tree places this account, its newest generation, what it cannot read.
   async function selfState(sp) {
     const tree = (await ctx.require("members")).group(sp);
-    // (What its NODE says now — asked again once it decided on the space since: G2c 3b.)
-    await tree.said();
-    const gens = (await tree.generationNumbers()).map(Number);
+    // (What its NODE says now — asked again once it decided on the space since: G2c 3b — placed, and the generations of
+    // its tree the identity holds: `Decided`, G2c 3e.)
+    const said = await tree.said();
+    const gens = (said?.generations ?? []).map(Number);
     // UNREADABLE: this device's own key gaps only (another member's feed failing is theirs).
     const u = (await ctx.require("storage")).keyGapsIn(sp.id);
     return { s: sp.id.slice(0, 6), placed: tree.placed(), e: gens.length ? Math.max(...gens) : null, u };

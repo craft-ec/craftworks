@@ -67,9 +67,27 @@ test("members.js as it was before 3b: every deleted space decision named", () =>
 });
 
 test("a mutant writing a space's new salt from the page (file-keys `rotate`, before 3b) fails the build", () => {
-  const r = run(d => edit(d, "file-keys.js", s => s.replace("  async function rotate() {\n    return false;\n  }", "  async function rotate(sp, removals, secret) {\n    await files.rotate(sp, removals, secret);\n    return true;\n  }")));
+  const r = run(d => edit(d, "file-keys.js", s => s.replace("  async function keepOwn(inside) {", "  async function rotate(sp, removals, secret) {\n    await files.rotate(sp, removals, secret);\n    return true;\n  }\n  async function keepOwn(inside) {")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /file-keys\.js:\d+: a space's new salt written by a page/);
+});
+
+// ---- G2c 3e: a space's FILES RE-KEY, its DEPARTED and whose keys are current are their node's ----
+
+test("file-keys.js, moderation.js and upkeep.js as they were before 3e (230c9c6): every deleted decision named", () => {
+  const show = f => execFileSync("git", ["-C", root, "show", `230c9c6:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => {
+    for (const f of ["file-keys.js", "moderation.js", "upkeep.js", "members.js", "files.js"]) writeFileSync(join(d, "packages", f), process.env[`OLD_${f.replace(/\W/g, "_").toUpperCase()}`] ? readFileSync(process.env[`OLD_${f.replace(/\W/g, "_").toUpperCase()}`], "utf8") : show(f));
+  });
+  assert.equal(r.code, 1, r.out);
+  for (const what of [/file-keys\.js:\d+: a space's files re-key planned by a page/, /moderation\.js:\d+: those the acts put out judged still in the tree by a page/, /moderation\.js:\d+: a member put out recorded departed by a page/, /upkeep\.js:\d+: those the acts put out judged still in the tree by a page/, /members\.js:\d+: whose keys are current judged by a page/, /files\.js:\d+: a space's new salt written by a page/])
+    assert.match(r.out, what, `named: ${what}`);
+});
+
+test("a mutant judging whose keys are current from a card again (members.js `holds`) fails the build", () => {
+  const r = run(d => edit(d, "members.js", s => s.replace("        return (said?.accounts ?? []).includes(did);", "        const m = await memberOf(did);\n        return !m.why && (said?.members ?? []).some(id => norm(id) === norm(m.id));")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /members\.js:\d+: whose keys are current judged by a page \(`memberOf\(`\)/);
 });
 
 // ---- G2c 3c / 3d: a SPACE's HISTORY and the ACCOUNT's TREE are their node's ----

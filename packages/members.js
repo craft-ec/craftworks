@@ -8,7 +8,7 @@
 //   const g = (await ctx.require("members")).group(sp)
 //   await g.reconcile()                // the node asked: its round for the space run now — what it said
 //   g.placed()  g.members()            // as the node last said: this account in its tree; the member ids placed
-//   await g.holds(did)                 // the node's tree places that account's member
+//   await g.holds(did)                 // the node's tree places that account (its word: `Decided.accounts`)
 //   await g.writing()                  // [generation, secret] the node marks to write with
 export async function start(ctx) {
   const [storage, space, directory, auth, node] = await Promise.all(["storage", "space", "directory", "auth", "node"].map(n => ctx.require(n)));
@@ -125,11 +125,11 @@ export async function start(ctx) {
       // What the node says NOW: asked again only once it decided on the space since (`moved`) — the state shown.
       said: async () => (current ? said : ask()),
       members: () => [...(said?.members ?? [])],
-      // Whether the node's tree HOLDS an account (K8.2): its member, as its card names it, among those the tree places.
+      // Whether the node's tree HOLDS an account (K8.2): the NODE's word (`Decided.accounts`: each placed member's
+      // account as its whole picture's list names it — G2c 3e), never a card this page reads itself.
       holds: async did => {
         if (!current) await ask();
-        const m = await memberOf(did);
-        return !m.why && (said?.members ?? []).some(id => norm(id) === norm(m.id));
+        return (said?.accounts ?? []).includes(did);
       },
       // The generation NUMBERS of the space's tree the identity holds (no secret).
       generationNumbers: async () => (await held()).map(([n]) => String(n)),

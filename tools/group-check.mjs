@@ -67,6 +67,15 @@ const NODE_DECISIONS = [
   [/\bget unlisted\(\)|(?<!meta\??)\.unlisted\b|\bunlisted \(list of/g, "a space judged not this person's from a page's own read of its list (`unlisted`: G2c 3c/3d.3 — the node's `not-listed`, from its WHOLE picture; live upgrade gate 12-02, a DM forgotten on an acts table open on 0 feeds)"],
   [/\bsetMember\b|\.put\(\s*["'`]beekem["'`]/g, "this account's member written on its card by a page (G2c 3c/3d.4: its node's `account_round::own_member`, in the round that reads the card without it — live k92 on 8750b33, the page's write skipped behind a refused publish, B's card named no member in 5 of 6 runs)"],
 ];
+// EVERY PAGE DECISION G2c 3e DELETED (a space's FILES RE-KEY, its DEPARTED, whose keys are current: file-keys.js,
+// moderation.js, upkeep.js, members.js `holds` at 230c9c6) — each one's node twin with an offline test that the node
+// alone reaches its result (sim I-a's salts, `one_salt_per_removal_*`; I-g; `Decided.accounts`). Every package.
+const FILES_DECISIONS = [
+  [/\bfiles\.rotate\(|\bfile_rotation\(/g, "a space's new salt written by a page (G2c 3e: its node's `rekey_round` alone — live k90-kick-closed, two salts for one removal)"],
+  [/\bplan\.rotate\b|\.outActs\(\)[^\n]*\brekey_plan\b|\brekey_plan\([^\n]*\bsalt:\s*(?!null\b)/g, "a space's files re-key planned by a page (G2c 3e: its node's `rekey_round` — `rules::rekey::plan` over its whole read)"],
+  [/\bholdsKeys\b|\bm\.enforce\(|\benforce:\s*async\b/g, "those the acts put out judged still in the tree by a page (G2c 3e: its node's keys round takes them out)"],
+  [/\bdeparted\(\s*r\.space\b|\brecorded\(\s*r\.space\b/g, "a member put out recorded departed by a page (G2c 3e: its node's keys round, beside the removal — `departed_rows`)"],
+];
 // Comments (a line's `//` on) are prose, not sites: blanked, lines kept.
 const code = src => src.replace(/(^|[^:"'`\\])\/\/[^\n]*/g, (m, a) => a + " ".repeat(m.length - a.length));
 for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
@@ -89,6 +98,15 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   // A SPACE's HISTORY AND THE ACCOUNT's TREE ARE THEIR NODE's (G2c 3c, 3d): no page asks, answers or keeps a history,
   // holds a generation, or keeps the account's tree.
   for (const [re, what] of NODE_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
+  // A SPACE's FILES RE-KEY AND ITS DEPARTED ARE THEIR NODE's (G2c 3e).
+  for (const [re, what] of FILES_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
+  // …and whose keys are current is the NODE's word (`Decided.accounts`): the space's handle reads no card to judge it.
+  if (f === "members.js") {
+    const at = src.search(/\n {6}holds: async did => \{/);
+    const end = at < 0 ? -1 : src.indexOf("\n      },", at + 1);
+    if (at < 0 || end < 0) bad.push(`packages/members.js: the space handle's \`holds\` not found — G2c 3e checks it is the node's word`);
+    else for (const m of src.slice(at, end).matchAll(/\bmemberOf\(|\bmemberOfNow\(|\bsaid\??\.members\b/g)) bad.push(`packages/members.js:${lineOf(src, at + m.index)}: whose keys are current judged by a page (\`${m[0]}\`): the node's word, \`Decided.accounts\` (G2c 3e)`);
+  }
   // …and the SPACE's handle (`members.group(sp)`) holds no tree of its own: no BeeKEM, no write, no generation held.
   if (f === "members.js") {
     const at = src.search(/\n  function group\(sp[,)]/);
