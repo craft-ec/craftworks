@@ -173,3 +173,11 @@ test("a mutant reading a versioned copy outside the door fails the build", () =>
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /storage\.js:\d+: a versioned copy asked outside the one read rule/);
 });
+
+// G2c 4a: the page paths moved to the node — each one's mutant (the deleted site put back) fails the build.
+test("members-list.js as it was before 4a (46f22aa): its tree chip judged from each member's card — named", () => {
+  const old = execFileSync("git", ["-C", root, "show", "46f22aa:packages/members-list.js"], { encoding: "utf8" });
+  const r = run(d => writeFileSync(join(d, "packages", "members-list.js"), old));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /members-list\.js:\d+: an account's member judged in a space's tree by a page from its card/);
+});

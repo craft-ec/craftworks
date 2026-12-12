@@ -76,6 +76,11 @@ const FILES_DECISIONS = [
   [/\bholdsKeys\b|\bm\.enforce\(|\benforce:\s*async\b/g, "those the acts put out judged still in the tree by a page (G2c 3e: its node's keys round takes them out)"],
   [/\bdeparted\(\s*r\.space\b|\brecorded\(\s*r\.space\b/g, "a member put out recorded departed by a page (G2c 3e: its node's keys round, beside the removal — `departed_rows`)"],
 ];
+// EVERY PAGE DECISION G2c 4a DELETED (`.claude/g2c-plan.md` Phase 4a: what 3e left on the page) — each one's node twin
+// with an offline test that the node alone reaches its result. Every package, `members.js` included.
+const PHASE4A_DECISIONS = [
+  [/\bmemberOf(?:Now)?\(/g, "an account's member judged in a space's tree by a page from its card (`memberOf`: G2c 4a — the node's word, `members.group(sp).holds` / `Decided.accounts`)"],
+];
 // Comments (a line's `//` on) are prose, not sites: blanked, lines kept.
 const code = src => src.replace(/(^|[^:"'`\\])\/\/[^\n]*/g, (m, a) => a + " ".repeat(m.length - a.length));
 for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
@@ -100,6 +105,8 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   for (const [re, what] of NODE_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
   // A SPACE's FILES RE-KEY AND ITS DEPARTED ARE THEIR NODE's (G2c 3e).
   for (const [re, what] of FILES_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
+  // …and what G2c 4a moved to the node.
+  for (const [re, what] of PHASE4A_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
   // …and whose keys are current is the NODE's word (`Decided.accounts`): the space's handle reads no card to judge it.
   if (f === "members.js") {
     const at = src.search(/\n {6}holds: async did => \{/);

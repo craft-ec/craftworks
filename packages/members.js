@@ -34,58 +34,6 @@ export async function start(ctx) {
     return mine;
   }
 
-  // AN ACCOUNT's member, from its card (its credential checked: the signing key it names, signed by the data key its
-  // key log names — the one check `storage`'s writers use).
-  // `{ why }` when it is not (said: a refusal names its cause).
-  // (Each account's member, once FOUND: kept until their card changes — the door follows it, and follows a card not
-  // there yet until it appears (`directory.onDevices`). A member not found is never kept (R4): asked again, the door
-  // answers from what it holds — no GET until it moves.)
-  const memberRead = new Map(); // did → member
-  const memberWatched = new Set();
-  const cardSaid = new Map(); // did → what its card, read with no member, was said to hold
-  async function memberOf(did) {
-    if (!memberWatched.has(did)) {
-      memberWatched.add(did);
-      directory.onDevices(did, () => memberRead.delete(did));
-    }
-    if (memberRead.has(did)) return memberRead.get(did);
-    const m = await memberOfNow(did);
-    if (!m.why) memberRead.set(did, m);
-    return m;
-  }
-  async function memberOfNow(did) {
-    // THIS ACCOUNT's own member: its identity's (`me`), never waited for on its own card coming back from the network
-    // (11-03, release101 k90: B's page held the add of B's own member "card not read" past 3 minutes — the card PUT
-    // from this very node minutes before). Its replaced members still from the card, when it is there.
-    const own = (await ctx.optional("members: who is logged in", () => auth.check(), () => null))?.did === did;
-    // (FRESH: a card just written elsewhere — a member being added — is read as it is now, not as last seen.)
-    const card = await directory.card(did, { fresh: true });
-    if (own) {
-      const m = await me();
-      const idlogCode = await ctx.require("idlog-wasm");
-      const was = (card?.was ?? []).map(v => JSON.parse(node.core.beekem_superseded(idlogCode, glue.did_bytes(did), v))).filter(x => !x.why).map(x => ({ did, id: x.id, leaf: x.leaf }));
-      // (`value`: its card's member value, as its node writes it (`account_round::own_member`) — what an add's binding carries, #68.)
-      return { did, id: m.id, leaf: m.leaf, was, value: JSON.stringify({ cred: m.cred, leaf: m.leaf }) };
-    }
-    if (!card) return { why: "no card" };
-    // The members it REPLACED (K8.7), each checked against its key log (a data key it had, not its current one) — read
-    // even before its new member is on its card (10-28 review: right after a move, its old member's history was
-    // refused until the account's next page put the new one there).
-    const idlogCode = await ctx.require("idlog-wasm");
-    const was = (card.was ?? []).map(v => JSON.parse(node.core.beekem_superseded(idlogCode, glue.did_bytes(did), v))).filter(x => !x.why).map(x => ({ did, id: x.id, leaf: x.leaf }));
-    // (No member on its card YET: the account has not opened a release since BeeKEM — it is added once it does.)
-    // (WHAT was read, said once per card state: its seq and rows — a member written there that a reader does not see is
-    // told from one never written, 11-27.)
-    if (!card.beekem) {
-      const said = `${did.slice(12, 20)}: its card read with no member — ${card.state ?? "?"} at seq ${card.seq}, rows ${(card.rowKeys ?? []).filter(k => !k.startsWith("beekem-was/")).join(",") || "none"}`;
-      if (cardSaid.get(did) !== said) (cardSaid.set(did, said), ctx.log("members", { what: said }));
-      return { why: "no member on its card yet (not opened since BeeKEM)", was };
-    }
-    // THE CHECK (`account::beekem_member`, the node's too).
-    const m = JSON.parse(glue.beekem_member(glue.did_bytes(did), (await directory.dataKey(did)) ?? "", card.beekem));
-    return m.why ? { why: m.why, was } : { did, id: m.id, leaf: m.leaf, was, value: card.beekem };
-  }
-
   // A SPACE's KEYS, AS THE NODE KEEPS THEM (G2c 3b, FOUNDATION "ONE PICTURE, ONE DECIDER"): this page decides nothing
   // of a space's tree — no merge, no reconcile, no root, no entry, no generation held, no bridge. It ASKS its node
   // (`identity.decide`: the space's round run in that request — the reads it waits on answered first) and SHOWS what the
@@ -247,5 +195,5 @@ export async function start(ctx) {
 
   // A DEVICE's MEMBER in the account's tree, of the seed its delegate keeps (hex): what its credential names (K8.6).
   const deviceMember = seed => String(G.beekem_member(seed)[0]).toLowerCase();
-  return { group, account, me, memberOf, deviceMember };
+  return { group, account, me, deviceMember };
 }

@@ -54,8 +54,9 @@ export async function start(ctx) {
     // WHAT EACH MEMBER's PAGE REPORTED IT CANNOT READ here (`conversation.keyStatus`) — seen by any member, so nobody has
     // to ask another for a log. DIAGNOSTICS only (debugging: `edge.prefs` "diagnostics", Settings → Content).
     let keyState = null;
-    // …and WHETHER EACH IS IN THE SPACE's KEY TREE (BeeKEM: what its tables are sealed with), as this page's synced tree
-    // places them.
+    // …and WHETHER EACH IS IN THE SPACE's KEY TREE (BeeKEM: what its tables are sealed with) — its NODE's word
+    // (`Decided.accounts`, `members.group(sp).holds`), shown as said: never judged here from a member's card (G2c 4a —
+    // this read each card's member id and matched it against the ids placed).
     let tree = null;
     ctx.background("members-list: edge", ctx
       .require("edge")
@@ -66,20 +67,18 @@ export async function start(ctx) {
       .then(e => e.prefs())
       .then(async p => {
         if (!p.get("diagnostics")) return;
-        const members = await ctx.require("members");
-        const g = members.group(sp);
-        await g.sync();
-        const placed = new Set(g.members());
+        const g = (await ctx.require("members")).group(sp);
+        const said = await g.said();
         const of = new Map();
-        for (const m of r.members()) of.set(m.did, await members.memberOf(m.did).catch(e => ({ why: e?.message ?? String(e) })));
-        tree = { placed, of, size: placed.size };
+        for (const m of r.members()) of.set(m.did, await g.holds(m.did).catch(e => ({ why: e?.message ?? String(e) })));
+        tree = { of, size: (said?.members ?? []).length, why: said?.why ?? null };
         if (box.isConnected) draw();
       }));
     const treeChip = did => {
       if (!tree) return null;
       const m = tree.of.get(did);
-      const inTree = m?.id && tree.placed.has(m.id);
-      const text = !tree.size ? "🌳 no key tree here" : inTree ? "🌳 in the key tree" : m?.why ? `🌳 not in the key tree (${m.why})` : "🌳 not in the key tree";
+      const inTree = m === true;
+      const text = !tree.size ? `🌳 no key tree here${tree.why ? ` (${String(tree.why).slice(0, 80)})` : ""}` : inTree ? "🌳 in the key tree" : m?.why ? `🌳 not in the key tree (${m.why})` : "🌳 not in the key tree";
       return h("span", { className: `chip key ${inTree ? "ok" : "warn"}`, textContent: text });
     };
     const keyChip = did => {
