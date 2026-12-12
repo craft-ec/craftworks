@@ -1081,7 +1081,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    before sealing; writes move onto a newer generation as it arrives); there is no MLS space group (`keys.group`,
    `setList`, the `spacekeys` state, the self-entry and its retries, the node's moved groups adopted, the owner's
    branch/epoch announcements all gone; the build bans an MLS space entry on a page). A member's keys are the TREE's
-   word (`keyStatus`, the `group` machine: held / not-held / unreadable). The bridge (`keys-history`) carries no MLS epoch
+   word, which is its NODE's (`keyStatus` from `Decided.accounts` — the accounts its whole picture names for the members
+   its tree places, G2c 3e: the page reads no card to judge it; the `group` machine: held / not-held / unreadable). The bridge (`keys-history`) carries no MLS epoch
    any more and NO PAGE WRITES IT (G2c 3b): what it holds from before is CROSSED BY THE NODE, once a space
    (`keys_round::cross_bridge`: each MLS epoch `e<n>` and dropped tree generation `a<n>~` held by the identity), a forked
    MLS epoch's other branches read by storage as its own ALTERNATES (`storage.readAlternates` → `keepAlternates`: a
@@ -1294,7 +1295,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    k × `TAKEOVER_MS` (60 s, 12-11; was 90) — counted from when this node first saw the REMOVAL that made it due (`ROT_SEEN`:
    a node whose own new salt was refused saw its rows due a wake-up late) — the evidence its owner is away or throttled:
    the row still due; the space read again then
-   (`RECHECK`). Burns follow whoever re-keyed (deferrable, `duty`). A page re-keys every due row at once, as before.
+   (`RECHECK`). Burns follow whoever re-keyed (deferrable, `duty`). A page re-keys NO row of a space (G2c 3e: before, it
+   re-keyed every due row at once beside its node) — only this person's own files (adopted, unhashed: no node twin yet).
    Measured (gate `a_files_rekey_is_shared_and_an_absent_members_share_is_taken_over`, 6 files, 3 members): this node
    paid 8.5 s for its share of 3, the whole 16.4 s on 9ed1d7e's plan; the two others absent, every file re-keyed here
    by the 3rd wake-up. (2) A HISTORY ASK HAS A FIRST RESPONDER (`history_round::first_responder`): the members on the
@@ -1325,7 +1327,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    (the lowest placed; rank k × `HEADS_WAIT`); a removal (its remover; its node away by the evidence, its one successor — (3)); a files re-key (every node at once before,
    paying the whole; (1)); a history answer (every recipient at once before; (2), and a re-ask reaches every listed
    member it can); an admission (any placed member's node reconciles — a key change, concurrent ones the heads' rule);
-   the next salt (anyone: `next_salt` is the same whoever makes it); a file read back on another node (every other
+   the next salt (the removal's remover's node, or the node that took it over — (3); `next_salt` from the first key change on the removal); a file read back on another node (every other
    member's node); a SPACE's first tree (its owner's node — nobody is in it yet, so nobody waits); an invite's bag (made
    by its inviter before its code is shown — nobody holds the code before). Sim `kick+join-down` (C's node away for
    good during a kick and a join): 200 seeds, 0 violations. A WRITE ANSWERED that its picture held out runs the
@@ -1366,7 +1368,8 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    page's row shape `{ did, heads, at }` from the feeds the round read of each of its devices — its acts, its key
    operations: the tables a key decision reads; each table read before it is written, `Step::TableRead`; OWED until each
    write is taken, `identity_keys/departed-owed/` — written only in the removing round, a dropped read of `pub-departed`
-   lost them in ~30 % of the simulation's kick seeds); the account's
+   lost them in ~30 % of the simulation's kick seeds — and since G2c 3e NO PAGE records them: `moderation`'s removal
+   writes the act alone, its `enforce` and the upkeep tick's count of "put out, still in the tree" deleted); the account's
    round merging from its SAVED tree (`identity_account_tree/tree/`, R7 — before, from empty every round); the ROTATION's
    gate (`decide::strays`: the tree places no device the devices list no longer holds — said in the account's
    `Decided.placed`); and its own PUBLIC feed FLUSHED (`data::Flush::placed`, the page's one placing: a public tree's
@@ -1404,9 +1407,23 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    account's journal, which the account's OTHER devices write from their nodes' sequences) has its keys dropped and its
    tables told — live k87-rot on fz (2357, 2358): the node held the space's generation, the board read once before it
    was never read again — and a node answer naming a mark the page had not heard tells them too (k90-kick-closed on fx:
-   C's page, loaded after the kick, read before its node's round held the new generation). A SPACE's NEW SALT IS ITS
-   NODE's (`rekey_round`): a page writes none (k90-kick-closed: with the tree the node's, C's page saw B out at once and
-   wrote a salt 100 s before A's node wrote its own — two salts for one removal; the build bans `files.rotate(`). A WRITE
+   C's page, loaded after the kick, read before its node's round held the new generation). A SPACE's FILES RE-KEY IS
+   ITS NODE's ALONE (`rekey_round`; G2c 3b for the salt, 3e for the rest): a removal's new salt, every row due (the old
+   salt's, one no longer read in public, one adopted from another space) and a row another node re-keyed taken — a page
+   plans none of it, writes no salt and re-keys no row of a space, and `files` has no rotation (k90-kick-closed: with
+   the tree the node's, C's page saw B out at once and wrote a salt 100 s before A's node wrote its own — two salts for
+   one removal). ONE SALT PER REMOVAL (`rules::rekey::next_salt`): ONE WRITER — the latest removal's remover's node, or
+   the node that took it over by the evidence its remover is away, never a successor by the act's age alone — from the
+   secret of THE FIRST KEY CHANGE ON THE REMOVAL (the remover's own first, `Group::removal_generation`), not the
+   generation each writer writes with (sim re-key seed 14: two nodes a few key changes apart, two salts; kick-open
+   seed 20: a successor by age alone, a second). Simulation I-a's salts — every salt
+   any device holds for one number the same secret, none past the removals, the removals' count at rest — over `kick`
+   (pages closed) and `kick-open` (the two who stay open), each control caught (`NoRotate`, `EveryNodeSalts`:
+   `one_salt_per_removal_with_two_nodes_pages_closed_and_open`); the build bans `files.rotate(`, `file_rotation(`, a
+   page's `plan.rotate`, `holdsKeys`/`enforce` and a page's departed write of a member put out (`FILES_DECISIONS`). Left on
+   the page, no node twin yet (G2c Phase 4): this person's OWN files' re-key and the adoption of what they uploaded to a
+   space they left (`file-keys`), a space's FIRST salt (its first upload, `files.salt`, made only from a table read
+   whole), a device dropped from this account recorded departed (`moderation.retire`). A WRITE
    TO A SPACE THIS ACCOUNT WAS PUT OUT OF (its `group` REMOVED here) is refused at once, never waiting on a mark its node
    will not set (k88-join-kick on fy: B kicked waited 120 s on "unmandated"). A NODE's OWN KEY-OPERATIONS FEED READ NOT THERE
    below a step its identity signed is behind it (`Reading::own_steps` at seq 0 → `OwnSignedUnread`; k68-erase on fy: B's node
@@ -1693,7 +1710,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
 | I4 | Churn is bounded: a device enters only while it holds no usable state (never held, another branch, stuck) — entering gives it one, so it cannot repeat; BEHIND reads the logs; history gaps are asked of members, never re-entered | the `group` states (6) |
 | I5 | Every node decides alike from shared data (the acts, the logs) | the replay (2), the lowest valid entry (5) |
 | I6 | Nothing permanent from a short read | a removal only on a whole read of the list (`guards::whole`); an entry is the device's own, from its own read of its own listing |
-| I7 | Actors at once agree (removals, re-keys) | no turns (10-30): what two do at once merges — concurrent key changes resolve in the tree, a re-key is the same pieces and salt whoever makes it (`rules::rekey::next_salt`) |
+| I7 | Actors at once agree (removals, re-keys) | no turns (10-30): what two do at once merges — concurrent key changes resolve in the tree, a re-key is the same pieces whoever makes it; its salt one writer's, from the removal's first key change (`rules::rekey::next_salt`) |
 | I8 | Requests never hang | the request lifecycle (3) |
 
 **THE FLOWS (every one must hold before code):**
