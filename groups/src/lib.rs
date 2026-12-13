@@ -780,6 +780,11 @@ impl Group {
         let n = self.number(&h);
         self.generations().into_iter().find(|(x, _)| *x == n)
     }
+    /// HOW MANY REMOVALS the tree's graph holds (G2c 4a: the ACCOUNT's own files' salt is rotated once per removal of a
+    /// device — `rekey_round`'s account branch; its new salt from `removal_generation`).
+    pub fn removals(&self) -> usize {
+        self.cgka.removals()
+    }
     /// THE GENERATION A SPACE's FIRST FILES SALT IS MADE FROM (G2c 4a, `rules::rekey::first_salt`): the tree's first key
     /// change — the same for every member who reaches it, so every node that writes the first salt writes the same one
     /// (before: a page drew it at random on its first upload — two pages, two salts numbered 0). `None`: this member

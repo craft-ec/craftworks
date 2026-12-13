@@ -3,9 +3,11 @@
 // SECOND salt (n 0, its own secret) in its own feed. A table that did not read whole asks for none (refused, asked again
 // later). G2c 4a: a SHARED space's first salt is its NODE's (`keys_round::first_salt`) — read whole with no salt, the page
 // ASKS its node (`identity.decide(sp, { salt: true })`) and takes the salt the node writes, writing none itself; THE
-// ACCOUNT's own files (no space) still draw theirs here (CONTROL: made).
+// ACCOUNT's own files (no space) the same (G2c 4a unit b: `identity.decide()` with no space — `rekey_round::plan_own`;
+// `ownSalt` drew them here before).
 // Run with no node and no page:   node --test tools/files-salt.test.mjs
-// `FILES_JS`: another copy of the file (the negative control: 46f22aa's — the page draws a shared space's first salt).
+// `FILES_JS`: another copy of the file (the negative controls: 46f22aa's — the page draws a shared space's first salt;
+// 63b5e9c's — it draws the account's own).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
@@ -31,7 +33,7 @@ async function filesWith(state, { shared = true, node = () => {} } = {}) {
   }
   const identity = {
     decide: async (sp, o) => {
-      asked.push(o);
+      asked.push(sp === undefined ? { ...o, own: true } : o);
       setTimeout(() => node(rows, () => changed.forEach(f => f())), 5);
       return { why: "asked" };
     },
@@ -66,10 +68,11 @@ test("a shared space's first salt: read whole with none, its node asked — the 
   assert.equal(got.s, "11".repeat(32));
 });
 
-test("control: the account's own files (no space) still draw their first salt here", async () => {
-  const own = await filesWith({ s: "absent" }, { shared: false });
-  const made = await own.files.salt(null);
-  assert.equal(made.n, 0, "made");
-  assert.deepEqual(own.puts.map(([k]) => k), ["salt/0", "salt"]);
-  assert.deepEqual(own.asked, [], "no node asked");
+test("the account's own files (no space): read whole with none, the node asked with no space — the page writes none", async () => {
+  const own = await filesWith({ s: "absent" }, { shared: false, node: (rows, fire) => (rows.push({ key: "salt", value: SALT }), fire()) });
+  const got = await own.files.salt(null);
+  assert.deepEqual(own.puts, [], "the page writes no salt row for its own files");
+  assert.deepEqual(own.asked, [{ salt: true, own: true }], "the node asked once, for the account (no space)");
+  assert.equal(got.n, 0, "the node's salt taken");
+  assert.equal(got.s, "11".repeat(32));
 });

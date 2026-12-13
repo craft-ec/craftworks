@@ -68,17 +68,19 @@ export async function start(ctx) {
     const seen = parseSalt(t.rows().find(r => r.key === "salt")?.value);
     if (seen) return seen;
     const k = sp?.id ?? "";
-    if (!making.has(k)) making.set(k, (shared(sp) ? nodeSalt(sp, t) : ownSalt(t)).finally(() => making.delete(k)));
+    if (!making.has(k)) making.set(k, nodeSalt(shared(sp) ? sp : null, t).finally(() => making.delete(k)));
     return making.get(k);
   }
-  // A SHARED space's first salt: ASKED of its node, ONCE (`identity.decide(sp, { salt: true })` — its node keeps the ask
+  // A FIRST SALT: ASKED of the node, ONCE — a shared space's (`identity.decide(sp, { salt: true })`: its node keeps the ask
   // until a salt reads in the space's files, runs that space's round again for it and asks a joiner's history for the
-  // tree's first key change: `keys_round::first_salt`), and taken from the table as it changes. No clock here: nothing
-  // asks again or gives up by time (R5 — the node's round is what runs again). The ask not answered: refused, said.
+  // tree's first key change: `keys_round::first_salt`) and the ACCOUNT's own files' (`sp` null: `identity.decide()` with
+  // no space — the account's files round writes it from the account tree's first key change, `rekey_round::plan_own`;
+  // G2c 4a, drawn here before) — and taken from the table as it changes. No clock here: nothing asks again or gives up
+  // by time (R5 — the node's round is what runs again). The ask not answered: refused, said.
   async function nodeSalt(sp, t) {
     const { identity } = await ctx.require("auth");
     const look = () => parseSalt(t.rows().find(r => r.key === "salt")?.value);
-    const said = await ctx.optional("files: the node asked for the first salt", identity.decide(sp.idBytes, { salt: true }), () => null);
+    const said = await ctx.optional("files: the node asked for the first salt", sp ? identity.decide(sp.idBytes, { salt: true }) : identity.decide(undefined, { salt: true }), () => null);
     if (look()) return look();
     if (!said) throw new Fault("not-yet", "no salt yet: the space's node was not reached", { message: "no salt for this space yet: its node did not answer the ask for its first — try the upload again" });
     return new Promise(resolve => {
@@ -87,13 +89,6 @@ export async function start(ctx) {
         if (s) (typeof off === "function" && off(), resolve(s));
       });
     });
-  }
-  // THE ACCOUNT's own files' first salt: drawn here (G2c 4a — left with the account's own files, plan).
-  async function ownSalt(t) {
-    const s = crypto.getRandomValues(new Uint8Array(32));
-    await t.put(`salt/0`, hex(s));
-    await t.put("salt", JSON.stringify({ s: hex(s), n: 0, removals: 0 }));
-    return { s, n: 0, removals: 0 };
   }
   // BURNING (the `piece` contract): a file's pieces name the sha-256 of a SECRET only its space's salt then gives; a
   // public file names zero (never burned). A file keyed before burning has none: its pieces only fade.

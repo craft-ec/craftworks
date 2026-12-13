@@ -497,6 +497,12 @@ pub fn decide_now<H: Host>(h: &mut H, member: [u8; 32], space: Option<[u8; 32]>,
         if why == identity::DECIDE_ROTATE {
             h.set_secret(&[ROTATE, &member[..]].concat(), &[1]);
         }
+        // (THE ACCOUNT's OWN FIRST SALT — a page about to upload to its own files, G2c 4a: the account's files round.)
+        if why == identity::DECIDE_SALT {
+            let mut io = crate::account_round::asked(h, member);
+            io.extend(crate::rekey_round::own_salt_now(h, &member));
+            return io;
+        }
         return crate::account_round::asked(h, member);
     };
     let Some((me, spaces)) = identity::upkeep_mandate(h, &member) else { return Vec::new() };

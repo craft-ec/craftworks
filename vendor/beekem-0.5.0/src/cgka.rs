@@ -324,6 +324,11 @@ impl Cgka {
         on.iter().copied().filter(by).min_by_key(|h| (depth(h), *h)).or_else(|| on.iter().copied().min_by_key(|h| (depth(h), *h)))
     }
 
+    /// HOW MANY REMOVALS the graph holds (craftworks G2c 4a — the account's own files' salt rotates once per removal).
+    pub fn removals(&self) -> usize {
+        self.ops_graph.cgka_ops.values().filter(|o| matches!(o.payload, CgkaOperation::Remove { .. })).count()
+    }
+
     /// THE TREE's FIRST KEY CHANGE, by the graph alone (craftworks G2c 4a): of the updates, the shallowest (then the
     /// lowest digest). Every member reading the same graph names the same update, whatever came after it.
     pub fn first_update(&self) -> Option<Digest<Signed<CgkaOperation>>> {

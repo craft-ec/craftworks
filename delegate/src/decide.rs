@@ -97,6 +97,18 @@ pub(crate) fn keep_generations<H: Host, C: Check>(h: &mut H, member: &[u8; 32], 
         // next ten-minute round.)
         crate::rekey_round::clean_now(h, member, &sp, moved);
     }
+    // (The ACCOUNT's mark MOVED — a key change: its own files' round begun where they are known here, or where a device
+    // was removed — a new salt due, G2c 4a.)
+    if let (None, Some((n, _))) = (space, w) {
+        if was != Some(n) {
+            if let Some(did) = crate::rekey_round::own_account(h, member) {
+                let removed = crate::rekey_round::removals_moved(h, member);
+                if removed || crate::rekey_round::own_known(h, member) {
+                    crate::rekey_round::clean_now(h, member, &did, true);
+                }
+            }
+        }
+    }
 }
 
 /// THIS NODE's ACCOUNT PUT OUT of the space (`Group::put_out`): it writes no key operation — its remover takes it out.

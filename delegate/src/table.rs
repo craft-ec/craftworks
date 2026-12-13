@@ -45,6 +45,9 @@ enum Purpose {
     Catalog { capped: Option<BTreeMap<String, u64>> },
     /// A writer's feed of a table, up to `cap` (a departed writer's) — its rows merged into the table's.
     Feed { cap: Option<u64> },
+    /// THE ACCOUNT's DIRECTORY (its data key's catalog — storage.js `directory`): `node:<device>` lists each device
+    /// whose catalog of the account's own tables was made (`catalogOf`) — the only catalogs read (G2c 4a).
+    Directory,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,6 +193,9 @@ pub struct Reading {
     /// `x<id12>-files`; their epochs the account's (its tree's generations, `identity::account_generations`).
     #[serde(default)]
     account: Option<[u8; 32]>,
+    /// The account's DATA KEY (public) — its directory's owner (`Purpose::Directory`).
+    #[serde(default)]
+    directory: Option<[u8; 32]>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
@@ -330,6 +336,7 @@ impl Reading {
             writers,
             tables: tables.iter().map(|t| table_name(&space, t)).collect(),
             account: None,
+            directory: None,
             jobs: Vec::new(),
             waiting: Vec::new(),
             bag: Some(bag),
@@ -381,9 +388,10 @@ impl Reading {
 
     /// A read of the ACCOUNT's OWN `tables` (short names) — `account`: the account's DID (its devices resolved as a
     /// member's, then each one's catalog), `names`: its names seed, `epochs`: the account's (`account_generations`).
-    pub fn of_account(c: &Codes, account: [u8; 32], names: [u8; 32], epochs: BTreeMap<u64, [u8; 32]>, tables: &[&str]) -> (Reading, Vec<Io>) {
+    pub fn of_account(c: &Codes, account: [u8; 32], names: [u8; 32], data: [u8; 32], epochs: BTreeMap<u64, [u8; 32]>, tables: &[&str]) -> (Reading, Vec<Io>) {
         let (mut r, io) = Reading::of_members(c, account, epochs, &[account], &[]);
         r.account = Some(names);
+        r.directory = Some(data);
         r.bag = None;
         r.tables = tables.iter().map(|t| t.to_string()).collect();
         (r, io)
@@ -629,8 +637,13 @@ impl Reading {
             }
             self.bag_read = true;
             let cat = identity::CATALOG.to_string();
+            // (Its DIRECTORY first: only the devices it lists made a catalog — `Purpose::Directory`.)
+            if let Some(d) = self.directory {
+                return self.ask(_c, d, &cat, cat.clone(), Purpose::Directory, None);
+            }
             let mut io = Vec::new();
-            for w in self.writers.clone() {
+            // (A device whose member is no key has no feed: never asked — its address would not parse.)
+            for w in self.writers.clone().into_iter().filter(|w| ed25519_dalek::VerifyingKey::from_bytes(w).is_ok()) {
                 io.extend(self.ask(_c, w, &cat, cat.clone(), Purpose::Catalog { capped: None }, None));
             }
             return io;
@@ -745,8 +758,27 @@ impl Reading {
     /// A job read to its end: a catalog names the feeds to read; `departed`, the departed writers to read.
     fn finished(&mut self, c: &Codes, i: usize) -> Vec<Io> {
         let j = self.jobs[i].clone();
+        if matches!(j.purpose, Purpose::Directory) && !matches!(&j.rows, Some(Some(_))) && j.state.is_none() {
+            // (Not there: the account's own tables cannot be found — never read whole.)
+            self.feeds_unread.push((j.table.clone(), "the account's directory is not there".into()));
+            return Vec::new();
+        }
         let Some(Some(rows)) = &j.rows else { return Vec::new() };
         match &j.purpose {
+            Purpose::Directory => {
+                // EACH CURRENT DEVICE IT LISTS (`node:<member hex>`, storage.js `listInDirectory`): its catalog, listed by
+                // this directory's state.
+                let by = Some(listing_hash(j.state.as_deref()));
+                let cat = identity::CATALOG.to_string();
+                let mut io = Vec::new();
+                for w in self.writers.clone() {
+                    if !rows.contains_key(format!("node:{}", hex(&w)).as_bytes()) {
+                        continue;
+                    }
+                    io.extend(self.ask(c, w, &cat, cat.clone(), Purpose::Catalog { capped: None }, by));
+                }
+                io
+            }
             Purpose::Catalog { capped } => {
                 // A catalog's own rows, merged alone: each table it lists, and where it is.
                 let listed = data_rows(&j.owner, rows);

@@ -51,7 +51,62 @@ fn inputs_key(member: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
 }
 /// Every (member, server space) this node re-keys.
 fn spaces_here<H: Host>(h: &H) -> Marked {
-    identity::upkeep_members(h).into_iter().flat_map(|m| identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default().into_iter().filter(|s| s.kind == "server").map(move |s| (m, s.space))).collect()
+    let mut all: Marked = identity::upkeep_members(h).into_iter().flat_map(|m| identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default().into_iter().filter(|s| s.kind == "server").map(move |s| (m, s.space))).collect();
+    // (…and each member's OWN files — the account's, G2c 4a.)
+    all.extend(identity::upkeep_members(h).into_iter().filter(|m| own_known(h, m)).filter_map(|m| own_account(h, &m).map(|d| (m, d))));
+    all
+}
+
+/// THE ACCOUNT's OWN FILES (G2c 4a — file-keys.js `pass(null)` and files.js `ownSalt`, the page's before): its `files`
+/// re-keyed by its DEVICES' nodes as a space's by its members' — one more "space" of the round, the account's DID its
+/// id. Its FIRST SALT from the account tree's first key change, asked by a page's first upload (`Decide { space: none,
+/// why: salt }`); a NEW SALT ON EVERY REMOVAL of a device (owner 12-11, coordinator 12-14: a removed device holds the
+/// salt as a removed member does) from the first key change on the latest removal; the rows under an older salt, adopted
+/// (`n` -2) or no longer public re-keyed — shared among the account's devices by turn, another's taken over by the
+/// evidence (`share`). Every device that writes a salt writes the same bytes: no writer is chosen.
+/// `None`: no account here for this member (no data key, names seed or device seed held).
+pub(crate) fn own_account<H: Host>(h: &H, member: &[u8; 32]) -> Option<[u8; 32]> {
+    let (did, _) = identity::upkeep_account(h, member)?;
+    (identity::upkeep_names(h, member).is_some() && identity::upkeep_device_seed(h, member).is_some() && !identity::upkeep_retired(h, member)).then_some(did)
+}
+/// THE ACCOUNT's OWN FIRST SALT ASKED by a page about to upload (`upkeep::decide_now`): read until a salt reads there.
+const OWN_SALT_ASKED: &[u8] = b"identity_upkeep/rekey/own-salt-asked/";
+pub(crate) fn own_salt_asked<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    h.get_secret(&[OWN_SALT_ASKED, &member[..]].concat()).is_some_and(|b| b == [1])
+}
+pub(crate) fn set_own_salt_asked<H: Host>(h: &mut H, member: &[u8; 32], on: bool) {
+    if own_salt_asked(h, member) != on {
+        h.set_secret(&[OWN_SALT_ASKED, &member[..]].concat(), if on { &[1] } else { &[] });
+    }
+}
+/// THE ACCOUNT's OWN FILES KNOWN here (R7 — an account with none costs nothing): its first salt asked, or a salt read
+/// there once (`OWN_SALT_SEEN`). Until then only its own key changes run its round (`decide::keep_generations`, on a
+/// removal of a device: `removals_moved`).
+const OWN_SALT_SEEN: &[u8] = b"identity_upkeep/rekey/own-salt-seen/";
+pub(crate) fn own_known<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    own_salt_asked(h, member) || h.get_secret(&[OWN_SALT_SEEN, &member[..]].concat()).is_some_and(|b| b == [1])
+}
+/// THE REMOVALS the account's tree holds, last seen here (`removals_moved`).
+const OWN_REMOVALS: &[u8] = b"identity_upkeep/rekey/own-removals/";
+/// Whether the account's tree holds MORE REMOVALS than when last asked (kept): a device removed — its own files' salt
+/// rotates (`plan_own`), read even where no salt was seen yet (one from before G2c 4a, the page's).
+pub(crate) fn removals_moved<H: Host>(h: &mut H, member: &[u8; 32]) -> bool {
+    let (Some(seed), Some((did, _))) = (identity::upkeep_device_seed(h, member), identity::upkeep_account(h, member)) else { return false };
+    let (g, saved) = crate::account_round::saved_tree(h, member, &did, &seed);
+    let n = if saved { g.removals() as u64 } else { 0 };
+    let k = [OWN_REMOVALS, &member[..]].concat();
+    let was = h.get_secret(&k).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0);
+    if n != was {
+        h.set_secret(&k, &n.to_le_bytes());
+    }
+    n > was
+}
+/// A page's ask for the account's own first salt: kept, and the account's files round begun now (`run_now`).
+pub fn own_salt_now<H: Host>(h: &mut H, member: &[u8; 32]) -> Vec<Io> {
+    let Some(did) = own_account(h, member) else { return Vec::new() };
+    set_own_salt_asked(h, member, true);
+    clean_now(h, member, &did, true);
+    run_now(h)
 }
 /// A contract changed: the spaces whose read took it in marked — or, read by none, the spaces never read here.
 pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) {
@@ -459,6 +514,9 @@ pub(crate) fn space_of<H: Host>(h: &H, member: &[u8; 32], m: &identity::Mandate)
 
 /// A space's round begun: its tables read.
 fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, space: [u8; 32], rest: Vec<[u8; 32]>) -> Vec<Io> {
+    if own_account(h, &member) == Some(space) {
+        return begin_own(h, c, member, me, space, rest);
+    }
     let Some((_, spaces)) = identity::upkeep_mandate(h, &member) else { return Vec::new() };
     let Some(m) = spaces.iter().find(|m| m.space == space).cloned() else { return next_space(h, c, member, me, rest) };
     let (roster, epochs) = space_of(h, &member, &m);
@@ -466,6 +524,26 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, space: [u8;
     let dids: Vec<[u8; 32]> = roster.iter().filter_map(|d| craftworks_account::did_bytes(d)).collect();
     let (reading, io) = crate::upkeep::members_read(h, &member, &c.codes(), space, epochs, &dids, &["files", "acts", "pub-acts"]);
     let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), owed: 0, held_ms: 0, over: Vec::new() };
+    keep(h, Some(&r));
+    io
+}
+/// THE ACCOUNT's OWN FILES' round begun (`own_account`): its `files` read as a page reads them (`Reading::of_account`).
+fn begin_own<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, did: [u8; 32], rest: Vec<[u8; 32]>) -> Vec<Io> {
+    let (Some(names), Some((_, data))) = (identity::upkeep_names(h, &member), identity::upkeep_account(h, &member)) else { return next_space(h, c, member, me, rest) };
+    let data = ed25519_dalek::SigningKey::from_bytes(&data).verifying_key().to_bytes();
+    let epochs: std::collections::BTreeMap<u64, [u8; 32]> = identity::account_mls_epochs(h, &member).into_iter().chain(identity::account_generations(h, &member)).collect();
+    let (mut reading, mut io) = Reading::of_account(&c.codes(), did, names, data, epochs, &["files"]);
+    reading.follow = crate::door::follows(h, &member);
+    if !reading.follow {
+        for x in io.iter_mut() {
+            if let Io::Get { subscribe, .. } = x {
+                *subscribe = false;
+            }
+        }
+    }
+    reading.absent = crate::upkeep::absent_of(h, &did);
+    reading.writing = identity::account_writing_epoch(h, &member);
+    let r = Round { member, me, rest, space: did, name: "your own files".into(), owner: craftworks_account::did(&did), roster: Vec::new(), reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), owed: 0, held_ms: 0, over: Vec::new() };
     keep(h, Some(&r));
     io
 }
@@ -570,6 +648,10 @@ fn pass<H: Host>(h: &mut H, c: &Held) -> Vec<Io> {
             continue;
         };
         let mut all: Vec<[u8; 32]> = spaces.iter().filter(|m| m.kind == "server").map(|m| m.space).filter(|s| only.as_ref().is_none_or(|o| o.contains(&(member, *s)))).collect();
+        // (THE ACCOUNT's OWN FILES first — `own_account`.)
+        if let Some(d) = own_account(h, &member).filter(|d| match only.as_ref() { Some(o) => o.contains(&(member, *d)), None => own_known(h, &member) }) {
+            all.insert(0, d);
+        }
         if all.is_empty() {
             if only.is_none() {
                 idle(h, &member, "no spaces to re-key");
@@ -864,7 +946,10 @@ thread_local! {
     pub(crate) static EVERY_NODE_SALTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// THE PLAN: a new salt first; else the rows due whose turn it is now, one by one.
-fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
+fn plan<H: Host>(h: &mut H, c: &Held, r: Round, now_ms: u64) -> Vec<Io> {
+    if r.reading.is_account() {
+        return plan_own(h, c, r, now_ms);
+    }
     // Whose acts are whose: each device read → its member's DID.
     let g = rekey::governance(&r.reading, &r.reading.writer_dids, &r.owner, now_ms);
     let p = rekey::plan(&r.reading, &g, &r.roster, &r.me, now_ms);
@@ -923,9 +1008,97 @@ fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
         let rows = rekey::rotation(&r.reading.rows("files"), &was, new, removals);
         return write_step(h, c, r, rows, After::Replan, false);
     }
+    plan_rows(h, c, r, st, &p.due, now_ms)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (the page's draw, before G2c 4a): the account's own first salt drawn by each device.
+    pub(crate) static OWN_RANDOM_SALT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (the page's own re-key, before G2c 4a): the account's own salt never rotated on a removal.
+    pub(crate) static OWN_NO_ROTATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// THE PLAN FOR THE ACCOUNT's OWN FILES (`own_account`): its first salt (asked), a new salt per removal of a device, then
+/// the rows due — the account's DEVICES taking turns (`rules::rekey::plan`, its members the devices' keys).
+fn plan_own<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
+    let files = r.reading.rows("files");
+    let st = rekey::salt(&files);
+    let devices: Vec<String> = r.reading.writer_dids.iter().map(|(n, _)| table::hex(n)).collect();
+    let mine = identity::upkeep_space_writer(h, &r.member).map(|k| table::hex(&k)).unwrap_or_default();
+    r.roster = devices.clone();
+    let wait = |h: &mut H, r: &Round, why: &str| crate::upkeep::followed_now(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: {why}", r.name));
+    let (Some(seed), Some((did, _))) = (identity::upkeep_device_seed(h, &r.member), identity::upkeep_account(h, &r.member)) else {
+        return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+    };
+    let (mut g, saved) = crate::account_round::saved_tree(h, &r.member, &did, &seed);
+    let Some(was) = st else {
+        // NO SALT: the first only where a page asked (about to upload), from a read WHOLE (a feed not read may hold one).
+        if !own_salt_asked(h, &r.member) {
+            return plan_rows(h, c, r, None, &[], now_ms);
+        }
+        if !r.reading.table_read_whole("files") {
+            wait(h, &r, &format!("the first salt waits — the files not read whole ({:?})", r.reading.feeds_unread));
+            return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+        }
+        // (A device removed BEFORE the first upload held the first key change: the salt from the first key change on the
+        // latest removal then, made after that many removals — never one a removed device derives.)
+        let removed = if saved { g.removals() } else { 0 };
+        let first = if !saved { None } else if removed > 0 { g.removal_generation().map(|x| x.0) } else { g.first_generation_number() };
+        let secret = first.and_then(|n| g.generations().into_iter().find(|(x, _)| *x == n).map(|(_, s)| s).or_else(|| identity::account_epoch_secret(h, &r.member, n)));
+        let Some(secret) = secret else {
+            wait(h, &r, &format!("the first salt waits — the account tree's first key change ({first:?}) not held here"));
+            return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+        };
+        #[cfg(test)]
+        let secret = if OWN_RANDOM_SALT.with(|f| f.get()) { blake3::derive_key("sim: a device's own first salt", &r.member) } else { secret };
+        let salt = craftworks_rules::rekey::first_salt(&secret);
+        let rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = craftworks_rules::rekey::first_salt_rows(&salt).into_iter().map(|(k, v)| (k.clone().into_bytes(), Some(if k == "salt" { serde_json::json!({ "s": identity::hex(&salt), "n": 0, "removals": removed }).to_string() } else { v }.into_bytes()))).collect();
+        crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{}: its first salt written (an upload asked)", r.name));
+        return write_step(h, c, r, rows, After::Replan, false);
+    };
+    set_own_salt_asked(h, &r.member, false);
+    if !h.get_secret(&[OWN_SALT_SEEN, &r.member[..]].concat()).is_some_and(|b| b == [1]) {
+        h.set_secret(&[OWN_SALT_SEEN, &r.member[..]].concat(), &[1]);
+    }
+    // A DEVICE REMOVED since the salt (the account tree's graph counts more removals than the salt was made after): a new
+    // salt, from the first key change on the latest removal — every device that stays reaches it, the removed one never.
+    let removals = if saved { g.removals() } else { 0 };
+    #[cfg(test)]
+    let removals = if OWN_NO_ROTATE.with(|f| f.get()) { was.removals } else { removals };
+    if removals > was.removals {
+        let Some((n, secret)) = g.removal_generation() else {
+            wait(h, &r, "a device removed — the first key change on the removal not reached here");
+            return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+        };
+        // (Sealed with a generation the removed device does not hold: the identity's writing mark on the tree's current
+        // generation, past the removal.)
+        let current = g.current_now().map(|x| x.0);
+        let writing = identity::account_writing_epoch(h, &r.member);
+        if current.is_none() || writing != current {
+            wait(h, &r, &format!("a device removed — the new salt waits for the account's writing mark to reach its current generation (marked {writing:?}, current {current:?})"));
+            return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+        }
+        let new = craftworks_rules::rekey::next_salt(&was.s, was.n, &secret);
+        crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{}: a device removed: a new salt (from generation {n}; the own files re-key)", r.name));
+        let rows = rekey::rotation(&files, &was, new, removals);
+        return write_step(h, c, r, rows, After::Replan, false);
+    }
+    // THE ROWS DUE (`rules::rekey::plan`, the page's `pass(null)` too): under an older salt, adopted, no longer public —
+    // every name reads in public for a person's own files (`rules::rekey::subject`: no policy).
+    let keys = rekey::key_rows(&files);
+    let progress = |id: &str| files.get(format!("p/{id}").as_bytes()).and_then(|p| serde_json::from_slice::<serde_json::Value>(&p.value).ok()).and_then(|v| v["at"].as_u64()).unwrap_or(0);
+    let input: Vec<craftworks_rules::rekey::Row> = keys.iter().map(|k| craftworks_rules::rekey::Row { id: k.id.clone(), n: k.n(), public: k.public(), app: k.subject(), moved: k.at().max(progress(&k.id)) }).collect();
+    let p = craftworks_rules::rekey::plan(Some((was.n, was.removals)), &[], &devices, &[], &[], &input, &|_| true, &mine, now_ms);
+    let due: Vec<rekey::Due> = p.due.into_iter().filter_map(|d| Some(rekey::Due { row: keys.iter().find(|k| k.id == d.id)?.clone(), public: d.public, moved: d.moved, turn: d.turn })).collect();
+    plan_rows(h, c, r, Some(was), &due, now_ms)
+}
+
+/// THE ROWS DUE whose turn it is here now (this node's share, another's taken over), then the rows another node re-keyed
+/// read back (`Taking`).
+fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>, p_due: &[rekey::Due], now_ms: u64) -> Vec<Io> {
     r.salt = st.map(|s| (s.s, s.n));
     // THIS NODE's SHARE now, another's once its owner has not done it (`share`, FOUNDATION "A FILES RE-KEY IS SHARED").
-    let mine = share(h, &r, &p.due, now_ms);
+    let mine = share(h, &r, p_due, now_ms);
     held_since_keep(h, &r.space, &mine.iter().map(|d| d.row.id.clone()).collect::<Vec<_>>());
     r.over = mine.iter().filter(|d| d.turn > 0).map(|d| d.row.id.clone()).collect();
     let queue: Vec<Task> = mine.iter().map(Task::of).collect();
@@ -952,7 +1125,7 @@ fn plan<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
     let held = taken(h, &r.space);
     r.take = rekey::key_rows(&r.reading.rows("files"))
         .into_iter()
-        .filter(|k| k.n() >= 1 && !r.queue.iter().any(|d| d.id == k.id) && !p.due.iter().any(|d| d.row.id == k.id))
+        .filter(|k| k.n() >= 1 && !r.queue.iter().any(|d| d.id == k.id) && !p_due.iter().any(|d| d.row.id == k.id))
         .filter_map(|k| {
             let key = k.v.get("key").and_then(|v| v.as_str()).and_then(unhex32)?;
             let root = k.v.get("root").and_then(|v| v.as_str()).and_then(unhex32)?;
