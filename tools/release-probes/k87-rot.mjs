@@ -261,8 +261,14 @@ const ownAfter = await step("fy's own file re-keyed", F.ev(async ([id, n, ms]) =
     const row = await files.rowOf(null, id);
     last = { salt: salt && { n: salt.n, removals: salt.removals }, row: row && { n: row.n, key: row.key } };
     if (!(salt?.n >= 1 && row?.n === salt.n)) continue;
-    const got = await files.get(await files.current({ id, key: row.key, root: row.root, in: null, size: n }));
-    return { ...last, whole: got?.size === n || got?.byteLength === n || got?.length === n };
+    // (Read until whole or the deadline: the copy's pieces were just put by the node — a read "not found (yet)" is
+    // read again, kept as the last answer. Live k87-rot 12-14 on 92c2f8b: re-keyed by 22:09:03, the one read then threw.)
+    try {
+      const got = await files.get(await files.current({ id, key: row.key, root: row.root, in: null, size: n }));
+      return { ...last, whole: got?.size === n || got?.byteLength === n || got?.length === n };
+    } catch (e) {
+      last = { ...last, readErr: String(e?.message ?? e).slice(0, 200) };
+    }
   }
   return last;
 }, [ownFile?.id, OWN_BYTES, 960000]), 1000000).catch(e => ({ ERR: e.message }));
