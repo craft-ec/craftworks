@@ -1715,3 +1715,53 @@ fn g2c4a_an_own_file_is_re_keyed_by_the_node_under_the_salt_after_a_removal() {
     let (_, _, k, h, _, s0, _) = go(true);
     assert_eq!((k["n"].as_i64(), k["key"].as_str()), (Some(0), Some(hex(&craftworks_files::content_key(&h, Some(&s0))).as_str())), "control (`OWN_NO_ROTATE`): left under salt 0");
 }
+
+/// A READ OF THE OWN FILES WITHOUT ITS ROWS DECIDES NOTHING AND IS READ AGAIN (live k87-rot 12-14 on 7019c74): the
+/// removal's key change marked the own files while the account's directory listed none of its devices' catalogs — the
+/// read whole by every feed it asked, and EMPTY: no salt where one was seen. The round reads again at each wake-up until
+/// the catalogs are listed, then writes the removal's salt. CONTROL (`OWN_NO_REREAD`, 7019c74): the round over on the
+/// empty read, never read again — no salt after the removal.
+#[test]
+fn g2c4a_an_own_files_read_without_its_rows_is_read_again() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        run(&mut w);
+        own_catalog(&mut w);
+        let io = crate::upkeep::decide_now(&mut w.h, w.member, None, identity::DECIDE_SALT, 1_800_000_000_000);
+        own_round(&mut w, io);
+        own_rest(&mut w);
+        assert!(own_files(&w).contains_key("salt/0"), "the first salt");
+        let old = w.data;
+        let new = [0x6F; 32];
+        // THE DIRECTORY LISTS NO DEVICE (under either data key).
+        own_directory(&mut w, &old, false);
+        own_directory(&mut w, &new, false);
+        let a = w.a.id.0.to_bytes();
+        let lid = id(IDLOG, &w.did);
+        let log = craftworks_idlog_contract::read(&w.did, &w.net.st[&lid]).unwrap();
+        let rotated = craftworks_account::rotate_data(&log, &[0x77; 16], &new).unwrap();
+        w.net.st.insert(lid, rotated.encode());
+        let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
+        let again = craftworks_account::reissue(&w.did, &rotated, &[0x77; 16], &[identity::credential(&w.did, &w.member, &a, &owner)]).unwrap();
+        let mut all = craftworks_devices_contract::decode(&w.net.st[&devices_id(&w)]).unwrap();
+        all.extend(again);
+        w.net.st.insert(devices_id(&w), craftworks_devices_contract::encode(&all));
+        put_card(&mut w.net, &w.did, &new, &[("devices", "1".into())]);
+        identity::serve(&mut w.h, Request::DataPending { data: new, seq: rotated.head().seq }, [9; 32]);
+        run(&mut w);
+        run(&mut w);
+        if off { with_switch(&crate::rekey_round::OWN_NO_REREAD, || own_rest(&mut w)) } else { own_rest(&mut w) };
+        let said = identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>();
+        assert!(!own_files(&w).contains_key("salt/1"), "no salt from an empty read: {said:?}");
+        // THE DEVICES LISTED AGAIN.
+        own_directory(&mut w, &old, true);
+        own_directory(&mut w, &new, true);
+        if off { with_switch(&crate::rekey_round::OWN_NO_REREAD, || own_rest(&mut w)) } else { own_rest(&mut w) };
+        let said = identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>();
+        (own_files(&w).get("salt/1").cloned(), said)
+    };
+    let (s1, said) = go(false);
+    assert!(s1.is_some(), "read again once its devices are listed: the removal's salt — {said:?}");
+    let (s1, said) = go(true);
+    assert!(s1.is_none(), "control (`OWN_NO_REREAD`): never read again, no salt after the removal — {said:?}");
+}

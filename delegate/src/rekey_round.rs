@@ -1040,6 +1040,8 @@ thread_local! {
     pub(crate) static OWN_RANDOM_SALT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (the page's own re-key, before G2c 4a): the account's own salt never rotated on a removal.
     pub(crate) static OWN_NO_ROTATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (7019c74): a read not whole ends the round, read again only on a later mark.
+    pub(crate) static OWN_NO_REREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// THE PLAN FOR THE ACCOUNT's OWN FILES (`own_account`): its first salt (asked), a new salt per removal of a device, then
 /// the rows due — the account's DEVICES taking turns (`rules::rekey::plan`, its members the devices' keys).
@@ -1053,6 +1055,22 @@ fn plan_own<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
     let (Some(seed), Some((did, _))) = (identity::upkeep_device_seed(h, &r.member), identity::upkeep_account(h, &r.member)) else {
         return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
     };
+    // NOT READ WHOLE — a feed or catalog unread, its directory not there, or NO SALT where one was seen here (the salt rows
+    // are never deleted: a read without them found none of the account's feeds — its devices' catalogs not listed by the
+    // directory it read, or its writers not known yet): nothing decided from it — no salt, no removal's, no keep — and
+    // READ AGAIN at the next wake-up until it is. (Live k87-rot 12-14 on 7019c74: fy's node read its own files the
+    // moment the removal's key change marked them — "0 row(s) of files read", none unread — the round over and never run
+    // again: the own file never re-keyed under the removal's salt.)
+    #[cfg(test)]
+    let no_reread = OWN_NO_REREAD.with(|f| f.get());
+    #[cfg(not(test))]
+    let no_reread = false;
+    let seen = h.get_secret(&[OWN_SALT_SEEN, &r.member[..]].concat()).is_some_and(|b| b == [1]);
+    if (!r.reading.table_read_whole("files") || (seen && st.is_none())) && !no_reread {
+        wait(h, &r, &format!("the files not read whole ({} row(s); {:?}) — read again at the next wake-up", files.len(), r.reading.feeds_unread));
+        mark(h, vec![(r.member, r.space)]);
+        return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+    }
     let (mut g, saved) = crate::account_round::saved_tree(h, &r.member, &did, &seed);
     // KEEP OWN (file-keys.js `keepOwn`, the page's before G2c 4a unit c): each upload this person made to a space (`u/<id>`,
     // the page's record at upload — `files.put`) whose space the mandate no longer names (removed, or left) ADOPTED into
