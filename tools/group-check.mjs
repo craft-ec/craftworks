@@ -80,7 +80,11 @@ const FILES_DECISIONS = [
 // with an offline test that the node alone reaches its result. Every package, `members.js` included.
 const PHASE4A_DECISIONS = [
   [/\bmemberOf(?:Now)?\(/g, "an account's member judged in a space's tree by a page from its card (`memberOf`: G2c 4a — the node's word, `members.group(sp).holds` / `Decided.accounts`)"],
+  [/\bkeepOwn\b/g, "an upload to a space left kept as one's own by a page (`keepOwn`: G2c 4a unit c — the node's, `rekey_round::keep_own`, from the `u/<id>` record `files.uploaded` writes)"],
 ];
+// …and in file-keys.js no file ADOPTED at all (its `keepOwn` did; a person's own save to Drive — attachments.js — is
+// theirs to make, not a decision).
+const FILE_KEYS_DECISIONS = [[/\bfiles\.adopt\(/g, "a file adopted into a person's own files by file-keys (G2c 4a unit c — kept as theirs by the node, `rekey_round::keep_own`)"]];
 // Comments (a line's `//` on) are prose, not sites: blanked, lines kept.
 const code = src => src.replace(/(^|[^:"'`\\])\/\/[^\n]*/g, (m, a) => a + " ".repeat(m.length - a.length));
 for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
@@ -107,6 +111,7 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   for (const [re, what] of FILES_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
   // …and what G2c 4a moved to the node.
   for (const [re, what] of PHASE4A_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
+  if (f === "file-keys.js") for (const [re, what] of FILE_KEYS_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
   // EVERY FIRST SALT IS ITS NODE's (G2c 4a): a shared space's (`keys_round::first_salt`, asked by `Decide { why: salt }`)
   // and the ACCOUNT's own files' (`rekey_round::plan_own`, asked by `Decide` with no space — `files.js` `ownSalt` drew
   // it here before, deleted); a removal's, `rekey_round`. No page writes a salt row.

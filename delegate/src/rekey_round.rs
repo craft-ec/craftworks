@@ -101,6 +101,28 @@ pub(crate) fn removals_moved<H: Host>(h: &mut H, member: &[u8; 32]) -> bool {
     }
     n > was
 }
+/// THE SPACES THIS PERSON WAS IN, as the files round last saw their mandate (`left_a_space`).
+const OWN_INSIDE: &[u8] = b"identity_upkeep/rekey/own-inside/";
+/// A SPACE LEFT (the mandate names one no more — removed, or left): the account's own files marked, where they are known
+/// here — its uploads there kept as their own (`keep_own`). A write only when the mandate's spaces changed (R7).
+fn left_a_space<H: Host>(h: &mut H) {
+    for m in identity::upkeep_members(h) {
+        let Some(did) = own_account(h, &m).filter(|_| own_known(h, &m)) else { continue };
+        let Some((_, spaces)) = identity::upkeep_mandate(h, &m) else { continue };
+        let mut now: Vec<[u8; 32]> = spaces.iter().map(|s| s.space).collect();
+        now.sort();
+        now.dedup();
+        let k = [OWN_INSIDE, &m[..]].concat();
+        let was: Option<Vec<[u8; 32]>> = h.get_secret(&k).and_then(|b| bincode::deserialize(&b).ok());
+        if was.as_ref() == Some(&now) {
+            continue;
+        }
+        h.set_secret(&k, &bincode::serialize(&now).expect("ids encode"));
+        if was.is_some_and(|w| w.iter().any(|x| !now.contains(x))) {
+            mark(h, vec![(m, did)]);
+        }
+    }
+}
 /// A page's ask for the account's own first salt: kept, and the account's files round begun now (`run_now`).
 pub fn own_salt_now<H: Host>(h: &mut H, member: &[u8; 32]) -> Vec<Io> {
     let Some(did) = own_account(h, member) else { return Vec::new() };
@@ -560,6 +582,7 @@ fn next_space<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut re
 
 /// A WAKE-UP: a round begun (none running, the time come, a member whose page is away), or a stuck one dropped.
 pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
+    left_a_space(h);
     let w = identity::upkeep_wakeups(h);
     if let Some(mut r) = load(h) {
         // (A PART HELD FOR THE BUDGET — `paced` — WAITS, NOT STUCK: let out once the budget takes it (it refills 10 ms a
@@ -1031,6 +1054,21 @@ fn plan_own<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
         return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
     };
     let (mut g, saved) = crate::account_round::saved_tree(h, &r.member, &did, &seed);
+    // KEEP OWN (file-keys.js `keepOwn`, the page's before G2c 4a unit c): each upload this person made to a space (`u/<id>`,
+    // the page's record at upload — `files.put`) whose space the mandate no longer names (removed, or left) ADOPTED into
+    // their own files (`k/<id>`, `n` -2 — copied under their own salt while its old key still reads), the record taken.
+    // From the mandate whole (`space.mine.strict`) and the files read whole; a space just known of is still named.
+    if let Some((_, spaces)) = identity::upkeep_mandate(h, &r.member).filter(|_| r.reading.table_read_whole("files")) {
+        let rows = keep_own(&files, &spaces.iter().map(|m| identity::hex(&m.space)).collect::<Vec<_>>(), now_ms);
+        #[cfg(test)]
+        let rows = if NO_KEEP_OWN.with(|f| f.get()) { Vec::new() } else { rows };
+        if !rows.is_empty() {
+            let n = rows.iter().filter(|(_, v)| v.is_some()).count();
+            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_READ, &format!("{}: {n} upload(s) to a space left kept as their own", r.name));
+            set_own_salt_asked(h, &r.member, n > 0 || own_salt_asked(h, &r.member));
+            return write_step(h, c, r, rows, After::Replan, false);
+        }
+    }
     let Some(was) = st else {
         // NO SALT: the first only where a page asked (about to upload), from a read WHOLE (a feed not read may hold one).
         if !own_salt_asked(h, &r.member) {
@@ -1091,6 +1129,40 @@ fn plan_own<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
     let p = craftworks_rules::rekey::plan(Some((was.n, was.removals)), &[], &devices, &[], &[], &input, &|_| true, &mine, now_ms);
     let due: Vec<rekey::Due> = p.due.into_iter().filter_map(|d| Some(rekey::Due { row: keys.iter().find(|k| k.id == d.id)?.clone(), public: d.public, moved: d.moved, turn: d.turn })).collect();
     plan_rows(h, c, r, Some(was), &due, now_ms)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (the page's `keepOwn` gone, nothing in its place): uploads to a space left never kept.
+    pub(crate) static NO_KEEP_OWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// KEEP OWN's rows (`plan_own`): each record `u/<id>` of an upload to a space not `inside` — its key row adopted (`n` -2,
+/// unless one is there) and the record taken (`None`).
+pub(crate) fn keep_own(files: &std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>, inside: &[String], now_ms: u64) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    let keys = rekey::key_rows(files);
+    let mut out = Vec::new();
+    for (k, row) in files {
+        let Some(id) = std::str::from_utf8(k).ok().and_then(|k| k.strip_prefix("u/")) else { continue };
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(&row.value) else { continue };
+        let Some(sp) = v["in"].as_str() else { continue };
+        if inside.iter().any(|x| x == sp) {
+            continue;
+        }
+        if !keys.iter().any(|x| x.id == id) {
+            let mut f = serde_json::Map::new();
+            for n in ["key", "root", "b", "h", "app"] {
+                if let Some(x) = v.get(n).filter(|x| !x.is_null()) {
+                    f.insert(n.into(), x.clone());
+                }
+            }
+            f.insert("pub".into(), false.into());
+            f.insert("n".into(), (-2).into());
+            let (kk, vv) = craftworks_rules::rekey::key_row_write(id, &f, now_ms);
+            out.push((kk.into_bytes(), Some(vv.into_bytes())));
+        }
+        out.push((k.clone(), None));
+    }
+    out
 }
 
 /// THE ROWS DUE whose turn it is here now (this node's share, another's taken over), then the rows another node re-keyed

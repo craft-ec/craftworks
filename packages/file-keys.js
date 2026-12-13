@@ -5,11 +5,13 @@
 // k90-kick-closed on fx, G2c 3b: C's page saw B out at once and wrote a salt 100 s before A's node wrote its own — two
 // salts for one removal).
 //
-// Left here (no node twin yet — G2c Phase 4, `.claude/g2c-plan.md`):
+// This person OUT of a space (removed, or left): the files they uploaded there kept as their own — its NODE's
+// (`rekey_round::keep_own`, from the `u/<id>` record `files.put` writes in their own files: G2c 4a unit c; `keepOwn`
+// here before). Left here (no node twin yet — G2c Phase 4, `.claude/g2c-plan.md`):
 // - This person's OWN files (the account's `files`, no space): a row ADOPTED from another space copied under its own
 //   key, a row with no hash hashed first (`rules::rekey::plan` with no salt — never a rotation).
-// - This person OUT of a space (removed, or left: not in their list): the files they uploaded there adopted into their
-//   own (copied while the old key still reads) — an uploader keeps their files.
+// - THE ONE-TIME BACKFILL of `u/<id>` (`recordOld`): each Drive item of an upload made to a space BEFORE that record was
+//   written — deleted once every account has run it (`.claude/g2c-plan.md`, 4a inventory).
 //
 // Triggers: the page's start, the account's `files` and each space's roles changing, a new epoch (`craftworks:keys`). A
 // row that failed is tried again on the next trigger, not in a loop.
@@ -21,14 +23,18 @@ export async function start(ctx) {
   let triggers = 0;
   const { glue } = await ctx.require("node");
 
-  // THIS PERSON OUT of a space (removed, or left: not in their list): what they uploaded there adopted into their own
-  // space (copied while the old key reads) — an uploader keeps their files.
-  async function keepOwn(inside) {
+  // THE ONE-TIME BACKFILL (G2c 4a unit c): each Drive item naming a file in a space this person is still in, recorded
+  // as their upload there (`files.uploaded`) — what `keepOwn` kept from; once (`u-backfilled` in their own files).
+  async function recordOld(inside) {
+    const own = await storage.table("files");
+    if (own.rows().some(r => r.key === "u-backfilled" && r.value)) return;
     for (const row of await driveStore.list(null)) {
-      if (!row.ref?.in || inside.has(row.ref.in)) continue;
-      const ref = await files.adopt(row.ref, null, { app: "drive" });
-      await ctx.background("file-keys: driveStore.add", driveStore.add(ref, { folder: row.folder, from: row.from }));
+      const ref = row.ref;
+      if (!ref?.in || !ref.id || !inside.has(ref.in) || !ref.key || !ref.root) continue;
+      const sp = (await space.mine()).find(s => s.id === ref.in);
+      if (sp) await files.uploaded(sp, { id: ref.id, key: ref.key, root: ref.root, ...(ref.b ? { b: ref.b } : {}), app: "drive" });
     }
+    await own.put("u-backfilled", String(Date.now()));
   }
 
   // A SPACE: whether this person is still in it (its files are its node's). THE ACCOUNT's own files: the one plan
@@ -80,7 +86,7 @@ export async function start(ctx) {
     const inside = new Set();
     for (const sp of [null, ...mine]) if (await pass(sp).catch(e => ctx.failed("file keys", e, `${label(sp)}: ${e.message ?? e}`)) !== false && sp) inside.add(sp.id);
     // "Left that space" only from a COMPLETE list: a partial one would move every file of a space not read yet.
-    if (list.complete !== false) await keepOwn(inside);
+    if (list.complete !== false) await recordOld(inside);
   }
   function kick() {
     triggers += 1;

@@ -46,8 +46,9 @@ export async function start(ctx) {
   // the removals it was made after). A SHARED space's — its first (n 0) and each after a removal — is its NODE's alone
   // (G2c 4a: the first made from the tree's first key change, `rules::rekey::first_salt`, asked here by an upload —
   // `Decide { why: salt }`; a removal's, `rekey_round`, G2c 3e): this page draws none (it drew the first at random —
-  // two pages uploading at once, two salts numbered 0). THE ACCOUNT's own files' first salt is still drawn here (no node
-  // twin yet — G2c 4a, `.claude/g2c-plan.md`: with the account's own files' re-key).
+  // two pages uploading at once, two salts numbered 0). THE ACCOUNT's own files' salt is its NODES' too (G2c 4a:
+  // `rekey_round::plan_own` — its first from the account tree's first key change, asked the same way with no space;
+  // a new one on each removal of a device).
   // (`rules::rekey::parse_salt`, the node's too.)
   const parseSalt = v => {
     const o = v ? glue.file_salt_parse(v) : null;
@@ -111,6 +112,15 @@ export async function start(ctx) {
     await (await table(sp)).put(k, v);
   };
   const inOf = sp => (shared(sp) ? sp.id : null);
+  // `u/<id>` in the account's own `files`: an upload to space `sp` (its key, root, burn hash, content hash, app) — read
+  // by its node alone (`rekey_round::keep_own`); written once. The own files' salt asked of the node with it (its node
+  // reads the account's own files only once they hold one — and a file kept as theirs is copied under it).
+  async function uploaded(sp, f) {
+    const own = await table(null);
+    if (own.rows().some(r => r.key === `u/${f.id}` && r.value)) return;
+    await own.put(`u/${f.id}`, JSON.stringify({ in: sp.id, ...f, at: Date.now() }));
+    await ctx.optional("files: the account's own salt", salt(null), () => null);
+  }
   const spaceOf = async id => (id ? ((await space.mine()).find(s => s.id === id) ?? undefined) : null);
 
   // A REFERENCE AS IT IS NOW: its key and root from its space's row, where this person reads that space.
@@ -182,6 +192,9 @@ export async function start(ctx) {
     const id = root;
     // The row keeps the BURN SECRET (`x`): whoever re-keys the file later burns these pieces with it.
     if (!bare && !(await ctx.optional("files: rowOf", rowOf(sp, id), () => null))) await setRow(sp, { id, key: keyHex, root, b: hex(burn), ...(secret ? { x: hex(secret) } : {}), h: hex(hash), pub: !!pub, app, n: pub ? -1 : st.n });
+    // AN UPLOAD TO A SPACE recorded in this person's OWN files (`u/<id>`: G2c 4a unit c — one owner per fact): the node
+    // keeps it as theirs once they leave that space (`rekey_round::keep_own`; file-keys.js `keepOwn` before).
+    if (!bare && shared(sp)) await uploaded(sp, { id, key: keyHex, root, b: hex(burn), h: hex(hash), app });
     // (`rules::rekey::file_ref`, the node's too.)
     return JSON.parse(glue.file_ref(id, inOf(sp) ?? undefined, key, root, hex(burn), size, name, type));
   }
@@ -667,5 +680,5 @@ export async function start(ctx) {
   }
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { keep, keepAt, pieces, listing, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, recode, lastMoved, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { keep, keepAt, pieces, listing, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, recode, lastMoved, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
 }

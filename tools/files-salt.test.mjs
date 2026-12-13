@@ -76,3 +76,15 @@ test("the account's own files (no space): read whole with none, the node asked w
   assert.equal(got.n, 0, "the node's salt taken");
   assert.equal(got.s, "11".repeat(32));
 });
+
+// G2c 4a unit c: an upload to a space is RECORDED in the person's own files (`u/<id>`) — what their node keeps as theirs
+// once they leave it (`rekey_round::keep_own`) — and their own salt asked with it; written once.
+test("an upload to a space is recorded in the person's own files, once, and their own salt asked", async () => {
+  const f = await filesWith({ s: "absent" }, { node: (rows, fire) => (rows.push({ key: "salt", value: SALT }), fire()) });
+  const sp = { id: "ab".repeat(32), idBytes: new Uint8Array(32) };
+  await f.files.uploaded(sp, { id: "r1", key: "aa", root: "bb", app: "drive" });
+  const [[k, v]] = f.puts;
+  assert.equal(k, "u/r1");
+  assert.equal(JSON.parse(v).in, sp.id, "the space it went to");
+  assert.deepEqual(f.asked, [{ salt: true, own: true }], "the own salt asked of the node");
+});

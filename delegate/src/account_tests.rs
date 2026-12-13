@@ -1529,3 +1529,67 @@ fn g2c4a_an_own_catalog_the_directory_does_not_list_is_never_asked() {
     let _ = names;
     assert!(!own_files(&w).contains_key("salt"), "no salt: the files not read whole");
 }
+
+/// This device's feed of the account's own `files` with an UPLOAD RECORD (`u/<id>`, `files.uploaded`): a file uploaded
+/// to space `sp`.
+fn own_upload(w: &mut World, sp: &[u8; 32], id: &str) {
+    let names = identity::upkeep_names(&w.h, &w.member).unwrap();
+    let key = SigningKey::from_bytes(&SEED);
+    let t = "files";
+    let mut o = data::Open::new(TAIL, &w.member, &identity::blind_name(&identity::table_key(&names, t, 0), t));
+    o.set_table_key(identity::table_key(&names, t, 0));
+    let gens = identity::account_generations(&w.h, &w.member);
+    let (n, secret) = *gens.last().expect("a generation");
+    o.epoch_key(n, Some(identity::epoch_table_key(&secret, t)), true);
+    let v = serde_json::json!({ "in": hex(sp), "key": "aa".repeat(32), "root": "bb".repeat(32), "b": "cc".repeat(32), "h": "dd".repeat(32), "app": "drive", "at": 1 }).to_string();
+    let env = craftworks_feed::envelope((w.member, 1), None, Some(v.as_bytes()));
+    let (seq, hh) = o.prepare_row(format!("u/{id}").as_bytes(), &env).unwrap();
+    let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+    o.commit(key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+    w.net.seed_tail(&o);
+    // (…listed in this device's catalog, as its page lists a table before its first write.)
+    let mut c = data::Open::new(TAIL, &w.member, identity::CATALOG);
+    c.set_table_key(identity::table_key(&names, identity::CATALOG, 0));
+    let env = craftworks_feed::envelope((w.member, 1), None, Some(br#"{"at":1,"b":1}"#));
+    let (seq, hh) = c.prepare_rows(&[(b"spaces".to_vec(), env.clone()), (b"files".to_vec(), env)]).unwrap();
+    let p = craftec_register_contract::wire::Params::parse(&c.params).unwrap();
+    c.commit(key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+    w.net.seed_tail(&c);
+}
+fn mandate_of(w: &mut World, spaces: &[[u8; 32]]) {
+    let spaces = spaces.iter().map(|s| identity::Mandate { space: *s, name: "s".into(), kind: "server".into(), owner: String::new(), nonce: None, channel: "mls".into(), epoch: 0, state: Vec::new() }).collect();
+    identity::serve(&mut w.h, Request::UpkeepMandate { me: craftworks_account::did(&w.did), spaces, spent: Vec::new() }, [9; 32]);
+}
+
+/// KEEP OWN IS THE NODE's (G2c 4a unit c — file-keys.js `keepOwn`, the page's before): an upload this person made to a
+/// space they have LEFT (its `u/<id>` record; the mandate names that space no more) is kept as their own — `k/<id>`
+/// adopted (`n` -2, its key and root) and the record taken — and copied under their own salt (asked with it). An upload
+/// to a space they are STILL in stays a record. CONTROL (`NO_KEEP_OWN`): nothing kept.
+#[test]
+fn g2c4a_an_upload_to_a_space_left_is_kept_as_their_own_by_the_node() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        run(&mut w);
+        own_catalog(&mut w);
+        let (left, still) = ([0x51; 32], [0x52; 32]);
+        mandate_of(&mut w, &[left, still]);
+        // (Recorded at its upload — then its own salt asked, as `files.uploaded` does.)
+        own_upload(&mut w, &left, "f1");
+        let io = crate::upkeep::decide_now(&mut w.h, w.member, None, identity::DECIDE_SALT, 1_800_000_000_000);
+        own_round(&mut w, io);
+        let first = crate::rekey_round::woke(&mut w.h);
+        own_round(&mut w, first);
+        assert!(own_files(&w).contains_key("u/f1"), "in the space: a record still, nothing kept: {:?} {:?}", own_files(&w).keys().collect::<Vec<_>>(), identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>());
+        // LEFT: the mandate names `left` no more.
+        mandate_of(&mut w, &[still]);
+        let first = crate::rekey_round::woke(&mut w.h);
+        if off { with_switch(&crate::rekey_round::NO_KEEP_OWN, || own_round(&mut w, first)) } else { own_round(&mut w, first) };
+        own_files(&w)
+    };
+    let rows = go(false);
+    let k = rows.get("k/f1").map(|v| serde_json::from_str::<serde_json::Value>(v).unwrap()).expect("kept as their own");
+    assert_eq!((k["n"].as_i64(), k["key"].as_str(), k["root"].as_str()), (Some(-2), Some("aa".repeat(32).as_str()), Some("bb".repeat(32).as_str())), "adopted, its key and root: {k}");
+    assert!(!rows.contains_key("u/f1"), "the record taken");
+    let rows = go(true);
+    assert!(!rows.contains_key("k/f1") && rows.contains_key("u/f1"), "control (`NO_KEEP_OWN`): nothing kept");
+}

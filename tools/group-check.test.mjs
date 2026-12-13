@@ -67,7 +67,7 @@ test("members.js as it was before 3b: every deleted space decision named", () =>
 });
 
 test("a mutant writing a space's new salt from the page (file-keys `rotate`, before 3b) fails the build", () => {
-  const r = run(d => edit(d, "file-keys.js", s => s.replace("  async function keepOwn(inside) {", "  async function rotate(sp, removals, secret) {\n    await files.rotate(sp, removals, secret);\n    return true;\n  }\n  async function keepOwn(inside) {")));
+  const r = run(d => edit(d, "file-keys.js", s => s.replace("  async function recordOld(inside) {", "  async function rotate(sp, removals, secret) {\n    await files.rotate(sp, removals, secret);\n    return true;\n  }\n  async function recordOld(inside) {")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /file-keys\.js:\d+: a space's new salt written by a page/);
 });
@@ -201,4 +201,18 @@ test("a mutant drawing a shared space's first salt on the page again fails the b
   const r = run(d => edit(d, "files.js", s => s.replace("  async function nodeSalt(sp, t) {\n", "  async function nodeSalt(sp, t) {\n    if (sp) await t.put(\"salt\", JSON.stringify({ s: hex(crypto.getRandomValues(new Uint8Array(32))), n: 0, removals: 0 }));\n")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /files\.js:\d+: a salt written by a page/);
+});
+
+test("file-keys.js as it was before 4a unit c (dbd0489): `keepOwn` adopting a space's files on the page — named", () => {
+  const old = execFileSync("git", ["-C", root, "show", "dbd0489:packages/file-keys.js"], { encoding: "utf8" });
+  const r = run(d => writeFileSync(join(d, "packages", "file-keys.js"), old));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /file-keys\.js:\d+: an upload to a space left kept as one's own by a page \(`keepOwn`/);
+  assert.match(r.out, /file-keys\.js:\d+: a file adopted into a person's own files by file-keys/);
+});
+
+test("a mutant adopting a file into one's own files from file-keys again fails the build", () => {
+  const r = run(d => edit(d, "file-keys.js", s => s.replace('    await own.put("u-backfilled"', '    await files.adopt(null, null, { app: "drive" });\n    await own.put("u-backfilled"')));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /file-keys\.js:\d+: a file adopted into a person's own files by file-keys/);
 });
