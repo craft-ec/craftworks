@@ -246,27 +246,37 @@ const MACHINES = {
   let capSaid = null;
   const pending = [];
   let flushing = null;
+  // THE JOURNAL's ONE WRITE AT A TIME (`flush`): a batch taken out of `pending` is in flight until `keep` settles, and
+  // the next flush waits for it — so `keepNow` (which awaits `flush`) never says "kept" while an earlier batch is still
+  // being written. (12-12, gate on d547f8c: the 30 s retry took B's backlog — its login's `retired` among it — out of
+  // `pending` at 21:51:07.31; the unlock's `keepNow` at 21:51:07.99 flushed only the 3 moves after it, saw `pending`
+  // empty and said kept; the login reloaded the page at 21:51:09.05 with the backlog never written.)
+  let writing = Promise.resolve();
   // (No store across a reload: the page runs sandboxed with none — measured 11-25, sessionStorage throws. Moves owed
   // when the page goes are not carried; what they recorded is done again by the next login — its walks read every
   // build. `adopt` only names the session's account.)
   let owner = null; // the DID of the session open now (`session` machine, its "open" move)
   const adopt = did => void (owner = did ?? null);
-  async function flush() {
+  function flush() {
     flushing = null;
-    const batch = pending.splice(0);
-    if (!batch.length) return;
-    try {
-      await keep(batch);
-      retryMs = 3000;
-    } catch (e) {
-      // NOT KEPT YET is never DROPPED: the batch goes back in front, tried again (3 s, doubling to 30 s) — 10-31, gate: a
-      // write refused while the account's keys came in step dropped 109 moves, a retirement among them. (Restored 11-01:
-      // left to the next flush trigger, a login's retirement was never written — release100, gate 1.)
-      pending.unshift(...batch);
-      ctx.log("lifecycle", { what: `${batch.length} move(s) not kept in the journal yet (tried again in ${retryMs / 1000} s): ${e?.message ?? e}` });
-      flushing ??= setTimeout(flush, retryMs);
-      retryMs = Math.min(retryMs * 2, 30000);
-    }
+    const run = writing.then(async () => {
+      const batch = pending.splice(0);
+      if (!batch.length) return;
+      try {
+        await keep(batch);
+        retryMs = 3000;
+      } catch (e) {
+        // NOT KEPT YET is never DROPPED: the batch goes back in front, tried again (3 s, doubling to 30 s) — 10-31, gate: a
+        // write refused while the account's keys came in step dropped 109 moves, a retirement among them. (Restored 11-01:
+        // left to the next flush trigger, a login's retirement was never written — release100, gate 1.)
+        pending.unshift(...batch);
+        ctx.log("lifecycle", { what: `${batch.length} move(s) not kept in the journal yet (tried again in ${retryMs / 1000} s): ${e?.message ?? e}` });
+        flushing ??= setTimeout(flush, retryMs);
+        retryMs = Math.min(retryMs * 2, 30000);
+      }
+    });
+    writing = run;
+    return run;
   }
   let retryMs = 3000;
   async function keep(batch) {
@@ -318,11 +328,16 @@ const MACHINES = {
   // THE JOURNAL WRITTEN NOW (not 3 s later): before what reloads the page — a login loads it again as soon as the
   // unlock returns, and the moves of its last 3 s were lost (10-18, fx: a login's `build` moves never in the journal).
   // `true` once nothing is owed (the moves kept), else false — the caller decides whether to wait on it.
+  // (After every batch before it — `writing`: one in flight is waited for, never counted as kept. Bounded, `KEEP_WAIT_MS`:
+  // a write that does not settle says "not kept yet" and the caller asks again — the login's own bound, `auth.unlock`.)
+  const KEEP_WAIT_MS = 20000;
   async function keepNow() {
     clearTimeout(flushing);
     flushing = null;
-    await flush();
-    return pending.length === 0;
+    let timer;
+    const settled = await Promise.race([flush().then(() => true), new Promise(r => (timer = setTimeout(() => r(false), KEEP_WAIT_MS)))]);
+    clearTimeout(timer);
+    return settled && pending.length === 0;
   }
   // The journal's moves (`machine`; `key`: one process's), oldest first.
   // `fresh`: the table read again from the network first (a guard deciding by it — never a short read).

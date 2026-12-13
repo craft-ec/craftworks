@@ -179,6 +179,10 @@ pub struct Reading {
     /// step names what its account put in an inbox — `versioned::next`).
     #[serde(default)]
     pub cards_read: Vec<([u8; 32], Vec<u8>, u64)>,
+    /// The CARDS read whole that name NO INBOX key: `(DID, contract id, the seq read)` — a history ask waiting on that
+    /// key lets such a copy go and reads it again (`history_round::card_without_inbox`, 12-13).
+    #[serde(default)]
+    pub cards_no_inbox: Vec<(String, [u8; 32], u64)>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
@@ -326,6 +330,7 @@ impl Reading {
             devices_lack: Vec::new(),
             card_named: Vec::new(),
             cards_read: Vec::new(),
+            cards_no_inbox: Vec::new(),
             departed_asked: false,
             departed_caps: BTreeMap::new(),
             resolving: Vec::new(),
@@ -477,9 +482,15 @@ impl Reading {
                     }
                 }
                 // (Its INBOX key: where a history answer to it is sealed — FOUNDATION (f).)
-                if let Some(k) = rows.as_ref().and_then(|r| r.get(b"inbox".as_slice())).and_then(unhex32) {
-                    self.inbox_keys.retain(|(d, _)| *d != name);
-                    self.inbox_keys.push((name.clone(), k));
+                self.cards_no_inbox.retain(|(d, ..)| *d != name);
+                match rows.as_ref().map(|r| r.get(b"inbox".as_slice()).and_then(unhex32)) {
+                    Some(Some(k)) => {
+                        self.inbox_keys.retain(|(d, _)| *d != name);
+                        self.inbox_keys.push((name.clone(), k));
+                    }
+                    // (Read whole, naming none: which copy, at which seq — `cards_no_inbox`.)
+                    Some(None) => self.cards_no_inbox.push((name.clone(), o.id_bytes(), o.seq())),
+                    None => {}
                 }
                 for (k, v) in rows.iter().flat_map(|r| r.iter()) {
                     if k.starts_with(b"beekem-was/") {

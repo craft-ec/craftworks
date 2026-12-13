@@ -640,6 +640,35 @@ fn the_node_keeps_a_history_answer_to_its_account_and_replaces_no_key() {
     assert_eq!(w.said().iter().filter(|s| s.starts_with("history-received")).count(), 1, "never kept twice");
 }
 
+/// A HISTORY ANSWER KEPT WHILE THE SPACE's ROUND READS ITS ACTS (12-13, live k90-kick-closed run 1 on d547f8c: C's node
+/// kept 2 epochs at w197 and the same run's round, begun before with none, decided "the list read SHORT (… epoch
+/// 73503496: no key here; held none)"; C placed two wake-ups later): that round set aside and the space marked — the
+/// next pass reads with the keys. CONTROL (`NO_KEYS_CAME`): the round begun without them goes on.
+#[test]
+fn a_history_answer_kept_sets_aside_the_round_reading_without_it() {
+    let run = |off: bool| {
+        let mut w = world(&[], &[]);
+        let asked = crate::upkeep::now(&mut w.h, w.member, NOW);
+        assert!(!asked.is_empty(), "the round reads");
+        assert_eq!(crate::upkeep::round_now(&w.h), Some((w.member, SPACE)), "the space's round reads its acts");
+        let bag = contract_keys::code_hash(BAG);
+        let mine = identity::inbox_address(&w.owner.did);
+        let v = json!({ "kind": "history", "space": hex(&SPACE), "from": "did:craftec:Sender", "epochs": [[9, "09".repeat(32)]], "at": 4 }).to_string();
+        let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [4; 32]));
+        let state = craftworks_bag_contract::encode(&mine, &[item]);
+        let inbox_id = upkeep::id_of(&bag, &mine);
+        if off {
+            with_switch(&crate::upkeep::NO_KEYS_CAME, || crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state));
+        } else {
+            crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state);
+        }
+        assert_eq!(identity::epoch_secret(&w.h, &w.member, SPACE, 9), Some([0x09; 32]), "the epoch kept");
+        (crate::upkeep::round_now(&w.h), crate::upkeep::marked_now(&w.h).contains(&(w.member, SPACE)))
+    };
+    assert_eq!(run(false), (None, true), "the round set aside, the space marked: read again with the key");
+    assert_eq!(run(true).0.map(|x| x.1), Some(SPACE), "control (`NO_KEYS_CAME`): the round begun without the key goes on");
+}
+
 /// THE HISTORY STEP OF A WAKE-UP (FOUNDATION (f) — k68 e1: the keys round stalled and the asks sat unanswered): a
 /// pending ask answered from what the node KEEPS — the list as last read whole, the asker's inbox key from its card —
 /// with no keys round; an asker not on the kept list left pending until it is.
@@ -1703,6 +1732,89 @@ fn g2c3c_the_node_alone_asks_again_while_unanswered() {
     };
     assert_eq!(run(false), (1, 1), "asked, then asked again at its first re-ask");
     assert_eq!(run(true), (1, 0), "control (`NO_REASK`): never asked again");
+}
+
+/// AN ASKER's CARD HELD FROM A COPY WITHOUT ITS INBOX ROW (live k90-kick-closed run 4, 12-13, fz): A's node read C's
+/// card from its copy ("door: … from its copies [… 895a0416]", w25–w31) — C's member on it, no inbox key — and left
+/// C's history ask pending "its inbox key not read here" from w27 to w31 while the card on the network named it (C's
+/// page wrote it at seq 4, before C joined): C placed past CROSS_DEVICE_MS. The copy, held with no subscription (a
+/// page's word), changes only when a page says it again. Here: C listed, its ask pending, its card copy without the
+/// inbox, the network's card with it, no push — the node lets that copy go and reads it again, and answers C within two
+/// rounds. NEGATIVE CONTROL (`NO_INBOX_REREAD`, the node before): C never answered.
+#[test]
+fn an_askers_card_copy_without_its_inbox_is_read_again_and_the_ask_answered() {
+    let run = |off: bool| {
+        let c = person(0x77);
+        let added = json!({ "act": "added", "did": c.id(), "at": 10 });
+        let mut w = bee_world(&[added], &c);
+        c.publish_member_with(&mut w.net, &[], false);
+        let bag = contract_keys::code_hash(BAG);
+        let mine = identity::inbox_address(&w.owner.did);
+        let v = json!({ "kind": "history-ask", "space": hex(SPACE), "from": c.id(), "below": 5, "at": 1 }).to_string();
+        let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [0x77; 32]));
+        crate::history_round::inbox(&mut w.h, &bag, &upkeep::id_of(&bag, &mine), &craftworks_bag_contract::encode(&mine, &[item]));
+        let to_c = identity::inbox_address(&c.did);
+        w.net.st.insert(id(BAG, &to_c), craftworks_bag_contract::encode(&to_c, &[]));
+        let puts_to_c = |asked: &[Io]| asked.iter().filter(|io| matches!(io, Io::Put { code: Code::Bag, params, .. } if params.as_slice() == to_c.as_slice())).count();
+        let mut asked = w.run();
+        asked.extend(crate::door::pump(&mut w.h, Vec::new(), &mut |_, _, _| Vec::new()));
+        assert!(upkeep::roster_kept(&w.h, &w.member, &SPACE).contains(&c.id()), "C listed: {:?}", w.said());
+        assert_eq!(puts_to_c(&asked), 0, "no inbox key on C's card yet: not answered");
+        // C's card on the network now names its inbox (its page's write); the node's copy of it held with no
+        // subscription, no push (a page's word).
+        let key = SigningKey::from_bytes(&c.data);
+        let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
+        o.public = true;
+        let card = o.id_bytes();
+        assert!(o.absorb(&w.net.st[&card]));
+        let (seq, hh) = o.prepare_rows(&[(b"inbox".to_vec(), hex(identity::inbox_public(&c.data)).into_bytes())]).unwrap();
+        let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+        o.commit(key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+        w.net.seed_tail(&o);
+        crate::door::subscribed(&mut w.h, &card, false);
+        w.seen = w.net.st.clone();
+        crate::history_round::NO_INBOX_REREAD.with(|f| f.set(off));
+        let mut asked = Vec::new();
+        for _ in 0..2 {
+            // (A's PAGE OPEN — as on fz: an unsubscribed copy is answered from the door's copy, nothing notifies it.)
+            crate::door::page_here(&mut w.h);
+            upkeep::mark(&mut w.h, vec![(w.member, SPACE)]);
+            asked.extend(w.run());
+            asked.extend(crate::door::pump(&mut w.h, Vec::new(), &mut |_, _, _| Vec::new()));
+            asked.extend(crate::history_round::woke(&mut w.h, NOW));
+            // (What waits on the page: read by it and said — `Request::FirstReads`' keys, then `node::page_asked`.)
+            for _ in 0..20 {
+                let wanted = identity::upkeep_first_reads(&w.h);
+                if wanted.is_empty() {
+                    break;
+                }
+                let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
+                w.h.set_secret(identity::UPKEEP_PAGE_SAID, &bincode::serialize(&said).unwrap());
+                let mut out = crate::node::page_asked(&mut w.h);
+                while !out.is_empty() {
+                    let mut next = Vec::new();
+                    for io in out {
+                        let reply = w.net.answer(&io);
+                        asked.push(io);
+                        next.extend(upkeep::replied(&mut w.h, reply, NOW));
+                    }
+                    let (net, here) = crate::door::issue(&mut w.h, next);
+                    out = net;
+                    for r in here {
+                        out.extend(upkeep::replied(&mut w.h, r, NOW));
+                    }
+                }
+                asked.extend(crate::history_round::woke(&mut w.h, NOW));
+            }
+            w.seen = w.net.st.clone();
+        }
+        crate::history_round::NO_INBOX_REREAD.with(|f| f.set(false));
+        (puts_to_c(&asked), w.said())
+    };
+    let (answered, said) = run(false);
+    assert_eq!(answered, 1, "C's card read again, C answered once: {said:?}");
+    let (answered, _) = run(true);
+    assert_eq!(answered, 0, "negative control: the copy without the inbox stands, C never answered");
 }
 
 /// conversation.js's `history-ask` branch (a member's ask answered with every epoch held, judged by `r.members()` — the

@@ -154,13 +154,35 @@ pub(crate) fn list_missing<H: Host>(h: &H, r: &Round, gov: &craftworks_gov::Gov)
 /// THE LIST KEPT (`upkeep::roster_kept`): written only from a WHOLE picture of it — what a history answer and a re-key's
 /// members are judged against. The askers it lists FIRST handed to the history step (`history_round::listed`).
 pub(crate) fn keep_roster<H: Host>(h: &mut H, r: &Round, gov: &craftworks_gov::Gov) {
-    let Whole::Whole(_) = judge(list_missing(h, r, gov)) else { return };
+    let missing = match judge(list_missing(h, r, gov)) {
+        Whole::Whole(_) => None,
+        Whole::Short(m) => Some(m),
+    };
+    if let Some(missing) = missing {
+        // (A LIST THAT WOULD GROW, NOT KEPT — said once per change: who it would add and what the read lacked. 12-13, live
+        // k90 run 1: a newcomer's history ask left pending four wake-ups, nothing said whether the kept list lacked it.)
+        let before = crate::upkeep::roster_kept(h, &r.member, &r.space);
+        let adds: Vec<&str> = gov.roster.iter().filter(|d| !before.contains(*d)).map(|d| d.get(12..20).unwrap_or(d)).collect();
+        if !adds.is_empty() {
+            let line = format!("list not kept [{}]: would add {} — the read short: {missing:?}", &identity::hex(&r.space)[..12], adds.join(","));
+            let key = [NOT_KEPT, &r.member[..], &r.space[..]].concat();
+            let digest = blake3::hash(line.as_bytes()).as_bytes()[..8].to_vec();
+            if h.get_secret(&key).as_deref() != Some(&digest[..]) {
+                h.set_secret(&key, &digest);
+                identity::upkeep_trace(h, &[line]);
+            }
+        }
+        return;
+    }
     let list: Vec<&String> = gov.roster.iter().collect();
     let before = crate::upkeep::roster_kept(h, &r.member, &r.space);
     let entered: Vec<String> = list.iter().filter(|d| !before.contains(**d)).map(|d| d.to_string()).collect();
     crate::history_round::listed(h, &r.member, &r.space, &entered);
     let _ = h.set_secret(&crate::upkeep::roster_key(&r.member, &r.space), &serde_json::to_vec(&list).unwrap_or_default());
 }
+
+/// The last "list not kept" line said for a space (`member ‖ space` → its digest): said once per change.
+const NOT_KEPT: &[u8] = b"identity_upkeep/list-not-kept/";
 
 /// A LIST AS A WHOLE PICTURE LAST HAD IT (only `keep_roster` writes it): who a history answer goes to, whose devices a
 /// re-key reads. Made only here.
@@ -556,7 +578,7 @@ thread_local! {
 }
 /// A SPACE's picture short of a stale copy: its round run again at once (`upkeep::again`, `reread`'s bound), else marked
 /// for the next pass.
-fn stale_again<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
+pub(crate) fn stale_again<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
     if reread(h, member, space) {
         crate::upkeep::again(h, member, space);
     } else {

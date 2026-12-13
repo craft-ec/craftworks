@@ -211,7 +211,9 @@ fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
         }
     }
     if n > 0 {
-        crate::upkeep::followed(h, m, &sp, "history-received", &format!("{n} epoch(s) of its history kept by the node, handed by {}", v["from"].as_str().and_then(|f| f.get(12..20)).unwrap_or("?")));
+        // (Its round, reading with the epochs it began with, read again with these — `upkeep::keys_came`.)
+        crate::upkeep::keys_came(h, m, &sp);
+        crate::upkeep::followed(h, m, &sp, "history-received",&format!("{n} epoch(s) of its history kept by the node, handed by {}", v["from"].as_str().and_then(|f| f.get(12..20)).unwrap_or("?")));
     }
 }
 
@@ -344,6 +346,85 @@ fn first_responder<H: Host>(h: &mut H, member: &[u8; 32], me: &str, roster: &cra
     now_ms.saturating_sub(since) >= turn as u64 * ANSWER_TAKEOVER_MS
 }
 
+/// WHY AN ASK STAYS PENDING, said once per change (12-13, live k90-kick-closed run 1 on d547f8c: A's node opened C's
+/// asks at w192–w195 and answered B's each wake-up, C's only at w196 — no line said which rule held C's: not on the
+/// list kept here, its inbox key not read, a rank's wait, the cap). `(space, asker)` → the reason last said.
+const LEFT: &[u8] = b"identity_history/left/";
+/// THE ASKERS WAITING ON THEIR INBOX KEY here (an ask of a listed member left pending "its inbox key not read here"),
+/// per member and space — kept bounded (the newest 32): what `card_without_inbox` reads a card again for.
+const WANTS_INBOX: &[u8] = b"identity_history/wants-inbox/";
+fn wants_inbox<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], from: &str) {
+    let key = [WANTS_INBOX, &m[..], &space[..]].concat();
+    let mut w: Vec<String> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if w.iter().any(|x| x == from) {
+        return;
+    }
+    if w.len() >= 32 {
+        w.remove(0);
+    }
+    w.push(from.to_string());
+    h.set_secret(&key, &bincode::serialize(&w).expect("a list encodes"));
+}
+/// AN ASKER's CARD READ WITHOUT ITS INBOX KEY, ITS ASK WAITING ON IT: the copy that read so LET GO (`door::written`) and
+/// the space's round run again (`picture::stale_again`) — ONCE A WAKE-UP per card and seq. A card's copy held from a
+/// page's word with no subscription is answered from that copy while a page is open, and nothing notifies it (`door`
+/// `issue`); its inbox row, written by its page after the copy was taken, was never read. (Live k90-kick-closed run 4,
+/// 12-13, fz: A's node read C's card "from its copies" w25–w31, C's member on it, no inbox key; C's history ask left
+/// pending "its inbox key not read here" from w27 to w31 while C's card named it since seq 4 — C placed past
+/// CROSS_DEVICE_MS.) Nothing is read for a member whose ask does not wait on it, nor for a key already kept.
+pub(crate) fn card_without_inbox<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], cards: &[(String, [u8; 32], u64)], keys: &[(String, [u8; 32])]) {
+    #[cfg(test)]
+    if NO_INBOX_REREAD.with(|f| f.get()) {
+        return;
+    }
+    if cards.is_empty() {
+        return;
+    }
+    let wants: Vec<String> = h.get_secret(&[WANTS_INBOX, &m[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let now = identity::upkeep_wakeups(h);
+    let key = [INBOX_REREAD, &m[..], &space[..]].concat();
+    let mut done: Vec<(String, u64, u64)> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let n = done.len();
+    let sp = identity::hex(space);
+    let mut again = false;
+    for (did, id, seq) in cards {
+        if !wants.contains(did) || keys.iter().any(|(d, _)| d == did) || done.iter().any(|(d, s, w)| d == did && s == seq && *w == now) {
+            continue;
+        }
+        done.retain(|(d, ..)| d != did);
+        done.push((did.clone(), *seq, now));
+        crate::door::written(h, id);
+        again = true;
+        identity::upkeep_trace(h, &[format!("history [{}]: {}'s ask waits on its inbox key; its card read at seq {seq} names none — that copy let go, read again", &sp[..12], did.get(12..20).unwrap_or(did))]);
+    }
+    if done.len() != n || again {
+        while done.len() > 32 {
+            done.remove(0);
+        }
+        h.set_secret(&key, &bincode::serialize(&done).expect("a list encodes"));
+    }
+    if again {
+        crate::picture::stale_again(h, m, space);
+    }
+}
+const INBOX_REREAD: &[u8] = b"identity_history/inbox-reread/";
+
+fn left_pending<H: Host>(h: &mut H, m: &[u8; 32], sp: &str, from: &str, below: u64, why: String) {
+    let key = [LEFT, &m[..]].concat();
+    let mut said: Vec<(String, String, String)> = h.get_secret(&key).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if said.iter().any(|(s, f, w)| s == sp && f == from && *w == why) {
+        return;
+    }
+    said.retain(|(s, f, _)| !(s == sp && f == from));
+    // (Kept bounded: the newest 64.)
+    if said.len() >= 64 {
+        said.remove(0);
+    }
+    said.push((sp.to_string(), from.to_string(), why.clone()));
+    h.set_secret(&key, &bincode::serialize(&said).expect("a list encodes"));
+    identity::upkeep_trace(h, &[format!("history [{}]: {}'s ask (bound {below}) left pending — {why}", sp.get(..12).unwrap_or(sp), from.get(12..20).unwrap_or(from))]);
+}
+
 /// THE ANSWERS this member's node owes for `space`, from its keys round (`listed`: the space's list now; `inbox_keys`:
 /// each account's inbox key, from its card): each pending ask of a member now answered with every epoch held (past its
 /// bound too) — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
@@ -395,6 +476,8 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
         }
         // (Not on the list now: left pending, judged again each round — never answered while it is not.)
         if !roster.lists(&from) {
+            let why = format!("not on the list kept here ({} kept: {})", roster.dids().len(), roster.dids().iter().map(|d| d.get(12..20).unwrap_or(d)).collect::<Vec<_>>().join(","));
+            left_pending(h, member, &sp, &from, below, why);
             keep.push((s, from, below, at));
             continue;
         }
@@ -402,11 +485,13 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
         // ranks the members for an ask the same way; the first answers at once, the k-th once it has waited here
         // `k × ANSWER_TAKEOVER_MS` — the first away or throttled. Answers are idempotent: two answering is no harm.)
         if ranked && !first_responder(h, member, &me, roster, &a, now_ms) {
+            left_pending(h, member, &sp, &from, below, "another member answers first (its rank's wait)".into());
             keep.push((s, from, below, at));
             continue;
         }
         // (THE CAP: past it, carried to the next wake-up — never dropped.)
         if io.len() >= limit {
+            left_pending(h, member, &sp, &from, below, format!("past the cap ({limit} answers)"));
             keep.push((s, from, below, at));
             continue;
         }
@@ -416,10 +501,14 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
             continue;
         };
         let (Some(key), Some(to)) = (inbox_keys.iter().find(|(d, _)| *d == from).map(|(_, k)| *k), craftworks_account::did_bytes(&from)) else {
+            let why = format!("its inbox key not read here ({} key(s) kept: {})", inbox_keys.len(), inbox_keys.iter().map(|(d, _)| d.get(12..20).unwrap_or(d)).collect::<Vec<_>>().join(","));
+            left_pending(h, member, &sp, &from, below, why);
+            wants_inbox(h, member, space, &from);
             keep.push((s, from, below, at));
             continue;
         };
         let Some(eph) = identity::upkeep_random(h) else {
+            left_pending(h, member, &sp, &from, below, "no randomness drawn yet".into());
             keep.push((s, from, below, at));
             continue;
         };
@@ -786,6 +875,8 @@ thread_local! {
     pub(crate) static NO_GAP_ASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static NO_REASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static NO_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (12-13): an asker's card copy without its inbox key stands — never read again for it.
+    pub(crate) static NO_INBOX_REREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     pub(crate) static NO_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 

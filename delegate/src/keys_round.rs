@@ -141,6 +141,9 @@ pub(super) fn reconcile<H: Host>(h: &mut H, c: &Held, r: Round, m: &Mandate, now
         // (A KEY A READ HERE FOUND MISSING whose ask waited on the owner's inbox key — `history_round::gaps`: asked by
         // this round, with the keys its read learned. G2c 3c.)
         io.extend(crate::history_round::gap_ask(h, &r.member, &r.space, &gov.roster, &m.owner, &keys, now_ms));
+        // (AN ASK WAITING ON ITS ASKER's INBOX KEY whose card this read found naming none: that copy let go and read
+        // again — `history_round::card_without_inbox`, 12-13.)
+        crate::history_round::card_without_inbox(h, &r.member, &r.space, &r.reading.cards_no_inbox, &keys);
     }
     io.extend(keys_reconcile(h, c, r, m, now_ms));
     io

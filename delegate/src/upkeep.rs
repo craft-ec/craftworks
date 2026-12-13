@@ -770,6 +770,41 @@ pub fn now<H: Host>(h: &mut H, member: [u8; 32], now_ms: u64) -> Vec<Io> {
     identity::upkeep_set_next(h, &member, 0);
     begin(h, &c, member, me, all)
 }
+/// A SPACE's KEYS CAME IN (a history answer kept by this node — `history_round::kept_history`): a round of that space
+/// still READING ITS ACTS is set aside and the space marked, so the next pass reads with them. A round's reading is
+/// opened with the epochs held when it BEGAN (`begin` → `readers`), and a table sealed with one kept after reads "no key
+/// here" to the round's end. (12-13, live k90-kick-closed run 1 on d547f8c: C's node kept 2 epochs of the space at w197,
+/// and the same run's round decided "the list read SHORT (… epoch 73503496: no key here; held none)"; C placed at w199.)
+/// Only at `Step::Acts` — nothing of the round written yet (a round set aside past its own write decides again without
+/// it: `woke`'s stall rule).
+pub(crate) fn keys_came<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
+    #[cfg(test)]
+    if NO_KEYS_CAME.with(|f| f.get()) {
+        return;
+    }
+    if let Some(r) = round(h).filter(|r| r.member == *member && r.space == *space && matches!(r.step, Step::Acts)) {
+        identity::upkeep_trace(h, &[format!("keys came [{}]: its round reading the acts set aside — read again with them", hex(&space[..6]))]);
+        mark(h, std::iter::once((r.member, r.space)).chain(r.rest.iter().map(|s| (r.member, *s))).collect());
+        keep(h, None);
+        return;
+    }
+    mark(h, vec![(*member, *space)]);
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL: a history answer kept leaves the space's round as it is (before 12-13).
+    pub(crate) static NO_KEYS_CAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// (Tests: the round running now — its member and space.)
+#[cfg(test)]
+pub(crate) fn round_now<H: Host>(h: &H) -> Option<([u8; 32], [u8; 32])> {
+    round(h).map(|r| (r.member, r.space))
+}
+/// (Tests: the spaces marked for the next pass.)
+#[cfg(test)]
+pub(crate) fn marked_now<H: Host>(h: &H) -> Marked {
+    marked(h, DIRTY)
+}
 /// A round RUNNING (not `stuck`): left to go on.
 fn running<H: Host>(h: &H) -> bool {
     round(h).is_some_and(|r| !stuck(h, r.moved, r.moved_ms))

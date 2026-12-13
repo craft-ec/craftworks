@@ -360,6 +360,43 @@ test("a batch written again after a failure part-way puts each move once", async
   store = null;
 });
 
+// A BATCH IN FLIGHT IS NOT KEPT YET (12-12, gate on d547f8c: the retry timer took B's backlog — its login's `retired`
+// among it — out of `pending`; the unlock's `keepNow` flushed only the moves after it, saw `pending` empty and said
+// kept; the login reloaded the page and the backlog was never written). `keepNow` says kept only once every batch
+// taken before it is written. (Before the fix: true while the first batch's put still hung — the retirement missing.)
+test("keepNow never says kept while an earlier batch is still being written", async () => {
+  store = { tables: {}, rows: {}, puts: 0, failAt: 0 };
+  assert.equal(await L.keepNow(), true, "control: the backlog kept");
+  let release;
+  const gate = new Promise(r => (release = r));
+  const real = ctx.require;
+  let held = true;
+  // (The store's first put of the retirement hangs until released: the batch is in flight.)
+  ctx.require = async name => {
+    const m = await real(name);
+    if (name !== "storage") return m;
+    return { table: async n => { const t = await m.table(n); return { ...t, put: async (k, v) => { if (held && JSON.parse(v).key === "inflight-retired") await gate; return t.put(k, v); } }; } };
+  };
+  try {
+    L.transition("build", "inflight-retired", "lists", { accounts: ["did:x"] });
+    const first = L.keepNow(); // takes the batch with the retirement — in flight, its put hanging
+    await tick();
+    L.transition("build", "inflight-after", "lists", { accounts: ["did:y"] });
+    const second = L.keepNow();
+    const said = await Promise.race([second, new Promise(r => setTimeout(() => r("still waiting"), 200))]);
+    const kept = () => Object.values(store.rows).flatMap(m => [...m.values()].map(v => JSON.parse(v).key));
+    assert.ok(said !== true || kept().includes("inflight-retired"), `said kept (${said}) with the retirement not written: ${kept().filter(k => k.startsWith("inflight"))}`);
+    held = false;
+    release();
+    assert.equal(await first, true);
+    assert.equal(await second, true, "once the batch before it is written: kept");
+    assert.deepEqual(kept().filter(k => k.startsWith("inflight")).sort(), ["inflight-after", "inflight-retired"], "both written");
+  } finally {
+    ctx.require = real;
+    store = null;
+  }
+});
+
 // ACROSS PAGES (the journal's own rule, `keep`): a step the journal already holds — written by an earlier page, other
 // steps of the same key after it — is not written again by this one.
 test("the journal does not write again a step an earlier page recorded, whatever steps followed it", async () => {
