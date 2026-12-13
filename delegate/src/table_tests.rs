@@ -2041,3 +2041,109 @@ fn a_files_rekey_is_shared_and_an_absent_members_share_is_taken_over() {
     // (Per node ≈ total / members: the share's charge at most its fraction of the whole, with a wake-up's slack.)
     assert!(spent * 6 <= control.2 * (share as i64 + 1), "this node paid {} ms for its share of {share}, the whole {} ms", spent / 1000, control.2 / 1000);
 }
+
+// ---- G2c 4a: THE ACCOUNT's OWN TABLES (`Reading::of_account`) — as storage.js keeps them: each device's CATALOG
+// (`tables`, by its name, the names seed's key, no generation), its FEED at the name blinded under
+// `table_key(names, name, 0)`, rows sealed with the account's generation (`epoch_table_key`).
+
+const ACCOUNT: [u8; 32] = [0xAC; 32];
+const NAMES: [u8; 32] = [0x4E; 32];
+
+/// A device's feed of one of the account's own tables, as a page writes it.
+fn account_feed(k: &SigningKey, name: &str, epochs: &[(u64, [u8; 32])]) -> Feed {
+    let key = identity::table_key(&NAMES, name, 0);
+    let label = if name == identity::CATALOG { name.to_string() } else { identity::blind_name(&key, name) };
+    let mut o = data::Open::new(TAIL, &k.verifying_key().to_bytes(), &label);
+    o.set_table_key(key);
+    if name != identity::CATALOG {
+        for (e, s) in epochs {
+            o.epoch_key(*e, Some(identity::epoch_table_key(s, name)), true);
+        }
+    }
+    Feed { key: k.clone(), o }
+}
+fn account_catalog(net: &mut Net, k: &SigningKey, tables: &[&str]) {
+    let mut f = account_feed(k, identity::CATALOG, &[]);
+    for t in tables {
+        f.put(net, t, r#"{"at":1,"b":1}"#, None);
+    }
+}
+fn read_account(net: &Net, writers: Vec<[u8; 32]>, epochs: &BTreeMap<u64, [u8; 32]>) -> (Reading, BTreeMap<String, String>) {
+    let (mut r, first) = Reading::of_account_writers(&codes(), ACCOUNT, NAMES, epochs.clone(), writers, &["files"]);
+    run(&mut r, first, net);
+    r.writing = epochs.keys().max().copied();
+    let rows = r.rows("files").into_iter().map(|(k, v)| (String::from_utf8(k).unwrap(), String::from_utf8(v.value).unwrap())).collect();
+    (r, rows)
+}
+
+/// THE ACCOUNT's `files` READ AS A PAGE's: every current device's feed merged (a version over another's), found through
+/// its catalog at its blinded name; a device's feed sealed with a generation not held does not read whole
+/// (`table_read_whole` false — what an absent salt is judged on). CONTROL: the same read as a SPACE's (its names, its
+/// keys) finds none of it.
+#[test]
+fn the_accounts_own_files_read_as_its_devices_feeds_merged() {
+    let g: [(u64, [u8; 32]); 2] = [(1 << 24, [0x21; 32]), ((1 << 24) + 1, [0x22; 32])];
+    let (a, b) = (writer(1), writer(2));
+    let mut net = Net::default();
+    account_catalog(&mut net, &a, &["files"]);
+    let mut fa = account_feed(&a, "files", &g[..1]);
+    fa.put(&mut net, "salt", "S", None);
+    let f1 = fa.put(&mut net, "k/f1", "A's f1", None);
+    account_catalog(&mut net, &b, &["files"]);
+    let mut fb = account_feed(&b, "files", &g);
+    fb.put(&mut net, "k/f1", "B's f1", Some(f1));
+    fb.put(&mut net, "k/f2", "B's f2", None);
+    let all: BTreeMap<u64, [u8; 32]> = g.into_iter().collect();
+    let (r, rows) = read_account(&net, vec![pubkey(&a), pubkey(&b)], &all);
+    assert!(r.done(), "{:?}", r.feeds_unread);
+    let want: BTreeMap<String, String> = [("salt", "S"), ("k/f1", "B's f1"), ("k/f2", "B's f2")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    assert_eq!(rows, want);
+    assert!(r.table_read_whole("files"));
+    // A device holding only the first generation: B's feed does not read whole.
+    let first: BTreeMap<u64, [u8; 32]> = g[..1].iter().copied().collect();
+    let (r, rows) = read_account(&net, vec![pubkey(&a), pubkey(&b)], &first);
+    assert!(!r.table_read_whole("files"), "a feed sealed under a generation not held: not whole ({rows:?})");
+    // CONTROL: read as a space (`x<id12>-files`, `space_table_key`) — nothing of the account's tables found.
+    let (mut s, first) = Reading::new(&codes(), ACCOUNT, all, vec![pubkey(&a), pubkey(&b)], &["files"]);
+    run(&mut s, first, &net);
+    assert!(s.rows("files").is_empty(), "the account's tables are not a space's");
+}
+
+/// THE NODE WRITES ITS OWN DEVICE's FEED of the account's `files`: listed in its catalog first when new (no writers bag),
+/// then the rows — and they read back as a page reads them. A device with NO catalog yet: refused (a page makes it).
+#[test]
+fn upkeep_writes_its_own_feed_of_the_accounts_files() {
+    let (mut h, member) = node();
+    let me = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
+    let g: BTreeMap<u64, [u8; 32]> = [(1 << 24, [0x21; 32])].into_iter().collect();
+    let gv: Vec<(u64, [u8; 32])> = g.clone().into_iter().collect();
+    let other = writer(2);
+    let mut net = Net::default();
+    account_catalog(&mut net, &other, &["files"]);
+    let mut fo = account_feed(&other, "files", &gv);
+    fo.put(&mut net, "k/x", "theirs", None);
+    let rows = vec![(b"salt/0".to_vec(), Some(b"00".to_vec())), (b"k/x".to_vec(), Some(b"mine over theirs".to_vec()))];
+    // No catalog of this device: refused.
+    let (mut r, _) = read_account(&net, vec![pubkey(&other), me], &g);
+    let e = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, [1; 12], false, true).unwrap_err();
+    assert!(e.contains("a page makes it"), "{e}");
+    // Its catalog made (by a page), not listing `files`: listed first, then the feed.
+    let me_key = SigningKey::from_bytes(&SEED);
+    account_catalog(&mut net, &me_key, &["spaces"]);
+    let put = |net: &mut Net, r: &Reading| {
+        for (n, label) in [("files", identity::blind_name(&identity::table_key(&NAMES, "files", 0), "files")), ("tables", "tables".to_string())] {
+            if let Some((Some(st), _)) = r.own(&me, n) {
+                net.0.insert(data::Open::new(TAIL, &me, &label).id_bytes(), st);
+            }
+        }
+    };
+    let (mut r, _) = read_account(&net, vec![pubkey(&other), me], &g);
+    let Next::More(listing) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, [1; 12], false, true).unwrap() else { panic!("listed first") };
+    assert!(!listing.io.iter().any(|io| matches!(io, Io::Put { code: upkeep::Code::Bag, .. })), "no writers bag for the account");
+    put(&mut net, &r);
+    let Next::Done(_) = write::rows(&mut h, &member, &codes(), &mut r, "files", &rows, [2; 12], false, true).unwrap() else { panic!("then the rows") };
+    put(&mut net, &r);
+    let (_, got) = read_account(&net, vec![pubkey(&other), me], &g);
+    assert_eq!(got.get("k/x").map(String::as_str), Some("mine over theirs"), "{got:?}");
+    assert_eq!(got.get("salt/0").map(String::as_str), Some("00"));
+}

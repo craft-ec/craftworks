@@ -183,6 +183,13 @@ pub struct Reading {
     /// key lets such a copy go and reads it again (`history_round::card_without_inbox`, 12-13).
     #[serde(default)]
     pub cards_no_inbox: Vec<(String, [u8; 32], u64)>,
+    /// THE ACCOUNT's OWN TABLES (G2c 4a — the account's `files`): a read of the account, not a space — its NAMES seed
+    /// (every table's key, `identity::table_key(names, name, 0)`; storage.js `access.key`). Its writers are the account's
+    /// current DEVICES (its own DID resolved as a space's members are: key log, card, devices contract) — no writers bag,
+    /// no departed; each device's CATALOG (`tables`, by its name) lists its feeds; the tables' names bare (`files`), not
+    /// `x<id12>-files`; their epochs the account's (its tree's generations, `identity::account_generations`).
+    #[serde(default)]
+    account: Option<[u8; 32]>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
@@ -322,6 +329,7 @@ impl Reading {
             writing: None,
             writers,
             tables: tables.iter().map(|t| table_name(&space, t)).collect(),
+            account: None,
             jobs: Vec::new(),
             waiting: Vec::new(),
             bag: Some(bag),
@@ -369,6 +377,54 @@ impl Reading {
             io.push(Io::Get { id: r.bag.expect("set"), subscribe: r.follow });
         }
         (r, io)
+    }
+
+    /// A read of the ACCOUNT's OWN `tables` (short names) — `account`: the account's DID (its devices resolved as a
+    /// member's, then each one's catalog), `names`: its names seed, `epochs`: the account's (`account_generations`).
+    pub fn of_account(c: &Codes, account: [u8; 32], names: [u8; 32], epochs: BTreeMap<u64, [u8; 32]>, tables: &[&str]) -> (Reading, Vec<Io>) {
+        let (mut r, io) = Reading::of_members(c, account, epochs, &[account], &[]);
+        r.account = Some(names);
+        r.bag = None;
+        r.tables = tables.iter().map(|t| t.to_string()).collect();
+        (r, io)
+    }
+    /// …its WRITERS given (tests; a round that holds the devices already): their catalogs asked at once.
+    pub fn of_account_writers(c: &Codes, account: [u8; 32], names: [u8; 32], epochs: BTreeMap<u64, [u8; 32]>, writers: Vec<[u8; 32]>, tables: &[&str]) -> (Reading, Vec<Io>) {
+        let (mut r, _) = Reading::new(c, account, epochs, Vec::new(), &[]);
+        r.account = Some(names);
+        r.bag = None;
+        r.tables = tables.iter().map(|t| t.to_string()).collect();
+        for w in &writers {
+            r.writer_dids.push((*w, craftworks_account::did(&account)));
+        }
+        r.writers = writers;
+        let io = r.members_done(c);
+        (r, io)
+    }
+    /// Whether this is a read of the ACCOUNT's own tables (`of_account`).
+    pub fn is_account(&self) -> bool {
+        self.account.is_some()
+    }
+    /// A table's FULL NAME in this read: a space's `x<id12>-<name>`; the account's, bare.
+    pub fn tname(&self, name: &str) -> String {
+        if self.account.is_some() { name.to_string() } else { table_name(&self.space, name) }
+    }
+    /// A table's KEY (by its full name): a space's `space_table_key`; the account's, its names seed's.
+    pub fn table_key(&self, t: &str) -> [u8; 32] {
+        match &self.account {
+            Some(names) => identity::table_key(names, t, 0),
+            None => identity::space_table_key(&self.space, t),
+        }
+    }
+    fn found_by_name(&self, t: &str) -> bool {
+        if self.account.is_some() { t == identity::CATALOG } else { by_name(&self.space, t) }
+    }
+    pub(crate) fn public(&self, t: &str) -> bool {
+        self.account.is_none() && is_public(&self.space, t)
+    }
+    /// A table's LABEL (its tail's): found by its name, or its name blinded under its key.
+    pub fn label_of(&self, t: &str) -> String {
+        if self.found_by_name(t) || self.public(t) { t.to_string() } else { identity::blind_name(&self.table_key(t), t) }
     }
 
     /// The members whose devices are still being read (their decided-absent devices contracts: `devices_absent`).
@@ -566,6 +622,19 @@ impl Reading {
         if self.cards_only {
             return Vec::new();
         }
+        // (THE ACCOUNT: no writers bag — each current device's catalog, by its name.)
+        if self.account.is_some() {
+            if !self.resolving.is_empty() || self.bag_read {
+                return Vec::new();
+            }
+            self.bag_read = true;
+            let cat = identity::CATALOG.to_string();
+            let mut io = Vec::new();
+            for w in self.writers.clone() {
+                io.extend(self.ask(_c, w, &cat, cat.clone(), Purpose::Catalog { capped: None }, None));
+            }
+            return io;
+        }
         if self.resolving.is_empty() {
             vec![Io::Get { id: self.bag.expect("set"), subscribe: self.follow }]
         } else {
@@ -616,7 +685,7 @@ impl Reading {
         if j.public {
             o.public = true;
         } else {
-            o.set_table_key(identity::space_table_key(&self.space, &j.table));
+            o.set_table_key(self.table_key(&j.table));
             for (e, s) in &self.epochs {
                 o.epoch_key(*e, Some(identity::epoch_table_key(s, &j.table)), false);
             }
@@ -696,7 +765,7 @@ impl Reading {
                     if place == data::Place::None {
                         continue; // listed, never made
                     }
-                    let label = if place == data::Place::Blinded && !by_name(&self.space, &t) { identity::blind_name(&identity::space_table_key(&self.space, &t), &t) } else { t.clone() };
+                    let label = if place == data::Place::Blinded && !self.found_by_name(&t) { identity::blind_name(&self.table_key(&t), &t) } else { t.clone() };
                     io.extend(self.ask(c, j.owner, &t, label, Purpose::Feed { cap }, Some(listing_hash(j.state.as_deref()))));
                 }
                 io
@@ -750,7 +819,7 @@ impl Reading {
         if self.jobs.iter().any(|j| j.owner == owner && j.label == label) {
             return Vec::new();
         }
-        let public = is_public(&self.space, table);
+        let public = self.public(table);
         self.jobs.push(Job { owner, table: table.to_string(), label, public, purpose, state: None, blocks: Vec::new(), rows: None, listed_by, unread: 0 });
         let i = self.jobs.len() - 1;
         let id = data::Open::new(_c.tail, &owner, &self.jobs[i].label).id_bytes();
@@ -890,7 +959,7 @@ impl Reading {
 
     /// A table's ROWS: its feeds merged (a departed writer's up to its cap). `name`: its short name.
     pub fn rows(&self, name: &str) -> BTreeMap<Vec<u8>, craftworks_feed::Row> {
-        let t = table_name(&self.space, name);
+        let t = self.tname(name);
         let mut caps = BTreeMap::new();
         let feeds: Vec<([u8; 32], BTreeMap<Vec<u8>, Vec<u8>>)> = self
             .jobs
@@ -915,27 +984,27 @@ impl Reading {
     /// Whether every feed of a table this read asked was read to its end — opened, or not there (`false`: one is there
     /// but did not open here: sealed with a key this node does not hold yet, or still on its way).
     pub fn table_whole(&self, name: &str) -> bool {
-        let t = table_name(&self.space, name);
+        let t = self.tname(name);
         self.jobs.iter().filter(|j| j.table == t).all(|j| matches!(&j.rows, Some(Some(_))) || (j.rows.is_some() && j.state.is_none()))
     }
     /// Whether EVERY feed of a table this read asked was read WHOLE — opened with every row (none sealed under a key not
     /// held), or not there — and none failed to read (`feeds_unread`): what a row's ABSENCE is judged on (G2c 4a, a
     /// space's first salt: a feed not opened may hold one).
     pub fn table_read_whole(&self, name: &str) -> bool {
-        let t = table_name(&self.space, name);
+        let t = self.tname(name);
         // (…its catalogs too: a writer whose catalog did not read may list the table there.)
-        let cat = table_name(&self.space, "tables");
+        let cat = self.tname("tables");
         !self.feeds_unread.iter().any(|(x, _)| *x == t || *x == cat) && self.jobs.iter().filter(|j| j.table == t).all(|j| (matches!(&j.rows, Some(Some(_))) && j.unread == 0) || (j.rows.is_some() && j.state.is_none()))
     }
     /// Whether `owner`'s feed of a table was read WHOLE here — opened with every row (none sealed under a key not held),
     /// or not there.
     pub fn own_whole(&self, owner: &[u8; 32], name: &str) -> bool {
-        let t = table_name(&self.space, name);
+        let t = self.tname(name);
         self.jobs.iter().filter(|j| j.owner == *owner && j.table == t).all(|j| (matches!(&j.rows, Some(Some(_))) && j.unread == 0) || (j.rows.is_some() && j.state.is_none()))
     }
     /// Whether this read asks a table at all (`tables` it was begun with).
     pub fn asks(&self, name: &str) -> bool {
-        let t = table_name(&self.space, name);
+        let t = self.tname(name);
         self.tables.iter().any(|x| *x == t)
     }
 
@@ -1080,14 +1149,14 @@ impl Reading {
     /// A writer's tail of a table (`name`: short — `tables` its catalog), as read: its state (`None`: not there) and its
     /// tree's blocks — what a write from upkeep goes on from. `None`: never asked.
     pub fn own(&self, owner: &[u8; 32], name: &str) -> Option<(Option<Vec<u8>>, Vec<([u8; 32], Vec<u8>)>)> {
-        let t = table_name(&self.space, name);
+        let t = self.tname(name);
         self.jobs.iter().find(|j| j.owner == *owner && j.table == t).map(|j| (j.state.clone(), j.blocks.clone()))
     }
 
     /// A writer's tail of a table WRITTEN since (its new state, its tree's blocks): what the next write goes on from.
     /// Its rows read again from what it holds (its tree's blocks are all held: it was just written here).
     pub fn took_own(&mut self, c: &Codes, owner: &[u8; 32], name: &str, label: &str, state: Vec<u8>, blocks: Vec<([u8; 32], Vec<u8>)>) {
-        let t = table_name(&self.space, name);
+        let t = self.tname(name);
         let i = match self.jobs.iter().position(|j| j.owner == *owner && j.table == t) {
             Some(i) => {
                 self.jobs[i].state = Some(state);
@@ -1099,7 +1168,7 @@ impl Reading {
                 owner: *owner,
                 table: t.clone(),
                 label: label.to_string(),
-                public: is_public(&self.space, &t),
+                public: self.public(&t),
                 purpose: Purpose::Feed { cap: None },
                 state: Some(state),
                 blocks,
@@ -1120,7 +1189,7 @@ impl Reading {
 
     /// A writer's feed of a table that was asked and did NOT read (sealed with a key not held, broken).
     pub fn own_unreadable(&self, owner: &[u8; 32], name: &str) -> bool {
-        let t = table_name(&self.space, name);
+        let t = self.tname(name);
         self.jobs.iter().any(|j| j.owner == *owner && j.table == t && j.state.is_some() && matches!(j.rows, Some(None)))
     }
 

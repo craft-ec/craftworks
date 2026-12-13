@@ -33,10 +33,9 @@ pub enum Next {
 }
 
 pub(crate) fn feed_open(c: &Codes, r: &Reading, owner: &[u8; 32], name: &str, label: &str, held: Option<(Option<Vec<u8>>, Vec<([u8; 32], Vec<u8>)>)>) -> data::Open {
-    let space = r.space();
-    let t = table::table_name(&space, name);
+    let t = r.tname(name);
     let mut o = data::Open::new(c.tail, owner, label);
-    if table::is_public(&space, &t) {
+    if r.public(&t) {
         o.public = true;
     } else {
         // (SEALED BY THE GROUP: the table's key reads what came before any epoch, never written with — written with the
@@ -45,7 +44,7 @@ pub(crate) fn feed_open(c: &Codes, r: &Reading, owner: &[u8; 32], name: &str, la
         if name != "tables" {
             o.group_sealed();
         }
-        o.set_table_key(identity::space_table_key(&space, &t));
+        o.set_table_key(r.table_key(&t));
         for (e, s) in r.epochs() {
             o.epoch_key(*e, Some(identity::epoch_table_key(s, &t)), Some(*e) == r.writing);
         }
@@ -115,11 +114,10 @@ pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, n
     if r.own_unreadable(&me, name) {
         return Err(format!("its own feed of {name} does not read here (a key it lacks)"));
     }
-    let space = r.space();
-    let t = table::table_name(&space, name);
+    let t = r.tname(name);
     // (A PUBLIC table — `pub-…` — is found by its name and open: the reader's one rule, `table::is_public`.)
-    let label = if table::is_public(&space, &t) { t.clone() } else { identity::blind_name(&identity::space_table_key(&space, &t), &t) };
-    let cat_name = table::table_name(&space, "tables");
+    let label = if r.public(&t) { t.clone() } else { identity::blind_name(&r.table_key(&t), &t) };
+    let cat_name = r.tname("tables");
     let feed = r.own(&me, name);
 
     // NOT THERE YET: listed first.
@@ -132,12 +130,16 @@ pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, n
         let listed = matches!(cat_o.opened(), Ok(data::Step::Ready(ref rs)) if craftworks_feed::merge(&[(me, rs)]).contains_key(t.as_bytes()));
         if !listed {
             let mut io = Vec::new();
-            // No catalog here at all: this writer listed in the writers bag BEFORE its catalog is made.
+            // No catalog here at all: this writer listed in the writers bag BEFORE its catalog is made. (THE ACCOUNT's
+            // own tables: a device's catalog is made by its page, listed in the account's directory — never here.)
+            if !matches!(cat, Some((Some(_), _))) && r.is_account() {
+                return Err(format!("its catalog of the account's tables is not there yet: a page makes it (before {name})"));
+            }
             if !matches!(cat, Some((Some(_), _))) {
                 let item = bag_item(r, &me, nonce)?;
                 // (VERSIONED COPIES of a bag — its copy by this writer, and this node's own element: `versioned`.)
                 if let Io::Put { params, state, .. } = &item {
-                    crate::versioned::wrote_writers(h, &space, params, state);
+                    crate::versioned::wrote_writers(h, &r.space(), params, state);
                 }
                 io.push(item);
             }
