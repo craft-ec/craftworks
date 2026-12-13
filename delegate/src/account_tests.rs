@@ -1403,7 +1403,7 @@ fn own_directory(w: &mut World, data: &[u8; 32], listed: bool) {
 }
 /// The files round driven to its end, every answer routed (`first`: what began it).
 fn own_round(w: &mut World, first: Vec<Io>) -> Vec<Io> {
-    let now = 1_800_000_000_000;
+    let now = identity::upkeep_now_ms(&w.h).max(1_800_000_000_000);
     let mut sent = Vec::new();
     let mut todo = first;
     while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
@@ -1533,6 +1533,11 @@ fn g2c4a_an_own_catalog_the_directory_does_not_list_is_never_asked() {
 /// This device's feed of the account's own `files` with an UPLOAD RECORD (`u/<id>`, `files.uploaded`): a file uploaded
 /// to space `sp`.
 fn own_upload(w: &mut World, sp: &[u8; 32], id: &str) {
+    let v = serde_json::json!({ "in": hex(sp), "key": "aa".repeat(32), "root": "bb".repeat(32), "b": "cc".repeat(32), "h": "dd".repeat(32), "app": "drive", "at": 1 }).to_string();
+    own_row(w, &format!("u/{id}"), &v);
+}
+/// This device's feed of the account's own `files` made with ONE row (`row` → `v`), listed in its catalog.
+fn own_row(w: &mut World, row: &str, v: &str) {
     let names = identity::upkeep_names(&w.h, &w.member).unwrap();
     let key = SigningKey::from_bytes(&SEED);
     let t = "files";
@@ -1541,9 +1546,8 @@ fn own_upload(w: &mut World, sp: &[u8; 32], id: &str) {
     let gens = identity::account_generations(&w.h, &w.member);
     let (n, secret) = *gens.last().expect("a generation");
     o.epoch_key(n, Some(identity::epoch_table_key(&secret, t)), true);
-    let v = serde_json::json!({ "in": hex(sp), "key": "aa".repeat(32), "root": "bb".repeat(32), "b": "cc".repeat(32), "h": "dd".repeat(32), "app": "drive", "at": 1 }).to_string();
     let env = craftworks_feed::envelope((w.member, 1), None, Some(v.as_bytes()));
-    let (seq, hh) = o.prepare_row(format!("u/{id}").as_bytes(), &env).unwrap();
+    let (seq, hh) = o.prepare_row(row.as_bytes(), &env).unwrap();
     let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
     o.commit(key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
     w.net.seed_tail(&o);
@@ -1592,4 +1596,122 @@ fn g2c4a_an_upload_to_a_space_left_is_kept_as_their_own_by_the_node() {
     assert!(!rows.contains_key("u/f1"), "the record taken");
     let rows = go(true);
     assert!(!rows.contains_key("k/f1") && rows.contains_key("u/f1"), "control (`NO_KEEP_OWN`): nothing kept");
+}
+
+// ---- G2c 4a unit d: THE ACCOUNT's OWN FILES RE-KEYED BY ITS NODES (file-keys.js `pass(null)` before).
+
+/// A file's pieces stored on the network under `key` (a reader's `[2, burn, piece]`); its root.
+fn own_store(net: &mut Net, key: &[u8; 32], content: &[u8]) -> [u8; 32] {
+    use craftworks_files as files;
+    let plan = files::Plan::of(content.len() as u64);
+    let mut stored = Vec::new();
+    for g in 0..plan.gens {
+        let (a, b) = plan.range(g);
+        let mut listed = Vec::new();
+        for (j, p) in files::encode(key, &plan, g, &content[a as usize..b as usize], files::EXTRA) {
+            listed.push((j, p.hash()));
+            net.st.insert(id(PIECE, &p.address), [&[2u8][..], &[0u8; 32], &p.state].concat());
+        }
+        stored.push(listed);
+    }
+    let (pieces, root) = files::index_hashed(key, &plan, &stored);
+    for p in pieces {
+        net.st.insert(id(PIECE, &p.address), [&[2u8][..], &[0u8; 32], &p.state].concat());
+    }
+    root
+}
+fn own_piece(net: &Net, address: &[u8; 32]) -> Option<Vec<u8>> {
+    let st = net.st.get(&id(PIECE, address))?;
+    (st.first() == Some(&2) && st.len() > 33).then(|| st[33..].to_vec())
+}
+/// The file read back whole by a reader holding `key` and `root`.
+fn own_read(net: &Net, key: &[u8; 32], root: &[u8; 32]) -> Option<Vec<u8>> {
+    use craftworks_files as files;
+    let r = files::Root::open(key, root, &own_piece(net, &files::hashed_address(key, root))?).ok()?;
+    let plan = r.plan;
+    let mut out = Vec::new();
+    for (n, leaf) in r.children.iter().enumerate() {
+        let gens = files::open_leaf(key, &plan, n as u64, leaf, &own_piece(net, &files::hashed_address(key, leaf))?).ok()?;
+        for (i, listed) in gens.into_iter().enumerate() {
+            let g = (n * files::GENS_PER_LEAF + i) as u64;
+            let mut d = files::Decoder::new(key, &plan, g, listed.clone());
+            for (j, _) in &listed {
+                if let Some(st) = own_piece(net, &files::fragment_address(key, g, *j)) {
+                    let _ = d.add(*j, &st);
+                }
+            }
+            out.extend(d.plain().ok()?);
+        }
+    }
+    Some(out)
+}
+/// Wake-ups until the files round rests (the duty budget lets a re-key's parts out a wake-up at a time).
+fn own_rest(w: &mut World) {
+    for i in 0..40u64 {
+        let wk = identity::upkeep_wakeups(&w.h) + 1;
+        w.h.set_secret(identity::UPKEEP_WAKEUPS, &wk.to_le_bytes());
+        identity::upkeep_set_clock(&mut w.h, 1_800_000_000 + 60 * (i + 1));
+        let first = crate::rekey_round::woke(&mut w.h);
+        own_round(w, first);
+    }
+}
+
+/// THE ACCOUNT's OWN FILES ARE RE-KEYED BY ITS NODES (G2c 4a unit d — file-keys.js `pass(null)` + `files.recode`, the
+/// page's before): a file ADOPTED into their own files (`n` -2, keyed under a space's salt) is copied under their own
+/// first salt (written for it, not asked); then a device REMOVED — the new salt from the removal's key change — and the
+/// file copied AGAIN, under it: `n` 1, its key `content_key(h, salt 1)`, whole under that key — never left under salt 0,
+/// which the removed device holds. CONTROL (`OWN_NO_ROTATE`): left under salt 0.
+#[test]
+fn g2c4a_an_own_file_is_re_keyed_by_the_node_under_the_salt_after_a_removal() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        run(&mut w);
+        own_catalog(&mut w);
+        let content: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2654435761) >> 11) as u8).collect();
+        let h = *blake3::hash(&content).as_bytes();
+        let key0 = craftworks_files::content_key(&h, Some(&[0x77; 32]));
+        let root0 = own_store(&mut w.net, &key0, &content);
+        // ADOPTED (a save to Drive from a space — `files.adopt(ref, null)`): its row in their own files, then the salt
+        // asked as `adopt` does.
+        let v = serde_json::json!({ "key": hex(&key0), "root": hex(&root0), "b": hex(&[0u8; 32]), "h": hex(&h), "pub": false, "app": "drive", "n": -2, "at": 1 }).to_string();
+        own_row(&mut w, "k/f1", &v);
+        let io = crate::upkeep::decide_now(&mut w.h, w.member, None, identity::DECIDE_SALT, 1_800_000_000_000);
+        own_round(&mut w, io);
+        own_rest(&mut w);
+        let rows = own_files(&w);
+        let k: serde_json::Value = serde_json::from_str(&rows["k/f1"]).unwrap();
+        let s0 = identity::unhex32(&rows["salt/0"]).expect("the first salt");
+        assert_eq!((k["n"].as_i64(), k["key"].as_str()), (Some(0), Some(hex(&craftworks_files::content_key(&h, Some(&s0))).as_str())), "copied under the first salt: {:?}", identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>());
+        // B REMOVED (as `g2c4a_the_accounts_own_salt_rotates_when_a_device_is_removed`).
+        let a = w.a.id.0.to_bytes();
+        let new = [0x6F; 32];
+        let lid = id(IDLOG, &w.did);
+        let log = craftworks_idlog_contract::read(&w.did, &w.net.st[&lid]).unwrap();
+        let rotated = craftworks_account::rotate_data(&log, &[0x77; 16], &new).unwrap();
+        w.net.st.insert(lid, rotated.encode());
+        let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
+        let again = craftworks_account::reissue(&w.did, &rotated, &[0x77; 16], &[identity::credential(&w.did, &w.member, &a, &owner)]).unwrap();
+        let mut all = craftworks_devices_contract::decode(&w.net.st[&devices_id(&w)]).unwrap();
+        all.extend(again);
+        w.net.st.insert(devices_id(&w), craftworks_devices_contract::encode(&all));
+        put_card(&mut w.net, &w.did, &new, &[("devices", "1".into())]);
+        own_directory(&mut w, &new, true);
+        identity::serve(&mut w.h, Request::DataPending { data: new, seq: rotated.head().seq }, [9; 32]);
+        run(&mut w);
+        run(&mut w);
+        if off { with_switch(&crate::rekey_round::OWN_NO_ROTATE, || own_rest(&mut w)) } else { own_rest(&mut w) };
+        let rows = own_files(&w);
+        let k: serde_json::Value = serde_json::from_str(&rows["k/f1"]).unwrap();
+        let said = identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>();
+        (w, rows, k, h, content, s0, said)
+    };
+    let (w, rows, k, h, content, s0, said) = go(false);
+    let s1 = identity::unhex32(rows.get("salt/1").map(String::as_str).unwrap_or("")).unwrap_or_else(|| panic!("a salt after the removal: {said:?}"));
+    let key1 = craftworks_files::content_key(&h, Some(&s1));
+    assert_eq!((k["n"].as_i64(), k["key"].as_str()), (Some(1), Some(hex(&key1).as_str())), "re-keyed under the salt after the removal: {said:?}");
+    let root1 = identity::unhex32(k["root"].as_str().unwrap()).unwrap();
+    assert_eq!(own_read(&w.net, &key1, &root1).as_deref(), Some(content.as_slice()), "whole under its new key");
+    assert_ne!(k["key"].as_str(), Some(hex(&craftworks_files::content_key(&h, Some(&s0))).as_str()), "not under salt 0 (the removed device's)");
+    let (_, _, k, h, _, s0, _) = go(true);
+    assert_eq!((k["n"].as_i64(), k["key"].as_str()), (Some(0), Some(hex(&craftworks_files::content_key(&h, Some(&s0))).as_str())), "control (`OWN_NO_ROTATE`): left under salt 0");
 }

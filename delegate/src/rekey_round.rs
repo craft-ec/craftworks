@@ -1070,8 +1070,10 @@ fn plan_own<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
         }
     }
     let Some(was) = st else {
-        // NO SALT: the first only where a page asked (about to upload), from a read WHOLE (a feed not read may hold one).
-        if !own_salt_asked(h, &r.member) {
+        // NO SALT: the first only where a page asked (about to upload) or a row waits to be copied under it (adopted, `n`
+        // -2 — file-keys.js `pass(null)` drew one for it before, G2c 4a unit d), from a read WHOLE (a feed not read may
+        // hold one).
+        if !own_salt_asked(h, &r.member) && !rekey::key_rows(&files).iter().any(|k| k.n() == -2) {
             return plan_rows(h, c, r, None, &[], now_ms);
         }
         if !r.reading.table_read_whole("files") {

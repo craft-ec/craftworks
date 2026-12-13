@@ -67,7 +67,7 @@ test("members.js as it was before 3b: every deleted space decision named", () =>
 });
 
 test("a mutant writing a space's new salt from the page (file-keys `rotate`, before 3b) fails the build", () => {
-  const r = run(d => edit(d, "file-keys.js", s => s.replace("  async function recordOld(inside) {", "  async function rotate(sp, removals, secret) {\n    await files.rotate(sp, removals, secret);\n    return true;\n  }\n  async function recordOld(inside) {")));
+  const r = run(d => edit(d, "file-keys.js", s => s.replace("  async function recordOld() {", "  async function rotate(sp, removals, secret) {\n    await files.rotate(sp, removals, secret);\n    return true;\n  }\n  async function recordOld() {")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /file-keys\.js:\d+: a space's new salt written by a page/);
 });
@@ -215,4 +215,18 @@ test("a mutant adopting a file into one's own files from file-keys again fails t
   const r = run(d => edit(d, "file-keys.js", s => s.replace('    await own.put("u-backfilled"', '    await files.adopt(null, null, { app: "drive" });\n    await own.put("u-backfilled"')));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /file-keys\.js:\d+: a file adopted into a person's own files by file-keys/);
+});
+
+test("file-keys.js as it was before 4a unit d (4ec8f31): its own files' re-key planned and done by the page (`pass(null)`) — named", () => {
+  const old = execFileSync("git", ["-C", root, "show", "4ec8f31:packages/file-keys.js"], { encoding: "utf8" });
+  const r = run(d => writeFileSync(join(d, "packages", "file-keys.js"), old));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /file-keys\.js:\d+: a files re-key planned by a page \(`rekey_plan`/);
+  assert.match(r.out, /file-keys\.js:\d+: a file re-keyed by a page \(`files\.recode`/);
+});
+
+test("a mutant re-keying a file from the page again fails the build", () => {
+  const r = run(d => edit(d, "file-keys.js", s => s.replace('    await own.put("u-backfilled"', '    await files.recode(null, {}, { pub: false });\n    await own.put("u-backfilled"')));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /file-keys\.js:\d+: a file re-keyed by a page \(`files\.recode`/);
 });

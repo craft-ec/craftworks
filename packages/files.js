@@ -11,7 +11,7 @@
 // THE KEY'S ONE OWNER: a coded file's current key and root live in ONE row of its space's table `files`, `k/<id>` →
 // { key, root, h, pub, app, n } (n: the salt it is keyed under; -1: public; -2: adopted from another space). A reference
 // names the file by `id` and `in` (its space; null: the account), and a reader who can read that space's rows reads
-// the row: the key the reference carries is for readers outside it. Re-keying (`file-keys`) changes the row alone.
+// the row: the key the reference carries is for readers outside it. Re-keying (its node's, `rekey_round`) changes the row alone.
 //
 //   const files = await ctx.require("files");
 //   const ref = await files.put(file, { space, public, app, onProgress })  // { id, in, key, root, size, name, type }, or
@@ -96,8 +96,6 @@ export async function start(ctx) {
   const sha = async b => new Uint8Array(await crypto.subtle.digest("SHA-256", b));
   const secretOf = async (s, key) => sha(new Uint8Array([...new TextEncoder().encode("craftworks burn"), ...s, ...key]));
 
-  const keyFor = (h, s) => hex(glue.file_key(bytes(h), s ?? new Uint8Array(0)));
-
   // THE KEY ROWS: `k/<id>`.
   // (`rules::rekey::parse_key_row`, the node's too.)
   const parseRow = r => (o => (o ? JSON.parse(o) : null))(glue.file_key_row(r.key, r.value ?? ""));
@@ -135,7 +133,7 @@ export async function start(ctx) {
   }
 
   // ADOPT a file into a space (attached there from another space's Drive, saved to yours): listed at once with the key
-  // it has, due to be COPIED under this space's salt (`file-keys`). Its hash comes along when this person reads it.
+  // it has, due to be COPIED under this space's salt (its node's, `rekey_round`). Its hash comes along when this person reads it.
   async function adopt(ref, sp, { app = null, pub = false } = {}) {
     if (!ref || ref.inline || (ref.id && (ref.in ?? null) === inOf(sp))) return ref;
     const now = await current(ref);
@@ -144,13 +142,16 @@ export async function start(ctx) {
     const id = ref.id ?? ref.root;
     const had = await ctx.optional("files: rowOf", rowOf(sp, id), () => null);
     if (!had) await setRow(sp, { id, key: now.key, root: now.root, ...(now.b !== undefined ? { b: now.b } : {}), ...(src?.h ? { h: src.h } : {}), pub: !!pub, app, n: -2 });
+    // (Into this person's OWN files: their nodes copy it under their own salt — asked here, as an upload asks it: G2c 4a
+    // unit d, `rekey_round::plan_own`; not waited on.)
+    if (!had && !shared(sp)) ctx.background("files: the account's own salt", salt(null));
     return { ...now, id, in: inOf(sp) };
   }
 
   // PUBLICITY: the items holding these files are read by anyone (or no longer): their rows say so, and a row keyed
   // public that no longer is becomes due (a public key is never taken back, only replaced).
   // `dom`: the DOMAIN of the item holding them (`kinds.policyDomain`) — what re-keying asks the space's policy about
-  // (`file-keys`), the same subject as the item's own (10-21: it asked by the row's app name, another vocabulary).
+  // (`rekey_round`), the same subject as the item's own (10-21: it asked by the row's app name, another vocabulary).
   async function publicity(refs, sp, pub, dom = null) {
     for (const ref of refs ?? []) {
       if (!ref?.id || (ref.in ?? null) !== inOf(sp)) continue;
@@ -219,18 +220,6 @@ export async function start(ctx) {
       done: () => ups.remove(keyHex),
     };
   };
-  async function progressOf(sp, id) {
-    const t = await table(sp);
-    const k = `p/${id}`;
-    const at = () => {
-      try {
-        return JSON.parse(t.rows().find(r => r.key === k && r.value)?.value ?? "null");
-      } catch {
-        return null;
-      }
-    };
-    return { at, read: () => t.rows().find(r => r.key === k && r.value)?.value, write: v => t.put(k, v), done: () => t.remove(k) };
-  }
   // `extra`: kept with its progress (`made`: bytes a page made, not a file a person picked — not listed as their upload).
   async function store(key, size, name, type, slice, onProgress = () => {}, progress = null, burn = new Uint8Array(32), extra = {}) {
     const keyHex = hex(key);
@@ -463,48 +452,8 @@ export async function start(ctx) {
     });
   }
 
-  // RE-KEY one row (`file-keys`): read under the key it has, coded under `to` (public, or the space's salt now) — the
-  // new key derived from the content's hash, so a step done twice makes the same fragments — the row changed last.
-  // A row with no hash is read once to hash it first.
-  async function recode(sp, row, { pub }) {
-    const old = { key: row.key, root: row.root, name: row.id, ...(row.b !== undefined ? { b: row.b } : {}) };
-    const f = await open(old);
-    const size = f.plan.size;
-    let h = row.h;
-    if (!h) {
-      const hs = new glue.FileHasher();
-      for (let g = 0; g < f.plan.gens; g++) hs.update(await generation(old, f, g));
-      h = hex(hs.finish());
-    }
-    const st = pub ? null : await salt(sp);
-    const key = bytes(keyFor(h, pub ? null : st.s));
-    const n = pub ? -1 : st.n;
-    const secret = pub ? null : await secretOf(st.s, key);
-    const burn = secret ? await sha(secret) : new Uint8Array(32);
-    if (hex(key) === row.key && row.b === hex(burn)) return setRow(sp, { ...row, h, n, ...(secret ? { x: hex(secret) } : {}) });
-    const genBytes = f.plan.chunk * GEN;
-    const root = await store(key, size, row.id, "", async a => generation(old, f, Math.floor(a / genBytes)), () => {}, await progressOf(sp, row.id), burn);
-    const { x: oldSecret, ...kept } = row;
-    await setRow(sp, { ...kept, key: hex(key), root, b: hex(burn), ...(secret ? { x: hex(secret) } : {}), h, n });
-    // The OLD pieces BURNED — once no row of the space still names that key — when they were this space's (keyed
-    // under its salt `n`; a public or adopted file's are not this space's to burn).
-    if (row.b && row.n >= 0 && row.key !== hex(key) && !(await rows(sp)).some(r => r.key === row.key)) await burn_(sp, { ...row, x: oldSecret }, old, f).catch(e => ctx.failed("files", e, `${row.id.slice(0, 8)}…: burning its old pieces: ${e.message ?? e}`));
-  }
-
-  // BURN every piece of a file (its root, its index, each generation's listed fragments), with the secret its space's
-  // salt `row.n` gives.
-  async function burn_(sp, row, old, f) {
-    const key = bytes(row.key);
-    // Its secret: kept in its row.
-    const secret = row.x ? bytes(row.x) : null;
-    if (!secret || hex(await sha(secret)) !== row.b) throw new Error("its burn secret is not known here");
-    const puts = [core.file_burn(key, "root", 0, 0, secret, f.rootHash)];
-    for (const [level, n] of f.indexPieces) puts.push(core.file_burn(key, "index", level, n, secret, await f.indexHash(level, n)));
-    for (let g = 0; g < f.plan.gens; g++) for (const [j] of await f.listed(g)) puts.push(core.file_burn(key, "fragment", g, j, secret, ""));
-    const ok = await Promise.all(puts.map(p => putOne([0, ...Array.from(p)], `${row.id.slice(0, 8)}…: burning`)));
-    ctx.log("files", { what: `${row.id.slice(0, 8)}…: ${ok.filter(Boolean).length} of ${ok.length} old pieces burned` });
-    return ok;
-  }
+  // (RE-KEYING a row — a space's, or this person's own — is its NODE's alone: `rekey_round` / `recode`, G2c 3e and 4a
+  // unit d. `recode` and its burn were here before.)
 
   // KEEP a file (phase 4, Lifecycle): every piece — its root, its index, each generation's listed fragments — asked,
   // and put again as it is stored (a burned piece never: it stays burned). HEALTH per generation: WHOLE (every listed
@@ -602,9 +551,6 @@ export async function start(ctx) {
     return { pieces: all.length, missing: missing.sort((a, b) => a - b), found };
   }
 
-  // When a re-key of this row last moved (its progress, else the row): for taking over from a member gone quiet.
-  const lastMoved = async (sp, row) => Math.max(row.at ?? 0, (await progressOf(sp, row.id)).at()?.at ?? 0);
-
   // A BYTE RANGE of a file (a video played by range): the chunks it covers, each read alone (a seek reads only what it
   // lands in), the last few kept.
   // Each kept with whether it was asked URGENT: an urgent ask of one first asked in the background (a prefetch, waiting
@@ -680,5 +626,5 @@ export async function start(ctx) {
   }
   // Told when the uploads change (a page's or another device's): what shows them redraws then, never on a timer.
   const onUploads = async fn => (await storage.table("uploads")).onChange(fn);
-  return { keep, keepAt, pieces, listing, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, recode, lastMoved, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
+  return { keep, keepAt, pieces, listing, put, uploads, onUploads, keyOf, get, stream, chunk, range, current, adopt, publicity, rows: ctx.total("files.rows", () => [], rows), rowOf: ctx.total("files.rowOf", () => null, rowOf), salt, uploaded, plan: size => JSON.parse(glue.file_plan(size)) };
 }

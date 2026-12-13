@@ -187,6 +187,18 @@ const facts = u => u.ev(async () => {
   return { session: String(s.data).slice(0, 12), head: String(d?.data).slice(0, 12), seq: d?.seq, devices: d?.devices?.length, cardMember: !!card?.beekem, was: (card?.was ?? []).length };
 }).catch(e => ({ ERR: e.message }));
 say("fy before:", JSON.stringify(await facts(F)));
+// AN OWN FILE before the removal (G2c 4a): fy uploads to the account's own files — its first salt the node's — and
+// reads its row: keyed under the own salt numbered 0, which the removed fx holds.
+const OWN_BYTES = 200000;
+const ownFile = await step("fy uploads an own file", F.ev(async n => {
+  const files = await app.require("files");
+  const bytes = new Uint8Array(n).map((_, i) => (i * 2654435761) >>> 13);
+  const ref = await files.put(new File([bytes], "k87-own.bin"), { space: null, inline: false, app: "drive" });
+  const row = await files.rowOf(null, ref.id);
+  return { id: ref.id, key: row?.key, n: row?.n };
+}, OWN_BYTES), 600000).catch(e => ({ ERR: e.message }));
+say("fy's own file before:", JSON.stringify(ownFile));
+check("fy's own file keyed under the own first salt (n 0)", ownFile?.n === 0 && !!ownFile.key, ownFile);
 // THE REMOVAL: fy removes fx with the words — its page loads again on the new key.
 const fxNode = await A.ev(async () => (await (await app.require("membership")).nodes())?.find(n => n.me)?.key);
 const fxIndex = await F.ev(async k => (await (await app.require("membership")).nodes())?.find(n => n.key === k)?.index, fxNode);
@@ -236,6 +248,27 @@ check("the removed fx reads none of the account's rows written after", (await pi
 // (No control on fx's side: a removed device FORGETS everything — keys.js "REMOVED" — so "reads nothing after" is
 // decided by the design; the stayers' checks below are the ones that can fail.)
 check("the removed fx reads none of the space's rows written after", !(await spaceSees(A, "rot-after", 90000)), null);
+// THE OWN FILE AFTER THE REMOVAL (G2c 4a unit d): the own salt rotated by the nodes (n ≥ 1, made after a removal) and
+// the file re-keyed under it by fy's node — not left under salt 0, which the removed fx holds — and still whole on fy
+// (the 15-minute re-key limit, REKEY_MS).
+const ownAfter = await step("fy's own file re-keyed", F.ev(async ([id, n, ms]) => {
+  const files = await app.require("files");
+  const t = await (await app.require("storage")).table("files");
+  let last = null;
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 10000))) {
+    await t.settled;
+    const salt = (() => { try { return JSON.parse(t.rows().find(r => r.key === "salt")?.value ?? "null"); } catch { return null; } })();
+    const row = await files.rowOf(null, id);
+    last = { salt: salt && { n: salt.n, removals: salt.removals }, row: row && { n: row.n, key: row.key } };
+    if (!(salt?.n >= 1 && row?.n === salt.n)) continue;
+    const got = await files.get(await files.current({ id, key: row.key, root: row.root, in: null, size: n }));
+    return { ...last, whole: got?.size === n || got?.byteLength === n || got?.length === n };
+  }
+  return last;
+}, [ownFile?.id, OWN_BYTES, 960000]), 1000000).catch(e => ({ ERR: e.message }));
+say("fy's own file after:", JSON.stringify(ownAfter));
+check("the own salt rotated on the removal (n ≥ 1, made after it)", ownAfter?.salt?.n >= 1 && ownAfter.salt.removals >= 1, ownAfter);
+check("fy's own file re-keyed under it — not under the salt fx holds — and whole", ownAfter?.row?.n === ownAfter?.salt?.n && ownAfter?.row?.key !== ownFile?.key && ownAfter?.whole === true, { before: ownFile, after: ownAfter });
 const fxWrote = await A.ev(async () => (await (await app.require("storage")).table("pins")).put("k87-gone", "from fx, after its removal").then(() => "written", e => "refused: " + e.message)).catch(e => "refused: " + e.message);
 say("fx's write after its removal:", fxWrote);
 check("fy does not read what the removed fx writes after", (await pinOf(F, "k87-gone", 90000)) === null, fxWrote);

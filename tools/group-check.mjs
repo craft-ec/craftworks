@@ -81,6 +81,8 @@ const FILES_DECISIONS = [
 const PHASE4A_DECISIONS = [
   [/\bmemberOf(?:Now)?\(/g, "an account's member judged in a space's tree by a page from its card (`memberOf`: G2c 4a — the node's word, `members.group(sp).holds` / `Decided.accounts`)"],
   [/\bkeepOwn\b/g, "an upload to a space left kept as one's own by a page (`keepOwn`: G2c 4a unit c — the node's, `rekey_round::keep_own`, from the `u/<id>` record `files.uploaded` writes)"],
+  [/\brekey_plan\(/g, "a files re-key planned by a page (`rekey_plan`: G2c 4a unit d — a person's own files' too are their nodes', `rekey_round::plan_own`; file-keys.js `pass(null)` before)"],
+  [/\bfiles\.recode\(/g, "a file re-keyed by a page (`files.recode`: G2c 4a unit d — every re-key is a node's, `rekey_round`)"],
 ];
 // …and in file-keys.js no file ADOPTED at all (its `keepOwn` did; a person's own save to Drive — attachments.js — is
 // theirs to make, not a decision).
