@@ -470,7 +470,7 @@ export async function start(ctx) {
     // THE NODE DECIDES (G2c, FOUNDATION "ONE PICTURE, ONE DECIDER"): `space`'s round (none: the account's tree) run in
     // this request; `write`: this device is about to write. What it said (`{ seq, placed, writing, why, wanted }`, as of
     // its last round), the reads it waits on answered first. The page decides nothing and never sets the mark.
-    decide: (space = NONE, { write = false, rotate = false } = {}) => decide(space, write ? "write" : rotate ? "rotate" : "look"),
+    decide: (space = NONE, { write = false, rotate = false, salt = false } = {}) => decide(space, write ? "write" : rotate ? "rotate" : salt ? "salt" : "look"),
     // THE GENERATION TO WRITE WITH, as the NODE marks it (G2c phase 3a): `Decide { why: write }` — its round makes the
     // tree clean, resolves concurrent heads and marks, in that request — then `marked(said)` asks whether the identity
     // holds a mark now (storage: its `sealNewest`; default: what the answer — given after the round — said); asked again

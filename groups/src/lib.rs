@@ -780,6 +780,21 @@ impl Group {
         let n = self.number(&h);
         self.generations().into_iter().find(|(x, _)| *x == n)
     }
+    /// THE GENERATION A SPACE's FIRST FILES SALT IS MADE FROM (G2c 4a, `rules::rekey::first_salt`): the tree's first key
+    /// change — the same for every member who reaches it, so every node that writes the first salt writes the same one
+    /// (before: a page drew it at random on its first upload — two pages, two salts numbered 0). `None`: this member
+    /// does not reach it (it joined after, its history not held yet).
+    pub fn first_generation(&mut self) -> Option<(u64, [u8; 32])> {
+        let n = self.first_generation_number()?;
+        self.generations().into_iter().find(|(x, _)| *x == n)
+    }
+    /// …ITS NUMBER, from the graph alone — named by every member who reads the same operations, whether or not it reaches
+    /// that generation's secret (a member who joined after: its history, kept by epoch, holds it once asked). `None`: no
+    /// key change in the tree yet.
+    pub fn first_generation_number(&self) -> Option<u64> {
+        let h = self.cgka.first_update()?;
+        Some(self.number(&h))
+    }
     fn number(&self, h: &keyhive_crypto::digest::Digest<Signed<CgkaOperation>>) -> u64 {
         generation_number(self.cgka.ops_graph_depth(h), h)
     }

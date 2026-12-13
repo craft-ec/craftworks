@@ -763,6 +763,35 @@ impl Reading {
         vec![Io::Get { id, subscribe: self.follow }]
     }
 
+    /// THE TAILS THIS READ TOOK FOR ABSENT FROM AN EARLIER DECISION (`absent`, `ask`) that `signed` says this identity
+    /// has signed a step of SINCE: that decision let go and each asked again (what goes out). A decision of absent is
+    /// "nobody made it"; this identity's own step made it, and no change of the listing says so (G2c 4a, sim
+    /// first-salt-kick seed 94: C's node listed its `files` feed, its round gave way before the feed's first step, a
+    /// later round read the feed listed and not there and DECIDED IT ABSENT — the identity had signed no step of it yet;
+    /// the node then PUT the first salt, and every later read took the feed for absent under the same listing: the salt
+    /// written five times, read back never, the removal's salt never made).
+    pub fn signed_since_absent(&mut self, tail_code: &[u8], earlier: usize, signed: impl Fn(&[u8]) -> bool) -> Vec<Io> {
+        let mut io = Vec::new();
+        for i in 0..self.jobs.len() {
+            let Some(l) = self.jobs[i].listed_by else { continue };
+            if !matches!(self.jobs[i].rows, Some(None)) {
+                continue;
+            }
+            let mut o = data::Open::new(tail_code, &self.jobs[i].owner, &self.jobs[i].label);
+            o.public = self.jobs[i].public;
+            let id = o.id_bytes();
+            if !self.absent[..earlier.min(self.absent.len())].contains(&(id, l)) || self.waiting.iter().any(|(w, _, _)| *w == id) || !signed(&o.params) {
+                continue;
+            }
+            self.absent.retain(|(x, _)| *x != id);
+            self.jobs[i].rows = None;
+            self.waiting.push((id, i, None));
+            crate::door::worth([id], feed_worth(&self.jobs[i].table));
+            io.push(Io::Get { id, subscribe: self.follow });
+        }
+        io
+    }
+
     /// An ANSWER: the bag (its writers' catalogs asked), a tail (read on), or a block (read on).
     pub fn got(&mut self, c: &Codes, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
         // A block of a member's CARD: once all are in, the card read again with them.
@@ -888,6 +917,15 @@ impl Reading {
     pub fn table_whole(&self, name: &str) -> bool {
         let t = table_name(&self.space, name);
         self.jobs.iter().filter(|j| j.table == t).all(|j| matches!(&j.rows, Some(Some(_))) || (j.rows.is_some() && j.state.is_none()))
+    }
+    /// Whether EVERY feed of a table this read asked was read WHOLE — opened with every row (none sealed under a key not
+    /// held), or not there — and none failed to read (`feeds_unread`): what a row's ABSENCE is judged on (G2c 4a, a
+    /// space's first salt: a feed not opened may hold one).
+    pub fn table_read_whole(&self, name: &str) -> bool {
+        let t = table_name(&self.space, name);
+        // (…its catalogs too: a writer whose catalog did not read may list the table there.)
+        let cat = table_name(&self.space, "tables");
+        !self.feeds_unread.iter().any(|(x, _)| *x == t || *x == cat) && self.jobs.iter().filter(|j| j.table == t).all(|j| (matches!(&j.rows, Some(Some(_))) && j.unread == 0) || (j.rows.is_some() && j.state.is_none()))
     }
     /// Whether `owner`'s feed of a table was read WHOLE here — opened with every row (none sealed under a key not held),
     /// or not there.

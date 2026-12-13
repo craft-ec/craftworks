@@ -393,6 +393,10 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
         if keys_round::departed_heir(h, &member, &space) {
             tables.push("pub-departed");
         }
+        // (…and `files` while a page's upload asked for the space's FIRST SALT — `keys_round::first_salt`, G2c 4a.)
+        if keys_round::salt_asked(h, &member, &space) {
+            tables.push("files");
+        }
         let tables = tables.as_slice();
         let (reading, io) = members_read(h, &member, &c.codes(), space, epochs, &dids, tables);
         let r = Round { member, me, space, rest, reading, step: Step::Acts, moved_ms: identity::upkeep_now_ms(h), moved: identity::upkeep_wakeups(h), by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new(), then: Vec::new() };
@@ -502,9 +506,14 @@ pub fn decide_now<H: Host>(h: &mut H, member: [u8; 32], space: Option<[u8; 32]>,
     if why == identity::DECIDE_WRITE {
         set_writer(h, &member, &sp);
     }
+    if why == identity::DECIDE_SALT {
+        keys_round::set_salt_asked(h, &member, &sp, true);
+    }
     if running(h) && round(h).is_some_and(|r| r.member == member) {
-        // (Its own round running: it goes on; this space next — marked, and run again as that round ends.)
-        if round(h).is_some_and(|r| r.space != sp) {
+        // (Its own round running: it goes on; this space next — marked, and run again as that round ends. …THE SAME SPACE
+        // asked for its first salt: marked too — sim first-salt seed 131, C's page asked during C's own round of that
+        // space, begun without `files`; it ended reading none, nothing ran it again, no salt at rest.)
+        if round(h).is_some_and(|r| ask_marks(&r, &sp, why)) {
             mark(h, vec![(member, sp)]);
         }
         return Vec::new();
@@ -518,6 +527,17 @@ pub fn decide_now<H: Host>(h: &mut H, member: [u8; 32], space: Option<[u8; 32]>,
     let Some(c) = Held::of(h) else { return Vec::new() };
     identity::upkeep_set_round_at(h, &member, identity::upkeep_wakeups(h));
     begin(h, &c, member, me, vec![sp])
+}
+
+/// Whether a page's ask for `sp` (`why`) during this member's own running round `r` MARKS `sp` to run again as `r` ends:
+/// another space; or `r`'s own space asked for its first salt — `r` may have read without `files` (`begin` names what it
+/// reads at its start) or decided past its first salt already: its next round reads `files` and decides it (`decide_now`).
+pub(crate) fn ask_marks(r: &Round, sp: &[u8; 32], why: u8) -> bool {
+    #[cfg(test)]
+    let salt_rerun = !NO_SALT_RERUN.with(|f| f.get());
+    #[cfg(not(test))]
+    let salt_rerun = true;
+    r.space != *sp || (salt_rerun && why == identity::DECIDE_SALT)
 }
 
 /// The space's list as its acts say (`gov`'s replay, the page's too). Read WHOLE, it is KEPT (`roster_kept`): whose
@@ -633,7 +653,18 @@ pub(crate) fn read_got<H: Host>(h: &mut H, reading: &mut Reading, space: &[u8; 3
             }
         }
     }
-    if reading.absent.len() != n {
+    // …AND NEVER ONE TAKEN FOR ABSENT FROM AN EARLIER DECISION, this identity having signed a step of it since — the
+    // same rule, at the read that CONSULTS the decision (`Reading::signed_since_absent`): asked again.
+    #[cfg(test)]
+    let reask = !NO_SIGNED_REASK.with(|f| f.get());
+    #[cfg(not(test))]
+    let reask = true;
+    let mut io = io;
+    let before = reading.absent.len();
+    if reask {
+        io.extend(reading.signed_since_absent(c.tail, n, |p| identity::signed_seq(h, p).is_some()));
+    }
+    if reading.absent.len() != n || reading.absent.len() != before {
         keep_absent(h, space, &reading.absent);
     }
     for (did, dev, listing) in reading.devices_absent[d..].to_vec() {
@@ -664,6 +695,12 @@ thread_local! {
     /// THE NEGATIVE CONTROL (live k88/k90 on 70109b6): a feed this identity signed a step of, read listed and not
     /// there, decided absent like any other.
     pub(crate) static NO_OWN_UNABSENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (sim first-salt-kick seed 94): a feed decided absent BEFORE this identity signed a step of it
+    /// stays absent after — taken from the decision, never asked again.
+    pub(crate) static NO_SIGNED_REASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (sim first-salt seed 131): a first salt asked during the running round of that same space is
+    /// not marked — the round, its read begun without `files`, ends and nothing runs it again.
+    pub(crate) static NO_SALT_RERUN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 #[cfg(test)]
 pub(crate) fn bag_named_for_tests<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], named: &[String]) {
@@ -967,6 +1004,12 @@ fn follow_replied<H: Host>(h: &mut H, reply: Reply, now_ms: u64) -> Vec<Io> {
             if table == "departed" || table == "pub-departed" {
                 keys_round::departed_written(h, &r.member, &r.space, &table);
             }
+            // (The space's `files` written — its first salt, G2c 4a: its files round run on it, a removal's salt due from
+            // it — sim first-salt-kick seed 5: the remover's node wrote the first salt after its removal, and nothing ran
+            // its files round again: no removal's salt at rest.)
+            if table == "files" {
+                crate::rekey_round::clean_now(h, &r.member, &r.space, true);
+            }
             // Its operations written: the files written for them listed in the space's `files` table (as a page's put).
             if table == "pub-keyops" && !r.listing.is_empty() {
                 return keys_round::list_files(h, &c, r, &m);
@@ -1043,5 +1086,40 @@ mod running_mark_tests {
         assert_eq!(old, Vec::new(), "negative control: 8476bff's rule marks nothing — the change after the read is lost");
         notified_by(&mut h, &bag);
         assert_eq!(dirty_for_tests(&h), vec![(member, space)], "the change after the running round's read marks its space");
+    }
+
+    /// A PAGE's FIRST-SALT ASK DURING ITS OWN SPACE's RUNNING ROUND (sim first-salt seed 131): that round's read began
+    /// without `files` (or decided past its first salt) — the space is marked, run again as it ends (`ask_marks`).
+    /// CONTROLS: a write ask or a look — not marked (it goes on); another space — marked. NEGATIVE CONTROL
+    /// (`NO_SALT_RERUN`): not marked — the round ends reading no `files`, and nothing runs it again.
+    #[test]
+    fn a_first_salt_asked_during_its_spaces_running_round_marks_it_again() {
+        let h = crate::testhost::Map::default();
+        let (member, space, other) = ([0xA1u8; 32], [0x5Au8; 32], [0x5Bu8; 32]);
+        let c = Held::of(&{
+            let mut h = h;
+            for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, crate::testnet::BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, crate::testnet::PIECE)] {
+                h.set_secret(k, v);
+            }
+            h.set_secret(identity::UPKEEP_BLOCK, &contract_keys::code_hash(crate::testnet::BLOCK));
+            h.set_secret(identity::UPKEEP_DEVICES, &contract_keys::code_hash(crate::testnet::DEVICES));
+            h.set_secret(identity::UPKEEP_IDLOG, &contract_keys::code_hash(crate::testnet::IDLOG));
+            h
+        })
+        .expect("codes held");
+        let round_reading = |tables: &[&str]| {
+            let h = crate::testhost::Map::default();
+            let (reading, _) = members_read(&h, &member, &c.codes(), space, std::collections::BTreeMap::new(), &[], tables);
+            Round { member, me: String::new(), space, rest: Vec::new(), reading, step: Step::Acts, moved_ms: 0, moved: 0, by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new(), then: Vec::new() }
+        };
+        let r = round_reading(&["acts"]);
+        assert!(ask_marks(&r, &space, identity::DECIDE_SALT), "a first salt asked of the running round's space, its read without files: marked");
+        assert!(!ask_marks(&r, &space, identity::DECIDE_WRITE) && !ask_marks(&r, &space, identity::DECIDE_LOOK), "control: a write or a look — the round goes on");
+        assert!(ask_marks(&round_reading(&["acts", "files"]), &space, identity::DECIDE_SALT), "a round reading files, perhaps past its first salt: marked too");
+        assert!(ask_marks(&r, &other, identity::DECIDE_LOOK), "control: another space — marked");
+        NO_SALT_RERUN.with(|f| f.set(true));
+        let old = ask_marks(&r, &space, identity::DECIDE_SALT);
+        NO_SALT_RERUN.with(|f| f.set(false));
+        assert!(!old, "negative control: not marked — the round ends reading no files, nothing runs it again");
     }
 }

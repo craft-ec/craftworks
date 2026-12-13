@@ -93,6 +93,21 @@ pub fn next_salt(was: &[u8; 32], n: i64, generation_secret: &[u8; 32]) -> [u8; 3
     d.update(generation_secret);
     d.finalize().into()
 }
+/// A SPACE's FIRST SALT (n 0, G2c 4a — its node's, asked by a page's first upload there): from the secret of the tree's
+/// FIRST KEY CHANGE (`Group::first_generation`), never drawn at random — so every node that writes it writes the same
+/// one (before: each page drew its own on its first upload; two pages at once, two salts numbered 0).
+pub fn first_salt(generation_secret: &[u8; 32]) -> [u8; 32] {
+    use sha2::Digest;
+    let mut d = sha2::Sha256::new();
+    d.update(b"craftworks/rekey/first-salt/v1");
+    d.update(generation_secret);
+    d.finalize().into()
+}
+/// The ROWS a space's first salt writes (`salt/0`, `salt`) — every writer the same bytes. `(key, value)`.
+pub fn first_salt_rows(s: &[u8; 32]) -> Vec<(String, String)> {
+    let hex = craftworks_identity::hex;
+    vec![("salt/0".to_string(), hex(s)), ("salt".to_string(), serde_json::json!({ "s": hex(s), "n": 0, "removals": 0 }).to_string())]
+}
 /// The ROWS a new salt writes (page and node): the old one kept (`salt/<n>`, for burning — unless `old_kept`), the new
 /// one (`salt/<n+1>`), and `salt`. `(key, value)`.
 pub fn rotation_rows(was: &[u8; 32], n: i64, old_kept: bool, new: &[u8; 32], removals: usize) -> Vec<(String, String)> {

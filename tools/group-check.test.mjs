@@ -181,3 +181,17 @@ test("members-list.js as it was before 4a (46f22aa): its tree chip judged from e
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /members-list\.js:\d+: an account's member judged in a space's tree by a page from its card/);
 });
+
+test("files.js as it was before 4a (46f22aa): a shared space's first salt drawn by the page — named", () => {
+  const old = execFileSync("git", ["-C", root, "show", "46f22aa:packages/files.js"], { encoding: "utf8" });
+  const r = run(d => writeFileSync(join(d, "packages", "files.js"), old));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /files\.js: `ownSalt` not found/);
+  assert.match(r.out, /files\.js:\d+: a space's salt written by a page/);
+});
+
+test("a mutant drawing a shared space's first salt on the page again fails the build", () => {
+  const r = run(d => edit(d, "files.js", s => s.replace("  async function nodeSalt(sp, t) {\n", "  async function nodeSalt(sp, t) {\n    if (sp) await t.put(\"salt\", JSON.stringify({ s: hex(crypto.getRandomValues(new Uint8Array(32))), n: 0, removals: 0 }));\n")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /files\.js:\d+: a space's salt written by a page/);
+});

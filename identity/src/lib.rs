@@ -416,6 +416,9 @@ pub const DECIDE_WRITE: u8 = 1;
 /// from a whole, settled picture (G2c 3d — the page's `account().rotate()` made one in its own tree; a probe drives a
 /// long-lived tree with it).
 pub const DECIDE_ROTATE: u8 = 2;
+/// `Request::Decide`'s `why` (a SPACE): its page is about to UPLOAD and the space's `files` hold no salt — its node writes
+/// the FIRST SALT (`rules::rekey::first_salt`, G2c 4a: before, the page drew one at random), its round reading `files`.
+pub const DECIDE_SALT: u8 = 3;
 /// `Decided`'s `why` for a space the node is NOT HANDED (its mandate does not name it): no round runs for it — the page
 /// hands the mandate (`upkeep.js`, `craftworks:mandate`). (Its prefix is what the page reads.)
 pub const DECIDE_UNMANDATED: &str = "unmandated: this node's mandate does not name the space yet";

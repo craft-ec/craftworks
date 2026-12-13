@@ -324,6 +324,17 @@ impl Cgka {
         on.iter().copied().filter(by).min_by_key(|h| (depth(h), *h)).or_else(|| on.iter().copied().min_by_key(|h| (depth(h), *h)))
     }
 
+    /// THE TREE's FIRST KEY CHANGE, by the graph alone (craftworks G2c 4a): of the updates, the shallowest (then the
+    /// lowest digest). Every member reading the same graph names the same update, whatever came after it.
+    pub fn first_update(&self) -> Option<Digest<Signed<CgkaOperation>>> {
+        let g = &self.ops_graph;
+        g.cgka_ops
+            .keys()
+            .copied()
+            .filter(|h| matches!(g.cgka_ops.get(h).map(|o| &o.payload), Some(CgkaOperation::Update { .. })))
+            .min_by_key(|h| (g.depth_of(h).unwrap_or(0), *h))
+    }
+
     /// Every generation this member REACHES cheaply — recorded, decrypted from its update's path, or through the
     /// predecessor-secret chain (history). (Never a full rebuild per update: that is the cost of an update no route
     /// reaches, retried — measured at seconds.)

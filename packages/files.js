@@ -43,40 +43,57 @@ export async function start(ctx) {
     return t;
   };
   // A SPACE's dedup SALT: a secret in its table `files` — `{ s, n, removals }` (n counts the salts it has had; removals:
-  // the removals it was made after) — made by the first upload there (two made at once: the merge keeps one, and a
-  // file keyed by the other is still the file it is). A new one after a removal: its NODE's alone (`rekey_round`,
-  // `rules::rekey::next_salt` — G2c 3e: no page writes one).
+  // the removals it was made after). A SHARED space's — its first (n 0) and each after a removal — is its NODE's alone
+  // (G2c 4a: the first made from the tree's first key change, `rules::rekey::first_salt`, asked here by an upload —
+  // `Decide { why: salt }`; a removal's, `rekey_round`, G2c 3e): this page draws none (it drew the first at random —
+  // two pages uploading at once, two salts numbered 0). THE ACCOUNT's own files' first salt is still drawn here (no node
+  // twin yet — G2c 4a, `.claude/g2c-plan.md`: with the account's own files' re-key).
   // (`rules::rekey::parse_salt`, the node's too.)
   const parseSalt = v => {
     const o = v ? glue.file_salt_parse(v) : null;
     return o ? (x => ({ ...x, s: bytes(x.s) }))(JSON.parse(o)) : null;
   };
-  // One salt made at a time per space here (the first upload and `file-keys` asking at once made two).
+  const { Fault } = await ctx.require("fault");
+  // One salt asked or made at a time per space here (the first upload and `file-keys` asking at once made two).
   const making = new Map();
   async function salt(sp) {
     const t = await table(sp);
     const had = parseSalt(t.rows().find(r => r.key === "salt")?.value);
     if (had) return had;
-    // MADE ONLY FROM A TABLE READ WHOLE (live k90-kick-closed on 2373): newcomer C's page asked for the salt while the
-    // owner's feed of `files` was sealed with an epoch C did not hold yet — no salt row seen — and made a second one
-    // (n 0, its own secret) in its own feed; the owner's node's new salt after the kick (n 1) then merged under it, and C
-    // read n 0 for good. A table not read whole (`decided`: unreadable, unknown) makes none: asked again later.
+    // ABSENT ONLY FROM A TABLE READ WHOLE (live k90-kick-closed on 2373): newcomer C's page asked for the salt while the
+    // owner's feed of `files` was sealed with an epoch C did not hold yet — no salt row seen. A table not read whole
+    // (`decided`: unreadable, unknown) asks for none: asked again later.
     const st = await t.decided?.();
-    if (st && st.s !== "present" && st.s !== "absent") throw new Error(`no salt made: the space's files table did not read whole yet (${st.why ?? st.s})`);
+    if (st && st.s !== "present" && st.s !== "absent") throw new Error(`no salt: the space's files table did not read whole yet (${st.why ?? st.s})`);
     const seen = parseSalt(t.rows().find(r => r.key === "salt")?.value);
     if (seen) return seen;
     const k = sp?.id ?? "";
-    if (!making.has(k))
-      making.set(
-        k,
-        (async () => {
-          const s = crypto.getRandomValues(new Uint8Array(32));
-          await t.put(`salt/0`, hex(s));
-          await t.put("salt", JSON.stringify({ s: hex(s), n: 0, removals: 0 }));
-          return { s, n: 0, removals: 0 };
-        })().finally(() => making.delete(k)),
-      );
+    if (!making.has(k)) making.set(k, (shared(sp) ? nodeSalt(sp, t) : ownSalt(t)).finally(() => making.delete(k)));
     return making.get(k);
+  }
+  // A SHARED space's first salt: ASKED of its node, ONCE (`identity.decide(sp, { salt: true })` — its node keeps the ask
+  // until a salt reads in the space's files, runs that space's round again for it and asks a joiner's history for the
+  // tree's first key change: `keys_round::first_salt`), and taken from the table as it changes. No clock here: nothing
+  // asks again or gives up by time (R5 — the node's round is what runs again). The ask not answered: refused, said.
+  async function nodeSalt(sp, t) {
+    const { identity } = await ctx.require("auth");
+    const look = () => parseSalt(t.rows().find(r => r.key === "salt")?.value);
+    const said = await ctx.optional("files: the node asked for the first salt", identity.decide(sp.idBytes, { salt: true }), () => null);
+    if (look()) return look();
+    if (!said) throw new Fault("not-yet", "no salt yet: the space's node was not reached", { message: "no salt for this space yet: its node did not answer the ask for its first — try the upload again" });
+    return new Promise(resolve => {
+      const off = t.onChange(() => {
+        const s = look();
+        if (s) (typeof off === "function" && off(), resolve(s));
+      });
+    });
+  }
+  // THE ACCOUNT's own files' first salt: drawn here (G2c 4a — left with the account's own files, plan).
+  async function ownSalt(t) {
+    const s = crypto.getRandomValues(new Uint8Array(32));
+    await t.put(`salt/0`, hex(s));
+    await t.put("salt", JSON.stringify({ s: hex(s), n: 0, removals: 0 }));
+    return { s, n: 0, removals: 0 };
   }
   // BURNING (the `piece` contract): a file's pieces name the sha-256 of a SECRET only its space's salt then gives; a
   // public file names zero (never burned). A file keyed before burning has none: its pieces only fade.

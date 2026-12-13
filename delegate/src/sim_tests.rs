@@ -220,6 +220,12 @@ struct World {
     /// 109–403 s after the kick, its departures seconds after its removal): held back while the run's scheduler has other
     /// work; at rest, sent as any write.
     slow_files: Option<usize>,
+    /// G2c 4a: the space's files hold NO SALT yet (`Shape::unsalted`) — an open page about to upload asks its node for the
+    /// first (`Decide { why: DECIDE_SALT }`); `salt_asked`: one asked (I-a's salts: at rest, there is one).
+    unsalted: bool,
+    salt_asked: bool,
+    /// …only THIS node's page asks (`Shape::salt_asker`); `None`: any open page.
+    salt_asker: Option<usize>,
 }
 
 /// The people: A (the space's owner), B, C, D.
@@ -271,6 +277,11 @@ struct Shape {
     /// A `files` table with a SALT (n 0, in the owner's feed — its first upload's): the nodes' files re-key rounds
     /// rotate it after each removal (I-a's salts). On in every scenario that puts someone out.
     files: bool,
+    /// …its `files` listed with NO SALT in it (G2c 4a): the first salt its nodes' — asked by an open page's upload.
+    unsalted: bool,
+    /// …asked by THIS person's page alone (sim first-salt seeds 71/131: a member who joined after the tree's first key
+    /// change the only one to ask — its node reaches that generation only through its history).
+    salt_asker: Option<usize>,
 }
 fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], shape: Shape) -> World {
     let mut net = Net::default();
@@ -310,7 +321,7 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         let mut c = Feed::new(&key, &cat, &cat, &[(0, S0)]);
         if i == 0 {
             c.put(&table::table_name(&SPACE, "acts"), r#"{"b":1}"#);
-            if shape.files {
+            if shape.files && !shape.unsalted {
                 c.put(&table::table_name(&SPACE, "files"), r#"{"b":1}"#);
             }
         }
@@ -333,7 +344,7 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         }
         net.seed_tail(&k.o);
         // (The owner's FIRST UPLOAD's salt, n 0 — written by its page through the identity, as its catalog.)
-        if i == 0 && shape.files {
+        if i == 0 && shape.files && !shape.unsalted {
             let mut f = Feed::new(&key, &table::table_name(&SPACE, "files"), &blinded("files"), &[(0, S0)]);
             f.put("salt/0", &hex(SALT0));
             f.put("salt", &json!({ "s": hex(SALT0), "n": 0, "removals": 0 }).to_string());
@@ -342,7 +353,7 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         }
         nodes.push(Node { h, member, key, outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() });
     }
-    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None };
+    let mut w = World { net, nodes, acts: acts.iter().enumerate().map(|(i, a)| (format!("a{i}"), a.clone())).collect(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false; 4], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None, unsalted: shape.unsalted, salt_asked: false, salt_asker: shape.salt_asker };
     write_acts(&mut w);
     for i in std::iter::once(0).chain(writers.iter().copied()) {
         writer(&mut w, people, i);
@@ -636,7 +647,11 @@ fn page_follows(w: &mut World, n: usize, rng: &mut Rng) {
 }
 fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
     page_follows(w, n, rng);
-    let why = if rng.chance(40) { identity::DECIDE_WRITE } else { identity::DECIDE_LOOK };
+    // (An UPLOAD into a space whose files hold no salt yet — G2c 4a: the page asks its node for the first; this build's
+    // pages only.)
+    let salt = w.unsalted && !w.old_build[n] && w.salt_asker.is_none_or(|a| a == n) && rng.chance(25);
+    let why = if salt { identity::DECIDE_SALT } else if rng.chance(40) { identity::DECIDE_WRITE } else { identity::DECIDE_LOOK };
+    w.salt_asked |= salt;
     let stir: [u8; 32] = blake3::derive_key("sim page stir", &rng.next().to_le_bytes());
     let app = [9u8; 32];
     let node = &mut w.nodes[n];
@@ -1526,6 +1541,13 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         Scenario { leaves: Some((0, false)), early: true, ..Scenario::of("kick-remover-leaves-early", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
         Scenario { leaves: Some((0, true)), early: true, ..Scenario::of("kick-remover-early-back", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
         Scenario { leaves: Some((0, true)), ..Scenario::of("kick-remover-back", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
+        // A SPACE's FIRST SALT, ITS NODES' (G2c 4a — a page drew one on its first upload: two pages, two salts numbered
+        // 0): members join with pages open, each upload asking its node; one salt numbered 0 at rest, whoever wrote it.
+        // With a kick (`-kick`): the first salt, then the removal's.
+        Scenario { shape: Shape { files: true, unsalted: true, ..Shape::default() }, ..Scenario::of("first-salt", vec![added(1, 10)], vec![1], vec![(3, added(2, 11))], [true, true, true, false], vec![]) },
+        // …asked by the late joiner's page ALONE (C, added at step 3): its node asks its history for the first key change.
+        Scenario { shape: Shape { files: true, unsalted: true, salt_asker: Some(2), ..Shape::default() }, ..Scenario::of("first-salt-joiner", vec![added(1, 10)], vec![1], vec![(3, added(2, 11))], [true, true, true, false], vec![]) },
+        Scenario { shape: Shape { files: true, unsalted: true, ..Shape::default() }, ..Scenario::of("first-salt-kick", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(25, removed(1, 20))], [true, false, true, false], vec![1]) },
         Scenario { unfollowed: Some((2, 0)), ..Scenario::of("kick-unfollowed", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
     ]
 }
@@ -1540,6 +1562,9 @@ fn scenarios(people: &People) -> Vec<Scenario> {
 // (`decide::due`: a key change alone is the lowest placed member's); self-enter 633 at 1000 seeds (`node::written_out`:
 // a write answered runs the rounds that read its tail).
 
+/// (`Shape::unsalted`: the seeds where an open page asked its node for the space's first salt — exercised, counted over
+/// every thread.)
+static SALT_ASKED_SEEDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 thread_local! {
     /// (The seed being traced: its writes said as they land — `SIM_TRACE`.)
     static TRACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1548,6 +1573,7 @@ thread_local! {
     static LEFT_UNSALTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// (`Scenario::early`: the seeds whose remover left with its removal on the network and no departed record yet.)
     static LEFT_UNRECORDED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+
 }
 const SEEDS: u64 = 200;
 const STEPS: usize = 120;
@@ -1680,6 +1706,14 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         if let Some(v) = one_salt(&w, removals.len(), true) {
             count.violations.push(format!("quiescence: I-a — {v}"));
         }
+        // (G2c 4a: an upload asked for the space's first salt — its nodes wrote it.)
+        count.checks += 1;
+        if w.salt_asked {
+            SALT_ASKED_SEEDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+        if w.salt_asked && salts(&w).is_empty() {
+            count.violations.push("quiescence: I-a — an upload asked for the space's first salt: no salt at rest".to_string());
+        }
         count.checks += 1;
         if let Some(v) = holds_its_keys(&w, people) {
             count.violations.push(format!("quiescence: I-b — {v}"));
@@ -1804,7 +1838,7 @@ fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None, unsalted: false, salt_asked: false, salt_asker: None };
     // (B added before the run: settled.)
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
     let mut c0 = Count::default();
@@ -1986,7 +2020,7 @@ fn run_account_seed(seeds: u64) -> (u64, usize, usize, Vec<String>) {
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None, unsalted: false, salt_asked: false, salt_asker: None };
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
     let mut c0 = Count::default();
     account_settle(&mut w, &base, &mut c0);
@@ -2235,7 +2269,7 @@ fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<Str
         net.history.insert(id, vec![st]);
     }
     net.keep_history = true;
-    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None };
+    let mut w = World { net, nodes: vec![node], acts: Vec::new(), page_ops: BTreeSet::new(), page_marks_moved: Vec::new(), page_writes: (0, 0), pages_open: vec![false], old_build: vec![false; 4], stub_wrote: Vec::new(), clock: NOW_S, writers_in: BTreeSet::new(), down: BTreeSet::new(), nf: NetFaults::default(), unfollowed: Vec::new(), slow_files: None, unsalted: false, salt_asked: false, salt_asker: None };
     // (The home page's grant of the account's channel: what its `Sign` of a step needs.)
     assert!(matches!(identity::serve(&mut w.nodes[0].h, Request::Grant { tables: vec![identity::CHANNEL.into()] }, [9; 32]), identity::Answer::Granted { .. }));
     OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
@@ -2649,6 +2683,13 @@ enum Control {
     NoSaltTakeover,
     /// I-g's open item: no takeover of a removal's departed record (`keys_round::NO_DEPARTED_TAKEOVER` — 0887edd's rule).
     NoDepartedTakeover,
+    /// G2c 4a: the node never writes a space's first salt (`keys_round::NO_FIRST_SALT` — 46f22aa, a page drew it).
+    NoFirstSalt,
+    /// G2c 4a: every node draws its own first salt (`keys_round::RANDOM_FIRST_SALT` — the page's draw, on each node).
+    RandomFirstSalt,
+    /// G2c 4a: the first salt from the tree's own generations only (`keys_round::NO_FIRST_SALT_HISTORY` — 39562ea): a
+    /// late joiner alone asking, no salt at rest.
+    NoFirstSaltHistory,
 }
 thread_local! {
     static CONTROL: std::cell::Cell<Control> = const { std::cell::Cell::new(Control::None) };
@@ -2679,6 +2720,9 @@ fn set_control(c: Control) {
     crate::rekey_round::EVERY_NODE_SALTS.with(|f| f.set(c == Control::EveryNodeSalts));
     crate::rekey_round::NO_SALT_TAKEOVER.with(|f| f.set(c == Control::NoSaltTakeover));
     crate::upkeep::keys_round::NO_DEPARTED_TAKEOVER.with(|f| f.set(c == Control::NoDepartedTakeover));
+    crate::upkeep::keys_round::NO_FIRST_SALT.with(|f| f.set(c == Control::NoFirstSalt));
+    crate::upkeep::keys_round::RANDOM_FIRST_SALT.with(|f| f.set(c == Control::RandomFirstSalt));
+    crate::upkeep::keys_round::NO_FIRST_SALT_HISTORY.with(|f| f.set(c == Control::NoFirstSaltHistory));
 }
 
 /// EVERY SCENARIO RUN, each on its own thread (the tests' records — `decide::DECIDED`, `picture::JUDGED` — are per
@@ -2830,6 +2874,34 @@ fn one_salt_per_removal_with_two_nodes_pages_closed_and_open() {
         let v: Vec<String> = ["kick", "kick-open", "re-key"].iter().flat_map(|only| run_all(control, Some(only))).flat_map(|(name, _, _, _, v, _)| v.into_iter().map(move |x| format!("{name}: {x}"))).collect();
         let salt = v.iter().find(|x| x.contains("I-a") && x.contains("salt"));
         eprintln!("one salt: control {control:?} — {} violation(s){}", v.len(), salt.map(|x| format!(", first of salts: {x}")).unwrap_or_default());
+        caught.push((control, salt.is_some()));
+    }
+    assert!(caught.iter().all(|(_, c)| *c), "every control must be caught by I-a's salts: {caught:?}");
+}
+
+/// A SPACE's FIRST SALT IS ITS NODES' (G2c 4a): open pages about to upload ask (`Decide { why: DECIDE_SALT }`), the nodes
+/// write the salt made from the tree's first key change — at every step and at rest one salt numbered 0 (then the
+/// removal's, `first-salt-kick`), and an asked salt there at rest. Exercised: seeds where a page asked, counted (> 0).
+/// CONTROLS: the node never writing it (`NoFirstSalt`, 46f22aa's rule with no page to draw it — no salt at rest), every
+/// node drawing its own (`RandomFirstSalt`, the page's draw moved to each node — two salts numbered 0).
+#[test]
+fn a_spaces_first_salt_is_its_nodes_one_salt_whoever_writes_it() {
+    let mut failed = Vec::new();
+    for only in ["first-salt", "first-salt-kick", "first-salt-joiner"] {
+        for (name, n, _, checks, v, _) in run_all(Control::None, Some(only)) {
+            eprintln!("first salt: {name} seeds {n}, checks {checks}, violations {}", v.len());
+            failed.extend(v.iter().map(|x| format!("{name}: {x}")));
+        }
+    }
+    assert!(failed.is_empty(), "{} violation(s), first: {:?}", failed.len(), failed.iter().take(5).collect::<Vec<_>>());
+    let asked = SALT_ASKED_SEEDS.load(std::sync::atomic::Ordering::Relaxed);
+    eprintln!("first salt: {asked} seed run(s) where a page asked for the first salt");
+    assert!(asked > 0, "the case is exercised: a page asked for the first salt in some seed");
+    let mut caught = Vec::new();
+    for control in [Control::NoFirstSalt, Control::RandomFirstSalt, Control::NoFirstSaltHistory] {
+        let v: Vec<String> = ["first-salt", "first-salt-kick", "first-salt-joiner"].iter().flat_map(|only| run_all(control, Some(only))).flat_map(|(name, _, _, _, v, _)| v.into_iter().map(move |x| format!("{name}: {x}"))).collect();
+        let salt = v.iter().find(|x| x.contains("I-a") && x.contains("salt"));
+        eprintln!("first salt: control {control:?} — {} violation(s){}", v.len(), salt.map(|x| format!(", first of salts: {x}")).unwrap_or_default());
         caught.push((control, salt.is_some()));
     }
     assert!(caught.iter().all(|(_, c)| *c), "every control must be caught by I-a's salts: {caught:?}");

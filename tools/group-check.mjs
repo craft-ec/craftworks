@@ -107,6 +107,14 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   for (const [re, what] of FILES_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
   // …and what G2c 4a moved to the node.
   for (const [re, what] of PHASE4A_DECISIONS) for (const m of src.matchAll(re)) bad.push(`packages/${f}:${lineOf(src, m.index)}: ${what}`);
+  // A SHARED space's FIRST SALT IS ITS NODE's (G2c 4a — `keys_round::first_salt`, asked by `Decide { why: salt }`): a
+  // salt row is written by a page only for the ACCOUNT's own files (`files.js` `ownSalt` — left with them, plan).
+  {
+    const at = f === "files.js" ? src.search(/\n  async function ownSalt\(/) : -1;
+    const end = at < 0 ? -1 : src.indexOf("\n  }\n", at + 1);
+    if (f === "files.js" && (at < 0 || end < 0)) bad.push(`packages/files.js: \`ownSalt\` not found — G2c 4a checks a page writes a salt only for the account's own files`);
+    for (const m of src.matchAll(/\.put\(\s*["'`]salt\b/g)) if (!(m.index > at && m.index < end)) bad.push(`packages/${f}:${lineOf(src, m.index)}: a space's salt written by a page (G2c 4a: a shared space's first salt is its node's — \`keys_round::first_salt\`, asked by \`identity.decide(sp, { salt: true })\`; a removal's, \`rekey_round\`)`);
+  }
   // …and whose keys are current is the NODE's word (`Decided.accounts`): the space's handle reads no card to judge it.
   if (f === "members.js") {
     const at = src.search(/\n {6}holds: async did => \{/);

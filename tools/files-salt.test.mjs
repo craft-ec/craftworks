@@ -1,10 +1,11 @@
-// A SPACE's FILE SALT IS MADE ONLY FROM ITS TABLE READ WHOLE (live k90-kick-closed on 2373): newcomer C's page asked for
+// A SPACE's FILE SALT IS ABSENT ONLY FROM ITS TABLE READ WHOLE (live k90-kick-closed on 2373): newcomer C's page asked for
 // the salt while the owner's feed of `files` was sealed with an epoch C did not hold yet — no salt row seen — and made a
-// SECOND salt (n 0, its own secret) in its own feed; the owner's node's new salt after the kick (n 1) then merged under
-// it, and C read n 0 for good ("the file is re-keyed under a new salt" FAILED). A table that did not read whole makes
-// none (refused, asked again later); one read whole with no salt makes it (CONTROL), one holding a salt returns it.
+// SECOND salt (n 0, its own secret) in its own feed. A table that did not read whole asks for none (refused, asked again
+// later). G2c 4a: a SHARED space's first salt is its NODE's (`keys_round::first_salt`) — read whole with no salt, the page
+// ASKS its node (`identity.decide(sp, { salt: true })`) and takes the salt the node writes, writing none itself; THE
+// ACCOUNT's own files (no space) still draw theirs here (CONTROL: made).
 // Run with no node and no page:   node --test tools/files-salt.test.mjs
-// `FILES_JS`: another copy of the file (the negative control: 87c26f2's — it makes a salt from what it saw).
+// `FILES_JS`: another copy of the file (the negative control: 46f22aa's — the page draws a shared space's first salt).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
@@ -14,27 +15,61 @@ const load = async p => import(p.startsWith("file:") ? p : pathToFileURL(p).href
 globalThis.addEventListener ??= () => {};
 globalThis.dispatchEvent ??= () => true;
 
-async function filesWith(state) {
+// `node`: what the node does when asked — `(rows, fire)` it may write the salt row into the table's rows and tell it.
+async function filesWith(state, { shared = true, node = () => {} } = {}) {
   const puts = [];
-  const t = { rows: () => [], settled: Promise.resolve(), decided: async () => state, put: async (k, v) => puts.push([k, v]), onChange: () => {} };
+  const asked = [];
+  const rows = [];
+  const changed = [];
+  const t = { rows: () => rows, settled: Promise.resolve(), decided: async () => state, put: async (k, v) => puts.push([k, v]), onChange: f => changed.push(f) };
   const glue = { file_constants: () => JSON.stringify({ inlineMax: 1, gen: 1, extra: 1 }), file_salt_parse: v => v };
+  class Fault extends Error {
+    constructor(kind, what, o = {}) {
+      super(o.message ?? what);
+      this.kind = kind;
+    }
+  }
+  const identity = {
+    decide: async (sp, o) => {
+      asked.push(o);
+      setTimeout(() => node(rows, () => changed.forEach(f => f())), 5);
+      return { why: "asked" };
+    },
+  };
   const mods = {
     node: { core: { set_sealed_code: () => {}, set_piece_code: () => {} }, glue, hex: b => Buffer.from(b).toString("hex"), bytes: x => x },
     storage: { table: async () => t },
-    space: { shared: () => true, tableOf: (_sp, n) => n },
+    space: { shared: () => shared, tableOf: (_sp, n) => n },
+    fault: { Fault },
+    auth: { identity },
     "sealed-wasm": null,
     "piece-wasm": null,
   };
   const ctx = { require: async n => mods[n] ?? {}, optional: async (_w, p, fb) => { try { return await p; } catch { return fb(); } }, background: () => {}, log: () => {}, failed: () => {}, total: (_n, _fb, f) => f };
-  return { files: await (await load(FILES)).start(ctx), puts };
+  return { files: await (await load(FILES)).start(ctx), puts, asked };
 }
+const SALT = JSON.stringify({ s: "11".repeat(32), n: 0, removals: 0 });
 
-test("a files table not read whole makes no salt; one read whole makes it", async () => {
+test("a files table not read whole asks for no salt", async () => {
   const short = await filesWith({ s: "unreadable", why: "a writer's feed sealed here" });
-  await assert.rejects(short.files.salt({ id: "s1" }), /did not read whole/, "refused while a writer's feed is sealed here");
+  await assert.rejects(short.files.salt({ id: "s1", idBytes: new Uint8Array(32) }), /did not read whole/, "refused while a writer's feed is sealed here");
   assert.deepEqual(short.puts, [], "no salt row written");
-  const whole = await filesWith({ s: "present" });
-  const made = await whole.files.salt({ id: "s1" });
-  assert.equal(made.n, 0, "control: read whole, none there — made");
-  assert.deepEqual(whole.puts.map(([k]) => k), ["salt/0", "salt"]);
+  assert.deepEqual(short.asked, [], "its node not asked");
+});
+
+test("a shared space's first salt: read whole with none, its node asked — the page writes none and takes the node's", async () => {
+  const whole = await filesWith({ s: "absent" }, { node: (rows, fire) => (rows.push({ key: "salt", value: SALT }), fire()) });
+  const got = await whole.files.salt({ id: "s1", idBytes: new Uint8Array(32) });
+  assert.deepEqual(whole.puts, [], "the page writes no salt row in a shared space");
+  assert.deepEqual(whole.asked, [{ salt: true }], "its node asked for the salt, once");
+  assert.equal(got.n, 0, "the node's salt taken");
+  assert.equal(got.s, "11".repeat(32));
+});
+
+test("control: the account's own files (no space) still draw their first salt here", async () => {
+  const own = await filesWith({ s: "absent" }, { shared: false });
+  const made = await own.files.salt(null);
+  assert.equal(made.n, 0, "made");
+  assert.deepEqual(own.puts.map(([k]) => k), ["salt/0", "salt"]);
+  assert.deepEqual(own.asked, [], "no node asked");
 });

@@ -1376,12 +1376,14 @@ mod js {
         /// THE NODE DECIDES, IN THIS REQUEST (`Decide`, G2c — FOUNDATION "ONE PICTURE, ONE DECIDER"): the round of
         /// `space` (empty: the account's tree) run at once; `why`: "write" — this device is about to write
         /// (`DECIDE_WRITE`), "rotate" — a key change of this device's own leaf in the account's tree (`DECIDE_ROTATE`,
-        /// G2c 3d), else a look. `stir`: 32 bytes of the page's randomness. (The page never sets the writing mark nor
+        /// G2c 3d), "salt" — an upload into a space whose files hold no salt: its node writes the first (`DECIDE_SALT`, G2c
+        /// 4a), else a look. `stir`: 32 bytes of the page's randomness. (The page never sets the writing mark nor
         /// holds a generation: `EpochWrite`, `EpochHold` are refused — the node's.)
         pub fn frames_decide(&mut self, space: &[u8], stir: &[u8], why: &str) -> Result<js_sys::Array, JsValue> {
             let why = match why {
                 "write" => craftworks_identity::DECIDE_WRITE,
                 "rotate" => craftworks_identity::DECIDE_ROTATE,
+                "salt" => craftworks_identity::DECIDE_SALT,
                 _ => craftworks_identity::DECIDE_LOOK,
             };
             self.ask(Request::Decide { space: space_of(space)?, stir: b32(stir)?, why })

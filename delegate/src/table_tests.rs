@@ -1312,11 +1312,14 @@ fn a_feed_this_identity_signed_a_step_of_is_never_decided_absent() {
         h.0.insert([identity::GUARD, &p.hash[..]].concat(), [&1u64.to_le_bytes()[..], &[0u8; 32][..]].concat());
         let mut net = net.clone();
         upkeep::NO_OWN_UNABSENT.with(|f| f.set(control));
+        // (…and the consult-time rule off too — `NO_SIGNED_REASK`: it would ask the feed again after its PUT.)
+        upkeep::NO_SIGNED_REASK.with(|f| f.set(control));
         let between = read(&mut h, &net);
         // …its PUT lands.
         feed_of(&a).put(&mut net, "k", "v", None);
         let after = read(&mut h, &net);
         upkeep::NO_OWN_UNABSENT.with(|f| f.set(false));
+        upkeep::NO_SIGNED_REASK.with(|f| f.set(false));
         let other_id = feed_of(&other).o.id_bytes();
         (between, after, upkeep::absent_of(&h, &SPACE).iter().any(|(x, _)| *x == other_id))
     };
@@ -1326,6 +1329,66 @@ fn a_feed_this_identity_signed_a_step_of_is_never_decided_absent() {
     assert!(other_absent, "another writer's feed listed and not there: decided absent");
     let (_, after, _) = go(true);
     assert!(after.iter().any(|(id, _, seq)| *id == own.id_bytes() && *seq == 0), "control: decided absent — read absent after its PUT ({after:?})");
+}
+
+/// A FEED DECIDED ABSENT BEFORE THIS IDENTITY SIGNED A STEP OF IT IS ASKED AGAIN ONCE IT HAS (`Reading::
+/// signed_since_absent`, G2c 4a — sim first-salt-kick seed 94: C's node listed its `files` feed, its round gave way
+/// before the feed's first step; a later round read it listed and not there — nothing signed yet: decided absent; the
+/// node then PUT the first salt, and every read after took the feed for absent under the unchanged listing). CONTROL
+/// (`NO_SIGNED_REASK`): read absent after its PUT landed. And another writer's feed, listed and not there, stays
+/// decided absent (one GET per listing state, §2 R5).
+#[test]
+fn a_feed_decided_absent_before_this_identity_signed_it_is_read_again_after() {
+    let a = writer(0xB8);
+    let other = writer(0xB9);
+    let epochs: BTreeMap<u64, [u8; 32]> = [(0, [0x10; 32])].into_iter().collect();
+    let c = codes();
+    let mut net = Net::default();
+    catalog(&mut net, &a, &[(0, [0x10; 32])], &["pub-keyops"]);
+    catalog(&mut net, &other, &[(0, [0x10; 32])], &["pub-keyops"]);
+    writers_bag(&mut net, &[0x10; 32], &[pubkey(&a), pubkey(&other)]);
+    let name = table::table_name(&SPACE, "pub-keyops");
+    let feed_of = |k: &SigningKey| {
+        let mut f = Feed::new(k, &name, &name, &[(0, [0x10; 32])]);
+        f.o.public = true;
+        f
+    };
+    let own = feed_of(&a).o;
+    let other_id = feed_of(&other).o.id_bytes();
+    let p = craftec_register_contract::wire::Params::parse(&own.params).expect("a tail's params");
+    let read = |h: &mut crate::testhost::Map, net: &Net| {
+        let (mut r, first) = Reading::new(&c, SPACE, epochs.clone(), vec![pubkey(&a), pubkey(&other)], &["pub-keyops"]);
+        r.absent = upkeep::absent_of(h, &SPACE);
+        let mut todo = first;
+        let mut asked = Vec::new();
+        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            let Io::Get { id, .. } = io else { panic!("a read only GETs") };
+            asked.push(id);
+            todo.extend(upkeep::read_got(h, &mut r, &SPACE, &c, id, net.0.get(&id).cloned()));
+        }
+        (r.own_steps(TAIL, &pubkey(&a)), asked)
+    };
+    let go = |control: bool| {
+        let mut h = crate::testhost::Map::default();
+        let mut net = net.clone();
+        // NOTHING SIGNED YET: listed, not there — decided absent.
+        let (before, _) = read(&mut h, &net);
+        let decided = upkeep::absent_of(&h, &SPACE).iter().any(|(x, _)| *x == own.id_bytes());
+        // …then THIS IDENTITY signs its first step (the fork guard's record) and its PUT lands.
+        h.0.insert([identity::GUARD, &p.hash[..]].concat(), [&1u64.to_le_bytes()[..], &[0u8; 32][..]].concat());
+        feed_of(&a).put(&mut net, "k", "v", None);
+        upkeep::NO_SIGNED_REASK.with(|f| f.set(control));
+        let (after, asked) = read(&mut h, &net);
+        upkeep::NO_SIGNED_REASK.with(|f| f.set(false));
+        (before, decided, after, asked.contains(&other_id), upkeep::absent_of(&h, &SPACE).iter().any(|(x, _)| *x == other_id))
+    };
+    let (before, decided, after, other_asked, other_absent) = go(false);
+    assert!(before.iter().any(|(id, _, seq)| *id == own.id_bytes() && *seq == 0), "before: absent, at seq 0 ({before:?})");
+    assert!(decided, "nothing signed: decided absent under its listing");
+    assert!(after.iter().any(|(id, _, seq)| *id == own.id_bytes() && *seq >= 1), "signed since, its PUT landed: read, its seq ({after:?})");
+    assert!(!other_asked && other_absent, "another writer's feed: still decided absent, not asked again");
+    let (_, _, after, _, _) = go(true);
+    assert!(after.iter().any(|(id, _, seq)| *id == own.id_bytes() && *seq == 0), "control: taken for absent after its PUT ({after:?})");
 }
 
 /// A host that METERS each RUN's charged writes (freenet 0.2.146 charges a delegate's wake-up runs and their resumed

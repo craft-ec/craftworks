@@ -390,6 +390,12 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // (…and a removal's departed record its remover's node never wrote, this node its successor — `departed_takeover`.)
     departed_takeover(h, &r, &c.tail, &pic);
     r.then = departed_owed(h, &r.member, &r.space);
+    // (…and a space's FIRST SALT its page's upload asked for — `first_salt`, G2c 4a — after them.)
+    let (salt, ask) = first_salt(h, &r, m, &gov.roster, now_ms, &mut g);
+    asked.extend(ask);
+    if let Some(salt) = salt {
+        r.then.push(salt);
+    }
     // (`decide::due`: reconcile's own conditions, the page's too — and whose a key change alone is.)
     if retiring.is_empty() && !crate::decide::due(h, &r.member, &r.space, &mut g, &pic, proof, writer) {
         // (PLACED BUT NOT IN NOW, the removal ANOTHER's — its remover's, `SpacePicture::takes_out`: the whole list no
@@ -537,7 +543,10 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
                     }
                 }
             }
+            // (…the first salt asked, kept after them.)
+            let salt = r.then.iter().find(|(t, _)| t == "files").cloned();
             r.then = owed;
+            r.then.extend(salt);
         }
     }
     for row in rows_beside {
@@ -740,6 +749,75 @@ fn set_departed_heir<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], on
     if departed_heir(h, member, space) != on {
         h.set_secret(&take_key(DEPARTED_HEIR, member, space), if on { &[1] } else { &[] });
     }
+}
+/// A SPACE's FIRST SALT ASKED (`Decide { why: DECIDE_SALT }` — its page about to upload, the space's `files` holding no
+/// salt): its round reads `files` (`upkeep::begin`) until one reads a salt there.
+const SALT_ASKED: &[u8] = b"identity_keys/salt-asked/";
+pub(crate) fn salt_asked<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> bool {
+    h.get_secret(&take_key(SALT_ASKED, member, space)).is_some_and(|b| b == [1])
+}
+pub(crate) fn set_salt_asked<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], on: bool) {
+    if salt_asked(h, member, space) != on {
+        h.set_secret(&take_key(SALT_ASKED, member, space), if on { &[1] } else { &[] });
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (46f22aa's rule — the first salt was a page's): the node never writes a space's first salt.
+    pub(crate) static NO_FIRST_SALT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (the page's draw, moved to each node): every node draws its own first salt.
+    pub(crate) static RANDOM_FIRST_SALT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (39562ea's rule): the first salt from the tree's own generations only — a member who joined
+    /// after the first key change neither holds it nor asks its history for it.
+    pub(crate) static NO_FIRST_SALT_HISTORY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// A SPACE's FIRST SALT, ITS NODE's (G2c 4a — files.js `salt()` drew it at random on a page's first upload: two pages at
+/// once, two salts numbered 0; a page that read the table short, a second): asked by a page (`salt_asked`), from a read
+/// of `files` WHOLE (`Reading::table_read_whole`) holding no salt, the rows `rules::rekey::first_salt_rows` of the salt
+/// made from the tree's FIRST KEY CHANGE (`Group::first_generation_number`) — every node that writes it writes the same
+/// bytes, so no writer is chosen. A salt read there: asked no more. THAT GENERATION's SECRET from the tree, or from the
+/// history this member holds by epoch (`identity::epoch_secret`); neither — a member who joined after it, the only one
+/// asked (sim first-salt seeds 71/131: a joiner's page alone asked, its node never reached the first key change and no
+/// member's node that does was asked) — ITS HISTORY ASKED down to that generation (`history_round::ask`: its own
+/// account, the owner, the list, each answering every epoch it holds — no one holder, re-asked at `REASK_AT`); the
+/// answer kept runs this round again (`upkeep::keys_came`) and the salt is written from it. `(rows, asks)`.
+#[allow(clippy::type_complexity)]
+fn first_salt<H: Host>(h: &mut H, r: &Round, m: &Mandate, roster: &std::collections::BTreeSet<String>, now_ms: u64, g: &mut craftworks_groups::Group) -> (Option<(String, Vec<(Vec<u8>, Option<Vec<u8>>)>)>, Vec<Io>) {
+    let name = &m.name;
+    if !salt_asked(h, &r.member, &r.space) || !r.reading.asks("files") {
+        return (None, Vec::new());
+    }
+    if crate::rekey::salt(&r.reading.rows("files")).is_some() {
+        set_salt_asked(h, &r.member, &r.space, false);
+        return (None, Vec::new());
+    }
+    #[cfg(test)]
+    if NO_FIRST_SALT.with(|f| f.get()) {
+        return (None, Vec::new());
+    }
+    if !r.reading.table_read_whole("files") {
+        crate::upkeep::followed_now(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{name}: its first salt waits — its files not read whole ({:?})", r.reading.feeds_unread));
+        return (None, Vec::new());
+    }
+    let Some(n) = g.first_generation_number() else {
+        crate::upkeep::followed_now(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{name}: its first salt waits — no key change in its tree yet"));
+        return (None, Vec::new());
+    };
+    #[cfg(test)]
+    let from_history = !NO_FIRST_SALT_HISTORY.with(|f| f.get());
+    #[cfg(not(test))]
+    let from_history = true;
+    let held = g.generations().into_iter().find(|(x, _)| *x == n).map(|(_, s)| s).or_else(|| if from_history { identity::epoch_secret(h, &r.member, r.space, n) } else { None });
+    let Some(secret) = held else {
+        crate::upkeep::followed_now(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{name}: its first salt waits — the tree's first key change ({n}) not held here: its history asked"));
+        let asks = if from_history { crate::history_round::ask(h, &r.member, &r.space, n + 1, roster, &m.owner, &r.reading.inbox_keys, now_ms, "its first salt's generation") } else { Vec::new() };
+        return (None, asks);
+    };
+    #[cfg(test)]
+    let secret = if RANDOM_FIRST_SALT.with(|f| f.get()) { blake3::derive_key("sim: a node's own first salt", &r.member) } else { secret };
+    let rows = craftworks_rules::rekey::first_salt_rows(&craftworks_rules::rekey::first_salt(&secret));
+    followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{name}: its first salt written (an upload asked)"));
+    (Some(("files".to_string(), rows.into_iter().map(|(k, v)| (k.into_bytes(), Some(v.into_bytes()))).collect())), Vec::new())
 }
 #[cfg(test)]
 thread_local! {
