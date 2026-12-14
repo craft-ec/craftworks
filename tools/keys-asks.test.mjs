@@ -129,3 +129,61 @@ for (const pending of [true, false])
     if (pending) assert.deepEqual(calls, [], "nothing forgotten, nothing refused: read again");
     else assert.ok(calls.includes("forget"), "control: no rotation of its own — removed, forgotten");
   });
+
+// A PAGE THAT FINDS THE KEY LOG ON ANOTHER KEY ASKS ITS NODE UNTIL ITS IDENTITY HOLDS IT, then starts again (G2c 4a unit
+// 3, live k87-resume on 46f07a8 + the follow fix, 12-14): the page reopened after a removal asked once at its first read
+// ("not kept here yet"), its node kept the key 70 s later, and the page wrote on the old key until the probe's end (card
+// and directory writes refused NotThisKey). Here its node keeps the key at the third ask: the session starts again.
+// CONTROL: `KEYS_JS` = 46f07a8's keys.js (one ask at the read) — never started again.
+test("a page whose key log names another data key asks its node until it is kept, then starts again", async () => {
+  const restarts = [];
+  let asks = 0;
+  const identity = new Proxy(
+    {
+      deviceMember: async () => ({ deviceMember: { seed: "00" } }),
+      readKeyLog: async () => true,
+      decide: async () => ((asks += 1), { why: asks >= 3 ? "the new key kept" : "moving" }),
+      who: async () => ({ unlocked: { data: asks >= 3 ? "ee" : "dd" } }),
+      onWordsChanged: () => {},
+    },
+    { get: (o, k) => o[k] ?? (async () => null) },
+  );
+  const life = { state: () => ({ s: "MEMBER" }), transition: () => {}, on: () => {} };
+  const session = { did: "did:x", didBytes: "d", member: "aa", data: "dd" };
+  class Fault extends Error {
+    constructor(kind, msg) {
+      super(msg);
+      this.kind = kind;
+    }
+  }
+  const attempt = async (_a, _b, f, o) => {
+    const tries = o?.policy?.["not-yet"]?.tries ?? 1;
+    for (let i = 0; ; i++) {
+      try {
+        return await f(i);
+      } catch (e) {
+        if (e.kind !== "not-yet" || i + 1 >= tries) throw e;
+      }
+    }
+  };
+  const mods = {
+    auth: { identity, onJoined: () => {}, check: Object.assign(async () => session, { strict: async () => session }), restart: async why => restarts.push(why) },
+    storage: { table: async () => ({ rows: () => [] }) },
+    lifecycle: life,
+    fault: { Fault, attempt },
+    space: { tables: { channel: "ch" }, account: Object.assign(async () => null, { strict: async () => null }) },
+    ordering: {},
+    node: { core: { account_devices_now: () => JSON.stringify({ devices: [{ node: "aa", cred: "c1", member: "m1" }], seq: 1, data: "ee" }), account_devices_ever: () => ["aa"] }, glue: {}, hex: x => String(x), bytes: x => x },
+    "idlog-wasm": null,
+    "devices-wasm": null,
+    directory: { devicesRead: async () => ({ creds: [], marked: true }), onDevices: () => {}, devicesPut: async () => {} },
+    theme: { ask: async () => {} },
+  };
+  const bg = [];
+  const ctx = { require: async n => mods[n], optional: async (_w, p, fb) => { try { return await (typeof p === "function" ? p() : p); } catch { return fb(); } }, background: (_w, p) => (bg.push(p), Promise.resolve(p).catch(() => {})), log: () => {}, failed: () => {}, total: (_n, _fb, f) => f };
+  const keys = await (await load(KEYS)).start(ctx);
+  await keys.ready();
+  for (let i = 0; i < 20; i++) await Promise.allSettled(bg);
+  assert.equal(asks, 3, `its node asked until the key was kept (${asks} asks)`);
+  assert.equal(restarts.length, 1, "the session started again on the new key, once");
+});

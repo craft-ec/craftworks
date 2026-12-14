@@ -254,7 +254,7 @@ test("keys.js, storage.js and identity.js as they were before 4a unit 3 (94295cd
 });
 
 test("a mutant keeping the rotation's new key from the page again fails the build", () => {
-  const r = run(d => edit(d, "keys.js", s => s.replace("  async function rotated(seq, seed) {", "  async function rotated(seq, seed) {\n    await auth.identity.dataKeep(seed);")));
+  const r = run(d => edit(d, "keys.js", s => s.replace("  const rotated = (seq, seed) => adoptUntil(seq, glue.data_public(seed));", "  const rotated = async (seq, seed) => (await auth.identity.dataKeep(seed), adoptUntil(seq, glue.data_public(seed)));")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /keys\.js:\d+: the account's tables moved to a rotation's new data key, or the key kept, by a page/);
 });

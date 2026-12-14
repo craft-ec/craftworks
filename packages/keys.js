@@ -285,7 +285,7 @@ export async function start(ctx) {
       // (Its outcome always SAID: a quiet kind — not yet, slow — is otherwise dropped unseen, 10-28: a resume that never
       // finished left no line.)
       if (s.data && d.data && String(s.data).toLowerCase() !== String(d.data).toLowerCase())
-        ctx.background("keys: the new data key", adoptData(d.since ?? d.seq, d.data).catch(e => (ctx.log("account keys", { what: `the new data key not taken yet: ${e?.message ?? e}` }), Promise.reject(e))));
+        ctx.background("keys: the new data key", adoptUntil(d.since ?? d.seq, d.data).catch(e => (ctx.log("account keys", { what: `the new data key not taken yet: ${e?.message ?? e}` }), Promise.reject(e))));
       const as = JSON.stringify(status);
       if (as !== toldAs) (toldAs = as), told(status);
       return status;
@@ -364,17 +364,21 @@ export async function start(ctx) {
   // written under the new, the new seed sealed for the devices that stay, the key kept once every write is taken and
   // carried); this page only ASKS (`adoptData`: its `Decide` runs the round) until its identity holds the head's key,
   // then starts again on it. Not finished in time: said, and the next read of the key log asks again.
-  async function rotated(seq, seed) {
-    const head = glue.data_public(seed);
-    await attempt(
+  // (ASKED UNTIL KEPT, one loop a page — whichever began it: the removing page's `rotated`, or `ready` on any load that
+  // finds the key log on another key. Live k87-resume on 46f07a8 + the follow fix, 12-14: the page reopened after a
+  // removal asked once at its first read — "not kept here yet" — its node kept the key 70 s later, and the page wrote on
+  // the old key until the probe's end, every card and directory write refused NotThisKey.)
+  let adoptLoop = null;
+  const adoptUntil = (seq, head) =>
+    (adoptLoop ??= attempt(
       "account keys",
       "the account's tables moved to the new key by its node",
       async () => {
         if (!(await adoptData(seq, head))) throw new Fault("not-yet", "the account's tables not moved to the new key yet", { message: `the account's tables not moved to the new key yet (key log ${seq}): asked of its node again` });
       },
       { policy: { "not-yet": { tries: 30, report: "never" } } },
-    );
-  }
+    ).finally(() => (adoptLoop = null)));
+  const rotated = (seq, seed) => adoptUntil(seq, glue.data_public(seed));
 
   // REMOVE a node (lost, stolen, retired), after `membership` rotated the key log with the words and credentialed the
   // devices that stay (K8.6 — no MLS commit): the devices list read again (it no longer holds the removed one), and the

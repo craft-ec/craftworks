@@ -341,7 +341,12 @@ export async function start(ctx) {
       if (followed.has(id)) continue;
       followed.add(id);
       node.onContract(id, () => sayAgain(id));
-      ctx.background("identity: a held read followed for the node", node.read(node.bytes(id), "a read the node holds, followed for it"));
+      // …and SAID ONCE NOW, its state as this page's node holds it (G2c 4a, live k87-resume on 46f07a8, 12-14): a copy
+      // the node holds from an earlier page's word is current only while a page follows it — a page that wrote the key
+      // log and closed within its push's second (17:58:26.988 "device removed", closed 17:58:27) left fy's node on the
+      // old head; the page opened again followed it but said it only on a LATER push, and the key log did not change
+      // again: the node never saw its own rotation, nothing moved, the key never kept.
+      ctx.background("identity: a held read followed for the node", node.read(node.bytes(id), "a read the node holds, followed for it").then(() => readForNode([id])));
     }
   };
   // THE PAGE CARRIES ITS NODE's WRITES (interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE"; gone

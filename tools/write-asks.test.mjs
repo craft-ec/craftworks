@@ -50,6 +50,8 @@ function world(script) {
       return { kind: "identity", answers: [{ id: f.n, answer: script(f.call, f.args) }] };
     },
     get: async id => (reads.push(id), { kind: "got", id }),
+    read: async () => true,
+    onContract: () => () => {},
     within: (p, ms, dflt) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]),
     WAIT: { hint: 1500, show: 5000, ask: 30000, answer: 120000 },
   };
@@ -251,4 +253,22 @@ test("a group's generation to write with is the node's mark, never the page's", 
   const w = await g.writing();
   assert.deepEqual(asked, ["s5"], "the node asked, for its space; nothing sent by the page");
   assert.deepEqual(w, [String(2 ** 24 + 7), SECRET], "the node's generation, its secret the identity's");
+});
+
+// A COPY THE NODE HOLDS FROM A PAGE's WORD IS SAID WHEN A PAGE FOLLOWS IT (G2c 4a, live k87-resume on 46f07a8): the
+// node's `Decided.follow` names a contract it holds from an earlier page's read (the account's key log); the page that
+// wrote it closed before its push was said, so the node holds the old state. The page following it now SAYS its state
+// once at once — not only on a later push (the key log does not change again: the node never saw its rotation).
+test("a contract the node names to follow is said once with its state when followed, with no push", async () => {
+  const w = world((call) => {
+    if (call === "frames_decide") return { decided: { seq: 1, placed: true, writing: 7, why: "", wanted: [], follow: ["kk"] } };
+    if (call === "frames_first_reads") return { firstReads: [] };
+    if (call === "frames_who") return { who: true };
+    throw new Error(`the page asked ${call}`);
+  });
+  const identity = await (await load(IDENTITY)).start(w.ctx);
+  await identity.decide();
+  for (let i = 0; i < 50 && !w.sent.some(x => x.call === "frames_first_reads"); i++) await new Promise(r => setTimeout(r, 10));
+  const said = w.sent.filter(x => x.call === "frames_first_reads").map(x => JSON.parse(x.args[0]));
+  assert.deepEqual(said, [[["kk", true]]], "the followed contract said with its state, no push needed");
 });
