@@ -1403,7 +1403,12 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    stands) — never a record of its own reading, which no longer names the put-out member's devices; a late remover
    writes the same record (sim `kick-remover-leaves-early`, `kick-remover-early-back`, I-g's one record of exactly the
    member's devices; control `NoDepartedTakeover`) — and since G2c 3e NO PAGE records them: `moderation`'s removal
-   writes the act alone, its `enforce` and the upkeep tick's count of "put out, still in the tree" deleted); the account's
+   writes the act alone, its `enforce` and the upkeep tick's count of "put out, still in the tree" deleted); A DEVICE
+   DROPPED FROM THE NODE's OWN ACCOUNT recorded departed by that node (G2c 4a; moderation.js `retire` + `storage.headsOf`
+   before, deleted): the space round's reading takes its devices contract's ever-held less current devices, reads each the
+   writers bag lists and no departed row caps for where it stands (`Purpose::Retired`, every listed feed at cap 0 — no
+   row counts), and `keys_round::retire_dropped` owes `{ did, heads, at }` to `departed` + `pub-departed` (test
+   `g2c4a_a_device_dropped_from_this_account_is_recorded_departed_by_its_node`, controls `NO_RETIRE_READ`, `NO_RETIRE`); the account's
    round merging from its SAVED tree (`identity_account_tree/tree/`, R7 — before, from empty every round); the ROTATION's
    gate (`decide::strays`: the tree places no device the devices list no longer holds — said in the account's
    `Decided.placed`); and its own PUBLIC feed FLUSHED (`data::Flush::placed`, the page's one placing: a public tree's

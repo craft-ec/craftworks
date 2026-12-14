@@ -398,7 +398,9 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
             tables.push("files");
         }
         let tables = tables.as_slice();
-        let (reading, io) = members_read(h, &member, &c.codes(), space, epochs, &dids, tables);
+        let (mut reading, io) = members_read(h, &member, &c.codes(), space, epochs, &dids, tables);
+        // (THIS ACCOUNT's DROPPED DEVICES read for where they stood — `keys_round::retire_dropped`, G2c 4a.)
+        reading.retire_of = Some(me.clone());
         let r = Round { member, me, space, rest, reading, step: Step::Acts, moved_ms: identity::upkeep_now_ms(h), moved: identity::upkeep_wakeups(h), by_list: false, files_unread: Vec::new(), listing: Vec::new(), inputs: Vec::new(), then: Vec::new() };
         keep(h, Some(&r));
         return io;

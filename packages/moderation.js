@@ -20,30 +20,14 @@
 //   await lists.hide({ by, id } | { person } | { space }, on)   // hidden for this person only (an edge of theirs)
 //   await lists.flag(kind, ref, reason)   await lists.unflag(kind, ref)   lists.mine()  lists.followed()  lists.onChange(fn)
 export async function start(ctx) {
-  const [roles, directory, storage, space] = await Promise.all(["roles", "directory", "storage", "space"].map(n => ctx.require(n)));
+  const [roles, directory, space] = await Promise.all(["roles", "directory", "space"].map(n => ctx.require(n)));
 
   // DEPARTED — the one record of a writer that stopped being a member's: where each of its feeds stands, so what it wrote
   // still counts, up to there, for everyone who opens the space later, never after (the space's table `departed`, read by
   // `storage.writersOf`; its public copy `pub-departed`, for whoever reads the space from outside — Discover, a guest:
-  // its public acts' authors). A MEMBER PUT OUT: its NODE's, beside the removal it makes (`keys_round` `departed_rows`,
-  // G2c phase 2; this page writes none — G2c 3e). A DEVICE DROPPED from this account (`nodes`: those; owner 10-16):
-  // here, `retire` (no node twin yet — G2c Phase 4).
-  async function departed(sp, did, nodes = null) {
-    nodes ??= await directory.devices.strict(did);
-    if (!nodes.length) return 0;
-    const heads = await storage.headsOf(sp, nodes);
-    const [t, pub] = await Promise.all(["departed", "pub-departed"].map(n => storage.table(space.tableOf(sp, n), sp)));
-    await Promise.all([t.settled, pub.settled]);
-    let n = 0;
-    for (const [node, h] of Object.entries(heads)) {
-      if (!Object.keys(h).length) continue;
-      const row = JSON.stringify({ did, heads: h, at: Date.now() });
-      await t.put(node, row);
-      await pub.put(node, row);
-      n += 1;
-    }
-    return n;
-  }
+  // its public acts' authors). The NODE's alone: a MEMBER PUT OUT, beside the removal it makes (`keys_round`
+  // `departed_rows`, G2c phase 2); a DEVICE DROPPED from this account, in each space it wrote (`keys_round`
+  // `retire_dropped`, G2c 4a — this page's `retire` before). No page writes either.
 
   async function of(sp) {
     const r = await roles.of.strict(sp);
@@ -137,28 +121,5 @@ export async function start(ctx) {
     })().catch(e => ((listsOpen = null), Promise.reject(e))));
   }
 
-  // DEVICES DROPPED from this account (owner 10-16): each space it is in records them as DEPARTED — where they stood —
-  // so what they wrote stays its own, up to there (a space's rules written by a device since dropped read as none,
-  // and the space left Discover). After a device is removed (`membership.remove`), and now and then for any found not
-  // recorded yet (a device dropped before this, or while a space was not open). How many recorded.
-  async function retire() {
-    const me = (await space.account())?.id;
-    if (!me) return 0;
-    const [ever, now] = await Promise.all([directory.devicesEver.strict(me), directory.devices.strict(me)]);
-    const gone = ever.filter(n => !now.includes(n));
-    if (!gone.length) return 0;
-    let n = 0;
-    for (const sp of (await space.mine.strict()).filter(s => s.kind !== "account")) {
-      const w = await ctx.optional("moderation: writersOf", storage.writersOf(sp), () => null);
-      const todo = gone.filter(node => !w?.byNode.get(node)?.caps);
-      if (!w || !todo.length) continue;
-      const did = await ctx.optional("moderation: departed", departed(sp, me, todo), () => 0);
-      if (did) ctx.log("moderation", { what: `${sp.name ?? sp.id.slice(0, 8)}: ${did} device(s) dropped from this account recorded as departed` });
-      n += did;
-    }
-    return n;
-  }
-  (await ctx.require("lifecycle")).job("departed devices", { every: 6 * 3600e3, delay: 60e3, needs: async () => !!(await space.account()) || "nobody is logged in", run: () => retire() });
-
-  return { of, lists, retire };
+  return { of, lists };
 }

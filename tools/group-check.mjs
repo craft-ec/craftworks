@@ -83,6 +83,7 @@ const PHASE4A_DECISIONS = [
   [/\bkeepOwn\b/g, "an upload to a space left kept as one's own by a page (`keepOwn`: G2c 4a unit c — the node's, `rekey_round::keep_own`, from the `u/<id>` record `files.uploaded` writes)"],
   [/\brekey_plan\(/g, "a files re-key planned by a page (`rekey_plan`: G2c 4a unit d — a person's own files' too are their nodes', `rekey_round::plan_own`; file-keys.js `pass(null)` before)"],
   [/\bfiles\.recode\(/g, "a file re-keyed by a page (`files.recode`: G2c 4a unit d — every re-key is a node's, `rekey_round`)"],
+  [/\bstorage\.headsOf\(|["']moderation["']\)\)\.retire\(|\basync function retire\(/g, "a device dropped from the account recorded departed by a page (`retire`: G2c 4a — its node's, `keys_round::retire_dropped`, from the dropped device's feeds as its space round reads them)"],
 ];
 // …and in file-keys.js no file ADOPTED at all (its `keepOwn` did; a person's own save to Drive — attachments.js — is
 // theirs to make, not a decision).

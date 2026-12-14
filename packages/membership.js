@@ -140,8 +140,8 @@ export async function start(ctx) {
     const { seq } = await auth.identity.removeDevice(me.didBytes, words, stay, seed, p => directory.devicesPut(me.didBytes, p));
     const st = await keys.remove(now?.members.find(m => m.key === node)?.index ?? index);
     await (await storage.table(MEMBERS)).put(`x/${node}`, JSON.stringify({ epoch: st.epoch, at: Date.now() }));
-    // Its writing in every SPACE: recorded as departed, where it stood (`moderation.retire`, owner 10-16).
-    await ctx.background("membership: moderation.retire", (await ctx.require("moderation")).retire());
+    // (Its writing in every SPACE recorded as departed, where it stood, by this account's NODE — `keys_round::retire_dropped`,
+    // G2c 4a; owner 10-16.)
     ctx.log("members", { what: `${node.slice(0, 12)}… removed at epoch ${st.epoch}: told in this node's members feed` });
     // …then the new data key to the devices that stay, the account's shared tables moved to it, the page loaded again.
     await keys.rotateData(seq, seed);

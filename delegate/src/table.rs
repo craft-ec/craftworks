@@ -48,6 +48,10 @@ enum Purpose {
     /// THE ACCOUNT's DIRECTORY (its data key's catalog — storage.js `directory`): `node:<device>` lists each device
     /// whose catalog of the account's own tables was made (`catalogOf`) — the only catalogs read (G2c 4a).
     Directory,
+    /// A DEVICE DROPPED FROM THIS READ's OWN ACCOUNT, not recorded departed yet (`retire_of`, G2c 4a — moderation.js
+    /// `retire` before): its catalog, and EVERY feed it lists read for where it stands (`retired_heads`) — each counted
+    /// for no row (`Feed { cap: Some(0) }`): a dropped device is no writer until its departed record caps it.
+    Retired,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -196,6 +200,16 @@ pub struct Reading {
     /// The account's DATA KEY (public) — its directory's owner (`Purpose::Directory`).
     #[serde(default)]
     directory: Option<[u8; 32]>,
+    /// THIS NODE's OWN ACCOUNT (its DID — the space round's `me`): the devices its devices contract has ever held and holds
+    /// no more (`account::devices_ever` less the current) are `dropped`; each one the writers bag lists and no departed row
+    /// caps yet is read as `retiring` (`Purpose::Retired`) — where its feeds stand, for the departed record its node writes
+    /// (`keys_round::retire_dropped`; moderation.js `retire` before, G2c 4a).
+    #[serde(default)]
+    pub retire_of: Option<String>,
+    #[serde(default)]
+    dropped: Vec<[u8; 32]>,
+    #[serde(default)]
+    retiring: Vec<[u8; 32]>,
 }
 
 /// The hash a listing is remembered by (`Reading::absent`): its state's (none: empty).
@@ -337,6 +351,9 @@ impl Reading {
             tables: tables.iter().map(|t| table_name(&space, t)).collect(),
             account: None,
             directory: None,
+            retire_of: None,
+            dropped: Vec::new(),
+            retiring: Vec::new(),
             jobs: Vec::new(),
             waiting: Vec::new(),
             bag: Some(bag),
@@ -611,11 +628,20 @@ impl Reading {
                         self.devices_lack.push((dev, params.clone(), e));
                     }
                 }
+                // (THIS NODE's OWN ACCOUNT: every device it has had — `dropped` once the current are known.)
+                if self.retire_of.as_deref() == Some(name.as_str()) {
+                    if let Some(all) = state.as_deref().and_then(craftworks_devices_contract::decode) {
+                        self.dropped = craftworks_account::devices_ever(&did, &all);
+                    }
+                }
                 craftworks_account::devices_step(&did, Some(&log), card_read.then_some((creds.as_slice(), marked)), Some(state.as_deref().and_then(craftworks_devices_contract::decode).as_deref()))
             }
         };
         let craftworks_account::DevicesStep::Done { devices: found, unread } = found else { return Vec::new() };
         self.devices_unread.extend(unread.map(|u| format!("{name}: {u}")));
+        if self.retire_of.as_deref() == Some(name.as_str()) {
+            self.dropped.retain(|d| !found.contains(d));
+        }
         for node in found {
             if !self.writers.contains(&node) {
                 self.writers.push(node);
@@ -800,21 +826,71 @@ impl Reading {
                     let label = if place == data::Place::Blinded && !self.found_by_name(&t) { identity::blind_name(&self.table_key(&t), &t) } else { t.clone() };
                     io.extend(self.ask(c, j.owner, &t, label, Purpose::Feed { cap }, Some(listing_hash(j.state.as_deref()))));
                 }
+                if capped.is_none() {
+                    io.extend(self.retire_due(c));
+                }
+                io
+            }
+            Purpose::Retired => {
+                // EVERY FEED IT LISTS (storage.js `headsOf`: the catalog's rows but its own `~here`), each counted for no
+                // row — read only for where it stands.
+                let listed = data_rows(&j.owner, rows);
+                let by = Some(listing_hash(j.state.as_deref()));
+                let mut io = Vec::new();
+                for (k, v) in &listed {
+                    let Ok(t) = String::from_utf8(k.clone()) else { continue };
+                    if t == "~here" || !t.starts_with(&table_name(&self.space, "")) {
+                        continue;
+                    }
+                    let place = data::catalog_place(v);
+                    if place == data::Place::None {
+                        continue;
+                    }
+                    let label = if place == data::Place::Blinded && !self.found_by_name(&t) { identity::blind_name(&self.table_key(&t), &t) } else { t.clone() };
+                    io.extend(self.ask(c, j.owner, &t, label, Purpose::Feed { cap: Some(0) }, by));
+                }
                 io
             }
             Purpose::Feed { .. } => {
                 // `departed` read from EVERY writer's feed of it (each remover writes theirs), then its writers read.
                 let name = table_name(&self.space, "departed");
-                let all_in = self.jobs.iter().filter(|x| x.table == name).all(|x| x.rows.is_some())
-                    && !self.waiting.iter().any(|(_, w, _)| self.jobs[*w].table == name)
-                    && self.jobs.iter().filter(|x| matches!(x.purpose, Purpose::Catalog { capped: None })).all(|x| x.rows.is_some());
-                if j.table == name && all_in && !self.departed_asked {
+                if j.table == name && self.departed_due() {
                     self.departed_asked = true;
                     return self.departed(c);
                 }
                 Vec::new()
             }
         }
+    }
+    /// `departed` read from every writer's feed of it (none asked: no writer lists one), every current writer's catalog
+    /// read: the departed writers may be asked.
+    fn departed_due(&self) -> bool {
+        let name = table_name(&self.space, "departed");
+        !self.departed_asked
+            && self.account.is_none()
+            && self.bag_read
+            && self.resolving.is_empty()
+            && self.jobs.iter().filter(|x| x.table == name).all(|x| x.rows.is_some())
+            && !self.waiting.iter().any(|(_, w, _)| self.jobs[*w].table == name)
+            && self.jobs.iter().filter(|x| matches!(x.purpose, Purpose::Catalog { capped: None })).all(|x| x.rows.is_some())
+    }
+    /// A DROPPED DEVICE's departed record is owed (G2c 4a, `retire_of`) and no `departed` feed to finish on: once every
+    /// current writer's catalog is read, the departed step taken here (its dropped devices asked there).
+    fn retire_due(&mut self, c: &Codes) -> Vec<Io> {
+        if self.dropped.is_empty() || !self.departed_due() {
+            return Vec::new();
+        }
+        self.departed_asked = true;
+        self.departed(c)
+    }
+    /// WHERE EACH DROPPED DEVICE OF THIS NODE's ACCOUNT STANDS (`retire_of`): `(device, table → its last seq)` for each one
+    /// read as `retiring` — `None` while any of its catalog or feeds is still out (a record from a part read would cap
+    /// it short).
+    pub fn retired_heads(&self) -> Option<Vec<([u8; 32], BTreeMap<String, u64>)>> {
+        if self.retiring.iter().any(|n| self.jobs.iter().any(|j| j.owner == *n && j.rows.is_none())) || self.retiring.iter().any(|n| self.waiting.iter().any(|(_, i, _)| self.jobs[*i].owner == *n)) {
+            return None;
+        }
+        Some(self.retiring.iter().map(|n| (*n, self.heads_of(n))).collect())
     }
 
     /// DEPARTED writers (rows `<node hex>` → `{ heads: { table: last seq } }`): each one not of the roster, its catalog
@@ -842,6 +918,20 @@ impl Reading {
             }
             let cat = table_name(&self.space, "tables");
             io.extend(self.ask(c, w.node, &cat, cat.clone(), Purpose::Catalog { capped: Some(caps) }, None));
+        }
+        // THIS NODE's ACCOUNT's DROPPED DEVICES no departed row caps yet (`retire_of`): each one the writers bag lists —
+        // a catalog there — read for where it stands (`Purpose::Retired`).
+        #[cfg(test)]
+        let retire = !NO_RETIRE_READ.with(|f| f.get());
+        #[cfg(not(test))]
+        let retire = true;
+        for n in self.dropped.clone() {
+            if !retire || self.departed_caps.contains_key(&n) || self.writers.contains(&n) || !self.bag_listed.contains(&n) || self.retiring.contains(&n) || ed25519_dalek::VerifyingKey::from_bytes(&n).is_err() {
+                continue;
+            }
+            self.retiring.push(n);
+            let cat = table_name(&self.space, "tables");
+            io.extend(self.ask(c, n, &cat, cat.clone(), Purpose::Retired, None));
         }
         io
     }
@@ -972,7 +1062,7 @@ impl Reading {
                         self.absent.push((id, l));
                     }
                 }
-                return Vec::new();
+                return self.retire_due(c);
             }
             (Some(cid), Some(st)) => self.jobs[i].blocks.push((cid, st)),
             (Some(_), None) => {
@@ -1240,6 +1330,13 @@ impl Reading {
 /// A feed's rows merged alone (its catalog: each table it lists, as plain bytes).
 fn data_rows(owner: &[u8; 32], rows: &BTreeMap<Vec<u8>, Vec<u8>>) -> BTreeMap<Vec<u8>, Vec<u8>> {
     craftworks_feed::merge(&[(*owner, rows)]).into_iter().map(|(k, r)| (k, r.value)).collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (G2c 4a): no dropped device of this node's account read — moderation.js `retire` the only
+    /// recorder of one, as before.
+    pub(crate) static NO_RETIRE_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// FEEDS MERGED, each up to its cap (a version's sequence is in its envelope).

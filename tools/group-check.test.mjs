@@ -231,6 +231,21 @@ test("a mutant re-keying a file from the page again fails the build", () => {
   assert.match(r.out, /file-keys\.js:\d+: a file re-keyed by a page \(`files\.recode`/);
 });
 
+test("moderation.js and membership.js as they were before 4a (2a8e6d5): a dropped device recorded departed by the page (`retire`) — named", () => {
+  const mod = execFileSync("git", ["-C", root, "show", "2a8e6d5:packages/moderation.js"], { encoding: "utf8" });
+  const mem = execFileSync("git", ["-C", root, "show", "2a8e6d5:packages/membership.js"], { encoding: "utf8" });
+  const r = run(d => (writeFileSync(join(d, "packages", "moderation.js"), mod), writeFileSync(join(d, "packages", "membership.js"), mem)));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /moderation\.js:\d+: a device dropped from the account recorded departed by a page/);
+  assert.match(r.out, /membership\.js:\d+: a device dropped from the account recorded departed by a page/);
+});
+
+test("a mutant reading a dropped device's heads on the page again fails the build", () => {
+  const r = run(d => edit(d, "moderation.js", s => s.replace("  return { of, lists };", "  const retired = async (sp, nodes) => storage.headsOf(sp, nodes);\n  return { of, lists, retired };")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /moderation\.js:\d+: a device dropped from the account recorded departed by a page/);
+});
+
 test("a mutant whose page carry makes a piece itself (a byte computed on the page) fails the build", () => {
   const r = run(d => edit(d, "identity.js", s => s.replace("const [id, frames] = core.frames_carry(c.kind, c.params, c.state);", "const [, id, frames] = core.file_mint(c.params, 1, 0, c.state, 0, c.params);")));
   assert.equal(r.code, 1, r.out);

@@ -1171,31 +1171,6 @@ export async function start(ctx) {
       return f.info;
     },
   });
-  // Each of `nodes`' feeds in a space, as it stands now: `{ node: { table: last sequence } }` — what a departure
-  // records before the commit that takes them out.
-  async function headsOf(sp, nodes) {
-    const scope = scopeOf(sp);
-    const out = {};
-    await Promise.all(
-      nodes.map(async node => {
-        const cat = await ctx.optional("storage: scope.catalogOf", scope.catalogOf(node), () => null);
-        await cat?.answer();
-        if (!cat || cat.absent) return;
-        const heads = {};
-        await Promise.all(
-          listedIn(cat).map(async r => {
-            const t = await ctx.optional("storage: tail", tail(node, r.key, { ...scope.opts(r.key), catalog: cat }), () => null);
-            await t?.answer();
-            if (!t || t.absent) return;
-            const seqs = (t.raw() ?? []).map(([, v]) => (v ? feed.seq_of(v) : NaN)).filter(Number.isFinite);
-            if (seqs.length) heads[r.key] = Math.max(...seqs);
-          }),
-        );
-        out[node] = heads;
-      }),
-    );
-    return out;
-  }
   // A feed's own current rows, merged alone: `[{ key, value, id }]` (text; its deletes left out).
   const decoded = rows => rows.map(r => ({ key: dec.decode(r.key), value: dec.decode(r.value), id: r.id }));
   const own = t => decoded(Array.from(feed.merge_feeds([[bytes(t.owner), t.raw()]])));
@@ -2308,5 +2283,5 @@ export async function start(ctx) {
     const { d, v } = await directoryMark();
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
-  return { decided, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, headsOf, refuse: why => (refusing = why), resealOwn, keepAlternates, moveShared, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, moveShared, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }

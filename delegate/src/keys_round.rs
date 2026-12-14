@@ -389,6 +389,8 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // decided round of the space writes them, after its key operations — `Round::then`.)
     // (…and a removal's departed record its remover's node never wrote, this node its successor — `departed_takeover`.)
     departed_takeover(h, &r, &c.tail, &pic);
+    // (…and where this account's DROPPED DEVICES stood — `retire_dropped`, moderation.js `retire` before.)
+    retire_dropped(h, &r, m);
     r.then = departed_owed(h, &r.member, &r.space);
     // (…and a space's FIRST SALT its page's upload asked for — `first_salt`, G2c 4a — after them.)
     let (salt, ask) = first_salt(h, &r, m, &gov.roster, now_ms, &mut g);
@@ -628,7 +630,7 @@ fn cross_bridge<H: Host>(h: &mut H, r: &Round) -> usize {
 /// never answered, G2c phase 2 sim kick seed 3) leaves them to the next.
 const DEPARTED_OWED: &[u8] = b"identity_keys/departed-owed/";
 type Owed = Vec<(String, Vec<(Vec<u8>, Option<Vec<u8>>)>)>;
-fn departed_owed<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Owed {
+pub(crate) fn departed_owed<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Owed {
     h.get_secret(&[DEPARTED_OWED, &member[..], &space[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
 fn set_departed_owed<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], owed: &Owed) {
@@ -908,6 +910,65 @@ fn departed_takeover<H: Host>(h: &mut H, r: &Round, tail: &[u8], pic: &crate::pi
         _ => (keys, w, least),
     };
     h.set_secret(&sk, &bincode::serialize(&now).expect("a wait encodes"));
+}
+
+/// A DEVICE DROPPED FROM THIS NODE's ACCOUNT IS RECORDED DEPARTED IN EACH SPACE IT WROTE (owner 10-16; G2c 4a —
+/// moderation.js `retire`, a page's 6-hourly job and `membership.remove`'s, before): its feeds as they stand
+/// (`Reading::retired_heads` — its catalog and every feed it lists, read by this round), so what it wrote stays its
+/// account's, up to there, never after (a stolen device writes nothing that counts). The row is the page's one shape
+/// (`<device hex>` → `{ did, heads, at }`, `departed_rows`'), owed to `departed` and `pub-departed` and written after the
+/// round's key operations (`Round::then`) — once: a device a departed row caps is read as such, never as retiring.
+/// A device with no feed: nothing to cap (the page's too).
+fn retire_dropped<H: Host>(h: &mut H, r: &Round, m: &Mandate) {
+    retire_dropped_in(h, &r.reading, &r.member, &r.space, &m.name);
+}
+pub(crate) fn retire_dropped_in<H: Host>(h: &mut H, reading: &crate::table::Reading, member: &[u8; 32], space: &[u8; 32], name: &str) {
+    #[cfg(test)]
+    if NO_RETIRE.with(|f| f.get()) {
+        return;
+    }
+    let Some(did) = reading.retire_of.clone() else { return };
+    let Some(heads) = reading.retired_heads() else { return };
+    let at = identity::upkeep_now_ms(h);
+    let tables = ["departed", "pub-departed"];
+    let have: Vec<std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>> = tables.iter().map(|t| reading.rows(t)).collect();
+    let mut owed = departed_owed(h, member, space);
+    let mut n = 0;
+    for (node, hd) in heads {
+        if hd.is_empty() {
+            continue;
+        }
+        let key = hex(&node).into_bytes();
+        let row = serde_json::json!({ "did": did, "heads": hd, "at": at }).to_string().into_bytes();
+        let mut any = false;
+        for (t, rows) in tables.iter().zip(&have) {
+            if rows.contains_key(&key) {
+                continue;
+            }
+            match owed.iter_mut().find(|(x, _)| x == t) {
+                Some((_, have)) if have.iter().any(|(k, _)| *k == key) => {}
+                Some((_, have)) => {
+                    have.push((key.clone(), Some(row.clone())));
+                    any = true;
+                }
+                None => {
+                    owed.push((t.to_string(), vec![(key.clone(), Some(row.clone()))]));
+                    any = true;
+                }
+            }
+        }
+        n += usize::from(any);
+    }
+    if n > 0 {
+        set_departed_owed(h, member, space, &owed);
+        followed(h, member, space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{name}: {n} device(s) dropped from this account recorded as departed"));
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (G2c 4a): no departed record of a dropped device written by its node — moderation.js `retire`
+    /// its only writer, as before.
+    pub(crate) static NO_RETIRE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// THE DEPARTED ROWS (moderation.js `departed`, the page's one shape — `table`'s reader caps by it): for each device of

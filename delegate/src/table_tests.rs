@@ -2169,3 +2169,110 @@ fn upkeep_writes_its_own_feed_of_the_accounts_files() {
     assert_eq!(got.get("k/x").map(String::as_str), Some("mine over theirs"), "{got:?}");
     assert_eq!(got.get("salt/0").map(String::as_str), Some("00"));
 }
+
+/// A DEVICE DROPPED FROM THIS NODE's ACCOUNT IS RECORDED DEPARTED BY ITS NODE (G2c 4a — moderation.js `retire`, the page's
+/// 6-hourly job and `membership.remove`'s, before): an account with devices A and B, B removed (the key log rotated, A
+/// credentialed again — B in the devices contract, a credential of the old key: `account::devices_ever`). B wrote the
+/// space's `acts` (2 rows) and `files` (1). A's node reading the space for its own account (`retire_of`) reads B's
+/// catalog and every feed it lists — counted for no row (B's acts are no writer's) — and its keys round owes `departed`
+/// and `pub-departed` the page's row `<B hex>` → `{ did, heads: { acts: 2, files: 1 }, at }`. Once a departed row names
+/// B, B is read as departed, never retiring again. CONTROLS: `NO_RETIRE_READ` — B's catalog never asked, nothing
+/// owed; `NO_RETIRE` — read, nothing owed (moderation.js `retire` the only recorder, as before).
+#[test]
+fn g2c4a_a_device_dropped_from_this_account_is_recorded_departed_by_its_node() {
+    use craftworks_identity::Host;
+    fn with<T>(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>, f: impl FnOnce() -> T) -> T {
+        flag.with(|x| x.set(true));
+        let out = f();
+        flag.with(|x| x.set(false));
+        out
+    }
+    let words = [0x23u8; 16];
+    let log0 = craftworks_idlog_contract::Log { events: vec![craftworks_account::inception(&words).unwrap()] };
+    let did = log0.events[0].id();
+    let me = craftworks_account::did(&did);
+    let owner = craftworks_account::owner_seed(&words).unwrap();
+    let (a, b) = (writer(0x41), writer(0x42));
+    let creds0 = vec![identity::credential(&did, &pubkey(&a), &[1], &owner), identity::credential(&did, &pubkey(&b), &[2], &owner)];
+    let rotated = craftworks_account::rotate(&log0, &words).unwrap();
+    let again = craftworks_account::reissue(&did, &rotated, &words, &creds0[..1]).unwrap();
+    let s0 = [0x10; 32];
+    let epochs = [(0, s0)];
+    let (acts, files, departed) = (table::table_name(&SPACE, "acts"), table::table_name(&SPACE, "files"), table::table_name(&SPACE, "departed"));
+    let world = |b_departed: bool| {
+        let mut net = Net::default();
+        net.0.insert(upkeep::id_of(&contract_keys::code_hash(IDLOG), &did), rotated.encode());
+        let dev = upkeep::id_of(&contract_keys::code_hash(DEVICES), &craftworks_devices_contract::params(&did, &contract_keys::code_hash(IDLOG)));
+        net.0.insert(dev, craftworks_devices_contract::encode(&creds0.iter().chain(&again).cloned().collect::<Vec<_>>()));
+        let data_key = SigningKey::from_bytes(&craftworks_account::data_seed(&words).unwrap());
+        let mut card = data::Open::new(TAIL, &data_key.verifying_key().to_bytes(), "card");
+        card.public = true;
+        let (seq, hh) = card.prepare(vec![tail::Op::Set { key: b"devices".to_vec(), value: b"1".to_vec() }]).unwrap();
+        let pp = craftec_register_contract::wire::Params::parse(&card.params).unwrap();
+        card.commit(data_key.sign(&pp.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+        net.0.insert(card.id_bytes(), card.state());
+        // A: its acts (and, once B is recorded, the departed row naming B).
+        catalog(&mut net, &a, &epochs, if b_departed { &["acts", "departed"] } else { &["acts"] });
+        let mut fa = Feed::new(&a, &acts, &blinded("acts"), &epochs);
+        fa.put(&mut net, "a1", "A's act", None);
+        if b_departed {
+            let mut da = Feed::new(&a, &departed, &blinded("departed"), &epochs);
+            da.put(&mut net, &table::hex(&pubkey(&b)), &serde_json::json!({ "did": me, "heads": { acts.clone(): 2, files.clone(): 1 }, "at": 1 }).to_string(), None);
+        }
+        // B, dropped: two acts and a file row.
+        catalog(&mut net, &b, &epochs, &["acts", "files"]);
+        let mut fb = Feed::new(&b, &acts, &blinded("acts"), &epochs);
+        fb.put(&mut net, "b1", "B's act", None);
+        fb.put(&mut net, "b2", "B's act after it was dropped", None);
+        let mut ff = Feed::new(&b, &files, &blinded("files"), &epochs);
+        ff.put(&mut net, "k/b", "B's file", None);
+        writers_bag(&mut net, &s0, &[pubkey(&a), pubkey(&b)]);
+        net
+    };
+    let b_catalog = data::Open::new(TAIL, &pubkey(&b), &table::table_name(&SPACE, "tables")).id_bytes();
+    let read = |net: &Net, no_read: bool| {
+        let (mut r, first) = Reading::of_members(&codes(), SPACE, epochs.into_iter().collect(), &[did], &["acts"]);
+        r.retire_of = Some(me.clone());
+        let asked = if no_read { with(&table::NO_RETIRE_READ, || run(&mut r, first, net)) } else { run(&mut r, first, net) };
+        (r, asked)
+    };
+    let owed = |r: &Reading, no_retire: bool| {
+        let mut h = crate::testhost::Map::default();
+        let member = [0x77; 32];
+        if no_retire {
+            with(&upkeep::keys_round::NO_RETIRE, || upkeep::keys_round::retire_dropped_in(&mut h, r, &member, &SPACE, "Makers"));
+        } else {
+            upkeep::keys_round::retire_dropped_in(&mut h, r, &member, &SPACE, "Makers");
+        }
+        let _ = h.get_secret(b"");
+        upkeep::keys_round::departed_owed(&h, &member, &SPACE)
+    };
+    let net = world(false);
+    let (r, asked) = read(&net, false);
+    assert!(r.done(), "the read finished: {:?}", r.feeds_unread);
+    assert_eq!(r.writer_dids().iter().map(|(n, _)| *n).collect::<Vec<_>>(), vec![pubkey(&a)], "B is no current writer");
+    assert!(asked.contains(&b_catalog), "B's catalog read for where it stands");
+    let rows: Vec<String> = r.rows("acts").keys().map(|k| String::from_utf8(k.clone()).unwrap()).collect();
+    assert_eq!(rows, vec!["a1".to_string()], "B's acts count for no row (a dropped device writes nothing that counts)");
+    let heads = r.retired_heads().expect("every feed of B read");
+    let want: BTreeMap<String, u64> = [(acts.clone(), 2), (files.clone(), 1)].into_iter().collect();
+    assert_eq!(heads, vec![(pubkey(&b), want.clone())], "where B stands: every feed it lists");
+    let o = owed(&r, false);
+    for t in ["departed", "pub-departed"] {
+        let rows = &o.iter().find(|(x, _)| x == t).unwrap_or_else(|| panic!("{t} owed: {o:?}")).1;
+        assert_eq!(rows.len(), 1, "{t}: one row");
+        assert_eq!(rows[0].0, table::hex(&pubkey(&b)).into_bytes(), "{t}: keyed by B");
+        let v: serde_json::Value = serde_json::from_slice(rows[0].1.as_ref().unwrap()).unwrap();
+        assert_eq!((v["did"].as_str(), v["heads"][&acts].as_u64(), v["heads"][&files].as_u64()), (Some(me.as_str()), Some(2), Some(1)), "{t}: the page's shape");
+    }
+    // ONCE: a departed row naming B — B read as departed (capped), not retiring; nothing owed again.
+    let (r2, _) = read(&world(true), false);
+    assert_eq!(r2.retired_heads(), Some(Vec::new()), "B capped: not read as retiring again");
+    assert!(owed(&r2, false).is_empty(), "nothing owed once recorded");
+    let rows: Vec<String> = r2.rows("acts").keys().map(|k| String::from_utf8(k.clone()).unwrap()).collect();
+    assert_eq!(rows, vec!["a1".to_string(), "b1".to_string(), "b2".to_string()], "B's rows count up to its cap once recorded");
+    // CONTROLS.
+    let (r3, asked) = read(&net, true);
+    assert!(!asked.contains(&b_catalog) && owed(&r3, false).is_empty(), "control (`NO_RETIRE_READ`): B never read, nothing owed");
+    assert!(owed(&r, true).is_empty(), "control (`NO_RETIRE`): nothing owed — only a page recorded it");
+}
