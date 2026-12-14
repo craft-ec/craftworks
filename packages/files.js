@@ -40,8 +40,19 @@ export async function start(ctx) {
   const table = async sp => {
     const t = shared(sp) ? await storage.table(space.tableOf(sp, "files"), sp) : await storage.table("files");
     await t.settled;
+    if (!shared(sp)) ownKnown(t);
     return t;
   };
+  // THE ACCOUNT's OWN FILES HELD (a salt there) SAID TO THIS DEVICE's NODE, once a page: it reads them from then on and
+  // TAKES the rows another device's node re-keyed — that node serves its new pieces only once another node fetched them
+  // (FOUNDATION §3). (Live k87-rot 12-14: fz, logged in by the words after fy's re-key, never read the own files; the
+  // node does not look on its own for an account's own tables nothing lists — the cost gate's R7.)
+  let ownSaid = false;
+  function ownKnown(t) {
+    if (ownSaid || !t.rows().some(r => r.key === "salt" && r.value)) return;
+    ownSaid = true;
+    ctx.background("files: the own files said to the node", (async () => (await ctx.require("auth")).identity.decide(undefined, { salt: true }))());
+  }
   // A SPACE's dedup SALT: a secret in its table `files` — `{ s, n, removals }` (n counts the salts it has had; removals:
   // the removals it was made after). A SHARED space's — its first (n 0) and each after a removal — is its NODE's alone
   // (G2c 4a: the first made from the tree's first key change, `rules::rekey::first_salt`, asked here by an upload —

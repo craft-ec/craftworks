@@ -300,5 +300,29 @@ check("fz (words, after the removal) is the same account", (await Z.ev(async () 
 check("fz reads the account's rows from before and after", (await pinOf(Z, "k85a", CROSS_DEVICE_MS)) === "from fx" && (await pinOf(Z, "k87-after", CROSS_DEVICE_MS)) === "from fy, after fx was removed", null);
 check("fz does not read what the removed fx wrote after", (await pinOf(Z, "k87-gone", 30000)) === null, null);
 check("fz reads the space's rows from before and after", (await spaceSees(Z, "rot-before", CROSS_DEVICE_MS)) && (await spaceSees(Z, "rot-after", CROSS_DEVICE_MS)), null);
+// A LATER DEVICE TAKES THE OWN FILES (G2c 4a): fz's node, on its first account mark, reads the account's own files once
+// and TAKES the rows fy's node re-keyed — fy's node serves its new pieces only once another node fetched them (FOUNDATION
+// §3). Then fy's page reads its own file whole, and so does fz's.
+const ownWhole = (P, ms) => P.ev(async ([id, n, ms]) => {
+  const files = await app.require("files");
+  let last = null;
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise(r => setTimeout(r, 10000))) {
+    const row = await files.rowOf(null, id);
+    if (!(row?.n >= 1)) { last = { row: row && { n: row.n } }; continue; }
+    try {
+      const got = await files.get(await files.current({ id, key: row.key, root: row.root, in: null, size: n }));
+      return { n: row.n, whole: got?.size === n || got?.byteLength === n || got?.length === n };
+    } catch (e) {
+      last = { n: row.n, readErr: String(e?.message ?? e).slice(0, 200) };
+    }
+  }
+  return last;
+}, [ownFile?.id, OWN_BYTES, ms]).catch(e => ({ ERR: e.message }));
+const fzOwn = await ownWhole(Z, CROSS_DEVICE_MS);
+say("fz reads fy's own file:", JSON.stringify(fzOwn));
+check("fz reads the own file re-keyed on fy, whole", fzOwn?.whole === true, fzOwn);
+const fyOwn = await ownWhole(F, CROSS_DEVICE_MS);
+say("fy reads its own file once fz joined:", JSON.stringify(fyOwn));
+check("fy reads its own file whole once another device of the account joined", fyOwn?.whole === true, fyOwn);
 say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");
 await b.close();

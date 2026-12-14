@@ -18,10 +18,9 @@ globalThis.addEventListener ??= () => {};
 globalThis.dispatchEvent ??= () => true;
 
 // `node`: what the node does when asked — `(rows, fire)` it may write the salt row into the table's rows and tell it.
-async function filesWith(state, { shared = true, node = () => {} } = {}) {
+async function filesWith(state, { shared = true, node = () => {}, rows = [] } = {}) {
   const puts = [];
   const asked = [];
-  const rows = [];
   const changed = [];
   const t = { rows: () => rows, settled: Promise.resolve(), decided: async () => state, put: async (k, v) => puts.push([k, v]), onChange: f => changed.push(f) };
   const glue = { file_constants: () => JSON.stringify({ inlineMax: 1, gen: 1, extra: 1 }), file_salt_parse: v => v };
@@ -87,4 +86,19 @@ test("an upload to a space is recorded in the person's own files, once, and thei
   assert.equal(k, "u/r1");
   assert.equal(JSON.parse(v).in, sp.id, "the space it went to");
   assert.deepEqual(f.asked, [{ salt: true, own: true }], "the own salt asked of the node");
+});
+
+// G2c 4a: THE ACCOUNT's OWN FILES HELD ARE SAID TO THIS DEVICE's NODE — a page reading its own files with a salt there
+// asks the node (no space) once: from then on it reads them and TAKES what another device's node re-keyed (live k87-rot
+// 12-14: fz, logged in by the words after fy's re-key, never read them). CONTROL (`FILES_JS` at 2f20f56): never said.
+test("own files read with a salt there are said to the node, once a page", async () => {
+  const f = await filesWith({ s: "present" }, { shared: false, rows: [{ key: "salt", value: SALT }] });
+  await f.files.rowOf(null, "x1");
+  await f.files.rowOf(null, "x2");
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(f.asked, [{ salt: true, own: true }], "the node told once");
+  const none = await filesWith({ s: "absent" }, { shared: false });
+  await none.files.rowOf(null, "x1");
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(none.asked, [], "no own files: nothing said");
 });
