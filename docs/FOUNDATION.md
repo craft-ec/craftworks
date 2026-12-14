@@ -769,12 +769,14 @@ correlated request/response (an answer moves only the step that asked for it).
   has_local_interest=true" (1 ms); the re-key's delegate PUT — "Contract initial state installed", then every client GET
   "retry loop exhausted — returning NotFound" for 5 min. So such a write is ALSO listed for the node's pages
   (`door::page_carry` → `identity_upkeep/carry`; the delegate's PUT still made): a page asks (`Request::Carried`, upkeep's
-  job every 30 s), PUTs each as given — its bytes, its kind's code, PURE IO (`identity.carryForNode`, `core.frames_carry`;
+  job every 30 s), PUTs each as given — its bytes, its kind's code (a piece, a sealed or public block, a feed's tail, a
+  writers bag: the page's own `*-wasm` packages, the files the delegate builds in — only the kind is listed), PURE IO (`identity.carryForNode`, `core.frames_carry`;
   the group check fails a carry that computes) — through the one put an upload's pieces take, and says done what its
   node acknowledged; what must not come first WAITS on it (`door::after_page_carried`: the burn of the old pieces, the
   file's only copy its pages read until then) and is let out by the page's request (`door::page_carried`). A shared
   space keeps the path above. Gates: `g2c4a_a_sole_devices_re_keyed_pieces_are_carried_by_its_page_and_burns_wait`
   (control `NO_PAGE_CARRY`: nothing listed, the new file never on the page's view, the old burned at once),
+  `g2c4a_a_sole_devices_new_feed_is_carried_by_its_page` (a sole device's new own `files` feed — a TAIL — listed and carried),
   `a_spaces_rekey_is_carried_by_its_page_only_with_no_other_holder` (a tree of two: nothing listed, burned at once).
   THE COST GATE (`delegate/src/cost_gate_tests.rs`, in `cargo test`): the whole delegate — `node::*`, the functions
   freenet's messages call — on a node of 10 and of 20 accounts (3 BeeKEM spaces each), lived in: idle wake-ups write

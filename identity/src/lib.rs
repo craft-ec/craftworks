@@ -845,6 +845,11 @@ pub const UPKEEP_CARRIED: &[u8] = b"identity_upkeep/carried";
 pub const CARRY_PIECE: u8 = 0;
 pub const CARRY_SEALED: u8 = 1;
 pub const CARRY_BLOCK: u8 = 2;
+/// A feed's tail (the site's `tail-wasm`) and a writers bag (`bag-wasm`): the same `contracts/*.wasm` the delegate builds
+/// in (`delegate::codes`) — a page and its delegate are one release, so the page holds their code and only the kind is
+/// listed.
+pub const CARRY_TAIL: u8 = 3;
+pub const CARRY_BAG: u8 = 4;
 /// A `Carry` answer's bytes at most (states summed; one at least): the page asks again until none.
 pub const CARRY_ANSWER_MAX: usize = 1 << 20;
 /// One write a page carries: its contract `id`, `kind` (`CARRY_*`), parameters and state.

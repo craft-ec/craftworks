@@ -1791,6 +1791,78 @@ fn g2c4a_a_sole_devices_re_keyed_pieces_are_carried_by_its_page_and_burns_wait()
     assert!(!old_kept, "control: the old pieces burned at once — the file unreadable by its own pages");
 }
 
+/// A SOLE DEVICE's NEW FEED IS CARRIED BY ITS PAGE (interim carry, G2c 4a — 2a8e6d5 carried pieces, sealed and blocks
+/// only: a TAIL or BAG PUT was skipped "the page lacks its code", so a sole holder's first own-files write — the feed
+/// itself, a delegate PUT freenet 0.2.146 does not host — was never on its own page's view). The account's tree places
+/// this device alone; the page asks its first own salt; the node makes this device's own `files` feed (a TAIL PUT) and
+/// LISTS it (`CARRY_TAIL`, its parameters and state as put); the page PUTs it under its own `tail-wasm` (the code the
+/// delegate builds in — one release) and says it done: the salt then read on the page's view. CONTROL (`NO_PAGE_CARRY`):
+/// nothing listed — the feed never on the page's view.
+#[test]
+fn g2c4a_a_sole_devices_new_feed_is_carried_by_its_page() {
+    let go = |off: bool| {
+        let mut w = world(false);
+        run(&mut w);
+        run(&mut w);
+        own_catalog(&mut w);
+        assert_eq!(identity::upkeep_tree_members(&w.h, &w.member, None).len(), 1, "the account's tree places this device alone");
+        // THE PAGE's VIEW: what the node UPDATES of a contract its page made is served (hosted by the page's PUT); what the
+        // node PUTs new is not — the network after the round, less every contract that was not there before it.
+        let had: std::collections::BTreeSet<[u8; 32]> = w.net.st.keys().copied().collect();
+        let ask = |w: &mut World| crate::upkeep::decide_now(&mut w.h, w.member, None, identity::DECIDE_SALT, 1_800_000_000_000);
+        if off {
+            with_switch(&crate::door::NO_PAGE_CARRY, || {
+                let io = ask(&mut w);
+                own_round(&mut w, io)
+            });
+        } else {
+            let io = ask(&mut w);
+            own_round(&mut w, io);
+        }
+        let said = identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>();
+        let on_node = own_files(&w).get("salt/0").cloned();
+        assert!(on_node.is_some(), "the node wrote its first own salt: {said:?}");
+        let view = |w: &World, net: &Net| {
+            let mut v = world(false);
+            v.net = net.clone();
+            v.h = w.h.clone();
+            own_files(&v).get("salt/0").cloned()
+        };
+        let mut page = w.net.clone();
+        page.st.retain(|k, _| had.contains(k));
+        let before = view(&w, &page);
+        let mut kinds = Vec::new();
+        let mut done: Vec<[u8; 32]> = Vec::new();
+        for _ in 0..64 {
+            let identity::Answer::Carry { puts } = identity::serve(&mut w.h, Request::Carried { done: std::mem::take(&mut done) }, [9; 32]) else { panic!("carry answered") };
+            if puts.is_empty() {
+                break;
+            }
+            for c in puts {
+                // (The page's PUT: the kind's code — its own package — over the node's parameters; the id the node named.)
+                let code: &[u8] = match c.kind {
+                    identity::CARRY_TAIL => TAIL,
+                    identity::CARRY_BAG => BAG,
+                    identity::CARRY_SEALED => SEALED,
+                    identity::CARRY_PIECE => PIECE,
+                    _ => BLOCK,
+                };
+                assert_eq!(id(code, &c.params), c.id, "the page's contract is the one the node put");
+                page.st.insert(c.id, c.state.clone());
+                kinds.push(c.kind);
+                done.push(c.id);
+            }
+        }
+        (before, kinds, view(&w, &page), on_node)
+    };
+    let (before, kinds, on_page, on_node) = go(false);
+    assert!(before.is_none(), "before the page carries, the new feed is not on its page's view (the model)");
+    assert!(kinds.contains(&identity::CARRY_TAIL), "the new feed listed for the page as a TAIL: {kinds:?}");
+    assert!(on_page.is_some() && on_page == on_node, "carried: the first salt read on the page's view ({on_page:?} vs {on_node:?})");
+    let (_, kinds, on_page, _) = go(true);
+    assert!(kinds.is_empty() && on_page.is_none(), "control (`NO_PAGE_CARRY`): nothing listed, the feed never on the page's view ({kinds:?})");
+}
+
 /// A READ OF THE OWN FILES WITHOUT ITS ROWS DECIDES NOTHING AND IS READ AGAIN (live k87-rot 12-14 on 7019c74): the
 /// removal's key change marked the own files while the account's directory listed none of its devices' catalogs — the
 /// read whole by every feed it asked, and EMPTY: no salt where one was seen. The round reads again at each wake-up until

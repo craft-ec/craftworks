@@ -357,6 +357,8 @@ export async function start(ctx) {
       core.set_piece_code(await ctx.require("piece-wasm"));
       core.set_sealed_code(await ctx.require("sealed-wasm"));
       core.set_block_code(await ctx.require("block-wasm"));
+      core.set_tail_code(await ctx.require("tail-wasm"));
+      core.set_bag_code(await ctx.require("bag-wasm"));
       let done = [];
       for (let n = 0; n < 64; n++) {
         const puts = (await call(() => core.frames_carried(JSON.stringify(done)), "the node's writes to carry"))?.carry ?? [];

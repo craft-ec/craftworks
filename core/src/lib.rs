@@ -170,6 +170,9 @@ pub struct Core {
     sealed_code: Vec<u8>,
     /// The `piece` contract's code: a file's pieces since burning (a burn hash in each).
     piece_code: Vec<u8>,
+    /// A feed's TAIL and a writers BAG code — set only to carry the node's writes (`frames_carry`).
+    tail_code: Vec<u8>,
+    bag_code: Vec<u8>,
     /// The last ASSET listed per tail (`tail_asset`): its groups, for coding a parity block again.
     assets: std::collections::HashMap<[u8; 32], Vec<data::AssetGroup>>,
     /// Tree blocks asked of the network: Block contract id -> EVERY tail that needs it (with the block's id) — one
@@ -206,6 +209,8 @@ impl Core {
             block_code: Vec::new(),
             sealed_code: Vec::new(),
             piece_code: Vec::new(),
+            tail_code: Vec::new(),
+            bag_code: Vec::new(),
             wanted: Default::default(),
             held: Default::default(),
             repairs: Default::default(),
@@ -408,16 +413,25 @@ impl Core {
             craftworks_identity::CARRY_PIECE => &self.piece_code,
             craftworks_identity::CARRY_SEALED => &self.sealed_code,
             craftworks_identity::CARRY_BLOCK => &self.block_code,
+            craftworks_identity::CARRY_TAIL => &self.tail_code,
+            craftworks_identity::CARRY_BAG => &self.bag_code,
             k => return Err(format!("no carried kind {k}")),
         };
         if code.is_empty() {
             return Err(format!("the code of carried kind {kind} is not set"));
         }
-        let params: &[u8; 32] = params.try_into().map_err(|_| "a carried write's parameters are 32 bytes".to_string())?;
-        let c = wire::block::block_contract(code, params);
+        // (A piece, sealed or block is named by 32 bytes; a tail's or bag's parameters are its own — as the node put them.)
+        let (name, c, st) = wire::puts::contract(code, params, state);
         let s = self.stream();
-        let name = c.key().id().encode();
-        Ok((name, wire::frame_put(c, freenet_stdlib::prelude::WrappedState::new(state.to_vec()), s)?))
+        Ok((name, wire::frame_put(c, st, s)?))
+    }
+
+    /// The codes a carried feed or bag is PUT under (`frames_carry`): the page's `tail-wasm` and `bag-wasm`.
+    pub fn set_tail_code(&mut self, code: &[u8]) {
+        self.tail_code = code.to_vec();
+    }
+    pub fn set_bag_code(&mut self, code: &[u8]) {
+        self.bag_code = code.to_vec();
     }
 
     /// A FILE PIECE to put, as `(id hex, frames)`: the `piece` contract at its address, its state
@@ -2662,6 +2676,12 @@ mod js {
         }
         pub fn set_piece_code(&mut self, code: &[u8]) {
             self.0.set_piece_code(code);
+        }
+        pub fn set_tail_code(&mut self, code: &[u8]) {
+            self.0.set_tail_code(code);
+        }
+        pub fn set_bag_code(&mut self, code: &[u8]) {
+            self.0.set_bag_code(code);
         }
 
         /// A tree block's group: the Block contract ids (hex) to GET with it (the race).

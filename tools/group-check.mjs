@@ -126,7 +126,7 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
     const at = src.search(/\n  const carryForNode = /);
     const end = at < 0 ? -1 : src.indexOf("(carrying = null)));", at + 1);
     if (at < 0 || end < 0) bad.push(`packages/identity.js: the page's carry \`carryForNode\` not found — the carry's pure IO is checked there`);
-    else for (const m of src.slice(at, end).matchAll(/\bcore\.(?!frames_carr(?:y|ied)\b|set_(?:piece|sealed|block)_code\b)\w+|\bglue\.\w+|\bfile_\w+|\bsalt\b|\brekey\w*|\brecode\w*/gi)) bad.push(`packages/identity.js:${lineOf(src, at + m.index)}: the page's carry computes (\`${m[0]}\`): it PUTs the node's bytes as given and says them done (interim carry, FOUNDATION §3)`);
+    else for (const m of src.slice(at, end).matchAll(/\bcore\.(?!frames_carr(?:y|ied)\b|set_(?:piece|sealed|block|tail|bag)_code\b)\w+|\bglue\.\w+|\bfile_\w+|\bsalt\b|\brekey\w*|\brecode\w*/gi)) bad.push(`packages/identity.js:${lineOf(src, at + m.index)}: the page's carry computes (\`${m[0]}\`): it PUTs the node's bytes as given and says them done (interim carry, FOUNDATION §3)`);
   }
   // …and whose keys are current is the NODE's word (`Decided.accounts`): the space's handle reads no card to judge it.
   if (f === "members.js") {

@@ -1391,13 +1391,15 @@ thread_local! {
     /// THE NEGATIVE CONTROL (15135a2's door): no write carried — a sole holder's PUT the delegate's alone.
     pub(crate) static NO_PAGE_CARRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-/// The page-carried kind of a PUT's code (`identity::CARRY_*`): a content-addressed contract the page has the code of.
+/// The page-carried kind of a PUT's code (`identity::CARRY_*`): every code the node PUTs is one the page's packages hold
+/// (`tail-wasm`, `bag-wasm`, `sealed-wasm`, `piece-wasm`, `block-wasm` — the files the delegate builds in).
 pub fn carry_kind(code: crate::upkeep::Code) -> Option<u8> {
     match code {
         crate::upkeep::Code::Piece => Some(identity::CARRY_PIECE),
         crate::upkeep::Code::Sealed => Some(identity::CARRY_SEALED),
         crate::upkeep::Code::Block => Some(identity::CARRY_BLOCK),
-        crate::upkeep::Code::Bag | crate::upkeep::Code::Tail => None,
+        crate::upkeep::Code::Tail => Some(identity::CARRY_TAIL),
+        crate::upkeep::Code::Bag => Some(identity::CARRY_BAG),
     }
 }
 /// THESE PUTS HAVE NO OTHER HOLDER (`(id, the PUT)`, said by their round): each listed for this node's pages to carry —
