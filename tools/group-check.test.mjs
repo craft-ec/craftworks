@@ -230,3 +230,9 @@ test("a mutant re-keying a file from the page again fails the build", () => {
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /file-keys\.js:\d+: a file re-keyed by a page \(`files\.recode`/);
 });
+
+test("a mutant whose page carry makes a piece itself (a byte computed on the page) fails the build", () => {
+  const r = run(d => edit(d, "identity.js", s => s.replace("const [id, frames] = core.frames_carry(c.kind, c.params, c.state);", "const [, id, frames] = core.file_mint(c.params, 1, 0, c.state, 0, c.params);")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /identity\.js:\d+: the page's carry computes \(`core\.file_mint`\)/);
+});

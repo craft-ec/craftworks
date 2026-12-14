@@ -280,6 +280,11 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
     }
     let mut out = pump(c, io);
     out.extend(page_said(c));
+    // (WHAT THE PAGE CARRIED for the node — `Request::Carried`, interim: what waited on it let out, `door::page_carried`.)
+    let released = crate::door::page_carried(c);
+    if !released.is_empty() {
+        out.extend(pump(c, released));
+    }
     // THE PAGE ASKED THE NODE TO DECIDE (`Request::Decide`, G2c): that space's round — or the account's — run NOW, in
     // this request, through the one door (a page open: what it reads is the page's to answer, `wanted`).
     let mut decided = None;

@@ -338,6 +338,9 @@ export async function start(ctx) {
   // (`door::page_open`: judged by the page's requests).
   // (Its one home is the identity's — `readsForNode`, a `Decide`'s too, G2c 3a: each read once, said once answered.)
   life.job("upkeep: first reads", { every: 30000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: first reads", auth.identity.readsForNode()) });
+  // THE NODE's WRITES THIS PAGE CARRIES (interim — `identity.carryForNode`: a sole holder's writes freenet 0.2.146 does
+  // not host when its delegate puts them), asked as the first reads are.
+  life.job("upkeep: carry", { every: 30000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: carry", auth.identity.carryForNode()) });
   // A SPACE THE NODE IS NOT HANDED (its `Decide` said so — a space made a moment ago, its first write asking): the
   // mandate handed at once, never at the next tick (the write waits on the node's mark for it, G2c 3a).
   addEventListener("craftworks:mandate", () => ctx.background("upkeep: mandate", space.account.strict().then(me => me && mandate(me))));

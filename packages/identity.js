@@ -344,6 +344,33 @@ export async function start(ctx) {
       ctx.background("identity: a held read followed for the node", node.read(node.bytes(id), "a read the node holds, followed for it"));
     }
   };
+  // THE PAGE CARRIES ITS NODE's WRITES (interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE"; gone
+  // once freenet hosts a delegate's PUT): freenet 0.2.146 serves this node's pages what a CLIENT put here, not what its
+  // DELEGATE put, so a write the node made with no other holder (the account's one device re-keying its own files) is
+  // also listed for this page. PURE IO, no decision: each PUT as the node gave it (`core.frames_carry` — its bytes, the
+  // page's contract code; no byte made here) through the one put (`ask`, as an upload's pieces), then SAID done once its
+  // node acknowledged it (`Carried` — what waited on it, a burn, goes then); asked again until it lists none. One at a
+  // time.
+  let carrying = null;
+  const carryForNode = () =>
+    (carrying ??= (async () => {
+      core.set_piece_code(await ctx.require("piece-wasm"));
+      core.set_sealed_code(await ctx.require("sealed-wasm"));
+      core.set_block_code(await ctx.require("block-wasm"));
+      let done = [];
+      for (let n = 0; n < 64; n++) {
+        const puts = (await call(() => core.frames_carried(JSON.stringify(done)), "the node's writes to carry"))?.carry ?? [];
+        if (!puts.length) return;
+        const put = await Promise.all(puts.map(async c => {
+          const [id, frames] = core.frames_carry(c.kind, c.params, c.state);
+          const x = await ctx.optional("identity: a write carried for the node", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", "a write carried for the node", 60000), () => null);
+          return x?.kind === "put" ? c.id : null;
+        }));
+        done = put.filter(Boolean);
+        ctx.log("identity", { what: `carried ${done.length} of ${puts.length} write(s) for the node${done.length < puts.length ? " — the rest at the next ask" : ""}` });
+        if (!done.length) return;
+      }
+    })().finally(() => (carrying = null)));
   const sayRead = async said => readForNode((await call(() => core.frames_first_reads(JSON.stringify(said)), "the node's first reads"))?.firstReads ?? []);
   // THE NODE DECIDES, IN THIS REQUEST (`Decide`): asked, the reads it names answered at once and asked again while it
   // names any (each `Decide` runs the round on: its door holds what the page said) — `DECIDE_ROUNDS` at most.
@@ -523,6 +550,8 @@ export async function start(ctx) {
     // THE PAGE READS FIRST (FOUNDATION §2): what the delegate waits on this page for, each read once and said
     // (`readForNode`, below). Resolves once each is said (or its wait ran out).
     readsForNode: () => sayRead([]),
+    // The node's writes this page carries (interim — `carryForNode`).
+    carryForNode,
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
     inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),

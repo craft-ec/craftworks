@@ -86,6 +86,7 @@ async function ticks({ said, marks = [], early = false, owner = false, abouts = 
         callCounts: () => ({}),
         upkeepWatch: async () => ({}),
         readsForNode: nop,
+        carryForNode: nop,
         keysMoved: () => {},
       },
     },

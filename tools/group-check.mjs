@@ -119,6 +119,15 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
   // it here before, deleted); a removal's, `rekey_round`. No page writes a salt row.
   for (const m of src.matchAll(/\.put\(\s*["'`]salt\b/g)) bad.push(`packages/${f}:${lineOf(src, m.index)}: a salt written by a page (G2c 4a: every first salt is its node's — a space's \`keys_round::first_salt\`, the account's own files' \`rekey_round::plan_own\`, asked by \`identity.decide(…, { salt: true })\`; a removal's, \`rekey_round\`)`);
   if (f === "files.js") for (const m of src.matchAll(/\bownSalt\b/g)) bad.push(`packages/files.js:${lineOf(src, m.index)}: \`ownSalt\` — the account's own first salt drawn by a page (G2c 4a: its node's, \`rekey_round::plan_own\`)`);
+  // THE PAGE's CARRY IS PURE IO (interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE"): it PUTs the
+  // node's bytes as given (`core.frames_carry`) and says them done (`core.frames_carried`) — no byte made, no key, no
+  // salt, no re-key on the page.
+  if (f === "identity.js") {
+    const at = src.search(/\n  const carryForNode = /);
+    const end = at < 0 ? -1 : src.indexOf("(carrying = null)));", at + 1);
+    if (at < 0 || end < 0) bad.push(`packages/identity.js: the page's carry \`carryForNode\` not found — the carry's pure IO is checked there`);
+    else for (const m of src.slice(at, end).matchAll(/\bcore\.(?!frames_carr(?:y|ied)\b|set_(?:piece|sealed|block)_code\b)\w+|\bglue\.\w+|\bfile_\w+|\bsalt\b|\brekey\w*|\brecode\w*/gi)) bad.push(`packages/identity.js:${lineOf(src, at + m.index)}: the page's carry computes (\`${m[0]}\`): it PUTs the node's bytes as given and says them done (interim carry, FOUNDATION §3)`);
+  }
   // …and whose keys are current is the NODE's word (`Decided.accounts`): the space's handle reads no card to judge it.
   if (f === "members.js") {
     const at = src.search(/\n {6}holds: async did => \{/);

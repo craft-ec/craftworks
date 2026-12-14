@@ -1682,23 +1682,7 @@ fn g2c4a_an_own_file_is_re_keyed_by_the_node_under_the_salt_after_a_removal() {
         let k: serde_json::Value = serde_json::from_str(&rows["k/f1"]).unwrap();
         let s0 = identity::unhex32(&rows["salt/0"]).expect("the first salt");
         assert_eq!((k["n"].as_i64(), k["key"].as_str()), (Some(0), Some(hex(&craftworks_files::content_key(&h, Some(&s0))).as_str())), "copied under the first salt: {:?}", identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>());
-        // B REMOVED (as `g2c4a_the_accounts_own_salt_rotates_when_a_device_is_removed`).
-        let a = w.a.id.0.to_bytes();
-        let new = [0x6F; 32];
-        let lid = id(IDLOG, &w.did);
-        let log = craftworks_idlog_contract::read(&w.did, &w.net.st[&lid]).unwrap();
-        let rotated = craftworks_account::rotate_data(&log, &[0x77; 16], &new).unwrap();
-        w.net.st.insert(lid, rotated.encode());
-        let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
-        let again = craftworks_account::reissue(&w.did, &rotated, &[0x77; 16], &[identity::credential(&w.did, &w.member, &a, &owner)]).unwrap();
-        let mut all = craftworks_devices_contract::decode(&w.net.st[&devices_id(&w)]).unwrap();
-        all.extend(again);
-        w.net.st.insert(devices_id(&w), craftworks_devices_contract::encode(&all));
-        put_card(&mut w.net, &w.did, &new, &[("devices", "1".into())]);
-        own_directory(&mut w, &new, true);
-        identity::serve(&mut w.h, Request::DataPending { data: new, seq: rotated.head().seq }, [9; 32]);
-        run(&mut w);
-        run(&mut w);
+        own_remove_b(&mut w);
         if off { with_switch(&crate::rekey_round::OWN_NO_ROTATE, || own_rest(&mut w)) } else { own_rest(&mut w) };
         let rows = own_files(&w);
         let k: serde_json::Value = serde_json::from_str(&rows["k/f1"]).unwrap();
@@ -1714,6 +1698,97 @@ fn g2c4a_an_own_file_is_re_keyed_by_the_node_under_the_salt_after_a_removal() {
     assert_ne!(k["key"].as_str(), Some(hex(&craftworks_files::content_key(&h, Some(&s0))).as_str()), "not under salt 0 (the removed device's)");
     let (_, _, k, h, _, s0, _) = go(true);
     assert_eq!((k["n"].as_i64(), k["key"].as_str()), (Some(0), Some(hex(&craftworks_files::content_key(&h, Some(&s0))).as_str())), "control (`OWN_NO_ROTATE`): left under salt 0");
+}
+
+/// B REMOVED (as `g2c4a_the_accounts_own_salt_rotates_when_a_device_is_removed`): the data key rotated, the devices
+/// reissued for A alone, the account's round run on it.
+fn own_remove_b(w: &mut World) {
+    let a = w.a.id.0.to_bytes();
+    let new = [0x6F; 32];
+    let lid = id(IDLOG, &w.did);
+    let log = craftworks_idlog_contract::read(&w.did, &w.net.st[&lid]).unwrap();
+    let rotated = craftworks_account::rotate_data(&log, &[0x77; 16], &new).unwrap();
+    w.net.st.insert(lid, rotated.encode());
+    let owner = craftworks_account::owner_seed(&[0x77; 16]).unwrap();
+    let again = craftworks_account::reissue(&w.did, &rotated, &[0x77; 16], &[identity::credential(&w.did, &w.member, &a, &owner)]).unwrap();
+    let mut all = craftworks_devices_contract::decode(&w.net.st[&devices_id(w)]).unwrap();
+    all.extend(again);
+    w.net.st.insert(devices_id(w), craftworks_devices_contract::encode(&all));
+    put_card(&mut w.net, &w.did, &new, &[("devices", "1".into())]);
+    own_directory(w, &new, true);
+    identity::serve(&mut w.h, Request::DataPending { data: new, seq: rotated.head().seq }, [9; 32]);
+    run(w);
+    run(w);
+}
+
+/// A SOLE DEVICE's RE-KEYED OWN FILE IS CARRIED BY ITS PAGE, AND ITS BURN WAITS FOR IT (interim — FOUNDATION §3 "A SOLE
+/// HOLDER's WRITES ARE CARRIED BY ITS PAGE"; live k87-rot 12-14: fy, the account's one device after fx's removal,
+/// re-keyed its own file and its pages read the new root NotFound — freenet 0.2.146 hosts no delegate PUT). THE MODEL:
+/// what the node PUT is not served to its own page (`page`: the network as it was, plus what a page put). After the
+/// removal the node's re-key LISTS its new pieces for the page (`Carried` answered `Carry`: the node's bytes), the old
+/// pieces NOT burned while any is listed; the page PUTs them (as a client) and says so — the file whole on the page's
+/// view, and the old pieces burned only then. CONTROL (`NO_PAGE_CARRY`, 15135a2's door): nothing listed — the new file
+/// never on the page's view, and the old burned at once: the file unreadable by its own pages.
+#[test]
+fn g2c4a_a_sole_devices_re_keyed_pieces_are_carried_by_its_page_and_burns_wait() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        run(&mut w);
+        own_catalog(&mut w);
+        let content: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2654435761) >> 11) as u8).collect();
+        let h = *blake3::hash(&content).as_bytes();
+        let key0 = craftworks_files::content_key(&h, Some(&[0x77; 32]));
+        let root0 = own_store(&mut w.net, &key0, &content);
+        let v = serde_json::json!({ "key": hex(&key0), "root": hex(&root0), "b": hex(&[0u8; 32]), "h": hex(&h), "pub": false, "app": "drive", "n": -2, "at": 1 }).to_string();
+        own_row(&mut w, "k/f1", &v);
+        let io = crate::upkeep::decide_now(&mut w.h, w.member, None, identity::DECIDE_SALT, 1_800_000_000_000);
+        own_round(&mut w, io);
+        own_rest(&mut w);
+        let k: serde_json::Value = serde_json::from_str(&own_files(&w)["k/f1"]).unwrap();
+        let (old_key, old_root) = (identity::unhex32(k["key"].as_str().unwrap()).unwrap(), identity::unhex32(k["root"].as_str().unwrap()).unwrap());
+        // (Two devices placed — another holder: nothing carried before the removal.)
+        assert!(crate::door::page_carrying(&w.h).is_empty(), "nothing carried while another device holds");
+        own_remove_b(&mut w);
+        assert_eq!(identity::upkeep_tree_members(&w.h, &w.member, None).len(), 1, "the account's tree places this device alone");
+        // THE PAGE's VIEW: the network as it was — what the node PUTs from here on is not served to its page.
+        let mut page = w.net.clone();
+        if off { with_switch(&crate::door::NO_PAGE_CARRY, || own_rest(&mut w)) } else { own_rest(&mut w) };
+        let said = identity::upkeep_decided(&w.h, &w.member).into_iter().map(|d| d.why).collect::<Vec<_>>();
+        let k: serde_json::Value = serde_json::from_str(&own_files(&w)["k/f1"]).unwrap();
+        let (key1, root1) = (identity::unhex32(k["key"].as_str().unwrap()).unwrap(), identity::unhex32(k["root"].as_str().unwrap()).unwrap());
+        assert_ne!(key1, old_key, "re-keyed after the removal: {said:?}");
+        assert_eq!(own_read(&w.net, &key1, &root1).as_deref(), Some(content.as_slice()), "whole on the node");
+        let old_root_id = id(PIECE, &craftworks_files::hashed_address(&old_key, &old_root));
+        let old_live = |net: &Net| net.st.get(&old_root_id).and_then(|s| s.first().copied()) == Some(2);
+        let before_carry = (own_read(&page, &key1, &root1).is_some(), old_live(&w.net), crate::door::page_carry_held_for_tests(&w.h));
+        // THE PAGE CARRIES: asks, PUTs each as it is, says them done — asked again until none.
+        let mut carried = 0;
+        let mut done: Vec<[u8; 32]> = Vec::new();
+        for _ in 0..64 {
+            let identity::Answer::Carry { puts } = identity::serve(&mut w.h, Request::Carried { done: std::mem::take(&mut done) }, [9; 32]) else { panic!("carry answered") };
+            if puts.is_empty() {
+                break;
+            }
+            for c in puts {
+                page.st.insert(c.id, c.state.clone());
+                done.push(c.id);
+                carried += 1;
+            }
+        }
+        // (Its request answered: what waited let out — `node::page_asked`'s `door::page_carried`.)
+        let released = crate::door::page_carried(&mut w.h);
+        own_round(&mut w, released);
+        (before_carry, carried, own_read(&page, &key1, &root1) == Some(content.clone()), old_live(&w.net), said)
+    };
+    let ((on_page, old_kept, held), carried, whole, old_after, said) = go(false);
+    assert!(!on_page, "before the page carries, the new file is not on its page's view (the model)");
+    assert!(carried > 0, "the re-key's new pieces listed for the page: {said:?}");
+    assert!(old_kept && held >= 1, "the old pieces NOT burned while the new are listed ({held} held)");
+    assert!(whole, "carried: the file whole on the page's view");
+    assert!(!old_after, "the old pieces burned once the page said it carried them");
+    let ((on_page, old_kept, _), carried, whole, _, _) = go(true);
+    assert!(carried == 0 && !on_page && !whole, "control (`NO_PAGE_CARRY`): nothing listed, the new file never on the page's view");
+    assert!(!old_kept, "control: the old pieces burned at once — the file unreadable by its own pages");
 }
 
 /// A READ OF THE OWN FILES WITHOUT ITS ROWS DECIDES NOTHING AND IS READ AGAIN (live k87-rot 12-14 on 7019c74): the

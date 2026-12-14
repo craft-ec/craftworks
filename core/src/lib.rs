@@ -66,6 +66,9 @@ pub fn answer_json(a: &Answer) -> Value {
         Answer::EscrowsHeld { n } => json!({ "escrowsHeld": n }),
         // The account's channel as a rotation moves it, judged by the node (G2c 3d): its rows, or why not yet.
         Answer::ChannelCleaned { rows, why } => json!({ "channelCleaned": { "rows": rows, "why": why } }),
+        // THE NODE's WRITES THIS PAGE CARRIES (interim, `Carried`): each as the node put it — PUT here as it is
+        // (`frames_carry`), said done once the node acknowledged it.
+        Answer::Carry { puts } => json!({ "carry": puts.iter().map(|c| json!({ "id": hex(&c.id), "kind": c.kind, "params": hex(&c.params), "state": hex(&c.state) })).collect::<Vec<_>>() }),
         Answer::HandedNames { names, old } => json!({ "handedNames": { "names": names.map(|n| hex(&n)), "old": old.iter().map(|o| hex(o)).collect::<Vec<_>>() } }),
         Answer::Upkeep {
             wakeups,
@@ -396,6 +399,25 @@ impl Core {
     /// The state the node sent for `id`, TAKEN (a file's fragments: read once, never kept here).
     pub fn take_got(&mut self, id: &[u8; 32]) -> Option<Vec<u8>> {
         self.got.remove(id)
+    }
+
+    /// A WRITE ITS NODE ASKED THIS PAGE TO CARRY (`Answer::Carry`, interim): its bytes PUT as they are — no byte made
+    /// here — under the kind's code (the page's own). `(id, frames)`, the id as `frames_piece` names one.
+    pub fn frames_carry(&mut self, kind: u8, params: &[u8], state: &[u8]) -> Result<(String, Vec<Vec<u8>>), String> {
+        let code = match kind {
+            craftworks_identity::CARRY_PIECE => &self.piece_code,
+            craftworks_identity::CARRY_SEALED => &self.sealed_code,
+            craftworks_identity::CARRY_BLOCK => &self.block_code,
+            k => return Err(format!("no carried kind {k}")),
+        };
+        if code.is_empty() {
+            return Err(format!("the code of carried kind {kind} is not set"));
+        }
+        let params: &[u8; 32] = params.try_into().map_err(|_| "a carried write's parameters are 32 bytes".to_string())?;
+        let c = wire::block::block_contract(code, params);
+        let s = self.stream();
+        let name = c.key().id().encode();
+        Ok((name, wire::frame_put(c, freenet_stdlib::prelude::WrappedState::new(state.to_vec()), s)?))
     }
 
     /// A FILE PIECE to put, as `(id hex, frames)`: the `piece` contract at its address, its state
@@ -1443,6 +1465,19 @@ mod js {
             let v: Vec<(String, bool)> = serde_json::from_str(said).map_err(|e| err(e.to_string()))?;
             let said = v.iter().filter_map(|(s, t)| self.0.first_said(unhex(s)?.try_into().ok()?, *t)).collect();
             self.ask(Request::FirstReads { said })
+        }
+        /// THE NODE's WRITES THIS PAGE CARRIED (interim — `Request::Carried`): `done` (JSON `[id hex]`) the ones its node
+        /// acknowledged; answered with what it still asks carried (`carry`).
+        pub fn frames_carried(&mut self, done: &str) -> Result<js_sys::Array, JsValue> {
+            let v: Vec<String> = serde_json::from_str(done).map_err(|e| err(e.to_string()))?;
+            let done = v.iter().filter_map(|s| unhex(s)?.try_into().ok()).collect();
+            self.ask(Request::Carried { done })
+        }
+        /// One carried write (`frames_carry`): `[id, frames]`. `params`, `state`: hex, as the answer said them.
+        pub fn frames_carry(&mut self, kind: u8, params: &str, state: &str) -> Result<js_sys::Array, JsValue> {
+            let (p, st) = (unhex(params).ok_or_else(|| err("params hex".into()))?, unhex(state).ok_or_else(|| err("state hex".into()))?);
+            let (id, f) = self.0.frames_carry(kind, &p, &st).map_err(err)?;
+            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
         }
         /// A READ FOR THE DELEGATE (`id`, 32 bytes): the state the node answers for it kept as sent, for the page to
         /// hand over (`frames_first_reads`).

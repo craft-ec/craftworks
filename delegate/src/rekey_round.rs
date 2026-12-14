@@ -346,14 +346,51 @@ pub(crate) fn id_of_io(c: &Held, x: &Io) -> [u8; 32] {
     }
 }
 fn issue<H: Host>(h: &mut H, c: &Held, io: Vec<Io>) -> Vec<Io> {
+    note_issued(h, c, &io);
+    carry_sole(h, c, &io);
+    paced(h, io)
+}
+fn note_issued<H: Host>(h: &mut H, c: &Held, io: &[Io]) {
+    if io.is_empty() {
+        return;
+    }
     let mut all = issued(h);
-    for x in &io {
+    for x in io {
         all.push(id_of_io(c, x));
     }
     let over = all.len().saturating_sub(ISSUED_MAX);
     all.drain(..over);
     h.set_secret(ISSUED, &bincode::serialize(&all).expect("ids encode"));
-    paced(h, io)
+}
+
+/// NO OTHER HOLDER of what the round in hand writes (`door::page_carry`, interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE
+/// CARRIED BY ITS PAGE"): no other device of its group will read — and so host — its new pieces and blocks. The account's
+/// own files: its tree places this device alone; a space: its tree places this one leaf, and the account's tree no other
+/// device. A tree not known here (no round of it left its members) is NOT judged sole: today's path. (A shared space
+/// keeps today's path: its other devices' reads host what this node put.)
+fn sole<H: Host>(h: &H, r: &Round) -> bool {
+    let devices = identity::upkeep_tree_members(h, &r.member, None).len();
+    if own_account(h, &r.member) == Some(r.space) {
+        return devices == 1;
+    }
+    devices <= 1 && identity::upkeep_tree_members(h, &r.member, Some(r.space)).len() == 1
+}
+/// The round's NEW pieces and blocks, a sole holder's: listed for its pages to carry too (a burn is never carried — it
+/// waits on them, `door::after_page_carried`).
+fn carry_sole<H: Host>(h: &mut H, c: &Held, io: &[Io]) {
+    let puts: Vec<([u8; 32], &Io)> = io
+        .iter()
+        .filter(|x| match x {
+            Io::Put { code: crate::upkeep::Code::Piece, state, .. } => state.first() == Some(&2),
+            Io::Put { code, .. } => crate::door::carry_kind(*code).is_some(),
+            _ => false,
+        })
+        .map(|x| (id_of_io(c, x), x))
+        .collect();
+    if puts.is_empty() || !load(h).is_some_and(|r| sole(h, &r)) {
+        return;
+    }
+    crate::door::page_carry(h, &puts);
 }
 
 /// A FILE's PIECES ARE BACKGROUND, PACED (FOUNDATION §3 R7, `duty`): a batch of piece reads — under the old key, each
@@ -767,8 +804,19 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                                 let burns: Vec<Io> = old.iter().map(|a| Io::Put { code: crate::upkeep::Code::Piece, params: a.to_vec(), state: recode::burned(&x) }).collect();
                                 // (A burn waits for the budget high: nothing reads an old piece once its row moved.)
                                 crate::door::background(&burns, true);
-                                io.extend(burns);
-                                crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_BURNED, &format!("{}: {} old piece(s) burned", r.name, old.len()));
+                                // (A SOLE HOLDER's burn waits on its pages carrying the new pieces — `door::after_page_carried`:
+                                // until then the new are where no page of its own reads them, and the old the file's only
+                                // readable copy.)
+                                let n = burns.len();
+                                let out = if sole(h, &r) {
+                                    note_issued(h, &c, &burns);
+                                    crate::door::after_page_carried(h, burns)
+                                } else {
+                                    burns
+                                };
+                                let held = out.is_empty();
+                                io.extend(out);
+                                crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_BURNED, &if held { format!("{}: {n} old piece(s) burned once its page carries the new (no other holder)", r.name) } else { format!("{}: {n} old piece(s) burned", r.name) });
                             }
                         }
                     }

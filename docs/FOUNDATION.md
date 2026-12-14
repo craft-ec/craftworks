@@ -751,6 +751,31 @@ correlated request/response (an answer moves only the step that asked for it).
   3 runs whose C's node re-keyed): then the maker's pages read it through
   them. Gate: `a_file_another_node_re_keyed_is_read_back_here_once` (b13cd0e: "files-read: … 0 file(s) due", the root
   never asked; controls: an upload and this node's own re-key never read back).
+  A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE (INTERIM, 12-14 — remove once freenet hosts a delegate's PUT; the
+  upstream report is the owner's): with NO OTHER device of the group to read them (the account's own files, its tree
+  placing this device alone; a space whose tree places this one leaf, the account no other device — `rekey_round::sole`;
+  a tree not known here is not judged sole) nothing above ever hosts them, and the node's own pages read NotFound for
+  good (live k87-rot 12-13/14: fy, the account's one device after fx's removal, re-keyed its own file; its page read the
+  root NotFound 16 min). Freenet 0.2.146 (6c66170a) hosts what a CLIENT puts: its PUT comes back through the node's own
+  loopback (`operations/put/op_ctx_task.rs:2700` `put_is_originator_loopback`) into `relay_put_store_locally` (`:2725`):
+  `ring.host_contract(…, AccessType::Put)` (`:2811`) and `complete_host_formation` (`:2873` → `operations.rs:298-305`:
+  announced, `NEIGHBOR_HOSTING: Added contract to locally hosted`, local hosting registered — local interest); a
+  DELEGATE's PUT is only stored (`contract.rs:1758-1786`: `upsert_contract_state_deferrable`, no PutOp, no host), carries
+  no flag to ask for one (freenet-stdlib 0.12.1 `PutContractRequest { contract, state, related_contracts, context,
+  processed }`), and the delegate's own GET or SUBSCRIBE of it goes to the network (its local lookup,
+  `contract.rs:2261-2268`, did not find it: measured 12-14, a SUBSCRIBE a wake-up after the PUT — fy "GET client: retry
+  loop exhausted — returning NotFound" for 3 min). Measured side by side on fy 12-14: a client PUT of a fresh piece —
+  "NEIGHBOR_HOSTING: Added contract to locally hosted", then a client GET "Returning locally cached contract state …
+  has_local_interest=true" (1 ms); the re-key's delegate PUT — "Contract initial state installed", then every client GET
+  "retry loop exhausted — returning NotFound" for 5 min. So such a write is ALSO listed for the node's pages
+  (`door::page_carry` → `identity_upkeep/carry`; the delegate's PUT still made): a page asks (`Request::Carried`, upkeep's
+  job every 30 s), PUTs each as given — its bytes, its kind's code, PURE IO (`identity.carryForNode`, `core.frames_carry`;
+  the group check fails a carry that computes) — through the one put an upload's pieces take, and says done what its
+  node acknowledged; what must not come first WAITS on it (`door::after_page_carried`: the burn of the old pieces, the
+  file's only copy its pages read until then) and is let out by the page's request (`door::page_carried`). A shared
+  space keeps the path above. Gates: `g2c4a_a_sole_devices_re_keyed_pieces_are_carried_by_its_page_and_burns_wait`
+  (control `NO_PAGE_CARRY`: nothing listed, the new file never on the page's view, the old burned at once),
+  `a_spaces_rekey_is_carried_by_its_page_only_with_no_other_holder` (a tree of two: nothing listed, burned at once).
   THE COST GATE (`delegate/src/cost_gate_tests.rs`, in `cargo test`): the whole delegate — `node::*`, the functions
   freenet's messages call — on a node of 10 and of 20 accounts (3 BeeKEM spaces each), lived in: idle wake-ups write
   NOTHING and run no round; one change of each kind (an input, a history ask, an inbox item, a key change and its

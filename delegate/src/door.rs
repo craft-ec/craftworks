@@ -1370,6 +1370,105 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     Woke { io, due }
 }
 
+// A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE (interim — FOUNDATION §3; removed once upstream hosts a delegate's
+// PUT): freenet 0.2.146 hosts what a CLIENT puts — its PUT comes back through the node's own loopback into
+// `relay_put_store_locally`, `host_contract` (`operations/put/op_ctx_task.rs:2811`) and `complete_host_formation`
+// (`:2873` → `operations.rs:298-305`: announced, local hosting registered) — but a DELEGATE's PUT is only stored
+// (`contract.rs:1758-1786`, `upsert_contract_state_deferrable`: no PutOp, no host), and a client GET serves a local copy
+// only with local interest (`client_events.rs:180-187`) — so the node's OWN pages read NotFound what its delegate put
+// (measured on fy 12-14: a client PUT "NEIGHBOR_HOSTING: Added contract to locally hosted", found 1 ms later; a delegate
+// PUT of the re-key's root NotFound for 5 min). Another node's fetch hosts it (the relay's local fallback): a write a
+// group's OTHER device will read is served once it reads it. A write with NO OTHER HOLDER is therefore ALSO handed to
+// this node's pages to PUT as a client (`page_carry`: the same bytes, the delegate's PUT still made), and what must not
+// happen before it is held until the page says it put them (`after_page_carried`: a burn of the pieces it replaces).
+
+/// Writes carried at most (the oldest let go: nothing waits on a write no longer listed).
+pub const PAGE_CARRY_MAX: usize = 512;
+/// What waits on the carried writes listed now: `(the ids it waits on, what goes out then)`.
+const PAGE_CARRY_HELD: &[u8] = b"door/carry-held";
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (15135a2's door): no write carried — a sole holder's PUT the delegate's alone.
+    pub(crate) static NO_PAGE_CARRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// The page-carried kind of a PUT's code (`identity::CARRY_*`): a content-addressed contract the page has the code of.
+pub fn carry_kind(code: crate::upkeep::Code) -> Option<u8> {
+    match code {
+        crate::upkeep::Code::Piece => Some(identity::CARRY_PIECE),
+        crate::upkeep::Code::Sealed => Some(identity::CARRY_SEALED),
+        crate::upkeep::Code::Block => Some(identity::CARRY_BLOCK),
+        crate::upkeep::Code::Bag | crate::upkeep::Code::Tail => None,
+    }
+}
+/// THESE PUTS HAVE NO OTHER HOLDER (`(id, the PUT)`, said by their round): each listed for this node's pages to carry —
+/// a kind the page cannot put, not. Written only when the list changed (R7).
+pub fn page_carry<H: Host>(h: &mut H, puts: &[([u8; 32], &Io)]) {
+    #[cfg(test)]
+    if NO_PAGE_CARRY.with(|f| f.get()) {
+        return;
+    }
+    let mut all = identity::upkeep_carry(h);
+    let n = all.len();
+    for (id, x) in puts {
+        let Io::Put { code, params, state } = x else { continue };
+        let Some(kind) = carry_kind(*code) else { continue };
+        if !all.iter().any(|c| c.id == *id) {
+            all.push(identity::CarryPut { id: *id, kind, params: params.clone(), state: state.clone() });
+        }
+    }
+    if all.len() == n {
+        return;
+    }
+    let over = all.len().saturating_sub(PAGE_CARRY_MAX);
+    all.drain(..over);
+    h.set_secret(identity::UPKEEP_CARRY, &bincode::serialize(&all).expect("carried writes encode"));
+}
+/// What is listed for the pages to carry now (ids).
+pub fn page_carrying<H: Host>(h: &H) -> Vec<[u8; 32]> {
+    identity::upkeep_carry(h).into_iter().map(|c| c.id).collect()
+}
+/// `io` WAITS ON THE WRITES LISTED FOR CARRYING NOW: out now when none is; else held, let out once the page carried
+/// every one (`page_carried`). What goes out now.
+pub fn after_page_carried<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
+    let waits = page_carrying(h);
+    if waits.is_empty() || io.is_empty() {
+        return io;
+    }
+    let mut held: Vec<(Vec<[u8; 32]>, Vec<Io>)> = list(h, PAGE_CARRY_HELD);
+    held.push((waits, io));
+    put_list(h, PAGE_CARRY_HELD, &held);
+    Vec::new()
+}
+/// THE PAGE SAID WHAT IT CARRIED (`identity::upkeep_take_carried`): those let go of the list, and what waited on them let
+/// out — what waits on a write no longer listed (carried, or let go past `PAGE_CARRY_MAX`) waits on nothing. What goes out.
+pub fn page_carried<H: Host>(h: &mut H) -> Vec<Io> {
+    let done = identity::upkeep_take_carried(h);
+    if !done.is_empty() {
+        let mut all = identity::upkeep_carry(h);
+        let n = all.len();
+        all.retain(|c| !done.contains(&c.id));
+        if all.len() != n {
+            h.set_secret(identity::UPKEEP_CARRY, &if all.is_empty() { Vec::new() } else { bincode::serialize(&all).expect("carried writes encode") });
+        }
+    }
+    let held: Vec<(Vec<[u8; 32]>, Vec<Io>)> = list(h, PAGE_CARRY_HELD);
+    if held.is_empty() {
+        return Vec::new();
+    }
+    let now = page_carrying(h);
+    let (go, keep): (Vec<_>, Vec<_>) = held.into_iter().partition(|(waits, _)| !waits.iter().any(|w| now.contains(w)));
+    if go.is_empty() {
+        return Vec::new();
+    }
+    put_list(h, PAGE_CARRY_HELD, &keep);
+    go.into_iter().flat_map(|(_, io)| io).collect()
+}
+/// (Tests: what waits on carried writes.)
+#[cfg(test)]
+pub(crate) fn page_carry_held_for_tests<H: Host>(h: &H) -> usize {
+    list::<H, (Vec<[u8; 32]>, Vec<Io>)>(h, PAGE_CARRY_HELD).len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

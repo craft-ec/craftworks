@@ -406,6 +406,11 @@ pub enum Request {
     /// places a device the list put out. `stir`: the page's randomness. Answered `ChannelCleaned`. Home only. (Appended
     /// LAST.)
     AccountChannelClean { rows: Vec<(String, String)>, seq: u32, seed: [u8; 32], log: Vec<u8>, stir: [u8; 32] },
+    /// THE PAGE CARRIES ITS NODE's WRITES (interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE"):
+    /// `done`, the contracts this page PUT for its node since it last asked (each acknowledged by its node) — kept for the
+    /// delegate (`upkeep_take_carried`), which lets go what waited on them (a burn of the old pieces). Answered `Carry`
+    /// with what it still asks the page to PUT. Home only. (Appended LAST.)
+    Carried { done: Vec<[u8; 32]> },
 }
 
 /// `Request::Decide`'s `why`: entering, a change seen, showing.
@@ -580,6 +585,9 @@ pub enum Answer {
     /// `AccountChannelClean`: the rows the new address takes — none, with `why`, while it may not move yet. (Appended
     /// LAST.)
     ChannelCleaned { rows: Vec<(String, String)>, why: String },
+    /// `Carried`: the writes the node asks this page to PUT (`Carry`: each its contract's kind, parameters and state —
+    /// the node's bytes, as it put them). A bounded batch (`CARRY_ANSWER_MAX`): asked again until none. (Appended LAST.)
+    Carry { puts: Vec<CarryPut> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -824,6 +832,41 @@ pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u
 /// THE COPIES ITS DOOR HOLDS FROM A PAGE's WORD that can change, unsubscribed (written by the door — `[id]`): the page
 /// follows them for it (`Decided.follow`).
 pub const UPKEEP_PAGE_HELD: &[u8] = b"door/later";
+/// THE NODE's WRITES ITS PAGE CARRIES (interim, `Request::Carried` — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE CARRIED BY
+/// ITS PAGE"): freenet 0.2.146 hosts a contract a CLIENT puts (its PUT comes back through the node's own loopback and
+/// forms a host, `operations/put/op_ctx_task.rs:2811`/`:2873`) but not one a DELEGATE puts (`contract.rs:1758-1786`:
+/// stored only — no host, so the node's own pages' GETs of it answer NotFound, `client_events.rs:180-187`). A write with
+/// NO OTHER HOLDER (no other device of the group to fetch it, whose fetch would host it here) is listed here by the
+/// delegate's door (`door::page_carry`) — written by the delegate, read by the identity's `Carried`, taken off once the page
+/// says it put it (`UPKEEP_CARRIED`, taken by the delegate). Removed once upstream hosts a delegate's PUT.
+pub const UPKEEP_CARRY: &[u8] = b"identity_upkeep/carry";
+pub const UPKEEP_CARRIED: &[u8] = b"identity_upkeep/carried";
+/// The kinds of contract a page carries (its code: the page's own — `core.frames_carry`).
+pub const CARRY_PIECE: u8 = 0;
+pub const CARRY_SEALED: u8 = 1;
+pub const CARRY_BLOCK: u8 = 2;
+/// A `Carry` answer's bytes at most (states summed; one at least): the page asks again until none.
+pub const CARRY_ANSWER_MAX: usize = 1 << 20;
+/// One write a page carries: its contract `id`, `kind` (`CARRY_*`), parameters and state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CarryPut {
+    pub id: [u8; 32],
+    pub kind: u8,
+    pub params: Vec<u8>,
+    pub state: Vec<u8>,
+}
+/// What the door asks its pages to carry.
+pub fn upkeep_carry<H: Host>(h: &H) -> Vec<CarryPut> {
+    h.get_secret(UPKEEP_CARRY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// What the page said it carried since the delegate last took it — and taken.
+pub fn upkeep_take_carried<H: Host>(h: &mut H) -> Vec<[u8; 32]> {
+    let done: Vec<[u8; 32]> = h.get_secret(UPKEEP_CARRIED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if !done.is_empty() {
+        h.set_secret(UPKEEP_CARRIED, &[]);
+    }
+    done
+}
 /// THE PAGE READS FIRST (`Request::FirstReads`): the first reads the delegate's door waits on the page for (written by
 /// the door: `[id]`), and what the page said of them (`[(id, state)]`, taken once by the delegate after it answers).
 pub const UPKEEP_FIRST_READS: &[u8] = b"identity_upkeep/first-reads";
@@ -1974,6 +2017,34 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
         // (Answered by the DELEGATE — `account_round::clean_channel`: it holds the groups' leaf check; the identity's
         // crate alone cannot judge it.)
         Request::AccountChannelClean { .. } => Refused(Why::NodeOnly),
+        Request::Carried { done } => {
+            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
+            if a.home != app {
+                return Refused(Why::NotHome);
+            }
+            // (Only what the door asks carried is kept: a word on anything else is not this delegate's to take.)
+            let carry = upkeep_carry(h);
+            let mut kept: Vec<[u8; 32]> = h.get_secret(UPKEEP_CARRIED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+            let n = kept.len();
+            for id in done {
+                if carry.iter().any(|c| c.id == id) && !kept.contains(&id) {
+                    kept.push(id);
+                }
+            }
+            if kept.len() != n && !h.set_secret(UPKEEP_CARRIED, &bincode::serialize(&kept).expect("ids encode")) {
+                return Refused(Why::NotSaved);
+            }
+            let mut puts = Vec::new();
+            let mut size = 0;
+            for c in carry.into_iter().filter(|c| !kept.contains(&c.id)) {
+                if !puts.is_empty() && size + c.state.len() > CARRY_ANSWER_MAX {
+                    break;
+                }
+                size += c.state.len();
+                puts.push(c);
+            }
+            Carry { puts }
+        }
         // THE WRITING MARK IS THE NODE's (G2c phase 3a): a page never sets it — refused, the mark as it was. (An earlier
         // build's page sends it to its OWN build, never this one: each build is its own delegate.)
         Request::EpochWrite { .. } => Refused(Why::NodeOnly),

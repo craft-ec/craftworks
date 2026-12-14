@@ -897,6 +897,28 @@ fn files_after(a: &AfterRound) -> BTreeMap<Vec<u8>, craftworks_feed::Row> {
     r.rows("files")
 }
 
+/// A SPACE's RE-KEY IS CARRIED BY ITS PAGE ONLY WITH NO OTHER HOLDER (interim — FOUNDATION §3 "A SOLE HOLDER's WRITES
+/// ARE CARRIED BY ITS PAGE"): its tree placing this one leaf (the owner alone after the removal), the new pieces are
+/// listed for the page and the burn of the old waits on them; its tree placing ANOTHER member's device (a shared space),
+/// today's path — nothing listed, the old burned at once (the other devices' reads host the new).
+#[test]
+fn a_spaces_rekey_is_carried_by_its_page_only_with_no_other_holder() {
+    let go = |placed: u8| {
+        let World { mut h, mut n, .. } = world_of_shape(true, true, Shape::Removal);
+        let member = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
+        identity::upkeep_set_tree_members(&mut h, &member, Some(SPACE), &(0..placed).map(|i| [i + 1; 32]).collect::<Vec<_>>());
+        round_in(&mut h, &mut n, false);
+        let said = crate::testhost::said(&h);
+        (crate::door::page_carrying(&h).len(), crate::door::page_carry_held_for_tests(&h), said)
+    };
+    let (carried, held, said) = go(1);
+    assert!(carried > 0 && held == 1, "no other holder: {carried} write(s) listed for the page, {held} burn(s) waiting — {said:?}");
+    assert!(said.iter().any(|l| l.contains("burned once its page carries the new")), "{said:?}");
+    let (carried, held, said) = go(2);
+    assert!(carried == 0 && held == 0, "a shared space: nothing listed ({carried}), nothing waiting ({held}) — {said:?}");
+    assert!(said.iter().any(|l| l.starts_with("files-burned") && l.ends_with("old piece(s) burned")), "burned at once: {said:?}");
+}
+
 #[test]
 fn with_no_page_open_a_removal_rotates_the_salt_and_the_spaces_files_re_key() {
     let mut a = round_after_a_removal(true);

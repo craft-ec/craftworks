@@ -43,6 +43,7 @@ async function tick({ said, namesMe }) {
         callCounts: () => ({}),
         upkeepWatch: async () => ({}),
         readsForNode: nop,
+        carryForNode: nop,
         keysMoved: () => {},
       },
     },
