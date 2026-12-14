@@ -2076,55 +2076,6 @@ export async function start(ctx) {
     return tail(owner, name, { public: true, ...(place === "unlisted" || place === "none" ? { known: false } : {}) });
   }
 
-  // THE ACCOUNT's DATA KEY ROTATED (K8.7: a removal): every table the data key ADDRESSES copied to its new address — the
-  // directory, the card, the account's channel, the public tables the card lists, the write-credential tables (their
-  // 32-hex names in the directory) — so a removed device, which keeps the old key, writes only where nobody reads.
-  // READ now (`read`: under the old key, as this page holds it), WRITTEN by `write(newOwner, seq)` once the identity
-  // holds the new key (it signs every step with it). The card's member becomes `beekem-was/<seq>` (the new member is
-  // put on it at the next page, from the new seed — K8.7 R4). Private tables (device feeds) do not move.
-  async function moveShared() {
-    const sp = await space.account.strict();
-    if (!sp?.shared) throw new Error("this node does not hold the account's data key");
-    const old = sp.shared;
-    const d = await directory();
-    const card = await cardOf(old);
-    const names = new Set([CARD, CHANNEL]);
-    // (Only the card's CATALOG rows name tables — `catalog_row`; its own rows, a handle or its member, name none.)
-    for (const r of card.rows()) if (r.value && Core.catalog_row(r.value) === "listed") names.add(r.key);
-    for (const r of d.rows()) if (/^[0-9a-f]{32}$/.test(r.key)) names.add(r.key);
-    // (EACH READ DECIDED before it is copied — present, or absent — never a short read carried as the table's whole: a
-    // table not answered yet copied EMPTY to the new address, which every reader then follows (11-01 audit). Not
-    // decided: the move is not yet — the rotation is done again, whole, on its next try.)
-    const whole = async (t, name) => {
-      const st = await t.decided?.();
-      if (st && st.s !== "present" && st.s !== "absent") throw new Fault("not-yet", `moving the account's tables: "${name}" not read whole yet`, { d: { name, s: st.s } });
-    };
-    await whole(d, CATALOG);
-    await whole(card, CARD);
-    const read = [{ name: CATALOG, rows: d.rows().map(r => [r.key, r.value]) }];
-    for (const name of names) {
-      const t = name === CHANNEL ? await channel(name) : await tail(old, name, { public: true });
-      await t.answer();
-      await t.settled;
-      await whole(t, name);
-      read.push({ name, rows: t.rows().filter(r => r.value != null).map(r => [r.key, r.value]) });
-    }
-    return {
-      tables: read.map(x => `${x.name}: ${x.rows.length}`),
-      // `channel(rows)`: the account's channel's rows as they go to the new address (`members` cleans them: what a
-      // removed device could have written there between the rotation and this move is not carried as it is).
-      write: async (owner, seq, channelRows = rows => rows) => {
-        for (const { name, rows: read0 } of read) {
-          const rows = name === CHANNEL ? await channelRows(read0) : read0;
-          const t = name === CATALOG ? await tail(owner, CATALOG, { known: false, catalogKey: true }) : await tail(owner, name, name === CHANNEL ? { known: false } : { public: true, known: false });
-          for (const [k, v] of rows) await t.put(name === CARD && k === "beekem" ? `beekem-was/${seq}` : k, v);
-          await t.flushNow();
-        }
-        return read.length;
-      },
-    };
-  }
-
   // THE ACCOUNT's CHANNEL AT ANOTHER ADDRESS (K8.7: the one the key log's head names after a rotation — read by a
   // device still on the old key; its table key is the names seed's, which every device of the account holds). Its rows.
   async function channelAt(owner) {
@@ -2283,5 +2234,5 @@ export async function start(ctx) {
     const { d, v } = await directoryMark();
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
-  return { decided, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, moveShared, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }

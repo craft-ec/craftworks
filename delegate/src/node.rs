@@ -368,6 +368,7 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     crate::versioned::answered_write(c, &id, ok);
     crate::door::written(c, &id);
     crate::account_round::block_put(c, &id, ok);
+    crate::account_round::move_put(c, &id, ok);
     let mut io = crate::upkeep::replied(c, Reply::Put { id, ok }, now);
     io.extend(written_out(c, &id, ok));
     io.extend(crate::rekey_round::run_now(c));

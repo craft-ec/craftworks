@@ -62,7 +62,8 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
         // session enlisted at its login, the round read once unfollowed (no handover yet, 17 members more recent), the
         // handover came 45 s later, and the removal's new key was never adopted with the page closed.)
         // (…and one whose round STALLED — a read never answered: `reads::stalled`, begun again as a change begins one.)
-        if served(h, &member) && !changed(h, &member) && !reads::stalled(h, &round_of(&member)) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
+        // (…and one whose rotation's MOVE is under way — `move_shared`: what is not taken sent again, the new key kept once all is.)
+        if served(h, &member) && !changed(h, &member) && !move_due(h, &member) && !reads::stalled(h, &round_of(&member)) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
             continue;
         }
         // (Why a member's round does not start, SAID each wake-up.) NOT KEPT OUT OF A PAGE's WAY (as a space's follower is
@@ -668,6 +669,13 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     if !lost.is_empty() || merged.fresh > 0 || !out_rows.is_empty() {
         keep_tree(h, &member, &g);
     }
+    // 4b. THE REMOVER's ROTATION MOVED BY ITS NODE (K8.7 — keys.js `rotateDataNow` + storage `moveShared` before G2c 4a):
+    // its tree in step and judged whole on this head, the account's tables read under the old key and written under the
+    // new (`move_shared`); the new key kept only once every one is taken.
+    if rotating_here && out_rows.is_empty() && settled.is_some() && !no_move() {
+        let names = identity::upkeep_names(h, &member).unwrap_or(data_seed);
+        return move_shared(h, r, &c, &member, &log, &names, &data_pub, &card_rows, &rows);
+    }
     if out_rows.is_empty() {
         // IN STEP, NOTHING TO WRITE — THIS ROUND's CASE, recorded (a write's `Decide` is answered by the LATEST case,
         // `identity::upkeep_decided_answer`): live k94 on cf22cd6, 12-08 — a fresh account's node wrote its channel's
@@ -933,6 +941,201 @@ fn no_new_channel() -> bool {
     return NO_NEW_CHANNEL.with(|f| f.get());
     #[cfg(not(test))]
     false
+}
+#[cfg(test)]
+thread_local! {
+    /// G2c 4a's control: no node mover — the tables stay under the old key until a page moves them (as before).
+    pub(crate) static NO_MOVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn no_move() -> bool {
+    #[cfg(test)]
+    return NO_MOVE.with(|f| f.get());
+    #[cfg(not(test))]
+    false
+}
+
+/// A ROTATION's MOVE, as this node holds it (`MOVING ‖ member`): its key log seq, every PUT it signed (its id and the
+/// PUT, in the order sent — a tree's blocks before the tail naming them), which were TAKEN, and when last sent (a
+/// wake-up count). Written in the run that signs (the commit journal: the guard's record and this one land together —
+/// a run killed before its commit signed nothing anyone holds; one killed after, sends what it kept again).
+const MOVING: &[u8] = b"identity_keys/moving/";
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct Moving {
+    seq: u32,
+    puts: Vec<([u8; 32], Io)>,
+    taken: Vec<[u8; 32]>,
+    tables: Vec<String>,
+    sent_at: u64,
+}
+fn moving<H: Host>(h: &H, member: &[u8; 32]) -> Option<Moving> {
+    h.get_secret(&[MOVING, &member[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+}
+fn set_moving<H: Host>(h: &mut H, member: &[u8; 32], m: Option<&Moving>) {
+    let _ = h.set_secret(&[MOVING, &member[..]].concat(), &m.map(|m| bincode::serialize(m).expect("a move encodes")).unwrap_or_default());
+}
+/// A PUT's ANSWER (`node::put`): a move's PUT answered taken — its round begun again at the next wake-up (or the page's
+/// next `Decide`), which keeps the new key once every one is taken and carried.
+pub fn move_put<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
+    if !ok {
+        return;
+    }
+    for member in identity::upkeep_members(h) {
+        let Some(mut m) = moving(h, &member) else { continue };
+        if m.puts.iter().any(|(x, _)| x == id) && !m.taken.contains(id) {
+            m.taken.push(*id);
+            set_moving(h, &member, Some(&m));
+            mark_changed(h, &member);
+        }
+    }
+}
+/// A move's PUTs as kept (the tests: a run's writes lost).
+#[cfg(test)]
+pub(crate) fn moving_puts<H: Host>(h: &H, member: &[u8; 32]) -> Vec<Io> {
+    moving(h, member).map(|m| m.puts.into_iter().map(|(_, x)| x).collect()).unwrap_or_default()
+}
+/// Whether `member` has a move under way (`woke`: its round begun at a wake-up — what is not taken sent again).
+fn move_due<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    moving(h, member).is_some()
+}
+
+/// THE ACCOUNT's TABLES MOVED TO THE ROTATION's NEW DATA KEY BY ITS NODE (K8.7; storage.js `moveShared` + keys.js
+/// `rotateDataNow` before G2c 4a, the page's): every table the data key ADDRESSES — the directory (`tables`, under its
+/// table key), the card (public; its member `beekem` kept as `beekem-was/<seq>`), the account's channel (`mls`: cleaned —
+/// `clean_channel`: the new seed sealed for the devices that stay), the public tables the card lists and the
+/// write-credential tables the directory names (32-hex) — each READ WHOLE under the old key (absent: not moved; one
+/// not read yet: read first), WRITTEN at the new address signed with the pending key (`upkeep_sign_pending`), a table
+/// of `FLUSH_AT` rows or more as a tree (its blocks first). Private tables (device feeds) do not move. Every PUT listed
+/// for this node's pages to carry (no other node reads the new address before the key is kept, and freenet serves this
+/// node's pages a delegate's PUT only once another node takes it). THE NEW KEY KEPT (`upkeep_data_keep`, the rotation's
+/// commit) only once every PUT is taken and carried; until then each round says how far it is, and a wake-up sends
+/// again what is not taken. RESUMABLE: what was signed is kept (`MOVING`) and sent again, never signed anew.
+#[allow(clippy::too_many_arguments)]
+fn move_shared<H: Host>(
+    h: &mut H,
+    r: &Round,
+    c: &crate::table::Codes,
+    member: &[u8; 32],
+    log: &craftworks_idlog_contract::Log,
+    names: &[u8; 32],
+    old: &[u8; 32],
+    card_rows: &BTreeMap<Vec<u8>, Vec<u8>>,
+    ch_rows: &BTreeMap<Vec<u8>, Vec<u8>>,
+) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option<String>), String> {
+    let (seed, seq) = identity::data_pending(h, member).ok_or("no rotation pending here")?;
+    let step = |h: &mut H, said: String| {
+        crate::upkeep::followed(h, member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &said);
+        said
+    };
+    // A MOVE UNDER WAY: kept once every PUT is taken and carried; else what is not taken sent again, once a wake-up.
+    if let Some(mut m) = moving(h, member).filter(|m| m.seq == seq) {
+        let carrying = crate::door::page_carrying(h);
+        let open: Vec<Io> = m.puts.iter().filter(|(id, _)| !m.taken.contains(id)).map(|(_, x)| x.clone()).collect();
+        let carried = m.puts.iter().filter(|(id, _)| !carrying.contains(id)).count();
+        if open.is_empty() && carried == m.puts.len() {
+            if !identity::upkeep_data_keep(h, member, seed) {
+                return Err("the account's new data key would not be saved".into());
+            }
+            set_moving(h, member, None);
+            mark_changed(h, member);
+            let said = step(h, format!("the account's data key rotated (key log {seq}): {} table(s) moved to the new key ({}), every write taken — the new key kept; its page starts again on it", m.tables.len(), m.tables.join(", ")));
+            return Ok((Vec::new(), Vec::new(), Some(said)));
+        }
+        let now = identity::upkeep_wakeups(h);
+        let again = if m.sent_at < now && !open.is_empty() {
+            m.sent_at = now;
+            set_moving(h, member, Some(&m));
+            open
+        } else {
+            Vec::new()
+        };
+        let said = step(h, format!("moving the account's tables to its new data key (key log {seq}): {} of {} write(s) taken, {carried} carried by its page{}", m.taken.len(), m.puts.len(), if again.is_empty() { "" } else { " — the rest sent again" }));
+        return Ok((again, Vec::new(), Some(said)));
+    }
+    // READ under the old key: the directory, then each table it and the card name.
+    let tk = |t: &str| identity::table_key(names, t, 0);
+    let mut dir_o = data::Open::new(c.tail, old, identity::CATALOG);
+    dir_o.set_table_key(tk(identity::CATALOG));
+    let dir_id = dir_o.id_bytes();
+    let Some(dir) = got(r, &dir_id) else { return Ok((Vec::new(), vec![dir_id], None)) };
+    let dir_rows = match dir {
+        None => None,
+        Some(st) => match open_rows(r, c, &mut dir_o, &st, "directory")? {
+            Ok(rows) => Some(rows),
+            Err(want) => {
+                crate::door::content_addressed(h, &want);
+                return Ok((Vec::new(), want, None));
+            }
+        },
+    };
+    let text = |k: &[u8]| String::from_utf8(k.to_vec()).ok();
+    let mut publics: Vec<String> = card_rows.iter().filter(|(_, v)| data::catalog_row(v) == Some(data::Place::Listed)).filter_map(|(k, _)| text(k)).collect();
+    for k in dir_rows.iter().flat_map(|d| d.keys()).filter_map(|k| text(k)) {
+        if k.len() == 32 && k.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) && !publics.contains(&k) {
+            publics.push(k);
+        }
+    }
+    publics.retain(|n| n != "card" && n != identity::CHANNEL);
+    let mut tables: Vec<(String, bool, Vec<(Vec<u8>, Vec<u8>)>)> = Vec::new();
+    if let Some(d) = dir_rows {
+        tables.push((identity::CATALOG.to_string(), false, d.into_iter().collect()));
+    }
+    let renamed = format!("beekem-was/{seq}").into_bytes();
+    tables.push(("card".into(), true, card_rows.iter().map(|(k, v)| (if k == b"beekem" { renamed.clone() } else { k.clone() }, v.clone())).collect()));
+    let mut want = Vec::new();
+    for n in &publics {
+        let mut o = data::Open::new(c.tail, old, n);
+        o.public = true;
+        let id = o.id_bytes();
+        match got(r, &id) {
+            None => want.push(id),
+            Some(None) => {}
+            Some(Some(st)) => match open_rows(r, c, &mut o, &st, n)? {
+                Ok(rows) => tables.push((n.clone(), true, rows.into_iter().collect())),
+                Err(w) => {
+                    crate::door::content_addressed(h, &w);
+                    want.extend(w);
+                }
+            },
+        }
+    }
+    if !want.is_empty() {
+        return Ok((Vec::new(), want, None));
+    }
+    // THE CHANNEL CLEANED (the new seed sealed for the devices that stay) — refused while the tree is not judged so.
+    let rows: Vec<(String, String)> = ch_rows.iter().filter_map(|(k, v)| Some((text(k)?, text(v)?))).collect();
+    let stir = blake3::derive_key("craftworks account move stir", &seed);
+    let identity::Answer::ChannelCleaned { rows: cleaned, why } = clean_channel(h, member, &rows, seq, seed, &log.encode(), stir) else { return Err("the channel not cleaned".into()) };
+    if cleaned.is_empty() {
+        return Err(format!("the account's channel not moved yet: {why}"));
+    }
+    tables.push((identity::CHANNEL.to_string(), false, cleaned.into_iter().map(|(k, v)| (k.into_bytes(), v.into_bytes())).collect()));
+    // WRITTEN at the new address, each signed with the pending key.
+    let new = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key().to_bytes();
+    let mut puts: Vec<([u8; 32], Io)> = Vec::new();
+    for (label, public, rows) in &tables {
+        let mut o = data::Open::new(c.tail, &new, label);
+        if *public {
+            o.public = true;
+        } else {
+            o.set_table_key(tk(label));
+        }
+        let signed = if rows.len() < data::FLUSH_AT {
+            o.prepare_rows(rows).ok_or_else(|| format!("{label}: the new tail would not take its rows"))?
+        } else {
+            let data::Step::Ready(f) = o.replace(rows.clone())? else { return Err(format!("{label}: its new tree is not whole")) };
+            let (io, ids) = crate::write::block_puts(c, &f)?;
+            puts.extend(ids.into_iter().zip(io));
+            (f.seq, f.hash)
+        };
+        let io = crate::write::signed_with(h, member, &mut o, signed, identity::upkeep_sign_pending)?;
+        puts.push((o.id_bytes(), io));
+    }
+    let m = Moving { seq, puts, taken: Vec::new(), tables: tables.iter().map(|(n, _, r)| format!("{n}: {}", r.len())).collect(), sent_at: identity::upkeep_wakeups(h) };
+    set_moving(h, member, Some(&m));
+    let carry: Vec<([u8; 32], &Io)> = m.puts.iter().map(|(id, x)| (*id, x)).collect();
+    crate::door::page_carry(h, &carry);
+    let said = step(h, format!("the account's tables moving to its new data key (key log {seq}): {} write(s) for {} table(s) ({})", m.puts.len(), m.tables.len(), m.tables.join(", ")));
+    Ok((m.puts.into_iter().map(|(_, x)| x).collect(), Vec::new(), Some(said)))
 }
 
 /// The account's tree, as its last whole round left it, PLACES EXACTLY THE DEVICES LIST (no stray, every current device

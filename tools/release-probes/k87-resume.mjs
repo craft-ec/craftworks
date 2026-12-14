@@ -1,6 +1,6 @@
 // K8.7 A REMOVAL TAKES BACK EVERYTHING, on fx/fy (built on k85-two): fx registers, fy logs in with the words; fy
-// makes a space; fy REMOVES fx — the key log's data key rotates, fy keeps the new seed, the account's tables move, the
-// page loads again; the space swaps the account's member. (Header kept from admit.mjs:)
+// makes a space; fy REMOVES fx — the key log's data key rotates, fy's NODE moves the account's tables and keeps the new
+// seed, the page loads again; the space swaps the account's member. (Header kept from admit.mjs:)
 // ADMISSION, one rule (10-13), on fx/fy: A (fx) makes a space and a one-use code; B (fy) joins by it; A's page lets B in.
 // THE LOOP CHECK: requests that must NOT be let in — B asking again from the epoch it holds, a request with no key of
 // its own, a request naming B but carrying C's key, the same request again — and A's admit run repeatedly over them:
@@ -185,14 +185,15 @@ say("fy before:", JSON.stringify(await facts(F)));
 // THE REMOVAL: fy removes fx with the words — its page loads again on the new key.
 const fxNode = await A.ev(async () => (await (await app.require("membership")).nodes())?.find(n => n.me)?.key);
 const fxIndex = await F.ev(async k => (await (await app.require("membership")).nodes())?.find(n => n.key === k)?.index, fxNode);
-// THE PAGE STOPS BEFORE THE COMMIT (as a page closed midway): its `dataKeep` throws this once.
-await F.ev(async () => { const id = (await app.require("auth")).identity; id.dataKeep = async () => { throw new Error("stopped before the commit (probe)"); }; });
-await step("fy removes fx", F.ev(async ([i, w]) => { const W = (await app.require("node")).glue.CraftworksCore.entropy_of(w); await (await app.require("membership")).remove(i, W); return true; }, [fxIndex, words]), 300000).catch(e => say("remove (the page loads again):", e.message.slice(0, 120)));
-await F.p.waitForTimeout(20000);
-const mid = await facts(F);
-say("fy stopped midway:", JSON.stringify(mid));
-check("control: stopped before the commit — fy still on the old key, the head on the new", mid.session && mid.head && mid.session !== mid.head, mid);
-// THE PAGE LOADS AGAIN: it finds the rotation it began and finishes it.
+// THE PAGE CLOSED MIDWAY (G2c 4a unit 3: the tables move BY fy's NODE, the new key kept once its page carried every
+// write): the removal begun, the page closed as soon as the key log names the new key — before the node's move ends.
+await F.ev(async ([i, w]) => { const W = (await app.require("node")).glue.CraftworksCore.entropy_of(w); (await app.require("membership")).remove(i, W).catch(() => {}); return true; }, [fxIndex, words]);
+const mid = await until("the key log rotated (fy's page closes)", async () => { const f = await facts(F); return f?.head && f.session && f.head !== f.session ? f : null; }, 300000).catch(async () => facts(F));
+await F.p.goto("about:blank");
+say("fy closed midway:", JSON.stringify(mid));
+check("control: closed midway — fy still on the old key, the head on the new", mid.session && mid.head && mid.session !== mid.head, mid);
+await wait(20000);
+// THE PAGE LOADS AGAIN: its node's move carried and finished, the page on the new key.
 await F.p.goto("about:blank");
 await F.p.goto(site(17692) + "#/settings");
 await pageReady(F.p);

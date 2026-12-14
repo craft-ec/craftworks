@@ -33,7 +33,7 @@ test("a removal credentials again every device the devices list holds now", asyn
   let stayed = null;
   const ready = Object.assign(async () => copy, { strict: async () => copy });
   const mods = {
-    keys: { ready, onChange: () => {}, remove: async () => ({ epoch: 1, members: [] }), rotateData: async () => {} },
+    keys: { ready, onChange: () => {}, remove: async () => ({ epoch: 1, members: [] }), rotated: async () => {} },
     auth: {
       check: Object.assign(async () => ({ didBytes: "d" }), { strict: async () => ({ didBytes: "d" }) }),
       identity: { readKeyLog: async () => true, decide: async () => ({ placed: true }), removeDevice: async (_d, _w, creds) => ((stayed = creds), { seq: 1 }) },

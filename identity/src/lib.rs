@@ -2798,6 +2798,19 @@ pub fn upkeep_sign_channel<H: Host>(h: &mut H, member: &[u8; KEY_LEN], params: &
     guarded(h, &p.hash, seq, value_hash).map_err(|w| format!("{w:?}"))?;
     Ok(key.sign(&p.signed_message(false, seq, value_hash)).to_bytes())
 }
+/// UPKEEP SIGNS a step of a table MOVED TO A ROTATION's NEW DATA KEY (K8.7 — the node's mover, `account_round::
+/// move_shared`; a page's `Sign` with the pending key before): the seed this member's rotation holds PENDING here
+/// (`DataPending`), through the same fork guard. Only a tail whose authority is that key.
+pub fn upkeep_sign_pending<H: Host>(h: &mut H, member: &[u8; KEY_LEN], params: &[u8], seq: u64, value_hash: &[u8; 32]) -> Result<[u8; 64], String> {
+    let (seed, _) = data_pending(h, member).ok_or("no rotation pending here")?;
+    let key = SigningKey::from_bytes(&seed);
+    let p = Params::parse(params).ok_or("not a tail's params")?;
+    if !matches!(&p.authority, Authority::One(v) if *v == key.verifying_key()) {
+        return Err("not a table of the rotation's new key".into());
+    }
+    guarded(h, &p.hash, seq, value_hash).map_err(|w| format!("{w:?}"))?;
+    Ok(key.sign(&p.signed_message(false, seq, value_hash)).to_bytes())
+}
 
 /// A question for the person, which the node itself shows (the delegate entry turns it into `RequestUserInput`).
 #[derive(Debug, Clone, PartialEq, Eq)]

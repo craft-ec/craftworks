@@ -1431,12 +1431,6 @@ mod js {
             let escrows = list.into_iter().filter_map(|(n, h)| craftworks_identity::unhex(&h).map(|b| (n, b))).collect();
             self.ask(Request::AccountEscrowsOpen { enc: b32(enc)?, escrows })
         }
-        /// THE ACCOUNT's CHANNEL AS A ROTATION MOVES IT (G2c 3d): `rows` — `[[key, value]…]` as JSON, read from the old
-        /// address; `seq` the key log's rotation, `seed` the new data seed, `log` the key log's state; judged by the node.
-        pub fn frames_account_channel_clean(&mut self, rows: &str, seq: f64, seed: &[u8], log: &[u8], stir: &[u8]) -> Result<js_sys::Array, JsValue> {
-            let rows: Vec<(String, String)> = serde_json::from_str(rows).map_err(|e| err(format!("rows: {e}")))?;
-            self.ask(Request::AccountChannelClean { rows, seq: seq as u32, seed: b32(seed)?, log: log.to_vec(), stir: b32(stir)? })
-        }
         pub fn frames_inbox_key(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::InboxKey)
         }
@@ -1456,10 +1450,6 @@ mod js {
         /// The rotation begun here and not finished (`DataPendingRead`).
         pub fn frames_data_pending_read(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::DataPendingRead)
-        }
-        /// THE ACCOUNT's NEW DATA SEED kept (`DataKeep`, K8.7).
-        pub fn frames_data_keep(&mut self, data: &[u8]) -> Result<js_sys::Array, JsValue> {
-            self.ask(Request::DataKeep { data: b32(data)? })
         }
         /// THIS DEVICE's MEMBER SEED carried from an earlier build (`DeviceSeedKeep`).
         pub fn frames_device_seed_keep(&mut self, seed: &[u8]) -> Result<js_sys::Array, JsValue> {

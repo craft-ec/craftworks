@@ -246,6 +246,19 @@ test("a mutant reading a dropped device's heads on the page again fails the buil
   assert.match(r.out, /moderation\.js:\d+: a device dropped from the account recorded departed by a page/);
 });
 
+test("keys.js, storage.js and identity.js as they were before 4a unit 3 (94295cd): the account's tables moved and the new key kept by the page — named", () => {
+  const was = f => execFileSync("git", ["-C", root, "show", `94295cd:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => ["keys.js", "storage.js", "identity.js"].forEach(f => writeFileSync(join(d, "packages", f), was(f))));
+  assert.equal(r.code, 1, r.out);
+  for (const f of ["keys", "storage", "identity"]) assert.match(r.out, new RegExp(`${f}\\.js:\\d+: the account's tables moved to a rotation's new data key, or the key kept, by a page`));
+});
+
+test("a mutant keeping the rotation's new key from the page again fails the build", () => {
+  const r = run(d => edit(d, "keys.js", s => s.replace("  async function rotated(seq, seed) {", "  async function rotated(seq, seed) {\n    await auth.identity.dataKeep(seed);")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /keys\.js:\d+: the account's tables moved to a rotation's new data key, or the key kept, by a page/);
+});
+
 test("a mutant whose page carry makes a piece itself (a byte computed on the page) fails the build", () => {
   const r = run(d => edit(d, "identity.js", s => s.replace("const [id, frames] = core.frames_carry(c.kind, c.params, c.state);", "const [, id, frames] = core.file_mint(c.params, 1, 0, c.state, 0, c.params);")));
   assert.equal(r.code, 1, r.out);

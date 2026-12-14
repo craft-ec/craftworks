@@ -493,9 +493,6 @@ export async function start(ctx) {
     // A WORDS LOGIN's ESCROWS (G2c 3d — keys.js `enroll` opened each and held it with a page `EpochHold`): the channel's
     // `g/<n>` rows (`[[n, hex]…]`) and the words' encryption seed handed to the identity, which opens and holds each.
     accountEscrowsOpen: (enc, escrows) => changing("", call(() => core.frames_account_escrows_open(enc, JSON.stringify(escrows)), "opening the account's escrows")).then(r => r?.escrowsHeld ?? 0),
-    // THE ACCOUNT's CHANNEL AS A ROTATION MOVES IT (G2c 3d — members.js `cleanChannel` judged it from the page's tree):
-    // judged by the node — `{ rows, why }` (no rows while it may not move yet: its case).
-    accountChannelClean: (rows, seq, seed, log) => call(() => core.frames_account_channel_clean(JSON.stringify(rows), seq, seed, log, crypto.getRandomValues(new Uint8Array(32))), "the account's channel moved by the node").then(r => r?.channelCleaned ?? { rows: [], why: r?.refused ? JSON.stringify(r.refused) : "not answered" }),
     // THE NODE DECIDES (G2c, FOUNDATION "ONE PICTURE, ONE DECIDER"): `space`'s round (none: the account's tree) run in
     // this request; `write`: this device is about to write. What it said (`{ seq, placed, writing, why, wanted }`, as of
     // its last round), the reads it waits on answered first. The page decides nothing and never sets the mark.
@@ -526,8 +523,6 @@ export async function start(ctx) {
     deviceCred: async () => (await call(() => core.frames_device_cred(), "this device's credential"))?.deviceCred ?? null,
     // A rotation begun here and not finished: `{ data, seq }` (hex seed), or null.
     dataPendingRead: async () => (await call(() => core.frames_data_pending_read(), "a rotation begun here"))?.dataPending ?? null,
-    // THE ACCOUNT's NEW DATA SEED kept (K8.7: a removal rotated it): `{ unlocked }` with the new data key.
-    dataKeep: data => changing(null, call(() => core.frames_data_keep(data), "keeping the account's new data key")),
     // UPKEEP with no page open: the inbox the delegate watches at each wake-up, and what it has done.
     // With it, the page's randomness and time: the delegate has neither of its own.
     upkeepWatch: inbox => call(() => core.frames_upkeep_watch(inbox, crypto.getRandomValues(new Uint8Array(32)), Date.now()), "handing upkeep the inbox"),

@@ -285,7 +285,7 @@ export async function start(ctx) {
       // (Its outcome always SAID: a quiet kind — not yet, slow — is otherwise dropped unseen, 10-28: a resume that never
       // finished left no line.)
       if (s.data && d.data && String(s.data).toLowerCase() !== String(d.data).toLowerCase())
-        ctx.background("keys: the new data key", movedOn(d.since ?? d.seq, d.data).catch(e => (ctx.log("account keys", { what: `the new data key not taken yet: ${e?.message ?? e}` }), Promise.reject(e))));
+        ctx.background("keys: the new data key", adoptData(d.since ?? d.seq, d.data).catch(e => (ctx.log("account keys", { what: `the new data key not taken yet: ${e?.message ?? e}` }), Promise.reject(e))));
       const as = JSON.stringify(status);
       if (as !== toldAs) (toldAs = as), told(status);
       return status;
@@ -340,16 +340,6 @@ export async function start(ctx) {
     return status;
   }
 
-  // THE KEY LOG NAMES ANOTHER DATA KEY: a rotation THIS device began and did not finish (its pending seed is the head's:
-  // finished now), else one elsewhere — adopted.
-  async function movedOn(seq, headData) {
-    const p = await ctx.optional("keys: a rotation begun here", auth.identity.dataPendingRead(), () => null);
-    if (p?.data && glue.data_public(bytes(p.data)) === String(headData).toLowerCase()) {
-      ctx.log("account keys", { what: `a rotation begun here (key log ${p.seq}) not finished: finishing it` });
-      return rotateData(p.seq, bytes(p.data));
-    }
-    return adoptData(seq, headData);
-  }
   // A ROTATED DATA KEY (K8.7) adopted by a device that stays: its NODE opens the seed the key log's `seq` names from the
   // channel and keeps it (the account's round — G2c 3d: this page opened it from its own tree, `openData`); this page
   // ASKS it (`decide`) and, once the identity holds the head's key, the session starts again on it (`auth.restart`).
@@ -369,54 +359,21 @@ export async function start(ctx) {
     })().finally(() => (adopting = null)));
   }
 
-  // THE DATA KEY ROTATED HERE (K8.7: this page removed a device, the key log's new event naming `seed`'s key): the new
-  // seed sealed for the devices that STAY (`k/<seq>`, the tree's generation made by the removal's key change); every
-  // table the old key addressed READ, the new seed KEPT, the tables WRITTEN at their new addresses; then the page loads
-  // again on the new key. A removed device keeps the old key: what it writes there nobody reads.
-  // ONE ROTATION AT A TIME on a page (as `adoptData`): the key log's check and the removal both finish it — measured
-  // 11-06 (k85-two, every run since v457): two at once each moved the account's tables.
-  let rotating = null;
-  function rotateData(seq, seed) {
-    return (rotating ??= rotateDataNow(seq, seed).finally(() => (rotating = null)));
-  }
-  async function rotateDataNow(seq, seed) {
-    const step = what => ctx.log("account keys", { what: `rotation (key log ${seq}): ${what}` });
-    // THE REMOVED DEVICE OUT OF THE TREE FIRST (10-28 review: a page stopped after the key log, before the tree's
-    // removal, resumed and sealed the new seed with a generation the removed device still reached): its NODE takes it
-    // out — the remover's node stays on the old channel while this rotation is pending (G2c 3d) — and nothing is
-    // sealed while its tree places a device the list no longer holds (`Decided.placed`, the node's stray gate).
-    step("the account's tree asked of its node");
-    const me = await auth.check.strict();
-    const log = await keyLog(me.didBytes);
-    // (Asked again a few times — its removal written, a staying device added, the round that reads them back says so —
-    // before the rotation is left for the next load, `movedOn`. The node's gate: its tree places EXACTLY the devices
-    // list — its answer to a move of no rows says whether it would seal the seed now.)
+  // THE DATA KEY ROTATED HERE (K8.7: this page removed a device, the key log's new event naming `seed`'s key): the
+  // account's tables move to the new key BY ITS NODE (G2c 4a — `account_round::move_shared`: read under the old key,
+  // written under the new, the new seed sealed for the devices that stay, the key kept once every write is taken and
+  // carried); this page only ASKS (`adoptData`: its `Decide` runs the round) until its identity holds the head's key,
+  // then starts again on it. Not finished in time: said, and the next read of the key log asks again.
+  async function rotated(seq, seed) {
+    const head = glue.data_public(seed);
     await attempt(
       "account keys",
-      "the account's tree placing exactly the devices that stay",
+      "the account's tables moved to the new key by its node",
       async () => {
-        const said = await auth.identity.decide();
-        const c = said?.placed ? await auth.identity.accountChannelClean([], seq, seed, log) : { rows: [], why: said?.why };
-        if (!c.rows?.length) throw new Fault("not-yet", "the account's tree does not place exactly the devices that stay yet", { message: `the account's tree does not place exactly the devices that stay yet: the new key not sealed (asked again) — ${String(c.why ?? "").slice(0, 160)}` });
+        if (!(await adoptData(seq, head))) throw new Fault("not-yet", "the account's tables not moved to the new key yet", { message: `the account's tables not moved to the new key yet (key log ${seq}): asked of its node again` });
       },
-      { policy: { "not-yet": { tries: 10, report: "never" } } },
+      { policy: { "not-yet": { tries: 30, report: "never" } } },
     );
-    // (Written under the new key BEFORE it is kept — the identity signs with a rotation's pending key — so `DataKeep` is
-    // the one commit: a page stopped before it does all of this again on its next load, each step the same. The channel
-    // goes CLEANED by the node — what the remover vouches for, the new seed sealed in it for the devices that stay:
-    // `identity.accountChannelClean`.)
-    step("the tables moving to the new key");
-    const move = await storage.moveShared();
-    const moved = await move.write(glue.data_public(seed), seq, async rows => {
-      const c = await auth.identity.accountChannelClean(rows, seq, seed, log);
-      if (!c.rows?.length) throw new Error(`the account's channel not moved yet: ${c.why || "its node said nothing"} (asked again)`);
-      return c.rows;
-    });
-    step(`${moved} table(s) moved: the new key kept`);
-    const r = await auth.identity.dataKeep(seed);
-    if (!r?.unlocked) throw new Error(`the identity would not keep the new data key: ${r?.refused ?? JSON.stringify(r)}`);
-    ctx.log("account keys", { what: `the account's data key rotated (key log ${seq}): its new seed sealed for the devices that stay; ${moved} table(s) moved to the new key (${move.tables.join(", ")})` });
-    await auth.restart(`the account's data key rotated (key log ${seq})`);
   }
 
   // REMOVE a node (lost, stolen, retired), after `membership` rotated the key log with the words and credentialed the
@@ -445,8 +402,8 @@ export async function start(ctx) {
     // (Its NODE takes it out of the account's tree — G2c 3d: asked here, its round run in the request.)
     const said = await auth.identity.decide();
     ctx.log("account keys", { what: `a node removed (${String(gone?.key ?? "?").slice(0, 12)}…): key log at ${st.epoch}, ${st.members.length} node(s); the account's tree: ${String(said?.why ?? "asked").slice(0, 160)}` });
-    // (The card and the account's tables move with the data key next — `rotateData` — and the page loads again: no
-    // card written here under the old key meanwhile, 10-28 review.)
+    // (The card and the account's tables move with the data key next — by its NODE, `rotated` — and the page loads
+    // again: no card written here under the old key meanwhile, 10-28 review.)
     return st;
   }
 
@@ -485,5 +442,5 @@ export async function start(ctx) {
     if (!r?.deviceMember) throw new Error(`this device has no member in the account's tree: ${r?.refused ?? JSON.stringify(r)}`);
     return bytes(r.deviceMember.seed);
   };
-  return { deviceSeed, rotateData, ready: ctx.total("keys.ready", () => null, ready), writable, mustWrite, remove, escrowed: ctx.total("keys.escrowed", () => null, escrowed), onChange: f => watchers.push(f) };
+  return { deviceSeed, rotated, ready: ctx.total("keys.ready", () => null, ready), writable, mustWrite, remove, escrowed: ctx.total("keys.escrowed", () => null, escrowed), onChange: f => watchers.push(f) };
 }
