@@ -271,4 +271,9 @@ test("a contract the node names to follow is said once with its state when follo
   for (let i = 0; i < 50 && !w.sent.some(x => x.call === "frames_first_reads"); i++) await new Promise(r => setTimeout(r, 10));
   const said = w.sent.filter(x => x.call === "frames_first_reads").map(x => JSON.parse(x.args[0]));
   assert.deepEqual(said, [[["kk", true]]], "the followed contract said with its state, no push needed");
+  // (…ONCE A SESSION: named to follow again by every later Decide, never said again for it — only a push says it again.)
+  await identity.decide();
+  await identity.decide();
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal(w.sent.filter(x => x.call === "frames_first_reads").length, 1, "a re-follow says nothing again");
 });

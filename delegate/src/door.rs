@@ -965,6 +965,11 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let page = page_open(h);
     let mut first = Vec::new();
     let mut later: Vec<[u8; 32]> = Vec::new();
+    // (THE DUTY BUDGET — an unprompted run's reads, `read_paced`: each admitted while the balance after it, less what
+    // the asks still out will be charged, stays at the floor the next wake-ups need; the rest WANTED, a later wake-up.)
+    let paced = !page && !crate::duty::free() && read_paced();
+    let mut bal = if paced { (crate::duty::balance(h) - owed(h)).min(reads_shadow(h)) } else { 0 };
+    let (mut held_duty, mut sent_us) = (0usize, 0i64);
     for x in io {
         // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'. WRITTEN
         // HERE, the door's copy of that contract is the old one: read again on the next ask — as the page's door, R6.)
@@ -1040,13 +1045,34 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             _ => {}
         }
         let cost = 1 + u32::from(subscribe && !e.is_some_and(|e| e.subscribed));
-        if used + cost > BUDGET {
+        let us = crate::duty::cost(&Io::Get { id, subscribe: cost > 1 });
+        let mut over_duty = paced && !ADMITTED.with(|a| a.borrow_mut().remove(&id)) && bal - us < crate::duty::FLOOR_KEEP_US;
+        // (…but ONE READ A WAKE-UP goes while the bucket stays above zero — freenet starts a wake-up at any positive
+        // balance: a held read is never held for good where the other work keeps the balance under the floor.)
+        if over_duty && bal - us > 0 && progress_wake(h) < identity::upkeep_wakeups(h) {
+            h.set_secret(PROGRESS_WAKE, &identity::upkeep_wakeups(h).to_le_bytes());
+            over_duty = false;
+        }
+        if used + cost > BUDGET || over_duty {
             if !wanted.iter().any(|(x, _)| *x == id) {
                 wanted.push((id, subscribe));
             }
+            // (…its WORTH kept with it: asked again from `woke`, out of the round that marked it low (`low`), a low one
+            // must not take a decision input's subscription.)
+            if worth != e.map_or(0, |e| e.worth) {
+                put_entry(h, &id, Some(match e {
+                    Some(e) => Entry { worth, ..e },
+                    None => Entry { s: S::New, follows: false, subscribed: false, misses: 0, fixed: false, mutable: false, worth },
+                }));
+            }
+            held_duty += usize::from(over_duty);
             continue;
         }
         used += cost;
+        if paced {
+            bal -= us;
+            sent_us += us;
+        }
         // (THE DELEGATE's SUBSCRIPTIONS kept within `SUBS_MAX`: past it, read — not followed — and read again when
         // asked, never held as content-addressed.)
         let sub_now = subscribe && !e.is_some_and(|e| e.subscribed) && sub_room(&mut subs, &id, worth, &mut || *reserve.get_or_insert_with(|| reserved(h)));
@@ -1065,6 +1091,12 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         put_list(h, SUBS, &subs);
         let [d, o] = subscriptions_by_worth(h);
         identity::upkeep_trace(h, &[format!("door: {} read(s) not followed — this delegate holds {} subscriptions ({d} decision input(s), {o} low; {} reserved for decisions), freenet's limit {SUBS_LIMIT} (kept at {SUBS_MAX})", subs_full.len(), subs.len(), reserved(h))]);
+    }
+    if sent_us > 0 {
+        reads_shadow_charge(h, sent_us);
+    }
+    if held_duty > 0 && is_loud() {
+        identity::upkeep_trace(h, &[format!("door: {held_duty} read(s) held for the duty budget to a later wake-up (balance {} ms after these, floor {} ms)", bal / 1000, crate::duty::FLOOR_KEEP_US / 1000)]);
     }
     put_list(h, WANTED, &wanted);
     put_list(h, ASKED, &asked);
@@ -1122,6 +1154,69 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
         }
     }
     true
+}
+
+// AN UNPROMPTED RUN's READS ARE PACED BY THE DUTY BUDGET (FOUNDATION §3 R7) in the one door every read passes (`issue`):
+// each answer is a run freenet charges (a GET's `got`, its SUBSCRIBE's `subscribed`), and the door bounded a wake-up's
+// reads only by freenet's 300 operations a minute (`BUDGET`, 140) — ~70 GET+SUBSCRIBEs, ~7 s of a 10 s bucket. Live k68
+// ×3 on the spend build of db56b09 (12-14, fy): at the first wake-up after k68 r1's pages closed (w61, 23:51:43) the
+// rounds' reads went out at once — got 119 runs + subscribed 85 in one minute, the ledger's model 6560 ms, freenet's
+// charge as the shadow kept it 9832 ms, its bucket to 472 ms; after r2's (w68, 23:58–00:02) got 56 + subscribed 29 +
+// notified 19, the shadow to −2520 ms, and freenet skipped three wake-ups (00:01:28, 00:03:17, 00:05:05). In l4 on
+// db56b09 (21:44:42) the one it skipped on fx held C's history ask past k68 r2's deadline ("C's fresh tree places C"
+// FAIL). A read the budget does not take now is WANTED (`woke`: asked at the next wake-up, paced again); a re-key's
+// part is admitted by its round (`rekey_round::paced`, which may go at the floor) — `admitted`. Admitted down to the
+// FLOOR (`duty::FLOOR_KEEP_US`: what freenet needs to start the next wake-ups), on the lower of two accounts: the
+// ledger less the asks still out at their price (`owed`) — and the READS' OWN SHADOW (`reads_shadow`): every read sent
+// at its calibrated price (`duty::cost`), refilled as the ledger refills. The ledger charges an answer run its own time
+// after the fact, not the node's gap before it (w61 above: its model of the minute 6560 ms, freenet's charge 9832), so
+// a chain of answers read it ever higher than freenet's bucket.
+const READS_SHADOW: &[u8] = b"door/reads-shadow";
+/// The wake-up whose one read went past the floor (`issue`): one a wake-up.
+const PROGRESS_WAKE: &[u8] = b"door/progress-wake";
+fn progress_wake<H: Host>(h: &H) -> u64 {
+    h.get_secret(PROGRESS_WAKE).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0)
+}
+pub fn reads_shadow<H: Host>(h: &H) -> i64 {
+    let now = crate::duty::now_ms(h);
+    let (bal, at): (i64, u64) = h.get_secret(READS_SHADOW).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or((crate::duty::BURST_US, now));
+    (bal + now.saturating_sub(at) as i64 * (crate::duty::REFILL_US_PER_S - crate::duty::UNASKED_US_PER_S) / 1000).min(crate::duty::BURST_US)
+}
+/// Reads kept for a later wake-up: WANTED (past a wake-up's operations, or held for the duty budget) and the copies
+/// whose subscription waits (`LATER`).
+pub fn wanted_count<H: Host>(h: &H) -> usize {
+    list::<H, ([u8; 32], bool)>(h, WANTED).len() + list::<H, [u8; 32]>(h, LATER).len()
+}
+fn reads_shadow_charge<H: Host>(h: &mut H, us: i64) {
+    let bal = (reads_shadow(h) - us).max(crate::duty::FLOOR_US);
+    h.set_secret(READS_SHADOW, &bincode::serialize(&(bal, crate::duty::now_ms(h))).expect("a shadow encodes"));
+}
+thread_local! {
+    /// This run's reads its round admitted against the budget already (a re-key's part): not paced again here.
+    static ADMITTED: std::cell::RefCell<std::collections::BTreeSet<[u8; 32]>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+/// These reads were admitted by their round against the budget (`rekey_round`): the door does not pace them again.
+pub fn admitted(io: &[Io]) {
+    ADMITTED.with(|a| a.borrow_mut().extend(io.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None })));
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (db56b09's door): reads bounded by `BUDGET` alone.
+    pub(crate) static NO_READ_PACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn read_paced() -> bool {
+    #[cfg(test)]
+    return !NO_READ_PACE.with(|f| f.get());
+    #[cfg(not(test))]
+    true
+}
+/// What the asks still out will be charged when answered (each GET's answer, its SUBSCRIBE's).
+fn owed<H: Host>(h: &H) -> i64 {
+    list::<H, [u8; 32]>(h, ASKED)
+        .iter()
+        .filter_map(|id| entry(h, id).filter(|e| matches!(e.s, S::Asked(_))).map(|e| (*id, e)))
+        .map(|(id, e)| crate::duty::cost(&Io::Get { id, subscribe: e.follows && !e.subscribed }))
+        .sum()
 }
 
 /// AN ASK STILL OUT (sent, not answered): the rounds are driven when none is — the answers taken together.
@@ -1620,9 +1715,11 @@ mod tests {
     }
 
     /// THE BUDGET: past it, a read is kept WANTED — never sent to be refused (a refusal reads as "not there") — and
-    /// asked at the next wake-up.
+    /// asked at the next wake-up. (freenet's operations a minute alone — the duty budget, which binds first, apart:
+    /// `cost_gate_an_unprompted_run_s_reads_are_paced_by_the_duty_budget`.)
     #[test]
     fn past_the_budget_reads_wait_for_the_next_wake_up() {
+        NO_READ_PACE.with(|f| f.set(true));
         let mut h = Map::default();
         wake(&mut h, 1);
         let ids: Vec<Io> = (0..200u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); Io::Get { id, subscribe: true } }).collect();

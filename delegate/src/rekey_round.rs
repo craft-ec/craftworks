@@ -444,6 +444,8 @@ fn paced<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
     if r.held.is_empty() && (crate::duty::admits(bal, reads + pieces, false) || at_floor(h, &r) && crate::duty::admits_floor(bal, reads + pieces)) {
         r.owed += pieces;
         keep(h, Some(&r));
+        // (Admitted here against the budget — the door does not pace them again, `door::admitted`.)
+        crate::door::admitted(&gets);
         return rest.into_iter().chain(gets).collect();
     }
     r.held.extend(gets);
@@ -524,6 +526,7 @@ fn let_held<H: Host>(h: &mut H, mut r: Round) -> Vec<Io> {
     let why = if crate::duty::admits(bal, reads + pieces, false) { "the budget refilled".to_string() } else { format!("held {} s: at the floor, balance {} ms", identity::upkeep_now_ms(h).saturating_sub(r.held_ms) / 1000, bal / 1000) };
     identity::upkeep_trace(h, &[format!("{}: piece reads let out — {} ({why})", r.name, io.len())]);
     keep(h, Some(&r));
+    crate::door::admitted(&io);
     io
 }
 

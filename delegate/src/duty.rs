@@ -133,7 +133,7 @@ thread_local! {
 
 /// The clock the ledger refills by (ms): the run's own (freenet's, `door::now_ms`) or, with none (the tests' scheduler),
 /// the node's upkeep clock.
-fn now_ms<H: Host>(h: &H) -> u64 {
+pub(crate) fn now_ms<H: Host>(h: &H) -> u64 {
     match crate::door::now_ms() {
         0 => crate::node::clock_now(h),
         t => t,

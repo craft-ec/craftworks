@@ -2050,11 +2050,13 @@ fn a_files_rekey_is_shared_and_an_absent_members_share_is_taken_over() {
     let others = vec![craftworks_account::did(&[0x51; 32]), craftworks_account::did(&[0x52; 32])];
     // (Nothing paced here — the duty budget's own gate is apart: what is SHARED is measured alone.)
     crate::door::NO_PACE.with(|f| f.set(true));
+    crate::door::NO_READ_PACE.with(|f| f.set(true));
     let (share, before, spent, all) = shared_rekey(6, &others);
     crate::rekey_round::NO_SHARE.with(|f| f.set(true));
     let control = shared_rekey(6, &others);
     crate::rekey_round::NO_SHARE.with(|f| f.set(false));
     crate::door::NO_PACE.with(|f| f.set(false));
+    crate::door::NO_READ_PACE.with(|f| f.set(false));
     eprintln!("SHARED RE-KEY, 6 files, 3 members (2 absent): this node's share {share}; re-keyed before the first takeover {before}, charged {} ms; every file by wake-up {all:?}. CONTROL (no share): {} re-keyed at once, charged {} ms; every file by {:?}", spent / 1000, control.1, control.2 / 1000, control.3);
     assert!(share >= 1 && share < 6, "the test's share is not a share: {share}");
     assert_eq!(before, share, "re-keyed before the others' owners had their time: {before}, its share {share}");

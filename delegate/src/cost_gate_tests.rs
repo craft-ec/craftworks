@@ -169,6 +169,8 @@ struct Gate {
     /// Each RUN's network operations as freenet 0.2.146 counts them against its limit of 4 a run (a GET 1, its SUBSCRIBE
     /// 1 more, an UPDATE 1 — its self-heal GET when the store lacks it; a PUT 0): `(what started it, ops)`.
     run_all: Vec<(&'static str, usize)>,
+    /// Each SUBSCRIBE answered as freenet answers it: its own run (`node::subscribed`), after its GET's.
+    sub_runs: bool,
 }
 thread_local! {
     /// Every write the node sent in a cost gate (how many, their bytes) on this thread.
@@ -302,7 +304,7 @@ impl Gate {
         // (The world's making is no run: what it wrote is the store the node starts from, no journal.)
         h.kept = h.m.clone();
         h.run.clear();
-        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new() }
+        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new(), sub_runs: false }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -337,7 +339,14 @@ impl Gate {
             }
             if let Io::Get { id, subscribe: true } = &io {
                 self.subs.insert(*id);
-                crate::door::subscribed(&mut self.h, id, true);
+                if self.sub_runs {
+                    let o = node::subscribed(&mut self.h, *id, true);
+                    self.h.end_run();
+                    self.ran(&o);
+                    out.extend(o);
+                } else {
+                    crate::door::subscribed(&mut self.h, id, true);
+                }
             }
             match self.net.answer(&io) {
                 Reply::Got { id, state } => {
@@ -392,12 +401,14 @@ impl Gate {
         self.drive(out);
         self.seen = self.net.st.clone();
     }
-    /// Lived in: wake-ups until one writes nothing but its own count (at most 40).
+    /// Lived in: wake-ups until one writes nothing but its own count, nothing left to read, its reads' budget refilled
+    /// (at most 240 — a fresh node's first reads go a part a wake-up within the duty budget, `door::issue`: its first
+    /// pass over every account takes tens of wake-ups).
     fn settle(&mut self) {
-        for _ in 0..40 {
+        for _ in 0..240 {
             self.h.writes.clear();
             self.wake();
-            if self.h.writes.iter().all(|k| k == identity::UPKEEP_WAKEUPS) {
+            if self.h.writes.iter().all(|k| k == identity::UPKEEP_WAKEUPS) && crate::door::wanted_count(&self.h.m) == 0 && crate::door::reads_shadow(&self.h.m) >= crate::duty::BURST_US - 1_000_000 {
                 return;
             }
         }
@@ -1158,6 +1169,75 @@ fn cost_gate_owner_shape_with_its_page_asking_decisions_nothing_parks() {
     assert_eq!(control, 0, "control: the shape without Decides");
 }
 
+/// AN UNPROMPTED RUN's READS ARE PACED BY THE DUTY BUDGET (`door::issue`; live k68 ×3 on the spend build of db56b09,
+/// 12-14, fy: at the first wake-up after k68 r1's pages closed the rounds' reads went out at once — got 119 runs +
+/// subscribed 85 in one minute, freenet's bucket as the shadow kept it to 472 ms; after r2's, to −2520 ms and three
+/// wake-ups skipped). A node of 4 accounts, 6 spaces each, a page open on it for three of its requests, then gone;
+/// wake-ups to rest. Freenet's bucket as 0.2.146 keeps it (10 ms a second, a 10 s burst, a wake-up starts only while it
+/// is positive), each unprompted run charged as calibrated (`table_tests::Bucket`: a wake-up 158 ms, a GET's answer 72
+/// ms, its SUBSCRIBE's 33 ms; a page's request and every leg of it free): never under the floor the next wake-ups need
+/// (`duty::FLOOR_KEEP_US`), no wake-up skipped —
+/// and nothing lost: every read asked by the end, every space's round run. NEGATIVE CONTROL (`door::NO_READ_PACE`,
+/// db56b09's door, reads bounded by `BUDGET` alone): the bucket under the reserve, wake-ups skipped.
+#[test]
+fn cost_gate_an_unprompted_run_s_reads_are_paced_by_the_duty_budget() {
+    fn shape() -> (i64, Vec<u64>, usize, usize) {
+        let mut g = Gate::with(4, 6);
+        g.sub_runs = true;
+        let members: Vec<[u8; 32]> = g.accts.iter().map(|a| a.member).collect();
+        for m in &members {
+            identity::upkeep_set_tick(&mut g.h, m);
+        }
+        crate::door::page_here(&mut g.h);
+        g.page_on = true;
+        g.wake();
+        g.page_tick();
+        g.page_tick();
+        g.page_tick();
+        g.page_on = false;
+        let start = g.ops.len();
+        let w0 = identity::upkeep_wakeups(&g.h.m);
+        for _ in 0..60 {
+            g.wake();
+        }
+        // (Freenet's bucket from the page's last request on, full then: each wake-up's runs, as charged.)
+        let (mut bal, mut min, mut skipped) = (10_000_000i64, 10_000_000i64, Vec::new());
+        let ops = &g.ops[start..];
+        let mut gets = 0;
+        for w in w0..identity::upkeep_wakeups(&g.h.m) {
+            bal = (bal + 600_000).min(10_000_000);
+            if bal + 450_000 <= 0 {
+                skipped.push(w);
+            }
+            bal -= 158_000;
+            for o in ops.iter().filter(|o| o.wake == w && !o.page_on) {
+                gets += 1;
+                bal -= 72_000 + if o.subscribe { 33_000 } else { 0 };
+            }
+            bal = bal.max(-5_000_000);
+            min = min.min(bal);
+        }
+        let per: Vec<(u64, usize, usize)> = (w0..identity::upkeep_wakeups(&g.h.m)).map(|w| (w, ops.iter().filter(|o| o.wake == w).count(), ops.iter().filter(|o| o.wake == w && o.subscribe).count())).filter(|x| x.1 > 0).collect();
+        eprintln!("GETs by wake-up (wake, gets, of them subscribed): {per:?}");
+        // (Nothing lost: no read still waiting — on the page, on its word, on the budget — every space's round run.)
+        let later: Vec<[u8; 32]> = g.h.m.get_secret(identity::UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+        let wanted: Vec<([u8; 32], bool)> = g.h.m.get_secret(b"door/wanted").and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+        let unrun = g.accts.iter().flat_map(|a| a.spaces.iter().filter(|s| upkeep::inputs_of(&g.h.m, &a.member, &s.id).is_empty())).count();
+        (min, skipped, gets, later.len() + identity::upkeep_first_reads(&g.h.m).len() + wanted.len() + unrun)
+    }
+    let (min, skipped, gets, left) = shape();
+    eprintln!("READS PACED: lowest balance {} ms, skipped {skipped:?}, {gets} GET(s) after the page closed, {left} read(s)/round(s) left", min / 1000);
+    crate::door::NO_READ_PACE.with(|f| f.set(true));
+    let control = shape();
+    crate::door::NO_READ_PACE.with(|f| f.set(false));
+    eprintln!("NEGATIVE CONTROL (BUDGET alone): lowest balance {} ms, skipped {:?}, {} GET(s)", control.0 / 1000, control.1, control.2);
+    assert!(control.0 < GATE_RESERVE_US && !control.1.is_empty(), "control: unpaced kept the bucket at {} ms, skipped {:?} — the shape asks too little", control.0 / 1000, control.1);
+    assert!(min >= crate::duty::FLOOR_KEEP_US, "the bucket went to {} ms, under the floor a wake-up needs", min / 1000);
+    assert!(skipped.is_empty(), "wake-ups skipped: {skipped:?}");
+    assert_eq!(left, 0, "every read asked and every space's round run by the end");
+}
+const GATE_RESERVE_US: i64 = 4_800_000;
+
 /// NO RUN SENDS MORE THAN freenet's FOUR NETWORK OPERATIONS (v466 check, 12-08: fy's delegate 6EqC, at its first wake-up
 /// after the page closed (w371), sent ONE output of ~50 GETs — the reads that waited on the page (`door::page_gone`), the
 /// copies held from its word subscribed (`subscribe_later`), the versioned copies (`versioned::asks`) — and freenet
@@ -1210,6 +1290,8 @@ fn cost_gate_no_run_sends_more_than_freenets_four_network_operations() {
 /// READ, not followed — and read again when asked (its copy never answered as current: nothing notifies it).
 #[test]
 fn the_door_never_takes_more_subscriptions_than_freenet_holds() {
+    // (The subscription limit alone — its reads asked back to back in one minute, the duty budget's pacing apart.)
+    crate::door::NO_READ_PACE.with(|f| f.set(true));
     let mut h = Secrets::default();
     let n = crate::door::SUBS_MAX + 20;
     let mut subscribed = 0;
