@@ -1349,6 +1349,37 @@ fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() 
     assert_eq!((r, p), (Some(0), Some(0)), "the asker's listing read and decided on in the wake-up that opened its ask");
 }
 
+/// A BURST's QUEUED SUBSCRIPTIONS DO NOT HOLD A DECISION READ (live k68 r1 on 52a6536, fx w42: the first wake-up after A's
+/// page closed sent 50 +sub GETs — "4 network operation(s) this run, 47 queued to the next runs"). A run queues 24 +sub
+/// reads past freenet's 4 a run; the next runs each ask one decision read (an inbox's, an asker's listing): counted, the
+/// runs from its ask to its going out — 0. NEGATIVE CONTROL (`door::NO_DECISIONS_FIRST`, 52a6536's door: the queue
+/// first, in order): it waits behind the burst, two +sub a run.
+#[test]
+fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
+    fn run(control: bool) -> (usize, usize) {
+        crate::door::NO_DECISIONS_FIRST.with(|f| f.set(control));
+        let mut h = Secrets::default();
+        let burst: Vec<Io> = (0..24u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x5B; Io::Get { id, subscribe: true } }).collect();
+        let first = crate::door::metered(&mut h, burst);
+        let mut decision = [0u8; 32];
+        decision[31] = 0xDE;
+        let mut out = crate::door::metered(&mut h, vec![Io::Get { id: decision, subscribe: false }]);
+        let mut runs = 0;
+        while !out.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == decision)) && runs < 40 {
+            runs += 1;
+            out = crate::door::metered(&mut h, Vec::new());
+        }
+        crate::door::NO_DECISIONS_FIRST.with(|f| f.set(false));
+        (first.len(), runs)
+    }
+    let (first, runs) = run(false);
+    eprintln!("BURST: {first} read(s) out of 24 in its run; THE DECISION READ out {runs} run(s) after it was asked");
+    let (_, control) = run(true);
+    eprintln!("NEGATIVE CONTROL (the queue first): the decision read out {control} run(s) after it was asked");
+    assert!(control >= 5, "control: the queue holds it ({control} runs)");
+    assert_eq!(runs, 0, "the decision read goes out in the run that asks it");
+}
+
 /// NO RUN SENDS MORE THAN freenet's FOUR NETWORK OPERATIONS (v466 check, 12-08: fy's delegate 6EqC, at its first wake-up
 /// after the page closed (w371), sent ONE output of ~50 GETs — the reads that waited on the page (`door::page_gone`), the
 /// copies held from its word subscribed (`subscribe_later`), the versioned copies (`versioned::asks`) — and freenet

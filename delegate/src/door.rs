@@ -524,6 +524,11 @@ thread_local! {
 }
 #[cfg(test)]
 thread_local! {
+    /// THE NEGATIVE CONTROL (52a6536's door): what the limit queued goes first, in order, its subscriptions too.
+    pub(crate) static NO_DECISIONS_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+thread_local! {
     /// THE NEGATIVE CONTROL (9d8cf1e's door): every UPDATE a run makes sent as it is, however many of one contract.
     pub(crate) static NO_SPACING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -700,12 +705,27 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     let run = RUN.with(|r| r.get());
     let n_queued = queued.len();
     let (mut sent, mut high, mut lows) = (Vec::new(), Vec::new(), Vec::new());
+    // (A BURST's QUEUED SUBSCRIPTIONS go after this run's own reads — the decision reads a round asks now, an inbox's, an
+    // asker's listing — never ahead of them: a burst of followed reads (a closed page's, 50 +sub at fx's w42 in live k68
+    // r1 on 52a6536, "4 network operation(s) this run, 47 queued to the next runs") holds no read a decision waits on
+    // behind it, four a run.)
+    #[cfg(test)]
+    let decisions_first = !NO_DECISIONS_FIRST.with(|f| f.get());
+    #[cfg(not(test))]
+    let decisions_first = true;
+    let mut queued_subs = Vec::new();
     for q in queued {
         let x = match q.op {
             Q::Get(id, subscribe) => Io::Get { id, subscribe },
             Q::Update(id, delta) => Io::Update { id, delta },
         };
-        if q.low { lows.push(x) } else { high.push(x) }
+        if q.low {
+            lows.push(x)
+        } else if decisions_first && matches!(x, Io::Get { subscribe: true, .. }) {
+            queued_subs.push(x)
+        } else {
+            high.push(x)
+        }
     }
     let mut fresh = 0;
     for x in out {
@@ -721,6 +741,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
             }
         }
     }
+    high.extend(queued_subs);
     let mut spent = INSTANCE_OPS.with(|s| s.get());
     let mut updated: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
     let mut held_updates: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
