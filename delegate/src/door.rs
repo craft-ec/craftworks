@@ -1046,10 +1046,19 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         }
         let cost = 1 + u32::from(subscribe && !e.is_some_and(|e| e.subscribed));
         let us = crate::duty::cost(&Io::Get { id, subscribe: cost > 1 });
-        let mut over_duty = paced && !ADMITTED.with(|a| a.borrow_mut().remove(&id)) && bal - us < crate::duty::FLOOR_KEEP_US;
+        // (A LOW read — a held copy's subscription, a standing wait, a read its round said is worth little — goes only
+        // while the balance after it stays at the RESERVE: the band from there down to the floor is the DECISION reads'.
+        // Live k68 r1 on 092b55c, 12-18: fx's first wake-up after A's page closed (w4320) sent 63 GETs (52 +sub) — the
+        // page's waiting reads and its held copies' subscriptions — down to the floor, "balance 3062 ms after these,
+        // floor 3100 ms"; C's join came after, and the space round that places C was held at every wake-up w4320–w4323
+        // ("door: 1 read(s) held for the duty budget … 3019 ms"), one read a wake-up — C never placed in the window.)
+        let low_read = worth == Worth::Low as u8 || LOW.with(|l| l.borrow().contains(&id));
+        let keep = if low_read && low_band() { crate::duty::RESERVE_US } else { crate::duty::FLOOR_KEEP_US };
+        let mut over_duty = paced && !ADMITTED.with(|a| a.borrow_mut().remove(&id)) && bal - us < keep;
         // (…but ONE READ A WAKE-UP goes while the bucket stays above zero — freenet starts a wake-up at any positive
-        // balance: a held read is never held for good where the other work keeps the balance under the floor.)
-        if over_duty && bal - us > 0 && progress_wake(h) < identity::upkeep_wakeups(h) {
+        // balance: a held read is never held for good where the other work keeps the balance under the floor. A
+        // decision read's: a low one waits for the bucket to refill past the reserve, as it does at rest.)
+        if over_duty && !(low_read && low_band()) && bal - us > 0 && progress_wake(h) < identity::upkeep_wakeups(h) {
             h.set_secret(PROGRESS_WAKE, &identity::upkeep_wakeups(h).to_le_bytes());
             over_duty = false;
         }
@@ -1203,6 +1212,17 @@ pub fn admitted(io: &[Io]) {
 thread_local! {
     /// THE NEGATIVE CONTROL (db56b09's door): reads bounded by `BUDGET` alone.
     pub(crate) static NO_READ_PACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (092b55c's door): a low read paced to the floor as a decision read is.
+    pub(crate) static NO_LOW_BAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn low_band() -> bool {
+    #[cfg(test)]
+    return !NO_LOW_BAND.with(|f| f.get());
+    #[cfg(not(test))]
+    true
 }
 fn read_paced() -> bool {
     #[cfg(test)]

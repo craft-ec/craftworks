@@ -1238,6 +1238,38 @@ fn cost_gate_an_unprompted_run_s_reads_are_paced_by_the_duty_budget() {
 }
 const GATE_RESERVE_US: i64 = 4_800_000;
 
+/// A DECISION READ IS NOT HELD BEHIND LOW ONES (live k68 r1 on 092b55c, 12-18: fx's first wake-up after A's page closed
+/// spent the budget to the floor on its held copies' subscriptions; the space round that places C, asked after, was held
+/// every wake-up). One unprompted run asks 40 LOW reads (held copies' subscriptions, `door::low`) and then a decision
+/// read, the ledger at 5.4 s: the decision read goes out, the low ones stop at the reserve. CONTROL (`NO_LOW_BAND`,
+/// 092b55c's door): the low ones spend the band to the floor and the decision read is held.
+#[test]
+fn an_unprompted_run_s_decision_read_is_not_held_behind_low_reads() {
+    fn run(control: bool) -> (bool, usize, i64) {
+        crate::door::NO_LOW_BAND.with(|f| f.set(control));
+        let mut h = Secrets::default();
+        crate::duty::set_balance_for_tests(&mut h, 5_400_000);
+        let lows: Vec<[u8; 32]> = (0..40u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x6C; id }).collect();
+        let mut decision = [0u8; 32];
+        decision[31] = 0xDE;
+        crate::door::low(lows.iter().copied());
+        let io: Vec<Io> = lows.iter().map(|&id| Io::Get { id, subscribe: true }).chain([Io::Get { id: decision, subscribe: true }]).collect();
+        let (out, _) = crate::door::issue(&mut h, io);
+        crate::door::metered(&mut h, Vec::new());
+        crate::door::NO_LOW_BAND.with(|f| f.set(false));
+        let sent_low = out.iter().filter(|x| matches!(x, Io::Get { id, .. } if lows.contains(id))).count();
+        let low_us: i64 = out.iter().filter(|x| matches!(x, Io::Get { id, .. } if lows.contains(id))).map(crate::duty::cost).sum();
+        (out.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == decision)), sent_low, 5_400_000 - low_us)
+    }
+    let (sent, lows, after) = run(false);
+    eprintln!("LOW BAND: decision read sent {sent}, {lows} low read(s) sent, balance after them {} ms", after / 1000);
+    let control = run(true);
+    eprintln!("NEGATIVE CONTROL (low paced to the floor): decision read sent {}, {} low read(s) sent, balance after them {} ms", control.0, control.1, control.2 / 1000);
+    assert!(!control.0 && control.2 < GATE_RESERVE_US, "control: the low reads must spend the band and hold the decision read ({control:?})");
+    assert!(sent, "the decision read is held behind low reads");
+    assert!(after >= GATE_RESERVE_US, "low reads spent past the reserve: {} ms", after / 1000);
+}
+
 /// NO RUN SENDS MORE THAN freenet's FOUR NETWORK OPERATIONS (v466 check, 12-08: fy's delegate 6EqC, at its first wake-up
 /// after the page closed (w371), sent ONE output of ~50 GETs — the reads that waited on the page (`door::page_gone`), the
 /// copies held from its word subscribed (`subscribe_later`), the versioned copies (`versioned::asks`) — and freenet
