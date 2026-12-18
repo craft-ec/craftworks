@@ -129,7 +129,7 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
             if mandated && !crate::upkeep::roster_kept(h, &m, &sp).contains(&a.from) && !crate::upkeep::bag_named(h, &m, &sp).contains(&a.from) {
                 let address = crate::table::sealed_bag_address(&sp, "writers");
                 let x = id_of(bag_hash, &address);
-                crate::versioned::want_element(h, &x, craftworks_account::versioned::Kind::Writers, &[&address[..], &sp[..]].concat(), false, &w, "an asker the list and the bag do not name: its ask names its device");
+                crate::versioned::want_element_decides(h, &x, craftworks_account::versioned::Kind::Writers, &[&address[..], &sp[..]].concat(), false, &w, "an asker the list and the bag do not name: its ask names its device");
             }
         }
         // ONE PENDING ASK AN ASKER A SPACE — its newest (the highest bound, then the latest `at`): a re-ask REPLACES the

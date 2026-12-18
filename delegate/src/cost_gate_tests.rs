@@ -401,6 +401,18 @@ impl Gate {
         self.drive(out);
         self.seen = self.net.st.clone();
     }
+    /// …a wake-up with the duty ledger at `bal` µs as it begins (the live balance at that wake-up).
+    fn wake_at(&mut self, bal: i64) {
+        let w = 1 + u64::from_le_bytes(self.h.get_secret(identity::UPKEEP_WAKEUPS).unwrap().try_into().unwrap());
+        self.h.m.set_secret(identity::UPKEEP_WAKEUPS, &(w - 1).to_le_bytes());
+        identity::upkeep_set_clock(&mut self.h.m, NOW / 1000 + 60 * w);
+        crate::duty::set_balance_for_tests(&mut self.h.m, bal);
+        let (_, out) = node::wakeup(&mut self.h);
+        self.h.end_run();
+        self.origin = "wake-up";
+        self.drive(out);
+        self.seen = self.net.st.clone();
+    }
     /// Lived in: wake-ups until one writes nothing but its own count, nothing left to read, its reads' budget refilled
     /// (at most 240 — a fresh node's first reads go a part a wake-up within the duty budget, `door::issue`: its first
     /// pass over every account takes tens of wake-ups).
@@ -1268,6 +1280,73 @@ fn an_unprompted_run_s_decision_read_is_not_held_behind_low_reads() {
     assert!(!control.0 && control.2 < GATE_RESERVE_US, "control: the low reads must spend the band and hold the decision read ({control:?})");
     assert!(sent, "the decision read is held behind low reads");
     assert!(after >= GATE_RESERVE_US, "low reads spent past the reserve: {} ms", after / 1000);
+}
+
+/// AN UNLISTED ASKER's LISTING IS READ AND DECIDED ON IN THE WAKE-UP THAT OPENS ITS ASK (live k68 r1 on 52a6536, 12-18,
+/// fx: C's ask opened at w43, its node's writers bag lacking C — "its copy d8d59d33 asked", then "1 read(s) held for the
+/// duty budget … balance 4423 ms" (a versioned copy is LOW: held to the 4.8 s reserve); got at w44 — "its node's copy
+/// updated" — and nothing ran; the pass that placed C at w45, 48 s before the probe's end. r2 the same: asked w51 and
+/// held at 4827 ms, got w52, placed w54). Here: the bag's push lost (the network's bag lists C, the node's copy does
+/// not), C's ask naming its device in the inbox; the live balances (4.4 s, then 4.9 s). Counted: the wake-ups from the
+/// one that opens the ask to the one whose pass runs with the bag's copy holding C — 0 (the same). NEGATIVE CONTROL
+/// (`versioned::NO_DECIDES`, 52a6536's rule: the copy LOW, its answer only marking): 2, as live.
+#[test]
+fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() {
+    fn run(control: bool) -> (Option<usize>, Option<usize>, Option<usize>) {
+        crate::versioned::NO_DECIDES.with(|f| f.set(control));
+        let mut g = Gate::with(1, 1);
+        g.settle();
+        let sp = g.accts[0].spaces[0].id;
+        let address = table::sealed_bag_address(&sp, "writers");
+        let params = [&address[..], &sp[..]].concat();
+        let bag = id(BAG, &address);
+        // C's listing in the bag on the network, its push to this node LOST (`seen` moved past it) — and its copies.
+        let cdev = [0xC7u8; 32];
+        let mut items = craftworks_bag_contract::read(&address, &g.net.st[&bag]).unwrap_or_default();
+        items.push(craftworks_bag_contract::grind(&address, &table::seal_open_item(&sp, &json!({ "w": hex(cdev) }), [0xC7; 12])));
+        let listed = craftworks_bag_contract::encode(&address, &items);
+        g.net.st.insert(bag, listed.clone());
+        g.net.put_set_copies(&bag, craftworks_account::versioned::Kind::Writers, &params, &listed);
+        g.seen = g.net.st.clone();
+        // C's ask, naming its device, in the account's inbox (pushed: the inbox is followed).
+        let c = person(0x6C);
+        let mine = identity::inbox_address(&g.accts[0].p.did);
+        let inbox = upkeep::id_of(&contract_keys::code_hash(BAG), &mine);
+        let v = json!({ "kind": "history-ask", "space": hex(sp), "from": c.id(), "below": 5, "at": 1, "w": hex(cdev) }).to_string();
+        let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&g.accts[0].p.data), v.as_bytes(), [0x6C; 32]));
+        g.net.st.insert(inbox, craftworks_bag_contract::encode(&mine, &[item]));
+        g.notify();
+        // THE LIVE BALANCES (fx, w43 on): 4.4 s, then 4.9 s.
+        let (mut opened, mut read, mut placed) = (None, None, None);
+        for (k, bal) in [4_423_000, 4_900_000, 4_900_000, 4_900_000].into_iter().enumerate() {
+            let from = identity::upkeep_trace_lines(&g.h.m).len();
+            g.wake_at(bal);
+            let lines = identity::upkeep_trace_lines(&g.h.m);
+            let new = &lines[from.min(lines.len())..];
+            if opened.is_none() && new.iter().any(|l| l.contains("its ask names its device")) {
+                opened = Some(k);
+            }
+            let got = new.iter().position(|l| l.contains("read from its copy"));
+            if read.is_none() && got.is_some() {
+                read = Some(k);
+            }
+            // (The pass that runs with the bag's copy holding C: after its read — in this wake-up's lines or a later one's.)
+            let after = if read == Some(k) { &new[got.unwrap_or(0)..] } else { new };
+            if placed.is_none() && read.is_some() && after.iter().any(|l| l.contains("pass: ")) {
+                placed = Some(k);
+            }
+        }
+        crate::versioned::NO_DECIDES.with(|f| f.set(false));
+        (opened, read, placed)
+    }
+    let (o, r, p) = run(false);
+    eprintln!("ASK OPENED at wake-up {o:?}, ITS LISTING READ at {r:?}, ITS PASS at {p:?}");
+    let (co, cr, cp) = run(true);
+    eprintln!("NEGATIVE CONTROL (the copy LOW, its answer only marking): opened {co:?}, read {cr:?}, pass {cp:?}");
+    assert_eq!(co, Some(0), "control: the ask opened at the first wake-up");
+    assert_eq!((cr, cp), (Some(1), Some(2)), "control: 52a6536's rule takes two wake-ups more, as live");
+    assert_eq!(o, Some(0), "the ask opened at the first wake-up");
+    assert_eq!((r, p), (Some(0), Some(0)), "the asker's listing read and decided on in the wake-up that opened its ask");
 }
 
 /// NO RUN SENDS MORE THAN freenet's FOUR NETWORK OPERATIONS (v466 check, 12-08: fy's delegate 6EqC, at its first wake-up

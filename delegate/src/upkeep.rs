@@ -796,6 +796,17 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
     Vec::new()
 }
 
+/// A DECISION's INPUT ANSWERED (`versioned::answered`, an asker's listing read from its copy): the spaces it marked run
+/// NOW when no round is there — a pass of the marked, as a wake-up begins it — never a wake-up later. A running round
+/// sees the change itself (`notified_by` marks it; the next pass runs the marked).
+pub fn pass_now<H: Host>(h: &mut H) -> Vec<Io> {
+    // (A round there, running or stuck, is the wake-up's to go on with or drop — `woke`'s stall rule.)
+    if round(h).is_some() || marked(h, DIRTY).is_empty() {
+        return Vec::new();
+    }
+    new_pass(h)
+}
+
 /// A PAGE ASKED (`Request::FollowNow`): a round begun now when none is running (a running one sees the change itself).
 pub fn now<H: Host>(h: &mut H, member: [u8; 32], now_ms: u64) -> Vec<Io> {
     let _ = now_ms;

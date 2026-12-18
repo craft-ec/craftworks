@@ -71,6 +71,11 @@ struct Want {
     /// the short backoff while it stands, never let go; not stood again past `STAND_GRACE` wake-ups: the wait ended.
     #[serde(default)]
     stood: Option<u64>,
+    /// A DECISION's copy (`want_element_decides`): what a round waits on to decide — an asker's listing its ask names.
+    /// Not LOW in the run's limit or the duty band (`door::low`), and its answer begins the rounds it marks at once
+    /// (`answered`), never at the next wake-up's pass.
+    #[serde(default)]
+    decides: bool,
 }
 
 fn load<T: for<'a> Deserialize<'a>>(b: Option<Vec<u8>>) -> Vec<T> {
@@ -247,7 +252,7 @@ fn want_in<H: Host>(h: &mut H, x: &[u8; 32], params: &[u8], held: Option<u64>, n
         return true;
     }
     w.retain(|e| !(e.x == *x && e.elem.is_none()));
-    w.push(Want { v, x: *x, params: params.to_vec(), seq: named, tries: 0, due: 0, out: None, elem: None, stood: standing.then_some(now) });
+    w.push(Want { v, x: *x, params: params.to_vec(), seq: named, tries: 0, due: 0, out: None, elem: None, stood: standing.then_some(now), decides: false });
     set_wants(h, &w);
     crate::door::content_addressed(h, &[v]);
     identity::upkeep_trace(h, &[format!("versioned: {} held at {} — {why} names seq {named}: its copy {} asked", h8(x), held.map_or("none".into(), |s| s.to_string()), h8(&v))]);
@@ -279,8 +284,35 @@ pub fn want_element_standing<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind,
     let standing = true;
     want_element_in(h, x, kind, params, held_has, element, why, standing) && standing
 }
+/// `want_element`, for what a round DECIDES on (an asker's listing its ask names — `history_round::inbox`): its copy
+/// asked in the run that wants it, never held as a LOW read (`decides`), and its answer begins the round it marks then.
+/// (Live k68 r1 on 52a6536, 12-18, fx: C's ask opened at w43, "its copy d8d59d33 asked", then "1 read(s) held for the
+/// duty budget … balance 4423 ms" — a versioned copy is LOW, held to the 4.8 s reserve; got at w44, the bag's copy
+/// updated, nothing ran; the pass that placed C at w45 — two wake-ups, C placed 48 s before the probe's end. r2 the
+/// same: w51 asked and held at 4827 ms, w52 got, w54 placed.)
+#[allow(clippy::too_many_arguments)]
+pub fn want_element_decides<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], held_has: bool, element: &[u8; 32], why: &str) -> bool {
+    #[cfg(test)]
+    let decides = !NO_DECIDES.with(|f| f.get());
+    #[cfg(not(test))]
+    let decides = true;
+    want_element_as(h, x, kind, params, held_has, element, why, false, decides)
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (52a6536's rule): an asker's listing wanted as every copy is — LOW, its answer only marking.
+    pub(crate) static NO_DECIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Whether `id` is a DECISION's copy wanted here (`want_element_decides`): not LOW in the door.
+pub fn decides<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    wants(h).iter().any(|e| e.v == *id && e.decides)
+}
 #[allow(clippy::too_many_arguments)]
 fn want_element_in<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], held_has: bool, element: &[u8; 32], why: &str, standing: bool) -> bool {
+    want_element_as(h, x, kind, params, held_has, element, why, standing, false)
+}
+#[allow(clippy::too_many_arguments)]
+fn want_element_as<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &[u8], held_has: bool, element: &[u8; 32], why: &str, standing: bool, decides: bool) -> bool {
     let standing = standing && !env_off("SIM_V_NO_STANDING");
 
     if off() || env_off("SIM_V_NO_WANTS") {
@@ -290,7 +322,7 @@ fn want_element_in<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &
     let Some(sealed) = sealed_hash(h) else { return false };
     let v = crate::upkeep::id_of(&sealed, &addr);
     let now = identity::upkeep_wakeups(h);
-    let e = Want { v, x: *x, params: params.to_vec(), seq: 0, tries: 0, due: 0, out: None, elem: Some((kind.code(), *element)), stood: standing.then_some(now) };
+    let e = Want { v, x: *x, params: params.to_vec(), seq: 0, tries: 0, due: 0, out: None, elem: Some((kind.code(), *element)), stood: standing.then_some(now), decides };
     let gone: Vec<([u8; 32], u64, u64)> = load(h.get_secret(GONE));
     let g = gone_key(&e);
     if !standing && gone.iter().any(|(gx, s, at)| gx == x && *s == g && now < at + GONE_FOR) {
@@ -298,8 +330,11 @@ fn want_element_in<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params: &
     }
     let mut w = wants(h);
     if let Some(o) = w.iter_mut().find(|o| o.v == v) {
-        if standing && o.stood != Some(now) {
-            o.stood = Some(now);
+        if (standing && o.stood != Some(now)) || (decides && !o.decides) {
+            if standing {
+                o.stood = Some(now);
+            }
+            o.decides |= decides;
             set_wants(h, &w);
         }
         return true;
@@ -538,6 +573,11 @@ pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Opti
             io.push(Io::Update { id: x, delta: st.to_vec() });
             io.extend(crate::upkeep::notified_by(h, &x));
             io.extend(crate::account_round::notified(h, &x));
+            // (A DECISION's copy: the rounds it marked begin NOW, in this run — `upkeep::pass_now` — never at the next
+            // wake-up's pass.)
+            if e.decides {
+                io.extend(crate::upkeep::pass_now(h));
+            }
             // (A STANDING wait on a TAIL follows its chain at once: the step after the one taken asked now — not at the
             // next round's evidence, a wake-up later. Live k90 #5 on e6660ae: A's catalog several steps ahead of B's
             // node, its pushes lost; one step read a wake-up, B's node reached the step listing A's public acts at
@@ -548,7 +588,7 @@ pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Opti
                 if let (Some(addr), Some(sealed)) = (data::behind(&x, Some(next - 1), next), sealed_hash(h)) {
                     let v = crate::upkeep::id_of(&sealed, &addr);
                     w.retain(|o| !(o.x == x && o.elem.is_none()));
-                    w.push(Want { v, x, params: e.params.clone(), seq: next, tries: 0, due: 0, out: None, elem: None, stood: Some(stood) });
+                    w.push(Want { v, x, params: e.params.clone(), seq: next, tries: 0, due: 0, out: None, elem: None, stood: Some(stood), decides: false });
                     crate::door::content_addressed(h, &[v]);
                 }
             }

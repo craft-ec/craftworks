@@ -786,7 +786,8 @@ fn pump_inner<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, 
     // with it.)
     // (Their reads are LOW in the run's limit — `metered`: after the rounds' own.)
     let copies = crate::versioned::asks(h);
-    low(copies.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
+    // (…but a DECISION's copy — an asker's listing its ask names, `versioned::want_element_decides` — is a round's input.)
+    low(copies.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }).filter(|id| !crate::versioned::decides(h, id)).collect::<Vec<_>>());
     let mut io: Vec<Io> = carried.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(release_puts(h)).chain(copies).chain(io).collect();
     let mut out = Vec::new();
     let mut bounded = false;
