@@ -1032,11 +1032,14 @@ fn plan<H: Host>(h: &mut H, c: &Held, r: Round, now_ms: u64) -> Vec<Io> {
     #[cfg(test)]
     let p = if NO_ROTATE.with(|f| f.get()) { rekey::Plan { rotate: None, ..p } } else { p };
     if let (Some(removals), Some(was)) = (p.rotate, st.clone()) {
-        // (The removal SEEN here now: its rows due from now, whoever writes the new salt — `share`.)
-        let mut rs = rot_seen(h);
-        if !rs.iter().any(|(s, _)| *s == r.space) {
-            rs.push((r.space, now_ms));
-            h.set_secret(ROT_SEEN, &bincode::serialize(&rs).expect("ids encode"));
+        // (The removal SEEN here now: its rows due from now, whoever writes the new salt — the control's `share`.)
+        #[cfg(test)]
+        {
+            let mut rs = rot_seen(h);
+            if !rs.iter().any(|(s, _)| *s == r.space) {
+                rs.push((r.space, now_ms));
+                h.set_secret(ROT_SEEN, &bincode::serialize(&rs).expect("ids encode"));
+            }
         }
         // (THE KEY TREE CLEAN FIRST — the page's gate too: the new salt sealed with the generation written with only once
         // the tree found clean at THAT mark placed no account off the list now; else the keys round goes first — 10-28
@@ -1240,10 +1243,18 @@ pub(crate) fn keep_own(files: &std::collections::BTreeMap<Vec<u8>, craftworks_fe
 /// read back (`Taking`).
 fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>, p_due: &[rekey::Due], now_ms: u64) -> Vec<Io> {
     r.salt = st.map(|s| (s.s, s.n));
-    // THIS NODE's SHARE now, another's once its owner has not done it (`share`, FOUNDATION "A FILES RE-KEY IS SHARED").
+    // EVERY DUE ROW, at once (`share`).
     let mine = share(h, &r, p_due, now_ms);
     held_since_keep(h, &r.space, &mine.iter().map(|d| d.row.id.clone()).collect::<Vec<_>>());
-    r.over = mine.iter().filter(|d| d.turn > 0).map(|d| d.row.id.clone()).collect();
+    // (Another's row taken over — the control's share only: every row is this node's now, paced as its own.)
+    #[cfg(test)]
+    {
+        r.over = if SHARED.with(|f| f.get()) { mine.iter().filter(|d| d.turn > 0).map(|d| d.row.id.clone()).collect() } else { Vec::new() };
+    }
+    #[cfg(not(test))]
+    {
+        r.over = Vec::new();
+    }
     let queue: Vec<Task> = mine.iter().map(Task::of).collect();
     // What it found, SAID — always (a round that does nothing is otherwise silent): what it read, what is due.
     {
@@ -1278,21 +1289,22 @@ fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>
     next_due(h, c, r, now_ms)
 }
 
-/// A FILES RE-KEY IS SHARED (FOUNDATION §3, "A FILES RE-KEY IS SHARED"): every member ranks the members for a row the
-/// same way (`rules::rekey::Due::turn`); a member's NODE re-keys its own share (turn 0) at once and the k-th's once that
-/// row has been due here `k × TAKEOVER_MS` — its owner away or throttled, the evidence the row still due — so a
-/// removal's re-key costs each node its share, not the whole, and no node is the one it waits on. A row's first time
-/// seen due here is kept (`DUE_SEEN`) — no later than when this node first saw the REMOVAL that made it due
-/// (`ROT_SEEN`: its own new salt refused because another node wrote it first, live k90 r3 on this build's second cut,
-/// fx w22, the rows first seen due a wake-up later, at w23 — 211 s after the kick, too late to take over in the 300 s);
-/// the space read again when the next takes over (`RECHECK`, `woke`). One wake-up: k90's removal lands ~120 s after the
-/// kick, the takeover by ~240 s (90 s put it at 300 s).
+/// EVERY MEMBER's NODE RE-KEYS EVERY DUE ROW AT ONCE (owner 12-20: no single-node dependence — FOUNDATION "NOTHING A
+/// NEWCOMER's PLACEMENT NEEDS WAITS ON ONE NODE"): a re-key's pieces come from the file and the salt alone (`rekey`:
+/// "two doing one make the same pieces"), so whoever writes a row writes the same key and root, and rows only move
+/// forward; what each node pays is paced by its own duty budget (`HELD_MAX_MS`, `at_floor`). (Before, 12-10 to 12-20: a
+/// SHARE — the members ranked per row, the k-th's node taking a row over only after `k × 60 s` — kept here only as the
+/// test's control, `SHARED`.)
+#[cfg(test)]
 pub const TAKEOVER_MS: u64 = 60_000;
-/// When this node first saw a space's REMOVAL (its rows due from then): (space, the node's ms) — let go with its rows.
+/// When this node first saw a space's REMOVAL (its rows due from then): (space, the node's ms) — the control's.
+#[cfg(test)]
 const ROT_SEEN: &[u8] = b"identity_upkeep/rekey/rot-seen";
+#[cfg(test)]
 fn rot_seen<H: Host>(h: &H) -> Vec<([u8; 32], u64)> {
     h.get_secret(ROT_SEEN).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
+#[cfg(test)]
 const DUE_SEEN: &[u8] = b"identity_upkeep/rekey/due-seen";
 /// THIS NODE's OWN SHARE first held for the budget: (space, row, when — the node's ms, whether the space was read again
 /// at the floor) — kept across the round begun again (`woke`), let go when the row is written or no longer due.
@@ -1320,14 +1332,25 @@ fn held_since_keep<H: Host>(h: &mut H, space: &[u8; 32], due: &[String]) {
 const RECHECK: &[u8] = b"identity_upkeep/rekey/recheck";
 #[cfg(test)]
 thread_local! {
-    /// THE NEGATIVE CONTROL (9ed1d7e's plan): every due row this node's, at once.
-    pub(crate) static NO_SHARE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (the share, 12-10 to 12-20): this node's own rows at once, another's after its rank's wait.
+    pub(crate) static SHARED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+/// The rows this node re-keys now: every due row (`SHARED`, the test's control: the share's rule).
 fn share<H: Host>(h: &mut H, r: &Round, due: &[rekey::Due], now_ms: u64) -> Vec<rekey::Due> {
+    #[cfg(not(test))]
+    {
+        let _ = (h, r, now_ms);
+        due.to_vec()
+    }
     #[cfg(test)]
-    if NO_SHARE.with(|f| f.get()) {
+    if !SHARED.with(|f| f.get()) {
         return due.to_vec();
     }
+    #[cfg(test)]
+    shared(h, r, due, now_ms)
+}
+#[cfg(test)]
+fn shared<H: Host>(h: &mut H, r: &Round, due: &[rekey::Due], now_ms: u64) -> Vec<rekey::Due> {
     let mut seen: Vec<([u8; 32], String, u64)> = h.get_secret(DUE_SEEN).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     let n = seen.clone();
     // (The removal first seen here: no row of it is due here later than that. None due: let go.)

@@ -1316,20 +1316,18 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    account tree's 10-26 storm needed every device resolving at once). NOTHING A NEWCOMER's PLACEMENT NEEDS WAITS ON ONE
    NODE, AND NO NODE PAYS FOR ALL (12-10, owner: a distributed system has no holding point — measured: k90 ×5 back to
    back on 9ed1d7e, every member's node re-keying the same file at once, each paying the whole ~7 s; fz skipped 3–6
-   wake-ups and the newcomer's history answer came late). The heads' pattern, one rule each: (1) A FILES RE-KEY IS
-   SHARED (`rekey_round::share`): every member ranks the members for a row the same way (`rules::rekey::Due::turn`,
-   `admission::turn`); a member's node re-keys its own share at once and the k-th's once that row has been due here
-   k × `TAKEOVER_MS` (60 s, 12-11; was 90) — counted from when this node first saw the REMOVAL that made it due (`ROT_SEEN`:
-   a node whose own new salt was refused saw its rows due a wake-up late) — the evidence its owner is away or throttled:
-   the row still due; the space read again then
-   (`RECHECK`). Burns follow whoever re-keyed (deferrable, `duty`). A page re-keys NO row of a space (G2c 3e: before, it
-   re-keyed every due row at once beside its node) — only this person's own files (adopted, unhashed: no node twin yet).
-   Measured (gate `a_files_rekey_is_shared_and_an_absent_members_share_is_taken_over`, 6 files, 3 members): this node
-   paid 8.5 s for its share of 3, the whole 16.4 s on 9ed1d7e's plan; the two others absent, every file re-keyed here
-   by the 3rd wake-up. (2) A HISTORY ASK HAS A FIRST RESPONDER (`history_round::first_responder`): the members on the
-   list but the asker and any account itself asking, ranked for the ask; the first answers at once, the k-th once it
-   has waited k × `ANSWER_TAKEOVER_MS` (45 s) — answers are idempotent; the ADMITTING round's answer to the newcomer it
-   lists first stays in its run, whatever the rank (11-27). A RE-ASK ASKS MORE: every member on the list as kept whose
+   wake-ups and the newcomer's history answer came late). EVERY ELIGIBLE NODE ACTS AT ONCE, AND WHAT THEY MAKE
+   CONVERGES (owner 12-20: no single-node dependence — a rank's wait was a holding point too): (1) A FILES RE-KEY IS
+   EVERY NODE's (`rekey_round::share`): each member's node re-keys every due row as soon as it reads it due — the pieces
+   come from the file and the salt alone, so two nodes write the same key and root — paced by each node's OWN duty
+   budget (`HELD_MAX_MS`, `at_floor`), never by another member's rank. Burns follow whoever re-keyed (deferrable,
+   `duty`). A page re-keys NO row of a space (G2c 3e) — only this person's own files (adopted, unhashed: no node twin
+   yet). Gate `every_node_rekeys_every_due_row_at_once_and_the_pieces_converge` (6 files, 3 members): every file in the
+   removal's first wake-up, the same key and root as a member of another list; control `SHARED` (12-10 to 12-20: the
+   members ranked per row, the k-th's node after k × 60 s) — 3 of 6 before 60 s. (2) A HISTORY ASK IS ANSWERED BY
+   EVERY MEMBER's NODE AT ONCE (`history_round::first_responder`): an epoch's secret is the same whoever hands it and
+   the asker keeps each once (`kept_history`: "held already"); control `RANKED` (12-10 to 12-20, the first responder:
+   the k-th after k × 45 s). A RE-ASK ASKS MORE: every member on the list as kept whose
    inbox key is known now (before: the first recipients again — all of them may be away). (3) A REMOVAL WAITS ON
    ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (`keys_round::takeover`, 12-10): a put-out member the tree
    still places is taken out by its remover (the act's writer, else the owner — `SpacePicture::takes_out`). Before,

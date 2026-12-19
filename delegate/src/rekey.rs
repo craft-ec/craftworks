@@ -6,10 +6,9 @@
 //! - A row keyed PUBLIC whose app no longer reads in public: due (sealed for the members).
 //! - A row ADOPTED from another space (`n` -2): due (copied under this space's salt).
 //!
-//! WHO DOES A ROW: every member ranks the members for it the same way (FNV-1a of `id|did`, `admission::turn`) — the
-//! first member's node does it now; the k-th's once it has been due here k × `rekey_round::TAKEOVER_MS` (its owner away
-//! or throttled — the evidence: the row still due). Rows only move forward, so a member on an older view never undoes
-//! one, and two doing one make the same pieces (the key is derived).
+//! WHO DOES A ROW: EVERY member's node, at once (owner 12-20; before, a rank per row — the k-th's node only after
+//! k × 60 s, `rekey_round::SHARED`, the tests' control). Rows only move forward, so a member on an older view never
+//! undoes one, and two doing one make the same pieces (the key is derived).
 
 use std::collections::BTreeMap;
 

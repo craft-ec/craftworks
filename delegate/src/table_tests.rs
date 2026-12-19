@@ -1913,6 +1913,11 @@ thread_local! {
 /// member — the others' nodes ABSENT (nothing they do reaches the network): `(rows its share, rows re-keyed here before
 /// the first takeover, the bucket's charge then (µs), the wake-up every row was re-keyed by)`.
 fn shared_rekey(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>) {
+    let (a, b, c, d, _) = rekey_pieces(n, others);
+    (a, b, c, d)
+}
+/// `shared_rekey`, and each row's re-key as said — `(file, key…, root contract…)`, sorted.
+fn rekey_pieces(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>, Vec<String>) {
     use craftworks_identity::Host;
     FILES.with(|f| f.set(n));
     FILE_SIZE.with(|s| s.set(60_000));
@@ -1959,7 +1964,9 @@ fn shared_rekey(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>) {
             all = Some(w);
         }
     }
-    (share, before, spent_before, all)
+    let mut pieces: Vec<String> = crate::testhost::said(&h).iter().filter(|l| l.starts_with("files-rekeyed")).filter_map(|l| l.splitn(3, ": ").nth(2).map(String::from)).collect();
+    pieces.sort();
+    (share, before, spent_before, all, pieces)
 }
 
 /// THE k90 SHAPE, NO PAGE OPEN, BACK TO BACK: one file, two members left (this node's and one other — the kicked one
@@ -2039,31 +2046,30 @@ fn a_files_rekey_with_no_page_open_finishes_in_time_back_to_back() {
     }
 }
 
-/// A FILES RE-KEY IS SHARED (FOUNDATION §3): a space of 6 files and 3 members, this member's node one of them (nothing
-/// paced: the duty gate is apart). Its own
-/// share (turn 0) is re-keyed at once and nothing more until the others' owners have had `TAKEOVER_MS` — so what this
-/// node pays for the removal is its share, ≈ total / members, not the whole; and with the two other members' nodes
-/// ABSENT, every file is still re-keyed here, each taken over in turn, within `CROSS_DEVICE_MS` (5 wake-ups). CONTROL
-/// (9ed1d7e's plan, every due row this node's at once): every file at once — the whole re-key paid by every node.
+/// EVERY MEMBER's NODE RE-KEYS EVERY DUE ROW AT ONCE, AND THE PIECES CONVERGE (owner 12-20): a space of 6 files and 3
+/// members, this member's node one of them (nothing paced: the duty gate is apart). Every file is re-keyed in the
+/// removal's first wake-up — no row waits on another member's rank — and the re-key is the same whoever makes it: run
+/// as a member of another list (another rank for every row), every file gets the same key and root contract. CONTROL
+/// (`SHARED`, the share's rule 12-10 to 12-20): only this node's share before the others' 60 s, the rest after.
 #[test]
-fn a_files_rekey_is_shared_and_an_absent_members_share_is_taken_over() {
+fn every_node_rekeys_every_due_row_at_once_and_the_pieces_converge() {
     let others = vec![craftworks_account::did(&[0x51; 32]), craftworks_account::did(&[0x52; 32])];
-    // (Nothing paced here — the duty budget's own gate is apart: what is SHARED is measured alone.)
+    let other_list = vec![craftworks_account::did(&[0x61; 32])];
     crate::door::NO_PACE.with(|f| f.set(true));
     crate::door::NO_READ_PACE.with(|f| f.set(true));
-    let (share, before, spent, all) = shared_rekey(6, &others);
-    crate::rekey_round::NO_SHARE.with(|f| f.set(true));
+    let (share, before, _, all, pieces) = rekey_pieces(6, &others);
+    let (_, before_b, _, _, pieces_b) = rekey_pieces(6, &other_list);
+    crate::rekey_round::SHARED.with(|f| f.set(true));
     let control = shared_rekey(6, &others);
-    crate::rekey_round::NO_SHARE.with(|f| f.set(false));
+    crate::rekey_round::SHARED.with(|f| f.set(false));
     crate::door::NO_PACE.with(|f| f.set(false));
     crate::door::NO_READ_PACE.with(|f| f.set(false));
-    eprintln!("SHARED RE-KEY, 6 files, 3 members (2 absent): this node's share {share}; re-keyed before the first takeover {before}, charged {} ms; every file by wake-up {all:?}. CONTROL (no share): {} re-keyed at once, charged {} ms; every file by {:?}", spent / 1000, control.1, control.2 / 1000, control.3);
-    assert!(share >= 1 && share < 6, "the test's share is not a share: {share}");
-    assert_eq!(before, share, "re-keyed before the others' owners had their time: {before}, its share {share}");
-    assert!(all.is_some_and(|w| w <= 5), "the absent members' shares not all taken over within 300 s: {all:?}");
-    assert_eq!(control.1, 6, "control: every file at once");
-    // (Per node ≈ total / members: the share's charge at most its fraction of the whole, with a wake-up's slack.)
-    assert!(spent * 6 <= control.2 * (share as i64 + 1), "this node paid {} ms for its share of {share}, the whole {} ms", spent / 1000, control.2 / 1000);
+    eprintln!("EVERY ROW AT ONCE, 6 files, 3 members: re-keyed before 60 s {before} (as another list's member {before_b}), every file by wake-up {all:?}; pieces alike {}. CONTROL (share): its share {share}, re-keyed before 60 s {}, every file by {:?}", pieces == pieces_b, control.1, control.3);
+    assert_eq!((before, before_b), (6, 6), "every due row at once");
+    assert_eq!(all, Some(0), "every file in the removal's first wake-up");
+    assert_eq!(pieces.len(), 6);
+    assert_eq!(pieces, pieces_b, "whoever re-keys a row makes the same pieces");
+    assert!(control.1 == share && share < 6, "control: the share's rule — {} re-keyed before 60 s, its share {share}", control.1);
 }
 
 // ---- G2c 4a: THE ACCOUNT's OWN TABLES (`Reading::of_account`) — as storage.js keeps them: each device's CATALOG
