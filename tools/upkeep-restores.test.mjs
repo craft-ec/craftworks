@@ -66,7 +66,6 @@ async function ticks({ said, marks = [], early = false, owner = false, abouts = 
       reportReads: nop,
       selfState: async () => ({ placed, u: [] }),
       observe: nop,
-      keepReaders: nop,
     },
     roles: { of: async () => ({ settled: Promise.resolve(), left: false, namesMe: true, roster: () => [], role: () => null, policy: () => "members" }) },
     keys: { writable: async () => true },

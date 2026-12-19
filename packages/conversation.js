@@ -536,7 +536,7 @@ export async function start(ctx) {
   };
   // A space's AUDIENCES narrower than its members (a role's holders, the admins, the owner): each a GROUP of its own
   // (`groups`, keyed `audience:<space>/<who>`) holding what only they read — any kind, a channel too. Its members as
-  // they should be — the space's members who pass its `who` — kept by whoever made it (theirs to add to and remove from).
+  // they should be — the space's members who pass its `who` — kept by its maker's node, and its admins' (G2c 4a).
   const audienceKey = (sp, who) => `audience:${sp.id}/${who}`;
   async function audience(sp, who) {
     const groups = await ctx.require("groups");
@@ -549,45 +549,9 @@ export async function start(ctx) {
         for (const cap of r.enabled().filter(c => !r.base().includes(c))) await gr.enable(cap, true);
       },
     });
-    await keepReaders(sp).catch(e => ctx.failed("audiences", e, `${space.shown(sp)}: ${e.message}`));
+    // (Its members kept to the space's — who pass its `who` — by its maker's NODE and its admins' at once: `acts::kept`,
+    // G2c 4a; the space's round keeps the view it is kept to, and marks it.)
     return g;
-  }
-  // AN AUDIENCE KEPT IN STEP — by its maker, and by the space's admins in it too: its maker makes them the group's admins
-  // (so they may add and remove), and an admin acts on a change still due AT ONCE (no turns since 10-30, c7f51cb: two
-  // committing at once merge in the tree).
-  async function keepReaders(sp) {
-    const me = await space.me.strict();
-    const [groups, roles] = await Promise.all(["groups", "roles"].map(n => ctx.require(n)));
-    const r = await roles.of.strict(sp);
-    await r.settled;
-    const prefix = `audience:${sp.id}/`;
-    const adminsOf = d => r.isAdmin(d);
-    for (const g of await space.mine.strict()) {
-      if (!g.group?.startsWith(prefix)) continue;
-      const who = g.group.slice(prefix.length);
-      const want = new Set(r.members().map(x => x.did).filter(d => !r.banned(d) && r.passes(who, d)));
-      const gr = await roles.of(g);
-      if (!gr) continue;
-      await gr.settled;
-      const maker = space.madeBy(g, me);
-      if (maker) {
-        await groups.keep(g, want);
-        // The space's admins in it (as it stands now): the group's admins too — they keep it when its maker is away.
-        await gr.refresh?.();
-        for (const m of gr.members())
-          if (m.did !== me && adminsOf(m.did) && gr.role(m.did) === "member")
-            await gr.grant(m.did, "admin").catch(e => ctx.failed("audiences", e, `${g.name ?? "an audience"}: making ${short(m.did)} its admin: ${e.message}`));
-        continue;
-      }
-      if (gr.role(me) !== "admin" || !gr.can(me, "invite") || !gr.can(me, "remove")) continue;
-      // Not its maker, an admin: what is due, kept AT ONCE (owner 10-30: no grace, no turns) — an act already in force
-      // is not counted again by the replay, so the maker and an admin keeping it together change nothing more.
-      const have = new Set(gr.members().map(m => m.did));
-      const due = [...want].filter(d => !have.has(d)).concat([...have].filter(d => !want.has(d) && d !== g.governance?.owner && d !== me));
-      if (!due.length) continue;
-      ctx.log("audiences", { what: `${space.shown(sp)}: its maker away — keeping ${g.name ?? "an audience"} in step` });
-      await groups.keep(g, want);
-    }
   }
   function channels(server) {
     // (`ctx.cache`: one failed to read is not kept.)
@@ -637,7 +601,7 @@ export async function start(ctx) {
             // WHO MAY POST in one channel: its item's own rule (null: as the space's Chat policy).
             // WHO MAY READ it (`who`: none/"members" — its space's members; a role, "admins", "owner"): narrower
             // than the space, its messages go to a GROUP of its own (`groups`) whose members are its readers — kept
-            // in step by its maker (`keepReaders`, every upkeep pass).
+            // in step by its maker's node (`acts::kept`, G2c 4a).
             setRead: async (c, who) => {
               await mayMake();
               const it = c.item;
@@ -907,5 +871,5 @@ export async function start(ctx) {
     onChange: async f => (await kept()).onChange(f),
   };
 
-  return { direct, group, invite, accept, rowOf, joinLevel, bagOf, keyStatus, reportReads, selfState, observe, list, members: ctx.total("conversation.members", () => [], members), person: ctx.total("conversation.person", () => null, person), mail, mailbox: () => mail, createInvite, revokeInvite, join, joinOpen, requestJoin, cancelJoin, asked: ctx.total("conversation.asked", () => null, asked), waiting: ctx.total("conversation.waiting", () => [], waiting), requestsOf, letIn, reject, setJoin, befriend, friendRequests: ctx.total("conversation.friendRequests", () => [], friendRequests), answerFriend, unfriend, channels , keepReaders, audience };
+  return { direct, group, invite, accept, rowOf, joinLevel, bagOf, keyStatus, reportReads, selfState, observe, list, members: ctx.total("conversation.members", () => [], members), person: ctx.total("conversation.person", () => null, person), mail, mailbox: () => mail, createInvite, revokeInvite, join, joinOpen, requestJoin, cancelJoin, asked: ctx.total("conversation.asked", () => null, asked), waiting: ctx.total("conversation.waiting", () => [], waiting), requestsOf, letIn, reject, setJoin, befriend, friendRequests: ctx.total("conversation.friendRequests", () => [], friendRequests), answerFriend, unfriend, channels , audience };
 }

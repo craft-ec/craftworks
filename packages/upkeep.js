@@ -81,15 +81,11 @@ export async function start(ctx) {
         // (What its NODE last said — G2c 3b: `placed` null while this page has not asked it: nothing moved from nothing.)
         if (!self.why && self.placed != null) life.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
         await conversation.observe(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: observing members: ${e.message}`));
-        const r = await roles.of(sp);
         // (AN OPEN SPACE's roster public is its owner's NODE's — G2c 4a, `acts::published`: this page publishes nothing.)
         // (Whoever the acts put out is its NODE's to take out of the tree and record as departed — G2c 3e: this page
         // judges none of it, `moderation`.)
-        if (r && !r.left && r.role(me.id)) {
-          // AUDIENCES (a restricted channel's, a post's: a role, admins, chosen people): in step with who passes now — by
-          // their maker, or an admin in them while the maker is away.
-          await conversation.keepReaders(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: readers: ${e.message}`));
-        }
+        // (AUDIENCES — a restricted channel's, a post's: a role, admins, chosen people — in step with who passes now: by
+        // their maker's NODE and their admins' at once, `acts::kept`, G2c 4a; this page keeps none.)
       }
       // …or its follower's NEXT TURN has come (it said when: a takeover of a member away, with no wake-ups to bring it).
       const next = (await ctx.optional("upkeep: upkeepStatus", auth.identity.upkeepStatus(), () => null))?.upkeep?.next;

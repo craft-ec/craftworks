@@ -330,3 +330,15 @@ test("a mutant keeping a share to its space from the page again fails the build"
   assert.match(r.out, /share\.js:\d+: a share kept to its space by a page/);
 });
 
+test("conversation.js and upkeep.js as they were before 4a's groups (5c3d5d1): an audience kept to its space by the page (`keepReaders`) — named", () => {
+  const was = f => execFileSync("git", ["-C", root, "show", `5c3d5d1:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => ["conversation.js", "upkeep.js"].forEach(f => writeFileSync(join(d, "packages", f), was(f))));
+  assert.equal(r.code, 1, r.out);
+  for (const f of ["conversation", "upkeep"]) assert.match(r.out, new RegExp(`${f}\\.js:\\d+: an audience kept to its space by a page`));
+});
+
+test("a mutant keeping an audience to its space from the page again fails the build", () => {
+  const r = run(d => edit(d, "conversation.js", s => s.replace("  function channels(server) {", "  async function keepReaders(sp) {}\n  function channels(server) {")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /conversation\.js:\d+: an audience kept to its space by a page/);
+});

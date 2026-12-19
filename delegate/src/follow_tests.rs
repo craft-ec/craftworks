@@ -2313,6 +2313,113 @@ fn g2c4a_a_share_is_kept_to_its_space_by_its_owners_node() {
     assert!(crate::upkeep::marked_now(&cw.h).contains(&(cw.member, PARENT)), "no view: its space marked");
 }
 
+/// AN AUDIENCE KEPT TO ITS SPACE BY ITS MAKER's NODE (conversation.js `keepReaders` every upkeep pass, before): an
+/// audience (`audience:<space>/<who>`) whose space now passes B for its `who`: the maker's node writes `added` B (keyed by
+/// B and the act that last put B out: none) and TELLS B (an `invited` item sealed to B's inbox key in B's inbox — the
+/// same bytes from every node). CONTROLS: `NO_GROUP_KEEP` — nothing; B not passing — nothing; B passing but without an
+/// inbox key read — added, not told.
+#[test]
+fn g2c4a_an_audience_is_kept_to_its_space_by_its_makers_node() {
+    let b = person(0x75);
+    let key = format!("audience:{}/role:editor", hex(&PARENT));
+    let inbox = [0x42u8; 32];
+    let passes = |dids: Vec<String>, told: bool| {
+        let mut v = view(&[]);
+        v.passes.insert("role:editor".into(), dids);
+        if told {
+            v.inbox.insert(b.id(), hex(&inbox));
+        }
+        v
+    };
+    let to = identity::inbox_address(&craftworks_account::did_bytes(&b.id()).unwrap());
+    // (B's inbox, made by B's page: a write into a bag this node does not hold is read first — `door::hold_first`.)
+    let with_inbox = |mut w: World| {
+        w.net.st.insert(id(BAG, &to), craftworks_bag_contract::encode(&to, &[]));
+        w
+    };
+    let w = with_inbox(bee_world(&[], &b));
+    let me = w.owner.id();
+    let mut w = as_group(w, &key, Some(passes(vec![me.clone(), b.id()], true)));
+    let mut asked = w.run();
+    asked.extend(release(&mut w));
+    let got = owner_public_acts(&w);
+    let k = crate::acts::key("added", &b.id(), "");
+    assert_eq!(got.get(&k).and_then(|a| a["act"].as_str()), Some("added"), "B added: {got:?} {:?}", w.said());
+    let told: Vec<&Io> = asked.iter().filter(|x| matches!(x, Io::Put { code: Code::Bag, params, .. } if params[..] == to[..])).collect();
+    assert_eq!(told.len(), 1, "B told, once: {asked:?}");
+    let (me2, spaces) = identity::upkeep_mandate(&w.h, &w.member).unwrap();
+    let _ = me2;
+    assert_eq!(Some(told[0].clone()), crate::acts::tell(&spaces[0], &b.id(), &inbox, &me), "the same bytes from any node");
+
+    // CONTROLS.
+    let run = |v: crate::acts::GroupView, flag: bool| {
+        let mut c = as_group(with_inbox(bee_world(&[], &b)), &key, Some(v));
+        let asked = if flag { with_flag(&crate::acts::NO_GROUP_KEEP, || [c.run(), release(&mut c)].concat()) } else { [c.run(), release(&mut c)].concat() };
+        (owner_public_acts(&c), asked.iter().filter(|x| matches!(x, Io::Put { code: Code::Bag, params, .. } if params[..] == to[..])).count())
+    };
+    let (acts, told) = run(passes(vec![me.clone(), b.id()], true), true);
+    assert!(acts.is_empty() && told == 0, "control (`NO_GROUP_KEEP`): nothing");
+    let (acts, told) = run(passes(vec![me.clone()], true), false);
+    assert!(acts.is_empty() && told == 0, "control: B not passing — nothing");
+    let (acts, told) = run(passes(vec![me.clone(), b.id()], false), false);
+    assert!(acts.contains_key(&k) && told == 0, "control: no inbox key read — added, not told");
+}
+
+/// EVERY ELIGIBLE NODE AT ONCE, ONE ACT (owner rule): an audience's MAKER and an ADMIN of it (one who may invite and
+/// remove), deciding on the same view, write the SAME rows — B added, D (no longer passing) removed — and the maker's
+/// grant of admin to C (the space's admin); the admin grants nothing. The view: the space's list read whole — its banned
+/// never pass. MUTANT `DRAWN_KEYS`: two nodes, two rows.
+#[test]
+fn g2c4a_an_audiences_maker_and_admin_keep_it_with_one_act_each() {
+    use craftworks_gov::{Gov, Row};
+    let [o, a, b, c, d, x] = ["owner", "a", "b", "c", "d", "x"].map(|n| format!("did:key:{n}"));
+    // THE SPACE: A its admin, B a member holding `editor`, C its admin, X banned (an editor before).
+    let prow = |id: &str, v: serde_json::Value| Row { id: id.into(), value: v.to_string(), writer: Some("p0".into()) };
+    let prows = vec![
+        prow("p1", json!({ "act": "added", "did": a, "at": 1 })),
+        prow("p2", json!({ "act": "grant", "did": a, "role": "admin", "at": 2 })),
+        prow("p3", json!({ "act": "added", "did": b, "at": 3 })),
+        prow("p4", json!({ "act": "role", "role": "editor", "name": "Editor", "perms": ["post"], "at": 4 })),
+        prow("p5", json!({ "act": "assign", "did": b, "role": "editor", "at": 5 })),
+        prow("p6", json!({ "act": "added", "did": c, "at": 6 })),
+        prow("p7", json!({ "act": "grant", "did": c, "role": "admin", "at": 7 })),
+        prow("p8", json!({ "act": "added", "did": x, "at": 8 })),
+        prow("p9", json!({ "act": "ban", "did": x, "at": 9 })),
+    ];
+    let pw: BTreeMap<String, String> = [("p0".to_string(), o.clone())].into();
+    let parent = Gov::replay(&prows, &pw, Some(&o), NOW as f64);
+    let v = crate::acts::group_view(&parent, &["role:editor".into()], &[]);
+    let passing = &v.passes["role:editor"];
+    assert!(passing.contains(&b) && passing.contains(&a) && !passing.contains(&x), "editors and admins pass, never the banned: {v:?}");
+    assert!(v.admins.contains(&a) && v.admins.contains(&c));
+    // THE AUDIENCE: its maker the owner, A its admin, C and D members.
+    let grow = |id: &str, v: serde_json::Value| Row { id: id.into(), value: v.to_string(), writer: Some("w0".into()) };
+    let grows = vec![
+        grow("g1", json!({ "act": "added", "did": a, "at": 1 })),
+        grow("g2", json!({ "act": "grant", "did": a, "role": "admin", "at": 2 })),
+        grow("g3", json!({ "act": "added", "did": c, "at": 3 })),
+        grow("g4", json!({ "act": "added", "did": d, "at": 4 })),
+    ];
+    let gw: BTreeMap<String, String> = [("w0".to_string(), o.clone())].into();
+    let g = Gov::replay(&grows, &gw, Some(&o), NOW as f64);
+    let group = crate::acts::Group::Audience { parent: [0; 32], who: "role:editor".into() };
+    let none = BTreeMap::new();
+    let decide = |me: &str| crate::acts::kept(&crate::acts::Inputs { gov: &g, me, sealed: &none, public: &none, contrib: &[], now_ms: NOW }, &group, &v, &[]);
+    let (by_o, by_a) = (decide(&o), decide(&a));
+    let keys = |k: &crate::acts::Kept| k.public.iter().map(|r| String::from_utf8(r.0.clone()).unwrap()).collect::<Vec<_>>();
+    assert_eq!(keys(&by_o).len(), 2, "B added, D removed (C, an admin of the space, passes every role): {by_o:?}");
+    assert_eq!(keys(&by_o), keys(&by_a), "one key per act from either node");
+    assert_eq!(by_o.sealed.len(), 1, "the maker grants C admin");
+    assert!(by_a.sealed.is_empty(), "an admin grants nothing");
+    assert!(decide(&c).public.is_empty(), "a member of it keeps nothing");
+    crate::acts::DRAWN_KEYS.with(|k| k.set(0x1234));
+    let k1 = decide(&o);
+    crate::acts::DRAWN_KEYS.with(|k| k.set(0x9876));
+    let k2 = decide(&a);
+    crate::acts::DRAWN_KEYS.with(|k| k.set(0));
+    assert_ne!(keys(&k1), keys(&k2), "mutant (`DRAWN_KEYS`): two nodes, two rows");
+}
+
 /// THE SPACE's VIEW KEPT FOR ITS GROUPS BY ITS OWN ROUND (`keys_round::keep_group_view`): this account holding an
 /// audience of the space (its mandate's `group` naming it), the space's round — its picture whole — keeps the view (its
 /// list, who passes the audience's `who`) and MARKS the audience: its round keeps it at once. The next round, the view the

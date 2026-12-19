@@ -1230,6 +1230,7 @@ fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov
             }
             rows.extend(k.public);
             sealed_rows = k.sealed;
+            io.extend(k.told.iter().filter_map(|d| crate::acts::tell(m, d, &identity::unhex32(view.inbox.get(d)?)?, &m.owner)));
         }
     }
     if !rows.is_empty() {

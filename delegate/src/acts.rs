@@ -276,9 +276,14 @@ pub fn kept(i: &Inputs, g: &Group, view: &GroupView, writers: &[([u8; 32], Strin
     }
     let owner = gov.owner.clone().unwrap_or_default();
     let keep_in = |d: &str| d == i.me || d == owner;
+    let role = gov.role(i.me, true);
     let maker = owner == i.me;
     let (want, adds): (Vec<String>, bool) = match g {
         Group::Share { .. } if maker && !view.share_anyone => (gov.roster.iter().filter(|d| keep_in(d) || view.roster.contains(*d)).cloned().collect(), false),
+        Group::Audience { who, .. } if maker || (role.as_deref() == Some("admin") && gov.may(i.me, role.as_deref(), "invite") && gov.may(i.me, role.as_deref(), "remove")) => {
+            let Some(w) = view.passes.get(who) else { return out };
+            (w.clone(), true)
+        }
         _ => return out,
     };
     let stamp = |a: Value| gov.stamp(a, i.now_ms as f64).to_string().into_bytes();
@@ -301,10 +306,32 @@ pub fn kept(i: &Inputs, g: &Group, view: &GroupView, writers: &[([u8; 32], Strin
         let nodes: Vec<String> = writers.iter().filter(|(_, d)| d == did).map(|(w, _)| identity::hex(w)).collect();
         row(&mut out.public, keyed("remove", did, &listing), stamp(serde_json::json!({ "act": "remove", "did": did, "nodes": nodes })));
     }
+    if maker && adds {
+        for did in gov.roster.iter().filter(|d| !keep_in(d) && view.admins.contains(*d) && gov.role(d, true).as_deref() == Some("member")) {
+            let Some(listing) = listing_act(gov, did) else { continue };
+            let v = stamp(serde_json::json!({ "act": "grant", "did": did, "role": "admin" }));
+            if gov.is_public() {
+                row(&mut out.public, keyed("grant", did, &listing), v);
+            } else {
+                row(&mut out.sealed, keyed("grant", did, &listing), v);
+            }
+        }
+    }
     out
 }
 /// The id of the counted act that last put `did` out (`remove`, `ban`, `leave`, `lapsed`), if any.
 fn last_out_act(g: &Gov, did: &str) -> Option<String> {
     let s = |a: &Value, k: &str| a.get(k).and_then(Value::as_str).map(str::to_string);
     g.out_acts().into_iter().rev().find(|a| s(a, "did").or_else(|| s(a, "by")).as_deref() == Some(did)).and_then(|a| s(a, "id"))
+}
+/// TOLD THEY ARE IN (conversation.js `tell`'s item, `index.send`): `{ kind: "invited", space, desc, from }` sealed to
+/// their inbox key into their inbox bag — the SAME bytes from every node that tells them (its seal's randomness derived
+/// from the space and the member; `from`: the group's owner; no time), so a bag keeps one.
+pub fn tell(m: &Mandate, did: &str, inbox: &[u8; 32], from: &str) -> Option<crate::upkeep::Io> {
+    let desc = serde_json::json!({ "id": identity::hex(&m.space), "kind": m.kind, "name": m.name, "owner": m.owner, "nonce": m.nonce, "group": m.group });
+    let item = serde_json::json!({ "kind": "invited", "space": identity::hex(&m.space), "desc": desc, "from": from }).to_string();
+    let eph = blake3::derive_key("craftworks 2026-12-20 node tell", &[&m.space[..], did.as_bytes()].concat());
+    let sealed = identity::seal_to(inbox, item.as_bytes(), eph);
+    let address = identity::inbox_address(&craftworks_account::did_bytes(did)?);
+    Some(crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) })
 }
