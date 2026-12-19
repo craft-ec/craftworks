@@ -66,7 +66,6 @@ async function ticks({ said, marks = [], early = false, owner = false, abouts = 
       reportReads: nop,
       selfState: async () => ({ placed, u: [] }),
       observe: nop,
-      relist: nop,
       lapse: nop,
       keepReaders: nop,
     },

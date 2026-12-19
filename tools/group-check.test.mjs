@@ -264,3 +264,16 @@ test("a mutant whose page carry makes a piece itself (a byte computed on the pag
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /identity\.js:\d+: the page's carry computes \(`core\.file_mint`\)/);
 });
+
+test("conversation.js and upkeep.js as they were before 4a's acts (e416f06): the list carried over by the page (`relist`) — named", () => {
+  const was = f => execFileSync("git", ["-C", root, "show", `e416f06:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => ["conversation.js", "upkeep.js"].forEach(f => writeFileSync(join(d, "packages", f), was(f))));
+  assert.equal(r.code, 1, r.out);
+  for (const f of ["conversation", "upkeep"]) assert.match(r.out, new RegExp(`${f}\\.js:\\d+: a space's list carried over by a page`));
+});
+
+test("a mutant carrying a space's list over from the page again fails the build", () => {
+  const r = run(d => edit(d, "upkeep.js", s => s.replace("          await conversation.lapse(sp)", "          await conversation.relist(sp);\n          await conversation.lapse(sp)")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /upkeep\.js:\d+: a space's list carried over by a page/);
+});

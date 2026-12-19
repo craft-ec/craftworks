@@ -32,7 +32,7 @@ async function tick({ said, namesMe }) {
   const nop = async () => {};
   const mods = {
     space: { account: { strict: async () => me }, mine: { strict: async () => [sp] }, forget: async s => void forgot.push(s.id) },
-    conversation: { accept: async () => [], reportReads: nop, selfState: async () => ({ placed: null }), observe: nop, relist: nop, lapse: nop, keepReaders: nop },
+    conversation: { accept: async () => [], reportReads: nop, selfState: async () => ({ placed: null }), observe: nop, lapse: nop, keepReaders: nop },
     roles: { of: async () => r },
     keys: { writable: async () => true },
     auth: {
