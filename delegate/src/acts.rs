@@ -1,5 +1,5 @@
 //! THE NODE WRITES ACTS (G2c 4a, `.claude/g2c-plan.md` "node writes acts"): the acts a space's list is KEPT TRUE by —
-//! each before a page's on a clock or a pass (upkeep.js roster `publish`) — decided here from the
+//! each before a page's on a clock or a pass (upkeep.js roster `publish`, roles.js `keepListed`) — decided here from the
 //! space round's WHOLE picture (the keys round's `gov` replay)
 //! and written after its key operations (`Round::then`, as `departed` is).
 //!
@@ -15,6 +15,8 @@ use serde_json::Value;
 use sha2::Digest;
 use std::collections::BTreeMap;
 
+use craftworks_identity::{self as identity, Mandate};
+
 /// Acts never made public, whatever the space: an invite's code is a bearer secret (roles.js `SECRET_ACTS`).
 const SECRET_ACTS: [&str; 2] = ["invite", "revoke-invite"];
 
@@ -28,6 +30,8 @@ pub fn key(act: &str, did: &str, basis: &str) -> String {
 thread_local! {
     /// THE NEGATIVE CONTROL: nothing published by the node (the page's `r.publish()` the only publisher, as before).
     pub(crate) static NO_PUBLISH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL: the space never listed in Discover by the node (roles.js `keepListed`, as before).
+    pub(crate) static NO_LISTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 macro_rules! control {
     ($name:ident, $flag:ident) => {
@@ -40,7 +44,7 @@ macro_rules! control {
     };
 }
 control!(no_publish, NO_PUBLISH);
-
+control!(no_listing, NO_LISTING);
 /// THE PICTURE an act is decided on: the space's replay (`gov`), this node's account, the space's `acts` (sealed) and
 /// `pub-acts` rows as read, and the round's clock.
 pub struct Inputs<'a> {
@@ -67,4 +71,27 @@ pub fn published(i: &Inputs) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
         .filter(|id| !i.public.contains_key(id.as_bytes()))
         .filter_map(|id| Some((id.as_bytes().to_vec(), Some(i.sealed.get(id.as_bytes())?.value.clone()))))
         .collect()
+}
+
+/// DISCOVER's LIST of public spaces (roles.js `keepListed` hourly and its act hook, before): a PUBLIC server this
+/// account OWNS is listed — its description `{ id, name, kind, governance: { owner, nonce } }` (index.js `listSpace`'s
+/// bytes, so a page's earlier item and this one are one) dropped into the pointer bag `discover:spaces`. WHO: the
+/// owner's nodes; the same bytes from each. `None`: not owed.
+pub fn listing(gov: &Gov, me: &str, m: &Mandate) -> Option<Vec<u8>> {
+    if no_listing() || gov.owner.as_deref() != Some(me) || m.kind != "server" || !gov.is_public() {
+        return None;
+    }
+    let q = |x: &str| serde_json::to_string(x).unwrap_or_default();
+    let nonce = m.nonce.as_deref().map(q).unwrap_or_else(|| "null".into());
+    Some(format!("{{\"id\":{},\"name\":{},\"kind\":{},\"governance\":{{\"owner\":{},\"nonce\":{nonce}}}}}", q(&identity::hex(&m.space)), q(&m.name), q(&m.kind), q(&m.owner)).into_bytes())
+}
+/// The pointer bag `ref`'s address (index.js `refAddress`: the inbox address of SHA-256("craftworks pointers <ref>")).
+pub fn pointers_address(r: &str) -> [u8; 32] {
+    let d: [u8; 32] = sha2::Sha256::digest(format!("craftworks pointers {r}").as_bytes()).into();
+    identity::inbox_address(&d)
+}
+/// Its PUT: the item in the bag (a host merges it into what it holds).
+pub fn listing_put(item: &[u8]) -> crate::upkeep::Io {
+    let address = pointers_address("discover:spaces");
+    crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, item)]) }
 }

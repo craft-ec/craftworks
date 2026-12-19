@@ -2052,7 +2052,7 @@ fn recovery_a_known_space_is_judged_listed_only_on_the_node_s_whole_picture() {
     assert_eq!(n(&s, "listed") + n(&s, "not-listed"), 0, "control: a short picture — neither said: {s:?}");
 }
 
-// ---- G2c 4a: THE NODE WRITES ACTS (`acts`; the page's `publish` before) ----
+// ---- G2c 4a: THE NODE WRITES ACTS (`acts`; the page's `publish`, `keepListed` before) ----
 
 /// The owner device's `pub-acts` rows, as a reader outside takes them: key → act.
 fn owner_public_acts(w: &World) -> BTreeMap<String, serde_json::Value> {
@@ -2072,29 +2072,62 @@ fn with_flag<T>(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>, f: 
     flag.with(|x| x.set(false));
     out
 }
-/// THE ROSTER PUBLIC, BY THE OWNER's NODE (G2c 4a — upkeep.js `r.publish()` once a page, before: with no page open, a
-/// space made public on another device kept its roster sealed). The owner's acts — the space made public (`policy join
-/// anyone`) and B added — in its SEALED acts: its node copies both into its PUBLIC acts (each with its own key and bytes).
-/// The next round: nothing more (what it wrote counts). CONTROLS: `NO_PUBLISH` — nothing public; a space NOT public — nothing published.
+/// The Discover item PUT (index.js `listSpace`'s bag): its payloads, as asked.
+/// …and Discover's bag there (made by a page: `index.openPointers`) — a write into a bag this node does not hold is read
+/// first (`door::hold_first`).
+fn with_discover(mut w: World) -> World {
+    let address = crate::acts::pointers_address("discover:spaces");
+    w.net.st.insert(id(BAG, &address), craftworks_bag_contract::encode(&address, &[]));
+    w
+}
+/// The door's held-back bag writes released (`door::pump`, `lib.rs`'s each run: the bag read since).
+fn release(w: &mut World) -> Vec<Io> {
+    let none = &mut |_: &mut Secrets, _: [u8; 32], _: Option<Vec<u8>>| Vec::<Io>::new();
+    crate::door::pump(&mut w.h, Vec::new(), none)
+}
+fn discover_puts(asked: &[Io]) -> Vec<Io> {
+    let address = crate::acts::pointers_address("discover:spaces");
+    asked.iter().filter(|x| matches!(x, Io::Put { code: Code::Bag, params, .. } if params[..] == address[..])).cloned().collect()
+}
+
+/// THE ROSTER PUBLIC AND THE SPACE IN DISCOVER, BY THE OWNER's NODE (G2c 4a — upkeep.js `r.publish()` once a page and
+/// roles.js `keepListed` hourly, before: with no page open, a space made public on another device stayed unlisted and its
+/// roster sealed). The owner's acts — the space made public (`policy join anyone`) and B added — in its SEALED acts: its
+/// node copies both into its PUBLIC acts (each with its own key and bytes), and PUTs the space's Discover item (the page's
+/// bytes). The next round: nothing more (what it wrote counts; the item already put today). CONTROLS: `NO_PUBLISH` —
+/// nothing public; `NO_LISTING` — no Discover PUT; a space NOT public — neither.
 #[test]
-fn g2c4a_a_public_spaces_roster_is_published_by_its_owners_nodes() {
+fn g2c4a_a_public_spaces_roster_and_listing_are_its_owners_nodes() {
     let b = person(0x71);
     let public = json!({ "act": "policy", "path": "", "action": "join", "who": "anyone", "at": 5 });
     let added = json!({ "act": "added", "did": b.id(), "at": 10 });
-    let mut w = bee_world(&[public.clone(), added.clone()], &b);
-    w.run();
+    let mut w = with_discover(bee_world(&[public.clone(), added.clone()], &b));
+    let mut asked = w.run();
     let got = owner_public_acts(&w);
+    // (A write into a bag this node does not hold yet is read first — `door::hold_first` — and sent by the door's next
+    // pump, as `lib.rs` runs it; once read, the bag stays held: a later listing goes at once.)
+    asked.extend(release(&mut w));
     assert_eq!(got.get("a0"), Some(&public), "the policy act copied with its key and bytes: {got:?} {:?}", w.said());
     assert_eq!(got.get("a1"), Some(&added), "B's add copied: {got:?}");
-    let again = w.run();
+    let puts = discover_puts(&asked);
+    assert_eq!(puts.len(), 1, "the space listed in Discover once");
+    let Io::Put { state, .. } = &puts[0] else { unreachable!() };
+    let want = format!("{{\"id\":\"{}\",\"name\":\"Makers\",\"kind\":\"server\",\"governance\":{{\"owner\":\"{}\",\"nonce\":null}}}}", hex(&SPACE), w.owner.id());
+    assert!(state.windows(want.len()).any(|x| x == want.as_bytes()), "index.js listSpace's bytes");
+    let again = [w.run(), release(&mut w)].concat();
     assert_eq!(owner_public_acts(&w).len(), 2, "nothing more published");
+    assert!(discover_puts(&again).is_empty(), "listed once a day");
     assert!(!again.iter().any(|x| matches!(x, Io::Update { .. } | Io::Put { code: Code::Tail, .. })), "no write the next round: {again:?}");
 
     // CONTROLS.
-    let mut c = bee_world(&[public, added.clone()], &b);
-    with_flag(&crate::acts::NO_PUBLISH, || c.run());
+    let mut c = with_discover(bee_world(&[public.clone(), added.clone()], &b));
+    let asked = with_flag(&crate::acts::NO_PUBLISH, || [c.run(), release(&mut c)].concat());
     assert!(owner_public_acts(&c).is_empty(), "control (`NO_PUBLISH`): nothing public");
-    let mut c = bee_world(&[added], &b);
-    c.run();
-    assert!(owner_public_acts(&c).is_empty(), "control: a space not public — nothing published");
+    assert_eq!(discover_puts(&asked).len(), 1);
+    let mut c = with_discover(bee_world(&[public, added.clone()], &b));
+    let asked = with_flag(&crate::acts::NO_LISTING, || [c.run(), release(&mut c)].concat());
+    assert!(discover_puts(&asked).is_empty(), "control (`NO_LISTING`): not listed");
+    let mut c = with_discover(bee_world(&[added], &b));
+    let asked = [c.run(), release(&mut c)].concat();
+    assert!(owner_public_acts(&c).is_empty() && discover_puts(&asked).is_empty(), "control: a space not public — neither");
 }

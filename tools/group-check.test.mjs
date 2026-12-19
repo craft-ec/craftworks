@@ -290,3 +290,16 @@ test("a mutant publishing a space's acts from the page again fails the build", (
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /upkeep\.js:\d+: a public space's acts made public by a page/);
 });
+
+test("roles.js and index.js as they were before 4a's acts (e416f06): a public space listed in Discover by the page (`keepListed`) — named", () => {
+  const was = f => execFileSync("git", ["-C", root, "show", `e416f06:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => ["roles.js", "index.js"].forEach(f => writeFileSync(join(d, "packages", f), was(f))));
+  assert.equal(r.code, 1, r.out);
+  for (const f of ["roles", "index"]) assert.match(r.out, new RegExp(`${f}\\.js:\\d+: a public space listed in Discover by a page`));
+});
+
+test("a mutant listing a space in Discover from the page again fails the build", () => {
+  const r = run(d => edit(d, "index.js", s => s.replace("  const spaces = () =>", "  const listSpace = desc => point(SPACES, desc);\n  const spaces = () =>")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /index\.js:\d+: a public space listed in Discover by a page/);
+});

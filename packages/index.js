@@ -18,9 +18,9 @@
 //   await index.bag.chained(addressOf, epoch, item, what) // an item into an epoch's CHAINED list (`wallet::chained`)
 //   await index.bag.chain(addressOf, epoch, what)         // every item of an epoch's chained list
 //   await index.watch(ref, fn)                       // fn() whenever its bag changes (the node pushes it)
-//   await index.listSpace(desc)   await index.spaces()   // DISCOVER's list of public spaces: a space's description
-//                                                    // ({ id, name, governance }) in one public bag; each a claim
-//                                                    // (the id proves its owner: `space.owner`)
+//   await index.spaces()   // DISCOVER's list of public spaces: a space's description ({ id, name, kind, governance })
+//                          // in one public bag; each a claim (the id proves its owner: `space.owner`) — written by its
+//                          // owner's NODE (`acts::listing`, G2c 4a)
 export async function start(ctx) {
   const auth = await ctx.require("auth");
   const space = await ctx.require("space");
@@ -268,7 +268,6 @@ export async function start(ctx) {
   };
 
   const SPACES = "discover:spaces";
-  const listSpace = desc => point(SPACES, { id: desc.id, name: desc.name, kind: desc.kind, governance: { owner: desc.governance.owner, nonce: desc.governance.nonce } });
   // (Strict: the list of public spaces never read as empty when the node has not answered — 10-22, Board's panel drew 0
   // and kept it while Discover, drawn again, showed 2.)
   const spaces = () => pointers(SPACES, { strict: true });
@@ -343,5 +342,5 @@ export async function start(ctx) {
     return out;
   }
   const bag = { add: (address, payload, what = "adding to a bag") => drop(address, payload, what), read: (address, what = "reading a bag", opts = {}) => read(address, what, opts), chained, chain };
-  return { bag, onChange: f => changed.push(f), send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, listSpace, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, onChange: f => changed.push(f), send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }

@@ -398,7 +398,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     if let Some(salt) = salt {
         r.then.push(salt);
     }
-    // (…and THE ACTS this node owes the space's list — `acts`, G2c 4a: its roster public — after them.)
+    // (…and THE ACTS this node owes the space's list — `acts`, G2c 4a: its roster public — after them; and the space in Discover's list.)
     asked.extend(owe_acts(h, &mut r, m, &gov, &me_did));
     // (`decide::due`: reconcile's own conditions, the page's too — and whose a key change alone is.)
     if retiring.is_empty() && !crate::decide::due(h, &r.member, &r.space, &mut g, &pic, proof, writer) {
@@ -1190,8 +1190,10 @@ pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, tab
     }
 }
 
-/// THE ACTS THIS NODE OWES THE SPACE's LIST (`acts`, G2c 4a — the page's `publish` before), from
-/// this round's whole picture: the rows owed `pub-acts` written after the key operations (`Round::then`).
+/// THE ACTS THIS NODE OWES THE SPACE's LIST (`acts`, G2c 4a — the page's `publish`, `keepListed` before), from
+/// this round's whole picture: the rows owed `pub-acts` written after the key operations (`Round::then`); the space's
+/// Discover item PUT now — once a day while owed (its bytes the same from every owner device; a bag keeps one).
+const LISTED: &[u8] = b"identity_upkeep/listed/";
 fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov::Gov, me: &str) -> Vec<Io> {
     let now_ms = identity::upkeep_now_ms(h);
     let (sealed, public) = (r.reading.rows("acts"), r.reading.rows("pub-acts"));
@@ -1199,9 +1201,20 @@ fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov
     let rows = crate::acts::published(&i);
     if !rows.is_empty() {
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: acts owed — {} published", m.name, rows.len()));
+    }
+    if !rows.is_empty() {
         r.then.push(("pub-acts".to_string(), rows));
     }
-    Vec::new()
+    let Some(item) = crate::acts::listing(gov, me, m) else { return Vec::new() };
+    use sha2::Digest;
+    let mark: Vec<u8> = sha2::Sha256::digest(&item)[..8].iter().copied().chain((now_ms / 86_400_000).to_le_bytes()).collect();
+    let k = [LISTED, &r.member[..], &r.space[..]].concat();
+    if h.get_secret(&k).as_deref() == Some(&mark[..]) {
+        return Vec::new();
+    }
+    h.set_secret(&k, &mark);
+    identity::upkeep_trace(h, &[format!("keys [{}]: {} listed in Discover (a public space this account owns)", hex(&r.space[..6]), m.name)]);
+    vec![crate::acts::listing_put(&item)]
 }
 
 /// A REMOVAL WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (FOUNDATION §3, the audit's (3)). A put-out
