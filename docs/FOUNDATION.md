@@ -901,9 +901,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    | Kind | Its member list | How someone gets on it |
    |---|---|---|
    | a space | its acts' roster | self-service: an invite CODE (their entry carrying the code's proof bound to their DID — `gov::join_proof`; invite acts are never made public), the OPEN door (their own join act under the "anyone" policy); or MANUAL approval (a request, below) |
-   | a PRO/VIP group | members whose card shows the level | self-service: entered with the level as its proof (the honor system); a member whose page reads their card short writes `lapsed` (in turn), and the follower takes them out |
+   | a PRO/VIP group | members whose card shows the level | self-service: entered with the level as its proof (the honor system); any member's node whose round reads their card short writes `lapsed` (at once, one row: `acts::lapsed`), and the follower takes them out |
    | a direct / group chat | its started / added acts | its maker, a member adding |
-   | an audience | the role's / list's assignments | the space's admins |
+   | an audience | the role's / list's assignments | its maker's node and its admins', at once (`acts::kept`) |
    | a circle | the owner's friend / follower edges | the owner |
    | the account | its devices contract | the words (`membership`) |
    The REPLAY decides every entry (`gov`: the same on every node). Getting the keys then needs nobody: the listed device
@@ -942,10 +942,16 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    self-entrant's PROOF also rides its own leaf (a leaf extension): the follower keeps that entry while the acts admit
    it NOW (`Gov::admits`: never the banned, never one REMOVED — back only by an invite) and the acts have not put it
    out, until its own `join` act lists it.
-   THE LIST CARRIED OVER (10-22): a space made before 10-17 has no act listing its members — its list is its owner
-   alone, every other member a stray (Ivvor taken out of the owner's direct conversation). One who may list puts on it
-   (an `added` act) whoever is in its group and a direct conversation's other, never listed and never put out, once
-   the list reads whole; one not in the group is told again and enters by itself (`conversation.relist`, upkeep).
+   THE LIST IS ITS ACTS' — AND THE ACTS A LIST OWES ARE ITS NODES' (G2c 4a): a space made before 10-17 has no act
+   listing its members; it is not migrated (owner 10-24) — its node says `not-listed`, and a never-listed account its
+   tree places is a stray the list takes out (`Gov::may_be_taken_out`); no page carries a list over (`relist` deleted).
+   The acts a list owes are written by a NODE from its round's whole picture, at once, never by a page: a public
+   space's acts made public and the space listed in Discover (its owner's, `acts::published` / `acts::listing`); a
+   level group's member whose card falls short `lapsed` (any listed member's, `acts::lapsed`); a share or an audience
+   kept to its space (`acts::kept`, on the view the space's round keeps — the mandate names each group's key): a share's
+   members no longer in the space removed (its owner's), an audience's members as who passes its `who` (its maker's
+   and its admins' — the member put in told in their inbox; the space's admins made its admins by its maker's). Every
+   eligible node acts at once: each act keyed by its member and the act it follows (`acts::key`), so all write one row.
    BEEKEM ADMITS AT ONCE (K4, 10-22): a space's content is sealed with its BeeKEM generations (`BeeGroup.current`: a
    key change made when none is current). A newcomer is in within seconds, nothing called: entering a space (every way
    in, `conversation.enterSpace`) reconciles it — this account's member written on its card, the add of it merged as
