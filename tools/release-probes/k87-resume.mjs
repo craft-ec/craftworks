@@ -26,6 +26,9 @@ async function open(port, hash = "#/settings") {
   const ctx = await b.newContext();
   const p = await ctx.newPage();
   await traced(p, `${port}-${++pageN}`, TRACE);
+  // (The node's permission prompt — Background, for wake-ups — allowed.)
+  const allow = setInterval(() => p.evaluate(() => [...(document.getElementById("__freenet_perm_overlay")?.querySelectorAll("button") ?? [])].find(x => x.innerText.trim() === "Allow")?.click()).catch(() => {}), 2000);
+  p.on("close", () => clearInterval(allow));
   await p.goto(site(port) + hash);
   await pageReady(p);
   const fr = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
