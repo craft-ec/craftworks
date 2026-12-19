@@ -53,9 +53,13 @@ craftworks-wallet = { path = "../wallet" }
 craftworks-reputation = { path = "../reputation" }
 craftworks-standing = { path = "../standing" }
 
+# THE CARRIED CODES, deflated (`build.rs`, `codes.rs`): inflated once, on first use.
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+
 [build-dependencies]
 # `build.rs`: the idlog and devices code hashes (`contract_keys::code_hash` is blake3), so their code is not carried.
 blake3 = { version = "1", default-features = false }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # The delegate's randomness: upkeep's pool (the page stirs it), through getrandom's custom hook.

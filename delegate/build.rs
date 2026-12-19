@@ -2,6 +2,10 @@
 //! same `contracts/*.wasm` (`codes.rs`), so the code itself is not carried — 12-10: the two were 254,908 B of
 //! identity.wasm, then 1,539 B under a package's 36 data pieces. `code_hash` is blake3 (`contract_keys::code_hash`);
 //! a test pins the two equal.
+//!
+//! THE CODES IT DOES CARRY (bag, tail, sealed, piece, block) are carried DEFLATED, the same files' bytes (12-20: the
+//! five were 469,132 B of identity.wasm; deflated, about 209 KB) — `codes.rs` inflates each once, on first use, and a
+//! test pins the inflated bytes equal to the files.
 use std::{env, fs, path::Path};
 
 fn main() {
@@ -20,6 +24,16 @@ fn main() {
             "const {name}: [u8; 32] = {:?};\n",
             blake3::hash(&code).as_bytes()
         );
+    }
+    for file in ["bag", "tail", "sealed", "piece", "block"] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../contracts")
+            .join(format!("{file}.wasm"));
+        println!("cargo:rerun-if-changed={}", path.display());
+        let code = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let packed = miniz_oxide::deflate::compress_to_vec(&code, 10);
+        let out = Path::new(&env::var("OUT_DIR").unwrap()).join(format!("{file}.deflate"));
+        fs::write(out, packed).unwrap();
     }
     println!("cargo:rerun-if-changed=build.rs");
     fs::write(out, src).unwrap();

@@ -726,6 +726,7 @@ dependencies = [
  "ed25519-dalek",
  "freenet-stdlib 0.12.1",
  "getrandom 0.2.17",
+ "miniz_oxide",
  "serde",
  "serde_json",
  "sha2 0.10.9",
