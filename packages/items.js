@@ -632,7 +632,7 @@ export async function start(ctx) {
     // PUBLIC NOW (its acts, as `gov::is_public` reads them: anyone may read, join or ask) — never "it had public acts
     // once": a space made private again leaves the list (10-22).
     await pr.settled;
-    if (!pr.isPublic()) return false;
+    if (!pr.isPublic()) return "not public now";
     // MIGRATED (owner 10-24: a space not moved onto BeeKEM is "hidden totally … won't even appear as open"): its key
     // operations hold a tree — a space with none (an MLS-era one nobody carried over) is not listed and does not open.
     // (Read from the writers its ACTS BAG lists — its creator, who writes the tree's root, is one; its writers bag is
@@ -643,7 +643,7 @@ export async function start(ctx) {
     const ko = (await ctx.require("storage")).readOnly(space.tableOf(d, "pub-keyops"), [...new Set(listed.map(p => p?.w).filter(w => typeof w === "string"))]);
     await ko.settled;
     if (ko.state?.s === "unknown") throw new Error(`${d.id.slice(0, 8)}: its key operations not read yet`);
-    return ko.rows().some(r => r.value);
+    return ko.rows().some(r => r.value) || `no tree: its key operations hold none (${ko.state?.s ?? "?"}, ${listed.length} writer(s) listed)`;
   };
   let leftoverSaid = false;
   // THE PUBLIC SPACES, ONE READ a page (10-22, owner: Discover read the public spaces again while the side panel's list
@@ -664,14 +664,17 @@ export async function start(ctx) {
     // to be still ARRIVING (`arriving`: drawn as read so far, read again — never "these are all": 10-22, a list of 0 drawn
     // beside the same list of 3, its spaces' acts still being read).
     const UNDECIDED = Symbol("undecided");
-    const ok = await Promise.all(candidates.map(d => opens(d).catch(e => (/not read yet/.test(String(e?.message)) ? UNDECIDED : ctx.optional("items: opens", Promise.reject(e), () => false)))));
+    // (Each one left out SAYS WHICH CHECK left it out — `opens`' reason, or what failed — in the `leftover` report: 12-18,
+    // a fresh account's "2 of 7 … do not open" named neither the spaces nor why.)
+    const ok = await Promise.all(candidates.map(d => opens(d).catch(e => (/not read yet/.test(String(e?.message)) ? UNDECIDED : ctx.optional("items: opens", Promise.reject(e), () => `failed: ${String(e?.message ?? e).slice(0, 120)}`)))));
     const shown = candidates.filter((_, i) => ok[i] === true);
     const undecided = ok.filter(x => x === UNDECIDED).length;
     ctx.stated(shown, undecided ? { s: "unknown", why: `${undecided} space(s) not decided yet` } : { s: shown.length ? "present" : "absent" });
     const hidden = candidates.length - shown.length - undecided;
     if (hidden && !leftoverSaid) {
       leftoverSaid = true;
-      ctx.background("items: index.health", index.health({ k: "leftover", s: "spaces", why: `${hidden} of ${candidates.length} listed space(s) do not open: left out of Discover`, d: { hidden, of: candidates.length } }));
+      const which = candidates.flatMap((d, i) => (ok[i] === true || ok[i] === UNDECIDED ? [] : [{ space: d.id.slice(0, 12), why: String(ok[i]) }]));
+      ctx.background("items: index.health", index.health({ k: "leftover", s: "spaces", why: `${hidden} of ${candidates.length} listed space(s) do not open: left out of Discover`, d: { hidden, of: candidates.length, which } }));
     }
     return shown;
   }
