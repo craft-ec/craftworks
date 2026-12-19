@@ -1479,3 +1479,29 @@ fn a_read_missing_a_space_key_notes_it_for_the_node() {
     at(&mut m, Some(8), Some(sp));
     assert_eq!(upkeep_key_missing(&m, &me), vec![(sp, 8)], "a higher one: the bound moves");
 }
+
+/// THE STEPS THE NODE's LIMIT DROPS ARE SAID (12-19: "2 of the node's steps dropped before a page read them" — a page
+/// guessed a loss from a gap in the numbers): a case recorded again is re-numbered, its old number a gap with NOTHING
+/// lost — `dropped` empty; past the newest 128, the dropped numbers said, in order.
+#[test]
+fn the_steps_the_node_s_limit_drops_are_said_and_a_renumbered_case_is_not_a_drop() {
+    let mut m = Map::default();
+    let me = [0x4D; KEY_LEN];
+    let step = |space: u8, why: &str| Decided { space: [space; 32], did: String::new(), q: [0; 16], at: 1, step: "keys-short".into(), why: why.into(), seq: 0 };
+    let dropped = |m: &Map| match upkeep_status(m, Some(&me)) {
+        Answer::Upkeep { dropped, .. } => dropped,
+        x => panic!("{x:?}"),
+    };
+    // A case, another space's, the first case again: re-numbered (seq 3), its seq 1 a gap.
+    upkeep_decide(&mut m, &me, step(1, "a"));
+    upkeep_decide(&mut m, &me, step(1, "b"));
+    upkeep_decide(&mut m, &me, step(1, "a"));
+    let seqs: Vec<u64> = upkeep_decided(&m, &me).iter().map(|d| d.seq).collect();
+    assert_eq!(seqs, vec![2, 3], "re-numbered: a gap at 1");
+    assert_eq!(dropped(&m), Vec::<u64>::new(), "…and nothing dropped");
+    for i in 0..128 {
+        upkeep_decide(&mut m, &me, step(2, &format!("c{i}")));
+    }
+    assert_eq!(upkeep_decided(&m, &me).len(), 128);
+    assert_eq!(dropped(&m), vec![2, 3], "the limit's drops said, by number");
+}

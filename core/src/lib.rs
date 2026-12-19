@@ -82,6 +82,7 @@ pub fn answer_json(a: &Answer) -> Value {
             round_at,
             next,
             account_tree,
+            dropped,
         } => json!({ "upkeep": {
             "wakeups": wakeups, "inbox": inbox.map(|i| hex(&i)), "inboxLen": inbox_len, "now": now, "codes": codes.map(|c| hex(&c)),
             "groups": groups.iter().map(|(s, e, st)| json!({ "space": hex(s), "epoch": e, "state": hex(st) })).collect::<Vec<_>>(),
@@ -89,6 +90,7 @@ pub fn answer_json(a: &Answer) -> Value {
             "roundAt": round_at,
             "next": next,
             "accountTree": account_tree,
+            "dropped": dropped,
             "decided": decided.iter().map(|d| json!({ "space": hex(&d.space), "did": d.did, "q": hex(&d.q), "at": d.at, "step": d.step, "why": d.why, "seq": d.seq })).collect::<Vec<_>>(),
         } }),
         Answer::HandedSpaces { spaces } => {

@@ -128,12 +128,16 @@ export async function start(ctx) {
       auth.identity.keysMoved(/^0+$/.test(sp) ? "" : sp);
       dispatchEvent(new CustomEvent("craftworks:node-decided", { detail: { space: sp } }));
     }
-    const since = Math.max(0, ...(await life.journal()).filter(e => e.by === "node").map(e => Number(e.seq) || 0));
+    // WHAT THIS DEVICE's PAGES RECORDED of ITS node's steps (the journal is the ACCOUNT's: another device's rows carry
+    // ITS node's numbers — taken as this one's, a higher one left this node's steps unrecorded, a lower one made a gap).
+    const device = String((await ctx.optional("upkeep: auth.check", auth.check(), () => null))?.member ?? "").slice(0, 16);
+    const since = Math.max(0, ...(await life.journal()).filter(e => e.by === "node" && (!e.device || !device || e.device === device)).map(e => Number(e.seq) || 0));
     const fresh = (st.decided ?? []).filter(d => (Number(d.seq) || 0) > since);
-    // LOST to the node's limit (its newest 128 kept while no page reads them): how many, REPORTED — a gap in what the
-    // node did is said, never silently missing.
-    const first = Math.min(...fresh.map(d => Number(d.seq) || 0));
-    if (since > 0 && fresh.length && first > since + 1) life.transition("group", "account", "node-dropped", { by: "node", why: `${first - since - 1} of the node's steps dropped before a page read them`, n: first - since - 1 });
+    // LOST to the node's limit (its newest 128 kept while no page reads them): THE NODE SAYS WHICH (`dropped`, their
+    // numbers) — those past what was recorded here REPORTED. Never guessed from a gap: a case the node records again is
+    // re-numbered, its old number a gap with nothing lost (12-19, a false "2 of the node's steps dropped").
+    const lost = (st.dropped ?? []).filter(n => Number(n) > since).length;
+    if (since > 0 && lost) life.transition("group", "account", "node-dropped", { by: "node", why: `${lost} of the node's steps dropped before a page read them`, n: lost });
     // Each by ITS OWN NAME (`rules::steps`, one list); a name the list does not know (an older build's) as `node-step` —
     // one step never stops the rest.
     for (const d of fresh) {

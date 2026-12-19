@@ -544,6 +544,11 @@ pub enum Answer {
         /// start — every wake-up, so a round that never runs is seen.
         #[serde(default)]
         account_tree: Option<String>,
+        /// THE STEPS ITS LIMIT DROPPED (`upkeep_decide`: the newest 128 kept): their sequence numbers, the newest 128 —
+        /// a page says those past what it read as lost, never guesses a loss from a gap (a case recorded again is
+        /// re-numbered: its old number is a gap with nothing lost — 12-19, a false "2 of the node's steps dropped").
+        #[serde(default)]
+        dropped: Vec<u64>,
     },
     EpochSecrets { epochs: Vec<(u64, [u8; 32])> },
     /// The witness mandate is kept (`Request::WitnessMandate`).
@@ -917,6 +922,7 @@ pub fn upkeep_status<H: Host>(h: &H, m: Option<&[u8; KEY_LEN]>) -> Answer {
             Some(a) => format!("{t} · {a}"),
             None => t,
         }),
+        dropped: m.map(|m| upkeep_decided_dropped(h, m)).unwrap_or_default(),
     }
 }
 
@@ -971,6 +977,11 @@ pub struct Decided {
     /// Its place in the node's ORDER of decisions (a counter, never a clock: I5) — what a page has read up to.
     pub seq: u64,
 }
+/// The sequence numbers of a member's decisions its limit dropped (the newest 128 of them).
+pub const UPKEEP_DECIDED_DROPPED: &[u8] = b"identity_upkeep/decided-dropped/";
+pub fn upkeep_decided_dropped<H: Host>(h: &H, m: &[u8; KEY_LEN]) -> Vec<u64> {
+    h.get_secret(&of(UPKEEP_DECIDED_DROPPED, m)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
 /// The last sequence number given to a member's decisions.
 pub const UPKEEP_DECIDED_SEQ: &[u8] = b"identity_upkeep/decided-seq/";
 /// The node's wake-up count (the one reader).
@@ -998,7 +1009,14 @@ pub fn upkeep_decide<H: Host>(h: &mut H, m: &[u8; KEY_LEN], d: Decided) {
     h.set_secret(&of(UPKEEP_DECIDED_SEQ, m), &seq.to_le_bytes());
     all.push(Decided { seq, ..d });
     let over = all.len().saturating_sub(128);
-    all.drain(..over);
+    // (What the limit drops is SAID — its numbers kept — never only missing: `Answer::Upkeep::dropped`.)
+    if over > 0 {
+        let mut dropped = upkeep_decided_dropped(h, m);
+        dropped.extend(all.drain(..over).map(|x| x.seq));
+        let past = dropped.len().saturating_sub(128);
+        dropped.drain(..past);
+        h.set_secret(&of(UPKEEP_DECIDED_DROPPED, m), &bincode::serialize(&dropped).expect("numbers encode"));
+    }
     h.set_secret(&of(UPKEEP_DECIDED, m), &bincode::serialize(&all).expect("decisions encode"));
 }
 /// When the member's page last handed the mandate over (the wake-up count then): a page that ticks keeps upkeep out
