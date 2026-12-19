@@ -39,6 +39,13 @@ opt-level = "z"
 [profile.release.package.craftworks-account]
 opt-level = "z"
 
+# THE IDENTITY DELEGATE's OWN BUILD (build.sh `--profile delegate`): the release, with EVERY crate it links for size
+# (12-20: identity.wasm 3,204,481 -> 3,100,360 B, -104,121) — the page's packages, built `--release`, keep theirs at "s".
+[profile.delegate]
+inherits = "release"
+[profile.delegate.package."*"]
+opt-level = "z"
+
 # THE TESTS' CRYPTO OPTIMISED (G2c simulation, 11-28: the delegate's seeded simulation spends most of its time in
 # signature checks and tree math, unoptimised in a debug build — dependencies and the vendored tree built at -O2 for
 # dev and test builds; the workspace's own crates stay debug).
