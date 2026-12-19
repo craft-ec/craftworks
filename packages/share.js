@@ -20,7 +20,7 @@
 //   await share.setAudience(ref, audience)        // WHO SEES IT changed after it was made (the picker's value): moved
 //   share.parentId(group)                         // the space a group's item is in (its key), or null: a person's
 // IN A SPACE its setting rules (`share`/`with`, The space): shared with its MEMBERS only (the default — and anyone who
-// leaves the space taken off, `keepAll`), or with people outside it too. Only its author or the space's admins share it.
+// leaves the space taken off by the share owner's NODE: `acts::kept`, G2c 4a), or with people outside it too. Only its author or the space's admins share it.
 //   share.button(it)               // the bar's "👥 Share with…" (`actions`): opens the dialog — people, roles, add,
 //                                  // remove, hand on (`share.open(ref)`: drawn by the host, in an app's frame too)
 // THE BUTTON, the same in the page and in an app's frame (FOUNDATION §3: a host capability's frame helper): it asks
@@ -51,10 +51,6 @@ export async function start(ctx) {
   // ITS SPACE (a space's item: its group's key names it, `item:<space>/<id>` — what an invite carries; yours: none).
   // (The one parser of a group's key: `items.homeIdOf`.)
   const parentId = parentIdBy(items.homeIdOf);
-  const parentOf = async g => {
-    const id = parentId(g);
-    return id ? ((await space.mine.strict()).find(s => s.id === id) ?? null) : null;
-  };
   // THE SPACE's RULE for what is shared from it (its setting `share`/`with`, The space): its members only (the
   // default), or people outside it too ("anyone").
   async function ruleOf(psp) {
@@ -290,27 +286,9 @@ export async function start(ctx) {
     await Promise.all([draw(), drawWho()]).catch(fail);
   }
 
-  // KEPT TO ITS SPACE (its rule members-only): each space item's group this person owns — whoever is no longer in the
-  // space taken off (`groups.keep`, the one keeper of a list; only who is wanted is decided here).
-  async function keepAll() {
-    const me = await space.me.strict();
-    if (!me) return 0;
-    let n = 0;
-    for (const g of await mine()) {
-      const p = await parentOf(g);
-      if (!p) continue;
-      const gr = await roles.of.strict(g);
-      await gr.settled;
-      if (gr.owner !== me) continue;
-      const { r, anyone } = await ruleOf(p);
-      if (anyone) continue;
-      const members = new Set(r.members().map(m => m.did));
-      const want = new Set(gr.roster().filter(d => d === me || members.has(d)));
-      if (want.size < gr.roster().length) (await groups.keep(g, want), (n += 1));
-    }
-    return n;
-  }
-  (await ctx.require("lifecycle")).job("share keep", { every: 600e3, delay: 60e3, needs: async () => !!(await space.me()) || "nobody is logged in", run: () => keepAll() });
+  // KEPT TO ITS SPACE (its rule members-only): whoever is no longer in the space taken off each share by its owner's
+  // NODE (`acts::kept`, G2c 4a — its mandate names the share's group key; its space's round keeps the list it is kept
+  // to). No page keeps one.
 
-  return { with: shareWith, privateIn, keepAll, moveTo, setAudience, parentId, people, revoke, setRole, handOn, groups: mine, isShared, open, button: buttonOf(open) };
+  return { with: shareWith, privateIn, moveTo, setAudience, parentId, people, revoke, setRole, handOn, groups: mine, isShared, open, button: buttonOf(open) };
 }

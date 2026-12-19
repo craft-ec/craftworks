@@ -273,7 +273,7 @@ test("conversation.js and upkeep.js as they were before 4a's acts (e416f06): the
 });
 
 test("a mutant carrying a space's list over from the page again fails the build", () => {
-  const r = run(d => edit(d, "upkeep.js", s => s.replace("          await conversation.keepReaders(sp)", "          await conversation.relist(sp);\n          await conversation.keepReaders(sp)")));
+  const r = run(d => edit(d, "upkeep.js", s => s.replace("        const r = await roles.of(sp);\n", "        const r = await roles.of(sp);\n        await conversation.relist(sp);\n")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /upkeep\.js:\d+: a space's list carried over by a page/);
 });
@@ -312,7 +312,21 @@ test("conversation.js and upkeep.js as they were before 4a's acts (e416f06): a l
 });
 
 test("a mutant lapsing a level group's member from the page again fails the build", () => {
-  const r = run(d => edit(d, "upkeep.js", s => s.replace("          await conversation.keepReaders(sp)", "          await conversation.lapse(sp);\n          await conversation.keepReaders(sp)")));
+  const r = run(d => edit(d, "upkeep.js", s => s.replace("        const r = await roles.of(sp);\n", "        const r = await roles.of(sp);\n        await conversation.lapse(sp);\n")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /upkeep\.js:\d+: a level group's member lapsed by a page/);
 });
+
+test("share.js as it was before 4a's groups (5c3d5d1): a share kept to its space by the page (`keepAll`) — named", () => {
+  const was = f => execFileSync("git", ["-C", root, "show", `5c3d5d1:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => writeFileSync(join(d, "packages", "share.js"), was("share.js")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /share\.js:\d+: a share kept to its space by a page/);
+});
+
+test("a mutant keeping a share to its space from the page again fails the build", () => {
+  const r = run(d => edit(d, "share.js", s => s.replace("  return { with: shareWith,", "  const keepAll = async () => 0;\n  return { with: shareWith,")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /share\.js:\d+: a share kept to its space by a page/);
+});
+

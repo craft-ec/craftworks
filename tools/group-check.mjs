@@ -89,6 +89,7 @@ const PHASE4A_DECISIONS = [
   [/\basync publish\(\)|\bpublished\.add\(|\br\.publish\(\)/g, "a public space's acts made public by a page (`r.publish()`: G2c 4a — its owner's node's, `acts::published`, from its whole picture)"],
   [/\bkeepListed\b|\blistSpace\b|["']public spaces listed["']/g, "a public space listed in Discover by a page (`keepListed`/`listSpace`: G2c 4a — its owner's node's, `acts::listing`, the same item bytes)"],
   [/\bfunction lapse\(|\.lapse\(|\blevelWhy\b/g, "a level group's member lapsed by a page (`lapse`: G2c 4a — any listed member's node's, at once, `acts::lapsed`, from the cards its round read)"],
+  [/\bkeepAll\b|["']share keep["']/g, "a share kept to its space by a page (`keepAll`: G2c 4a — its owner's node's, `acts::kept`, on the view its space's round keeps; the mandate carries the share's group key)"],
 ];
 // …and in file-keys.js no file ADOPTED at all (its `keepOwn` did; a person's own save to Drive — attachments.js — is
 // theirs to make, not a decision).

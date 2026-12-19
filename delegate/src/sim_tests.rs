@@ -293,7 +293,7 @@ fn world_shaped(people: &People, acts: &[serde_json::Value], writers: &[usize], 
         identity::serve(&mut h, Request::Provision { seed: key.to_bytes(), did: p.did, pin: "246810".into(), data: p.data.to_vec() }, [9; 32]);
         assert!(identity::keep_epoch(&mut h, &member, Some(SPACE), 0, &S0));
         let me = p.id();
-        let m = Mandate { space: SPACE, name: "Sim".into(), kind: "server".into(), owner: people.did(0), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new() };
+        let m = Mandate { space: SPACE, name: "Sim".into(), kind: "server".into(), owner: people.did(0), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new(), group: None };
         identity::upkeep_set_mandate(&mut h, &member, &me, &[m]);
         identity::upkeep_set_tick(&mut h, &member);
         h.set_secret(identity::UPKEEP_WAKEUPS, &30u64.to_le_bytes());

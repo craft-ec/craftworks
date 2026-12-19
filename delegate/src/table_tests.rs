@@ -746,6 +746,7 @@ fn world_of_shape(creates: bool, clean: bool, shape: Shape) -> World {
     assert!(identity::keep_epoch(&mut h, &member, Some(SPACE), epoch, &s0));
     let m = Mandate {
         space: SPACE, name: "Makers".into(), kind: "server".into(), owner: me_did.clone(), nonce: None, channel: "ch".into(), epoch, state: Vec::new(),
+        group: None,
     };
     identity::upkeep_set_mandate(&mut h, &member, &me_did, &[m]);
     identity::upkeep_set_tick(&mut h, &member);
@@ -1183,7 +1184,7 @@ fn the_rekey_round_reads_a_tree_only_spaces_members_from_its_kept_list() {
     use identity::Host;
     let mut h = crate::testhost::Map::default();
     let (member, space) = ([0x21; 32], [0x5A; 32]);
-    let m = identity::Mandate { space, name: "tree only".into(), kind: "server".into(), owner: "did:craftec:owner".into(), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new() };
+    let m = identity::Mandate { space, name: "tree only".into(), kind: "server".into(), owner: "did:craftec:owner".into(), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new(), group: None };
     let (alone, _) = crate::rekey_round::space_of(&h, &member, &m);
     assert_eq!(alone, vec!["did:craftec:owner".to_string()], "control: no list kept — the owner alone");
     h.set_secret(&crate::upkeep::roster_key(&member, &space), &serde_json::to_vec(&["did:craftec:owner", "did:craftec:bob"]).unwrap());

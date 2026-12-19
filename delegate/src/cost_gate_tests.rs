@@ -257,7 +257,7 @@ impl Gate {
                 let sp = space_id(i, k);
                 let s0 = blake3::derive_key("cost gate epoch", &sp);
                 assert!(identity::keep_epoch(&mut h, &member, Some(sp), 0, &s0));
-                mandates.push(Mandate { space: sp, name: format!("space {i}.{k}"), kind: "server".into(), owner: p.id(), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new() });
+                mandates.push(Mandate { space: sp, name: format!("space {i}.{k}"), kind: "server".into(), owner: p.id(), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new(), group: None });
                 let catn = table::table_name(&sp, "tables");
                 let mut cat = SFeed::new(&me_key, &sp, &catn, &catn, &[(0, s0)]);
                 cat.put(&table::table_name(&sp, "acts"), r#"{"b":1}"#);

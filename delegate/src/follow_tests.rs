@@ -130,7 +130,7 @@ fn world_of(acts: &[serde_json::Value], inside: &[&Person], s0: bool) -> World {
     let epoch = inside.len() as u64;
     let me = owner.id();
     // (The mandate's `epoch`/`state` stay in the wire, always empty since K8.6 6b.)
-    let m = Mandate { space: SPACE, name: "Makers".into(), kind: "server".into(), owner: me.clone(), nonce: None, channel: "ch".into(), epoch, state: Vec::new() };
+    let m = Mandate { space: SPACE, name: "Makers".into(), kind: "server".into(), owner: me.clone(), nonce: None, channel: "ch".into(), epoch, state: Vec::new(), group: None };
     identity::upkeep_set_mandate(&mut h, &member, &me, &[m]);
     identity::upkeep_set_tick(&mut h, &member);
     h.set_secret(identity::UPKEEP_WAKEUPS, &30u64.to_le_bytes());
@@ -1116,7 +1116,7 @@ fn n_idle_members_and_one_changed_the_pass_covers_only_the_changed() {
     for i in 0..6u8 {
         let m = [0x70 + i; 32];
         let sp = [0x90 + i; 32];
-        let md = Mandate { space: sp, name: format!("idle {i}"), kind: "server".into(), owner: format!("did:craftec:idle{i}"), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new() };
+        let md = Mandate { space: sp, name: format!("idle {i}"), kind: "server".into(), owner: format!("did:craftec:idle{i}"), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new(), group: None };
         assert!(identity::upkeep_set_mandate(&mut w.h, &m, &format!("did:craftec:idle{i}"), &[md]));
         upkeep::keep_inputs_for_tests(&mut w.h, &m, &sp, &[[0x30 + i; 32]]);
         crate::rekey_round::keep_inputs_for_tests(&mut w.h, &m, &sp, &[[0x30 + i; 32]]);
@@ -1151,7 +1151,7 @@ fn a_removals_clean_tree_rekeys_only_its_space() {
     for i in 0..6u8 {
         let m = [0x70 + i; 32];
         let sp = [0x90 + i; 32];
-        let md = Mandate { space: sp, name: format!("idle {i}"), kind: "server".into(), owner: format!("did:craftec:idle{i}"), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new() };
+        let md = Mandate { space: sp, name: format!("idle {i}"), kind: "server".into(), owner: format!("did:craftec:idle{i}"), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new(), group: None };
         assert!(identity::upkeep_set_mandate(&mut w.h, &m, &format!("did:craftec:idle{i}"), &[md]));
         crate::rekey_round::keep_inputs_for_tests(&mut w.h, &m, &sp, &[[0x30 + i; 32]]);
     }
@@ -2249,4 +2249,94 @@ fn g2c4a_a_level_running_out_by_time_alone_is_judged_again() {
     assert_eq!(at("level:pro", &ending(29), NOW + DAY), (false, 1), "tomorrow: lapsed");
     assert_eq!(at("level:pro", &ending(28), NOW), (false, 0), "control: ends tomorrow — not yet");
     assert_eq!(at("anyone", &ending(29), NOW), (false, 0), "control: not a level group — nothing");
+}
+
+// ---- G2c 4a: GROUPS KEPT TO THEIR SPACE BY THE NODE (`acts::kept`; share.js `keepAll`, conversation.js `keepReaders`
+// before) ----
+
+const PARENT: [u8; 32] = [0x5e; 32];
+/// The world's space made a GROUP of `PARENT` (its mandate's `group`), the parent's view as its round keeps it.
+fn as_group(mut w: World, group: &str, view: Option<crate::acts::GroupView>) -> World {
+    let (me, mut spaces) = identity::upkeep_mandate(&w.h, &w.member).unwrap();
+    spaces[0].group = Some(group.to_string());
+    identity::upkeep_set_mandate(&mut w.h, &w.member, &me, &spaces);
+    if let Some(v) = view {
+        crate::upkeep::keys_round::set_group_view(&mut w.h, &w.member, &PARENT, &v);
+    }
+    w
+}
+fn view(roster: &[&str]) -> crate::acts::GroupView {
+    crate::acts::GroupView { roster: roster.iter().map(|d| d.to_string()).collect(), ..Default::default() }
+}
+
+/// A SHARE KEPT TO ITS SPACE BY ITS OWNER's NODE (share.js `keepAll` every 10 minutes of an open page, before): a share of
+/// a space's item (`item:<space>/<id>`), B on it, the space's list (as its round last read it whole) no longer naming B:
+/// the share's owner's node writes `remove` B — keyed by B and the act that listed B — and B is out of the share's tree.
+/// The next rounds: nothing more. CONTROLS: `NO_GROUP_KEEP` — B stays; the space naming B — nothing; the space sharing
+/// with anyone (`share/with`) — nothing; no view of the space read yet — nothing (never a share emptied on no picture).
+#[test]
+fn g2c4a_a_share_is_kept_to_its_space_by_its_owners_node() {
+    let b = person(0x74);
+    let added = json!({ "act": "added", "did": b.id(), "at": 10 });
+    let key = format!("item:{}/x1", hex(&PARENT));
+    let w = bee_world(&[added.clone()], &b);
+    let me = w.owner.id();
+    let mut w = as_group(w, &key, Some(view(&[&me])));
+    w.run();
+    let got = owner_public_acts(&w);
+    let k = crate::acts::key("remove", &b.id(), "a0");
+    assert_eq!(got.get(&k).and_then(|a| a["act"].as_str()), Some("remove"), "B taken off, keyed by B and its listing: {got:?} {:?}", w.said());
+    assert_eq!(got.get(&k).and_then(|a| a["did"].as_str()), Some(b.id().as_str()));
+    for _ in 0..3 {
+        w.run();
+    }
+    assert_eq!(owner_public_acts(&w).len(), 1, "removed once");
+    let ops = owner_ops(&w);
+    let (n, _) = merged(&w.owner, &ops).current_now().expect("a single head");
+    assert!(!merged(&b, &ops).generations().iter().any(|(x, _)| *x == n), "B out of the share's tree: {:?}", w.said());
+
+    // CONTROLS.
+    let c = |v: Option<crate::acts::GroupView>| {
+        let mut c = as_group(bee_world(&[added.clone()], &b), &key, v);
+        c.run();
+        owner_public_acts(&c)
+    };
+    let mut cw = as_group(bee_world(&[added.clone()], &b), &key, Some(view(&[&me])));
+    with_flag(&crate::acts::NO_GROUP_KEEP, || cw.run());
+    assert!(owner_public_acts(&cw).is_empty(), "control (`NO_GROUP_KEEP`): B stays");
+    assert!(c(Some(view(&[&me, &b.id()]))).is_empty(), "control: the space naming B — nothing");
+    assert!(c(Some(crate::acts::GroupView { share_anyone: true, ..view(&[&me]) })).is_empty(), "control: shared with anyone — nothing");
+    assert!(c(None).is_empty(), "control: no view of its space yet — nothing");
+    // (…and its space's round MARKED, to keep the view: the share kept on its next round, not on a later pass.)
+    let mut cw = as_group(bee_world(&[added.clone()], &b), &key, None);
+    cw.run();
+    assert!(crate::upkeep::marked_now(&cw.h).contains(&(cw.member, PARENT)), "no view: its space marked");
+}
+
+/// THE SPACE's VIEW KEPT FOR ITS GROUPS BY ITS OWN ROUND (`keys_round::keep_group_view`): this account holding an
+/// audience of the space (its mandate's `group` naming it), the space's round — its picture whole — keeps the view (its
+/// list, who passes the audience's `who`) and MARKS the audience: its round keeps it at once. The next round, the view the
+/// same: not marked again. CONTROL: no group of it held — no view.
+#[test]
+fn g2c4a_a_spaces_round_keeps_the_view_its_groups_are_kept_to() {
+    let b = person(0x76);
+    let g: [u8; 32] = [0x6a; 32];
+    let added = json!({ "act": "added", "did": b.id(), "at": 10 });
+    let mut w = bee_world(&[added.clone()], &b);
+    let (me, mut spaces) = identity::upkeep_mandate(&w.h, &w.member).unwrap();
+    let mut aud = spaces[0].clone();
+    aud.space = g;
+    aud.group = Some(format!("audience:{}/members", hex(&SPACE)));
+    spaces.push(aud);
+    identity::upkeep_set_mandate(&mut w.h, &w.member, &me, &spaces);
+    w.run();
+    let v = crate::upkeep::keys_round::group_view_kept(&w.h, &w.member, &SPACE).unwrap_or_else(|| panic!("the view kept: {:?}", w.said()));
+    assert!(v.roster.contains(&b.id()) && v.roster.contains(&me), "{v:?}");
+    assert!(v.passes["members"].contains(&b.id()), "B passes `members`: {v:?}");
+    assert!(crate::upkeep::marked_now(&w.h).contains(&(w.member, g)), "the audience marked");
+
+    // CONTROL: no group of it held — no view.
+    let mut c = bee_world(&[added], &b);
+    c.run();
+    assert!(crate::upkeep::keys_round::group_view_kept(&c.h, &c.member, &SPACE).is_none(), "control: no group — no view");
 }

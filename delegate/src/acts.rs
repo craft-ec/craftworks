@@ -190,3 +190,121 @@ pub fn listing_put(item: &[u8]) -> crate::upkeep::Io {
     let address = pointers_address("discover:spaces");
     crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, item)]) }
 }
+
+/// A SPACE's GROUPS — spaces kept to ANOTHER space's list (a share of one of its items, `item:<space>/<id>`; an
+/// AUDIENCE narrower than its members, `audience:<space>/<who>`) — decided on what that PARENT space's round last read
+/// WHOLE: its `GroupView`, kept by the parent's round for the groups this account holds (`keys_round::owe_acts`), and
+/// read by each group's own round (no round reads two spaces).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct GroupView {
+    /// The parent's list.
+    pub roster: Vec<String>,
+    /// Its rule for what is shared from it: with people outside it too (`share`/`with` "anyone") — no share kept to it.
+    pub share_anyone: bool,
+    /// Per audience `who` this account holds a group for: the parent's members who pass it now, never the banned.
+    pub passes: BTreeMap<String, Vec<String>>,
+    /// The parent's admins (and owner): its audiences' admins too.
+    pub admins: Vec<String>,
+    /// Each listed member's INBOX key (hex, from their card as read): where a member put in a group is told.
+    pub inbox: BTreeMap<String, String>,
+}
+/// Which group a space is, by its key (`Mandate::group`): its parent and, an audience, its `who`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Group {
+    Share { parent: [u8; 32] },
+    Audience { parent: [u8; 32], who: String },
+}
+pub fn group_of(key: &str) -> Option<Group> {
+    let parent = |rest: &str| -> Option<([u8; 32], String)> {
+        let (p, tail) = rest.split_once('/')?;
+        Some((identity::unhex32(p).filter(|_| p.len() == 64)?, tail.to_string()))
+    };
+    if let Some(rest) = key.strip_prefix("item:") {
+        return parent(rest).map(|(parent, _)| Group::Share { parent });
+    }
+    if let Some(rest) = key.strip_prefix("audience:") {
+        return parent(rest).filter(|(_, who)| !who.is_empty()).map(|(parent, who)| Group::Audience { parent, who });
+    }
+    None
+}
+/// The parent's view for its groups `whos` (the audiences' `who`s this account holds), from its whole picture.
+pub fn group_view(gov: &Gov, whos: &[String], inbox: &[(String, [u8; 32])]) -> GroupView {
+    let role = |d: &str| gov.role(d, true);
+    let roster: Vec<String> = gov.roster.iter().cloned().collect();
+    let passes = whos
+        .iter()
+        .map(|w| (w.clone(), roster.iter().filter(|d| !gov.bans.contains(*d) && gov.passes_did(w, d, role(d).as_deref())).cloned().collect()))
+        .collect();
+    GroupView {
+        share_anyone: gov.configs.get("share/with").and_then(Value::as_str) == Some("anyone"),
+        passes,
+        admins: roster.iter().filter(|d| craftworks_gov::rank(role(d).as_deref()) >= 2).cloned().collect(),
+        inbox: inbox.iter().filter(|(d, _)| roster.contains(d)).map(|(d, k)| (d.clone(), identity::hex(k))).collect(),
+        roster,
+    }
+}
+
+/// What a group's node writes to keep it: rows into its PUBLIC acts (`added`, `remove` — they move who holds its keys)
+/// and its SEALED acts (`grant`), and whom it tells they are in.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    pub public: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    pub sealed: Vec<(Vec<u8>, Option<Vec<u8>>)>,
+    pub told: Vec<String>,
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL: no group kept by the node (share.js `keepAll`, conversation.js `keepReaders` the only
+    /// keepers, as before).
+    pub(crate) static NO_GROUP_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+control!(no_group_keep, NO_GROUP_KEEP);
+
+/// A GROUP KEPT TO ITS PARENT (share.js `keepAll` every 10 min, conversation.js `keepReaders` every upkeep pass, before):
+///  - A SHARE (its owner's nodes): whoever its parent no longer lists taken off (`remove`) — unless the parent shares with
+///    anyone; never its owner or this account.
+///  - AN AUDIENCE (its maker's nodes, and its admins' who may invite and remove — at once, no turns): its list as the
+///    parent's members who pass its `who` — the missing put on (`added`, and TOLD), the extra taken off (`remove`, where
+///    this account may); its maker's nodes also make the parent's admins its admins (`grant`).
+/// Each act keyed by what it is about (`key`: the member, and the act it follows — the last putting them out for an add,
+/// the last listing them for a removal or grant), so every eligible node writes one row.
+pub fn kept(i: &Inputs, g: &Group, view: &GroupView, writers: &[([u8; 32], String)]) -> Kept {
+    let mut out = Kept::default();
+    let gov = i.gov;
+    if no_group_keep() || !gov.roster.contains(i.me) {
+        return out;
+    }
+    let owner = gov.owner.clone().unwrap_or_default();
+    let keep_in = |d: &str| d == i.me || d == owner;
+    let maker = owner == i.me;
+    let (want, adds): (Vec<String>, bool) = match g {
+        Group::Share { .. } if maker && !view.share_anyone => (gov.roster.iter().filter(|d| keep_in(d) || view.roster.contains(*d)).cloned().collect(), false),
+        _ => return out,
+    };
+    let stamp = |a: Value| gov.stamp(a, i.now_ms as f64).to_string().into_bytes();
+    let row = |rows: &mut Vec<(Vec<u8>, Option<Vec<u8>>)>, k: String, v: Vec<u8>| {
+        if !i.have(&k) {
+            rows.push((k.into_bytes(), Some(v)));
+        }
+    };
+    if adds {
+        for did in want.iter().filter(|d| !gov.roster.contains(*d) && !keep_in(d) && gov.may_be_added(d)) {
+            let k = keyed("added", did, &last_out_act(gov, did).unwrap_or_default());
+            if !i.have(&k) && view.inbox.contains_key(did) {
+                out.told.push(did.clone());
+            }
+            row(&mut out.public, k, stamp(serde_json::json!({ "act": "added", "did": did })));
+        }
+    }
+    for did in gov.roster.iter().filter(|d| !want.contains(*d) && !keep_in(d) && gov.may_take_out(i.me, d)) {
+        let Some(listing) = listing_act(gov, did) else { continue };
+        let nodes: Vec<String> = writers.iter().filter(|(_, d)| d == did).map(|(w, _)| identity::hex(w)).collect();
+        row(&mut out.public, keyed("remove", did, &listing), stamp(serde_json::json!({ "act": "remove", "did": did, "nodes": nodes })));
+    }
+    out
+}
+/// The id of the counted act that last put `did` out (`remove`, `ban`, `leave`, `lapsed`), if any.
+fn last_out_act(g: &Gov, did: &str) -> Option<String> {
+    let s = |a: &Value, k: &str| a.get(k).and_then(Value::as_str).map(str::to_string);
+    g.out_acts().into_iter().rev().find(|a| s(a, "did").or_else(|| s(a, "by")).as_deref() == Some(did)).and_then(|a| s(a, "id"))
+}

@@ -1209,19 +1209,78 @@ fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: acts owed — {} published, {} lapsed", m.name, rows.len(), lapsed.len()));
     }
     rows.extend(lapsed);
+    // (…THIS SPACE's GROUPS kept to it — `acts::kept`: a share's, an audience's, on its parent's view — and the view
+    // this space keeps for its own groups, from this whole picture: `keep_group_view`.)
+    keep_group_view(h, r, gov);
+    let mut sealed_rows = Vec::new();
+    let mut io = Vec::new();
+    if let Some(g) = m.group.as_deref().and_then(crate::acts::group_of) {
+        let parent = match g {
+            crate::acts::Group::Share { parent } | crate::acts::Group::Audience { parent, .. } => parent,
+        };
+        let view = group_view_kept(h, &r.member, &parent);
+        // (No view of its space kept yet — a group just made: its space's round MARKED, to keep one and mark this again.)
+        if view.is_none() {
+            crate::upkeep::mark(h, vec![(r.member, parent)]);
+        }
+        if let Some(view) = view {
+            let k = crate::acts::kept(&i, &g, &view, &r.reading.writer_dids);
+            if !k.public.is_empty() || !k.sealed.is_empty() {
+                followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: kept to its space — {} act(s), {} told", m.name, k.public.len() + k.sealed.len(), k.told.len()));
+            }
+            rows.extend(k.public);
+            sealed_rows = k.sealed;
+        }
+    }
     if !rows.is_empty() {
         r.then.push(("pub-acts".to_string(), rows));
     }
-    let Some(item) = crate::acts::listing(gov, me, m) else { return Vec::new() };
+    if !sealed_rows.is_empty() {
+        r.then.push(("acts".to_string(), sealed_rows));
+    }
+    let Some(item) = crate::acts::listing(gov, me, m) else { return io };
     use sha2::Digest;
     let mark: Vec<u8> = sha2::Sha256::digest(&item)[..8].iter().copied().chain((now_ms / 86_400_000).to_le_bytes()).collect();
     let k = [LISTED, &r.member[..], &r.space[..]].concat();
     if h.get_secret(&k).as_deref() == Some(&mark[..]) {
-        return Vec::new();
+        return io;
     }
     h.set_secret(&k, &mark);
     identity::upkeep_trace(h, &[format!("keys [{}]: {} listed in Discover (a public space this account owns)", hex(&r.space[..6]), m.name)]);
-    vec![crate::acts::listing_put(&item)]
+    io.push(crate::acts::listing_put(&item));
+    io
+}
+
+/// A SPACE's VIEW FOR ITS GROUPS (`acts::GroupView`, `member ‖ parent`): kept from the parent's whole picture, for the
+/// groups of it this account holds (its mandate's spaces whose group key names it) — and, changed, those groups MARKED:
+/// their rounds keep them to it at once (an input arrived), never on a later pass.
+const GROUP_VIEW: &[u8] = b"identity_upkeep/group-view/";
+pub(crate) fn group_view_kept<H: Host>(h: &H, member: &[u8; 32], parent: &[u8; 32]) -> Option<crate::acts::GroupView> {
+    h.get_secret(&[GROUP_VIEW, &member[..], &parent[..]].concat()).and_then(|b| bincode::deserialize(&b).ok())
+}
+/// (Tests: a parent's view as its round would keep it.)
+#[cfg(test)]
+pub(crate) fn set_group_view<H: Host>(h: &mut H, member: &[u8; 32], parent: &[u8; 32], view: &crate::acts::GroupView) {
+    h.set_secret(&[GROUP_VIEW, &member[..], &parent[..]].concat(), &bincode::serialize(view).unwrap_or_default());
+}
+fn keep_group_view<H: Host>(h: &mut H, r: &Round, gov: &craftworks_gov::Gov) {
+    let Some((_, spaces)) = identity::upkeep_mandate(h, &r.member) else { return };
+    let groups: Vec<([u8; 32], crate::acts::Group)> = spaces.iter().filter_map(|s| Some((s.space, s.group.as_deref().and_then(crate::acts::group_of)?))).filter(|(_, g)| matches!(g, crate::acts::Group::Share { parent } | crate::acts::Group::Audience { parent, .. } if *parent == r.space)).collect();
+    if groups.is_empty() {
+        return;
+    }
+    let mut whos: Vec<String> = groups.iter().filter_map(|(_, g)| match g {
+        crate::acts::Group::Audience { who, .. } => Some(who.clone()),
+        _ => None,
+    }).collect();
+    whos.sort();
+    whos.dedup();
+    let view = crate::acts::group_view(gov, &whos, &crate::picture::inbox_keys_kept(h, &r.member, &r.space));
+    if group_view_kept(h, &r.member, &r.space).as_ref() == Some(&view) {
+        return;
+    }
+    h.set_secret(&[GROUP_VIEW, &r.member[..], &r.space[..]].concat(), &bincode::serialize(&view).unwrap_or_default());
+    crate::upkeep::mark(h, groups.iter().map(|(g, _)| (r.member, *g)).collect());
 }
 
 /// A REMOVAL WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (FOUNDATION §3, the audit's (3)). A put-out

@@ -482,6 +482,10 @@ pub struct Mandate {
     /// The group: its epoch and its MLS state — or `MANDATE_KNOWN`.
     pub epoch: u64,
     pub state: Vec<u8>,
+    /// Its GROUP KEY when the space is a group of another (`space.group`: `audience:<space>/<who>`, `item:<space>/<id>`
+    /// a share; `circle:<which>` a circle) — what a node keeps its list by (`acts`, G2c 4a). None: a space of its own.
+    #[serde(default)]
+    pub group: Option<String>,
 }
 /// A space this account KNOWS OF (a row its list held, taken out) and does not list: its node only JUDGES it from a whole
 /// picture — `listed` or `not-listed` — and decides nothing else there (the page puts it back on `listed`).

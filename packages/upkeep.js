@@ -281,13 +281,14 @@ export async function start(ctx) {
       } else await (await (await ctx.require("storage")).table("keypacks")).put(`known-out:${id}|${k.ver}`, String(Date.now()));
     }
   }
-  // THE MANDATE: every shared space this person is in, NAMED (its id, name, owner, channel) — never its member list (the
-  // node reads that from the acts), never an MLS group (K8.6: epoch 0, no state — the fields stay in the wire).
+  // THE MANDATE: every shared space this person is in, NAMED (its id, name, owner, channel; a group of another space,
+  // its GROUP KEY — what the node keeps it to: `acts::kept`) — never its member list (the node reads that from the acts),
+  // never an MLS group (K8.6: epoch 0, no state — the fields stay in the wire).
   async function mandate(me) {
     const spaces = [];
     // EVERY KIND (a server, a conversation, a level group, an audience, a circle): one follower for all.
     for (const sp of await space.mine.strict()) {
-      spaces.push({ space: sp.id, name: sp.name, kind: sp.kind, owner: sp.governance.owner, nonce: sp.governance.nonce ?? null, channel: sp.tables.channel, epoch: 0, state: "" });
+      spaces.push({ space: sp.id, name: sp.name, kind: sp.kind, owner: sp.governance.owner, nonce: sp.governance.nonce ?? null, channel: sp.tables.channel, epoch: 0, state: "", group: sp.group ?? null });
     }
     // …and each space KNOWN OF (below), to be judged only — while it waits for its node's word (KNOWN_TICKS at most).
     const look = [];

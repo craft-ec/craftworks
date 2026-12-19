@@ -741,7 +741,7 @@ fn an_invite_address_is_the_one_pages_named_before_it_moved_here() {
 fn a_mandate_older_than_upkeep_s_own_group_is_not_taken() {
     let mut m = provisioned(APP);
     let space = [0x5A; 32];
-    let mandate = |epoch: u64| Mandate { space, name: "s".into(), kind: "server".into(), owner: "did:o".into(), nonce: None, channel: "c".into(), epoch, state: vec![epoch as u8] };
+    let mandate = |epoch: u64| Mandate { space, name: "s".into(), kind: "server".into(), owner: "did:o".into(), nonce: None, channel: "c".into(), epoch, state: vec![epoch as u8], group: None };
     let Answer::Unlocked { public: me, .. } = who(&mut m, APP) else { panic!("a session") };
     let ask = |m: &mut Map, spaces: Vec<Mandate>| serve(m, Request::UpkeepMandate { me: "did:me".into(), spaces, spent: vec![] }, APP);
     ask(&mut m, vec![mandate(3)]);
@@ -824,7 +824,7 @@ fn a_decide_for_a_space_not_handed_says_so() {
     let decide = |m: &mut Map, space| serve(m, Request::Decide { space, stir: [1; 32], why: DECIDE_WRITE }, APP);
     assert_eq!(why_of(decide(&mut m, Some(space))), DECIDE_UNMANDATED, "not handed: said");
     assert_ne!(why_of(decide(&mut m, None)), DECIDE_UNMANDATED, "the account's tree: never");
-    let mandate = Mandate { space, name: "s".into(), kind: "server".into(), owner: "did:o".into(), nonce: None, channel: "c".into(), epoch: 0, state: vec![] };
+    let mandate = Mandate { space, name: "s".into(), kind: "server".into(), owner: "did:o".into(), nonce: None, channel: "c".into(), epoch: 0, state: vec![], group: None };
     serve(&mut m, Request::UpkeepMandate { me: "did:me".into(), spaces: vec![mandate], spent: vec![] }, APP);
     assert_ne!(why_of(decide(&mut m, Some(space))), DECIDE_UNMANDATED, "control: handed — as the last round said");
     assert_eq!(why_of(decide(&mut m, Some([0x5C; 32]))), DECIDE_UNMANDATED, "another space, not handed");

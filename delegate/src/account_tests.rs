@@ -1600,7 +1600,7 @@ fn own_row(w: &mut World, row: &str, v: &str) {
     w.net.seed_tail(&c);
 }
 fn mandate_of(w: &mut World, spaces: &[[u8; 32]]) {
-    let spaces = spaces.iter().map(|s| identity::Mandate { space: *s, name: "s".into(), kind: "server".into(), owner: String::new(), nonce: None, channel: "mls".into(), epoch: 0, state: Vec::new() }).collect();
+    let spaces = spaces.iter().map(|s| identity::Mandate { space: *s, name: "s".into(), kind: "server".into(), owner: String::new(), nonce: None, channel: "mls".into(), epoch: 0, state: Vec::new(), group: None }).collect();
     identity::serve(&mut w.h, Request::UpkeepMandate { me: craftworks_account::did(&w.did), spaces, spent: Vec::new() }, [9; 32]);
 }
 

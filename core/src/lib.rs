@@ -1560,7 +1560,7 @@ mod js {
             ))
         }
         /// The MANDATE: `me` (the account's DID) and, per space, JSON `{ space, name, kind, owner, nonce, channel,
-        /// epoch, state }` (ids and the state in hex).
+        /// epoch, state, group }` (ids and the state in hex; `group`: the space's group key, a circle's `circle:<which>`).
         pub fn frames_upkeep_mandate(&mut self, me: &str, spaces: &str) -> Result<js_sys::Array, JsValue> {
             let v: Vec<serde_json::Value> =
                 serde_json::from_str(spaces).map_err(|e| err(e.to_string()))?;
@@ -1577,6 +1577,7 @@ mod js {
                         channel: s("channel")?,
                         epoch: m.get("epoch")?.as_f64()? as u64,
                         state: unhex(&s("state")?)?,
+                        group: s("group"),
                     })
                 })
                 .collect::<Option<Vec<_>>>()
