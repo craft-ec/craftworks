@@ -161,7 +161,7 @@ const HEADS_SINCE: &[u8] = b"identity_keys/heads-since/";
 /// WHETHER THIS NODE MAKES THE KEY CHANGE THAT RESOLVES CONCURRENT HEADS (FOUNDATION "CONCURRENT HEADS CONVERGE WITHOUT
 /// WAITING ON ONE NODE"): EVERY placed member's node, at once (owner 12-20). It is asked only of a tree with no ELIGIBLE
 /// head (`Group::rootless` — a membership change concurrent with every head); every key change made after merging is
-/// eligible, so key changes made at once converge on one (`Cgka::eligible_head`, the deepest) with none further — the
+/// eligible, so key changes made at once converge on one (`Group::rootless`, its eligible head, the deepest) with none further — the
 /// 11-28 storm (sim self-enter seeds 5, 24: 50 key changes in a row) was every resolution leaving the tree rootless
 /// again, which an eligible head never does. (Before: the lowest placed member's node at once, rank k after k ×
 /// `HEADS_WAIT` of its wake-ups — `RANKED_HEADS`, the tests' control.)
@@ -170,7 +170,7 @@ const HEADS_SINCE: &[u8] = b"identity_keys/heads-since/";
 pub(crate) fn resolves_heads<H: Host>(h: &mut H, member: &[u8; 32], scope: &[u8; 32], space: bool, placed: &[[u8; 32]], me: &[u8; 32], writer: bool) -> bool {
     // (EVERY PLACED MEMBER's NODE AT ONCE — owner 12-20, no single-node dependence: a tree this is asked of has no
     // ELIGIBLE head (`Group::rootless`: a membership change concurrent with every head), and every key change made after
-    // merging is eligible — so key changes made at once converge on the deepest (`Cgka::eligible_head`), never feeding
+    // merging is eligible — so key changes made at once converge on the deepest (`Group::rootless`, its eligible head), never feeding
     // each other (the 11-28 storm needed every resolution to leave the tree rootless again). The rank's wait below is
     // the tests' control, `RANKED_HEADS`.)
     #[cfg(not(test))]

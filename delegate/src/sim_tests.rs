@@ -3249,7 +3249,7 @@ fn heads_resolved_with(concurrent: bool, down: Option<usize>, writer: Option<usi
 }
 
 /// ROOTLESS HEADS ARE RESOLVED BY EVERY PLACED NODE AT ONCE, AND CONVERGE (owner 12-20, no single-node dependence —
-/// `decide::resolves_heads`, `Cgka::eligible_head`): A and B placed; C and D listed; A's PAGE adds C and B's PAGE adds D
+/// `decide::resolves_heads`, `Group::rootless`, its eligible head): A and B placed; C and D listed; A's PAGE adds C and B's PAGE adds D
 /// at once, each with its key change — two heads, neither after both adds: rootless. Then every node runs AT ONCE (one
 /// pass: each up node's notifications and wake-up on the same network, then all their writes delivered) until every
 /// listed member holds one generation. `(passes, key changes the
