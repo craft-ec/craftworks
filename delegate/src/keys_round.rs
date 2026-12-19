@@ -398,7 +398,8 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     if let Some(salt) = salt {
         r.then.push(salt);
     }
-    // (…and THE ACTS this node owes the space's list — `acts`, G2c 4a: its roster public — after them; and the space in Discover's list.)
+    // (…and THE ACTS this node owes the space's list — `acts`, G2c 4a: its roster public, a member whose level ran out
+    // put out — after them; and the space in Discover's list.)
     asked.extend(owe_acts(h, &mut r, m, &gov, &me_did));
     // (`decide::due`: reconcile's own conditions, the page's too — and whose a key change alone is.)
     if retiring.is_empty() && !crate::decide::due(h, &r.member, &r.space, &mut g, &pic, proof, writer) {
@@ -1190,18 +1191,20 @@ pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, tab
     }
 }
 
-/// THE ACTS THIS NODE OWES THE SPACE's LIST (`acts`, G2c 4a — the page's `publish`, `keepListed` before), from
+/// THE ACTS THIS NODE OWES THE SPACE's LIST (`acts`, G2c 4a — the page's `publish`, `lapse`, `keepListed` before), from
 /// this round's whole picture: the rows owed `pub-acts` written after the key operations (`Round::then`); the space's
 /// Discover item PUT now — once a day while owed (its bytes the same from every owner device; a bag keeps one).
 const LISTED: &[u8] = b"identity_upkeep/listed/";
 fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov::Gov, me: &str) -> Vec<Io> {
     let now_ms = identity::upkeep_now_ms(h);
     let (sealed, public) = (r.reading.rows("acts"), r.reading.rows("pub-acts"));
-    let i = crate::acts::Inputs { gov, me, sealed: &sealed, public: &public, now_ms };
-    let rows = crate::acts::published(&i);
-    if !rows.is_empty() {
-        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: acts owed — {} published", m.name, rows.len()));
+    let i = crate::acts::Inputs { gov, me, sealed: &sealed, public: &public, contrib: &r.reading.card_contrib, now_ms };
+    let mut rows = crate::acts::published(&i);
+    let lapsed = crate::acts::lapsed(&i);
+    if !rows.is_empty() || !lapsed.is_empty() {
+        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: acts owed — {} published, {} lapsed", m.name, rows.len(), lapsed.len()));
     }
+    rows.extend(lapsed);
     if !rows.is_empty() {
         r.then.push(("pub-acts".to_string(), rows));
     }

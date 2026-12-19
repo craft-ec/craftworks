@@ -2052,7 +2052,7 @@ fn recovery_a_known_space_is_judged_listed_only_on_the_node_s_whole_picture() {
     assert_eq!(n(&s, "listed") + n(&s, "not-listed"), 0, "control: a short picture — neither said: {s:?}");
 }
 
-// ---- G2c 4a: THE NODE WRITES ACTS (`acts`; the page's `publish`, `keepListed` before) ----
+// ---- G2c 4a: THE NODE WRITES ACTS (`acts`; the page's `publish`, `keepListed`, `lapse` before) ----
 
 /// The owner device's `pub-acts` rows, as a reader outside takes them: key → act.
 fn owner_public_acts(w: &World) -> BTreeMap<String, serde_json::Value> {
@@ -2130,4 +2130,91 @@ fn g2c4a_a_public_spaces_roster_and_listing_are_its_owners_nodes() {
     let mut c = with_discover(bee_world(&[added], &b));
     let asked = [c.run(), release(&mut c)].concat();
     assert!(owner_public_acts(&c).is_empty() && discover_puts(&asked).is_empty(), "control: a space not public — neither");
+}
+
+/// A LEVEL GROUP's LAPSED MEMBER PUT OUT BY A MEMBER's NODE (G2c 4a — conversation.js `lapse`, every upkeep pass of an
+/// open page, before): a level group (`policy join level:pro`), B listed, B's card read naming no contribution (free):
+/// the node writes `lapsed` B — keyed by B and the act that listed B (`acts::key`) — and B is out of the list; the next
+/// rounds take B out of the tree (its remover the lapse's author). CONTROLS: `NO_LAPSE` — nothing; B's card reaching the
+/// level — nothing.
+#[test]
+fn g2c4a_a_level_groups_lapsed_member_is_put_out_by_a_members_node() {
+    let b = person(0x72);
+    let level = json!({ "act": "policy", "path": "", "action": "join", "who": "level:pro", "at": 5 });
+    let added = json!({ "act": "added", "did": b.id(), "at": 10 });
+    let mut w = bee_world(&[level.clone(), added.clone()], &b);
+    w.run();
+    let got = owner_public_acts(&w);
+    let k = crate::acts::key("lapsed", &b.id(), "a1");
+    assert_eq!(got.get(&k).and_then(|a| a["act"].as_str()), Some("lapsed"), "B lapsed, keyed by B and its listing: {got:?} {:?}", w.said());
+    assert_eq!(got.get(&k).and_then(|a| a["did"].as_str()), Some(b.id().as_str()));
+    assert_eq!(got.len(), 1, "one act (a level group is not public: nothing else published)");
+    for _ in 0..3 {
+        w.run();
+    }
+    assert_eq!(owner_public_acts(&w).len(), 1, "lapsed once");
+    let ops = owner_ops(&w);
+    let (n, _) = merged(&w.owner, &ops).current_now().expect("a single head");
+    assert!(!merged(&b, &ops).generations().iter().any(|(x, _)| *x == n), "B out of the tree: {:?}", w.said());
+
+    // CONTROLS.
+    let mut c = bee_world(&[level.clone(), added.clone()], &b);
+    with_flag(&crate::acts::NO_LAPSE, || c.run());
+    assert!(owner_public_acts(&c).is_empty(), "control (`NO_LAPSE`): B stays");
+    let rich = person(0x73);
+    let mut c = bee_world(&[level, json!({ "act": "added", "did": rich.id(), "at": 10 })], &rich);
+    // (Its card with a running contribution of 1000 over 30 days, made today: VIP, past PRO.)
+    let key = SigningKey::from_bytes(&rich.data);
+    let mut o = data::Open::new(TAIL, &key.verifying_key().to_bytes(), "card");
+    o.public = true;
+    assert!(o.absorb(&c.net.st[&o.id_bytes()]));
+    let (seq, h) = o.prepare(vec![tail::Op::Set { key: b"contrib".to_vec(), value: json!([{ "at": NOW, "amount": 1000, "days": 30 }]).to_string().into_bytes() }]).unwrap();
+    let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+    o.commit(key.sign(&p.signed_message(false, seq, &h)).to_bytes()).unwrap();
+    c.net.seed_tail(&o);
+    c.run();
+    assert!(owner_public_acts(&c).is_empty(), "control: a card reaching the level — nobody lapsed: {:?}", c.said());
+}
+
+/// EVERY ELIGIBLE NODE AT ONCE, ONE ACT (owner rule: no rank or turn; outputs converge): the owner's node and member C's,
+/// deciding on the same picture, write the SAME row key for B's lapse — merged, one act; the replay of both counts one.
+/// MUTANT `DRAWN_KEYS` (a page's `newId`): two keys — two rows.
+#[test]
+fn g2c4a_two_members_nodes_lapsing_one_member_write_one_act() {
+    use craftworks_gov::{Gov, Row};
+    let (o, b, c) = ("did:key:owner".to_string(), "did:key:b".to_string(), "did:key:c".to_string());
+    let rows = vec![
+        Row { id: "a0".into(), value: json!({ "act": "policy", "path": "", "action": "join", "who": "level:pro", "at": 5 }).to_string(), writer: Some("w0".into()) },
+        Row { id: "a1".into(), value: json!({ "act": "added", "did": b, "at": 10 }).to_string(), writer: Some("w0".into()) },
+        Row { id: "a2".into(), value: json!({ "act": "added", "did": c, "at": 11 }).to_string(), writer: Some("w0".into()) },
+    ];
+    let writers: BTreeMap<String, String> = [("w0", &o), ("w1", &b), ("w2", &c)].into_iter().map(|(w, d)| (w.to_string(), d.clone())).collect();
+    let gov = Gov::replay(&rows, &writers, Some(&o), NOW as f64);
+    let rich = Some(json!([{ "at": NOW, "amount": 1000, "days": 30 }]).to_string().into_bytes());
+    let contrib = vec![(b.clone(), None), (c.clone(), rich)];
+    let none = BTreeMap::new();
+    let decide = |me: &str| crate::acts::lapsed(&crate::acts::Inputs { gov: &gov, me, sealed: &none, public: &none, contrib: &contrib, now_ms: NOW });
+    let (by_owner, by_c) = (decide(&o), decide(&c));
+    assert_eq!(by_owner.len(), 1, "B lapsed (C reaches the level)");
+    assert_eq!(by_owner.iter().map(|x| &x.0).collect::<Vec<_>>(), by_c.iter().map(|x| &x.0).collect::<Vec<_>>(), "one key from either node");
+    let replay = |acts: &[(Vec<u8>, Option<Vec<u8>>, &str)]| {
+        let mut all = rows.clone();
+        let mut seen = std::collections::BTreeSet::new();
+        for (k, v, w) in acts {
+            if seen.insert(k.clone()) {
+                all.push(Row { id: String::from_utf8(k.clone()).unwrap(), value: String::from_utf8(v.clone().unwrap()).unwrap(), writer: Some(w.to_string()) });
+            }
+        }
+        Gov::replay(&all, &writers, Some(&o), NOW as f64)
+    };
+    let both = [(by_owner[0].0.clone(), by_owner[0].1.clone(), "w0"), (by_c[0].0.clone(), by_c[0].1.clone(), "w2")];
+    let g = replay(&both);
+    assert!(!g.roster.contains(&b) && g.counted.iter().filter(|a| a["act"] == "lapsed").count() == 1, "one lapse counts, B out");
+    // MUTANT: drawn keys — two rows.
+    crate::acts::DRAWN_KEYS.with(|x| x.set(0x1234));
+    let k1 = decide(&o);
+    crate::acts::DRAWN_KEYS.with(|x| x.set(0x9876));
+    let k2 = decide(&c);
+    crate::acts::DRAWN_KEYS.with(|x| x.set(0));
+    assert_ne!(k1[0].0, k2[0].0, "mutant (`DRAWN_KEYS`): two nodes, two rows");
 }

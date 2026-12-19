@@ -405,46 +405,14 @@ export async function start(ctx) {
     await joinBy(d, { join: "code", p: glueOf().join_proof(code, me.id) }, "code");
     return code;
   }
-  // A LEVEL GROUP's level: its join policy by the one rule (`gov::level_of`).
-  const levelOfGroup = r => glueOf().level_of_policy(r.policy("", "join") ?? "") ?? null;
-  // (A card that did not read is unknown, never "free": a failed read must not put a giver out.)
-  // THE GUARD "level reached" (`rules::guards::level`, the node's too) over their card as read now:
-  // why not, `null` when it is reached, `undefined` when their card does not read.
-  async function levelWhy(did, need) {
-    // (Their card through the door — held, kept current by its push; no copy of it here on a clock. Decided whole and
-    // current, or nothing decided: a short read never lapses anyone.)
-    const card = await directory.card(did, { sure: true });
-    if (!card) return undefined;
-    return (await ctx.require("node")).glue.guard_level(JSON.stringify(card.contrib ?? []), need, Date.now()) ?? null;
-  }
   // A LEVEL GROUP (rewards §5a: a creator's PRO, VIP): entered by itself with the level as its proof (the honor system:
   // a member's `lapsed` takes out one whose card falls short). `gate`: the item's `{ space, name, owner, nonce }`.
   async function joinLevel(gate) {
     const d = { id: gate.space, kind: gate.kind ?? "group", name: gate.name ?? null, owner: gate.owner, nonce: gate.nonce, ...(gate.group ? { group: gate.group } : {}) };
     return joinBy(d, { join: "level" }, "level");
   }
-  // LAPSED: in a level group, any member (in turn) takes out another whose card no longer reaches its level — a
-  // `lapsed` act (not a ban: they enter again when they give again); the node's follower takes their entry out. Who.
-  async function lapse(sp) {
-    const me = await space.account.strict();
-    const r = await (await ctx.require("roles")).of.strict(sp);
-    const lv = levelOfGroup(r);
-    if (!me || !lv || r.left || !r.role(me.id)) return [];
-    const members = r.members().map(m => m.did);
-    const out = [];
-    for (const did of members) {
-      if (did === me.id || did === r.owner) continue;
-      const why = await levelWhy(did, lv);
-      if (why == null) continue;
-      // AT ONCE, by whoever sees it (owner 10-30: no grace period, no turns) — a second `lapsed` for one already out is
-      // not counted by the replay (`gov`: `!removed.contains(d)`), so two members acting together change nothing more.
-      await r.act({ act: "lapsed", did }).then(
-        () => (out.push(did), ctx.log("conversation", { what: `${sp.name}: ${short(did)}'s level ran out — taken out (they enter again when they give again)` })),
-        e => ctx.failed("conversation", e, `${sp.name}: lapsing ${short(did)}: ${e.message}`),
-      );
-    }
-    return out;
-  }
+  // (LAPSED — a level group's member whose card no longer reaches its level put out by a `lapsed` act — is any listed
+  // member's NODE's, at once: `acts::lapsed`, G2c 4a.)
   // JOINING A SPACE SEEN FROM OUTSIDE (Discover, a profile): by its join policy — the OPEN door ("anyone"): entered at
   // once by itself; "ask": a REQUEST its people decide.
   async function joinOpen(desc) {
@@ -939,5 +907,5 @@ export async function start(ctx) {
     onChange: async f => (await kept()).onChange(f),
   };
 
-  return { direct, group, invite, accept, rowOf, joinLevel, lapse, bagOf, keyStatus, reportReads, selfState, observe, list, members: ctx.total("conversation.members", () => [], members), person: ctx.total("conversation.person", () => null, person), mail, mailbox: () => mail, createInvite, revokeInvite, join, joinOpen, requestJoin, cancelJoin, asked: ctx.total("conversation.asked", () => null, asked), waiting: ctx.total("conversation.waiting", () => [], waiting), requestsOf, letIn, reject, setJoin, befriend, friendRequests: ctx.total("conversation.friendRequests", () => [], friendRequests), answerFriend, unfriend, channels , keepReaders, audience };
+  return { direct, group, invite, accept, rowOf, joinLevel, bagOf, keyStatus, reportReads, selfState, observe, list, members: ctx.total("conversation.members", () => [], members), person: ctx.total("conversation.person", () => null, person), mail, mailbox: () => mail, createInvite, revokeInvite, join, joinOpen, requestJoin, cancelJoin, asked: ctx.total("conversation.asked", () => null, asked), waiting: ctx.total("conversation.waiting", () => [], waiting), requestsOf, letIn, reject, setJoin, befriend, friendRequests: ctx.total("conversation.friendRequests", () => [], friendRequests), answerFriend, unfriend, channels , keepReaders, audience };
 }

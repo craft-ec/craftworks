@@ -88,6 +88,7 @@ const PHASE4A_DECISIONS = [
   [/\brelist\b/g, "a space's list carried over by a page (`relist`: G2c 4a — dead since K8.1/10-24: `roles` members ARE the list, so only an MLS-era member no act lists was ever put on it, and such a space is not migrated — its node says `not-listed`; a never-listed account the tree places is a stray the list takes out, `Gov::may_be_taken_out`)"],
   [/\basync publish\(\)|\bpublished\.add\(|\br\.publish\(\)/g, "a public space's acts made public by a page (`r.publish()`: G2c 4a — its owner's node's, `acts::published`, from its whole picture)"],
   [/\bkeepListed\b|\blistSpace\b|["']public spaces listed["']/g, "a public space listed in Discover by a page (`keepListed`/`listSpace`: G2c 4a — its owner's node's, `acts::listing`, the same item bytes)"],
+  [/\bfunction lapse\(|\.lapse\(|\blevelWhy\b/g, "a level group's member lapsed by a page (`lapse`: G2c 4a — any listed member's node's, at once, `acts::lapsed`, from the cards its round read)"],
 ];
 // …and in file-keys.js no file ADOPTED at all (its `keepOwn` did; a person's own save to Drive — attachments.js — is
 // theirs to make, not a decision).

@@ -273,7 +273,7 @@ test("conversation.js and upkeep.js as they were before 4a's acts (e416f06): the
 });
 
 test("a mutant carrying a space's list over from the page again fails the build", () => {
-  const r = run(d => edit(d, "upkeep.js", s => s.replace("          await conversation.lapse(sp)", "          await conversation.relist(sp);\n          await conversation.lapse(sp)")));
+  const r = run(d => edit(d, "upkeep.js", s => s.replace("          await conversation.keepReaders(sp)", "          await conversation.relist(sp);\n          await conversation.keepReaders(sp)")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /upkeep\.js:\d+: a space's list carried over by a page/);
 });
@@ -302,4 +302,17 @@ test("a mutant listing a space in Discover from the page again fails the build",
   const r = run(d => edit(d, "index.js", s => s.replace("  const spaces = () =>", "  const listSpace = desc => point(SPACES, desc);\n  const spaces = () =>")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /index\.js:\d+: a public space listed in Discover by a page/);
+});
+
+test("conversation.js and upkeep.js as they were before 4a's acts (e416f06): a level group's member lapsed by the page (`lapse`) — named", () => {
+  const was = f => execFileSync("git", ["-C", root, "show", `e416f06:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => ["conversation.js", "upkeep.js"].forEach(f => writeFileSync(join(d, "packages", f), was(f))));
+  assert.equal(r.code, 1, r.out);
+  for (const f of ["conversation", "upkeep"]) assert.match(r.out, new RegExp(`${f}\\.js:\\d+: a level group's member lapsed by a page`));
+});
+
+test("a mutant lapsing a level group's member from the page again fails the build", () => {
+  const r = run(d => edit(d, "upkeep.js", s => s.replace("          await conversation.keepReaders(sp)", "          await conversation.lapse(sp);\n          await conversation.keepReaders(sp)")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /upkeep\.js:\d+: a level group's member lapsed by a page/);
 });

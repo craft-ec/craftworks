@@ -133,6 +133,11 @@ pub struct Reading {
     /// Each card's INBOX key (`inbox`, hex), by DID: where the node's history answers are sealed (FOUNDATION (f)).
     #[serde(default)]
     pub inbox_keys: Vec<(String, [u8; 32])>,
+    /// Each card READ's running contributions (`contrib`, JSON — `None`: read, it names none), by DID: whether a member
+    /// of a LEVEL GROUP still reaches its level (`acts::lapsed`, G2c 4a — conversation.js `lapse` before). A card not
+    /// read is absent: no decision on it.
+    #[serde(default)]
+    pub card_contrib: Vec<(String, Option<Vec<u8>>)>,
     /// A member's CARD whose tree is being fetched (a card with many rows keeps them in blocks): `(DID, its state,
     /// the blocks got, the block contracts still out — with each one's cid)`.
     /// What cards SAID about their member that is not a failed read (none on it, one that does not check) — reported by
@@ -372,6 +377,7 @@ impl Reading {
             data_keys: Vec::new(),
             beekem_values: Vec::new(),
             inbox_keys: Vec::new(),
+            card_contrib: Vec::new(),
             card_says: Vec::new(),
             bag_dids: Vec::new(),
             devices_unread: Vec::new(),
@@ -561,6 +567,11 @@ impl Reading {
                     if !self.card_named.contains(k) {
                         self.card_named.push(k.clone());
                     }
+                }
+                // (Its CONTRIBUTIONS: a level group's members judged by them — `acts::lapsed`.)
+                if let Some(r) = rows.as_ref() {
+                    self.card_contrib.retain(|(d, _)| *d != name);
+                    self.card_contrib.push((name.clone(), r.get(b"contrib".as_slice()).cloned()));
                 }
                 // (Its INBOX key: where a history answer to it is sealed — FOUNDATION (f).)
                 self.cards_no_inbox.retain(|(d, ..)| *d != name);

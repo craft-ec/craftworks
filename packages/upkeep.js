@@ -86,8 +86,6 @@ export async function start(ctx) {
         // (Whoever the acts put out is its NODE's to take out of the tree and record as departed — G2c 3e: this page
         // judges none of it, `moderation`.)
         if (r && !r.left && r.role(me.id)) {
-          // A LEVEL GROUP: whoever's card no longer reaches its level, taken out (in turn).
-          await conversation.lapse(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: lapses: ${e.message}`));
           // AUDIENCES (a restricted channel's, a post's: a role, admins, chosen people): in step with who passes now — by
           // their maker, or an admin in them while the maker is away.
           await conversation.keepReaders(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: readers: ${e.message}`));
