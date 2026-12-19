@@ -44,8 +44,9 @@ function world(script) {
     hex: b => (typeof b === "string" ? b : [...b].map(x => x.toString(16).padStart(2, "0")).join("")),
     bytes: h => h,
     ask: async frames => {
-      // (Frames, or `[id, frames]` as `frames_who`'s ask hands them.)
-      const f = typeof frames[0] === "number" ? frames[1][0] : frames[0];
+      // (FRAMES only, as the node reads: an `[id, frames]` handed whole is nothing it reads — tools/identity-held.test.mjs.)
+      const f = frames[0];
+      if (typeof f !== "object") throw new Error("sent something the node does not read");
       sent.push({ call: f.call, args: f.args });
       return { kind: "identity", answers: [{ id: f.n, answer: script(f.call, f.args) }] };
     },

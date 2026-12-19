@@ -82,7 +82,14 @@ export async function start(ctx) {
   const t0 = performance.now();
   const secs = () => `${((performance.now() - t0) / 1000).toFixed(1)} s`;
   ctx.log("identity", { what: `asking the node whether it holds this build (${core.identity_key().slice(0, 16)}…)` });
-  const held = await ctx.optional("identity: does the node hold this build", laneAsk("this", core.frames_who(), s => s.kind === "identity" || s.kind === "delegate-missing", "asking whether the node holds this identity build", 10000), () => null);
+  // THE QUESTION AS FRAMES (`frames_who` is `[id, frames]`, as every identity ask): sent whole it was an id and an array
+  // — nothing the node reads — and every load waited its 10 s, then registered (12-18/12-19, v466: "asking whether the
+  // node holds this identity build" never answered 7 of 7; the owner's node logged only the Register after it). Its
+  // answer is THIS ask's (any answer of this build — a session or "none" — says the node holds it), or the node's
+  // "no such delegate" naming this build.
+  const [whoId, whoFrames] = core.frames_who();
+  const thisKey = core.identity_key();
+  const held = await ctx.optional("identity: does the node hold this build", laneAsk("this", whoFrames, s => (s.kind === "identity" && s.answers.some(a => a.id === whoId)) || (s.kind === "delegate-missing" && String(s.delegate) === thisKey), "asking whether the node holds this identity build", 10000), () => null);
   ctx.log("identity", { what: held ? `the node answered "${held.kind}" after ${secs()}` : `no answer in 10 s (${secs()}): registering` });
   if (held?.kind !== "identity") {
     const r0 = performance.now();
