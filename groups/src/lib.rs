@@ -591,7 +591,11 @@ impl Group {
         if !out.is_empty() {
             return Err(format!("placed but not in now: {}", out.join(",")));
         }
-        let (h, k) = self.cgka.current_generation_why().map_err(|e| format!("no current generation: {e}"))?;
+        let (h, k) = match self.cgka.current_generation_why() {
+            Ok(x) => x,
+            // (CONCURRENT HEADS, one ELIGIBLE — `eligible_head`: the one every member names, its secret reached here.)
+            Err(e) => self.eligible_generation().ok_or_else(|| format!("no current generation: {e}"))?,
+        };
         Ok((self.number(&h), k.0.to_bytes()))
     }
     /// THE MEMBERS THIS TREE PLACES THAT THE LIST PUTS OUT NOW ("placed but not in now"): a removal the list says exists
@@ -710,9 +714,26 @@ impl Group {
     }
     /// A KEY CHANGE drawing from `seed` (the node's randomness: upkeep's pool — K5).
     /// NO CURRENT ROOT here (after a pending replay): a removal blanked it, or the heads are concurrent — a key change due.
+    /// …NOT when the heads are concurrent but one is ELIGIBLE (`eligible_head`, 12-20: every member writes with it — no
+    /// key change, so concurrent ones made at once never feed each other).
     pub fn rootless(&mut self) -> bool {
         self.cgka.current_heads();
-        !self.cgka.has_tree_root_secret()
+        !self.cgka.has_tree_root_secret() && !self.eligible_heads()
+    }
+    /// Concurrent heads, one of them ELIGIBLE (`Cgka::eligible_head`) AND ITS SECRET REACHED HERE — and not the control's
+    /// tree (`NO_ELIGIBLE`). An eligible head this member cannot open (its path encrypted to a node this member's own
+    /// concurrent key change replaced — sim kick+join seeds 86, 148, first-salt 43: "2 heads" at rest, nobody resolving)
+    /// is rootless HERE: this node makes a key change on the merged tree, deeper, which every member opens — the deepest
+    /// wins, so the others move to it.
+    fn eligible_heads(&mut self) -> bool {
+        self.eligible_generation().is_some()
+    }
+    fn eligible_generation(&mut self) -> Option<(keyhive_crypto::digest::Digest<Signed<CgkaOperation>>, beekem::pcs_key::PcsKey)> {
+        #[cfg(any(test, feature = "controls"))]
+        if NO_ELIGIBLE.with(|f| f.get()) {
+            return None;
+        }
+        self.cgka.eligible_generation()
     }
     pub fn rotate_seeded(&mut self, seed: [u8; 32]) -> Result<Vec<u8>, String> {
         use rand::SeedableRng;
@@ -749,7 +770,7 @@ impl Group {
     /// THE GENERATION TO WRITE WITH (K4: a generation is the storage's epoch): `(number, secret, operation)` — a key
     /// change made first (its operation to send) when the group has concurrent heads or no root secret here.
     pub fn current<R: rand::CryptoRng + rand::RngCore>(&mut self, rng: &mut R) -> Result<(u64, [u8; 32], Option<Vec<u8>>), String> {
-        if let Some((h, k)) = self.cgka.current_generation() {
+        if let Some((h, k)) = self.cgka.current_generation().or_else(|| self.eligible_generation()) {
             return Ok((self.number(&h), k.0.to_bytes(), None));
         }
         let (op, _) = self.rotate(rng)?;
@@ -758,13 +779,22 @@ impl Group {
     }
     /// The current generation, if there is one with no key change (a single head, its root reached here).
     pub fn current_now(&mut self) -> Option<(u64, [u8; 32])> {
-        let (h, k) = self.cgka.current_generation()?;
+        let (h, k) = self.cgka.current_generation().or_else(|| self.eligible_generation())?;
         Some((self.number(&h), k.0.to_bytes()))
     }
     /// The current generation's NUMBER by the graph alone (one head, one nearest update), whether or not its root
     /// decrypts for this member here — an observer's (the sim's checks: whether each NODE holds it is judged on the node).
     pub fn current_number(&mut self) -> Result<u64, String> {
-        let h = self.cgka.current_update()?;
+        let h = match self.cgka.current_update() {
+            Ok(h) => h,
+            Err(e) => {
+                #[cfg(any(test, feature = "controls"))]
+                if NO_ELIGIBLE.with(|f| f.get()) {
+                    return Err(e);
+                }
+                self.cgka.eligible_head().ok_or(e)?
+            }
+        };
         Ok(self.number(&h))
     }
     /// EVERY GENERATION this member reaches (reading: history included): `(number, secret)`.
@@ -926,6 +956,12 @@ impl Group {
 /// one says the space is on BeeKEM.
 pub const FIRST_GENERATION: u64 = 1 << 24;
 
+#[cfg(any(test, feature = "controls"))]
+thread_local! {
+    /// THE NEGATIVE CONTROL (before 12-20): concurrent heads are rootless whatever they are — a key change due, made by
+    /// the heads' rule's one node.
+    pub static NO_ELIGIBLE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// A generation's NUMBER (the storage's epoch, whose NEWEST — the highest — is written with): its update's DEPTH in the
 /// operations (a later generation is always deeper), and 3 bytes of its hash below it (concurrent ones at one depth).
 fn generation_number(depth: u64, h: &keyhive_crypto::digest::Digest<Signed<CgkaOperation>>) -> u64 {

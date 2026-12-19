@@ -542,7 +542,15 @@ fn costs(n: usize) -> (BTreeMap<String, usize>, Vec<(&'static str, BTreeMap<Stri
     })));
     // A KEY CHANGE on one space's tree (its owner's other device): the tree moves, clean — that space's files re-key.
     out.push(("clean tree", g.event(|g| {
+        // (On the tree as it stands — the node's own key change merged: one made on the creator's root alone is concurrent
+        // with it, and of two eligible heads the written generation is the deepest — 12-20 `Cgka::eligible_head` — so
+        // a shallower one moves nothing.)
+        let (member, bee) = (g.accts[5].member, g.accts[5].p.bee());
+        let saved = g.h.m.get_secret(&[&b"identity_keys/tree/"[..], &member[..], &g.accts[5].spaces[0].id[..]].concat());
         let sp = &mut g.accts[5].spaces[0];
+        if let Some(t) = saved.and_then(|b| groups::Group::load(&b, bee).ok()) {
+            sp.tree = t;
+        }
         let op = sp.tree.rotate_seeded([0x99; 32]).unwrap();
         sp.keyops.put(&hex(&sha2_of(&op)), &hex(&op));
         g.net.seed_tail(&g.accts[5].spaces[0].keyops.o);

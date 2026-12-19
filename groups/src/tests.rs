@@ -1581,3 +1581,59 @@ fn the_writing_mark_moves_only_from_a_tree_that_judges() {
     ga.rotate(&mut rng).unwrap();
     assert!(matches!(ga.mark(&l), Mark::Write(..)), "rooted again: written with");
 }
+
+/// CONCURRENT HEADS CONVERGE WITHOUT WAITING ON ONE NODE (owner 12-20; `Cgka::eligible_head`). A, B, C placed, one head.
+/// (1) A and B change the key AT ONCE on that tree: two heads, both after every membership change — every member names
+/// the SAME generation (the deepest, then highest digest) with no further key change. (2) A adds D while B changes the
+/// key: no head holds every membership change — rootless (a key change due); A, B and C EACH make one at once on the
+/// merged graph: three heads, all eligible — all four name one generation, the tree not rootless: no further key change
+/// (a storm needed each resolution to leave it rootless again). CONTROL (`NO_ELIGIBLE`, the rule before): (1)'s and
+/// (2)'s resolved trees are rootless — a key change due again whenever two are made at once.
+#[test]
+fn concurrent_key_changes_after_every_membership_change_converge_with_no_further_one() {
+    let mut rng = StdRng::seed_from_u64(20);
+    let (a, b, c, d) = (account(1), account(2), account(3), account(4));
+    let mut l = list(&[(&a, "did:a"), (&b, "did:b"), (&c, "did:c"), (&d, "did:d")]);
+    l.act([7; 32], (true, id(&d)));
+    let (mut ga, first) = Group::create(&SPACE, a.clone()).unwrap();
+    let mut base = vec![first];
+    for m in [&b, &c] {
+        base.push(ga.add_member(&id(m), &m.leaf_key(), &act_in(m)).unwrap().unwrap());
+    }
+    base.push(ga.rotate(&mut rng).unwrap().0);
+    let tree = |who: &Account, ops: &[Vec<u8>]| {
+        let mut g = Group::empty(&SPACE, who.clone());
+        merge_all(&mut g, ops, &l);
+        g
+    };
+    let names = |ops: &[Vec<u8>], who: &[&Account]| -> Vec<Option<u64>> { who.iter().map(|w| tree(w, ops).writable(&l).map(|(n, _)| n)).collect() };
+    let keys = |ops: &[Vec<u8>], who: &[&Account]| -> BTreeSet<Option<[u8; 32]>> { who.iter().map(|w| tree(w, ops).writable(&l).map(|(_, k)| k)).collect() };
+    // (1)
+    let mut one = base.clone();
+    one.push(tree(&a, &base).rotate(&mut rng).unwrap().0);
+    one.push(tree(&b, &base).rotate(&mut rng).unwrap().0);
+    let named = names(&one, &[&a, &b, &c]);
+    eprintln!("(1) two key changes at once: generation named by A, B, C {named:?}; rootless {}", tree(&c, &one).rootless());
+    assert!(named[0].is_some() && named.iter().all(|n| *n == named[0]), "(1) every member names one generation: {named:?}");
+    assert_eq!(keys(&one, &[&a, &b, &c]).len(), 1, "(1) one secret");
+    assert!(!tree(&c, &one).rootless(), "(1) no further key change due");
+    // (2)
+    let mut two = base.clone();
+    two.push(tree(&a, &base).add_member(&id(&d), &d.leaf_key(), &[7; 32]).unwrap().unwrap());
+    two.push(tree(&b, &base).rotate(&mut rng).unwrap().0);
+    assert!(tree(&c, &two).rootless(), "(2) an add concurrent with every head: a key change due");
+    let resolved: Vec<Vec<u8>> = [&a, &b, &c].iter().map(|w| tree(w, &two).rotate(&mut rng).unwrap().0).collect();
+    two.extend(resolved);
+    let named = names(&two, &[&a, &b, &c, &d]);
+    eprintln!("(2) three key changes at once after the add: generation named by A, B, C, D {named:?}; rootless {}", tree(&d, &two).rootless());
+    assert!(named[0].is_some() && named.iter().all(|n| *n == named[0]), "(2) every member, D too, names one generation: {named:?}");
+    assert_eq!(keys(&two, &[&a, &b, &c, &d]).len(), 1, "(2) one secret");
+    assert!(!tree(&a, &two).rootless(), "(2) no further key change due");
+    // CONTROL
+    NO_ELIGIBLE.with(|f| f.set(true));
+    let (r1, r2) = (tree(&c, &one).rootless(), tree(&a, &two).rootless());
+    let n2 = names(&two, &[&a, &d]);
+    NO_ELIGIBLE.with(|f| f.set(false));
+    eprintln!("CONTROL (no eligible head): (1) rootless {r1}, (2) rootless {r2}, named {n2:?}");
+    assert!(r1 && r2 && n2.iter().all(Option::is_none), "control: concurrent heads are rootless, nothing written with");
+}

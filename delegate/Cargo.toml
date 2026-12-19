@@ -67,3 +67,5 @@ tail = { workspace = true }
 craftec-tail-contract = { path = "../sdk/freenet-contracts/tail", default-features = false }
 # The witness round test's world: stakers, their claims, a beacon (`testlot`).
 craftworks-rules = { path = "../rules", features = ["testlot"] }
+# The groups' negative controls (`NO_ELIGIBLE`), in the tests only.
+craftworks-groups = { path = "../groups", features = ["controls"] }

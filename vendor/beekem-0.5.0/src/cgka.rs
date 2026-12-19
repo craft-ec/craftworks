@@ -324,6 +324,47 @@ impl Cgka {
         on.iter().copied().filter(by).min_by_key(|h| (depth(h), *h)).or_else(|| on.iter().copied().min_by_key(|h| (depth(h), *h)))
     }
 
+    /// THE ELIGIBLE HEAD (craftworks 12-20, FOUNDATION "CONCURRENT HEADS CONVERGE WITHOUT WAITING ON ONE NODE"): with
+    /// concurrent heads, the update head whose ancestry holds EVERY add and remove of the graph — its path encrypted on
+    /// a tree that already placed every added member and blanked every removed one — the deepest (then the highest
+    /// digest). Every member reading the same graph names the same one, so concurrent key changes made after the last
+    /// membership change converge on it with no further key change; none such (a membership change concurrent with every
+    /// head): `None` — a key change is due, and every key change made after merging is eligible. By the graph alone.
+    pub fn eligible_head(&mut self) -> Option<Digest<Signed<CgkaOperation>>> {
+        let _ = self.replay_if_pending();
+        let g = &self.ops_graph;
+        if g.cgka_op_heads.len() < 2 {
+            return None;
+        }
+        let membership: BTreeSet<Digest<Signed<CgkaOperation>>> = g.cgka_ops.keys().copied().filter(|h| matches!(g.cgka_ops.get(h).map(|o| &o.payload), Some(CgkaOperation::Add { .. } | CgkaOperation::Remove { .. }))).collect();
+        let ancestors = |from: &Digest<Signed<CgkaOperation>>| {
+            let mut seen = BTreeSet::new();
+            let mut frontier = Vec::from_iter([*from]);
+            while let Some(c) = frontier.pop() {
+                if !seen.insert(c) {
+                    continue;
+                }
+                if let Some(o) = g.cgka_ops.get(&c) {
+                    frontier.extend(o.payload.predecessors());
+                }
+            }
+            seen
+        };
+        g.cgka_op_heads
+            .iter()
+            .copied()
+            .filter(|h| matches!(g.cgka_ops.get(h).map(|o| &o.payload), Some(CgkaOperation::Update { .. })))
+            .filter(|h| membership.is_subset(&ancestors(h)))
+            .max_by_key(|h| (g.depth_of(h).unwrap_or(0), *h))
+    }
+
+    /// The ELIGIBLE HEAD's generation (`eligible_head`), its root secret reached here.
+    pub fn eligible_generation(&mut self) -> Option<(Digest<Signed<CgkaOperation>>, PcsKey)> {
+        let h = self.eligible_head()?;
+        let key = self.root_secrets.get(&h).or_else(|| self.root_secret_from_update_path(&h)).or_else(|| self.root_secret_from_chain(&h))?;
+        Some((h, key))
+    }
+
     /// HOW MANY REMOVALS the graph holds (craftworks G2c 4a — the account's own files' salt rotates once per removal).
     pub fn removals(&self) -> usize {
         self.ops_graph.cgka_ops.values().filter(|o| matches!(o.payload, CgkaOperation::Remove { .. })).count()

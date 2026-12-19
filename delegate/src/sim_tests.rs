@@ -1254,6 +1254,9 @@ fn observed_generation(g: &mut groups::Group, check: &impl groups::Check) -> Opt
     match g.writable_why(check) {
         Ok((n, _)) => Some(n),
         Err(why) if why.starts_with("no current generation: the root does not decrypt here") && std::env::var("SIM_OBSERVER_DECRYPTS").is_err() => g.current_number().ok(),
+        // (Concurrent heads, one ELIGIBLE — 12-20: the observer, a tree merged fresh from the operations, may not open
+        // it, as above; its number stands, and every listed node is checked to HOLD it below. None eligible: rootless.)
+        Err(why) if why.ends_with(" heads") && std::env::var("SIM_OBSERVER_DECRYPTS").is_err() => g.current_number().ok(),
         Err(_) => None,
     }
 }
@@ -2707,6 +2710,10 @@ fn set_control(c: Control) {
     crate::decide::NO_ENTER.with(|f| f.set(c == Control::NoEnter));
     crate::history_round::NO_ASK.with(|f| f.set(c == Control::NoAsk));
     crate::decide::NO_HEADS_FALLBACK.with(|f| f.set(c == Control::NoHeadsFallback));
+    // (The fallback is the RANK's; 12-20 there is no rank and an eligible head needs none: the control is the rule
+    // before whole — concurrent heads rootless, the lowest node's alone.)
+    crate::decide::RANKED_HEADS.with(|f| f.set(c == Control::NoHeadsFallback));
+    groups::NO_ELIGIBLE.with(|f| f.set(c == Control::NoHeadsFallback));
     crate::write::NO_PUBLIC_FLUSH.with(|f| f.set(c == Control::NoPublicFlush));
     crate::upkeep::keys_round::NO_DEPARTED.with(|f| f.set(c == Control::NoDeparted));
     crate::decide::NO_MARK.with(|f| f.set(c == Control::NoNodeMark));
@@ -3241,6 +3248,80 @@ fn heads_resolved_with(concurrent: bool, down: Option<usize>, writer: Option<usi
     (by_nodes, wrote_first, holds_its_keys(&w, &people))
 }
 
+/// ROOTLESS HEADS ARE RESOLVED BY EVERY PLACED NODE AT ONCE, AND CONVERGE (owner 12-20, no single-node dependence —
+/// `decide::resolves_heads`, `Cgka::eligible_head`): A and B placed; C and D listed; A's PAGE adds C and B's PAGE adds D
+/// at once, each with its key change — two heads, neither after both adds: rootless. Then every node runs AT ONCE (one
+/// pass: each up node's notifications and wake-up on the same network, then all their writes delivered) until every
+/// listed member holds one generation. `(passes, key changes the
+/// nodes made, I-b at rest)`. CONTROL (`RANKED_HEADS`, the rank's wait restored): more passes — the lowest node's alone
+/// at once, the next after `HEADS_WAIT` of its wake-ups when the lowest is down.
+fn rootless_heads_resolved(ranked: bool, down: Option<usize>) -> (usize, usize, Option<String>) {
+    let people = People::new();
+    let before_acts = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
+    let mut w = world(&people, &before_acts, &[1]);
+    let mut count = Count::default();
+    settle(&mut w, &people, &mut count, &[]);
+    assert_eq!(holds_its_keys(&w, &people), None, "before: B placed, one head");
+    for (i, at) in [(2usize, 11), (3, 12)] {
+        w.acts.push((format!("a{}", w.acts.len()), json!({ "act": "added", "did": people.did(i), "at": at })));
+    }
+    write_acts(&mut w);
+    let act = |k: &str| -> [u8; 32] { sha2::Sha256::digest(k.as_bytes()).into() };
+    let before: BTreeSet<[u8; 32]> = all_ops(&w, &w.net.st).iter().map(|(_, o)| hash_of(o)).collect();
+    let ops: Vec<Vec<u8>> = all_ops(&w, &w.net.st).into_iter().map(|(_, o)| o).collect();
+    let check = truth(&w, &people);
+    for (page, newcomer, key, seed) in [(0usize, 2usize, "a1", [0xA5; 32]), (1, 3, "a2", [0xB5; 32])] {
+        let mut g = groups::Group::empty(&SPACE, people.0[page].bee());
+        g.merge_all(&ops, &check);
+        let add = g.add_member_raw(&people.member(newcomer), &people.0[newcomer].bee().leaf_key().to_bytes(), &act(key)).unwrap().expect("the add");
+        let rot = g.rotate_seeded(seed).unwrap();
+        assert!(page_write(&mut w, page, &[add, rot]));
+    }
+    {
+        let mut g = groups::Group::empty(&SPACE, people.0[0].bee());
+        g.merge_all(&all_ops(&w, &w.net.st).into_iter().map(|(_, o)| o).collect::<Vec<_>>(), &truth(&w, &people));
+        assert!(g.rootless(), "the two pages' adds, each with its key change: rootless");
+    }
+    w.down = down.into_iter().collect();
+    crate::decide::RANKED_HEADS.with(|f| f.set(ranked));
+    let mut rng = Rng::new(7);
+    let mut passes = 0;
+    while passes < 40 && holds_its_keys(&w, &people).is_some() {
+        passes += 1;
+        // (AT ONCE: every up node runs on the same network before any of its writes lands — then all are delivered.)
+        let up: Vec<usize> = (0..w.nodes.len()).filter(|i| !w.down.contains(i)).collect();
+        for &n in &up {
+            notify(&mut w, n);
+            wake(&mut w, n);
+        }
+        let mut guard = 0;
+        while let Some(n) = up.iter().copied().find(|&i| !w.nodes[i].outbox.is_empty()) {
+            let io = w.nodes[n].outbox.remove(0);
+            deliver(&mut w, n, io, false, &mut rng);
+            guard += 1;
+            assert!(guard < 20_000, "a pass ends");
+        }
+    }
+    settle(&mut w, &people, &mut count, &[]);
+    crate::decide::RANKED_HEADS.with(|f| f.set(false));
+    let by_nodes = all_ops(&w, &w.net.st).iter().filter(|(_, o)| !before.contains(&hash_of(o)) && !w.page_ops.contains(&hash_of(o)) && groups::op_info(o).is_some_and(|x| x.1 == "update")).count();
+    (passes, by_nodes, holds_its_keys(&w, &people))
+}
+#[test]
+fn rootless_heads_are_resolved_by_every_placed_node_at_once_and_converge() {
+    let people = People::new();
+    let (low, _) = lower_of_a_b(&people);
+    let (passes, made, rest) = rootless_heads_resolved(false, None);
+    let (passes_down, made_down, rest_down) = rootless_heads_resolved(false, Some(low));
+    eprintln!("AT ONCE: one generation after {passes} pass(es), {made} node key change(s); the lowest down: {passes_down} pass(es), {made_down}");
+    let (c_passes, c_made, c_rest) = rootless_heads_resolved(true, Some(low));
+    eprintln!("NEGATIVE CONTROL RANKED_HEADS, the lowest down: one generation after {c_passes} pass(es), {c_made} node key change(s)");
+    assert_eq!((rest, rest_down, c_rest), (None, None, None), "every listed member holds one generation at rest");
+    assert!(passes <= 2 && passes_down <= 2, "resolved in the pass the heads are read: {passes}, {passes_down}");
+    assert!(made >= 2 && made <= 4 && made_down <= 3, "two or more nodes resolved at once, at most one key change each — no storm: {made}, {made_down}");
+    assert!(c_passes > passes_down, "control: the rank's wait shows ({c_passes} vs {passes_down})");
+}
+
 /// SELF-ENTER SEEDS 5, 24 (I-b: "no clean single head at rest"): two key changes made at once (two pages) left two
 /// heads; EVERY placed member's node resolved them on its own whole picture — at once, so two key changes on the same
 /// heads made two heads again, 50 in a row, until a feed's flush stopped the storm at two heads. A key change alone is
@@ -3249,7 +3330,15 @@ fn heads_resolved_with(concurrent: bool, down: Option<usize>, writer: Option<usi
 #[test]
 fn concurrent_heads_are_resolved_by_one_node_once() {
     assert_eq!(heads_resolved(false), (0, None), "control: one key change, one head — the nodes make none");
-    assert_eq!(heads_resolved(true), (1, None), "two heads: one node's key change resolves them, one head at rest");
+    // (12-20: two key changes after every membership change — one ELIGIBLE head, written with by every member: no node
+    // key change at all. Before (`NO_ELIGIBLE` + `RANKED_HEADS`): the lowest node's one.)
+    assert_eq!(heads_resolved(true), (0, None), "two heads, one eligible: no node key change, one generation at rest");
+    groups::NO_ELIGIBLE.with(|f| f.set(true));
+    crate::decide::RANKED_HEADS.with(|f| f.set(true));
+    let before = heads_resolved(true);
+    crate::decide::RANKED_HEADS.with(|f| f.set(false));
+    groups::NO_ELIGIBLE.with(|f| f.set(false));
+    assert_eq!(before, (1, None), "control (before): one node's key change resolves them");
 }
 
 /// The owner's node reconciles (B listed, not placed) and its write LANDS while its answer is held back; its next round
@@ -3336,6 +3425,12 @@ fn lower_of_a_b(people: &People) -> (usize, usize) {
 fn concurrent_heads_never_wait_on_an_absent_lowest_node() {
     let people = People::new();
     let (low, high) = lower_of_a_b(&people);
+    // (12-20: the heads ELIGIBLE — nobody need resolve, the lowest down or not; `rootless_heads_are_resolved_…` for
+    // heads that are not. The rule before is the control: `NO_ELIGIBLE` + `RANKED_HEADS`.)
+    let (n, _, rest) = heads_resolved_with(true, Some(low), None);
+    assert_eq!((n, rest), (0, None), "the lowest asleep: one eligible head, one generation, no key change");
+    groups::NO_ELIGIBLE.with(|f| f.set(true));
+    crate::decide::RANKED_HEADS.with(|f| f.set(true));
     let (n, _, rest) = heads_resolved_with(true, None, None);
     assert_eq!((n, rest), (1, None), "control: the lowest up — one key change, one head");
     crate::decide::NO_HEADS_FALLBACK.with(|f| f.set(true));
@@ -3344,6 +3439,8 @@ fn concurrent_heads_never_wait_on_an_absent_lowest_node() {
     assert_eq!(n, 0, "the lowest only, asleep: nobody resolves");
     assert!(rest.is_some_and(|v| v.contains("no clean single head")), "before: two heads at rest");
     let (n, _, rest) = heads_resolved_with(true, Some(low), None);
+    crate::decide::RANKED_HEADS.with(|f| f.set(false));
+    groups::NO_ELIGIBLE.with(|f| f.set(false));
     assert_eq!((n, rest), (1, None), "the next placed member's node resolves them: one key change, one head");
     let _ = high;
 }
@@ -3355,6 +3452,12 @@ fn concurrent_heads_never_wait_on_an_absent_lowest_node() {
 fn a_page_about_to_write_has_its_node_resolve_concurrent_heads_at_once() {
     let people = People::new();
     let (_, high) = lower_of_a_b(&people);
+    // (12-20: one ELIGIBLE head — the writer writes with it, no key change; the rule before, `NO_ELIGIBLE` +
+    // `RANKED_HEADS`, is what follows.)
+    let (n, first, rest) = heads_resolved_with(true, None, Some(high));
+    assert_eq!((n, first, rest), (0, 0, None), "the writer's node writes with the eligible head: no key change");
+    groups::NO_ELIGIBLE.with(|f| f.set(true));
+    crate::decide::RANKED_HEADS.with(|f| f.set(true));
     let (_, first, rest) = heads_resolved_with(true, None, Some(high));
     assert_eq!(first, 1, "the writer's node: the one key change, in its page's request");
     assert_eq!(rest, None, "one head at rest");
@@ -3364,6 +3467,8 @@ fn a_page_about_to_write_has_its_node_resolve_concurrent_heads_at_once() {
     crate::sim_tests::LOOK_NOT_WRITE.with(|f| f.set(true));
     let (_, first, _) = heads_resolved_with(true, None, Some(high));
     crate::sim_tests::LOOK_NOT_WRITE.with(|f| f.set(false));
+    crate::decide::RANKED_HEADS.with(|f| f.set(false));
+    groups::NO_ELIGIBLE.with(|f| f.set(false));
     assert_eq!(first, 0, "control: asked to look, not to write — the higher node waits its turn");
 }
 thread_local! {
@@ -3567,11 +3672,15 @@ fn the_seeds_of_3d8_come_to_rest_and_fail_with_their_rule_off() {
         let s = all.iter().find(|s| s.name == name).expect("the scenario");
         run_scenario_seeds(&people, s, seed..seed + 1).3
     };
-    let cases: [(&str, u64, fn(bool)); 3] = [
+    // (long-feed 900: kept as a seed that must come to rest — since 12-20's eligible heads (no node key change for two
+    // key changes made after every membership change) its STALE_UNMERGED control is caught on no long-feed seed of
+    // 880..1000 (scanned 12-20); the control stays asserted on join 206.)
+    let cases: [(&str, u64, fn(bool)); 2] = [
         ("join", 206, |on| STALE_UNMERGED.with(|f| f.set(on))),
-        ("long-feed", 900, |on| STALE_UNMERGED.with(|f| f.set(on))),
         ("self-enter", 522, |on| crate::versioned::NAMED_LET_GO.with(|f| f.set(on))),
     ];
+    let v = run("long-feed", 900);
+    assert!(v.is_empty(), "long-feed 900: at rest — {v:?}");
     let v = run("kick+join", 749);
     assert!(v.is_empty(), "kick+join 749: at rest — {v:?}");
     let v = run("kick", 101);

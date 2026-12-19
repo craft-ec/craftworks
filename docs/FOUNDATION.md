@@ -1048,10 +1048,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
      a device holding the account's MLS epochs makes the tree (or is placed), then reseals every table it writes under the
      current generation (`storage.resealOwn`) — each device its own. The MLS epochs it keeps still open what other
      devices have not resealed yet; K8.6 drops them.
-   - ONE DEVICE RESOLVES CONCURRENT HEADS: its members are separate devices, so two making the key change that resolves
-     concurrent heads at once each made one the other then saw as concurrent (fx 10-26: a generation every ~6 s). Only
-     the LOWEST placed device makes it at once; the others write with the newest generation they hold, which every
-     device reads — and never wait on it for good: "CONCURRENT HEADS NEVER WAIT ON ONE NODE" (below, G2c phase 2).
+   - CONCURRENT HEADS CONVERGE WITHOUT WAITING ON ONE NODE (12-20, below): heads after every membership change name
+     one ELIGIBLE generation every device writes with, no key change; heads that do not are resolved by every placed
+     device's node at once, and those key changes are all eligible — they converge. (Before: the LOWEST placed device
+     at once, the others after their rank's wait — fx 10-26's storm, a generation every ~6 s, was each resolution
+     leaving the tree rootless again.)
    - SAVED PER DEVICE, BY ITS NODE (`identity_account_tree/tree/<member>`, G2c phase 2 — the page's `g3/account/<member>`
      row went with its tree in 3d): its members are devices — a tree saved in one shared row handed a second device the
      first's leaf secrets (fx/fy 10-26; a space's tree is one member's).
@@ -1301,19 +1302,20 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    never landed is let go after `WRITE_OUT` wake-ups of reads below it). A READ TAKES ONLY THE ANSWERS IT ASKED: the
    writers bag once its members' devices are read (`Reading::bag_due`) — handed another round's answer of the bag
    first, a round knew no writer, read no feed, and judged the space "not migrated" (sim join seed 48). A KEY CHANGE
-   ALONE — the members the list's, only the tree's root missing (concurrent heads) — is made by the LOWEST PLACED
-   member's node only (`decide::due`, the account tree's rule): every node resolving the same two heads at once made two
-   heads again, 50 key changes in a row (sim self-enter seeds 5, 24). CONCURRENT HEADS NEVER WAIT ON ONE NODE (G2c
-   phase 2, `decide::resolves_heads` — spaces and the account's tree, one rule): the lowest placed member's node makes
-   that key change AT ONCE; the WRITER's node at once too, on its page's `Decide{why: write}` (any device about to write
-   — the deleted page `generationToWrite`'s rule, the node's alone since 3a); and the member of RANK k (0 the lowest, by member id) once its
-   node has seen the heads unresolved for k × `HEADS_WAIT` (3) of its OWN wake-ups — its round marked to run again while
-   it waits, the wait begun again after it resolves (its key change may meet another's: the lowest resolves those at
-   once). Before, the lowest only: a lowest device asleep (a home machine) left the group with two heads and NO
-   generation to write with for as long as it slept (sim `heads-down`, `concurrent_heads_never_wait_on_an_absent_lowest_node`:
-   two heads for good with the fallback off). The stagger is each node's own wake-ups, so two nodes resolving at once
-   needs the lowest absent AND two ranks' waits ending in the same pass — then the lowest's rule resolves the two (the
-   account tree's 10-26 storm needed every device resolving at once). NOTHING A NEWCOMER's PLACEMENT NEEDS WAITS ON ONE
+   ALONE — the members the list's, only the tree's root missing (concurrent heads): CONCURRENT HEADS CONVERGE WITHOUT
+   WAITING ON ONE NODE (owner 12-20, `Cgka::eligible_head`, `decide::resolves_heads` — spaces and the account's tree,
+   one rule). Of concurrent heads, the ELIGIBLE one is the update head whose ancestry holds EVERY add and remove of the
+   graph — its path was encrypted on a tree that already placed every added member and blanked every removed one — the
+   deepest, then the highest digest: every member reading the same graph names the same one and writes with it, NO key
+   change (two pages' key changes at once: `concurrent_heads_are_resolved_by_one_node_once`, 0 node key changes). None
+   eligible (a membership change concurrent with every head — two adds at once, each with its key change) is ROOTLESS:
+   EVERY placed member's node makes the key change AT ONCE, on the graph it merged; each such key change holds every
+   membership change, so all are eligible and the deepest wins — one generation, no further key change
+   (`rootless_heads_are_resolved_by_every_placed_node_at_once_and_converge`: two nodes at once, one generation after 2
+   passes, the lowest down or not; the rank's wait restored, 5). Before: the lowest placed member's node at once, rank k
+   after k × `HEADS_WAIT` (3) of its own wake-ups — because every node resolving the same two heads at once made two
+   heads again, 50 key changes in a row (sim self-enter seeds 5, 24): with no eligible head, each resolution left the
+   tree rootless again; with one, it never does. NOTHING A NEWCOMER's PLACEMENT NEEDS WAITS ON ONE
    NODE, AND NO NODE PAYS FOR ALL (12-10, owner: a distributed system has no holding point — measured: k90 ×5 back to
    back on 9ed1d7e, every member's node re-keying the same file at once, each paying the whole ~7 s; fz skipped 3–6
    wake-ups and the newcomer's history answer came late). EVERY ELIGIBLE NODE ACTS AT ONCE, AND WHAT THEY MAKE

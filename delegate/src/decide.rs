@@ -152,22 +152,49 @@ pub fn due<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], g: &mut Grou
     resolves_heads(h, member, space, true, &g.members(), &me, writer)
 }
 
-/// HOW LONG a placed member's node waits, per rank above the lowest, before it resolves concurrent heads itself (its
-/// own wake-ups — the duty budget skips some, so a rank's wait is never shorter than this many of them).
+/// HOW LONG a placed member's node waited, per rank above the lowest (the control, `RANKED_HEADS`).
+#[cfg(test)]
 pub const HEADS_WAIT: u64 = 3;
 /// When this node first saw a group's heads unresolved (`member ‖ scope` → its wake-up), cleared once it reads one
 /// head again.
 const HEADS_SINCE: &[u8] = b"identity_keys/heads-since/";
-/// WHETHER THIS NODE MAKES THE KEY CHANGE THAT RESOLVES CONCURRENT HEADS (FOUNDATION "CONCURRENT HEADS NEVER WAIT ON
-/// ONE NODE"): the writer's node at once (`writer` — its page is about to write); else the LOWEST placed member's at
-/// once, and the member of rank k (0 the lowest) once its node has seen the heads unresolved for k × `HEADS_WAIT` of
-/// its own wake-ups — an absent lowest node (a home machine asleep) never leaves a group with two heads and no
-/// generation to write with. A rank above 0 that resolves begins its wait again (its key change may meet another's:
-/// the lowest resolves those at once, the others wait again). (Before: the lowest only — G2c phase 1, sim self-enter
-/// seeds 5 and 24; its stated risk, an absent lowest node, is this.)
+/// WHETHER THIS NODE MAKES THE KEY CHANGE THAT RESOLVES CONCURRENT HEADS (FOUNDATION "CONCURRENT HEADS CONVERGE WITHOUT
+/// WAITING ON ONE NODE"): EVERY placed member's node, at once (owner 12-20). It is asked only of a tree with no ELIGIBLE
+/// head (`Group::rootless` — a membership change concurrent with every head); every key change made after merging is
+/// eligible, so key changes made at once converge on one (`Cgka::eligible_head`, the deepest) with none further — the
+/// 11-28 storm (sim self-enter seeds 5, 24: 50 key changes in a row) was every resolution leaving the tree rootless
+/// again, which an eligible head never does. (Before: the lowest placed member's node at once, rank k after k ×
+/// `HEADS_WAIT` of its wake-ups — `RANKED_HEADS`, the tests' control.)
 /// `space`: `scope` is a space (its round marked to run again while it waits), else the account's tree (its round).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn resolves_heads<H: Host>(h: &mut H, member: &[u8; 32], scope: &[u8; 32], space: bool, placed: &[[u8; 32]], me: &[u8; 32], writer: bool) -> bool {
+    // (EVERY PLACED MEMBER's NODE AT ONCE — owner 12-20, no single-node dependence: a tree this is asked of has no
+    // ELIGIBLE head (`Group::rootless`: a membership change concurrent with every head), and every key change made after
+    // merging is eligible — so key changes made at once converge on the deepest (`Cgka::eligible_head`), never feeding
+    // each other (the 11-28 storm needed every resolution to leave the tree rootless again). The rank's wait below is
+    // the tests' control, `RANKED_HEADS`.)
+    #[cfg(not(test))]
+    {
+        let _ = (space, placed, me, writer);
+        heads_resolved(h, member, scope);
+        true
+    }
+    #[cfg(test)]
+    if !RANKED_HEADS.with(|f| f.get()) {
+        heads_resolved(h, member, scope);
+        return true;
+    }
+    #[cfg(test)]
+    ranked_heads(h, member, scope, space, placed, me, writer)
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (G2c phase 2 to 12-20): the lowest placed member's node at once, the k-th's after k ×
+    /// `HEADS_WAIT` of its wake-ups.
+    pub(crate) static RANKED_HEADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+fn ranked_heads<H: Host>(h: &mut H, member: &[u8; 32], scope: &[u8; 32], space: bool, placed: &[[u8; 32]], me: &[u8; 32], writer: bool) -> bool {
     if writer {
         heads_resolved(h, member, scope);
         return true;

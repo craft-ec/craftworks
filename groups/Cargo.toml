@@ -25,6 +25,9 @@ x25519-dalek = { version = "2", default-features = false, features = ["static_se
 # The PAGE's package (as MLS's: its own, never in the core): the browser's randomness. The identity delegate uses this
 # crate without it (its own randomness hook).
 page = ["dep:getrandom", "dep:wasm-bindgen", "dep:js-sys"]
+# The TESTS' negative controls (a dependent's tests turn them on — `craftworks-delegate`'s dev-dependency): never in a
+# build that ships.
+controls = []
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.2", features = ["js"], optional = true }
