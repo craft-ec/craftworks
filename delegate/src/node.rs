@@ -175,7 +175,11 @@ fn got_in<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>, charged: boo
     // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
     // rounds driven once no ask is out — every answer taken together, from the door's copies.
     if crate::door::got(c, &id, state.as_deref()) {
-        if crate::door::outstanding(c) {
+        // (…but A DECISION's ANSWER — a read the follower's round waits on, an asker's listing — continues its round in
+        // the run it arrives, within the duty budget, whatever else is still out: live k68 r1 on f43dc69, 12-19, fx —
+        // the read the space's round waited on came between w51 and w52 and was driven only by w52's wake-up, another
+        // ask being out; C's reads then went one a wake-up.)
+        if crate::door::outstanding(c) && !drives_now(c, &id) {
             // (Nothing driven yet — but the operations the run's limit queued take this run's: `door::metered`.)
             return Some((0, Vec::new(), end(c, Vec::new())));
         }
@@ -210,6 +214,17 @@ fn got_in<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>, charged: boo
     let io = answered(c, id, state);
     let out = pump(c, io.clone());
     Some((0, io, end(c, out)))
+}
+
+/// Whether an answer to `id`, other asks still out, drives the rounds now (`got_in`): a DECISION's — the follower's round
+/// waits on it (`upkeep::waits_on`), or it is an asker's listing (`versioned::decides`) — while the duty budget keeps
+/// its floor (a page's chain is free).
+fn drives_now<H: Host>(c: &H, id: &[u8; 32]) -> bool {
+    #[cfg(test)]
+    if NO_DRIVE_NOW.with(|f| f.get()) {
+        return false;
+    }
+    (crate::upkeep::waits_on(c, id) || crate::versioned::decides(c, id)) && (crate::duty::free() || crate::duty::balance(c) >= crate::duty::FLOOR_KEEP_US)
 }
 
 /// THE PAGE SAID what it read for the door (`Request::FirstReads`, `door::page_open`): each answered through the
@@ -316,6 +331,13 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
     let out = crate::door::metered(c, out);
     crate::duty::sent(c, &out);
     (out, decided)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (f43dc69's rule): an answer is driven only once no ask is out — a round's read waits behind
+    /// any other.
+    pub(crate) static NO_DRIVE_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// What a page's request CARRIES of a wake-up's background (`page_asked_deciding`): a re-key's held reads, let out as

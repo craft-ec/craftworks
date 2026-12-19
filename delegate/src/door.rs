@@ -1074,7 +1074,11 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         // page's waiting reads and its held copies' subscriptions — down to the floor, "balance 3062 ms after these,
         // floor 3100 ms"; C's join came after, and the space round that places C was held at every wake-up w4320–w4323
         // ("door: 1 read(s) held for the duty budget … 3019 ms"), one read a wake-up — C never placed in the window.)
-        let low_read = worth == Worth::Low as u8 || LOW.with(|l| l.borrow().contains(&id));
+        // (…a LOW FEED's read its round WAITS ON is a decision read here: a feed's worth is what following it is worth,
+        // never whether the decision that reads it may wait — live k68 r1 on f43dc69, 12-19, fx w52–w53: the round
+        // naming C read C's feeds, one "held for the duty budget" at 4284 ms and 4671 ms, under the reserve, and C was
+        // never placed.)
+        let low_read = (worth == Worth::Low as u8 && !round_decides(h, &id)) || LOW.with(|l| l.borrow().contains(&id));
         let keep = if low_read && low_band() { crate::duty::RESERVE_US } else { crate::duty::FLOOR_KEEP_US };
         let mut over_duty = paced && !ADMITTED.with(|a| a.borrow_mut().remove(&id)) && bal - us < keep;
         // (…but ONE READ A WAKE-UP goes while the bucket stays above zero — freenet starts a wake-up at any positive
@@ -1239,6 +1243,19 @@ thread_local! {
 thread_local! {
     /// THE NEGATIVE CONTROL (092b55c's door): a low read paced to the floor as a decision read is.
     pub(crate) static NO_LOW_BAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (52a6536's band): a read of a LOW feed held to the reserve though its round waits on it.
+    pub(crate) static NO_ROUND_DECIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// A read the follower's round waits on (`upkeep::waits_on`): paced as a decision read, whatever its feed's worth.
+fn round_decides<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    #[cfg(test)]
+    if NO_ROUND_DECIDES.with(|f| f.get()) {
+        return false;
+    }
+    crate::upkeep::waits_on(h, id)
 }
 fn low_band() -> bool {
     #[cfg(test)]

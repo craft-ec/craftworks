@@ -807,6 +807,11 @@ pub fn pass_now<H: Host>(h: &mut H) -> Vec<Io> {
     new_pass(h)
 }
 
+/// Whether the follower's round waits on an answer of `id` now (its read: `Reading::wants`).
+pub(crate) fn waits_on<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    round(h).is_some_and(|r| matches!(r.step, Step::Acts | Step::ListFiles | Step::TableRead { .. }) && r.reading.wants(id))
+}
+
 /// A PAGE ASKED (`Request::FollowNow`): a round begun now when none is running (a running one sees the change itself).
 pub fn now<H: Host>(h: &mut H, member: [u8; 32], now_ms: u64) -> Vec<Io> {
     let _ = now_ms;
