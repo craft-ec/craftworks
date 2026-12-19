@@ -62,8 +62,9 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
         // session enlisted at its login, the round read once unfollowed (no handover yet, 17 members more recent), the
         // handover came 45 s later, and the removal's new key was never adopted with the page closed.)
         // (…and one whose round STALLED — a read never answered: `reads::stalled`, begun again as a change begins one.)
+        // (…and one whose key log names a NEW CHANNEL not there yet — `new_channel_wait`: asked again on the door's backoff.)
         // (…and one whose rotation's MOVE is under way — `move_shared`: what is not taken sent again, the new key kept once all is.)
-        if served(h, &member) && !changed(h, &member) && !move_due(h, &member) && !reads::stalled(h, &round_of(&member)) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
+        if served(h, &member) && !changed(h, &member) && !move_due(h, &member) && !new_channel_due(h, &member) && !reads::stalled(h, &round_of(&member)) && !(crate::door::follows(h, &member) && !served_followed(h, &member)) {
             continue;
         }
         // (Why a member's round does not start, SAID each wake-up.) NOT KEPT OUT OF A PAGE's WAY (as a space's follower is
@@ -143,6 +144,37 @@ fn no_merge_case() -> bool {
 thread_local! {
     /// THE NEGATIVE CONTROL (`account_tests`): every round from an empty tree, as before.
     pub(crate) static NO_SAVED_TREE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// THE KEY LOG NAMES A NEW CHANNEL NOT THERE YET (K8.7: a removal elsewhere — the key log rotated first, the remover
+/// writes the new channel after): the round asked it and ends, and NOTHING ELSE begins it again — the key log does not
+/// move when the channel is made, and a contract answered not there is never asked again by the door (live k87-three
+/// on e6a5934, 12-19, fz: w35 "its new channel is not there yet", 677bbbf9 NOT FOUND; w36–w39 four wake-ups ran with
+/// no round; w40, the probe's page asking, "its new seed kept" — the probe's 5 min out). So the round is begun again
+/// on the door's backoff (1, 2, 4, then every 8 wake-ups) until the channel is there: `(wake-up due, misses)`.
+const NEW_CHANNEL: &[u8] = b"identity_account_tree/new-channel/";
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (e6a5934): a new channel not there begins nothing again.
+    pub(crate) static NO_NEW_CHANNEL_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn new_channel_wait<H: Host>(h: &mut H, member: &[u8; 32], absent: bool) {
+    let key = [NEW_CHANNEL, &member[..]].concat();
+    let was: Option<(u64, u32)> = h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
+    #[cfg(test)]
+    let absent = absent && !NO_NEW_CHANNEL_WAIT.with(|f| f.get());
+    if !absent {
+        if was.is_some() {
+            h.set_secret(&key, &[]);
+        }
+        return;
+    }
+    let misses = was.map_or(1, |(_, m)| m.saturating_add(1));
+    let due = identity::upkeep_wakeups(h) + crate::door::again_after(misses);
+    h.set_secret(&key, &bincode::serialize(&(due, misses)).expect("a wait encodes"));
+}
+fn new_channel_due<H: Host>(h: &H, member: &[u8; 32]) -> bool {
+    h.get_secret(&[NEW_CHANNEL, &member[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize::<(u64, u32)>(&b).ok()).is_some_and(|(due, _)| identity::upkeep_wakeups(h) >= due)
 }
 
 /// This member's account round begun again at the next wake-up (as a change of what it reads begins it).
@@ -474,6 +506,7 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
         o2.set_table_key(identity::table_key(&identity::upkeep_names(h, &member).unwrap_or(data_seed), &name, 0));
         let id2 = o2.id_bytes();
         let Some(st2) = got(r, &id2) else { return Ok((Vec::new(), vec![id2], None)) };
+        new_channel_wait(h, &member, st2.is_none());
         let said = match st2 {
             None => format!("the account's data key moved (key log {since}): its new channel is not there yet"),
             Some(st2) => {

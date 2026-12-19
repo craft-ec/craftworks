@@ -503,6 +503,45 @@ fn the_node_adopts_a_rotated_data_key_from_the_channel() {
     assert_eq!(identity::upkeep_account(&w.h, &w.member).map(|(_, d)| d), Some(new), "the new seed kept");
 }
 
+/// A NEW CHANNEL NOT THERE YET IS ASKED AGAIN (live k87-three on e6a5934, 12-19, fz w35–w40: the key log named the
+/// new data key, its channel NOT FOUND at w35, and no wake-up began the round again until the probe's page asked at
+/// w40): the key log rotated elsewhere, the new channel not made; the round says "not there yet"; the next wake-ups
+/// begin it again on the door's backoff (1, 2, 4 …) — each asking the channel — and once it is there, the seed kept.
+/// CONTROL (`NO_NEW_CHANNEL_WAIT`, e6a5934): no wake-up begins it.
+#[test]
+fn a_new_channel_not_there_yet_is_asked_again_on_the_backoff() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        run(&mut w);
+        let lid = id(IDLOG, &w.did);
+        let log = craftworks_idlog_contract::read(&w.did, &w.net.st[&lid]).unwrap();
+        let rotated = craftworks_account::rotate_data(&log, &[0x77; 16], &[0x6E; 32]).unwrap();
+        w.net.st.insert(lid, rotated.encode());
+        let step = |w: &mut World| if off { with_switch(&account_round::NO_NEW_CHANNEL_WAIT, || run(w)) } else { run(w) };
+        step(&mut w);
+        // (The round dropped as it ends; each wake-up after: whether it begins the round, which asks the new channel.)
+        let mut begun = Vec::new();
+        for n in 1..=8u64 {
+            w.h.set_secret(identity::UPKEEP_WAKEUPS, &(identity::upkeep_wakeups(&w.h) + 1).to_le_bytes());
+            let io = account_round::woke(&mut w.h);
+            if !io.is_empty() {
+                begun.push(n);
+                w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
+                let _ = step(&mut w);
+                w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
+            }
+        }
+        begun
+    };
+    let begun = go(false);
+    eprintln!("NEW CHANNEL NOT THERE: the round begun again at wake-ups {begun:?}");
+    let control = go(true);
+    eprintln!("NEGATIVE CONTROL (e6a5934): begun again at wake-ups {control:?}");
+    assert!(control.is_empty(), "control: nothing begins the round again ({control:?})");
+    assert_eq!(begun.first(), Some(&1), "asked again at the next wake-up: {begun:?}");
+    assert!(begun.len() >= 3 && begun.len() < 8, "on the backoff, not every wake-up: {begun:?}");
+}
+
 /// CHANGE-DRIVEN (10-31, fz: a round for every member on every wake-up cost the build ~1.7 s a minute of a 0.6 s
 /// budget): a wake-up inside the deadline starts no round; a change to a contract the round READ starts it at once;
 /// a change to any other contract does not. CONTROL: the first wake-up (no pass yet) starts it.

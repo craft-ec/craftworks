@@ -364,7 +364,7 @@ pub fn content_addressed<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
     }
 }
 /// The backoff's wait after `misses` answers NOT THERE in a row: 1, 2, 4, then every `AGAIN_MAX` wake-ups.
-fn again_after(misses: u32) -> u64 {
+pub(crate) fn again_after(misses: u32) -> u64 {
     (1u64 << misses.saturating_sub(1).min(3)).min(AGAIN_MAX)
 }
 
