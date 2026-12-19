@@ -277,3 +277,16 @@ test("a mutant carrying a space's list over from the page again fails the build"
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /upkeep\.js:\d+: a space's list carried over by a page/);
 });
+
+test("upkeep.js and roles.js as they were before 4a's acts (e416f06): a public space's acts made public by the page (`publish`) — named", () => {
+  const was = f => execFileSync("git", ["-C", root, "show", `e416f06:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => ["upkeep.js", "roles.js"].forEach(f => writeFileSync(join(d, "packages", f), was(f))));
+  assert.equal(r.code, 1, r.out);
+  for (const f of ["upkeep", "roles"]) assert.match(r.out, new RegExp(`${f}\\.js:\\d+: a public space's acts made public by a page`));
+});
+
+test("a mutant publishing a space's acts from the page again fails the build", () => {
+  const r = run(d => edit(d, "upkeep.js", s => s.replace("        const r = await roles.of(sp);\n", "        const r = await roles.of(sp);\n        await r.publish();\n")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /upkeep\.js:\d+: a public space's acts made public by a page/);
+});

@@ -11,6 +11,7 @@ pub mod write;
 pub mod upkeep;
 // G2c: THE PICTURE (the one builder and judge of a group's key inputs) and THE DECISIONS (each taking its proof).
 pub mod picture;
+pub mod acts;
 pub mod decide;
 pub mod reads;
 pub mod witness_round;

@@ -42,8 +42,8 @@
 //   await r.act({ act: "grant", did, role })   // an act, as this person (refused here if it would not count)
 //   await r.grant(did, role)  r.onChange(fn)  r.settled
 //   r.isPublic()             // an app of the space reads in public (`config` read: "public"): its acts are public too
-//   await r.publish()        // (the owner) the acts so far and the roster (a `member` act per member) into the PUBLIC
-//                            // acts (`pub-acts`, in the clear): what a reader outside needs to know whose posts count
+//   (A PUBLIC space's counted acts copied into its public acts — `pub-acts`, what a reader outside needs to know whose
+//   posts count — are its owner's NODE's: `acts::published`, G2c 4a.)
 //   await roles.ofPublic(desc)  // a space seen from OUTSIDE (`desc`: { id, name, governance }): its public acts only —
 //                            // its writers found from its owner (the id proves them) and the roster, each DID's devices
 //                            // from its card; the same `r` to read by (role, author, config, allows, members, acts)
@@ -86,9 +86,8 @@ export async function start(ctx) {
   const outside = new Map();
   // (A view that failed to open is not kept: R4.)
   const ofPublic = desc => ctx.cache(outside, desc.id, () => open(desc, { outside: true }));
-  // A PUBLIC SPACE LISTED: its acts published (the roster with them) and the space in Discover's list (`index`).
+  // A PUBLIC SPACE LISTED: the space in Discover's list (`index`; its acts public are its owner's node's).
   async function listed(r) {
-    await r.publish();
     await (await ctx.require("index")).listSpace(r.space);
     return true;
   }
@@ -468,17 +467,6 @@ export async function start(ctx) {
       listed: did => !!gv?.entry_listed(did),
       // All writers known here (their devices' keys): whose public tails a reader outside reads.
       writerKeys: () => [...writers.keys()],
-      // PUBLISH (the owner): the counted acts so far, and a `member` act for each member, into the public acts.
-      async publish() {
-        if (out || !me || role(me.id) !== "owner") throw new Error("only the owner makes the space's acts public");
-        const have = new Set(pubActs.rows().map(x => x.key));
-        // (Never an INVITE: its code is a bearer secret — one who reads it enters by it: review 10-17.)
-        const ids = new Set(counted.filter(a => !SECRET_ACTS.has(a.act)).map(a => a.id));
-        for (const row of sealedActs.rows()) if (ids.has(row.key) && !have.has(row.key)) await pubActs.put(row.key, row.value);
-        const listed = new Set(counted.filter(a => ["member", "added", "admitted", "join"].includes(a.act)).map(a => (a.act === "join" ? a.by : a.did)));
-        for (const m of r.members()) if (m.did !== owner && !listed.has(m.did)) await pubActs.put(newId(), JSON.stringify(stamp({ act: "member", did: m.did })));
-        await listActWriter();
-      },
       async act(a) {
         if (!me) throw space.loginNeeded();
         if (out) throw new Error("not a member of this space");

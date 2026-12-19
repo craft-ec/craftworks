@@ -2051,3 +2051,50 @@ fn recovery_a_known_space_is_judged_listed_only_on_the_node_s_whole_picture() {
     let s = said(&[added], true, true);
     assert_eq!(n(&s, "listed") + n(&s, "not-listed"), 0, "control: a short picture — neither said: {s:?}");
 }
+
+// ---- G2c 4a: THE NODE WRITES ACTS (`acts`; the page's `publish` before) ----
+
+/// The owner device's `pub-acts` rows, as a reader outside takes them: key → act.
+fn owner_public_acts(w: &World) -> BTreeMap<String, serde_json::Value> {
+    let name = table::table_name(&SPACE, "pub-acts");
+    let mut o = data::Open::new(TAIL, &w.member, &name);
+    o.public = true;
+    let Some(st) = w.net.st.get(&o.id_bytes()) else { return BTreeMap::new() };
+    o.absorb(st);
+    let Ok(data::Step::Ready(rows)) = o.opened() else { panic!("the feed reads") };
+    rows.iter()
+        .filter_map(|(k, env)| Some((String::from_utf8(k.clone()).ok()?, serde_json::from_slice(&craftworks_feed::open(env)?.value?).ok()?)))
+        .collect()
+}
+fn with_flag<T>(flag: &'static std::thread::LocalKey<std::cell::Cell<bool>>, f: impl FnOnce() -> T) -> T {
+    flag.with(|x| x.set(true));
+    let out = f();
+    flag.with(|x| x.set(false));
+    out
+}
+/// THE ROSTER PUBLIC, BY THE OWNER's NODE (G2c 4a — upkeep.js `r.publish()` once a page, before: with no page open, a
+/// space made public on another device kept its roster sealed). The owner's acts — the space made public (`policy join
+/// anyone`) and B added — in its SEALED acts: its node copies both into its PUBLIC acts (each with its own key and bytes).
+/// The next round: nothing more (what it wrote counts). CONTROLS: `NO_PUBLISH` — nothing public; a space NOT public — nothing published.
+#[test]
+fn g2c4a_a_public_spaces_roster_is_published_by_its_owners_nodes() {
+    let b = person(0x71);
+    let public = json!({ "act": "policy", "path": "", "action": "join", "who": "anyone", "at": 5 });
+    let added = json!({ "act": "added", "did": b.id(), "at": 10 });
+    let mut w = bee_world(&[public.clone(), added.clone()], &b);
+    w.run();
+    let got = owner_public_acts(&w);
+    assert_eq!(got.get("a0"), Some(&public), "the policy act copied with its key and bytes: {got:?} {:?}", w.said());
+    assert_eq!(got.get("a1"), Some(&added), "B's add copied: {got:?}");
+    let again = w.run();
+    assert_eq!(owner_public_acts(&w).len(), 2, "nothing more published");
+    assert!(!again.iter().any(|x| matches!(x, Io::Update { .. } | Io::Put { code: Code::Tail, .. })), "no write the next round: {again:?}");
+
+    // CONTROLS.
+    let mut c = bee_world(&[public, added.clone()], &b);
+    with_flag(&crate::acts::NO_PUBLISH, || c.run());
+    assert!(owner_public_acts(&c).is_empty(), "control (`NO_PUBLISH`): nothing public");
+    let mut c = bee_world(&[added], &b);
+    c.run();
+    assert!(owner_public_acts(&c).is_empty(), "control: a space not public — nothing published");
+}

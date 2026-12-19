@@ -11,7 +11,6 @@ export async function start(ctx) {
   ctx.background("upkeep: moderation", ctx.require("moderation"));
   let running = false;
   let renewed = false; // the card made current this page (once)
-  const published = new Set(); // open spaces whose roster this page made public
   async function tick() {
     if (running) return;
     // (Called directly too — a Chat or a Space Home asks — so its own rule here: only while this device may write for
@@ -83,11 +82,7 @@ export async function start(ctx) {
         if (!self.why && self.placed != null) life.become("group", sp.id, !self.placed ? "not-held" : self.u?.length ? "unreadable" : "held", { e: self.e, u: self.u });
         await conversation.observe(sp).catch(e => ctx.failed("upkeep", e, `${sp.name}: observing members: ${e.message}`));
         const r = await roles.of(sp);
-        // AN OPEN SPACE's roster public (the owner, once a page): who is in, seen from outside.
-        if (r && !published.has(sp.id) && r.role(me.id) === "owner" && ["anyone", "ask"].includes(r.policy("", "join"))) {
-          published.add(sp.id);
-          await r.publish().catch(e => ctx.failed("upkeep", e, `${sp.name}: publishing its roster: ${e.message}`));
-        }
+        // (AN OPEN SPACE's roster public is its owner's NODE's — G2c 4a, `acts::published`: this page publishes nothing.)
         // (Whoever the acts put out is its NODE's to take out of the tree and record as departed — G2c 3e: this page
         // judges none of it, `moderation`.)
         if (r && !r.left && r.role(me.id)) {

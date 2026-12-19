@@ -398,6 +398,8 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     if let Some(salt) = salt {
         r.then.push(salt);
     }
+    // (…and THE ACTS this node owes the space's list — `acts`, G2c 4a: its roster public — after them.)
+    asked.extend(owe_acts(h, &mut r, m, &gov, &me_did));
     // (`decide::due`: reconcile's own conditions, the page's too — and whose a key change alone is.)
     if retiring.is_empty() && !crate::decide::due(h, &r.member, &r.space, &mut g, &pic, proof, writer) {
         // (PLACED BUT NOT IN NOW, the removal ANOTHER's — its remover's, `SpacePicture::takes_out`: the whole list no
@@ -546,9 +548,10 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
                 }
             }
             // (…the first salt asked, kept after them.)
-            let salt = r.then.iter().find(|(t, _)| t == "files").cloned();
+            // (…and the acts owed, after it — `owe_acts`.)
+            let after: Vec<_> = r.then.iter().filter(|(t, _)| t == "files" || t == "pub-acts").cloned().collect();
             r.then = owed;
-            r.then.extend(salt);
+            r.then.extend(after);
         }
     }
     for row in rows_beside {
@@ -1185,6 +1188,20 @@ pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, tab
             next_space(h, c, r)
         }
     }
+}
+
+/// THE ACTS THIS NODE OWES THE SPACE's LIST (`acts`, G2c 4a — the page's `publish` before), from
+/// this round's whole picture: the rows owed `pub-acts` written after the key operations (`Round::then`).
+fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov::Gov, me: &str) -> Vec<Io> {
+    let now_ms = identity::upkeep_now_ms(h);
+    let (sealed, public) = (r.reading.rows("acts"), r.reading.rows("pub-acts"));
+    let i = crate::acts::Inputs { gov, me, sealed: &sealed, public: &public, now_ms };
+    let rows = crate::acts::published(&i);
+    if !rows.is_empty() {
+        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: acts owed — {} published", m.name, rows.len()));
+        r.then.push(("pub-acts".to_string(), rows));
+    }
+    Vec::new()
 }
 
 /// A REMOVAL WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (FOUNDATION §3, the audit's (3)). A put-out

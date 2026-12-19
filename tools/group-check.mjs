@@ -86,6 +86,7 @@ const PHASE4A_DECISIONS = [
   [/\bstorage\.headsOf\(|["']moderation["']\)\)\.retire\(|\basync function retire\(/g, "a device dropped from the account recorded departed by a page (`retire`: G2c 4a — its node's, `keys_round::retire_dropped`, from the dropped device's feeds as its space round reads them)"],
   [/\brotateDataNow\b|\bmoveShared\b|\bmovedOn\b|\baccountChannelClean\b|\bframes_account_channel_clean\b|\bdataKeep\b|\bframes_data_keep\b/g, "the account's tables moved to a rotation's new data key, or the key kept, by a page (`rotateDataNow`/`moveShared`/`dataKeep`: G2c 4a — its node's, `account_round::move_shared`; the page asks `identity.decide` and starts again once its identity holds the new key)"],
   [/\brelist\b/g, "a space's list carried over by a page (`relist`: G2c 4a — dead since K8.1/10-24: `roles` members ARE the list, so only an MLS-era member no act lists was ever put on it, and such a space is not migrated — its node says `not-listed`; a never-listed account the tree places is a stray the list takes out, `Gov::may_be_taken_out`)"],
+  [/\basync publish\(\)|\bpublished\.add\(|\br\.publish\(\)/g, "a public space's acts made public by a page (`r.publish()`: G2c 4a — its owner's node's, `acts::published`, from its whole picture)"],
 ];
 // …and in file-keys.js no file ADOPTED at all (its `keepOwn` did; a person's own save to Drive — attachments.js — is
 // theirs to make, not a decision).
