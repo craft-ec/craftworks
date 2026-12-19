@@ -171,6 +171,10 @@ struct Gate {
     run_all: Vec<(&'static str, usize)>,
     /// Each SUBSCRIBE answered as freenet answers it: its own run (`node::subscribed`), after its GET's.
     sub_runs: bool,
+    /// LATE READS: a GET of one of these goes out and is not answered (`held_late`) until the test lets it in
+    /// (`late_answer`) — its answer then a run of its own, between wake-ups.
+    late: BTreeSet<[u8; 32]>,
+    held_late: Vec<Io>,
 }
 thread_local! {
     /// Every write the node sent in a cost gate (how many, their bytes) on this thread.
@@ -304,7 +308,7 @@ impl Gate {
         // (The world's making is no run: what it wrote is the store the node starts from, no journal.)
         h.kept = h.m.clone();
         h.run.clear();
-        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new(), sub_runs: false }
+        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new(), sub_runs: false, late: BTreeSet::new(), held_late: Vec::new() }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -336,6 +340,11 @@ impl Gate {
             if let Io::Get { id, subscribe } = &io {
                 self.sent.push((*id, identity::upkeep_wakeups(&self.h.m)));
                 self.ops.push(NetOp { id: *id, subscribe: *subscribe, wake: identity::upkeep_wakeups(&self.h.m), origin: self.origin, page_open: crate::door::page_open(&self.h.m), page_on: self.page_on, held_back_bag: crate::door::held_back_bags(&self.h.m).contains(id), there: self.net.st.contains_key(id) });
+            }
+            if matches!(&io, Io::Get { id, .. } if self.late.contains(id)) {
+                self.held_late.push(io);
+                self.h.end_run();
+                continue;
             }
             if let Io::Get { id, subscribe: true } = &io {
                 self.subs.insert(*id);
@@ -371,6 +380,14 @@ impl Gate {
             }
             self.h.end_run();
         }
+    }
+    /// A LATE READ answered now (`late`): its answer's run, and every call it drives.
+    fn late_answer(&mut self, id: &[u8; 32]) {
+        self.late.remove(id);
+        let (now, still): (Vec<Io>, Vec<Io>) = std::mem::take(&mut self.held_late).into_iter().partition(|x| matches!(x, Io::Get { id: g, .. } if g == id));
+        self.held_late = still;
+        self.origin = "late";
+        self.drive(now);
     }
     /// What changed on the network since: NOTIFIED (freenet's push — a subscribed contract only).
     fn notify(&mut self) {
@@ -1347,6 +1364,146 @@ fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() 
     assert_eq!((cr, cp), (Some(1), Some(2)), "control: 52a6536's rule takes two wake-ups more, as live");
     assert_eq!(o, Some(0), "the ask opened at the first wake-up");
     assert_eq!((r, p), (Some(0), Some(0)), "the asker's listing read and decided on in the wake-up that opened its ask");
+}
+
+/// A NEWCOMER IS PLACED IN THE RUN ITS LAST INPUT ARRIVES (live k68 r1 on f43dc69 + e416f06, 12-19, fx — A's node): C
+/// joined by a code at 12:31:45, its ask sent 12:33:30. The space's round had GIVEN WAY at w50, waiting on a read
+/// ("[88c5a275 Go]"), and was begun again at once, still waiting. C's ask opened at w51 (12:34:03) and its listing was
+/// read from its copy in that run — but a round was there, so `pass_now` did nothing; the read that round waited on
+/// came, and was driven only by the next wake-up (an answer waits while ANY ask is out: "2 answer(s) taken"); w52 ran the
+/// round, named C, read C's feeds a GET a run, the last "held for the duty budget" (4284 ms, then 4671 ms at w53: a read
+/// of a LOW feed held to the 4.8 s reserve) — C never placed before the probe's end (5:07 after the join).
+/// Here: A's node, its space's round waiting on a LATE read (A's catalog lists a feed newly: its read not answered) — it
+/// gives way at the next wake-up and begins again; C joins by a code (its `join` act in its own feed, its catalog listing
+/// a LOW table too, its writers-bag item's push lost) and asks its history; the ask opens at the next wake-up (the live
+/// balance 4.4 s), another round's read still out; then the late read comes. COUNTED: where C is placed — in the run
+/// chain that late read drives (the last input), before any later wake-up. NEGATIVE CONTROLS, one per change:
+/// `upkeep::NO_RESUME` (a round there: `pass_now` does nothing), `node::NO_DRIVE_NOW` (an answer waits while another ask
+/// is out), `door::NO_ROUND_DECIDES` (a round's read of a LOW feed held to the reserve) — each places C a wake-up later.
+#[test]
+fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum At {
+        Late,
+        Wake(usize),
+        Never,
+    }
+    fn run(c_off: bool, d1_off: bool, d2_off: bool) -> (At, Vec<String>) {
+        crate::upkeep::NO_RESUME.with(|f| f.set(c_off));
+        crate::node::NO_DRIVE_NOW.with(|f| f.set(d1_off));
+        crate::door::NO_ROUND_DECIDES.with(|f| f.set(d2_off));
+        let mut g = Gate::with(1, 1);
+        let sp = g.accts[0].spaces[0].id;
+        let s0 = blake3::derive_key("cost gate epoch", &sp);
+        // (THE CODE: an invite in A's acts.)
+        let invite = json!({ "act": "invite", "code": "abcd-efgh", "uses": 1, "at": 11 });
+        g.accts[0].spaces[0].acts.put("a1", &invite.to_string());
+        let Gate { net, accts, .. } = &mut g;
+        net.seed_tail(&accts[0].spaces[0].acts.o);
+        g.settle();
+        let added = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("keys-reconciled") && l.contains(" 1 added (")).count();
+        let base = added(&g);
+        // A's CATALOG LISTS ITS PUBLIC ACTS NOW (a feed there): the round reads it — and its answer is LATE.
+        let me_key = SigningKey::from_bytes(&[0x40; 32]);
+        let pn = table::table_name(&sp, "pub-acts");
+        let mut pa = SFeed::new(&me_key, &sp, &pn, &pn, &[]);
+        pa.o.public = true;
+        pa.put("note", "{}");
+        g.net.seed_tail(&pa.o);
+        let late = pa.o.id_bytes();
+        g.late.insert(late);
+        g.accts[0].spaces[0].cat.put(&pn, r#"{"b":1}"#);
+        let Gate { net, accts, .. } = &mut g;
+        net.seed_tail(&accts[0].spaces[0].cat.o);
+        g.notify();
+        g.wake();
+        assert!(g.held_late.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == late)), "the round's read of A's public acts is out, unanswered");
+        // (THE NEXT WAKE-UP: not moved — it gives way, and begins again, still waiting.)
+        g.wake();
+        let gave = identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("gave way [")).count();
+        assert!(gave > 0, "the round gave way");
+        // C JOINS BY THE CODE: its device, card, catalog (its acts — and its keys-history, a LOW table), its acts feed
+        // (its `join` act); its writers-bag item on the network, ITS PUSH TO A's NODE LOST; then its history ask, naming
+        // its device, in A's inbox.
+        let c = person(0x6C);
+        let c_dev = SigningKey::from_bytes(&[0xC7; 32]);
+        let cdev = c_dev.verifying_key().to_bytes();
+        let cred = identity::credential(&c.did, &cdev, &c.mls_pub, &craftworks_account::owner_seed(&c.entropy).unwrap());
+        c.publish_member_with(&mut g.net, &[cred], true);
+        let catn = table::table_name(&sp, "tables");
+        // (A LOW feed of C's that the round reads — live, which of C's was held is not in the trace; `keys-history` here,
+        // the space's bridge not crossed on A's node yet: a round reads every reader's.)
+        let member = g.accts[0].member;
+        crate::upkeep::keys_round::uncross_for_tests(&mut g.h, &member, &sp);
+        let mut cc = SFeed::new(&c_dev, &sp, &catn, &catn, &[(0, s0)]);
+        cc.put(&table::table_name(&sp, "acts"), r#"{"b":1}"#);
+        cc.put(&table::table_name(&sp, "keys-history"), r#"{"b":1}"#);
+        g.net.seed_tail(&cc.o);
+        let mut ca = SFeed::new(&c_dev, &sp, &table::table_name(&sp, "acts"), &sblinded(&sp, "acts"), &[(0, s0)]);
+        ca.put("j0", &json!({ "act": "join", "join": "code", "p": craftworks_gov::join_proof("abcd-efgh", &c.id()), "at": 12 }).to_string());
+        g.net.seed_tail(&ca.o);
+        let mut ch = SFeed::new(&c_dev, &sp, &table::table_name(&sp, "keys-history"), &sblinded(&sp, "keys-history"), &[(0, s0)]);
+        ch.put("note", "{}");
+        g.net.seed_tail(&ch.o);
+        let address = table::sealed_bag_address(&sp, "writers");
+        let params = [&address[..], &sp[..]].concat();
+        let bag = id(BAG, &address);
+        let mut items = craftworks_bag_contract::read(&address, &g.net.st[&bag]).unwrap_or_default();
+        items.push(craftworks_bag_contract::grind(&address, &table::seal_open_item(&sp, &json!({ "w": hex(cdev), "did": c.id() }), [0xC7; 12])));
+        let listed = craftworks_bag_contract::encode(&address, &items);
+        g.net.st.insert(bag, listed.clone());
+        g.net.put_set_copies(&bag, craftworks_account::versioned::Kind::Writers, &params, &listed);
+        g.seen = g.net.st.clone();
+        let mine = identity::inbox_address(&g.accts[0].p.did);
+        let inbox = upkeep::id_of(&contract_keys::code_hash(BAG), &mine);
+        let v = json!({ "kind": "history-ask", "space": hex(sp), "from": c.id(), "below": 5, "at": 1, "w": hex(cdev) }).to_string();
+        let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&g.accts[0].p.data), v.as_bytes(), [0x6C; 32]));
+        g.net.st.insert(inbox, craftworks_bag_contract::encode(&mine, &[item]));
+        g.notify();
+        // THE ASK OPENS (the live balance 4.4 s) — another round's read still out (any: live, a held copy's +sub).
+        let opened = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("its ask names its device")).count();
+        let o0 = opened(&g);
+        g.wake_at(4_423_000);
+        assert!(opened(&g) > o0, "C's ask opened at this wake-up");
+        let mut other = [0u8; 32];
+        other[31] = 0x07;
+        g.late.insert(other);
+        let (out, _) = crate::door::issue(&mut g.h, vec![Io::Get { id: other, subscribe: false }]);
+        g.h.end_run();
+        g.drive(out);
+        let mut at = if added(&g) > base { At::Wake(0) } else { At::Never };
+        // THE LATE READ COMES (the last input): its run, and every call it drives.
+        if at == At::Never {
+            g.late_answer(&late);
+            if added(&g) > base {
+                at = At::Late;
+            }
+        }
+        for k in 1..4 {
+            if at != At::Never {
+                break;
+            }
+            g.wake_at(4_900_000);
+            if added(&g) > base {
+                at = At::Wake(k);
+            }
+        }
+        crate::upkeep::NO_RESUME.with(|f| f.set(false));
+        crate::node::NO_DRIVE_NOW.with(|f| f.set(false));
+        crate::door::NO_ROUND_DECIDES.with(|f| f.set(false));
+        let t = identity::upkeep_trace_lines(&g.h.m);
+        (at, t[t.len().saturating_sub(60)..].to_vec())
+    }
+    let (at, trace) = run(false, false, false);
+    eprintln!("C PLACED: {at:?}");
+    let controls = [("NO_RESUME (c)", run(true, false, false).0), ("NO_DRIVE_NOW (d)", run(false, true, false).0), ("NO_ROUND_DECIDES (d)", run(false, false, true).0)];
+    for (name, c) in &controls {
+        eprintln!("NEGATIVE CONTROL {name}: C placed {c:?}");
+    }
+    assert_eq!(at, At::Late, "C placed in the run chain its last input drives — trace:\n{}", trace.join("\n"));
+    for (name, c) in &controls {
+        assert!(!matches!(c, At::Late | At::Wake(0)), "control {name}: placed {c:?} — the scenario does not exercise it");
+    }
 }
 
 /// A BURST's QUEUED SUBSCRIPTIONS DO NOT HOLD A DECISION READ (live k68 r1 on 52a6536, fx w42: the first wake-up after A's

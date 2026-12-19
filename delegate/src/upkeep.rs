@@ -296,6 +296,10 @@ fn gave_way<H: Host>(h: &H) -> Vec<[u8; 32]> {
     h.get_secret(GAVE_WAY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
 fn new_pass<H: Host>(h: &mut H) -> Vec<Io> {
+    pass_from(h, None)
+}
+/// A new pass — `first`: that member's round begun first, with that space first (`pass_now`'s resumed space).
+fn pass_from<H: Host>(h: &mut H, first: Option<([u8; 32], [u8; 32])>) -> Vec<Io> {
     // (WHAT A PASS COVERS, said — FOUNDATION §3 R7: a wake-up's cost is the rounds it runs.)
     let members = identity::upkeep_members(h);
     let spaces: usize = members.iter().filter_map(|m| identity::upkeep_mandate(h, m)).map(|(_, s)| s.len()).sum();
@@ -317,7 +321,35 @@ fn new_pass<H: Host>(h: &mut H) -> Vec<Io> {
     h.set_secret(CHANGED, &[]);
     h.set_secret(PASS_DONE, &[]);
     h.set_secret(PASS_AT, &identity::upkeep_wakeups(h).to_le_bytes());
+    if let Some((member, space)) = first {
+        let io = start_with(h, member, space);
+        if !io.is_empty() || round(h).is_some() {
+            return io;
+        }
+    }
     start(h)
+}
+/// The pass's round for `member` begun now, `space` first, over its spaces this pass covers (`PASS_ONLY`) — `member`
+/// served in this pass.
+fn start_with<H: Host>(h: &mut H, member: [u8; 32], space: [u8; 32]) -> Vec<Io> {
+    let Some(c) = Held::of(h) else { return Vec::new() };
+    let Some((me, spaces)) = identity::upkeep_mandate(h, &member) else { return Vec::new() };
+    let only: Option<Marked> = h.get_secret(PASS_ONLY).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
+    let mut all: Vec<[u8; 32]> = spaces.iter().map(|m| m.space).filter(|s| *s != space && only.as_ref().is_none_or(|o| o.contains(&(member, *s)))).collect();
+    if !spaces.iter().any(|m| m.space == space) {
+        return Vec::new();
+    }
+    all.insert(0, space);
+    let mut done: Vec<[u8; 32]> = h.get_secret(PASS_DONE).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if !done.contains(&member) {
+        done.push(member);
+        h.set_secret(PASS_DONE, &bincode::serialize(&done).expect("ids encode"));
+    }
+    h.set_secret(LAST_SERVED, &member);
+    let w = identity::upkeep_wakeups(h);
+    identity::upkeep_set_round_at(h, &member, w);
+    identity::upkeep_set_next(h, &member, 0);
+    begin(h, &c, member, me, all)
 }
 
 fn round<H: Host>(h: &H) -> Option<Round> {
@@ -800,16 +832,46 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
 /// NOW when no round is there — a pass of the marked, as a wake-up begins it — never a wake-up later. A running round
 /// sees the change itself (`notified_by` marks it; the next pass runs the marked).
 pub fn pass_now<H: Host>(h: &mut H) -> Vec<Io> {
-    // (A round there, running or stuck, is the wake-up's to go on with or drop — `woke`'s stall rule.)
-    if round(h).is_some() || marked(h, DIRTY).is_empty() {
+    let dirty = marked(h, DIRTY);
+    if dirty.is_empty() {
         return Vec::new();
     }
-    new_pass(h)
+    let Some(r) = round(h) else { return new_pass(h) };
+    // A ROUND THERE (running or stuck, the wake-up's to go on with or drop — `woke`'s stall rule) — but A SPACE WHOSE
+    // ROUND GAVE WAY this pass, marked now by the input it waited on, is RESUMED in this run: the round there set aside
+    // (nothing of it written: `Step::Acts`), its spaces marked, and a pass of the marked begun with that space first —
+    // reading the door's copies, the input just come among them. (Live k68 r1 on f43dc69, 12-19, fx: the space's round
+    // gave way at w50 and was begun again, still waiting; C's listing came at w51 — "read from its copy" — and nothing
+    // ran: the round there read the bag before it, and the space waited for the next wake-up's pass.)
+    let Some(space) = resumes(h, &r, &dirty) else { return Vec::new() };
+    identity::upkeep_trace(h, &[format!("resumed [{}]: its round gave way and the input it waited on came — run now", hex(&space[..6]))]);
+    mark(h, std::iter::once((r.member, r.space)).chain(r.rest.iter().map(|s| (r.member, *s))).collect());
+    keep(h, None);
+    pass_from(h, Some((r.member, space)))
 }
-
+/// The marked space of `r`'s member whose round GAVE WAY this pass (`GAVE_WAY`) — `r`'s own, begun again, or one in its
+/// `rest` — while `r` has written nothing (`Step::Acts`): resumed now (`pass_now`).
+fn resumes<H: Host>(h: &H, r: &Round, dirty: &Marked) -> Option<[u8; 32]> {
+    #[cfg(test)]
+    if NO_RESUME.with(|f| f.get()) {
+        return None;
+    }
+    if !matches!(r.step, Step::Acts) {
+        return None;
+    }
+    let gw = gave_way(h);
+    dirty.iter().find(|(m, s)| *m == r.member && gw.contains(s) && (r.space == *s || r.rest.contains(s))).map(|(_, s)| *s)
+}
 /// Whether the follower's round waits on an answer of `id` now (its read: `Reading::wants`).
 pub(crate) fn waits_on<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     round(h).is_some_and(|r| matches!(r.step, Step::Acts | Step::ListFiles | Step::TableRead { .. }) && r.reading.wants(id))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (f43dc69's rule): a round there, `pass_now` does nothing — a gave-way space waits for the
+    /// pass to come back to it, or the next wake-up's.
+    pub(crate) static NO_RESUME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A PAGE ASKED (`Request::FollowNow`): a round begun now when none is running (a running one sees the change itself).

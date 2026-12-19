@@ -575,6 +575,11 @@ const CROSSED: &[u8] = b"identity_keys/bridge-crossed/";
 pub(crate) fn crossed<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> bool {
     h.get_secret(&[CROSSED, &member[..], &space[..]].concat()).is_some_and(|b| b == [1])
 }
+/// (Tests: the space's bridge not crossed yet — its `keys-history` read again, a LOW feed.)
+#[cfg(test)]
+pub(crate) fn uncross_for_tests<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
+    h.set_secret(&[CROSSED, &member[..], &space[..]].concat(), &[]);
+}
 const BELOW_TREE: u64 = 1 << 24;
 #[cfg(test)]
 thread_local! {
