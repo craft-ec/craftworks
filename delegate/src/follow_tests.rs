@@ -2218,3 +2218,35 @@ fn g2c4a_two_members_nodes_lapsing_one_member_write_one_act() {
     crate::acts::DRAWN_KEYS.with(|x| x.set(0));
     assert_ne!(k1[0].0, k2[0].0, "mutant (`DRAWN_KEYS`): two nodes, two rows");
 }
+
+/// A LEVEL RUNNING OUT BY TIME ALONE IS JUDGED AGAIN (G2c 4a — the page's `lapse` ran on every pass of an open page; a
+/// node's round runs on a changed input, and a contribution's last day passing changes none): B's only contribution
+/// ends TODAY — the space is judged again soon (`acts::lapse_ends_today` → `upkeep::stand`); TOMORROW B's card no longer
+/// reaches the level and B lapses. CONTROLS: a contribution ending tomorrow — not yet; one ending today in a group that is
+/// not a level group — nothing.
+#[test]
+fn g2c4a_a_level_running_out_by_time_alone_is_judged_again() {
+    use craftworks_gov::{Gov, Row};
+    let (o, b) = ("did:key:owner".to_string(), "did:key:b".to_string());
+    let rows = |who: &str| {
+        vec![
+            Row { id: "a0".into(), value: json!({ "act": "policy", "path": "", "action": "join", "who": who, "at": 5 }).to_string(), writer: Some("w0".into()) },
+            Row { id: "a1".into(), value: json!({ "act": "added", "did": b, "at": 10 }).to_string(), writer: Some("w0".into()) },
+        ]
+    };
+    let writers: BTreeMap<String, String> = [("w0", &o), ("w1", &b)].into_iter().map(|(w, d)| (w.to_string(), d.clone())).collect();
+    const DAY: u64 = 86_400_000;
+    let today = NOW / DAY * DAY;
+    // (1000 over 30 days from 29 days ago: its last day is today.)
+    let ending = |days_ago: u64| vec![(b.clone(), Some(json!([{ "at": today - days_ago * DAY, "amount": 1000, "days": 30 }]).to_string().into_bytes()))];
+    let none = BTreeMap::new();
+    let at = |who: &str, contrib: &[(String, Option<Vec<u8>>)], now: u64| {
+        let gov = Gov::replay(&rows(who), &writers, Some(&o), now as f64);
+        let i = crate::acts::Inputs { gov: &gov, me: &o, sealed: &none, public: &none, contrib, now_ms: now };
+        (crate::acts::lapse_ends_today(&i), crate::acts::lapsed(&i).len())
+    };
+    assert_eq!(at("level:pro", &ending(29), NOW), (true, 0), "ends today: judged again, not lapsed yet");
+    assert_eq!(at("level:pro", &ending(29), NOW + DAY), (false, 1), "tomorrow: lapsed");
+    assert_eq!(at("level:pro", &ending(28), NOW), (false, 0), "control: ends tomorrow — not yet");
+    assert_eq!(at("anyone", &ending(29), NOW), (false, 0), "control: not a level group — nothing");
+}

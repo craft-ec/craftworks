@@ -1201,6 +1201,10 @@ fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov
     let i = crate::acts::Inputs { gov, me, sealed: &sealed, public: &public, contrib: &r.reading.card_contrib, now_ms };
     let mut rows = crate::acts::published(&i);
     let lapsed = crate::acts::lapsed(&i);
+    // (…a level running out tonight by time alone: judged again soon — `acts::lapse_ends_today`.)
+    if crate::acts::lapse_ends_today(&i) {
+        crate::upkeep::stand(h, &r.member, &r.space);
+    }
     if !rows.is_empty() || !lapsed.is_empty() {
         followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: acts owed — {} published, {} lapsed", m.name, rows.len(), lapsed.len()));
     }

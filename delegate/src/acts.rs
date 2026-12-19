@@ -103,18 +103,9 @@ pub fn published(i: &Inputs) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
 /// 10-30: no grace, no turns). Keyed by the member and the act that listed them: every node writes the one row, and a
 /// member let in again (a new listing act) can lapse again.
 pub fn lapsed(i: &Inputs) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-    let Some(need) = i.gov.policy_at("", "join", f64::INFINITY).and_then(craftworks_gov::level_of) else { return Vec::new() };
-    if no_lapse() || !i.gov.roster.contains(i.me) || i.gov.role(i.me, true).is_none() {
-        return Vec::new();
-    }
+    let Some((need, judged)) = level_judged(i) else { return Vec::new() };
     let mut out = Vec::new();
-    for did in &i.gov.roster {
-        if did == i.me || Some(did.as_str()) == i.gov.owner.as_deref() || craftworks_gov::rank(i.gov.role(did, true).as_deref()) >= 2 {
-            continue;
-        }
-        // (A card not read decides nothing: a short read never lapses anyone.)
-        let Some((_, contrib)) = i.contrib.iter().find(|(d, _)| d == did) else { continue };
-        let contrib = contrib.as_deref().map(String::from_utf8_lossy);
+    for (did, contrib) in judged {
         if craftworks_rules::guards::level(contrib.as_deref(), need, i.now_ms).is_ok() {
             continue;
         }
@@ -127,6 +118,41 @@ pub fn lapsed(i: &Inputs) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
         out.push((k.into_bytes(), Some(act.to_string().into_bytes())));
     }
     out
+}
+/// A LEVEL RUNS OUT BY TIME ALONE — a contribution's last day passing, nothing written (`gov::level_from`: a running
+/// contribution counts through its UTC day `from + days - 1`): whether a member this node judges has one ending TODAY.
+/// The keys round then judges the space again soon (`upkeep::stand`) so tomorrow's first rounds put them out — with no
+/// change to any input, no round would run (conversation.js `lapse` ran on every upkeep pass of an open page).
+pub fn lapse_ends_today(i: &Inputs) -> bool {
+    let Some((_, judged)) = level_judged(i) else { return false };
+    let today = (i.now_ms / DAY_MS) as f64;
+    judged.iter().any(|(_, contrib)| {
+        let cs: Vec<Value> = contrib.as_deref().and_then(|c| serde_json::from_str(c).ok()).unwrap_or_default();
+        cs.iter().any(|c| {
+            let (Some(at), Some(amount), Some(days)) = (c.get("at").and_then(Value::as_f64), c.get("amount").and_then(Value::as_f64), c.get("days").and_then(Value::as_f64)) else { return false };
+            amount > 0.0 && days.round() >= 1.0 && (at / DAY_MS as f64).floor() + days.round() - 1.0 == today
+        })
+    })
+}
+const DAY_MS: u64 = 86_400_000;
+/// A LEVEL GROUP's level and the members this node judges against it — listed, not itself, the owner or an admin, their
+/// card READ (a card not read decides nothing: a short read never lapses anyone) — when this node may lapse: listed.
+fn level_judged<'a>(i: &'a Inputs) -> Option<(&'a str, Vec<(&'a String, Option<String>)>)> {
+    let need = i.gov.policy_at("", "join", f64::INFINITY).and_then(craftworks_gov::level_of)?;
+    if no_lapse() || !i.gov.roster.contains(i.me) || i.gov.role(i.me, true).is_none() {
+        return None;
+    }
+    let judged = i
+        .gov
+        .roster
+        .iter()
+        .filter(|did| did.as_str() != i.me && Some(did.as_str()) != i.gov.owner.as_deref() && craftworks_gov::rank(i.gov.role(did, true).as_deref()) < 2)
+        .filter_map(|did| {
+            let (_, c) = i.contrib.iter().find(|(d, _)| d == did)?;
+            Some((did, c.as_deref().map(|b| String::from_utf8_lossy(b).into_owned())))
+        })
+        .collect();
+    Some((need, judged))
 }
 /// The id of the counted act that last put `did` on the list (`added`, `admitted`, `member`, or its own `join`).
 fn listing_act(g: &Gov, did: &str) -> Option<String> {
