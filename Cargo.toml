@@ -25,6 +25,8 @@ craftec-register-contract = { path = "sdk/freenet-contracts/register", default-f
 [profile.release]
 opt-level = "s"
 lto = true
+# ONE CODEGEN UNIT (12-20: identity.wasm 3,528,002 -> 3,448,689 B, -79,313): LTO across the whole crate graph at once.
+codegen-units = 1
 # THE IDENTITY DELEGATE's OWN CODE for size first (G2c phase 2, 11-29: the node's new decisions put identity.wasm at
 # 3,562,031 B — past a package's 36 data pieces of 96 KiB, 3,538,944 B: the release would not publish). Its
 # dependencies — the page's too (groups, data) — stay at "s".
