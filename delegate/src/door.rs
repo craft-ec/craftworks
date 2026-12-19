@@ -1077,8 +1077,8 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         // (…a LOW FEED's read its round WAITS ON is a decision read here: a feed's worth is what following it is worth,
         // never whether the decision that reads it may wait — live k68 r1 on f43dc69, 12-19, fx w52–w53: the round
         // naming C read C's feeds, one "held for the duty budget" at 4284 ms and 4671 ms, under the reserve, and C was
-        // never placed. …only a FIRST read's, `round_decides`: a known low feed read again stays low.)
-        let low_read = (worth == Worth::Low as u8 && !round_decides(h, &id, e)) || LOW.with(|l| l.borrow().contains(&id));
+        // never placed. …only while that round PLACES someone, `round_decides`: a routine round's low feeds stay low.)
+        let low_read = (worth == Worth::Low as u8 && !round_decides(h, &id)) || LOW.with(|l| l.borrow().contains(&id));
         let keep = if low_read && low_band() { crate::duty::RESERVE_US } else { crate::duty::FLOOR_KEEP_US };
         let mut over_duty = paced && !ADMITTED.with(|a| a.borrow_mut().remove(&id)) && bal - us < keep;
         // (…but ONE READ A WAKE-UP goes while the bucket stays above zero — freenet starts a wake-up at any positive
@@ -1251,37 +1251,31 @@ thread_local! {
 }
 #[cfg(test)]
 thread_local! {
-    /// THE NEGATIVE CONTROL (2bcfaa5's band): every low feed a round waits on paced as a decision read — a known one too.
+    /// THE NEGATIVE CONTROL (2bcfaa5's band): every low feed a round waits on paced as a decision read — a routine round's too.
     pub(crate) static ANY_ROUND_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The reads a round waits on, said here by a test of the door alone (`upkeep::waits_on` in a running node).
+    /// The reads a round waits on, said here by a test of the door alone (`upkeep::waits_on` in a running node), and
+    /// whether that round places someone (`upkeep::places_now`).
     pub(crate) static ROUND_WAITS: std::cell::RefCell<std::collections::BTreeSet<[u8; 32]>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    pub(crate) static ROUND_PLACES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-/// A contract this door has read before (its copy let go: asked again from the network), for a test of the door alone.
-#[cfg(test)]
-pub(crate) fn known_for_tests<H: Host>(h: &mut H, id: &[u8; 32]) {
-    put_entry(h, id, Some(Entry { s: S::Go, follows: true, subscribed: false, misses: 0, fixed: false, mutable: true, worth: Worth::Low as u8 }));
-}
-/// A FIRST READ the follower's round waits on (`upkeep::waits_on`) — a contract this door never had an answer for: an
-/// input that names something new (a newcomer's feeds) — paced as a decision read, whatever its feed's worth. A KNOWN
-/// low feed read again (a placed member's files, its keys history) stays low: the reserve band is the decisions'. Live
-/// k68 r1/r2 on 2bcfaa5, 12-19, fx: with every low feed a round waits on paced as a decision, the pass's rounds over
-/// the earlier probes' spaces spent each wake-up to the floor (w51 "balance 3007 ms", 22 `+sub` reads; median 3017 ms
-/// over w50–w53, against 4626 ms on e416f06) and A's inbox (e18f5bc2, C's history ask) was held w51–w52, got at w53 —
-/// C never placed in the window.
-fn round_decides<H: Host>(h: &H, id: &[u8; 32], e: Option<Entry>) -> bool {
+/// A read the follower's round waits on WHILE THAT ROUND PLACES SOMEONE (`upkeep::places_now`: an account asks its
+/// space's history here, unanswered — a newcomer): paced as a decision read, whatever its feed's worth. A ROUTINE
+/// round's low feeds stay low: the reserve band is the decisions'. Live k68 on 2bcfaa5 (12-19, fx, r1/r2): every low
+/// feed a round waits on paced as a decision, the pass's rounds over the earlier probes' spaces spent each wake-up to
+/// the floor (w51 "balance 3007 ms", 22 `+sub` reads; median 3017 ms over w50–w53, 4626 ms on e416f06) and A's inbox
+/// (e18f5bc2, C's history ask) was held w51–w52. And on e6a5934 (only a FIRST read a decision, 12-19 l2 r1, fx): the
+/// round placing C waited on A's own tail 77073804, PUT at w51 — known here, so low — "gave way … [77073804 Held]" at
+/// w56 and w57 with "1 read(s) held … 3794 ms", C never placed.
+fn round_decides<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     #[cfg(test)]
     if NO_ROUND_DECIDES.with(|f| f.get()) {
         return false;
     }
     #[cfg(test)]
-    let first = ANY_ROUND_READ.with(|f| f.get()) || e.is_none_or(|e| e.s == S::New);
-    #[cfg(not(test))]
-    let first = e.is_none_or(|e| e.s == S::New);
-    #[cfg(test)]
-    if first && ROUND_WAITS.with(|w| w.borrow().contains(id)) {
-        return true;
+    if ROUND_WAITS.with(|w| w.borrow().contains(id)) {
+        return ANY_ROUND_READ.with(|f| f.get()) || ROUND_PLACES.with(|f| f.get());
     }
-    first && crate::upkeep::waits_on(h, id)
+    crate::upkeep::waits_on(h, id) && crate::upkeep::places_now(h)
 }
 fn low_band() -> bool {
     #[cfg(test)]

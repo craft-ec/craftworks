@@ -862,6 +862,11 @@ fn resumes<H: Host>(h: &H, r: &Round, dirty: &Marked) -> Option<[u8; 32]> {
     let gw = gave_way(h);
     dirty.iter().find(|(m, s)| *m == r.member && gw.contains(s) && (r.space == *s || r.rest.contains(s))).map(|(_, s)| *s)
 }
+/// Whether the follower's round now is one that PLACES SOMEONE: an account asks its space's history here, not answered
+/// (`history_round::asks_pending` — a newcomer, whose placement the round decides).
+pub(crate) fn places_now<H: Host>(h: &H) -> bool {
+    round(h).is_some_and(|r| crate::history_round::asks_pending(h, &r.member, &r.space))
+}
 /// Whether the follower's round waits on an answer of `id` now (its read: `Reading::wants`).
 pub(crate) fn waits_on<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     round(h).is_some_and(|r| matches!(r.step, Step::Acts | Step::ListFiles | Step::TableRead { .. }) && r.reading.wants(id))

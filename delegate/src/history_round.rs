@@ -30,6 +30,12 @@ fn digest(item: &[u8]) -> [u8; 8] {
 }
 
 type Pending = Vec<(String, String, u64, u64)>;
+/// Whether an account asks this space's history here and is not answered yet (an ask PENDING — a newcomer this
+/// space's round is to place, or one put out whose ask stands).
+pub(crate) fn asks_pending<H: Host>(h: &H, m: &[u8; 32], space: &[u8; 32]) -> bool {
+    let sp = identity::hex(space);
+    pending(h, m).iter().any(|(s, ..)| *s == sp)
+}
 fn pending<H: Host>(h: &H, m: &[u8; 32]) -> Pending {
     h.get_secret(&[PENDING, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }

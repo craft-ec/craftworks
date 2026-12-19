@@ -1299,43 +1299,44 @@ fn an_unprompted_run_s_decision_read_is_not_held_behind_low_reads() {
     assert!(after >= GATE_RESERVE_US, "low reads spent past the reserve: {} ms", after / 1000);
 }
 
-/// A ROUND's KNOWN LOW FEEDS STAY LOW; A NEWCOMER's FIRST READ DECIDES (live k68 r1/r2 on 2bcfaa5, 12-19, fx: every low
-/// feed a round waits on paced as a decision, the pass's rounds over the earlier probes' spaces spent each wake-up to
-/// the floor — w51 "balance 3007 ms" — and A's inbox, C's history ask in it, was held two wake-ups). One unprompted run,
-/// the ledger at 5.4 s: 40 low feeds its round waits on, each read here before; then a newcomer's low feed the round
-/// waits on, never read here; then a decision read. The known ones stop at the reserve, the other two go. CONTROL
-/// (`door::ANY_ROUND_READ`, 2bcfaa5's band): the known ones spend to the floor and the decision read is held.
+/// A ROUTINE ROUND's LOW FEEDS STAY LOW; THE ROUND THAT PLACES SOMEONE DECIDES (live k68 r1/r2 on 2bcfaa5, 12-19, fx:
+/// every low feed a round waits on paced as a decision, the pass's rounds over the earlier probes' spaces spent each
+/// wake-up to the floor — w51 "balance 3007 ms" — and A's inbox, C's history ask in it, was held two wake-ups; l2 r1 on
+/// e6a5934: the round placing C waited on A's own tail, known here, held at the reserve, "gave way" two wake-ups). One
+/// unprompted run, the ledger at 5.4 s: 40 low feeds a ROUTINE round waits on, then a decision read — the low ones stop
+/// at the reserve and the decision read goes; the same 40 waited on by a round that PLACES a newcomer (an ask pending)
+/// go past the reserve. CONTROL (`door::ANY_ROUND_READ`, 2bcfaa5's band): the routine round's spend to the floor and
+/// the decision read is held.
 #[test]
-fn a_rounds_known_low_feeds_stay_low_and_a_newcomers_first_read_decides() {
-    fn run(control: bool) -> (bool, bool, i64) {
+fn a_routine_rounds_low_feeds_stay_low_and_a_placing_rounds_decide() {
+    fn run(places: bool, control: bool) -> (bool, i64) {
         crate::door::ANY_ROUND_READ.with(|f| f.set(control));
+        crate::door::ROUND_PLACES.with(|f| f.set(places));
         let mut h = Secrets::default();
         crate::duty::set_balance_for_tests(&mut h, 5_400_000);
-        let known: Vec<[u8; 32]> = (0..40u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x6B; id }).collect();
-        let (mut newcomer, mut decision) = ([0u8; 32], [0u8; 32]);
-        newcomer[31] = 0xC0;
+        let feeds: Vec<[u8; 32]> = (0..40u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x6B; id }).collect();
+        let mut decision = [0u8; 32];
         decision[31] = 0xDE;
-        for id in &known {
-            crate::door::known_for_tests(&mut h, id);
-        }
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(known.iter().copied().chain([newcomer])));
-        crate::door::worth(known.iter().copied().chain([newcomer]), crate::door::Worth::Low);
-        let io: Vec<Io> = known.iter().chain([&newcomer, &decision]).map(|&id| Io::Get { id, subscribe: true }).collect();
+        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(feeds.iter().copied()));
+        crate::door::worth(feeds.iter().copied(), crate::door::Worth::Low);
+        let io: Vec<Io> = feeds.iter().chain([&decision]).map(|&id| Io::Get { id, subscribe: true }).collect();
         let (out, _) = crate::door::issue(&mut h, io);
         crate::door::metered(&mut h, Vec::new());
         crate::door::ANY_ROUND_READ.with(|f| f.set(false));
+        crate::door::ROUND_PLACES.with(|f| f.set(false));
         crate::door::ROUND_WAITS.with(|w| w.borrow_mut().clear());
-        let sent = |x: &[u8; 32]| out.iter().any(|o| matches!(o, Io::Get { id, .. } if id == x));
-        let known_us: i64 = out.iter().filter(|x| matches!(x, Io::Get { id, .. } if known.contains(id))).map(crate::duty::cost).sum();
-        (sent(&newcomer), sent(&decision), 5_400_000 - known_us)
+        let feeds_us: i64 = out.iter().filter(|x| matches!(x, Io::Get { id, .. } if feeds.contains(id))).map(crate::duty::cost).sum();
+        (out.iter().any(|o| matches!(o, Io::Get { id, .. } if *id == decision)), 5_400_000 - feeds_us)
     }
-    let (newcomer, decision, after) = run(false);
-    eprintln!("FIRST READS DECIDE: newcomer's feed sent {newcomer}, decision read sent {decision}, balance after the known low feeds {} ms", after / 1000);
-    let control = run(true);
-    eprintln!("NEGATIVE CONTROL (every round read a decision): newcomer's feed sent {}, decision read sent {}, balance after the known low feeds {} ms", control.0, control.1, control.2 / 1000);
-    assert!(!control.1 && control.2 < GATE_RESERVE_US, "control: the known low feeds must spend the band and hold the decision read ({control:?})");
-    assert!(newcomer && decision, "a newcomer's first read or the decision read held behind known low feeds");
-    assert!(after >= GATE_RESERVE_US, "known low feeds spent past the reserve: {} ms", after / 1000);
+    let (decision, after) = run(false, false);
+    let (_, placing) = run(true, false);
+    eprintln!("ROUTINE ROUND: decision read sent {decision}, balance after its low feeds {} ms; PLACING ROUND: balance after its feeds {} ms", after / 1000, placing / 1000);
+    let control = run(false, true);
+    eprintln!("NEGATIVE CONTROL (every round read a decision): decision read sent {}, balance after the routine round's low feeds {} ms", control.0, control.1 / 1000);
+    assert!(!control.0 && control.1 < GATE_RESERVE_US, "control: the routine round's feeds must spend the band and hold the decision read ({control:?})");
+    assert!(decision, "the decision read held behind a routine round's low feeds");
+    assert!(after >= GATE_RESERVE_US, "a routine round's low feeds spent past the reserve: {} ms", after / 1000);
+    assert!(placing < GATE_RESERVE_US, "the placing round's feeds held at the reserve: {} ms", placing / 1000);
 }
 
 /// AN UNLISTED ASKER's LISTING IS READ AND DECIDED ON IN THE WAKE-UP THAT OPENS ITS ASK (live k68 r1 on 52a6536, 12-18,
