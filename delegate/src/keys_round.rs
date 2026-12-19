@@ -1252,7 +1252,8 @@ fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov
     io
 }
 
-/// A SPACE's VIEW FOR ITS GROUPS (`acts::GroupView`, `member ‖ parent`): kept from the parent's whole picture, for the
+/// A SPACE's VIEW FOR ITS GROUPS (`acts::GroupView`, `member ‖ parent`): kept from the parent's WHOLE picture only (a
+/// short one returns before the acts owed: a share kept to a list short of an account would take them off), for the
 /// groups of it this account holds (its mandate's spaces whose group key names it) — and, changed, those groups MARKED:
 /// their rounds keep them to it at once (an input arrived), never on a later pass.
 const GROUP_VIEW: &[u8] = b"identity_upkeep/group-view/";

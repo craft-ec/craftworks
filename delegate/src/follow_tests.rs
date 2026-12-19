@@ -2442,6 +2442,12 @@ fn g2c4a_a_spaces_round_keeps_the_view_its_groups_are_kept_to() {
     assert!(v.passes["members"].contains(&b.id()), "B passes `members`: {v:?}");
     assert!(crate::upkeep::marked_now(&w.h).contains(&(w.member, g)), "the audience marked");
 
+    // CONTROL: the list not read whole (an act it builds on not read: `Gov::missing`) — no view (a share kept to a list
+    // short of an account would take them off).
+    let mut c = bee_world(&[added.clone(), json!({ "act": "app", "app": "text", "on": true, "at": 11, "deps": ["not-read"] })], &b);
+    identity::upkeep_set_mandate(&mut c.h, &c.member, &me, &spaces);
+    c.run();
+    assert!(crate::upkeep::keys_round::group_view_kept(&c.h, &c.member, &SPACE).is_none(), "control: a list not read whole — no view: {:?}", c.said());
     // CONTROL: no group of it held — no view.
     let mut c = bee_world(&[added], &b);
     c.run();
