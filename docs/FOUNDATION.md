@@ -1546,7 +1546,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    it begin again; the node itself still reads nothing with a page open. Found by the simulation under the network's real
    model — notified only what a node SUBSCRIBED, every scenario since 3a.3: `a_node_with_no_wake_ups_decides_in_its_pages_requests`,
    A's copy of B's key operations never let go while the pages stayed open, two heads for good; control `NO_PAGE_FOLLOW`); or the page
-   gone (subscribed at the next wake-up). Then it is read from the page again — and what the
+   gone (subscribed at the next wake-up — only where a subscription can be taken, `door::subscribe_later`: past
+   `SUBS_MAX` the copy is kept unfollowed and read when its round next asks, never re-read for nothing at the close; a
+   read held for the budget keeps its LOW word to the wake-up that asks it again, `door::woke` — live k68-erase on
+   bccc310, the close's 49 unfollowed reads and the held ones asked as decisions held the placing round at the floor;
+   test `a_page_close_hand_over_does_not_hold_a_placing_rounds_reads`, controls `HANDOVER_ANY`, `LOW_LOST`). Then it is read from the page again — and what the
    page signed or let go BEGINS THE ROUNDS THAT READ IT, as a notification of a change would (`node::page_asked`: sim
    own-long-run seed 885 at 1000 seeds — the page's last key change cleared the mark, its generation deeper, and with the
    page closed nothing began the account's round again: no mark at rest). And A PICTURE
