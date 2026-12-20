@@ -1267,7 +1267,9 @@ fn versions_held(w: &World, people: &People) -> Option<String> {
         let named = last.as_ref().is_some_and(|d| {
             d.step == craftworks_rules::steps::KEYS_NOT_PLACED && listed.contains(&people.did(i))
                 || d.step == craftworks_rules::steps::NOT_LISTED && listed.contains(&people.did(i))
-                || d.why.contains(" waiting") && !d.why.contains(" 0 waiting")
+                // (A count of none — " 0 waiting" or "(0 waiting", as "not in the tree yet (0 waiting: …" says it — names
+                // nothing: kick-two seeds 24/86, a put-out C's word read as a step it lacked.)
+                || d.why.contains(" waiting") && !d.why.contains(" 0 waiting") && !d.why.contains("(0 waiting")
         });
         if named {
             let behind: Vec<String> = crate::upkeep::inputs_of(&node.h, &node.member, &SPACE)

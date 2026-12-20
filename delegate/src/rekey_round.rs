@@ -677,6 +677,10 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
             }
             crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::STALLED, &format!("{}: its files' re-key round did not finish: dropped", r.name));
             keep(h, None);
+            // (…ITS SPACE MARKED: run again at once, never left to the next whole pass — 12-20, sim kick-remover-down
+            // seed 110: the only node left to write a removal's salt had its write's round dropped, and with nothing
+            // else changing, the space was never read again before rest. A keys round stalled is marked the same.)
+            mark(h, vec![(r.member, r.space)]);
         }
     }
     // (A share whose owner has had its time: its space read again — `share`.)
