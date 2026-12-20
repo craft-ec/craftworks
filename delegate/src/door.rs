@@ -505,6 +505,7 @@ pub fn paced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     let (mut sent, mut keep) = (Vec::new(), Vec::new());
     // (In order within each kind: one held stops those behind it; a deferrable one never holds the rest.)
     let (mut stop, mut stop_def) = (false, false);
+    let mut runs = 0usize;
     let mut fresh = Vec::new();
     for x in out {
         // (Declared twice — a round's every operation background, its burns deferrable too — the deferrable word holds.)
@@ -522,10 +523,12 @@ pub fn paced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
             sent.push(x);
             continue;
         }
-        let c = crate::duty::cost(&x);
+        // (Its answer's run commits too: past a full journal, a compaction's writes — `duty::commit_outlook`.)
+        let c = crate::duty::cost(&x) + crate::duty::commit_outlook(h, runs + 1) - crate::duty::commit_outlook(h, runs);
         let blocked = if d { stop_def } else { stop };
         if !blocked && crate::duty::admits(bal, c, d) {
             bal -= c;
+            runs += 1;
             sent.push(x);
         } else {
             if d { stop_def = true } else { stop = true }

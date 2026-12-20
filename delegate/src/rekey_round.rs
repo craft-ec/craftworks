@@ -450,7 +450,7 @@ fn paced<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
         }
         return rest;
     }
-    let (reads, pieces) = part_cost(&r, gets.len());
+    let (reads, pieces) = part_cost(h, &r, gets.len());
     let bal = crate::duty::balance(h) - owed;
     r.owed = owed;
     // (AN ASK AGAIN OF READS ANSWERED NONE waits for the door's backoff: asked in the same chain, the door answers each
@@ -513,17 +513,18 @@ thread_local! {
 /// What `n` piece reads of the round's step will cost the duty budget: `(the reads, what follows from them)` —
 /// re-keyed, each a piece put under the new key (its size the file's chunk), and a part's reads (more than one) the
 /// file's end with them (`FILE_END_US`: its index and root put, its row written — measured with the gate, ~0.35 s);
-/// read back, the reads alone.
+/// read back, the reads alone. With the reads, what the commits of the runs they wake will write out of a journal past
+/// its bound (`duty::commit_outlook`).
 const FILE_END_US: i64 = 500_000;
-fn part_cost(r: &Round, n: usize) -> (i64, i64) {
+fn part_cost<H: Host>(h: &H, r: &Round, n: usize) -> (i64, i64) {
     let n = n as i64;
     match &r.step {
         Step::Recoding { rec, .. } => {
             let kb = craftworks_files::Plan::of(rec.size()).chunk as i64 / 1024;
             let end = if n > 1 { FILE_END_US } else { 0 };
-            (n * crate::duty::GET_US, n * (crate::duty::PUT_US + crate::duty::PUT_US_PER_KB * kb + 5_000) + end)
+            (n * crate::duty::GET_US + crate::duty::commit_outlook(h, 2 * n as usize), n * (crate::duty::PUT_US + crate::duty::PUT_US_PER_KB * kb + 5_000) + end)
         }
-        _ => (n * crate::duty::GET_US, 0),
+        _ => (n * crate::duty::GET_US + crate::duty::commit_outlook(h, n as usize), 0),
     }
 }
 /// A page's request (`node::carry`): the round's held reads, let out as its chain takes them. What goes out.
@@ -539,7 +540,7 @@ fn let_held<H: Host>(h: &mut H, mut r: Round) -> Vec<Io> {
     if r.held.iter().any(|x| matches!(x, Io::Get { id, .. } if crate::door::not_there_yet(h, id))) {
         return Vec::new();
     }
-    let (reads, pieces) = part_cost(&r, r.held.len());
+    let (reads, pieces) = part_cost(h, &r, r.held.len());
     let bal = crate::duty::balance(h) - r.owed;
     // (Held past `HELD_MAX_MS`, or a takeover: at the floor, not the reserve.)
     let ok = crate::duty::admits(bal, reads + pieces, false) || at_floor(h, &r) && crate::duty::admits_floor(bal, reads + pieces);

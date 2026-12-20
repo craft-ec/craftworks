@@ -66,7 +66,7 @@ pub const FLOOR_KEEP_US: i64 = 3_100_000;
 /// Deferrable work (a burn of old pieces) only while the balance stays above this.
 pub const HIGH_US: i64 = 6_000_000;
 /// The node's inline work for a PUT or an UPDATE a run sends (its upsert: ~15 ms, +0.5 ms a KB put — 20 pieces of 16 KB
-/// in 446 ms), an instance, a run's own commit (one journal write, 6–12 ms).
+/// in 446 ms), an instance, a run's commit's first write (its others: `commit_charge`).
 pub const UPSERT_US: i64 = 15_000;
 pub const PUT_US_PER_KB: i64 = 500;
 pub const INSTANCE_US: i64 = 3_000;
@@ -80,6 +80,119 @@ pub fn run_us(kind: &str) -> i64 {
         "subscribed" => 25_000,
         _ => 14_000,
     }
+}
+/// A RUN's COMMIT, PRICED BY ITS WRITES (12-21). freenet keeps each secret on its own (`secrets_store::store_secret`:
+/// the value encrypted, the old ciphertext moved to its snapshot history, a tmp file synced and renamed), inside the run
+/// it charges — and a run's commit (`commit::flush`, after `ran`) is its door copies (a piece read: 16 KB each), then a
+/// segment or, a compaction due, the journal's base after up to `commit::OUT_A_RUN` of its oldest entries written out.
+/// `ran` counted `FLUSH_US` — one write — for every commit. MEASURED (the `spend` build's per-write log, live k90 on
+/// 7fd97fa, fz and fx, 12-21, 2453 writes): a write takes ~10.6 ms whatever its size (≤ 1 KB 9.7 ms mean, ≤ 4 KB 12.7,
+/// ≤ 16 KB 11.4, ≤ 64 KB 9.0, ≤ 256 KB 6.0); and a re-key's runs make ~2–3.5 each (fz, A re-keying 21 pieces with no page
+/// open, 12-20 21:20: its 22 got runs 76 writes 896 ms, its 51 put runs 115 writes 1290 ms) — the ledger charged 51 + 22
+/// flushes, 0.73 s, of 2.19 s: its whole calib under freenet's by 1.32 s in that one minute (model 2462 ms, measured
+/// 3780). The burst the ledger then let in at the floor is what freenet refused 4 wake-ups for (aa96, fz w72: 23 pieces
+/// at a ledger of 5.34 s). `WRITE_US`: a write over every size bucket's mean but the ≤ 4 KB one (12.7 ms).
+pub const WRITE_US: i64 = 12_000;
+/// What a commit of these writes (their sizes, bytes — the price does not depend on them, measured) costs the node.
+pub fn commit_price(sizes: &[usize]) -> i64 {
+    sizes.len() as i64 * WRITE_US
+}
+thread_local! {
+    /// Whether this run was charged (`ran`): its commit is too.
+    static CHARGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (7fd97fa's ledger and commit): every commit counted at `FLUSH_US`, whatever it writes; no
+    /// compaction foreseen; the journal written out past `commit::JOURNAL_MAX` by every run.
+    pub(crate) static COMMIT_FLAT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// Whether this run was charged and its commit is not yet (`commit_charge` takes it).
+pub fn run_charged() -> bool {
+    CHARGED.with(|c| c.get())
+}
+/// A CHARGED RUN COMMITS (`commit::plan`'s write sizes, before the commit is made): what its writes cost past the
+/// `FLUSH_US` `ran` counted is charged now — in the same commit (the ledger is a journal entry: its value changes, not its
+/// size, so the plan priced is the commit made). What was charged.
+pub fn commit_charge<H: Host>(h: &mut H, sizes: &[usize]) -> i64 {
+    if !CHARGED.with(|c| c.replace(false)) {
+        return 0;
+    }
+    #[cfg(test)]
+    if COMMIT_FLAT.with(|f| f.get()) {
+        return 0;
+    }
+    let extra = (commit_price(sizes) - FLUSH_US).max(0);
+    charge(h, extra);
+    #[cfg(feature = "spend")]
+    if extra > 0 {
+        crate::spend::model_commit(h, extra);
+    }
+    extra
+}
+thread_local! {
+    /// THE JOURNAL as this run read it (`set_journal`): its bytes, and its entries' bytes oldest first.
+    static JOURNAL: std::cell::RefCell<(usize, Vec<usize>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+}
+/// The journal this run read (`commit::load`, at the run's start).
+pub fn set_journal(j: &crate::commit::Journal) {
+    JOURNAL.with(|x| *x.borrow_mut() = (j.bytes(), j.sizes_oldest_first()));
+}
+/// PREDICTED, what the COMMITS of the next `runs` runs will write past the one write a run's price counts (`h`: the
+/// balance now): a journal past its bound makes a run's commit a compaction that first writes out up to
+/// `commit::OUT_A_RUN` of its oldest entries, until it holds `commit::JOURNAL_KEEP` — each its own write, `WRITE_US`;
+/// small entries take that many runs (128 KB of 200 B entries: 20 runs of 32 writes). Past `commit::JOURNAL_MAX` only a
+/// run with room for it does it (`may_write_out`), so at most what is above `WRITE_OUT_US` and one run's more; past
+/// `commit::JOURNAL_HARD`, every run. Measured (aa96, fz 12-20 19:10:57–19:11:09): the 21 runs answering a re-key's 21
+/// piece PUTs held freenet's loop 11.6 s, ~550 ms each, where a put run is priced 41 ms. A part's price
+/// (`rekey_round::part_cost`) and a held background write's (`door::paced`) carry it.
+pub fn commit_outlook<H: Host>(h: &H, runs: usize) -> i64 {
+    #[cfg(test)]
+    if COMMIT_FLAT.with(|f| f.get()) {
+        return 0;
+    }
+    let writes = |bound: usize| {
+        JOURNAL.with(|x| {
+            let (bytes, sizes) = &*x.borrow();
+            let (mut size, mut i, mut writes) = (*bytes, 0usize, 0i64);
+            for _ in 0..runs {
+                if size <= bound {
+                    break;
+                }
+                let mut outs = 0;
+                while outs < crate::commit::OUT_A_RUN && size > crate::commit::JOURNAL_KEEP && i < sizes.len() {
+                    size -= sizes[i];
+                    i += 1;
+                    outs += 1;
+                }
+                if outs == 0 {
+                    break;
+                }
+                writes += outs as i64;
+            }
+            writes * WRITE_US
+        })
+    };
+    let forced = writes(crate::commit::JOURNAL_HARD);
+    let all = writes(crate::commit::JOURNAL_MAX);
+    // (Past `JOURNAL_MAX` alone, written out only while the balance is at `WRITE_OUT_US`: what is above it, one run's more.)
+    let room = balance(h) - WRITE_OUT_US;
+    let roomy = if room >= 0 { room + crate::commit::OUT_A_RUN as i64 * WRITE_US } else { 0 };
+    forced + (all - forced).min(roomy)
+}
+/// THE JOURNAL's WRITING OUT IS HOUSEKEEPING (`commit::JOURNAL_MAX`..`JOURNAL_HARD`): done by a run with room for it —
+/// free (a page's request or its leg: never charged), or the balance at this, near full: above what a re-key part held
+/// at the floor needs (`FLOOR_KEEP_US` + a part, ≤ 3.6 s: 6.7 s) and the burns' `HIGH_US` — so it never takes the
+/// budget they wait for. (At `HIGH_US` — measured with the aa96 gate, `table_tests` — every minute's ~400 ms of it kept
+/// the balance at 5.7–6.0 s and a held part never went.)
+pub const WRITE_OUT_US: i64 = 9_000_000;
+/// Whether this run's commit may write the journal out past `commit::JOURNAL_MAX` (`WRITE_OUT_US`).
+pub fn may_write_out<H: Host>(h: &H) -> bool {
+    #[cfg(test)]
+    if COMMIT_FLAT.with(|f| f.get()) {
+        return true;
+    }
+    free() || balance(h) >= WRITE_OUT_US
 }
 /// PREDICTED, what sending `x` will cost (pacing's price): the node's inline work for it and the run its answer wakes.
 /// CALIBRATED 12-11 (the series above): each answer run measured whole + an instance + its chain's gap (the upserts of
@@ -99,7 +212,7 @@ pub fn cost(x: &Io) -> i64 {
     }
 }
 /// The node's inline work for what a run sends (charged to that run's leg).
-fn inline(out: &[Io]) -> i64 {
+pub(crate) fn inline(out: &[Io]) -> i64 {
     out.iter()
         .map(|x| match x {
             Io::Put { state, .. } => UPSERT_US + PUT_US_PER_KB * (state.len() as i64 / 1024),
@@ -125,6 +238,7 @@ pub fn set_clock(f: fn() -> i64) {
 }
 pub fn run_began(us: i64) {
     RUN_BEGAN_US.store(us, std::sync::atomic::Ordering::Relaxed);
+    CHARGED.with(|c| c.set(false));
 }
 thread_local! {
     /// Time of this instance's runs that wrote nothing, not charged yet (µs).
@@ -223,6 +337,8 @@ pub fn ran<H: Host>(h: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
     }
     let carried = CARRIED.with(|c| c.replace(0));
     charge(h, us + carried + FLUSH_US);
+    // (Its commit's writes past `FLUSH_US` charged as the run commits — `commit_charge`.)
+    CHARGED.with(|c| c.set(true));
     #[cfg(feature = "spend")]
     crate::spend::model(h, us + carried + FLUSH_US, false);
     out

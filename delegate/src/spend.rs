@@ -94,6 +94,13 @@ pub fn model<H: Host>(h: &mut H, us: i64, carried: bool) {
     c.model_min = c.model_min.min(crate::duty::balance(h));
     put_calib(h, &c);
 }
+/// A charged run's commit, past the `FLUSH_US` its run was counted (`duty::commit_charge`): the same run.
+pub fn model_commit<H: Host>(h: &mut H, us: i64) {
+    let mut c = calib(h);
+    c.model_us += us;
+    c.model_min = c.model_min.min(crate::duty::balance(h));
+    put_calib(h, &c);
+}
 fn shadow_at(c: &Calib, now_us: i64) -> i64 {
     if c.at_us == 0 {
         return c.shadow;
@@ -231,9 +238,81 @@ pub fn add<H: Host>(h: &mut H, kind: &str, us: u64, store: Store) {
     h.set_secret(SPEND, &bincode::serialize(&m).expect("a map encodes"));
 }
 
+
+/// EACH WRITE's COST BY ITS SIZE (12-21, the commit's price): every secret write of a run — its bytes, its µs on the
+/// node's clock — in size buckets (≤1, ≤4, ≤16, ≤64, ≤256, ≤1024 KB, more), kept across runs, said at a wake-up.
+static mut SIZED: [(u64, u64, u64, u64); 7] = [(0, 0, 0, 0); 7];
+const SIZED_KEY: &[u8] = b"identity_upkeep/spend-sized";
+fn bucket(len: usize) -> usize {
+    match len {
+        0..=1024 => 0,
+        1025..=4096 => 1,
+        4097..=16384 => 2,
+        16385..=65536 => 3,
+        65537..=262144 => 4,
+        262145..=1048576 => 5,
+        _ => 6,
+    }
+}
+/// A write of `len` bytes took `us`.
+#[allow(static_mut_refs)]
+pub fn wrote_sized(len: usize, us: u64) {
+    unsafe {
+        if MEASURING {
+            return;
+        }
+        let b = &mut SIZED[bucket(len)];
+        b.0 += 1;
+        b.1 += us;
+        b.2 += len as u64;
+        b.3 = b.3.max(us);
+        RUN_W.0 += 1;
+        RUN_W.1 += len as u64;
+    }
+}
+/// The measuring flush runs (its writes are not the run's).
+pub static mut MEASURING: bool = false;
+/// This run's writes: how many, their bytes.
+static mut RUN_W: (u64, u64) = (0, 0);
+/// THE RUNS WHOSE COMMIT TOOK LONG (> 40 ms): kind, its own time to the commit (what the ledger times), the commit's
+/// time, its writes and bytes — the 40 longest kept, said at a wake-up.
+const FLUSHED: &[u8] = b"identity_upkeep/spend-flushed";
+type Flushed = (String, u64, u64, u64, u64);
+#[allow(static_mut_refs)]
+pub fn flushed<H: Host>(h: &mut H, kind: &str, own_us: u64, flush_us: u64) {
+    let (n, bytes) = unsafe { std::mem::take(&mut RUN_W) };
+    let mut s: [(u64, u64, u64, u64); 7] = h.get_secret(SIZED_KEY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let run = unsafe { std::mem::take(&mut SIZED) };
+    for (a, b) in s.iter_mut().zip(run.iter()) {
+        a.0 += b.0;
+        a.1 += b.1;
+        a.2 += b.2;
+        a.3 = a.3.max(b.3);
+    }
+    h.set_secret(SIZED_KEY, &bincode::serialize(&s).expect("encodes"));
+    if flush_us > 40_000 {
+        let mut f: Vec<Flushed> = h.get_secret(FLUSHED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+        f.push((kind.to_string(), own_us, flush_us, n, bytes));
+        f.sort_by(|a, b| b.2.cmp(&a.2));
+        f.truncate(40);
+        h.set_secret(FLUSHED, &bincode::serialize(&f).expect("encodes"));
+    }
+}
+fn sized_report<H: Host>(h: &mut H) {
+    let s: [(u64, u64, u64, u64); 7] = h.get_secret(SIZED_KEY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let names = ["<=1K", "<=4K", "<=16K", "<=64K", "<=256K", "<=1M", ">1M"];
+    let parts: Vec<String> = s.iter().zip(names).filter(|(b, _)| b.0 > 0).map(|(b, n)| format!("{n} {}w {}us {}us-mean {}us-max {}KB-mean", b.0, b.1, b.1 / b.0.max(1), b.3, b.2 / b.0.max(1) / 1024)).collect();
+    let f: Vec<Flushed> = h.get_secret(FLUSHED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let fl: Vec<String> = f.iter().map(|(k, o, u, n, b)| format!("{k} own {}ms commit {}ms {n}w {}KB", o / 1000, u / 1000, b / 1024)).collect();
+    identity::upkeep_trace(h, &[format!("writes by size: {}; long commits: {}", parts.join(", "), fl.join("; "))]);
+    h.set_secret(SIZED_KEY, &bincode::serialize(&[(0u64, 0u64, 0u64, 0u64); 7]).expect("encodes"));
+    h.set_secret(FLUSHED, &bincode::serialize(&Vec::<Flushed>::new()).expect("encodes"));
+}
+
 /// What was spent since the last report, by kind (largest first), in the node's trace; begun again.
 pub fn report<H: Host>(h: &mut H) {
     calib_report(h, now_us());
+    sized_report(h);
     let m = read(h);
     if m.is_empty() {
         return;

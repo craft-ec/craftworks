@@ -86,7 +86,7 @@ impl Store for Killed {
 fn killed(node: &Node, writes: &BTreeMap<Vec<u8>, Vec<u8>>, k: usize, spare: bool) -> Node {
     let mut s = Killed { m: node.m.clone(), left: k, made: 0 };
     let mut j = node.j.clone();
-    commit::flush(&mut s, &mut j, writes.clone(), spare);
+    commit::flush(&mut s, &mut j, writes.clone(), spare, true);
     Node::of(s.m)
 }
 
@@ -119,14 +119,14 @@ fn a_run_killed_after_any_prefix_of_its_writes_leaves_the_door_old_or_new() {
     let mut out = Vec::new();
     let w = run(&base, |r| out = crate::door::issue(r, vec![Io::Get { id, subscribe: false }]).0);
     assert_eq!(out.len(), 1, "sent");
-    commit::flush(&mut base.m, &mut base.j, w, false);
+    commit::flush(&mut base.m, &mut base.j, w, false, true);
     let base = Node::of(base.m);
     assert_eq!(door_answer(&base, &id), None, "control: before its answer, still out");
     // ITS ANSWER's RUN: what it writes.
     let writes = run(&base, |r| assert!(crate::door::got(r, &id, Some(&copy))));
     assert!(writes.len() >= 2, "an answer writes its copy and its entry: {:?}", writes.keys().map(|k| String::from_utf8_lossy(k).to_string()).collect::<Vec<_>>());
     let mut whole = base.clone();
-    let n = commit::flush(&mut whole.m, &mut whole.j, writes.clone(), false);
+    let n = commit::flush(&mut whole.m, &mut whole.j, writes.clone(), false, true);
     let whole = Node::of(whole.m);
     assert_eq!(door_answer(&whole, &id), Some(Some(copy.clone())), "control: the whole flush answers from the copy");
     for k in 0..=n {
@@ -180,7 +180,7 @@ fn runs_killed_at_every_write_never_leave_a_mix() {
         let spare = rnd(3) == 0;
         let mut whole = node.clone();
         let segs = whole.j.segments();
-        let n = commit::flush(&mut whole.m, &mut whole.j, writes.clone(), spare);
+        let n = commit::flush(&mut whole.m, &mut whole.j, writes.clone(), spare, true);
         if whole.j.segments() < segs + 1 && n > 0 {
             compactions += 1;
         }

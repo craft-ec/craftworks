@@ -21,7 +21,10 @@
 //! slots written over by the next.
 //!
 //! The journal is bounded (`JOURNAL_MAX` bytes): past it, a compaction first writes out to their own keys its OLDEST
-//! entries (`JOURNAL_KEEP` left, at most `OUT_A_RUN` a run — a run's work stays bounded) — each a key the journal named
+//! entries (`JOURNAL_KEEP` left, at most `OUT_A_RUN` a run — a run's work stays bounded) — by a run with the room for
+//! it (`write_out`: free, or the budget near full, `duty::may_write_out`), or, past `JOURNAL_HARD`, by any. (Each is a write freenet charges: ~33 a run, ~400 ms, where a run
+//! is priced tens — a re-key's burst on a full journal compacted in every run and freenet refused 4 wake-ups, aa96;
+//! `duty::commit_outlook`.) Each a key the journal named
 //! before this run, written the value the journal says, so the state read is the same before and after each such write,
 //! and a kill among them changes nothing. THE TRACE rides in it too: a run that says what it did pays no write of its
 //! own for it.
@@ -55,6 +58,9 @@ pub const JOURNAL_MAX: usize = 512 * 1024;
 pub const JOURNAL_KEEP: usize = 384 * 1024;
 /// …at most this many a run.
 pub const OUT_A_RUN: usize = 32;
+/// Past this, a compaction writes entries out whatever the run (else only one with `write_out` does): the bound a node short of
+/// budget keeps — its runs read the base, `load`.
+pub const JOURNAL_HARD: usize = 1024 * 1024;
 /// SEGMENTS before a COMPACTION: at `SEG_SOFT` when the run may spend (`flush`'s `spare`), at `SEG_HARD` whatever it is
 /// (a run's reads stay bounded: one read a segment, ~0.02 ms).
 pub const SEG_SOFT: u64 = 8;
@@ -90,6 +96,12 @@ impl Journal {
     }
     pub fn bytes(&self) -> usize {
         self.m.iter().map(|(k, (_, v))| k.len() + v.len()).sum()
+    }
+    /// Each entry's bytes (key and value), oldest first: what a compaction past `JOURNAL_MAX` writes out, in order.
+    pub fn sizes_oldest_first(&self) -> Vec<usize> {
+        let mut e: Vec<(u64, usize)> = self.m.iter().map(|(k, (at, v))| (*at, k.len() + v.len())).collect();
+        e.sort_by_key(|(at, _)| *at);
+        e.into_iter().map(|(_, n)| n).collect()
     }
     /// The segments written since the base.
     pub fn segments(&self) -> u64 {
@@ -157,74 +169,94 @@ pub fn view<S: Store + ?Sized>(s: &S, j: &Journal, key: &[u8]) -> Option<Vec<u8>
 }
 
 /// A RUN ENDS: its changes committed in ONE write — a new segment of only them; or, a compaction due (`SEG_SOFT` with
-/// `spare`, `SEG_HARD`, or past `JOURNAL_MAX`), the base — after writing out what the journal must let go. `j`: the
-/// journal as this run read it, the new one after. The host calls made.
-pub fn flush<S: Store + ?Sized>(s: &mut S, j: &mut Journal, writes: BTreeMap<Vec<u8>, Vec<u8>>, spare: bool) -> usize {
+/// `spare`, `SEG_HARD`, or past `JOURNAL_MAX` with `write_out` — past `JOURNAL_HARD` without), the base — after writing out what the journal must let go. `j`: the
+/// journal as this run read it, the new one after. The host calls made. (Its writes are `plan`'s, in its order: what a
+/// run's commit will cost is known before it is made — `duty::ran` charges it.)
+pub fn flush<S: Store + ?Sized>(s: &mut S, j: &mut Journal, writes: BTreeMap<Vec<u8>, Vec<u8>>, spare: bool, write_out: bool) -> usize {
+    let p = plan(s, j, &writes, spare, write_out);
+    for (k, v) in &p.writes {
+        s.keep(k, v);
+    }
+    *j = p.next;
+    p.writes.len()
+}
+
+/// A COMMIT PLANNED: every host write `flush` makes for a run, in order — its door copies, the journal's oldest entries
+/// written out, the commit (a segment, or a compaction's base) — and the journal after it.
+pub struct Plan {
+    pub writes: Vec<(Vec<u8>, Vec<u8>)>,
+    next: Journal,
+}
+impl Plan {
+    /// Each write's bytes (its value: what the node encrypts, keeps and syncs).
+    pub fn sizes(&self) -> Vec<usize> {
+        self.writes.iter().map(|(_, v)| v.len()).collect()
+    }
+}
+/// What `flush` WILL write for `writes` (nothing written here; the same decisions, read from the same store).
+pub fn plan<S: Store + ?Sized>(s: &S, j: &Journal, writes: &BTreeMap<Vec<u8>, Vec<u8>>, spare: bool, write_out: bool) -> Plan {
+    let mut out: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
     let mut changes: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
-    let mut made = 0;
     for (k, v) in writes {
-        if is_journal(&k) || view(s, j, &k).as_deref() == Some(v.as_slice()) {
+        if is_journal(k) || view(s, j, k).as_deref() == Some(v.as_slice()) {
             continue;
         }
         // (A DOOR's COPY, before the commit, to its own key: read only through its entry, which the commit carries — and
         // the journal's word on it let go by the commit.)
-        if copy(&k, &v) {
-            s.keep(&k, &v);
-            made += 1;
-            if j.get(&k).is_some() {
-                changes.push((k, None));
+        if copy(k, v) {
+            out.push((k.clone(), v.clone()));
+            if j.get(k).is_some() {
+                changes.push((k.clone(), None));
             }
         } else {
-            changes.push((k, Some(v)));
+            changes.push((k.clone(), Some(v.clone())));
         }
     }
     if changes.is_empty() {
-        return made;
+        return Plan { writes: out, next: j.clone() };
     }
     let mut next = j.clone();
     for (k, v) in &changes {
         next.apply(k.clone(), v.clone());
     }
     let mut size = next.bytes();
-    let compact = size > JOURNAL_MAX || j.segments() + 1 >= SEG_HARD || (spare && j.segments() + 1 >= SEG_SOFT);
+    // (Past its bound the journal is written out by a run with the room (`write_out`) — or by any, past `JOURNAL_HARD`.)
+    let out_due = size > JOURNAL_MAX && (write_out || size > JOURNAL_HARD);
+    let compact = out_due || j.segments() + 1 >= SEG_HARD || (spare && j.segments() + 1 >= SEG_SOFT);
     if !compact {
         // (THE COMMIT: one segment, this run's changes only.)
-        s.keep(&seg_key(j.next), &bincode::serialize(&(j.next, &changes)).expect("a segment encodes"));
+        out.push((seg_key(j.next), bincode::serialize(&(j.next, &changes)).expect("a segment encodes")));
         next.next += 1;
-        *j = next;
-        return made + 1;
+        return Plan { writes: out, next };
     }
     // (Past its bound: its OLDEST entries written out — each a key the journal named before this run, written the value
     // it says now, so nothing read moves — until it holds `JOURNAL_KEEP`, `OUT_A_RUN` at most. Never a key this run
     // changes: that write would show before the commit.)
-    if size > JOURNAL_MAX {
+    if out_due {
         let ours: std::collections::BTreeSet<&Vec<u8>> = changes.iter().map(|(k, _)| k).collect();
         // (A key this run let go is not in `next`.)
-        let out: Vec<(Vec<u8>, Vec<u8>)> = next.entries().into_iter().filter(|(k, _)| j.get(k).is_some() && !ours.contains(k)).collect();
-        for (k, v) in out.into_iter().take(OUT_A_RUN) {
+        let gone: Vec<(Vec<u8>, Vec<u8>)> = next.entries().into_iter().filter(|(k, _)| j.get(k).is_some() && !ours.contains(k)).collect();
+        for (k, v) in gone.into_iter().take(OUT_A_RUN) {
             if size <= JOURNAL_KEEP {
                 break;
             }
-            if s.stored(&k).as_deref() != Some(v.as_slice()) {
-                s.keep(&k, &v);
-                made += 1;
-            }
             size -= k.len() + v.len();
             next.m.remove(&k);
+            if s.stored(&k).as_deref() != Some(v.as_slice()) {
+                out.push((k, v));
+            }
         }
     }
     // (THE COMMIT: the base, naming the next segment — its order kept compact: 0.. oldest first.)
     let e = next.entries();
     let mut base: Vec<(Vec<u8>, Vec<u8>)> = vec![(NEXT.to_vec(), j.next.to_le_bytes().to_vec())];
     base.extend(e.iter().cloned());
-    s.keep(JOURNAL, &bincode::serialize(&base).expect("a journal encodes"));
-    made += 1;
+    out.push((JOURNAL.to_vec(), bincode::serialize(&base).expect("a journal encodes")));
     next.at = e.len() as u64;
     next.m = e.into_iter().enumerate().map(|(i, (k, v))| (k, (i as u64, v))).collect();
     next.base = j.next;
     next.next = j.next;
-    *j = next;
-    made
+    Plan { writes: out, next }
 }
 
 /// (Tests: the flush as it was before — each changed key in key order, no journal: what a kill mid-flush cut.)

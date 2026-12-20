@@ -69,7 +69,7 @@ impl Counting {
             }
         }
         let mut rec = Rec(&mut self.kept, Vec::new());
-        crate::commit::flush(&mut rec, &mut self.journal, writes, false);
+        crate::commit::flush(&mut rec, &mut self.journal, writes, false, true);
         let kept = rec.1;
         // (What `commit` keeps reads as what the rounds wrote.)
         for k in run.keys() {
