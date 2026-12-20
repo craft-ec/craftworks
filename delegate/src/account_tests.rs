@@ -2327,3 +2327,27 @@ fn g2c4a_two_devices_issue_one_credential() {
     let (_, _, tables) = go(true);
     assert_eq!(tables.len(), 3, "mutant `DRAWN_TOKENS`: F handed a second table: {tables:?}");
 }
+
+/// A PAGE's WRITE TO `people` IS ACTED ON WHEN IT ARRIVES (owner rule: inputs, not the 60 s wake-up): this device's
+/// `people` feed changes (a friend made) — the notification (`node::notified`) begins the account's own round in the same
+/// run (its first read, the account's key log, asked). CONTROL: the same change where the account's circles are not
+/// kept here — nothing begun.
+#[test]
+fn g2c4a_a_change_to_people_begins_the_circles_round_at_once() {
+    let begun = |w: &mut World| {
+        let names = identity::upkeep_names(&w.h, &w.member).unwrap();
+        let feed = data::Open::new(TAIL, &w.member, &identity::blind_name(&identity::table_key(&names, "people", 0), "people")).id_bytes();
+        let st = w.net.st[&feed].clone();
+        let (io, _) = crate::node::notified(&mut w.h, feed, &st);
+        io.iter().any(|x| matches!(x, Io::Get { id: i, .. } if *i == id(IDLOG, &w.did)))
+    };
+    let (mut w, ..) = circles_world();
+    assert!(begun(&mut w), "the own round begun in the run the change arrived");
+    let mut c = world(true);
+    run(&mut c);
+    own_catalog(&mut c);
+    own_people(&mut c, &[("friend/did:craftec:x".into(), r#"{"at":1}"#.into())]);
+    let did = crate::rekey_round::own_account(&c.h, &c.member).unwrap();
+    crate::rekey_round::keep_inputs_for_tests(&mut c.h, &c.member, &did, &[]);
+    assert!(!begun(&mut c), "control: circles not kept here — nothing begun");
+}

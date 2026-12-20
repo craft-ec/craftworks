@@ -423,6 +423,9 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
     crate::rekey_round::notified_by(c, &id);
     let mut io = crate::upkeep::notified_by(c, &id);
     io.extend(crate::account_round::notified(c, &id));
+    // (…and the account's own round, where the change is its circles' input — `rekey_round::notified_by` brought it
+    // forward: run in the run the change arrives, never on the next wake-up.)
+    io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
     (io, unprompted(c, "notified", out))
 }
