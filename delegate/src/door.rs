@@ -73,9 +73,6 @@ struct Entry {
 const E: &[u8] = b"door/e/";
 const H: &[u8] = b"door/h/";
 const WANTED: &[u8] = b"door/wanted";
-/// A WANTED read: `(id, subscribe, low)` — LOW (`low`: a held copy's subscription, a versioned copy, a standing wait)
-/// kept with it, so the wake-up that asks it again paces it as low (`woke`).
-type Want = ([u8; 32], bool, bool);
 const ASKED: &[u8] = b"door/asked";
 const HELD_BLOCKS: &[u8] = b"door/blocks";
 const SPENT: &[u8] = b"door/spent";
@@ -1003,7 +1000,7 @@ fn said<H: Host>(h: &mut H, net: &[Io], here: &[Reply]) {
 pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let w = identity::upkeep_wakeups(h);
     let (mut out, mut here) = (Vec::new(), Vec::new());
-    let mut wanted: Vec<Want> = list(h, WANTED);
+    let mut wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
     // (This wake-up's spend so far — derived — and what this call adds to it.)
     let mut used = spent(h);
@@ -1115,13 +1112,14 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             over_duty = false;
         }
         if used + cost > BUDGET || over_duty {
-            // (…and LOW kept with it — `low` is this run's word: lost with the run, a held low read came back at the next
-            // wake-up as a DECISION read. Live k68-erase on bccc310, 12-20, fx: the page-close hand-over (w204) sent its
-            // copies' subscriptions down to the reserve and held 46; at w205 17 of them went as decision reads to the
-            // floor ("31 read(s) held … balance 3080 ms"), 6 versioned copies more at w206 and w207, and the placing
-            // round's two key-log reads were held at the floor each wake-up until the round was dropped as stalled.)
-            if !wanted.iter().any(|(x, ..)| *x == id) {
-                wanted.push((id, subscribe, LOW.with(|l| l.borrow().contains(&id)) && low_kept()));
+            // (…LOW NOT kept with it: `low` is this run's word — asked again, the read is paced by what it is worth
+            // (`worth`, `round_decides`). Live k68-erase on c265340, 12-21, fx: A's page closed and its held copies'
+            // subscriptions went LOW (`subscribe_later`) — A's own inbox among them; kept low in WANTED, the inbox read
+            // was held under the reserve w31–w34 (balance 4813, 4270, 4239, 4632 ms) while C's history ask sat in it,
+            // and C was never placed in the window. A decision input's read is a decision read once its first run is
+            // past.)
+            if !wanted.iter().any(|(x, _)| *x == id) {
+                wanted.push((id, subscribe));
             }
             // (…its WORTH kept with it: asked again from `woke`, out of the round that marked it low (`low`), a low one
             // must not take a decision input's subscription.)
@@ -1251,7 +1249,7 @@ pub fn reads_shadow<H: Host>(h: &H) -> i64 {
 /// Reads kept for a later wake-up: WANTED (past a wake-up's operations, or held for the duty budget) and the copies
 /// whose subscription waits (`LATER`).
 pub fn wanted_count<H: Host>(h: &H) -> usize {
-    list::<H, Want>(h, WANTED).len() + list::<H, [u8; 32]>(h, LATER).len()
+    list::<H, ([u8; 32], bool)>(h, WANTED).len() + list::<H, [u8; 32]>(h, LATER).len()
 }
 fn reads_shadow_charge<H: Host>(h: &mut H, us: i64) {
     let bal = (reads_shadow(h) - us).max(crate::duty::FLOOR_US);
@@ -1275,20 +1273,12 @@ thread_local! {
     /// THE NEGATIVE CONTROL (bccc310's door): a page's copies subscribed at its close whether a subscription can be
     /// taken or not.
     pub(crate) static HANDOVER_ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// THE NEGATIVE CONTROL (bccc310's door): a low read held for a later wake-up asked then as a decision read.
-    pub(crate) static LOW_LOST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 fn handover_any() -> bool {
     #[cfg(test)]
     return HANDOVER_ANY.with(|f| f.get());
     #[cfg(not(test))]
     false
-}
-fn low_kept() -> bool {
-    #[cfg(test)]
-    return !LOW_LOST.with(|f| f.get());
-    #[cfg(not(test))]
-    true
 }
 #[cfg(test)]
 thread_local! {
@@ -1587,9 +1577,8 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
         _ => false,
     });
     put_list(h, ASKED, &asked);
-    let wanted: Vec<Want> = list(h, WANTED);
-    put_list::<H, Want>(h, WANTED, &[]);
-    low(wanted.iter().filter(|w| w.2).map(|w| w.0));
+    let wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
+    put_list::<H, ([u8; 32], bool)>(h, WANTED, &[]);
     // (No page open any more: what waited on its word asked of the network — nobody's requests wait behind it — and
     // what its word made held, SUBSCRIBED now: read again with its subscription, as a first read is.)
     let (gone, later) = if page_open(h) { (Vec::new(), Vec::new()) } else { (page_gone(h), subscribe_later(h)) };
@@ -1597,7 +1586,7 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     // issues them with every other ask, within the budget. Issued here they were marked asked, and the pump's issue then
     // took them for "asked: its answer is on its way" — never sent (11-26, v460: fz's account round and fx's inbox read
     // lost `LOST` wake-ups each, k87-three and k68-erase).
-    let io = wanted.into_iter().map(|(id, subscribe, _)| Io::Get { id, subscribe }).chain(gone).chain(later).collect();
+    let io = wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(gone).chain(later).collect();
     let due = list::<H, [u8; 32]>(h, GONE)
         .into_iter()
         .filter(|id| matches!(entry(h, id), Some(Entry { s: S::Gone { at }, misses, .. }) if w == at + again_after(misses)))

@@ -1554,10 +1554,12 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    model — notified only what a node SUBSCRIBED, every scenario since 3a.3: `a_node_with_no_wake_ups_decides_in_its_pages_requests`,
    A's copy of B's key operations never let go while the pages stayed open, two heads for good; control `NO_PAGE_FOLLOW`); or the page
    gone (subscribed at the next wake-up — only where a subscription can be taken, `door::subscribe_later`: past
-   `SUBS_MAX` the copy is kept unfollowed and read when its round next asks, never re-read for nothing at the close; a
-   read held for the budget keeps its LOW word to the wake-up that asks it again, `door::woke` — live k68-erase on
-   bccc310, the close's 49 unfollowed reads and the held ones asked as decisions held the placing round at the floor;
-   test `a_page_close_hand_over_does_not_hold_a_placing_rounds_reads`, controls `HANDOVER_ANY`, `LOW_LOST`). Then it is read from the page again — and what the
+   `SUBS_MAX` the copy is kept unfollowed and read when its round next asks, never re-read for nothing at the close —
+   live k68-erase on bccc310, the close's 49 unfollowed reads spent the bucket and held the placing round; test
+   `a_page_close_hand_over_does_not_hold_a_placing_rounds_reads`, control `HANDOVER_ANY`. The close's LOW word is that
+   run's only: a read held for the budget is paced at the next wake-up by what it is worth — a decision input as a
+   decision — live k68-erase on c265340, which kept it, held A's own inbox under the reserve four wake-ups with C's
+   history ask in it; test `a_handed_over_decision_input_is_read_as_a_decision_after_its_first_run`). Then it is read from the page again — and what the
    page signed or let go BEGINS THE ROUNDS THAT READ IT, as a notification of a change would (`node::page_asked`: sim
    own-long-run seed 885 at 1000 seeds — the page's last key change cleared the mark, its generation deeper, and with the
    page closed nothing began the account's round again: no mark at rest). And A PICTURE

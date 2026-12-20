@@ -1259,7 +1259,7 @@ fn cost_gate_an_unprompted_run_s_reads_are_paced_by_the_duty_budget() {
         eprintln!("GETs by wake-up (wake, gets, of them subscribed): {per:?}");
         // (Nothing lost: no read still waiting — on the page, on its word, on the budget — every space's round run.)
         let later: Vec<[u8; 32]> = g.h.m.get_secret(identity::UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-        let wanted: Vec<([u8; 32], bool, bool)> = g.h.m.get_secret(b"door/wanted").and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+        let wanted: Vec<([u8; 32], bool)> = g.h.m.get_secret(b"door/wanted").and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
         let unrun = g.accts.iter().flat_map(|a| a.spaces.iter().filter(|s| upkeep::inputs_of(&g.h.m, &a.member, &s.id).is_empty())).count();
         (min, skipped, gets, later.len() + identity::upkeep_first_reads(&g.h.m).len() + wanted.len() + unrun)
     }
@@ -1593,8 +1593,8 @@ fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
 /// two key-log reads, held at the floor w205–w207, dropped as stalled, C placed 9 min after its join. Here: a delegate at
 /// `SUBS_MAX`, a page that handed over 95 copies, then gone; at the next wake-up the round placing a newcomer asks its two
 /// inputs. Counted: the hand-over reads sent at the page's close, and the wake-ups from the placing round's ask to both
-/// its reads out — 0 (the run that asks them). CONTROLS (bccc310's door): `HANDOVER_ANY` + `LOW_LOST` — the 49 sent, the
-/// placing reads held; each alone too.
+/// its reads out — 0 (the run that asks them). CONTROL (bccc310's door): `HANDOVER_ANY` — every copy's read sent at
+/// the close, the bucket spent to the reserve for nothing.
 #[test]
 fn a_page_close_hand_over_does_not_hold_a_placing_rounds_reads() {
     fn tagged(i: u32, t: u8) -> [u8; 32] {
@@ -1603,7 +1603,7 @@ fn a_page_close_hand_over_does_not_hold_a_placing_rounds_reads() {
         id[31] = t;
         id
     }
-    fn run(handover_any: bool, low_lost: bool) -> (usize, Option<u64>, i64) {
+    fn run(handover_any: bool) -> (usize, Option<u64>, i64) {
         let mut h = Secrets::default();
         identity::upkeep_set_clock(&mut h, 1_800_000_000);
         // (The earlier accounts' subscriptions: the cap taken.)
@@ -1637,7 +1637,6 @@ fn a_page_close_hand_over_does_not_hold_a_placing_rounds_reads() {
         }
         crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
         crate::door::HANDOVER_ANY.with(|f| f.set(handover_any));
-        crate::door::LOW_LOST.with(|f| f.set(low_lost));
         let placing = [tagged(1, 0xD1), tagged(2, 0xD1)];
         crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(placing));
         crate::door::ROUND_PLACES.with(|f| f.set(true));
@@ -1674,19 +1673,75 @@ fn a_page_close_hand_over_does_not_hold_a_placing_rounds_reads() {
         crate::door::ROUND_WAITS.with(|w| w.borrow_mut().clear());
         crate::door::ROUND_PLACES.with(|f| f.set(false));
         crate::door::HANDOVER_ANY.with(|f| f.set(false));
-        crate::door::LOW_LOST.with(|f| f.set(false));
         (handover, placed, min)
     }
-    let (handover, placed, min) = run(false, false);
+    let (handover, placed, min) = run(false);
     eprintln!("PAGE CLOSE: {handover} hand-over read(s) sent; the placing round's reads out {placed:?} wake-up(s) after its ask; lowest balance {} ms", min / 1000);
-    let control = run(true, true);
-    eprintln!("NEGATIVE CONTROL (bccc310: every copy handed over, held low reads asked as decisions): {} sent; placing reads out {:?} wake-up(s) after; lowest {} ms", control.0, control.1, control.2 / 1000);
-    let any = run(true, false);
-    let lost = run(false, true);
-    eprintln!("ONE FIX EACH: hand-over of every copy alone — {} sent, placing {:?}; low lost alone — {} sent, placing {:?}", any.0, any.1, lost.0, lost.1);
-    assert!(control.0 >= 40 && control.1.is_none_or(|w| w >= 2), "control: the hand-over spends and holds the placing round ({control:?})");
+    let control = run(true);
+    eprintln!("NEGATIVE CONTROL (bccc310: every copy handed over): {} sent; placing reads out {:?} wake-up(s) after; lowest {} ms", control.0, control.1, control.2 / 1000);
+    assert!(control.0 >= 40 && control.2 < min, "control: the hand-over spends the bucket for nothing ({control:?})");
     assert_eq!(handover, 0, "no hand-over read where no subscription can be taken");
     assert_eq!(placed, Some(0), "the placing round's reads go out in the run that asks them");
+}
+
+/// A DECISION INPUT HANDED OVER AT A PAGE's CLOSE IS READ AS A DECISION ONCE ITS FIRST RUN IS PAST. Live k68-erase on
+/// c265340 (12-21, fx, r5): A's page closed; its held copies' subscriptions went LOW at the first wake-up with no page
+/// (`subscribe_later`), A's own inbox among them — held under the reserve — and kept LOW in WANTED, so the account
+/// round's read of the inbox was held w31–w34 (balance 4813, 4270, 4239, 4632 ms) while C's history ask sat in it: C never
+/// placed. Here: a delegate below the cap, a page that held 30 copies (the inbox one), then gone; the balance held where
+/// fx's stood (4.6 s: under the reserve, over the floor); each wake-up the account round asks the inbox. Counted: the
+/// wake-up its read goes out — 1 (the one after the hand-over's). NEGATIVE CONTROL (c265340's door): the inbox marked
+/// LOW again at each later wake-up, as the kept word did — never read in the window.
+#[test]
+fn a_handed_over_decision_input_is_read_as_a_decision_after_its_first_run() {
+    fn run(low_kept: bool) -> Option<u64> {
+        let mut h = Secrets::default();
+        identity::upkeep_set_clock(&mut h, 1_800_000_000);
+        crate::door::page_here(&mut h);
+        let copies: Vec<[u8; 32]> = (0..30u8).map(|i| [i; 32]).collect();
+        let inbox = copies[7];
+        let (out, _) = crate::door::issue(&mut h, copies.iter().map(|&id| Io::Get { id, subscribe: true }).collect());
+        assert!(out.is_empty(), "a page open: nothing sent");
+        for (id, st) in crate::door::page_said(&mut h, copies.iter().map(|&id| (id, Some(b"state".to_vec()))).collect()) {
+            crate::door::got(&mut h, &id, st.as_deref());
+        }
+        crate::door::take_answered(&mut h);
+        crate::door::metered(&mut h, Vec::new());
+        let bump = |h: &mut Secrets| {
+            let w = identity::upkeep_wakeups(h) + 1;
+            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+        };
+        for _ in 0..crate::door::PAGE_AWAY {
+            bump(&mut h);
+        }
+        let mut read = None;
+        for k in 0..6u64 {
+            crate::duty::set_balance_for_tests(&mut h, 4_600_000);
+            let mut ask = crate::door::woke(&mut h).io;
+            if k >= 1 && low_kept {
+                crate::door::low([inbox]);
+            }
+            ask.push(Io::Get { id: inbox, subscribe: true });
+            let (out, _) = crate::door::issue(&mut h, ask);
+            crate::door::metered(&mut h, Vec::new());
+            for x in &out {
+                let Io::Get { id, subscribe } = x else { continue };
+                if *id == inbox && read.is_none() {
+                    read = Some(k);
+                }
+                crate::door::got(&mut h, id, Some(b"state"));
+                crate::door::subscribed(&mut h, id, *subscribe);
+            }
+            crate::door::take_answered(&mut h);
+            bump(&mut h);
+        }
+        read
+    }
+    let read = run(false);
+    let control = run(true);
+    eprintln!("HANDED-OVER INBOX: read at wake-up {read:?} after the close; NEGATIVE CONTROL (LOW kept): {control:?}");
+    assert!(control.is_none(), "control: kept LOW, the inbox is never read under the reserve ({control:?})");
+    assert_eq!(read, Some(1), "the inbox read goes out at the wake-up after the hand-over's");
 }
 
 /// NO RUN SENDS MORE THAN freenet's FOUR NETWORK OPERATIONS (v466 check, 12-08: fy's delegate 6EqC, at its first wake-up
