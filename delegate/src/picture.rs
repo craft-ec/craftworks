@@ -280,7 +280,7 @@ impl SpacePicture {
     /// WHOM THIS NODE TAKES OUT (FOUNDATION "NO SINGLE HOLDING POINT", owner 12-20): EVERY put-out account — every listed
     /// node not put out itself (`decide::put_out`) removes it at once, on its own whole picture. Concurrent removals of
     /// one member merge in the tree (BeeKEM: a Remove of a member a concurrent history removed already is a no-op, and
-    /// the key changes after them converge on the eligible head — `Cgka::eligible_head`), and its salt and departed
+    /// the key changes after them converge on the eligible head — `decide`), and its salt and departed
     /// record are the same bytes from any node (`rekey::canonical`, `keys_round::departed_converge`). Before, its
     /// REMOVER's node alone took it out, and with that node away its SUCCESSOR only after the act was 15 minutes old and
     /// the evidence said so (`TAKEOVER_AGE_MS`) — the control `REMOVER_ONLY` restores the remover's turn.
