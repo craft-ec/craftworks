@@ -3479,3 +3479,45 @@ removed onto its existing door in one change, then F1, then the release chain.
   absent at once; (2) one in-flight page ask per range, group check on input change, journal skips identical moves;
   (3) login asks the build recorded as holding the account. Then: page-side cost gate, gates 3/3, probes, a
   measured first login after upgrade on fx (<10 s PIN→in, 0 refusals, 0 parks).
+
+## v460 — LIVE 2026-11-28 (manifest 32cbf7307cfb, tree 3a5501f)
+Gates 3/3, probes 16/16, owner node serves 32cbf7307cfb. Since v459:
+- 61a7bf5 identity holds a table key once asked (idle key asks 914→0)
+- 4e92d8c page reads first (not-there GETs 16→0); 6d5cd47 door reads never dropped
+- 0a40900 history burst bounded (inbox once per wake-up, ANSWERS_A_WAKEUP=3)
+- a484be4 own key change never dropped; c433937 saved tree = ops no feed holds; 7146921 tail UPDATE ≠ step held; b13cd0e waiting op re-merged
+- 21c74d7 a node-made re-key is read back by another node (maker's own page could not read local-only pieces on 0.2.146)
+- 2cfae1b the admitting round answers the newcomer's history ask (k68 1/3 fail → 5/5)
+- 3a5501f a removal is one key change: put-out member writes no key op; a round naming an unread account reconciles nothing (k90 ~1/3 fail → 5/5)
+Open: owner-node log after their login; fx wake-up gaps; ~4 min concurrent key-change delay; 98 signing asks; freenet 0.2.165 two-node propagation (unknown cause); delegate→delegate handover (#6335/#6340). Disk 99% (16 GiB free).
+
+## v461 — LIVE 2026-11-28 (manifest 7126e9967563, tree 5c94fb9)
+Gates 3/3, probes 16/16 first run, owner node serves 7126e9967563. Since v460:
+- ebe2789 with a page open the delegate makes no network read; the page reads and hands state back (owner login: 4×75 s parks, 3 refusals → offline owner-shape gate 27 → 0 delegate reads)
+- 45a8208 an account no build lists is "missing", never a wrong PIN; upgrade gate uses only its own run's accounts
+- 16e4c01 an empty/short read never clears the writing mark; the page sends the mark from its tree, no cached copy
+- 05cfdaf a self-entering member asks its history in the same step; b1789d6 gate polls the DM on both builds
+- 48b0a7d login dialog fits the screen (accounts list scrolls)
+- 5c94fb9 gate waits for the page after a reload
+NEXT (owner 11-28): finish G2c — ONE implementation of gathering + completeness + key decisions, on the node; the page asks and shows. Every page decision path in members.js/keys.js listed and folded. Then the Blog.
+
+## v462 — LIVE 2026-11-28 (manifest 6f354ec13b80, tree 9c4a8f7)
+Gates 3/3, probes 16/16 (k93 PASS), owner node serves 6f354ec13b80. Since v461:
+- 23b506c a page is open while it asks (door/page = wake-up of the last page request), not by its mandate alone; first reads on their own 30 s job. Owner v461 log: page open, delegate judged it closed → 4 GETs parked ×2, 14 refusals. Owner-shape gate (page open, mandate late): 60 parkable ops → 0; control page away 60.
+- 9c4a8f7 gate: A writes to B only once A reads B's card with its inbox (reload lost the card publish).
+NEXT: owner-node log after their login on v462; then G2c (one implementation of key decisions, on the node).
+
+## G2c — ONE IMPLEMENTATION OF KEY DECISIONS, ON THE NODE (started 11-28; plan .claude/g2c-plan.md: 63 paths, 48 page / 15 node)
+Rule (owner, repeated): one implementation; the node decides, the page asks and shows. Each phase released before the next removes a page path.
+- [x] 1 (v463 LIVE 11-29, manifest dc7b6f242b07, 726e262+6cdabf4; gates 3/3, probes 16/16; sim 1000 seeds × 6 scenarios 0 violations, all invariants enforced) the picture: delegate/src/picture.rs builds a space's inputs once; deciding calls take a whole-picture proof (short = does not compile); sim harness (sim_tests.rs, 200 seeds, 4 invariants + negative control)
+- [x] 2 (v464 LIVE 11-29, manifest bc507535e78e, 7d583da; gates 3/3, probes 16/16; sim 1000 seeds × 10 scenarios 0 violations; neg control caught in all 10) (MUST also cover, found in phase 1: node flushes its own pub-keyops (no Code::Block today — 32 pending → refused); heads rule waits on the lowest member's node; negative control now catches only kick+device-out — strengthen) node gains the page-only decisions (root/self-enter + history ask, heads, account saved tree, republish, departed, oversized ops) + Request::Decide
+- [x] 3a (v465 LIVE 11-30, manifest 450c02352622, e5c00fe = 16c3391+81eec94+6b53227+e5c00fe; gates 3/3, probes 15/16 — k87-three FAIL measured as freenet 0.2.146 dropping fz as subscriber of fy's pins (fy: BROADCAST_NO_TARGETS ×7 after accepting fz's SUBSCRIBE), not ours; upstream report awaits owner's say) write path + mark via Decide; identity refuses page EpochWrite
+- [x] v466 LIVE 12-13, manifest 585c6b1660c5, seed-carry 230c9c6; gates 3/3, probes 16/16, owner node serves it. Contents: distributed background work (re-key shares + takeover, history first responder), duty pacing calibrated, free work inside page requests, per-run journal segments, removal takeover by evidence, standing re-check every 3 wake-ups, REKEY_MS 15 min (owner 12-11), history ask names asker device, probe ids never repeat. Open: residual fx/fy skips after re-key work; recovered owner-alone server once; known-space re-ask ×20/load. Next: 3e, 4 (group-check lock), 5, Blog.
+- [x] 3b (live in v466) space reconcile deleted from the page (check, syncNow, reconcileNow, follow triggers, 10-min job; bridge rows by measurement)
+- [x] 3c (live in v466) history asks/answers/re-asks deleted from the page
+- [x] 3d (live in v466) account tree off the page; words-login escrow into identity
+- [ ] v467 NOT RELEASED 12-20 (release107 at 3535822 = 1aa0c34 + k-circles probe; live stays v466 585c6b1660c5). Gates 3/3 (gate108-1..3, failed=0 park=0 cap=0); probes107: k68-erase FAIL, k93-newest-member FAIL, the rest PASS (k-circles 146 s). k68: fx's page-close burst at w204 (49 GETs, "46 read(s) held for the duty budget") left the balance at the floor (w205–w207 "held … 3080/3087/3051 ms, floor 3100"); the placing round's key-log reads (9f881a32, accaa078) were held, the round "stalled … drop" at w207, and C was added at w211, 9 min 11 s after the join (limit 5 min). k93: NEW's first read of the space's tables catalog (by name, member 1f55ffe9), which MID wrote on fw 85 s before, was answered "asked, not there" 11 ms after login, and the probe's one read was "MISSING" (v466 probes106: unanswered for 30 s, then 1 row). Skips since 12:39: fz 2 (14:47:02, 14:48:53, candidate G5X4K4T8), others 0; WASM timeouts 0. NEXT: fix both, then rerun the chain.
+- [x] k-circles release probe (3535822): A follows B → B's node writes follower + cred-followers, A's node holds credin-followers (same token), B's circle `added` A; unfollow takes all three back. 2/2 before the chain (follower 120/35 s, held 90/25 s, removed 65/5 s) + 1/1 in probes107.
+- [ ] 3e re-key, departed writes, key status off the page
+- [ ] 4 lock: page wasm decision bindings removed; group-check bans them (mutant control)
+- [ ] 5 FOUNDATION/progress in place, release, owner-node log after login
