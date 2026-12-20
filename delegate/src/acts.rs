@@ -213,6 +213,9 @@ pub struct GroupView {
 pub enum Group {
     Share { parent: [u8; 32] },
     Audience { parent: [u8; 32], who: String },
+    /// A PERSON's CIRCLE (`circle:<friends|followers>`): kept to their own `people` (`circles`), its view kept by their
+    /// own round at `member ‖ their account`.
+    Circle { which: String },
 }
 pub fn group_of(key: &str) -> Option<Group> {
     let parent = |rest: &str| -> Option<([u8; 32], String)> {
@@ -221,6 +224,9 @@ pub fn group_of(key: &str) -> Option<Group> {
     };
     if let Some(rest) = key.strip_prefix("item:") {
         return parent(rest).map(|(parent, _)| Group::Share { parent });
+    }
+    if let Some(which) = key.strip_prefix("circle:") {
+        return crate::circles::AUDIENCES.iter().any(|(w, _)| *w == which).then(|| Group::Circle { which: which.to_string() });
     }
     if let Some(rest) = key.strip_prefix("audience:") {
         return parent(rest).filter(|(_, who)| !who.is_empty()).map(|(parent, who)| Group::Audience { parent, who });
@@ -284,6 +290,11 @@ pub fn kept(i: &Inputs, g: &Group, view: &GroupView, writers: &[([u8; 32], Strin
             let Some(w) = view.passes.get(who) else { return out };
             (w.clone(), true)
         }
+        // (A CIRCLE: its owner's nodes alone — its people as their `people` says, circles.js `sync`'s `groups.keep`.)
+        Group::Circle { which } if maker => {
+            let Some(w) = view.passes.get(which) else { return out };
+            (w.clone(), true)
+        }
         _ => return out,
     };
     let stamp = |a: Value| gov.stamp(a, i.now_ms as f64).to_string().into_bytes();
@@ -328,7 +339,12 @@ fn last_out_act(g: &Gov, did: &str) -> Option<String> {
 /// their inbox key into their inbox bag — the SAME bytes from every node that tells them (its seal's randomness derived
 /// from the space and the member; `from`: the group's owner; no time), so a bag keeps one.
 pub fn tell(m: &Mandate, did: &str, inbox: &[u8; 32], from: &str) -> Option<crate::upkeep::Io> {
-    let desc = serde_json::json!({ "id": identity::hex(&m.space), "kind": m.kind, "name": m.name, "owner": m.owner, "nonce": m.nonce, "group": m.group });
+    let mut desc = serde_json::json!({ "id": identity::hex(&m.space), "kind": m.kind, "name": m.name, "owner": m.owner, "nonce": m.nonce, "group": m.group });
+    // (A circle's description names its circle, as the page's `descOf` does — never a group key.)
+    if let Some(which) = m.group.as_deref().and_then(|g| g.strip_prefix("circle:")) {
+        desc["circle"] = which.into();
+        desc["group"] = serde_json::Value::Null;
+    }
     let item = serde_json::json!({ "kind": "invited", "space": identity::hex(&m.space), "desc": desc, "from": from }).to_string();
     let eph = blake3::derive_key("craftworks 2026-12-20 node tell", &[&m.space[..], did.as_bytes()].concat());
     let sealed = identity::seal_to(inbox, item.as_bytes(), eph);

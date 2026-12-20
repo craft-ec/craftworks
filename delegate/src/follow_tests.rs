@@ -2453,3 +2453,32 @@ fn g2c4a_a_spaces_round_keeps_the_view_its_groups_are_kept_to() {
     c.run();
     assert!(crate::upkeep::keys_round::group_view_kept(&c.h, &c.member, &SPACE).is_none(), "control: no group — no view");
 }
+
+/// A CIRCLE KEPT TO ITS OWNER's PEOPLE (G2c 4a (5) — circles.js `sync`'s `groups.keep`, the page's before): a group key
+/// `circle:<friends|followers>` is a circle (`acts::group_of`; any other name none); on the view its owner's own round
+/// keeps (`circles::view`), the OWNER's node puts F on (`added`, told — F's inbox key in the view) and takes D off
+/// (`remove`, keyed by the act that listed D), each keyed by what it is about; a member's node keeps nothing (a circle is
+/// its owner's alone). CONTROL `NO_GROUP_KEEP`: nothing.
+#[test]
+fn g2c4a_a_circle_is_kept_to_its_owners_people() {
+    use craftworks_gov::{Gov, Row};
+    let [o, d, f] = ["owner", "d", "f"].map(|n| format!("did:key:{n}"));
+    let grows = vec![Row { id: "g1".into(), value: json!({ "act": "added", "did": d, "at": 1 }).to_string(), writer: Some("w0".into()) }];
+    let gw: BTreeMap<String, String> = [("w0".to_string(), o.clone())].into();
+    let g = Gov::replay(&grows, &gw, Some(&o), NOW as f64);
+    assert!(crate::acts::group_of("circle:enemies").is_none(), "no such circle");
+    let group = crate::acts::group_of("circle:friends").expect("a circle");
+    assert_eq!(group, crate::acts::Group::Circle { which: "friends".into() });
+    let mut v = crate::acts::GroupView::default();
+    v.passes.insert("friends".into(), vec![f.clone()]);
+    v.passes.insert("followers".into(), vec![d.clone()]);
+    v.inbox.insert(f.clone(), hex(&[0x42; 32]));
+    let none = BTreeMap::new();
+    let decide = |me: &str| crate::acts::kept(&crate::acts::Inputs { gov: &g, me, sealed: &none, public: &none, contrib: &[], now_ms: NOW }, &group, &v, &[]);
+    let k = decide(&o);
+    let keys: Vec<String> = k.public.iter().map(|r| String::from_utf8(r.0.clone()).unwrap()).collect();
+    assert_eq!(keys, vec![crate::acts::key("added", &f, ""), crate::acts::key("remove", &d, "g1")], "F on, D off: {k:?}");
+    assert_eq!(k.told, vec![f.clone()], "F told");
+    assert!(decide(&d).public.is_empty(), "a member's node keeps nothing");
+    assert_eq!(with_flag(&crate::acts::NO_GROUP_KEEP, || decide(&o)), crate::acts::Kept::default(), "control (`NO_GROUP_KEEP`): nothing");
+}

@@ -1215,13 +1215,19 @@ fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov
     let mut sealed_rows = Vec::new();
     let mut io = Vec::new();
     if let Some(g) = m.group.as_deref().and_then(crate::acts::group_of) {
-        let parent = match g {
-            crate::acts::Group::Share { parent } | crate::acts::Group::Audience { parent, .. } => parent,
+        let parent = match &g {
+            crate::acts::Group::Share { parent } | crate::acts::Group::Audience { parent, .. } => *parent,
+            // (A circle's "parent" is its owner: the view their own round keeps — `rekey_round::circles_step`.)
+            crate::acts::Group::Circle { .. } => crate::rekey_round::own_account(h, &r.member).unwrap_or_default(),
         };
         let view = group_view_kept(h, &r.member, &parent);
         // (No view of its space kept yet — a group just made: its space's round MARKED, to keep one and mark this again.)
         if view.is_none() {
-            crate::upkeep::mark(h, vec![(r.member, parent)]);
+            if matches!(g, crate::acts::Group::Circle { .. }) {
+                crate::rekey_round::circles_now(h, &r.member);
+            } else {
+                crate::upkeep::mark(h, vec![(r.member, parent)]);
+            }
         }
         if let Some(view) = view {
             let k = crate::acts::kept(&i, &g, &view, &r.reading.writer_dids);
