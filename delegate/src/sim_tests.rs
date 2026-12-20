@@ -3888,8 +3888,10 @@ fn sim_a_lost_list_is_judged_by_each_node_s_whole_picture() {
 /// still places B ("placed but not in now"), the removal A's: that IS evidence of A's step — C reads each feed's next
 /// step from its copy, standing, until its tree holds the removal. I-v at the first rest (before freenet's heal): no
 /// listed node's tree places a member its own list puts out and the network's tree removed.
-/// FAILS BEFORE (`NO_LIST_EVIDENCE` — 5d54195's keys round, which asks nothing on it): caught at seed 0. CONTROL: the
-/// plain kick (every push but the faults' delivered) passes with the rule off too — the lost push is what it rests on.
+/// FAILS BEFORE (`NO_LIST_EVIDENCE` — 5d54195's keys round, which asks nothing on it) WHERE THE REMOVAL IS ANOTHER's
+/// (`RemoverOnly`, the turn-taking it was found under: since 12-20 C removes B itself and needs no push): caught at seed
+/// 0. CONTROL: the plain kick (every push but the faults' delivered) passes with the rule off too — the lost push is
+/// what it rests on.
 #[test]
 fn sim_a_whole_list_putting_out_a_placed_member_reads_its_removers_step() {
     let people = People::new();
@@ -3900,9 +3902,11 @@ fn sim_a_whole_list_putting_out_a_placed_member_reads_its_removers_step() {
     eprintln!("sim kick-unfollowed seeds 0..4: {} violation(s){}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
     assert!(v.is_empty(), "with the rule, C's tree holds the removal at the first rest: {v:?}");
     crate::upkeep::keys_round::NO_LIST_EVIDENCE.with(|f| f.set(true));
+    crate::picture::REMOVER_ONLY.with(|f| f.set(true));
     let (_, _, _, before) = run_scenario_seeds(&people, s, 0..1);
     let plain = all.iter().find(|s| s.name == "kick").expect("the kick");
     let (_, _, _, control) = run_scenario_seeds(&people, plain, 0..1);
+    crate::picture::REMOVER_ONLY.with(|f| f.set(false));
     crate::upkeep::keys_round::NO_LIST_EVIDENCE.with(|f| f.set(false));
     eprintln!("sim kick-unfollowed, the rule off (5d54195), seed 0: {:?}", before.iter().find(|x| x.contains("I-v")).map(|x| x.chars().take(240).collect::<String>()));
     assert!(iv(&before), "fails before: without the rule C waits on a push that never comes — {before:?}");

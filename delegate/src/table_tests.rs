@@ -807,8 +807,10 @@ fn world_of_shape(creates: bool, clean: bool, shape: Shape) -> World {
         crate::account_round::set_clean_at(&mut h, &member, &SPACE, epoch, vec![me_did.clone()]);
     }
     // (One removal, the key change holding it the generation written with: its keys round names the chain —
-    // `keys_round::set_salt_chain`.)
-    crate::upkeep::keys_round::set_salt_chain(&mut h, &member, &SPACE, &(1, vec![epoch]));
+    // `keys_round::set_salt_chain`. Nobody removed: none.)
+    if shape != Shape::Upload {
+        crate::upkeep::keys_round::set_salt_chain(&mut h, &member, &SPACE, &(1, vec![epoch]));
+    }
     h.set_secret(identity::UPKEEP_WAKEUPS, &30u64.to_le_bytes()); // the page last ticked long ago
     identity::upkeep_stir(&mut h, &[7; 32]);
     for (k, v) in [(identity::UPKEEP_TAIL, TAIL), (identity::UPKEEP_BAG, BAG), (identity::UPKEEP_SEALED, SEALED), (identity::UPKEEP_PIECE, PIECE)] {
