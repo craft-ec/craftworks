@@ -1597,7 +1597,7 @@ fn circles_step<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<
     if waiting.is_empty() {
         return circles_write(h, c, r, d, Vec::new(), now_ms);
     }
-    let io = waiting.iter().map(|id| Io::Get { id: *id, subscribe: false }).collect();
+    let io = waiting.iter().map(|id| Io::Get { id: *id, subscribe: r.reading.follow }).collect();
     r.step = Step::Creds { waiting, got: Vec::new(), d };
     keep(h, Some(&r));
     io
