@@ -95,8 +95,8 @@ export async function start(ctx) {
       // state turns, is seen in the day's health bag: `tools/health-watch`).
       await ctx.background("upkeep: index.health", index.health({ k: "seen", sp: seen.slice(0, 12), ...(ctx.appsOpened?.size ? { apps: [...ctx.appsOpened].slice(0, 24) } : {}), idc: auth.identity.callCounts() }));
       ctx.appsOpened?.clear();
-      // AUDIENCES: each circle's members as they should be (friends; followers, from their notices).
-      await (await ctx.require("circles")).sync().catch(e => ctx.log("upkeep", { what: `circles: ${e?.message ?? (typeof e === "object" ? JSON.stringify(e) : String(e))}${e?.stack ? ` (${String(e.stack).split("\n")[1]?.trim() ?? ""})` : ""}` }));
+      // (AUDIENCES — each circle's members, followers from their notices, the write credentials — are the account's
+      // NODES', G2c 4a: `circles` + `acts::kept`, on its `people` and its inbox; the mandate names each circle.)
       // Boards: what this person wrote is public exactly while its board reads in public (a board made public shows
       // what was written before; one made private takes it back).
       await (await ctx.require("items")).syncPublic().catch(e => ctx.failed("upkeep", e, `boards: ${e.message}`));
@@ -288,7 +288,9 @@ export async function start(ctx) {
     const spaces = [];
     // EVERY KIND (a server, a conversation, a level group, an audience, a circle): one follower for all.
     for (const sp of await space.mine.strict()) {
-      spaces.push({ space: sp.id, name: sp.name, kind: sp.kind, owner: sp.governance.owner, nonce: sp.governance.nonce ?? null, channel: sp.tables.channel, epoch: 0, state: "", group: sp.group ?? null });
+      // (Its GROUP KEY — a circle THIS PERSON made names its circle, `circle:<which>`: its node keeps it to their people.)
+      const group = sp.circle && space.madeBy(sp, me.id) ? `circle:${sp.circle}` : (sp.group ?? null);
+      spaces.push({ space: sp.id, name: sp.name, kind: sp.kind, owner: sp.governance.owner, nonce: sp.governance.nonce ?? null, channel: sp.tables.channel, epoch: 0, state: "", group });
     }
     // …and each space KNOWN OF (below), to be judged only — while it waits for its node's word (KNOWN_TICKS at most).
     const look = [];

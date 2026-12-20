@@ -342,3 +342,16 @@ test("a mutant keeping an audience to its space from the page again fails the bu
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /conversation\.js:\d+: an audience kept to its space by a page/);
 });
+
+test("circles.js and upkeep.js as they were before 4a's circles (fcac5ce): a person's circles kept by the page (`sync`) — named", () => {
+  const was = f => execFileSync("git", ["-C", root, "show", `fcac5ce:packages/${f}`], { encoding: "utf8" });
+  const r = run(d => ["circles.js", "upkeep.js"].forEach(f => writeFileSync(join(d, "packages", f), was(f))));
+  assert.equal(r.code, 1, r.out);
+  for (const f of ["circles", "upkeep"]) assert.match(r.out, new RegExp(`${f}\\.js:\\d+: a person's circles kept by a page`));
+});
+
+test("a mutant handing a write credential from the page again fails the build", () => {
+  const r = run(d => edit(d, "circles.js", s => s.replace("  return { of, level };", "  const hand = async (me, token, v) => (await (await ctx.require(\"directory\")).credTable(me, token)).put(\"for\", v);\n  return { of, level };")));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /circles\.js:\d+: a person's circles kept by a page/);
+});
