@@ -1260,8 +1260,7 @@ const GROUP_VIEW: &[u8] = b"identity_upkeep/group-view/";
 pub(crate) fn group_view_kept<H: Host>(h: &H, member: &[u8; 32], parent: &[u8; 32]) -> Option<crate::acts::GroupView> {
     h.get_secret(&[GROUP_VIEW, &member[..], &parent[..]].concat()).and_then(|b| bincode::deserialize(&b).ok())
 }
-/// (Tests: a parent's view as its round would keep it.)
-#[cfg(test)]
+/// (A parent's view kept: its round's — or, a person's circles, their own round's: `rekey_round::circles_step`.)
 pub(crate) fn set_group_view<H: Host>(h: &mut H, member: &[u8; 32], parent: &[u8; 32], view: &crate::acts::GroupView) {
     h.set_secret(&[GROUP_VIEW, &member[..], &parent[..]].concat(), &bincode::serialize(view).unwrap_or_default());
 }

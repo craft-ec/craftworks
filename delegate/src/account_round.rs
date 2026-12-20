@@ -388,6 +388,8 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     // account's tree"), and from the members job 3b deleted: live k92 on 8750b33, B's card named no member in 5 of 6
     // runs, A's node "BMPP2YSp: no member on its card" to the end (base3cd3/new-r1, final3cd3/extra3: both FAILs).
     own_member(h, &member, &did, &data_seed, &data_pub, &log, &mut card_o, &card_id, &card_rows, first);
+    // 1c. ITS FOLLOW RULE kept for its circles (`circles::keep_rule`: changed, its own round begun).
+    crate::circles::keep_rule(h, &member, &craftworks_account::did(&did), &card_rows);
 
     let (card_creds, marked) = crate::table::card_devices(&card_rows);
     let listing = crate::table::listing_hash(Some(&card));

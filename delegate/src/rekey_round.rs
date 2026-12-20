@@ -53,7 +53,7 @@ fn inputs_key(member: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
 fn spaces_here<H: Host>(h: &H) -> Marked {
     let mut all: Marked = identity::upkeep_members(h).into_iter().flat_map(|m| identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default().into_iter().filter(|s| s.kind == "server").map(move |s| (m, s.space))).collect();
     // (…and each member's OWN files — the account's, G2c 4a.)
-    all.extend(identity::upkeep_members(h).into_iter().filter(|m| own_known(h, m)).filter_map(|m| own_account(h, &m).map(|d| (m, d))));
+    all.extend(identity::upkeep_members(h).into_iter().filter(|m| own_known(h, m) || crate::circles::wanted(h, m)).filter_map(|m| own_account(h, &m).map(|d| (m, d))));
     all
 }
 
@@ -134,10 +134,23 @@ pub fn own_salt_now<H: Host>(h: &mut H, member: &[u8; 32]) -> Vec<Io> {
 pub fn notified_by<H: Host>(h: &mut H, id: &[u8; 32]) {
     let all = spaces_here(h);
     let mut hit: Marked = all.iter().copied().filter(|(m, s)| h.get_secret(&inputs_key(m, s)).and_then(|b| bincode::deserialize::<Vec<[u8; 32]>>(&b).ok()).is_some_and(|ins| ins.contains(id))).collect();
+    // (THE ACCOUNT's CIRCLES act when their input arrives — a page's write to `people`, a friend made — never on the
+    // next wake-up: its own round begun now.)
+    let now = hit.iter().any(|(m, s)| own_account(h, m) == Some(*s) && crate::circles::wanted(h, m));
     if hit.is_empty() {
         hit = all.into_iter().filter(|(m, s)| h.get_secret(&inputs_key(m, s)).is_none()).collect();
     }
     mark(h, hit);
+    if now {
+        h.set_secret(RUN_NOW, &[1]);
+    }
+}
+/// THE ACCOUNT's CIRCLES' INPUT ARRIVED (a notice opened, its follow rule changed — `circles`): its own round begun now.
+pub(crate) fn circles_now<H: Host>(h: &mut H, member: &[u8; 32]) {
+    if let Some(did) = own_account(h, member) {
+        mark(h, vec![(*member, did)]);
+        h.set_secret(RUN_NOW, &[1]);
+    }
 }
 fn mark<H: Host>(h: &mut H, hit: Marked) {
     let mut d = marked(h, DIRTY);
@@ -266,6 +279,9 @@ enum Step {
     /// A file another node re-keyed, read back (`Take`): at most `TAKE_AT_ONCE` of its GETs out (`out`), the rest
     /// `queued`.
     Taking { read: FileRead, take: Take, #[serde(default)] out: usize, #[serde(default)] queued: Vec<[u8; 32]> },
+    /// THE ACCOUNT's CIRCLES (`circles_step`): the credential tables it writes read first (`waiting`; `got` as answered),
+    /// then written on what they hold — `d`, what was decided.
+    Creds { waiting: Vec<[u8; 32]>, got: Vec<([u8; 32], Option<Vec<u8>>)>, d: crate::circles::Decided },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -274,6 +290,12 @@ enum After {
     Replan,
     /// A row written: its old pieces burned (`old`, with `secret`) when no row names `old_key` any more; then the next.
     Row { burn: Option<([u8; 32], Vec<[u8; 32]>, String)> },
+    /// The account's `people` rows written (`circles_step`): its holders told (`sends`), then its files planned.
+    Circles { sends: Vec<Io> },
+}
+/// The table a write's rows go to: `people` for the circles', `files` else.
+fn table_of(a: &After) -> &'static str {
+    if matches!(a, After::Circles { .. }) { "people" } else { "files" }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -317,6 +339,9 @@ struct Round {
     /// The rows due here that are OTHER members' shares taken over (`share`).
     #[serde(default)]
     over: Vec<String>,
+    /// THE ACCOUNT's CIRCLES decided this round already (`circles_step`): its files next.
+    #[serde(default)]
+    circled: bool,
 }
 
 fn load<H: Host>(h: &H) -> Option<Round> {
@@ -585,7 +610,7 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, space: [u8;
     // Its WRITERS: each member's devices (a page writes a space under its member key, one per device).
     let dids: Vec<[u8; 32]> = roster.iter().filter_map(|d| craftworks_account::did_bytes(d)).collect();
     let (reading, io) = crate::upkeep::members_read(h, &member, &c.codes(), space, epochs, &dids, &["files", "acts", "pub-acts"]);
-    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), owed: 0, held_ms: 0, over: Vec::new() };
+    let r = Round { member, me, rest, space, name: m.name.clone(), owner: m.owner.clone(), roster, reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), owed: 0, held_ms: 0, over: Vec::new(), circled: false };
     keep(h, Some(&r));
     io
 }
@@ -594,7 +619,9 @@ fn begin_own<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, did: [u
     let (Some(names), Some((_, data))) = (identity::upkeep_names(h, &member), identity::upkeep_account(h, &member)) else { return next_space(h, c, member, me, rest) };
     let data = ed25519_dalek::SigningKey::from_bytes(&data).verifying_key().to_bytes();
     let epochs: std::collections::BTreeMap<u64, [u8; 32]> = identity::account_mls_epochs(h, &member).into_iter().chain(identity::account_generations(h, &member)).collect();
-    let (mut reading, mut io) = Reading::of_account(&c.codes(), did, names, data, epochs, &["files"]);
+    // (…and its `people`, where its circles are kept here — `circles_step`.)
+    let tables: &[&str] = if crate::circles::wanted(h, &member) { &["files", "people"] } else { &["files"] };
+    let (mut reading, mut io) = Reading::of_account(&c.codes(), did, names, data, epochs, tables);
     reading.follow = crate::door::follows(h, &member);
     if !reading.follow {
         for x in io.iter_mut() {
@@ -605,7 +632,7 @@ fn begin_own<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, did: [u
     }
     reading.absent = crate::upkeep::absent_of(h, &did);
     reading.writing = identity::account_writing_epoch(h, &member);
-    let r = Round { member, me, rest, space: did, name: "your own files".into(), owner: craftworks_account::did(&did), roster: Vec::new(), reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), owed: 0, held_ms: 0, over: Vec::new() };
+    let r = Round { member, me, rest, space: did, name: "your own files".into(), owner: craftworks_account::did(&did), roster: Vec::new(), reading, step: Step::Reading, queue: Vec::new(), moved: identity::upkeep_wakeups(h), moved_ms: identity::upkeep_now_ms(h), salt: None, inputs: Vec::new(), take: Vec::new(), held: Vec::new(), owed: 0, held_ms: 0, over: Vec::new(), circled: false };
     keep(h, Some(&r));
     io
 }
@@ -712,7 +739,7 @@ fn pass<H: Host>(h: &mut H, c: &Held) -> Vec<Io> {
         };
         let mut all: Vec<[u8; 32]> = spaces.iter().filter(|m| m.kind == "server").map(|m| m.space).filter(|s| only.as_ref().is_none_or(|o| o.contains(&(member, *s)))).collect();
         // (THE ACCOUNT's OWN FILES first — `own_account`.)
-        if let Some(d) = own_account(h, &member).filter(|d| match only.as_ref() { Some(o) => o.contains(&(member, *d)), None => own_known(h, &member) }) {
+        if let Some(d) = own_account(h, &member).filter(|d| match only.as_ref() { Some(o) => o.contains(&(member, *d)), None => own_known(h, &member) || crate::circles::wanted(h, &member) }) {
             all.insert(0, d);
         }
         if all.is_empty() {
@@ -738,6 +765,7 @@ pub fn wants<H: Host>(h: &H, id: &[u8; 32]) -> bool {
             Step::Writing { waiting, .. } => waiting.contains(id),
             Step::Recoding { rec, .. } => rec.wants(id),
             Step::Taking { read, .. } => read.wants(id),
+            Step::Creds { waiting, .. } => waiting.contains(id),
         })
 }
 
@@ -756,7 +784,8 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
         (Step::Writing { waiting, .. }, Reply::Put { id, .. } | Reply::Updated { id, .. }) => waiting.contains(id),
         (Step::Recoding { rec, .. }, Reply::Got { id, .. } | Reply::Put { id, .. } | Reply::Updated { id, .. }) => rec.wants(id),
         (Step::Taking { read, .. }, Reply::Got { id, .. }) => read.wants(id),
-        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. }) | (Step::Taking { .. }, Reply::Put { .. } | Reply::Updated { .. }) => false,
+        (Step::Creds { waiting, .. }, Reply::Got { id, .. }) => waiting.contains(id),
+        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. }) | (Step::Taking { .. } | Step::Creds { .. }, Reply::Put { .. } | Reply::Updated { .. }) => false,
     };
     if !own {
         return Vec::new();
@@ -798,6 +827,11 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
             }
             match after {
                 After::Replan => plan(h, &c, r, now_ms),
+                After::Circles { sends } => {
+                    let mut io = sends;
+                    io.extend(plan(h, &c, r, now_ms));
+                    io
+                }
                 After::Row { burn } => {
                     let mut io = Vec::new();
                     if let Some((old_key, old, secret)) = burn {
@@ -888,7 +922,17 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
             }
         }
         // (Not its own: answered above, R2. Named so the table stays whole.)
-        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. } | Reply::Put { .. } | Reply::Updated { .. }) | (Step::Taking { .. }, Reply::Put { .. } | Reply::Updated { .. }) => Vec::new(),
+        (Step::Creds { mut waiting, mut got, d }, Reply::Got { id, state }) => {
+            waiting.retain(|w| *w != id);
+            got.push((id, state));
+            if !waiting.is_empty() {
+                r.step = Step::Creds { waiting, got, d };
+                keep(h, Some(&r));
+                return Vec::new();
+            }
+            circles_write(h, c, r, d, got, now_ms)
+        }
+        (Step::Reading, Reply::Put { .. } | Reply::Updated { .. }) | (Step::Writing { .. }, Reply::Got { .. } | Reply::Put { .. } | Reply::Updated { .. }) | (Step::Taking { .. } | Step::Creds { .. }, Reply::Put { .. } | Reply::Updated { .. }) => Vec::new(),
     }
 }
 
@@ -1100,6 +1144,10 @@ thread_local! {
 /// THE PLAN FOR THE ACCOUNT's OWN FILES (`own_account`): its first salt (asked), a new salt per removal of a device, then
 /// the rows due — the account's DEVICES taking turns (`rules::rekey::plan`, its members the devices' keys).
 fn plan_own<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
+    // THE ACCOUNT's CIRCLES first (`circles_step`), where kept here (its `people` read).
+    if !r.circled && r.reading.asks("people") {
+        return circles_step(h, c, r, now_ms);
+    }
     let files = r.reading.rows("files");
     let st = rekey::salt(&files);
     let devices: Vec<String> = r.reading.writer_dids.iter().map(|(n, _)| table::hex(n)).collect();
@@ -1479,7 +1527,8 @@ fn write_row<H: Host>(h: &mut H, c: &Held, r: Round, due: &Task, row: &str, burn
 /// `blocks_put`: a flush's blocks were confirmed (its step now).
 fn write_step<H: Host>(h: &mut H, c: &Held, mut r: Round, rows: Vec<(Vec<u8>, Option<Vec<u8>>)>, after: After, blocks_put: bool) -> Vec<Io> {
     let nonce: [u8; 12] = identity::upkeep_random(h).map(|b| b[..12].try_into().expect("12")).unwrap_or([0; 12]);
-    match write::rows(h, &r.member, &c.codes(), &mut r.reading, "files", &rows, nonce, blocks_put, crate::upkeep::creates()) {
+    let table = table_of(&after);
+    match write::rows(h, &r.member, &c.codes(), &mut r.reading, table, &rows, nonce, blocks_put, crate::upkeep::creates()) {
         Ok(Next::Done(sent)) => {
             r.step = Step::Writing { rows: Vec::new(), waiting: sent.confirm, refused: false, blocks: false, after };
             keep(h, Some(&r));
@@ -1496,4 +1545,154 @@ fn write_step<H: Host>(h: &mut H, c: &Held, mut r: Round, rows: Vec<(Vec<u8>, Op
             next_space(h, c, r.member, r.me.clone(), r.rest.clone())
         }
     }
+}
+
+/// THE ACCOUNT's CIRCLES (G2c 4a — circles.js `sync`, the page's before; `circles`): decided from its `people` READ
+/// WHOLE, its inbox's notices and its card's follow rule — the same on every device's node, written at once:
+///  1. the holders' inbox keys not known here read first (their cards — `Reading::cards_of`, once a round);
+///  2. each circle's VIEW kept (`circles::view`, at `member ‖ the account`) — changed, its circles' rounds MARKED (they
+///     keep their lists to it: `acts::kept`, `Group::Circle`);
+///  3. each credential table that moves READ (`Step::Creds`), then written on what it holds (`circles_write`).
+fn circles_step<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
+    let wait = |h: &mut H, r: &Round, why: &str| crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("your circles: {why}"));
+    if !r.reading.table_read_whole("people") {
+        wait(h, &r, &format!("`people` not read whole ({:?}) — read again at the next wake-up", r.reading.feeds_unread));
+        mark(h, vec![(r.member, r.space)]);
+        r.circled = true;
+        return plan_own(h, c, r, now_ms);
+    }
+    let Some(names) = identity::upkeep_names(h, &r.member) else {
+        r.circled = true;
+        return plan_own(h, c, r, now_ms);
+    };
+    let (people, notices, rule) = (r.reading.rows("people"), crate::circles::notices(h, &r.member), crate::circles::rule(h, &r.member));
+    let d = crate::circles::decide(&crate::circles::Inputs { me: &r.me, names: &names, people: &people, notices: &notices, rule: rule.as_deref() });
+    crate::circles::keep_inbox_keys(h, &r.member, &r.reading.inbox_keys);
+    let known = crate::circles::inbox_keys(h, &r.member);
+    // 1. THE HOLDERS' INBOX KEYS: their cards read, once a round (a card naming none: told nothing — the page's
+    // `index.send` refused the same).
+    let missing: Vec<[u8; 32]> = crate::circles::inbox_wanted(&d, &known).iter().filter_map(|x| craftworks_account::did_bytes(x)).collect();
+    if !missing.is_empty() && !r.reading.cards_asked() {
+        let io = r.reading.cards_of(&c.codes(), &missing);
+        r.step = Step::Reading;
+        keep(h, Some(&r));
+        return io;
+    }
+    // 2. EACH CIRCLE's VIEW: changed, its circles marked.
+    let view = crate::circles::view(&d, &known);
+    if crate::upkeep::keys_round::group_view_kept(h, &r.member, &r.space).as_ref() != Some(&view) {
+        crate::upkeep::keys_round::set_group_view(h, &r.member, &r.space, &view);
+        let circles: Vec<([u8; 32], [u8; 32])> = identity::upkeep_mandate(h, &r.member).map(|(_, s)| s).unwrap_or_default().iter().filter(|s| s.group.as_deref().is_some_and(|g| g.starts_with("circle:"))).map(|s| (r.member, s.space)).collect();
+        crate::upkeep::mark(h, circles);
+    }
+    r.circled = true;
+    if d.people.is_empty() {
+        return plan_own(h, c, r, now_ms);
+    }
+    crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_READ, &format!("your circles: {} row(s) of people owed — {} credential(s) handed, {} taken back", d.people.len(), d.issue.len(), d.revoke.len()));
+    // 3. THE CREDENTIAL TABLES THAT MOVE, read first.
+    let Some((_, data)) = identity::upkeep_account(h, &r.member) else { return plan_own(h, c, r, now_ms) };
+    let data_pub = ed25519_dalek::SigningKey::from_bytes(&data).verifying_key().to_bytes();
+    let waiting: Vec<[u8; 32]> = d.issue.iter().map(|x| x.token.clone()).chain(d.revoke.iter().map(|x| x.2.clone())).map(|t| cred_open(c, &data_pub, &t).id_bytes()).collect();
+    if waiting.is_empty() {
+        return circles_write(h, c, r, d, Vec::new(), now_ms);
+    }
+    let io = waiting.iter().map(|id| Io::Get { id: *id, subscribe: false }).collect();
+    r.step = Step::Creds { waiting, got: Vec::new(), d };
+    keep(h, Some(&r));
+    io
+}
+/// A WRITE CREDENTIAL's TABLE (directory.js `credTable`): the account's public tail named by its token, under its data key.
+fn cred_open(c: &Held, data_pub: &[u8; 32], token: &str) -> craftworks_data::Open {
+    let mut o = craftworks_data::Open::new(&c.tail, data_pub, token);
+    o.public = true;
+    o
+}
+/// THE CIRCLES' WRITES, on the credential tables as read (`got`): each new token LISTED in the account's directory
+/// (storage.js `publicTail` unlisted: `listInDirectory` before the make — what a data-key rotation moves,
+/// `account_round::move_shared`), each table's `for` written (handed) or cleared (taken back), all signed with the data
+/// key; then — every one taken — the `people` rows, then the holders told (`After::Circles`). A directory that will not
+/// take a row now (due a flush: its page flushes it) hands nothing this round — the rest goes on.
+fn circles_write<H: Host>(h: &mut H, c: &Held, r: Round, mut d: crate::circles::Decided, got: Vec<([u8; 32], Option<Vec<u8>>)>, now_ms: u64) -> Vec<Io> {
+    let Some((_, data)) = identity::upkeep_account(h, &r.member) else { return next_space(h, c, r.member, r.me.clone(), r.rest.clone()) };
+    let data_pub = ed25519_dalek::SigningKey::from_bytes(&data).verifying_key().to_bytes();
+    let mut io = Vec::new();
+    let mut waiting = Vec::new();
+    let mut said = Vec::new();
+    // THE DIRECTORY: each new token listed (`data::catalog_value` blinded, at the relation's `at`).
+    if !d.issue.is_empty() {
+        let listed = r.reading.directory_held().and_then(|(state, blocks, rows)| {
+            let names = identity::upkeep_names(h, &r.member)?;
+            let add: Vec<(Vec<u8>, Vec<u8>)> = d.issue.iter().filter(|x| !rows.contains_key(x.token.as_bytes())).map(|x| (x.token.clone().into_bytes(), craftworks_data::catalog_value(craftworks_data::Place::Blinded, Some(x.at)))).collect();
+            if add.is_empty() {
+                return Some(None);
+            }
+            let mut o = craftworks_data::Open::new(&c.tail, &data_pub, identity::CATALOG);
+            o.set_table_key(identity::table_key(&names, identity::CATALOG, 0));
+            o.absorb(&state);
+            for (cid, st) in &blocks {
+                o.absorb_block(cid, st);
+            }
+            let step = o.prepare_rows(&add)?;
+            Some(crate::write::signed_with(h, &r.member, &mut o, step, identity::upkeep_sign_channel).ok().map(|x| (o.id_bytes(), x)))
+        });
+        match listed {
+            Some(Some((id, x))) => {
+                waiting.push(id);
+                io.push(x);
+            }
+            Some(None) => {}
+            None => {
+                said.push("the directory takes no row now (not read whole, or due a flush) — no credential handed this round".to_string());
+                let gone: Vec<Vec<u8>> = d.issue.iter().map(|x| format!("cred-{}/{}", x.circle, x.did).into_bytes()).collect();
+                d.people.retain(|(k, _)| !gone.contains(k));
+                d.issue.clear();
+            }
+        }
+    }
+    // EACH TABLE's `for`.
+    let moves: Vec<(String, Vec<u8>)> = d.issue.iter().map(|x| (x.token.clone(), crate::circles::for_row(x))).chain(d.revoke.iter().map(|x| (x.2.clone(), Vec::new()))).collect();
+    for (token, v) in moves {
+        let mut o = cred_open(c, &data_pub, &token);
+        let state = got.iter().find(|(id, _)| *id == o.id_bytes()).and_then(|(_, s)| s.clone());
+        if let Some(st) = &state {
+            o.absorb(st);
+        }
+        let now: Option<Vec<u8>> = match o.opened() {
+            Ok(craftworks_data::Step::Ready(rows)) => rows.get(&b"for"[..]).cloned(),
+            _ => None,
+        };
+        if now.as_deref().unwrap_or_default() == &v[..] {
+            continue;
+        }
+        let Some(step) = o.prepare_rows(&[(b"for".to_vec(), v)]) else {
+            said.push(format!("{}…: its table takes no row now", &token[..8]));
+            continue;
+        };
+        match crate::write::signed_with(h, &r.member, &mut o, step, identity::upkeep_sign_channel) {
+            Ok(x) => {
+                waiting.push(o.id_bytes());
+                io.push(x);
+            }
+            Err(why) => said.push(format!("{}…: not written — {why}", &token[..8])),
+        }
+    }
+    if !said.is_empty() {
+        crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NOT_WRITTEN, &format!("your circles: {}", said.join("; ")));
+    }
+    // THE HOLDERS TOLD, once the rows are written.
+    let names = identity::upkeep_names(h, &r.member).unwrap_or_default();
+    let known = crate::circles::inbox_keys(h, &r.member);
+    let sends: Vec<Io> = d.issue.iter().filter_map(|x| crate::circles::told(&names, &r.me, x, known.get(&x.did)?)).collect();
+    let after = After::Circles { sends };
+    if waiting.is_empty() {
+        if d.people.is_empty() {
+            return plan_own(h, c, r, now_ms);
+        }
+        return write_step(h, c, r, d.people, after, false);
+    }
+    let mut r = r;
+    r.step = Step::Writing { rows: d.people, waiting, refused: false, blocks: false, after };
+    keep(h, Some(&r));
+    io
 }

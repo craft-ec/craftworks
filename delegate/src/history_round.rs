@@ -18,7 +18,8 @@ const DONE: &[u8] = b"identity_history/done/";
 /// The inbox's items as last opened here — the keys they were opened with (hashed) and each item's digest: an item
 /// opened once is never opened again while those keys stand (11-25, fx k68-erase: every change of the inbox opened
 /// EVERY item again — 9 asks arriving one by one, 45 openings).
-const SEEN: &[u8] = b"identity_history/seen2/";
+/// (`seen3`, G2c 4a circles: every item opened once more, so the follow/cred notices opened before are kept.)
+const SEEN: &[u8] = b"identity_history/seen3/";
 /// AT MOST this many answers a wake-up (FOUNDATION §3 R7, the duty budget): the rest stay pending — carried, never
 /// dropped — and are answered at the next (each answer is a PUT through the door: its GET of the asker's inbox, its
 /// PUT, and their answers' runs).
@@ -108,8 +109,15 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
         });
     }
     identity::upkeep_trace(h, &trace);
+    let mut circles = false;
     for opened in opened_all.into_iter().flatten() {
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(&opened) else { continue };
+        // A SOCIAL NOTICE (a follow, a credential handed, a friend made): kept, and the account's own round owed now
+        // (`circles`).
+        if crate::circles::noticed(h, &m, &v) {
+            circles = true;
+            continue;
+        }
         // A HISTORY ANSWER TO THIS ACCOUNT, kept by its node (R7 — the page reads its inbox only from the copy it
         // holds, and a copy the node got fresh is not pushed to it: 11-03, k68 live, the answer sat in the inbox
         // unread). Each epoch of a space this account is in held for reading — never one held already replaced — and
@@ -162,6 +170,9 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
     }
     if p != p0 {
         set_pending(h, &m, &p);
+    }
+    if circles {
+        crate::rekey_round::circles_now(h, &m);
     }
     new
 }

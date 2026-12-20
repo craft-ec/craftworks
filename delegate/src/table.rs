@@ -432,6 +432,17 @@ impl Reading {
         let io = r.members_done(c);
         (r, io)
     }
+    /// The ACCOUNT's DIRECTORY as this read got it (`Purpose::Directory`): its state, its tree's blocks and its rows —
+    /// `None` not read whole (not there, or not opened).
+    #[allow(clippy::type_complexity)]
+    pub fn directory_held(&self) -> Option<(Vec<u8>, Vec<([u8; 32], Vec<u8>)>, BTreeMap<Vec<u8>, Vec<u8>>)> {
+        let j = self.jobs.iter().find(|j| matches!(j.purpose, Purpose::Directory))?;
+        Some((j.state.clone()?, j.blocks.clone(), j.rows.clone()??))
+    }
+    /// Whether a cards-only read was asked on top of this one (`cards_of`).
+    pub fn cards_asked(&self) -> bool {
+        self.cards_only
+    }
     /// Whether this is a read of the ACCOUNT's own tables (`of_account`).
     pub fn is_account(&self) -> bool {
         self.account.is_some()
