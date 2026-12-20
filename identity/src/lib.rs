@@ -588,7 +588,11 @@ pub enum Answer {
     /// — the page follows each, and on its change says it again (`FirstReads`): the copy is current only so.
     /// `accounts`: the ACCOUNTS (DIDs) the tree places, as the node's last whole picture named each placed member's
     /// account (G2c 3e — the page shows whose keys are current from this, never from a card it reads itself).
-    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]>, follow: Vec<[u8; 32]>, members: Vec<[u8; 32]>, generations: Vec<u64>, accounts: Vec<String> },
+    /// `carry`: the node holds writes for its pages to carry (`UPKEEP_CARRY`, not all said carried) — the page carries
+    /// them NOW, in the request's wake, never only at its next carry tick (live k93 on bccc310: the node made the
+    /// space's catalog in a `Decide`, its page logged out 1.2 s later, the carry tick 30 s away — nothing carried it).
+    /// (Appended LAST.)
+    Decided { seq: u64, placed: bool, writing: Option<u64>, why: String, wanted: Vec<[u8; 32]>, follow: Vec<[u8; 32]>, members: Vec<[u8; 32]>, generations: Vec<u64>, accounts: Vec<String>, carry: bool },
     /// `AccountEscrowsOpen`: how many generations were held. (Appended LAST.)
     EscrowsHeld { n: u32 },
     /// `AccountChannelClean`: the rows the new address takes — none, with `why`, while it may not move yet. (Appended
@@ -711,7 +715,7 @@ pub const UPKEEP_DECIDES: &[u8] = b"identity_upkeep/decides";
 pub fn decided_for<H: Host>(h: &H, m: &[u8; KEY_LEN], space: Option<[u8; 32]>) -> Answer {
     let handed = space.is_none_or(|sp| upkeep_mandate(h, m).is_some_and(|(_, all)| all.iter().any(|x| x.space == sp)));
     match upkeep_decided_answer(h, m, space) {
-        Answer::Decided { seq, placed, writing, wanted, follow, members, generations, accounts, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow, members, generations, accounts },
+        Answer::Decided { seq, placed, writing, wanted, follow, members, generations, accounts, carry, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow, members, generations, accounts, carry },
         a => a,
     }
 }
@@ -836,7 +840,13 @@ pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u
         // (The generations of its tree this identity holds — numbers only: what a page shows.)
         generations: kept_epochs(h, m, &scope).into_iter().filter(|e| *e >= FIRST_GENERATION).collect(),
         accounts: upkeep_tree_accounts(h, m, scope),
+        carry: upkeep_carry_pending(h),
     }
+}
+/// Whether the node holds writes its pages have not said carried (`Decided.carry`).
+pub fn upkeep_carry_pending<H: Host>(h: &H) -> bool {
+    let carried: Vec<[u8; 32]> = h.get_secret(UPKEEP_CARRIED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    upkeep_carry(h).iter().any(|c| !carried.contains(&c.id))
 }
 /// THE COPIES ITS DOOR HOLDS FROM A PAGE's WORD that can change, unsubscribed (written by the door — `[id]`): the page
 /// follows them for it (`Decided.follow`).

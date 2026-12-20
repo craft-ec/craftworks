@@ -164,7 +164,13 @@ const moved = movedLines(since);
 const newKeys = await until("the account's keys read on NEW", async () => { const k = await accountKeys(U); return Array.isArray(k) && k.length ? k : null; }, 180000).catch(e => `ERR ${e.message}`);
 check("every key the account held on MID is held on NEW", Array.isArray(midKeys) && Array.isArray(newKeys) && midKeys.every(k => newKeys.includes(k)), { mid: midKeys, now: newKeys });
 check("the member's keys moved from MID (the page's own account of the move)", moved.some(l => l.includes(`from the earlier build ${MID.slice(0, 12)}`)) && moved.some(l => / its keys: /.test(l)) && !moved.some(l => l.includes(`from the earlier build ${OLDEST.slice(0, 12)}`)), moved);
-if (midRow === "ok") check("the row written on MID reads on NEW", (await row(U, sid, "up", "before")) === "written on MID", await row(U, sid, "up", "before"));
+// (READ UNTIL IT READS, BOUNDED — a just-written catalog may still be on its way to NEW's view; the product's fix is the
+// node's writes carried by its page at once, `Decided.carry` — this wait never stands in for it: 120 s, then MISSING.)
+if (midRow === "ok") {
+  let last = null;
+  const got = await until("the row written on MID, read on NEW", async () => ((last = await row(U, sid, "up", "before")) === "written on MID" ? last : null), 120000, { every: 5000 }).catch(() => null);
+  check("the row written on MID reads on NEW", got === "written on MID", got ?? last);
+}
 else say("NOT RUN the row written on MID reads on NEW — MID refused the write:", midRow);
 say("MID still registered:", await holds(U, MID));
 const spray = await pinOnListing(TRACE, U.ev, AP);

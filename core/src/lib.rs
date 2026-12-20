@@ -59,8 +59,8 @@ pub fn answer_json(a: &Answer) -> Value {
         // `generations`: the numbers of its tree's generations the identity holds (G2c 3d — the page shows them; it holds
         // no tree).
         // `accounts`: the accounts (DIDs) its tree places, from the node's whole picture (G2c 3e — whose keys are current).
-        Answer::Decided { seq, placed, writing, why, wanted, follow, members, generations, accounts } => {
-            json!({ "decided": { "seq": seq, "placed": placed, "writing": writing, "why": why, "wanted": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>(), "follow": follow.iter().map(|id| hex(id)).collect::<Vec<_>>(), "members": members.iter().map(|id| hex(id)).collect::<Vec<_>>(), "generations": generations, "accounts": accounts } })
+        Answer::Decided { seq, placed, writing, why, wanted, follow, members, generations, accounts, carry } => {
+            json!({ "decided": { "seq": seq, "placed": placed, "writing": writing, "why": why, "wanted": wanted.iter().map(|id| hex(id)).collect::<Vec<_>>(), "follow": follow.iter().map(|id| hex(id)).collect::<Vec<_>>(), "members": members.iter().map(|id| hex(id)).collect::<Vec<_>>(), "generations": generations, "accounts": accounts, "carry": carry } })
         }
         // A words login's escrows held by the identity (G2c 3d).
         Answer::EscrowsHeld { n } => json!({ "escrowsHeld": n }),
@@ -5325,12 +5325,13 @@ mod tests {
         assert_eq!(bytes32("x", &hex(&[7; 32])).unwrap(), [7; 32]);
         assert!(bytes32("x", "zz").is_err());
         // WHAT THE NODE DECIDED, whole (G2c 3a: the page's write seals with `writing`, answers `wanted`, says `why`).
-        let d = answer_json(&Answer::Decided { seq: 4, placed: true, writing: Some(9), why: "keys-reconciled: x".into(), wanted: vec![[5; 32]], follow: vec![], members: vec![[6; 32]], generations: vec![1 << 24], accounts: vec!["did:craftec:x".into()] });
+        let d = answer_json(&Answer::Decided { seq: 4, placed: true, writing: Some(9), why: "keys-reconciled: x".into(), wanted: vec![[5; 32]], follow: vec![], members: vec![[6; 32]], generations: vec![1 << 24], accounts: vec!["did:craftec:x".into()], carry: true });
         assert_eq!(d["decided"]["writing"], 9);
+        assert_eq!(d["decided"]["carry"], true, "the node's writes for this page to carry now (k93 on bccc310)");
         assert_eq!(d["decided"]["wanted"][0], hex(&[5; 32]));
         assert_eq!(d["decided"]["members"][0], hex(&[6; 32]), "the members the node's tree places (G2c 3b)");
         assert_eq!(d["decided"]["generations"][0], 1u64 << 24, "the generations held (G2c 3d — the page shows them)");
         assert_eq!((d["decided"]["seq"].as_u64(), d["decided"]["placed"].as_bool(), d["decided"]["why"].as_str()), (Some(4), Some(true), Some("keys-reconciled: x")));
-        assert!(answer_json(&Answer::Decided { seq: 0, placed: false, writing: None, why: String::new(), wanted: vec![], follow: vec![], members: vec![], generations: vec![], accounts: vec![] })["decided"]["writing"].is_null(), "none marked: null");
+        assert!(answer_json(&Answer::Decided { seq: 0, placed: false, writing: None, why: String::new(), wanted: vec![], follow: vec![], members: vec![], generations: vec![], accounts: vec![], carry: false })["decided"]["writing"].is_null(), "none marked: null");
     }
 }

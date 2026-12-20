@@ -2482,3 +2482,60 @@ fn g2c4a_a_circle_is_kept_to_its_owners_people() {
     assert!(decide(&d).public.is_empty(), "a member's node keeps nothing");
     assert_eq!(with_flag(&crate::acts::NO_GROUP_KEEP, || decide(&o)), crate::acts::Kept::default(), "control (`NO_GROUP_KEEP`): nothing");
 }
+
+/// A CONTRACT THE NODE MAKES IS CARRIED BY ITS PAGES, AND ITS NEXT `Decide` SAYS SO (live k93 on bccc310, 12-20, fw: MID's
+/// node made the space's `tables` catalog in a `Decide` — a delegate PUT freenet 0.2.146 hosts nowhere — MID's page
+/// logged out 1.2 s later, nothing carried it, and NEW's page on the same node read it NOT THERE: the row MID wrote never
+/// read on NEW). The owner's node writes a public space's `pub-acts` — a NEW feed, a PUT. Then: listed for its pages to
+/// carry, the `Decide` answer says `carry`, and once the page carries what the identity hands it, the feed is on the
+/// page's view (the network as its own node serves it: what was there before, and what a page PUT). CONTROL
+/// (`write::NO_WRITE_CARRY`, bccc310): nothing listed, `carry` false, the feed never on the page's view.
+#[test]
+fn g2c4a_a_contract_the_node_makes_is_carried_by_its_page_at_once() {
+    let b = person(0x72);
+    let public = json!({ "act": "policy", "path": "", "action": "join", "who": "anyone", "at": 5 });
+    let go = |off: bool| {
+        let mut w = bee_world(&[public.clone()], &b);
+        let had: std::collections::BTreeSet<[u8; 32]> = w.net.st.keys().copied().collect();
+        if off {
+            with_flag(&crate::write::NO_WRITE_CARRY, || w.run());
+        } else {
+            w.run();
+        }
+        let mut feed = data::Open::new(TAIL, &w.member, &table::table_name(&SPACE, "pub-acts"));
+        feed.public = true;
+        let feed = feed.id_bytes();
+        assert!(w.net.st.contains_key(&feed) && !had.contains(&feed), "the node made the feed: {:?}", w.said());
+        let identity::Answer::Decided { carry, .. } = identity::upkeep_decided_answer(&w.h, &w.member, Some(SPACE)) else { panic!("decided") };
+        // (The page carries: each PUT as the identity hands it, said done, until none.)
+        let mut page = had.clone();
+        let mut done: Vec<[u8; 32]> = Vec::new();
+        for _ in 0..64 {
+            let identity::Answer::Carry { puts } = identity::serve(&mut w.h, Request::Carried { done: std::mem::take(&mut done) }, [9; 32]) else { panic!("carry answered") };
+            if puts.is_empty() {
+                break;
+            }
+            for c in puts {
+                let code: &[u8] = match c.kind {
+                    identity::CARRY_TAIL => TAIL,
+                    identity::CARRY_BAG => BAG,
+                    identity::CARRY_SEALED => SEALED,
+                    identity::CARRY_PIECE => PIECE,
+                    _ => BLOCK,
+                };
+                assert_eq!(id(code, &c.params), c.id, "the page's contract is the one the node put");
+                page.insert(c.id);
+                done.push(c.id);
+            }
+        }
+        (carry, page.contains(&feed), identity::upkeep_carry_pending(&w.h))
+    };
+    let (carry, on_page, pending) = go(false);
+    eprintln!("NODE-MADE FEED: Decide says carry {carry}; on the page's view after it carried: {on_page}; still pending {pending}");
+    let control = go(true);
+    eprintln!("NEGATIVE CONTROL (NO_WRITE_CARRY): carry {}, on the page's view {}", control.0, control.1);
+    assert!(!control.0 && !control.1, "control: nothing listed, the feed never on the page's view ({control:?})");
+    assert!(carry, "the Decide answer says the node holds writes to carry");
+    assert!(on_page, "the node's new feed is on its page's view once carried");
+    assert!(!pending, "nothing left to carry once said done");
+}

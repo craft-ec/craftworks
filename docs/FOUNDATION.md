@@ -783,6 +783,13 @@ correlated request/response (an answer moves only the step that asked for it).
   (control `NO_PAGE_CARRY`: nothing listed, the new file never on the page's view, the old burned at once),
   `g2c4a_a_sole_devices_new_feed_is_carried_by_its_page` (a sole device's new own `files` feed — a TAIL — listed and carried),
   `a_spaces_rekey_is_carried_by_its_page_only_with_no_other_holder` (a tree of two: nothing listed, burned at once).
+  EVERY CONTRACT A NODE'S WRITE MAKES (`write::rows`: a new feed, the space's catalog, a writers-bag item, a flush's
+  blocks — no other holder at the moment it is made, whatever the group) is listed too (`write::carried`), and a
+  `Decide` answers `carry` while any is not said carried: the page carries in that request's wake, never only at the
+  30 s job (live k93 on bccc310, fw: MID's node made the space's `tables` catalog in a `Decide`, MID's page logged out
+  1.2 s later, and NEW's page on the same node read it NOT THERE — fw "GET client: retry loop exhausted — returning
+  NotFound" in 41 ms; the row MID wrote never read on NEW). Gate `g2c4a_a_contract_the_node_makes_is_carried_by_its_
+  page_at_once` (control `NO_WRITE_CARRY`).
   THE COST GATE (`delegate/src/cost_gate_tests.rs`, in `cargo test`): the whole delegate — `node::*`, the functions
   freenet's messages call — on a node of 10 and of 20 accounts (3 BeeKEM spaces each), lived in: idle wake-ups write
   NOTHING and run no round; one change of each kind (an input, a history ask, an inbox item, a key change and its

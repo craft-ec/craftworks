@@ -151,6 +151,7 @@ pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, n
             let step = cat_o.prepare_row(t.as_bytes(), &env).ok_or("the catalog would not take the row")?;
             io.push(signed(h, member, &mut cat_o, step)?);
             r.took_own(c, &me, "tables", &cat_name, cat_o.state(), cat.map(|(_, b)| b).unwrap_or_default());
+            carried(h, c, &io);
             return Ok(Next::More(Sent { io, confirm: vec![cat_o.id_bytes()], blocks: false }));
         }
     }
@@ -167,6 +168,7 @@ pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, n
         if let Ok(data::Step::Ready(f)) = o.flush() {
             if !blocks_put {
                 let (io, confirm) = block_puts(c, &f)?;
+                carried(h, c, &io);
                 return Ok(Next::More(Sent { io, confirm, blocks: true }));
             }
             let io = vec![signed(h, member, &mut o, (f.seq, f.hash))?];
@@ -186,7 +188,40 @@ pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, n
     let step = o.prepare_rows(&versions).ok_or("the feed would not take the rows")?;
     let io = signed(h, member, &mut o, step)?;
     r.took_own(c, &me, name, &label, o.state(), held_blocks);
+    carried(h, c, std::slice::from_ref(&io));
     Ok(Next::Done(Sent { io: vec![io], confirm: vec![o.id_bytes()], blocks: false }))
+}
+
+/// EVERY CONTRACT THIS NODE MAKES IS CARRIED BY ITS PAGES too (interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE
+/// CARRIED BY ITS PAGE"; `door::page_carry`): a PUT here — a new feed, the space's catalog, a writers-bag item, a
+/// flush's blocks — is a delegate's PUT, which freenet 0.2.146 stores on this node and hosts nowhere: no other holder
+/// at the moment it is made, and this node's own pages read it NOT THERE once none of them follows it. Live k93 on
+/// bccc310 (12-20, fw): MID's node made the space's `tables` catalog (15:02:53.797, "initial state installed",
+/// BROADCAST_NO_TARGETS); MID's page logged out 1.2 s later, nothing carried it; NEW's page on the same node asked it
+/// 11 ms after its login and fw answered NotFound in 41 ms ("asked, not there") — the row on MID never read on NEW.
+/// (Only the PUTs: an UPDATE of a contract a page made is served — hosted by that page's PUT.)
+fn carried<H: Host>(h: &mut H, c: &Codes, io: &[Io]) {
+    #[cfg(test)]
+    if NO_WRITE_CARRY.with(|x| x.get()) {
+        return;
+    }
+    let puts: Vec<([u8; 32], &Io)> = io
+        .iter()
+        .filter_map(|x| {
+            let Io::Put { code, params, .. } = x else { return None };
+            let hash = match code {
+                Code::Tail => contract_keys::code_hash(c.tail),
+                Code::Bag => c.bag_hash,
+                Code::Sealed => c.sealed_hash,
+                Code::Block => c.block_hash,
+                Code::Piece => return None,
+            };
+            Some((crate::upkeep::id_of(&hash, params), x))
+        })
+        .collect();
+    if !puts.is_empty() {
+        crate::door::page_carry(h, &puts);
+    }
 }
 
 /// This writer's item in the space's writers bag: `{ w }`, sealed OPEN — the one sealing of the writers list
@@ -204,4 +239,6 @@ fn bag_item(r: &Reading, me: &[u8; 32], nonce: [u8; 12]) -> Result<Io, String> {
 thread_local! {
     /// THE NEGATIVE CONTROL (`sim_tests`): a public tree's flush refused, as before G2c phase 2.
     pub(crate) static NO_PUBLIC_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (bccc310): a node's write makes contracts its pages never carry.
+    pub(crate) static NO_WRITE_CARRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

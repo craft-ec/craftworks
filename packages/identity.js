@@ -396,7 +396,11 @@ export async function start(ctx) {
   async function decide(space, why) {
     const sp = spaceOf(space);
     const ask = () => changing(sp, call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding")).then(r => r?.decided ?? null);
-    let d = await ask();
+    // (THE NODE's WRITES CARRIED NOW: a round in this request made a contract only this node holds — `Decided.carry`;
+    // carried in the request's wake, never only at the carry tick 30 s away — live k93 on bccc310: the node made the
+    // space's catalog, the page logged out 1.2 s later, NEW on the same node read it "not there".)
+    const carry = d => (d?.carry && ctx.background("identity: carry now", carryForNode()), d);
+    let d = carry(await ask());
     followForNode(d?.follow);
     // (Each round's reads waited on WAIT.show at most — a contract not there costs the door a 60 s not-found, and a
     // fresh account's node waits on several (live k85-two, 11-29: its first write refused, "did not answer in time"):
@@ -404,7 +408,7 @@ export async function start(ctx) {
     for (let n = 0; d?.wanted?.length && n < DECIDE_ROUNDS; n++) {
       ctx.log("node decides", { what: `${sp.slice(0, 6) || "account"}: it waits on ${d.wanted.length} read(s) of this page (${d.wanted.map(x => String(x).slice(0, 8)).join(" ")}), round ${n + 1}` });
       await node.within(readForNode(d.wanted), node.WAIT.show, null);
-      d = await ask();
+      d = carry(await ask());
       followForNode(d?.follow);
       if (d?.wanted?.length && d.wanted.every(id => reading.has(id))) break;
     }
