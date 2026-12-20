@@ -421,10 +421,6 @@ fn begin<H: Host>(h: &mut H, c: &Held, member: [u8; 32], me: String, mut rest: V
         if !keys_round::crossed(h, &member, &space) {
             tables.push("keys-history");
         }
-        // (…and `pub-departed` while this node stands on a removal's departed record — `keys_round::departed_takeover`.)
-        if keys_round::departed_heir(h, &member, &space) {
-            tables.push("pub-departed");
-        }
         // (…and `files` while a page's upload asked for the space's FIRST SALT — `keys_round::first_salt`, G2c 4a.)
         if keys_round::salt_asked(h, &member, &space) {
             tables.push("files");

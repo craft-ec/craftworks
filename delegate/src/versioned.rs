@@ -410,18 +410,6 @@ pub fn next<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], reading: &c
     }
 }
 
-/// A STANDING WAIT ON THE NEXT STEP of each of `feeds` (`(contract id, params, the seq read)`) — read from its copy, as
-/// `next`'s, for feeds `next` does not judge (a removal's salt in its remover's files: `rekey_round::salt_takeover`).
-/// The round that stands on it reads again by itself (its own recheck); `stall` counts the asks.
-pub fn next_steps<H: Host>(h: &mut H, feeds: &[([u8; 32], Vec<u8>, u64)], why: &str) {
-    if off() {
-        return;
-    }
-    for (id, params, seq) in feeds {
-        want_in(h, id, params, Some(*seq), seq + 1, why, true);
-    }
-}
-
 /// THE WRITERS BAG LACKING A MEMBER DEVICE (`Reading::writers_bag_lacks`): each one's listing read from its copy.
 /// `true`: one is wanted (the picture is short while it is).
 pub fn writers_lacked<H: Host>(h: &mut H, reading: &crate::table::Reading, why: &str) -> bool {
@@ -956,15 +944,3 @@ mod tests {
     }
 }
 
-/// THE EVIDENCE A FEED IS NOT ADVANCING (`keys_round::takeover`): every standing wait on the next step of the feeds
-/// `xs` — tails, by seq — asked at least `misses` times and never there (its copy content-addressed: a step its writer
-/// made answers the ask whatever push was lost; one answered starts a new wait at 0). `false` while none stands.
-pub fn stalled<H: Host>(h: &H, xs: &[[u8; 32]], misses: u32) -> bool {
-    let (n, least) = stall(h, xs);
-    n > 0 && least >= misses
-}
-/// The standing waits on the next step of the feeds `xs`: how many, and the fewest times one was asked and not there.
-pub fn stall<H: Host>(h: &H, xs: &[[u8; 32]]) -> (usize, u32) {
-    let w: Vec<Want> = wants(h).into_iter().filter(|e| e.elem.is_none() && e.stood.is_some() && xs.contains(&e.x)).collect();
-    (w.len(), w.iter().map(|e| e.tries).min().unwrap_or(0))
-}

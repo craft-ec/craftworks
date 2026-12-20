@@ -324,6 +324,78 @@ impl Cgka {
         on.iter().copied().filter(by).min_by_key(|h| (depth(h), *h)).or_else(|| on.iter().copied().min_by_key(|h| (depth(h), *h)))
     }
 
+    /// Every operation `from` stands on (itself included), by the graph alone.
+    fn ancestry(&self, from: &Digest<Signed<CgkaOperation>>) -> BTreeSet<Digest<Signed<CgkaOperation>>> {
+        let g = &self.ops_graph;
+        let mut seen = BTreeSet::new();
+        let mut frontier = Vec::from_iter([*from]);
+        while let Some(c) = frontier.pop() {
+            if !seen.insert(c) {
+                continue;
+            }
+            if let Some(o) = g.cgka_ops.get(&c) {
+                frontier.extend(o.payload.predecessors());
+            }
+        }
+        seen
+    }
+
+    /// THE REMOVALS, ONE PER MEMBER REMOVED, IN ONE ORDER (craftworks 12-20, FOUNDATION "NO SINGLE HOLDING POINT"): every
+    /// listed node removes a put-out member at once, so one removal can be several Remove operations — concurrent (none
+    /// stands on another), naming one member. Those count ONCE, as the shallowest (then the lowest digest); a removal of
+    /// the same member made after another (it stands on it — removed, added again, removed) counts again. `counts`: which
+    /// removed members count (the space's: not a member its own account replaced). Ordered by depth, then digest — every
+    /// member reading the same graph names the same removals in the same order, whatever part of it each saw first.
+    pub fn canonical_removals(&self, counts: &dyn Fn(&MemberId) -> bool) -> Vec<Digest<Signed<CgkaOperation>>> {
+        let g = &self.ops_graph;
+        let depth = |h: &Digest<Signed<CgkaOperation>>| g.depth_of(h).unwrap_or(0);
+        let mut removes: Vec<(Digest<Signed<CgkaOperation>>, MemberId)> = g
+            .cgka_ops
+            .iter()
+            .filter_map(|(h, o)| match &o.payload {
+                CgkaOperation::Remove { id, .. } if counts(id) => Some((*h, *id)),
+                _ => None,
+            })
+            .collect();
+        removes.sort_by_key(|(h, _)| (depth(h), *h));
+        let mut kept: Vec<(Digest<Signed<CgkaOperation>>, MemberId)> = Vec::new();
+        for (h, id) in removes {
+            let below = self.ancestry(&h);
+            // (A kept removal of the same member it does not stand on: concurrent — the same removal.)
+            if kept.iter().any(|(k, kid)| *kid == id && !below.contains(k)) {
+                continue;
+            }
+            kept.push((h, id));
+        }
+        kept.into_iter().map(|(h, _)| h).collect()
+    }
+
+    /// THE KEY CHANGE EACH REMOVAL's SALT IS MADE FROM (craftworks 12-20): for the k-th of `removals` (in their order), the
+    /// first update whose ancestry holds removals 1..k — the k-th's remover's own first, else the shallowest (then the
+    /// lowest digest). One removed by any of them never reaches it; every member reading the same graph names the same
+    /// one. The list stops at the first removal no update yet holds (a removal concurrent with every key change: the key
+    /// change after the merge makes it).
+    pub fn updates_holding(&self, removals: &[Digest<Signed<CgkaOperation>>]) -> Vec<Digest<Signed<CgkaOperation>>> {
+        let g = &self.ops_graph;
+        let depth = |h: &Digest<Signed<CgkaOperation>>| g.depth_of(h).unwrap_or(0);
+        let updates: Vec<(Digest<Signed<CgkaOperation>>, BTreeSet<Digest<Signed<CgkaOperation>>>)> = g
+            .cgka_ops
+            .iter()
+            .filter(|(_, o)| matches!(o.payload, CgkaOperation::Update { .. }))
+            .map(|(h, _)| (*h, self.ancestry(h)))
+            .collect();
+        let mut out = Vec::new();
+        for k in 0..removals.len() {
+            let need = &removals[..=k];
+            let on: Vec<Digest<Signed<CgkaOperation>>> = updates.iter().filter(|(_, a)| need.iter().all(|r| a.contains(r))).map(|(h, _)| *h).collect();
+            let signer = g.cgka_ops.get(&removals[k]).map(|o| o.issuer);
+            let by = |h: &Digest<Signed<CgkaOperation>>| g.cgka_ops.get(h).is_some_and(|o| Some(o.issuer) == signer);
+            let Some(u) = on.iter().copied().filter(by).min_by_key(|h| (depth(h), *h)).or_else(|| on.iter().copied().min_by_key(|h| (depth(h), *h))) else { break };
+            out.push(u);
+        }
+        out
+    }
+
     /// THE ELIGIBLE HEAD (craftworks 12-20, FOUNDATION "CONCURRENT HEADS CONVERGE WITHOUT WAITING ON ONE NODE"): with
     /// concurrent heads, the update head whose ancestry holds EVERY add and remove of the graph — its path encrypted on
     /// a tree that already placed every added member and blanked every removed one — the deepest (then the highest

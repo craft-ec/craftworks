@@ -970,8 +970,17 @@ fn check_step(w: &World, people: &People, count: &mut Count, removals: &[[u8; 32
     if let Some(v) = one_key_change(w, removals, false) {
         count.once("I-a", format!("step {}: I-a — {v}", count.steps));
     }
-    if let Some(v) = one_salt(w, removals.len(), false) {
+    if let Some(v) = one_salt(w, people, removals.len(), false) {
         count.once("I-a", format!("step {}: I-a — {v}", count.steps));
+    }
+    {
+        let mut by_n: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
+        for (_, n, sec) in salts(w) {
+            by_n.entry(n).or_default().insert(sec);
+        }
+        if by_n.values().any(|x| x.len() > 1) {
+            SEED_SALTS_DIVERGED.with(|f| f.set(true));
+        }
     }
     dropped_update(w, count);
     over_ops(count);
@@ -1106,41 +1115,104 @@ fn departed_write(w: &World, i: usize, io: &Io) -> bool {
         Io::Get { .. } => false,
     }
 }
-/// I-a's SALTS (G2c 3e): ONE SALT PER REMOVAL — every salt held for a number `n` the same secret (whoever wrote it:
-/// `rules::rekey::next_salt` from the salt before and the generation written with), none numbered past the removals;
-/// `done` (at quiescence, a world with files): the salt numbered the removals' count.
-fn one_salt(w: &World, removals: usize, done: bool) -> Option<String> {
+/// THE SPACE's `files` AS ITS READERS MERGE IT: every listed account's device's feed, merged (`feed::merge` — the
+/// longest chain, then the highest id: the same on every node that reads them).
+fn merged_files(w: &World, people: &People) -> BTreeMap<Vec<u8>, craftworks_feed::Row> {
+    let name = table::table_name(&SPACE, "files");
+    let mut keys: BTreeMap<u64, [u8; 32]> = [(0, S0)].into_iter().collect();
+    for n in &w.nodes {
+        for e in identity::kept_epochs(&n.h, &n.member, &Some(SPACE)) {
+            if let Some(sec) = identity::epoch_secret(&n.h, &n.member, SPACE, e) {
+                keys.insert(e, sec);
+            }
+        }
+    }
+    let listed = roster(w, people);
+    let mut feeds: Vec<([u8; 32], BTreeMap<Vec<u8>, Vec<u8>>)> = Vec::new();
+    for (i, node) in w.nodes.iter().enumerate().filter(|(i, _)| listed.contains(&people.did(*i))) {
+        let mut o = data::Open::new(TAIL, &node.member, &blinded("files"));
+        o.set_table_key(identity::space_table_key(&SPACE, &name));
+        for (e, sec) in &keys {
+            o.epoch_key(*e, Some(identity::epoch_table_key(sec, &name)), false);
+        }
+        let Some(st) = w.net.st.get(&o.id_bytes()) else { continue };
+        o.absorb(st);
+        let Ok(data::Step::Ready(rows)) = o.opened() else { continue };
+        let rows: BTreeMap<Vec<u8>, Vec<u8>> = rows.into_iter().collect();
+        let Some(writer) = rows.values().find_map(|e| craftworks_feed::open(e)).map(|v| v.id.0) else { continue };
+        let _ = i;
+        feeds.push((writer, rows));
+    }
+    let refs: Vec<([u8; 32], &BTreeMap<Vec<u8>, Vec<u8>>)> = feeds.iter().map(|(w, r)| (*w, r)).collect();
+    craftworks_feed::merge(&refs)
+}
+/// I-a's SALTS (12-20, FOUNDATION "ONE SALT PER REMOVAL, FROM THE MERGED GRAPH"): no salt anywhere numbered past the
+/// removals; `done` (at quiescence, a world with files): the space's salts AS ITS READERS MERGE THEM are the merged key
+/// tree's (`rekey::canonical` over every operation on the network: one per removal, from the generation holding it) —
+/// whichever nodes wrote, whatever each read first — and numbered the removals' count. (Before 12-20 every feed's salt
+/// for a number had to be the same bytes at EVERY step: one writer per removal.)
+fn one_salt(w: &World, people: &People, removals: usize, done: bool) -> Option<String> {
     let all = salts(w);
     if all.is_empty() {
         return None;
     }
-    let mut by_n: BTreeMap<i64, BTreeSet<String>> = BTreeMap::new();
-    for (_, n, sec) in &all {
-        by_n.entry(*n).or_default().insert(sec.clone());
-    }
-    if let Some((n, secs)) = by_n.iter().find(|(_, x)| x.len() > 1) {
-        let who: Vec<String> = all.iter().filter(|(_, m, _)| m == n).map(|(i, _, sec)| format!("{} {}", letter(*i), &sec[..8])).collect();
-        return Some(format!("{} different salts numbered {n} ({}) — two salts for one removal", secs.len(), who.join(", ")));
-    }
-    let top = by_n.keys().max().copied().unwrap_or(0);
+    let top = all.iter().map(|(_, n, _)| *n).max().unwrap_or(0);
     if top > removals as i64 {
         return Some(format!("a salt numbered {top} for {removals} removal(s)"));
     }
-    if done && top != removals as i64 {
-        return Some(format!("{removals} removal(s), the newest salt numbered {top} at quiescence"));
+    // (THE FIRST SALT is never derived again — from the tree's first key change, the same on every node: one secret
+    // numbered 0 at EVERY step, in every feed.)
+    let zero: BTreeSet<&String> = all.iter().filter(|(_, n, _)| *n == 0).map(|(_, _, s)| s).collect();
+    if zero.len() > 1 {
+        let who: Vec<String> = all.iter().filter(|(_, n, _)| *n == 0).map(|(i, _, sec)| format!("{} {}", letter(*i), &sec[..8])).collect();
+        return Some(format!("{} different salts numbered 0 ({}) — two first salts", zero.len(), who.join(", ")));
     }
-    None
+    if !done {
+        return None;
+    }
+    let merged = merged_files(w, people);
+    let mut seen = BTreeSet::new();
+    let ops: Vec<Vec<u8>> = all_ops(w, &w.net.st).into_iter().map(|(_, o)| o).filter(|o| seen.insert(hash_of(o))).collect();
+    let mut g = groups::Group::empty(&SPACE, people.0[0].bee());
+    g.merge_all(&ops, &truth(w, people));
+    let chain = g.removal_chain(&|_| true);
+    let mut secrets: BTreeMap<u64, [u8; 32]> = [(0, S0)].into_iter().collect();
+    for n in &w.nodes {
+        for e in identity::kept_epochs(&n.h, &n.member, &Some(SPACE)) {
+            if let Some(sec) = identity::epoch_secret(&n.h, &n.member, SPACE, e) {
+                secrets.insert(e, sec);
+            }
+        }
+    }
+    match crate::rekey::canonical(&merged, &chain, &|n| secrets.get(&n).copied()) {
+        crate::rekey::Canon::Settled(Some(st)) if st.n == removals as i64 => None,
+        crate::rekey::Canon::Settled(st) => Some(format!("{removals} removal(s), the merged salt numbered {:?} at quiescence", st.map(|s| s.n))),
+        crate::rekey::Canon::Write(rows, now) => {
+            let held: Vec<String> = all.iter().map(|(i, n, sec)| format!("{} {n} {}", letter(*i), &sec[..8])).collect();
+            Some(format!("the merged salts are not the merged tree's: {} row(s) differ ({}), the tree's salt {} {} — held {}", rows.len(), rows.iter().map(|(k, _)| String::from_utf8_lossy(k).to_string()).collect::<Vec<_>>().join(","), now.n, &hex(now.s)[..8], held.join(", ")))
+        }
+        crate::rekey::Canon::Wait(why) => Some(format!("the merged tree's salts not computable at quiescence: {why}")),
+    }
 }
-/// I-a: the nodes' removals of each put-out member (at most one; `done`: exactly one unless an old page removed it),
-/// and the key changes the nodes built on each removal (at most one).
+/// I-a: the nodes' removals of each put-out member — at most ONE PER NODE (12-20: every eligible node removes it at
+/// once; the tree merges them), none of a member not put out; `done`: at least one unless an old page removed it — and
+/// the key changes the nodes built on each removal (at most one).
 fn one_key_change(w: &World, removals: &[[u8; 32]], done: bool) -> Option<String> {
     // (Each operation once, whatever feeds hold it — a node writes again what no feed held, `Group::unpublished`.)
     let mut seen = BTreeSet::new();
     let ops: Vec<(usize, Vec<u8>)> = all_ops(w, &w.net.st).into_iter().filter(|(_, o)| seen.insert(hash_of(o))).collect();
     let removes: Vec<&Vec<u8>> = ops.iter().map(|(_, o)| o).filter(|o| groups::op_info(o).is_some_and(|x| x.1 == "remove")).collect();
     let node_removes: Vec<&&Vec<u8>> = removes.iter().filter(|o| !w.page_ops.contains(&hash_of(o))).collect();
-    if node_removes.len() > removals.len() {
-        return Some(format!("{} removal(s) by the nodes for {} put out", node_removes.len(), removals.len()));
+    let mut by: BTreeMap<([u8; 32], [u8; 32]), usize> = BTreeMap::new();
+    for o in &node_removes {
+        let Some((out, issuer)) = groups::remove_of(o) else { continue };
+        if !removals.contains(&out) {
+            return Some(format!("a node removed {}, never put out", hex(&out[..4])));
+        }
+        *by.entry((out, issuer)).or_default() += 1;
+    }
+    if let Some(((out, issuer), n)) = by.iter().find(|(_, n)| **n > 1) {
+        return Some(format!("{n} removals of {} by one node ({})", hex(&out[..4]), hex(&issuer[..4])));
     }
     for r in &removes {
         let h = hash_of(r);
@@ -1149,8 +1221,11 @@ fn one_key_change(w: &World, removals: &[[u8; 32]], done: bool) -> Option<String
             return Some(format!("{on} key changes by the nodes built on one removal"));
         }
     }
-    if done && node_removes.len() + removes.iter().filter(|o| w.page_ops.contains(&hash_of(o))).count().min(removals.len()) < removals.len() {
-        return Some(format!("{} put out, {} removal(s) at quiescence", removals.len(), removes.len()));
+    if done {
+        let removed: BTreeSet<[u8; 32]> = removes.iter().filter_map(|o| groups::remove_of(o).map(|x| x.0)).collect();
+        if let Some(m) = removals.iter().find(|m| !removed.contains(*m)) {
+            return Some(format!("{} put out, {} not removed at quiescence", removals.len(), hex(&m[..4])));
+        }
     }
     None
 }
@@ -1371,48 +1446,55 @@ fn departures_recorded(w: &World, people: &People, put_out: &[usize]) -> Option<
     None
 }
 
-/// I-g's RECORD (12-12): every `pub-departed` row naming an account put out, in ANY member's feed, is ONE record per
-/// device — the same bytes wherever written (a late remover and its successor converge, never two) — and its devices
-/// are exactly that account's (each with where its feeds stood: heads named), never empty rows. A record beside a
-/// removal (`members::departed_key`) is the same bytes too.
+/// I-g's RECORD (12-20): where a put-out account's devices' feeds stood is ONE record per device AS ITS READERS MERGE IT —
+/// the merged `pub-departed` row and the merged record beside the removals (`members::departed_key`, every remover's)
+/// the same bytes, whichever nodes removed it at once and whatever each read — and its devices are exactly that
+/// account's (each with where its feeds stood: heads named), never empty rows. (Before 12-20 every row in every feed
+/// had to be the same bytes: one remover wrote it.)
 fn departures_one_record(w: &World, people: &People, put_out: &[usize]) -> Option<String> {
-    let mut seen: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> = BTreeMap::new();
+    let listed = roster(w, people);
+    let mut merged: BTreeMap<&str, BTreeMap<Vec<u8>, craftworks_feed::Row>> = BTreeMap::new();
     for t in ["pub-departed", "pub-keyops"] {
         let name = table::table_name(&SPACE, t);
+        let mut feeds: Vec<([u8; 32], BTreeMap<Vec<u8>, Vec<u8>>)> = Vec::new();
         for i in 0..4 {
+            // (A put-out account's feeds: not read for its own record — every reader's cap.)
+            if put_out.contains(&i) && !listed.contains(&people.did(i)) {
+                continue;
+            }
             let mut o = data::Open::new(TAIL, &w.nodes[i].member, &name);
             o.public = true;
             let Some(st) = w.net.st.get(&o.id_bytes()) else { continue };
             o.absorb(st);
             let Ok(data::Step::Ready(rows)) = o.opened() else { continue };
-            for (k, env) in rows {
-                let Some(v) = craftworks_feed::open(&env).and_then(|r| r.value) else { continue };
-                let key = if t == "pub-keyops" {
-                    match std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::departed_device) {
-                        Some(d) => hex(&d).into_bytes(),
-                        None => continue,
-                    }
-                } else {
-                    k.clone()
-                };
-                seen.entry(key).or_default().insert(v);
-            }
+            let rows: BTreeMap<Vec<u8>, Vec<u8>> = rows.into_iter().filter(|(k, _)| t == "pub-departed" || std::str::from_utf8(k).ok().and_then(craftworks_rules::members::departed_device).is_some()).collect();
+            let Some(writer) = rows.values().find_map(|e| craftworks_feed::open(e)).map(|v| v.id.0) else { continue };
+            feeds.push((writer, rows));
         }
+        let refs: Vec<([u8; 32], &BTreeMap<Vec<u8>, Vec<u8>>)> = feeds.iter().map(|(w, r)| (*w, r)).collect();
+        let m = craftworks_feed::merge(&refs)
+            .into_iter()
+            .filter_map(|(k, r)| {
+                let key = if t == "pub-keyops" { hex(&craftworks_rules::members::departed_device(std::str::from_utf8(&k).ok()?)?).into_bytes() } else { k };
+                Some((key, r))
+            })
+            .collect();
+        merged.insert(t, m);
     }
     for &j in put_out {
         let did = people.did(j);
         let devices: BTreeSet<Vec<u8>> = [hex(&w.nodes[j].member).into_bytes()].into_iter().collect();
         let mut by_key: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> = BTreeMap::new();
-        for (k, vs) in &seen {
-            for v in vs {
-                let Ok(x) = serde_json::from_slice::<serde_json::Value>(v) else { continue };
+        for m in merged.values() {
+            for (k, r) in m {
+                let Ok(x) = serde_json::from_slice::<serde_json::Value>(&r.value) else { continue };
                 if x["did"] != did {
                     continue;
                 }
                 if x["heads"].as_object().is_none_or(|h| h.is_empty()) {
-                    return Some(format!("{} recorded departed with no heads: {}", letter(j), String::from_utf8_lossy(v)));
+                    return Some(format!("{} recorded departed with no heads: {}", letter(j), String::from_utf8_lossy(&r.value)));
                 }
-                by_key.entry(k.clone()).or_default().insert(v.clone());
+                by_key.entry(k.clone()).or_default().insert(r.value.clone());
             }
         }
         if by_key.is_empty() {
@@ -1478,7 +1560,7 @@ struct Scenario {
     /// landing late (a late remover — I-a's salts judged again).
     leaves: Option<(usize, bool)>,
     /// `Scenario::leaves` EARLY: the node leaves once its removal is on the network, BEFORE its departed record (I-g's
-    /// open item: nobody wrote it) — its successor writes the record carried beside the removal.
+    /// open item: nobody wrote it) — every other listed node writes the record the merged key operations carry.
     early: bool,
 }
 impl Scenario {
@@ -1510,8 +1592,7 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         // OWNER's node away for good: `kick-remover-down`, below.)
         Scenario { down_always: vec![2], ..Scenario::of("kick+join-down", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20)), (5, added(3, 21))], [false; 4], vec![1]) },
         // A REMOVAL WITH ITS REMOVER's NODE AWAY FOR GOOD (FOUNDATION, the audit's (3)): the owner's page kicks B, the
-        // owner's node — B's remover — away for good; its successor C takes the removal over by the evidence
-        // (`keys_round::takeover`), once.
+        // owner's node — B's remover — away for good; C's node removes B at once (every listed node does, 12-20).
         Scenario { down_always: vec![0], ..Scenario::of("kick-remover-down", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
         Scenario::of("re-key", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(30, removed(2, 20))], [true, true, false, false], vec![2]),
         // G2c PHASE 2 — what only a page decided before, every page closed (or one asking its node, `Decide`):
@@ -1533,13 +1614,13 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         // never pushed to C until freenet's heal, C's reads of them answered from its stale copy. C's whole list puts B
         // out; at the first rest C's tree must not place B (I-v).
         // THE REMOVER LEAVES AFTER THE REMOVAL, BEFORE THE SALT (G2c 3e's open item): the owner's node removes B, its
-        // removal on the network, and goes away before its salt; its successor C takes the SALT over by the evidence
-        // (`rekey_round::salt_takeover`) — one salt, the files re-keyed. Back after the rest, the owner's node's writes
+        // removal on the network, and goes away before its salt; C's node writes the merged tree's salt at once
+        // (`rekey::canonical`) — one salt, the files re-keyed. Back after the rest, the owner's node's writes
         // held meanwhile land late: the same salt, never a second (`kick-remover-leaves` stays away for good).
         Scenario { leaves: Some((0, false)), ..Scenario::of("kick-remover-leaves", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
         // THE REMOVER LEAVES AFTER THE REMOVAL, BEFORE ITS DEPARTED RECORD (I-g): the owner's node removes B and goes away
-        // before writing where B's feeds stood; its successor C writes the record carried beside the removal
-        // (`keys_round::departed_takeover`) — B's devices, once. Back after the rest (`-back`), the owner's node's own
+        // before writing where B's feeds stood; C's node writes the record the merged key operations carry
+        // (`keys_round::departed_converge`) — B's devices, once. Back after the rest (`-back`), the owner's node's own
         // write lands late: the same record, never a second.
         Scenario { leaves: Some((0, false)), early: true, ..Scenario::of("kick-remover-leaves-early", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
         Scenario { leaves: Some((0, true)), early: true, ..Scenario::of("kick-remover-early-back", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
@@ -1551,6 +1632,10 @@ fn scenarios(people: &People) -> Vec<Scenario> {
         // …asked by the late joiner's page ALONE (C, added at step 3): its node asks its history for the first key change.
         Scenario { shape: Shape { files: true, unsalted: true, salt_asker: Some(2), ..Shape::default() }, ..Scenario::of("first-salt-joiner", vec![added(1, 10)], vec![1], vec![(3, added(2, 11))], [true, true, true, false], vec![]) },
         Scenario { shape: Shape { files: true, unsalted: true, ..Shape::default() }, ..Scenario::of("first-salt-kick", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(25, removed(1, 20))], [true, false, true, false], vec![1]) },
+        // TWO PUT OUT, ONE AFTER THE OTHER (12-20): B and C kicked by the owner's page; A's and D's nodes both remove
+        // each at once and salt from what each read — two removal sets, two first key changes — and converge on the
+        // merged tree's salts (`rekey::canonical`).
+        Scenario::of("kick-two", vec![added(1, 10), added(2, 11), added(3, 12)], vec![1, 2, 3], vec![(5, removed(1, 20)), (9, removed(2, 21))], [false; 4], vec![1, 2]),
         Scenario { unfollowed: Some((2, 0)), ..Scenario::of("kick-unfollowed", vec![added(1, 10), added(2, 11)], vec![1, 2], vec![(5, removed(1, 20))], [false; 4], vec![1]) },
     ]
 }
@@ -1576,6 +1661,12 @@ thread_local! {
     static LEFT_UNSALTED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// (`Scenario::early`: the seeds whose remover left with its removal on the network and no departed record yet.)
     static LEFT_UNRECORDED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// (12-20: this seed, some step's feeds held two salts for one number — nodes that salted from different removal
+    /// sets, or one removal from two first key changes — and the seeds where it happened, counted.)
+    static SEED_SALTS_DIVERGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static SALTS_DIVERGED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// (12-20: the seeds where TWO nodes removed one member at once — each its own Remove, merged.)
+    static TWO_REMOVERS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 
 }
 const SEEDS: u64 = 200;
@@ -1619,6 +1710,7 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         // (Each open page this build's or an old build's tab, drawn for the seed.)
         w.old_build = (0..4).map(|_| rng.chance(50)).collect();
         let mut count = Count::default();
+        SEED_SALTS_DIVERGED.with(|f| f.set(false));
         OVER_OPS.with(|o| *o.borrow_mut() = (0, 0));
         TRACING.with(|t| t.set(std::env::var("SIM_TRACE").ok().as_deref() == Some(&format!("{}:{seed}", s.name))));
         w.nf = NetFaults { on: true, seed, ..NetFaults::default() };
@@ -1629,8 +1721,8 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
             for (at, a) in &s.script {
                 if *at == step {
                     let i = (0..4).find(|&i| a["did"] == people.did(i)).unwrap();
-                    // (A REMOVAL made NOW: its `at` the world's clock, as a page's act carries its device's — the age a
-                    // removal is judged by, `keys_round::REMOVER_FRESH_MS`. Other acts as scripted: their seeds' paths
+                    // (A REMOVAL made NOW: its `at` the world's clock, as a page's act carries its device's — the time a
+                    // departed record carries, the same on every node. Other acts as scripted: their seeds' paths
                     // unchanged.)
                     let mut a = a.clone();
                     if a["act"] == "remove" {
@@ -1679,10 +1771,10 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
         w.nf.on = false;
         w.nf.heartbeat = false;
         settle(&mut w, people, &mut count, &removals);
-        // (THE REMOVER AWAY — `Scenario::leaves`: the others run on while it is, past a takeover's age and wake-ups
-        // (`keys_round::TAKEOVER_AGE_MS`, `TAKEOVER_WAKES`) — a rest's quiet passes alone end before them.)
+        // (THE REMOVER AWAY — `Scenario::leaves`: the others run on while it is, 30 minutes past the rest — nothing they
+        // owe waits on it.)
         if s.leaves.is_some() {
-            let until = w.clock + 2 * crate::upkeep::keys_round::TAKEOVER_AGE_MS / 1000;
+            let until = w.clock + 2 * 15 * 60;
             while w.clock < until {
                 settle(&mut w, people, &mut count, &removals);
             }
@@ -1707,8 +1799,22 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
             count.violations.push(format!("quiescence: I-a — {v}"));
         }
         count.checks += 1;
-        if let Some(v) = one_salt(&w, removals.len(), true) {
+        if let Some(v) = one_salt(&w, people, removals.len(), true) {
             count.violations.push(format!("quiescence: I-a — {v}"));
+        }
+        if SEED_SALTS_DIVERGED.with(|f| f.get()) {
+            SALTS_DIVERGED.with(|c| c.set(c.get() + 1));
+        }
+        {
+            let mut by: BTreeMap<[u8; 32], BTreeSet<[u8; 32]>> = BTreeMap::new();
+            for (_, o) in all_ops(&w, &w.net.st) {
+                if let Some((out, issuer)) = groups::remove_of(&o).filter(|_| !w.page_ops.contains(&hash_of(&o))) {
+                    by.entry(out).or_default().insert(issuer);
+                }
+            }
+            if by.values().any(|x| x.len() > 1) {
+                TWO_REMOVERS.with(|c| c.set(c.get() + 1));
+            }
         }
         // (G2c 4a: an upload asked for the space's first salt — its nodes wrote it.)
         count.checks += 1;
@@ -1735,7 +1841,7 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
             w.down.remove(&i);
             settle(&mut w, people, &mut count, &removals);
             count.checks += 1;
-            if let Some(v) = one_salt(&w, removals.len(), true) {
+            if let Some(v) = one_salt(&w, people, removals.len(), true) {
                 count.violations.push(format!("the remover back: I-a — {v}"));
             }
             count.checks += 1;
@@ -2683,12 +2789,12 @@ enum Control {
     NoNamed,
     /// G2c 3e: the node never rotates a removal's salt (`rekey_round::NO_ROTATE`) — only a page did, before.
     NoRotate,
-    /// G2c 3e: every node salts from the generation it writes with (`rekey_round::EVERY_NODE_SALTS` — 230c9c6's rule).
-    EveryNodeSalts,
-    /// G2c 3e's open item: no takeover of a removal's salt (`rekey_round::NO_SALT_TAKEOVER` — 3877f1d's rule).
-    NoSaltTakeover,
-    /// I-g's open item: no takeover of a removal's departed record (`keys_round::NO_DEPARTED_TAKEOVER` — 0887edd's rule).
-    NoDepartedTakeover,
+    /// 12-20: each node's salt from its LOCAL view, never derived again from the merged graph (`rekey_round::LOCAL_SALT`).
+    LocalSalt,
+    /// 12-20: the turn-taking before — a put-out member removed by its REMOVER's node alone (`picture::REMOVER_ONLY`).
+    RemoverOnly,
+    /// 12-20: no node writes the merged departed record (`keys_round::NO_DEPARTED_CONVERGE`) — each remover its own.
+    NoDepartedConverge,
     /// G2c 4a: the node never writes a space's first salt (`keys_round::NO_FIRST_SALT` — 46f22aa, a page drew it).
     NoFirstSalt,
     /// G2c 4a: every node draws its own first salt (`keys_round::RANDOM_FIRST_SALT` — the page's draw, on each node).
@@ -2727,9 +2833,9 @@ fn set_control(c: Control) {
     crate::versioned::NO_VERSIONED.with(|f| f.set(c == Control::NoVersioned));
     crate::history_round::NO_NAMED.with(|f| f.set(c == Control::NoNamed));
     crate::rekey_round::NO_ROTATE.with(|f| f.set(c == Control::NoRotate));
-    crate::rekey_round::EVERY_NODE_SALTS.with(|f| f.set(c == Control::EveryNodeSalts));
-    crate::rekey_round::NO_SALT_TAKEOVER.with(|f| f.set(c == Control::NoSaltTakeover));
-    crate::upkeep::keys_round::NO_DEPARTED_TAKEOVER.with(|f| f.set(c == Control::NoDepartedTakeover));
+    crate::rekey_round::LOCAL_SALT.with(|f| f.set(c == Control::LocalSalt));
+    crate::picture::REMOVER_ONLY.with(|f| f.set(c == Control::RemoverOnly));
+    crate::upkeep::keys_round::NO_DEPARTED_CONVERGE.with(|f| f.set(c == Control::NoDepartedConverge));
     crate::upkeep::keys_round::NO_FIRST_SALT.with(|f| f.set(c == Control::NoFirstSalt));
     crate::upkeep::keys_round::RANDOM_FIRST_SALT.with(|f| f.set(c == Control::RandomFirstSalt));
     crate::upkeep::keys_round::NO_FIRST_SALT_HISTORY.with(|f| f.set(c == Control::NoFirstSaltHistory));
@@ -2866,9 +2972,9 @@ fn sim_negative_controls_of_each_phase_2_decision_are_caught() {
 /// ONE SALT PER REMOVAL WITH TWO NODES, PAGES CLOSED AND OPEN (G2c 3e): B put out of A's space, A and C stay — each
 /// one's node runs the files re-key; `kick` with every page closed, `kick-open` with A's and C's open (this build's or
 /// an old build's tab, drawn per seed). At every step and at rest every salt for one number is the same secret, and at
-/// rest the space's salt is numbered 1 (I-a's salts). CONTROLS, each caught within the seeds: the node never rotating
-/// (`NoRotate`, the page's rotation gone with 3e — no salt at rest), every node salting from the generation it writes
-/// with (`EveryNodeSalts`, 230c9c6's rule — two salts for one removal where the tree moved between two nodes' salts).
+/// rest the space's salts as its readers merge them are the merged tree's, numbered 1 (I-a's salts — every node writes
+/// them, 12-20). CONTROLS, each caught within the seeds: the node never rotating (`NoRotate`, the page's rotation gone
+/// with 3e — no salt at rest), each node's salt from its local view never derived again from the merge (`LocalSalt`).
 #[test]
 fn one_salt_per_removal_with_two_nodes_pages_closed_and_open() {
     let mut failed = Vec::new();
@@ -2880,13 +2986,50 @@ fn one_salt_per_removal_with_two_nodes_pages_closed_and_open() {
     }
     assert!(failed.is_empty(), "{} violation(s), first: {:?}", failed.len(), failed.iter().take(5).collect::<Vec<_>>());
     let mut caught = Vec::new();
-    for control in [Control::NoRotate, Control::EveryNodeSalts] {
+    for control in [Control::NoRotate, Control::LocalSalt] {
         let v: Vec<String> = ["kick", "kick-open", "re-key"].iter().flat_map(|only| run_all(control, Some(only))).flat_map(|(name, _, _, _, v, _)| v.into_iter().map(move |x| format!("{name}: {x}"))).collect();
         let salt = v.iter().find(|x| x.contains("I-a") && x.contains("salt"));
         eprintln!("one salt: control {control:?} — {} violation(s){}", v.len(), salt.map(|x| format!(", first of salts: {x}")).unwrap_or_default());
         caught.push((control, salt.is_some()));
     }
     assert!(caught.iter().all(|(_, c)| *c), "every control must be caught by I-a's salts: {caught:?}");
+}
+
+/// NO SINGLE HOLDING POINT FOR A REMOVAL (owner 12-20): every listed node removes a put-out member at once and writes its
+/// salt and departed record — `kick`: A's and C's nodes both remove B; `kick-two`: A's and D's nodes remove B and C, each
+/// salting from the removals it read first. At rest ONE salt per removal as the readers merge it — the merged tree's —
+/// and ONE departed record per device (I-a, I-g). Exercised, counted on this thread: seeds where two nodes removed one
+/// member (> 0), seeds where two salts for one number stood at some step and converged (> 0). CONTROL (`LocalSalt`:
+/// each node's salt from its local view, never derived again from the merge): caught by I-a's salts at rest.
+#[test]
+fn two_nodes_removing_at_once_converge_on_one_salt_and_one_record() {
+    let people = People::new();
+    let all = scenarios(&people);
+    let n = seeds();
+    let (mut two, mut diverged, mut failed) = (0, 0, Vec::new());
+    for name in ["kick", "kick-two"] {
+        let s = all.iter().find(|s| s.name == name).expect("the scenario");
+        TWO_REMOVERS.with(|c| c.set(0));
+        SALTS_DIVERGED.with(|c| c.set(0));
+        let (ran, _, checks, v) = run_scenario(&people, s, n);
+        let (t, d) = (TWO_REMOVERS.with(|c| c.get()), SALTS_DIVERGED.with(|c| c.get()));
+        eprintln!("at once: {name} seeds {ran}, checks {checks}, violations {}; two removers of one member in {t} seed(s), two salts for one number at some step in {d}", v.len());
+        for x in v.iter().take(5) {
+            eprintln!("    {x}");
+        }
+        failed.extend(v.into_iter().map(|x| format!("{name}: {x}")));
+        two += t;
+        diverged += d;
+    }
+    assert!(failed.is_empty(), "{} violation(s), first: {:?}", failed.len(), failed.iter().take(5).collect::<Vec<_>>());
+    assert!(two > 0, "the case is exercised: two nodes removed one member at once in some seed");
+    assert!(diverged > 0, "the case is exercised: two salts for one number stood at some step (different removal sets) in some seed");
+    set_control(Control::LocalSalt);
+    let v: Vec<String> = ["kick", "kick-two"].iter().flat_map(|name| run_scenario(&people, all.iter().find(|s| s.name == *name).expect("the scenario"), n.min(40)).3).collect();
+    set_control(Control::None);
+    let salt = v.iter().find(|x| x.contains("I-a") && x.contains("salt"));
+    eprintln!("at once: control LocalSalt — {} violation(s){}", v.len(), salt.map(|x| format!(", first of salts: {x}")).unwrap_or_default());
+    assert!(salt.is_some(), "the control (salts from the local view) must diverge, caught by I-a's salts: {v:?}");
 }
 
 /// A SPACE's FIRST SALT IS ITS NODES' (G2c 4a): open pages about to upload ask (`Decide { why: DECIDE_SALT }`), the nodes
@@ -2917,14 +3060,14 @@ fn a_spaces_first_salt_is_its_nodes_one_salt_whoever_writes_it() {
     assert!(caught.iter().all(|(_, c)| *c), "every control must be caught by I-a's salts: {caught:?}");
 }
 
-/// A REMOVAL's SALT WITH ITS REMOVER's NODE GONE AFTER THE REMOVAL (G2c 3e's open item): the owner's node removes B and
-/// leaves, its removal on the network, before its salt — its successor C takes the salt over by the evidence
-/// (`rekey_round::salt_takeover`): at rest one salt, numbered 1 (the files re-keyed from it); `kick-remover-back`: the
-/// owner's node back, its writes held meanwhile landing late — still one salt. Exercised: seeds where the remover left
-/// with no salt on the network, counted (> 0). CONTROL (`NoSaltTakeover`, 3877f1d's rule): the salt never written —
-/// caught by I-a's salts at quiescence ("the newest salt numbered 0").
+/// A REMOVAL's SALT WITH ITS REMOVER's NODE GONE AFTER THE REMOVAL (12-20: no single holding point): the owner's node
+/// removes B and leaves, its removal on the network, before its salt — every other listed node writes the merged tree's
+/// salt at once (`rekey::canonical`): at rest one salt as merged, numbered 1; `kick-remover-back`: the owner's node back,
+/// its writes held meanwhile landing late — still the merged tree's. Exercised: seeds where the remover left with no
+/// salt on the network, counted (> 0). CONTROL (`RemoverOnly`, the turn-taking before 12-20 with its takeover gone):
+/// the salt waits on the remover's node — caught by I-a's salts at quiescence.
 #[test]
-fn a_removals_salt_is_taken_over_when_its_remover_leaves_before_it() {
+fn a_removals_salt_is_every_nodes_when_its_remover_leaves_before_it() {
     let mut failed = Vec::new();
     for only in ["kick-remover-leaves", "kick-remover-back"] {
         for (name, n, _, checks, v, _) in run_all(Control::None, Some(only)) {
@@ -2944,22 +3087,22 @@ fn a_removals_salt_is_taken_over_when_its_remover_leaves_before_it() {
     let left = LEFT_UNSALTED.with(|c| c.get());
     eprintln!("salt takeover: kick-remover-leaves — {left} of {n} seed(s) the remover left with its removal on the network and no salt");
     assert!(left > 0, "the case is exercised: the remover left before its salt in some seed");
-    set_control(Control::NoSaltTakeover);
+    set_control(Control::RemoverOnly);
     let v = run_scenario(&people, &s, seeds()).3;
     set_control(Control::None);
     let salt = v.iter().find(|x| x.contains("I-a") && x.contains("salt"));
-    eprintln!("salt takeover: control NoSaltTakeover — {} violation(s){}", v.len(), salt.map(|x| format!(", first of salts: {x}")).unwrap_or_default());
-    assert!(salt.is_some(), "the control (no salt takeover) must leave the space unsalted, caught by I-a's salts: {v:?}");
+    eprintln!("salt takeover: control RemoverOnly — {} violation(s){}", v.len(), salt.map(|x| format!(", first of salts: {x}")).unwrap_or_default());
+    assert!(salt.is_some(), "the control (the remover's turn) must leave the space unsalted, caught by I-a's salts: {v:?}");
 }
 
-/// A REMOVAL's DEPARTED RECORD WITH ITS REMOVER's NODE GONE AFTER THE REMOVAL (I-g's open item): the owner's node
-/// removes B and leaves at once, its removal on the network, before writing where B's feeds stood — its successor C
-/// writes the record carried beside the removal (`keys_round::departed_takeover`): at rest B's record in `pub-departed`,
-/// its devices exactly B's, one record (I-g, `departures_one_record`); `kick-remover-early-back`: the owner's node back,
-/// its own record landing late — the same bytes. Exercised: seeds where the remover left with no record on the network,
-/// counted (> 0). CONTROL (`NoDepartedTakeover`, 0887edd's rule): nobody writes it — caught by I-g at quiescence.
+/// A REMOVAL's DEPARTED RECORD WITH ITS REMOVER's NODE GONE AFTER THE REMOVAL (12-20): the owner's node removes B and
+/// leaves at once, its removal on the network, before writing where B's feeds stood — every other listed node writes
+/// the record the merged key operations carry (`keys_round::departed_converge`): at rest B's record as merged, its
+/// devices exactly B's, one record (I-g); `kick-remover-early-back`: the owner's node back, its own record landing
+/// late — the same bytes as merged. Exercised: seeds where the remover left with no record on the network, counted
+/// (> 0). CONTROL (`RemoverOnly`, the remover's turn): nobody else writes it — caught by I-g at quiescence.
 #[test]
-fn a_removals_departed_record_is_taken_over_when_its_remover_leaves_before_it() {
+fn a_removals_departed_record_is_every_nodes_when_its_remover_leaves_before_it() {
     let mut failed = Vec::new();
     for only in ["kick-remover-leaves-early", "kick-remover-early-back"] {
         for (name, n, _, checks, v, _) in run_all(Control::None, Some(only)) {
@@ -2978,12 +3121,12 @@ fn a_removals_departed_record_is_taken_over_when_its_remover_leaves_before_it() 
     let left = LEFT_UNRECORDED.with(|c| c.get());
     eprintln!("departed takeover: kick-remover-leaves-early — {left} of {n} seed(s) the remover left with its removal on the network and no departed record");
     assert!(left > 0, "the case is exercised: the remover left before its departed record in some seed");
-    set_control(Control::NoDepartedTakeover);
+    set_control(Control::RemoverOnly);
     let v = run_scenario(&people, &s, seeds()).3;
     set_control(Control::None);
     let g = v.iter().find(|x| x.contains("I-g"));
-    eprintln!("departed takeover: control NoDepartedTakeover — {} violation(s){}", v.len(), g.map(|x| format!(", first of I-g: {x}")).unwrap_or_default());
-    assert!(g.is_some(), "the control (no departed takeover) must leave B's record unwritten, caught by I-g: {v:?}");
+    eprintln!("departed takeover: control RemoverOnly — {} violation(s){}", v.len(), g.map(|x| format!(", first of I-g: {x}")).unwrap_or_default());
+    assert!(g.is_some(), "the control (the remover's turn) must leave B's record unwritten, caught by I-g: {v:?}");
 }
 
 /// PHASE 3a's NEGATIVE CONTROLS (G2c 3a — I-h): the identity taking a page's mark (`PageMarks`: an old page's
@@ -3766,14 +3909,12 @@ fn sim_a_whole_list_putting_out_a_placed_member_reads_its_removers_step() {
     assert!(control.is_empty(), "control: the plain kick, the rule off, seed 0 — {control:?}");
 }
 
-/// A REMOVAL WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (`keys_round::takeover`): the owner kicks
-/// B and its node — B's remover — is away for good; at every rest B is taken out ONCE, by its successor C (`SIM_SEEDS`
-/// seeds). NEGATIVE CONTROL (6adc7a6, no takeover): "1 put out, 0 removal(s)" at rest. THE WAIT ALONE (the takeover
-/// measured unsafe 12-10, no evidence of away — `TAKEOVER_BY_WAIT`): the kick scenarios with the remover UP, slow under
-/// the faults, are run with it over 12 seeds and their double removals counted (said, not asserted: the evidence's own
-/// gate is the full sim, every scenario 0 violations; measured 12-10 over 40 seeds: 6 double removals).
+/// A REMOVAL WAITS ON NO ONE NODE (12-20, owner: no single holding point): the owner kicks B and its node — B's remover
+/// — is away for good; at every rest B is taken out by the other listed node at once — no wait on the act's age or
+/// the evidence (`SIM_SEEDS` seeds, capped 40). NEGATIVE CONTROL (`RemoverOnly`, the turn-taking before, its takeover
+/// gone): "not removed at quiescence".
 #[test]
-fn sim_a_removal_whose_remover_is_away_is_taken_over_once() {
+fn sim_a_removal_whose_remover_is_away_is_made_by_the_others() {
     let people = People::new();
     let all = scenarios(&people);
     let n = seeds().min(40);
@@ -3781,20 +3922,10 @@ fn sim_a_removal_whose_remover_is_away_is_taken_over_once() {
     let v = run_scenario_seeds(&people, s, 0..n).3;
     eprintln!("kick-remover-down, {n} seeds: {} violation(s) {:?}", v.len(), v.iter().take(4).collect::<Vec<_>>());
     assert!(v.is_empty(), "kick-remover-down: {v:?}");
-    crate::upkeep::keys_round::NO_TAKEOVER.with(|f| f.set(true));
+    set_control(Control::RemoverOnly);
     let c = run_scenario_seeds(&people, s, 0..4).3;
-    crate::upkeep::keys_round::NO_TAKEOVER.with(|f| f.set(false));
-    eprintln!("CONTROL (no takeover), 4 seeds: {:?}", c.iter().take(2).collect::<Vec<_>>());
-    assert!(c.iter().any(|x| x.contains("I-a") && x.contains("0 removal")), "control: with no takeover B is never taken out: {c:?}");
-    crate::upkeep::keys_round::TAKEOVER_BY_WAIT.with(|f| f.set(true));
-    let mut doubles = 0;
-    let m = n.min(12);
-    for name in ["kick", "kick+join", "kick-unfollowed"] {
-        let s = all.iter().find(|s| s.name == name).expect("the scenario");
-        let v = run_scenario_seeds(&people, s, 0..m).3;
-        doubles += v.iter().filter(|x| x.contains("removal(s) by the nodes")).count();
-    }
-    crate::upkeep::keys_round::TAKEOVER_BY_WAIT.with(|f| f.set(false));
-    eprintln!("THE WAIT ALONE (no evidence of away), kick / kick+join / kick-unfollowed over {m} seeds: {doubles} double removal(s)");
+    set_control(Control::None);
+    eprintln!("CONTROL (the remover's turn), 4 seeds: {:?}", c.iter().take(2).collect::<Vec<_>>());
+    assert!(c.iter().any(|x| x.contains("I-a") && x.contains("not removed")), "control: with the remover's turn B is never taken out: {c:?}");
 }
 

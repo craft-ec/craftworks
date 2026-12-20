@@ -255,41 +255,40 @@ pub struct SpacePicture {
     pub outs: BTreeMap<String, [u8; 32]>,
     /// Each put-out account's REMOVER (the author of the latest act putting it out).
     pub removers: BTreeMap<String, String>,
-    /// The put-out accounts whose removal THIS node TOOK OVER — its remover's node away by the evidence
-    /// (`keys_round::takeover`): this node their successor.
-    pub taken: Vec<String>,
     /// Each put-out account's latest act putting it out: its time (ms, the act's `at` — the same on every node).
     pub removed_at: BTreeMap<String, u64>,
     /// This round's clock (ms).
     pub now_ms: u64,
     missing: Vec<Missing>,
 }
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (the turn-taking before 12-20): only a put-out account's REMOVER's node takes it out — with
+    /// that node away, nobody does (its successor's takeover waited the act's 15 minutes and the evidence).
+    pub(crate) static REMOVER_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn remover_only() -> bool {
+    #[cfg(test)]
+    return REMOVER_ONLY.with(|f| f.get());
+    #[cfg(not(test))]
+    false
+}
 impl SpacePicture {
     pub fn whole(&self) -> Whole {
         judge(self.missing.clone())
     }
-    /// WHOM THIS NODE TAKES OUT (FOUNDATION "A REMOVAL IS ONE KEY CHANGE, MADE BY ITS REMOVER"): each put-out account
-    /// whose remover is this node's account — or, its remover put out itself or off the list (a self-leave, an admin
-    /// gone), the space's owner (none: the lowest listed). (G2c sim, 11-28: every member's node took a kicked member out
-    /// on its own whole picture — two at once made two removals and two key changes for one kick.)
-    /// …AND each one whose removal this node TOOK OVER (`taken`): its remover's node away by the evidence, this node
-    /// its successor (`successor_of`) — FOUNDATION "A REMOVAL WAITS ON ITS REMOVER's NODE … UNTIL THE EVIDENCE".
+    /// WHOM THIS NODE TAKES OUT (FOUNDATION "NO SINGLE HOLDING POINT", owner 12-20): EVERY put-out account — every listed
+    /// node not put out itself (`decide::put_out`) removes it at once, on its own whole picture. Concurrent removals of
+    /// one member merge in the tree (BeeKEM: a Remove of a member a concurrent history removed already is a no-op, and
+    /// the key changes after them converge on the eligible head — `Cgka::eligible_head`), and its salt and departed
+    /// record are the same bytes from any node (`rekey::canonical`, `keys_round::departed_converge`). Before, its
+    /// REMOVER's node alone took it out, and with that node away its SUCCESSOR only after the act was 15 minutes old and
+    /// the evidence said so (`TAKEOVER_AGE_MS`) — the control `REMOVER_ONLY` restores the remover's turn.
     pub fn takes_out(&self) -> BTreeMap<String, [u8; 32]> {
         let Some(me) = self.own.first().map(|c| c.0.clone()) else { return BTreeMap::new() };
         self.outs
             .iter()
-            .filter(|(did, _)| {
-                if self.remover_of(did).as_deref() == Some(me.as_str()) {
-                    // (ITS REMOVER, on the act's age — `keys_round::REMOVER_FRESH_MS`: fresh, at once; older, only after
-                    // a fresh read of every next step — a successor's removal would be one (`taken`, `keys_round::takeover`).)
-                    return match self.age_of(did) {
-                        None => true,
-                        Some(a) if a < crate::upkeep::keys_round::REMOVER_FRESH_MS => true,
-                        Some(_) => self.taken.contains(*did),
-                    };
-                }
-                self.taken.contains(*did) && self.successor_of(did).as_deref() == Some(me.as_str())
-            })
+            .filter(|(did, _)| !remover_only() || self.remover_of(did).as_deref() == Some(me.as_str()))
             .map(|(d, a)| (d.clone(), *a))
             .collect()
     }
@@ -303,12 +302,6 @@ impl SpacePicture {
     pub fn remover_of(&self, did: &str) -> Option<String> {
         let fallback = Some(self.list.owner.clone()).filter(|o| !o.is_empty() && self.list.listed.contains(o)).or_else(|| self.list.listed.iter().min().cloned());
         self.removers.get(did).filter(|r| r.as_str() != did && self.list.listed.contains(r)).cloned().or(fallback)
-    }
-    /// Its SUCCESSOR, the one node that may take a removal over (`keys_round::takeover`): the lowest listed account but
-    /// its remover and itself — the same on every node that reads the same list.
-    pub fn successor_of(&self, did: &str) -> Option<String> {
-        let r = self.remover_of(did)?;
-        self.list.listed.iter().filter(|x| **x != r && x.as_str() != did).min().cloned()
     }
     /// This node's account and every carded member (whose this node is: `Group::put_out`).
     pub fn mine(&self) -> Vec<Card> {
@@ -498,7 +491,6 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
             removers.insert(did, by.to_string());
         }
     }
-    let taken = crate::upkeep::keys_round::taken(h, &r.member, &r.space);
     // (Each put-out account's latest act putting it out: its time.)
     let mut removed_at = BTreeMap::new();
     for a in &gov.counted {
@@ -506,7 +498,7 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
             removed_at.insert(did, at.max(0.0) as u64);
         }
     }
-    Ok(SpacePicture { list, members, own, superseded, data_keys, values, ops, ins, outs, removers, taken, removed_at, now_ms, missing })
+    Ok(SpacePicture { list, members, own, superseded, data_keys, values, ops, ins, outs, removers, removed_at, now_ms, missing })
 }
 
 // ---- THE ACCOUNT's PICTURE ----
@@ -951,7 +943,7 @@ mod tests {
             if superseded {
                 list.superseded.insert(bi);
             }
-            SpacePicture { list, members: Vec::new(), own: vec![("did:b".into(), bi, bl)], superseded: Vec::new(), data_keys: Vec::new(), values: Vec::new(), ops, ins: BTreeMap::new(), outs: BTreeMap::new(), removers: BTreeMap::new(), taken: Vec::new(), removed_at: BTreeMap::new(), now_ms: 0, missing: Vec::new() }
+            SpacePicture { list, members: Vec::new(), own: vec![("did:b".into(), bi, bl)], superseded: Vec::new(), data_keys: Vec::new(), values: Vec::new(), ops, ins: BTreeMap::new(), outs: BTreeMap::new(), removers: BTreeMap::new(), removed_at: BTreeMap::new(), now_ms: 0, missing: Vec::new() }
         };
         let tree = |p: &SpacePicture| {
             let mut g = Group::empty(&space, b.clone());

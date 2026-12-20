@@ -387,8 +387,9 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     let writer = crate::upkeep::take_writer(h, &r.member, &r.space);
     // (The departures this node recorded and has not written yet — a round dropped midway, a write refused: every
     // decided round of the space writes them, after its key operations — `Round::then`.)
-    // (…and a removal's departed record its remover's node never wrote, this node its successor — `departed_takeover`.)
-    departed_takeover(h, &r, &c.tail, &pic);
+    // (…and a removal's departed record as the merged key operations carry it, where what this node wrote differs —
+    // `departed_converge`: every node writes it, the same bytes.)
+    departed_converge(h, &r, &pic);
     // (…and where this account's DROPPED DEVICES stood — `retire_dropped`, moderation.js `retire` before.)
     retire_dropped(h, &r, m);
     r.then = departed_owed(h, &r.member, &r.space);
@@ -403,7 +404,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     asked.extend(owe_acts(h, &mut r, m, &gov, &me_did));
     // (`decide::due`: reconcile's own conditions, the page's too — and whose a key change alone is.)
     if retiring.is_empty() && !crate::decide::due(h, &r.member, &r.space, &mut g, &pic, proof, writer) {
-        // (PLACED BUT NOT IN NOW, the removal ANOTHER's — its remover's, `SpacePicture::takes_out`: the whole list no
+        // (PLACED BUT NOT IN NOW, no removal due here — this node put out itself, or the control's remover's turn: the whole list no
         // longer naming a member the tree places IS EVIDENCE a step removing it exists — a STANDING WAIT: each key-
         // operations, acts and catalog feed's next step read from its copy, the round judged again each pass until the
         // tree holds the removal. Live k90 r1 on 5d54195: A's node removed B in its key operations' seq 3; C's node held
@@ -411,14 +412,11 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
         // placed; listed 2" every round, asking nothing: nothing it held named seq 3.)
         let out_now = g.out_now(list);
         if !out_now.is_empty() && !no_list_evidence() {
-            crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "placed but not in now: its removal is its remover's", true);
+            crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "placed but not in now: its removal is another node's", true);
             // (…JUDGED AGAIN EVERY WAKE-UP, not on a standing turn (`upkeep::stand`): this wait is BOUNDED — it ends by a
-            // removal, its remover's or its successor's — and the takeover's evidence counts the wake-ups it ran
-            // (`takeover`: sim kick-remover-down, a re-judge every 3 wake-ups left B placed at rest in 5 of 40 seeds).)
+            // removal, any listed node's.)
             crate::upkeep::mark(h, vec![(r.member, r.space)]);
         }
-        // (…and ITS REMOVER's NODE AWAY BY THE EVIDENCE: its successor takes the removal over — `takeover`.)
-        takeover(h, &r, &c.tail, &pic, &out_now);
         let waits_said = if merged.waits.is_empty() { String::new() } else { format!(": {}", merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / ")) };
         let cards_said = if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) };
         // (WHOM it reads by — the list, the members learned with their ids, this read's cards: where a card is lost, said.)
@@ -524,8 +522,9 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     let recorded = true;
     let mut rows_beside: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     if recorded && !done.removed.is_empty() {
-        let at = identity::upkeep_now_ms(h);
-        let rows = departed_rows(&r, &done.removed, at);
+        // (THE ACT's TIME, the same on every node — every listed node records it at once: one record's bytes.)
+        let now = identity::upkeep_now_ms(h);
+        let rows = departed_rows(&r, &done.removed, &|d| pic.removed_at.get(d).copied().filter(|at| *at >= crate::picture::ACT_EPOCH_MS).unwrap_or(now));
         if !rows.is_empty() {
             followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("{}: where {} departed device(s)' feeds stand recorded", m.name, rows.len()));
             let mut owed = departed_owed(h, &r.member, &r.space);
@@ -536,10 +535,10 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
                 }
             }
             set_departed_owed(h, &r.member, &r.space, &owed);
+            departed_wrote(h, &r.member, &r.space, &rows);
             // …AND THE RECORD TRAVELS WITH THE REMOVAL (I-g, `members::departed_key`): each device's row beside the
             // removal, in this same key-operations step — the bytes owed (a round dropped and run again keeps the first),
-            // so a remover away before its `departed` write leaves the record to its successor, who writes the SAME one
-            // (`departed_takeover`).
+            // so every node converges on one record from the merged key operations (`departed_converge`).
             if let Some((_, owed_rows)) = owed.iter().find(|(t, _)| t == "departed") {
                 for (k, _) in &rows {
                     let Some(dev) = std::str::from_utf8(k).ok().and_then(unhex32) else { continue };
@@ -655,111 +654,106 @@ pub(super) fn departed_written<H: Host>(h: &mut H, member: &[u8; 32], space: &[u
     }
 }
 
-/// THE GENERATION A SPACE's NEW FILES SALT IS MADE FROM (`Group::removal_generation`, G2c 3e), as this node's last whole
-/// picture named it — none: no removal in its tree, or one this member does not reach.
-const SALT_GEN: &[u8] = b"identity_keys/salt-gen/";
-pub(crate) fn salt_generation<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Option<u64> {
-    h.get_secret(&[SALT_GEN, &member[..], &space[..]].concat()).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)
+/// THE REMOVAL CHAIN A SPACE's FILES SALTS ARE MADE BY (`Group::removal_chain`, 12-20 — `rekey::canonical`): the removals
+/// its tree counts (none of a member its account replaced) and the generation of each one's salt, as this node's last
+/// WHOLE picture named it. None: not named yet. EVERY node names it — no one writer (before, the latest removal's
+/// remover's node alone, its successor taking the salt over by the evidence 15 minutes on).
+const SALT_CHAIN: &[u8] = b"identity_keys/salt-chain/";
+pub(crate) fn salt_chain<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Option<(usize, Vec<u64>)> {
+    h.get_secret(&[SALT_CHAIN, &member[..], &space[..]].concat()).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
 }
 /// (Named anew: the files round begun for that space — a re-key it held for the salt goes on, `rekey_round::clean_now`.)
-pub(crate) fn set_salt_generation<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], n: Option<u64>) {
-    if salt_generation(h, member, space) != n {
-        h.set_secret(&[SALT_GEN, &member[..], &space[..]].concat(), &n.map(|n| n.to_le_bytes().to_vec()).unwrap_or_default());
-        if n.is_some() {
+pub(crate) fn set_salt_chain<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], chain: &(usize, Vec<u64>)) {
+    if salt_chain(h, member, space).as_ref() != Some(chain) {
+        h.set_secret(&[SALT_CHAIN, &member[..], &space[..]].concat(), &bincode::serialize(chain).expect("a chain encodes"));
+        if chain.0 > 0 {
             crate::rekey_round::clean_now(h, member, space, true);
         }
     }
 }
-/// THE GENERATION A NEW FILES SALT IS MADE FROM — the first key change on the latest removal (`Group::removal_generation`)
-/// — named only where THIS node writes it: the removal's own rule, ONE WRITER (G2c 3e — sim kick-open seed 0: A's node
-/// salted from the first key change on B's removal it had read, C's node later from an old tab's concurrent one at the
-/// same depth: two salts for one removal). The writer: the latest put-out account's REMOVER's node, or the node that TOOK
-/// THE REMOVAL OVER by the evidence its remover is away (`takeover`) — never a successor by the act's age alone (sim
-/// kick-open seed 20: C's node, the act 17 min old and A's salt unread, wrote a second; A's own old tab, the same member,
-/// had made a concurrent key change on the removal). (Named from a whole picture only.)
 fn name_salt<H: Host>(h: &mut H, r: &Round, pic: &crate::picture::SpacePicture, g: &mut craftworks_groups::Group) {
-    let me = pic.own.first().map(|c| c.0.clone()).unwrap_or_default();
-    let latest_out = pic.outs.keys().max_by_key(|d| (pic.removed_at.get(*d).copied().unwrap_or(0), (*d).clone()));
-    let writes = latest_out.is_some_and(|d| {
-        pic.remover_of(d).as_deref() == Some(me.as_str()) || taken(h, &r.member, &r.space).contains(d)
-    });
-    let generation = g.removal_generation().map(|(n, _)| n);
-    set_salt_generation(h, &r.member, &r.space, if writes { generation } else { None });
-    // (…AND THE SALT's OWN TAKEOVER, G2c 3e's open item: the remover's node made the removal and went away BEFORE its
-    // salt — the removal takeover covers only a member still placed, so no node wrote the salt and the space's files were
-    // never re-keyed. This node the removal's SUCCESSOR (`SpacePicture::successor_of`, the same one node as the removal
-    // takeover's), the member no longer placed, the first key change on the removal held here: its heir to the salt —
-    // `rekey_round` takes it over by the same evidence its remover is away (`salt_takeover`). The salt the same one
-    // either way: `next_salt` from the salt before and THIS generation — a late remover and its successor converge.)
-    let heir = latest_out.filter(|d| {
-        !writes
-            && generation.is_some()
-            && pic.remover_of(d).as_deref() != Some(me.as_str())
-            && pic.successor_of(d).as_deref() == Some(me.as_str())
-            && !pic.mine().iter().chain(&pic.superseded).any(|(x, id, _)| x == *d && g.members().contains(id))
-    });
-    let heir: Option<SaltHeir> = heir.map(|d| SaltHeir { out: d.clone(), remover: pic.remover_of(d).unwrap_or_default(), removed_at: pic.removed_at.get(d).copied().filter(|at| *at >= crate::picture::ACT_EPOCH_MS) });
-    set_salt_heir(h, &r.member, &r.space, heir.as_ref());
-}
-
-/// THIS NODE THE HEIR TO A REMOVAL's SALT (`name_salt`): the put-out account, its remover, the act's time (ms; none: it
-/// says none a page's clock gives — never taken over, as `takeover`'s age).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SaltHeir {
-    pub out: String,
-    pub remover: String,
-    pub removed_at: Option<u64>,
-}
-const SALT_HEIR: &[u8] = b"identity_keys/salt-heir/";
-pub(crate) fn salt_heir<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Option<SaltHeir> {
-    h.get_secret(&take_key(SALT_HEIR, member, space)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
-}
-fn set_salt_heir<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], heir: Option<&SaltHeir>) {
-    if salt_heir(h, member, space).as_ref() != heir {
-        h.set_secret(&take_key(SALT_HEIR, member, space), &heir.map(|x| bincode::serialize(x).expect("an heir encodes")).unwrap_or_default());
-        // (Named heir: the space's files round run — it judges the salt owed, and waits on the evidence from there. Its
-        // files round may not run again by itself: nothing it reads moves while the remover is away — sim
-        // kick-remover-leaves seed 27, C's files round last ran before the removal reached it.)
-        if heir.is_some() {
-            crate::rekey_round::salt_not_known(h, member, space);
-            crate::rekey_round::clean_now(h, member, space, true);
+    // (THE CONTROL `picture::REMOVER_ONLY`: the latest removal's salt its remover's node's alone.)
+    #[cfg(test)]
+    if crate::picture::REMOVER_ONLY.with(|f| f.get()) {
+        let me = pic.own.first().map(|c| c.0.clone()).unwrap_or_default();
+        let latest = pic.outs.keys().max_by_key(|d| (pic.removed_at.get(*d).copied().unwrap_or(0), (*d).clone()));
+        if latest.is_some_and(|d| pic.remover_of(d).as_deref() != Some(me.as_str())) {
+            return;
         }
     }
-}
-/// A REMOVAL's SALT TAKEN OVER here (`rekey_round::salt_takeover`, by the evidence): its put-out account added to the
-/// removals this node took over (`taken`) — `name_salt` names the salt's generation for it from now on, the keys round run
-/// again for it.
-pub(crate) fn take_salt<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], out: &str) {
-    let mut t = taken(h, member, space);
-    if !t.iter().any(|d| d == out) {
-        t.push(out.to_string());
-        h.set_secret(&take_key(TAKEN, member, space), &bincode::serialize(&t).expect("a list encodes"));
-        crate::upkeep::mark(h, vec![(*member, *space)]);
-    }
+    let replaced: Vec<[u8; 32]> = pic.superseded.iter().map(|(_, id, _)| *id).collect();
+    let chain = g.removal_chain(&|id| !replaced.contains(id));
+    set_salt_chain(h, &r.member, &r.space, &chain);
 }
 
-/// A REMOVAL's DEPARTED RECORD WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (I-g; FOUNDATION "A
-/// REMOVAL WAITS ON ITS REMOVER's NODE"). The remover writes `departed`/`pub-departed` AFTER its removal (`Round::then`);
-/// away between the two, nobody wrote them. The record is no reading of the successor's own (its read of the space no
-/// longer names the put-out member, so not its devices — the first attempt wrote empty rows): it is the one the remover
-/// wrote BESIDE ITS REMOVAL (`members::departed_key`, the same key-operations step). THE SAME RULE as the removal's and
-/// the salt's: this node the put-out account's SUCCESSOR (`SpacePicture::successor_of`), a `d/` row naming an account
-/// put out and its record in neither table (nor owed here), the act `TAKEOVER_AGE_MS` old — it stands on the NEXT STEP of
-/// each of the remover's devices' `departed`/`pub-departed` feeds and catalogs (read WHOLE here: a row not opened may be
-/// the record), from their versioned copies, and takes the record over only once it has stood `TAKEOVER_WAKES` of its
-/// own wake-ups with every such next step asked `TAKEOVER_MISSES` times and never there (a feed that MOVED begins the
-/// wait again). Taken: the `d/` row's bytes added to what this node owes (`departed_owed`), each table lacking it —
-/// written by `Round::then` as a remover's. A late remover writes the same bytes: one record, never two.
-const DEPARTED_SINCE: &[u8] = b"identity_keys/departed-since/";
-/// THIS NODE STANDS ON A REMOVAL's DEPARTED RECORD (`departed_takeover`): its space's round reads `pub-departed` too.
-const DEPARTED_HEIR: &[u8] = b"identity_keys/departed-heir/";
-pub(crate) fn departed_heir<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> bool {
-    h.get_secret(&take_key(DEPARTED_HEIR, member, space)).is_some_and(|b| b == [1])
+/// A REMOVAL's DEPARTED RECORD, ONE RECORD FROM EVERY NODE (12-20, FOUNDATION "NO SINGLE HOLDING POINT"): every listed
+/// node removes a put-out member at once and records where its devices' feeds stood — the act's time, the heads its read
+/// found — beside its removal (`members::departed_key`, the same key-operations step) and in `departed`/`pub-departed`.
+/// Two nodes that read the feeds at different heads record two values; THE RECORD is the merged key operations' `d/`
+/// row (one per device — `feed::merge`, the same on every node that reads the same feeds): each node owes it to both
+/// tables while what it wrote there differs (`DEPARTED_WROTE`), so every node's tables converge on one record — and a
+/// node that never removed (it read the removal first) writes it too. Before, the remover's node alone wrote it, its
+/// successor taking it over 15 minutes on by the evidence the remover was away.
+const DEPARTED_WROTE: &[u8] = b"identity_keys/departed-wrote/";
+type DepartedWrote = Vec<(Vec<u8>, Vec<u8>)>;
+fn wrote_of<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> DepartedWrote {
+    h.get_secret(&take_key(DEPARTED_WROTE, member, space)).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
-fn set_departed_heir<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], on: bool) {
-    if departed_heir(h, member, space) != on {
-        h.set_secret(&take_key(DEPARTED_HEIR, member, space), if on { &[1] } else { &[] });
+/// What this node owes `departed`/`pub-departed` for these devices — kept as what it wrote there.
+fn departed_wrote<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], rows: &[(Vec<u8>, Option<Vec<u8>>)]) {
+    let mut w = wrote_of(h, member, space);
+    let was = w.clone();
+    for (k, v) in rows {
+        let Some(v) = v else { continue };
+        w.retain(|(x, _)| x != k);
+        w.push((k.clone(), v.clone()));
     }
+    if w != was {
+        h.set_secret(&take_key(DEPARTED_WROTE, member, space), &bincode::serialize(&w).expect("rows encode"));
+    }
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (the remover's record alone): no node writes the merged record — a put-out member's devices
+    /// recorded only by the nodes that removed it, each its own reading.
+    pub(crate) static NO_DEPARTED_CONVERGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn departed_converge<H: Host>(h: &mut H, r: &Round, pic: &crate::picture::SpacePicture) {
+    #[cfg(test)]
+    if NO_DEPARTED_CONVERGE.with(|f| f.get()) || crate::picture::REMOVER_ONLY.with(|f| f.get()) {
+        return;
+    }
+    let wrote = wrote_of(h, &r.member, &r.space);
+    let mut due: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    for (k, row) in r.reading.rows("pub-keyops") {
+        let Some(dev) = std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::departed_device) else { continue };
+        let Some(did) = serde_json::from_slice::<serde_json::Value>(&row.value).ok().and_then(|v| v["did"].as_str().map(str::to_string)) else { continue };
+        if !pic.outs.contains_key(&did) {
+            continue;
+        }
+        let key = hex(&dev).into_bytes();
+        if !wrote.iter().any(|(x, v)| *x == key && *v == row.value) {
+            due.push((key, Some(row.value.clone())));
+        }
+    }
+    if due.is_empty() {
+        return;
+    }
+    let mut owed = departed_owed(h, &r.member, &r.space);
+    for t in ["departed", "pub-departed"] {
+        match owed.iter_mut().find(|(x, _)| x == t) {
+            Some((_, have)) => {
+                for (k, v) in &due {
+                    have.retain(|(x, _)| x != k);
+                    have.push((k.clone(), v.clone()));
+                }
+            }
+            None => owed.push((t.to_string(), due.clone())),
+        }
+    }
+    set_departed_owed(h, &r.member, &r.space, &owed);
+    departed_wrote(h, &r.member, &r.space, &due);
+    followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_RECONCILED, &format!("where {} departed device(s)' feeds stood: the record the merged key operations carry, written here", due.len()));
 }
 /// A SPACE's FIRST SALT ASKED (`Decide { why: DECIDE_SALT }` — its page about to upload, the space's `files` holding no
 /// salt): its round reads `files` (`upkeep::begin`) until one reads a salt there.
@@ -830,97 +824,6 @@ fn first_salt<H: Host>(h: &mut H, r: &Round, m: &Mandate, roster: &std::collecti
     followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{name}: its first salt written (an upload asked)"));
     (Some(("files".to_string(), rows.into_iter().map(|(k, v)| (k.into_bytes(), Some(v.into_bytes()))).collect())), Vec::new())
 }
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (0887edd): no takeover of a departed record — its remover away after the removal, nobody
-    /// writes it.
-    pub(crate) static NO_DEPARTED_TAKEOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-fn departed_takeover<H: Host>(h: &mut H, r: &Round, tail: &[u8], pic: &crate::picture::SpacePicture) {
-    #[cfg(test)]
-    if NO_DEPARTED_TAKEOVER.with(|f| f.get()) {
-        return;
-    }
-    let sk = take_key(DEPARTED_SINCE, &r.member, &r.space);
-    let Some(me) = pic.own.first().map(|c| c.0.clone()) else { return };
-    let tables = ["departed", "pub-departed"];
-    let have: Vec<std::collections::BTreeMap<Vec<u8>, craftworks_feed::Row>> = tables.iter().map(|t| r.reading.rows(t)).collect();
-    let mut owed = departed_owed(h, &r.member, &r.space);
-    let in_owed = |owed: &Owed, t: &str, k: &[u8]| owed.iter().any(|(x, rows)| x == t && rows.iter().any(|(y, _)| y == k));
-    // (Each record due here: its put-out account, remover, `departed` row key and bytes, the tables lacking it.)
-    let mut due: Vec<(String, String, Vec<u8>, Vec<u8>, Vec<&str>)> = Vec::new();
-    for (k, row) in r.reading.rows("pub-keyops") {
-        let Some(dev) = std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::departed_device) else { continue };
-        let Some(did) = serde_json::from_slice::<serde_json::Value>(&row.value).ok().and_then(|v| v["did"].as_str().map(str::to_string)) else { continue };
-        // (Put out, its removal not this node's own — as remover or by a takeover: what it owes covers it.)
-        if !pic.outs.contains_key(&did) || pic.taken.contains(&did) {
-            continue;
-        }
-        let Some(remover) = pic.remover_of(&did) else { continue };
-        if remover == me || pic.successor_of(&did).as_deref() != Some(me.as_str()) {
-            continue;
-        }
-        let key = hex(&dev).into_bytes();
-        let lacking: Vec<&str> = tables.iter().zip(&have).filter(|(t, rows)| !rows.contains_key(&key) && !in_owed(&owed, t, &key)).map(|(t, _)| *t).collect();
-        if !lacking.is_empty() {
-            due.push((did, remover, key, row.value.clone(), lacking));
-        }
-    }
-    set_departed_heir(h, &r.member, &r.space, !due.is_empty());
-    if due.is_empty() {
-        h.set_secret(&sk, &[]);
-        return;
-    }
-    // (Its round judged again by itself — `pub-departed` read from the next one on.)
-    crate::upkeep::stand(h, &r.member, &r.space);
-    // (Its evidence counted from the first sighting; the record TAKEN only from a read that holds `pub-departed` too —
-    // what each table lacks known. Sim kick-remover-leaves-early seed 187: counted from the read after, the wait ran past
-    // the remover's whole absence by a wake-up.)
-    let both_read = r.reading.asks("pub-departed");
-    // (The removers' devices' departed feeds — and their catalogs: a device with no such feed lists one there first —
-    // each one READ WHOLE here, each one's next step stood on from its copy.)
-    let removers: Vec<&String> = due.iter().map(|d| &d.1).collect();
-    let devices: Vec<[u8; 32]> = r.reading.writer_dids.iter().filter(|(_, d)| removers.contains(&d)).map(|(n, _)| *n).collect();
-    if devices.is_empty() || devices.iter().any(|n| tables.iter().any(|t| !r.reading.own_whole(n, t))) {
-        h.set_secret(&sk, &[]);
-        return;
-    }
-    let feeds: Vec<([u8; 32], Vec<u8>, u64)> = devices.iter().flat_map(|n| [r.reading.steps_of(tail, n, "-departed"), r.reading.steps_of(tail, n, "-tables")].concat()).collect();
-    crate::versioned::next_steps(h, &feeds, "a removal's departed record, its remover's node silent since the removal");
-    let ids: Vec<[u8; 32]> = feeds.iter().map(|(id, _, _)| *id).collect();
-    let (n, least) = crate::versioned::stall(h, &ids);
-    let stalled = n > 0 && least >= TAKEOVER_MISSES;
-    let w = identity::upkeep_wakeups(h);
-    let old = due.iter().all(|(d, ..)| pic.age_of(d).is_some_and(|a| a >= TAKEOVER_AGE_MS));
-    let keys: Vec<Vec<u8>> = due.iter().map(|d| d.2.clone()).collect();
-    // (Its wait: the records waited on, the wake-up it began, the fewest asks seen last.)
-    let was: Option<(Vec<Vec<u8>>, u64, u32)> = h.get_secret(&sk).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
-    let now = match was {
-        Some((k, since, last)) if k == keys => {
-            if least < last {
-                (k, w, least)
-            } else if stalled && old && both_read && w >= since + TAKEOVER_WAKES {
-                h.set_secret(&sk, &[]);
-                for (did, remover, key, value, lacking) in &due {
-                    identity::upkeep_trace(h, &[format!("keys [{}]: {} put out, where its device {} stood not recorded — its remover {}'s node away by the evidence ({} wake-ups waiting, every next step of its departed asked {}+ times and not there): the record beside its removal written here ({})", hex(&r.space[..6]), did.get(12..20).unwrap_or(did), String::from_utf8_lossy(&key[..key.len().min(8)]), remover.get(12..20).unwrap_or("?"), w - since, TAKEOVER_MISSES, lacking.join(", "))]);
-                    for t in lacking {
-                        match owed.iter_mut().find(|(x, _)| x == t) {
-                            Some((_, rows)) => rows.push((key.clone(), Some(value.clone()))),
-                            None => owed.push((t.to_string(), vec![(key.clone(), Some(value.clone()))])),
-                        }
-                    }
-                }
-                set_departed_owed(h, &r.member, &r.space, &owed);
-                return;
-            } else {
-                (k, since, least)
-            }
-        }
-        _ => (keys, w, least),
-    };
-    h.set_secret(&sk, &bincode::serialize(&now).expect("a wait encodes"));
-}
-
 /// A DEVICE DROPPED FROM THIS NODE's ACCOUNT IS RECORDED DEPARTED IN EACH SPACE IT WROTE (owner 10-16; G2c 4a —
 /// moderation.js `retire`, a page's 6-hourly job and `membership.remove`'s, before): its feeds as they stand
 /// (`Reading::retired_heads` — its catalog and every feed it lists, read by this round), so what it wrote stays its
@@ -983,7 +886,7 @@ thread_local! {
 /// THE DEPARTED ROWS (moderation.js `departed`, the page's one shape — `table`'s reader caps by it): for each device of
 /// each account taken out, `<device hex>` → `{ did, heads: { table: its last row's seq }, at }`, from the feeds this
 /// round read of it. (A device none of whose feeds this read holds: nothing to cap.)
-fn departed_rows(r: &Round, removed: &[String], at: u64) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+fn departed_rows(r: &Round, removed: &[String], at_of: &dyn Fn(&str) -> u64) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
     let mut out: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     for did in removed {
         for (node, d) in &r.reading.writer_dids {
@@ -994,7 +897,7 @@ fn departed_rows(r: &Round, removed: &[String], at: u64) -> Vec<(Vec<u8>, Option
             if heads.is_empty() {
                 continue;
             }
-            out.push((hex(node).into_bytes(), Some(serde_json::json!({ "did": did, "heads": heads, "at": at }).to_string().into_bytes())));
+            out.push((hex(node).into_bytes(), Some(serde_json::json!({ "did": did, "heads": heads, "at": at_of(did) }).to_string().into_bytes())));
         }
     }
     out
@@ -1290,109 +1193,6 @@ fn keep_group_view<H: Host>(h: &mut H, r: &Round, gov: &craftworks_gov::Gov) {
     crate::upkeep::mark(h, groups.iter().map(|(g, _)| (r.member, *g)).collect());
 }
 
-/// A REMOVAL WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (FOUNDATION §3, the audit's (3)). A put-out
-/// account the tree still places is taken out by its remover alone (`SpacePicture::takes_out`); with its remover's node
-/// away for good it stayed placed for good (sim, 12-10). A takeover after a WAIT was measured unsafe — two removals of one
-/// member in ~110 of 200 seeds at 3 wake-ups, 6 at 10: a wait cannot tell AWAY from SLOW (the remover's removal made,
-/// not in the taker's copy yet). THE EVIDENCE OF AWAY, then: the standing wait reads each key-operations, acts and
-/// catalog feed's NEXT STEP from its versioned copy (`versioned::next`) — content-addressed: a step the remover made
-/// answers the ask, its push lost or not. Its SUCCESSOR (`SpacePicture::successor_of`: the lowest listed account but the
-/// remover and the put-out one — one node, the same on every node) takes the removal over only when (a) it has stood in
-/// this wait `TAKEOVER_WAKES` of its own wake-ups and (b) every next step it waits on has been asked `TAKEOVER_MISSES`
-/// times and never there (`versioned::stall`) — a feed that MOVED (a step found: its wait begins again at 0 asks, the
-/// fewest asks falling) starts (a) again. A removal the remover makes
-/// meanwhile answers the wait: the member no longer placed, nothing taken over. AND THE TWO NEVER OVERLAP, BY THE ACT's
-/// OWN TIME (its `at`, the same on every node — sim kick-unfollowed seed 36 at 200 seeds: the remover's node ran no
-/// wake-up for ~17 minutes, its successor took over, and the remover, back, removed too): the REMOVER removes at once
-/// while the act is younger than `REMOVER_FRESH_MS`; older, only after its own FRESH READ of every next step over
-/// `FRESH_WAKES` of its wake-ups (each asked `FRESH_WAKES` times, none there — a successor's removal would be one). It
-/// never yields for good: its successor may be away too (sim kick+join-down, a "never past 10 min" rule: B left placed
-/// in 24 of 200 seeds). The SUCCESSOR takes over only once the act is `TAKEOVER_AGE_MS` old.
-pub const REMOVER_FRESH_MS: u64 = 5 * 60_000;
-pub const FRESH_WAKES: u64 = 2;
-pub const TAKEOVER_AGE_MS: u64 = 15 * 60_000;
-pub const TAKEOVER_WAKES: u64 = 10;
-pub const TAKEOVER_MISSES: u32 = 3;
-const TAKE_SINCE: &[u8] = b"identity_keys/takeover-since/";
-const TAKEN: &[u8] = b"identity_keys/taken-over/";
 fn take_key(p: &[u8], member: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
     [p, &member[..], &space[..]].concat()
-}
-/// The put-out accounts whose removal this node took over in `space` (`SpacePicture::taken`).
-pub(crate) fn taken<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
-    h.get_secret(&take_key(TAKEN, member, space)).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
-}
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (6adc7a6): no takeover — a removal waits on its remover's node for good.
-    pub(crate) static NO_TAKEOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// THE UNSAFE CONTROL (measured 12-10): a takeover after the wait alone, no evidence of away.
-    pub(crate) static TAKEOVER_BY_WAIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-fn takeover<H: Host>(h: &mut H, r: &Round, tail: &[u8], pic: &crate::picture::SpacePicture, out_now: &[[u8; 32]]) {
-    #[cfg(test)]
-    if NO_TAKEOVER.with(|f| f.get()) {
-        return;
-    }
-    let Some(me) = pic.own.first().map(|c| c.0.clone()) else { return };
-    // (The put-out accounts the tree still places whose removal waits on this node's evidence: its own as remover, the act
-    // past `REMOVER_FRESH_MS` (a fresh read first); another's as its successor, the act past `TAKEOVER_AGE_MS`.)
-    let placed = |did: &str| pic.mine().iter().chain(&pic.superseded).any(|(d, id, _)| d == did && out_now.contains(id));
-    let age = |d: &str| pic.age_of(d).unwrap_or(0);
-    let remover = |d: &str| pic.remover_of(d).as_deref() == Some(me.as_str());
-    let mine: Vec<String> = pic
-        .outs
-        .keys()
-        .filter(|d| placed(d))
-        .filter(|d| if remover(d) { age(d) >= REMOVER_FRESH_MS } else { pic.successor_of(d).as_deref() == Some(me.as_str()) && age(d) >= TAKEOVER_AGE_MS })
-        .cloned()
-        .collect();
-    let (sk, tk) = (take_key(TAKE_SINCE, &r.member, &r.space), take_key(TAKEN, &r.member, &r.space));
-    // (Each one waited on: the wake-up its wait began, and the fewest asks of its feeds' next steps seen last.)
-    let mut since: Vec<(String, u64, u32)> = h.get_secret(&sk).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let mut taken = taken(h, &r.member, &r.space);
-    let (s0, t0) = (since.clone(), taken.clone());
-    since.retain(|(d, ..)| mine.contains(d));
-    taken.retain(|d| pic.outs.contains_key(d));
-    let w = identity::upkeep_wakeups(h);
-    let feeds: Vec<[u8; 32]> = r.reading.seqs_judged(tail).into_iter().map(|(id, _)| id).collect();
-    #[allow(unused_mut)]
-    let (n, mut least) = crate::versioned::stall(h, &feeds);
-    #[allow(unused_mut)]
-    let mut stalled = n > 0 && least >= TAKEOVER_MISSES;
-    #[cfg(test)]
-    if TAKEOVER_BY_WAIT.with(|f| f.get()) {
-        (stalled, least) = (true, u32::MAX);
-    }
-    for d in &mine {
-        if taken.contains(d) {
-            continue;
-        }
-        match since.iter_mut().find(|(x, ..)| x == d) {
-            None => since.push((d.clone(), w, least)),
-            // (A feed MOVED — a step found, its wait begun again: the fewest asks fell — the wait begins again.)
-            Some(e) if least < e.2 => (e.1, e.2) = (w, least),
-            Some(e) if !stalled => e.2 = least,
-            // (Its remover: a fresh read of every next step, none there.)
-            Some(e) if remover(d) => {
-                if n > 0 && least as u64 >= FRESH_WAKES && w >= e.1 + FRESH_WAKES {
-                    taken.push(d.clone());
-                    identity::upkeep_trace(h, &[format!("keys [{}]: {} put out {} s ago — every next step read afresh, none there: removed here", hex(&r.space[..6]), d.get(12..20).unwrap_or(d), age(d) / 1000)]);
-                    crate::upkeep::mark(h, vec![(r.member, r.space)]);
-                }
-            }
-            Some(e) if w >= e.1 + TAKEOVER_WAKES => {
-                taken.push(d.clone());
-                identity::upkeep_trace(h, &[format!("keys [{}]: {} put out, its remover {}'s node away by the evidence ({} wake-ups waiting, every next step asked {}+ times and not there): its removal taken over here", hex(&r.space[..6]), d.get(12..20).unwrap_or(d), pic.remover_of(d).as_deref().and_then(|x| x.get(12..20)).unwrap_or("?"), w - e.1, TAKEOVER_MISSES)]);
-                crate::upkeep::mark(h, vec![(r.member, r.space)]);
-            }
-            Some(e) => e.2 = least,
-        }
-    }
-    if since != s0 {
-        h.set_secret(&sk, &bincode::serialize(&since).expect("a list encodes"));
-    }
-    if taken != t0 {
-        h.set_secret(&tk, &bincode::serialize(&taken).expect("a list encodes"));
-    }
 }

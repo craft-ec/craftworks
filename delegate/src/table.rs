@@ -1237,23 +1237,6 @@ impl Reading {
         })
     }
 
-    /// `owner`'s TAILS of the tables ending `suffix` (`-files`): each one's contract id, params and the seq read — read
-    /// NOT THERE, at 0 (its first step is the next: `rekey_round::salt_takeover`).
-    pub fn steps_of(&self, tail_code: &[u8], owner: &[u8; 32], suffix: &str) -> Vec<([u8; 32], Vec<u8>, u64)> {
-        self.jobs
-            .iter()
-            .filter(|j| j.owner == *owner && j.table.ends_with(suffix))
-            .filter_map(|j| {
-                let mut o = craftworks_data::Open::new(tail_code, &j.owner, &j.label);
-                o.public = j.public;
-                match j.state.as_ref() {
-                    Some(st) => o.absorb(st).then(|| (o.id_bytes(), o.params.clone(), o.seq())),
-                    None => Some((o.id_bytes(), o.params.clone(), 0)),
-                }
-            })
-            .collect()
-    }
-
     /// `owner`'s TAILS READ (its own feeds, a node's — `picture`): each one's contract id, params, and the seq of the state
     /// it was read at.
     pub fn own_steps(&self, tail_code: &[u8], owner: &[u8; 32]) -> Vec<([u8; 32], Vec<u8>, u64)> {

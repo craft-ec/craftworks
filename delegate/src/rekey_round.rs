@@ -677,11 +677,6 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
             }
             crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::STALLED, &format!("{}: its files' re-key round did not finish: dropped", r.name));
             keep(h, None);
-            // (A removal's salt this node is heir to, not known written: its space read again a wake-up on — nothing
-            // else may run it, `salt_takeover`.)
-            if crate::upkeep::keys_round::salt_heir(h, &r.member, &r.space).is_some() && !salt_known_written(h, &r.member, &r.space) {
-                recheck_at(h, &r.member, &r.space, identity::upkeep_now_ms(h) + crate::versioned::WAKE_MS);
-            }
         }
     }
     // (A share whose owner has had its time: its space read again — `share`.)
@@ -956,112 +951,14 @@ fn old_key_of(d: &Task) -> [u8; 32] {
     serde_json::from_str::<serde_json::Value>(&d.row).ok().and_then(|v| v["key"].as_str().and_then(unhex32)).unwrap_or_default()
 }
 
-/// A REMOVAL's SALT WAITS ON ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (G2c 3e's open item; FOUNDATION
-/// "A REMOVAL WAITS ON ITS REMOVER's NODE"). Since f83f800 the salt is the removal's one writer's — its remover's node, or
-/// the node that took the removal over (`keys_round::takeover`). That takeover covers a member still PLACED: a remover
-/// whose node made the removal and went away before its salt left the space's files never re-keyed, no node writing it.
-/// THE SAME RULE, for the salt: this node the removal's SUCCESSOR (`keys_round::SaltHeir`, named on a whole picture —
-/// the same one node as the removal takeover's), the salt still owed here (the removal counted, no salt for it), the act
-/// `keys_round::TAKEOVER_AGE_MS` old — it stands on the NEXT STEP of each of the remover's devices' files feeds (where
-/// its salt is written) and catalogs (where a files feed it makes is listed first), read from their versioned copies (content-addressed: a salt the remover made answers the ask,
-/// its push lost or not), and takes the salt over only when (a) it has stood `keys_round::TAKEOVER_WAKES` of its own
-/// wake-ups and (b) every such next step has been asked `keys_round::TAKEOVER_MISSES` times and never there — a feed
-/// that MOVED (the fewest asks falling) begins (a) again. Taken: `keys_round::take_salt` — the keys round names the
-/// salt's generation for it (`name_salt`), the files round writes it. The salt the SAME as the remover's would be:
-/// `next_salt` from the salt before and the first key change on the removal — a late remover and its successor write one
-/// salt, never two.
-const SALT_SINCE: &[u8] = b"identity_upkeep/rekey/salt-since";
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (3877f1d): no takeover of a removal's salt — its remover's node away after the removal, no
-    /// node writes it.
-    pub(crate) static NO_SALT_TAKEOVER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-fn salt_takeover<H: Host>(h: &mut H, c: &Held, r: &Round, now_ms: u64) {
-    use crate::upkeep::keys_round::{TAKEOVER_AGE_MS, TAKEOVER_MISSES, TAKEOVER_WAKES};
-    #[cfg(test)]
-    if NO_SALT_TAKEOVER.with(|f| f.get()) {
-        return;
-    }
-    let key = [SALT_SINCE, &r.member[..], &r.space[..]].concat();
-    let Some(heir) = crate::upkeep::keys_round::salt_heir(h, &r.member, &r.space) else {
-        h.set_secret(&key, &[]);
-        return;
-    };
-    let Some(at) = heir.removed_at else { return };
-    let age = now_ms.saturating_sub(at);
-    // (Not old enough: read again once it is.)
-    if age < TAKEOVER_AGE_MS {
-        recheck_at(h, &r.member, &r.space, at + TAKEOVER_AGE_MS);
-        return;
-    }
-    // (The remover's devices' files feeds — and their catalogs: a device with no files feed yet lists one there first —
-    // each one's next step stood on, from its copy.)
-    let devices: Vec<[u8; 32]> = r.reading.writer_dids.iter().filter(|(_, d)| *d == heir.remover).map(|(n, _)| *n).collect();
-    // (A remover's files feed not read WHOLE here — a row sealed under a key not held, a block still on its way — may
-    // already carry the salt: no evidence of its absence. Sim kick-open seed 10: the remover's salt row was sealed on a
-    // key-tree branch the successor did not hold, its read showed the salt before the removal, and it wrote a second.)
-    if devices.iter().any(|n| !r.reading.own_whole(n, "files")) {
-        h.set_secret(&key, &[]);
-        recheck_at(h, &r.member, &r.space, now_ms + crate::versioned::WAKE_MS);
-        return;
-    }
-    let feeds: Vec<([u8; 32], Vec<u8>, u64)> = devices.iter().flat_map(|n| [r.reading.steps_of(&c.tail, n, "-files"), r.reading.steps_of(&c.tail, n, "-tables")].concat()).collect();
-    crate::versioned::next_steps(h, &feeds, "a removal's salt, its remover's node silent since the removal");
-    let ids: Vec<[u8; 32]> = feeds.iter().map(|(id, _, _)| *id).collect();
-    let (n, least) = crate::versioned::stall(h, &ids);
-    let stalled = n > 0 && least >= TAKEOVER_MISSES;
-    let w = identity::upkeep_wakeups(h);
-    // (Its wait: the put-out account, the wake-up it began, the fewest asks seen last.)
-    let was: Option<(String, u64, u32)> = h.get_secret(&key).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok());
-    let now = match was {
-        Some((d, since, last)) if d == heir.out => {
-            if least < last {
-                (d, w, least)
-            } else if stalled && w >= since + TAKEOVER_WAKES {
-                h.set_secret(&key, &[]);
-                identity::upkeep_trace(h, &[format!("rekey [{}]: {} put out {} s ago, its salt not written — its remover {}'s node away by the evidence ({} wake-ups waiting, every next step of its files asked {}+ times and not there): its salt taken over here", table::hex(&r.space[..6]), d.get(12..20).unwrap_or(&d), age / 1000, heir.remover.get(12..20).unwrap_or("?"), w - since, TAKEOVER_MISSES)]);
-                crate::upkeep::keys_round::take_salt(h, &r.member, &r.space, &d);
-                return;
-            } else {
-                (d, since, least)
-            }
-        }
-        _ => (heir.out.clone(), w, least),
-    };
-    h.set_secret(&key, &bincode::serialize(&now).expect("a wait encodes"));
-    // (Judged again a wake-up on: the wait stood again before it lapses — `versioned::STAND_GRACE`.)
-    recheck_at(h, &r.member, &r.space, now_ms + crate::versioned::WAKE_MS);
-}
-/// WHETHER THE SPACE's SALT WAS LAST READ UP TO ITS REMOVALS (`plan`: no new salt due) — unread yet: not known.
-const SALT_WRITTEN: &[u8] = b"identity_upkeep/rekey/salt-written/";
-fn salt_known_written<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> bool {
-    h.get_secret(&[SALT_WRITTEN, &member[..], &space[..]].concat()).is_some_and(|b| b == [1])
-}
-/// (A new heir named — `keys_round::set_salt_heir`: whether its salt is written not known until the space is read.)
-pub(crate) fn salt_not_known<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32]) {
-    h.set_secret(&[SALT_WRITTEN, &member[..], &space[..]].concat(), &[]);
-}
-fn set_salt_known_written<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], written: bool) {
-    if salt_known_written(h, member, space) != written {
-        h.set_secret(&[SALT_WRITTEN, &member[..], &space[..]].concat(), &[written as u8]);
-    }
-}
-/// The space read again at `at` (the node's ms — `RECHECK`, `woke`).
-fn recheck_at<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], at: u64) {
-    let mut re: Vec<([u8; 32], [u8; 32], u64)> = h.get_secret(RECHECK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    re.retain(|(m, s, _)| (*m, *s) != (*member, *space));
-    re.push((*member, *space, at));
-    h.set_secret(RECHECK, &bincode::serialize(&re).expect("ids encode"));
-}
 
 #[cfg(test)]
 thread_local! {
     /// THE NEGATIVE CONTROL (G2c 3e — before it a PAGE wrote a removal's salt too): the node never rotates the salt.
     pub(crate) static NO_ROTATE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// THE NEGATIVE CONTROL (230c9c6's rule): EVERY node salts, from the generation it writes with — not the removal's one
-    /// writer from the first key change on it (sim re-key seed 14: two salts for one removal).
-    pub(crate) static EVERY_NODE_SALTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (a salt from the LOCAL view): each node's salt as it derived it from what it had read — never
+    /// derived again from the merged graph (two nodes removing one member at once: two salts numbered 1 for good).
+    pub(crate) static LOCAL_SALT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// THE PLAN: a new salt first; else the rows due whose turn it is now, one by one.
 fn plan<H: Host>(h: &mut H, c: &Held, r: Round, now_ms: u64) -> Vec<Io> {
@@ -1070,65 +967,65 @@ fn plan<H: Host>(h: &mut H, c: &Held, r: Round, now_ms: u64) -> Vec<Io> {
     }
     // Whose acts are whose: each device read → its member's DID.
     let g = rekey::governance(&r.reading, &r.reading.writer_dids, &r.owner, now_ms);
-    let p = rekey::plan(&r.reading, &g, &r.roster, &r.me, now_ms);
-    let st = rekey::salt(&r.reading.rows("files"));
-    set_salt_known_written(h, &r.member, &r.space, p.rotate.is_none());
+    // THE SALTS THE MERGED GRAPH GIVES (`rekey::canonical`, 12-20): written by EVERY node that holds their generations, at
+    // once — the same bytes from each — the moment its keys round names the chain from a whole picture
+    // (`keys_round::salt_chain`); a salt this node or another wrote from a partial view replaced by the merge's.
+    let files = r.reading.rows("files");
+    let chain = crate::upkeep::keys_round::salt_chain(h, &r.member, &r.space);
     #[cfg(test)]
-    let p = if NO_ROTATE.with(|f| f.get()) { rekey::Plan { rotate: None, ..p } } else { p };
-    if let (Some(removals), Some(was)) = (p.rotate, st.clone()) {
-        // (The removal SEEN here now: its rows due from now, whoever writes the new salt — the control's `share`.)
-        #[cfg(test)]
-        {
-            let mut rs = rot_seen(h);
-            if !rs.iter().any(|(s, _)| *s == r.space) {
-                rs.push((r.space, now_ms));
-                h.set_secret(ROT_SEEN, &bincode::serialize(&rs).expect("ids encode"));
-            }
-        }
-        // (THE KEY TREE CLEAN FIRST — the page's gate too: the new salt sealed with the generation written with only once
-        // the tree found clean at THAT mark placed no account off the list now; else the keys round goes first — 10-28
-        // review: the salt was sealed with a generation the one removed held.)
-        let at = crate::account_round::clean_at(h, &r.member, &r.space);
-        let latest = identity::latest_epoch(h, &r.member, r.space);
-        let clean = at.as_ref().is_some_and(|(n, placed)| latest == Some(*n) && placed.iter().all(|d| r.roster.contains(d)));
-        if !clean {
-            // (Which way not clean — said: no clean merge marked, the mark on another generation, or one off the list.)
-            let why = match &at {
-                None => "no merge with nothing waiting marked yet".to_string(),
-                Some((n, _)) if latest != Some(*n) => format!("marked at {n}, writing {latest:?}"),
-                Some((_, placed)) => format!("{} placed off the list", placed.iter().filter(|d| !r.roster.contains(d)).count()),
-            };
-            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: a member removed — the new salt waits for the key tree to be clean ({why})", r.name));
-            let mut held = marked(h, WAITS_CLEAN);
-            if !held.contains(&(r.member, r.space)) {
-                held.push((r.member, r.space));
-                h.set_secret(WAITS_CLEAN, &bincode::serialize(&held).expect("ids encode"));
-            }
+    let chain = if NO_ROTATE.with(|f| f.get()) { None } else { chain };
+    let canon = match &chain {
+        Some(chain) => rekey::canonical(&files, chain, &|n| identity::epoch_secret(h, &r.member, r.space, n)),
+        None => rekey::Canon::Settled(rekey::salt(&files)),
+    };
+    // (THE NEGATIVE CONTROL: the salt each node derived from its own view, never derived again from the merge — a table
+    // holding a salt numbered for every removal is taken as it is.)
+    #[cfg(test)]
+    let canon = match canon {
+        rekey::Canon::Write(_, ref now) if LOCAL_SALT.with(|f| f.get()) && rekey::salt(&files).is_some_and(|st| st.n >= now.n) => rekey::Canon::Settled(rekey::salt(&files)),
+        x => x,
+    };
+    let st = match canon {
+        rekey::Canon::Settled(st) => st,
+        rekey::Canon::Wait(why) => {
+            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: a member removed — its new salt waits: {why}", r.name));
             return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
         }
-        // (THE ONE NEXT SALT — `rules::rekey::next_salt`: from the salt before and the secret of THE FIRST KEY CHANGE ON
-        // THE LATEST REMOVAL (`Group::removal_generation`, as this node's keys round last named it from a whole picture),
-        // so every node that writes it writes the same one, whatever key changes came after (G2c 3e — sim I-a's salts,
-        // re-key seed 14: from each writer's own generation, A's node at depth 5 and B's at depth 8 wrote two salts for one
-        // removal). ONE WRITER, the removal's (`keys_round::set_salt_generation`): any other node — or one that does not
-        // reach that generation — writes none, and reads the writer's.)
-        let named = crate::upkeep::keys_round::salt_generation(h, &r.member, &r.space);
-        #[cfg(test)]
-        let named = if EVERY_NODE_SALTS.with(|f| f.get()) { latest } else { named };
-        let Some(secret) = named.and_then(|n| identity::epoch_secret(h, &r.member, r.space, n)) else {
-            // (…ITS REMOVER's NODE AWAY BEFORE ITS SALT, THIS NODE its successor: taken over by the evidence —
-            // `salt_takeover`.)
-            if named.is_none() {
-                salt_takeover(h, c, &r, now_ms);
+        rekey::Canon::Write(rows, now) => {
+            // (The removal SEEN here now: its rows due from now, whoever writes the new salt — the control's `share`.)
+            #[cfg(test)]
+            {
+                let mut rs = rot_seen(h);
+                if !rs.iter().any(|(s, _)| *s == r.space) {
+                    rs.push((r.space, now_ms));
+                    h.set_secret(ROT_SEEN, &bincode::serialize(&rs).expect("ids encode"));
+                }
             }
-            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: a member removed — the new salt is its remover's node's (or the first key change on the removal is not held here)", r.name));
-            return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
-        };
-        let new = craftworks_rules::rekey::next_salt(&was.s, was.n, &secret);
-        crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{}: a member removed: a new salt (the space's files re-key)", r.name));
-        let rows = rekey::rotation(&r.reading.rows("files"), &was, new, removals);
-        return write_step(h, c, r, rows, After::Replan, false);
-    }
+            // (THE KEY TREE CLEAN FIRST — the page's gate too: the new salt sealed with the generation written with only
+            // once the tree found clean at THAT mark placed no account off the list now; else the keys round goes first —
+            // 10-28 review: the salt was sealed with a generation the one removed held.)
+            let at = crate::account_round::clean_at(h, &r.member, &r.space);
+            let latest = identity::latest_epoch(h, &r.member, r.space);
+            let clean = at.as_ref().is_some_and(|(n, placed)| latest == Some(*n) && placed.iter().all(|d| r.roster.contains(d)));
+            if !clean {
+                let why = match &at {
+                    None => "no merge with nothing waiting marked yet".to_string(),
+                    Some((n, _)) if latest != Some(*n) => format!("marked at {n}, writing {latest:?}"),
+                    Some((_, placed)) => format!("{} placed off the list", placed.iter().filter(|d| !r.roster.contains(d)).count()),
+                };
+                crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WAIT, &format!("{}: a member removed — the new salt waits for the key tree to be clean ({why})", r.name));
+                let mut held = marked(h, WAITS_CLEAN);
+                if !held.contains(&(r.member, r.space)) {
+                    held.push((r.member, r.space));
+                    h.set_secret(WAITS_CLEAN, &bincode::serialize(&held).expect("ids encode"));
+                }
+                return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+            }
+            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{}: a member removed: its salt {} from the merged key tree (the space's files re-key)", r.name, now.n));
+            return write_step(h, c, r, rows, After::Replan, false);
+        }
+    };
+    let p = rekey::plan(&r.reading, &g, &r.roster, &r.me, now_ms);
     plan_rows(h, c, r, st, &p.due, now_ms)
 }
 
@@ -1202,8 +1099,9 @@ fn plan_own<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
         }
         // (A device removed BEFORE the first upload held the first key change: the salt from the first key change on the
         // latest removal then, made after that many removals — never one a removed device derives.)
-        let removed = if saved { g.removals() } else { 0 };
-        let first = if !saved { None } else if removed > 0 { g.removal_generation().map(|x| x.0) } else { g.first_generation_number() };
+        // (…the generation holding every removal — `Group::removal_chain`'s last: the same on every device's node.)
+        let (removed, chain) = if saved { g.removal_chain(&|_| true) } else { (0, Vec::new()) };
+        let first = if !saved { None } else if removed > 0 { chain.get(removed - 1).copied() } else { g.first_generation_number() };
         let secret = first.and_then(|n| g.generations().into_iter().find(|(x, _)| *x == n).map(|(_, s)| s).or_else(|| identity::account_epoch_secret(h, &r.member, n)));
         let Some(secret) = secret else {
             wait(h, &r, &format!("the first salt waits — the account tree's first key change ({first:?}) not held here"));
@@ -1220,36 +1118,47 @@ fn plan_own<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
     if !h.get_secret(&[OWN_SALT_SEEN, &r.member[..]].concat()).is_some_and(|b| b == [1]) {
         h.set_secret(&[OWN_SALT_SEEN, &r.member[..]].concat(), &[1]);
     }
-    // A DEVICE REMOVED since the salt (the account tree's graph counts more removals than the salt was made after): a new
-    // salt, from the first key change on the latest removal — every device that stays reaches it, the removed one never.
-    let removals = if saved { g.removals() } else { 0 };
+    // A DEVICE REMOVED: THE SALTS THE MERGED ACCOUNT TREE GIVES (`rekey::canonical`, 12-20 — one per device removed,
+    // however many of its devices' nodes removed it at once; before, each Remove operation counted and each node salted
+    // from the first key change on the latest removal it had read): every device that stays reaches them, the removed
+    // one never. Written by every device's node at once, the same bytes.
+    let chain = if saved { g.removal_chain(&|_| true) } else { (0, Vec::new()) };
     #[cfg(test)]
-    let removals = if OWN_NO_ROTATE.with(|f| f.get()) { was.removals } else { removals };
-    if removals > was.removals {
-        let Some((n, secret)) = g.removal_generation() else {
-            wait(h, &r, "a device removed — the first key change on the removal not reached here");
-            return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
-        };
-        // (Sealed with a generation the removed device does not hold: the identity's writing mark on the tree's current
-        // generation, past the removal.)
-        let current = g.current_now().map(|x| x.0);
-        let writing = identity::account_writing_epoch(h, &r.member);
-        if current.is_none() || writing != current {
-            wait(h, &r, &format!("a device removed — the new salt waits for the account's writing mark to reach its current generation (marked {writing:?}, current {current:?})"));
+    let chain = if OWN_NO_ROTATE.with(|f| f.get()) { (was.removals, chain.1) } else { chain };
+    let gens = g.generations();
+    let canon = rekey::canonical(&files, &chain, &|n| gens.iter().find(|(x, _)| *x == n).map(|(_, s)| *s).or_else(|| identity::account_epoch_secret(h, &r.member, n)));
+    #[cfg(test)]
+    let canon = match canon {
+        rekey::Canon::Write(_, ref now) if LOCAL_SALT.with(|f| f.get()) && was.n >= now.n => rekey::Canon::Settled(Some(was.clone())),
+        x => x,
+    };
+    let was = match canon {
+        rekey::Canon::Settled(st) => st.unwrap_or(was),
+        rekey::Canon::Wait(why) => {
+            wait(h, &r, &format!("a device removed — its new salt waits: {why}"));
             return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
         }
-        let new = craftworks_rules::rekey::next_salt(&was.s, was.n, &secret);
-        crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{}: a device removed: a new salt (from generation {n}; the own files re-key)", r.name));
-        let rows = rekey::rotation(&files, &was, new, removals);
-        return write_step(h, c, r, rows, After::Replan, false);
-    }
+        rekey::Canon::Write(rows, now) => {
+            // (Sealed with a generation the removed device does not hold: the identity's writing mark on the tree's
+            // current generation, past the removal.)
+            let current = g.current_now().map(|x| x.0);
+            let writing = identity::account_writing_epoch(h, &r.member);
+            if current.is_none() || writing != current {
+                wait(h, &r, &format!("a device removed — the new salt waits for the account's writing mark to reach its current generation (marked {writing:?}, current {current:?})"));
+                return next_space(h, c, r.member, r.me.clone(), r.rest.clone());
+            }
+            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NEW_SALT, &format!("{}: a device removed: its salt {} from the merged account tree (the own files re-key)", r.name, now.n));
+            return write_step(h, c, r, rows, After::Replan, false);
+        }
+    };
     // THE ROWS DUE (`rules::rekey::plan`, the page's `pass(null)` too): under an older salt, adopted, no longer public —
     // every name reads in public for a person's own files (`rules::rekey::subject`: no policy).
     let keys = rekey::key_rows(&files);
     let progress = |id: &str| files.get(format!("p/{id}").as_bytes()).and_then(|p| serde_json::from_slice::<serde_json::Value>(&p.value).ok()).and_then(|v| v["at"].as_u64()).unwrap_or(0);
     let input: Vec<craftworks_rules::rekey::Row> = keys.iter().map(|k| craftworks_rules::rekey::Row { id: k.id.clone(), n: k.n(), public: k.public(), app: k.subject(), moved: k.at().max(progress(&k.id)) }).collect();
     let p = craftworks_rules::rekey::plan(Some((was.n, was.removals)), &[], &devices, &[], &[], &input, &|_| true, &mine, now_ms);
-    let due: Vec<rekey::Due> = p.due.into_iter().filter_map(|d| Some(rekey::Due { row: keys.iter().find(|k| k.id == d.id)?.clone(), public: d.public, moved: d.moved, turn: d.turn })).collect();
+    let mut due: Vec<rekey::Due> = p.due.into_iter().filter_map(|d| Some(rekey::Due { row: keys.iter().find(|k| k.id == d.id)?.clone(), public: d.public, moved: d.moved, turn: d.turn })).collect();
+    due.extend(rekey::stale(&files, &keys, &due));
     plan_rows(h, c, r, Some(was), &due, now_ms)
 }
 

@@ -290,6 +290,14 @@ pub fn op_info(op: &[u8]) -> Option<([u8; 32], &'static str, Vec<[u8; 32]>, [u8;
     Some((<[u8; 32]>::try_from(h.as_slice()).ok()?, kind, preds, op.issuer.to_bytes()))
 }
 
+/// A REMOVE's removed member and its signer (`None`: not a remove).
+pub fn remove_of(op: &[u8]) -> Option<([u8; 32], [u8; 32])> {
+    let op = bincode::deserialize::<Signed<CgkaOperation>>(op).ok()?;
+    match &op.payload {
+        CgkaOperation::Remove { id, .. } => Some((id.0.to_bytes(), op.issuer.to_bytes())),
+        _ => None,
+    }
+}
 /// AN ADD's target member and its signer (`None`: not an add). An add whose signer IS its target is a member that
 /// ENTERED BY ITSELF.
 pub fn add_of(op: &[u8]) -> Option<([u8; 32], [u8; 32])> {
@@ -810,10 +818,22 @@ impl Group {
         let n = self.number(&h);
         self.generations().into_iter().find(|(x, _)| *x == n)
     }
-    /// HOW MANY REMOVALS the tree's graph holds (G2c 4a: the ACCOUNT's own files' salt is rotated once per removal of a
-    /// device — `rekey_round`'s account branch; its new salt from `removal_generation`).
+    /// HOW MANY REMOVALS the tree's graph holds — ONE PER MEMBER REMOVED, however many nodes removed it at once
+    /// (`removal_chain`; before 12-20 each Remove operation counted, so two nodes removing one device made two salts).
     pub fn removals(&self) -> usize {
-        self.cgka.removals()
+        self.cgka.canonical_removals(&|_| true).len()
+    }
+    /// THE REMOVAL CHAIN a files salt is made by (12-20, FOUNDATION "ONE SALT PER REMOVAL, FROM THE MERGED GRAPH"): the
+    /// removals counted (`counts`: by the removed member — a space counts none its account replaced), one per member
+    /// removed (concurrent Remove operations of one member count once), in one order; and for the k-th, the GENERATION its
+    /// salt is made from — the first key change holding removals 1..k (`Cgka::updates_holding`), which none of them
+    /// reaches. `(removals, generations)` — the generations stop at the first removal no key change holds yet. Every member
+    /// reading the same graph names the same chain, whatever order it read it in: two nodes that removed one member at
+    /// once, or saw different removals first, derive the same salts once their graphs merge.
+    pub fn removal_chain(&self, counts: &dyn Fn(&[u8; 32]) -> bool) -> (usize, Vec<u64>) {
+        let removals = self.cgka.canonical_removals(&|id| counts(&id.0.to_bytes()));
+        let gens = self.cgka.updates_holding(&removals).iter().map(|h| self.number(h)).collect();
+        (removals.len(), gens)
     }
     /// THE GENERATION A SPACE's FIRST FILES SALT IS MADE FROM (G2c 4a, `rules::rekey::first_salt`): the tree's first key
     /// change — the same for every member who reaches it, so every node that writes the first salt writes the same one

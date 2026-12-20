@@ -1637,3 +1637,58 @@ fn concurrent_key_changes_after_every_membership_change_converge_with_no_further
     eprintln!("CONTROL (no eligible head): (1) rootless {r1}, (2) rootless {r2}, named {n2:?}");
     assert!(r1 && r2 && n2.iter().all(Option::is_none), "control: concurrent heads are rootless, nothing written with");
 }
+
+/// 12-20 (FOUNDATION "ONE SALT PER REMOVAL, FROM THE MERGED GRAPH"): TWO MEMBERS REMOVE ONE MEMBER AT ONCE, each its own
+/// Remove and key change — the merged graph counts ONE removal, and every member names the same removal chain (the
+/// generation its salt is made from) whatever order it merged in. A second member removed after: two removals, the
+/// second's generation the key change holding both. CONTROL: the Remove operations counted (`Cgka::removals`, the count
+/// before) — two for one member.
+#[test]
+fn two_members_removing_one_at_once_merge_into_one_removal_and_one_chain() {
+    let mut rng = StdRng::seed_from_u64(1220);
+    let (a, b, c, x, y) = (account(0xE1), account(0xE2), account(0xE3), account(0xE4), account(0xE5));
+    let mut l = list(&[(&a, "did:a"), (&b, "did:b"), (&c, "did:c"), (&x, "did:x"), (&y, "did:y")]);
+    let (out_x, out_y) = ([0x77; 32], [0x78; 32]);
+    l.act(out_x, (false, id(&x)));
+    l.act(out_y, (false, id(&y)));
+    let (mut ga, root) = Group::create(&SPACE, a.clone()).unwrap();
+    let mut base = vec![root];
+    for m in [&b, &c, &x, &y] {
+        base.push(ga.add_member(&id(m), &m.leaf_key(), &act_in(m)).unwrap().unwrap());
+    }
+    base.push(ga.rotate(&mut rng).unwrap().0);
+    let mut gb = Group::empty(&SPACE, b.clone());
+    gb.merge_all(&base, &l);
+    // A and B remove X at once, each from the same tree, each its key change.
+    let ra = ga.remove_member(&id(&x), &out_x).unwrap().unwrap();
+    let ua = ga.rotate(&mut rng).unwrap().0;
+    let rb = gb.remove_member(&id(&x), &out_x).unwrap().unwrap();
+    let ub = gb.rotate(&mut rng).unwrap().0;
+    assert_ne!(ra, rb, "two Remove operations of one member");
+    assert_eq!(ga.removal_chain(&|_| true).0, 1, "A's own view: one removal");
+    ga.merge_all(&[rb.clone(), ub.clone()], &l);
+    gb.merge_all(&[ra.clone(), ua.clone()], &l);
+    let mut gc = Group::empty(&SPACE, c.clone());
+    let mut all = base.clone();
+    all.extend([ub.clone(), rb.clone(), ua.clone(), ra.clone()]);
+    gc.merge_all(&all, &l);
+    let chain = ga.removal_chain(&|_| true);
+    assert_eq!(chain.0, 1, "merged: one removal of X");
+    assert_eq!(chain.1.len(), 1, "its generation named");
+    assert_eq!(gb.removal_chain(&|_| true), chain, "B names the same chain");
+    assert_eq!(gc.removal_chain(&|_| true), chain, "C, merging in another order, the same");
+    assert_eq!(ga.removals(), 1);
+    // CONTROL: the Remove operations, counted — two.
+    assert_eq!(ga.cgka.removals(), 2, "control: two Remove operations for one member");
+    // Y removed after, by C alone: two removals, the second's generation the key change holding both.
+    let ry = gc.remove_member(&id(&y), &out_y).unwrap().unwrap();
+    let uy = gc.rotate(&mut rng).unwrap().0;
+    ga.merge_all(&[ry.clone(), uy.clone()], &l);
+    let chain2 = gc.removal_chain(&|_| true);
+    assert_eq!(chain2.0, 2);
+    assert_eq!(chain2.1.len(), 2);
+    assert_eq!(chain2.1[0], chain.1[0], "the first removal's generation unchanged");
+    assert_eq!(ga.removal_chain(&|_| true), chain2, "A names the same");
+    // (`counts`: a removal not counted — a space's of a member its account replaced — leaves the other.)
+    assert_eq!(gc.removal_chain(&|m| *m != id(&x)).0, 1);
+}

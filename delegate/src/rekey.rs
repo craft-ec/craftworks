@@ -1,8 +1,8 @@
 //! WHAT TO RE-KEY with no page open (R4c) — `file-keys.js`'s decisions, from a space read (`table::Reading`):
 //!
-//! - A REMOVAL is in (a counted `remove`, `ban` or `leave` act — the space's acts replayed by `gov`, the one
-//!   implementation) and the group no longer holds who it removed: a NEW SALT (`salt/<n+1>`, the `salt` row naming it,
-//!   the old one kept for burning). Every row keyed under an older salt is then due.
+//! - A REMOVAL in the merged key tree: a NEW SALT (`salt/<n+1>`, the `salt` row naming it, the old ones kept for
+//!   burning), the same bytes from every node (`canonical`, 12-20 — before, from the acts' count, one writer). Every row
+//!   keyed under an older salt is then due, and one keyed under a salt for this number that lost to the merge (`stale`).
 //! - A row keyed PUBLIC whose app no longer reads in public: due (sealed for the members).
 //! - A row ADOPTED from another space (`n` -2): due (copied under this space's salt).
 //!
@@ -62,8 +62,6 @@ pub struct Due {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
-    /// A new salt is due: after the removals counted (the `removals` the new one is made after).
-    pub rotate: Option<usize>,
     pub due: Vec<Due>,
 }
 
@@ -116,15 +114,101 @@ pub fn plan(r: &Reading, g: &craftworks_gov::Gov, members: &[String], me: &str, 
     let input: Vec<craftworks_rules::rekey::Row> = rows.iter().map(|k| craftworks_rules::rekey::Row { id: k.id.clone(), n: k.n(), public: k.public(), app: k.subject(), moved: k.at().max(progress(&k.id)) }).collect();
     let reads_anyone = |app: &str| g.effective(app, "read", f64::INFINITY) == "anyone";
     let (gone, bans): (Vec<String>, Vec<String>) = (g.gone.iter().cloned().collect(), g.bans.iter().cloned().collect());
-    let p = craftworks_rules::rekey::plan(salt(&files).map(|s| (s.n, s.removals)), &out, members, &gone, &bans, &input, &reads_anyone, me, now_ms);
-    let due = p.due.into_iter().filter_map(|d| Some(Due { row: rows.iter().find(|k| k.id == d.id)?.clone(), public: d.public, moved: d.moved, turn: d.turn })).collect();
-    Plan { rotate: p.rotate, due }
+    // (A NEW SALT is no longer the acts' count's — `canonical`, from the merged tree: the plan's rotation is never asked for
+    // here, its `removals` past any count.)
+    let p = craftworks_rules::rekey::plan(salt(&files).map(|s| (s.n, usize::MAX)), &out, members, &gone, &bans, &input, &reads_anyone, me, now_ms);
+    let mut due: Vec<Due> = p.due.into_iter().filter_map(|d| Some(Due { row: rows.iter().find(|k| k.id == d.id)?.clone(), public: d.public, moved: d.moved, turn: d.turn })).collect();
+    due.extend(stale(&files, &rows, &due));
+    Plan { due }
 }
 
-/// The ROWS a new salt writes: the old one kept (`salt/<n>`, for burning — when it is not kept already), the new one
-/// (`salt/<n+1>`), and `salt`.
-/// (`rules::rekey::rotation_rows`, the page's too.)
-pub fn rotation(files: &BTreeMap<Vec<u8>, craftworks_feed::Row>, was: &Salt, new: [u8; 32], removals: usize) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-    let old_kept = files.contains_key(format!("salt/{}", was.n).as_bytes());
-    craftworks_rules::rekey::rotation_rows(&was.s, was.n, old_kept, &new, removals).into_iter().map(|(k, v)| (k.into_bytes(), Some(v.into_bytes()))).collect()
+/// ROWS KEYED UNDER A LOSING SALT (12-20, `canonical`): a row whose number is the current salt's but whose key is not
+/// the one the current salt gives its content (`files::content_key(h, s)`): written under a salt for that number that
+/// lost to the merged graph's (two nodes salted one removal from what each had read). Due again — sealed under the
+/// salt now, as a row under an older one is. (A row numbered past the salt read here is left: its salt not merged here
+/// yet — re-keyed down, it would only move up again. A row with no content hash is a page's to hash first.)
+pub fn stale(files: &BTreeMap<Vec<u8>, craftworks_feed::Row>, rows: &[KeyRow], already: &[Due]) -> Vec<Due> {
+    let Some(st) = salt(files) else { return Vec::new() };
+    let progress = |id: &str| files.get(format!("p/{id}").as_bytes()).and_then(|p| serde_json::from_slice::<Value>(&p.value).ok()).and_then(|v| v["at"].as_u64()).unwrap_or(0);
+    #[cfg(test)]
+    if LOSING_SALT_KEPT.with(|f| f.get()) {
+        return Vec::new();
+    }
+    rows.iter()
+        .filter(|k| !already.iter().any(|d| d.row.id == k.id))
+        .filter(|k| {
+            let Some(h) = k.v.get("h").and_then(Value::as_str).and_then(craftworks_identity::unhex32) else { return false };
+            let under = k.v.get("key").and_then(Value::as_str).and_then(craftworks_identity::unhex32);
+            k.n() == st.n && under != Some(craftworks_files::content_key(&h, Some(&st.s)))
+        })
+        .map(|k| Due { row: k.clone(), public: false, moved: k.at().max(progress(&k.id)), turn: 0 })
+        .collect()
 }
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (fc59ff0's plan): a row is due only under an OLDER salt's number — one keyed under a losing
+    /// salt of the current number is left there.
+    pub(crate) static LOSING_SALT_KEPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// THE SALTS THE MERGED GRAPH GIVES (12-20, FOUNDATION "ONE SALT PER REMOVAL, FROM THE MERGED GRAPH"): defined by
+/// induction — the first salt (`salt/0`), then for the k-th removal after the ones it was made after (`c0`, its row's
+/// `removals` less its `n`) `next_salt(salt k-1, k-1, the secret of the generation holding removals 1..k)`
+/// (`Group::removal_chain`). Whoever computes it computes the same salts, so EVERY node that holds those generations
+/// writes them at once — no one writer — and a node that wrote from a partial view (two nodes removing one member at
+/// once, each its own key change first; nodes that saw different removals first) writes the merged graph's over its own
+/// once it reads the merge. `chain`: the removals counted and the generations of the salts (`removal_chain`);
+/// `secret_of`: a generation's secret held here.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Canon {
+    /// The table holds the merged graph's salts (or none is due) — the current salt.
+    Settled(Option<Salt>),
+    /// These rows differ from the merged graph's: written, the salt they make.
+    Write(Vec<(Vec<u8>, Option<Vec<u8>>)>, Salt),
+    /// Not computable here yet: why.
+    Wait(String),
+}
+pub fn canonical(files: &BTreeMap<Vec<u8>, craftworks_feed::Row>, chain: &(usize, Vec<u64>), secret_of: &dyn Fn(u64) -> Option<[u8; 32]>) -> Canon {
+    let Some(st) = salt(files) else { return Canon::Settled(None) };
+    let (removals, gens) = chain;
+    let c0 = st.removals.saturating_sub(st.n.max(0) as usize);
+    let k = removals.saturating_sub(c0);
+    let hex = craftworks_identity::hex;
+    let row = |key: &str| files.get(key.as_bytes()).and_then(|r| std::str::from_utf8(&r.value).ok().map(str::to_string));
+    let base = row("salt/0").and_then(|v| craftworks_identity::unhex32(&v)).or((st.n == 0).then_some(st.s));
+    // (Trusted where it cannot be computed here — a newcomer not holding a removal's generation — when it is numbered
+    // for every removal; else waited on.)
+    let trust = |why: String| if st.n == k as i64 { Canon::Settled(Some(st.clone())) } else { Canon::Wait(why) };
+    // (Never back: a salt numbered past what this tree counts was made from removals this node has not merged yet.)
+    if (k as i64) <= st.n && (k == 0 || *removals < st.removals) {
+        return Canon::Settled(Some(st));
+    }
+    let Some(s0) = base else { return trust("no first salt (`salt/0`) to make the chain from".to_string()) };
+    if gens.len() < c0 + k {
+        return Canon::Wait(format!("removal {} of {removals}: no key change holds it yet", gens.len() + 1));
+    }
+    let mut s = s0;
+    let mut salts = vec![s0];
+    for (i, g) in gens[c0..c0 + k].iter().enumerate() {
+        let Some(secret) = secret_of(*g) else { return trust(format!("generation {g} (removal {}) not held here", c0 + i + 1)) };
+        s = craftworks_rules::rekey::next_salt(&s, i as i64, &secret);
+        salts.push(s);
+    }
+    let now = Salt { s, n: k as i64, removals: c0 + k };
+    let mut rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+    for (i, x) in salts.iter().enumerate() {
+        let key = format!("salt/{i}");
+        if row(&key).and_then(|v| craftworks_identity::unhex32(&v)) != Some(*x) {
+            rows.push((key.into_bytes(), Some(hex(x).into_bytes())));
+        }
+    }
+    if st != now {
+        rows.push((b"salt".to_vec(), Some(serde_json::json!({ "s": hex(&now.s), "n": now.n, "removals": now.removals }).to_string().into_bytes())));
+    }
+    if rows.is_empty() {
+        Canon::Settled(Some(now))
+    } else {
+        Canon::Write(rows, now)
+    }
+}
+

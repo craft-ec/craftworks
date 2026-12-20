@@ -666,7 +666,12 @@ correlated request/response (an answer moves only the step that asked for it).
   window, 21 s of the delegate's time — cost nothing. THE RULE: the delegate ACCOUNTS ITS BUCKET (`duty::ran`: every
   unprompted run charged at its end its own wall time on the node's clock from its first instruction, its commit, an
   instance and the upserts of what it sent; a run that writes and sends nothing carries its time to the next that
-  writes — an idle wake-up and a notification that sends nothing never write for it; 3 ms a second kept out of the refill for what no run
+  writes — an idle wake-up never writes for it; A NOTIFICATION IS CHARGED WHEN IT WRITES (12-20, `duty::ran`: a
+  notification's carry is no longer unbounded — live fx 01:39:58, k90's page sent 35 requests at once, each a write
+  to a feed this node follows, each coming back a NOTIFICATION freenet charged; the carry was lost with each fresh
+  instance, so the ledger stood ~1 s over freenet's bucket and a wake-up's background went out at the reserve: the
+  candidate skip at 01:40:20. Gate `a_page_bursts_notifications_are_charged_and_the_wake_ups_reserve_kept`: ledger =
+  bucket, the write held; control `NOTIFIED_CARRIED`: 1 s over, admitted); 3 ms a second kept out of the refill for what no run
   of ours sees) and admits BACKGROUND work only while the
   balance after it — predicted — stays at the RESERVE (4.8 s: the next join and two wake-ups, measured): a file's piece reads, priced with the pieces they become and the file's end
   (`rekey_round::paced`, held in the round as GET ids and let out by a wake-up — never parked in the door's asked
@@ -968,8 +973,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    is out of the keys once the BeeKEM tree no longer holds them (`members.holds`): the file re-key waits for that and
    for its table to seal with the newest generation; where their feeds stood is recorded while the tree (or, migrating,
    MLS) still holds them.
-   A REMOVAL IS ONE KEY CHANGE, MADE BY ITS REMOVER ON THE WHOLE TREE (11-27, page and node one rule; on the node only
-   the remover's node takes the account out since G2c phase 1 — `SpacePicture::takes_out`, below). Two causes of a
+   A REMOVAL IS ONE KEY CHANGE PER REMOVING NODE, ON THE WHOLE TREE (11-27, page and node one rule; on the node every
+   listed node takes the account out at once since 12-20, the merged graph's salt and record making them one —
+   `SpacePicture::takes_out`, below; G2c phase 1 to 12-20 the remover's node alone). Two causes of a
    second one, both measured (k90-kick-closed on fz: 1 FAIL of 3 runs on 2cfae1b, and 1 of the 2 PASSes the same shape;
    the operations read back from the network): (1) THE PUT-OUT MEMBER WRITES NO KEY OPERATION (`Group::put_out`:
    `reconcile` does nothing, `due` is false, `members` makes no key change to write with): kicked B's page took ITSELF
@@ -1337,30 +1343,19 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    the asker keeps each once (`kept_history`: "held already"); control `RANKED` (12-10 to 12-20, the first responder:
    the k-th after k × 45 s). A RE-ASK ASKS MORE: every member on the list as kept whose
    inbox key is known now (before: the first recipients again — all of them may be away). (3) A REMOVAL WAITS ON
-   ITS REMOVER's NODE — UNTIL THE EVIDENCE SAYS IT IS AWAY (`keys_round::takeover`, 12-10): a put-out member the tree
-   still places is taken out by its remover (the act's writer, else the owner — `SpacePicture::takes_out`). Before,
-   with that node away for good, by nobody (sim: "1 put out, 0 removal(s)" at every rest). A takeover after a WAIT was
-   MEASURED UNSAFE: the full sim at 200 seeds made TWO removals of one member — at 3 wake-ups a rank in ~110 seeds of
-   `kick`, `kick+join`, `kick-unfollowed`, at 10 still in 3 + 3 seeds — the remover alive but slow, its removal not yet
-   in the taker's copy; a time-out cannot tell AWAY from SLOW. THE EVIDENCE: the standing wait reads every key-
-   operations, acts and catalog feed's NEXT STEP from its versioned copy — content-addressed, so a step the remover
-   made answers the ask whatever push was lost. ONE successor (`SpacePicture::successor_of`: the lowest listed account
-   but the remover and the put-out one — the same on every node) takes the removal over only when it has stood in the
-   wait `TAKEOVER_WAKES` (10) of its own wake-ups AND every next step it waits on has been asked `TAKEOVER_MISSES` (3)
-   times and never there (`versioned::stall`); a feed that MOVES (a step found: its wait at 0 asks again) starts the
-   wait again, and a removal the remover makes ends it (the member no longer placed). THE TWO NEVER OVERLAP, BY THE
-   ACT's OWN TIME (its `at`, the same on every node — sim kick-unfollowed seed 36 at 200 seeds: the remover's node ran
-   no wake-up for ~17 min, its successor took over, the remover came back and removed too): the remover removes at once
-   while the act is younger than 5 min (`REMOVER_FRESH_MS`); older, only after its own fresh read of every next step
-   over 2 of its wake-ups (`FRESH_WAKES`, none there — a successor's removal would be one); never yielding for good
-   (its successor may be away too: a "never past 10 min" rule left B placed in 24 of 200 seeds of kick+join-down).
-   The successor takes over only from 15 min (`TAKEOVER_AGE_MS`). Sim `kick-remover-down` (the owner kicks B, the owner's
-   node away for good): B taken out once, by C; control (no takeover) "1 put out, 0 removal(s)"; the wait alone (no
-   evidence) 6 double removals in 40 seeds of kick / kick+join / kick-unfollowed. THE AUDIT — every "made by node X" a placement rests on, and its fallback: concurrent heads
-   (the lowest placed; rank k × `HEADS_WAIT`); a removal (its remover; its node away by the evidence, its one successor — (3)); a files re-key (every node at once before,
+   NO ONE NODE (owner 12-20; before, 12-10 to 12-20, its remover's node, and with that node away its one successor
+   after the act was 15 min old and the evidence said so — `keys_round::takeover`, deleted): a put-out member the tree
+   still places is taken out by EVERY listed node not put out, at once, on its own whole picture
+   (`SpacePicture::takes_out`). Two removals of one member MERGE (BeeKEM: a Remove of a member a concurrent history
+   removed is a no-op; the key changes after converge on the eligible head), the SALT is the merged graph's
+   (`rekey::canonical`, below) and the DEPARTED RECORD the merged key operations' (below) — so no removal step needs
+   one writer. Sim `kick-remover-down` (the owner kicks B, the owner's node away for good): B taken out by C at once;
+   control `RemoverOnly` (the turn-taking, its takeover gone): "not removed at quiescence". I-a: at most one removal
+   of a member per node. THE AUDIT — every "made by node X" a placement rests on, and its fallback: concurrent heads
+   (the lowest placed; rank k × `HEADS_WAIT`); a removal (every listed node at once — (3)); a files re-key (every node at once before,
    paying the whole; (1)); a history answer (every recipient at once before; (2), and a re-ask reaches every listed
    member it can); an admission (any placed member's node reconciles — a key change, concurrent ones the heads' rule);
-   the next salt (the removal's remover's node, or the node that took it over — (3); `next_salt` from the first key change on the removal); a file read back on another node (every other
+   the next salt (every node that holds the removal's generation, the merged graph's — (3)); a file read back on another node (every other
    member's node); a SPACE's first tree (its owner's node — nobody is in it yet, so nobody waits); an invite's bag (made
    by its inviter before its code is shown — nobody holds the code before). Sim `kick+join-down` (C's node away for
    good during a kick and a join): 200 seeds, 0 violations. A WRITE ANSWERED that its picture held out runs the
@@ -1374,12 +1369,9 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    decision takes the picture's proof of wholeness (`picture::Proof`, made only by `picture::judge`; the mark a
    `picture::Settled`: whole and nothing waiting) and is made only in `delegate::decide`: a short picture merges and
    holds, and decides nothing (I6) — by type, not by a check each caller remembers (a `compile_fail` doctest; no other
-   file of the delegate calls a deciding rule of `groups`). A REMOVAL IS MADE BY ITS REMOVER (`SpacePicture::takes_out`:
-   the author of the latest act putting the account out; it put out itself, or off the list: the owner, else the lowest
-   listed) — measured in the simulation (`delegate::sim_tests`, the real identity and delegate entry points over one
-   test network, a seeded scheduler delaying, dropping and staling answers, a v462 page deciding beside them): every
-   member's node took a kicked member out on its own whole picture, two at once making two removals and two key changes
-   for one kick. A round stalled on a READ, or whose write was refused, runs again (its space marked; the account round
+   file of the delegate calls a deciding rule of `groups`). A REMOVAL IS MADE BY EVERY ELIGIBLE NODE (`SpacePicture::takes_out`,
+   12-20 — 11-28 to 12-20 its remover's alone: every node taking a kicked member out made two removals and two salts
+   for one kick, before the salt and the departed record were the merged graph's). A round stalled on a READ, or whose write was refused, runs again (its space marked; the account round
    begun again) — before, nothing marked it, its inputs unchanged, and a member added was never given the generation —
    and so does one stalled on a write whose TAIL STEP WAS NEVER SENT (a flush's tree blocks, a large operation's file:
    nothing of it lands to begin it again — sim long-feed seeds 439/617/728 at 1000 seeds, 11-29).
@@ -1402,13 +1394,14 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    operations: the tables a key decision reads; each table read before it is written, `Step::TableRead`; OWED until each
    write is taken, `identity_keys/departed-owed/` — written only in the removing round, a dropped read of `pub-departed`
    lost them in ~30 % of the simulation's kick seeds — THE RECORD TRAVELS WITH THE REMOVAL: each device's row also in
-   the removal's own key-operations step, `d/<device>` (`members::departed_key`, the bytes owed); its remover's node away
-   after the removal, before its `departed` write, the removal's SUCCESSOR writes those same bytes by the salt's evidence
-   (`keys_round::departed_takeover`: the remover's departed feeds and catalogs read whole, every next step asked
-   `TAKEOVER_MISSES` times over `TAKEOVER_WAKES` wake-ups, the act `TAKEOVER_AGE_MS` old; `pub-departed` read while it
-   stands) — never a record of its own reading, which no longer names the put-out member's devices; a late remover
-   writes the same record (sim `kick-remover-leaves-early`, `kick-remover-early-back`, I-g's one record of exactly the
-   member's devices; control `NoDepartedTakeover`) — and since G2c 3e NO PAGE records them: `moderation`'s removal
+   the removal's own key-operations step, `d/<device>` (`members::departed_key`, the bytes owed); every node that removes
+   records it, the act's time (`at`) the same on each; the RECORD is the merged key operations' `d/<device>` row
+   (`feed::merge`, the same on every node reading the same feeds): each node owes it to `departed` + `pub-departed`
+   while what it wrote there differs (`keys_round::departed_converge`, 12-20 — before, the remover's, its successor
+   taking it over by the evidence: `departed_takeover`, deleted) — so two removers that read the feeds at different
+   heads converge on one record, and a remover away before writing leaves nothing undone (sim
+   `kick-remover-leaves-early`, `kick-remover-early-back`: I-g's one record per device as merged, exactly the
+   member's devices; control `RemoverOnly`) — and since G2c 3e NO PAGE records them: `moderation`'s removal
    writes the act alone, its `enforce` and the upkeep tick's count of "put out, still in the tree" deleted); A DEVICE
    DROPPED FROM THE NODE's OWN ACCOUNT recorded departed by that node (G2c 4a; moderation.js `retire` + `storage.headsOf`
    before, deleted): the space round's reading takes its devices contract's ever-held less current devices, reads each the
@@ -1457,20 +1450,23 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    salt's, one no longer read in public, one adopted from another space) and a row another node re-keyed taken — a page
    plans none of it, writes no salt and re-keys no row of a space, and `files` has no rotation (k90-kick-closed: with
    the tree the node's, C's page saw B out at once and wrote a salt 100 s before A's node wrote its own — two salts for
-   one removal). ONE SALT PER REMOVAL (`rules::rekey::next_salt`): ONE WRITER — the latest removal's remover's node, or
-   the node that took it over by the evidence its remover is away, never a successor by the act's age alone — from the
-   secret of THE FIRST KEY CHANGE ON THE REMOVAL (the remover's own first, `Group::removal_generation`), not the
-   generation each writer writes with (sim re-key seed 14: two nodes a few key changes apart, two salts; kick-open
-   seed 20: a successor by age alone, a second). ITS REMOVER's NODE AWAY AFTER THE REMOVAL, BEFORE THE SALT (the
-   removal takeover covers only a member still placed): the removal's successor — the same one node — takes THE SALT
-   over by the same evidence (`rekey_round::salt_takeover`: every next step of the remover's files feeds and catalogs,
-   from their copies, asked `TAKEOVER_MISSES` times and not there over `TAKEOVER_WAKES` wake-ups, the act
-   `TAKEOVER_AGE_MS` old, and the remover's files feed read WHOLE here — a row sealed under a key not held may already
-   be the salt: kick-open seed 10's second), from the same first key change — a late remover writes the same salt, never a second (sim
-   `kick-remover-leaves`, `kick-remover-back`; control `NoSaltTakeover`: unsalted at rest). Simulation I-a's salts — every salt
-   any device holds for one number the same secret, none past the removals, the removals' count at rest — over `kick`
-   (pages closed) and `kick-open` (the two who stay open), each control caught (`NoRotate`, `EveryNodeSalts`:
-   `one_salt_per_removal_with_two_nodes_pages_closed_and_open`); the build bans `files.rotate(`, `file_rotation(`, a
+   one removal). ONE SALT PER REMOVAL, FROM THE MERGED GRAPH (`rekey::canonical`, owner 12-20 —
+   before, one writer: the latest removal's remover's node or its taker-over by the evidence, `salt_takeover`,
+   deleted): the salts are DEFINED by the merged key tree — `salt/0`, then for the k-th removal (BeeKEM's Removes in
+   (depth, digest) order, a Remove of a member a concurrent kept one removed not counted: `Cgka::canonical_removals`)
+   `next_salt(salt k-1, k-1, the secret of the generation holding removals 1..k)` (`Group::removal_chain`: the update
+   whose ancestry holds them, the k-th's issuer's first, else the least by (depth, digest)). Whoever computes it writes
+   the same rows, so EVERY node holding those generations writes them at once (the key tree clean first — the gate
+   below); a node that salted from its local view (two removing one member, each its own key change first; nodes that
+   read different removals first) writes the merged graph's over its own once it reads the merge, and a row keyed
+   under a salt for the current number that lost is due again (`rekey::stale`). Never back: a table numbered past what
+   this tree counts is a removal not merged here yet. The account's own files the same (`plan_own`, every device's
+   node). Sim I-a's salts: none numbered past the removals anywhere, and at rest the salts AS THE READERS MERGE THEM
+   are the merged tree's, numbered the removals' count — over `kick`, `kick-open`, `kick-two` (B and C put out, A's and
+   D's nodes salting from different removal sets), `kick-remover-leaves`/`-back` (the remover away before its salt);
+   controls `NoRotate` (no salt), `LocalSalt` (each node's local salt kept — the merged salt is not the tree's),
+   `RemoverOnly` (the remover's turn — unsalted at rest): `one_salt_per_removal_with_two_nodes_pages_closed_and_open`,
+   `two_nodes_removing_at_once_converge_on_one_salt_and_one_record`; the build bans `files.rotate(`, `file_rotation(`, a
    page's `plan.rotate`, `holdsKeys`/`enforce` and a page's departed write of a member put out (`FILES_DECISIONS`). Left on
    the page, no node twin yet (G2c Phase 4): this person's OWN files' re-key and the adoption of what they uploaded to a
    space they left (`file-keys`), a space's FIRST salt (its first upload, `files.salt`, made only from a table read
@@ -1761,7 +1757,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
 | I4 | Churn is bounded: a device enters only while it holds no usable state (never held, another branch, stuck) — entering gives it one, so it cannot repeat; BEHIND reads the logs; history gaps are asked of members, never re-entered | the `group` states (6) |
 | I5 | Every node decides alike from shared data (the acts, the logs) | the replay (2), the lowest valid entry (5) |
 | I6 | Nothing permanent from a short read | a removal only on a whole read of the list (`guards::whole`); an entry is the device's own, from its own read of its own listing |
-| I7 | Actors at once agree (removals, re-keys) | no turns (10-30): what two do at once merges — concurrent key changes resolve in the tree, a re-key is the same pieces whoever makes it; its salt one writer's, from the removal's first key change (`rules::rekey::next_salt`) |
+| I7 | Actors at once agree (removals, re-keys) | no turns (10-30): what two do at once merges — concurrent key changes resolve in the tree, a re-key is the same pieces whoever makes it; its salts the merged graph's, the same bytes from every node (`rekey::canonical`, 12-20) |
 | I8 | Requests never hang | the request lifecycle (3) |
 
 **THE FLOWS (every one must hold before code):**
