@@ -130,6 +130,17 @@ thread_local! {
     /// Time of this instance's runs that wrote nothing, not charged yet (µs).
     static CARRIED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 }
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (fc59ff0's ledger): a notification is carried whatever it writes — never charged on a fresh
+    /// instance.
+    pub(crate) static NOTIFIED_CARRIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// (Tests: this instance's carried time let go — a fresh instance, as freenet's next run is.)
+#[cfg(test)]
+pub(crate) fn fresh_instance_for_tests() {
+    CARRIED.with(|c| c.set(0));
+}
 
 /// The clock the ledger refills by (ms): the run's own (freenet's, `door::now_ms`) or, with none (the tests' scheduler),
 /// the node's upkeep clock.
@@ -184,12 +195,23 @@ pub fn ran<H: Host>(h: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
         _ => run_us(kind),
     };
     let us = own + INSTANCE_US + inline(&out);
-    // (A run that changed nothing of its own and sends nothing — an idle wake-up writes only its count, a notification
-    // only the door's copy — is carried, no write for it (R7: idle writes nothing; a notification one write); a fresh
-    // instance's carry is lost: an idle wake-up's ~45 ms and a notification's ~12 ms are in what is kept out of the
-    // refill, `UNASKED_US_PER_S`.)
+    // (A run that changed nothing of its own and sends nothing — an idle wake-up writes only its count — is carried, no
+    // write for it (R7: idle writes nothing); a fresh instance's carry is lost: an idle wake-up's ~45 ms is in what is
+    // kept out of the refill, `UNASKED_US_PER_S`.)
+    // A NOTIFICATION IS CHARGED whenever it writes (its door copy: the ledger's key joins that one commit, no write of its
+    // own). Before, every notification was carried — and carried away with its instance, never charged — on the
+    // reckoning that one now and then is the ~12 ms `UNASKED_US_PER_S` keeps out of the refill. A PAGE's BURST breaks
+    // that reckoning: its requests are free, but each write it makes to a feed this node follows comes back as a
+    // NOTIFICATION, which freenet charges in full (`contract.rs:4540-4585`) — 35 at once (live l5, fx 12-20 01:39:58,
+    // k90's page) ~1 s the ledger never saw, so the background it admitted at the reserve left freenet's bucket under
+    // what the next wake-up needed (skipped 01:40:20). Test
+    // `a_page_bursts_notifications_are_charged_and_the_wake_ups_reserve_kept`; control `NOTIFIED_CARRIED`.
+    #[cfg(test)]
+    let carried_notified = NOTIFIED_CARRIED.with(|f| f.get());
+    #[cfg(not(test))]
+    let carried_notified = false;
     let idle = match kind {
-        "notified" => usize::MAX,
+        "notified" if carried_notified => usize::MAX,
         "wake" => 1,
         _ => 0,
     };

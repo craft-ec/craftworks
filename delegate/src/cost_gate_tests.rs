@@ -925,8 +925,8 @@ fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
 }
 
 /// THE GATE ON A BURST OF HISTORY ASKS: whatever arrives at once — 9 or 30 asks, 6 listed askers (more than a
-/// wake-up answers) and one not listed, every one asking again each minute — a notification costs one write (the
-/// door's copy), a wake-up a bound that does not grow with the burst, every minute after the burst stays under the
+/// wake-up answers) and one not listed, every one asking again each minute — a notification costs one commit (the
+/// door's copy and its charge in the duty ledger), a wake-up a bound that does not grow with the burst, every minute after the burst stays under the
 /// budget's refill and so does the whole run on average; each inbox item is opened once; every listed asker is
 /// answered by the 2nd wake-up, and at the end only the unlisted asker's ask is pending — once. NEGATIVE CONTROL: the
 /// inbox read on every notification (the rule before) — the gate fires.
@@ -938,7 +938,8 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
         let minutes: Vec<usize> = b.woke.clone();
         eprintln!("HISTORY BURST of {n} (6 listed askers + 1 not): notification runs' charged writes {:?} (sum {}); wake-ups' {:?}; opened {} of {} asks; every listed asker answered by wake-up {:?}; left {:?}\n  the burst's minute by key: {:?}", b.notified, b.notified.iter().sum::<usize>(), minutes, b.opened, b.asked, b.all_answered, b.left, b.first);
         assert!(b.notified_own.iter().all(|w| *w <= 1), "{n} asks: a notification charged more than its one commit: {:?}", b.notified_own);
-        assert!(b.notified_keys.iter().all(|w| *w <= 1), "{n} asks: a notification changed more than the door's copy: {:?}", b.notified_keys);
+        // (…the door's copy, and its charge in the duty ledger — `duty::ran`: a notification is charged in that one commit.)
+        assert!(b.notified_keys.iter().all(|w| *w <= 2), "{n} asks: a notification changed more than the door's copy and its charge: {:?}", b.notified_keys);
         assert!(b.notified.iter().all(|w| *w <= 1 + crate::commit::OUT_A_RUN), "{n} asks: a notification charged more than its copy and the journal's bounded write-out: {:?}", b.notified);
         assert!(b.woke.iter().all(|w| *w <= BURST_WAKEUP_WRITES), "{n} asks: a wake-up charged past {BURST_WAKEUP_WRITES}: {:?}", b.woke);
         let per_minute: Vec<usize> = (1..b.woke.len()).map(|i| b.woke[i] + b.notified_minute[i]).collect();
@@ -954,7 +955,7 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
     // NEGATIVE CONTROL: the inbox read on every notification — each charges its read, its trace, its pending list.
     let b = history_burst(9, 6, true);
     eprintln!("CONTROL (inbox read on every notification): notification runs' keys changed {:?}", b.notified_keys);
-    assert!(b.notified_keys.iter().any(|w| *w > 1), "control: reading the inbox on every notification must fire the gate: {:?}", b.notified_keys);
+    assert!(b.notified_keys.iter().any(|w| *w > 2), "control: reading the inbox on every notification must fire the gate: {:?}", b.notified_keys);
 }
 
 impl Gate {
@@ -1738,4 +1739,59 @@ fn cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds() {
     let worst = settle.max(owner);
     eprintln!("the heaviest run: {worst} charged writes — {} ms at {WRITE_MS_WORST} ms a write", worst * WRITE_MS_WORST);
     assert!(worst * WRITE_MS_WORST <= 2500, "a run whose writes alone may take {} ms: bound its work", worst * WRITE_MS_WORST);
+}
+
+/// A PAGE's BURST, THEN THE WAKE-UP's RESERVE (live l5 on fc59ff0, fx 12-20: k90's page sent 35 requests at 01:39:58 and
+/// freenet skipped this delegate's next wake-up, 01:40:20 — the ledger had admitted background at its reserve). A page's
+/// requests are free; each WRITE the page makes to a feed this node follows comes back as a NOTIFICATION, which freenet
+/// charges in full. 35 requests, each followed by the page's write of a followed feed (one space's acts): the ledger
+/// must fall by at least what freenet charges those notifications (each its run, an instance and its commit — every run
+/// a fresh instance, as freenet's are), and a background write the wake-up after it would admit is HELD once freenet's
+/// bucket after it would be under the reserve. CONTROL (`duty::NOTIFIED_CARRIED`, fc59ff0's ledger): a notification is
+/// carried, lost with its instance — the ledger never falls, and the write goes, freenet's bucket under the reserve.
+#[test]
+fn a_page_bursts_notifications_are_charged_and_the_wake_ups_reserve_kept() {
+    fn run(control: bool) -> (usize, i64, i64, bool) {
+        crate::duty::NOTIFIED_CARRIED.with(|f| f.set(control));
+        let mut g = Gate::with(2, 2);
+        crate::door::page_here(&mut g.h);
+        g.page_on = true;
+        g.settle();
+        // (A followed feed the page writes: a space's acts — a decision input, subscribed.)
+        let (ai, si) = (0..g.accts.len()).flat_map(|a| (0..g.accts[a].spaces.len()).map(move |s| (a, s))).find(|(a, s)| g.subs.contains(&g.accts[*a].spaces[*s].acts.o.id_bytes())).expect("a space's acts followed");
+        let piece = Io::Put { code: crate::upkeep::Code::Piece, params: vec![7; 32], state: vec![0; 16 * 1024] };
+        let c = crate::duty::cost(&piece);
+        let start = crate::duty::RESERVE_US + c + 400_000;
+        crate::duty::set_balance_for_tests(&mut g.h.m, start);
+        let per = crate::duty::run_us("notified") + crate::duty::INSTANCE_US + crate::duty::FLUSH_US;
+        let mut notified = 0;
+        for i in 0..35 {
+            g.page_request();
+            crate::duty::fresh_instance_for_tests();
+            let did = g.accts[ai].p.id();
+            g.accts[ai].spaces[si].acts.put(&format!("b{i}"), &json!({ "act": "named", "did": did, "at": 3 + i }).to_string());
+            let Gate { net, accts, .. } = &mut g;
+            net.seed_tail(&accts[ai].spaces[si].acts.o);
+            notified += g.net.st.iter().filter(|(id, st)| g.subs.contains(*id) && g.seen.get(*id) != Some(*st)).count();
+            g.notify();
+            crate::duty::fresh_instance_for_tests();
+        }
+        let ledger = crate::duty::balance(&g.h.m);
+        // (Freenet's bucket: at least the start less each notification's charge.)
+        let freenet = start - notified as i64 * per;
+        // THE WAKE-UP after it: a background write, paced.
+        crate::duty::set_free(false);
+        crate::door::background(std::slice::from_ref(&piece), false);
+        let out = crate::door::paced(&mut g.h, vec![piece.clone()]);
+        crate::duty::NOTIFIED_CARRIED.with(|f| f.set(false));
+        (notified, ledger, freenet, !out.is_empty())
+    }
+    let (n, ledger, freenet, went) = run(false);
+    eprintln!("BURST: {n} notification(s); ledger {} ms, freenet's bucket ≤ {} ms; the wake-up's background write went: {went}", ledger / 1000, freenet / 1000);
+    let control = run(true);
+    eprintln!("NEGATIVE CONTROL (notifications carried): {} notification(s); ledger {} ms, freenet's bucket ≤ {} ms; the write went: {}", control.0, control.1 / 1000, control.2 / 1000, control.3);
+    assert!(n >= 35, "each write of the page notified this node: {n}");
+    assert!(control.1 > control.2 && control.3, "control: the ledger above freenet's bucket and the write admitted ({control:?})");
+    assert!(ledger <= freenet, "the ledger ({} ms) above freenet's bucket ({} ms): the burst's notifications not charged", ledger / 1000, freenet / 1000);
+    assert!(!went, "the wake-up's background went past the reserve after the burst");
 }
