@@ -703,13 +703,14 @@ correlated request/response (an answer moves only the step that asked for it).
   size; a re-key's runs make 2–3.5 (fz 12-20 21:20: 73 runs 191 writes, 2.19 s; the ledger 0.73 s — its minute 1.32 s
   under freenet's). aa96 (fz w72, a part at the floor, every put run ~550 ms): freenet refused 4 wake-ups while the
   ledger said 5.34 s. THE RULE: a charged run's commit is priced by the writes it will make (`commit::plan`, the same
-  decisions `flush` then makes) at 12 ms each, charged in that commit; a part's and a held write's price carry the
+  decisions `flush` then makes) at 11 ms each, charged in that commit — and what is kept out of the refill re-measured
+  with it, 3 → 1.5 ms/s (the residual fell to 1.20 ms/s on A, −0.73 on C); a part's and a held write's price carry the
   compactions the runs they wake will make (`duty::commit_outlook`); and the journal is written out past `JOURNAL_MAX`
   only by a run with room — free, or the balance at 9 s (`duty::WRITE_OUT_US`, above what a part at the floor and the
   burns need) — or by any past `JOURNAL_HARD` (1 MiB). Gate `a_rekey_burst_on_a_full_journal_is_charged_its_commits_
   and_skips_no_wake_up` (the aa96 shape: a part at the floor from 5.65 s, a 554 KB journal of 200 B entries; freenet's
-  bucket charging each commit's writes at 10.6 ms): ledger never above the bucket, no wake-up skipped, re-keyed;
-  control (7fd97fa's flat commit) 8.4 s above, wake-ups 9–11 skipped.
+  bucket charging each commit's writes at 10.6 ms): ledger never above the bucket, no wake-up skipped, re-keyed by the
+  5th wake-up; control (7fd97fa's flat commit) 8.6 s above, wake-ups 8–11 skipped.
   ITS LIMIT IS 15 MINUTES (owner 12-11): a removal keeps RE-ENCRYPTING the existing files, paced under freenet's duty
   budget, shared by members, free while a page is open; a FILE RE-KEY's result (new salt, a node re-keyed, its bytes
   read back) is due within `REKEY_MS` (15 min) — placement, messages and every other cross-device result keep 5 min.

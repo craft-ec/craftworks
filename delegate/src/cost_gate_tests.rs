@@ -1355,7 +1355,8 @@ fn a_routine_rounds_low_feeds_stay_low_and_a_placing_rounds_decide() {
 /// held at 4827 ms, got w52, placed w54). Here: the bag's push lost (the network's bag lists C, the node's copy does
 /// not), C's ask naming its device in the inbox; the live balances (4.4 s, then 4.9 s). Counted: the wake-ups from the
 /// one that opens the ask to the one whose pass runs with the bag's copy holding C — 0 (the same). NEGATIVE CONTROL
-/// (`versioned::NO_DECIDES`, 52a6536's rule: the copy LOW, its answer only marking): 2, as live.
+/// (`versioned::NO_DECIDES`, 52a6536's rule: the copy LOW, its answer only marking): 2, as live (1 on the ledger's
+/// refill re-measured 12-21).
 #[test]
 fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() {
     fn run(control: bool) -> (Option<usize>, Option<usize>, Option<usize>) {
@@ -1410,7 +1411,9 @@ fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() 
     let (co, cr, cp) = run(true);
     eprintln!("NEGATIVE CONTROL (the copy LOW, its answer only marking): opened {co:?}, read {cr:?}, pass {cp:?}");
     assert_eq!(co, Some(0), "control: the ask opened at the first wake-up");
-    assert_eq!((cr, cp), (Some(1), Some(2)), "control: 52a6536's rule takes two wake-ups more, as live");
+    // (Two wake-ups more live, on the ledger of then; one more since its refill was re-measured with commits charged —
+    // 1.5 ms/s kept out, not 3, `duty::UNASKED_US_PER_S`: the held read reaches the reserve a wake-up sooner.)
+    assert!(cp.is_some_and(|c| c >= 1), "control: 52a6536's rule takes a wake-up more ({cr:?}, {cp:?})");
     assert_eq!(o, Some(0), "the ask opened at the first wake-up");
     assert_eq!((r, p), (Some(0), Some(0)), "the asker's listing read and decided on in the wake-up that opened its ask");
 }

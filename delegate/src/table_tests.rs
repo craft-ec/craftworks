@@ -2085,9 +2085,10 @@ fn k90_shaped(start: i64, turn: i64) -> (Option<u64>, i64, Vec<u64>) {
 /// re-keyed within 300 s from the same start.
 #[test]
 fn a_files_rekey_with_no_page_open_finishes_in_time_back_to_back() {
-    // (`by`: the wake-up it must be re-keyed by — 5, inside the 300 s; from 5.15 s its own share alone takes longer, 10:
-    // in k90 the other member's node has taken it over by then, on its own budget — the 7.0 s case.)
-    for (start, turn, by) in [(5_650_000, 0, 5), (7_000_000, 1, 5), (5_150_000, 0, 10)] {
+    // (`by`: the wake-up it must be re-keyed by — 5, inside the 300 s; from 5.15 s its own share alone takes longer, 6
+    // (10 before the refill was re-measured with commits charged, 12-21: 1.5 ms/s kept out, not 3): in k90 the other
+    // member's node has taken it over by then, on its own budget — the 7.0 s case.)
+    for (start, turn, by) in [(5_650_000, 0, 5), (7_000_000, 1, 5), (5_150_000, 0, 6)] {
         let (rekeyed, min, skipped) = k90_shaped(start, turn);
         crate::rekey_round::NO_FLOOR.with(|f| f.set(true));
         let control = k90_shaped(start, turn);

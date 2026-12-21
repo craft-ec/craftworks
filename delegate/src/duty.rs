@@ -48,8 +48,13 @@ pub const FLOOR_US: i64 = -BURST_US / 2;
 /// ledger charged 0.58–1.10 of the measured (A 19.3 s of 26.4 s, C 22.0 s of 25.5 s over the five): commits past
 /// `FLUSH_US` (a got run's 118 writes 1.49 s) and runs it never sees. That RESIDUAL, (measured − ledger) a second per run
 /// and node: A −0.9 / 2.6 / 3.0 / 1.8 / 2.3, C 0.6 / 0.9 / 0.7 / 1.2 / 1.4 ms/s — kept out of the refill at its highest
-/// (it was 4 ms/s, a guess: the ledger then sat 0.6–2 s under the shadow at every hold).
-pub const UNASKED_US_PER_S: i64 = 3_000;
+/// (it was 4 ms/s, a guess: the ledger then sat 0.6–2 s under the shadow at every hold). RE-CALIBRATED 12-21 with each
+/// commit charged by its writes (`commit_charge`; the `spend` build's per-kind writes, live k90 ×2 on 7fd97fa, fz = A
+/// and fx = C, every wake-up's measured beside the ledger's charge + 11 ms a write past the one it counted): the
+/// residual fell from 3.48 to 1.20 ms/s (A) and 0.62 to −0.73 (C). Kept at 3 ms/s, the ledger stood ~1 s under freenet's
+/// bucket after 15 minutes and both nodes held a part 480–660 s at 4.6–5.2 s (live k90 on the commit-charging build,
+/// 12-20 23:41–23:56). 1.5 ms/s: over the highest.
+pub const UNASKED_US_PER_S: i64 = 1_500;
 /// THE RESERVE: background work stops where the balance would go under it — what the next JOIN and two wake-ups need,
 /// MEASURED (12-11, the same series): the heaviest minute of each run on each node (its joins and the kick: A 3.6 / 2.6 /
 /// 4.5 / 2.6 / 4.0 s, C 2.3 / 2.5 / 2.7 / 2.9 / 3.2 s — 4.52 s at most) + two idle wake-ups at their p95 (138 ms each).
@@ -91,8 +96,8 @@ pub fn run_us(kind: &str) -> i64 {
 /// open, 12-20 21:20: its 22 got runs 76 writes 896 ms, its 51 put runs 115 writes 1290 ms) — the ledger charged 51 + 22
 /// flushes, 0.73 s, of 2.19 s: its whole calib under freenet's by 1.32 s in that one minute (model 2462 ms, measured
 /// 3780). The burst the ledger then let in at the floor is what freenet refused 4 wake-ups for (aa96, fz w72: 23 pieces
-/// at a ledger of 5.34 s). `WRITE_US`: a write over every size bucket's mean but the ≤ 4 KB one (12.7 ms).
-pub const WRITE_US: i64 = 12_000;
+/// at a ledger of 5.34 s). `WRITE_US`: the measured mean, rounded up (what is missed beside it: `UNASKED_US_PER_S`).
+pub const WRITE_US: i64 = 11_000;
 /// What a commit of these writes (their sizes, bytes — the price does not depend on them, measured) costs the node.
 pub fn commit_price(sizes: &[usize]) -> i64 {
     sizes.len() as i64 * WRITE_US
