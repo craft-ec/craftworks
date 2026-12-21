@@ -53,12 +53,14 @@ pub const FLOOR_US: i64 = -BURST_US / 2;
 /// and fx = C, every wake-up's measured beside the ledger's charge + 11 ms a write past the one it counted): the
 /// residual fell from 3.48 to 1.20 ms/s (A) and 0.62 to −0.73 (C). Kept at 3 ms/s, the ledger stood ~1 s under freenet's
 /// bucket after 15 minutes and both nodes held a part 480–660 s at 4.6–5.2 s (live k90 on the commit-charging build,
-/// 12-20 23:41–23:56). 1.5 ms/s, over the highest. MEASURED THEN ON IT (`spend`, k90 ×3 back to back, 12-21
-/// 01:36–02:10, ~20 min a node): measured − ledger −0.65 ms/s (A, fz), −0.18 (C, fx) — the ledger charges more than
-/// freenet; it ended 2.8 s (A) and 3.6 s (C) under the shadow. Not lower: at 1 ms/s the duty gate's bucket (each run at
-/// its measured mean × 1.44, `a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve`) goes under the
-/// reserve (4.4 s).
-pub const UNASKED_US_PER_S: i64 = 1_500;
+/// 12-20 23:41–23:56). MEASURED ON IT (`spend`, k90 ×3 back to back, 12-21 01:36–02:10, ~20 min a node): measured −
+/// ledger −0.65 ms/s (A, fz), −0.18 (C, fx) — the ledger charges more than freenet; kept at 1.5 ms/s it ended 2.8 s (A)
+/// and 3.6 s (C) under the shadow, and in the release chain on a63345e (12-21 05:18–05:24, k68-erase FAIL) fx and fy sat
+/// at the floor for minutes holding 50–73 reads a wake-up while C's merge waited on versioned copies the network did not
+/// have ("not there"). Nothing is kept out.
+/// (The duty gates run the ledger as the node keeps it — each commit charged by its writes, `Committing` in
+/// `table_tests` — and hold at 0: re-key then join lowest 4.85 s.)
+pub const UNASKED_US_PER_S: i64 = 0;
 /// THE RESERVE: background work stops where the balance would go under it — what the next JOIN and two wake-ups need,
 /// MEASURED (12-11, the same series): the heaviest minute of each run on each node (its joins and the kick: A 3.6 / 2.6 /
 /// 4.5 / 2.6 / 4.0 s, C 2.3 / 2.5 / 2.7 / 2.9 / 3.2 s — 4.52 s at most) + two idle wake-ups at their p95 (138 ms each).
@@ -258,6 +260,11 @@ thread_local! {
     /// THE NEGATIVE CONTROL (fc59ff0's ledger): a notification is carried whatever it writes — never charged on a fresh
     /// instance.
     pub(crate) static NOTIFIED_CARRIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// (Tests: this instance's carried time, not charged yet — it goes with the next run that writes.)
+#[cfg(test)]
+pub(crate) fn carried_for_tests() -> i64 {
+    CARRIED.with(|c| c.get())
 }
 /// (Tests: this instance's carried time let go — a fresh instance, as freenet's next run is.)
 #[cfg(test)]

@@ -1412,7 +1412,7 @@ fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() 
     eprintln!("NEGATIVE CONTROL (the copy LOW, its answer only marking): opened {co:?}, read {cr:?}, pass {cp:?}");
     assert_eq!(co, Some(0), "control: the ask opened at the first wake-up");
     // (Two wake-ups more live, on the ledger of then; one more since its refill was re-measured with commits charged —
-    // 1.5 ms/s kept out, not 3, `duty::UNASKED_US_PER_S`: the held read reaches the reserve a wake-up sooner.)
+    // nothing kept out, not 3 ms/s, `duty::UNASKED_US_PER_S`: the held read reaches the reserve a wake-up sooner.)
     assert!(cp.is_some_and(|c| c >= 1), "control: 52a6536's rule takes a wake-up more ({cr:?}, {cp:?})");
     assert_eq!(o, Some(0), "the ask opened at the first wake-up");
     assert_eq!((r, p), (Some(0), Some(0)), "the asker's listing read and decided on in the wake-up that opened its ask");

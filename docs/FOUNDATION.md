@@ -704,8 +704,8 @@ correlated request/response (an answer moves only the step that asked for it).
   under freenet's). aa96 (fz w72, a part at the floor, every put run ~550 ms): freenet refused 4 wake-ups while the
   ledger said 5.34 s. THE RULE: a charged run's commit is priced by the writes it will make (`commit::plan`, the same
   decisions `flush` then makes) at 11 ms each, charged in that commit — and what is kept out of the refill re-measured
-  with it, 3 → 1.5 ms/s (on the commit-charging build, spend k90 ×3: measured − ledger −0.65 ms/s on A, −0.18 on C; not
-  lower — at 1 ms/s the duty gate's p95 bucket goes under the reserve); a part's and a held write's price carry the
+  with it, 3 → 0 ms/s (on the commit-charging build, spend k90 ×3: measured − ledger −0.65 ms/s on A, −0.18 on C; at
+  1.5 ms/s the release chain's k68 failed with fx and fy held at the floor for minutes); a part's and a held write's price carry the
   compactions the runs they wake will make (`duty::commit_outlook`); and the journal is written out past `JOURNAL_MAX`
   only by a run with room — free, or the balance at 9 s (`duty::WRITE_OUT_US`, above what a part at the floor and the
   burns need) — or by any past `JOURNAL_HARD` (1 MiB). Gate `a_rekey_burst_on_a_full_journal_is_charged_its_commits_
