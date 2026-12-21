@@ -1597,7 +1597,13 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    0.2.146 releases no subscription — a delegate's `UnsubscribeContractRequest` "is not implemented by this node yet
    (#5600)" and fails its run — so a delegate's 240 slots, once taken, stay taken for its build's life (fx after 8
    probes: 17 members, 15 spaces, 221 decision inputs + 19 low): past them, freshness is by reading, never by holding.
-   Test `a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap`, control `NO_FRESH_RULE`). Then it is read from the page again — and what the
+   Test `a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap`, control `NO_FRESH_RULE`. A PAGE's CLOSE HANDS OVER
+   ONLY THE SLOTS THERE ARE — each counted as it is planned (the inbox first, then decision inputs, then low ones); a kept
+   copy is read again only when its round asks it. Measured (live k68-erase on
+   the `spend-cap` build, 8 slots, 12-21): fx at 5, A's page closed — "83 subscribed now, 3 kept": 83 GETs for 3 slots,
+   "46 not followed", reads held for the budget w45–w48 (43, 33, 27, 25) with the space round's key-log reads among
+   them, C's history asks pending past the window. Test `a_page_close_hand_over_takes_only_the_slots_it_has`, control
+   `HANDOVER_STATIC`). Then it is read from the page again — and what the
    page signed or let go BEGINS THE ROUNDS THAT READ IT, as a notification of a change would (`node::page_asked`: sim
    own-long-run seed 885 at 1000 seeds — the page's last key change cleared the mark, its generation deeper, and with the
    page closed nothing began the account's round again: no mark at rest). And A PICTURE

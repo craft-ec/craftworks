@@ -1687,6 +1687,107 @@ fn a_page_close_hand_over_does_not_hold_a_placing_rounds_reads() {
     assert_eq!(placed, Some(0), "the placing round's reads go out in the run that asks them");
 }
 
+/// A HAND-OVER TAKES THE SLOTS IT HAS, NOT ONE A COPY (live k68-erase on the spend-cap build, 12-21, fx at 5 of 8
+/// subscriptions): A's page closed — "83 copy(ies) held from the page subscribed now, 3 kept unfollowed": each copy's slot
+/// checked against the 5 held, none against those planned before it, so 83 GETs for 3 free slots; "46 read(s) not
+/// followed", reads held for the duty budget w45–w48 (43, 33, 27, 25), the space round's two key-log reads among them, C's
+/// history asks left pending past the probe's window. Here: a delegate 3 short of `SUBS_MAX`, a page that handed over 95
+/// copies, then gone; at the wake-up after, the rounds re-read 14 of them (fx's at w45: 4 + 1 + 3 + … "re-read(s) of
+/// copies held unfollowed") and the placing round asks its two inputs. Counted: the hand-over's reads, and the wake-ups
+/// from the placing round's ask to both its reads out. NEGATIVE CONTROL (`door::HANDOVER_STATIC`, b23b6ee's hand-over).
+#[test]
+fn a_page_close_hand_over_takes_only_the_slots_it_has() {
+    fn tagged(i: u32, t: u8) -> [u8; 32] {
+        let mut id = [0u8; 32];
+        id[..4].copy_from_slice(&i.to_le_bytes());
+        id[31] = t;
+        id
+    }
+    fn run(static_: bool) -> (usize, usize, Option<u64>, i64) {
+        let mut h = Secrets::default();
+        identity::upkeep_set_clock(&mut h, 1_800_000_000);
+        crate::door::NO_READ_PACE.with(|f| f.set(true));
+        for i in 0..crate::door::SUBS_MAX as u32 - 3 {
+            let id = tagged(i, 0x5B);
+            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+            crate::door::got(&mut h, &id, Some(b"state"));
+            crate::door::take_answered(&mut h);
+            crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
+        }
+        crate::door::NO_READ_PACE.with(|f| f.set(false));
+        crate::door::metered(&mut h, Vec::new());
+        crate::door::page_here(&mut h);
+        let copies: Vec<[u8; 32]> = (0..95u32).map(|i| tagged(i, 0xC0)).collect();
+        let (out, _) = crate::door::issue(&mut h, copies.iter().map(|&id| Io::Get { id, subscribe: true }).collect());
+        assert!(out.is_empty(), "a page open: nothing sent");
+        for (id, st) in crate::door::page_said(&mut h, copies.iter().map(|&id| (id, Some(b"state".to_vec()))).collect()) {
+            crate::door::got(&mut h, &id, st.as_deref());
+        }
+        crate::door::take_answered(&mut h);
+        crate::door::metered(&mut h, Vec::new());
+        let bump = |h: &mut Secrets| {
+            let w = identity::upkeep_wakeups(h) + 1;
+            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+        };
+        for _ in 0..crate::door::PAGE_AWAY {
+            bump(&mut h);
+        }
+        crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
+        crate::door::HANDOVER_STATIC.with(|f| f.set(static_));
+        let placing = [tagged(1, 0xD1), tagged(2, 0xD1)];
+        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(placing));
+        crate::door::ROUND_PLACES.with(|f| f.set(true));
+        let (mut handover, mut rereads, mut placed, mut min) = (0usize, 0usize, None, i64::MAX);
+        let mut out_placing = BTreeSet::new();
+        for k in 0..10u64 {
+            crate::duty::charge(&mut h, 158_000);
+            let mut ask = crate::door::woke(&mut h).io;
+            if k == 1 {
+                ask.extend(copies.iter().take(14).map(|&id| Io::Get { id, subscribe: true }));
+            }
+            if k >= 1 {
+                ask.extend(placing.iter().filter(|id| !out_placing.contains(*id)).map(|&id| Io::Get { id, subscribe: true }));
+            }
+            let (out, _) = crate::door::issue(&mut h, ask);
+            crate::door::metered(&mut h, Vec::new());
+            for x in &out {
+                let Io::Get { id, subscribe } = x else { continue };
+                if copies.contains(id) {
+                    if k == 0 {
+                        handover += 1;
+                    } else {
+                        rereads += 1;
+                    }
+                }
+                if placing.contains(id) {
+                    out_placing.insert(*id);
+                }
+                crate::door::got(&mut h, id, Some(b"state"));
+                crate::door::subscribed(&mut h, id, *subscribe);
+                crate::duty::charge(&mut h, crate::duty::cost(x));
+            }
+            crate::door::take_answered(&mut h);
+            min = min.min(crate::duty::balance(&h));
+            if placed.is_none() && out_placing.len() == placing.len() {
+                placed = Some(k - 1);
+            }
+            bump(&mut h);
+        }
+        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().clear());
+        crate::door::ROUND_PLACES.with(|f| f.set(false));
+        crate::door::HANDOVER_STATIC.with(|f| f.set(false));
+        (handover, rereads, placed, min)
+    }
+    let (handover, rereads, placed, min) = run(false);
+    eprintln!("HAND-OVER 3 SLOTS SHORT: {handover} read(s) at the close, {rereads} re-read(s) of the handed-over copies after; the placing round's reads out {placed:?} wake-up(s) after its ask; lowest balance {} ms", min / 1000);
+    let c = run(true);
+    eprintln!("NEGATIVE CONTROL (b23b6ee: slots checked against those held): {} at the close, {} re-read(s) after; placing reads out {:?} wake-up(s) after; lowest {} ms", c.0, c.1, c.2, c.3 / 1000);
+    assert!(c.0 >= 40 && c.3 < min, "control: the hand-over spends the bucket for slots it does not have ({c:?})");
+    assert_eq!(handover, 3, "one read a free slot");
+    assert_eq!(rereads, 11, "a kept copy the rounds ask is read again (never the page's last word for a decision) — 14 less the 3 followed");
+    assert_eq!(placed, Some(0), "the placing round's reads go out in the run that asks them");
+}
+
 /// THE NODE's INBOX IS ALWAYS FOLLOWED (live k68-erase in the b429206 chain, 12-21, fx — 240 subscriptions taken, 221 of
 /// them decision inputs): A's page closed, its held copies handed over, "83 kept unfollowed (no subscription to take)"
 /// (w176) — the inbox among them, its copy the page's last word. The wake-ups read the inbox from that stale copy

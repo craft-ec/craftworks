@@ -355,13 +355,26 @@ fn subscribe_later<H: Host>(h: &mut H) -> Vec<Io> {
     // 240 subscriptions): the first wake-up after A's page closed (w204) asked 95 of these, "49 read(s) not followed",
     // the 49 sent to the reserve (~5.1 s of a bucket that refills ~0.4 s a minute) and 46 held — then the placing
     // round's reads were held at the floor three wake-ups.)
+    // (THE SLOTS COUNTED AS THEY ARE PLANNED — live k68-erase on the spend-cap build, 12-21, fx at 5 of 8 subscriptions:
+    // A's page closed, "83 copy(ies) held from the page subscribed now, 3 kept unfollowed" — each checked against the 5
+    // held, none against the ones planned before it: 83 GETs for 3 free slots, "46 read(s) not followed", "43 read(s)
+    // held for the duty budget" w45–w48, the space round's key-log reads among them, C's history asks left pending past
+    // the probe's window. The inbox first, then the decision inputs, then the low ones; what finds no slot is kept — its
+    // copy the page's last word, never a decision's (`held`): read again when its round next asks.)
     let subs: Vec<[u8; 32]> = list(h, SUBS);
+    let mut planned = subs.clone();
     let reserve = reserved(h);
+    let inbox = identity::upkeep_inbox(h);
+    let mut l = l;
+    if !handover_static() {
+        l.sort_by_key(|id| (Some(*id) != inbox, entry(h, id).map_or(0, |e| e.worth)));
+    }
     let (mut io, mut kept) = (Vec::new(), 0usize);
     let mut kept_ids: Vec<String> = Vec::new();
     for id in l {
         let Some(e) = entry(h, &id).filter(|e| e.s == S::Held && e.follows && !e.subscribed) else { continue };
-        if handover_any() || sub_free(&subs, &id, e.worth, reserve) || inbox_slot(h, &mut subs.clone(), &id) {
+        let slot = if handover_static() { sub_free(&subs, &id, e.worth, reserve) || inbox_slot(h, &mut subs.clone(), &id) } else { inbox_slot(h, &mut planned, &id) || sub_room(&mut planned, &id, e.worth, &mut || reserve) };
+        if handover_any() || slot {
             io.push(Io::Get { id, subscribe: true });
         } else {
             if !e.mutable {
@@ -1358,11 +1371,23 @@ thread_local! {
     /// taken or not.
     pub(crate) static HANDOVER_ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+fn handover_static() -> bool {
+    #[cfg(test)]
+    return HANDOVER_STATIC.with(|f| f.get());
+    #[cfg(not(test))]
+    false
+}
 fn handover_any() -> bool {
     #[cfg(test)]
     return HANDOVER_ANY.with(|f| f.get());
     #[cfg(not(test))]
     false
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (b23b6ee's hand-over): each copy's slot checked against the subscriptions held, none against
+    /// the ones planned before it.
+    pub static HANDOVER_STATIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 #[cfg(test)]
 thread_local! {
