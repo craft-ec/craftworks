@@ -421,46 +421,27 @@ pub fn not_there_yet<H: Host>(h: &H, id: &[u8; 32]) -> bool {
 pub fn followed<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     entry(h, id).is_some_and(|e| e.subscribed)
 }
-/// THE CURRENT state of `id` the door holds — what a decision may read. A copy is current while followed (subscribed),
-/// content-addressed or never said to change, held from a page's word with a page open, or — a contract that can
-/// change held UNFOLLOWED (past freenet's subscriptions: `SUBS_MAX`, and freenet 0.2.146 releases none — a delegate's
-/// `UnsubscribeContractRequest` "is not implemented by this node yet (#5600)", failing its run) — got this wake-up or
-/// the one before (`FRESH`). Otherwise none: its reader asks it again (`held_copy` says one is there). Live k68-erase in
-/// the b429206 chain, 12-21, fx at 240 subscriptions: the inbox among 83 copies kept unfollowed at A's page's close, the
-/// wake-ups read it from the page's last word and C's history asks went unseen 3 min.
+/// THE ONE READ RULE (FOUNDATION §3 R7 — the node reads through `issue` alone): a KEPT COPY answers a read only while it
+/// is CURRENT — IMMUTABLE (content-addressed, or never said to change: its first state stays) or SUBSCRIBED (its changes
+/// notified, each replacing it: `notified`). Anything else is a GET. (Before: a copy got this wake-up or the one before
+/// (`FRESH`), a page's word, a merged versioned copy — each a second answer to "what is X now", each with its own staleness:
+/// live k68-erase in the b429206 chain, 12-21, fx at 240 subscriptions, the inbox read from the page's last word and C's
+/// history asks unseen 3 min.) `held` is this rule for a reader outside a pump (`issue` itself uses it).
+fn current(e: &Entry) -> bool {
+    e.subscribed || !e.changes()
+}
+/// THE CURRENT state of `id` the door holds — what `issue` answers from it (`current`). None: its reader asks a GET.
 pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
     let e = entry(h, id).filter(|e| e.s == S::Held)?;
     #[cfg(test)]
     let any = NO_FRESH_RULE.with(|f| f.get());
     #[cfg(not(test))]
     let any = false;
-    let current = any || e.subscribed || !e.mutable || page_open(h) || fresh_now(h, id);
-    current.then(|| h.get_secret(&key(H, id))).flatten()
-}
-/// Whether an unfollowed copy of `id` was got this wake-up or the one before (`FRESH`).
-fn fresh_now<H: Host>(h: &H, id: &[u8; 32]) -> bool {
-    fresh_at(h, id).is_some_and(|w| w + 1 >= identity::upkeep_wakeups(h))
+    (any || current(&e) || page_open(h)).then(|| h.get_secret(&key(H, id))).flatten()
 }
 /// Whether the door holds a copy of `id` at all, current or not (its reader then asks it again — `held`).
 pub fn held_copy<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     entry(h, id).is_some_and(|e| e.s == S::Held)
-}
-/// The copies of contracts that can change held unfollowed, and the wake-up each was last got (`held`).
-const FRESH: &[u8] = b"door/fresh";
-const FRESH_MAX: usize = 512;
-fn fresh_at<H: Host>(h: &H, id: &[u8; 32]) -> Option<u64> {
-    list::<H, ([u8; 32], u64)>(h, FRESH).into_iter().find(|(x, _)| x == id).map(|(_, w)| w)
-}
-fn mark_fresh<H: Host>(h: &mut H, id: &[u8; 32], w: u64) {
-    let mut l: Vec<([u8; 32], u64)> = list(h, FRESH);
-    if l.iter().any(|(x, at)| x == id && *at == w) {
-        return;
-    }
-    l.retain(|(x, _)| x != id);
-    l.push((*id, w));
-    let over = l.len().saturating_sub(FRESH_MAX);
-    l.drain(..over);
-    put_list(h, FRESH, &l);
 }
 
 /// THE ROUNDS DRIVEN THROUGH THE DOOR in one call (FOUNDATION §3 R7): what they ask goes out (`issue`), what the door
@@ -1114,12 +1095,10 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         let subscribe = subscribe && e.is_none_or(|e| if held_for_good() { e.follows } else { !e.fixed });
         let worth = if WORTH.with(|m| m.borrow().contains(&id)) { Worth::Low as u8 } else { e.map_or(0, |e| e.worth) };
         match e.map(|e| e.s) {
-            // HELD: answered here while it is current — a contract that can change only once its subscription is taken.
-            // (…and one held UNFOLLOWED, got from the network this wake-up or the one before — `FRESH`, what `held` lets a
-            // decision read: live k68-erase r3 on the spend-cap build with the re-reads paced low, 12-21, fx — the round
-            // placing C re-read its 5–7 unfollowed inputs at EVERY wake-up (w20 5, w21 7, w22 6: ~0.5 s of the reads'
-            // ~0.6 s a minute), and C's first reads were held at the floor w19–w22, C added at w23, past the window.)
-            Some(S::Held) if e.is_some_and(|e| e.subscribed) || !subscribe && !e.is_some_and(|e| e.mutable) || held_for_good() && !subscribe || !reread_each_run() && e.is_some_and(|e| e.mutable && !e.subscribed) && fresh_now(h, &id) => {
+            // HELD: answered here while it is CURRENT (`current`: immutable, or subscribed) — anything else a GET.
+            // (An ask to FOLLOW is never answered from an unsubscribed copy: a contract first read unsubscribed is one
+            // that can change once its round asks it so — k95-long-tree on 81eec94.)
+            Some(S::Held) if e.is_some_and(|e| e.subscribed || !subscribe && current(&e)) || held_for_good() && !subscribe => {
                 #[cfg(feature = "spend")]
                 census_asked(&id);
                 here.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
@@ -1304,10 +1283,6 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
         Some(st) => {
             h.set_secret(&key(H, id), st);
             put_entry(h, id, Some(Entry { s: S::Held, misses: 0, ..e }));
-            // (A contract that can change, held unfollowed: current for this wake-up and the next — `held`.)
-            if e.mutable && !e.subscribed {
-                mark_fresh(h, id, w);
-            }
             let mut gone: Vec<[u8; 32]> = list(h, GONE);
             if gone.contains(id) {
                 gone.retain(|x| x != id);
@@ -1386,12 +1361,6 @@ thread_local! {
     /// taken or not.
     pub(crate) static HANDOVER_ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-fn reread_each_run() -> bool {
-    #[cfg(test)]
-    return REREAD_EACH_RUN.with(|f| f.get());
-    #[cfg(not(test))]
-    false
-}
 fn reread_decision() -> bool {
     #[cfg(test)]
     return REREAD_DECISION.with(|f| f.get());
@@ -1418,9 +1387,6 @@ thread_local! {
     /// THE NEGATIVE CONTROL (b23b6ee's pacing): a re-read of a copy held unfollowed paced to the floor, as a decision
     /// read is.
     pub static REREAD_DECISION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// THE NEGATIVE CONTROL (b23b6ee's door): a copy held unfollowed read again each time its round asks, however
-    /// lately got.
-    pub static REREAD_EACH_RUN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 #[cfg(test)]
 thread_local! {

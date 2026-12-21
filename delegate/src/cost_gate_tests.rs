@@ -1878,104 +1878,6 @@ fn at_the_cap_a_reread_never_takes_a_placing_rounds_band() {
     assert!(rereads > 0, "the unfollowed inputs are still read again");
 }
 
-/// AT THE CAP, A PLACING ROUND's INPUTS ARE NOT READ AGAIN AT EVERY WAKE-UP (live k68-erase r3 on the spend-cap build
-/// with the re-reads paced low, 12-21, fx at its 8 slots): the round placing C re-read its 5–7 unfollowed inputs at
-/// every wake-up (w20 5, w21 7, w22 6 — ~0.5 s of the reads' ~0.6 s a minute), and C's first reads, its tails, were held
-/// at the floor w19–w22: C added at w23, past the window. A copy got from the network this wake-up or the one before is
-/// what `held` lets a decision read (`FRESH`); the door answers the round's ask from it too. Here: a delegate at
-/// `SUBS_MAX`, the reads' budget near the floor, a minute between wake-ups; each wake-up the placing round asks its 8
-/// unfollowed inputs and its 6 first reads. Counted: the wake-ups until all 6 first reads are out. NEGATIVE CONTROL
-/// (`door::REREAD_EACH_RUN`, b23b6ee's door: each ask of an unfollowed copy read again).
-#[test]
-fn at_the_cap_a_placing_rounds_inputs_are_not_read_again_each_wake_up() {
-    fn tagged(i: u32, t: u8) -> [u8; 32] {
-        let mut id = [0u8; 32];
-        id[..4].copy_from_slice(&i.to_le_bytes());
-        id[31] = t;
-        id
-    }
-    fn run(control: bool) -> (Option<u64>, usize) {
-        let mut h = Secrets::default();
-        let mut t = 1_800_000_000u64;
-        identity::upkeep_set_clock(&mut h, t);
-        crate::door::NO_READ_PACE.with(|f| f.set(true));
-        for i in 0..crate::door::SUBS_MAX as u32 {
-            let id = tagged(i, 0x5B);
-            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
-            crate::door::got(&mut h, &id, Some(b"state"));
-            crate::door::take_answered(&mut h);
-            crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
-        }
-        crate::door::NO_READ_PACE.with(|f| f.set(false));
-        crate::door::metered(&mut h, Vec::new());
-        let bump = |h: &mut Secrets, t: &mut u64| {
-            let w = identity::upkeep_wakeups(h) + 1;
-            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
-            *t += 60;
-            identity::upkeep_set_clock(h, *t);
-        };
-        crate::door::REREAD_EACH_RUN.with(|f| f.set(control));
-        let inputs: Vec<[u8; 32]> = (0..12u32).map(|i| tagged(i, 0xC0)).collect();
-        let tails: Vec<[u8; 32]> = (0..4u32).map(|i| tagged(i, 0xD1)).collect();
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(inputs.iter().chain(&tails).copied()));
-        crate::door::ROUND_PLACES.with(|f| f.set(true));
-        // (The inputs held unfollowed: read past the cap.)
-        crate::door::NO_READ_PACE.with(|f| f.set(true));
-        let (out, _) = crate::door::issue(&mut h, inputs.iter().map(|&id| Io::Get { id, subscribe: true }).collect());
-        for x in &out {
-            let Io::Get { id, .. } = x else { continue };
-            crate::door::got(&mut h, id, Some(b"state"));
-        }
-        crate::door::take_answered(&mut h);
-        crate::door::NO_READ_PACE.with(|f| f.set(false));
-        // (The reads' budget spent to the floor by the close's reads: 95 decision reads of other copies, all sent.)
-        let (out, _) = crate::door::issue(&mut h, (0..95u32).map(|i| Io::Get { id: tagged(i, 0xEE), subscribe: false }).collect());
-        for x in &out {
-            let Io::Get { id, .. } = x else { continue };
-            crate::door::got(&mut h, id, Some(b"state"));
-        }
-        crate::door::take_answered(&mut h);
-        crate::door::metered(&mut h, Vec::new());
-        let (mut done, mut rereads) = (None, 0usize);
-        let mut out_tails = BTreeSet::new();
-        for k in 0..12u64 {
-            bump(&mut h, &mut t);
-            let mut ask = crate::door::woke(&mut h).io;
-            ask.extend(inputs.iter().map(|&id| Io::Get { id, subscribe: true }));
-            ask.extend(tails.iter().filter(|id| !out_tails.contains(*id)).map(|&id| Io::Get { id, subscribe: true }));
-            let (out, _) = crate::door::issue(&mut h, ask);
-            crate::door::metered(&mut h, Vec::new());
-            for x in &out {
-                let Io::Get { id, subscribe } = x else { continue };
-                if inputs.contains(id) {
-                    rereads += 1;
-                }
-                if tails.contains(id) {
-                    out_tails.insert(*id);
-                }
-                crate::door::got(&mut h, id, Some(b"state"));
-                crate::door::subscribed(&mut h, id, *subscribe);
-            }
-            crate::door::take_answered(&mut h);
-            // (The round decides only when every input it reads is current at once — `held`.)
-            if done.is_none() && inputs.iter().chain(&tails).all(|id| crate::door::held(&h, id).is_some()) {
-                done = Some(k);
-            }
-        }
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().clear());
-        crate::door::ROUND_PLACES.with(|f| f.set(false));
-        crate::door::REREAD_EACH_RUN.with(|f| f.set(false));
-        (done, rereads)
-    }
-    let (done, rereads) = run(false);
-    eprintln!("A PLACING ROUND AT THE CAP: all its 12 inputs and 4 first reads current at once at wake-up {done:?}; {rereads} re-read(s) of its inputs in 12 wake-ups");
-    let c = run(true);
-    eprintln!("NEGATIVE CONTROL (b23b6ee: read again at each ask): all current at once at {:?}; {} re-read(s)", c.0, c.1);
-    assert!(c.0.is_none(), "control: never all current at once — each wake-up's re-reads outrun the budget ({c:?})");
-    assert!(done.is_some_and(|k| k <= 3), "all current at once within three wake-ups ({done:?})");
-    assert!(rereads > 0, "the inputs still read again ({rereads})");
-}
-
 /// THE NODE's INBOX IS ALWAYS FOLLOWED (live k68-erase in the b429206 chain, 12-21, fx — 240 subscriptions taken, 221 of
 /// them decision inputs): A's page closed, its held copies handed over, "83 kept unfollowed (no subscription to take)"
 /// (w176) — the inbox among them, its copy the page's last word. The wake-ups read the inbox from that stale copy
@@ -2117,7 +2019,12 @@ fn a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap() {
                 crate::door::got(&mut h, id, Some(if *id == card { b"card-new".as_slice() } else { b"state".as_slice() }));
                 crate::door::subscribed(&mut h, id, *subscribe);
             }
-            crate::door::take_answered(&mut h);
+            // (The reader's answer is the GET's reply — never a kept copy of what nothing notifies.)
+            for r in crate::door::take_answered(&mut h) {
+                if let crate::upkeep::Reply::Got { id, state: Some(st) } = r {
+                    fresh |= id == card && st == b"card-new";
+                }
+            }
             bump(&mut h);
         }
         crate::door::NO_FRESH_RULE.with(|f| f.set(false));
@@ -2239,6 +2146,47 @@ fn cost_gate_no_run_sends_more_than_freenets_four_network_operations() {
     assert!(most > 4, "control: the shape sends a run past 4 without the limit ({most})");
 }
 
+/// ONE READ RULE (`door::current`): `issue` answers from a kept copy exactly when `held` gives one — an IMMUTABLE copy
+/// (content-addressed) and a SUBSCRIBED one; a contract that can change kept unsubscribed is READ AGAIN even in the
+/// wake-up it was got. NEGATIVE CONTROL (`door::NO_FRESH_RULE`): `held` answers any copy — the two disagree.
+#[test]
+fn issue_and_held_answer_from_the_same_copies() {
+    let run = |any: bool| {
+        crate::door::NO_READ_PACE.with(|f| f.set(true));
+        crate::door::NO_FRESH_RULE.with(|f| f.set(any));
+        let mut h = Secrets::default();
+        let ids: Vec<[u8; 32]> = (0..3u8).map(|i| [i + 1; 32]).collect();
+        // 1: content-addressed; 2: followed (subscribed); 3: can change, its subscription refused.
+        crate::door::content_addressed(&mut h, &ids[..1]);
+        for (i, id) in ids.iter().enumerate() {
+            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id: *id, subscribe: i > 0 }]);
+            assert_eq!(out.len(), 1);
+            assert!(crate::door::got(&mut h, id, Some(b"s")));
+            crate::door::take_answered(&mut h);
+            if i > 0 {
+                crate::door::subscribed(&mut h, id, i == 1);
+            }
+        }
+        let mut agree = 0;
+        let mut from_copy = Vec::new();
+        for (i, id) in ids.iter().enumerate() {
+            let held = crate::door::held(&h, id).is_some();
+            let (_, here) = crate::door::issue(&mut h, vec![Io::Get { id: *id, subscribe: i > 0 }]);
+            agree += usize::from(held == !here.is_empty());
+            from_copy.push(!here.is_empty());
+        }
+        crate::door::NO_READ_PACE.with(|f| f.set(false));
+        crate::door::NO_FRESH_RULE.with(|f| f.set(false));
+        (agree, from_copy)
+    };
+    let (agree, from_copy) = run(false);
+    eprintln!("ONE READ RULE: issue and held agree on {agree} of 3; answered from a copy {from_copy:?}");
+    assert_eq!((agree, from_copy), (3, vec![true, true, false]), "immutable and subscribed from the copy, the refused one read again");
+    let (agree, _) = run(true);
+    eprintln!("NEGATIVE CONTROL (held answers any copy): agree on {agree} of 3");
+    assert!(agree < 3, "negative control: the two rules disagree");
+}
+
 /// THE DELEGATE's SUBSCRIPTIONS STAY WITHIN freenet's 256 (`door::SUBS_MAX`): past it a contract that can change is
 /// READ, not followed — and read again when asked (its copy never answered as current: nothing notifies it).
 #[test]
@@ -2263,15 +2211,11 @@ fn the_door_never_takes_more_subscriptions_than_freenet_holds() {
     eprintln!("SUBSCRIPTIONS: {subscribed} taken for {n} contracts that can change (freenet's limit {})", crate::door::SUBS_LIMIT);
     assert_eq!(subscribed, crate::door::SUBS_MAX, "at most SUBS_MAX subscriptions");
     assert_eq!(crate::door::subscriptions(&h), crate::door::SUBS_MAX);
-    // (One past the limit, asked again: answered from its copy while got this wake-up or the one before (`FRESH`, as
-    // `held` reads it); past that, read again — never answered from a copy nothing notifies.)
+    // (One past the limit, asked again — even in the wake-up it was got: READ AGAIN, never answered from a copy nothing
+    // notifies (`door::current`: immutable or subscribed, nothing else).)
     let mut id = [0u8; 32];
     id[..4].copy_from_slice(&((n - 1) as u32).to_le_bytes());
     id[31] = 0x5B;
-    let (out, here) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
-    assert!(out.is_empty() && here.len() == 1, "got this wake-up: answered from its copy");
-    let w = identity::upkeep_wakeups(&h) + 2;
-    h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
     let (out, here) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
     assert_eq!((out, here.len()), (vec![Io::Get { id, subscribe: false }], 0), "read again, not followed");
     // (A subscribed one asked again: answered from its copy.)
