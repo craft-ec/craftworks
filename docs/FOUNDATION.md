@@ -1607,7 +1607,12 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    goes only above the reserve unless a placing round waits on it (`round_decides`) — the band down to the floor is the
    decisions' (live k68-erase r3, same build: the rounds' re-reads after the close, "5 + 1 + 3 + 2 + 4 not followed" at
    w19, took the reads' budget to the floor and the round placing C held its first reads w19–w22; test
-   `at_the_cap_a_reread_never_takes_a_placing_rounds_band`, control `REREAD_DECISION`)). Then it is read from the page again — and what the
+   `at_the_cap_a_reread_never_takes_a_placing_rounds_band`, control `REREAD_DECISION`). AND A ROUND's ASK IS ANSWERED
+   FROM A COPY GOT THIS WAKE-UP OR THE ONE BEFORE (`FRESH`, what `held` lets a decision read): a placing round's
+   unfollowed inputs are read every other wake-up, not at every one — r3 again with the re-reads low: the round placing
+   C re-read its 5–7 unfollowed inputs each wake-up (w20–w22, ~0.5 s of the reads' ~0.6 s a minute) and its first reads
+   waited at the floor; test `at_the_cap_a_placing_rounds_inputs_are_not_read_again_each_wake_up` (12 inputs + 4 first
+   reads: all current together at the first wake-up; control `REREAD_EACH_RUN`, never in 12 wake-ups)). Then it is read from the page again — and what the
    page signed or let go BEGINS THE ROUNDS THAT READ IT, as a notification of a change would (`node::page_asked`: sim
    own-long-run seed 885 at 1000 seeds — the page's last key change cleared the mark, its generation deeper, and with the
    page closed nothing began the account's round again: no mark at rest). And A PICTURE
