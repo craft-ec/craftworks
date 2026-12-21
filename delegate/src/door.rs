@@ -1607,7 +1607,8 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
 // PUT of the re-key's root NotFound for 5 min). Another node's fetch hosts it (the relay's local fallback): a write a
 // group's OTHER device will read is served once it reads it. A write with NO OTHER HOLDER is therefore ALSO handed to
 // this node's pages to PUT as a client (`page_carry`: the same bytes, the delegate's PUT still made), and what must not
-// happen before it is held until the page says it put them (`after_page_carried`: a burn of the pieces it replaces).
+// happen before it is held until the page says it put THE ONES IT DEPENDS ON (`after_page_carried`: a re-key's burn of
+// the pieces it replaces waits on that re-key's new pieces only).
 
 /// Writes carried at most (the oldest let go: nothing waits on a write no longer listed).
 pub const PAGE_CARRY_MAX: usize = 512;
@@ -1617,6 +1618,8 @@ const PAGE_CARRY_HELD: &[u8] = b"door/carry-held";
 thread_local! {
     /// THE NEGATIVE CONTROL (15135a2's door): no write carried — a sole holder's PUT the delegate's alone.
     pub(crate) static NO_PAGE_CARRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (1c0a35c): a burn waits on EVERY write listed for carrying, its own or not.
+    pub(crate) static BURN_WAITS_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// The page-carried kind of a PUT's code (`identity::CARRY_*`): every code the node PUTs is one the page's packages hold
 /// (`tail-wasm`, `bag-wasm`, `sealed-wasm`, `piece-wasm`, `block-wasm` — the files the delegate builds in).
@@ -1656,10 +1659,15 @@ pub fn page_carry<H: Host>(h: &mut H, puts: &[([u8; 32], &Io)]) {
 pub fn page_carrying<H: Host>(h: &H) -> Vec<[u8; 32]> {
     identity::upkeep_carry(h).into_iter().map(|c| c.id).collect()
 }
-/// `io` WAITS ON THE WRITES LISTED FOR CARRYING NOW: out now when none is; else held, let out once the page carried
-/// every one (`page_carried`). What goes out now.
-pub fn after_page_carried<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
-    let waits = page_carrying(h);
+/// `io` WAITS ON THE CARRIES IT DEPENDS ON (`deps` — a re-key's burn: that re-key's own new pieces and blocks), those of
+/// them listed now: out now when none is; else held, let out once the page carried every one of THEM (`page_carried`).
+/// Nothing else listed gates it — a step's copy, another round's write, a page not open: a burn is what makes a removal
+/// effective (owner: within 15 min), never held behind unrelated carries. What goes out now.
+pub fn after_page_carried<H: Host>(h: &mut H, io: Vec<Io>, deps: &[[u8; 32]]) -> Vec<Io> {
+    let listed = page_carrying(h);
+    #[cfg(test)]
+    let deps: &[[u8; 32]] = if BURN_WAITS_ALL.with(|f| f.get()) { &listed } else { deps };
+    let waits: Vec<[u8; 32]> = deps.iter().filter(|d| listed.contains(d)).copied().collect();
     if waits.is_empty() || io.is_empty() {
         return io;
     }

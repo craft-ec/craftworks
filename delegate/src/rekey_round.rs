@@ -29,6 +29,8 @@ const LAST_MEMBER: &[u8] = b"identity_upkeep/rekey/member";
 /// Every contract a re-key round asked of or put lately (a burn, a bag item, a block, a fragment asked and not needed):
 /// their answers are the round's — never an admission round's. The newest `ISSUED_MAX`.
 const ISSUED: &[u8] = b"identity_upkeep/rekey/issued";
+/// The new pieces and blocks the re-key in hand listed for its pages to carry — what its burn waits on (`carry_sole`).
+const NEW_CARRIED: &[u8] = b"identity_upkeep/rekey/new-carried";
 const ISSUED_MAX: usize = 4096;
 /// The wake-up the next round is due at (`clean_now`: a removal's new key generation).
 const NEXT_AT: &[u8] = b"identity_upkeep/rekey/next";
@@ -416,6 +418,24 @@ fn carry_sole<H: Host>(h: &mut H, c: &Held, io: &[Io]) {
         return;
     }
     crate::door::page_carry(h, &puts);
+    // (…and kept as what THIS re-key's burn waits on — its own new pieces and blocks, nothing else listed.)
+    let mut mine: Vec<[u8; 32]> = h.get_secret(NEW_CARRIED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    mine.extend(puts.iter().map(|(id, _)| *id).filter(|id| !mine.contains(id)).collect::<Vec<_>>());
+    let over = mine.len().saturating_sub(crate::door::PAGE_CARRY_MAX);
+    mine.drain(..over);
+    h.set_secret(NEW_CARRIED, &bincode::serialize(&mine).expect("ids encode"));
+}
+/// The new pieces and blocks re-keys listed for carrying (`carry_sole`) and not yet carried: what a burn waits on — those
+/// carried let go here. (Never cleared at a burn: a round re-keys file after file, and a later file's pieces listed
+/// before an earlier file's burn must still hold that later file's own burn.)
+fn new_carried<H: Host>(h: &mut H) -> Vec<[u8; 32]> {
+    let mine: Vec<[u8; 32]> = h.get_secret(NEW_CARRIED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let listed = crate::door::page_carrying(h);
+    let still: Vec<[u8; 32]> = mine.iter().filter(|x| listed.contains(x)).copied().collect();
+    if still.len() != mine.len() {
+        h.set_secret(NEW_CARRIED, &if still.is_empty() { Vec::new() } else { bincode::serialize(&still).expect("ids encode") });
+    }
+    still
 }
 
 /// A FILE's PIECES ARE BACKGROUND, PACED (FOUNDATION §3 R7, `duty`): a batch of piece reads — under the old key, each
@@ -847,7 +867,8 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                                 let n = burns.len();
                                 let out = if sole(h, &r) {
                                     note_issued(h, &c, &burns);
-                                    crate::door::after_page_carried(h, burns)
+                                    let deps = new_carried(h);
+                                    crate::door::after_page_carried(h, burns, &deps)
                                 } else {
                                     burns
                                 };

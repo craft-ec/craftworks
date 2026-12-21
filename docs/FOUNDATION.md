@@ -812,6 +812,11 @@ correlated request/response (an answer moves only the step that asked for it).
   "4535811c(not there)" to the probe's end; C's merge "keys-short … 1 act(s) named, not held"). Each copy the node
   makes is said in its trace ("versioned: X seq N signed here — its copy V put, listed for its pages to carry"). Gate
   `g2c_a_step_copy_the_node_makes_is_carried_by_its_page` (control `NO_COPY_CARRY`: 1 copy stored, 0 carried).
+  A RE-KEY's BURN WAITS ONLY ON ITS OWN NEW PIECES' CARRY (owner 12-21: the burn of the replaced pieces makes a removal
+  effective, within 15 min): `door::after_page_carried` takes the burn's dependencies — the new pieces and blocks the
+  re-key listed (`rekey_round::carry_sole`, kept until carried) — and nothing else listed (a step's copy, another
+  round's write) holds it. Gate `g2c4a_a_rekeys_burn_waits_only_on_its_own_new_pieces_carry` (26 new pieces carried,
+  an unrelated copy still listed: burned; control `BURN_WAITS_ALL`, 1c0a35c's door: held behind the copy).
   THE COST GATE (`delegate/src/cost_gate_tests.rs`, in `cargo test`): the whole delegate — `node::*`, the functions
   freenet's messages call — on a node of 10 and of 20 accounts (3 BeeKEM spaces each), lived in: idle wake-ups write
   NOTHING and run no round; one change of each kind (an input, a history ask, an inbox item, a key change and its

@@ -1832,6 +1832,68 @@ fn g2c4a_a_sole_devices_re_keyed_pieces_are_carried_by_its_page_and_burns_wait()
     assert!(!old_kept, "control: the old pieces burned at once — the file unreadable by its own pages");
 }
 
+/// A RE-KEY's BURN WAITS ONLY ON ITS OWN NEW PIECES' CARRY (owner 12-21: the burn of the replaced pieces is what makes a
+/// removal effective, within 15 min — it never waits behind unrelated carries or on a page opening). As above (a sole
+/// device's re-key after a removal), with an UNRELATED write listed for carrying too (a step's versioned copy —
+/// 1c0a35c lists every copy the node puts) that the page does NOT carry: once the page carried the re-key's own new
+/// writes, the old pieces are burned, the unrelated copy still listed. CONTROL (`door::BURN_WAITS_ALL`, 1c0a35c's door:
+/// a burn waits on everything listed): the burn held behind the copy.
+#[test]
+fn g2c4a_a_rekeys_burn_waits_only_on_its_own_new_pieces_carry() {
+    let go = |all: bool| {
+        let mut w = world(true);
+        run(&mut w);
+        own_catalog(&mut w);
+        let content: Vec<u8> = (0..300_000u32).map(|i| (i.wrapping_mul(2654435761) >> 11) as u8).collect();
+        let h = *blake3::hash(&content).as_bytes();
+        let key0 = craftworks_files::content_key(&h, Some(&[0x77; 32]));
+        let root0 = own_store(&mut w.net, &key0, &content);
+        let v = serde_json::json!({ "key": hex(&key0), "root": hex(&root0), "b": hex(&[0u8; 32]), "h": hex(&h), "pub": false, "app": "drive", "n": -2, "at": 1 }).to_string();
+        own_row(&mut w, "k/f1", &v);
+        let io = crate::upkeep::decide_now(&mut w.h, w.member, None, identity::DECIDE_SALT, 1_800_000_000_000);
+        own_round(&mut w, io);
+        own_rest(&mut w);
+        let k: serde_json::Value = serde_json::from_str(&own_files(&w)["k/f1"]).unwrap();
+        let (old_key, old_root) = (identity::unhex32(k["key"].as_str().unwrap()).unwrap(), identity::unhex32(k["root"].as_str().unwrap()).unwrap());
+        own_remove_b(&mut w);
+        // (AN UNRELATED CARRY listed: a step's copy the node put — never carried by the page in this test.)
+        let copy = Io::Put { code: crate::upkeep::Code::Sealed, params: vec![0xC0; 32], state: vec![1, 2, 3] };
+        let copy_id = [0xC0; 32];
+        crate::door::page_carry(&mut w.h, &[(copy_id, &copy)]);
+        let flag = |w: &mut World, f: &dyn Fn(&mut World)| if all { with_switch(&crate::door::BURN_WAITS_ALL, || f(w)) } else { f(w) };
+        flag(&mut w, &|w| own_rest(w));
+        let k: serde_json::Value = serde_json::from_str(&own_files(&w)["k/f1"]).unwrap();
+        assert_ne!(identity::unhex32(k["key"].as_str().unwrap()).unwrap(), old_key, "re-keyed after the removal");
+        let old_root_id = id(PIECE, &craftworks_files::hashed_address(&old_key, &old_root));
+        let old_live = |net: &Net| net.st.get(&old_root_id).and_then(|s| s.first().copied()) == Some(2);
+        // THE PAGE CARRIES all but the unrelated copy.
+        let mut done: Vec<[u8; 32]> = Vec::new();
+        let mut pieces = 0;
+        for _ in 0..64 {
+            let identity::Answer::Carry { puts } = identity::serve(&mut w.h, Request::Carried { done: std::mem::take(&mut done) }, [9; 32]) else { panic!("carry answered") };
+            let puts: Vec<_> = puts.into_iter().filter(|c| c.id != copy_id).collect();
+            if puts.is_empty() {
+                break;
+            }
+            for c in puts {
+                pieces += usize::from(c.kind == identity::CARRY_PIECE);
+                done.push(c.id);
+            }
+        }
+        let _ = identity::serve(&mut w.h, Request::Carried { done }, [9; 32]);
+        let released = crate::door::page_carried(&mut w.h);
+        own_round(&mut w, released);
+        (pieces, crate::door::page_carrying(&w.h).contains(&copy_id), old_live(&w.net))
+    };
+    let (pieces, copy_listed, old_after) = go(false);
+    eprintln!("BURN vs UNRELATED CARRY: {pieces} new piece(s) carried, the copy still listed {copy_listed}, old pieces live after {old_after}");
+    let control = go(true);
+    eprintln!("NEGATIVE CONTROL (BURN_WAITS_ALL): {control:?}");
+    assert!(control.1 && control.2, "control: the burn held behind the unrelated copy ({control:?})");
+    assert!(pieces > 0 && copy_listed, "the re-key's pieces carried, the unrelated copy still listed");
+    assert!(!old_after, "the old pieces burned once the re-key's own new pieces were carried");
+}
+
 /// A SOLE DEVICE's NEW FEED IS CARRIED BY ITS PAGE (interim carry, G2c 4a — 2a8e6d5 carried pieces, sealed and blocks
 /// only: a TAIL or BAG PUT was skipped "the page lacks its code", so a sole holder's first own-files write — the feed
 /// itself, a delegate PUT freenet 0.2.146 does not host — was never on its own page's view). The account's tree places
