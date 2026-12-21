@@ -1603,7 +1603,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    the `spend-cap` build, 8 slots, 12-21): fx at 5, A's page closed — "83 subscribed now, 3 kept": 83 GETs for 3 slots,
    "46 not followed", reads held for the budget w45–w48 (43, 33, 27, 25) with the space round's key-log reads among
    them, C's history asks pending past the window. Test `a_page_close_hand_over_takes_only_the_slots_it_has`, control
-   `HANDOVER_STATIC`). Then it is read from the page again — and what the
+   `HANDOVER_STATIC`. AND A RE-READ IS PACED LOW: a copy held unfollowed, read again,
+   goes only above the reserve unless a placing round waits on it (`round_decides`) — the band down to the floor is the
+   decisions' (live k68-erase r3, same build: the rounds' re-reads after the close, "5 + 1 + 3 + 2 + 4 not followed" at
+   w19, took the reads' budget to the floor and the round placing C held its first reads w19–w22; test
+   `at_the_cap_a_reread_never_takes_a_placing_rounds_band`, control `REREAD_DECISION`)). Then it is read from the page again — and what the
    page signed or let go BEGINS THE ROUNDS THAT READ IT, as a notification of a change would (`node::page_asked`: sim
    own-long-run seed 885 at 1000 seeds — the page's last key change cleared the mark, its generation deeper, and with the
    page closed nothing began the account's round again: no mark at rest). And A PICTURE

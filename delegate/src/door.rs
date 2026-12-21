@@ -1167,7 +1167,14 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         // never whether the decision that reads it may wait — live k68 r1 on f43dc69, 12-19, fx w52–w53: the round
         // naming C read C's feeds, one "held for the duty budget" at 4284 ms and 4671 ms, under the reserve, and C was
         // never placed. …only while that round PLACES someone, `round_decides`: a routine round's low feeds stay low.)
-        let low_read = (worth == Worth::Low as u8 && !round_decides(h, &id)) || LOW.with(|l| l.borrow().contains(&id));
+        // (…and a RE-READ of a copy held unfollowed — past the subscriptions, freshness by reading — is LOW unless a
+        // placing round waits on it: live k68-erase r3 on the spend-cap build, 12-21, fx at 8 slots + the inbox: the
+        // rounds' re-reads after A's page closed ("5 + 1 + 3 + 2 + 4 read(s) not followed", w19) took the reads' band to
+        // the floor, and the round placing C held its first reads w19–w22 ("held for the duty budget … 3055 ms") — C
+        // added at w22, 4.5 min after its join, past the window. At the cap a decision input is still never answered
+        // from a stale copy: its round waits on the re-read, paced above the reserve.)
+        let reread = !reread_decision() && e.is_some_and(|e| e.s == S::Held && e.mutable && !e.subscribed) && !round_decides(h, &id);
+        let low_read = (worth == Worth::Low as u8 && !round_decides(h, &id)) || LOW.with(|l| l.borrow().contains(&id)) || reread;
         let keep = if low_read && low_band() { crate::duty::RESERVE_US } else { crate::duty::FLOOR_KEEP_US };
         let mut over_duty = paced && !ADMITTED.with(|a| a.borrow_mut().remove(&id)) && bal - us < keep;
         // (…but ONE READ A WAKE-UP goes while the bucket stays above zero — freenet starts a wake-up at any positive
@@ -1371,6 +1378,12 @@ thread_local! {
     /// taken or not.
     pub(crate) static HANDOVER_ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+fn reread_decision() -> bool {
+    #[cfg(test)]
+    return REREAD_DECISION.with(|f| f.get());
+    #[cfg(not(test))]
+    false
+}
 fn handover_static() -> bool {
     #[cfg(test)]
     return HANDOVER_STATIC.with(|f| f.get());
@@ -1388,6 +1401,9 @@ thread_local! {
     /// THE NEGATIVE CONTROL (b23b6ee's hand-over): each copy's slot checked against the subscriptions held, none against
     /// the ones planned before it.
     pub static HANDOVER_STATIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (b23b6ee's pacing): a re-read of a copy held unfollowed paced to the floor, as a decision
+    /// read is.
+    pub static REREAD_DECISION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 #[cfg(test)]
 thread_local! {

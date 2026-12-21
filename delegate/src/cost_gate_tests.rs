@@ -1788,6 +1788,96 @@ fn a_page_close_hand_over_takes_only_the_slots_it_has() {
     assert_eq!(placed, Some(0), "the placing round's reads go out in the run that asks them");
 }
 
+/// AT THE CAP, A RE-READ NEVER TAKES A PLACING ROUND's BAND (live k68-erase r3 on the spend-cap build, 12-21, fx at its
+/// 8 slots + the inbox): after A's page closed the rounds re-read their unfollowed inputs ("5 + 1 + 3 + 2 + 4 read(s) not
+/// followed", w19) down to the floor of the reads' budget, and the round placing C held its first reads w19–w22 ("held
+/// for the duty budget … 3055 ms") — C added at w22, 4.5 min after its join, past the window. Here: a delegate at
+/// `SUBS_MAX` holding 60 copies unfollowed; each wake-up its rounds re-read 40 of them; from the wake-up after the
+/// first, a round placing a newcomer asks its two first reads. Counted: the wake-ups from that ask to both reads out,
+/// and the re-reads sent. NEGATIVE CONTROL (`door::REREAD_DECISION`, b23b6ee's pacing: a re-read paced to the floor).
+#[test]
+fn at_the_cap_a_reread_never_takes_a_placing_rounds_band() {
+    fn tagged(i: u32, t: u8) -> [u8; 32] {
+        let mut id = [0u8; 32];
+        id[..4].copy_from_slice(&i.to_le_bytes());
+        id[31] = t;
+        id
+    }
+    fn run(control: bool) -> (Option<u64>, usize) {
+        let mut h = Secrets::default();
+        identity::upkeep_set_clock(&mut h, 1_800_000_000);
+        crate::door::NO_READ_PACE.with(|f| f.set(true));
+        for i in 0..crate::door::SUBS_MAX as u32 {
+            let id = tagged(i, 0x5B);
+            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+            crate::door::got(&mut h, &id, Some(b"state"));
+            crate::door::take_answered(&mut h);
+            crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
+        }
+        // (60 decision inputs past the cap: read, not followed — held, unfollowed.)
+        let copies: Vec<[u8; 32]> = (0..60u32).map(|i| tagged(i, 0xC0)).collect();
+        for &id in &copies {
+            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+            assert!(out.iter().all(|x| matches!(x, Io::Get { subscribe: false, .. })), "past the cap: read, not followed");
+            crate::door::got(&mut h, &id, Some(b"state"));
+            crate::door::take_answered(&mut h);
+        }
+        crate::door::NO_READ_PACE.with(|f| f.set(false));
+        crate::door::metered(&mut h, Vec::new());
+        let bump = |h: &mut Secrets| {
+            let w = identity::upkeep_wakeups(h) + 1;
+            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+        };
+        bump(&mut h);
+        bump(&mut h);
+        crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
+        crate::door::REREAD_DECISION.with(|f| f.set(control));
+        let placing = [tagged(1, 0xD1), tagged(2, 0xD1)];
+        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(placing));
+        crate::door::ROUND_PLACES.with(|f| f.set(true));
+        let (mut placed, mut rereads) = (None, 0usize);
+        let mut out_placing = BTreeSet::new();
+        for k in 0..8u64 {
+            let mut ask = crate::door::woke(&mut h).io;
+            ask.extend(copies.iter().cycle().skip(k as usize * 40 % 60).take(40).map(|&id| Io::Get { id, subscribe: true }));
+            if k >= 1 {
+                ask.extend(placing.iter().filter(|id| !out_placing.contains(*id)).map(|&id| Io::Get { id, subscribe: true }));
+            }
+            let (out, _) = crate::door::issue(&mut h, ask);
+            crate::door::metered(&mut h, Vec::new());
+            for x in &out {
+                let Io::Get { id, subscribe } = x else { continue };
+                if copies.contains(id) {
+                    rereads += 1;
+                }
+                if placing.contains(id) {
+                    out_placing.insert(*id);
+                }
+                crate::door::got(&mut h, id, Some(b"state"));
+                crate::door::subscribed(&mut h, id, *subscribe);
+            }
+            crate::door::take_answered(&mut h);
+            if placed.is_none() && out_placing.len() == placing.len() {
+                placed = Some(k - 1);
+            }
+            // (Two wake-ups a turn: every copy got past `FRESH` — each re-read a real one.)
+            bump(&mut h);
+            bump(&mut h);
+        }
+        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().clear());
+        crate::door::ROUND_PLACES.with(|f| f.set(false));
+        crate::door::REREAD_DECISION.with(|f| f.set(false));
+        (placed, rereads)
+    }
+    let (placed, rereads) = run(false);
+    eprintln!("AT THE CAP: the placing round's reads out {placed:?} wake-up(s) after its ask; {rereads} re-read(s) sent");
+    let c = run(true);
+    eprintln!("NEGATIVE CONTROL (b23b6ee: re-reads paced to the floor): placing reads out {:?} wake-up(s) after; {} re-read(s) sent", c.0, c.1);
+    assert!(c.0.is_none_or(|k| k >= 1), "control: the re-reads hold the placing round's reads ({c:?})");
+    assert_eq!(placed, Some(0), "the placing round's reads go out in the run that asks them");
+    assert!(rereads > 0, "the unfollowed inputs are still read again");
+}
+
 /// THE NODE's INBOX IS ALWAYS FOLLOWED (live k68-erase in the b429206 chain, 12-21, fx — 240 subscriptions taken, 221 of
 /// them decision inputs): A's page closed, its held copies handed over, "83 kept unfollowed (no subscription to take)"
 /// (w176) — the inbox among them, its copy the page's last word. The wake-ups read the inbox from that stale copy
