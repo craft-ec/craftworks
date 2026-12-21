@@ -1865,7 +1865,12 @@ fn cost_gate_an_owner_shape_node_follows_its_decision_inputs_first() {
     assert!(subs <= crate::door::SUBS_MAX, "never past SUBS_MAX: {subs}");
     assert_eq!(by[0], subs, "with 40 spaces held, every slot reserved for decision inputs — no low one followed: {by:?}");
     assert_eq!(followed, n, "every space's writers bag, acts and key operations followed");
+    // (The control's order of arrival is the reads' own, first come — not what the duty budget's pacing lets through: on
+    // the ledger's refill re-measured 12-21 the budget let the decision inputs' reads through first, and first come
+    // followed them all, 160/160.)
+    crate::door::NO_READ_PACE.with(|f| f.set(true));
     let (n, followed, _, subs) = run(true);
+    crate::door::NO_READ_PACE.with(|f| f.set(false));
     assert_eq!(subs, crate::door::SUBS_MAX, "control: the cap reached");
     assert!(followed < n, "control: first come, first served leaves decision inputs unfollowed ({followed}/{n})");
 }
