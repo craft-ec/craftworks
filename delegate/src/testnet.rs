@@ -22,6 +22,10 @@ pub const DROPPED: &[u8] = b"SIM: dropped at the receiving peer (100 ms)";
 pub fn id(code: &[u8], params: &[u8]) -> [u8; 32] {
     crate::upkeep::id_of(&contract_keys::code_hash(code), params)
 }
+/// The contract id of tail `feed`'s step `seq`'s VERSIONED COPY (the one rule, `data::behind`).
+pub fn tail_copy_id(feed: &[u8; 32], seq: u64) -> Option<[u8; 32]> {
+    craftworks_data::behind(feed, None, seq).map(|a| id(SEALED, &a))
+}
 
 #[derive(Default, Clone)]
 pub struct Net {

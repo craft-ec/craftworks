@@ -2581,7 +2581,7 @@ fn g2c_a_step_copy_the_node_makes_is_carried_by_its_page() {
         let made: Vec<[u8; 32]> = w.net.st.keys().filter(|k| !had.contains(*k)).copied().collect();
         let copies: Vec<[u8; 32]> = made
             .iter()
-            .flat_map(|f| (1..=8u64).map(move |s| id(SEALED, &data::versioned_address(f, &data::tail_version(s)))))
+            .flat_map(|f| (1..=8u64).filter_map(move |s| crate::testnet::tail_copy_id(f, s)))
             .filter(|c| w.net.st.contains_key(c) && !had.contains(c))
             .collect();
         let carried = copies.iter().filter(|c| page.contains(*c)).count();
