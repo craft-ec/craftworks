@@ -53,7 +53,11 @@ pub const FLOOR_US: i64 = -BURST_US / 2;
 /// and fx = C, every wake-up's measured beside the ledger's charge + 11 ms a write past the one it counted): the
 /// residual fell from 3.48 to 1.20 ms/s (A) and 0.62 to −0.73 (C). Kept at 3 ms/s, the ledger stood ~1 s under freenet's
 /// bucket after 15 minutes and both nodes held a part 480–660 s at 4.6–5.2 s (live k90 on the commit-charging build,
-/// 12-20 23:41–23:56). 1.5 ms/s: over the highest.
+/// 12-20 23:41–23:56). 1.5 ms/s, over the highest. MEASURED THEN ON IT (`spend`, k90 ×3 back to back, 12-21
+/// 01:36–02:10, ~20 min a node): measured − ledger −0.65 ms/s (A, fz), −0.18 (C, fx) — the ledger charges more than
+/// freenet; it ended 2.8 s (A) and 3.6 s (C) under the shadow. Not lower: at 1 ms/s the duty gate's bucket (each run at
+/// its measured mean × 1.44, `a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve`) goes under the
+/// reserve (4.4 s).
 pub const UNASKED_US_PER_S: i64 = 1_500;
 /// THE RESERVE: background work stops where the balance would go under it — what the next JOIN and two wake-ups need,
 /// MEASURED (12-11, the same series): the heaviest minute of each run on each node (its joins and the kick: A 3.6 / 2.6 /
@@ -96,7 +100,7 @@ pub fn run_us(kind: &str) -> i64 {
 /// open, 12-20 21:20: its 22 got runs 76 writes 896 ms, its 51 put runs 115 writes 1290 ms) — the ledger charged 51 + 22
 /// flushes, 0.73 s, of 2.19 s: its whole calib under freenet's by 1.32 s in that one minute (model 2462 ms, measured
 /// 3780). The burst the ledger then let in at the floor is what freenet refused 4 wake-ups for (aa96, fz w72: 23 pieces
-/// at a ledger of 5.34 s). `WRITE_US`: the measured mean, rounded up (what is missed beside it: `UNASKED_US_PER_S`).
+/// at a ledger of 5.34 s). `WRITE_US`: the measured mean, rounded up.
 pub const WRITE_US: i64 = 11_000;
 /// What a commit of these writes (their sizes, bytes — the price does not depend on them, measured) costs the node.
 pub fn commit_price(sizes: &[usize]) -> i64 {
