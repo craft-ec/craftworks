@@ -90,6 +90,16 @@ fn set_wants<H: Host>(h: &mut H, w: &[Want]) {
 fn sealed_hash<H: Host>(h: &H) -> Option<[u8; 32]> {
     crate::rekey_round::Held::of(h).map(|x| x.codes().sealed_hash)
 }
+/// The copies this run puts, listed for this node's pages to carry (`door::page_carry`), each by its contract id.
+fn carry_copies<H: Host>(h: &mut H, copies: &[Io]) {
+    #[cfg(test)]
+    if NO_COPY_CARRY.with(|f| f.get()) {
+        return;
+    }
+    let Some(sealed) = sealed_hash(h) else { return };
+    let puts: Vec<([u8; 32], &Io)> = copies.iter().filter_map(|x| if let Io::Put { params, .. } = x { Some((crate::upkeep::id_of(&sealed, params), x)) } else { None }).collect();
+    crate::door::page_carry(h, &puts);
+}
 fn h8(id: &[u8; 32]) -> String {
     identity::hex(&id[..4])
 }
@@ -107,6 +117,8 @@ thread_local! {
     pub(crate) static NO_VERSIONED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (d72a7cb): an inbox item a held record names, its copy let go after its asks.
     pub(crate) static NAMED_LET_GO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (k68-erase on a63345e): a copy the node puts is never listed for its pages to carry.
+    pub(crate) static NO_COPY_CARRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 #[cfg(test)]
 fn env_off(k: &str) -> bool {
@@ -135,6 +147,11 @@ pub fn wrote<H: Host>(h: &mut H, o: &data::Open) {
         keep_own(h, &id, &o.params, &o.state());
     }
     if let Some((params, state)) = o.versioned().filter(|_| !env_off("SIM_V_NO_PUTS")) {
+        // (SAID: the step and its copy — which node made a copy, of what, is read from the trace: k68-erase on a63345e
+        // asked 4535811c and no line said who made it.)
+        if let Some(v) = sealed_hash(h).map(|s| crate::upkeep::id_of(&s, &params)) {
+            identity::upkeep_trace(h, &[format!("versioned: {} seq {} signed here — its copy {} put, listed for its pages to carry", h8(&id), o.seq(), h8(&v))]);
+        }
         let mut puts: Vec<(Vec<u8>, Vec<u8>)> = load(h.get_secret(PUTS));
         puts.push((params.to_vec(), state));
         h.set_secret(PUTS, &bincode::serialize(&puts).expect("a list encodes"));
@@ -462,7 +479,14 @@ pub fn asks<H: Host>(h: &mut H) -> Vec<Io> {
         h.set_secret(PUTS, &[]);
         #[cfg(test)]
         PUT_BYTES.with(|c| c.set((c.get().0 + puts.len(), c.get().1 + puts.iter().map(|(p, s)| p.len() + s.len()).sum::<usize>())));
-        io.extend(puts.into_iter().map(|(params, state)| Io::Put { code: Code::Sealed, params, state }));
+        let copies: Vec<Io> = puts.into_iter().map(|(params, state)| Io::Put { code: Code::Sealed, params, state }).collect();
+        // (A COPY IS A NEW CONTRACT this node alone holds — a delegate's PUT freenet 0.2.146 hosts nowhere
+        // (`door::page_carry`): listed for its pages to carry too, as every contract a node's write makes
+        // (`write::carried`). Live k68-erase on a63345e, 12-21: the feed 84d07c19's step 8 named by A's history, its copy
+        // 4535811c asked by B's node and C's and never found — fy w81 "in GOT 4535811c NOT FOUND", fz w43/w45
+        // "4535811c(not there)" — C's merge waited on it to the probe's end.)
+        carry_copies(h, &copies);
+        io.extend(copies);
         // (A step's VERSIONED COPY goes WITH its step, never paced: a reader that finds the step names it — G2c sim
         // heads-down I-v at 10 seeds with it paced, 12-10.)
     }

@@ -2539,3 +2539,59 @@ fn g2c4a_a_contract_the_node_makes_is_carried_by_its_page_at_once() {
     assert!(on_page, "the node's new feed is on its page's view once carried");
     assert!(!pending, "nothing left to carry once said done");
 }
+
+/// A STEP's VERSIONED COPY THE NODE MAKES IS CARRIED BY ITS PAGES TOO (live k68-erase on a63345e, 12-21: the feed
+/// 84d07c19's step 8 named by A's history, its copy 4535811c asked by B and C and never found — fy w81 "in GOT 4535811c
+/// NOT FOUND", fz w43/w45 "4535811c(not there)"). A copy is a NEW contract — a Sealed PUT out of `versioned::asks`, a
+/// delegate's PUT freenet 0.2.146 hosts nowhere (`door::page_carry`) — and `write::carried` listed the step's own PUT,
+/// never its copy: a reader on another node behind the step stalls on a copy not there. The owner's node writes a
+/// public space's `pub-acts` (a NEW feed: its seq-1 step and that step's copy). Then: every copy of a step the node
+/// signed is on the page's view once the page carried what the identity handed it. CONTROL
+/// (`versioned::NO_COPY_CARRY`): the copy is in the node's store and never on the page's view — the k68 shape.
+#[test]
+fn g2c_a_step_copy_the_node_makes_is_carried_by_its_page() {
+    let b = person(0x73);
+    let public = json!({ "act": "policy", "path": "", "action": "join", "who": "anyone", "at": 5 });
+    let go = |off: bool| {
+        let mut w = bee_world(&[public.clone()], &b);
+        let had: std::collections::BTreeSet<[u8; 32]> = w.net.st.keys().copied().collect();
+        if off {
+            with_flag(&crate::versioned::NO_COPY_CARRY, || w.run());
+        } else {
+            w.run();
+        }
+        // (The run's pump, as `door::pump_inner`: the copies of the steps signed go out — `versioned::asks`.)
+        let io = if off { with_flag(&crate::versioned::NO_COPY_CARRY, || crate::versioned::asks(&mut w.h)) } else { crate::versioned::asks(&mut w.h) };
+        for x in io.iter().filter(|x| matches!(x, Io::Put { .. })) {
+            w.net.answer(x);
+        }
+        let mut page = had.clone();
+        let mut done: Vec<[u8; 32]> = Vec::new();
+        for _ in 0..64 {
+            let identity::Answer::Carry { puts } = identity::serve(&mut w.h, Request::Carried { done: std::mem::take(&mut done) }, [9; 32]) else { panic!("carry answered") };
+            if puts.is_empty() {
+                break;
+            }
+            for c in puts {
+                page.insert(c.id);
+                done.push(c.id);
+            }
+        }
+        // (Every tail the node made here, and the copy of each of its steps up to 8 the node's store holds.)
+        let made: Vec<[u8; 32]> = w.net.st.keys().filter(|k| !had.contains(*k)).copied().collect();
+        let copies: Vec<[u8; 32]> = made
+            .iter()
+            .flat_map(|f| (1..=8u64).map(move |s| id(SEALED, &data::versioned_address(f, &data::tail_version(s)))))
+            .filter(|c| w.net.st.contains_key(c) && !had.contains(c))
+            .collect();
+        let carried = copies.iter().filter(|c| page.contains(*c)).count();
+        (copies.len(), carried)
+    };
+    let (made, carried) = go(false);
+    eprintln!("NODE-SIGNED STEPS' COPIES: {made} in the node's store, {carried} on its page's view after it carried");
+    let control = go(true);
+    eprintln!("NEGATIVE CONTROL (NO_COPY_CARRY): {} copies in the node's store, {} on the page's view", control.0, control.1);
+    assert!(control.0 > 0 && control.1 == 0, "control: the node's copies never on the page's view ({control:?})");
+    assert!(made > 0, "the node signed steps with copies");
+    assert_eq!(carried, made, "every copy of a step the node signed is carried by its page");
+}

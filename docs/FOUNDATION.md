@@ -805,7 +805,13 @@ correlated request/response (an answer moves only the step that asked for it).
   30 s job (live k93 on bccc310, fw: MID's node made the space's `tables` catalog in a `Decide`, MID's page logged out
   1.2 s later, and NEW's page on the same node read it NOT THERE — fw "GET client: retry loop exhausted — returning
   NotFound" in 41 ms; the row MID wrote never read on NEW). Gate `g2c4a_a_contract_the_node_makes_is_carried_by_its_
-  page_at_once` (control `NO_WRITE_CARRY`).
+  page_at_once` (control `NO_WRITE_CARRY`). A STEP's VERSIONED COPY the node puts (`versioned::asks` — a Sealed PUT, a
+  new contract) is listed the same way (`versioned::carry_copies`): `write::carried` listed the step's own PUT, never
+  its copy, and a reader on another node behind the step stalled on a copy not there (live k68-erase on a63345e,
+  12-21: feed 84d07c19's step 8 named by A's history, its copy 4535811c — fy w81 "in GOT 4535811c NOT FOUND", fz
+  "4535811c(not there)" to the probe's end; C's merge "keys-short … 1 act(s) named, not held"). Each copy the node
+  makes is said in its trace ("versioned: X seq N signed here — its copy V put, listed for its pages to carry"). Gate
+  `g2c_a_step_copy_the_node_makes_is_carried_by_its_page` (control `NO_COPY_CARRY`: 1 copy stored, 0 carried).
   THE COST GATE (`delegate/src/cost_gate_tests.rs`, in `cargo test`): the whole delegate — `node::*`, the functions
   freenet's messages call — on a node of 10 and of 20 accounts (3 BeeKEM spaces each), lived in: idle wake-ups write
   NOTHING and run no round; one change of each kind (an input, a history ask, an inbox item, a key change and its
