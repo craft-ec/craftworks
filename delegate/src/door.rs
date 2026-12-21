@@ -1061,9 +1061,11 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let paced = !page && !crate::duty::free() && read_paced();
     let mut bal = if paced { (crate::duty::balance(h) - owed(h)).min(reads_shadow(h)) } else { 0 };
     let (mut held_duty, mut sent_us, mut rereads) = (0usize, 0i64, 0usize);
+    #[cfg(feature = "spend")]
+    let mut reread_ids: Vec<String> = Vec::new();
     // (WHICH reads were held — k68-erase in the b429206 chain: "3 read(s) held" named none, and whether the inbox was
     // among them could not be read from the trace.)
-    let mut held_ids: Vec<[u8; 32]> = Vec::new();
+    let mut held_ids: Vec<([u8; 32], bool)> = Vec::new();
     for x in io {
         // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'. WRITTEN
         // HERE, the door's copy of that contract is the old one: read again on the next ask — as the page's door, R6.)
@@ -1182,7 +1184,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             }
             held_duty += usize::from(over_duty);
             if over_duty {
-                held_ids.push(id);
+                held_ids.push((id, low_read && low_band()));
             }
             continue;
         }
@@ -1206,6 +1208,8 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         // counted, said once a run.)
         if e.is_some_and(|e| e.s == S::Held && e.mutable && !e.subscribed) {
             rereads += 1;
+            #[cfg(feature = "spend")]
+            reread_ids.push(format!("{}{}", identity::hex(&id[..4]), if e.is_some_and(|e| e.worth > 0) { "/low" } else { "" }));
         }
         #[cfg(feature = "spend")]
         census_asked(&id);
@@ -1222,12 +1226,21 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     }
     if rereads > 0 && is_loud() {
         identity::upkeep_trace(h, &[format!("door: {rereads} re-read(s) of copies held unfollowed (subscriptions {})", list::<H, [u8; 32]>(h, SUBS).len())]);
+        // (Spend builds: WHICH — per copy, so the at-cap cost scales.)
+        #[cfg(feature = "spend")]
+        for chunk in reread_ids.chunks(24) {
+            identity::upkeep_trace(h, &[format!("door: re-read: {}", chunk.join(" "))]);
+        }
     }
     #[cfg(feature = "spend")]
     census_flush(h);
     if held_duty > 0 && is_loud() {
-        let named: Vec<String> = held_ids.iter().take(8).map(|x| identity::hex(&x[..4])).collect();
-        identity::upkeep_trace(h, &[format!("door: {held_duty} read(s) held for the duty budget to a later wake-up (balance {} ms after these, floor {} ms) [{}{}]", bal / 1000, crate::duty::FLOOR_KEEP_US / 1000, named.join(" "), if held_ids.len() > 8 { " …" } else { "" })]);
+        // (EVERY DECISION read held named, the LOW ones — held at the reserve, by design — up to 8, marked `/low`: whether
+        // a decision read waits more than a wake-up is read from the trace, not inferred from the balance.)
+        let low = held_ids.iter().filter(|(_, l)| *l).count();
+        let mut named: Vec<String> = held_ids.iter().filter(|(_, l)| !*l).map(|(x, _)| identity::hex(&x[..4])).collect();
+        named.extend(held_ids.iter().filter(|(_, l)| *l).take(8).map(|(x, _)| format!("{}/low", identity::hex(&x[..4]))));
+        identity::upkeep_trace(h, &[format!("door: {held_duty} read(s) held for the duty budget to a later wake-up (balance {} ms after these, floor {} ms) [{}{}]", bal / 1000, crate::duty::FLOOR_KEEP_US / 1000, named.join(" "), if low > 8 { " …" } else { "" })]);
     }
     put_list(h, WANTED, &wanted);
     put_list(h, ASKED, &asked);
@@ -1509,8 +1522,17 @@ pub fn subscribed<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
 /// the door keeps the list of the ones it took (`door/subs`) and takes a new one only while it holds fewer than
 /// `SUBS_MAX` — past it, a contract that can change is READ, not followed (re-read on each ask, as a dormant member's).
 /// A refused subscription gives its place back (`subscribed`).
+#[cfg(not(feature = "spend-cap"))]
 pub const SUBS_LIMIT: usize = 256;
+#[cfg(not(feature = "spend-cap"))]
 pub const SUBS_MAX: usize = 240;
+// (MEASURING ONLY — the `spend-cap` build reaches the cap with the release probes' few accounts: 12-21, spend +
+// census on fx/fy, fx held 4 subscriptions after 5 probes and fz 13, a cap of 40 never reached. The at-cap regime,
+// its re-reads and their charge, measured per copy; never published live.)
+#[cfg(feature = "spend-cap")]
+pub const SUBS_LIMIT: usize = 24;
+#[cfg(feature = "spend-cap")]
+pub const SUBS_MAX: usize = 8;
 const SUBS: &[u8] = b"door/subs";
 /// WHAT A SUBSCRIPTION IS WORTH — the order `SUBS_MAX`'s slots go in (12-09, live k90 r1 on 5d54195: fx at the cap, C's
 /// node's re-read of A's key operations "not followed" while its slots held whatever came first). Since none is ever

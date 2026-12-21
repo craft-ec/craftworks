@@ -18,6 +18,9 @@ trace = []
 # THE SPEND ACCOUNT (`spend`): each run's time and secret-store traffic, said at each wake-up — for measuring only (it
 # writes the store itself, twice a run: never in a release build).
 spend = []
+# THE CAP LOWERED (`spend-cap`, with `spend`): SUBS_MAX 8 — the at-cap regime reached by the release probes' few
+# accounts, for measuring its re-reads per copy. Never in a release build.
+spend-cap = ["spend"]
 
 [dependencies]
 # Members and keys on BeeKEM (docs/proposals/members-and-keys-beekem.md): the one door to it.
