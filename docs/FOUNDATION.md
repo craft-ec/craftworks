@@ -1586,7 +1586,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    `a_page_close_hand_over_does_not_hold_a_placing_rounds_reads`, control `HANDOVER_ANY`. The close's LOW word is that
    run's only: a read held for the budget is paced at the next wake-up by what it is worth — a decision input as a
    decision — live k68-erase on c265340, which kept it, held A's own inbox under the reserve four wake-ups with C's
-   history ask in it; test `a_handed_over_decision_input_is_read_as_a_decision_after_its_first_run`). Then it is read from the page again — and what the
+   history ask in it; test `a_handed_over_decision_input_is_read_as_a_decision_after_its_first_run`. THE NODE's INBOX is
+   never kept unfollowed: it takes a subscription above `SUBS_MAX`, within freenet's 256 (`door::inbox_slot`), and the
+   wake-up asks it again while not followed — live k68-erase in the b429206 chain, fx at 240 subscriptions: the inbox
+   among the close's "83 kept unfollowed", read from the page's last word, C's history asks opened 3 min late, after
+   the probe's window; test `the_nodes_inbox_is_followed_whatever_the_subscriptions_held`, control `NO_INBOX_SLOT`). Then it is read from the page again — and what the
    page signed or let go BEGINS THE ROUNDS THAT READ IT, as a notification of a change would (`node::page_asked`: sim
    own-long-run seed 885 at 1000 seeds — the page's last key change cleared the mark, its generation deeper, and with the
    page closed nothing began the account's round again: no mark at rest). And A PICTURE

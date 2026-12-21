@@ -360,7 +360,7 @@ fn subscribe_later<H: Host>(h: &mut H) -> Vec<Io> {
     let (mut io, mut kept) = (Vec::new(), 0usize);
     for id in l {
         let Some(e) = entry(h, &id).filter(|e| e.s == S::Held && e.follows && !e.subscribed) else { continue };
-        if handover_any() || sub_free(&subs, &id, e.worth, reserve) {
+        if handover_any() || sub_free(&subs, &id, e.worth, reserve) || inbox_slot(h, &mut subs.clone(), &id) {
             io.push(Io::Get { id, subscribe: true });
         } else {
             if !e.mutable {
@@ -399,6 +399,10 @@ pub fn not_there_yet<H: Host>(h: &H, id: &[u8; 32]) -> bool {
 }
 
 /// The held state of `id`, if the door holds it.
+/// Whether the door FOLLOWS `id` — holds its subscription (its changes notified).
+pub fn followed<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    entry(h, id).is_some_and(|e| e.subscribed)
+}
 pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
     entry(h, id).filter(|e| e.s == S::Held).and_then(|_| h.get_secret(&key(H, id)))
 }
@@ -1018,6 +1022,9 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let paced = !page && !crate::duty::free() && read_paced();
     let mut bal = if paced { (crate::duty::balance(h) - owed(h)).min(reads_shadow(h)) } else { 0 };
     let (mut held_duty, mut sent_us) = (0usize, 0i64);
+    // (WHICH reads were held — k68-erase in the b429206 chain: "3 read(s) held" named none, and whether the inbox was
+    // among them could not be read from the trace.)
+    let mut held_ids: Vec<[u8; 32]> = Vec::new();
     for x in io {
         // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'. WRITTEN
         // HERE, the door's copy of that contract is the old one: read again on the next ask — as the page's door, R6.)
@@ -1133,6 +1140,9 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
                 }));
             }
             held_duty += usize::from(over_duty);
+            if over_duty {
+                held_ids.push(id);
+            }
             continue;
         }
         used += cost;
@@ -1142,7 +1152,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         }
         // (THE DELEGATE's SUBSCRIPTIONS kept within `SUBS_MAX`: past it, read — not followed — and read again when
         // asked, never held as content-addressed.)
-        let sub_now = subscribe && !e.is_some_and(|e| e.subscribed) && sub_room(&mut subs, &id, worth, &mut || *reserve.get_or_insert_with(|| reserved(h)));
+        let sub_now = subscribe && !e.is_some_and(|e| e.subscribed) && (inbox_slot(h, &mut subs, &id) || sub_room(&mut subs, &id, worth, &mut || *reserve.get_or_insert_with(|| reserved(h))));
         let over = subscribe && !e.is_some_and(|e| e.subscribed) && !sub_now;
         if over {
             subs_full.push(id);
@@ -1163,7 +1173,8 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         reads_shadow_charge(h, sent_us);
     }
     if held_duty > 0 && is_loud() {
-        identity::upkeep_trace(h, &[format!("door: {held_duty} read(s) held for the duty budget to a later wake-up (balance {} ms after these, floor {} ms)", bal / 1000, crate::duty::FLOOR_KEEP_US / 1000)]);
+        let named: Vec<String> = held_ids.iter().take(8).map(|x| identity::hex(&x[..4])).collect();
+        identity::upkeep_trace(h, &[format!("door: {held_duty} read(s) held for the duty budget to a later wake-up (balance {} ms after these, floor {} ms) [{}{}]", bal / 1000, crate::duty::FLOOR_KEEP_US / 1000, named.join(" "), if held_ids.len() > 8 { " …" } else { "" })]);
     }
     put_list(h, WANTED, &wanted);
     put_list(h, ASKED, &asked);
@@ -1488,6 +1499,24 @@ pub fn worth(ids: impl IntoIterator<Item = [u8; 32]>, w: Worth) {
         WORTH.with(|m| m.borrow_mut().extend(ids));
     }
 }
+/// THE NODE's INBOX TAKES A SUBSCRIPTION WHATEVER THE OTHERS HOLD — above `SUBS_MAX`, within freenet's `SUBS_LIMIT`: it
+/// is where other nodes ASK this one (a history ask a newcomer waits on), read once a wake-up from the copy its
+/// notifications keep (`node::wakeup`) — unfollowed, that copy is the page's last word and an ask in it is never seen
+/// (live k68-erase in the b429206 chain, 12-21, fx at 240 subscriptions: "83 kept unfollowed" at A's page's close, the
+/// inbox among them; C's asks put 13:12:36 on, opened only 13:15:31, answered after the probe's window).
+fn inbox_slot<H: Host>(h: &H, subs: &mut Vec<[u8; 32]>, id: &[u8; 32]) -> bool {
+    #[cfg(test)]
+    if NO_INBOX_SLOT.with(|f| f.get()) {
+        return false;
+    }
+    if identity::upkeep_inbox(h) != Some(*id) || subs.len() >= SUBS_LIMIT {
+        return false;
+    }
+    if !subs.contains(id) {
+        subs.push(*id);
+    }
+    true
+}
 fn sub_room(subs: &mut Vec<[u8; 32]>, id: &[u8; 32], worth: u8, reserve: &mut dyn FnMut() -> usize) -> bool {
     if subs.contains(id) {
         return true;
@@ -1620,6 +1649,8 @@ thread_local! {
     pub(crate) static NO_PAGE_CARRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (1c0a35c): a burn waits on EVERY write listed for carrying, its own or not.
     pub(crate) static BURN_WAITS_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (b429206's door): the node's inbox takes a subscription only as any other read does.
+    pub(crate) static NO_INBOX_SLOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// The page-carried kind of a PUT's code (`identity::CARRY_*`): every code the node PUTs is one the page's packages hold
 /// (`tail-wasm`, `bag-wasm`, `sealed-wasm`, `piece-wasm`, `block-wasm` — the files the delegate builds in).

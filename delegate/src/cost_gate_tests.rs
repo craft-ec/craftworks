@@ -1687,6 +1687,84 @@ fn a_page_close_hand_over_does_not_hold_a_placing_rounds_reads() {
     assert_eq!(placed, Some(0), "the placing round's reads go out in the run that asks them");
 }
 
+/// THE NODE's INBOX IS ALWAYS FOLLOWED (live k68-erase in the b429206 chain, 12-21, fx — 240 subscriptions taken, 221 of
+/// them decision inputs): A's page closed, its held copies handed over, "83 kept unfollowed (no subscription to take)"
+/// (w176) — the inbox among them, its copy the page's last word. The wake-ups read the inbox from that stale copy
+/// (`node::wakeup` asks it only when not held): C's history asks, put 13:12:36, 13:13:36, 13:14:36, were opened only at
+/// w178 (13:15:31), answered w179 (13:16:31) — after the probe's window (13:16:12): C never placed. Here: a delegate at
+/// `SUBS_MAX`, a page that handed over 40 copies with the node's inbox among them, then gone; the wake-ups after.
+/// Counted: whether the inbox holds a subscription (its changes notified) after the hand-over. NEGATIVE CONTROL
+/// (`door::NO_INBOX_SLOT`, b429206's door): never — its changes reach the node only when some round reads it again.
+#[test]
+fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
+    fn tagged(i: u32, t: u8) -> [u8; 32] {
+        let mut id = [0u8; 32];
+        id[..4].copy_from_slice(&i.to_le_bytes());
+        id[31] = t;
+        id
+    }
+    fn run(no_slot: bool) -> (bool, usize) {
+        crate::door::NO_INBOX_SLOT.with(|f| f.set(no_slot));
+        let mut h = Secrets::default();
+        identity::upkeep_set_clock(&mut h, 1_800_000_000);
+        crate::door::NO_READ_PACE.with(|f| f.set(true));
+        for i in 0..crate::door::SUBS_MAX as u32 {
+            let id = tagged(i, 0x5B);
+            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+            crate::door::got(&mut h, &id, Some(b"state"));
+            crate::door::take_answered(&mut h);
+            crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
+        }
+        crate::door::NO_READ_PACE.with(|f| f.set(false));
+        crate::door::metered(&mut h, Vec::new());
+        let copies: Vec<[u8; 32]> = (0..40u32).map(|i| tagged(i, 0xC0)).collect();
+        let inbox = copies[17];
+        h.set_secret(identity::UPKEEP_INBOX, &inbox);
+        crate::door::page_here(&mut h);
+        let (out, _) = crate::door::issue(&mut h, copies.iter().map(|&id| Io::Get { id, subscribe: true }).collect());
+        assert!(out.is_empty(), "a page open: nothing sent");
+        for (id, st) in crate::door::page_said(&mut h, copies.iter().map(|&id| (id, Some(b"state".to_vec()))).collect()) {
+            crate::door::got(&mut h, &id, st.as_deref());
+        }
+        crate::door::take_answered(&mut h);
+        crate::door::metered(&mut h, Vec::new());
+        let bump = |h: &mut Secrets| {
+            let w = identity::upkeep_wakeups(h) + 1;
+            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+        };
+        for _ in 0..crate::door::PAGE_AWAY {
+            bump(&mut h);
+        }
+        let mut sent = 0;
+        for _ in 0..4 {
+            crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
+            // (As `node::wakeup`: the inbox asked where the door does not follow it.)
+            let mut ask = crate::door::woke(&mut h).io;
+            if !crate::door::followed(&h, &inbox) {
+                ask.push(Io::Get { id: inbox, subscribe: true });
+            }
+            let (out, _) = crate::door::issue(&mut h, ask);
+            crate::door::metered(&mut h, Vec::new());
+            for x in &out {
+                let Io::Get { id, subscribe } = x else { continue };
+                sent += usize::from(*id == inbox);
+                crate::door::got(&mut h, id, Some(b"state"));
+                crate::door::subscribed(&mut h, id, *subscribe);
+            }
+            crate::door::take_answered(&mut h);
+            bump(&mut h);
+        }
+        crate::door::NO_INBOX_SLOT.with(|f| f.set(false));
+        (crate::door::followed(&h, &inbox), crate::door::subscriptions(&h))
+    }
+    let (followed, subs) = run(false);
+    let control = run(true);
+    eprintln!("THE NODE's INBOX after a hand-over at the cap: followed {followed} ({subs} subscriptions); NEGATIVE CONTROL (NO_INBOX_SLOT): followed {} ({} subscriptions)", control.0, control.1);
+    assert!(!control.0, "control: at the cap the inbox is never followed ({control:?})");
+    assert!(followed, "the node's inbox holds a subscription whatever the others take");
+    assert!(subs <= crate::door::SUBS_LIMIT, "within freenet's limit ({subs})");
+}
+
 /// A DECISION INPUT HANDED OVER AT A PAGE's CLOSE IS READ AS A DECISION ONCE ITS FIRST RUN IS PAST. Live k68-erase on
 /// c265340 (12-21, fx, r5): A's page closed; its held copies' subscriptions went LOW at the first wake-up with no page
 /// (`subscribe_later`), A's own inbox among them — held under the reserve — and kept LOW in WANTED, so the account

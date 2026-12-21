@@ -68,7 +68,9 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     // (The inbox through the door: got and followed ONCE — its changes come as notifications (`notified`, its copy kept
     // there), never asked of the network again every wake-up: R7, the cost gate.)
     let inbox = identity::upkeep_woke(c);
-    let mut all: Vec<Io> = inbox.filter(|id| crate::door::held(c, id).is_none()).map(|id| Io::Get { id, subscribe: true }).into_iter().collect();
+    // (…and asked again while NOT FOLLOWED — a copy the page's word left unsubscribed is stale the moment an ask lands in
+    // it: live k68-erase in the b429206 chain, 12-21, fx — `door::inbox_slot`.)
+    let mut all: Vec<Io> = inbox.filter(|id| crate::door::held(c, id).is_none() || !crate::door::followed(c, id)).map(|id| Io::Get { id, subscribe: true }).into_iter().collect();
     // (The answers kept since the last taking — an ask still out never holds them past a wake-up.)
     for r in crate::door::take_answered(c) {
         if let Reply::Got { id, state } = r {
