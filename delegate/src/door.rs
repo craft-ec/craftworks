@@ -1060,7 +1060,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     // the asks still out will be charged, stays at the floor the next wake-ups need; the rest WANTED, a later wake-up.)
     let paced = !page && !crate::duty::free() && read_paced();
     let mut bal = if paced { (crate::duty::balance(h) - owed(h)).min(reads_shadow(h)) } else { 0 };
-    let (mut held_duty, mut sent_us) = (0usize, 0i64);
+    let (mut held_duty, mut sent_us, mut rereads) = (0usize, 0i64, 0usize);
     // (WHICH reads were held — k68-erase in the b429206 chain: "3 read(s) held" named none, and whether the inbox was
     // among them could not be read from the trace.)
     let mut held_ids: Vec<[u8; 32]> = Vec::new();
@@ -1097,6 +1097,8 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         match e.map(|e| e.s) {
             // HELD: answered here while it is current — a contract that can change only once its subscription is taken.
             Some(S::Held) if e.is_some_and(|e| e.subscribed) || !subscribe && !e.is_some_and(|e| e.mutable) || held_for_good() && !subscribe => {
+                #[cfg(feature = "spend")]
+                census_asked(&id);
                 here.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
                 continue;
             }
@@ -1200,6 +1202,13 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         if !asked.contains(&id) {
             asked.push(id);
         }
+        // (A RE-READ of a contract that can change, held UNFOLLOWED — past the subscriptions, freshness is by reading:
+        // counted, said once a run.)
+        if e.is_some_and(|e| e.s == S::Held && e.mutable && !e.subscribed) {
+            rereads += 1;
+        }
+        #[cfg(feature = "spend")]
+        census_asked(&id);
         out.push(Io::Get { id, subscribe: sub_now });
     }
     put_list(h, SUBS, &subs);
@@ -1211,6 +1220,11 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     if sent_us > 0 {
         reads_shadow_charge(h, sent_us);
     }
+    if rereads > 0 && is_loud() {
+        identity::upkeep_trace(h, &[format!("door: {rereads} re-read(s) of copies held unfollowed (subscriptions {})", list::<H, [u8; 32]>(h, SUBS).len())]);
+    }
+    #[cfg(feature = "spend")]
+    census_flush(h);
     if held_duty > 0 && is_loud() {
         let named: Vec<String> = held_ids.iter().take(8).map(|x| identity::hex(&x[..4])).collect();
         identity::upkeep_trace(h, &[format!("door: {held_duty} read(s) held for the duty budget to a later wake-up (balance {} ms after these, floor {} ms) [{}{}]", bal / 1000, crate::duty::FLOOR_KEEP_US / 1000, named.join(" "), if held_ids.len() > 8 { " …" } else { "" })]);
@@ -2166,5 +2180,74 @@ mod tests {
         let put = Io::Update { id: [5; 32], delta: vec![1] };
         assert_eq!(issue(&mut h, vec![put.clone()]).0, vec![put]);
         assert!(!got(&mut h, &[6; 32], Some(b"x")));
+    }
+}
+
+// ---- THE SUBSCRIPTIONS' CENSUS (spend builds only — measurement, never shipped): the wake-up each subscribed contract
+// was last asked by a round; said at each wake-up by age. Freenet 0.2.146 releases no subscription (#5600): one no round
+// asks any more is a slot spent for good — counted here.
+#[cfg(feature = "spend")]
+thread_local! {
+    static CENSUS: std::cell::RefCell<std::collections::BTreeSet<[u8; 32]>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+#[cfg(feature = "spend")]
+const CENSUS_KEY: &[u8] = b"door/census";
+#[cfg(feature = "spend")]
+fn census_asked(id: &[u8; 32]) {
+    CENSUS.with(|c| c.borrow_mut().insert(*id));
+}
+#[cfg(feature = "spend")]
+fn census_flush<H: Host>(h: &mut H) {
+    let ids: Vec<[u8; 32]> = CENSUS.with(|c| std::mem::take(&mut *c.borrow_mut()).into_iter().collect());
+    if ids.is_empty() {
+        return;
+    }
+    let w = identity::upkeep_wakeups(h);
+    let mut l: Vec<([u8; 32], u64)> = list(h, CENSUS_KEY);
+    let mut changed = false;
+    for id in ids {
+        match l.iter_mut().find(|(x, _)| *x == id) {
+            Some((_, at)) if *at == w => {}
+            Some((_, at)) => {
+                *at = w;
+                changed = true;
+            }
+            None => {
+                l.push((id, w));
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        put_list(h, CENSUS_KEY, &l);
+    }
+}
+/// The census said (spend builds, at each wake-up): the subscriptions by the age of their last ask.
+#[cfg(feature = "spend")]
+pub fn census_report<H: Host>(h: &mut H) {
+    let subs: Vec<[u8; 32]> = list(h, SUBS);
+    if subs.is_empty() {
+        return;
+    }
+    let w = identity::upkeep_wakeups(h);
+    let l: Vec<([u8; 32], u64)> = list(h, CENSUS_KEY);
+    let mut by = [0usize; 4];
+    let mut stale = Vec::new();
+    for id in &subs {
+        let age = l.iter().find(|(x, _)| x == id).map(|(_, at)| w.saturating_sub(*at));
+        let b = match age {
+            Some(a) if a <= 5 => 0,
+            Some(a) if a <= 30 => 1,
+            Some(_) => 2,
+            None => 3,
+        };
+        by[b] += 1;
+        if b >= 2 {
+            stale.push(format!("{}{}", identity::hex(&id[..4]), if entry(h, id).is_some_and(|e| e.worth > 0) { "/low" } else { "" }));
+        }
+    }
+    identity::upkeep_trace(h, &[format!("census: {} subscriptions — last asked ≤5 wake-ups ago {}, 6–30 {}, >30 {}, never since the census began {}", subs.len(), by[0], by[1], by[2], by[3])]);
+    for chunk in stale.chunks(24) {
+        identity::upkeep_trace(h, &[format!("census: not asked in 30 wake-ups: {}", chunk.join(" "))]);
     }
 }

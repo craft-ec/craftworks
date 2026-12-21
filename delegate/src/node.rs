@@ -65,6 +65,8 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     // (What every kind of run spent since the last wake-up: the duty budget's account, `spend`.)
     #[cfg(feature = "spend")]
     crate::spend::report(c);
+    #[cfg(feature = "spend")]
+    crate::door::census_report(c);
     // (The inbox through the door: got and followed ONCE — its changes come as notifications (`notified`, its copy kept
     // there), never asked of the network again every wake-up: R7, the cost gate.)
     let inbox = identity::upkeep_woke(c);
