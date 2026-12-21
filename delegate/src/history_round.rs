@@ -622,7 +622,11 @@ pub fn card_step<H: Host>(h: &mut H, m: &[u8; 32]) -> Option<Io> {
     o.public = true;
     // (Its state as held here — a card with a tree (`deep` cards) included: a step adds rows to its pending ones, no
     // block read.)
-    let st = crate::door::held(h, &o.id_bytes())?;
+    // (…CURRENT — `door::held`: a copy held unfollowed and not got lately is read again first, the names written at the
+    // wake-up after its answer; a step on a stale card would be refused.)
+    let Some(st) = crate::door::held(h, &o.id_bytes()) else {
+        return crate::door::held_copy(h, &o.id_bytes()).then(|| Io::Get { id: o.id_bytes(), subscribe: true });
+    };
     if !o.absorb(&st) || craftworks_data::flush_due(o.pending_rows(), owed.len()) {
         return None;
     }

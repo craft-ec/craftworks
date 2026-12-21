@@ -358,6 +358,7 @@ fn subscribe_later<H: Host>(h: &mut H) -> Vec<Io> {
     let subs: Vec<[u8; 32]> = list(h, SUBS);
     let reserve = reserved(h);
     let (mut io, mut kept) = (Vec::new(), 0usize);
+    let mut kept_ids: Vec<String> = Vec::new();
     for id in l {
         let Some(e) = entry(h, &id).filter(|e| e.s == S::Held && e.follows && !e.subscribed) else { continue };
         if handover_any() || sub_free(&subs, &id, e.worth, reserve) || inbox_slot(h, &mut subs.clone(), &id) {
@@ -367,10 +368,15 @@ fn subscribe_later<H: Host>(h: &mut H) -> Vec<Io> {
                 put_entry(h, &id, Some(Entry { mutable: true, ..e }));
             }
             kept += 1;
+            kept_ids.push(format!("{}{}", identity::hex(&id[..4]), if e.worth > 0 { "/low" } else { "" }));
         }
     }
     if kept > 0 && is_loud() {
         identity::upkeep_trace(h, &[format!("door: hand-over — {} copy(ies) held from the page subscribed now, {kept} kept unfollowed (no subscription to take: {} held, freenet's limit kept at {SUBS_MAX}) — read when their rounds ask", io.len(), subs.len())]);
+        // (WHICH — k68-erase in the b429206 chain: "83 kept unfollowed" named none; decision inputs bare, LOW ones `/low`.)
+        for chunk in kept_ids.chunks(24) {
+            identity::upkeep_trace(h, &[format!("door: hand-over kept unfollowed: {}", chunk.join(" "))]);
+        }
     }
     // (A copy held already, its subscription taken now: LOW in the run's limit — `metered`.)
     low(io.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
@@ -398,13 +404,46 @@ pub fn not_there_yet<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { at } if w < at + again_after(e.misses)))
 }
 
-/// The held state of `id`, if the door holds it.
 /// Whether the door FOLLOWS `id` — holds its subscription (its changes notified).
 pub fn followed<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     entry(h, id).is_some_and(|e| e.subscribed)
 }
+/// THE CURRENT state of `id` the door holds — what a decision may read. A copy is current while followed (subscribed),
+/// content-addressed or never said to change, held from a page's word with a page open, or — a contract that can
+/// change held UNFOLLOWED (past freenet's subscriptions: `SUBS_MAX`, and freenet 0.2.146 releases none — a delegate's
+/// `UnsubscribeContractRequest` "is not implemented by this node yet (#5600)", failing its run) — got this wake-up or
+/// the one before (`FRESH`). Otherwise none: its reader asks it again (`held_copy` says one is there). Live k68-erase in
+/// the b429206 chain, 12-21, fx at 240 subscriptions: the inbox among 83 copies kept unfollowed at A's page's close, the
+/// wake-ups read it from the page's last word and C's history asks went unseen 3 min.
 pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
-    entry(h, id).filter(|e| e.s == S::Held).and_then(|_| h.get_secret(&key(H, id)))
+    let e = entry(h, id).filter(|e| e.s == S::Held)?;
+    #[cfg(test)]
+    let any = NO_FRESH_RULE.with(|f| f.get());
+    #[cfg(not(test))]
+    let any = false;
+    let current = any || e.subscribed || !e.mutable || page_open(h) || fresh_at(h, id).is_some_and(|w| w + 1 >= identity::upkeep_wakeups(h));
+    current.then(|| h.get_secret(&key(H, id))).flatten()
+}
+/// Whether the door holds a copy of `id` at all, current or not (its reader then asks it again — `held`).
+pub fn held_copy<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    entry(h, id).is_some_and(|e| e.s == S::Held)
+}
+/// The copies of contracts that can change held unfollowed, and the wake-up each was last got (`held`).
+const FRESH: &[u8] = b"door/fresh";
+const FRESH_MAX: usize = 512;
+fn fresh_at<H: Host>(h: &H, id: &[u8; 32]) -> Option<u64> {
+    list::<H, ([u8; 32], u64)>(h, FRESH).into_iter().find(|(x, _)| x == id).map(|(_, w)| w)
+}
+fn mark_fresh<H: Host>(h: &mut H, id: &[u8; 32], w: u64) {
+    let mut l: Vec<([u8; 32], u64)> = list(h, FRESH);
+    if l.iter().any(|(x, at)| x == id && *at == w) {
+        return;
+    }
+    l.retain(|(x, _)| x != id);
+    l.push((*id, w));
+    let over = l.len().saturating_sub(FRESH_MAX);
+    l.drain(..over);
+    put_list(h, FRESH, &l);
 }
 
 /// THE ROUNDS DRIVEN THROUGH THE DOOR in one call (FOUNDATION §3 R7): what they ask goes out (`issue`), what the door
@@ -1210,6 +1249,10 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
         Some(st) => {
             h.set_secret(&key(H, id), st);
             put_entry(h, id, Some(Entry { s: S::Held, misses: 0, ..e }));
+            // (A contract that can change, held unfollowed: current for this wake-up and the next — `held`.)
+            if e.mutable && !e.subscribed {
+                mark_fresh(h, id, w);
+            }
             let mut gone: Vec<[u8; 32]> = list(h, GONE);
             if gone.contains(id) {
                 gone.retain(|x| x != id);
@@ -1649,6 +1692,8 @@ thread_local! {
     pub(crate) static NO_PAGE_CARRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (1c0a35c): a burn waits on EVERY write listed for carrying, its own or not.
     pub(crate) static BURN_WAITS_ALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (b429206's door): `held` answers any copy held, current or not.
+    pub(crate) static NO_FRESH_RULE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (b429206's door): the node's inbox takes a subscription only as any other read does.
     pub(crate) static NO_INBOX_SLOT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }

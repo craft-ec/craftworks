@@ -1765,6 +1765,83 @@ fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
     assert!(subs <= crate::door::SUBS_LIMIT, "within freenet's limit ({subs})");
 }
 
+/// A DECISION NEVER READS A STALE UNFOLLOWED COPY (the class of the inbox's: k68-erase in the b429206 chain, fx at 240
+/// subscriptions, 83 copies kept unfollowed at A's page's close). A delegate at `SUBS_MAX`; a page hands over a decision
+/// input (here the account's own CARD — `history_round::card_step` writes owed names on it from the door's copy) and
+/// closes; the network's card moves on. Counted: what the door answers a reader at the wake-ups after — never the
+/// page's old copy — and, once the reader asks again (as `card_step` does when `door::held` says none), the network's
+/// new state. NEGATIVE CONTROL (`door::NO_FRESH_RULE`, b429206's door): the old copy answered at every wake-up.
+#[test]
+fn a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap() {
+    fn tagged(i: u32, t: u8) -> [u8; 32] {
+        let mut id = [0u8; 32];
+        id[..4].copy_from_slice(&i.to_le_bytes());
+        id[31] = t;
+        id
+    }
+    fn run(any: bool) -> (usize, bool) {
+        crate::door::NO_FRESH_RULE.with(|f| f.set(any));
+        let mut h = Secrets::default();
+        identity::upkeep_set_clock(&mut h, 1_800_000_000);
+        crate::door::NO_READ_PACE.with(|f| f.set(true));
+        for i in 0..crate::door::SUBS_MAX as u32 {
+            let id = tagged(i, 0x5B);
+            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+            crate::door::got(&mut h, &id, Some(b"state"));
+            crate::door::take_answered(&mut h);
+            crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
+        }
+        crate::door::NO_READ_PACE.with(|f| f.set(false));
+        crate::door::metered(&mut h, Vec::new());
+        let card = tagged(7, 0xCA);
+        crate::door::page_here(&mut h);
+        let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id: card, subscribe: true }]);
+        assert!(out.is_empty(), "a page open: nothing sent");
+        for (id, st) in crate::door::page_said(&mut h, vec![(card, Some(b"card-old".to_vec()))]) {
+            crate::door::got(&mut h, &id, st.as_deref());
+        }
+        crate::door::take_answered(&mut h);
+        crate::door::metered(&mut h, Vec::new());
+        let bump = |h: &mut Secrets| {
+            let w = identity::upkeep_wakeups(h) + 1;
+            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+        };
+        for _ in 0..crate::door::PAGE_AWAY {
+            bump(&mut h);
+        }
+        // (The network's card moved on after the page's close.)
+        let (mut stale, mut fresh) = (0usize, false);
+        for _ in 0..4 {
+            crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
+            let mut ask = crate::door::woke(&mut h).io;
+            match crate::door::held(&h, &card) {
+                Some(st) if st == b"card-old" => stale += 1,
+                Some(st) if st == b"card-new" => fresh = true,
+                Some(_) => {}
+                // (The reader asks it again — `card_step`.)
+                None => ask.push(Io::Get { id: card, subscribe: true }),
+            }
+            let (out, _) = crate::door::issue(&mut h, ask);
+            crate::door::metered(&mut h, Vec::new());
+            for x in &out {
+                let Io::Get { id, subscribe } = x else { continue };
+                crate::door::got(&mut h, id, Some(if *id == card { b"card-new".as_slice() } else { b"state".as_slice() }));
+                crate::door::subscribed(&mut h, id, *subscribe);
+            }
+            crate::door::take_answered(&mut h);
+            bump(&mut h);
+        }
+        crate::door::NO_FRESH_RULE.with(|f| f.set(false));
+        (stale, fresh)
+    }
+    let (stale, fresh) = run(false);
+    let control = run(true);
+    eprintln!("A DECISION INPUT UNFOLLOWED AT THE CAP: the old copy answered {stale} wake-up(s), the network's new state read {fresh}; NEGATIVE CONTROL (NO_FRESH_RULE): old {} wake-up(s), new {}", control.0, control.1);
+    assert!(control.0 >= 4 && !control.1, "control: the page's old copy answered every wake-up ({control:?})");
+    assert_eq!(stale, 0, "the old copy is never a decision's");
+    assert!(fresh, "read again, the network's state is the decision's");
+}
+
 /// A DECISION INPUT HANDED OVER AT A PAGE's CLOSE IS READ AS A DECISION ONCE ITS FIRST RUN IS PAST. Live k68-erase on
 /// c265340 (12-21, fx, r5): A's page closed; its held copies' subscriptions went LOW at the first wake-up with no page
 /// (`subscribe_later`), A's own inbox among them — held under the reserve — and kept LOW in WANTED, so the account

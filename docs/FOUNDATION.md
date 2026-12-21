@@ -1590,7 +1590,14 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    never kept unfollowed: it takes a subscription above `SUBS_MAX`, within freenet's 256 (`door::inbox_slot`), and the
    wake-up asks it again while not followed — live k68-erase in the b429206 chain, fx at 240 subscriptions: the inbox
    among the close's "83 kept unfollowed", read from the page's last word, C's history asks opened 3 min late, after
-   the probe's window; test `the_nodes_inbox_is_followed_whatever_the_subscriptions_held`, control `NO_INBOX_SLOT`). Then it is read from the page again — and what the
+   the probe's window; test `the_nodes_inbox_is_followed_whatever_the_subscriptions_held`, control `NO_INBOX_SLOT`.
+   THE CLASS: a decision never reads a stale unfollowed copy — `door::held` answers a contract that can change only
+   while followed, held from an open page's word, or got this wake-up or the one before (`FRESH`); otherwise none, and
+   its reader asks it again (`door::held_copy`; `history_round::card_step` re-reads the account's card first). Freenet
+   0.2.146 releases no subscription — a delegate's `UnsubscribeContractRequest` "is not implemented by this node yet
+   (#5600)" and fails its run — so a delegate's 240 slots, once taken, stay taken for its build's life (fx after 8
+   probes: 17 members, 15 spaces, 221 decision inputs + 19 low): past them, freshness is by reading, never by holding.
+   Test `a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap`, control `NO_FRESH_RULE`). Then it is read from the page again — and what the
    page signed or let go BEGINS THE ROUNDS THAT READ IT, as a notification of a change would (`node::page_asked`: sim
    own-long-run seed 885 at 1000 seeds — the page's last key change cleared the mark, its generation deeper, and with the
    page closed nothing began the account's round again: no mark at rest). And A PICTURE
