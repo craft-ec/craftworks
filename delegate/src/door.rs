@@ -242,6 +242,12 @@ pub fn not_there_yet<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { at } if w < at + again_after(e.misses)))
 }
 
+/// What listed `id` MOVED: its not-there backoff ended — read at its next ask.
+pub fn forget_not_there<H: Host>(h: &mut H, id: &[u8; 32]) {
+    if let Some(e) = entry(h, id).filter(|e| matches!(e.s, S::Gone { .. })) {
+        put_entry(h, id, Some(Entry { s: S::New, misses: 0, ..e }));
+    }
+}
 /// Whether `id`'s last read here answered NOT THERE (any contract — its backoff aside).
 pub fn read_not_there<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { .. }))
@@ -1572,6 +1578,28 @@ mod tests {
         take_answered(&mut h);
         written(&mut h, &[3; 32]);
         assert!(matches!(issue(&mut h, vec![get(3, true)]).0.as_slice(), [Io::Get { id: [3, ..], .. }]), "written here: read back at once");
+    }
+
+    /// A READ QUEUED behind freenet's 4 a run (`metered`) is never sent yet: past LOST wake-ups it is not let go as lost —
+    /// it stays asked, sent once when its queue moves. NEGATIVE CONTROL (`QUEUED_LOST`, before 12-22): let go, asked again.
+    #[test]
+    fn a_read_still_queued_is_not_let_go_as_lost() {
+        let run = |control: bool| {
+            QUEUED_LOST.with(|f| f.set(control));
+            crate::duty::NO_CAP.with(|f| f.set(true));
+            let mut h = Map::default();
+            wake(&mut h, 1);
+            let (out, _) = issue(&mut h, vec![get(1, true), get(2, true), get(3, true)]);
+            let sent = metered(&mut h, out);
+            wake(&mut h, 1 + LOST);
+            woke(&mut h);
+            let kept = list::<_, [u8; 32]>(&h, ASKED).contains(&[3; 32]);
+            QUEUED_LOST.with(|f| f.set(false));
+            crate::duty::NO_CAP.with(|f| f.set(false));
+            (sent.len(), queued(&h), kept)
+        };
+        assert_eq!(run(false), (2, 1, true), "two sent, the third queued and still asked");
+        assert_eq!(run(true), (2, 1, false), "control: the queued read let go as lost");
     }
 
     /// THE BUDGET: past it, a read is kept WANTED — never sent to be refused (a refusal reads as "not there") — and

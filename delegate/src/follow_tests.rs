@@ -738,14 +738,72 @@ fn an_unlisted_askers_device_is_read_from_its_writers_bag_copy() {
     let other = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&w.owner.data), v.as_bytes(), [0x5E; 32]));
     crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &craftworks_bag_contract::encode(&mine, &[other]));
     assert_eq!(crate::versioned::wanted(&w.h), before + 1, "control: a space not in the mandate wants nothing");
-    // THE ASKING SIDE: this node's own ask (into its own inbox first) names its device.
+    // THE ASKING SIDE: this node's own ask (on the space's work list) names its device.
     let roster = std::collections::BTreeSet::new();
     let io = crate::history_round::ask(&mut w.h, &w.member, &SPACE, 9, &roster, &w.owner.id(), &[], NOW, "test");
-    let put = io.iter().find_map(|x| match x { Io::Put { code: Code::Bag, params, state } if params.as_slice() == mine.as_slice() => Some(state.clone()), _ => None }).expect("an ask into its own inbox");
-    let items = craftworks_bag_contract::read(&mine, &put).expect("a bag state");
-    let opened = identity::open_with(&identity::inbox_seed(&w.owner.data), craftworks_bag_contract::payload(&items[0])).expect("sealed to its own account");
-    let v: serde_json::Value = serde_json::from_slice(&opened).unwrap();
-    assert_eq!(v["w"], hex(w.member), "the ask names this node's device: {v}");
+    let list = crate::work::list_address(&SPACE);
+    let put = io.iter().find_map(|x| match x { Io::Put { code: Code::Bag, params, state } if params.as_slice() == list.as_slice() => Some(state.clone()), _ => None }).expect("an ask on the space's work list");
+    let l = crate::work::read(&list, &put, &crate::work::Keys::Space(&SPACE, &[]));
+    let item = l.open.values().next().expect("an item");
+    assert_eq!(item.target.split('|').nth(2), Some(hex(w.member).as_str()), "the ask names this node's device: {item:?}");
+}
+
+/// A HISTORY ASK AND AN ADMIT ON THE SPACE's WORK LIST (FOUNDATION §3 "Work lists"): a member's node that reads the list
+/// takes C's ask as an inbox's (pending), answers it into C's inbox and posts its DONE; the admit, C on the list kept
+/// here, closed by a done. Another member's node reading that done drops the ask. NEGATIVE CONTROL: the same list
+/// without the done — the other member keeps the ask.
+#[test]
+fn a_history_ask_on_the_work_list_is_answered_once_and_closed() {
+    let c = person(0x77);
+    let added = json!({ "act": "added", "did": c.id(), "at": 10 });
+    let mut w = bee_world(&[added], &c);
+    c.publish_member_with(&mut w.net, &[], true);
+    let to_c = identity::inbox_address(&c.did);
+    w.net.st.insert(id(BAG, &to_c), craftworks_bag_contract::encode(&to_c, &[]));
+    w.run();
+    assert!(upkeep::roster_kept(&w.h, &w.member, &SPACE).contains(&c.id()), "C listed: {:?}", w.said());
+    let list = crate::work::list_address(&SPACE);
+    let entries = |es: &[crate::work::Entry], seal: crate::work::Seal| -> Vec<Vec<u8>> {
+        es.iter().map(|e| match crate::work::post(&list, e, seal) {
+            Io::Put { state, .. } => craftworks_bag_contract::read(&list, &state).unwrap()[0].clone(),
+            _ => unreachable!(),
+        }).collect()
+    };
+    let ask = crate::history_round::ask_item(&c.id(), 5, Some(&[0xC7; 32]));
+    let admit = crate::history_round::admit_item(&c.id(), &[0xC7; 32]);
+    let open = entries(&[crate::work::Entry::Item(ask.clone()), crate::work::Entry::Item(admit.clone())], crate::work::Seal::Open(&SPACE));
+    let epochs = identity::epochs_below(&w.h, &w.member, SPACE, u64::MAX);
+    let state = craftworks_bag_contract::encode(&list, &open);
+    let l = crate::work::read(&list, &state, &crate::work::Keys::Space(&SPACE, &epochs));
+    assert_eq!(l.open.len(), 2);
+    let io = crate::history_round::work_listed(&mut w.h, &w.member, &SPACE, &l);
+    let dones = |io: &[Io]| -> Vec<[u8; 32]> {
+        io.iter().filter_map(|x| match x {
+            Io::Put { params, state, .. } if params.as_slice() == list.as_slice() => Some(crate::work::read(&list, state, &crate::work::Keys::Space(&SPACE, &epochs)).done.into_keys().collect::<Vec<_>>()),
+            _ => None,
+        }).flatten().collect()
+    };
+    assert_eq!(dones(&io), vec![admit.id()], "the admit closed: C on the list kept here");
+    let io = crate::history_round::answer_pending(&mut w.h, NOW);
+    let into_c = io.iter().filter(|x| matches!(x, Io::Put { params, .. } if params.as_slice() == to_c.as_slice())).count();
+    assert_eq!((into_c, dones(&io)), (1, vec![ask.id()]), "C answered into its inbox, the ask's item closed: {io:?}");
+    // ANOTHER MEMBER's NODE reads the list with that done: the ask dropped. CONTROL: without it, kept.
+    let other = |with_done: bool| {
+        let mut x = bee_world(&[json!({ "act": "added", "did": c.id(), "at": 10 })], &c);
+        c.publish_member_with(&mut x.net, &[], true);
+        x.run();
+        let mut items = open.clone();
+        if with_done {
+            let (e, s) = epochs[epochs.len() - 1];
+            items.extend(entries(&[crate::work::Entry::Done { item: ask.id(), result: [1; 32] }], crate::work::Seal::Epoch(e, &s)));
+        }
+        let l = crate::work::read(&list, &craftworks_bag_contract::encode(&list, &items), &crate::work::Keys::Space(&SPACE, &epochs));
+        crate::history_round::work_listed(&mut x.h, &x.member, &SPACE, &l);
+        crate::history_round::answer_pending(&mut x.h, NOW).iter().filter(|x| matches!(x, Io::Put { params, .. } if params.as_slice() == to_c.as_slice())).count()
+    };
+    let (dropped, kept) = (other(true), other(false));
+    eprintln!("WORK LIST ASK: answered here 1; another member with the done answers {dropped}; CONTROL without it {kept}");
+    assert_eq!((dropped, kept), (0, 1));
 }
 
 /// AN ASK ANSWERED BY THE ROUND THAT LISTS ITS ASKER (FOUNDATION "Members and keys" (f) — 11-27, k68-erase on fx, 5 of 5
@@ -1687,19 +1745,18 @@ fn history_world(d: &Person) -> World {
     w.h.set_secret(&[b"identity_keys/inbox/".as_slice(), &w.member[..], &SPACE[..]].concat(), &bincode::serialize(&vec![(d.id(), identity::inbox_public(&d.data))]).unwrap());
     w
 }
-/// The history asks among `io` that D opens: their bounds.
-fn asks_to(io: &[Io], d: &Person) -> Vec<u64> {
-    let to = identity::inbox_address(&d.did);
+/// The history asks among `io` that D reads: their bounds — posted on the space's WORK LIST, which every member's node
+/// follows (FOUNDATION §3 "Work lists"; before, sealed into each named member's inbox).
+fn asks_to(io: &[Io], _d: &Person) -> Vec<u64> {
+    let to = crate::work::list_address(&SPACE);
     io.iter()
         .filter_map(|x| match x {
-            Io::Put { code: Code::Bag, params, state } if params.as_slice() == to.as_slice() => craftworks_bag_contract::read(&to, state),
+            Io::Put { code: Code::Bag, params, state } if params.as_slice() == to.as_slice() => Some(crate::work::read(&to, state, &crate::work::Keys::Space(&SPACE, &[]))),
             _ => None,
         })
-        .flatten()
-        .filter_map(|it| identity::open_with(&identity::inbox_seed(&d.data), craftworks_bag_contract::payload(&it)))
-        .filter_map(|o| serde_json::from_slice::<serde_json::Value>(&o).ok())
-        .filter(|v| v["kind"] == "history-ask" && v["space"] == hex(&SPACE))
-        .filter_map(|v| v["below"].as_u64())
+        .flat_map(|l| l.open.into_values())
+        .filter(|i| i.kind == "history-ask")
+        .filter_map(|i| i.target.split('|').nth(1).and_then(|b| b.parse().ok()))
         .collect()
 }
 

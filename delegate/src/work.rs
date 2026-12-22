@@ -190,14 +190,21 @@ pub fn public_list_address(month: u32) -> [u8; 32] {
     identity::inbox_address(&blake3::derive_key("craftworks 2026-12-22 public work list", &month.to_le_bytes()))
 }
 
+/// A list followed: `(member, its space — None: its account's —, the list's contract id)`.
+pub type Followed = ([u8; 32], Option<[u8; 32]>, [u8; 32]);
 /// The LISTS THIS NODE FOLLOWS: each served member's spaces' lists (`(member, Some(space), id)`) and its account's
 /// (`(member, None, id)`).
-pub fn lists<H: Host>(h: &H) -> Vec<([u8; 32], Option<[u8; 32]>, [u8; 32])> {
+pub fn lists<H: Host>(h: &H) -> Vec<Followed> {
     let Some(held) = crate::rekey_round::Held::of(h) else { return Vec::new() };
     let mut out = Vec::new();
     for m in identity::upkeep_members(h) {
-        if let Some((did, _)) = identity::upkeep_account(h, &m) {
-            out.push((m, None, id_of(&held.bag, &account_list_address(&did))));
+        // (THE ACCOUNT's LIST followed once a kind of account work is posted there: none is yet — and its absence decided
+        // under the account's scope moved its round on every account, the cost gate's burst: 72 charged writes a wake-up.)
+        #[cfg(test)]
+        if ACCOUNT_LISTS.with(|f| f.get()) {
+            if let Some((did, _)) = identity::upkeep_account(h, &m) {
+                out.push((m, None, id_of(&held.bag, &account_list_address(&did))));
+            }
         }
         for s in identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default() {
             out.push((m, Some(s.space), id_of(&held.bag, &list_address(&s.space))));
@@ -221,13 +228,17 @@ pub fn follow<H: Host>(h: &mut H) -> Vec<Io> {
         if crate::door::followed(h, &id) || out.iter().any(|x| matches!(x, Io::Get { id: g, .. } if *g == id)) {
             continue;
         }
-        let (scope, listing) = listed_by(h, &held.bag, &m, space);
-        if crate::upkeep::absent_of(h, &scope).contains(&(id, listing)) {
-            continue;
-        }
-        if crate::door::read_not_there(h, &id) {
-            crate::upkeep::decide_absent(h, &scope, &id, &listing);
-            continue;
+        let Some((scope, listing)) = listed_by(h, &held.bag, &m, space) else { continue };
+        match crate::upkeep::absent_of(h, &scope).into_iter().find(|(x, _)| *x == id).map(|(_, l)| l) {
+            // (Absent under what lists it now: not read.)
+            Some(l) if l == listing => continue,
+            // (…what listed it MOVED — a joiner listed itself as it posted: read now, its not-there backoff ended.)
+            Some(_) => crate::door::forget_not_there(h, &id),
+            None if crate::door::read_not_there(h, &id) => {
+                crate::upkeep::decide_absent(h, &scope, &id, &listing);
+                continue;
+            }
+            None => {}
         }
         out.push(Io::Get { id, subscribe: true });
     }
@@ -240,10 +251,11 @@ pub fn follow<H: Host>(h: &mut H) -> Vec<Io> {
 
 /// What LISTS a list (its absence decided under it): a space's, its writers bag as held here; an account's, nothing that
 /// moves (`[0; 32]`).
-fn listed_by<H: Host>(h: &H, bag: &[u8; 32], m: &[u8; 32], space: Option<[u8; 32]>) -> ([u8; 32], [u8; 32]) {
+/// (`None`: a space's writers bag not held here yet — its round reads it first; the list waits for it.)
+fn listed_by<H: Host>(h: &H, bag: &[u8; 32], m: &[u8; 32], space: Option<[u8; 32]>) -> Option<([u8; 32], [u8; 32])> {
     match space {
-        Some(sp) => (sp, crate::table::listing_hash(crate::door::held(h, &id_of(bag, &crate::table::sealed_bag_address(&sp, "writers"))).as_deref())),
-        None => (identity::upkeep_account(h, m).map(|(did, _)| did).unwrap_or(*m), [0; 32]),
+        Some(sp) => crate::door::held(h, &id_of(bag, &crate::table::sealed_bag_address(&sp, "writers"))).map(|st| (sp, crate::table::listing_hash(Some(&st)))),
+        None => Some((identity::upkeep_account(h, m).map(|(did, _)| did).unwrap_or(*m), [0; 32])),
     }
 }
 
@@ -255,8 +267,9 @@ pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], there: bool) {
     let Some(held) = crate::rekey_round::Held::of(h) else { return };
     for (m, space, x) in lists(h) {
         if x == *id {
-            let (scope, listing) = listed_by(h, &held.bag, &m, space);
-            crate::upkeep::decide_absent(h, &scope, id, &listing);
+            if let Some((scope, listing)) = listed_by(h, &held.bag, &m, space) {
+                crate::upkeep::decide_absent(h, &scope, id, &listing);
+            }
         }
     }
 }
@@ -272,10 +285,35 @@ pub fn marks<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
     true
 }
 
+/// A LIST's COPY TAKEN (its read answered, its change notified, a wake-up): for each member whose space's list it is,
+/// its entries read with the epochs held and handed to the work they are (`history_round::work_listed`). What goes out.
+pub fn taken<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
+    let Some(state) = crate::door::held(h, id) else { return Vec::new() };
+    let mut io = Vec::new();
+    for (m, space, x) in lists(h) {
+        let Some(space) = space.filter(|_| x == *id) else { continue };
+        let epochs = identity::epochs_below(h, &m, space, u64::MAX);
+        let l = read(&list_address(&space), &state, &Keys::Space(&space, &epochs));
+        io.extend(crate::history_round::work_listed(h, &m, &space, &l));
+    }
+    io
+}
+/// Every followed list's copy taken (a wake-up: what a lost push left).
+pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
+    let ids: Vec<[u8; 32]> = lists(h).into_iter().filter(|(_, s, _)| s.is_some()).map(|(_, _, id)| id).collect();
+    let mut io = Vec::new();
+    for id in ids {
+        io.extend(taken(h, &id));
+    }
+    io
+}
+
 #[cfg(test)]
 thread_local! {
     /// THE NEGATIVE CONTROL: the node follows no list.
     pub(crate) static NO_FOLLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The account's list followed too (not yet in the node: no account work is posted there).
+    pub(crate) static ACCOUNT_LISTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]

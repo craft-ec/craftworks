@@ -210,6 +210,14 @@ export async function start(ctx) {
     const copy = name === "writers" && k.epoch === OPEN ? { kind: "writers", params: new Uint8Array([...address, ...sp.idBytes]) } : null;
     await drop(address, out, `the space's ${name}`, { copy });
   }
+  // THE SPACE's WORK LIST (FOUNDATION §3 "Work lists"; the node's `work.rs` — one format): an item `{ kind, target,
+  // reads }` posted OPEN (the space's own `bag-work-open` key: a joiner holds no key yet). A page's post is a client PUT
+  // — hosted — so the joiner's page MAKES the list (a delegate never makes a bag); every member's node follows it.
+  async function workPost(sp, item) {
+    const key = glue.space_table_key(sp.idBytes, "bag-work-open");
+    const out = glue.bag_seal(key, OPEN, enc.encode(JSON.stringify(item)), crypto.getRandomValues(new Uint8Array(12)));
+    await drop(await sealedAddress(sp, "work"), out, "the space's work list");
+  }
   async function spacePointers(sp, name) {
     const access = await ctx.require("access");
     const keys = new Map();
@@ -342,5 +350,5 @@ export async function start(ctx) {
     return out;
   }
   const bag = { add: (address, payload, what = "adding to a bag") => drop(address, payload, what), read: (address, what = "reading a bag", opts = {}) => read(address, what, opts), chained, chain };
-  return { bag, onChange: f => changed.push(f), send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, onChange: f => changed.push(f), send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }

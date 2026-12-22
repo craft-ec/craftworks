@@ -44,8 +44,9 @@ pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec
         inbox_read(c, id, st.as_deref());
     }
     let now = clock_now(c);
+    // (A WORK LIST read: its items taken in this run, `work::taken`.)
+    let mut io = if state.is_some() { crate::work::taken(c, &id) } else { Vec::new() };
     let reply = Reply::Got { id, state };
-    let mut io = Vec::new();
     io.extend(crate::witness_round::replied(c, &reply));
     io.extend(crate::keeper_round::replied(c, &reply));
     io.extend(crate::account_round::replied(c, &reply));
@@ -135,8 +136,10 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     }
     all.extend(crate::upkeep::woke(c, now));
     step!("follow");
-    // (THE WORK LISTS of this node's spaces and account, followed — one contract each, `work::follow`.)
+    // (THE WORK LISTS of this node's spaces and account, followed — one contract each, `work::follow` — and their copies'
+    // items taken: what a lost push left, `work::woke`.)
     all.extend(crate::work::follow(c));
+    all.extend(crate::work::woke(c));
     // FREE WORK WHEN A PAGE IS OPEN (FOUNDATION §3 R7): the re-key and the history step are a page's request's to carry
     // (`carry`, free — freenet charges no page's request nor any leg of it); a wake-up does them only with no page open.
     if !crate::door::page_open(c) || !carries() {
@@ -427,10 +430,12 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
         let out = pump(c, io.clone());
         return (io, unprompted(c, out));
     }
-    // (A WORK LIST's change: its space marked — run below, an arrival, `work::marks`.)
-    crate::work::marks(c, &id);
+    // (A WORK LIST's change: its space marked — run below, an arrival — and its items taken, `work::marks`/`taken`; and
+    // any list decided absent under a bag that just moved, read now — `work::follow`.)
+    let mut io = if crate::work::marks(c, &id) { crate::work::taken(c, &id) } else { Vec::new() };
+    io.extend(crate::work::follow(c));
     crate::rekey_round::notified_by(c, &id);
-    let mut io = crate::upkeep::notified_by(c, &id);
+    io.extend(crate::upkeep::notified_by(c, &id));
     io.extend(crate::account_round::notified(c, &id));
     // (THE SPACES A CHANGE MARKED run in this run when no round is there — never the next wake-up's pass.)
     io.extend(arrived(c));

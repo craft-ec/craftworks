@@ -1492,6 +1492,9 @@ export async function start(ctx) {
         // (THIS device's listing names its account too — K8.3: a self-joiner's acts are read before the list names it.)
         const acc = w === sp.self ? await space.account() : null;
         await index.spacePoint(sp, "writers", acc?.id ? { w, did: acc.id } : { w });
+        // (…and ITS ADMIT on the space's work list: every member's node follows the list — the join an arrival there,
+        // whoever's node runs first; the node closes it once its list names the joiner — `history_round::work_listed`.)
+        if (acc?.id) await index.workPost(sp, { kind: "admit", target: `${acc.id}|${w}`, reads: [] }).catch(e => ctx.failed("storage", e, `${sp.name ?? sp.id.slice(0, 8)}: its admit on the work list: ${e?.message ?? e}`));
         b.set.add(w);
       }
   }

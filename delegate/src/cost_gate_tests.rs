@@ -1382,20 +1382,63 @@ fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
 /// window (13:16:12): C never placed. Here: a delegate at `SUBS_MAX` reads 40 decision inputs, the node's inbox among
 /// them; the wake-ups after. Counted: whether the inbox holds a subscription (its changes notified). NEGATIVE CONTROL
 /// (`door::NO_INBOX_SLOT`, b429206's door): never — its changes reach the node only when some round reads it again.
-/// THE NODE FOLLOWS ITS WORK LISTS (FOUNDATION §3 "Work lists"): each space's and its account's list read and subscribed
+/// A JOIN IS AN ARRIVAL ON A MEMBER's NODE THROUGH THE WORK LIST (FOUNDATION §3 "Work lists"): the space's list not
+/// there yet — decided absent under its writers bag, read no more; a joiner lists itself in the writers bag and posts
+/// its admit (its page makes the list): in that notification's run the list is read, and the admit taken (the space
+/// run). NEGATIVE CONTROL (`work::NO_FOLLOW`): the list never read.
+#[test]
+fn a_join_reaches_a_members_node_through_its_work_list_in_the_notifications_run() {
+    fn run(control: bool) -> (usize, usize) {
+        crate::work::NO_FOLLOW.with(|f| f.set(control));
+        let mut g = Gate::with(1, 1);
+        g.settle();
+        let sp = g.accts[0].spaces[0].id;
+        let list = crate::work::list_address(&sp);
+        let lid = upkeep::id_of(&contract_keys::code_hash(BAG), &list);
+        let reads = |g: &Gate| g.ops.iter().filter(|o| o.id == lid).count();
+        // (A subscription to a contract not there is refused — freenet holds none: the harness subscribes any `+sub`.)
+        g.subs.remove(&lid);
+        crate::door::subscribed(&mut g.h.m, &lid, false);
+        let before = reads(&g);
+        g.wake();
+        g.wake();
+        let idle = reads(&g) - before;
+        // THE JOIN: its listing in the writers bag, its admit on the list (both pushed).
+        let c = person(0x6E);
+        let w = [0x6E; 32];
+        let address = table::sealed_bag_address(&sp, "writers");
+        let bag = upkeep::id_of(&contract_keys::code_hash(BAG), &address);
+        let mut items = craftworks_bag_contract::read(&address, &g.net.st[&bag]).unwrap();
+        items.push(craftworks_bag_contract::grind(&address, &table::seal_open_item(&sp, &json!({ "w": hex(w), "did": c.id() }), [2; 12])));
+        g.net.st.insert(bag, craftworks_bag_contract::encode(&address, &items));
+        let Io::Put { state, .. } = crate::work::post(&list, &crate::work::Entry::Item(crate::history_round::admit_item(&c.id(), &w)), crate::work::Seal::Open(&sp)) else { panic!() };
+        g.net.st.insert(lid, state);
+        let r0 = reads(&g);
+        g.notify();
+        let in_run = reads(&g) - r0;
+        crate::work::NO_FOLLOW.with(|f| f.set(false));
+        (idle, in_run)
+    }
+    let (idle, in_run) = run(false);
+    let (_, control) = run(true);
+    eprintln!("JOIN THROUGH THE LIST: idle reads of the absent list {idle}; read in the join's notification run {in_run}; NEGATIVE CONTROL {control}");
+    assert_eq!((idle, in_run), (0, 1), "decided absent: never read idle; read in the join's run");
+    assert_eq!(control, 0);
+}
+
+/// THE NODE FOLLOWS ITS WORK LISTS (FOUNDATION §3 "Work lists"): each space's list read and subscribed
 /// once (no second read once followed), and a list's change runs its space in the notification's run. NEGATIVE CONTROL
-/// (`work::NO_FOLLOW`): no list read, so no change of one reaches the node; `door::QUEUED_LOST`: a list's read queued
-/// past `LOST` wake-ups is sent twice.
+/// (`work::NO_FOLLOW`): no list read, so no change of one reaches the node. (A queued read sent once: the door's
+/// `a_read_still_queued_is_not_let_go_as_lost`.)
 #[test]
 fn the_node_follows_its_work_lists_and_a_change_runs_its_space() {
     fn run(control: bool) -> (usize, usize, bool) {
         crate::work::NO_FOLLOW.with(|f| f.set(control));
-        let mut g = Gate::with(1, 2);
+        let mut g = Gate::with(1, 3);
         let lists: Vec<[u8; 32]> = crate::work::lists(&g.h.m).into_iter().map(|(_, _, id)| id).collect();
-        assert_eq!(lists.len(), 3, "two spaces' lists and the account's");
+        assert_eq!(lists.len(), 3, "three spaces' lists (the account's not followed yet: no account work posted there)");
         // (The lists there — made by their first post; one not there is read again on the not-there backoff.)
-        let mut addresses: Vec<[u8; 32]> = g.accts[0].spaces.iter().map(|sp| crate::work::list_address(&sp.id)).collect();
-        addresses.push(crate::work::account_list_address(&g.accts[0].p.did));
+        let addresses: Vec<[u8; 32]> = g.accts[0].spaces.iter().map(|sp| crate::work::list_address(&sp.id)).collect();
         for a in addresses {
             g.net.st.insert(upkeep::id_of(&contract_keys::code_hash(BAG), &a), craftworks_bag_contract::encode(&a, &[]));
         }
@@ -1420,15 +1463,9 @@ fn the_node_follows_its_work_lists_and_a_change_runs_its_space() {
     }
     let (first, again, ran) = run(false);
     let (c_first, _, c_ran) = run(true);
-    // (…and a list's read queued behind freenet's 4 a run is sent once: NEGATIVE CONTROL `door::QUEUED_LOST`, the
-    // queued read let go as lost — asked again and sent twice.)
-    crate::door::QUEUED_LOST.with(|f| f.set(true));
-    let (q_first, _, _) = run(false);
-    crate::door::QUEUED_LOST.with(|f| f.set(false));
-    eprintln!("WORK LISTS: followed {first} (asked again after {again}); a change ran its space {ran}; NEGATIVE CONTROLS: NO_FOLLOW followed {c_first}, ran {c_ran}; QUEUED_LOST reads {q_first}");
+    eprintln!("WORK LISTS: followed {first} (asked again after {again}); a change ran its space {ran}; NEGATIVE CONTROL: NO_FOLLOW followed {c_first}, ran {c_ran}");
     assert_eq!((first, again, ran), (3, 0, true));
     assert_eq!((c_first, c_ran), (0, false));
-    assert!(q_first > 3, "control: a queued read let go is sent twice");
 }
 
 /// A CONTRACT THAT CAN CHANGE, NOT THERE, IS NOT ASKED AGAIN BEFORE ITS BACKOFF (live k68 on dcb1c1f, 12-22, fx: a bag

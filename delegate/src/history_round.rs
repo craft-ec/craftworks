@@ -156,60 +156,7 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
             continue;
         }
         let Some(a) = craftworks_rules::history::ask(&v) else { continue };
-        if d.contains(&craftworks_rules::history::done_key(&a)) {
-            continue;
-        }
-        if answered_once(&d, &a) {
-            trace_pending.push(format!("history [{}]: {}'s re-ask (bound {}) read at run clock {} — answered here before: not again", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, crate::door::now_ms()));
-            continue;
-        }
-        // AN ASKER NEITHER THE LIST AS KEPT HERE NOR THE WRITERS BAG AS READ HERE NAMES (VERSIONED COPIES of a bag, G2c
-        // 3c/3d.7): a self-joiner lists its device in the space's writers bag BEFORE it asks, so a bag read here without
-        // it is behind — its `join` act, in its own feed, is never read and it is never placed. Its listing read from
-        // its copy V(bag, device), the device its ask names (`w`), on the first ask and each re-ask while it lacks it;
-        // taken, the rounds that read the bag begin again. (12-11, probes106 k92-react: B's listing pushed from fy
-        // at 15:59:26 reached fx's copy at 16:04:21; A's node opened B's ask and 3 re-asks at w224–w228 and judged
-        // "listed 23x3CWQN" from the stale copy each time — B placed at 16:07, past CROSS_DEVICE_MS.)
-        if let Some((sp, w)) = identity::unhex32(&a.space).zip(v["w"].as_str().and_then(identity::unhex32)) {
-            // (Only a space this account is in — its mandate: an ask naming any other wants nothing.)
-            let mandated = identity::upkeep_mandate(h, &m).is_some_and(|(_, s)| s.iter().any(|x| x.space == sp));
-            if mandated && !crate::upkeep::roster_kept(h, &m, &sp).contains(&a.from) && !crate::upkeep::bag_named(h, &m, &sp).contains(&a.from) {
-                let address = crate::table::sealed_bag_address(&sp, "writers");
-                let x = id_of(bag_hash, &address);
-                crate::versioned::want_element_decides(h, &x, craftworks_account::versioned::Kind::Writers, &[&address[..], &sp[..]].concat(), false, &w, "an asker the list and the bag do not name: its ask names its device");
-            }
-        }
-        // ONE PENDING ASK AN ASKER A SPACE — its newest (the highest bound, then the latest `at`): a re-ask REPLACES the
-        // one it follows, never queues beside it, so a burst of re-asks costs one answer (R7: answered once a wake-up,
-        // by the newest — it holds every epoch a lower bound asked for; a bound answered here not again, `answered_once`).
-        match p.iter().position(|(s, f, ..)| *s == a.space && *f == a.from) {
-            Some(i) if (p[i].2, p[i].3) >= (a.below, a.at) => continue,
-            // (A re-ask of one already pending: its round was begun for the first — a change to the list begins it
-            // again by its own input, never the re-ask.)
-            Some(i) => {
-                trace_pending.push(format!("history [{}]: {}'s re-ask (bound {}) read at run clock {} — replaces its pending ask (bound {}), answered with it", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, crate::door::now_ms(), p[i].2));
-                p[i] = (a.space.clone(), a.from.clone(), a.below, a.at);
-                continue;
-            }
-            None => p.push((a.space.clone(), a.from.clone(), a.below, a.at)),
-        }
-        // (Its space's keys round begun only when what the node keeps cannot answer it — the asker not on the list as
-        // last read whole, or its inbox key not read: the round's read widens both. Kept, the wake-up's history step
-        // answers it with no round — 11-25: every ask began one.)
-        let Some(sp) = identity::unhex32(&a.space) else { continue };
-        let listed = crate::upkeep::roster_kept(h, &m, &sp).contains(&a.from);
-        let keyed = crate::upkeep::keys_round::inbox_keys_kept(h, &m, &sp).iter().any(|(d, _)| *d == a.from);
-        // (READ, NOT ANSWERED IN THIS RUN — said with the run's own clock (`door::now_ms`; a trace line's `t` is the last
-        // wake-up's) and why: 12-22, k68 p4, A read B's first ask and answered only its second, a minute on, and nothing
-        // said when the first was read or what it waited on.)
-        let why = match (listed, keyed) {
-            (true, true) => "answerable from what is kept: answered after it in this run, within the caps (`answer_pending`)".to_string(),
-            (l, k) => format!("its space's round begun ({}{})", if l { "" } else { "the asker not on the list kept here; " }, if k { "" } else { "its inbox key not read here" }),
-        };
-        trace_pending.push(format!("history [{}]: {}'s ask (bound {}) read at run clock {} — not answered in this run: {why}", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, crate::door::now_ms()));
-        if !(listed && keyed) && !new.contains(&(m, sp)) {
-            new.push((m, sp));
-        }
+        take_ask(h, bag_hash, &m, &v, &a, &d, &mut p, &mut new, &mut trace_pending);
     }
     if p != p0 {
         set_pending(h, &m, &p);
@@ -219,6 +166,162 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
         crate::rekey_round::circles_now(h, &m);
     }
     new
+}
+
+/// AN ASK TAKEN — from the inbox (`inbox`) or the space's work list (`work_asks`): kept pending (one an asker a space,
+/// its newest), its space's round begun when what is kept cannot answer it (`new`).
+#[allow(clippy::too_many_arguments)]
+fn take_ask<H: Host>(h: &mut H, bag_hash: &[u8; 32], m: &[u8; 32], v: &serde_json::Value, a: &craftworks_rules::history::Ask, d: &[String], p: &mut Pending, new: &mut Vec<([u8; 32], [u8; 32])>, trace_pending: &mut Vec<String>) {
+    if d.contains(&craftworks_rules::history::done_key(&a)) {
+        return;
+    }
+    if answered_once(&d, &a) {
+        trace_pending.push(format!("history [{}]: {}'s re-ask (bound {}) read at run clock {} — answered here before: not again", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, crate::door::now_ms()));
+        return;
+    }
+    // AN ASKER NEITHER THE LIST AS KEPT HERE NOR THE WRITERS BAG AS READ HERE NAMES (VERSIONED COPIES of a bag, G2c
+    // 3c/3d.7): a self-joiner lists its device in the space's writers bag BEFORE it asks, so a bag read here without
+    // it is behind — its `join` act, in its own feed, is never read and it is never placed. Its listing read from
+    // its copy V(bag, device), the device its ask names (`w`), on the first ask and each re-ask while it lacks it;
+    // taken, the rounds that read the bag begin again. (12-11, probes106 k92-react: B's listing pushed from fy
+    // at 15:59:26 reached fx's copy at 16:04:21; A's node opened B's ask and 3 re-asks at w224–w228 and judged
+    // "listed 23x3CWQN" from the stale copy each time — B placed at 16:07, past CROSS_DEVICE_MS.)
+    if let Some((sp, w)) = identity::unhex32(&a.space).zip(v["w"].as_str().and_then(identity::unhex32)) {
+        // (Only a space this account is in — its mandate: an ask naming any other wants nothing.)
+        let mandated = identity::upkeep_mandate(h, m).is_some_and(|(_, s)| s.iter().any(|x| x.space == sp));
+        if mandated && !crate::upkeep::roster_kept(h, m, &sp).contains(&a.from) && !crate::upkeep::bag_named(h, m, &sp).contains(&a.from) {
+            let address = crate::table::sealed_bag_address(&sp, "writers");
+            let x = id_of(bag_hash, &address);
+            crate::versioned::want_element_decides(h, &x, craftworks_account::versioned::Kind::Writers, &[&address[..], &sp[..]].concat(), false, &w, "an asker the list and the bag do not name: its ask names its device");
+        }
+    }
+    // ONE PENDING ASK AN ASKER A SPACE — its newest (the highest bound, then the latest `at`): a re-ask REPLACES the
+    // one it follows, never queues beside it, so a burst of re-asks costs one answer (R7: answered once a wake-up,
+    // by the newest — it holds every epoch a lower bound asked for; a bound answered here not again, `answered_once`).
+    match p.iter().position(|(s, f, ..)| *s == a.space && *f == a.from) {
+        Some(i) if (p[i].2, p[i].3) >= (a.below, a.at) => return,
+        // (A re-ask of one already pending: its round was begun for the first — a change to the list begins it
+        // again by its own input, never the re-ask.)
+        Some(i) => {
+            trace_pending.push(format!("history [{}]: {}'s re-ask (bound {}) read at run clock {} — replaces its pending ask (bound {}), answered with it", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, crate::door::now_ms(), p[i].2));
+            p[i] = (a.space.clone(), a.from.clone(), a.below, a.at);
+            return;
+        }
+        None => p.push((a.space.clone(), a.from.clone(), a.below, a.at)),
+    }
+    // (Its space's keys round begun only when what the node keeps cannot answer it — the asker not on the list as
+    // last read whole, or its inbox key not read: the round's read widens both. Kept, the wake-up's history step
+    // answers it with no round — 11-25: every ask began one.)
+    let Some(sp) = identity::unhex32(&a.space) else { return };
+    let listed = crate::upkeep::roster_kept(h, m, &sp).contains(&a.from);
+    let keyed = crate::upkeep::keys_round::inbox_keys_kept(h, m, &sp).iter().any(|(d, _)| *d == a.from);
+    // (READ, NOT ANSWERED IN THIS RUN — said with the run's own clock (`door::now_ms`; a trace line's `t` is the last
+    // wake-up's) and why: 12-22, k68 p4, A read B's first ask and answered only its second, a minute on, and nothing
+    // said when the first was read or what it waited on.)
+    let why = match (listed, keyed) {
+        (true, true) => "answerable from what is kept: answered after it in this run, within the caps (`answer_pending`)".to_string(),
+        (l, k) => format!("its space's round begun ({}{})", if l { "" } else { "the asker not on the list kept here; " }, if k { "" } else { "its inbox key not read here" }),
+    };
+    trace_pending.push(format!("history [{}]: {}'s ask (bound {}) read at run clock {} — not answered in this run: {why}", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, crate::door::now_ms()));
+    if !(listed && keyed) && !new.contains(&(*m, sp)) {
+        new.push((*m, sp));
+    }
+}
+
+// ---- THE SPACE's WORK LIST (FOUNDATION §3 "Work lists"): history asks and admits posted there, not to named inboxes ----
+
+/// The work-list items this member TOOK as asks: `(space hex, asker, bound, item id)` — its answer closes the item.
+const WORK_ASKS: &[u8] = b"identity_history/work-asks/";
+/// The dones this member POSTED (item ids): each once.
+const WORK_DONE: &[u8] = b"identity_history/work-done/";
+type WorkAsks = Vec<(String, String, u64, [u8; 32])>;
+fn work_asks<H: Host>(h: &H, m: &[u8; 32]) -> WorkAsks {
+    h.get_secret(&[WORK_ASKS, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn work_posted<H: Host>(h: &H, m: &[u8; 32]) -> Vec<[u8; 32]> {
+    h.get_secret(&[WORK_DONE, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// A history ask's item (`kind` "history-ask", `target` "<asker>|<bound>|<its device, hex>"): the same ask, the same item.
+pub fn ask_item(from: &str, below: u64, w: Option<&[u8; 32]>) -> crate::work::Item {
+    crate::work::Item::new("history-ask", &format!("{from}|{below}|{}", w.map(identity::hex).unwrap_or_default()), &[])
+}
+/// An admit's item (`kind` "admit", `target` "<asker>|<its device, hex>") — the joiner's page posts it as it lists itself.
+pub fn admit_item(from: &str, w: &[u8; 32]) -> crate::work::Item {
+    crate::work::Item::new("admit", &format!("{from}|{}", identity::hex(w)), &[])
+}
+/// THE DONE of `item`, posted once by this member, sealed at the newest epoch it holds (only members read it).
+fn post_done<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], item: [u8; 32], result: [u8; 32]) -> Option<Io> {
+    let mut posted = work_posted(h, m);
+    if posted.contains(&item) {
+        return None;
+    }
+    let (epoch, secret) = identity::epochs_below(h, m, *space, u64::MAX).last().copied()?;
+    posted.push(item);
+    if posted.len() > 256 {
+        posted.remove(0);
+    }
+    h.set_secret(&[WORK_DONE, &m[..]].concat(), &bincode::serialize(&posted).expect("a list encodes"));
+    identity::upkeep_trace(h, &[format!("work list [{}]: item {} done here", &identity::hex(space)[..12], &identity::hex(item)[..8])]);
+    Some(crate::work::post(&crate::work::list_address(space), &crate::work::Entry::Done { item, result }, crate::work::Seal::Epoch(epoch, &secret)))
+}
+/// THE SPACE's WORK LIST AS READ (`work::taken`): each open HISTORY ASK taken as an inbox's is (`take_ask`); an ask a
+/// done names — another member answered it — dropped; each open ADMIT whose asker the list kept here names, closed.
+/// What goes out (dones).
+pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate::work::Listed) -> Vec<Io> {
+    let Some(bag_hash) = crate::rekey_round::Held::of(h).map(|x| x.bag) else { return Vec::new() };
+    let sp = identity::hex(space);
+    let (mut p, d) = (pending(h, m), done(h, m));
+    let p0 = p.clone();
+    let mut asks = work_asks(h, m);
+    let a0 = asks.len();
+    let mut new = Vec::new();
+    let mut trace = Vec::new();
+    let mut io = Vec::new();
+    let roster = crate::upkeep::roster_kept(h, m, space);
+    for (id, item) in &l.open {
+        let mut t = item.target.split('|');
+        match item.kind.as_str() {
+            "history-ask" => {
+                let (Some(from), Some(below)) = (t.next(), t.next().and_then(|b| b.parse::<u64>().ok())) else { continue };
+                let w = t.next().filter(|w| !w.is_empty());
+                let mut v = serde_json::json!({ "kind": "history-ask", "space": sp, "from": from, "below": below, "at": 0 });
+                if let Some(w) = w {
+                    v["w"] = w.into();
+                }
+                let a = ask_of(&sp, from, below, 0);
+                if !asks.iter().any(|x| x.3 == *id) {
+                    asks.push((sp.clone(), from.to_string(), below, *id));
+                }
+                take_ask(h, &bag_hash, m, &v, &a, &d, &mut p, &mut new, &mut trace);
+            }
+            "admit" => {
+                if t.next().is_some_and(|from| roster.iter().any(|x| x == from)) {
+                    io.extend(post_done(h, m, space, *id, *blake3::hash(item.target.as_bytes()).as_bytes()));
+                } else if !new.contains(&(*m, *space)) {
+                    new.push((*m, *space));
+                }
+            }
+            _ => {}
+        }
+    }
+    // (ANSWERED BY ANOTHER MEMBER — its done read: the ask dropped here.)
+    let gone: Vec<(String, String, u64)> = asks.iter().filter(|x| x.0 == sp && l.done.contains_key(&x.3)).map(|x| (x.0.clone(), x.1.clone(), x.2)).collect();
+    if !gone.is_empty() {
+        p.retain(|(s, f, b, _)| !gone.iter().any(|(gs, gf, gb)| gs == s && gf == f && gb == b));
+        asks.retain(|x| !l.done.contains_key(&x.3));
+        trace.push(format!("work list [{}]: {} ask(s) answered by another member — dropped here", &sp[..12], gone.len()));
+    }
+    if p != p0 {
+        set_pending(h, m, &p);
+    }
+    if asks.len() != a0 || !gone.is_empty() {
+        h.set_secret(&[WORK_ASKS, &m[..]].concat(), &bincode::serialize(&asks).expect("a list encodes"));
+    }
+    identity::upkeep_trace(h, &trace);
+    if !new.is_empty() {
+        crate::upkeep::mark(h, new);
+    }
+    io
 }
 
 /// A history answer in this account's inbox, kept: its space's epochs not held here yet, held for reading — for a space
@@ -313,7 +416,9 @@ pub fn answer_pending<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
         }
         for sp in spaces {
             // (Answers counted — a card step naming them is not one.)
-            let left = ANSWERS_A_WAKEUP.saturating_sub(io.iter().filter(|x| matches!(x, Io::Put { code: crate::upkeep::Code::Bag, .. })).count());
+            // (…a work list's done is not one.)
+            let lists: Vec<Vec<u8>> = identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default().iter().map(|x| crate::work::list_address(&x.space).to_vec()).collect();
+            let left = ANSWERS_A_WAKEUP.saturating_sub(io.iter().filter(|x| matches!(x, Io::Put { code: crate::upkeep::Code::Bag, params, .. } if !lists.contains(params))).count());
             if left == 0 {
                 return io;
             }
@@ -563,7 +668,7 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
             continue;
         }
         // (THE CAP: past it, carried to the next wake-up — never dropped.)
-        if io.len() >= limit {
+        if io.iter().filter(|x| matches!(x, Io::Put { params, .. } if *params != crate::work::list_address(space).to_vec())).count() >= limit {
             left_pending(h, member, &sp, &from, below, format!("past the cap ({limit} answers this run: `ANSWERS_A_WAKEUP` or the wake-up's `duty::CAP`)"));
             keep.push((s, from, below, at));
             continue;
@@ -598,6 +703,12 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
         }
         set_done(h, member, craftworks_rules::history::done_key(&a));
         set_done(h, member, answered_key(&s, &from, below));
+        // (Its work-list item closed: the other members skip it — `work_listed`.)
+        if let Some(item) = work_asks(h, member).iter().find(|x| x.0 == s && x.1 == from && x.2 <= below).map(|x| x.3) {
+            if let Some(d) = post_done(h, member, space, item, *blake3::hash(&sealed).as_bytes()) {
+                io.push(d);
+            }
+        }
         let handed: Vec<String> = answer["epochs"].as_array().map(|e| e.iter().filter_map(|x| x[0].as_u64()).map(|x| x.to_string()).collect()).unwrap_or_default();
         identity::upkeep_trace(h, &[format!("history [{}]: {} epoch(s) [{}] of {} handed to {} (bound {below}), sealed to its inbox key {}", &sp[..12], handed.len(), handed.join(" "), &sp[..12], from.get(12..20).unwrap_or(&from), &identity::hex(&key)[..8])]);
     }
@@ -814,15 +925,9 @@ pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roste
     }
     let w = identity::upkeep_wakeups(h);
     h.set_secret(&asking_key(m, space), &bincode::serialize(&(below, w, 0u32, to.clone())).expect("an ask encodes"));
-    identity::upkeep_trace(h, &[format!("history [{}]: asked of {} (bound {below}) — {why}", &identity::hex(space)[..12], to.len())]);
-    let io = sealed_asks(h, m, &me, space, below, &to, now_ms);
-    // (Each NAMED where its answerer reads, and copied — `owe`; re-asks are not: the first one's copy is enough.)
-    for x in &io {
-        owe(h, m, space, x);
-    }
-    let mut io = io;
-    io.extend(card_step(h, m));
-    io
+    identity::upkeep_trace(h, &[format!("history [{}]: asked on its work list (bound {below}) — {why}", &identity::hex(space)[..12])]);
+    let _ = (to, now_ms);
+    vec![list_ask(h, m, &me, space, below)]
 }
 
 /// A SPACE's EPOCH A PAGE's READ FOUND NO KEY FOR (`identity::KEY_MISSING`, noted by `Request::TableKeyAt` — G2c 3c:
@@ -892,23 +997,12 @@ pub(crate) fn gap_ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], roster
     }
     ask_for(h, m, space, e, roster, owner, keys, now_ms)
 }
-/// Each ask sealed and dropped (`index.send`'s one write, page and node: a PUT of the bag's item). It names this node's
-/// DEVICE in the space (`w`, its writer — what it listed in the space's writers bag): an answerer whose bag as read lacks
-/// it reads that listing from its copy (`inbox`).
-fn sealed_asks<H: Host>(h: &mut H, m: &[u8; 32], me: &str, space: &[u8; 32], below: u64, to: &[(String, [u8; 32])], now_ms: u64) -> Vec<Io> {
-    let mut item = serde_json::json!({ "kind": "history-ask", "space": identity::hex(space), "from": me, "below": below, "at": now_ms });
-    if let Some(w) = identity::upkeep_space_writer(h, m) {
-        item["w"] = identity::hex(w).into();
-    }
-    let item = item.to_string();
-    let mut io = Vec::new();
-    for (d, key) in to {
-        let (Some(to), Some(eph)) = (craftworks_account::did_bytes(d), identity::upkeep_random(h)) else { continue };
-        let sealed = identity::seal_to(key, item.as_bytes(), eph);
-        let address = identity::inbox_address(&to);
-        io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
-    }
-    io
+/// THE ASK POSTED on the space's WORK LIST (FOUNDATION §3 "Work lists" — before, sealed to named members' inboxes,
+/// `asked of N`): open-sealed (the asker holds no key of what it asks), naming this node's DEVICE in the space (`w`, what
+/// it listed in the writers bag) — every member's node follows the list; the same ask, the same item, re-asks included.
+fn list_ask<H: Host>(h: &mut H, m: &[u8; 32], me: &str, space: &[u8; 32], below: u64) -> Io {
+    let w = identity::upkeep_space_writer(h, m);
+    crate::work::post(&crate::work::list_address(space), &crate::work::Entry::Item(ask_item(me, below, w.as_ref())), crate::work::Seal::Open(space))
 }
 /// This node's unanswered asks whose re-ask is due, asked again (each once at each of `REASK_AT`; past the last, given
 /// up — a later gap or entry asks anew).
@@ -942,8 +1036,9 @@ fn reasks<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
                 }
             }
             h.set_secret(&asking_key(&m, &sp.space), &bincode::serialize(&(below, at, tries + 1, to.clone())).expect("an ask encodes"));
-            identity::upkeep_trace(h, &[format!("history [{}]: not answered — asked again ({} of {})", &identity::hex(&sp.space)[..12], tries + 1, REASK_AT.len())]);
-            io.extend(sealed_asks(h, &m, &me, &sp.space, below, &to, now_ms));
+            identity::upkeep_trace(h, &[format!("history [{}]: not answered — asked again on its work list ({} of {})", &identity::hex(&sp.space)[..12], tries + 1, REASK_AT.len())]);
+            let _ = now_ms;
+            io.push(list_ask(h, &m, &me, &sp.space, below));
         }
     }
     io
