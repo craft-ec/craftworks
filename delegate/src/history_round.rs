@@ -232,14 +232,9 @@ fn take_ask<H: Host>(h: &mut H, bag_hash: &[u8; 32], m: &[u8; 32], v: &serde_jso
 
 /// The work-list items this member TOOK as asks: `(space hex, asker, bound, item id)` — its answer closes the item.
 const WORK_ASKS: &[u8] = b"identity_history/work-asks/";
-/// The dones this member POSTED (item ids): each once.
-const WORK_DONE: &[u8] = b"identity_history/work-done/";
 type WorkAsks = Vec<(String, String, u64, [u8; 32])>;
 fn work_asks<H: Host>(h: &H, m: &[u8; 32]) -> WorkAsks {
     h.get_secret(&[WORK_ASKS, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
-}
-fn work_posted<H: Host>(h: &H, m: &[u8; 32]) -> Vec<[u8; 32]> {
-    h.get_secret(&[WORK_DONE, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
 /// A history ask's item (`kind` "history-ask", `target` "<asker>|<bound>|<its device, hex>"): the same ask, the same item.
 pub fn ask_item(from: &str, below: u64, w: Option<&[u8; 32]>) -> crate::work::Item {
@@ -249,20 +244,11 @@ pub fn ask_item(from: &str, below: u64, w: Option<&[u8; 32]>) -> crate::work::It
 pub fn admit_item(from: &str, w: &[u8; 32]) -> crate::work::Item {
     crate::work::Item::new("admit", &format!("{from}|{}", identity::hex(w)), &[])
 }
-/// THE DONE of `item`, posted once by this member, sealed at the newest epoch it holds (only members read it).
+/// THE DONE of `item`, posted once by this member, sealed at the newest epoch it holds (`work::post_sealed`).
 fn post_done<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], item: [u8; 32], result: [u8; 32]) -> Option<Io> {
-    let mut posted = work_posted(h, m);
-    if posted.contains(&item) {
-        return None;
-    }
-    let (epoch, secret) = identity::epochs_below(h, m, *space, u64::MAX).last().copied()?;
-    posted.push(item);
-    if posted.len() > 256 {
-        posted.remove(0);
-    }
-    h.set_secret(&[WORK_DONE, &m[..]].concat(), &bincode::serialize(&posted).expect("a list encodes"));
+    let io = crate::work::post_sealed(h, m, space, vec![crate::work::Entry::Done { item, result }])?;
     identity::upkeep_trace(h, &[format!("work list [{}]: item {} done here", &identity::hex(space)[..12], &identity::hex(item)[..8])]);
-    Some(crate::work::post(&crate::work::list_address(space), &crate::work::Entry::Done { item, result }, crate::work::Seal::Epoch(epoch, &secret)))
+    Some(io)
 }
 /// THE SPACE's WORK LIST AS READ (`work::taken`): each open HISTORY ASK taken as an inbox's is (`take_ask`); an ask a
 /// done names — another member answered it — dropped; each open ADMIT whose asker the list kept here names, closed.
@@ -278,7 +264,13 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
     let mut trace = Vec::new();
     let mut io = Vec::new();
     let roster = crate::upkeep::roster_kept(h, m, space);
+    // (THIS ACCOUNT's OWN asks: never taken here — the asker cannot answer itself; live k68 on d068372, B's node took its
+    // own ask and began its space's round for it.)
+    let me = identity::upkeep_account(h, m).map(|(did, _)| craftworks_account::did(&did));
     for (id, item) in &l.open {
+        if item.kind == "history-ask" && me.as_deref().is_some_and(|me| item.target.split('|').next() == Some(me)) {
+            continue;
+        }
         let mut t = item.target.split('|');
         match item.kind.as_str() {
             "history-ask" => {

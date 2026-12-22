@@ -1825,6 +1825,10 @@ fn a_files_rekey_with_a_page_open_is_charged_within_the_cap() {
 thread_local! {
     /// How many files the test space holds (`world_of_shape`: the first of 300 KB, the others 60 KB).
     static FILES: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+    /// The space's WORK LIST as this node last read it, set before the run (`work::seen`): `rekey_pieces`.
+    static LIST_SEEN: std::cell::RefCell<Option<crate::work::Seen>> = const { std::cell::RefCell::new(None) };
+    /// The entries the run posted on the space's work list: `(kind, id)` — "item"/"done".
+    static LIST_POSTS: std::cell::RefCell<Vec<(&'static str, [u8; 32])>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 /// What one member's node did in a removal's FILES RE-KEY of a space of `n` files of 60 KB, its list `others` besides this
 /// member — the others' nodes ABSENT (nothing they do reaches the network): `(rows its share, rows re-keyed here before
@@ -1851,6 +1855,27 @@ fn rekey_pieces(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>, V
     let mut b = Bucket { bal: 10_000_000, t_ms: 0, min: 10_000_000, skipped: Vec::new(), spent: 0 };
     let (mut before, mut spent_before, mut all) = (0usize, 0i64, None);
     let mut todo: Vec<Io> = Vec::new();
+    if let Some(seen) = LIST_SEEN.with(|l| l.borrow().clone()) {
+        crate::work::set_seen_for_tests(&mut h, &SPACE, &seen);
+    }
+    LIST_POSTS.with(|l| l.borrow_mut().clear());
+    let list = crate::work::list_address(&SPACE);
+    // (The space's list there — made by a page's first post, a joiner's admit: a delegate never makes a bag.)
+    n2.net.0.insert(upkeep::id_of(&contract_keys::code_hash(BAG), &list), craftworks_bag_contract::encode(&list, &[]));
+    let posts = |h: &crate::testhost::Map, out: &[Io]| {
+        let epochs = identity::epochs_below(h, &member, SPACE, u64::MAX);
+        for x in out {
+            if let Io::Put { params, state, .. } = x {
+                if params.as_slice() == list.as_slice() {
+                    let l = crate::work::read(&list, state, &crate::work::Keys::Space(&SPACE, &epochs));
+                    LIST_POSTS.with(|p| {
+                        p.borrow_mut().extend(l.open.keys().map(|id| ("item", *id)));
+                        p.borrow_mut().extend(l.done.keys().map(|id| ("done", *id)));
+                    });
+                }
+            }
+        }
+    };
     for w in 0..10u64 {
         identity::upkeep_set_clock(&mut h, 1_800_000_000 + 60 * w);
         let Some(mut t) = b.admits(60_000 * w) else {
@@ -1859,6 +1884,7 @@ fn rekey_pieces(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>, V
         };
         let (_, out) = crate::node::wakeup(&mut h);
         b.run("wake", &out);
+        posts(&h, &out);
         todo.extend(out);
         while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
             t += 30;
@@ -1869,6 +1895,7 @@ fn rekey_pieces(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>, V
                 upkeep::Reply::Updated { id, ok } => ("updated", crate::node::updated(&mut h, id, ok).1),
             };
             b.run(kind, &out);
+            posts(&h, &out);
             todo.extend(out);
         }
         let done = crate::testhost::said(&h).iter().filter(|l| l.starts_with("files-rekeyed")).count();
@@ -1909,6 +1936,34 @@ fn every_node_rekeys_every_due_row_at_once_and_the_pieces_converge() {
     assert_eq!(pieces.len(), 6);
     assert_eq!(pieces, pieces_b, "whoever re-keys a row makes the same pieces");
     assert!(control.1 == share && share < 6, "control: the share's rule — {} re-keyed before 60 s, its share {share}", control.1);
+}
+
+/// RE-KEY ITEMS ON THE SPACE's WORK LIST (FOUNDATION §3 "Work lists"): a removal's due rows are posted as items (one
+/// write) and each closed by a done once its row is written; a node that has read those dones re-keys none of them —
+/// another member did, with the same pieces. NEGATIVE CONTROL (`rekey_round::NO_REKEY_ITEMS`): the dones read, every row
+/// re-keyed here again.
+#[test]
+fn a_rekey_done_by_another_member_on_the_work_list_is_skipped() {
+    let others = vec![craftworks_account::did(&[0x51; 32])];
+    crate::duty::NO_CAP.with(|f| f.set(true));
+    let (_, _, _, _, pieces) = rekey_pieces(4, &others);
+    let posted = LIST_POSTS.with(|l| l.borrow().clone());
+    let items: std::collections::BTreeSet<[u8; 32]> = posted.iter().filter(|x| x.0 == "item").map(|x| x.1).collect();
+    let dones: std::collections::BTreeSet<[u8; 32]> = posted.iter().filter(|x| x.0 == "done").map(|x| x.1).collect();
+    let item_writes = posted.iter().filter(|x| x.0 == "item").count();
+    // ANOTHER NODE: the list's dones read before its round.
+    LIST_SEEN.with(|l| *l.borrow_mut() = Some((items.clone(), dones.clone())));
+    let (_, _, _, _, skipped) = rekey_pieces(4, &others);
+    crate::rekey_round::NO_REKEY_ITEMS.with(|f| f.set(true));
+    let (_, _, _, _, control) = rekey_pieces(4, &others);
+    crate::rekey_round::NO_REKEY_ITEMS.with(|f| f.set(false));
+    LIST_SEEN.with(|l| *l.borrow_mut() = None);
+    crate::duty::NO_CAP.with(|f| f.set(false));
+    eprintln!("RE-KEY ITEMS, 4 files: posted {} item(s) ({item_writes} entries), {} done(s); re-keyed here {}; with the dones read {}; CONTROL (no list) {}", items.len(), dones.len(), pieces.len(), skipped.len(), control.len());
+    assert_eq!((items.len(), item_writes, dones.len(), pieces.len()), (4, 4, 4, 4), "each due row an item, posted once, closed once");
+    assert_eq!(items, dones, "each item closed by its own done");
+    assert_eq!(skipped.len(), 0, "every row another member re-keyed: skipped");
+    assert_eq!(control.len(), 4, "control: every row re-keyed again");
 }
 
 // ---- G2c 4a: THE ACCOUNT's OWN TABLES (`Reading::of_account`) — as storage.js keeps them: each device's CATALOG

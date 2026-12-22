@@ -68,7 +68,7 @@ impl Entry {
         }
     }
     /// Its id: an item's, or its done's (the item's id and its result).
-    fn id(&self) -> [u8; 32] {
+    pub fn id(&self) -> [u8; 32] {
         match self {
             Entry::Item(i) => i.id(),
             Entry::Done { item, result } => *blake3::Hasher::new_derive_key("craftworks 2026-12-22 work done").update(item).update(result).finalize().as_bytes(),
@@ -175,6 +175,62 @@ pub fn order(node: &[u8; 32], listed: &Listed) -> Vec<([u8; 32], Item)> {
 pub fn post(address: &[u8; 32], e: &Entry, how: Seal) -> Io {
     let item = craftworks_bag_contract::grind(address, &seal(e, how));
     Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(address, &[item]) }
+}
+
+/// Several entries in ONE write (one PUT, one operation against the cap): the bag unions them.
+pub fn post_all(address: &[u8; 32], es: &[Entry], how: Seal) -> Io {
+    let items: Vec<Vec<u8>> = es.iter().map(|e| craftworks_bag_contract::grind(address, &seal(e, how))).collect();
+    Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(address, &items) }
+}
+/// THE TAKING ORDER of an item at a node: `hash(node ‖ item)` — different nodes start on different items.
+pub fn rank(node: &[u8; 32], id: &[u8; 32]) -> [u8; 32] {
+    *blake3::Hasher::new_derive_key("craftworks 2026-12-22 work order").update(node).update(id).finalize().as_bytes()
+}
+/// Whether `space` is one of `m`'s mandated spaces (its list followed here).
+pub fn is_space<H: Host>(h: &H, m: &[u8; 32], space: &[u8; 32]) -> bool {
+    lists(h).iter().any(|(x, s, _)| x == m && s.as_ref() == Some(space))
+}
+/// What a space's list held when last read here (`taken`): its open items' ids and its done ids.
+const SEEN: &[u8] = b"work/seen/";
+pub type Seen = (std::collections::BTreeSet<[u8; 32]>, std::collections::BTreeSet<[u8; 32]>);
+pub fn seen<H: Host>(h: &H, space: &[u8; 32]) -> Seen {
+    h.get_secret(&[SEEN, &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+#[cfg(test)]
+pub fn set_seen_for_tests<H: Host>(h: &mut H, space: &[u8; 32], s: &Seen) {
+    h.set_secret(&[SEEN, &space[..]].concat(), &bincode::serialize(s).expect("ids encode"));
+}
+/// This member's ITEMS POSTED, by entry id (each once — a done, or a re-key's item).
+const POSTED: &[u8] = b"work/posted/";
+fn posted<H: Host>(h: &H, m: &[u8; 32]) -> Vec<[u8; 32]> {
+    h.get_secret(&[POSTED, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// ENTRIES POSTED by `m` on `space`'s list, in one write, sealed at the newest epoch it holds (only members read them);
+/// each entry once (`posted`), and none a done or an item the list already holds (`seen`). `None`: nothing new, or no
+/// epoch held.
+pub fn post_sealed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], es: Vec<Entry>) -> Option<Io> {
+    let (open, done) = seen(h, space);
+    let mut mine = posted(h, m);
+    let es: Vec<Entry> = es
+        .into_iter()
+        .filter(|e| {
+            let id = e.id();
+            !mine.contains(&id)
+                && match e {
+                    Entry::Item(i) => !open.contains(&i.id()) && !done.contains(&i.id()),
+                    Entry::Done { item, .. } => !done.contains(item),
+                }
+        })
+        .collect();
+    if es.is_empty() {
+        return None;
+    }
+    let (epoch, secret) = identity::epochs_below(h, m, *space, u64::MAX).last().copied()?;
+    mine.extend(es.iter().map(Entry::id));
+    let n = mine.len().saturating_sub(512);
+    mine.drain(..n);
+    h.set_secret(&[POSTED, &m[..]].concat(), &bincode::serialize(&mine).expect("a list encodes"));
+    Some(post_all(&list_address(space), &es, Seal::Epoch(epoch, &secret)))
 }
 
 /// The SPACE's list address.
@@ -294,6 +350,11 @@ pub fn taken<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
         let Some(space) = space.filter(|_| x == *id) else { continue };
         let epochs = identity::epochs_below(h, &m, space, u64::MAX);
         let l = read(&list_address(&space), &state, &Keys::Space(&space, &epochs));
+        // (Written when it moved only: a wake-up that finds the list as it was writes nothing.)
+        let s: Seen = (l.open.keys().copied().collect(), l.done.keys().copied().collect());
+        if seen(h, &space) != s {
+            h.set_secret(&[SEEN, &space[..]].concat(), &bincode::serialize(&s).expect("ids encode"));
+        }
         io.extend(crate::history_round::work_listed(h, &m, &space, &l));
     }
     io

@@ -306,7 +306,12 @@ enum After {
     /// A new salt written: plan again.
     Replan,
     /// A row written: its old pieces burned (`old`, with `secret`) when no row names `old_key` any more; then the next.
-    Row { burn: Option<([u8; 32], Vec<[u8; 32]>, String)> },
+    Row {
+        burn: Option<([u8; 32], Vec<[u8; 32]>, String)>,
+        /// Its item on the space's work list: closed by a done once the row is written.
+        #[serde(default)]
+        done: Option<[u8; 32]>,
+    },
     /// The account's `people` rows written (`circles_step`): its holders told (`sends`), then its files planned.
     Circles { sends: Vec<Io> },
 }
@@ -782,8 +787,12 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                     io.extend(plan(h, &c, r, now_ms));
                     io
                 }
-                After::Row { burn } => {
+                After::Row { burn, done } => {
                     let mut io = Vec::new();
+                    // (ITS ITEM CLOSED on the space's work list: another member reading the done skips it — `plan_rows`.)
+                    if let Some(item) = done {
+                        io.extend(crate::work::post_sealed(h, &r.member, &r.space, vec![crate::work::Entry::Done { item, result: *blake3::hash(item.as_slice()).as_bytes() }]));
+                    }
                     if let Some((old_key, old, secret)) = burn {
                         let still = rekey::key_rows(&r.reading.rows("files")).iter().any(|k| k.v.get("key").and_then(|v| v.as_str()) == Some(&table::hex(&old_key)));
                         if !still {
@@ -1170,7 +1179,22 @@ fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>
     {
         r.over = Vec::new();
     }
-    let queue: Vec<Task> = mine.iter().map(Task::of).collect();
+    let mut queue: Vec<Task> = mine.iter().map(Task::of).collect();
+    // THE SPACE's WORK LIST (FOUNDATION §3 "Work lists"): each due row an item — posted (one write, the ones the list
+    // lacks); a row another member's done closed, skipped; the rest taken in this node's order, `hash(node ‖ item)`.
+    let mut post = None;
+    if rekey_items() && crate::work::is_space(h, &r.member, &r.space) {
+        let (_, done) = crate::work::seen(h, &r.space);
+        let before = queue.len();
+        queue.retain(|t| !done.contains(&rekey_item(t, r.salt).id()));
+        let closed = before - queue.len();
+        queue.sort_by_key(|t| crate::work::rank(&r.member, &rekey_item(t, r.salt).id()));
+        let items: Vec<crate::work::Entry> = queue.iter().map(|t| crate::work::Entry::Item(rekey_item(t, r.salt))).collect();
+        post = crate::work::post_sealed(h, &r.member, &r.space, items);
+        if closed > 0 || post.is_some() {
+            crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_READ, &format!("{}: work list — {closed} re-key(s) done by another member, skipped; {} posted", r.name, if post.is_some() { "items" } else { "none" }));
+        }
+    }
     // What it found, SAID — always (a round that does nothing is otherwise silent): what it read, what is due.
     {
         let name = r.name.clone();
@@ -1201,7 +1225,9 @@ fn plan_rows<H: Host>(h: &mut H, c: &Held, mut r: Round, st: Option<rekey::Salt>
             (!held.contains(&(k.id.clone(), key))).then_some(Take { id: k.id, key, root })
         })
         .collect();
-    next_due(h, c, r, now_ms)
+    let mut io: Vec<Io> = post.into_iter().collect();
+    io.extend(next_due(h, c, r, now_ms));
+    io
 }
 
 /// EVERY MEMBER's NODE RE-KEYS EVERY DUE ROW AT ONCE (owner 12-20: no single-node dependence — FOUNDATION "NOTHING A
@@ -1358,7 +1384,30 @@ fn write_row<H: Host>(h: &mut H, c: &Held, r: Round, due: &Task, row: &str, burn
         (k.into_bytes(), Some(v.into_bytes())),
         (format!("p/{}", due.id).into_bytes(), None),
     ];
-    write_step(h, c, r, rows, After::Row { burn }, false)
+    let done = crate::work::is_space(h, &r.member, &r.space).then(|| rekey_item(due, r.salt).id());
+    write_step(h, c, r, rows, After::Row { burn, done }, false)
+}
+
+/// A RE-KEY's ITEM on the space's work list (FOUNDATION §3 "Work lists"): `kind` "rekey", `target` "<file id>|<salt
+/// number>" ("|pub": a public file, keyed by its content alone) — every member that finds the row due posts the same
+/// item. Its pieces are the same whoever makes them (`files`: key and nonces derived, no random one), so two doing it
+/// is harmless; a done read skips it.
+fn rekey_item(t: &Task, salt: Option<([u8; 32], i64)>) -> crate::work::Item {
+    let n = if t.public { "pub".to_string() } else { salt.map(|s| s.1.to_string()).unwrap_or_default() };
+    crate::work::Item::new("rekey", &format!("{}|{n}", t.id), &[])
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL: the space's work list neither posted to nor read by the re-key — every due row re-keyed
+    /// here, each node deriving its work from its own copies alone.
+    pub(crate) static NO_REKEY_ITEMS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn rekey_items() -> bool {
+    #[cfg(test)]
+    if NO_REKEY_ITEMS.with(|f| f.get()) {
+        return false;
+    }
+    true
 }
 
 /// One step of a write (listing first when the feed is new, a flush when due: then the rows again once answered).
