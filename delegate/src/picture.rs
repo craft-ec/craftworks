@@ -351,9 +351,9 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
     // …and ITS OWN FEEDS READ AT LEAST AS FAR AS ITS IDENTITY SIGNED (`own_signed_unread`): the stale copy let go, the
     // space's round run again at once — it reads it anew (`reread`).
     if let Some(me) = identity::upkeep_space_writer(h, &r.member) {
-        for (id, params, seq) in r.reading.own_steps(tail, &me) {
+        for (id, _, seq) in r.reading.own_steps(tail, &me) {
             // (Its own step is never read from its copy: one that did not land is built again — `landing_read`.)
-            if let Some(m) = own_signed_unread(h, &r.member, &id, &params, seq) {
+            if let Some(m) = own_signed_unread(h, &id, seq) {
                 missing.push(m);
                 crate::door::written(h, &id);
                 stale_again(h, &r.member, &r.space);
@@ -594,35 +594,38 @@ fn behind<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], seq: u64) -> Opt
     None
 }
 
-/// A FEED OF THIS NODE's READ BELOW THE LAST STEP ITS IDENTITY SIGNED (the fork guard's record, `identity::signed_seq`):
-/// `Some(Missing)` — the picture holds less than this identity wrote. Its pages write the same feeds through the same
-/// fork guard (a v462 page's key operations, the account's channel); a write decided on this read would go PAST that
-/// step (the write's skip: a whole state from this read) and drop the rows the page wrote. (G2c sim, self-enter seed
-/// 124, 11-28: C's node read its feed, C's page wrote two key operations into it, C's node reconciled on its read and
-/// PUT a whole state past the page's step — both operations gone, A's key change built on one waiting for good.) Short
-/// until a read holds it; a step that NEVER LANDED (signed, its write lost) is let go after `WRITE_OUT` wake-ups of reads
-/// below it — then the node's write goes past it, as before.
-const SIGNED_UNREAD: &[u8] = b"identity_picture/signed-unread/";
-fn own_signed_unread<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], params: &[u8], seq: u64) -> Option<Missing> {
-    let key = [SIGNED_UNREAD, &member[..], &id[..]].concat();
-    let signed = identity::signed_seq(h, params).filter(|s| *s > seq);
-    let kept = h.get_secret(&key).filter(|v| v.len() == 16).map(|v| (u64::from_le_bytes(v[..8].try_into().expect("8")), u64::from_le_bytes(v[8..].try_into().expect("8"))));
-    let Some(signed) = signed else {
-        if kept.is_some() {
+/// A FEED OF THIS NODE's READ BELOW A STEP THIS NODE WROTE (`LANDING`, its one write path's record): `Some(Missing)` —
+/// decided on, its write would go past its own step on a base without it. Whose step: THIS NODE's only — a page's step
+/// is the page's write, checked by the page's own `landed`; the node tracks none of it (G2c collapse P5). Short:
+///   - an UPDATE sent, not answered: until its answer (unanswered past `WRITE_OUT` wake-ups: let go, as the door lets an
+///     unanswered request go);
+///   - an UPDATE answered: until X read after it says whether it landed (`landing_read`: landed — read; not landed —
+///     built again on what the network has). No let-go: the next read decides;
+///   - a PUT (a new tail — no step before it, so nothing to land on): `WRITE_OUT` wake-ups of reads that do not hold it,
+///     then let go — THE PUT's LET-GO, all that covers a PUT whose read never shows it (a delegate's PUT is stored, not
+///     hosted: live k68-erase on fy, a feed the node made read NOT THERE and written again, refused `WouldFork`).
+fn own_signed_unread<H: Host>(h: &mut H, id: &[u8; 32], seq: u64) -> Option<Missing> {
+    let key = [LANDING, &id[..]].concat();
+    let l = h.get_secret(&key).and_then(|v| Landing::parse(&v))?;
+    if seq >= l.step {
+        // (Read at or past its own step: a PUT's or an unanswered UPDATE's record done; an answered one is `landing_read`'s.)
+        if l.kind != ANSWERED {
             h.set_secret(&key, &[]);
         }
         return None;
-    };
-    let w = identity::upkeep_wakeups(h);
-    match kept {
-        // (NOT LANDED — this node's own step, answered, absent from X as read after: built again — `landing_read`.)
-        Some((s, NOT_LANDED)) if s == signed => None,
-        Some((s, since)) if s == signed => (w < since + WRITE_OUT).then_some(Missing::OwnSignedUnread { read: seq, signed }),
-        _ => {
-            h.set_secret(&key, &[&signed.to_le_bytes()[..], &w.to_le_bytes()].concat());
-            Some(Missing::OwnSignedUnread { read: seq, signed })
-        }
     }
+    let w = identity::upkeep_wakeups(h);
+    let short = match l.kind {
+        ANSWERED => true,
+        _ => w < l.at + WRITE_OUT,
+    };
+    if !short {
+        h.set_secret(&key, &[]);
+        let what = if l.kind == PUT { "its PUT's let-go: a new tail's read never held it" } else { "its UPDATE unanswered" };
+        identity::upkeep_trace(h, &[format!("landing: {} step {} let go after {WRITE_OUT} wake-ups — {what}", identity::hex(&id[..4]), l.step)]);
+        return None;
+    }
+    Some(Missing::OwnSignedUnread { read: seq, signed: l.step })
 }
 
 /// A WRITE of a tail SENT (`seq`: the step it carries) and not answered yet: while it is OUT (at most `WRITE_OUT`
@@ -648,7 +651,7 @@ fn writing_out<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32]) -> bool {
 /// again: the answer came, the feed had not changed since, and C, the lowest placed member, never resolved two heads).
 pub(crate) fn written<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> bool {
     let key = [WRITING, &id[..]].concat();
-    let Some(v) = h.get_secret(&key).filter(|v| v.len() == 48) else { return false };
+    let Some(_v) = h.get_secret(&key).filter(|v| v.len() == 48) else { return false };
     h.set_secret(&key, &[]);
     if ok {
         // (ANSWERED IS NOT LANDED — `tail::landed`, the page's rule: the step is never taken as SEEN by its answer; X read
@@ -657,45 +660,57 @@ pub(crate) fn written<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> bool {
         // (its step 8 delivered after it), answered, never in X; A waited on it to rest.)
         #[cfg(test)]
         if NO_LANDED.with(|f| f.get()) || std::env::var("SIM_NO_LANDED").is_ok() {
-            let member: [u8; 32] = v[..32].try_into().expect("32");
-            let _ = behind(h, &member, id, u64::from_le_bytes(v[32..40].try_into().expect("8")));
+            let member: [u8; 32] = _v[..32].try_into().expect("32");
+            let _ = behind(h, &member, id, u64::from_le_bytes(_v[32..40].try_into().expect("8")));
         }
     }
     true
 }
 
-/// THIS NODE's UPDATE OF A TAIL — the one write path, `write::signed_with`: `(member, params)` of its last step, and
-/// whether its answer came (`update_answered`). A PUT's step clears it (a new tail: read as the page reads one it made).
+/// THIS NODE's WRITE OF A TAIL — the one write path, `write::signed_with`: kind (an UPDATE sent, answered; a PUT), the
+/// wake-up it was made at, the step, `(member, params)`. Read by `own_signed_unread`, decided by `landing_read`.
 const LANDING: &[u8] = b"identity_picture/landing/";
-/// `own_signed_unread`'s mark for a step this node's own write did not land: not waited on — built again.
-const NOT_LANDED: u64 = u64::MAX;
+const SENT: u8 = 0;
+const ANSWERED: u8 = 1;
+const PUT: u8 = 2;
+/// `[kind][at: u64][this node's step: the fork guard's `seq ‖ value hash` as it signed it, 40 B][member: 32 B][params]`.
+struct Landing {
+    kind: u8,
+    at: u64,
+    step: u64,
+    mine: Vec<u8>,
+    params: Vec<u8>,
+}
+impl Landing {
+    fn parse(v: &[u8]) -> Option<Landing> {
+        (v.len() > 81).then(|| Landing { kind: v[0], at: u64::from_le_bytes(v[1..9].try_into().expect("8")), step: u64::from_le_bytes(v[9..17].try_into().expect("8")), mine: v[9..49].to_vec(), params: v[81..].to_vec() })
+    }
+}
 #[cfg(test)]
 thread_local! {
     /// THE NEGATIVE CONTROL (the node before): an answered step taken as SEEN, never checked against X — waited on.
     pub(crate) static NO_LANDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 pub(crate) fn landing<H: Host>(h: &mut H, member: &[u8; 32], params: &[u8], id: &[u8; 32], update: bool) {
-    let key = [LANDING, &id[..]].concat();
-    if update {
-        h.set_secret(&key, &[&[0u8][..], &member[..], params].concat());
-    } else if h.get_secret(&key).is_some_and(|v| !v.is_empty()) {
-        h.set_secret(&key, &[]);
-    }
+    // (Called once its step is signed: the fork guard holds it.)
+    let Some(mine) = identity::signed_summary(h, params).filter(|m| m.len() >= 40) else { return };
+    let at = identity::upkeep_wakeups(h);
+    let kind = if update { SENT } else { PUT };
+    h.set_secret(&[LANDING, &id[..]].concat(), &[&[kind][..], &at.to_le_bytes(), &mine[..40], &member[..], params].concat());
 }
 /// AN UPDATE ANSWERED (`node::updated`, taken or refused): X's copy let go — the next read of it is the network's, after
 /// the answer — and its step checked there (`landing_read`).
 pub(crate) fn update_answered<H: Host>(h: &mut H, id: &[u8; 32]) {
     let key = [LANDING, &id[..]].concat();
-    let Some(mut v) = h.get_secret(&key).filter(|v| v.len() > 33) else { return };
-    v[0] = 1;
+    let Some(mut v) = h.get_secret(&key).filter(|v| Landing::parse(v).is_some_and(|l| l.kind == SENT)) else { return };
+    v[0] = ANSWERED;
     h.set_secret(&key, &v);
     crate::door::written(h, id);
 }
 /// A READ OF X AFTER THIS NODE's UPDATE OF IT WAS ANSWERED (`node::answered`): DID ITS STEP LAND — `data::tail_landed`,
-/// `tail::landed` (the page's `tail_landed`): the identity's last step of X (the fork guard's `seq ‖ value hash`) against
-/// what the network answered. NOT LANDED — another state at or past it never, a state below it: the round builds again
-/// on what the network has (`own_signed_unread` lets the step go: the write goes past it, the identity's fork guard's
-/// skip). Landed: done. Not known: asked at the next read.
+/// `tail::landed` (the page's `tail_landed`): this node's step of X (the fork guard's `seq ‖ value hash` as signed) against
+/// what the network answered. Decided either way, the record goes: NOT LANDED — the round builds again on what the
+/// network has (its write goes past the step, the identity's fork guard's skip); landed — read. Not known: the next read.
 pub(crate) fn landing_read<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) {
     // (`SIM_NO_LANDED`: the negative control in the sim — device-joins seed 22.)
     #[cfg(test)]
@@ -703,16 +718,11 @@ pub(crate) fn landing_read<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8
         return;
     }
     let key = [LANDING, &id[..]].concat();
-    let Some(v) = h.get_secret(&key).filter(|v| v.len() > 33 && v[0] == 1) else { return };
-    let member: [u8; 32] = v[1..33].try_into().expect("32");
-    let params = &v[33..];
-    let Some(mine) = identity::signed_summary(h, params) else { return };
-    match craftworks_data::tail_landed(params, &mine, state) {
+    let Some(l) = h.get_secret(&key).and_then(|v| Landing::parse(&v)).filter(|l| l.kind == ANSWERED) else { return };
+    match craftworks_data::tail_landed(&l.params, &l.mine, state) {
         Some(false) => {
             h.set_secret(&key, &[]);
-            let signed = u64::from_le_bytes(mine[..8].try_into().expect("8"));
-            h.set_secret(&[SIGNED_UNREAD, &member[..], &id[..]].concat(), &[signed.to_le_bytes(), NOT_LANDED.to_le_bytes()].concat());
-            identity::upkeep_trace(h, &[format!("landed: {} step {signed} answered, not in X as read after — built again on what the network has", identity::hex(&id[..4]))]);
+            identity::upkeep_trace(h, &[format!("landed: {} step {} answered, not in X as read after — built again on what the network has", identity::hex(&id[..4]), l.step)]);
         }
         Some(true) => {
             h.set_secret(&key, &[]);
@@ -760,7 +770,7 @@ pub(crate) fn account<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], log
     let (leaf_list, writers) = craftworks_groups::account_inputs(&ops, &d_rows);
     let leaves: BTreeMap<[u8; 32], [u8; 32]> = leaf_list.into_iter().collect();
     let check = AccountCheck { current: current.clone(), ever, writers, leaves: leaves.iter().map(|(m, l)| (*m, *l)).collect() };
-    let mut missing: Vec<Missing> = behind(h, member, ch, seq).into_iter().chain(own_signed_unread(h, member, ch, params, seq)).collect();
+    let mut missing: Vec<Missing> = behind(h, member, ch, seq).into_iter().chain(own_signed_unread(h, ch, seq)).collect();
     // (EVIDENCE — VERSIONED COPIES: the channel's step read before, or signed here, read from its copy.)
     for m in &missing {
         if let Missing::StateBehind { seen: n, .. } | Missing::OwnSignedUnread { signed: n, .. } = m {
@@ -967,12 +977,50 @@ mod tests {
             landing_read(&mut h, &id, Some(&read.o.state()));
             NO_LANDED.with(|f| f.set(false));
             let cleared = h.get_secret(&[LANDING, &id[..]].concat()).is_none_or(|v| v.is_empty());
-            (own_signed_unread(&mut h, &member, &id, &params, read.o.seq()).is_some(), cleared)
+            (own_signed_unread(&mut h, &id, read.o.seq()).is_some(), cleared)
         };
         assert_eq!(run(true, false, &f2), (false, true), "answered, X read after it below the step: built again");
         assert_eq!(run(true, false, &f3), (false, true), "control: X read at the step — landed, nothing waited on");
         assert_eq!(run(false, false, &f2), (true, false), "control: not answered yet — waited on");
         assert_eq!(run(true, true, &f2), (true, false), "negative control (`NO_LANDED`): waited on as unread");
+    }
+
+    /// WHOSE STEP IS WAITED ON (G2c collapse P5 — the `WRITE_OUT` let-go of every signed step removed): this node's
+    /// answered UPDATE — until X read after decides, NO let-go however many wake-ups; a PAGE's step (the fork guard past
+    /// the read, no `landing` of this node's) — never; this node's PUT — `WRITE_OUT` wake-ups, then its let-go; an UPDATE
+    /// never answered — `WRITE_OUT`, then let go. CONTROL: each read at its step — nothing waited on.
+    #[test]
+    fn only_this_nodes_own_write_is_waited_on_and_only_a_put_or_an_unanswered_update_is_let_go() {
+        use crate::follow_tests::{Feed, SPACE};
+        let name = crate::table::table_name(&SPACE, "pub-keyops");
+        let mut f = Feed::new(&ed25519_dalek::SigningKey::from_bytes(&[0x42; 32]), &name, &name, &[]);
+        f.o.public = true;
+        for i in 0..3 {
+            f.put(&format!("k{i}"), "v");
+        }
+        let (params, id, member) = (f.o.params.clone(), f.o.id_bytes(), [1u8; 32]);
+        // `write`: None — a page's step (the guard at 3, no landing here); Some(update) — this node's, then `answered`.
+        let waited = |write: Option<bool>, answered: bool, wakeups: u64, read: u64| {
+            let mut h = crate::testhost::Map::default();
+            let p = craftec_register_contract::wire::Params::parse(&params).expect("params");
+            h.set_secret(&[identity::GUARD, &p.hash[..]].concat(), &[&3u64.to_le_bytes()[..], &f.o.writer.body().hash()[..]].concat());
+            if let Some(update) = write {
+                landing(&mut h, &member, &params, &id, update);
+                if answered {
+                    update_answered(&mut h, &id);
+                }
+            }
+            h.set_secret(identity::UPKEEP_WAKEUPS, &wakeups.to_le_bytes());
+            own_signed_unread(&mut h, &id, read).is_some()
+        };
+        assert!(waited(Some(true), true, 0, 2), "this node's answered UPDATE, X not read after: waited on");
+        assert!(waited(Some(true), true, WRITE_OUT * 5, 2), "…and NOT let go by wake-ups: the next read decides (`landing_read`)");
+        assert!(!waited(None, false, 0, 2), "a page's step: never waited on by the node");
+        assert!(waited(Some(false), false, 0, 2), "this node's PUT read below it: waited on");
+        assert!(!waited(Some(false), false, WRITE_OUT, 2), "…its let-go past `WRITE_OUT` wake-ups");
+        assert!(waited(Some(true), false, WRITE_OUT - 1, 2), "an UPDATE unanswered: waited on");
+        assert!(!waited(Some(true), false, WRITE_OUT, 2), "…let go past `WRITE_OUT`, as an unanswered request");
+        assert!(!waited(Some(true), true, 0, 3) && !waited(Some(false), false, 0, 3), "control: read at its step — nothing waited on");
     }
 
     /// A CARD NAMING ANOTHER MEMBER NOW (a kicked member's card rewritten — 10-28 review): the one it named before KEPT,

@@ -110,6 +110,7 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
     }
     identity::upkeep_trace(h, &trace);
     let mut circles = false;
+    let mut trace_pending: Vec<String> = Vec::new();
     for opened in opened_all.into_iter().flatten() {
         let Ok(v) = serde_json::from_slice::<serde_json::Value>(&opened) else { continue };
         // A SOCIAL NOTICE (a follow, a credential handed, a friend made): kept, and the account's own round owed now
@@ -154,6 +155,7 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
             // (A re-ask of one already pending: its round was begun for the first — a change to the list begins it
             // again by its own input, never the re-ask.)
             Some(i) => {
+                trace_pending.push(format!("history [{}]: {}'s re-ask (bound {}) read at run clock {} — replaces its pending ask (bound {}), answered with it", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, crate::door::now_ms(), p[i].2));
                 p[i] = (a.space.clone(), a.from.clone(), a.below, a.at);
                 continue;
             }
@@ -163,14 +165,24 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
         // last read whole, or its inbox key not read: the round's read widens both. Kept, the wake-up's history step
         // answers it with no round — 11-25: every ask began one.)
         let Some(sp) = identity::unhex32(&a.space) else { continue };
-        let answerable = crate::upkeep::roster_kept(h, &m, &sp).contains(&a.from) && crate::upkeep::keys_round::inbox_keys_kept(h, &m, &sp).iter().any(|(d, _)| *d == a.from);
-        if !answerable && !new.contains(&(m, sp)) {
+        let listed = crate::upkeep::roster_kept(h, &m, &sp).contains(&a.from);
+        let keyed = crate::upkeep::keys_round::inbox_keys_kept(h, &m, &sp).iter().any(|(d, _)| *d == a.from);
+        // (READ, NOT ANSWERED IN THIS RUN — said with the run's own clock (`door::now_ms`; a trace line's `t` is the last
+        // wake-up's) and why: 12-22, k68 p4, A read B's first ask and answered only its second, a minute on, and nothing
+        // said when the first was read or what it waited on.)
+        let why = match (listed, keyed) {
+            (true, true) => "answerable from what is kept: the next wake-up's history step answers it".to_string(),
+            (l, k) => format!("its space's round begun ({}{})", if l { "" } else { "the asker not on the list kept here; " }, if k { "" } else { "its inbox key not read here" }),
+        };
+        trace_pending.push(format!("history [{}]: {}'s ask (bound {}) read at run clock {} — not answered in this run: {why}", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, crate::door::now_ms()));
+        if !(listed && keyed) && !new.contains(&(m, sp)) {
             new.push((m, sp));
         }
     }
     if p != p0 {
         set_pending(h, &m, &p);
     }
+    identity::upkeep_trace(h, &trace_pending);
     if circles {
         crate::rekey_round::circles_now(h, &m);
     }

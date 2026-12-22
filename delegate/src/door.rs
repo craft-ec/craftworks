@@ -1413,8 +1413,9 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     Woke { io, due }
 }
 
-// A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE (interim — FOUNDATION §3; removed once upstream hosts a delegate's
-// PUT): freenet 0.2.146 hosts what a CLIENT puts — its PUT comes back through the node's own loopback into
+// A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE — THE ONE INTERIM RELAY, freenet #6409 (FOUNDATION §3; removed once
+// upstream hosts a delegate's PUT; kept by the G2c collapse, P5, on the #6409 check — same node, 0.2.146: a client PUT
+// read back in 1 ms, a delegate PUT NotFound to its own client for 5 min, until another peer fetched it): freenet 0.2.146 hosts what a CLIENT puts — its PUT comes back through the node's own loopback into
 // `relay_put_store_locally`, `host_contract` (`operations/put/op_ctx_task.rs:2811`) and `complete_host_formation`
 // (`:2873` → `operations.rs:298-305`: announced, local hosting registered) — but a DELEGATE's PUT is only stored
 // (`contract.rs:1758-1786`, `upsert_contract_state_deferrable`: no PutOp, no host), and a client GET serves a local copy

@@ -301,8 +301,8 @@ export async function start(ctx) {
   const changing = (sp, p) => (moved(sp), p.finally(() => moved(sp)));
   // ONE READ PATH (FOUNDATION §3 R7): the node reads for itself — this page reads nothing for it, follows nothing for
   // it, and says it no state (the page's word was a second answer to "what is X now", stale on its own clock).
-  // THE PAGE CARRIES ITS NODE's WRITES (interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE"; gone
-  // once freenet hosts a delegate's PUT): freenet 0.2.146 serves this node's pages what a CLIENT put here, not what its
+  // THE PAGE CARRIES ITS NODE's WRITES — the one interim relay, freenet #6409 (FOUNDATION §3 "A SOLE HOLDER's WRITES
+  // ARE CARRIED BY ITS PAGE"; gone once freenet hosts a delegate's PUT): freenet 0.2.146 serves this node's pages what a CLIENT put here, not what its
   // DELEGATE put, so a write the node made with no other holder (the account's one device re-keying its own files) is
   // also listed for this page. PURE IO, no decision: each PUT as the node gave it (`core.frames_carry` — its bytes, the
   // page's contract code; no byte made here) through the one put (`ask`, as an upload's pieces), then SAID done once its
