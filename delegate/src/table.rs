@@ -78,6 +78,12 @@ struct Job {
     unread: usize,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (P4's read before): every tail a following read asks is subscribed, a past one too.
+    pub(crate) static NO_PAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A READ of some of a space's tables, in progress.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reading {
@@ -973,7 +979,22 @@ impl Reading {
         }
         self.waiting.push((id, i, None));
         crate::door::worth([id], feed_worth(table));
-        vec![Io::Get { id, subscribe: self.follow }]
+        vec![Io::Get { id, subscribe: self.follows(i) }]
+    }
+
+    /// WHETHER job `i`'s tail is FOLLOWED (a subscription) — this read follows (`follow`), and the tail is one that can
+    /// still move what this node decides. NEVER a PAST one — read, never a subscription slot (freenet 0.2.146: 256 a
+    /// delegate, none given back): a DEPARTED writer's capped catalog and feeds (`Catalog { capped }`, `Feed { cap }` —
+    /// read only up to their caps), a DROPPED device's read for where it stood (`Retired`), the `keys-history` bridge
+    /// (the epochs before the tree: read whole once, then crossed; `table_name`'s `x<space>-keys-history`).
+    fn follows(&self, i: usize) -> bool {
+        #[cfg(test)]
+        if NO_PAST.with(|f| f.get()) {
+            return self.follow;
+        }
+        let j = &self.jobs[i];
+        let past = matches!(j.purpose, Purpose::Catalog { capped: Some(_) } | Purpose::Feed { cap: Some(_) } | Purpose::Retired) || j.table.ends_with("-keys-history");
+        self.follow && !past
     }
 
     /// THE TAILS THIS READ TOOK FOR ABSENT FROM AN EARLIER DECISION (`absent`, `ask`) that `signed` says this identity
@@ -1000,7 +1021,7 @@ impl Reading {
             self.jobs[i].rows = None;
             self.waiting.push((id, i, None));
             crate::door::worth([id], feed_worth(&self.jobs[i].table));
-            io.push(Io::Get { id, subscribe: self.follow });
+            io.push(Io::Get { id, subscribe: self.follows(i) });
         }
         io
     }

@@ -178,6 +178,49 @@ fn a_space_table_reads_as_its_feeds_merged_departed_writers_capped() {
     assert!(!sealed_ids.is_empty(), "the flushed tree's blocks were read");
 }
 
+/// NEVER A PAST TAIL FOLLOWED (P4 — subscriptions go to decision inputs; freenet 0.2.146 holds 256 a delegate and gives
+/// none back): a FOLLOWING read subscribes a current writer's catalog and feeds, never a DEPARTED writer's capped catalog
+/// and feeds (read only up to their caps) nor the `keys-history` bridge (the epochs before the tree, read once).
+/// NEGATIVE CONTROL (`NO_PAST`, the read before): every one subscribed.
+#[test]
+fn a_following_read_never_subscribes_a_past_tail() {
+    let s0 = [0x10; 32];
+    let epochs = [(0, s0)];
+    let (a, d) = (writer(1), writer(4));
+    let (files, departed, history) = (table::table_name(&SPACE, "files"), table::table_name(&SPACE, "departed"), table::table_name(&SPACE, "keys-history"));
+    let mut net = Net::default();
+    catalog(&mut net, &a, &epochs, &["files", "departed", "keys-history"]);
+    let mut fa = Feed::new(&a, &files, &blinded("files"), &epochs);
+    fa.put(&mut net, "k/a1", "A's a1", None);
+    let mut ka = Feed::new(&a, &history, &blinded("keys-history"), &epochs);
+    ka.put(&mut net, "e0", "bridge", None);
+    let mut da = Feed::new(&a, &departed, &blinded("departed"), &epochs);
+    da.put(&mut net, &table::hex(&pubkey(&d)), &serde_json::json!({ "did": "did:craftec:D", "heads": { files.clone(): 1 } }).to_string(), None);
+    catalog(&mut net, &d, &epochs, &["files"]);
+    let mut fd = Feed::new(&d, &files, &blinded("files"), &epochs);
+    fd.put(&mut net, "k/d1", "D's d1", None);
+    writers_bag(&mut net, &s0, &[pubkey(&a), pubkey(&d)]);
+    let d_catalog = data::Open::new(TAIL, &pubkey(&d), &table::table_name(&SPACE, "tables")).id_bytes();
+    let run = |control: bool| {
+        table::NO_PAST.with(|f| f.set(control));
+        let c = codes();
+        let (mut r, first) = Reading::new(&c, SPACE, epochs.into_iter().collect(), vec![pubkey(&a)], &["files", "keys-history"]);
+        r.follow = true;
+        let mut subs: HashMap<[u8; 32], bool> = HashMap::new();
+        let mut todo = first.into_iter().map(|io| if let Io::Get { id, .. } = io { Io::Get { id, subscribe: true } } else { io }).collect::<Vec<_>>();
+        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+            let Io::Get { id, subscribe } = io else { panic!("a read only GETs") };
+            subs.insert(id, subscribe);
+            todo.extend(r.got(&c, id, net.0.get(&id).cloned()));
+        }
+        table::NO_PAST.with(|f| f.set(false));
+        assert!(r.done(), "the read finished");
+        [fa.o.id_bytes(), d_catalog, fd.o.id_bytes(), ka.o.id_bytes()].map(|id| subs.get(&id).copied())
+    };
+    assert_eq!(run(false), [Some(true), Some(false), Some(false), Some(false)], "a current feed followed; a departed writer's catalog and feed, and the bridge, read unfollowed");
+    assert_eq!(run(true), [Some(true); 4], "negative control (`NO_PAST`): every one subscribed");
+}
+
 #[test]
 fn without_the_epoch_a_feed_is_sealed_with_nothing_of_it_reads() {
     let (s0, s1) = ([0x10; 32], [0x11; 32]);
