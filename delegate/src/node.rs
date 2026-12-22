@@ -33,12 +33,15 @@ fn inbox_read<H: Host>(c: &mut H, id: [u8; 32], state: Option<&[u8]>) {
 
 /// A GET's ANSWER to every round (each takes only its own — R2), from the network or from the door's copy.
 pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
+    // (A READ OF A TAIL this node's UPDATE was answered for: did its step land — `picture::landing_read`.)
+    crate::picture::landing_read(c, &id, state.as_deref());
     // (A VERSIONED COPY this node asked for — `versioned::answered`: its X updated, X's rounds begun.)
     if let Some(io) = crate::versioned::answered(c, &id, state.as_deref()) {
         return io;
     }
     if identity::upkeep_inbox(c) == Some(id) {
-        inbox_read(c, id, state.as_deref());
+        let st = crate::versioned::read(c, &id, state.clone());
+        inbox_read(c, id, st.as_deref());
     }
     let now = clock_now(c);
     let reply = Reply::Got { id, state };
@@ -84,7 +87,7 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     // arriving one by one, each notification opened and kept the inbox again — ~6 charged writes each, and every item
     // opened again each time).
     if let Some(id) = inbox {
-        if let Some(st) = crate::door::held(c, &id) {
+        if let Some(st) = crate::versioned::read(c, &id, crate::door::held(c, &id)) {
             inbox_read(c, id, Some(&st));
         }
     }
@@ -352,7 +355,6 @@ fn written_out<H: Host>(c: &mut H, id: &[u8; 32], ok: bool) -> Vec<Io> {
 pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     crate::duty::answer_for(c, &id);
     let now = clock_now(c);
-    crate::versioned::answered_write(c, &id, ok);
     crate::door::written(c, &id);
     crate::account_round::block_put(c, &id, ok);
     crate::account_round::move_put(c, &id, ok);
@@ -367,7 +369,7 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
 pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     crate::duty::answer_for(c, &id);
     let now = clock_now(c);
-    crate::versioned::answered_write(c, &id, ok);
+    crate::picture::update_answered(c, &id);
     let mut io = crate::upkeep::replied(c, Reply::Updated { id, ok }, now);
     io.extend(written_out(c, &id, ok));
     io.extend(crate::rekey_round::run_now(c));

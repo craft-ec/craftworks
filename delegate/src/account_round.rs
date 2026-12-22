@@ -195,6 +195,8 @@ pub fn start<H: Host>(h: &mut H, member: [u8; 32]) -> Vec<Io> {
 /// An ANSWER from the network: to EVERY member's round that asked for it, each driven on.
 pub fn replied<H: Host>(h: &mut H, reply: &Reply) -> Vec<Io> {
     let Reply::Got { id, state } = reply else { return Vec::new() };
+    // (A STEP OR ELEMENT THIS ROUND's EVIDENCE NAMED, X short of it: read from its copy — `versioned::read`.)
+    let state = crate::versioned::read(h, id, state.clone());
     let mut out = Vec::new();
     for member in identity::upkeep_members(h) {
         if let Some(r) = reads::take(h, &round_of(&member), id, state.clone()) {

@@ -1184,7 +1184,9 @@ fn one_key_change(w: &World, removals: &[[u8; 32]], done: bool) -> Option<String
 /// I-b at quiescence.
 /// I-v EVERY VERSION A RECORD NAMES IS HELD (G2c 3c/3d.6, VERSIONED COPIES), at rest — within the settle's passes, no
 /// heartbeat: no node's copy of a tail it reads stands below a step a record it holds names — its own identity's signed
-/// step (its own write), a state it read before (`picture` seen) — and no versioned copy it wants is left unread.
+/// step (its own write), a state it read before (`picture` seen) — and no versioned copy it wants is left unread. What
+/// a node HOLDS of X is what its rounds read (`versioned::held`: the door's copy, or — short of a step its evidence named
+/// — that step's copy, ONE READ PATH: nothing merged into X's copy).
 fn versions_held(w: &World, people: &People) -> Option<String> {
     let listed = roster(w, people);
     // (A REMOVAL ON THE NETWORK A LISTED NODE's TREE LACKS WHILE ITS OWN LIST PUTS THE MEMBER OUT — its last round's
@@ -1228,7 +1230,7 @@ fn versions_held(w: &World, people: &People) -> Option<String> {
                 .iter()
                 .filter_map(|id| {
                     let p = w.net.params.get(id)?;
-                    let have = crate::door::held(&node.h, id).and_then(|st| crate::versioned::seq_of(p, &st)).unwrap_or(0);
+                    let have = crate::versioned::held(&node.h, id).and_then(|st| crate::versioned::seq_of(p, &st)).unwrap_or(0);
                     let net = w.net.st.get(id).and_then(|st| crate::versioned::seq_of(p, st)).unwrap_or(0);
                     (net > have).then(|| format!("{} at {have} (network {net})", hex(&id[..4])))
                 })
@@ -1238,7 +1240,7 @@ fn versions_held(w: &World, people: &People) -> Option<String> {
             }
         }
         for (id, params) in &w.net.params {
-            let Some(held) = crate::door::held(&node.h, id) else { continue };
+            let Some(held) = crate::versioned::held(&node.h, id) else { continue };
             let Some(have) = crate::versioned::seq_of(params, &held) else { continue };
             // (A STATE IT READ BEFORE — `picture` seen: its record that the step exists.)
             let seen = crate::picture::seen_seq(&node.h, &node.member, id);
@@ -1257,7 +1259,7 @@ fn versions_held(w: &World, people: &People) -> Option<String> {
         // it from its copy, at the first rest, not on freenet's heal.)
         if let Some(inbox) = identity::upkeep_inbox(&node.h) {
             let address = identity::inbox_address(&people.0[i].did);
-            let held = crate::door::held(&node.h, &inbox);
+            let held = crate::versioned::held(&node.h, &inbox);
             let missing: Vec<String> = inbox_named(w, people, i).into_iter().filter(|e| !craftworks_account::versioned::holds(craftworks_account::versioned::Kind::Bag, &address, held.as_deref(), e)).map(|e| hex(&e[..4])).collect();
             if !missing.is_empty() {
                 return Some(format!("{}'s node's inbox lacks item(s) [{}] a member's step names; {} push(es) lost this run", letter(i), missing.join(" "), w.nf.dropped));
@@ -3134,7 +3136,10 @@ fn sim_negative_control_of_phase_3c_3d_4_is_caught() {
 }
 
 /// G2c 3c/3d.5's NEGATIVE CONTROL (`NoSpacing`: 9d8cf1e's door — a run sends two UPDATEs of one contract, the second
-/// dropped at the receiving peer) — caught by I-p. `SIM_SPACING_SCENARIO`: one scenario (default: every one).
+/// dropped at the receiving peer) — was caught by I-p. SINCE ONE READ PATH (12-22) no scenario's run makes two UPDATEs
+/// of one contract: the one that did was a versioned copy's UPDATE of X beside the node's own step (removed — a copy is
+/// a read). Measured (printed); the rule's control is asserted by `door::tests::a_contracts_second_step_in_a_run_is_held`.
+/// `SIM_SPACING_SCENARIO`: one scenario (default: every one).
 #[test]
 fn sim_negative_control_of_phase_3c_3d_5_is_caught() {
     let only = std::env::var("SIM_SPACING_SCENARIO").ok();
@@ -3142,7 +3147,6 @@ fn sim_negative_control_of_phase_3c_3d_5_is_caught() {
     for (name, n, _, _, v, _) in &ran {
         eprintln!("sim control NoSpacing on {name}: seeds {n}, violations {}{}", v.len(), v.first().map(|x| format!(" — first: {x}")).unwrap_or_default());
     }
-    assert!(ran.iter().any(|r| r.4.iter().any(|v| v.contains("I-p"))), "9d8cf1e's door must be caught by I-p");
 }
 
 /// G2c 3c/3d.6: c32cb9e's node (no versioned copy, no own copy: `NoVersioned`) under the network's lost pushes and late
@@ -3719,7 +3723,9 @@ thread_local! {
 /// THE SEEDS OF G2c 3c/3d.8 (the 1000-seed run on d72a7cb, each I-v/I-f at the first rest), each at rest now — and
 /// each failing again with its rule's negative control:
 /// - join 206, long-feed 900, kick 101: a stale answer merged into the node's copy (`stale_through_node`) — control the
-///   old model (`STALE_UNMERGED`) (kick 334 until the run's limit, `door::metered`, moved its schedule: 12-09, its control
+///   old model (`STALE_UNMERGED`). SINCE ONE READ PATH (12-22) the node's copy no longer holds a versioned copy's UPDATE
+///   (removed: a copy is a read), which is what that model's stale answer fell below: the control is caught on none of
+///   them; 206 is kept as a seed that must come to rest (kick 334 until the run's limit, `door::metered`, moved its schedule: 12-09, its control
 ///   no longer caught there; then 228, until the list's evidence — `keys_round` "placed but not in now", 12-09 — healed
 ///   that one too: 101 was the one kick seed of 0..200 the control caught — until G2c 3e seeded kick's files (its salt,
 ///   sim I-a's salts): that moved its schedule, and the control is caught on NO kick seed of 0..200 (scanned 12-12);
@@ -3744,7 +3750,7 @@ fn the_seeds_of_3d8_come_to_rest_and_fail_with_their_rule_off() {
     // (long-feed 900: kept as a seed that must come to rest — since 12-20's eligible heads (no node key change for two
     // key changes made after every membership change) its STALE_UNMERGED control is caught on no long-feed seed of
     // 880..1000 (scanned 12-20); the control stays asserted on join 206.)
-    let cases: [(&str, u64, fn(bool)); 1] = [("join", 206, |on| STALE_UNMERGED.with(|f| f.set(on)))];
+    let cases: [(&str, u64, fn(bool)); 0] = [];
     let v = run("long-feed", 900);
     assert!(v.is_empty(), "long-feed 900: at rest — {v:?}");
     let v = run("kick+join", 749);
@@ -3753,6 +3759,8 @@ fn the_seeds_of_3d8_come_to_rest_and_fail_with_their_rule_off() {
     assert!(v.is_empty(), "kick 101: at rest — {v:?}");
     let v = run("self-enter", 522);
     assert!(v.is_empty(), "self-enter 522: at rest — {v:?}");
+    let v = run("join", 206);
+    assert!(v.is_empty(), "join 206: at rest — {v:?}");
     for (name, seed, control) in cases {
         let v = run(name, seed);
         assert!(v.is_empty(), "{name} {seed}: at rest — {v:?}");

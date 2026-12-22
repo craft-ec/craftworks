@@ -115,17 +115,31 @@ impl Writer {
     /// step. `None` — not known: no summary, one that does not read, or a step past this writer's (the summary may
     /// describe a later state than the update made).
     pub fn landed(&self, summary: &[u8]) -> Option<bool> {
-        let mine = self.current.as_ref()?;
-        let (seq, hash) = summary.split_at_checked(8)?;
-        let seq = u64::from_le_bytes(seq.try_into().ok()?);
-        if hash.len() != mine.signed.value_hash.len() {
-            return None;
-        }
-        match seq.cmp(&mine.signed.seq) {
-            core::cmp::Ordering::Less => Some(false),
-            core::cmp::Ordering::Equal => Some(hash == &mine.signed.value_hash[..]),
-            core::cmp::Ordering::Greater => None,
-        }
+        self.current.as_ref()?;
+        landed(&self.summary(), summary)
+    }
+
+    /// What this writer holds, as the contract summarizes it (`seq ‖ body hash`; empty for an empty tail).
+    pub fn summary(&self) -> Vec<u8> {
+        craftec_tail_contract::summary_of(&self.current)
+    }
+}
+
+/// [`Writer::landed`], THE ONE RULE, by the step signed as its summary (`mine`: `seq ‖ value hash` — a writer's own, or
+/// the identity's fork guard record of the last step it signed, the node's writes): `Some(false)` — `summary` (what the
+/// network holds) is below it, or another body at its seq; `Some(true)` — exactly it; `None` — not known.
+pub fn landed(mine: &[u8], summary: &[u8]) -> Option<bool> {
+    let (mine_seq, mine_hash) = mine.split_at_checked(8)?;
+    let mine_seq = u64::from_le_bytes(mine_seq.try_into().ok()?);
+    let (seq, hash) = summary.split_at_checked(8)?;
+    let seq = u64::from_le_bytes(seq.try_into().ok()?);
+    if hash.len() != mine_hash.len() {
+        return None;
+    }
+    match seq.cmp(&mine_seq) {
+        core::cmp::Ordering::Less => Some(false),
+        core::cmp::Ordering::Equal => Some(hash == mine_hash),
+        core::cmp::Ordering::Greater => None,
     }
 }
 

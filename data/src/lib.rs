@@ -1161,6 +1161,20 @@ pub fn versioned_address(x: &[u8; 32], version: &[u8]) -> [u8; 32] {
 pub fn tail_state_seq(params: &[u8], state: &[u8]) -> Option<u64> {
     Writer::resume(params, state).map(|w| w.seq())
 }
+/// DID THE STEP `mine` LAND (`seq ‖ value hash` — the identity's fork guard record of the last step it signed), by the
+/// tail state `state` the network answered under `params`: `tail::landed`, the page's rule (`Writer::landed`).
+/// `Some(false)`: it did not — built again on what the network has.
+pub fn tail_landed(params: &[u8], mine: &[u8], state: Option<&[u8]>) -> Option<bool> {
+    let summary = match state {
+        Some(st) => Writer::resume(params, st)?.summary(),
+        None => Vec::new(),
+    };
+    // (NOT THERE, or an empty tail: below any step signed.)
+    if summary.is_empty() {
+        return mine.get(..8).map(|_| false);
+    }
+    tail::landed(mine, &summary)
+}
 /// A tail's version: its seq.
 pub fn tail_version(seq: u64) -> [u8; 8] {
     seq.to_le_bytes()

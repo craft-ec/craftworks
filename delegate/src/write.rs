@@ -79,8 +79,10 @@ pub(crate) fn signed_with<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::O
         }
     };
     let send = o.commit(sig).ok_or("the tail would not take its own step")?;
-    // (VERSIONED COPIES — `versioned::wrote`: this step's copy goes out with it, its state kept as this node's own.)
+    // (VERSIONED COPIES — `versioned::wrote`: this step's copy goes out with it.)
     crate::versioned::wrote(h, o);
+    // (ANSWERED IS NOT LANDED — `picture::landing`: an UPDATE's step checked against X as read after its answer.)
+    crate::picture::landing(h, member, &o.params, &o.id_bytes(), matches!(send, data::Send::Update(_)));
     Ok(match send {
         data::Send::Put(state) => Io::Put { code: Code::Tail, params: o.params.clone(), state },
         data::Send::Update(delta) => Io::Update { id: o.id_bytes(), delta },

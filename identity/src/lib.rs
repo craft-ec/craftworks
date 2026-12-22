@@ -2647,6 +2647,12 @@ pub fn signed_seq<H: Host>(h: &H, params: &[u8]) -> Option<u64> {
     Some(u64::from_le_bytes(g.get(..8)?.try_into().ok()?))
 }
 
+/// …and that step as the fork guard records it: `seq ‖ value hash` (the tail's summary of it — `tail::landed`).
+pub fn signed_summary<H: Host>(h: &H, params: &[u8]) -> Option<Vec<u8>> {
+    let p = Params::parse(params)?;
+    h.get_secret(&[GUARD, &p.hash[..]].concat()).filter(|g| g.len() > 8)
+}
+
 /// UPKEEP's BEEKEM MEMBER for a member held here: its account's space member seed (`space_member_seed`, the page's
 /// `SpaceMember` too) — `None`: the account's data key is not held on this node.
 pub fn upkeep_space_member<H: Host>(h: &H, member: &[u8; KEY_LEN]) -> Option<[u8; 32]> {

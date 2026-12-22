@@ -352,10 +352,8 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
     // space's round run again at once — it reads it anew (`reread`).
     if let Some(me) = identity::upkeep_space_writer(h, &r.member) {
         for (id, params, seq) in r.reading.own_steps(tail, &me) {
+            // (Its own step is never read from its copy: one that did not land is built again — `landing_read`.)
             if let Some(m) = own_signed_unread(h, &r.member, &id, &params, seq) {
-                if let Missing::OwnSignedUnread { signed, .. } = m {
-                    crate::versioned::want(h, &id, &params, Some(seq), signed, "its identity's own step");
-                }
                 missing.push(m);
                 crate::door::written(h, &id);
                 stale_again(h, &r.member, &r.space);
@@ -399,6 +397,7 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
     // rest.
     if let Some((inbox, address, items)) = crate::history_round::named_in_mine(h, &r.member, &named) {
         let held = crate::door::held(h, &inbox);
+        let held = crate::versioned::read(h, &inbox, held);
         let mut stands = false;
         for i in items {
             let has = craftworks_account::versioned::holds(craftworks_account::versioned::Kind::Bag, &address, held.as_deref(), &i);
@@ -616,6 +615,8 @@ fn own_signed_unread<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], param
     };
     let w = identity::upkeep_wakeups(h);
     match kept {
+        // (NOT LANDED — this node's own step, answered, absent from X as read after: built again — `landing_read`.)
+        Some((s, NOT_LANDED)) if s == signed => None,
         Some((s, since)) if s == signed => (w < since + WRITE_OUT).then_some(Missing::OwnSignedUnread { read: seq, signed }),
         _ => {
             h.set_secret(&key, &[&signed.to_le_bytes()[..], &w.to_le_bytes()].concat());
@@ -650,11 +651,74 @@ pub(crate) fn written<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> bool {
     let Some(v) = h.get_secret(&key).filter(|v| v.len() == 48) else { return false };
     h.set_secret(&key, &[]);
     if ok {
-        let member: [u8; 32] = v[..32].try_into().expect("32");
-        let seq = u64::from_le_bytes(v[32..40].try_into().expect("8"));
-        let _ = behind(h, &member, id, seq);
+        // (ANSWERED IS NOT LANDED — `tail::landed`, the page's rule: the step is never taken as SEEN by its answer; X read
+        // after it says whether it landed — `landing_read`. Before (one write path's duplicate): seen at the answer, a
+        // read of X without it was "behind" for good — sim device-joins seed 22: A's channel step 9 refused as not next
+        // (its step 8 delivered after it), answered, never in X; A waited on it to rest.)
+        #[cfg(test)]
+        if NO_LANDED.with(|f| f.get()) || std::env::var("SIM_NO_LANDED").is_ok() {
+            let member: [u8; 32] = v[..32].try_into().expect("32");
+            let _ = behind(h, &member, id, u64::from_le_bytes(v[32..40].try_into().expect("8")));
+        }
     }
     true
+}
+
+/// THIS NODE's UPDATE OF A TAIL — the one write path, `write::signed_with`: `(member, params)` of its last step, and
+/// whether its answer came (`update_answered`). A PUT's step clears it (a new tail: read as the page reads one it made).
+const LANDING: &[u8] = b"identity_picture/landing/";
+/// `own_signed_unread`'s mark for a step this node's own write did not land: not waited on — built again.
+const NOT_LANDED: u64 = u64::MAX;
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (the node before): an answered step taken as SEEN, never checked against X — waited on.
+    pub(crate) static NO_LANDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(crate) fn landing<H: Host>(h: &mut H, member: &[u8; 32], params: &[u8], id: &[u8; 32], update: bool) {
+    let key = [LANDING, &id[..]].concat();
+    if update {
+        h.set_secret(&key, &[&[0u8][..], &member[..], params].concat());
+    } else if h.get_secret(&key).is_some_and(|v| !v.is_empty()) {
+        h.set_secret(&key, &[]);
+    }
+}
+/// AN UPDATE ANSWERED (`node::updated`, taken or refused): X's copy let go — the next read of it is the network's, after
+/// the answer — and its step checked there (`landing_read`).
+pub(crate) fn update_answered<H: Host>(h: &mut H, id: &[u8; 32]) {
+    let key = [LANDING, &id[..]].concat();
+    let Some(mut v) = h.get_secret(&key).filter(|v| v.len() > 33) else { return };
+    v[0] = 1;
+    h.set_secret(&key, &v);
+    crate::door::written(h, id);
+}
+/// A READ OF X AFTER THIS NODE's UPDATE OF IT WAS ANSWERED (`node::answered`): DID ITS STEP LAND — `data::tail_landed`,
+/// `tail::landed` (the page's `tail_landed`): the identity's last step of X (the fork guard's `seq ‖ value hash`) against
+/// what the network answered. NOT LANDED — another state at or past it never, a state below it: the round builds again
+/// on what the network has (`own_signed_unread` lets the step go: the write goes past it, the identity's fork guard's
+/// skip). Landed: done. Not known: asked at the next read.
+pub(crate) fn landing_read<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) {
+    // (`SIM_NO_LANDED`: the negative control in the sim — device-joins seed 22.)
+    #[cfg(test)]
+    if NO_LANDED.with(|f| f.get()) || std::env::var("SIM_NO_LANDED").is_ok() {
+        return;
+    }
+    let key = [LANDING, &id[..]].concat();
+    let Some(v) = h.get_secret(&key).filter(|v| v.len() > 33 && v[0] == 1) else { return };
+    let member: [u8; 32] = v[1..33].try_into().expect("32");
+    let params = &v[33..];
+    let Some(mine) = identity::signed_summary(h, params) else { return };
+    match craftworks_data::tail_landed(params, &mine, state) {
+        Some(false) => {
+            h.set_secret(&key, &[]);
+            let signed = u64::from_le_bytes(mine[..8].try_into().expect("8"));
+            h.set_secret(&[SIGNED_UNREAD, &member[..], &id[..]].concat(), &[signed.to_le_bytes(), NOT_LANDED.to_le_bytes()].concat());
+            identity::upkeep_trace(h, &[format!("landed: {} step {signed} answered, not in X as read after — built again on what the network has", identity::hex(&id[..4]))]);
+        }
+        Some(true) => {
+            h.set_secret(&key, &[]);
+        }
+        None => {}
+    }
 }
 /// The writes of a space's round SENT (`ids`, the tails `reading` holds them at): each one out until answered.
 pub(crate) fn sent<H: Host>(h: &mut H, member: &[u8; 32], reading: &crate::table::Reading, tail: &[u8], ids: &[[u8; 32]]) {
@@ -871,6 +935,45 @@ pub(crate) fn learn_inbox_keys<H: Host>(h: &mut H, member: &[u8; 32], space: &[u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ANSWERED IS NOT LANDED (`tail::landed`, the page's rule; ONE WRITE PATH — sim device-joins seed 22: A's channel
+    /// step 9 refused as not next, answered, never in X; A waited on it to rest): this node's UPDATE of its feed answered,
+    /// X read after it BELOW the step — not waited on, built again (`own_signed_unread` lets it go). CONTROLS: X read AT
+    /// the step — landed, its mark cleared; no answer yet — waited on; NEGATIVE CONTROL (`NO_LANDED`, the node before):
+    /// waited on as unread.
+    #[test]
+    fn an_answered_step_absent_from_x_as_read_after_is_built_again() {
+        use crate::follow_tests::{Feed, SPACE};
+        let name = crate::table::table_name(&SPACE, "pub-keyops");
+        let feed = |n: usize| {
+            let mut f = Feed::new(&ed25519_dalek::SigningKey::from_bytes(&[0x42; 32]), &name, &name, &[]);
+            f.o.public = true;
+            for i in 0..n {
+                f.put(&format!("k{i}"), "v");
+            }
+            f
+        };
+        let (f2, f3) = (feed(2), feed(3));
+        let (params, id, member) = (f3.o.params.clone(), f3.o.id_bytes(), [1u8; 32]);
+        let run = |answered: bool, control: bool, read: &Feed| {
+            let mut h = crate::testhost::Map::default();
+            let p = craftec_register_contract::wire::Params::parse(&params).expect("params");
+            h.set_secret(&[identity::GUARD, &p.hash[..]].concat(), &[&3u64.to_le_bytes()[..], &f3.o.writer.body().hash()[..]].concat());
+            landing(&mut h, &member, &params, &id, true);
+            if answered {
+                update_answered(&mut h, &id);
+            }
+            NO_LANDED.with(|f| f.set(control));
+            landing_read(&mut h, &id, Some(&read.o.state()));
+            NO_LANDED.with(|f| f.set(false));
+            let cleared = h.get_secret(&[LANDING, &id[..]].concat()).is_none_or(|v| v.is_empty());
+            (own_signed_unread(&mut h, &member, &id, &params, read.o.seq()).is_some(), cleared)
+        };
+        assert_eq!(run(true, false, &f2), (false, true), "answered, X read after it below the step: built again");
+        assert_eq!(run(true, false, &f3), (false, true), "control: X read at the step — landed, nothing waited on");
+        assert_eq!(run(false, false, &f2), (true, false), "control: not answered yet — waited on");
+        assert_eq!(run(true, true, &f2), (true, false), "negative control (`NO_LANDED`): waited on as unread");
+    }
 
     /// A CARD NAMING ANOTHER MEMBER NOW (a kicked member's card rewritten — 10-28 review): the one it named before KEPT,
     /// whose it is, for every fresh merge of its history and to take it out. CONTROL: the same member named again keeps

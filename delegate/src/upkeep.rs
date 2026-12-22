@@ -663,6 +663,8 @@ pub(crate) fn members_read<H: Host>(h: &H, member: &[u8; 32], c: &crate::table::
 }
 /// An answer to a read (`Reading::got`); what it found absent kept.
 pub(crate) fn read_got<H: Host>(h: &mut H, reading: &mut Reading, space: &[u8; 32], c: &crate::table::Codes, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
+    // (A STEP THIS ROUND's EVIDENCE NAMED, X short of it: read from its copy — `versioned::read`.)
+    let state = crate::versioned::read(h, &id, state);
     let n = reading.absent.len();
     // (The members' devices decided absent AS KEPT NOW — another round, the account's own or another space's, may have
     // decided one since this read began.)

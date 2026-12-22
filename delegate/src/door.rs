@@ -231,6 +231,11 @@ pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
     let any = false;
     (any || current(&e)).then(|| h.get_secret(&key(H, id))).flatten()
 }
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (P3's door before): a content-addressed ask let go drops its entry — its late answer not kept.
+    pub(crate) static NO_LATE_KEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 /// Whether the door holds a copy of `id` at all, current or not (its reader then asks it again — `held`).
 pub fn held_copy<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     entry(h, id).is_some_and(|e| e.s == S::Held)
@@ -1021,10 +1026,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
 /// the door's ask (taken as it is).
 pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
     let Some(e) = entry(h, id) else { return false };
-    // (NEVER LESS THAN THIS NODE WROTE — `versioned::own_over`: an answer below its own step, or NOT THERE for a contract
-    // it made, merged with the state it wrote.)
-    let merged = crate::versioned::own_over(h, id, state);
-    let state = merged.as_deref();
+    // (ONE READ PATH: the network's answer stored AS IT IS.)
     let w = identity::upkeep_wakeups(h);
     // (AN ANSWER WRITES ONLY ITSELF — its copy and its entry, FOUNDATION §3 R7: the asks list and the held blocks are
     // kept when the answers are TAKEN (`take_answered`), once a batch — 11-03, a GET answer's run wrote ~10 keys, 85–225 ms,
@@ -1364,40 +1366,9 @@ pub fn subscriptions<H: Host>(h: &H) -> usize {
 /// A CHANGE pushed: its new state held (a contract the door follows) — the rounds that read it wake on it.
 pub fn notified<H: Host>(h: &mut H, id: &[u8; 32], state: &[u8]) {
     if let Some(e) = entry(h, id) {
-        let merged = crate::versioned::own_over(h, id, Some(state)).unwrap_or_else(|| state.to_vec());
-        h.set_secret(&key(H, id), &merged);
+        h.set_secret(&key(H, id), state);
         put_entry(h, id, Some(Entry { s: S::Held, follows: true, subscribed: true, misses: 0, ..e }));
     }
-}
-
-/// A VERSIONED COPY GOT (`versioned::answered`): the door's HELD copy of tail `id` (`params`) moved to it — only past
-/// what it holds, never back. A copy not held here (let go, never asked) is left as it is: the UPDATE of X the copy went
-/// out with merges it into this node's own X first, which the next read is answered from — the door's states and
-/// subscriptions are never made here (sim device-joins seed 52: an entry made held, unsubscribed, here kept a page's
-/// key change waiting on the page's word).
-pub fn merge_copy<H: Host>(h: &mut H, id: &[u8; 32], params: &[u8], state: &[u8]) {
-    let Some(e) = entry(h, id).filter(|e| e.s == S::Held) else { return };
-    // (Taken only past what is held — a verified state, by its seq: `data::tail_state_seq`.)
-    let Some(got) = craftworks_data::tail_state_seq(params, state) else { return };
-    let held = h.get_secret(&key(H, id)).and_then(|s| craftworks_data::tail_state_seq(params, &s));
-    if held.is_some_and(|s| s >= got) {
-        return;
-    }
-    h.set_secret(&key(H, id), state);
-    put_entry(h, id, Some(Entry { misses: 0, ..e }));
-}
-
-/// A SET's VERSIONED COPY GOT (G2c 3c/3d.7, `versioned::answered`): the door's HELD copy of set `id` merged with its
-/// one-element state by the set's own union (`account::versioned::merge`) — never made here (as `merge_copy`).
-pub fn merge_set_copy<H: Host>(h: &mut H, id: &[u8; 32], kind: craftworks_account::versioned::Kind, params: &[u8], one: &[u8]) {
-    let Some(e) = entry(h, id).filter(|e| e.s == S::Held) else { return };
-    let held = h.get_secret(&key(H, id));
-    let Some(m) = craftworks_account::versioned::merge(kind, params, held.as_deref(), one) else { return };
-    if held.as_deref() == Some(&m[..]) {
-        return;
-    }
-    h.set_secret(&key(H, id), &m);
-    put_entry(h, id, Some(Entry { misses: 0, ..e }));
 }
 
 /// A WAKE-UP: a new budget — the WANTED reads (and the first reads a page gone left) handed back to be asked by the
@@ -1412,7 +1383,16 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
     asked.retain(|id| match entry(h, id).map(|e| e.s) {
         Some(S::Asked(at)) if w.saturating_sub(at) >= LOST => {
-            put_entry(h, id, None);
+            // (…a CONTENT-ADDRESSED read's entry kept, as not asked: its late answer is the immutable state, stored when
+            // it comes — dropped, the answer was taken by its round and never kept, and a versioned copy read once read
+            // as never read (sim kick-open seed 40 on ONE READ PATH: V(X, 3) answered after its ask was let go, B held X
+            // at 2 for good). A changing contract's is dropped: its late answer is taken as it is.)
+            #[cfg(test)]
+            let keep = !NO_LATE_KEEP.with(|f| f.get());
+            #[cfg(not(test))]
+            let keep = true;
+            let e = entry(h, id).filter(|e| keep && e.fixed && !e.mutable).map(|e| Entry { s: S::New, ..e });
+            put_entry(h, id, e);
             false
         }
         Some(S::Asked(_)) => true,
@@ -1718,6 +1698,50 @@ mod tests {
     }
 
     /// An ask that never comes back is let go after LOST wake-ups (asked again when wanted).
+    /// ONE UPDATE OF A CONTRACT A RUN (`spaced`): a run with two steps of X sends one and holds the other to the next
+    /// run past the gap. CONTROL (`NO_SPACING`): both in one run.
+    #[test]
+    fn a_contracts_second_step_in_a_run_is_held() {
+        let x = [9u8; 32];
+        let up = |n: u8| Io::Update { id: x, delta: vec![n] };
+        let ups = |o: &[Io]| o.iter().filter(|i| matches!(i, Io::Update { .. })).count();
+        let run = |no_spacing: bool| {
+            NO_SPACING.with(|f| f.set(no_spacing));
+            let mut h = Map::default();
+            let first = spaced(&mut h, vec![up(1), up(2)]);
+            let second = spaced(&mut h, Vec::new());
+            NO_SPACING.with(|f| f.set(false));
+            (ups(&first), ups(&second))
+        };
+        assert_eq!(run(false), (1, 1), "one a run; the second held, then sent");
+        assert_eq!(run(true), (2, 0), "control NO_SPACING: both in one run");
+    }
+
+    /// A CONTENT-ADDRESSED READ ANSWERED AFTER ITS ASK WAS LET GO IS KEPT (ONE READ PATH: a versioned copy is such a
+    /// read, and what X's readers read with X — sim kick-open seed 40: V(X, 3)'s answer came after `LOST` wake-ups, was
+    /// taken and never stored, and B read X at 2 for good). NEGATIVE CONTROL (`NO_LATE_KEEP`): not kept. CONTROL: a
+    /// changing contract's late answer is not kept (its entry dropped, as before).
+    #[test]
+    fn a_content_addressed_answer_after_its_ask_was_let_go_is_kept() {
+        let run = |control: bool, fixed: bool| {
+            NO_LATE_KEEP.with(|f| f.set(control));
+            let mut h = Map::default();
+            if fixed {
+                content_addressed(&mut h, &[[7; 32]]);
+            }
+            let (out, _) = issue(&mut h, vec![get(7, !fixed)]);
+            assert_eq!(out.len(), 1);
+            wake(&mut h, LOST);
+            woke(&mut h);
+            got(&mut h, &[7; 32], Some(b"late"));
+            NO_LATE_KEEP.with(|f| f.set(false));
+            held(&h, &[7; 32])
+        };
+        assert_eq!(run(false, true), Some(b"late".to_vec()), "the late answer to a content-addressed read is kept");
+        assert_eq!(run(true, true), None, "negative control: dropped with its entry");
+        assert_eq!(run(false, false), None, "control: a changing contract's late answer is not kept");
+    }
+
     #[test]
     fn an_unanswered_ask_is_let_go() {
         let mut h = Map::default();
