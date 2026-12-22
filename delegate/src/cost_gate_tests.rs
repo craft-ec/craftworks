@@ -1382,6 +1382,48 @@ fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
 /// window (13:16:12): C never placed. Here: a delegate at `SUBS_MAX` reads 40 decision inputs, the node's inbox among
 /// them; the wake-ups after. Counted: whether the inbox holds a subscription (its changes notified). NEGATIVE CONTROL
 /// (`door::NO_INBOX_SLOT`, b429206's door): never — its changes reach the node only when some round reads it again.
+/// A HISTORY ASK ON THE WORK LIST IS ANSWERED IN THE RUN IT ARRIVES (live k68 on d068372, fx: B's ask taken off the
+/// list at w7 — "answered after it in this run" — and answered at w8: the list's arrival took the ask and left the
+/// answer to the wake-up, B placed 109 s after its join against 58 s). A listed asker's ask posted on the space's list:
+/// in that notification's run its answer is put into the asker's inbox. NEGATIVE CONTROL (`work::NO_LIST_ANSWER`): the
+/// ask taken, no answer until the next wake-up.
+#[test]
+fn a_history_ask_on_the_work_list_is_answered_in_the_run_it_arrives() {
+    fn run(control: bool) -> (usize, usize) {
+        crate::work::NO_LIST_ANSWER.with(|f| f.set(control));
+        let mut g = Gate::with(1, 1);
+        let c = person(0x6A);
+        let sp = g.accts[0].spaces[0].id;
+        let list = crate::work::list_address(&sp);
+        let lid = upkeep::id_of(&contract_keys::code_hash(BAG), &list);
+        let to = identity::inbox_address(&c.did);
+        g.event(|g| {
+            c.publish(&mut g.net, &[]);
+            g.net.st.insert(id(BAG, &to), craftworks_bag_contract::encode(&to, &[]));
+            g.accts[0].spaces[0].acts.put("addC", &json!({ "act": "added", "did": c.id(), "at": 2 }).to_string());
+            g.net.seed_tail(&g.accts[0].spaces[0].acts.o);
+            // (The space's list there: a page made it.)
+            g.net.st.insert(lid, craftworks_bag_contract::encode(&list, &[]));
+        });
+        g.settle();
+        assert!(upkeep::roster_kept(&g.h.m, &g.accts[0].member, &sp).contains(&c.id()), "C listed");
+        // C's ask posted on the list (open-sealed, as its node posts it), pushed to this node.
+        let Io::Put { state, .. } = crate::work::post(&list, &crate::work::Entry::Item(crate::history_round::ask_item(&c.id(), 5, None)), crate::work::Seal::Open(&sp)) else { panic!() };
+        g.net.st.insert(lid, state);
+        g.notify();
+        let in_run = g.net.bag_items(to).len();
+        g.wake();
+        let after_wake = g.net.bag_items(to).len();
+        crate::work::NO_LIST_ANSWER.with(|f| f.set(false));
+        (in_run, after_wake)
+    }
+    let ours = run(false);
+    let control = run(true);
+    eprintln!("LIST ASK ANSWERED: in its arrival's run {} (after the next wake-up {}); NEGATIVE CONTROL (the answer left to the wake-up) {} ({})", ours.0, ours.1, control.0, control.1);
+    assert_eq!(ours.0, 1, "answered into C's inbox in the run the ask arrived");
+    assert_eq!(control, (0, 1), "control: answered only at the next wake-up");
+}
+
 /// A JOIN IS AN ARRIVAL ON A MEMBER's NODE THROUGH THE WORK LIST (FOUNDATION §3 "Work lists"): the space's list not
 /// there yet — decided absent under its writers bag, read no more; a joiner lists itself in the writers bag and posts
 /// its admit (its page makes the list): in that notification's run the list is read, and the admit taken (the space

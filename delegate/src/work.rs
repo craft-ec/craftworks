@@ -186,6 +186,10 @@ pub fn post_all(address: &[u8; 32], es: &[Entry], how: Seal) -> Io {
 pub fn rank(node: &[u8; 32], id: &[u8; 32]) -> [u8; 32] {
     *blake3::Hasher::new_derive_key("craftworks 2026-12-22 work order").update(node).update(id).finalize().as_bytes()
 }
+/// Whether `id` is a list this node follows.
+pub fn is_list<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    lists(h).iter().any(|(_, s, x)| s.is_some() && x == id)
+}
 /// Whether `space` is one of `m`'s mandated spaces (its list followed here).
 pub fn is_space<H: Host>(h: &H, m: &[u8; 32], space: &[u8; 32]) -> bool {
     lists(h).iter().any(|(x, s, _)| x == m && s.as_ref() == Some(space))
@@ -359,6 +363,19 @@ pub fn taken<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
     }
     io
 }
+/// A LIST ARRIVED (its change notified, its read answered): its items taken (`taken`), and the history asks they made
+/// pending ANSWERED IN THIS RUN from what is kept (`history_round::answer_pending`, within its caps) — as the inbox's
+/// arrival does (`node::notified`). Never the next wake-up's: live k68 on d068372, fx took B's ask off the list at w7
+/// and answered it at w8 — the list path took the ask and left the answer to the wake-up.
+pub fn arrived<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
+    let mut io = taken(h, id);
+    #[cfg(test)]
+    if NO_LIST_ANSWER.with(|f| f.get()) {
+        return io;
+    }
+    io.extend(crate::history_round::answer_pending(h, crate::node::clock_now(h)));
+    io
+}
 /// Every followed list's copy taken (a wake-up: what a lost push left).
 pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
     let ids: Vec<[u8; 32]> = lists(h).into_iter().filter(|(_, s, _)| s.is_some()).map(|(_, _, id)| id).collect();
@@ -371,6 +388,8 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
 
 #[cfg(test)]
 thread_local! {
+    /// THE NEGATIVE CONTROL (d068372): a list's arrival takes its asks, the answer left to the wake-up.
+    pub(crate) static NO_LIST_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL: the node follows no list.
     pub(crate) static NO_FOLLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The account's list followed too (not yet in the node: no account work is posted there).

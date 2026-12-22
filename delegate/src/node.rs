@@ -45,7 +45,7 @@ pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec
     }
     let now = clock_now(c);
     // (A WORK LIST read: its items taken in this run, `work::taken`.)
-    let mut io = if state.is_some() { crate::work::taken(c, &id) } else { Vec::new() };
+    let mut io = if state.is_some() && crate::work::is_list(c, &id) { crate::work::arrived(c, &id) } else { Vec::new() };
     let reply = Reply::Got { id, state };
     io.extend(crate::witness_round::replied(c, &reply));
     io.extend(crate::keeper_round::replied(c, &reply));
@@ -432,7 +432,7 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
     }
     // (A WORK LIST's change: its space marked — run below, an arrival — and its items taken, `work::marks`/`taken`; and
     // any list decided absent under a bag that just moved, read now — `work::follow`.)
-    let mut io = if crate::work::marks(c, &id) { crate::work::taken(c, &id) } else { Vec::new() };
+    let mut io = if crate::work::marks(c, &id) { crate::work::arrived(c, &id) } else { Vec::new() };
     io.extend(crate::work::follow(c));
     crate::rekey_round::notified_by(c, &id);
     io.extend(crate::upkeep::notified_by(c, &id));
