@@ -1382,6 +1382,55 @@ fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
 /// window (13:16:12): C never placed. Here: a delegate at `SUBS_MAX` reads 40 decision inputs, the node's inbox among
 /// them; the wake-ups after. Counted: whether the inbox holds a subscription (its changes notified). NEGATIVE CONTROL
 /// (`door::NO_INBOX_SLOT`, b429206's door): never — its changes reach the node only when some round reads it again.
+/// THE NODE FOLLOWS ITS WORK LISTS (FOUNDATION §3 "Work lists"): each space's and its account's list read and subscribed
+/// once (no second read once followed), and a list's change runs its space in the notification's run. NEGATIVE CONTROL
+/// (`work::NO_FOLLOW`): no list read, so no change of one reaches the node; `door::QUEUED_LOST`: a list's read queued
+/// past `LOST` wake-ups is sent twice.
+#[test]
+fn the_node_follows_its_work_lists_and_a_change_runs_its_space() {
+    fn run(control: bool) -> (usize, usize, bool) {
+        crate::work::NO_FOLLOW.with(|f| f.set(control));
+        let mut g = Gate::with(1, 2);
+        let lists: Vec<[u8; 32]> = crate::work::lists(&g.h.m).into_iter().map(|(_, _, id)| id).collect();
+        assert_eq!(lists.len(), 3, "two spaces' lists and the account's");
+        // (The lists there — made by their first post; one not there is read again on the not-there backoff.)
+        let mut addresses: Vec<[u8; 32]> = g.accts[0].spaces.iter().map(|sp| crate::work::list_address(&sp.id)).collect();
+        addresses.push(crate::work::account_list_address(&g.accts[0].p.did));
+        for a in addresses {
+            g.net.st.insert(upkeep::id_of(&contract_keys::code_hash(BAG), &a), craftworks_bag_contract::encode(&a, &[]));
+        }
+        g.settle();
+        let asked = |g: &Gate| g.ops.iter().filter(|o| lists.contains(&o.id) && o.subscribe).count();
+        let first = asked(&g);
+        g.wake();
+        g.wake();
+        let again = asked(&g) - first;
+        // A LIST CHANGES (an item posted by another node).
+        let sp = g.accts[0].spaces[1].id;
+        let address = crate::work::list_address(&sp);
+        let id = upkeep::id_of(&contract_keys::code_hash(BAG), &address);
+        let e = crate::work::Entry::Item(crate::work::Item::new("admit", "did:craftec:x", &[[1; 32]]));
+        let Io::Put { state, .. } = crate::work::post(&address, &e, crate::work::Seal::Open(&sp)) else { panic!() };
+        g.net.st.insert(id, state);
+        let n = identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("work list [")).count();
+        g.notify();
+        let ran = identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("work list [")).count() > n;
+        crate::work::NO_FOLLOW.with(|f| f.set(false));
+        (first, again, ran)
+    }
+    let (first, again, ran) = run(false);
+    let (c_first, _, c_ran) = run(true);
+    // (…and a list's read queued behind freenet's 4 a run is sent once: NEGATIVE CONTROL `door::QUEUED_LOST`, the
+    // queued read let go as lost — asked again and sent twice.)
+    crate::door::QUEUED_LOST.with(|f| f.set(true));
+    let (q_first, _, _) = run(false);
+    crate::door::QUEUED_LOST.with(|f| f.set(false));
+    eprintln!("WORK LISTS: followed {first} (asked again after {again}); a change ran its space {ran}; NEGATIVE CONTROLS: NO_FOLLOW followed {c_first}, ran {c_ran}; QUEUED_LOST reads {q_first}");
+    assert_eq!((first, again, ran), (3, 0, true));
+    assert_eq!((c_first, c_ran), (0, false));
+    assert!(q_first > 3, "control: a queued read let go is sent twice");
+}
+
 /// A CONTRACT THAT CAN CHANGE, NOT THERE, IS NOT ASKED AGAIN BEFORE ITS BACKOFF (live k68 on dcb1c1f, 12-22, fx: a bag
 /// a write was held back for, NOT FOUND, read `+sub` 5 times in one wake-up period — each arrival's run asked it again).
 /// A held-back write's bag and a round's reads of it, 5 runs in one period after its NOT FOUND: no operation; at the

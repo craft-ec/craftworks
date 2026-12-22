@@ -135,6 +135,8 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     }
     all.extend(crate::upkeep::woke(c, now));
     step!("follow");
+    // (THE WORK LISTS of this node's spaces and account, followed — one contract each, `work::follow`.)
+    all.extend(crate::work::follow(c));
     // FREE WORK WHEN A PAGE IS OPEN (FOUNDATION §3 R7): the re-key and the history step are a page's request's to carry
     // (`carry`, free — freenet charges no page's request nor any leg of it); a wake-up does them only with no page open.
     if !crate::door::page_open(c) || !carries() {
@@ -179,6 +181,8 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
     // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
     // rounds driven once no ask is out — every answer taken together, from the door's copies.
     if crate::door::got(c, &id, state.as_deref()) {
+        // (A WORK LIST not there: decided absent under what lists it, `work::answered`.)
+        crate::work::answered(c, &id, state.is_some());
         // (…but A DECISION's ANSWER — a read the follower's round waits on, an asker's listing — continues its round in
         // the run it arrives, within the wake-up's cap, whatever else is still out: live k68 r1 on f43dc69, 12-19, fx —
         // the read the space's round waited on came between w51 and w52 and was driven only by w52's wake-up, another
@@ -423,6 +427,8 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
         let out = pump(c, io.clone());
         return (io, unprompted(c, out));
     }
+    // (A WORK LIST's change: its space marked — run below, an arrival, `work::marks`.)
+    crate::work::marks(c, &id);
     crate::rekey_round::notified_by(c, &id);
     let mut io = crate::upkeep::notified_by(c, &id);
     io.extend(crate::account_round::notified(c, &id));

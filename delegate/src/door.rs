@@ -93,6 +93,17 @@ fn no_gone_backoff() -> bool {
     }
     false
 }
+thread_local! {
+    /// THE NEGATIVE CONTROL (f97849a's door): a read still queued is let go as lost like one sent.
+    pub(crate) static QUEUED_LOST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn queued_lost() -> bool {
+    #[cfg(test)]
+    if QUEUED_LOST.with(|f| f.get()) {
+        return true;
+    }
+    false
+}
 fn sub_sent() -> bool {
     #[cfg(test)]
     if NO_SUB_SENT.with(|f| f.get()) {
@@ -229,6 +240,11 @@ pub(crate) fn again_after(misses: u32) -> u64 {
 pub fn not_there_yet<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     let w = identity::upkeep_wakeups(h);
     entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { at } if w < at + again_after(e.misses)))
+}
+
+/// Whether `id`'s last read here answered NOT THERE (any contract — its backoff aside).
+pub fn read_not_there<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { .. }))
 }
 
 /// Whether the door FOLLOWS `id` — holds its subscription (its changes notified).
@@ -1208,8 +1224,11 @@ pub fn waited<H: Host>(h: &H, waits: &dyn Fn(&[u8; 32]) -> bool) -> (bool, u64) 
 pub fn woke<H: Host>(h: &mut H) -> Woke {
     let w = identity::upkeep_wakeups(h);
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
+    // (A read still QUEUED behind freenet's 4 a run or the cap was never sent: never LOST — let go, it was asked again
+    // and sent twice once its queue moved. 12-22, the cost gate: a work list's read queued at w31, sent twice at w34.)
+    let queued: Vec<[u8; 32]> = list::<H, Queued>(h, QUEUED).iter().filter_map(|q| match &q.op { Q::Get(id, _) => Some(*id), _ => None }).collect();
     asked.retain(|id| match entry(h, id).map(|e| e.s) {
-        Some(S::Asked(at)) if w.saturating_sub(at) >= LOST => {
+        Some(S::Asked(at)) if w.saturating_sub(at) >= LOST && (queued_lost() || !queued.contains(id)) => {
             // (…a CONTENT-ADDRESSED read's entry kept, as not asked: its late answer is the immutable state, stored when
             // it comes — dropped, the answer was taken by its round and never kept, and a versioned copy read once read
             // as never read (sim kick-open seed 40 on ONE READ PATH: V(X, 3) answered after its ask was let go, B held X

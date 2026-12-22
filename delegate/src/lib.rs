@@ -25,6 +25,7 @@ pub mod duty;
 pub mod versioned;
 pub mod history_round;
 pub mod node;
+pub mod work;
 #[cfg(feature = "spend")]
 pub mod spend;
 #[cfg(test)]

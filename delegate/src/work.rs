@@ -1,0 +1,325 @@
+//! WORK LISTS (FOUNDATION §3 "Work lists", owner 12-22): background work as ITEMS on a shared list, done by any node
+//! that can do them. One list per scope, a **Bag**:
+//!
+//! - the SPACE's (`list_address`: the space's sealed bag `work`) — an item sealed to the space's key at an epoch (a
+//!   member's), or OPEN (`BAG_OPEN`, the space's own `bag-work-open` key: an asker not holding a key yet — a joiner's
+//!   admit, a member's history ask — posts that way, as a joiner lists itself in the open writers bag);
+//! - the ACCOUNT's (`account_list_address`), sealed to the account's own key (its data seed's): its devices' work;
+//! - the PUBLIC one (`public_list_address`, a month's), open to anyone.
+//!
+//! An ITEM is `{kind, target, reads}` — the ids it reads — and its id the hash of those (`Item::id`): two nodes posting
+//! the same work post the same bytes (a nonce from the id, the bag's grind from zero), one item. DONE is an entry
+//! `{done: <item id>, result: <its result's id>}`: a node that reads it skips the item. TAKING needs no lock: each node
+//! works the open items in the order `hash(its node id ‖ item id)` (`order`), within the period's cap; two doing one
+//! item write the same result.
+//!
+//! FOLLOWING (`follow`): a node subscribes to the lists of its spaces and its account — one contract each; a list's
+//! change is an ARRIVAL: its space run at once (`node::notified` → `marks`).
+
+use crate::upkeep::{id_of, Io};
+use craftworks_identity::{self as identity, Host};
+use std::collections::BTreeMap;
+
+/// The space list's bag name (`table::sealed_bag_address`).
+pub const LIST: &str = "work";
+
+/// AN ITEM: what to do (`kind`), to what (`target`), and the contracts it reads (`reads`) — plain GETs when taken.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub kind: String,
+    pub target: String,
+    pub reads: Vec<[u8; 32]>,
+}
+
+impl Item {
+    pub fn new(kind: &str, target: &str, reads: &[[u8; 32]]) -> Item {
+        let mut reads = reads.to_vec();
+        reads.sort();
+        reads.dedup();
+        Item { kind: kind.to_string(), target: target.to_string(), reads }
+    }
+    /// ITS ID: the hash of kind, target and the ids it reads (sorted) — the same work, the same id, whoever posts it.
+    pub fn id(&self) -> [u8; 32] {
+        let mut h = blake3::Hasher::new_derive_key("craftworks 2026-12-22 work item");
+        h.update(&(self.kind.len() as u32).to_le_bytes()).update(self.kind.as_bytes());
+        h.update(&(self.target.len() as u32).to_le_bytes()).update(self.target.as_bytes());
+        for r in &self.reads {
+            h.update(r);
+        }
+        *h.finalize().as_bytes()
+    }
+    fn json(&self) -> serde_json::Value {
+        serde_json::json!({ "kind": self.kind, "target": self.target, "reads": self.reads.iter().map(identity::hex).collect::<Vec<_>>() })
+    }
+}
+
+/// An entry of a list: an item, or the done of one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Entry {
+    Item(Item),
+    Done { item: [u8; 32], result: [u8; 32] },
+}
+
+impl Entry {
+    fn json(&self) -> serde_json::Value {
+        match self {
+            Entry::Item(i) => i.json(),
+            Entry::Done { item, result } => serde_json::json!({ "done": identity::hex(item), "result": identity::hex(result) }),
+        }
+    }
+    /// Its id: an item's, or its done's (the item's id and its result).
+    fn id(&self) -> [u8; 32] {
+        match self {
+            Entry::Item(i) => i.id(),
+            Entry::Done { item, result } => *blake3::Hasher::new_derive_key("craftworks 2026-12-22 work done").update(item).update(result).finalize().as_bytes(),
+        }
+    }
+    pub fn parse(v: &serde_json::Value) -> Option<Entry> {
+        if let Some(d) = v["done"].as_str() {
+            return Some(Entry::Done { item: identity::unhex32(d)?, result: identity::unhex32(v["result"].as_str()?)? });
+        }
+        let reads = v["reads"].as_array()?.iter().map(|r| r.as_str().and_then(identity::unhex32)).collect::<Option<Vec<_>>>()?;
+        Some(Entry::Item(Item::new(v["kind"].as_str()?, v["target"].as_str()?, &reads)))
+    }
+}
+
+/// HOW an entry is sealed: at a space's epoch (a member's), open (the space's own key — an asker's), or to an account.
+#[derive(Debug, Clone, Copy)]
+pub enum Seal<'a> {
+    Epoch(u64, &'a [u8; 32]),
+    Open(&'a [u8; 32]),
+    Account(&'a [u8; 32]),
+    Public,
+}
+
+fn open_key(space: &[u8; 32]) -> [u8; 32] {
+    identity::space_table_key(space, "bag-work-open")
+}
+fn epoch_key(secret: &[u8; 32]) -> [u8; 32] {
+    identity::epoch_table_key(secret, "bag-work")
+}
+fn account_key(data_seed: &[u8; 32]) -> [u8; 32] {
+    blake3::derive_key("craftworks 2026-12-22 account work list key", data_seed)
+}
+fn public_key() -> [u8; 32] {
+    blake3::derive_key("craftworks 2026-12-22 public work list key", b"public")
+}
+
+/// AN ENTRY SEALED for its list: the same bytes whoever seals it (its nonce from its id) — so the same work posted twice
+/// is one item.
+pub fn seal(e: &Entry, how: Seal) -> Vec<u8> {
+    let nonce: [u8; 12] = blake3::Hasher::new_derive_key("craftworks 2026-12-22 work nonce").update(&e.id()).finalize().as_bytes()[..12].try_into().expect("12 bytes");
+    let plain = e.json().to_string();
+    let (key, epoch) = match how {
+        Seal::Epoch(epoch, secret) => (epoch_key(secret), epoch as u32),
+        Seal::Open(space) => (open_key(space), identity::BAG_OPEN),
+        Seal::Account(data_seed) => (account_key(data_seed), identity::BAG_OPEN),
+        Seal::Public => (public_key(), identity::BAG_OPEN),
+    };
+    identity::bag_seal(&key, epoch, plain.as_bytes(), nonce)
+}
+
+/// The KEYS a reader opens a list's entries with.
+pub enum Keys<'a> {
+    Space(&'a [u8; 32], &'a [(u64, [u8; 32])]),
+    Account(&'a [u8; 32]),
+    Public,
+}
+fn open(keys: &Keys, item: &[u8]) -> Option<Entry> {
+    let epoch = identity::bag_item_epoch(item)?;
+    let key = match keys {
+        Keys::Space(space, _) if epoch == identity::BAG_OPEN => open_key(space),
+        Keys::Space(_, epochs) => epoch_key(&epochs.iter().find(|(e, _)| *e == epoch as u64)?.1),
+        Keys::Account(seed) => account_key(seed),
+        Keys::Public => public_key(),
+    };
+    Entry::parse(&serde_json::from_slice(&identity::bag_open(&key, item)?).ok()?)
+}
+
+/// A LIST AS READ: its open items (no done names them) by id, and the done ones with their results.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub open: BTreeMap<[u8; 32], Item>,
+    pub done: BTreeMap<[u8; 32], [u8; 32]>,
+}
+
+/// A list's STATE read (`address`, the bag's): every entry that opens with `keys` — what does not open is not this
+/// reader's (skipped).
+pub fn read(address: &[u8; 32], state: &[u8], keys: &Keys) -> Listed {
+    let mut l = Listed::default();
+    for it in craftworks_bag_contract::read(address, state).unwrap_or_default() {
+        match open(keys, craftworks_bag_contract::payload(&it)) {
+            Some(Entry::Item(i)) => {
+                l.open.insert(i.id(), i);
+            }
+            Some(Entry::Done { item, result }) => {
+                l.done.insert(item, result);
+            }
+            None => {}
+        }
+    }
+    l.open.retain(|id, _| !l.done.contains_key(id));
+    l
+}
+
+/// THE ORDER this node takes open items in: by `hash(node ‖ item id)` — different nodes start on different items.
+pub fn order(node: &[u8; 32], listed: &Listed) -> Vec<([u8; 32], Item)> {
+    let rank = |id: &[u8; 32]| *blake3::Hasher::new_derive_key("craftworks 2026-12-22 work order").update(node).update(id).finalize().as_bytes();
+    let mut v: Vec<([u8; 32], Item)> = listed.open.iter().map(|(id, i)| (*id, i.clone())).collect();
+    v.sort_by_key(|(id, _)| rank(id));
+    v
+}
+
+/// THE WRITE posting `e` to the list at `address` (a PUT of the bag's item — the door reads the bag first where it does
+/// not hold it, `door::hold_first`).
+pub fn post(address: &[u8; 32], e: &Entry, how: Seal) -> Io {
+    let item = craftworks_bag_contract::grind(address, &seal(e, how));
+    Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(address, &[item]) }
+}
+
+/// The SPACE's list address.
+pub fn list_address(space: &[u8; 32]) -> [u8; 32] {
+    crate::table::sealed_bag_address(space, LIST)
+}
+/// The ACCOUNT's list address (from its DID).
+pub fn account_list_address(did: &[u8; 32]) -> [u8; 32] {
+    identity::inbox_address(&blake3::derive_key("craftworks 2026-12-22 account work list", did))
+}
+/// The PUBLIC list's address for a month (`YYYYMM`).
+pub fn public_list_address(month: u32) -> [u8; 32] {
+    identity::inbox_address(&blake3::derive_key("craftworks 2026-12-22 public work list", &month.to_le_bytes()))
+}
+
+/// The LISTS THIS NODE FOLLOWS: each served member's spaces' lists (`(member, Some(space), id)`) and its account's
+/// (`(member, None, id)`).
+pub fn lists<H: Host>(h: &H) -> Vec<([u8; 32], Option<[u8; 32]>, [u8; 32])> {
+    let Some(held) = crate::rekey_round::Held::of(h) else { return Vec::new() };
+    let mut out = Vec::new();
+    for m in identity::upkeep_members(h) {
+        if let Some((did, _)) = identity::upkeep_account(h, &m) {
+            out.push((m, None, id_of(&held.bag, &account_list_address(&did))));
+        }
+        for s in identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default() {
+            out.push((m, Some(s.space), id_of(&held.bag, &list_address(&s.space))));
+        }
+    }
+    out
+}
+
+/// FOLLOW THE LISTS (at a wake-up): each not followed yet read and subscribed — one contract each; their changes come
+/// as notifications (`marks`). A list NOT THERE (no item posted yet) is DECIDED ABSENT under what lists it — a space's
+/// under its writers bag as held (a joiner lists itself there as it posts), an account's once — and read again only
+/// when that moved: never a computed address read again on a timer (FOUNDATION §2 "never look up what is not listed").
+pub fn follow<H: Host>(h: &mut H) -> Vec<Io> {
+    #[cfg(test)]
+    if NO_FOLLOW.with(|f| f.get()) {
+        return Vec::new();
+    }
+    let Some(held) = crate::rekey_round::Held::of(h) else { return Vec::new() };
+    let mut out: Vec<Io> = Vec::new();
+    for (m, space, id) in lists(h) {
+        if crate::door::followed(h, &id) || out.iter().any(|x| matches!(x, Io::Get { id: g, .. } if *g == id)) {
+            continue;
+        }
+        let (scope, listing) = listed_by(h, &held.bag, &m, space);
+        if crate::upkeep::absent_of(h, &scope).contains(&(id, listing)) {
+            continue;
+        }
+        if crate::door::read_not_there(h, &id) {
+            crate::upkeep::decide_absent(h, &scope, &id, &listing);
+            continue;
+        }
+        out.push(Io::Get { id, subscribe: true });
+    }
+    // (WORTH LOW until the inputs they replace are no longer followed — FOUNDATION §3 "Following": at the subscription
+    // cap a list must not take a decision input's slot while that input still drives its round (the cost gate's owner
+    // shape, 40 spaces: 5 of 160 decision inputs unfollowed). Each work kind moved onto a list frees its inputs' slots.)
+    crate::door::worth(out.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }), crate::door::Worth::Low);
+    out
+}
+
+/// What LISTS a list (its absence decided under it): a space's, its writers bag as held here; an account's, nothing that
+/// moves (`[0; 32]`).
+fn listed_by<H: Host>(h: &H, bag: &[u8; 32], m: &[u8; 32], space: Option<[u8; 32]>) -> ([u8; 32], [u8; 32]) {
+    match space {
+        Some(sp) => (sp, crate::table::listing_hash(crate::door::held(h, &id_of(bag, &crate::table::sealed_bag_address(&sp, "writers"))).as_deref())),
+        None => (identity::upkeep_account(h, m).map(|(did, _)| did).unwrap_or(*m), [0; 32]),
+    }
+}
+
+/// A LIST's READ ANSWERED NOT THERE: decided absent in the run it comes (`listed_by`).
+pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], there: bool) {
+    if there {
+        return;
+    }
+    let Some(held) = crate::rekey_round::Held::of(h) else { return };
+    for (m, space, x) in lists(h) {
+        if x == *id {
+            let (scope, listing) = listed_by(h, &held.bag, &m, space);
+            crate::upkeep::decide_absent(h, &scope, id, &listing);
+        }
+    }
+}
+
+/// A LIST's CHANGE (`id`): the space whose list it is MARKED — run in this run, an arrival (R7). True if it was one.
+pub fn marks<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
+    let hit: Vec<([u8; 32], [u8; 32])> = lists(h).into_iter().filter(|(_, _, x)| x == id).filter_map(|(m, s, _)| s.map(|s| (m, s))).collect();
+    if hit.is_empty() {
+        return lists(h).iter().any(|(_, _, x)| x == id);
+    }
+    identity::upkeep_trace(h, &[format!("work list [{}]: changed — its space run now", identity::hex(&hit[0].1[..6]))]);
+    crate::upkeep::mark(h, hit);
+    true
+}
+
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL: the node follows no list.
+    pub(crate) static NO_FOLLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SPACE: [u8; 32] = [0x31; 32];
+    const SECRET: [u8; 32] = [0x32; 32];
+
+    /// THE FORMAT: an item's id is its content's (the same work posted by two nodes is ONE item — the same bytes); a
+    /// member's item opens with the epoch's key, an asker's open one with the space's; a done closes its item; the order
+    /// differs by node. NEGATIVE CONTROL: an item sealed at an epoch the reader lacks does not open.
+    #[test]
+    fn a_work_list_holds_items_once_and_closes_them_by_done() {
+        let address = list_address(&SPACE);
+        let a = Item::new("admit", "did:craftec:c", &[[1; 32], [2; 32]]);
+        let a2 = Item::new("admit", "did:craftec:c", &[[2; 32], [1; 32]]);
+        assert_eq!(a.id(), a2.id(), "the reads' order is not the item's");
+        let b = Item::new("history", "did:craftec:c|5", &[[3; 32]]);
+        let x = post(&address, &Entry::Item(a.clone()), Seal::Epoch(7, &SECRET));
+        let y = post(&address, &Entry::Item(a2.clone()), Seal::Epoch(7, &SECRET));
+        assert_eq!(x, y, "two nodes posting the same work post the same bytes");
+        let z = post(&address, &Entry::Item(b.clone()), Seal::Open(&SPACE));
+        let items: Vec<Vec<u8>> = [&x, &y, &z].iter().filter_map(|io| match io {
+            Io::Put { state, .. } => craftworks_bag_contract::read(&address, state).map(|v| v[0].clone()),
+            _ => None,
+        }).collect();
+        let merged = craftworks_bag_contract::merge(&address, &[], &items);
+        assert_eq!(merged.len(), 2, "one item each");
+        let state = craftworks_bag_contract::encode(&address, &merged);
+        let epochs = [(7, SECRET)];
+        let l = read(&address, &state, &Keys::Space(&SPACE, &epochs));
+        assert_eq!(l.open.len(), 2, "a member reads both: {l:?}");
+        let lacking = read(&address, &state, &Keys::Space(&SPACE, &[]));
+        assert_eq!(lacking.open.keys().collect::<Vec<_>>(), vec![&b.id()], "control: the epoch's item does not open without its key");
+        // A DONE closes its item.
+        let done = post(&address, &Entry::Done { item: a.id(), result: [9; 32] }, Seal::Epoch(7, &SECRET));
+        let Io::Put { state: d, .. } = done else { panic!() };
+        let all = craftworks_bag_contract::merge(&address, &merged, &craftworks_bag_contract::read(&address, &d).unwrap());
+        let l = read(&address, &craftworks_bag_contract::encode(&address, &all), &Keys::Space(&SPACE, &epochs));
+        assert_eq!((l.open.keys().collect::<Vec<_>>(), l.done.get(&a.id())), (vec![&b.id()], Some(&[9; 32])));
+        // THE ORDER: by node.
+        let two = read(&address, &state, &Keys::Space(&SPACE, &epochs));
+        let firsts: std::collections::BTreeSet<[u8; 32]> = (0..8u8).map(|n| order(&[n; 32], &two)[0].0).collect();
+        assert_eq!(firsts.len(), 2, "different nodes start on different items");
+    }
+}
