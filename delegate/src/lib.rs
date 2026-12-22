@@ -176,20 +176,14 @@ mod entry {
     }
 
     /// The run's writes kept (at its end): its changes committed in ONE write — a segment of the journal, or its
-    /// compaction where the run may spend: a FREE run (`duty::free`: a page's request or a leg of one — freenet never
-    /// charges it), or the duty budget high (`commit::flush`).
+    /// compaction and the journal written out where the run may spend: a FREE run (`duty::free`: a page's request or a
+    /// leg of one — freenet never charges it); an unprompted run only past the journal's hard bound (`commit::flush`).
     fn flush(ctx: &mut DelegateCtx) {
-        let spare = crate::duty::free() || crate::duty::balance(&Ctx(ctx)) >= crate::duty::HIGH_US;
-        // (A CHARGED run's commit priced by the writes it will make, and charged in it: `duty::commit_charge`.)
-        let out = crate::duty::may_write_out(&Ctx(ctx));
-        if crate::duty::run_charged() {
-            let sizes = crate::commit::plan(&Raw(ctx), journal(), pending(), spare, out).sizes();
-            crate::duty::commit_charge(&mut Ctx(ctx), &sizes);
-        }
+        let spare = crate::duty::free();
         let writes = std::mem::take(pending());
         #[cfg(feature = "spend")]
         let n = writes.len() as u64;
-        let _made = crate::commit::flush(&mut Raw(ctx), journal(), writes, spare, out);
+        let _made = crate::commit::flush(&mut Raw(ctx), journal(), writes, spare, spare);
         #[cfg(feature = "spend")]
         unsafe {
             STORE.same += n.saturating_sub(_made as u64)
@@ -294,19 +288,14 @@ mod entry {
             origin: Option<MessageOrigin>,
             inbound: InboundDelegateMsg,
         ) -> Result<Vec<OutboundDelegateMsg>, DelegateError> {
-            // THE DUTY BUDGET (FOUNDATION §3 R7: freenet 0.2.146 charges a run's wall time to the delegate, 10 ms/s, and
-            // skips a wake-up while it is spent — nearly all of it the secret store's writes): the run's writes held
-            // back and kept ONCE at its end (`flush`). A measuring build (`spend`) times each run with the node's own
-            // clock and says it at the next wake-up.
-            // (THE RUN's CLOCK from its first instruction: what freenet charges an unprompted run is its wall time — `duty`.)
-            crate::duty::set_clock(|| freenet_stdlib::time::now().timestamp_micros());
-            crate::duty::run_began(freenet_stdlib::time::now().timestamp_micros());
+            // (freenet 0.2.146 charges an unprompted run's wall time to the delegate, 10 ms/s, and skips a wake-up while it
+            // is spent — nearly all of it the secret store's writes: the run's writes held back and kept ONCE at its end,
+            // `flush`. A measuring build (`spend`) times each run with the node's own clock and says it at the next wake-up.)
             #[cfg(feature = "spend")]
             let entry_us = clock_us();
             pending().clear();
             // (The journal read first: the newest value of the keys runs changed lately — `commit`.)
             *journal() = crate::commit::load(&Raw(ctx));
-            crate::duty::set_journal(journal());
             // (A PAGE's REQUEST is free — and an answer to what a free run sent: `node::got`, `put`, … say so, `duty`.)
             crate::duty::set_free(matches!(inbound, InboundDelegateMsg::ApplicationMessage(_) | InboundDelegateMsg::UserResponse(_)));
             // (The runs that DRIVE say their lines; an answer's, a push's, a subscription's own run does not.)

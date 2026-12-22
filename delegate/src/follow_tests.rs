@@ -183,7 +183,9 @@ impl World {
         }
         // (A run follows a change to the network — what the node's notification marks: FOUNDATION §3 R7.)
         upkeep::tests_changed(&mut self.h);
-        let mut todo = upkeep::woke(&mut self.h, now);
+        // (The reads past a wake-up's cap handed back, as `node::wakeup` asks them — `door::woke`.)
+        let mut todo = crate::door::woke(&mut self.h).io;
+        todo.extend(upkeep::woke(&mut self.h, now));
         let mut rounds = 0;
         while !todo.is_empty() {
             rounds += 1;
@@ -898,16 +900,16 @@ fn one_stuck_rule_by_wakeups_or_time() {
     clock(&mut h, 1000, 10);
     h.set_secret(UPKEEP_WAKEUPS, &10u64.to_le_bytes());
     let (w, ms) = (10, craftworks_identity::upkeep_now_ms(&h));
-    assert!(!crate::upkeep::stuck(&h, w, ms), "just moved");
+    assert!(!crate::upkeep::stuck(&h, w, ms, &|_| false), "just moved");
     h.set_secret(UPKEEP_WAKEUPS, &(10 + crate::upkeep::STUCK - 1).to_le_bytes());
     clock(&mut h, 1000, 10 + crate::upkeep::STUCK - 1);
-    assert!(!crate::upkeep::stuck(&h, w, ms), "one wake-up short, no time passed");
+    assert!(!crate::upkeep::stuck(&h, w, ms, &|_| false), "one wake-up short, no time passed");
     h.set_secret(UPKEEP_WAKEUPS, &(10 + crate::upkeep::STUCK).to_le_bytes());
     clock(&mut h, 1000, 10 + crate::upkeep::STUCK);
-    assert!(crate::upkeep::stuck(&h, w, ms), "STUCK wake-ups");
+    assert!(crate::upkeep::stuck(&h, w, ms, &|_| false), "STUCK wake-ups");
     h.set_secret(UPKEEP_WAKEUPS, &10u64.to_le_bytes());
     clock(&mut h, 1000 + 3 * 60, 10);
-    assert!(crate::upkeep::stuck(&h, w, ms), "three minutes with no wake-up");
+    assert!(crate::upkeep::stuck(&h, w, ms, &|_| false), "three minutes with no wake-up");
 }
 
 

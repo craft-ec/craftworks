@@ -355,3 +355,39 @@ test("a mutant handing a write credential from the page again fails the build", 
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /circles\.js:\d+: a person's circles kept by a page/);
 });
+
+// NO BUDGET MODEL (G2c collapse P5b): the Rust crates checked too — a copy of the tree's `delegate` crate, `mutate`d.
+function runRs(mutate) {
+  const dir = mkdtempSync(join(tmpdir(), "group-check-rs-"));
+  try {
+    cpSync(join(root, "packages"), join(dir, "packages"), { recursive: true, filter: s => !s.includes(`${join("packages", "build")}`) });
+    cpSync(join(root, "delegate", "src"), join(dir, "delegate", "src"), { recursive: true });
+    mutate(dir);
+    const r = spawnSync(process.execPath, [check, dir], { encoding: "utf8" });
+    return { code: r.status, out: `${r.stdout}${r.stderr}` };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("control: the delegate's crate as it is passes the no-budget-model check", () => {
+  const r = runRs(() => {});
+  assert.equal(r.code, 0, r.out);
+});
+
+test("a mutant bringing the duty ledger back (a balance and its reserve) fails the build", () => {
+  const r = runRs(d => {
+    const p = join(d, "delegate", "src", "duty.rs");
+    writeFileSync(p, `${readFileSync(p, "utf8")}\nconst LEDGER: &[u8] = b"identity_upkeep/duty";\npub const RESERVE_US: i64 = 4_800_000;\npub fn held<H: Host>(h: &H) -> bool { crate::duty::balance(h) < RESERVE_US }\n`);
+  });
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /duty\.rs:\d+: a duty ledger: NO BUDGET MODEL/);
+  assert.equal((r.out.match(/a duty ledger/g) ?? []).length, 4, r.out);
+});
+
+test("the delegate as it was before the collapse (5856078, P5): every ledger site named", () => {
+  const was = f => execFileSync("git", ["-C", root, "show", `5856078:delegate/src/${f}`], { encoding: "utf8" });
+  const r = runRs(d => ["duty.rs", "door.rs", "lib.rs"].forEach(f => writeFileSync(join(d, "delegate", "src", f), was(f))));
+  assert.equal(r.code, 1, r.out);
+  for (const f of ["duty", "door", "lib"]) assert.match(r.out, new RegExp(`${f}\\.rs:\\d+: a duty ledger`));
+});

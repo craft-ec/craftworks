@@ -169,6 +169,9 @@ struct Gate {
     /// Each RUN's network operations as freenet 0.2.146 counts them against its limit of 4 a run (a GET 1, its SUBSCRIBE
     /// 1 more, an UPDATE 1 — its self-heal GET when the store lacks it; a PUT 0): `(what started it, ops)`.
     run_all: Vec<(&'static str, usize)>,
+    /// Every network operation that reached the network, as the wake-up's cap counts it (`duty::cap_of`), by the
+    /// wake-up PERIOD it went out in.
+    cap_ops: BTreeMap<u64, usize>,
     /// Each SUBSCRIBE answered as freenet answers it: its own run (`node::subscribed`), after its GET's.
     sub_runs: bool,
     /// LATE READS: a GET of one of these goes out and is not answered (`held_late`) until the test lets it in
@@ -308,7 +311,7 @@ impl Gate {
         // (The world's making is no run: what it wrote is the store the node starts from, no journal.)
         h.kept = h.m.clone();
         h.run.clear();
-        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new(), sub_runs: false, late: BTreeSet::new(), held_late: Vec::new() }
+        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new(), cap_ops: BTreeMap::new(), sub_runs: false, late: BTreeSet::new(), held_late: Vec::new() }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -332,6 +335,7 @@ impl Gate {
             n += 1;
             assert!(n < 20_000, "the calls end");
             let io = out.remove(0);
+            *self.cap_ops.entry(identity::upkeep_wakeups(&self.h.m)).or_default() += crate::duty::cap_of(&io);
             match &io {
                 Io::Put { params, state, .. } => WRITE_BYTES.with(|c| c.set((c.get().0 + 1, c.get().1 + params.len() + state.len()))),
                 Io::Update { delta, .. } => WRITE_BYTES.with(|c| c.set((c.get().0 + 1, c.get().1 + delta.len()))),
@@ -418,26 +422,24 @@ impl Gate {
         self.drive(out);
         self.seen = self.net.st.clone();
     }
-    /// …a wake-up with the duty ledger at `bal` µs as it begins (the live balance at that wake-up).
-    fn wake_at(&mut self, bal: i64) {
+    /// …a wake-up at a live run's balance `_bal` µs (12-22: no ledger — kept as the live line's record).
+    fn wake_at(&mut self, _bal: i64) {
         let w = 1 + u64::from_le_bytes(self.h.get_secret(identity::UPKEEP_WAKEUPS).unwrap().try_into().unwrap());
         self.h.m.set_secret(identity::UPKEEP_WAKEUPS, &(w - 1).to_le_bytes());
         identity::upkeep_set_clock(&mut self.h.m, NOW / 1000 + 60 * w);
-        crate::duty::set_balance_for_tests(&mut self.h.m, bal);
         let (_, out) = node::wakeup(&mut self.h);
         self.h.end_run();
         self.origin = "wake-up";
         self.drive(out);
         self.seen = self.net.st.clone();
     }
-    /// Lived in: wake-ups until one writes nothing but its own count, nothing left to read, its reads' budget refilled
-    /// (at most 240 — a fresh node's first reads go a part a wake-up within the duty budget, `door::issue`: its first
-    /// pass over every account takes tens of wake-ups).
+    /// Lived in: wake-ups until one writes nothing but its own count, nothing left to read (at most 240 — a fresh
+    /// node's first reads go `duty::CAP` a wake-up: its first pass over every account takes tens of wake-ups).
     fn settle(&mut self) {
         for _ in 0..240 {
             self.h.writes.clear();
             self.wake();
-            if self.h.writes.iter().all(|k| k == identity::UPKEEP_WAKEUPS) && crate::door::wanted_count(&self.h.m) == 0 && crate::door::reads_shadow(&self.h.m) >= crate::duty::BURST_US - 1_000_000 {
+            if self.h.writes.iter().all(|k| k == identity::UPKEEP_WAKEUPS) && crate::door::wanted_count(&self.h.m) == 0 {
                 return;
             }
         }
@@ -748,6 +750,11 @@ struct Burst {
     left: Vec<(String, u64, u64)>,
     /// The first minute's charged writes, by key.
     first: BTreeMap<String, usize>,
+    /// THE BURST's OPERATIONS (`duty::cap_of`): every one the node sent from the burst's first notification until every
+    /// listed asker held an answer — all of them under the wake-up's cap.
+    ops: usize,
+    /// …each wake-up period's.
+    periods: Vec<usize>,
 }
 
 /// A BURST OF HISTORY ASKS (11-25, fx, k68-erase: A's node read 9 asks at once — newcomer C's, a removed member's, each
@@ -795,8 +802,9 @@ fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
     let answered = |g: &Gate| askers.iter().all(|c| !g.net.bag_items(identity::inbox_address(&c.did)).is_empty());
     let opened = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("inbox item")).count();
     let o0 = opened(&g);
-    let mut b = Burst { notified_keys: Vec::new(), notified_own: Vec::new(), notified: Vec::new(), notified_minute: Vec::new(), woke: Vec::new(), opened: 0, asked: 0, all_answered: None, left: Vec::new(), first: BTreeMap::new() };
+    let mut b = Burst { notified_keys: Vec::new(), notified_own: Vec::new(), notified: Vec::new(), notified_minute: Vec::new(), woke: Vec::new(), opened: 0, asked: 0, all_answered: None, left: Vec::new(), first: BTreeMap::new(), ops: 0, periods: Vec::new() };
     let everyone: Vec<&Person> = askers.iter().chain([&d]).collect();
+    let w0 = identity::upkeep_wakeups(&g.h.m);
     for minute in 0..9 {
         let c0 = g.h.charged.len();
         let n = match minute {
@@ -822,6 +830,10 @@ fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
         }
         if b.all_answered.is_none() && answered(&g) {
             b.all_answered = Some(minute + 1);
+            let w = identity::upkeep_wakeups(&g.h.m);
+            // (…through this period: the one the last answer went out in.)
+            b.ops = g.cap_ops.range(w0..=w).map(|(_, n)| *n).sum();
+            b.periods = g.cap_ops.range(w0..=w).map(|(_, n)| *n).collect();
         }
     }
     b.opened = opened(&g) - o0;
@@ -835,7 +847,7 @@ fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
 /// wake-up answers) and one not listed, every one asking again each minute — a notification costs one commit (the
 /// door's copy and its charge in the duty ledger), a wake-up a bound that does not grow with the burst, every minute after the burst stays under the
 /// budget's refill and so does the whole run on average; each inbox item is opened once; every listed asker is
-/// answered by the 2nd wake-up, and at the end only the unlisted asker's ask is pending — once. NEGATIVE CONTROL: the
+/// answered within the cap's bound — ceil(the burst's operations / `duty::CAP`) wake-ups — and at the end only the unlisted asker's ask is pending — once. NEGATIVE CONTROL: the
 /// inbox read on every notification (the rule before) — the gate fires.
 #[test]
 fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
@@ -845,7 +857,7 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
         let minutes: Vec<usize> = b.woke.clone();
         eprintln!("HISTORY BURST of {n} (6 listed askers + 1 not): notification runs' charged writes {:?} (sum {}); wake-ups' {:?}; opened {} of {} asks; every listed asker answered by wake-up {:?}; left {:?}\n  the burst's minute by key: {:?}", b.notified, b.notified.iter().sum::<usize>(), minutes, b.opened, b.asked, b.all_answered, b.left, b.first);
         assert!(b.notified_own.iter().all(|w| *w <= 1), "{n} asks: a notification charged more than its one commit: {:?}", b.notified_own);
-        // (…the door's copy, and its charge in the duty ledger — `duty::ran`: a notification is charged in that one commit.)
+        // (…the door's copy — 12-22: the duty ledger's key, the second it allowed, is gone.)
         assert!(b.notified_keys.iter().all(|w| *w <= 2), "{n} asks: a notification changed more than the door's copy and its charge: {:?}", b.notified_keys);
         assert!(b.notified.iter().all(|w| *w <= 1 + crate::commit::OUT_A_RUN), "{n} asks: a notification charged more than its copy and the journal's bounded write-out: {:?}", b.notified);
         assert!(b.woke.iter().all(|w| *w <= BURST_WAKEUP_WRITES), "{n} asks: a wake-up charged past {BURST_WAKEUP_WRITES}: {:?}", b.woke);
@@ -854,7 +866,13 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
         let all = b.notified.iter().sum::<usize>() + b.woke.iter().sum::<usize>();
         assert!(all <= REFILL_WRITES * b.woke.len(), "{n} asks: {all} charged writes over {} minutes — past the refill on average", b.woke.len());
         assert_eq!(b.opened, b.asked, "{n} asks: each inbox item opened once");
-        assert!(b.all_answered.is_some_and(|w| w <= 2), "{n} asks: a listed asker not answered by the 2nd wake-up: {:?}", b.all_answered);
+        // (THE CAP's BOUND, derived: the burst sent `b.ops` operations before its last listed asker held an answer — each
+        // answer a PUT into the asker's inbox bag, its subscribing read first (`door::hold_first`), beside the burst's
+        // other reads — and a wake-up period carries at most `duty::CAP` of them: so at most ceil(ops / CAP) wake-ups.
+        // Before the collapse, by the 2nd: nothing capped a period. Faster bursts are other members' nodes answering too.)
+        let bound = b.ops.div_ceil(crate::duty::CAP);
+        eprintln!("{n} asks: every listed asker answered by wake-up {:?}; the burst's operations {} (a period {:?}) — ceil(ops / CAP {}) = {bound}", b.all_answered, b.ops, b.periods, crate::duty::CAP);
+        assert!(b.all_answered.is_some_and(|w| w <= bound.max(1)), "{n} asks: a listed asker not answered within ceil({} ops / CAP {}) = {bound} wake-ups: {:?}", b.ops, crate::duty::CAP, b.all_answered);
         assert!(b.left.len() == 1 && b.left[0].0 == person(0x7D).id(), "{n} asks: only D's ask left pending, once: {:?}", b.left);
         woke_first.push(b.woke[0]);
     }
@@ -1021,148 +1039,6 @@ fn cost_gate_owner_shape_with_its_page_asking_decisions_reads_within_a_park() {
     // — `NO_METER`; this shape stays within 4 unmetered too (measured), so it is a MEASUREMENT of the page-open reads.)
 }
 
-/// AN UNPROMPTED RUN's READS ARE PACED BY THE DUTY BUDGET (`door::issue`; live k68 ×3 on the spend build of db56b09,
-/// 12-14, fy: at the first wake-up after k68 r1's pages closed the rounds' reads went out at once — got 119 runs +
-/// subscribed 85 in one minute, freenet's bucket as the shadow kept it to 472 ms; after r2's, to −2520 ms and three
-/// wake-ups skipped). A node of 4 accounts, 6 spaces each, a page open on it for three of its requests, then gone;
-/// wake-ups to rest. Freenet's bucket as 0.2.146 keeps it (10 ms a second, a 10 s burst, a wake-up starts only while it
-/// is positive), each unprompted run charged as calibrated (`table_tests::Bucket`: a wake-up 158 ms, a GET's answer 72
-/// ms, its SUBSCRIBE's 33 ms; a page's request and every leg of it free): never under the floor the next wake-ups need
-/// (`duty::FLOOR_KEEP_US`), no wake-up skipped —
-/// and nothing lost: every read asked by the end, every space's round run. NEGATIVE CONTROL (`door::NO_READ_PACE`,
-/// db56b09's door, reads bounded by `BUDGET` alone): the bucket under the reserve, wake-ups skipped.
-#[test]
-fn cost_gate_an_unprompted_run_s_reads_are_paced_by_the_duty_budget() {
-    fn shape() -> (i64, Vec<u64>, usize, usize) {
-        let mut g = Gate::with(4, 6);
-        g.sub_runs = true;
-        let members: Vec<[u8; 32]> = g.accts.iter().map(|a| a.member).collect();
-        for m in &members {
-            identity::upkeep_set_tick(&mut g.h, m);
-        }
-        crate::door::page_here(&mut g.h);
-        g.page_on = true;
-        g.wake();
-        g.page_tick();
-        g.page_tick();
-        g.page_tick();
-        g.page_on = false;
-        let start = g.ops.len();
-        let w0 = identity::upkeep_wakeups(&g.h.m);
-        for _ in 0..60 {
-            g.wake();
-        }
-        // (Freenet's bucket from the page's last request on, full then: each wake-up's runs, as charged.)
-        let (mut bal, mut min, mut skipped) = (10_000_000i64, 10_000_000i64, Vec::new());
-        let ops = &g.ops[start..];
-        let mut gets = 0;
-        for w in w0..identity::upkeep_wakeups(&g.h.m) {
-            bal = (bal + 600_000).min(10_000_000);
-            if bal + 450_000 <= 0 {
-                skipped.push(w);
-            }
-            bal -= 158_000;
-            for o in ops.iter().filter(|o| o.wake == w) {
-                gets += 1;
-                bal -= 72_000 + if o.subscribe { 33_000 } else { 0 };
-            }
-            bal = bal.max(-5_000_000);
-            min = min.min(bal);
-        }
-        let per: Vec<(u64, usize, usize)> = (w0..identity::upkeep_wakeups(&g.h.m)).map(|w| (w, ops.iter().filter(|o| o.wake == w).count(), ops.iter().filter(|o| o.wake == w && o.subscribe).count())).filter(|x| x.1 > 0).collect();
-        eprintln!("GETs by wake-up (wake, gets, of them subscribed): {per:?}");
-        // (Nothing lost: no read still waiting — on the page, on its word, on the budget — every space's round run.)
-        let wanted: Vec<([u8; 32], bool)> = g.h.m.get_secret(b"door/wanted").and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-        let unrun = g.accts.iter().flat_map(|a| a.spaces.iter().filter(|s| upkeep::inputs_of(&g.h.m, &a.member, &s.id).is_empty())).count();
-        (min, skipped, gets, wanted.len() + unrun)
-    }
-    let (min, skipped, gets, left) = shape();
-    eprintln!("READS PACED: lowest balance {} ms, skipped {skipped:?}, {gets} GET(s) after the page closed, {left} read(s)/round(s) left", min / 1000);
-    crate::door::NO_READ_PACE.with(|f| f.set(true));
-    let control = shape();
-    crate::door::NO_READ_PACE.with(|f| f.set(false));
-    eprintln!("NEGATIVE CONTROL (BUDGET alone): lowest balance {} ms, skipped {:?}, {} GET(s)", control.0 / 1000, control.1, control.2);
-    // (ONE READ PATH: the page-close hand-over burst this control drained the bucket with is gone — unpaced, this shape
-    // no longer reaches the reserve. The duty-budget pacing itself is removed in the next phase (one fixed cap per
-    // wake-up), which brings its own control; until then this asserts only the paced side.)
-    assert!(min >= crate::duty::FLOOR_KEEP_US, "the bucket went to {} ms, under the floor a wake-up needs", min / 1000);
-    assert!(skipped.is_empty(), "wake-ups skipped: {skipped:?}");
-    assert_eq!(left, 0, "every read asked and every space's round run by the end");
-}
-const GATE_RESERVE_US: i64 = 4_800_000;
-
-/// A DECISION READ IS NOT HELD BEHIND LOW ONES (live k68 r1 on 092b55c, 12-18: fx's first wake-up after A's page closed
-/// spent the budget to the floor on its held copies' subscriptions; the space round that places C, asked after, was held
-/// every wake-up). One unprompted run asks 40 LOW reads (held copies' subscriptions, `door::low`) and then a decision
-/// read, the ledger at 5.4 s: the decision read goes out, the low ones stop at the reserve. CONTROL (`NO_LOW_BAND`,
-/// 092b55c's door): the low ones spend the band to the floor and the decision read is held.
-#[test]
-fn an_unprompted_run_s_decision_read_is_not_held_behind_low_reads() {
-    fn run(control: bool) -> (bool, usize, i64) {
-        crate::door::NO_LOW_BAND.with(|f| f.set(control));
-        let mut h = Secrets::default();
-        crate::duty::set_balance_for_tests(&mut h, 5_400_000);
-        let lows: Vec<[u8; 32]> = (0..40u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x6C; id }).collect();
-        let mut decision = [0u8; 32];
-        decision[31] = 0xDE;
-        crate::door::low(lows.iter().copied());
-        let io: Vec<Io> = lows.iter().map(|&id| Io::Get { id, subscribe: true }).chain([Io::Get { id: decision, subscribe: true }]).collect();
-        let (out, _) = crate::door::issue(&mut h, io);
-        crate::door::metered(&mut h, Vec::new());
-        crate::door::NO_LOW_BAND.with(|f| f.set(false));
-        let sent_low = out.iter().filter(|x| matches!(x, Io::Get { id, .. } if lows.contains(id))).count();
-        let low_us: i64 = out.iter().filter(|x| matches!(x, Io::Get { id, .. } if lows.contains(id))).map(crate::duty::cost).sum();
-        (out.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == decision)), sent_low, 5_400_000 - low_us)
-    }
-    let (sent, lows, after) = run(false);
-    eprintln!("LOW BAND: decision read sent {sent}, {lows} low read(s) sent, balance after them {} ms", after / 1000);
-    let control = run(true);
-    eprintln!("NEGATIVE CONTROL (low paced to the floor): decision read sent {}, {} low read(s) sent, balance after them {} ms", control.0, control.1, control.2 / 1000);
-    assert!(!control.0 && control.2 < GATE_RESERVE_US, "control: the low reads must spend the band and hold the decision read ({control:?})");
-    assert!(sent, "the decision read is held behind low reads");
-    assert!(after >= GATE_RESERVE_US, "low reads spent past the reserve: {} ms", after / 1000);
-}
-
-/// A ROUTINE ROUND's LOW FEEDS STAY LOW; THE ROUND THAT PLACES SOMEONE DECIDES (live k68 r1/r2 on 2bcfaa5, 12-19, fx:
-/// every low feed a round waits on paced as a decision, the pass's rounds over the earlier probes' spaces spent each
-/// wake-up to the floor — w51 "balance 3007 ms" — and A's inbox, C's history ask in it, was held two wake-ups; l2 r1 on
-/// e6a5934: the round placing C waited on A's own tail, known here, held at the reserve, "gave way" two wake-ups). One
-/// unprompted run, the ledger at 5.4 s: 40 low feeds a ROUTINE round waits on, then a decision read — the low ones stop
-/// at the reserve and the decision read goes; the same 40 waited on by a round that PLACES a newcomer (an ask pending)
-/// go past the reserve. CONTROL (`door::ANY_ROUND_READ`, 2bcfaa5's band): the routine round's spend to the floor and
-/// the decision read is held.
-#[test]
-fn a_routine_rounds_low_feeds_stay_low_and_a_placing_rounds_decide() {
-    fn run(places: bool, control: bool) -> (bool, i64) {
-        crate::door::ANY_ROUND_READ.with(|f| f.set(control));
-        crate::door::ROUND_PLACES.with(|f| f.set(places));
-        let mut h = Secrets::default();
-        crate::duty::set_balance_for_tests(&mut h, 5_400_000);
-        let feeds: Vec<[u8; 32]> = (0..40u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); id[31] = 0x6B; id }).collect();
-        let mut decision = [0u8; 32];
-        decision[31] = 0xDE;
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(feeds.iter().copied()));
-        crate::door::worth(feeds.iter().copied(), crate::door::Worth::Low);
-        let io: Vec<Io> = feeds.iter().chain([&decision]).map(|&id| Io::Get { id, subscribe: true }).collect();
-        let (out, _) = crate::door::issue(&mut h, io);
-        crate::door::metered(&mut h, Vec::new());
-        crate::door::ANY_ROUND_READ.with(|f| f.set(false));
-        crate::door::ROUND_PLACES.with(|f| f.set(false));
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().clear());
-        let feeds_us: i64 = out.iter().filter(|x| matches!(x, Io::Get { id, .. } if feeds.contains(id))).map(crate::duty::cost).sum();
-        (out.iter().any(|o| matches!(o, Io::Get { id, .. } if *id == decision)), 5_400_000 - feeds_us)
-    }
-    let (decision, after) = run(false, false);
-    let (_, placing) = run(true, false);
-    eprintln!("ROUTINE ROUND: decision read sent {decision}, balance after its low feeds {} ms; PLACING ROUND: balance after its feeds {} ms", after / 1000, placing / 1000);
-    let control = run(false, true);
-    eprintln!("NEGATIVE CONTROL (every round read a decision): decision read sent {}, balance after the routine round's low feeds {} ms", control.0, control.1 / 1000);
-    assert!(!control.0 && control.1 < GATE_RESERVE_US, "control: the routine round's feeds must spend the band and hold the decision read ({control:?})");
-    assert!(decision, "the decision read held behind a routine round's low feeds");
-    assert!(after >= GATE_RESERVE_US, "a routine round's low feeds spent past the reserve: {} ms", after / 1000);
-    assert!(placing < GATE_RESERVE_US, "the placing round's feeds held at the reserve: {} ms", placing / 1000);
-}
-
 /// AN UNLISTED ASKER's LISTING IS READ AND DECIDED ON IN THE WAKE-UP THAT OPENS ITS ASK (live k68 r1 on 52a6536, 12-18,
 /// fx: C's ask opened at w43, its node's writers bag lacking C — "its copy d8d59d33 asked", then "1 read(s) held for the
 /// duty budget … balance 4423 ms" (a versioned copy is LOW: held to the 4.8 s reserve); got at w44 — "its node's copy
@@ -1226,8 +1102,7 @@ fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() 
     let (co, cr, cp) = run(true);
     eprintln!("NEGATIVE CONTROL (the copy LOW, its answer only marking): opened {co:?}, read {cr:?}, pass {cp:?}");
     assert_eq!(co, Some(0), "control: the ask opened at the first wake-up");
-    // (Two wake-ups more live, on the ledger of then; one more since its refill was re-measured with commits charged —
-    // nothing kept out, not 3 ms/s, `duty::UNASKED_US_PER_S`: the held read reaches the reserve a wake-up sooner.)
+    // (Two wake-ups more live, on the budget of then — removed with the collapse, 12-22.)
     assert!(cp.is_some_and(|c| c >= 1), "control: 52a6536's rule takes a wake-up more ({cr:?}, {cp:?})");
     assert_eq!(o, Some(0), "the ask opened at the first wake-up");
     assert_eq!((r, p), (Some(0), Some(0)), "the asker's listing read and decided on in the wake-up that opened its ask");
@@ -1246,7 +1121,8 @@ fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() 
 /// balance 4.4 s), another round's read still out; then the late read comes. COUNTED: where C is placed — in the run
 /// chain that late read drives (the last input), before any later wake-up. NEGATIVE CONTROLS, one per change:
 /// `upkeep::NO_RESUME` (a round there: `pass_now` does nothing), `node::NO_DRIVE_NOW` (an answer waits while another ask
-/// is out), `door::NO_ROUND_DECIDES` (a round's read of a LOW feed held to the reserve) — each places C a wake-up later.
+/// is out) — each places C a wake-up later. (12-22, the G2c collapse: no read is held for a budget — the third control,
+/// `door::NO_ROUND_DECIDES`, went with the duty ledger.)
 #[test]
 fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1255,10 +1131,9 @@ fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
         Wake(usize),
         Never,
     }
-    fn run(c_off: bool, d1_off: bool, d2_off: bool) -> (At, Vec<String>) {
+    fn run(c_off: bool, d1_off: bool) -> (At, Vec<String>) {
         crate::upkeep::NO_RESUME.with(|f| f.set(c_off));
         crate::node::NO_DRIVE_NOW.with(|f| f.set(d1_off));
-        crate::door::NO_ROUND_DECIDES.with(|f| f.set(d2_off));
         let mut g = Gate::with(1, 1);
         let sp = g.accts[0].spaces[0].id;
         let s0 = blake3::derive_key("cost gate epoch", &sp);
@@ -1357,13 +1232,12 @@ fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
         }
         crate::upkeep::NO_RESUME.with(|f| f.set(false));
         crate::node::NO_DRIVE_NOW.with(|f| f.set(false));
-        crate::door::NO_ROUND_DECIDES.with(|f| f.set(false));
         let t = identity::upkeep_trace_lines(&g.h.m);
         (at, t[t.len().saturating_sub(60)..].to_vec())
     }
-    let (at, trace) = run(false, false, false);
+    let (at, trace) = run(false, false);
     eprintln!("C PLACED: {at:?}");
-    let controls = [("NO_RESUME (c)", run(true, false, false).0), ("NO_DRIVE_NOW (d)", run(false, true, false).0), ("NO_ROUND_DECIDES (d)", run(false, false, true).0)];
+    let controls = [("NO_RESUME (c)", run(true, false).0), ("NO_DRIVE_NOW (d)", run(false, true).0)];
     for (name, c) in &controls {
         eprintln!("NEGATIVE CONTROL {name}: C placed {c:?}");
     }
@@ -1404,96 +1278,6 @@ fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
     assert_eq!(runs, 0, "the decision read goes out in the run that asks it");
 }
 
-/// AT THE CAP, A RE-READ NEVER TAKES A PLACING ROUND's BAND (live k68-erase r3 on the spend-cap build, 12-21, fx at its
-/// 8 slots + the inbox): after A's page closed the rounds re-read their unfollowed inputs ("5 + 1 + 3 + 2 + 4 read(s) not
-/// followed", w19) down to the floor of the reads' budget, and the round placing C held its first reads w19–w22 ("held
-/// for the duty budget … 3055 ms") — C added at w22, 4.5 min after its join, past the window. Here: a delegate at
-/// `SUBS_MAX` holding 60 copies unfollowed; each wake-up its rounds re-read 40 of them; from the wake-up after the
-/// first, a round placing a newcomer asks its two first reads. Counted: the wake-ups from that ask to both reads out,
-/// and the re-reads sent. NEGATIVE CONTROL (`door::REREAD_DECISION`, b23b6ee's pacing: a re-read paced to the floor).
-#[test]
-fn at_the_cap_a_reread_never_takes_a_placing_rounds_band() {
-    fn tagged(i: u32, t: u8) -> [u8; 32] {
-        let mut id = [0u8; 32];
-        id[..4].copy_from_slice(&i.to_le_bytes());
-        id[31] = t;
-        id
-    }
-    fn run(control: bool) -> (Option<u64>, usize) {
-        let mut h = Secrets::default();
-        identity::upkeep_set_clock(&mut h, 1_800_000_000);
-        crate::door::NO_READ_PACE.with(|f| f.set(true));
-        for i in 0..crate::door::SUBS_MAX as u32 {
-            let id = tagged(i, 0x5B);
-            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
-            crate::door::got(&mut h, &id, Some(b"state"));
-            crate::door::take_answered(&mut h);
-            crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
-        }
-        // (60 decision inputs past the cap: read, not followed — held, unfollowed.)
-        let copies: Vec<[u8; 32]> = (0..60u32).map(|i| tagged(i, 0xC0)).collect();
-        for &id in &copies {
-            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
-            assert!(out.iter().all(|x| matches!(x, Io::Get { subscribe: false, .. })), "past the cap: read, not followed");
-            crate::door::got(&mut h, &id, Some(b"state"));
-            crate::door::take_answered(&mut h);
-        }
-        crate::door::NO_READ_PACE.with(|f| f.set(false));
-        crate::door::metered(&mut h, Vec::new());
-        let bump = |h: &mut Secrets| {
-            let w = identity::upkeep_wakeups(h) + 1;
-            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
-        };
-        bump(&mut h);
-        bump(&mut h);
-        crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
-        crate::door::REREAD_DECISION.with(|f| f.set(control));
-        let placing = [tagged(1, 0xD1), tagged(2, 0xD1)];
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(placing));
-        crate::door::ROUND_PLACES.with(|f| f.set(true));
-        let (mut placed, mut rereads) = (None, 0usize);
-        let mut out_placing = BTreeSet::new();
-        for k in 0..8u64 {
-            let mut ask = crate::door::woke(&mut h).io;
-            ask.extend(copies.iter().cycle().skip(k as usize * 40 % 60).take(40).map(|&id| Io::Get { id, subscribe: true }));
-            if k >= 1 {
-                ask.extend(placing.iter().filter(|id| !out_placing.contains(*id)).map(|&id| Io::Get { id, subscribe: true }));
-            }
-            let (out, _) = crate::door::issue(&mut h, ask);
-            crate::door::metered(&mut h, Vec::new());
-            for x in &out {
-                let Io::Get { id, subscribe } = x else { continue };
-                if copies.contains(id) {
-                    rereads += 1;
-                }
-                if placing.contains(id) {
-                    out_placing.insert(*id);
-                }
-                crate::door::got(&mut h, id, Some(b"state"));
-                crate::door::subscribed(&mut h, id, *subscribe);
-            }
-            crate::door::take_answered(&mut h);
-            if placed.is_none() && out_placing.len() == placing.len() {
-                placed = Some(k - 1);
-            }
-            // (Two wake-ups a turn: every copy got past `FRESH` — each re-read a real one.)
-            bump(&mut h);
-            bump(&mut h);
-        }
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().clear());
-        crate::door::ROUND_PLACES.with(|f| f.set(false));
-        crate::door::REREAD_DECISION.with(|f| f.set(false));
-        (placed, rereads)
-    }
-    let (placed, rereads) = run(false);
-    eprintln!("AT THE CAP: the placing round's reads out {placed:?} wake-up(s) after its ask; {rereads} re-read(s) sent");
-    let c = run(true);
-    eprintln!("NEGATIVE CONTROL (b23b6ee: re-reads paced to the floor): placing reads out {:?} wake-up(s) after; {} re-read(s) sent", c.0, c.1);
-    assert!(c.0.is_none_or(|k| k >= 1), "control: the re-reads hold the placing round's reads ({c:?})");
-    assert_eq!(placed, Some(0), "the placing round's reads go out in the run that asks them");
-    assert!(rereads > 0, "the unfollowed inputs are still read again");
-}
-
 /// THE NODE's INBOX IS ALWAYS FOLLOWED (live k68-erase in the b429206 chain, 12-21, fx — 240 subscriptions taken, 221 of
 /// them decision inputs): "83 kept unfollowed (no subscription to take)" (w176) — the inbox among them. C's history asks,
 /// put 13:12:36, 13:13:36, 13:14:36, were opened only at w178 (13:15:31), answered w179 (13:16:31) — after the probe's
@@ -1512,7 +1296,7 @@ fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
         crate::door::NO_INBOX_SLOT.with(|f| f.set(no_slot));
         let mut h = Secrets::default();
         identity::upkeep_set_clock(&mut h, 1_800_000_000);
-        crate::door::NO_READ_PACE.with(|f| f.set(true));
+        crate::duty::NO_CAP.with(|f| f.set(true));
         for i in 0..crate::door::SUBS_MAX as u32 {
             let id = tagged(i, 0x5B);
             let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
@@ -1520,15 +1304,15 @@ fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
             crate::door::take_answered(&mut h);
             crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
         }
-        crate::door::NO_READ_PACE.with(|f| f.set(false));
+        crate::duty::NO_CAP.with(|f| f.set(false));
         crate::door::metered(&mut h, Vec::new());
         let copies: Vec<[u8; 32]> = (0..40u32).map(|i| tagged(i, 0xC0)).collect();
         let inbox = copies[17];
         h.set_secret(identity::UPKEEP_INBOX, &inbox);
         // (40 decision inputs read at the cap — the inbox among them.)
-        crate::door::NO_READ_PACE.with(|f| f.set(true));
+        crate::duty::NO_CAP.with(|f| f.set(true));
         let (out, _) = crate::door::issue(&mut h, copies.iter().map(|&id| Io::Get { id, subscribe: true }).collect());
-        crate::door::NO_READ_PACE.with(|f| f.set(false));
+        crate::duty::NO_CAP.with(|f| f.set(false));
         for x in &out {
             let Io::Get { id, subscribe } = x else { continue };
             crate::door::got(&mut h, id, Some(b"state"));
@@ -1543,9 +1327,7 @@ fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
         for _ in 0..crate::door::PAGE_AWAY {
             bump(&mut h);
         }
-        let mut sent = 0;
         for _ in 0..4 {
-            crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
             // (As `node::wakeup`: the inbox asked where the door does not follow it.)
             let mut ask = crate::door::woke(&mut h).io;
             if !crate::door::followed(&h, &inbox) {
@@ -1555,7 +1337,6 @@ fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
             crate::door::metered(&mut h, Vec::new());
             for x in &out {
                 let Io::Get { id, subscribe } = x else { continue };
-                sent += usize::from(*id == inbox);
                 crate::door::got(&mut h, id, Some(b"state"));
                 crate::door::subscribed(&mut h, id, *subscribe);
             }
@@ -1590,7 +1371,7 @@ fn a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap() {
         crate::door::NO_FRESH_RULE.with(|f| f.set(any));
         let mut h = Secrets::default();
         identity::upkeep_set_clock(&mut h, 1_800_000_000);
-        crate::door::NO_READ_PACE.with(|f| f.set(true));
+        crate::duty::NO_CAP.with(|f| f.set(true));
         for i in 0..crate::door::SUBS_MAX as u32 {
             let id = tagged(i, 0x5B);
             let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
@@ -1598,10 +1379,9 @@ fn a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap() {
             crate::door::take_answered(&mut h);
             crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
         }
-        crate::door::NO_READ_PACE.with(|f| f.set(false));
+        crate::duty::NO_CAP.with(|f| f.set(false));
         crate::door::metered(&mut h, Vec::new());
         let card = tagged(7, 0xCA);
-        crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
         let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id: card, subscribe: true }]);
         assert_eq!(out, vec![Io::Get { id: card, subscribe: false }], "at the cap: read, not followed");
         crate::door::got(&mut h, &card, Some(b"card-old"));
@@ -1617,7 +1397,6 @@ fn a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap() {
         // (The network's card moved on after the page's close.)
         let (mut stale, mut fresh) = (0usize, false);
         for _ in 0..4 {
-            crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
             let mut ask = crate::door::woke(&mut h).io;
             match crate::door::held(&h, &card) {
                 Some(st) if st == b"card-old" => stale += 1,
@@ -1706,7 +1485,7 @@ fn cost_gate_no_run_sends_more_than_freenets_four_network_operations() {
 #[test]
 fn issue_and_held_answer_from_the_same_copies() {
     let run = |any: bool| {
-        crate::door::NO_READ_PACE.with(|f| f.set(true));
+        crate::duty::NO_CAP.with(|f| f.set(true));
         crate::door::NO_FRESH_RULE.with(|f| f.set(any));
         let mut h = Secrets::default();
         let ids: Vec<[u8; 32]> = (0..3u8).map(|i| [i + 1; 32]).collect();
@@ -1721,6 +1500,7 @@ fn issue_and_held_answer_from_the_same_copies() {
                 crate::door::subscribed(&mut h, id, i == 1);
             }
         }
+        crate::duty::NO_CAP.with(|f| f.set(false));
         let mut agree = 0;
         let mut from_copy = Vec::new();
         for (i, id) in ids.iter().enumerate() {
@@ -1729,7 +1509,6 @@ fn issue_and_held_answer_from_the_same_copies() {
             agree += usize::from(held == !here.is_empty());
             from_copy.push(!here.is_empty());
         }
-        crate::door::NO_READ_PACE.with(|f| f.set(false));
         crate::door::NO_FRESH_RULE.with(|f| f.set(false));
         (agree, from_copy)
     };
@@ -1746,7 +1525,7 @@ fn issue_and_held_answer_from_the_same_copies() {
 #[test]
 fn the_door_never_takes_more_subscriptions_than_freenet_holds() {
     // (The subscription limit alone — its reads asked back to back in one minute, the duty budget's pacing apart.)
-    crate::door::NO_READ_PACE.with(|f| f.set(true));
+    crate::duty::NO_CAP.with(|f| f.set(true));
     let mut h = Secrets::default();
     let n = crate::door::SUBS_MAX + 20;
     let mut subscribed = 0;
@@ -1815,9 +1594,9 @@ fn cost_gate_an_owner_shape_node_follows_its_decision_inputs_first() {
     // (The control's order of arrival is the reads' own, first come — not what the duty budget's pacing lets through: on
     // the ledger's refill re-measured 12-21 the budget let the decision inputs' reads through first, and first come
     // followed them all, 160/160.)
-    crate::door::NO_READ_PACE.with(|f| f.set(true));
+    crate::duty::NO_CAP.with(|f| f.set(true));
     let (n, followed, _, subs) = run(true);
-    crate::door::NO_READ_PACE.with(|f| f.set(false));
+    crate::duty::NO_CAP.with(|f| f.set(false));
     assert_eq!(subs, crate::door::SUBS_MAX, "control: the cap reached");
     assert!(followed < n, "control: first come, first served leaves decision inputs unfollowed ({followed}/{n})");
 }
@@ -1854,57 +1633,48 @@ fn cost_gate_the_heaviest_runs_stay_far_under_freenets_five_seconds() {
     assert!(worst * WRITE_MS_WORST <= 2500, "a run whose writes alone may take {} ms: bound its work", worst * WRITE_MS_WORST);
 }
 
-/// A PAGE's BURST, THEN THE WAKE-UP's RESERVE (live l5 on fc59ff0, fx 12-20: k90's page sent 35 requests at 01:39:58 and
-/// freenet skipped this delegate's next wake-up, 01:40:20 — the ledger had admitted background at its reserve). A page's
-/// requests are free; each WRITE the page makes to a feed this node follows comes back as a NOTIFICATION, which freenet
-/// charges in full. 35 requests, each followed by the page's write of a followed feed (one space's acts): the ledger
-/// must fall by at least what freenet charges those notifications (each its run, an instance and its commit — every run
-/// a fresh instance, as freenet's are), and a background write the wake-up after it would admit is HELD once freenet's
-/// bucket after it would be under the reserve. CONTROL (`duty::NOTIFIED_CARRIED`, fc59ff0's ledger): a notification is
-/// carried, lost with its instance — the ledger never falls, and the write goes, freenet's bucket under the reserve.
+/// A PENDING WRITE SURVIVES THE CAP (`door::release_puts`, the stuck rule's definition): a write into a bag this node
+/// does not hold waits on the bag's read (`hold_first`); with every wake-up's cap already taken for `CAPPED` wake-ups —
+/// past the old rule's whole backoff, 2 + 4 + 8 a try after (`release_puts`) — the read never goes out — and is never a try: the write is still pending, then goes out (its read first) at
+/// the first wake-up with room. NEGATIVE CONTROL (`door::NO_ASKED_TRY`, the rule before): each due re-read a try — the
+/// write let go behind the cap.
 #[test]
-fn a_page_bursts_notifications_are_charged_and_the_wake_ups_reserve_kept() {
-    fn run(control: bool) -> (usize, i64, i64, bool) {
-        crate::duty::NOTIFIED_CARRIED.with(|f| f.set(control));
-        let mut g = Gate::with(2, 2);
-        crate::door::page_here(&mut g.h);
-        g.page_on = true;
-        g.settle();
-        // (A followed feed the page writes: a space's acts — a decision input, subscribed.)
-        let (ai, si) = (0..g.accts.len()).flat_map(|a| (0..g.accts[a].spaces.len()).map(move |s| (a, s))).find(|(a, s)| g.subs.contains(&g.accts[*a].spaces[*s].acts.o.id_bytes())).expect("a space's acts followed");
-        let piece = Io::Put { code: crate::upkeep::Code::Piece, params: vec![7; 32], state: vec![0; 16 * 1024] };
-        let c = crate::duty::cost(&piece);
-        let start = crate::duty::RESERVE_US + c + 400_000;
-        crate::duty::set_balance_for_tests(&mut g.h.m, start);
-        let per = crate::duty::run_us("notified") + crate::duty::INSTANCE_US + crate::duty::FLUSH_US;
-        let mut notified = 0;
-        for i in 0..35 {
-            g.page_request();
-            crate::duty::fresh_instance_for_tests();
-            let did = g.accts[ai].p.id();
-            g.accts[ai].spaces[si].acts.put(&format!("b{i}"), &json!({ "act": "named", "did": did, "at": 3 + i }).to_string());
-            let Gate { net, accts, .. } = &mut g;
-            net.seed_tail(&accts[ai].spaces[si].acts.o);
-            notified += g.net.st.iter().filter(|(id, st)| g.subs.contains(*id) && g.seen.get(*id) != Some(*st)).count();
-            g.notify();
-            crate::duty::fresh_instance_for_tests();
-        }
-        let ledger = crate::duty::balance(&g.h.m);
-        // (Freenet's bucket: at least the start less each notification's charge.)
-        let freenet = start - notified as i64 * per;
-        // THE WAKE-UP after it: a background write, paced.
+fn a_pending_write_survives_wake_ups_whose_cap_is_taken() {
+    const CAPPED: u32 = 2 + 4 + 8 * crate::door::PUT_TRIES + 2;
+    fn run(control: bool) -> (bool, bool) {
+        crate::door::NO_ASKED_TRY.with(|f| f.set(control));
         crate::duty::set_free(false);
-        crate::door::background(std::slice::from_ref(&piece), false);
-        let out = crate::door::paced(&mut g.h, vec![piece.clone()]);
-        crate::duty::NOTIFIED_CARRIED.with(|f| f.set(false));
-        (notified, ledger, freenet, !out.is_empty())
+        let mut h = Gate::new(1).h.m;
+        let to = person(0x3C);
+        let address = identity::inbox_address(&to.did);
+        let bag = id(BAG, &address);
+        let put = Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[]) };
+        let wake = |h: &mut Secrets| {
+            let w = identity::upkeep_wakeups(h) + 1;
+            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+        };
+        wake(&mut h);
+        crate::duty::took(&mut h, crate::duty::CAP);
+        let out = crate::door::pump(&mut h, vec![put], &mut |_, _, _| Vec::new());
+        assert!(!out.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == bag)), "behind the cap: the read waits");
+        assert!(crate::door::held_back_bags(&h).contains(&bag), "the write pending");
+        for _ in 0..CAPPED {
+            wake(&mut h);
+            crate::duty::took(&mut h, crate::duty::CAP);
+            let back = crate::door::woke(&mut h).io;
+            let out = crate::door::pump(&mut h, back, &mut |_, _, _| Vec::new());
+            assert!(!out.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == bag)), "the cap taken: nothing of it out");
+        }
+        let kept = crate::door::held_back_bags(&h).contains(&bag);
+        wake(&mut h);
+        let back = crate::door::woke(&mut h).io;
+        let out = crate::door::pump(&mut h, back, &mut |_, _, _| Vec::new());
+        crate::door::NO_ASKED_TRY.with(|f| f.set(false));
+        (kept, out.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == bag)))
     }
-    let (n, ledger, freenet, went) = run(false);
-    eprintln!("BURST: {n} notification(s); ledger {} ms, freenet's bucket ≤ {} ms; the wake-up's background write went: {went}", ledger / 1000, freenet / 1000);
+    let (kept, read) = run(false);
     let control = run(true);
-    eprintln!("NEGATIVE CONTROL (notifications carried): {} notification(s); ledger {} ms, freenet's bucket ≤ {} ms; the write went: {}", control.0, control.1 / 1000, control.2 / 1000, control.3);
-    assert!(n >= 35, "each write of the page notified this node: {n}");
-    assert!(control.1 > control.2 && control.3, "control: the ledger above freenet's bucket and the write admitted ({control:?})");
-    assert!(ledger <= freenet, "the ledger ({} ms) above freenet's bucket ({} ms): the burst's notifications not charged", ledger / 1000, freenet / 1000);
-    assert!(!went, "the wake-up's background went past the reserve after the burst");
+    eprintln!("PENDING WRITE behind the cap {CAPPED} wake-ups: kept {kept}, its read out at the first with room {read}; NEGATIVE CONTROL (each due re-read a try): kept {}", control.0);
+    assert!(kept && read, "the write survives the capped wake-ups and its read goes out with room");
+    assert!(!control.0, "control: every due re-read a try — the write let go behind the cap");
 }

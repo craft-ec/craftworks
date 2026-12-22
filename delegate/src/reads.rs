@@ -74,12 +74,12 @@ pub fn save<H: Host>(h: &mut H, name: &[u8], r: Option<&Round>) {
 }
 /// Whether a round is IN FLIGHT (and not stuck): no new one starts.
 pub fn busy<H: Host>(h: &H, name: &[u8]) -> bool {
-    index(h, name).is_some_and(|r| !crate::upkeep::stuck(h, r.started, r.started_ms))
+    index(h, name).is_some_and(|r| !crate::upkeep::stuck(h, r.started, r.started_ms, &|id| r.waiting.contains(id)))
 }
 /// Whether a round STALLED (in flight past `upkeep::stuck`: a read whose answer never came) — begun again, as a change
 /// begins one (G2c sim, 11-28: nothing else did — its inputs unchanged, the account round never ran again).
 pub fn stalled<H: Host>(h: &H, name: &[u8]) -> bool {
-    index(h, name).is_some_and(|r| crate::upkeep::stuck(h, r.started, r.started_ms))
+    index(h, name).is_some_and(|r| crate::upkeep::stuck(h, r.started, r.started_ms, &|id| r.waiting.contains(id)))
 }
 /// Whether a round is kept waiting on NO read (paused by its step: work left for a later call, `witness_statement`).
 pub fn paused<H: Host>(h: &H, name: &[u8]) -> bool {

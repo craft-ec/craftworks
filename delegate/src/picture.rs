@@ -58,8 +58,6 @@ pub enum Missing {
     StateBehind { read: u64, seen: u64 },
     /// Members the list and the cards name now whose feeds this read was not by (learned this round).
     ReadersUnread(usize),
-    /// This node's own write of a tail it read is still out (sent, not answered).
-    OwnWriteOut,
     /// Its OWN feed read at a step below the last one its identity SIGNED (a page's write through the same fork guard,
     /// landed after this read): the read holds less than this identity wrote.
     OwnSignedUnread { read: u64, signed: u64 },
@@ -78,7 +76,6 @@ impl Missing {
             Missing::AccountNamedUnread => "the writers bag names an account this round did not read (its acts unread): the round that reads it runs now".into(),
             Missing::DevicesUnread(why) => format!("the account's devices: {why}"),
             Missing::StateBehind { read, seen } => format!("read at seq {read}, behind seq {seen} this node already read: a stale copy decides nothing"),
-            Missing::OwnWriteOut => "its own write of a tail it read is still out: decided once that write is answered".into(),
             Missing::OwnSignedUnread { read, signed } => format!("its own feed read at seq {read}, below seq {signed} its identity signed (a page's write): decided once a read holds it"),
             Missing::ReadersUnread(n) => format!("{n} member(s) named now whose feeds this round did not read: the round that reads them runs now"),
             Missing::OpsUnread(n) => format!("{n} key operation(s) stored as files did not read: decided once they do"),
@@ -334,9 +331,6 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
     // a write goes on from). (G2c sim, 11-28: a node's own key operations read at an earlier state, written on, dropped
     // the operation it had written before — every later one waited on it for good.)
     for (id, seq) in r.reading.seqs(tail) {
-        if writing_out(h, &r.member, &id) {
-            missing.push(Missing::OwnWriteOut);
-        }
         if let Some(b) = behind(h, &r.member, &id, seq) {
             // (EVIDENCE — VERSIONED COPIES: the step read before is read from its copy, never from this node's again.)
             if let (Missing::StateBehind { seen, .. }, Some(params)) = (&b, r.reading.params_of(tail, &id)) {
@@ -628,31 +622,14 @@ fn own_signed_unread<H: Host>(h: &mut H, id: &[u8; 32], seq: u64) -> Option<Miss
     Some(Missing::OwnSignedUnread { read: seq, signed: l.step })
 }
 
-/// A WRITE of a tail SENT (`seq`: the step it carries) and not answered yet: while it is OUT (at most `WRITE_OUT`
-/// wake-ups), a picture that reads that tail is SHORT — decided on, its write would go past the identity's fork guard
-/// on a base without the step still out and replace it (G2c sim, 11-28: a round stalled on its own write's late answer,
-/// the next round read its feed without it, and its PUT dropped the key change the late write had just landed). Its
-/// answer taken (ok): its step SEEN (`behind`); refused: forgotten. Unanswered past `WRITE_OUT`: let go, as the door
-/// lets an unanswered read go.
-const WRITING: &[u8] = b"identity_picture/writing/";
-pub const WRITE_OUT: u64 = 10;
-pub(crate) fn writing<H: Host>(h: &mut H, member: &[u8; 32], id: &[u8; 32], seq: u64) {
-    let at = identity::upkeep_wakeups(h);
-    h.set_secret(&[WRITING, &id[..]].concat(), &[&member[..], &seq.to_le_bytes(), &at.to_le_bytes()].concat());
-}
-/// A write of `id` by `member` still OUT (sent, unanswered, not let go).
-fn writing_out<H: Host>(h: &H, member: &[u8; 32], id: &[u8; 32]) -> bool {
-    h.get_secret(&[WRITING, &id[..]].concat()).filter(|v| v.len() == 48 && v[..32] == member[..]).is_some_and(|v| identity::upkeep_wakeups(h) < u64::from_le_bytes(v[40..].try_into().expect("8")) + WRITE_OUT)
-}
-/// A write's answer: one sent by `writing`, taken (ok) — its step seen; refused — forgotten. `true`: it was OUT — the
-/// rounds that read that tail run again (`node::put`/`updated` mark them): a picture judged short on it while it was
-/// out waits on THIS answer, no change of a contract (G2c sim, self-enter seed 633 at 1000 seeds, 11-28: C's round read
-/// its own feed with its write already landed and its answer not yet in — short, "still out" — and nothing ran it
-/// again: the answer came, the feed had not changed since, and C, the lowest placed member, never resolved two heads).
+/// A WRITE's ANSWER (`node::put`/`updated`): `true` when it answers THIS NODE's write of a tail (its `LANDING` record —
+/// the one write path's): the rounds that read that tail run again (`node::written_out`) — a picture short on it
+/// (`own_signed_unread`) waits on this answer, no change of a contract (G2c sim, self-enter seed 633 at 1000 seeds,
+/// 11-28: C's round read its own feed with its write already landed and its answer not yet in, and nothing ran it
+/// again). (12-22, the G2c collapse P5b: the sent-unanswered record `WRITING` — the same fact as `LANDING`'s, kept
+/// twice — removed.)
 pub(crate) fn written<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> bool {
-    let key = [WRITING, &id[..]].concat();
-    let Some(_v) = h.get_secret(&key).filter(|v| v.len() == 48) else { return false };
-    h.set_secret(&key, &[]);
+    let Some(l) = h.get_secret(&[LANDING, &id[..]].concat()).and_then(|v| Landing::parse(&v)) else { return false };
     if ok {
         // (ANSWERED IS NOT LANDED — `tail::landed`, the page's rule: the step is never taken as SEEN by its answer; X read
         // after it says whether it landed — `landing_read`. Before (one write path's duplicate): seen at the answer, a
@@ -660,16 +637,18 @@ pub(crate) fn written<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> bool {
         // (its step 8 delivered after it), answered, never in X; A waited on it to rest.)
         #[cfg(test)]
         if NO_LANDED.with(|f| f.get()) || std::env::var("SIM_NO_LANDED").is_ok() {
-            let member: [u8; 32] = _v[..32].try_into().expect("32");
-            let _ = behind(h, &member, id, u64::from_le_bytes(_v[32..40].try_into().expect("8")));
+            let _ = behind(h, &l.member, id, l.step);
         }
     }
+    let _ = ok;
     true
 }
 
 /// THIS NODE's WRITE OF A TAIL — the one write path, `write::signed_with`: kind (an UPDATE sent, answered; a PUT), the
 /// wake-up it was made at, the step, `(member, params)`. Read by `own_signed_unread`, decided by `landing_read`.
 const LANDING: &[u8] = b"identity_picture/landing/";
+/// The wake-ups a PUT, or an UPDATE never answered, is waited on (`own_signed_unread`) before its let-go.
+pub const WRITE_OUT: u64 = 10;
 const SENT: u8 = 0;
 const ANSWERED: u8 = 1;
 const PUT: u8 = 2;
@@ -679,11 +658,12 @@ struct Landing {
     at: u64,
     step: u64,
     mine: Vec<u8>,
+    member: [u8; 32],
     params: Vec<u8>,
 }
 impl Landing {
     fn parse(v: &[u8]) -> Option<Landing> {
-        (v.len() > 81).then(|| Landing { kind: v[0], at: u64::from_le_bytes(v[1..9].try_into().expect("8")), step: u64::from_le_bytes(v[9..17].try_into().expect("8")), mine: v[9..49].to_vec(), params: v[81..].to_vec() })
+        (v.len() > 81).then(|| Landing { kind: v[0], at: u64::from_le_bytes(v[1..9].try_into().expect("8")), step: u64::from_le_bytes(v[9..17].try_into().expect("8")), mine: v[9..49].to_vec(), member: v[49..81].try_into().expect("32"), params: v[81..].to_vec() })
     }
 }
 #[cfg(test)]
@@ -728,12 +708,6 @@ pub(crate) fn landing_read<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8
             h.set_secret(&key, &[]);
         }
         None => {}
-    }
-}
-/// The writes of a space's round SENT (`ids`, the tails `reading` holds them at): each one out until answered.
-pub(crate) fn sent<H: Host>(h: &mut H, member: &[u8; 32], reading: &crate::table::Reading, tail: &[u8], ids: &[[u8; 32]]) {
-    for (id, seq) in reading.seqs(tail).into_iter().filter(|(id, _)| ids.contains(id)) {
-        writing(h, member, &id, seq);
     }
 }
 
@@ -786,9 +760,6 @@ pub(crate) fn account<H: Host>(h: &mut H, member: &[u8; 32], did: &[u8; 32], log
             crate::door::written(h, id);
             missing.push(m);
         }
-    }
-    if writing_out(h, member, ch) {
-        missing.push(Missing::OwnWriteOut);
     }
     AccountPicture { check, ops, leaves, current, have, missing }
 }

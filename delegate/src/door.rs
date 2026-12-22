@@ -275,112 +275,6 @@ pub fn now_ms() -> u64 {
     NOW_MS.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// BACKGROUND WRITES ARE PACED (FOUNDATION §3 R7, `duty`): what a round DECLARES background (`background`: a
-/// history ask asked again (never a step's versioned copy: it goes with its step); `deferrable`: a burn of old pieces) goes out of an unprompted run only
-/// while the duty budget, as this node accounts it, stays at its reserve after it (a deferrable one: high) — the rest
-/// HELD in order (`door/paced`) and let out by the next runs as the budget refills. A file's pieces are paced by their
-/// round, a part at a time (`rekey_round::paced`). Everything else passes as it is: an answer to an ask, a round's
-/// decision, never held behind it.
-const PACED: &[u8] = b"door/paced";
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-enum Bg {
-    Id([u8; 32]),
-    Put(crate::upkeep::Code, Vec<u8>),
-}
-fn bg_key(x: &Io) -> Bg {
-    match x {
-        Io::Get { id, .. } | Io::Update { id, .. } => Bg::Id(*id),
-        Io::Put { code, params, .. } => Bg::Put(*code, params.clone()),
-    }
-}
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (9ed1d7e's door): nothing paced — every background operation out with its run.
-    pub(crate) static NO_PACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-thread_local! {
-    /// This run's operations declared background: `(which, deferrable)`.
-    static BACKGROUND: std::cell::RefCell<Vec<(Bg, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-/// These operations are BACKGROUND (`deferrable`: only with the budget high).
-pub fn background(io: &[Io], deferrable: bool) {
-    BACKGROUND.with(|b| b.borrow_mut().extend(io.iter().map(|x| (bg_key(x), deferrable))));
-}
-/// AN UNPROMPTED RUN's OUTPUT, PACED (`duty::admits`): the held background WRITES first, in order, then this run's own —
-/// each admitted while the balance after it stays at the reserve (a deferrable one: high); what is not, held (a burn, a
-/// copy, an ask again: small). What goes out now.
-pub fn paced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
-    let declared = BACKGROUND.with(|b| std::mem::take(&mut *b.borrow_mut()));
-    #[cfg(test)]
-    if NO_PACE.with(|f| f.get()) {
-        return out;
-    }
-    let held: Vec<(Io, bool)> = list(h, PACED);
-    // (A FREE run — a page's request or a leg of one, `duty::free`: freenet never charges it — sends what was held and
-    // its own, as its chain takes them: never held for the budget.)
-    if crate::duty::free() {
-        if held.is_empty() {
-            return out;
-        }
-        let mut sent = Vec::new();
-        let mut keep = Vec::new();
-        for (x, d) in held {
-            if keep.is_empty() && crate::duty::chain_takes(h, 1) {
-                sent.push(x);
-            } else {
-                keep.push((x, d));
-            }
-        }
-        put_list(h, PACED, &keep);
-        sent.extend(out);
-        return sent;
-    }
-    if held.is_empty() && declared.is_empty() {
-        return out;
-    }
-    let n_held = held.len();
-    let mut bal = crate::duty::balance(h);
-    let (mut sent, mut keep) = (Vec::new(), Vec::new());
-    // (In order within each kind: one held stops those behind it; a deferrable one never holds the rest.)
-    let (mut stop, mut stop_def) = (false, false);
-    let mut runs = 0usize;
-    let mut fresh = Vec::new();
-    for x in out {
-        // (Declared twice — a round's every operation background, its burns deferrable too — the deferrable word holds.)
-        let k = bg_key(&x);
-        let mut ds = declared.iter().filter(|(d, _)| *d == k).map(|(_, d)| *d).peekable();
-        match ds.peek() {
-            Some(_) => fresh.push((x, ds.any(|d| d))),
-            None => sent.push(x),
-        }
-    }
-    for (x, d) in held.into_iter().chain(fresh) {
-        // (A READ is never held here: the door marks it asked as it is issued, and the answers its rounds take together
-        // wait for every ask out — a round paces its own reads, `rekey_round::paced`.)
-        if matches!(x, Io::Get { .. }) {
-            sent.push(x);
-            continue;
-        }
-        // (Its answer's run commits too: past a full journal, a compaction's writes — `duty::commit_outlook`.)
-        let c = crate::duty::cost(&x) + crate::duty::commit_outlook(h, runs + 1) - crate::duty::commit_outlook(h, runs);
-        let blocked = if d { stop_def } else { stop };
-        if !blocked && crate::duty::admits(bal, c, d) {
-            bal -= c;
-            runs += 1;
-            sent.push(x);
-        } else {
-            if d { stop_def = true } else { stop = true }
-            keep.push((x, d));
-        }
-    }
-    if keep.len() != n_held || !keep.is_empty() {
-        put_list(h, PACED, &keep);
-    }
-    if !keep.is_empty() && keep.len() > n_held && is_loud() {
-        identity::upkeep_trace(h, &[format!("door: background paced — {} operation(s) held for the duty budget (balance {} ms, reserve {} ms)", keep.len(), bal / 1000, crate::duty::RESERVE_US / 1000)]);
-    }
-    sent
-}
 thread_local! {
     /// When this node last sent an UPDATE of each contract (ms; or the run it went in, with no clock), this instance.
     static LAST: std::cell::RefCell<std::collections::HashMap<[u8; 32], u64>> = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -522,6 +416,9 @@ thread_local! {
 thread_local! {
     /// THE NEGATIVE CONTROL (a6d986e's door): a run's whole output sent as it is, however many operations.
     pub(crate) static NO_METER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (`release_puts` before 12-22): every due re-read of a pending write's bag a try — waiting
+    /// behind the cap too.
+    pub(crate) static NO_ASKED_TRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// What one operation costs against freenet's limit.
 pub fn ops_of(x: &Io) -> usize {
@@ -539,21 +436,22 @@ pub fn low(ids: impl IntoIterator<Item = [u8; 32]>) {
 pub fn queued<H: Host>(h: &H) -> usize {
     list::<H, Queued>(h, QUEUED).len()
 }
-/// THE RUN's OUTPUT UNDER THE LIMIT (`MAX_OPS_PER_RUN`): every entry's last step (`node::*`). What goes out now.
+/// THE RUN's OUTPUT UNDER THE LIMIT (`MAX_OPS_PER_RUN`) AND, AN UNPROMPTED RUN's, UNDER THE WAKE-UP's CAP (`duty::CAP`,
+/// `duty::room`: a PUT counts there too — its answer is a run freenet charges): every entry's last step (`node::*`).
+/// What goes out now; the rest queued in order for the next runs — a free one (a page's request) takes it at once.
 pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     // (Natively — the tests' scheduler — each entry call is its own instance: one message a run.)
     #[cfg(not(target_family = "wasm"))]
     INSTANCE_OPS.with(|s| s.set(0));
     let low = LOW.with(|l| std::mem::take(&mut *l.borrow_mut()));
     WORTH.with(|m| m.borrow_mut().clear());
-    // (What a page's run declared background is not paced — a page's run is not charged — and never outlives its run.)
-    BACKGROUND.with(|b| b.borrow_mut().clear());
     #[cfg(test)]
     if NO_METER.with(|f| f.get()) {
         return out;
     }
     let queued: Vec<Queued> = list(h, QUEUED);
-    if queued.is_empty() && out.iter().map(ops_of).sum::<usize>() + INSTANCE_OPS.with(|s| s.get()) <= MAX_OPS_PER_RUN {
+    let room = crate::duty::room(h);
+    if queued.is_empty() && out.iter().map(ops_of).sum::<usize>() + INSTANCE_OPS.with(|s| s.get()) <= MAX_OPS_PER_RUN && out.iter().map(crate::duty::cap_of).sum::<usize>() <= room {
         // (The common run: within the limit, nothing waiting — as it is; its UPDATEs stamped.)
         let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
         let run = RUN.with(|r| r.get());
@@ -563,6 +461,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
             }
         }
         INSTANCE_OPS.with(|s| s.set(s.get() + out.iter().map(ops_of).sum::<usize>()));
+        crate::duty::took(h, out.iter().map(crate::duty::cap_of).sum());
         return out;
     }
     let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
@@ -592,9 +491,17 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
         }
     }
     let mut fresh = 0;
+    // (A PUT goes now, counted against the cap — NEVER QUEUED: its state is a piece's bytes or a sealed item, and the
+    // queue a key written each run. Its PRODUCER keeps within what the cap leaves it (`duty::room`) and builds the rest
+    // again from its inputs at a later wake-up — `file_io::FileWrite::more`, the history answers' limit, the burns
+    // left.)
+    let mut capped = 0usize;
     for x in out {
         match x {
-            Io::Put { .. } => sent.push(x),
+            Io::Put { .. } => {
+                capped += crate::duty::cap_of(&x);
+                sent.push(x)
+            }
             Io::Get { id, .. } if low.contains(&id) => {
                 fresh += 1;
                 lows.push(x)
@@ -617,8 +524,10 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     let spacing = true;
     for (is_low, x) in high.into_iter().map(|x| (false, x)).chain(lows.into_iter().map(|x| (true, x))) {
         let c = ops_of(&x);
+        let k = crate::duty::cap_of(&x);
         let go = !full
             && spent + c <= MAX_OPS_PER_RUN
+            && capped + k <= room
             && match &x {
                 // (One UPDATE of a contract a run, past the gap, never ahead of an earlier one held.)
                 Io::Update { id, .. } => !spacing || !updated.contains(id) && !held_updates.contains(id) && gap_past(id, now, run),
@@ -626,6 +535,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
             };
         if go {
             spent += c;
+            capped += k;
             if let Io::Update { id, .. } = &x {
                 updated.insert(*id);
                 LAST.with(|l| l.borrow_mut().insert(*id, if now > 0 { now } else { run }));
@@ -641,23 +551,25 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
                 keep.push(Queued { low: is_low, op: Q::Get(id, subscribe) });
             }
             Io::Update { id, delta } => {
-                if spent + c > MAX_OPS_PER_RUN {
+                if spent + c > MAX_OPS_PER_RUN || capped + k > room {
                     full = true;
                 }
                 held_updates.insert(id);
                 keep.push(Queued { low: is_low, op: Q::Update(id, delta) });
             }
-            Io::Put { .. } => unreachable!("a PUT passes"),
+            x @ Io::Put { .. } => sent.push(x),
         }
     }
     INSTANCE_OPS.with(|s| s.set(spent));
+    crate::duty::took(h, capped);
     if keep.len() != n_queued || !keep.is_empty() {
         put_list(h, QUEUED, &keep);
     }
     // (Said only when this run's own operations wait — a trace line is a store write.)
     let waits = keep.len().saturating_sub(n_queued.min(keep.len()));
     if fresh > 0 && waits > 0 && is_loud() {
-        identity::upkeep_trace(h, &[format!("door: {} network operation(s) this run, {} queued to the next runs (freenet answers past {MAX_OPS_PER_RUN} a run as not there)", spent, keep.len())]);
+        let why = if room == usize::MAX { format!("freenet answers past {MAX_OPS_PER_RUN} a run as not there") } else { format!("this wake-up's cap {} reached, or freenet's {MAX_OPS_PER_RUN} a run", crate::duty::CAP) };
+        identity::upkeep_trace(h, &[format!("door: {} network operation(s) this run, {} queued to the next runs ({why})", spent, keep.len())]);
     }
     sent
 }
@@ -760,6 +672,8 @@ struct PendingPut {
     state: Vec<u8>,
     tries: u32,
     next: u64,
+    /// Its read ASKED of the network (sent, not behind the cap): only such a read, unanswered, is a try.
+    asked: bool,
 }
 fn bag_id<H: Host>(h: &H, params: &[u8]) -> Option<[u8; 32]> {
     crate::rekey_round::Held::of(h).map(|c| crate::upkeep::id_of(&c.bag, params))
@@ -773,7 +687,7 @@ fn hold_first<H: Host>(h: &mut H, params: Vec<u8>, state: Vec<u8>) -> Option<Io>
     }
     let mut p: Vec<PendingPut> = list(h, PUTS);
     if !p.iter().any(|x| x.id == id && x.state == state) {
-        p.push(PendingPut { id, params, state, tries: 0, next: identity::upkeep_wakeups(h) });
+        p.push(PendingPut { id, params, state, tries: 0, next: identity::upkeep_wakeups(h), asked: false });
         put_list(h, PUTS, &p);
         identity::upkeep_trace(h, &[format!("door: write into {} held back — read first (not held here)", id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>())]);
     }
@@ -785,7 +699,8 @@ pub fn held_back_bags<H: Host>(h: &H) -> Vec<[u8; 32]> {
     list::<H, PendingPut>(h, PUTS).into_iter().map(|p| p.id).collect()
 }
 /// The PENDING writes, each call: a bag now held — its write sent; not held and its read due — read again (backoff);
-/// past `PUT_TRIES` — let go, said.
+/// past `PUT_TRIES` — let go, said. A TRY is a read ASKED and left unanswered — the stuck rule's (`upkeep::stuck`): a read
+/// still behind the wake-up's cap (WANTED, queued) was never asked, and waiting there is never a try.
 fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
     let p: Vec<PendingPut> = list(h, PUTS);
     if p.is_empty() {
@@ -793,17 +708,40 @@ fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
     }
     let w = identity::upkeep_wakeups(h);
     let (mut out, mut keep) = (Vec::new(), Vec::new());
+    let mut room = crate::duty::room(h);
+    let wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
+    let queued: Vec<Queued> = list(h, QUEUED);
+    #[cfg(test)]
+    let every_due = NO_ASKED_TRY.with(|f| f.get());
+    #[cfg(not(test))]
+    let every_due = false;
     for mut x in p {
         let e = entry(h, &x.id);
-        if e.is_some_and(|e| e.s == S::Held) {
+        let behind = wanted.iter().any(|(id, _)| *id == x.id) || queued.iter().any(|q| matches!(&q.op, Q::Get(id, _) if *id == x.id));
+        if e.is_some_and(|e| e.s == S::Held) && room > 0 {
+            room -= 1;
             out.push(Io::Put { code: crate::upkeep::Code::Bag, params: x.params, state: x.state });
-        } else if e.is_some_and(|e| matches!(e.s, S::Asked(_))) || w < x.next {
+        } else if e.is_some_and(|e| e.s == S::Held) {
+            // (Past what the wake-up's cap leaves: kept pending — its sealed item, never a piece — for a later period.)
+            keep.push(x);
+        } else if e.is_some_and(|e| matches!(e.s, S::Asked(_))) && !behind {
+            // (Out on the network: a try when it comes back without the bag.)
+            x.asked = true;
+            keep.push(x);
+        } else if !every_due && (behind || !x.asked) {
+            // (BEHIND THE CAP — never asked yet: not a try. Asked again when it is not already waiting.)
+            if !behind {
+                out.push(Io::Get { id: x.id, subscribe: true });
+            }
+            keep.push(x);
+        } else if w < x.next {
             keep.push(x);
         } else if x.tries + 1 >= PUT_TRIES {
             identity::upkeep_trace(h, &[format!("door: write into {} let go — the bag never read here ({} reads)", x.id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>(), x.tries + 1)]);
         } else {
             x.tries += 1;
             x.next = w + (1u64 << x.tries.min(3));
+            x.asked = false;
             out.push(Io::Get { id: x.id, subscribe: true });
             keep.push(x);
         }
@@ -845,19 +783,14 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
     // (This wake-up's spend so far — derived — and what this call adds to it.)
     let mut used = spent(h);
+    // (An UNPROMPTED run's share of this wake-up's cap, `duty::CAP` — what this call sends counted against it.)
+    let mut room = crate::duty::room(h);
     let mut subs: Vec<[u8; 32]> = list(h, SUBS);
     let mut subs_full: Vec<[u8; 32]> = Vec::new();
     let mut reserve: Option<usize> = None;
-    // (THE DUTY BUDGET — an unprompted run's reads, `read_paced`: each admitted while the balance after it, less what
-    // the asks still out will be charged, stays at the floor the next wake-ups need; the rest WANTED, a later wake-up.)
-    let paced = !crate::duty::free() && read_paced();
-    let mut bal = if paced { (crate::duty::balance(h) - owed(h)).min(reads_shadow(h)) } else { 0 };
-    let (mut held_duty, mut sent_us, mut rereads) = (0usize, 0i64, 0usize);
+    let mut rereads = 0usize;
     #[cfg(feature = "spend")]
     let mut reread_ids: Vec<String> = Vec::new();
-    // (WHICH reads were held — k68-erase in the b429206 chain: "3 read(s) held" named none, and whether the inbox was
-    // among them could not be read from the trace.)
-    let mut held_ids: Vec<([u8; 32], bool)> = Vec::new();
     for x in io {
         // (A write is sent as it is — its round's step — and counted: what the budget has left is the reads'. WRITTEN
         // HERE, the door's copy of that contract is the old one: read again on the next ask — as the page's door, R6.)
@@ -877,6 +810,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
                 }
             }
             used += 1;
+            room = room.saturating_sub(crate::duty::cap_of(&x));
             out.push(x);
             continue;
         };
@@ -911,41 +845,10 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             _ => {}
         }
         let cost = 1 + u32::from(subscribe && !e.is_some_and(|e| e.subscribed));
-        let us = crate::duty::cost(&Io::Get { id, subscribe: cost > 1 });
-        // (A LOW read — a held copy's subscription, a standing wait, a read its round said is worth little — goes only
-        // while the balance after it stays at the RESERVE: the band from there down to the floor is the DECISION reads'.
-        // Live k68 r1 on 092b55c, 12-18: fx's first wake-up after A's page closed (w4320) sent 63 GETs (52 +sub) — the
-        // page's waiting reads and its held copies' subscriptions — down to the floor, "balance 3062 ms after these,
-        // floor 3100 ms"; C's join came after, and the space round that places C was held at every wake-up w4320–w4323
-        // ("door: 1 read(s) held for the duty budget … 3019 ms"), one read a wake-up — C never placed in the window.)
-        // (…a LOW FEED's read its round WAITS ON is a decision read here: a feed's worth is what following it is worth,
-        // never whether the decision that reads it may wait — live k68 r1 on f43dc69, 12-19, fx w52–w53: the round
-        // naming C read C's feeds, one "held for the duty budget" at 4284 ms and 4671 ms, under the reserve, and C was
-        // never placed. …only while that round PLACES someone, `round_decides`: a routine round's low feeds stay low.)
-        // (…and a RE-READ of a copy held unfollowed — past the subscriptions, freshness by reading — is LOW unless a
-        // placing round waits on it: live k68-erase r3 on the spend-cap build, 12-21, fx at 8 slots + the inbox: the
-        // rounds' re-reads after A's page closed ("5 + 1 + 3 + 2 + 4 read(s) not followed", w19) took the reads' band to
-        // the floor, and the round placing C held its first reads w19–w22 ("held for the duty budget … 3055 ms") — C
-        // added at w22, 4.5 min after its join, past the window. At the cap a decision input is still never answered
-        // from a stale copy: its round waits on the re-read, paced above the reserve.)
-        let reread = !reread_decision() && e.is_some_and(|e| e.s == S::Held && e.mutable && !e.subscribed) && !round_decides(h, &id);
-        let low_read = (worth == Worth::Low as u8 && !round_decides(h, &id)) || LOW.with(|l| l.borrow().contains(&id)) || reread;
-        let keep = if low_read && low_band() { crate::duty::RESERVE_US } else { crate::duty::FLOOR_KEEP_US };
-        let mut over_duty = paced && !ADMITTED.with(|a| a.borrow_mut().remove(&id)) && bal - us < keep;
-        // (…but ONE READ A WAKE-UP goes while the bucket stays above zero — freenet starts a wake-up at any positive
-        // balance: a held read is never held for good where the other work keeps the balance under the floor. A
-        // decision read's: a low one waits for the bucket to refill past the reserve, as it does at rest.)
-        if over_duty && !(low_read && low_band()) && bal - us > 0 && progress_wake(h) < identity::upkeep_wakeups(h) {
-            h.set_secret(PROGRESS_WAKE, &identity::upkeep_wakeups(h).to_le_bytes());
-            over_duty = false;
-        }
-        if used + cost > BUDGET || over_duty {
-            // (…LOW NOT kept with it: `low` is this run's word — asked again, the read is paced by what it is worth
-            // (`worth`, `round_decides`). Live k68-erase on c265340, 12-21, fx: A's page closed and its held copies'
-            // subscriptions went LOW (a page hand-over, since removed) — A's own inbox among them; kept low in WANTED, the inbox read
-            // was held under the reserve w31–w34 (balance 4813, 4270, 4239, 4632 ms) while C's history ask sat in it,
-            // and C was never placed in the window. A decision input's read is a decision read once its first run is
-            // past.)
+        // (Past freenet's operations a minute (`BUDGET`), or an unprompted run's past this wake-up's CAP: WANTED, asked
+        // by a later wake-up — kept once, never queued: a read queued past `LOST` wake-ups is asked again, and a second
+        // copy queued behind the first, the queue growing every wake-up — the cost gate's fresh node, 747 queued.)
+        if used + cost > BUDGET || cost as usize > room {
             if !wanted.iter().any(|(x, _)| *x == id) {
                 wanted.push((id, subscribe));
             }
@@ -957,17 +860,10 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
                     None => Entry { s: S::New, follows: false, subscribed: false, misses: 0, fixed: false, mutable: false, worth },
                 }));
             }
-            held_duty += usize::from(over_duty);
-            if over_duty {
-                held_ids.push((id, low_read && low_band()));
-            }
             continue;
         }
         used += cost;
-        if paced {
-            bal -= us;
-            sent_us += us;
-        }
+        room = room.saturating_sub(cost as usize);
         // (THE DELEGATE's SUBSCRIPTIONS kept within `SUBS_MAX`: past it, read — not followed — and read again when
         // asked, never held as content-addressed.)
         let sub_now = subscribe && !e.is_some_and(|e| e.subscribed) && (inbox_slot(h, &mut subs, &id) || sub_room(&mut subs, &id, worth, &mut || *reserve.get_or_insert_with(|| reserved(h))));
@@ -996,9 +892,6 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         let [d, o] = subscriptions_by_worth(h);
         identity::upkeep_trace(h, &[format!("door: {} read(s) not followed — this delegate holds {} subscriptions ({d} decision input(s), {o} low; {} reserved for decisions), freenet's limit {SUBS_LIMIT} (kept at {SUBS_MAX})", subs_full.len(), subs.len(), reserved(h))]);
     }
-    if sent_us > 0 {
-        reads_shadow_charge(h, sent_us);
-    }
     if rereads > 0 && is_loud() {
         identity::upkeep_trace(h, &[format!("door: {rereads} re-read(s) of copies held unfollowed (subscriptions {})", list::<H, [u8; 32]>(h, SUBS).len())]);
         // (Spend builds: WHICH — per copy, so the at-cap cost scales.)
@@ -1009,14 +902,6 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     }
     #[cfg(feature = "spend")]
     census_flush(h);
-    if held_duty > 0 && is_loud() {
-        // (EVERY DECISION read held named, the LOW ones — held at the reserve, by design — up to 8, marked `/low`: whether
-        // a decision read waits more than a wake-up is read from the trace, not inferred from the balance.)
-        let low = held_ids.iter().filter(|(_, l)| *l).count();
-        let mut named: Vec<String> = held_ids.iter().filter(|(_, l)| !*l).map(|(x, _)| identity::hex(&x[..4])).collect();
-        named.extend(held_ids.iter().filter(|(_, l)| *l).take(8).map(|(x, _)| format!("{}/low", identity::hex(&x[..4]))));
-        identity::upkeep_trace(h, &[format!("door: {held_duty} read(s) held for the duty budget to a later wake-up (balance {} ms after these, floor {} ms) [{}{}]", bal / 1000, crate::duty::FLOOR_KEEP_US / 1000, named.join(" "), if low > 8 { " …" } else { "" })]);
-    }
     put_list(h, WANTED, &wanted);
     put_list(h, ASKED, &asked);
     (out, here)
@@ -1059,122 +944,9 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
     true
 }
 
-// AN UNPROMPTED RUN's READS ARE PACED BY THE DUTY BUDGET (FOUNDATION §3 R7) in the one door every read passes (`issue`):
-// each answer is a run freenet charges (a GET's `got`, its SUBSCRIBE's `subscribed`), and the door bounded a wake-up's
-// reads only by freenet's 300 operations a minute (`BUDGET`, 140) — ~70 GET+SUBSCRIBEs, ~7 s of a 10 s bucket. Live k68
-// ×3 on the spend build of db56b09 (12-14, fy): at the first wake-up after k68 r1's pages closed (w61, 23:51:43) the
-// rounds' reads went out at once — got 119 runs + subscribed 85 in one minute, the ledger's model 6560 ms, freenet's
-// charge as the shadow kept it 9832 ms, its bucket to 472 ms; after r2's (w68, 23:58–00:02) got 56 + subscribed 29 +
-// notified 19, the shadow to −2520 ms, and freenet skipped three wake-ups (00:01:28, 00:03:17, 00:05:05). In l4 on
-// db56b09 (21:44:42) the one it skipped on fx held C's history ask past k68 r2's deadline ("C's fresh tree places C"
-// FAIL). A read the budget does not take now is WANTED (`woke`: asked at the next wake-up, paced again); a re-key's
-// part is admitted by its round (`rekey_round::paced`, which may go at the floor) — `admitted`. Admitted down to the
-// FLOOR (`duty::FLOOR_KEEP_US`: what freenet needs to start the next wake-ups), on the lower of two accounts: the
-// ledger less the asks still out at their price (`owed`) — and the READS' OWN SHADOW (`reads_shadow`): every read sent
-// at its calibrated price (`duty::cost`), refilled as the ledger refills. The ledger charges an answer run its own time
-// after the fact, not the node's gap before it (w61 above: its model of the minute 6560 ms, freenet's charge 9832), so
-// a chain of answers read it ever higher than freenet's bucket.
-const READS_SHADOW: &[u8] = b"door/reads-shadow";
-/// The wake-up whose one read went past the floor (`issue`): one a wake-up.
-const PROGRESS_WAKE: &[u8] = b"door/progress-wake";
-fn progress_wake<H: Host>(h: &H) -> u64 {
-    h.get_secret(PROGRESS_WAKE).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes).unwrap_or(0)
-}
-pub fn reads_shadow<H: Host>(h: &H) -> i64 {
-    let now = crate::duty::now_ms(h);
-    let (bal, at): (i64, u64) = h.get_secret(READS_SHADOW).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or((crate::duty::BURST_US, now));
-    (bal + now.saturating_sub(at) as i64 * (crate::duty::REFILL_US_PER_S - crate::duty::UNASKED_US_PER_S) / 1000).min(crate::duty::BURST_US)
-}
-/// Reads kept for a later wake-up: WANTED (past a wake-up's operations, or held for the duty budget).
+/// Reads kept for a later wake-up: WANTED (past a wake-up's operations).
 pub fn wanted_count<H: Host>(h: &H) -> usize {
     list::<H, ([u8; 32], bool)>(h, WANTED).len()
-}
-fn reads_shadow_charge<H: Host>(h: &mut H, us: i64) {
-    let bal = (reads_shadow(h) - us).max(crate::duty::FLOOR_US);
-    h.set_secret(READS_SHADOW, &bincode::serialize(&(bal, crate::duty::now_ms(h))).expect("a shadow encodes"));
-}
-thread_local! {
-    /// This run's reads its round admitted against the budget already (a re-key's part): not paced again here.
-    static ADMITTED: std::cell::RefCell<std::collections::BTreeSet<[u8; 32]>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
-}
-/// These reads were admitted by their round against the budget (`rekey_round`): the door does not pace them again.
-pub fn admitted(io: &[Io]) {
-    ADMITTED.with(|a| a.borrow_mut().extend(io.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None })));
-}
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (db56b09's door): reads bounded by `BUDGET` alone.
-    pub(crate) static NO_READ_PACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-fn reread_decision() -> bool {
-    #[cfg(test)]
-    return REREAD_DECISION.with(|f| f.get());
-    #[cfg(not(test))]
-    false
-}
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (b23b6ee's pacing): a re-read of a copy held unfollowed paced to the floor, as a decision
-    /// read is.
-    pub static REREAD_DECISION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (092b55c's door): a low read paced to the floor as a decision read is.
-    pub(crate) static NO_LOW_BAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (52a6536's band): a read of a LOW feed held to the reserve though its round waits on it.
-    pub(crate) static NO_ROUND_DECIDES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (2bcfaa5's band): every low feed a round waits on paced as a decision read — a routine round's too.
-    pub(crate) static ANY_ROUND_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The reads a round waits on, said here by a test of the door alone (`upkeep::waits_on` in a running node), and
-    /// whether that round places someone (`upkeep::places_now`).
-    pub(crate) static ROUND_WAITS: std::cell::RefCell<std::collections::BTreeSet<[u8; 32]>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
-    pub(crate) static ROUND_PLACES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-/// A read the follower's round waits on WHILE THAT ROUND PLACES SOMEONE (`upkeep::places_now`: an account asks its
-/// space's history here, unanswered — a newcomer): paced as a decision read, whatever its feed's worth. A ROUTINE
-/// round's low feeds stay low: the reserve band is the decisions'. Live k68 on 2bcfaa5 (12-19, fx, r1/r2): every low
-/// feed a round waits on paced as a decision, the pass's rounds over the earlier probes' spaces spent each wake-up to
-/// the floor (w51 "balance 3007 ms", 22 `+sub` reads; median 3017 ms over w50–w53, 4626 ms on e416f06) and A's inbox
-/// (e18f5bc2, C's history ask) was held w51–w52. And on e6a5934 (only a FIRST read a decision, 12-19 l2 r1, fx): the
-/// round placing C waited on A's own tail 77073804, PUT at w51 — known here, so low — "gave way … [77073804 Held]" at
-/// w56 and w57 with "1 read(s) held … 3794 ms", C never placed.
-fn round_decides<H: Host>(h: &H, id: &[u8; 32]) -> bool {
-    #[cfg(test)]
-    if NO_ROUND_DECIDES.with(|f| f.get()) {
-        return false;
-    }
-    #[cfg(test)]
-    if ROUND_WAITS.with(|w| w.borrow().contains(id)) {
-        return ANY_ROUND_READ.with(|f| f.get()) || ROUND_PLACES.with(|f| f.get());
-    }
-    crate::upkeep::waits_on(h, id) && crate::upkeep::places_now(h)
-}
-fn low_band() -> bool {
-    #[cfg(test)]
-    return !NO_LOW_BAND.with(|f| f.get());
-    #[cfg(not(test))]
-    true
-}
-fn read_paced() -> bool {
-    #[cfg(test)]
-    return !NO_READ_PACE.with(|f| f.get());
-    #[cfg(not(test))]
-    true
-}
-/// What the asks still out will be charged when answered (each GET's answer, its SUBSCRIBE's).
-fn owed<H: Host>(h: &H) -> i64 {
-    list::<H, [u8; 32]>(h, ASKED)
-        .iter()
-        .filter_map(|id| entry(h, id).filter(|e| matches!(e.s, S::Asked(_))).map(|e| (*id, e)))
-        .map(|(id, e)| crate::duty::cost(&Io::Get { id, subscribe: e.follows && !e.subscribed }))
-        .sum()
 }
 
 /// AN ASK STILL OUT (sent, not answered): the rounds are driven when none is — the answers taken together.
@@ -1378,6 +1150,24 @@ pub struct Woke {
     pub io: Vec<Io>,
     pub due: Vec<[u8; 32]>,
 }
+/// The reads `woke` handed back this wake-up (`(wake-up, ids)`): still behind the cap until the wake-up's pump asks them —
+/// a round's stuck check in the same wake-up (`upkeep::woke`, after `door::woke`) sees them so.
+const HANDED_BACK: &[u8] = b"door/handed-back";
+/// What a round's reads (`waits`) are doing at the door, for `upkeep::stuck`: whether one is still BEHIND THE CAP —
+/// WANTED or queued, not asked yet — and the wake-up the latest of them was ASKED (0: none out).
+pub fn waited<H: Host>(h: &H, waits: &dyn Fn(&[u8; 32]) -> bool) -> (bool, u64) {
+    let w = identity::upkeep_wakeups(h);
+    let back: (u64, Vec<[u8; 32]>) = h.get_secret(HANDED_BACK).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let behind = list::<H, ([u8; 32], bool)>(h, WANTED).iter().any(|(id, _)| waits(id))
+        || back.0 == w && back.1.iter().any(|id| waits(id))
+        || list::<H, Queued>(h, QUEUED).iter().any(|q| matches!(&q.op, Q::Get(id, _) if waits(id)));
+    let asked: Vec<[u8; 32]> = list(h, ASKED);
+    let last = asked.iter().filter(|id| waits(id)).filter_map(|id| match entry(h, id).map(|e| e.s) {
+        Some(S::Asked(at)) => Some(at),
+        _ => None,
+    });
+    (behind, last.max().unwrap_or(0))
+}
 pub fn woke<H: Host>(h: &mut H) -> Woke {
     let w = identity::upkeep_wakeups(h);
     let mut asked: Vec<[u8; 32]> = list(h, ASKED);
@@ -1401,6 +1191,10 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     put_list(h, ASKED, &asked);
     let wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
     put_list::<H, ([u8; 32], bool)>(h, WANTED, &[]);
+    if !wanted.is_empty() || h.get_secret(HANDED_BACK).is_some_and(|b| !b.is_empty()) {
+        let back: (u64, Vec<[u8; 32]>) = (w, wanted.iter().map(|(id, _)| *id).collect());
+        h.set_secret(HANDED_BACK, &if back.1.is_empty() { Vec::new() } else { bincode::serialize(&back).expect("encodes") });
+    }
     // ONE ISSUE A CALL: these are handed back as the ROUNDS' asks, NOT issued here — the wake-up's pump (`node::wakeup`)
     // issues them with every other ask, within the budget. Issued here they were marked asked, and the pump's issue then
     // took them for "asked: its answer is on its way" — never sent (11-26, v460: fz's account round and fx's inbox read
@@ -1534,6 +1328,49 @@ mod tests {
 
     fn wake(h: &mut Map, n: u64) {
         h.set_secret(identity::UPKEEP_WAKEUPS, &n.to_le_bytes());
+    }
+    /// A WAKE-UP's UNPROMPTED RUNS SEND AT MOST `duty::CAP` OPERATIONS IN ALL (P5b, owner: no budget model): its own run
+    /// and its answers' runs ask 4 reads each (freenet's 4 a run) — `CAP + 2` in all: the cap's go, 2 wait WANTED; the
+    /// next wake-up asks them, nothing dropped; a page's request (free) is never capped. NEGATIVE CONTROL
+    /// (`duty::NO_CAP`): all `CAP + 2` go in the wake-up.
+    #[test]
+    fn a_wake_ups_unprompted_runs_send_at_most_the_cap_and_the_rest_waits_in_order() {
+        fn ask(h: &mut Map, ids: std::ops::Range<u8>) -> Vec<Io> {
+            let (out, _) = issue(h, ids.map(|i| get(i, false)).collect());
+            metered(h, out)
+        }
+        fn run(control: bool) -> (usize, Vec<u8>, usize) {
+            let c = crate::duty::CAP as u8;
+            crate::duty::NO_CAP.with(|f| f.set(control));
+            crate::duty::set_free(false);
+            let mut h = Map::default();
+            wake(&mut h, 1);
+            let mut first = Vec::new();
+            let mut at = 1u8;
+            while at < c + 3 {
+                let to = (at + 4).min(c + 3);
+                first.extend(ask(&mut h, at..to));
+                at = to;
+            }
+            let in_wake = first.len();
+            wake(&mut h, 2);
+            let wanted = woke(&mut h).io;
+            let (out, _) = issue(&mut h, wanted);
+            let next = metered(&mut h, out);
+            crate::duty::set_free(true);
+            let page = ask(&mut h, 100..103);
+            crate::duty::set_free(false);
+            crate::duty::NO_CAP.with(|f| f.set(false));
+            let order: Vec<u8> = first.iter().chain(&next).map(|x| if let Io::Get { id, .. } = x { id[0] } else { 0 }).collect();
+            (in_wake, order, page.len())
+        }
+        let (in_wake, order, page) = run(false);
+        let control = run(true);
+        eprintln!("CAP {}: the wake-up sent {in_wake}, in order {order:?}, a page's request {page}; NEGATIVE CONTROL (NO_CAP): {} sent", crate::duty::CAP, control.0);
+        assert_eq!(in_wake, crate::duty::CAP, "a wake-up's runs send the cap");
+        assert_eq!(order, (1..crate::duty::CAP as u8 + 3).collect::<Vec<_>>(), "what waited goes next wake-up, in order, none dropped");
+        assert_eq!(page, 3, "a page's request is never capped");
+        assert!(control.0 > crate::duty::CAP, "control: uncapped the wake-up sent {}", control.0);
     }
     fn get(id: u8, subscribe: bool) -> Io {
         Io::Get { id: [id; 32], subscribe }
@@ -1676,11 +1513,11 @@ mod tests {
     }
 
     /// THE BUDGET: past it, a read is kept WANTED — never sent to be refused (a refusal reads as "not there") — and
-    /// asked at the next wake-up. (freenet's operations a minute alone — the duty budget, which binds first, apart:
-    /// `cost_gate_an_unprompted_run_s_reads_are_paced_by_the_duty_budget`.)
+    /// asked at the next wake-up. (freenet's operations a minute alone — the wake-up's cap, which binds first, apart:
+    /// `a_wake_ups_unprompted_runs_send_at_most_the_cap_and_the_rest_waits_in_order`.)
     #[test]
     fn past_the_budget_reads_wait_for_the_next_wake_up() {
-        NO_READ_PACE.with(|f| f.set(true));
+        crate::duty::NO_CAP.with(|f| f.set(true));
         let mut h = Map::default();
         wake(&mut h, 1);
         let ids: Vec<Io> = (0..200u32).map(|i| { let mut id = [0u8; 32]; id[..4].copy_from_slice(&i.to_le_bytes()); Io::Get { id, subscribe: true } }).collect();

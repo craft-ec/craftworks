@@ -97,7 +97,6 @@ const RCLOCK = /saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*[\w:]*(?:EVERY|_MS|STU
 const RCLOCK_HOMES = {
   "identity/src/lib.rs": 2, // an in-use mark is a LEASE: kept IN_USE_WAKEUPS while a login keeps marking it
   "delegate/src/upkeep.rs": 2, // STUCK: a round whose request the node never answered is let go (a wait's deadline, not a re-read)
-  "delegate/src/rekey_round.rs": 1, // HELD_MAX_MS: a re-key part held for the duty budget goes at the floor (an admission's deadline, not a re-read)
 };
 const RCLOCK_NOT_YET = {
 };

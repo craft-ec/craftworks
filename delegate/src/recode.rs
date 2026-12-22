@@ -125,7 +125,7 @@ impl Recode {
             Read::Part(g, plain) => {
                 let size = self.read.size();
                 let w = self.write.get_or_insert_with(|| FileWrite::new(SLOT, self.new_key, self.burn, size));
-                Ok(w.part(h, piece_hash, g, &plain))
+                Ok(w.part(h, piece_hash, g, &plain, crate::duty::room(h)))
             }
         }
     }
@@ -133,7 +133,8 @@ impl Recode {
     /// An ANSWER to a PUT (the write's): a part stored asks the read for the next; every part in, the index.
     pub fn put<H: Host>(&mut self, h: &mut H, piece_hash: &[u8; 32], id: [u8; 32], ok: bool) -> Result<Vec<Io>, String> {
         let Some(w) = self.write.as_mut() else { return Ok(Vec::new()) };
-        match w.put(h, piece_hash, id, ok)? {
+        let room = crate::duty::room(h);
+        match w.put(h, piece_hash, id, ok, room)? {
             Wrote::Io(io) => Ok(io),
             Wrote::Part(_) => {
                 let io = self.read.next(h, piece_hash)?;
@@ -146,6 +147,14 @@ impl Recode {
                 self.root = Some(root);
                 Ok(Vec::new())
             }
+        }
+    }
+
+    /// The write's pieces not sent yet, at most `limit` (`FileWrite::more`).
+    pub fn more<H: Host>(&mut self, h: &mut H, piece_hash: &[u8; 32], limit: usize) -> Result<Vec<Io>, String> {
+        match self.write.as_mut() {
+            Some(w) => w.more(h, piece_hash, limit),
+            None => Ok(Vec::new()),
         }
     }
 

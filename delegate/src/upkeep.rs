@@ -860,11 +860,6 @@ fn resumes<H: Host>(h: &H, r: &Round, dirty: &Marked) -> Option<[u8; 32]> {
     let gw = gave_way(h);
     dirty.iter().find(|(m, s)| *m == r.member && gw.contains(s) && (r.space == *s || r.rest.contains(s))).map(|(_, s)| *s)
 }
-/// Whether the follower's round now is one that PLACES SOMEONE: an account asks its space's history here, not answered
-/// (`history_round::asks_pending` — a newcomer, whose placement the round decides).
-pub(crate) fn places_now<H: Host>(h: &H) -> bool {
-    round(h).is_some_and(|r| crate::history_round::asks_pending(h, &r.member, &r.space))
-}
 /// Whether the follower's round waits on an answer of `id` now (its read: `Reading::wants`).
 pub(crate) fn waits_on<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     round(h).is_some_and(|r| matches!(r.step, Step::Acts | Step::ListFiles | Step::TableRead { .. }) && r.reading.wants(id))
@@ -933,14 +928,20 @@ pub(crate) fn marked_now<H: Host>(h: &H) -> Marked {
 }
 /// A round RUNNING (not `stuck`): left to go on.
 fn running<H: Host>(h: &H) -> bool {
-    round(h).is_some_and(|r| !stuck(h, r.moved, r.moved_ms))
+    round(h).is_some_and(|r| !stuck(h, r.moved, r.moved_ms, &|id| r.reading.wants(id)))
 }
-/// A ROUND STUCK — every round of the node's (this one, the re-key's, the reads'), one rule: not moved for `STUCK`
-/// wake-ups, or for `STUCK_MS` of the node's time — by TIME too, never only by wake-ups (which may not come: I2).
-/// `moved`: the wake-up count when it last moved; `moved_ms`: the node's time then.
-pub fn stuck<H: Host>(h: &H, moved: u64, moved_ms: u64) -> bool {
+/// A ROUND STUCK — every round of the node's (this one, the re-key's, the reads'), one rule (R3): its reads ASKED and
+/// unanswered — not moved for `STUCK` wake-ups since it last moved or its latest read went out, or for `STUCK_MS` of
+/// the node's time — by TIME too, never only by wake-ups (which may not come: I2). A read still BEHIND THE CAP
+/// (`duty::CAP`: WANTED or queued, `door::waited`) is not asked yet: its round WAITS, it is not stuck. `moved`: the
+/// wake-up count when it last moved; `moved_ms`: the node's time then; `waits`: the reads it waits on.
+pub fn stuck<H: Host>(h: &H, moved: u64, moved_ms: u64, waits: &dyn Fn(&[u8; 32]) -> bool) -> bool {
+    let (behind, asked) = crate::door::waited(h, waits);
+    if behind {
+        return false;
+    }
     let now = identity::upkeep_now_ms(h);
-    identity::upkeep_wakeups(h).saturating_sub(moved) >= STUCK || now.saturating_sub(moved_ms) >= STUCK_MS
+    identity::upkeep_wakeups(h).saturating_sub(moved.max(asked)) >= STUCK || asked <= moved && now.saturating_sub(moved_ms) >= STUCK_MS
 }
 /// A round not moved for this long (the node's time) is stalled.
 const STUCK_MS: u64 = 3 * 60 * 1000;

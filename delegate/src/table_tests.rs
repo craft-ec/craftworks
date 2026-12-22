@@ -1525,6 +1525,8 @@ struct Metered {
     j: crate::commit::Journal,
     /// Each run's `(writes before, writes now)`.
     runs: Vec<(usize, usize)>,
+    /// Each run's door copies (`door/h/`: each its own write, never journaled).
+    copies: Vec<usize>,
     /// Each run's `(bytes written as committed at 6adc7a6 — the whole journal —, bytes written now)`.
     bytes: Vec<(usize, usize, bool)>,
     /// Each run's time here (µs), from the run before's end.
@@ -1554,7 +1556,7 @@ impl Metered {
         let writes: BTreeMap<Vec<u8>, Vec<u8>> = run.keys().map(|k| (k.clone(), self.m.get_secret(k).unwrap_or_default())).collect();
         // (Each run's BYTES written: as it commits now — its segment, a compaction's base, its copies — and as the
         // commit of 6adc7a6 did, the whole journal rewritten with its copies.)
-        struct Bytes<'a>(&'a mut Secrets, usize, usize);
+        struct Bytes<'a>(&'a mut Secrets, usize, usize, usize);
         impl crate::commit::Store for Bytes<'_> {
             fn stored(&self, key: &[u8]) -> Option<Vec<u8>> {
                 crate::commit::Store::stored(&*self.0, key)
@@ -1563,14 +1565,16 @@ impl Metered {
                 self.1 += value.len();
                 if key.starts_with(b"door/h/") {
                     self.2 += value.len();
+                    self.3 += 1;
                 }
                 crate::commit::Store::keep(&mut *self.0, key, value)
             }
         }
         let segs = self.j.segments();
-        let mut b = Bytes(&mut self.kept, 0, 0);
+        let mut b = Bytes(&mut self.kept, 0, 0, 0);
         let now = crate::commit::flush(&mut b, &mut self.j, writes, false, true);
-        let (wrote, copies) = (b.1, b.2);
+        let (wrote, copies, copies_n) = (b.1, b.2, b.3);
+        self.copies.push(copies_n);
         // (The COMMIT's bytes — the copies apart, the same both ways.)
         if wrote > copies || self.j.segments() != segs {
             self.bytes.push((crate::commit::whole_journal_bytes(&self.j), wrote - copies, copies > 0));
@@ -1595,7 +1599,6 @@ impl Metered {
 /// key its own write), the same runs charged past two minutes' refill (`REFILL_WRITES`, 10 ms/s at 10 ms a write).
 #[test]
 fn a_files_rekey_with_no_page_open_charges_its_runs_one_write_each() {
-    use craftworks_identity::Host;
     const REFILL_WRITES: usize = 60;
     let World { h, mut n, .. } = world_of_shape(true, true, Shape::Removal);
     let mut g = Metered { m: h, ..Default::default() };
@@ -1630,7 +1633,8 @@ fn a_files_rekey_with_no_page_open_charges_its_runs_one_write_each() {
     assert!(said.iter().any(|l| l.starts_with("files-rekeyed")) && said.iter().any(|l| l.starts_with("files-burned")), "re-keyed and burned through the node's entry points in {wakes} wake-up(s): {said:?}");
     let before: usize = g.runs.iter().map(|r| r.0).sum();
     let now: usize = g.runs.iter().map(|r| r.1).sum();
-    let most = g.runs.iter().map(|r| r.1).max().unwrap_or(0);
+    // (A run's door copies apart — each its own write, the piece it read: the bound is its commit and its write-out.)
+    let most = g.runs.iter().zip(&g.copies).map(|(r, c)| r.1 - c).max().unwrap_or(0);
     let mut slow: Vec<u128> = g.us.clone();
     slow.sort_by(|a, b| b.cmp(a));
     eprintln!("FILES RE-KEY, time here: {} µs in all; the slowest runs {:?}", g.us.iter().sum::<u128>(), &slow[..slow.len().min(8)]);
@@ -1707,203 +1711,23 @@ impl Bucket {
         None
     }
 }
-/// The gate's reserve (the delegate's own, `duty::RESERVE_US`, checked equal in the gate).
-const GATE_RESERVE_US: i64 = 4_800_000;
 
-/// What a node did to freenet's bucket doing a FILES RE-KEY with no page open — the bucket at `start` µs (what the node
-/// spent just before: the run before's joins, measured), the delegate's own account the same — then the wake-ups a JOIN
-/// waits on: `(lowest balance µs, wake-ups skipped, the wake-up it re-keyed by, the wake-up its old pieces were burned
-/// by, the bucket's charge by run kind)`.
-type Joined = (i64, Vec<u64>, Option<u64>, Option<u64>, BTreeMap<&'static str, (usize, i64)>);
-fn rekey_then_join(size: u32, start: i64) -> Joined {
-    let World { mut h, mut n, old_key, root0, .. } = {
-        FILE_SIZE.with(|s| s.set(size));
-        let w = world_of_shape(true, true, Shape::Removal);
-        FILE_SIZE.with(|s| s.set(300_000));
-        w
-    };
-    // (The ledger as the node keeps it: each run's commit charged by its writes, `duty::commit_charge`.)
-    let mut g = Committing::over(h);
-    let mut b = Bucket { bal: start, t_ms: 0, min: start, skipped: Vec::new(), spent: 0 };
-    // (The delegate's own account of what was spent before: those runs charged it as they went — `duty::sent`.)
-    identity::upkeep_set_clock(&mut g.m, 1_800_000_000);
-    crate::duty::charge(&mut g, 10_000_000 - start);
-    let (mut rekeyed, mut burned) = (None, None);
-    let mut by: BTreeMap<&'static str, (usize, i64)> = BTreeMap::new();
-    let mut todo: Vec<Io> = Vec::new();
-    for w in 0..30u64 {
-        identity::upkeep_set_clock(&mut g.m, 1_800_000_000 + 60 * w);
-        let Some(mut t) = b.admits(60_000 * w) else {
-            b.skipped.push(w);
-            continue;
-        };
-        g.begin();
-        let (_, out) = crate::node::wakeup(&mut g);
-        let before = b.bal;
-        b.run("wake", &out);
-        g.end("wake", &out);
-        let e = by.entry("wake").or_default();
-        *e = (e.0 + 1, e.1 + before - b.bal);
-        todo.extend(out);
-        let mut steps = 0;
-        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
-            steps += 1;
-            assert!(steps < 5000, "the calls end");
-            t += 30;
-            b.to(t);
-            g.begin();
-            let (kind, out) = match n.answer(&io) {
-                upkeep::Reply::Got { id, state } => ("got", crate::node::got(&mut g, id, state).map(|x| x.2).unwrap_or_default()),
-                upkeep::Reply::Put { id, ok } => ("put", crate::node::put(&mut g, id, ok).1),
-                upkeep::Reply::Updated { id, ok } => ("updated", crate::node::updated(&mut g, id, ok).1),
-            };
-            let before = b.bal;
-            b.run(kind, &out);
-            g.end(kind, &out);
-            let e = by.entry(kind).or_default();
-            *e = (e.0 + 1, e.1 + before - b.bal);
-            todo.extend(out);
-        }
-        let said = crate::testhost::said(&g.m);
-        if rekeyed.is_none() && said.iter().any(|l| l.starts_with("files-rekeyed")) {
-            rekeyed = Some(w);
-        }
-        // (BURNED on the network: the old reference reads nothing.)
-        if burned.is_none() && read_file(&n.net, &old_key, &root0).is_none() {
-            burned = Some(w);
-        }
-    }
-    (b.min, b.skipped, rekeyed, burned, by)
-}
-
-/// THE DUTY GATE (FOUNDATION §3 R7, "A NODE's BACKGROUND WORK IS PACED"): a node re-keys a space's file with no page open
-/// right after its accounts' joins spent 4 s of its bucket (live k90 ×5 back to back on 9ed1d7e, 12-10: fz's 3rd re-key
-/// and the next run's joins charged ≥ 9.1 s in 3 minutes, and fz skipped three wake-ups — no wake-up for 8.5 minutes),
-/// then waits through the wake-ups a join needs. On freenet's bucket as 0.2.146 keeps it, each run charged as measured:
-/// the balance never goes under the reserve and no wake-up is skipped; the file is still re-keyed within
-/// `CROSS_DEVICE_MS` (5 wake-ups) and its old pieces burned by the end. CONTROL: the same node with nothing paced
-/// (9ed1d7e's door) — the re-key spends the bucket past the reserve. The bucket at START is MEASURED (12-11, spend
-/// build on 8d4486a, k90 ×5 back to back: freenet's bucket as its shadow kept it, at the wake-up a node's re-key began
-/// after that run's joins — fz 8.06 s in run 2); the reserve the calibrated one (`duty::RESERVE_US`). (From the lowest
-/// measured — a held part going at the floor — the k90-shaped gate below.)
-#[test]
-fn a_files_rekey_then_a_join_never_spends_the_duty_budget_past_its_reserve() {
-    assert_eq!(crate::duty::RESERVE_US, GATE_RESERVE_US);
-    const SIZE: u32 = 300_000;
-    const START: i64 = 8_000_000;
-    let (min, skipped, rekeyed, burned, by) = rekey_then_join(SIZE, START);
-    eprintln!("RE-KEY THEN JOIN ({SIZE} B, the bucket at {} ms, paced): lowest balance {} ms, skipped wake-ups {skipped:?}, re-keyed by wake-up {rekeyed:?}, burned by {burned:?}; charged by kind {by:?}", START / 1000, min / 1000);
-    crate::door::NO_PACE.with(|f| f.set(true));
-    let control = rekey_then_join(SIZE, START);
-    crate::door::NO_PACE.with(|f| f.set(false));
-    eprintln!("CONTROL (nothing paced): lowest balance {} ms, skipped {:?}, re-keyed by {:?}, burned by {:?}; charged by kind {:?}", control.0 / 1000, control.1, control.2, control.3, control.4);
-    assert!(min >= GATE_RESERVE_US, "the bucket went to {} ms, under the reserve", min / 1000);
-    assert!(skipped.is_empty(), "wake-ups skipped: {skipped:?}");
-    assert!(rekeyed.is_some_and(|w| w <= 5), "re-keyed by wake-up {rekeyed:?}: past 300 s");
-    assert!(burned.is_some(), "its old pieces never burned");
-    assert!(control.0 < GATE_RESERVE_US, "control: unpaced, the re-key kept the bucket at {} ms", control.0 / 1000);
-}
-
-/// LET OUT, THEN HELD AGAIN (live k90 on 8d4486a, fz: "piece reads let out — 21" at w23, "paced — 21 held … balance 4441
-/// ms after what is owed, these ~3188 ms" at w24, and again at w38): a part's reads HELD for the budget and let out by a
-/// wake-up come back NONE, so the part asks its missing ones again (`file_io` `ask_fragments`). That ask again must be
-/// priced as what it is — one part — not one part plus the pieces the none-answered reads were to become: those never
-/// will. The ledger is set so a part's reads are held, then just over one part + the reserve + the none answers'
-/// charges at the wake-up that lets them out: the ask again is never held for the budget, waits only for the door's
-/// not-there to come due (the next wake-up — asked in the same chain the door answers it none from its record, every
-/// round at once: "0 of 16 pieces found after 3 rounds"), and the file is re-keyed by then. (Fails on 8d4486a:
-/// `Round::owed` kept the let-out batch's pieces, the ask again held for the budget at `rekey_round::paced`.)
-#[test]
-fn piece_reads_let_out_and_answered_none_are_priced_once_when_asked_again() {
-    let World { mut h, mut n, .. } = world_of_shape(true, true, Shape::Removal);
-    identity::upkeep_set_clock(&mut h, 1_800_000_000);
-    // (Over the reserve by more than a root's or a leaf's read, under it by a part's: the part's reads held.)
-    crate::duty::set_balance_for_tests(&mut h, crate::duty::RESERVE_US + 1_000_000);
-    let lines = |h: &Secrets, what: &str| identity::upkeep_trace_lines(h).into_iter().filter(|l| l.contains(what)).collect::<Vec<_>>();
-    let (mut part_ms, mut let_out_at, mut rekeyed_at): (Option<i64>, Option<u64>, Option<u64>) = (None, None, None);
-    let mut held_after: Vec<String> = Vec::new();
-    let mut max_owed = 0i64;
-    let mut todo: Vec<Io> = Vec::new();
-    for w in 0..12u64 {
-        identity::upkeep_set_clock(&mut h, 1_800_000_000 + 60 * w);
-        // (Held once — its price said — the ledger is set to one part + the reserve + 2.5 s before the next wake-up: the
-        // none answers and the wake-up charge ~1.5 s of it, so one part asked again fits; one part + what the none-
-        // answered reads owed (~2 s more) does not.)
-        if let_out_at.is_none() {
-            if let Some(ms) = part_ms {
-                crate::duty::set_balance_for_tests(&mut h, (ms + 2_500) * 1000 + crate::duty::RESERVE_US);
-            }
-        }
-        let out_before = lines(&h, "piece reads let out").len();
-        let (_, out) = crate::node::wakeup(&mut h);
-        // (The FIRST let-out only: its reads are the ones answered none.)
-        let let_out_now = let_out_at.is_none() && lines(&h, "piece reads let out").len() > out_before;
-        if let_out_now {
-            let_out_at = Some(w);
-        }
-        let held_before = lines(&h, "piece reads paced").len();
-        // (Every piece read of that wake-up answered NONE the first time it is asked — the batch let out, and the
-        // reads the door sends after it as its per-run cap lets them go; asked again, answered.)
-        let mut asked_once: Vec<[u8; 32]> = Vec::new();
-        todo.extend(out);
-        let mut steps = 0;
-        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
-            steps += 1;
-            assert!(steps < 5000, "the calls end");
-            let reply = match &io {
-                Io::Get { id, subscribe: false } if let_out_now && !asked_once.contains(id) => {
-                    asked_once.push(*id);
-                    upkeep::Reply::Got { id: *id, state: None }
-                }
-                _ => n.answer(&io),
-            };
-            let out = match reply {
-                upkeep::Reply::Got { id, state } => crate::node::got(&mut h, id, state).map(|x| x.2).unwrap_or_default(),
-                upkeep::Reply::Put { id, ok } => crate::node::put(&mut h, id, ok).1,
-                upkeep::Reply::Updated { id, ok } => crate::node::updated(&mut h, id, ok).1,
-            };
-            todo.extend(out);
-            max_owed = max_owed.max(crate::rekey_round::owed_for_tests(&h));
-        }
-        if part_ms.is_none() {
-            part_ms = lines(&h, "piece reads paced").first().and_then(|l| l.split("these ~").nth(1)).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok());
-        }
-        if let_out_at.is_some() {
-            held_after.extend(lines(&h, "piece reads paced")[held_before..].iter().cloned());
-        }
-        if rekeyed_at.is_none() && crate::testhost::said(&h).iter().any(|l| l.starts_with("files-rekeyed")) {
-            rekeyed_at = Some(w);
-        }
-        if rekeyed_at.is_some() {
-            break;
-        }
-    }
-    let again = lines(&h, "piece reads asked again");
-    eprintln!("LET OUT, THEN NONE: a part ~{part_ms:?} ms; let out at wake-up {let_out_at:?}; held for the budget after it: {held_after:?}; asked again {again:?}; re-keyed at {rekeyed_at:?}; said {:?}", crate::testhost::said(&h).iter().filter(|l| l.starts_with("files")).collect::<Vec<_>>());
-    assert!(part_ms.is_some() && let_out_at.is_some(), "the part was held, then let out");
-    assert!(held_after.is_empty(), "the ask again after none answers was held for the budget: {held_after:?}");
-    // (THE STATE THAT FLIPPED THE ADMISSION: what the reads out owe is ONE part's pieces at most, never the none-answered
-    // batch's again on top.)
-    let part_us = part_ms.unwrap_or(0) * 1000;
-    eprintln!("most owed at once: {} ms (one part, reads and pieces: {} ms)", max_owed / 1000, part_us / 1000);
-    assert!(max_owed <= part_us, "the reads out owed {} ms at once — more than one part's {} ms: the none-answered batch's pieces kept", max_owed / 1000, part_us / 1000);
-    // (The ask again waits for the door's not-there to come due — one wake-up — then goes to the network.)
-    assert!(rekeyed_at.is_some_and(|w| w <= let_out_at.unwrap_or(0) + 1), "re-keyed by the wake-up after the one that let its reads out: {rekeyed_at:?}");
-}
 
 /// What a node did to freenet's bucket doing a FILES RE-KEY WITH A PAGE OF IT OPEN — the page asking twice a minute (its
 /// first reads every 30 s), each request and EVERY LEG OF IT free as freenet runs them (`contract.rs:5357`, `:5697`: an
 /// answer to what a free run sent is free; only wake-ups, notifications and their legs are charged) — the bucket at
 /// `start` µs: `(lowest balance µs, wake-ups skipped, the wake-up it re-keyed by, burned by, charged µs by kind, free runs)`.
-type Opened = (i64, Vec<u64>, Option<u64>, Option<u64>, BTreeMap<&'static str, (usize, i64)>, usize);
+/// `(…, free runs, each wake-up period's charged answer runs — the runs besides the wake-up's own)`.
+type Opened = (i64, Vec<u64>, Option<u64>, Option<u64>, BTreeMap<&'static str, (usize, i64)>, usize, Vec<usize>);
 fn rekey_with_a_page_open(start: i64) -> Opened {
     let World { mut h, mut n, old_key, root0, .. } = world_of_shape(true, true, Shape::Removal);
     let mut b = Bucket { bal: start, t_ms: 0, min: start, skipped: Vec::new(), spent: 0 };
     identity::upkeep_set_clock(&mut h, 1_800_000_000);
-    crate::duty::charge(&mut h, 10_000_000 - start);
     let (mut rekeyed, mut burned) = (None, None);
     let mut by: BTreeMap<&'static str, (usize, i64)> = BTreeMap::new();
     let mut free_runs = 0usize;
+    let mut periods: Vec<usize> = Vec::new();
+    let charged_runs = |by: &BTreeMap<&'static str, (usize, i64)>| by.iter().filter(|(k, _)| **k != "wake").map(|(_, x)| x.0).sum::<usize>();
     // (Each run: free — nothing charged — or charged as freenet charges it, by kind.)
     type By = BTreeMap<&'static str, (usize, i64)>;
     fn answer(h: &mut Secrets, b: &mut Bucket, n: &mut Host2, io: &Io, by: &mut By, free_runs: &mut usize) -> Vec<Io> {
@@ -1928,6 +1752,7 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
             b.skipped.push(w);
             continue;
         };
+        let c0 = charged_runs(&by);
         let (_, out) = crate::node::wakeup(&mut h);
         let before = b.bal;
         b.run("wake", &out);
@@ -1956,6 +1781,7 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
             let out = answer(&mut h, &mut b, &mut n, &io, &mut by, &mut free_runs);
             todo.extend(out);
         }
+        periods.push(charged_runs(&by) - c0);
         let said = crate::testhost::said(&h);
         if rekeyed.is_none() && said.iter().any(|l| l.starts_with("files-rekeyed")) {
             rekeyed = Some(w);
@@ -1964,30 +1790,36 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
             burned = Some(w);
         }
     }
-    (b.min, b.skipped, rekeyed, burned, by, free_runs)
+    (b.min, b.skipped, rekeyed, burned, by, free_runs, periods)
 }
 
-/// THE k90-SHAPED COST GATE (FOUNDATION §3 R7, "FREE WORK WHEN A PAGE IS OPEN"): the duty gate's re-key — the bucket at
-/// 6 s after the joins — with a page of the node open. The page's requests carry it (`node::carry`), the page reads what
-/// the door hands it (its first reads, said back in its next request), and every leg of their chains is free: the file is re-keyed within 300 s (5 wake-ups), its old pieces burned, no wake-up skipped, and
-/// the runs charged besides the wake-ups themselves (a GET's, a PUT's, an UPDATE's answer to an unprompted run) are ~0
-/// for the re-key. CONTROL: the same re-key with no page open (the duty gate's) — charged its seconds. (Each on its own
-/// thread: the delegate's per-instance state — `duty`'s carried time, `door`'s spacing — starts fresh, as an instance.)
+/// THE k90-SHAPED COST GATE WITH A PAGE OPEN (FOUNDATION §3 R7): the duty gate's re-key — the bucket at 6 s after the
+/// joins — with a page of the node open. The page's requests carry the re-key (`node::carry`) and every leg of their
+/// chains is free; what an UNPROMPTED run sends — an answer that came back charged — is under the same cap as everything
+/// (`duty::CAP`, a wake-up PERIOD: every charged run between two wake-ups). THE DERIVED BOUND: each period's charged
+/// answer runs — each the answer to one operation the cap let out, a subscription's its own — at most `CAP`; the file
+/// re-keyed within 300 s (5 wake-ups), its old pieces burned, no wake-up skipped. (Before the collapse, 12-22: ~0
+/// charged, the budget holding an unprompted run's reads for the page — the page-reads-for-node layer P2 deleted.)
+/// CONTROL (`duty::NO_CAP`): the same re-key uncapped — a period past the cap. (Each on its own thread: the delegate's
+/// per-instance state starts fresh, as an instance.)
 #[test]
-fn a_files_rekey_with_a_page_open_is_carried_free_by_its_requests() {
+fn a_files_rekey_with_a_page_open_is_charged_within_the_cap() {
     const START: i64 = 6_000_000;
-    let (min, skipped, rekeyed, burned, by, free_runs) = std::thread::spawn(|| rekey_with_a_page_open(START)).join().expect("the run");
-    let wakes = by.get("wake").map_or(0, |x| x.0) as i64;
+    let (min, skipped, rekeyed, burned, by, free_runs, periods) = std::thread::spawn(|| rekey_with_a_page_open(START)).join().expect("the run");
     let charged: i64 = by.iter().filter(|(k, _)| **k != "wake").map(|(_, x)| x.1).sum();
-    eprintln!("RE-KEY WITH A PAGE OPEN (the bucket at {} ms): lowest balance {} ms, skipped {skipped:?}, re-keyed by wake-up {rekeyed:?}, burned by {burned:?}; charged besides the {wakes} wake-ups {} ms ({by:?}); {free_runs} free runs", START / 1000, min / 1000, charged / 1000);
-    let control = std::thread::spawn(|| rekey_then_join(300_000, START)).join().expect("the control");
-    let control_charged: i64 = control.4.iter().filter(|(k, _)| **k != "wake").map(|(_, x)| x.1).sum();
-    eprintln!("CONTROL (no page open): lowest {} ms, re-keyed by {:?}, charged besides the wake-ups {} ms ({:?})", control.0 / 1000, control.2, control_charged / 1000, control.4);
+    eprintln!("RE-KEY WITH A PAGE OPEN (the bucket at {} ms): lowest balance {} ms, skipped {skipped:?}, re-keyed by wake-up {rekeyed:?}, burned by {burned:?}; charged besides the wake-ups {} ms ({by:?}); {free_runs} free runs; charged answer runs a period {periods:?} (cap {})", START / 1000, min / 1000, charged / 1000, crate::duty::CAP);
+    let control = std::thread::spawn(|| {
+        crate::duty::NO_CAP.with(|f| f.set(true));
+        rekey_with_a_page_open(START)
+    })
+    .join()
+    .expect("the control");
+    eprintln!("CONTROL (NO_CAP): charged answer runs a period {:?}", control.6);
     assert!(skipped.is_empty(), "wake-ups skipped: {skipped:?}");
     assert!(rekeyed.is_some_and(|w| w <= 5), "re-keyed by wake-up {rekeyed:?}: past 300 s");
     assert!(burned.is_some(), "its old pieces never burned");
-    assert!(charged <= 1_000_000, "the runs besides the wake-ups were charged {} ms: the re-key was not carried free", charged / 1000);
-    assert!(control_charged > 3 * charged, "control: with no page open the re-key is charged ({} ms vs {} ms)", control_charged / 1000, charged / 1000);
+    assert!(periods.iter().all(|n| *n <= crate::duty::CAP), "a period's charged answer runs past the cap {}: {periods:?}", crate::duty::CAP);
+    assert!(control.6.iter().any(|n| *n > crate::duty::CAP), "control: uncapped, a period past the cap — the scenario exercises it: {:?}", control.6);
 }
 
 thread_local! {
@@ -2054,253 +1886,9 @@ fn rekey_pieces(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>, V
     (share, before, spent_before, all, pieces)
 }
 
-/// THE k90 SHAPE, NO PAGE OPEN, BACK TO BACK: one file, two members left (this node's and one other — the kicked one
-/// gone), this node's ledger LOW from the runs before (`start` µs: live k90 r3 on 8d4486a, A at 4.9 s, C at 3.5 s), freenet's
-/// bucket at `start` too. `turn`: whether the file is this node's own share (0) or the other's, taken over here (1 — its
-/// owner throttled or away). `(the wake-up it re-keyed by, the bucket's lowest µs, the wake-ups skipped)`.
-fn k90_shaped(start: i64, turn: i64) -> (Option<u64>, i64, Vec<u64>) {
-    use craftworks_identity::Host;
-    let World { mut h, n: mut n2, .. } = world_of_shape(true, true, Shape::Removal);
-    let member = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
-    let (did, _) = identity::upkeep_account(&h, &member).expect("the account");
-    let me = craftworks_account::did(&did);
-    let other = (0x51u8..0xff).map(|b| craftworks_account::did(&[b; 32])).find(|o| craftworks_rules::admission::turn("file1", &[me.clone(), o.clone()], &me) == turn).expect("a member of that turn");
-    h.set_secret(&upkeep::roster_key(&member, &SPACE), &serde_json::to_vec(&vec![me.clone(), other]).unwrap());
-    identity::upkeep_set_clock(&mut h, 1_800_000_000);
-    crate::duty::set_balance_for_tests(&mut h, start);
-    // (The ledger as the node keeps it: each run's commit charged by its writes, `duty::commit_charge`.)
-    let mut g = Committing::over(h);
-    let mut b = Bucket { bal: start, t_ms: 0, min: start, skipped: Vec::new(), spent: 0 };
-    let mut rekeyed = None;
-    let mut todo: Vec<Io> = Vec::new();
-    for w in 0..10u64 {
-        identity::upkeep_set_clock(&mut g.m, 1_800_000_000 + 60 * w);
-        let Some(mut t) = b.admits(60_000 * w) else {
-            b.skipped.push(w);
-            continue;
-        };
-        g.begin();
-        let (_, out) = crate::node::wakeup(&mut g);
-        b.run("wake", &out);
-        g.end("wake", &out);
-        todo.extend(out);
-        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
-            t += 30;
-            b.to(t);
-            g.begin();
-            let (kind, out) = match n2.answer(&io) {
-                upkeep::Reply::Got { id, state } => ("got", crate::node::got(&mut g, id, state).map(|x| x.2).unwrap_or_default()),
-                upkeep::Reply::Put { id, ok } => ("put", crate::node::put(&mut g, id, ok).1),
-                upkeep::Reply::Updated { id, ok } => ("updated", crate::node::updated(&mut g, id, ok).1),
-            };
-            b.run(kind, &out);
-            g.end(kind, &out);
-            todo.extend(out);
-        }
-        if rekeyed.is_none() && crate::testhost::said(&g.m).iter().any(|l| l.starts_with("files-rekeyed")) {
-            rekeyed = Some(w);
-        }
-    }
-    if std::env::var("K90_TRACE").is_ok() {
-        for l in identity::upkeep_trace_lines(&g.m).iter().filter(|l| l.contains("Makers") || l.contains("door: background")) {
-            eprintln!("   {l}");
-        }
-    }
-    (rekeyed, b.min, b.skipped)
-}
-
-/// A FILES RE-KEY FINISHES IN TIME (FOUNDATION §3), the k90 shape with NO page open, back to back: this node's ledger low
-/// from the runs before. Whether the file is this node's own share or the other member's taken over, it is re-keyed
-/// within `CROSS_DEVICE_MS` (300 s: 5 wake-ups from the removal's) and freenet's bucket skips no wake-up. A part held for
-/// the budget goes at the floor once held `HELD_MAX_MS` (its own share, the space read again first) or at once (a
-/// takeover). The starts are the ledger's MEASURED at a hold, live k90 back to back on this build's first cut: A (fz)
-/// 5.65 s (r3), 5.15 s (r5); C's node, taking over, at the median of its lowest per run in the 12-11 spend series, 7.0 s.
-/// (From 3.5–4.9 s — 8d4486a's r3 — a part cannot go without freenet refusing wake-ups, `duty::FLOOR_KEEP_US`: there the
-/// other member's node takes it, on its own budget.) CONTROL: held for the reserve as 8d4486a held it (no floor) — not
-/// re-keyed within 300 s from the same start.
-#[test]
-fn a_files_rekey_with_no_page_open_finishes_in_time_back_to_back() {
-    // (`by`: the wake-up it must be re-keyed by — 5, inside the 300 s; from 5.15 s its own share alone takes longer, 6
-    // (10 before the refill was re-measured with commits charged, 12-21: nothing kept out, not 3 ms/s): in k90 the other
-    // member's node has taken it over by then, on its own budget — the 7.0 s case.)
-    for (start, turn, by) in [(5_650_000, 0, 5), (7_000_000, 1, 5), (5_150_000, 0, 6)] {
-        let (rekeyed, min, skipped) = k90_shaped(start, turn);
-        crate::rekey_round::NO_FLOOR.with(|f| f.set(true));
-        let control = k90_shaped(start, turn);
-        crate::rekey_round::NO_FLOOR.with(|f| f.set(false));
-        eprintln!("k90 SHAPE (ledger and bucket at {} ms, turn {turn}): re-keyed by wake-up {rekeyed:?}, bucket lowest {} ms, skipped {skipped:?}; CONTROL (no floor): {:?}, lowest {} ms, skipped {:?}", start / 1000, min / 1000, control.0, control.1 / 1000, control.2);
-        // (Turn 1: taken over `TAKEOVER_MS` after first seen due — wake-up 2 — so 5 wake-ups from the removal's.)
-        assert!(rekeyed.is_some_and(|w| w <= by), "start {} ms, turn {turn}: re-keyed by {rekeyed:?}, past wake-up {by}", start / 1000);
-        assert!(skipped.is_empty(), "start {} ms, turn {turn}: wake-ups skipped {skipped:?}", start / 1000);
-        if turn == 0 {
-            assert!(control.0.is_none_or(|w| w > by), "control: held for the reserve, re-keyed by {:?}", control.0);
-        }
-    }
-}
-
-/// A host whose runs COMMIT as the node's do (`commit::flush` over a kept store and its journal), each charged run's
-/// commit priced as the delegate's entry prices it (`duty::commit_charge` over `commit::plan`), and FREENET's bucket
-/// beside it: each run charged its own time and inline work as the ledger models them (`duty::run_us`, `INSTANCE_US`,
-/// `inline` — taken as given here) and its commit's writes at their MEASURED mean (`WRITE_MEASURED_US`) — so the two
-/// differ by the commit alone.
-struct Committing {
-    m: Secrets,
-    run: BTreeMap<Vec<u8>, ()>,
-    kept: Secrets,
-    j: crate::commit::Journal,
-    b: Bucket,
-    /// The most the ledger read ABOVE freenet's bucket after a run (µs), and at which run.
-    over: (i64, usize),
-    runs: usize,
-    writes: usize,
-}
-/// A secret write, as freenet charged it: the mean of 2453 (the `spend` build, live k90 on 7fd97fa, fz and fx, 12-21).
-const WRITE_MEASURED_US: i64 = 10_600;
-impl craftworks_identity::Host for Committing {
-    fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
-        self.m.get_secret(key)
-    }
-    fn set_secret(&mut self, key: &[u8], value: &[u8]) -> bool {
-        self.run.insert(key.to_vec(), ());
-        self.m.set_secret(key, value)
-    }
-    fn run_writes(&self) -> usize {
-        self.run.len()
-    }
-}
-impl Committing {
-    /// A node's secrets, committing as the node's entry does from here on (no journal yet); its own bucket unused.
-    fn over(h: Secrets) -> Committing {
-        let kept = h.clone();
-        Committing { m: h, run: BTreeMap::new(), kept, j: Default::default(), b: Bucket { bal: 10_000_000, t_ms: 0, min: 10_000_000, skipped: Vec::new(), spent: 0 }, over: (i64::MIN, 0), runs: 0, writes: 0 }
-    }
-    fn begin(&mut self) {
-        crate::duty::run_began(1);
-        crate::duty::set_journal(&self.j);
-    }
-    /// The run of `kind` that sent `out` ends: its commit charged and made; freenet's bucket charged the same run.
-    fn end(&mut self, kind: &str, out: &[Io]) {
-        use craftworks_identity::Host;
-        let writes = |s: &Self| -> BTreeMap<Vec<u8>, Vec<u8>> { s.run.keys().map(|k| (k.clone(), s.m.get_secret(k).unwrap_or_default())).collect() };
-        // (As the delegate's entry: `spare` a free run or the balance high — `lib.rs` `flush`.)
-        let spare = crate::duty::free() || crate::duty::balance(self) >= crate::duty::HIGH_US;
-        let room = crate::duty::may_write_out(self);
-        if crate::duty::run_charged() {
-            let sizes = crate::commit::plan(&self.kept, &self.j, &writes(self), spare, room).sizes();
-            crate::duty::commit_charge(self, &sizes);
-        }
-        let w = writes(self);
-        self.run.clear();
-        let n = crate::commit::flush(&mut self.kept, &mut self.j, w, spare, room);
-        self.writes += n;
-        self.runs += 1;
-        let us = crate::duty::run_us(kind) + crate::duty::INSTANCE_US + crate::duty::inline(out) + n as i64 * WRITE_MEASURED_US;
-        self.b.bal = (self.b.bal - us).max(-5_000_000);
-        self.b.spent += us;
-        self.b.min = self.b.min.min(self.b.bal);
-        // (What the ledger holds to charge — a carried run's time, charged with the next run that writes — counted.)
-        let over = crate::duty::balance(self) - crate::duty::carried_for_tests() - self.b.bal;
-        if over > self.over.0 {
-            self.over = (over, self.runs);
-        }
-    }
-}
-
-/// THE aa96 SHAPE (live k90 on 7fd97fa, fz 12-20 w72): a files re-key's part goes AT THE FLOOR on a node whose journal is
-/// past its bound with small entries — so every run of the burst compacts, writing out `commit::OUT_A_RUN` of them — and
-/// freenet, charging each run its commit's writes, refused this delegate's next 4 wake-ups (19:12:58–19:18:25) while
-/// the ledger said 5.34 s. `(the wake-up it re-keyed by, wake-ups skipped, bucket lowest µs, the most the ledger read
-/// above the bucket µs, runs, writes)`.
-fn rekey_burst_committing(start: i64, journal_entries: usize) -> (Option<u64>, Vec<u64>, i64, i64, usize, usize) {
-    use craftworks_identity::Host;
-    let World { mut h, n: mut n2, .. } = world_of_shape(true, true, Shape::Removal);
-    let member = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
-    let (did, _) = identity::upkeep_account(&h, &member).expect("the account");
-    let me = craftworks_account::did(&did);
-    let other = (0x51u8..0xff).map(|b| craftworks_account::did(&[b; 32])).find(|o| craftworks_rules::admission::turn("file1", &[me.clone(), o.clone()], &me) == 0).expect("a member of that turn");
-    h.set_secret(&upkeep::roster_key(&member, &SPACE), &serde_json::to_vec(&vec![me.clone(), other]).unwrap());
-    identity::upkeep_set_clock(&mut h, 1_800_000_000);
-    crate::duty::set_balance_for_tests(&mut h, start);
-    // (The store the node starts from, and its journal: past `JOURNAL_MAX` with `journal_entries` small entries — what
-    // runs left in it, a door's or a feed's word each, ~200 B.)
-    let mut kept = h.clone();
-    let mut j = crate::commit::Journal::default();
-    let junk: BTreeMap<Vec<u8>, Vec<u8>> = (0..journal_entries).map(|i| (format!("door/e/junk{i:06}").into_bytes(), vec![7u8; 190])).collect();
-    // (Committed a few at a time — segments then compactions, as runs made it — until it holds them all.)
-    for chunk in junk.into_iter().collect::<Vec<_>>().chunks(64) {
-        crate::commit::flush(&mut kept, &mut j, chunk.iter().cloned().collect(), true, true);
-    }
-    let mut g = Committing { m: h, run: BTreeMap::new(), kept, j, b: Bucket { bal: start, t_ms: 0, min: start, skipped: Vec::new(), spent: 0 }, over: (i64::MIN, 0), runs: 0, writes: 0 };
-    let mut rekeyed = None;
-    let mut todo: Vec<Io> = Vec::new();
-    for w in 0..12u64 {
-        identity::upkeep_set_clock(&mut g.m, 1_800_000_000 + 60 * w);
-        // (The upkeep clock moves a minute at each wake-up — the ledger refills by it — and so does the bucket.)
-        let Some(mut t) = g.b.admits(60_000 * (w + 1)) else {
-            g.b.skipped.push(w);
-            continue;
-        };
-        g.begin();
-        let (_, out) = crate::node::wakeup(&mut g);
-        g.end("wake", &out);
-        todo.extend(out);
-        let mut steps = 0;
-        while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
-            steps += 1;
-            assert!(steps < 5000, "the calls end");
-            t += 30;
-            g.b.to(t);
-            g.begin();
-            let (kind, out) = match n2.answer(&io) {
-                upkeep::Reply::Got { id, state } => ("got", crate::node::got(&mut g, id, state).map(|x| x.2).unwrap_or_default()),
-                upkeep::Reply::Put { id, ok } => ("put", crate::node::put(&mut g, id, ok).1),
-                upkeep::Reply::Updated { id, ok } => ("updated", crate::node::updated(&mut g, id, ok).1),
-            };
-            g.end(kind, &out);
-            todo.extend(out);
-        }
-        if rekeyed.is_none() && crate::testhost::said(&g.m).iter().any(|l| l.starts_with("files-rekeyed")) {
-            rekeyed = Some(w);
-        }
-        if std::env::var("AA96_TRACE").is_ok() {
-            eprintln!("   w{w}: ledger {} ms, bucket {} ms, journal {} B, runs {} writes {}", crate::duty::balance(&g.m) / 1000, g.b.bal / 1000, g.j.bytes(), g.runs, g.writes);
-        }
-    }
-    if std::env::var("AA96_TRACE").is_ok() {
-        for l in identity::upkeep_trace_lines(&g.m).iter().filter(|l| l.contains("Kick") || l.contains("piece") || l.contains("door: background")) {
-            eprintln!("   {l}");
-        }
-    }
-    (rekeyed, g.b.skipped, g.b.min, g.over.0, g.runs, g.writes)
-}
-
-/// A RUN's COMMIT IS CHARGED BY ITS WRITES, AND A PART PRICED WITH THE COMPACTIONS IT WILL CAUSE (`duty::commit_charge`,
-/// `duty::commit_outlook`; FOUNDATION §3 "A NODE's BACKGROUND WORK IS PACED"). The aa96 shape: a re-key's part held for
-/// the budget goes at the floor (its own share, `rekey_round::HELD_MAX_MS`) from a ledger of 5.65 s, on a node whose
-/// journal is past its bound with small entries. On freenet's bucket charging every run's commit at the measured
-/// 10.6 ms a write: the ledger never reads above the bucket, no wake-up is skipped, and the file is still re-keyed.
-/// CONTROL (`COMMIT_FLAT`: 7fd97fa's ledger, each commit one write and no compaction foreseen): the same burst — the
-/// ledger reads seconds above freenet's bucket and wake-ups are skipped.
-#[test]
-fn a_rekey_burst_on_a_full_journal_is_charged_its_commits_and_skips_no_wake_up() {
-    const START: i64 = 5_650_000;
-    const ENTRIES: usize = 2_900;
-    let (rekeyed, skipped, min, over, runs, writes) = rekey_burst_committing(START, ENTRIES);
-    crate::duty::COMMIT_FLAT.with(|f| f.set(true));
-    let control = rekey_burst_committing(START, ENTRIES);
-    crate::duty::COMMIT_FLAT.with(|f| f.set(false));
-    eprintln!("aa96 SHAPE ({ENTRIES} journal entries, ledger and bucket at {} ms): re-keyed by wake-up {rekeyed:?}, skipped {skipped:?}, bucket lowest {} ms, ledger above the bucket at most {} ms, {runs} runs {writes} writes; CONTROL (commit flat): re-keyed by {:?}, skipped {:?}, lowest {} ms, ledger above at most {} ms, {} runs {} writes", START / 1000, min / 1000, over / 1000, control.0, control.1, control.2 / 1000, control.3 / 1000, control.4, control.5);
-    assert!(skipped.is_empty(), "wake-ups skipped: {skipped:?}");
-    // (Within one idle wake-up: the ledger carries one — no write, `duty::ran` — that this bucket charges at its modelled
-    // 123 ms; measured live, an idle wake-up's whole is ~27 ms, m6 fz 12-21.)
-    assert!(over <= crate::duty::run_us("wake") + crate::duty::INSTANCE_US, "the ledger read {} ms above freenet's bucket", over / 1000);
-    assert!(rekeyed.is_some(), "never re-keyed");
-    assert!(control.3 > 1_000_000, "control: the ledger read at most {} ms above the bucket", control.3 / 1000);
-    assert!(!control.1.is_empty(), "control: no wake-up skipped");
-}
 
 /// EVERY MEMBER's NODE RE-KEYS EVERY DUE ROW AT ONCE, AND THE PIECES CONVERGE (owner 12-20): a space of 6 files and 3
-/// members, this member's node one of them (nothing paced: the duty gate is apart). Every file is re-keyed in the
+/// members, this member's node one of them (the wake-up's cap apart, `duty::NO_CAP`). Every file is re-keyed in the
 /// removal's first wake-up — no row waits on another member's rank — and the re-key is the same whoever makes it: run
 /// as a member of another list (another rank for every row), every file gets the same key and root contract. CONTROL
 /// (`SHARED`, the share's rule 12-10 to 12-20): only this node's share before the others' 60 s, the rest after.
@@ -2308,15 +1896,13 @@ fn a_rekey_burst_on_a_full_journal_is_charged_its_commits_and_skips_no_wake_up()
 fn every_node_rekeys_every_due_row_at_once_and_the_pieces_converge() {
     let others = vec![craftworks_account::did(&[0x51; 32]), craftworks_account::did(&[0x52; 32])];
     let other_list = vec![craftworks_account::did(&[0x61; 32])];
-    crate::door::NO_PACE.with(|f| f.set(true));
-    crate::door::NO_READ_PACE.with(|f| f.set(true));
+    crate::duty::NO_CAP.with(|f| f.set(true));
     let (share, before, _, all, pieces) = rekey_pieces(6, &others);
     let (_, before_b, _, _, pieces_b) = rekey_pieces(6, &other_list);
     crate::rekey_round::SHARED.with(|f| f.set(true));
     let control = shared_rekey(6, &others);
     crate::rekey_round::SHARED.with(|f| f.set(false));
-    crate::door::NO_PACE.with(|f| f.set(false));
-    crate::door::NO_READ_PACE.with(|f| f.set(false));
+    crate::duty::NO_CAP.with(|f| f.set(false));
     eprintln!("EVERY ROW AT ONCE, 6 files, 3 members: re-keyed before 60 s {before} (as another list's member {before_b}), every file by wake-up {all:?}; pieces alike {}. CONTROL (share): its share {share}, re-keyed before 60 s {}, every file by {:?}", pieces == pieces_b, control.1, control.3);
     assert_eq!((before, before_b), (6, 6), "every due row at once");
     assert_eq!(all, Some(0), "every file in the removal's first wake-up");

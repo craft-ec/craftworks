@@ -183,6 +183,10 @@ for (const p of rs) {
   // VERSIONED COPIES: the address derived only by the one rule (`data`), read only by the node's door
   // (`delegate/src/versioned.rs`) and the page's core (`core`); a GET of a copy built anywhere else bypasses the read rule.
   if (![join("data", "src", "lib.rs"), join("delegate", "src", "versioned.rs"), join("core", "src", "lib.rs"), join("delegate", "src", "testnet.rs")].includes(rel)) for (const m of src.matchAll(/\bversioned_address\(|\bdata::behind\(|\bbehind_element\(|\.versioned\(\)/g)) bad.push(`${rel}:${lineOf(src, m.index)}: a versioned copy named or read outside the one rule (\`data::behind\`, the node's \`versioned\`, the page's core) — FOUNDATION "VERSIONED COPIES"`);
+  // NO BUDGET MODEL (owner; G2c collapse P5b): the delegate keeps no model of freenet's bucket — no balance, reserve,
+  // floor, price of a run or its commit, read shadow — only a fixed cap of network operations a wake-up (`duty::CAP`,
+  // sized under the refill from the measured costs). A ledger brought back is a second account of what freenet keeps.
+  for (const m of src.matchAll(/\bduty::(balance|charge|ran|admits|admits_floor|commit_charge|commit_outlook|commit_price|may_write_out|cost|run_us)\(|\b(RESERVE_US|FLOOR_KEEP_US|HIGH_US|UNASKED_US_PER_S|WRITE_OUT_US)\b|\breads_shadow\b|b"identity_upkeep\/duty"/g)) bad.push(`${rel}:${lineOf(src, m.index)}: a duty ledger: NO BUDGET MODEL — a wake-up's work is capped (\`duty::CAP\`), never priced`);
   // ONE DOOR TO BEEKEM: the tree, its operations and its content API only through `groups` (our check before it).
   if (!inGroups) for (const m of src.matchAll(/\bbeekem::|\bCgka\b/g)) bad.push(`${rel}:${lineOf(src, m.index)}: BeeKEM used outside its one door: \`craftworks_groups\` (our check before it)`);
 }

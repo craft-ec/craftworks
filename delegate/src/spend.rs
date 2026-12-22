@@ -53,53 +53,32 @@ struct Last {
 /// One gap: µs (its measuring flush out), what the runs before it sent, the kind of the run after it, that run's whole µs.
 type Gap = (u64, Sent, String, u64);
 
-/// THE DUTY MODEL vs FREENET's CHARGE (calibration): what the ledger (`duty::ran`) charged, and what freenet charges
-/// the same runs as this build measures it on the node's clock — an unprompted run's WHOLE (first instruction to exit) +
-/// an instance (`INSTANCE_US`) + the gap before it when that gap is the node's inline work of the same chain (the run
-/// before it charged too, the gap under `CHAIN_GAP_US`). A SHADOW of freenet's bucket is kept with freenet's own rule
-/// (`delegate_capabilities.rs:688-690, 833-840`: 10 ms/s, 10 s cap, −5 s floor) charged with that measure; both said at
-/// each wake-up beside the ledger's balance, then begun again.
+/// FREENET's CHARGE (measuring): the runs freenet charges as this build measures them on the node's clock — an
+/// unprompted run's WHOLE (first instruction to exit) + an instance (`INSTANCE_US`) + the gap before it when that gap
+/// is the node's inline work of the same chain (the run before it charged too, the gap under `CHAIN_GAP_US`). A SHADOW
+/// of freenet's bucket is kept with freenet's own rule (`delegate_capabilities.rs:688-690, 833-840`: 10 ms/s, 10 s cap,
+/// −5 s floor) charged with that measure; said at each wake-up, then begun again. (12-22: the delegate keeps no ledger
+/// of its own — `duty::CAP` — so this is freenet's side only.)
 const CALIB: &[u8] = b"identity_upkeep/spend-calib";
 const CHAIN_GAP_US: i64 = 300_000;
+/// An instance, as measured (~3 ms).
+const INSTANCE_US: i64 = 3_000;
 #[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
 struct Calib {
-    model_us: i64,
-    model_runs: u32,
-    carried_us: i64,
     actual_us: i64,
     actual_runs: u32,
     /// The shadow bucket (µs) as of `at_us`; `at_us` 0: not begun (full).
     shadow: i64,
     at_us: i64,
     last_charged: bool,
-    /// Lowest shadow balance and lowest ledger balance since the last report.
+    /// Lowest shadow balance since the last report.
     shadow_min: i64,
-    model_min: i64,
 }
 fn calib<H: Host>(h: &H) -> Calib {
-    h.get_secret(CALIB).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or(Calib { shadow: 10_000_000, shadow_min: i64::MAX, model_min: i64::MAX, ..Default::default() })
+    h.get_secret(CALIB).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or(Calib { shadow: 10_000_000, shadow_min: i64::MAX, ..Default::default() })
 }
 fn put_calib<H: Host>(h: &mut H, c: &Calib) {
     h.set_secret(CALIB, &bincode::serialize(c).expect("encodes"));
-}
-/// The ledger charged `us` (`carried`: kept for the next run, not charged yet).
-pub fn model<H: Host>(h: &mut H, us: i64, carried: bool) {
-    let mut c = calib(h);
-    if carried {
-        c.carried_us += us;
-    } else {
-        c.model_us += us;
-        c.model_runs += 1;
-    }
-    c.model_min = c.model_min.min(crate::duty::balance(h));
-    put_calib(h, &c);
-}
-/// A charged run's commit, past the `FLUSH_US` its run was counted (`duty::commit_charge`): the same run.
-pub fn model_commit<H: Host>(h: &mut H, us: i64) {
-    let mut c = calib(h);
-    c.model_us += us;
-    c.model_min = c.model_min.min(crate::duty::balance(h));
-    put_calib(h, &c);
 }
 fn shadow_at(c: &Calib, now_us: i64) -> i64 {
     if c.at_us == 0 {
@@ -113,7 +92,7 @@ fn actual<H: Host>(h: &mut H, charged: bool, whole_us: i64, gap_us: Option<i64>,
     let mut c = calib(h);
     if charged {
         let gap = gap_us.filter(|g| c.last_charged && *g < CHAIN_GAP_US).unwrap_or(0);
-        let us = whole_us + crate::duty::INSTANCE_US + gap;
+        let us = whole_us + INSTANCE_US + gap;
         c.actual_us += us;
         c.actual_runs += 1;
         c.shadow = (shadow_at(&c, exit_us) - us).max(-5_000_000);
@@ -127,10 +106,9 @@ fn actual<H: Host>(h: &mut H, charged: bool, whole_us: i64, gap_us: Option<i64>,
 fn calib_report<H: Host>(h: &mut H, now_us: i64) {
     let mut c = calib(h);
     let sh = shadow_at(&c, now_us);
-    let bal = crate::duty::balance(h);
     let min = |x: i64| if x == i64::MAX { "-".to_string() } else { (x / 1000).to_string() };
-    identity::upkeep_trace(h, &[format!("calib: model {} ms ({} runs, carried {} ms) actual {} ms ({} runs); ledger {} ms (min {}); shadow {} ms (min {})", c.model_us / 1000, c.model_runs, c.carried_us / 1000, c.actual_us / 1000, c.actual_runs, bal / 1000, min(c.model_min), sh / 1000, min(c.shadow_min))]);
-    c = Calib { shadow: sh, at_us: if c.at_us == 0 { 0 } else { now_us }, last_charged: false, shadow_min: i64::MAX, model_min: i64::MAX, ..Default::default() };
+    identity::upkeep_trace(h, &[format!("calib: actual {} ms ({} runs); shadow {} ms (min {})", c.actual_us / 1000, c.actual_runs, sh / 1000, min(c.shadow_min))]);
+    c = Calib { shadow: sh, at_us: if c.at_us == 0 { 0 } else { now_us }, last_charged: false, shadow_min: i64::MAX, ..Default::default() };
     put_calib(h, &c);
 }
 

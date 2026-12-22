@@ -65,7 +65,7 @@ pub fn pump<H: Host>(c: &mut H, io: Vec<Io>) -> Vec<Io> {
 /// step. `(what the rounds asked, what goes out)`.
 pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     crate::duty::set_free(false);
-    // (What every kind of run spent since the last wake-up: the duty budget's account, `spend`.)
+    // (What every kind of run spent since the last wake-up, as freenet charges it: `spend`, a build for measuring.)
     #[cfg(feature = "spend")]
     crate::spend::report(c);
     #[cfg(feature = "spend")]
@@ -147,25 +147,17 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     #[cfg(feature = "spend")]
     identity::upkeep_trace(c, &[format!("wake-up steps (requests each): {}", steps.join(", "))]);
     let out = pump(c, all.clone());
-    (all, unprompted(c, "wake", out))
+    (all, unprompted(c, out))
 }
 
 /// AN UNPROMPTED RUN's OUTPUT (a wake-up, a notification, an answer to what one sent — freenet 0.2.146 charges each its
-/// wall time, `duty`): its background PACED (`door::paced`), the run's limit (`door::metered`), and
-/// the run CHARGED to the ledger as freenet charges it (`duty::ran`). A page's run is never charged: its output only
-/// metered.
-fn unprompted<H: Host>(c: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
-    // (A LEG OF A PAGE's REQUEST — an answer to what a free run sent, `duty::answer_for`: free too — its background sent
-    // as its chain takes it (`door::paced`), what it sends kept as the chain's, nothing charged.)
-    if crate::duty::free() {
-        let out = crate::door::paced(c, out);
-        let out = crate::door::metered(c, out);
-        crate::duty::sent(c, &out);
-        return out;
-    }
-    let out = crate::door::paced(c, out);
+/// wall time): under the run's limit and the wake-up's cap (`door::metered`, `duty::CAP`). A LEG OF A PAGE's REQUEST — an
+/// answer to what a free run sent, `duty::answer_for` — is free: under the run's limit only, what it sends kept as the
+/// chain's.
+fn unprompted<H: Host>(c: &mut H, out: Vec<Io>) -> Vec<Io> {
     let out = crate::door::metered(c, out);
-    crate::duty::ran(c, kind, out)
+    crate::duty::sent(c, &out);
+    out
 }
 
 /// A GET's ANSWER from the network: `(answers taken together — none when it was not the door's, or another of its asks
@@ -173,12 +165,12 @@ fn unprompted<H: Host>(c: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
 /// among them, `door::metered`)`.
 pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(usize, Vec<Io>, Vec<Io>)> {
     crate::duty::answer_for(c, &id);
-    let end = |c: &mut H, out: Vec<Io>| unprompted(c, "got", out);
+    let end = |c: &mut H, out: Vec<Io>| unprompted(c, out);
     // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
     // rounds driven once no ask is out — every answer taken together, from the door's copies.
     if crate::door::got(c, &id, state.as_deref()) {
         // (…but A DECISION's ANSWER — a read the follower's round waits on, an asker's listing — continues its round in
-        // the run it arrives, within the duty budget, whatever else is still out: live k68 r1 on f43dc69, 12-19, fx —
+        // the run it arrives, within the wake-up's cap, whatever else is still out: live k68 r1 on f43dc69, 12-19, fx —
         // the read the space's round waited on came between w51 and w52 and was driven only by w52's wake-up, another
         // ask being out; C's reads then went one a wake-up.)
         if crate::door::outstanding(c) && !drives_now(c, &id) {
@@ -219,14 +211,14 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
 }
 
 /// Whether an answer to `id`, other asks still out, drives the rounds now (`got_in`): a DECISION's — the follower's round
-/// waits on it (`upkeep::waits_on`), or it is an asker's listing (`versioned::decides`) — while the duty budget keeps
-/// its floor (a page's chain is free).
+/// waits on it (`upkeep::waits_on`), or it is an asker's listing (`versioned::decides`). (What it sends is under the
+/// wake-up's cap, `duty::CAP`; a page's chain is free.)
 fn drives_now<H: Host>(c: &H, id: &[u8; 32]) -> bool {
     #[cfg(test)]
     if NO_DRIVE_NOW.with(|f| f.get()) {
         return false;
     }
-    (crate::upkeep::waits_on(c, id) || crate::versioned::decides(c, id)) && (crate::duty::free() || crate::duty::balance(c) >= crate::duty::FLOOR_KEEP_US)
+    crate::upkeep::waits_on(c, id) || crate::versioned::decides(c, id)
 }
 
 
@@ -292,8 +284,6 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
     if !carried.is_empty() {
         out.extend(pump(c, carried));
     }
-    // (…and the background a run before held for the budget, as this chain takes it: `door::paced`, free.)
-    let out = if crate::duty::free() { crate::door::paced(c, out) } else { out };
     // (One run's output, several pumps: still one UPDATE of a contract — `door::run_out`.)
     let out = crate::door::run_out(c, out);
     let out = crate::door::metered(c, out);
@@ -362,7 +352,7 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     io.extend(written_out(c, &id, ok));
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
-    (io, unprompted(c, "put", out))
+    (io, unprompted(c, out))
 }
 
 /// An UPDATE's answer. `(what the rounds asked, what goes out)`.
@@ -374,7 +364,7 @@ pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>)
     io.extend(written_out(c, &id, ok));
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
-    (io, unprompted(c, "updated", out))
+    (io, unprompted(c, out))
 }
 
 /// A SUBSCRIBED contract's CHANGE: the door's copy replaced; the spaces whose rounds read it marked, the follower's and
@@ -385,7 +375,7 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
     // (THE INBOX changed: only its copy kept — read at the next wake-up, everything that came in the minute together; a
     // burst of asks costs one write each here, never a read, an opening and a round each. Nothing else reads it.)
     if identity::upkeep_inbox(c) == Some(id) {
-        return (Vec::new(), unprompted(c, "notified", Vec::new()));
+        return (Vec::new(), unprompted(c, Vec::new()));
     }
     crate::rekey_round::notified_by(c, &id);
     let mut io = crate::upkeep::notified_by(c, &id);
@@ -394,7 +384,7 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
     // forward: run in the run the change arrives, never on the next wake-up.)
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
-    (io, unprompted(c, "notified", out))
+    (io, unprompted(c, out))
 }
 
 /// A SUBSCRIPTION's answer (`door::subscribed`): and the operations the run's limit queued (`door::metered`) take this
@@ -402,7 +392,7 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
 pub fn subscribed<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> Vec<Io> {
     crate::duty::answer_for(c, &id);
     crate::door::subscribed(c, &id, ok);
-    unprompted(c, "subscribed", Vec::new())
+    unprompted(c, Vec::new())
 }
 
 /// Whether a page's request carries the wake-up's background (always, but in the tests' negative controls).

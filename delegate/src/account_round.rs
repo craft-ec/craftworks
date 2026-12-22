@@ -726,7 +726,7 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     // 5. WRITTEN in one step — a channel DUE A FLUSH flushed first, by this node (G2c 3d: the page that flushed it as it
     // wrote its key changes holds no tree now; left to a page, the channel stopped taking the node's rows at 32).
     if data::flush_due(o.pending_rows(), out_rows.len()) && o.pending_rows() > 0 {
-        return flush(h, &member, &c, &mut o, &ch_id, &read_of);
+        return flush(h, &member, &c, &mut o, &read_of);
     }
     // (MORE ROWS THAN ONE STEP HOLDS on a channel just flushed — operations its saved tree kept while the flush waited:
     // the first `FLUSH_AT - 1` written, the rest the next round's — each kept in the saved tree or made again from what
@@ -738,12 +738,10 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     if cap && out_rows.len() >= data::FLUSH_AT {
         out_rows.truncate(data::FLUSH_AT - 1);
     } else if !cap && data::flush_due(o.pending_rows(), out_rows.len()) {
-        return flush(h, &member, &c, &mut o, &ch_id, &read_of);
+        return flush(h, &member, &c, &mut o, &read_of);
     }
     let step = o.prepare_rows(&out_rows).ok_or("the account's channel would not take the rows")?;
     let io = crate::write::signed_with(h, &member, &mut o, step, identity::upkeep_sign_channel)?;
-    // (Its step SEEN once the write is taken — `picture::written`: a later read of the channel behind it decides nothing.)
-    crate::picture::writing(h, &member, &ch_id, o.seq());
     crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("{} row(s) written to the channel ({said}; {read_of})", out_rows.len()));
     Ok((vec![io], Vec::new(), None))
 }
@@ -811,7 +809,7 @@ pub fn block_put<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
         }
     }
 }
-fn flush<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &mut data::Open, ch_id: &[u8; 32], read_of: &str) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option<String>), String> {
+fn flush<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &mut data::Open, read_of: &str) -> Result<(Vec<Io>, Vec<[u8; 32]>, Option<String>), String> {
     #[cfg(test)]
     if NO_ACCOUNT_FLUSH.with(|f| f.get()) {
         return Err("the account's channel is due a flush: a page does it".into());
@@ -832,7 +830,6 @@ fn flush<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &mut
     match put {
         Some((root, at, left)) if root == f.hash && at != event && (left.is_empty() || !answered_only) => {
             let io = crate::write::signed_with(h, member, o, (f.seq, f.hash), identity::upkeep_sign_channel)?;
-            crate::picture::writing(h, member, ch_id, o.seq());
             h.set_secret(&key, &[]);
             let why = format!("the channel flushed: its step naming the new root ({read_of})");
             crate::upkeep::followed(h, member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);

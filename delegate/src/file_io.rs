@@ -317,19 +317,36 @@ impl FileWrite {
     }
 
     /// Part `g` (its bytes): coded and PUT, the bytes kept until it is stored (a fragment not stored is replaced by
-    /// a new one minted from them).
-    pub fn part<H: Host>(&mut self, h: &mut H, piece_hash: &[u8; 32], g: u64, plain: &[u8]) -> Vec<Io> {
-        let pieces = files::encode(&self.key, &self.plan(), g, plain, files::EXTRA);
+    /// a new one minted from them). At most `limit` of its pieces now (`duty::room`: what the wake-up's cap leaves);
+    /// the rest minted from the kept bytes as the cap allows (`more`) — never a piece's bytes held to send later.
+    pub fn part<H: Host>(&mut self, h: &mut H, piece_hash: &[u8; 32], g: u64, plain: &[u8], limit: usize) -> Vec<Io> {
         h.set_secret(&self.plain_key(), plain);
-        let mut out = Vec::new();
+        self.phase = WritePhase::Putting { g, out: Vec::new(), ok: Vec::new(), next: 0 };
+        self.more_of(h, piece_hash, plain, limit)
+    }
+
+    /// The part in hand's pieces still to put, at most `limit` (each minted from the part's kept bytes: the same
+    /// fragment `files::encode` makes) — what a later wake-up sends once the cap leaves room.
+    pub fn more<H: Host>(&mut self, h: &mut H, piece_hash: &[u8; 32], limit: usize) -> Result<Vec<Io>, String> {
+        if !matches!(self.phase, WritePhase::Putting { .. }) || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let plain = h.get_secret(&self.plain_key()).ok_or("the part being stored is not held")?;
+        Ok(self.more_of(h, piece_hash, &plain, limit))
+    }
+    fn more_of<H: Host>(&mut self, _h: &mut H, piece_hash: &[u8; 32], plain: &[u8], limit: usize) -> Vec<Io> {
+        let WritePhase::Putting { g, mut out, ok, mut next } = self.phase.clone() else { return Vec::new() };
+        let plan = self.plan();
         let mut io = Vec::new();
-        for (j, p) in &pieces {
-            let (id, x) = self.put_io(piece_hash, p);
-            out.push((id, *j, p.hash()));
+        while io.len() < limit {
+            let files::StoreNext::Mint(j) = files::store_next(&plan, g, ok.len(), next, out.len()) else { break };
+            let p = files::mint(&self.key, &plan, g, plain, j);
+            let (id, x) = self.put_io(piece_hash, &p);
+            out.push((id, j, p.hash()));
+            next = j as usize + 1;
             io.push(x);
         }
-        let next = pieces.iter().map(|(j, _)| *j as usize + 1).max().unwrap_or(0);
-        self.phase = WritePhase::Putting { g, out, ok: Vec::new(), next };
+        self.phase = WritePhase::Putting { g, out, ok, next };
         io
     }
 
@@ -357,12 +374,13 @@ impl FileWrite {
     }
 
     /// An ANSWER to a PUT.
-    pub fn put<H: Host>(&mut self, h: &mut H, piece_hash: &[u8; 32], id: [u8; 32], ok: bool) -> Result<Wrote, String> {
+    /// `limit`: the pieces it may mint now (`part`'s).
+    pub fn put<H: Host>(&mut self, h: &mut H, piece_hash: &[u8; 32], id: [u8; 32], ok: bool, limit: usize) -> Result<Wrote, String> {
         if let Some(i) = self.pending.iter().position(|p| *p == id) {
             self.pending.remove(i);
         }
         match self.phase.clone() {
-            WritePhase::Putting { g, mut out, ok: mut stored, mut next } => {
+            WritePhase::Putting { g, mut out, ok: mut stored, next } => {
                 let Some(at) = out.iter().position(|(w, _, _)| *w == id) else { return Ok(Wrote::Io(Vec::new())) };
                 let (_, j, hash) = out.remove(at);
                 if ok {
@@ -375,14 +393,10 @@ impl FileWrite {
                         self.phase = WritePhase::Putting { g, out, ok: stored, next };
                         Ok(Wrote::Io(Vec::new()))
                     }
-                    files::StoreNext::Mint(j) => {
-                        let plain = h.get_secret(&self.plain_key()).ok_or("the part being stored is not held")?;
-                        let p = files::mint(&self.key, &plan, g, &plain, j);
-                        let (id, x) = self.put_io(piece_hash, &p);
-                        out.push((id, j, p.hash()));
-                        next = j as usize + 1;
+                    files::StoreNext::Mint(_) => {
+                        // (Minted as the cap leaves room — a refused one replaced, or the part's pieces not sent yet.)
                         self.phase = WritePhase::Putting { g, out, ok: stored, next };
-                        Ok(Wrote::Io(vec![x]))
+                        Ok(Wrote::Io(self.more(h, piece_hash, limit)?))
                     }
                     files::StoreNext::Failed => Err(format!("part {} could not be stored ({} of the {} it needs)", g + 1, stored.len(), plan.k(g))),
                     files::StoreNext::Done => {

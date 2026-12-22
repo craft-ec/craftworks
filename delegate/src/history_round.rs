@@ -31,12 +31,6 @@ fn digest(item: &[u8]) -> [u8; 8] {
 }
 
 type Pending = Vec<(String, String, u64, u64)>;
-/// Whether an account asks this space's history here and is not answered yet (an ask PENDING — a newcomer this
-/// space's round is to place, or one put out whose ask stands).
-pub(crate) fn asks_pending<H: Host>(h: &H, m: &[u8; 32], space: &[u8; 32]) -> bool {
-    let sp = identity::hex(space);
-    pending(h, m).iter().any(|(s, ..)| *s == sp)
-}
 fn pending<H: Host>(h: &H, m: &[u8; 32]) -> Pending {
     h.get_secret(&[PENDING, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
@@ -472,6 +466,9 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
     if NO_ANSWER.with(|f| f.get()) {
         return Vec::new();
     }
+    // (…and no more than the wake-up's cap leaves room for, `duty::CAP`: an answer past it stays pending, SEALED AGAIN
+    // by a later wake-up from what is kept — never held as a PUT.)
+    let limit = limit.min(crate::duty::room(h));
     let sp = identity::hex(space);
     let p = pending(h, member);
     if !p.iter().any(|(s, ..)| *s == sp) {
@@ -521,7 +518,7 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
         }
         // (THE CAP: past it, carried to the next wake-up — never dropped.)
         if io.len() >= limit {
-            left_pending(h, member, &sp, &from, below, format!("past the cap ({limit} answers)"));
+            left_pending(h, member, &sp, &from, below, format!("past the cap ({limit} answers this run: `ANSWERS_A_WAKEUP` or the wake-up's `duty::CAP`)"));
             keep.push((s, from, below, at));
             continue;
         }
@@ -895,8 +892,6 @@ fn reasks<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             io.extend(sealed_asks(h, &m, &me, &sp.space, below, &to, now_ms));
         }
     }
-    // (An ask ASKED AGAIN is background — its first went out at once: paced by the duty budget, `door::paced`.)
-    crate::door::background(&io, false);
     io
 }
 #[cfg(test)]

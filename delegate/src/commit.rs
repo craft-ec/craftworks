@@ -15,16 +15,16 @@
 //! 66–76% of a file piece's run). The journal is a BASE (one secret, `JOURNAL`) and the SEGMENTS after it (`SEG` + a
 //! number): a run's commit is ONE NEW SEGMENT holding only what it changed; a run reads the base, then each segment in
 //! order up to the first not there. A segment written is the commit; one not written, nothing. Every `SEG_SOFT` segments
-//! when the run may spend (a page's leg, freenet never charges it; or the duty budget high), every `SEG_HARD` whatever
+//! when the run may spend (a page's leg: freenet never charges it), every `SEG_HARD` whatever
 //! it is, a run COMPACTS instead: the base written anew — the whole journal with this run's changes, naming the next
 //! segment — in one write (the commit); the segments it folded in are past the base's `NEXT`: never read again, their
 //! slots written over by the next.
 //!
 //! The journal is bounded (`JOURNAL_MAX` bytes): past it, a compaction first writes out to their own keys its OLDEST
 //! entries (`JOURNAL_KEEP` left, at most `OUT_A_RUN` a run — a run's work stays bounded) — by a run with the room for
-//! it (`write_out`: free, or the budget near full, `duty::may_write_out`), or, past `JOURNAL_HARD`, by any. (Each is a write freenet charges: ~33 a run, ~400 ms, where a run
-//! is priced tens — a re-key's burst on a full journal compacted in every run and freenet refused 4 wake-ups, aa96;
-//! `duty::commit_outlook`.) Each a key the journal named
+//! it (`write_out`: a free run's), or, past `JOURNAL_HARD`, by any. (Each is a write freenet charges: ~33 a run,
+//! ~400 ms — a re-key's burst on a full journal compacted in every run and freenet refused 4 wake-ups, aa96.) Each a
+//! key the journal named
 //! before this run, written the value the journal says, so the state read is the same before and after each such write,
 //! and a kill among them changes nothing. THE TRACE rides in it too: a run that says what it did pays no write of its
 //! own for it.
@@ -171,7 +171,7 @@ pub fn view<S: Store + ?Sized>(s: &S, j: &Journal, key: &[u8]) -> Option<Vec<u8>
 /// A RUN ENDS: its changes committed in ONE write — a new segment of only them; or, a compaction due (`SEG_SOFT` with
 /// `spare`, `SEG_HARD`, or past `JOURNAL_MAX` with `write_out` — past `JOURNAL_HARD` without), the base — after writing out what the journal must let go. `j`: the
 /// journal as this run read it, the new one after. The host calls made. (Its writes are `plan`'s, in its order: what a
-/// run's commit will cost is known before it is made — `duty::ran` charges it.)
+/// run's commit will cost is known before it is made.)
 pub fn flush<S: Store + ?Sized>(s: &mut S, j: &mut Journal, writes: BTreeMap<Vec<u8>, Vec<u8>>, spare: bool, write_out: bool) -> usize {
     let p = plan(s, j, &writes, spare, write_out);
     for (k, v) in &p.writes {

@@ -1633,7 +1633,7 @@ fn run_scenario(people: &People, s: &Scenario, seeds: u64) -> (u64, usize, usize
     run_scenario_seeds(people, s, seed_range(seeds))
 }
 fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>) -> (u64, usize, usize, Vec<String>) {
-    crate::door::NO_READ_PACE.with(|f| f.set(true)); // (Reads paced by the duty budget apart, `door::issue`: a node here wakes each 20 s, freenet a minute — its ledger never refills past the floor. The cost gates hold the pacing.)
+    crate::duty::NO_CAP.with(|f| f.set(true)); // (The wake-up's cap apart, `duty::CAP`: a node here wakes each 20 s, freenet's minute is the cap's; the cost gates hold the cap.)
     let seeds = range.end;
     let first = range.start;
     // (The world before the run, settled once — every seed starts from it.)
@@ -1896,7 +1896,7 @@ fn run_scenario_seeds(people: &People, s: &Scenario, range: std::ops::Range<u64>
 /// the same scheduler. I-a: the node takes B out once, one key change on it; I-b: at rest the tree places A alone, one
 /// head, and the node writes with its current generation; I-c, I-d as the spaces'.
 fn run_account(seeds: u64) -> (u64, usize, usize, Vec<String>) {
-    crate::door::NO_READ_PACE.with(|f| f.set(true)); // (Reads paced by the duty budget apart, `door::issue`: a node here wakes each 20 s, freenet a minute — its ledger never refills past the floor. The cost gates hold the pacing.)
+    crate::duty::NO_CAP.with(|f| f.set(true)); // (The wake-up's cap apart, `duty::CAP`: a node here wakes each 20 s, freenet's minute is the cap's; the cost gates hold the cap.)
     let mut base = crate::account_tests::world(true);
     fresh_card(&mut base);
     let node = Node { h: std::mem::take(&mut base.h), member: base.member, key: SigningKey::from_bytes(&[0x31; 32]), outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() };
@@ -2381,7 +2381,7 @@ fn run_account_page_with(seeds: u64, joins: bool) -> (u64, usize, usize, Vec<Str
 /// would live): past it, the seed FAILS, said with its seed and step, instead of hanging the run. Seeds take 1–25 s here.
 const SEED_BUDGET: std::time::Duration = std::time::Duration::from_secs(300);
 fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range: std::ops::Range<u64>, joins: bool) -> (u64, usize, usize, Vec<String>) {
-    crate::door::NO_READ_PACE.with(|f| f.set(true)); // (Reads paced by the duty budget apart, `door::issue`: a node here wakes each 20 s, freenet a minute — its ledger never refills past the floor. The cost gates hold the pacing.)
+    crate::duty::NO_CAP.with(|f| f.set(true)); // (The wake-up's cap apart, `duty::CAP`: a node here wakes each 20 s, freenet's minute is the cap's; the cost gates hold the cap.)
     let name = if joins { "device-joins" } else { "own-long-run" };
     let (a, b) = (base.a.id.0.to_bytes(), base.b.id.0.to_bytes());
     let base = base;
@@ -3245,6 +3245,7 @@ fn a_read_handed_the_writers_bag_before_its_members_are_read_still_reads_their_f
 /// owner's PAGE writes a key change of its own into that same feed (its identity's fork guard signing it). Then every
 /// node to rest. `(the page's operation still on a feed, I-b at rest)`.
 fn page_writes_between_read_and_decision(page_between: bool) -> (bool, Option<String>) {
+    crate::duty::NO_CAP.with(|f| f.set(true)); // (The wake-up's cap apart, `duty::CAP`: the page writes while the node's first wake-up's reads are out — all of them in one; the cost gates hold the cap.)
     let people = People::new();
     let acts = [json!({ "act": "added", "did": people.did(1), "at": 10 })];
     let mut w = world(&people, &acts, &[1]);

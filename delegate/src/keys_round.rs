@@ -221,8 +221,8 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // names; an operation names its predecessors): its feeds' next steps asked while it waits, never let go, the space
     // judged again at the next pass. (Sim kick+join seed 749 at 1000 seeds: D's push of A's key operations' seq 3 lost;
     // C's key change built on A's update there waited at D; the four asks of seq 3 went out before A made it, then the
-    // let-go (`GONE_FOR`, 8 wake-ups) — D held "1 waiting" one step behind through the first rest. Its own write still
-    // out is no reason to wait less: the picture is short for it until it is answered — `Missing::OwnWriteOut`.)
+    // let-go (`GONE_FOR`, 8 wake-ups) — D held "1 waiting" one step behind through the first rest. Its own write not
+    // read back is no reason to wait less: the picture is short for it until a read holds it — `own_signed_unread`.)
     if merged.waiting > 0 {
         crate::versioned::next(h, &r.member, &r.space, &r.reading, &c.tail, "an operation waits on what no feed read here holds", !waiting_let_go());
     }
@@ -1002,7 +1002,7 @@ fn write_file<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, mut large
     let op = h.get_secret(&out_op_key(&key)).unwrap_or_default();
     let fk = craftworks_files::content_key(blake3::hash(&op).as_bytes(), None);
     let mut w = FileWrite::new(WRITE_SLOT, fk, [0; 32], op.len() as u64);
-    let io = w.part(h, &c.piece, 0, part_of(&op, 0));
+    let io = w.part(h, &c.piece, 0, part_of(&op, 0), usize::MAX);
     r.step = Step::KeyFileWrite { key, write: w, left: large, rows };
     keep(h, Some(&r));
     io
@@ -1023,7 +1023,7 @@ pub(super) fn file_put<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, 
         return Vec::new();
     }
     let op = h.get_secret(&out_op_key(&key)).unwrap_or_default();
-    let step = match w.put(h, &c.piece, id, ok) {
+    let step = match w.put(h, &c.piece, id, ok, usize::MAX) {
         Ok(s) => s,
         Err(why) => {
             followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_WRITE, &format!("{}: a key operation's file was not stored — {why}", m.name));
@@ -1032,7 +1032,7 @@ pub(super) fn file_put<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, 
     };
     let io = match step {
         Wrote::Io(io) => io,
-        Wrote::Part(g) if (g + 1) < craftworks_files::Plan::of(w.size()).gens => w.part(h, &c.piece, g + 1, part_of(&op, g + 1)),
+        Wrote::Part(g) if (g + 1) < craftworks_files::Plan::of(w.size()).gens => w.part(h, &c.piece, g + 1, part_of(&op, g + 1), usize::MAX),
         Wrote::Part(_) => match w.index(&c.piece) {
             Ok(io) => io,
             Err(why) => {
@@ -1073,14 +1073,11 @@ pub(super) fn write<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, tab
     let nonce: [u8; 12] = identity::upkeep_random(h).map(|b| b[..12].try_into().expect("12")).unwrap_or([0; 12]);
     match write::rows(h, &r.member, &c.codes(), &mut r.reading, table, &rows, nonce, blocks_put, crate::upkeep::creates()) {
         Ok(Next::Done(sent)) => {
-            // (Each write OUT until answered — `picture::sent`: no picture of that tail decides meanwhile.)
-            crate::picture::sent(h, &r.member, &r.reading, &c.tail, &sent.confirm);
             r.step = Step::Keys { table: table.into(), rows: Vec::new(), waiting: sent.confirm, blocks: false };
             keep(h, Some(&r));
             sent.io
         }
         Ok(Next::More(sent)) => {
-            crate::picture::sent(h, &r.member, &r.reading, &c.tail, &sent.confirm);
             r.step = Step::Keys { table: table.into(), rows, waiting: sent.confirm, blocks: sent.blocks };
             keep(h, Some(&r));
             sent.io
