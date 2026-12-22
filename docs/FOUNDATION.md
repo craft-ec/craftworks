@@ -891,6 +891,37 @@ A **model test** drives these over the real code with seeded random sequences �
 answers that never come, refusals — and checks R2 and R3 after every event; it fails on a tree where a stray answer
 moves or refreshes a round.
 
+### Work lists: any eligible node does the work (owner 12-22)
+
+Owner: "every task that can be done by any node should be on a public list that all nodes work on — a work queue."
+Background work is not a node's private schedule derived from what it happens to hold; it is ITEMS on a shared list,
+and any node that can do an item does it. One list per scope, a **Bag** (§ARCHITECTURE 2):
+
+- **The space's list** (`work:<space>`), items sealed to the space's current key, so only members' nodes read them
+  (who was removed, which files re-key, is the space's business). Items: admit an asker; answer a history ask;
+  re-key a file after a removal; place a member in the tree.
+- **The account's list** (`work:<account>`), sealed to the account's own group: its devices' work (a device added,
+  its card, its catalog).
+- **The public list** (`work:public:<month>`): public work (Discover listings, health reports), readable by anyone.
+
+**Item** = `{kind, target, the ids it reads}`; its id is the hash of those, so two nodes posting the same work post
+one item. Whoever CAUSES work posts it, in the same run as its cause (a removal posts its files' re-keys; an asker
+posts its history ask on its space's list instead of in one node's inbox). **Done** = a done entry with the item's id
+and the id of its result; a node that reads it skips the item.
+
+**Taking** needs no lock and no claim. Each node works the open items it can do, ordered by
+`hash(its node id ‖ item id)`, so different nodes start on different items; within the per-period cap (`duty::CAP`),
+the rest at its next arrival or wake-up, or by another node first. Two nodes doing one item is harmless because its
+result is the same: identical bytes (a re-key derives its pieces from the file, the new key and the file's id — no
+random nonce — so two nodes write the same pieces) or a merge (BeeKEM operations, set unions). The re-key round's
+`Taking` state (a row another node re-keyed) is this rule already.
+
+**Following**: a node subscribes to the lists of its spaces and its account — one contract each — not to every input;
+an item's inputs are plain GETs when it is taken. A list's change is an arrival (R7): it runs at once.
+
+Replaces: history asks sent to named nodes (`asked of 2`), each node deriving its re-key work from its own copies, the
+invite/stuck request bags (already this shape: they become the space list's admit items).
+
 ### Members and keys: one member list, keys that follow it (owner 10-16: "fix it")
 
 Every encrypted thing — a space, a PRO/VIP group, a direct or group chat, an audience (a role, chosen people), a circle

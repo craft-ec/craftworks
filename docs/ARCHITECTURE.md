@@ -76,7 +76,7 @@ a domain: Board shows posts, Videos the video kinds, Subtitles the subtitles.
 | **Log** | an ordered, self-certifying chain of signed events | an account's key log (the DID); an object's or space's log of acts |
 | **Register** | one signed value | whoami (words → DID), site versions |
 | **Set** | small owner-signed items | not used (the account's member list moved to its MLS group's roster) |
-| **Bag** | unordered pointers ranked by proof of work, no signer | every index: inbox, directory, comments |
+| **Bag** | unordered pointers ranked by proof of work, no signer | every index: inbox, directory, comments; work lists (FOUNDATION §3 "Work lists") |
 | **Site** | a web container of erasure-coded pieces | app delivery |
 | **Delegate** | node-local secrets | identity; MLS state |
 
