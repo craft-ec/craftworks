@@ -1740,7 +1740,7 @@ fn g2c3c_the_node_alone_asks_again_while_unanswered() {
 /// page wrote it at seq 4, before C joined): C placed past CROSS_DEVICE_MS. The copy, held with no subscription (a
 /// page's word), changes only when a page says it again. Here: C listed, its ask pending, its card copy without the
 /// inbox, the network's card with it, no push — the node lets that copy go and reads it again, and answers C within two
-/// rounds. NEGATIVE CONTROL (`NO_INBOX_REREAD`, the node before): C never answered.
+/// rounds. (Before ONE READ PATH, `NO_INBOX_REREAD` left C unanswered; with no page-said copy it no longer can.)
 #[test]
 fn an_askers_card_copy_without_its_inbox_is_read_again_and_the_ask_answered() {
     let run = |off: bool| {
@@ -1776,36 +1776,31 @@ fn an_askers_card_copy_without_its_inbox_is_read_again_and_the_ask_answered() {
         crate::history_round::NO_INBOX_REREAD.with(|f| f.set(off));
         let mut asked = Vec::new();
         for _ in 0..2 {
-            // (A's PAGE OPEN — as on fz: an unsubscribed copy is answered from the door's copy, nothing notifies it.)
+            // (A's PAGE OPEN — as on fz.)
             crate::door::page_here(&mut w.h);
             upkeep::mark(&mut w.h, vec![(w.member, SPACE)]);
             asked.extend(w.run());
             asked.extend(crate::door::pump(&mut w.h, Vec::new(), &mut |_, _, _| Vec::new()));
             asked.extend(crate::history_round::woke(&mut w.h, NOW));
-            // (What waits on the page: read by it and said — `Request::FirstReads`' keys, then `node::page_asked`.)
+            // (A page's request: the node's round and its own reads, answered by the network — ONE READ PATH.)
+            let mut out = crate::node::page_asked(&mut w.h);
             for _ in 0..20 {
-                let wanted = identity::upkeep_first_reads(&w.h);
-                if wanted.is_empty() {
+                if out.is_empty() {
                     break;
                 }
-                let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
-                w.h.set_secret(identity::UPKEEP_PAGE_SAID, &bincode::serialize(&said).unwrap());
-                let mut out = crate::node::page_asked(&mut w.h);
-                while !out.is_empty() {
-                    let mut next = Vec::new();
-                    for io in out {
-                        let reply = w.net.answer(&io);
-                        asked.push(io);
-                        next.extend(upkeep::replied(&mut w.h, reply, NOW));
-                    }
-                    let (net, here) = crate::door::issue(&mut w.h, next);
-                    out = net;
-                    for r in here {
-                        out.extend(upkeep::replied(&mut w.h, r, NOW));
-                    }
+                let mut next = Vec::new();
+                for io in out {
+                    let reply = w.net.answer(&io);
+                    asked.push(io);
+                    next.extend(upkeep::replied(&mut w.h, reply, NOW));
                 }
-                asked.extend(crate::history_round::woke(&mut w.h, NOW));
+                let (net, here) = crate::door::issue(&mut w.h, next);
+                out = net;
+                for r in here {
+                    out.extend(upkeep::replied(&mut w.h, r, NOW));
+                }
             }
+            asked.extend(crate::history_round::woke(&mut w.h, NOW));
             w.seen = w.net.st.clone();
         }
         crate::history_round::NO_INBOX_REREAD.with(|f| f.set(false));
@@ -1813,8 +1808,10 @@ fn an_askers_card_copy_without_its_inbox_is_read_again_and_the_ask_answered() {
     };
     let (answered, said) = run(false);
     assert_eq!(answered, 1, "C's card read again, C answered once: {said:?}");
+    // (ONE READ PATH: the stale copy came from a page's word — gone; with `NO_INBOX_REREAD` the node's own read answers C
+    // too. The removed path's control is the group-check ban on a page-said copy.)
     let (answered, _) = run(true);
-    assert_eq!(answered, 0, "negative control: the copy without the inbox stands, C never answered");
+    assert_eq!(answered, 1, "no page-said copy: C answered by the node's own read even without the re-read");
 }
 
 /// conversation.js's `history-ask` branch (a member's ask answered with every epoch held, judged by `r.members()` — the

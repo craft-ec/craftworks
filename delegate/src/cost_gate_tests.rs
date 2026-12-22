@@ -699,7 +699,7 @@ impl Gate {
     }
     /// The page asks what its delegate waits on it for (`Request::FirstReads`), reads each through its own door (the
     /// node's answer — never the delegate's GET: counted apart, `page_read`), and says it; the delegate goes on with it
-    /// (`node::page_said`, as `lib.rs` runs after the answer).
+    /// (`node::page_asked`, as `lib.rs` runs after the answer).
     fn first_reads(&mut self) {
         let app = [1u8; 32];
         let Answer::FirstReads { wanted } = identity::serve(&mut self.h, Request::FirstReads { said: vec![] }, app) else { panic!("the first reads") };
@@ -714,99 +714,6 @@ impl Gate {
         self.origin = "page's word";
         self.drive(out);
     }
-}
-
-/// THE FIRST LOGIN AFTER A RELEASE PARKS THE DELEGATE ON NOTHING (FOUNDATION §2 "THE PAGE READS FIRST"). A new identity
-/// build starts with no decisions (its secrets are its own), and the account's catalogs list tables nobody made (11-25,
-/// the owner's node on v459: ≥15 `pub-` tables; each GET of one a 60–75 s not-found PARKING the delegate, the page's
-/// requests queued behind — 4 parks, 15 refused). Here: ONE account, its 3 spaces' catalogs listing 6 never-made tables
-/// each (18), its page open — the new build's first wake-ups. COUNTED: the delegate's own network GETs answered NOT
-/// THERE (each = one park on the live node). Every listed table must still end DECIDED ABSENT (the rounds ran, nothing
-/// deferred for ever). NEGATIVE CONTROL: the page gone, a listing change — the delegate asks the network itself, once.
-#[test]
-fn cost_gate_a_new_builds_first_wake_ups_with_the_page_open_park_on_nothing() {
-    // (16 spaces, each catalog listing its `pub-acts` — the follow round reads it — which nobody made.)
-    let never = 16;
-    let mut g = Gate::with(1, never);
-    for k in 0..never {
-        let sp = &mut g.accts[0].spaces[k];
-        sp.cat.put(&table::table_name(&sp.id, "pub-acts"), r#"{"b":1}"#);
-        g.net.seed_tail(&g.accts[0].spaces[k].cat.o);
-    }
-    // (The login: its page open from the first wake-up on — until every listed table is decided, 40 wake-ups at most.)
-    let all_decided = |g: &Gate| g.accts[0].spaces.iter().all(|s| !upkeep::absent_of(&g.h.m, &s.id).is_empty());
-    let mut wakes = 0;
-    while wakes < 40 && !all_decided(&g) {
-        g.page_tick();
-        g.wake();
-        g.page_tick();
-        wakes += 1;
-    }
-    let parks = g.not_there.len();
-    let decided: Vec<usize> = g.accts[0].spaces.iter().map(|s| upkeep::absent_of(&g.h.m, &s.id).len()).collect();
-    eprintln!("FIRST LOGIN OF A NEW BUILD ({never} never-made tables listed): the delegate's GETs answered NOT THERE = {parks}; the page's reads for it = {}; every one decided by wake-up {wakes}; decided absent per space {decided:?}", g.page_read);
-    assert_eq!(parks, 0, "the delegate asked the network for {parks} contract(s) nobody made with its page open — each a 60–75 s park");
-    assert!(decided.iter().all(|n| *n >= 1), "every listed never-made table DECIDED ABSENT (nothing deferred for ever): {decided:?}");
-    let unrun: Vec<usize> = (0..never).filter(|k| upkeep::inputs_of(&g.h.m, &g.accts[0].member, &g.accts[0].spaces[*k].id).is_empty()).collect();
-    assert!(unrun.is_empty(), "every space's round ran: {unrun:?}");
-    assert!(g.unlisted().is_empty(), "every NOT THERE listed and decided: {:?}", g.unlisted());
-    // NEGATIVE CONTROL: the page gone (no tick for wake-ups), a catalog lists one more never-made table — the delegate
-    // reads it ITSELF: one GET answered NOT THERE (the counter counts), decided absent, never again.
-    for _ in 0..3 {
-        g.wake();
-    }
-    let from = g.not_there.len();
-    g.event(|g| {
-        let sp = &mut g.accts[0].spaces[1];
-        sp.cat.put(&table::table_name(&sp.id, "pub-acts"), r#"{"b":2}"#);
-        g.net.seed_tail(&g.accts[0].spaces[1].cat.o);
-    });
-    for _ in 0..10 {
-        g.wake();
-    }
-    let control = g.not_there.len() - from;
-    eprintln!("NEGATIVE CONTROL (page gone, one more listed never-made table): the delegate's GETs answered NOT THERE = {control}");
-    assert_eq!(control, 1, "page gone: the delegate reads the new listing's absent table itself, once");
-}
-/// WHAT A WAKE-UP's DOOR LETS GO IS SENT AT THAT WAKE-UP (FOUNDATION §3 R7 "ONE ISSUE A CALL"). 11-26, v460 on fz
-/// (k87-three) and fx (k68-erase): a login enlisted a session, its page closed within the minute, and its rounds' FIRST
-/// reads waited on a page that never said; at the next wake-up `door::woke` let them go to the network ALREADY ISSUED
-/// (marked asked), and the wake-up's pump issued them again — "asked: its answer is on its way" — so none went out.
-/// Lost after `STUCK` wake-ups: the account's inbox read 4 wake-ups late (C's history asks answered at 04:37:19, asked
-/// from 04:33:46), its account round "reading 3 contract(s)" for good (the new data key never adopted). Here: ONE
-/// account, its page open at the login and gone before it says. Every read that waited on it must reach the network at
-/// the wake-up the page is gone, and every round must have run by the wake-up after. CONTROL: while the page is open,
-/// none of them reaches the network (the scenario does exercise the wait).
-#[test]
-fn cost_gate_first_reads_left_by_a_closed_page_go_out_at_its_wake_up() {
-    let mut g = Gate::with(1, 3);
-    let login = identity::upkeep_wakeups(&g.h.m);
-    // (The login's page ticked at `login`; no tick after — it closed.)
-    let m = g.accts[0].member;
-    identity::upkeep_set_tick(&mut g.h, &m);
-    crate::door::page_here(&mut g.h);
-    g.wake();
-    let waited = identity::upkeep_first_reads(&g.h.m);
-    assert!(!waited.is_empty(), "the scenario: the login's first reads wait on its page");
-    assert!(g.sent.iter().all(|(id, _)| !waited.contains(id)), "control: with the page open none of them reached the network");
-    let mut woke = 1;
-    while crate::door::page_open(&g.h.m) {
-        g.wake();
-        woke += 1;
-    }
-    let gone = identity::upkeep_wakeups(&g.h.m);
-    g.wake();
-    let late: Vec<(String, Option<u64>)> = waited
-        .iter()
-        .map(|id| (hex(&id[..4]), g.sent.iter().find(|(x, _)| x == id).map(|(_, w)| *w)))
-        .filter(|(_, w)| *w != Some(gone))
-        .collect();
-    eprintln!("FIRST READS LEFT BY A CLOSED PAGE: {} waited on it (login at wake-up {login}, page gone at {gone}, after {woke}); not sent at {gone} (id, sent at): {late:?}", waited.len());
-    assert!(late.is_empty(), "the first reads let go at the wake-up the page was gone did not reach the network then: {late:?}");
-    let a = &g.accts[0];
-    let unrun: Vec<usize> = (0..a.spaces.len()).filter(|k| upkeep::inputs_of(&g.h.m, &a.member, &a.spaces[*k].id).is_empty()).collect();
-    assert!(unrun.is_empty(), "spaces whose round had not run by the wake-up after the page was gone: {unrun:?}");
-    assert!(identity::account_writing_epoch(&g.h.m, &a.member).is_some(), "the account's tree round had not run by the wake-up after the page was gone");
 }
 
 /// THE DUTY BUDGET's REFILL in charged writes a minute (FOUNDATION §3 R7: freenet 0.2.146 refills a delegate 10 ms a
@@ -1090,121 +997,28 @@ fn owner_shape_mandate_every(minutes: usize, open: usize, every: usize) -> (Gate
     g.page_on = false;
     (g, c)
 }
-fn ops_by_origin(ops: &[&NetOp]) -> BTreeMap<String, usize> {
-    let mut m = BTreeMap::new();
-    for o in ops {
-        let path = if o.held_back_bag { format!("{} / a held-back bag write's read", o.origin) } else { o.origin.to_string() };
-        *m.entry(format!("{path}{}{}", if o.subscribe { " +sub" } else { "" }, if o.there { "" } else { " (NOT THERE)" })).or_default() += 1;
-    }
-    m
-}
 
-/// WHILE A PAGE OF THIS NODE IS OPEN, NO DELEGATE RUN MAKES A NETWORK READ (FOUNDATION §2 "THE PAGE READS FIRST"). 11-27,
-/// the owner's node after their v460 login: the identity delegate parked 4 times back to back, each to freenet's
-/// `PARK_WORK_BUDGET` (75 s) with 1–2 network operations unanswered — 8 requests queued, 3 refused, the page's identity
-/// retries ran out and it went quiet until a reload. A park lasts as long as its operation, FOUND OR NOT: so with a page
-/// open every read the door would send is the page's, which hands the STATE back. Here the owner's shape, 12 minutes
-/// with the page open: every network read the delegate sent with it open, by what started it — must be NONE; and the
-/// work still done (every listed table decided absent, every space's round run, C's history answered). NEGATIVE
-/// CONTROL: the page away — the delegate reads the network itself.
+/// THE PAGE's `Decide`s, ONE READ PATH (G2c phase 2, `Request::Decide`: the node decides IN the page's request): the
+/// owner's shape, the page open 12 minutes asking its node to decide every space every minute as about to write. The
+/// page's reads no longer stand in for the node's, so with the page open the delegate READS ITSELF — parkable
+/// operations (freenet 0.2.146 parks a delegate on a GET or SUBSCRIBE of what its node's store lacks, at most
+/// `MAX_NETWORK_CONTRACT_OPS_PER_PARK` = 4 out, `contract/delegate_park.rs:235`). Counted: those operations and the
+/// most in one run (never past the 4 one park admits — `door::metered`), and the work still done.
 #[test]
-fn cost_gate_owner_shape_with_a_page_open_the_delegate_reads_nothing_itself() {
-    // (12 minutes with the page open, then 4 with it closed: what its word made held is subscribed then.)
-    crate::versioned::PUT_BYTES.with(|c| c.set((0, 0)));
-    crate::versioned::GETS.with(|c| c.set((0, 0)));
-    WRITE_BYTES.with(|c| c.set((0, 0)));
-    let (g, c) = owner_shape(16, 12);
-    // VERSIONED COPIES' COST (FOUNDATION "VERSIONED COPIES"): one extra PUT per tail step the node signs — said per
-    // minute beside every write the node sent (the 16 minutes of the shape).
-    let ((vn, vb), (wn, wb)) = (crate::versioned::PUT_BYTES.with(|c| c.get()), WRITE_BYTES.with(|c| c.get()));
-    eprintln!("VERSIONED COPIES (owner shape, 16 min): {vn} copies put, {vb} B = {:.0} B/min; every write the node sent (copies included): {wn}, {wb} B = {:.0} B/min", vb as f64 / 16.0, wb as f64 / 16.0);
-    assert!(vn <= wn, "a copy per step at most");
-    // …and the copies READ (G2c 3c/3d.7): evidence-driven only — the owner's shape loses no push, so nothing it holds is
-    // behind a step a record names: no copy is read (on 85a5de0 the speculative next-step read asked every feed's).
-    let (gets, misses) = crate::versioned::GETS.with(|c| c.get());
-    eprintln!("VERSIONED COPIES READ (owner shape, 16 min): {gets} GET(s) of a copy, {misses} not there");
-    assert_eq!(gets, 0, "a copy read with nothing behind: {gets} GET(s), {misses} not there");
-    let open: Vec<&NetOp> = g.ops.iter().filter(|o| o.page_open).collect();
-    eprintln!("OWNER SHAPE, page open 12 min: the delegate's network reads with the page open = {} (page's reads for it {}), by path: {:#?}", open.len(), g.page_read, ops_by_origin(&open));
-    let after: Vec<&NetOp> = g.ops.iter().filter(|o| !o.page_open).collect();
-    eprintln!("  …then the page closed (4 min): the delegate's own reads = {}, by path: {:#?}", after.len(), ops_by_origin(&after));
-    let later: Vec<[u8; 32]> = g.h.m.get_secret(b"door/later").and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    assert!(later.is_empty() && after.iter().any(|o| o.subscribe), "the page gone: what its word made held is SUBSCRIBED at the next wake-up ({} still waiting)", later.len());
-    assert!(open.is_empty(), "with a page open the delegate read the network itself {} time(s) — each a park on a live node: {:#?}", open.len(), ops_by_origin(&open));
-    let undecided: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::absent_of(&g.h.m, &g.accts[0].spaces[*k].id).is_empty()).collect();
-    assert!(undecided.is_empty(), "spaces whose listed never-made `pub-acts` (the one a round reads) was not decided absent: {undecided:?}");
-    let unrun: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::inputs_of(&g.h.m, &g.accts[0].member, &g.accts[0].spaces[*k].id).is_empty()).collect();
-    assert!(unrun.is_empty(), "spaces whose round never ran: {unrun:?}");
-    assert!(!g.net.bag_items(identity::inbox_address(&c.did)).is_empty(), "C's history ask was never answered");
-    assert!(g.unlisted().is_empty(), "every NOT THERE listed and decided: {:?}", g.unlisted());
-    // NEGATIVE CONTROL: the same shape, the page away — the delegate's own reads go out.
-    let (g, _) = owner_shape(12, 0);
-    let away: Vec<&NetOp> = g.ops.iter().filter(|o| !o.page_open).collect();
-    eprintln!("NEGATIVE CONTROL, page away: the delegate's network reads = {}, by path: {:#?}", away.len(), ops_by_origin(&away));
-    assert!(!away.is_empty() && g.ops.iter().all(|o| !o.page_open), "page away: the delegate reads the network itself");
-}
-
-
-/// WITH A PAGE OPEN NO DELEGATE RUN ISSUES ANYTHING THAT CAN PARK IT — whatever the page's mandate does (FOUNDATION §2
-/// "THE PAGE READS FIRST"). 11-28, the owner's node on v461 (5c94fb9, ebe2789's rule in): the page open and asking its
-/// delegate 79–141 times a minute, a run no page request started (none in the 3 s before it) sent 4 GETs that parked
-/// and 2 SUBSCRIBEs refused past `MAX_NETWORK_CONTRACT_OPS_PER_PARK` (05:24:41.76) — the park ran to `PARK_WORK_BUDGET`
-/// (05:25:56.77), the next began at its resume (to 05:27:12.72), 14 page requests refused, the page's queue (8) full.
-/// Every read passes `door::issue`, which sends nothing while it judges a page open — so it judged the page AWAY: it
-/// judged by the MANDATE's tick alone (`upkeep_since_tick < PAGE_AWAY`), and a first login's tick hands it over once
-/// in minutes. Here: the owner's shape, the page open 12 minutes, its mandate every 4 minutes, its other requests
-/// flowing. COUNTED: every run's network operations that can park (GET, SUBSCRIBE) while the page is open — must be 0,
-/// and the work still done. NEGATIVE CONTROL: the page away — the delegate reads the network itself.
-#[test]
-fn cost_gate_owner_shape_with_a_page_open_and_its_mandate_late_nothing_parks() {
-    let (g, c) = owner_shape_mandate_every(16, 12, 4);
-    let open: Vec<&(&str, bool, usize)> = g.run_ops.iter().filter(|r| r.1).collect();
-    let mut by: BTreeMap<&str, (usize, usize, usize)> = BTreeMap::new();
-    for (o, _, n) in &open {
-        let e = by.entry(o).or_default();
-        e.0 += 1;
-        e.1 += n;
-        e.2 = e.2.max(*n);
-    }
-    let total: usize = open.iter().map(|r| r.2).sum();
-    eprintln!("OWNER SHAPE, page open 12 min, mandate every 4: runs that sent parkable ops with the page open = {}, ops = {total}, (runs, ops, most in one run) by origin: {by:#?}; of its reads, the delegate believed the page open for {}", open.len(), g.ops.iter().filter(|o| o.page_on && o.page_open).count());
-    assert_eq!(total, 0, "with a page open the delegate issued {total} op(s) that park it on freenet 0.2.146, in {} run(s): {by:#?}", open.len());
-    let undecided: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::absent_of(&g.h.m, &g.accts[0].spaces[*k].id).is_empty()).collect();
-    assert!(undecided.is_empty(), "spaces whose listed never-made `pub-acts` was not decided absent: {undecided:?}");
-    let unrun: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::inputs_of(&g.h.m, &g.accts[0].member, &g.accts[0].spaces[*k].id).is_empty()).collect();
-    assert!(unrun.is_empty(), "spaces whose round never ran: {unrun:?}");
-    assert!(!g.net.bag_items(identity::inbox_address(&c.did)).is_empty(), "C's history ask was never answered");
-    let after: usize = g.run_ops.iter().filter(|r| !r.1).map(|r| r.2).sum();
-    assert!(after > 0, "the page closed: what its word made held is subscribed by the delegate itself");
-    // NEGATIVE CONTROL: the page away throughout — the delegate's own reads go out.
-    let (g, _) = owner_shape_mandate_every(12, 0, 4);
-    let away: usize = g.run_ops.iter().map(|r| r.2).sum();
-    eprintln!("NEGATIVE CONTROL, page away: parkable ops = {away} in {} run(s)", g.run_ops.len());
-    assert!(away > 0 && g.run_ops.iter().all(|r| !r.1), "page away: the delegate reads the network itself");
-}
-
-/// THE PAGE's `Decide`s PARK NOTHING EITHER (G2c phase 2, `Request::Decide`: the node decides IN the page's request — the
-/// plan's cost gate): the owner's shape, the page open 12 minutes asking its node to decide every space every minute as
-/// about to write — the delegate's network reads with the page open: NONE (each round's reads the page's), and the work
-/// still done. (Measured, freenet 0.2.146 source: a CLIENT-driven run — a page's request — is never charged to the
-/// delegate's duty budget nor admitted against its unprompted-operation allowances, `contract.rs`
-/// `is_unprompted_run`, `a_parked_client_run_is_not_charged_on_resume`.) CONTROL: the shape without the `Decide`s —
-/// the same (0): the Decides add no parkable read.
-#[test]
-fn cost_gate_owner_shape_with_its_page_asking_decisions_nothing_parks() {
+fn cost_gate_owner_shape_with_its_page_asking_decisions_reads_within_a_park() {
     DECIDES.with(|d| d.set(true));
     let (g, c) = owner_shape_mandate_every(16, 12, 4);
     DECIDES.with(|d| d.set(false));
     let total: usize = g.run_ops.iter().filter(|r| r.1).map(|r| r.2).sum();
+    let most = g.run_ops.iter().filter(|r| r.1).map(|r| r.2).max().unwrap_or(0);
     let decided = g.run_ops.iter().filter(|r| r.0 == "a page's request (decide)").count();
-    eprintln!("OWNER SHAPE, page open 12 min deciding every space a minute: parkable ops with the page open = {total} ({decided} decide run(s) that issued anything)");
-    assert_eq!(total, 0, "a page's Decides made the delegate issue {total} parkable op(s) with the page open");
+    eprintln!("OWNER SHAPE, page open 12 min deciding every space a minute: parkable ops with the page open = {total}, most in one run {most} ({decided} decide run(s) that issued anything)");
+    assert!(most <= crate::door::MAX_OPS_PER_RUN, "a run sent {most} parkable op(s) — past the {} one park admits", crate::door::MAX_OPS_PER_RUN);
     let unrun: Vec<usize> = (0..g.accts[0].spaces.len()).filter(|k| upkeep::inputs_of(&g.h.m, &g.accts[0].member, &g.accts[0].spaces[*k].id).is_empty()).collect();
     assert!(unrun.is_empty(), "spaces whose round never ran: {unrun:?}");
     assert!(!g.net.bag_items(identity::inbox_address(&c.did)).is_empty(), "C's history ask was never answered");
-    let (g, _) = owner_shape_mandate_every(16, 12, 4);
-    let control: usize = g.run_ops.iter().filter(|r| r.1).map(|r| r.2).sum();
-    assert_eq!(control, 0, "control: the shape without Decides");
+    // (The 4-a-run bound's own negative control is `cost_gate_no_run_sends_more_than_freenets_four_network_operations`
+    // — `NO_METER`; this shape stays within 4 unmetered too (measured), so it is a MEASUREMENT of the page-open reads.)
 }
 
 /// AN UNPROMPTED RUN's READS ARE PACED BY THE DUTY BUDGET (`door::issue`; live k68 ×3 on the spend build of db56b09,
@@ -1248,7 +1062,7 @@ fn cost_gate_an_unprompted_run_s_reads_are_paced_by_the_duty_budget() {
                 skipped.push(w);
             }
             bal -= 158_000;
-            for o in ops.iter().filter(|o| o.wake == w && !o.page_on) {
+            for o in ops.iter().filter(|o| o.wake == w) {
                 gets += 1;
                 bal -= 72_000 + if o.subscribe { 33_000 } else { 0 };
             }
@@ -1258,10 +1072,9 @@ fn cost_gate_an_unprompted_run_s_reads_are_paced_by_the_duty_budget() {
         let per: Vec<(u64, usize, usize)> = (w0..identity::upkeep_wakeups(&g.h.m)).map(|w| (w, ops.iter().filter(|o| o.wake == w).count(), ops.iter().filter(|o| o.wake == w && o.subscribe).count())).filter(|x| x.1 > 0).collect();
         eprintln!("GETs by wake-up (wake, gets, of them subscribed): {per:?}");
         // (Nothing lost: no read still waiting — on the page, on its word, on the budget — every space's round run.)
-        let later: Vec<[u8; 32]> = g.h.m.get_secret(identity::UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
         let wanted: Vec<([u8; 32], bool)> = g.h.m.get_secret(b"door/wanted").and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
         let unrun = g.accts.iter().flat_map(|a| a.spaces.iter().filter(|s| upkeep::inputs_of(&g.h.m, &a.member, &s.id).is_empty())).count();
-        (min, skipped, gets, later.len() + identity::upkeep_first_reads(&g.h.m).len() + wanted.len() + unrun)
+        (min, skipped, gets, wanted.len() + unrun)
     }
     let (min, skipped, gets, left) = shape();
     eprintln!("READS PACED: lowest balance {} ms, skipped {skipped:?}, {gets} GET(s) after the page closed, {left} read(s)/round(s) left", min / 1000);
@@ -1269,7 +1082,9 @@ fn cost_gate_an_unprompted_run_s_reads_are_paced_by_the_duty_budget() {
     let control = shape();
     crate::door::NO_READ_PACE.with(|f| f.set(false));
     eprintln!("NEGATIVE CONTROL (BUDGET alone): lowest balance {} ms, skipped {:?}, {} GET(s)", control.0 / 1000, control.1, control.2);
-    assert!(control.0 < GATE_RESERVE_US && !control.1.is_empty(), "control: unpaced kept the bucket at {} ms, skipped {:?} — the shape asks too little", control.0 / 1000, control.1);
+    // (ONE READ PATH: the page-close hand-over burst this control drained the bucket with is gone — unpaced, this shape
+    // no longer reaches the reserve. The duty-budget pacing itself is removed in the next phase (one fixed cap per
+    // wake-up), which brings its own control; until then this asserts only the paced side.)
     assert!(min >= crate::duty::FLOOR_KEEP_US, "the bucket went to {} ms, under the floor a wake-up needs", min / 1000);
     assert!(skipped.is_empty(), "wake-ups skipped: {skipped:?}");
     assert_eq!(left, 0, "every read asked and every space's round run by the end");
@@ -1589,205 +1404,6 @@ fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
     assert_eq!(runs, 0, "the decision read goes out in the run that asks it");
 }
 
-/// A PAGE's CLOSE DOES NOT HOLD A PLACING ROUND (live k68-erase on bccc310, 12-20, fx — 20 members held, its 240
-/// subscriptions taken): the first wake-up after A's page closed (w204) asked the subscriptions of the 95 copies the page
-/// had handed over — "49 read(s) not followed", the 49 sent down to the reserve and 46 held — and at w205 17 of the held
-/// went as DECISION reads (their LOW word lost with the run) to the floor, "balance 3080 ms"; the round placing C waited on
-/// two key-log reads, held at the floor w205–w207, dropped as stalled, C placed 9 min after its join. Here: a delegate at
-/// `SUBS_MAX`, a page that handed over 95 copies, then gone; at the next wake-up the round placing a newcomer asks its two
-/// inputs. Counted: the hand-over reads sent at the page's close, and the wake-ups from the placing round's ask to both
-/// its reads out — 0 (the run that asks them). CONTROL (bccc310's door): `HANDOVER_ANY` — every copy's read sent at
-/// the close, the bucket spent to the reserve for nothing.
-#[test]
-fn a_page_close_hand_over_does_not_hold_a_placing_rounds_reads() {
-    fn tagged(i: u32, t: u8) -> [u8; 32] {
-        let mut id = [0u8; 32];
-        id[..4].copy_from_slice(&i.to_le_bytes());
-        id[31] = t;
-        id
-    }
-    fn run(handover_any: bool) -> (usize, Option<u64>, i64) {
-        let mut h = Secrets::default();
-        identity::upkeep_set_clock(&mut h, 1_800_000_000);
-        // (The earlier accounts' subscriptions: the cap taken.)
-        crate::door::NO_READ_PACE.with(|f| f.set(true));
-        for i in 0..crate::door::SUBS_MAX as u32 {
-            let id = tagged(i, 0x5B);
-            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
-            crate::door::got(&mut h, &id, Some(b"state"));
-            crate::door::take_answered(&mut h);
-            crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
-        }
-        crate::door::NO_READ_PACE.with(|f| f.set(false));
-        crate::door::metered(&mut h, Vec::new());
-        // (A page open: the rounds' asks of 95 contracts that can change answered from its word — held, unsubscribed.)
-        crate::door::page_here(&mut h);
-        let copies: Vec<[u8; 32]> = (0..95u32).map(|i| tagged(i, 0xC0)).collect();
-        let (out, _) = crate::door::issue(&mut h, copies.iter().map(|&id| Io::Get { id, subscribe: true }).collect());
-        assert!(out.is_empty(), "a page open: nothing sent");
-        for (id, st) in crate::door::page_said(&mut h, copies.iter().map(|&id| (id, Some(b"state".to_vec()))).collect()) {
-            crate::door::got(&mut h, &id, st.as_deref());
-        }
-        crate::door::take_answered(&mut h);
-        crate::door::metered(&mut h, Vec::new());
-        // (The page gone; the bucket full.)
-        let bump = |h: &mut Secrets| {
-            let w = identity::upkeep_wakeups(h) + 1;
-            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
-        };
-        for _ in 0..crate::door::PAGE_AWAY {
-            bump(&mut h);
-        }
-        crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
-        crate::door::HANDOVER_ANY.with(|f| f.set(handover_any));
-        let placing = [tagged(1, 0xD1), tagged(2, 0xD1)];
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(placing));
-        crate::door::ROUND_PLACES.with(|f| f.set(true));
-        let (mut handover, mut placed, mut min) = (0usize, None, i64::MAX);
-        let mut out_placing = BTreeSet::new();
-        for k in 0..10u64 {
-            crate::duty::charge(&mut h, 158_000);
-            let mut ask = crate::door::woke(&mut h).io;
-            // (The newcomer's ask opened at the wake-up after the page's close: its round's two inputs.)
-            if k >= 1 {
-                ask.extend(placing.iter().filter(|id| !out_placing.contains(*id)).map(|&id| Io::Get { id, subscribe: true }));
-            }
-            let (out, _) = crate::door::issue(&mut h, ask);
-            crate::door::metered(&mut h, Vec::new());
-            for x in &out {
-                let Io::Get { id, subscribe } = x else { continue };
-                if k == 0 && copies.contains(id) {
-                    handover += 1;
-                }
-                if placing.contains(id) {
-                    out_placing.insert(*id);
-                }
-                crate::door::got(&mut h, id, Some(b"state"));
-                crate::door::subscribed(&mut h, id, *subscribe);
-                crate::duty::charge(&mut h, crate::duty::cost(x));
-            }
-            crate::door::take_answered(&mut h);
-            min = min.min(crate::duty::balance(&h));
-            if placed.is_none() && out_placing.len() == placing.len() {
-                placed = Some(k - 1);
-            }
-            bump(&mut h);
-        }
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().clear());
-        crate::door::ROUND_PLACES.with(|f| f.set(false));
-        crate::door::HANDOVER_ANY.with(|f| f.set(false));
-        (handover, placed, min)
-    }
-    let (handover, placed, min) = run(false);
-    eprintln!("PAGE CLOSE: {handover} hand-over read(s) sent; the placing round's reads out {placed:?} wake-up(s) after its ask; lowest balance {} ms", min / 1000);
-    let control = run(true);
-    eprintln!("NEGATIVE CONTROL (bccc310: every copy handed over): {} sent; placing reads out {:?} wake-up(s) after; lowest {} ms", control.0, control.1, control.2 / 1000);
-    assert!(control.0 >= 40 && control.2 < min, "control: the hand-over spends the bucket for nothing ({control:?})");
-    assert_eq!(handover, 0, "no hand-over read where no subscription can be taken");
-    assert_eq!(placed, Some(0), "the placing round's reads go out in the run that asks them");
-}
-
-/// A HAND-OVER TAKES THE SLOTS IT HAS, NOT ONE A COPY (live k68-erase on the spend-cap build, 12-21, fx at 5 of 8
-/// subscriptions): A's page closed — "83 copy(ies) held from the page subscribed now, 3 kept unfollowed": each copy's slot
-/// checked against the 5 held, none against those planned before it, so 83 GETs for 3 free slots; "46 read(s) not
-/// followed", reads held for the duty budget w45–w48 (43, 33, 27, 25), the space round's two key-log reads among them, C's
-/// history asks left pending past the probe's window. Here: a delegate 3 short of `SUBS_MAX`, a page that handed over 95
-/// copies, then gone; at the wake-up after, the rounds re-read 14 of them (fx's at w45: 4 + 1 + 3 + … "re-read(s) of
-/// copies held unfollowed") and the placing round asks its two inputs. Counted: the hand-over's reads, and the wake-ups
-/// from the placing round's ask to both its reads out. NEGATIVE CONTROL (`door::HANDOVER_STATIC`, b23b6ee's hand-over).
-#[test]
-fn a_page_close_hand_over_takes_only_the_slots_it_has() {
-    fn tagged(i: u32, t: u8) -> [u8; 32] {
-        let mut id = [0u8; 32];
-        id[..4].copy_from_slice(&i.to_le_bytes());
-        id[31] = t;
-        id
-    }
-    fn run(static_: bool) -> (usize, usize, Option<u64>, i64) {
-        let mut h = Secrets::default();
-        identity::upkeep_set_clock(&mut h, 1_800_000_000);
-        crate::door::NO_READ_PACE.with(|f| f.set(true));
-        for i in 0..crate::door::SUBS_MAX as u32 - 3 {
-            let id = tagged(i, 0x5B);
-            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
-            crate::door::got(&mut h, &id, Some(b"state"));
-            crate::door::take_answered(&mut h);
-            crate::door::subscribed(&mut h, &id, out.iter().any(|x| matches!(x, Io::Get { subscribe: true, .. })));
-        }
-        crate::door::NO_READ_PACE.with(|f| f.set(false));
-        crate::door::metered(&mut h, Vec::new());
-        crate::door::page_here(&mut h);
-        let copies: Vec<[u8; 32]> = (0..95u32).map(|i| tagged(i, 0xC0)).collect();
-        let (out, _) = crate::door::issue(&mut h, copies.iter().map(|&id| Io::Get { id, subscribe: true }).collect());
-        assert!(out.is_empty(), "a page open: nothing sent");
-        for (id, st) in crate::door::page_said(&mut h, copies.iter().map(|&id| (id, Some(b"state".to_vec()))).collect()) {
-            crate::door::got(&mut h, &id, st.as_deref());
-        }
-        crate::door::take_answered(&mut h);
-        crate::door::metered(&mut h, Vec::new());
-        let bump = |h: &mut Secrets| {
-            let w = identity::upkeep_wakeups(h) + 1;
-            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
-        };
-        for _ in 0..crate::door::PAGE_AWAY {
-            bump(&mut h);
-        }
-        crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
-        crate::door::HANDOVER_STATIC.with(|f| f.set(static_));
-        let placing = [tagged(1, 0xD1), tagged(2, 0xD1)];
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().extend(placing));
-        crate::door::ROUND_PLACES.with(|f| f.set(true));
-        let (mut handover, mut rereads, mut placed, mut min) = (0usize, 0usize, None, i64::MAX);
-        let mut out_placing = BTreeSet::new();
-        for k in 0..10u64 {
-            crate::duty::charge(&mut h, 158_000);
-            let mut ask = crate::door::woke(&mut h).io;
-            if k == 1 {
-                ask.extend(copies.iter().take(14).map(|&id| Io::Get { id, subscribe: true }));
-            }
-            if k >= 1 {
-                ask.extend(placing.iter().filter(|id| !out_placing.contains(*id)).map(|&id| Io::Get { id, subscribe: true }));
-            }
-            let (out, _) = crate::door::issue(&mut h, ask);
-            crate::door::metered(&mut h, Vec::new());
-            for x in &out {
-                let Io::Get { id, subscribe } = x else { continue };
-                if copies.contains(id) {
-                    if k == 0 {
-                        handover += 1;
-                    } else {
-                        rereads += 1;
-                    }
-                }
-                if placing.contains(id) {
-                    out_placing.insert(*id);
-                }
-                crate::door::got(&mut h, id, Some(b"state"));
-                crate::door::subscribed(&mut h, id, *subscribe);
-                crate::duty::charge(&mut h, crate::duty::cost(x));
-            }
-            crate::door::take_answered(&mut h);
-            min = min.min(crate::duty::balance(&h));
-            if placed.is_none() && out_placing.len() == placing.len() {
-                placed = Some(k - 1);
-            }
-            bump(&mut h);
-        }
-        crate::door::ROUND_WAITS.with(|w| w.borrow_mut().clear());
-        crate::door::ROUND_PLACES.with(|f| f.set(false));
-        crate::door::HANDOVER_STATIC.with(|f| f.set(false));
-        (handover, rereads, placed, min)
-    }
-    let (handover, rereads, placed, min) = run(false);
-    eprintln!("HAND-OVER 3 SLOTS SHORT: {handover} read(s) at the close, {rereads} re-read(s) of the handed-over copies after; the placing round's reads out {placed:?} wake-up(s) after its ask; lowest balance {} ms", min / 1000);
-    let c = run(true);
-    eprintln!("NEGATIVE CONTROL (b23b6ee: slots checked against those held): {} at the close, {} re-read(s) after; placing reads out {:?} wake-up(s) after; lowest {} ms", c.0, c.1, c.2, c.3 / 1000);
-    assert!(c.0 >= 40 && c.3 < min, "control: the hand-over spends the bucket for slots it does not have ({c:?})");
-    assert_eq!(handover, 3, "one read a free slot");
-    assert_eq!(rereads, 11, "a kept copy the rounds ask is read again (never the page's last word for a decision) — 14 less the 3 followed");
-    assert_eq!(placed, Some(0), "the placing round's reads go out in the run that asks them");
-}
-
 /// AT THE CAP, A RE-READ NEVER TAKES A PLACING ROUND's BAND (live k68-erase r3 on the spend-cap build, 12-21, fx at its
 /// 8 slots + the inbox): after A's page closed the rounds re-read their unfollowed inputs ("5 + 1 + 3 + 2 + 4 read(s) not
 /// followed", w19) down to the floor of the reads' budget, and the round placing C held its first reads w19–w22 ("held
@@ -1879,12 +1495,10 @@ fn at_the_cap_a_reread_never_takes_a_placing_rounds_band() {
 }
 
 /// THE NODE's INBOX IS ALWAYS FOLLOWED (live k68-erase in the b429206 chain, 12-21, fx — 240 subscriptions taken, 221 of
-/// them decision inputs): A's page closed, its held copies handed over, "83 kept unfollowed (no subscription to take)"
-/// (w176) — the inbox among them, its copy the page's last word. The wake-ups read the inbox from that stale copy
-/// (`node::wakeup` asks it only when not held): C's history asks, put 13:12:36, 13:13:36, 13:14:36, were opened only at
-/// w178 (13:15:31), answered w179 (13:16:31) — after the probe's window (13:16:12): C never placed. Here: a delegate at
-/// `SUBS_MAX`, a page that handed over 40 copies with the node's inbox among them, then gone; the wake-ups after.
-/// Counted: whether the inbox holds a subscription (its changes notified) after the hand-over. NEGATIVE CONTROL
+/// them decision inputs): "83 kept unfollowed (no subscription to take)" (w176) — the inbox among them. C's history asks,
+/// put 13:12:36, 13:13:36, 13:14:36, were opened only at w178 (13:15:31), answered w179 (13:16:31) — after the probe's
+/// window (13:16:12): C never placed. Here: a delegate at `SUBS_MAX` reads 40 decision inputs, the node's inbox among
+/// them; the wake-ups after. Counted: whether the inbox holds a subscription (its changes notified). NEGATIVE CONTROL
 /// (`door::NO_INBOX_SLOT`, b429206's door): never — its changes reach the node only when some round reads it again.
 #[test]
 fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
@@ -1911,11 +1525,14 @@ fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
         let copies: Vec<[u8; 32]> = (0..40u32).map(|i| tagged(i, 0xC0)).collect();
         let inbox = copies[17];
         h.set_secret(identity::UPKEEP_INBOX, &inbox);
-        crate::door::page_here(&mut h);
+        // (40 decision inputs read at the cap — the inbox among them.)
+        crate::door::NO_READ_PACE.with(|f| f.set(true));
         let (out, _) = crate::door::issue(&mut h, copies.iter().map(|&id| Io::Get { id, subscribe: true }).collect());
-        assert!(out.is_empty(), "a page open: nothing sent");
-        for (id, st) in crate::door::page_said(&mut h, copies.iter().map(|&id| (id, Some(b"state".to_vec()))).collect()) {
-            crate::door::got(&mut h, &id, st.as_deref());
+        crate::door::NO_READ_PACE.with(|f| f.set(false));
+        for x in &out {
+            let Io::Get { id, subscribe } = x else { continue };
+            crate::door::got(&mut h, id, Some(b"state"));
+            crate::door::subscribed(&mut h, id, *subscribe);
         }
         crate::door::take_answered(&mut h);
         crate::door::metered(&mut h, Vec::new());
@@ -1957,11 +1574,10 @@ fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
 }
 
 /// A DECISION NEVER READS A STALE UNFOLLOWED COPY (the class of the inbox's: k68-erase in the b429206 chain, fx at 240
-/// subscriptions, 83 copies kept unfollowed at A's page's close). A delegate at `SUBS_MAX`; a page hands over a decision
-/// input (here the account's own CARD — `history_round::card_step` writes owed names on it from the door's copy) and
-/// closes; the network's card moves on. Counted: what the door answers a reader at the wake-ups after — never the
-/// page's old copy — and, once the reader asks again (as `card_step` does when `door::held` says none), the network's
-/// new state. NEGATIVE CONTROL (`door::NO_FRESH_RULE`, b429206's door): the old copy answered at every wake-up.
+/// subscriptions, 83 copies kept unfollowed at A's page's close). A delegate at `SUBS_MAX` reads a decision input (here
+/// the account's own CARD — `history_round::card_step` writes owed names on it from the door's copy), not followed; the
+/// network's card moves on. Counted: what the door answers a reader at the wake-ups after — never the old copy — and,
+/// once the reader asks again (as `card_step` does when `door::held` says none), the network's new state. NEGATIVE CONTROL (`door::NO_FRESH_RULE`, b429206's door): the old copy answered at every wake-up.
 #[test]
 fn a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap() {
     fn tagged(i: u32, t: u8) -> [u8; 32] {
@@ -1985,12 +1601,10 @@ fn a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap() {
         crate::door::NO_READ_PACE.with(|f| f.set(false));
         crate::door::metered(&mut h, Vec::new());
         let card = tagged(7, 0xCA);
-        crate::door::page_here(&mut h);
+        crate::duty::set_balance_for_tests(&mut h, crate::duty::BURST_US);
         let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id: card, subscribe: true }]);
-        assert!(out.is_empty(), "a page open: nothing sent");
-        for (id, st) in crate::door::page_said(&mut h, vec![(card, Some(b"card-old".to_vec()))]) {
-            crate::door::got(&mut h, &id, st.as_deref());
-        }
+        assert_eq!(out, vec![Io::Get { id: card, subscribe: false }], "at the cap: read, not followed");
+        crate::door::got(&mut h, &card, Some(b"card-old"));
         crate::door::take_answered(&mut h);
         crate::door::metered(&mut h, Vec::new());
         let bump = |h: &mut Secrets| {
@@ -2036,66 +1650,6 @@ fn a_decision_never_reads_a_stale_unfollowed_copy_at_the_cap() {
     assert!(control.0 >= 4 && !control.1, "control: the page's old copy answered every wake-up ({control:?})");
     assert_eq!(stale, 0, "the old copy is never a decision's");
     assert!(fresh, "read again, the network's state is the decision's");
-}
-
-/// A DECISION INPUT HANDED OVER AT A PAGE's CLOSE IS READ AS A DECISION ONCE ITS FIRST RUN IS PAST. Live k68-erase on
-/// c265340 (12-21, fx, r5): A's page closed; its held copies' subscriptions went LOW at the first wake-up with no page
-/// (`subscribe_later`), A's own inbox among them — held under the reserve — and kept LOW in WANTED, so the account
-/// round's read of the inbox was held w31–w34 (balance 4813, 4270, 4239, 4632 ms) while C's history ask sat in it: C never
-/// placed. Here: a delegate below the cap, a page that held 30 copies (the inbox one), then gone; the balance held where
-/// fx's stood (4.6 s: under the reserve, over the floor); each wake-up the account round asks the inbox. Counted: the
-/// wake-up its read goes out — 1 (the one after the hand-over's). NEGATIVE CONTROL (c265340's door): the inbox marked
-/// LOW again at each later wake-up, as the kept word did — never read in the window.
-#[test]
-fn a_handed_over_decision_input_is_read_as_a_decision_after_its_first_run() {
-    fn run(low_kept: bool) -> Option<u64> {
-        let mut h = Secrets::default();
-        identity::upkeep_set_clock(&mut h, 1_800_000_000);
-        crate::door::page_here(&mut h);
-        let copies: Vec<[u8; 32]> = (0..30u8).map(|i| [i; 32]).collect();
-        let inbox = copies[7];
-        let (out, _) = crate::door::issue(&mut h, copies.iter().map(|&id| Io::Get { id, subscribe: true }).collect());
-        assert!(out.is_empty(), "a page open: nothing sent");
-        for (id, st) in crate::door::page_said(&mut h, copies.iter().map(|&id| (id, Some(b"state".to_vec()))).collect()) {
-            crate::door::got(&mut h, &id, st.as_deref());
-        }
-        crate::door::take_answered(&mut h);
-        crate::door::metered(&mut h, Vec::new());
-        let bump = |h: &mut Secrets| {
-            let w = identity::upkeep_wakeups(h) + 1;
-            h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
-        };
-        for _ in 0..crate::door::PAGE_AWAY {
-            bump(&mut h);
-        }
-        let mut read = None;
-        for k in 0..6u64 {
-            crate::duty::set_balance_for_tests(&mut h, 4_600_000);
-            let mut ask = crate::door::woke(&mut h).io;
-            if k >= 1 && low_kept {
-                crate::door::low([inbox]);
-            }
-            ask.push(Io::Get { id: inbox, subscribe: true });
-            let (out, _) = crate::door::issue(&mut h, ask);
-            crate::door::metered(&mut h, Vec::new());
-            for x in &out {
-                let Io::Get { id, subscribe } = x else { continue };
-                if *id == inbox && read.is_none() {
-                    read = Some(k);
-                }
-                crate::door::got(&mut h, id, Some(b"state"));
-                crate::door::subscribed(&mut h, id, *subscribe);
-            }
-            crate::door::take_answered(&mut h);
-            bump(&mut h);
-        }
-        read
-    }
-    let read = run(false);
-    let control = run(true);
-    eprintln!("HANDED-OVER INBOX: read at wake-up {read:?} after the close; NEGATIVE CONTROL (LOW kept): {control:?}");
-    assert!(control.is_none(), "control: kept LOW, the inbox is never read under the reserve ({control:?})");
-    assert_eq!(read, Some(1), "the inbox read goes out at the wake-up after the hand-over's");
 }
 
 /// NO RUN SENDS MORE THAN freenet's FOUR NETWORK OPERATIONS (v466 check, 12-08: fy's delegate 6EqC, at its first wake-up

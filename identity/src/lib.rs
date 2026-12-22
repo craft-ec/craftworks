@@ -376,13 +376,9 @@ pub enum Request {
     DeviceCredKeep { cred: Vec<u8> },
     /// This device's credential kept here (`DeviceCredKeep`), if any. Home only. Answered `DeviceCred`. (Appended LAST.)
     DeviceCred,
-    /// THE PAGE READS FIRST (FOUNDATION §2 "THE PAGE READS FIRST", 11-26, 11-27): while a page is open on this node the
-    /// delegate sends NO network read — a delegate's GET parks it as long as the operation lasts, found or not, every
-    /// page request queued behind. `said`: what this page read for it — each id with ITS STATE as the node answered it
-    /// (`Some`: the bytes, held by the delegate's door as if it had got them) or `None` (the node answered NOT THERE);
-    /// kept for the delegate (`upkeep_take_page_said`), which goes on with each. One state at most a contract's
-    /// (≤ 257 KiB: a tail, a sealed block, a piece). Answered `FirstReads` with the ids it still waits on the page for.
-    /// Home only. (Appended LAST.)
+    /// RETIRED (FOUNDATION §3 ONE READ PATH): a page's word on what it read is not taken — the node reads for itself
+    /// (`door::issue`). Kept on the wire for pages of earlier builds; answered `FirstReads` with nothing wanted. Home
+    /// only. (Appended LAST.)
     FirstReads { said: Vec<([u8; 32], Option<Vec<u8>>)> },
     /// THE NODE DECIDES, IN THIS REQUEST (G2c, FOUNDATION "ONE PICTURE, ONE DECIDER"): the round of `space` (`None`:
     /// the account's tree) run at once by the delegate after it answers (`upkeep_take_decide`) — its picture, its
@@ -576,16 +572,13 @@ pub enum Answer {
     InUse { priors: Vec<String> },
     /// This device's own credential kept here (`DeviceCredKeep`, `DeviceCred`). (Appended LAST.)
     DeviceCred { cred: Option<Vec<u8>> },
-    /// The FIRST READS the delegate waits on the page for (`FirstReads`): contract ids, each for the page to read once
-    /// and say. (Appended LAST.)
+    /// RETIRED with `Request::FirstReads` (ONE READ PATH): always empty. (Appended LAST.)
     FirstReads { wanted: Vec<[u8; 32]> },
     /// What the node decided for a space (`Decide`; the account's: `space` none), as of its last round: `seq`, that
     /// decision's place in its order (0: none yet); `placed`, whether its last WHOLE picture placed this device; `writing`,
     /// the generation the identity writes with (none: nothing written now); `why`, the last step said (`<step>: <why>`);
-    /// `wanted`, the first reads the delegate's door waits on the page for (answered at once, then `Decide` again — the
-    /// loop ends when it is empty). (Appended LAST.)
-    /// `follow`: the contracts its door holds from THIS PAGE's word that can change and it does not follow (G2c 3a.3)
-    /// — the page follows each, and on its change says it again (`FirstReads`): the copy is current only so.
+    /// `wanted`, `follow`: RETIRED (ONE READ PATH — the node reads for itself; no copy is held from a page's word):
+    /// always empty, kept on the wire. (Appended LAST.)
     /// `accounts`: the ACCOUNTS (DIDs) the tree places, as the node's last whole picture named each placed member's
     /// account (G2c 3e — the page shows whose keys are current from this, never from a card it reads itself).
     /// `carry`: the node holds writes for its pages to carry (`UPKEEP_CARRY`, not all said carried) — the page carries
@@ -719,16 +712,6 @@ pub fn decided_for<H: Host>(h: &H, m: &[u8; KEY_LEN], space: Option<[u8; 32]>) -
         a => a,
     }
 }
-/// THE PAGE's TREE HELD A GENERATION THIS NODE DID NOT (`Request::EpochHold`): taken once by the delegate after it
-/// answers — every copy its door holds from the page's word read again (`door::page_ahead`, G2c 3b).
-pub const UPKEEP_PAGE_AHEAD: &[u8] = b"identity_upkeep/page-ahead";
-pub fn upkeep_take_page_ahead<H: Host>(h: &mut H) -> bool {
-    let ahead = h.get_secret(UPKEEP_PAGE_AHEAD).is_some_and(|b| b == [1]);
-    if ahead {
-        h.set_secret(UPKEEP_PAGE_AHEAD, &[]);
-    }
-    ahead
-}
 /// A SPACE's EPOCH A PAGE's READ FOUND NO KEY FOR (G2c 3c — `Request::TableKeyAt` of that epoch answered `NoEpoch`): kept
 /// per member, `(space, the highest such epoch)`, until the node's history step asks the space's members for it
 /// (`history_round::gaps`, taken there) — the page asks nothing itself (conversation.js's history-gap listener and its
@@ -754,7 +737,8 @@ fn note_key_missing<H: Host>(h: &mut H, m: &[u8; KEY_LEN], space: [u8; 32], epoc
 }
 
 /// THE TAILS THIS IDENTITY SIGNED A STEP OF FOR A PAGE (`Request::Sign`: their params), since the delegate last took
-/// them — its door's copies of them, held from the page's word, are behind (`door::page_signed`, G2c 3b).
+/// them — a SIGNAL only (ONE READ PATH): the delegate begins those tails' rounds again (`node::page_asked`), reading
+/// them itself; no copy is taken from the page.
 pub const UPKEEP_PAGE_SIGNED: &[u8] = b"identity_upkeep/page-signed";
 fn note_page_signed<H: Host>(h: &mut H, params: &[u8]) {
     let mut all: Vec<Vec<u8>> = h.get_secret(UPKEEP_PAGE_SIGNED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
@@ -834,8 +818,9 @@ pub fn upkeep_decided_answer<H: Host>(h: &H, m: &[u8; KEY_LEN], scope: Option<[u
         placed: upkeep_placed(h, m, scope).unwrap_or(false),
         writing: latest_in(h, m, &scope),
         why: last.map(|d| format!("{}: {}", d.step, d.why)).unwrap_or_default(),
-        wanted: upkeep_first_reads(h),
-        follow: h.get_secret(UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default(),
+        // (No read waits on the page, no copy is followed for the node: ONE READ PATH — kept on the wire, always empty.)
+        wanted: Vec::new(),
+        follow: Vec::new(),
         members: upkeep_tree_members(h, m, scope),
         // (The generations of its tree this identity holds — numbers only: what a page shows.)
         generations: kept_epochs(h, m, &scope).into_iter().filter(|e| *e >= FIRST_GENERATION).collect(),
@@ -848,9 +833,6 @@ pub fn upkeep_carry_pending<H: Host>(h: &H) -> bool {
     let carried: Vec<[u8; 32]> = h.get_secret(UPKEEP_CARRIED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     upkeep_carry(h).iter().any(|c| !carried.contains(&c.id))
 }
-/// THE COPIES ITS DOOR HOLDS FROM A PAGE's WORD that can change, unsubscribed (written by the door — `[id]`): the page
-/// follows them for it (`Decided.follow`).
-pub const UPKEEP_PAGE_HELD: &[u8] = b"door/later";
 /// THE NODE's WRITES ITS PAGE CARRIES (interim, `Request::Carried` — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE CARRIED BY
 /// ITS PAGE"): freenet 0.2.146 hosts a contract a CLIENT puts (its PUT comes back through the node's own loopback and
 /// forms a host, `operations/put/op_ctx_task.rs:2811`/`:2873`) but not one a DELEGATE puts (`contract.rs:1758-1786`:
@@ -890,22 +872,6 @@ pub fn upkeep_take_carried<H: Host>(h: &mut H) -> Vec<[u8; 32]> {
         h.set_secret(UPKEEP_CARRIED, &[]);
     }
     done
-}
-/// THE PAGE READS FIRST (`Request::FirstReads`): the first reads the delegate's door waits on the page for (written by
-/// the door: `[id]`), and what the page said of them (`[(id, state)]`, taken once by the delegate after it answers).
-pub const UPKEEP_FIRST_READS: &[u8] = b"identity_upkeep/first-reads";
-pub const UPKEEP_PAGE_SAID: &[u8] = b"identity_upkeep/page-said";
-/// The first reads waited on the page for.
-pub fn upkeep_first_reads<H: Host>(h: &H) -> Vec<[u8; 32]> {
-    h.get_secret(UPKEEP_FIRST_READS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
-}
-/// What the page said of them since the delegate last took it (each with its state, or none: not there) — and taken.
-pub fn upkeep_take_page_said<H: Host>(h: &mut H) -> Vec<([u8; 32], Option<Vec<u8>>)> {
-    let said: Vec<([u8; 32], Option<Vec<u8>>)> = h.get_secret(UPKEEP_PAGE_SAID).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    if !said.is_empty() {
-        h.set_secret(UPKEEP_PAGE_SAID, &[]);
-    }
-    said
 }
 pub const UPKEEP_INBOX_LEN: &[u8] = b"identity_upkeep/inbox_len";
 fn u64_of(v: Option<Vec<u8>>) -> Option<u64> {
@@ -2394,21 +2360,10 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            // (Only what the door waits on is kept, and what it holds from this page's word that the page follows for
-            // it — said again on its change, G2c 3a.3: a word on anything else is not this delegate's to take.)
-            let wanted = upkeep_first_reads(h);
-            let held: Vec<[u8; 32]> = h.get_secret(UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-            let mut kept: Vec<([u8; 32], Option<Vec<u8>>)> = h.get_secret(UPKEEP_PAGE_SAID).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-            let n = kept.len();
-            for (id, state) in said {
-                if (wanted.contains(&id) || held.contains(&id) && state.is_some()) && !kept.iter().any(|(k, _)| *k == id) {
-                    kept.push((id, state));
-                }
-            }
-            if kept.len() != n && !h.set_secret(UPKEEP_PAGE_SAID, &bincode::serialize(&kept).expect("ids and states encode")) {
-                return Refused(Why::NotSaved);
-            }
-            FirstReads { wanted: wanted.into_iter().filter(|id| !kept.iter().any(|(k, _)| k == id)).collect() }
+            // (ONE READ PATH: the node reads for itself — what a page says it read is not taken. Kept on the wire for
+            // pages of earlier builds, answered: nothing wanted.)
+            let _ = said;
+            FirstReads { wanted: Vec::new() }
         }
         Request::Decide { space, stir, why } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };

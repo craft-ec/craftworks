@@ -170,12 +170,7 @@ fn unprompted<H: Host>(c: &mut H, kind: &str, out: Vec<Io>) -> Vec<Io> {
 /// among them, `door::metered`)`.
 pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(usize, Vec<Io>, Vec<Io>)> {
     crate::duty::answer_for(c, &id);
-    got_in(c, id, state, true)
-}
-/// `got`, in an unprompted run (`charged`: freenet charges it — its output paced and accounted, `unprompted`) or in a
-/// page's (`page_said`: its output is the page's request's).
-fn got_in<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>, charged: bool) -> Option<(usize, Vec<Io>, Vec<Io>)> {
-    let end = |c: &mut H, out: Vec<Io>| if charged { unprompted(c, "got", out) } else { crate::door::metered(c, out) };
+    let end = |c: &mut H, out: Vec<Io>| unprompted(c, "got", out);
     // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
     // rounds driven once no ask is out — every answer taken together, from the door's copies.
     if crate::door::got(c, &id, state.as_deref()) {
@@ -231,34 +226,10 @@ fn drives_now<H: Host>(c: &H, id: &[u8; 32]) -> bool {
     (crate::upkeep::waits_on(c, id) || crate::versioned::decides(c, id)) && (crate::duty::free() || crate::duty::balance(c) >= crate::duty::FLOOR_KEEP_US)
 }
 
-/// THE PAGE SAID what it read for the door (`Request::FirstReads`, `door::page_open`): each answered through the
-/// rounds' own answer path (`got`) as the network's answer would be — its STATE held by the door, or NOT THERE
-/// (decided absent by the round that asked, as a network "none" would be). Nothing is read from the network for it.
-/// What goes out.
-pub fn page_said<H: Host>(c: &mut H) -> Vec<Io> {
-    let said = identity::upkeep_take_page_said(c);
-    if said.is_empty() {
-        return Vec::new();
-    }
-    // (A copy held from its word SAID AGAIN — the page's follow of it pushed a change (`door::page_changed`): the
-    // rounds that read it begun again, as a notification would.)
-    let mut io = Vec::new();
-    for id in crate::door::page_changed(c, &said) {
-        io.extend(crate::upkeep::notified_by(c, &id));
-        io.extend(crate::account_round::notified(c, &id));
-    }
-    let mut out = pump(c, io);
-    for (id, state) in crate::door::page_said(c, said) {
-        if let Some((_, _, o)) = got_in(c, id, state, false) {
-            out.extend(o);
-        }
-    }
-    crate::door::run_out(c, out)
-}
 
 /// A PAGE's REQUEST ANSWERED (`lib.rs`, after every `ApplicationMessage` of a web app of this node the identity answered —
-/// never a tool's on the node's own socket, which has no app origin): the page marked open (`door::page_here`); what the page said
-/// for the door taken (`page_said`), then the follower's round NOW when a page asked for it (`Request::FollowNow`) —
+/// never a tool's on the node's own socket, which has no app origin): the page marked open (`door::page_here`), then the
+/// follower's round NOW when a page asked for it (`Request::FollowNow`) —
 /// both through the one door, a page open: nothing read from the network. What goes out.
 pub fn page_asked<H: Host>(c: &mut H) -> Vec<Io> {
     page_asked_deciding(c).0
@@ -271,26 +242,17 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
     crate::duty::chain_begin(c);
     // (A page asked: it is open — `door::page_open` judges by its requests, never by its mandate alone.)
     crate::door::page_here(c);
-    // (WHAT THE PAGE DID that changes the door's copies from its word — G2c 3b: a step this identity signed for it, its
-    // tree holding a generation this node did not — those copies let go, read from the page again.)
-    // AS A NOTIFICATION WOULD (`notified`): the rounds that read them begun again — a contract this identity signed a
-    // step of CHANGED, whatever the door held of it (sim own-long-run seed 885 at 1000 seeds: the page's last key change
-    // cleared the mark — its generation deeper — and with the page closed nothing began the account's round again, the
-    // copy unsubscribed: no mark at rest).
+    // (WHAT THE PAGE DID — G2c 3b: a step this identity signed for it — AS A NOTIFICATION WOULD (`notified`): the rounds
+    // that read those contracts begun again, a SIGNAL only (their reads go through the door: `door::current`) — sim
+    // own-long-run seed 885 at 1000 seeds: the page's last key change and nothing began the account's round again.)
     let mut changed: Vec<[u8; 32]> = Vec::new();
     let signed = identity::upkeep_take_page_signed(c);
     if !signed.is_empty() {
         if let Some(held) = crate::rekey_round::Held::of(c) {
             let code = contract_keys::code_hash(held.codes().tail);
             let ids: Vec<[u8; 32]> = signed.iter().map(|p| contract_keys::instance(&code, p)).collect();
-            crate::door::page_signed(c, &ids);
-            if crate::door::page_rules() {
-                changed.extend(ids);
-            }
+            changed.extend(ids);
         }
-    }
-    if identity::upkeep_take_page_ahead(c) {
-        changed.extend(crate::door::page_ahead(c));
     }
     let mut io = Vec::new();
     for id in changed {
@@ -298,7 +260,6 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
         io.extend(crate::account_round::notified(c, &id));
     }
     let mut out = pump(c, io);
-    out.extend(page_said(c));
     // (WHAT THE PAGE CARRIED for the node — `Request::Carried`, interim: what waited on it let out, `door::page_carried`.)
     let released = crate::door::page_carried(c);
     if !released.is_empty() {

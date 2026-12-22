@@ -375,13 +375,13 @@ mod entry {
                             if app.is_none() {
                                 return Ok(vec![reply(answer)]);
                             }
-                            // A PAGE ASKED (it is open: `door::page_open`); THE PAGE SAID what it read for the door
-                            // (`FirstReads`): the rounds go on with it; and THE FOLLOWER NOW (a page asked): its round
-                            // begun at once, when none is running — one entry (`node::page_asked`), the cost gate's.
+                            // A PAGE ASKED (it is open: `door::page_open`); THE FOLLOWER NOW (a page asked): its round
+                            // begun at once, when none is running — one entry (`node::page_asked`), the cost gate's;
+                            // the node reads for itself (ONE READ PATH).
                             let (io, decided) = crate::node::page_asked_deciding(&mut c);
                             traced(&mut c, "a page asked".into(), &io);
                             // A `Decide` ANSWERED AFTER ITS ROUND (G2c 3b, `node::decided_answer`): what this request
-                            // decided, and the reads its door waits on the page for NOW.
+                            // decided.
                             if let Some((member, space)) = decided {
                                 if let Some((id, identity::Answer::Decided { .. })) = identity::decode_answer(&answer) {
                                     answer = identity::encode_answer(id, &crate::node::decided_answer(&c, &member, space));

@@ -1854,7 +1854,6 @@ fn piece_reads_let_out_and_answered_none_are_priced_once_when_asked_again() {
 /// `start` µs: `(lowest balance µs, wake-ups skipped, the wake-up it re-keyed by, burned by, charged µs by kind, free runs)`.
 type Opened = (i64, Vec<u64>, Option<u64>, Option<u64>, BTreeMap<&'static str, (usize, i64)>, usize);
 fn rekey_with_a_page_open(start: i64) -> Opened {
-    use craftworks_identity::Host;
     let World { mut h, mut n, old_key, root0, .. } = world_of_shape(true, true, Shape::Removal);
     let mut b = Bucket { bal: start, t_ms: 0, min: start, skipped: Vec::new(), spent: 0 };
     identity::upkeep_set_clock(&mut h, 1_800_000_000);
@@ -1907,25 +1906,6 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
             b.to(t);
             free_runs += 1;
             todo.extend(crate::node::page_asked(&mut h));
-            // (THE PAGE READS FIRST — `upkeep.js`'s first reads: what the door waits on the page for, read from the
-            // network and said back in the page's next request, as the page does — a few rounds of it.)
-            for _ in 0..8 {
-                let wanted = identity::upkeep_first_reads(&h);
-                if wanted.is_empty() {
-                    break;
-                }
-                let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, n.net.0.get(id).cloned())).collect();
-                h.set_secret(identity::UPKEEP_PAGE_SAID, &bincode::serialize(&said).expect("ids and states encode"));
-                free_runs += 1;
-                let out = crate::node::page_asked(&mut h);
-                todo.extend(out);
-                while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
-                    t += 30;
-                    b.to(t);
-                    let out = answer(&mut h, &mut b, &mut n, &io, &mut by, &mut free_runs);
-                    todo.extend(out);
-                }
-            }
         }
         while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
             t += 30;

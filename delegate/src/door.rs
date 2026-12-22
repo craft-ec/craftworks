@@ -8,10 +8,8 @@
 //! - A contract found NOT THERE is not remembered here, and NOT ASKED AGAIN by the door: what lists it is written only
 //!   once it is made (§2 R5), so its round DECIDES IT ABSENT at once and asks again only when its listing moved
 //!   (`upkeep::absent_of`) — one GET per listing state.
-//! - WITH A PAGE OF THIS NODE OPEN NOTHING IS READ FROM THE NETWORK HERE: every read the door would send is the PAGE's,
-//!   which hands the STATE back (`page_open`, §2 "THE PAGE READS FIRST") — a delegate's GET parks it as long as the
-//!   operation lasts, found or not, the page's requests queued behind. A subscription it needs then is taken at the
-//!   next wake-up with no page open (`woke`).
+//! - ONE READ PATH: a page's reads never stand in for the node's — open or not, what the node reads it reads itself
+//!   (`current`: a kept copy only while immutable or subscribed).
 //! - A read already asked is not asked twice: its answer reaches every round (R2).
 //! - THE BUDGET: freenet 0.2.146 allows a delegate's unprompted runs 300 network operations a minute, and answers a
 //!   GET it refuses as NOT THERE (`state: None`) — so the door never spends past `BUDGET` a wake-up (a GET and its
@@ -43,10 +41,6 @@ enum S {
     Held,
     /// Content-addressed, not there: the last answer so at wake-up `at` (how many in a row: `Entry::misses`).
     Gone { at: u64 },
-    /// A READ waiting on the page's word since wake-up `at` (THE PAGE READS FIRST: a page is open).
-    Page { at: u64 },
-    /// A read that waited on the page let go to the network: no page is open any more (nobody's requests wait behind it).
-    Go,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
@@ -77,24 +71,6 @@ const ASKED: &[u8] = b"door/asked";
 const HELD_BLOCKS: &[u8] = b"door/blocks";
 const SPENT: &[u8] = b"door/spent";
 const GONE: &[u8] = b"door/gone";
-/// Contracts that can change, HELD from the page's word with no subscription: subscribed at the next wake-up with no
-/// page open (`woke`).
-const LATER: &[u8] = identity::UPKEEP_PAGE_HELD;
-// A COPY HELD FROM THE PAGE's WORD (no subscription: nothing notifies it) IS CURRENT UNTIL WHAT CHANGES IT IS KNOWN
-// (G2c 3b — no count, no clock): THIS IDENTITY SIGNED A STEP OF IT (a page's `Sign` — `identity::upkeep_take_page_signed`,
-// let go in the page's request: `page_signed`; the node's own write lets its copy go as it passes, `issue`); THE PAGE's
-// TREE HELD A GENERATION THIS NODE DID NOT (`identity::upkeep_take_page_ahead`: the page read what the node's copies may
-// lack — every page copy let go, `page_ahead`); A ROUND FOUND IT BEHIND (`picture`: behind a state this node read, or
-// below a step its identity signed — read again at once, `picture::reread`); A SHORT SPACE PICTURE of it
-// (`let_go_page_copies`); or THE PAGE GONE (subscribed at the next wake-up, `LATER`). Before (3a): trusted for 16 of the
-// page's `Decide`s (`SAID_FOR`, a tuned number) — live k95-long-tree on 16c3391, 11-29: the page's 31 key changes asked
-// no `Decide`, so the account's channel copy stayed at seq 7 below seq 77 this identity signed; read again, its flushed
-// tree (a block a `Decide`) ran past the 16 and the channel was let go again mid-read, every write refused.
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (G2c 3b): nothing the page did lets a copy go (neither its signed steps nor its tree ahead).
-    pub(crate) static NO_AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
 #[cfg(test)]
 thread_local! {
     /// THE NEGATIVE CONTROL (k95-long-tree on 81eec94): an entry's first ask decides for good whether it is followed —
@@ -103,9 +79,6 @@ thread_local! {
 }
 #[cfg(test)]
 thread_local! {
-    /// THE NEGATIVE CONTROL (G2c 3a.3): a page's word on a copy held from it taken for nothing (`page_changed`) — the
-    /// copy current until this identity's own steps said otherwise, as on 6b53227.
-    pub(crate) static NO_PAGE_FOLLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (09084ec's door): a read's entry alone says it waits — listed or not.
     pub(crate) static UNLISTED_WAITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -120,32 +93,6 @@ fn held_for_good() -> bool {
     return HELD_FOR_GOOD.with(|f| f.get());
     #[cfg(not(test))]
     false
-}
-fn no_ahead() -> bool {
-    #[cfg(test)]
-    return NO_AHEAD.with(|f| f.get());
-    #[cfg(not(test))]
-    false
-}
-/// Whether what the page did lets copies go and begins the rounds that read them (off only in the negative control).
-pub fn page_rules() -> bool {
-    !no_ahead()
-}
-/// THE PAGE SIGNED steps of these contracts (`ids`): their copies from its word let go — read from the page again. What
-/// it let go: the caller begins the rounds that read them, as a notification of a change would (`node::page_asked`).
-pub fn page_signed<H: Host>(h: &mut H, ids: &[[u8; 32]]) -> Vec<[u8; 32]> {
-    if no_ahead() {
-        return Vec::new();
-    }
-    let held: Vec<[u8; 32]> = ids.iter().copied().filter(|id| entry(h, id).is_some_and(|e| e.s == S::Held && e.changes() && !e.subscribed)).collect();
-    let_go_page_copies(h, &held);
-    held
-}
-/// THE PAGE's TREE HELD A GENERATION THIS NODE DID NOT: every copy from its word let go — read from the page again. What
-/// it let go (as `page_signed`).
-pub fn page_ahead<H: Host>(h: &mut H) -> Vec<[u8; 32]> {
-    let l: Vec<[u8; 32]> = list(h, LATER);
-    page_signed(h, &l)
 }
 
 impl Entry {
@@ -180,9 +127,8 @@ fn entry<H: Host>(h: &H, id: &[u8; 32]) -> Option<Entry> {
 /// wake-ups, nothing naming which, nor whether it was out, parked on the page, or answered to no one).
 pub fn entry_said<H: Host>(h: &H, id: &[u8; 32]) -> String {
     let e = entry(h, id).map(|e| format!("{:?}{}", e.s, if e.subscribed { "+sub" } else { "" })).unwrap_or_else(|| "-".into());
-    let first = if identity::upkeep_first_reads(h).contains(id) { " first" } else { "" };
     let out = if list::<H, [u8; 32]>(h, ASKED).contains(id) { " asked" } else { "" };
-    format!("{e}{first}{out}")
+    format!("{e}{out}")
 }
 fn put_entry<H: Host>(h: &mut H, id: &[u8; 32], e: Option<Entry>) {
     h.set_secret(&key(E, id), &e.map(|e| bincode::serialize(&e).expect("an entry encodes")).unwrap_or_default());
@@ -223,28 +169,11 @@ pub fn follows<H: Host>(h: &H, member: &[u8; 32]) -> bool {
     recent.iter().take(FOLLOWED_MAX).any(|(_, m)| m == member)
 }
 
-/// THE PAGE READS FIRST (FOUNDATION §2 "THE PAGE READS FIRST", 11-26, 11-27). freenet 0.2.146 parks this delegate on
-/// its own GETs and SUBSCRIBEs of what its node's store lacks (`contract.rs`: a local miss parks, at most
-/// `MAX_NETWORK_CONTRACT_OPS_PER_PARK`, 4, out; the park ends with them or at `PARK_WORK_BUDGET`, 75 s) — every request
-/// of a page queued behind it (8 at most, the rest refused). A park lasts as long as its operation, FOUND OR NOT (11-27,
-/// the owner's node on v460: 4 parks to the 75 s budget back to back, 1–2 operations out each, 3 page requests refused,
-/// the page quiet until a reload — its first reads said THERE and then asked of the network). A page's reads never park
-/// it. So WHILE A PAGE IS OPEN (a page of this node asked within `PAGE_AWAY` wake-ups — below) NO READ IS SENT: what the door cannot answer from its copies waits on the page (`UPKEEP_FIRST_READS`), which
-/// reads it through its own node and hands its STATE back (`FirstReads`): THERE — held here as if got (`got`); NOT
-/// THERE — answered as the network's "none" (its round decides it absent under its listing). A contract that can change
-/// held so is answered from that copy while a page is open and SUBSCRIBED at the next wake-up with none (`woke`,
-/// `LATER`) — the subscriptions already held are unchanged. No page open: asked as before (nobody's requests wait behind
-/// it). A round's every read passes here, so one rule covers them all — a new build's first wake-ups, a listing that
-/// moves, a block a head names, a held-back write's bag, a round a page's request begins.
-///
 /// A PAGE IS OPEN WHILE IT ASKS (11-28, the owner's node on v461): judged by the page's REQUESTS — any request a web app
 /// of this node sent (`page_here`, at the one entry every answered request passes, `node::page_asked`) within
-/// `PAGE_AWAY` wake-ups — never by the mandate alone. The mandate is one step of `upkeep.js`'s tick, which never overlaps
-/// itself and on a first login runs for minutes (a 60 s not-found per read before it): the page asked its delegate
-/// 79–141 times a minute while its mandate's tick aged past `PAGE_AWAY`, the door judged it away, and one run sent 4
-/// GETs that parked and 2 SUBSCRIBEs refused (05:24:41.76) — 2 parks to `PARK_WORK_BUDGET` back to back, 14 of the
-/// page's requests refused. Kept as the wake-up count of the last request (`PAGE`), written only when that count moved:
-/// at most one write a wake-up.
+/// `PAGE_AWAY` wake-ups. A SIGNAL only (a page's request is a free run, `node::carry`): the page's reads never stand in
+/// for the node's — what the node decides on it reads itself (`current`). Kept as the wake-up count of the last request
+/// (`PAGE`), written only when that count moved.
 pub const PAGE_AWAY: u64 = 2;
 const PAGE: &[u8] = b"door/page";
 pub fn page_open<H: Host>(h: &H) -> bool {
@@ -257,143 +186,6 @@ pub fn page_here<H: Host>(h: &mut H) {
     if h.get_secret(PAGE).as_deref() != Some(&w[..]) {
         h.set_secret(PAGE, &w);
     }
-}
-fn wait_on_page<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
-    let mut w = identity::upkeep_first_reads(h);
-    let n = w.len();
-    for id in ids {
-        if !w.contains(id) {
-            w.push(*id);
-        }
-    }
-    if w.len() != n {
-        put_list(h, identity::UPKEEP_FIRST_READS, &w);
-    }
-}
-/// WHAT THE PAGE SAID of the reads waiting on it (`identity::upkeep_take_page_said`): each marked ASKED and handed back
-/// with its state (or none: not there) for the caller to answer through the rounds' own answer path (`node::got`), as
-/// the network's answer would be — nothing sent. One that can change, held so with no subscription, is subscribed at
-/// the next wake-up with no page open (`LATER`). A word on a read not waiting (answered meanwhile) moves nothing.
-pub fn page_said<H: Host>(h: &mut H, said: Vec<([u8; 32], Option<Vec<u8>>)>) -> Vec<([u8; 32], Option<Vec<u8>>)> {
-    let w = identity::upkeep_wakeups(h);
-    let mut answers = Vec::new();
-    let mut asked: Vec<[u8; 32]> = list(h, ASKED);
-    let mut later: Vec<[u8; 32]> = list(h, LATER);
-    let ids: Vec<[u8; 32]> = said.iter().map(|(id, _)| *id).collect();
-    for (id, state) in said {
-        let Some(e) = entry(h, &id).filter(|e| matches!(e.s, S::Page { .. })) else { continue };
-        put_entry(h, &id, Some(Entry { s: S::Asked(w), ..e }));
-        if !asked.contains(&id) {
-            asked.push(id);
-        }
-        if e.changes() && !e.subscribed && state.is_some() && !later.contains(&id) {
-            later.push(id);
-        }
-        answers.push((id, state));
-    }
-    put_list(h, ASKED, &asked);
-    put_list(h, LATER, &later);
-    let mut fr = identity::upkeep_first_reads(h);
-    let n = fr.len();
-    fr.retain(|x| !ids.contains(x));
-    if fr.len() != n {
-        put_list(h, identity::UPKEEP_FIRST_READS, &fr);
-    }
-    answers
-}
-/// THE PAGE SAID AGAIN A COPY THIS DOOR HOLDS FROM ITS WORD (G2c 3a.3 — its own follow of it pushed a change:
-/// `Decided.follow`, identity.js `followForNode`): a contract that can change, held unsubscribed — its new state taken
-/// as a notification would be (the copy replaced). The ids whose copy CHANGED: the caller begins the rounds that read
-/// them (`node::page_said`). A copy held so is current only while the page follows it — before, it was current until
-/// THIS identity's own steps or the page's tree said otherwise, and another member's change to it reached the node only
-/// at a wake-up with no page open (sim `a_node_with_no_wake_ups_decides_in_its_pages_requests` under the network's
-/// real model: A's copy of B's key operations never let go, two heads for good).
-pub fn page_changed<H: Host>(h: &mut H, said: &[([u8; 32], Option<Vec<u8>>)]) -> Vec<[u8; 32]> {
-    let mut changed = Vec::new();
-    #[cfg(test)]
-    if NO_PAGE_FOLLOW.with(|f| f.get()) {
-        return changed;
-    }
-    for (id, state) in said {
-        let Some(st) = state else { continue };
-        if entry(h, id).is_some_and(|e| e.s == S::Held && e.changes() && !e.subscribed) && h.get_secret(&key(H, id)).as_deref() != Some(st.as_slice()) && !list::<H, [u8; 32]>(h, ASKED).contains(id) {
-            h.set_secret(&key(H, id), st);
-            changed.push(*id);
-        }
-    }
-    changed
-}
-/// No page open any more: the reads that waited on it, asked of the network (each as it was asked).
-fn page_gone<H: Host>(h: &mut H) -> Vec<Io> {
-    let fr = identity::upkeep_first_reads(h);
-    if fr.is_empty() {
-        return Vec::new();
-    }
-    put_list::<H, [u8; 32]>(h, identity::UPKEEP_FIRST_READS, &[]);
-    let mut io = Vec::new();
-    for id in fr {
-        if let Some(e) = entry(h, &id).filter(|e| matches!(e.s, S::Page { .. })) {
-            put_entry(h, &id, Some(Entry { s: S::Go, ..e }));
-            io.push(Io::Get { id, subscribe: e.follows });
-        }
-    }
-    io
-}
-
-/// The contracts held from a page's word with no subscription (`LATER`): their reads with it, the list emptied — those
-/// held, followed and still not subscribed.
-fn subscribe_later<H: Host>(h: &mut H) -> Vec<Io> {
-    let l: Vec<[u8; 32]> = list(h, LATER);
-    if l.is_empty() {
-        return Vec::new();
-    }
-    put_list::<H, [u8; 32]>(h, LATER, &[]);
-    // (ONLY WHERE A SUBSCRIPTION CAN BE TAKEN — `sub_room`: past `SUBS_MAX` (or a low one past the reserve) the GET would
-    // bring no subscription, only the state this copy holds already, current to the page's last word: a read for
-    // nothing. Such a copy is kept as a contract that can change and is not followed (`mutable`) — read again when its
-    // round next asks it, as every "read, not followed" one is. Live k68-erase on bccc310, 12-20, fx (20 members held,
-    // 240 subscriptions): the first wake-up after A's page closed (w204) asked 95 of these, "49 read(s) not followed",
-    // the 49 sent to the reserve (~5.1 s of a bucket that refills ~0.4 s a minute) and 46 held — then the placing
-    // round's reads were held at the floor three wake-ups.)
-    // (THE SLOTS COUNTED AS THEY ARE PLANNED — live k68-erase on the spend-cap build, 12-21, fx at 5 of 8 subscriptions:
-    // A's page closed, "83 copy(ies) held from the page subscribed now, 3 kept unfollowed" — each checked against the 5
-    // held, none against the ones planned before it: 83 GETs for 3 free slots, "46 read(s) not followed", "43 read(s)
-    // held for the duty budget" w45–w48, the space round's key-log reads among them, C's history asks left pending past
-    // the probe's window. The inbox first, then the decision inputs, then the low ones; what finds no slot is kept — its
-    // copy the page's last word, never a decision's (`held`): read again when its round next asks.)
-    let subs: Vec<[u8; 32]> = list(h, SUBS);
-    let mut planned = subs.clone();
-    let reserve = reserved(h);
-    let inbox = identity::upkeep_inbox(h);
-    let mut l = l;
-    if !handover_static() {
-        l.sort_by_key(|id| (Some(*id) != inbox, entry(h, id).map_or(0, |e| e.worth)));
-    }
-    let (mut io, mut kept) = (Vec::new(), 0usize);
-    let mut kept_ids: Vec<String> = Vec::new();
-    for id in l {
-        let Some(e) = entry(h, &id).filter(|e| e.s == S::Held && e.follows && !e.subscribed) else { continue };
-        let slot = if handover_static() { sub_free(&subs, &id, e.worth, reserve) || inbox_slot(h, &mut subs.clone(), &id) } else { inbox_slot(h, &mut planned, &id) || sub_room(&mut planned, &id, e.worth, &mut || reserve) };
-        if handover_any() || slot {
-            io.push(Io::Get { id, subscribe: true });
-        } else {
-            if !e.mutable {
-                put_entry(h, &id, Some(Entry { mutable: true, ..e }));
-            }
-            kept += 1;
-            kept_ids.push(format!("{}{}", identity::hex(&id[..4]), if e.worth > 0 { "/low" } else { "" }));
-        }
-    }
-    if kept > 0 && is_loud() {
-        identity::upkeep_trace(h, &[format!("door: hand-over — {} copy(ies) held from the page subscribed now, {kept} kept unfollowed (no subscription to take: {} held, freenet's limit kept at {SUBS_MAX}) — read when their rounds ask", io.len(), subs.len())]);
-        // (WHICH — k68-erase in the b429206 chain: "83 kept unfollowed" named none; decision inputs bare, LOW ones `/low`.)
-        for chunk in kept_ids.chunks(24) {
-            identity::upkeep_trace(h, &[format!("door: hand-over kept unfollowed: {}", chunk.join(" "))]);
-        }
-    }
-    // (A copy held already, its subscription taken now: LOW in the run's limit — `metered`.)
-    low(io.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }));
-    io
 }
 
 /// CONTENT-ADDRESSED ids (tree blocks, file pieces) — never subscribed: said by the round that asks for them, before it
@@ -437,7 +229,7 @@ pub fn held<H: Host>(h: &H, id: &[u8; 32]) -> Option<Vec<u8>> {
     let any = NO_FRESH_RULE.with(|f| f.get());
     #[cfg(not(test))]
     let any = false;
-    (any || current(&e) || page_open(h)).then(|| h.get_secret(&key(H, id))).flatten()
+    (any || current(&e)).then(|| h.get_secret(&key(H, id))).flatten()
 }
 /// Whether the door holds a copy of `id` at all, current or not (its reader then asks it again — `held`).
 pub fn held_copy<H: Host>(h: &H, id: &[u8; 32]) -> bool {
@@ -687,8 +479,8 @@ fn gap_past(id: &[u8; 32], now: u64, run: u64) -> bool {
 }
 
 /// A RUN SENDS AT MOST `MAX_OPS_PER_RUN` NETWORK OPERATIONS (v466 check, 12-08: fy's 6EqC delegate, its first wake-up
-/// after the page closed, sent ONE output of ~50 GETs — the reads that waited on the page (`page_gone`), the copies held
-/// from its word subscribed (`subscribe_later`), the versioned copies (`versioned::asks`); freenet refused 6 GETs and a
+/// after the page closed, sent ONE output of ~50 GETs — the reads that had waited on the page and the copies held from
+/// its word, subscribed (both gone with ONE READ PATH), the versioned copies (`versioned::asks`); freenet refused 6 GETs and a
 /// SUBSCRIBE past its limit and answered them `state: None` — "not there" for what exists). freenet 0.2.146
 /// (`contract/delegate_park.rs:235` `MAX_NETWORK_CONTRACT_OPS_PER_PARK = 4`; `contract.rs` ~1939 GET, ~2408 SUBSCRIBE,
 /// ~2159 UPDATE's self-heal GET) admits 4 operations that reach the network per ITERATION of a delegate's round trip —
@@ -1000,7 +792,7 @@ fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
         let e = entry(h, &x.id);
         if e.is_some_and(|e| e.s == S::Held) {
             out.push(Io::Put { code: crate::upkeep::Code::Bag, params: x.params, state: x.state });
-        } else if e.is_some_and(|e| matches!(e.s, S::Asked(_) | S::Page { .. })) || w < x.next {
+        } else if e.is_some_and(|e| matches!(e.s, S::Asked(_))) || w < x.next {
             keep.push(x);
         } else if x.tries + 1 >= PUT_TRIES {
             identity::upkeep_trace(h, &[format!("door: write into {} let go — the bag never read here ({} reads)", x.id[..4].iter().map(|b| format!("{b:02x}")).collect::<String>(), x.tries + 1)]);
@@ -1051,12 +843,9 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     let mut subs: Vec<[u8; 32]> = list(h, SUBS);
     let mut subs_full: Vec<[u8; 32]> = Vec::new();
     let mut reserve: Option<usize> = None;
-    let page = page_open(h);
-    let mut first = Vec::new();
-    let mut later: Vec<[u8; 32]> = Vec::new();
     // (THE DUTY BUDGET — an unprompted run's reads, `read_paced`: each admitted while the balance after it, less what
     // the asks still out will be charged, stays at the floor the next wake-ups need; the rest WANTED, a later wake-up.)
-    let paced = !page && !crate::duty::free() && read_paced();
+    let paced = !crate::duty::free() && read_paced();
     let mut bal = if paced { (crate::duty::balance(h) - owed(h)).min(reads_shadow(h)) } else { 0 };
     let (mut held_duty, mut sent_us, mut rereads) = (0usize, 0i64, 0usize);
     #[cfg(feature = "spend")]
@@ -1104,40 +893,14 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
                 here.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
                 continue;
             }
-            // HELD, NOT SUBSCRIBED, A PAGE OPEN (held from the page's word, or its subscription refused): answered from
-            // its copy — CURRENT until what changes it is known (`page_signed`, `page_ahead`, a round finding it behind,
-            // a short space picture: each lets it go, and it is read from the page again) — its subscription taken at the
-            // next wake-up with no page open (`LATER`), never with one. (With a page open the door reads nothing itself,
-            // and nothing notifies an unsubscribed copy.)
-            Some(S::Held) if page => {
-                // (Held from an unsubscribed ask, asked to follow now: FOLLOWED from here — what the page does lets it go.)
-                if let Some(e) = e.filter(|e| !e.follows) {
-                    put_entry(h, &id, Some(Entry { follows: true, ..e }));
-                }
-                here.push(Reply::Got { id, state: h.get_secret(&key(H, &id)) });
-                later.push(id);
-                continue;
-            }
-            // ASKED: its answer is on its way (every round sees it). WAITING ON THE PAGE: its word is. — ONLY WHILE IT IS
-            // LISTED WHERE THAT ANSWER COMES FROM (the asks out; the page's first reads): the entry and its list are two
-            // keys, and a run freenet KILLS MID-FLUSH keeps one without the other (its 5 s backstop: `lib.rs` writes a
-            // run's keys at its end, in order — `door/e/…` before `identity_upkeep/first-reads`). Live k90 on 09084ec,
-            // 12-10: C's node's page request ran past 5 s at w77 (fx.log 16:21:59, "WASM execution timed out"); a block
-            // of the space's acts tree stayed waiting on the page, named in no list — never sent, never read by the
-            // page, every round's ask of it swallowed here — and the round stalled from w78 to the run's end, C never
-            // placed. An entry its list lost is asked again now, as a first ask is.
+            // ASKED: its answer is on its way (every round sees it) — ONLY WHILE IT IS LISTED among the asks out: the entry
+            // and its list are two keys, and a run freenet KILLS MID-FLUSH keeps one without the other (its 5 s backstop).
+            // Live k90 on 09084ec, 12-10: a block named in no list, every round's ask of it swallowed here, the round
+            // stalled. An entry its list lost is asked again now, as a first ask is.
             Some(S::Asked(_)) if asked.contains(&id) || waits_unlisted() => continue,
-            Some(S::Page { .. }) if first.contains(&id) || identity::upkeep_first_reads(h).contains(&id) || waits_unlisted() => continue,
             // NOT THERE (content-addressed), not due again yet: answered here.
             Some(S::Gone { at }) if !subscribe && w < at + again_after(e.map_or(1, |e| e.misses)) => {
                 here.push(Reply::Got { id, state: None });
-                continue;
-            }
-            // ANY READ WITH A PAGE OPEN — a first, a block a head names, a not-there due again, one let go: NOT SENT —
-            // the page reads it and hands its state back (`page_open`).
-            _ if page => {
-                put_entry(h, &id, Some(Entry { s: S::Page { at: w }, follows: subscribe || e.is_some_and(|e| e.follows), subscribed: e.is_some_and(|e| e.subscribed), misses: e.map_or(0, |e| e.misses), fixed: e.is_some_and(|e| e.fixed), mutable: e.is_some_and(|e| e.mutable), worth }));
-                first.push(id);
                 continue;
             }
             _ => {}
@@ -1174,7 +937,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
         if used + cost > BUDGET || over_duty {
             // (…LOW NOT kept with it: `low` is this run's word — asked again, the read is paced by what it is worth
             // (`worth`, `round_decides`). Live k68-erase on c265340, 12-21, fx: A's page closed and its held copies'
-            // subscriptions went LOW (`subscribe_later`) — A's own inbox among them; kept low in WANTED, the inbox read
+            // subscriptions went LOW (a page hand-over, since removed) — A's own inbox among them; kept low in WANTED, the inbox read
             // was held under the reserve w31–w34 (balance 4813, 4270, 4239, 4632 ms) while C's history ask sat in it,
             // and C was never placed in the window. A decision input's read is a decision read once its first run is
             // past.)
@@ -1251,19 +1014,6 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
     }
     put_list(h, WANTED, &wanted);
     put_list(h, ASKED, &asked);
-    wait_on_page(h, &first);
-    if !later.is_empty() {
-        let mut l: Vec<[u8; 32]> = list(h, LATER);
-        let n = l.len();
-        for id in later {
-            if !l.contains(&id) {
-                l.push(id);
-            }
-        }
-        if l.len() != n {
-            put_list(h, LATER, &l);
-        }
-    }
     (out, here)
 }
 
@@ -1333,10 +1083,9 @@ pub fn reads_shadow<H: Host>(h: &H) -> i64 {
     let (bal, at): (i64, u64) = h.get_secret(READS_SHADOW).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or((crate::duty::BURST_US, now));
     (bal + now.saturating_sub(at) as i64 * (crate::duty::REFILL_US_PER_S - crate::duty::UNASKED_US_PER_S) / 1000).min(crate::duty::BURST_US)
 }
-/// Reads kept for a later wake-up: WANTED (past a wake-up's operations, or held for the duty budget) and the copies
-/// whose subscription waits (`LATER`).
+/// Reads kept for a later wake-up: WANTED (past a wake-up's operations, or held for the duty budget).
 pub fn wanted_count<H: Host>(h: &H) -> usize {
-    list::<H, ([u8; 32], bool)>(h, WANTED).len() + list::<H, [u8; 32]>(h, LATER).len()
+    list::<H, ([u8; 32], bool)>(h, WANTED).len()
 }
 fn reads_shadow_charge<H: Host>(h: &mut H, us: i64) {
     let bal = (reads_shadow(h) - us).max(crate::duty::FLOOR_US);
@@ -1355,35 +1104,14 @@ thread_local! {
     /// THE NEGATIVE CONTROL (db56b09's door): reads bounded by `BUDGET` alone.
     pub(crate) static NO_READ_PACE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-#[cfg(test)]
-thread_local! {
-    /// THE NEGATIVE CONTROL (bccc310's door): a page's copies subscribed at its close whether a subscription can be
-    /// taken or not.
-    pub(crate) static HANDOVER_ANY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
 fn reread_decision() -> bool {
     #[cfg(test)]
     return REREAD_DECISION.with(|f| f.get());
     #[cfg(not(test))]
     false
 }
-fn handover_static() -> bool {
-    #[cfg(test)]
-    return HANDOVER_STATIC.with(|f| f.get());
-    #[cfg(not(test))]
-    false
-}
-fn handover_any() -> bool {
-    #[cfg(test)]
-    return HANDOVER_ANY.with(|f| f.get());
-    #[cfg(not(test))]
-    false
-}
 #[cfg(test)]
 thread_local! {
-    /// THE NEGATIVE CONTROL (b23b6ee's hand-over): each copy's slot checked against the subscriptions held, none against
-    /// the ones planned before it.
-    pub static HANDOVER_STATIC: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (b23b6ee's pacing): a re-read of a copy held unfollowed paced to the floor, as a decision
     /// read is.
     pub static REREAD_DECISION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1491,27 +1219,6 @@ pub fn take_answered<H: Host>(h: &mut H) -> Vec<Reply> {
 
 /// A contract WRITTEN here (a PUT answered — its id known only then; an UPDATE is let go as it is sent): the door's
 /// copy is the old one — read again on the next ask.
-/// A SHORT PICTURE's INPUTS held from the PAGE's word with no subscription (G2c 3a): let go — the next round reads
-/// them from the page again (with a page open) or the network. Nothing else tells the door they changed: with a page
-/// open it reads nothing itself, and nothing notifies a copy it holds unsubscribed (live k88-join-kick on fx/fy, 11-29:
-/// A's page wrote its kick into its acts and A's node decided "the list read SHORT" from the acts copy the page had
-/// said before, every round, for minutes — every write refused; before 3a the page's own mark hid it). A subscribed
-/// copy stays: its changes are notified.
-pub fn let_go_page_copies<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
-    for id in ids {
-        // (AN ANSWER NOT TAKEN YET — held, on the asks list: the rounds take it first; let go then, its answer was
-        // NOT THERE — `take_answered` — and its round decided it absent: sim device-joins seed 569 at 1000 seeds, the
-        // devices list let go by the page's tree ahead between its answer and its taking, no devices for good.)
-        if list::<H, [u8; 32]>(h, ASKED).contains(id) {
-            continue;
-        }
-        if let Some(e) = entry(h, id).filter(|e| e.s == S::Held && e.changes() && !e.subscribed) {
-            // (Let go, not forgotten: what it is — said to change, followed — kept with it.)
-            put_entry(h, id, Some(Entry { s: S::New, ..e }));
-            h.set_secret(&key(H, id), &[]);
-        }
-    }
-}
 pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
     if list::<H, [u8; 32]>(h, ASKED).contains(id) {
         return;
@@ -1714,14 +1421,11 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     put_list(h, ASKED, &asked);
     let wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
     put_list::<H, ([u8; 32], bool)>(h, WANTED, &[]);
-    // (No page open any more: what waited on its word asked of the network — nobody's requests wait behind it — and
-    // what its word made held, SUBSCRIBED now: read again with its subscription, as a first read is.)
-    let (gone, later) = if page_open(h) { (Vec::new(), Vec::new()) } else { (page_gone(h), subscribe_later(h)) };
     // ONE ISSUE A CALL: these are handed back as the ROUNDS' asks, NOT issued here — the wake-up's pump (`node::wakeup`)
     // issues them with every other ask, within the budget. Issued here they were marked asked, and the pump's issue then
     // took them for "asked: its answer is on its way" — never sent (11-26, v460: fz's account round and fx's inbox read
     // lost `LOST` wake-ups each, k87-three and k68-erase).
-    let io = wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(gone).chain(later).collect();
+    let io = wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).collect();
     let due = list::<H, [u8; 32]>(h, GONE)
         .into_iter()
         .filter(|id| matches!(entry(h, id), Some(Entry { s: S::Gone { at }, misses, .. }) if w == at + again_after(misses)))
@@ -2041,12 +1745,10 @@ mod tests {
         assert!(!follows(&h, &m(19)), "dormant past ACTIVE");
     }
 
-    /// A READ WAITS ONLY WHILE IT IS LISTED WHERE ITS ANSWER COMES FROM (live k90 on 09084ec, 12-10: a run killed by
-    /// freenet's 5 s backstop mid-flush kept a block's entry — waiting on the page — and not the first-reads list naming
-    /// it; every later ask of it was swallowed and the space's round stalled for good). The killed flush is played by
-    /// dropping the list key alone. Waiting on the page: the next ask lists it again. Asked of the network: sent again.
-    /// CONTROL: a listed wait is still never asked twice. NEGATIVE CONTROL (`UNLISTED_WAITS`, 09084ec's door): both
-    /// swallowed, nothing listed, nothing sent.
+    /// A READ WAITS ONLY WHILE IT IS LISTED AMONG THE ASKS OUT (live k90 on 09084ec, 12-10: a run killed by freenet's 5 s
+    /// backstop mid-flush kept a block's entry and not the list naming it; every later ask of it was swallowed and the
+    /// space's round stalled for good). The killed flush is played by dropping it from the list alone: sent again.
+    /// CONTROL: a listed ask is never sent twice. NEGATIVE CONTROL (`UNLISTED_WAITS`, 09084ec's door): swallowed.
     #[test]
     fn a_wait_its_list_lost_is_asked_again() {
         let run = |unlisted: bool| {
@@ -2054,169 +1756,72 @@ mod tests {
             let mut h = Map::default();
             wake(&mut h, 5);
             identity::upkeep_set_mandate(&mut h, &[0x11; 32], "did", &[]);
-            page_here(&mut h);
-            content_addressed(&mut h, &[[3; 32]]);
-            assert_eq!(issue(&mut h, vec![get(3, false)]), (vec![], vec![]));
-            assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
-            assert_eq!(issue(&mut h, vec![get(3, false)]), (vec![], vec![]), "CONTROL: listed, waiting — not asked twice");
-            assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]], "CONTROL: not listed twice");
-            // (The killed flush: the entry kept, the list not.)
-            put_list::<Map, [u8; 32]>(&mut h, identity::UPKEEP_FIRST_READS, &[]);
-            assert_eq!(entry_said(&h, &[3; 32]), "Page { at: 5 }");
-            assert_eq!(issue(&mut h, vec![get(3, false)]), (vec![], vec![]), "a page open: never sent");
-            let page = identity::upkeep_first_reads(&h);
-            // No page open: a read asked of the network, its asks list lost the same way.
-            wake(&mut h, 5 + PAGE_AWAY);
-            assert!(!page_open(&h));
             let (out, _) = issue(&mut h, vec![get(4, false)]);
             assert_eq!(out, vec![get(4, false)]);
             assert_eq!(issue(&mut h, vec![get(4, false)]).0, vec![], "CONTROL: asked, listed — not sent twice");
             put_list::<Map, [u8; 32]>(&mut h, ASKED, &[[3; 32]]);
             let again = issue(&mut h, vec![get(4, false)]).0;
             UNLISTED_WAITS.with(|f| f.set(false));
-            (page, again)
+            again
         };
-        assert_eq!(run(false), (vec![[3; 32]], vec![get(4, false)]), "each asked again: listed on the page, sent to the network");
-        assert_eq!(run(true), (vec![], vec![]), "NEGATIVE CONTROL: the entry alone — swallowed for good");
+        assert_eq!(run(false), vec![get(4, false)], "asked again: its list lost it");
+        assert_eq!(run(true), vec![], "NEGATIVE CONTROL: the entry alone — swallowed for good");
     }
 
-    /// THE PAGE READS FIRST: with a page open NO read is sent — a first read, a block, a not-there due again: each waits
-    /// on the page's word, which carries its STATE (held here as if got, answered through the round's answer path) or
-    /// none (not there: answered as the network's "none"); a read the door holds is answered as ever, one held from the
-    /// page's word with no subscription too — its subscription taken at the first wake-up with no page open. The page
-    /// gone (no tick for `PAGE_AWAY` wake-ups): what still waited is sent.
+    /// ONE READ PATH: a page open changes nothing the node reads — a first read, a block, a not-there due again go out as
+    /// they would with none (the page's reads never stand in for the node's, and nothing waits on its word).
     #[test]
-    fn with_a_page_open_every_read_waits_on_the_page() {
+    fn with_a_page_open_the_node_reads_itself() {
         let mut h = Map::default();
-        let m = [0x11; 32];
         wake(&mut h, 5);
-        identity::upkeep_set_mandate(&mut h, &m, "did", &[]);
+        identity::upkeep_set_mandate(&mut h, &[0x11; 32], "did", &[]);
         page_here(&mut h);
         assert!(page_open(&h));
         content_addressed(&mut h, &[[3; 32]]);
-        let (out, here) = issue(&mut h, vec![get(1, true), get(2, true), get(3, false)]);
-        assert!(out.is_empty() && here.is_empty(), "nothing sent with a page open — a block the round named included: {out:?}");
-        assert_eq!(identity::upkeep_first_reads(&h), vec![[1; 32], [2; 32], [3; 32]]);
-        assert!(issue(&mut h, vec![get(1, true)]).0.is_empty(), "waiting: not sent, not listed twice");
-        let answers = page_said(&mut h, vec![([1; 32], None), ([2; 32], Some(b"two".to_vec())), ([9; 32], None)]);
-        assert_eq!(answers, vec![([1; 32], None), ([2; 32], Some(b"two".to_vec()))], "each as the network's answer; a word on nothing waiting moves nothing");
-        assert!(got(&mut h, &[1; 32], None), "the page's NOT THERE answered as the door's own ask");
-        assert!(got(&mut h, &[2; 32], Some(b"two")), "the page's STATE held as the door's own answer");
-        // (The answers taken, as the node takes them once none is out — `node::got`.)
-        let _ = take_answered(&mut h);
-        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![Reply::Got { id: [2; 32], state: Some(b"two".to_vec()) }]), "held from the page's word: answered from its copy within the Decide it was said in, NOT sent with a page open");
-        assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
-        // (A SHORT picture lets it go — G2c 3a: read from the page again, never sent; said again, its new copy answers.
-        // CONTROL: a subscribed copy stays.)
-        // (CURRENT until what changes it is known — G2c 3b: any number of the page's Decides later, its copy answers (3a:
-        // read again after 16, mid-read — k95-long-tree); the page SIGNED a step of it — read from the page again; the
-        // page's tree AHEAD of the node — every copy from its word read again.)
-        h.set_secret(identity::UPKEEP_DECIDES, &1000u64.to_le_bytes());
-        assert_eq!(issue(&mut h, vec![get(2, true)]).1, vec![Reply::Got { id: [2; 32], state: Some(b"two".to_vec()) }], "a thousand Decides later: its copy answers");
-        page_signed(&mut h, &[[7; 32]]);
-        assert_eq!(issue(&mut h, vec![get(2, true)]).1.len(), 1, "control: a step of another contract signed — its copy answers");
-        page_signed(&mut h, &[[2; 32]]);
-        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![]), "the page signed a step of it: read from the page again");
-        assert_eq!(page_said(&mut h, vec![([2; 32], Some(b"two".to_vec()))]).len(), 1);
-        assert!(got(&mut h, &[2; 32], Some(b"two")));
-        let _ = take_answered(&mut h);
-        page_ahead(&mut h);
-        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![]), "the page's tree ahead of the node: read from the page again");
-        assert_eq!(page_said(&mut h, vec![([2; 32], Some(b"two".to_vec()))]).len(), 1);
-        assert!(got(&mut h, &[2; 32], Some(b"two")));
-        let _ = take_answered(&mut h);
-        assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
-        let_go_page_copies(&mut h, &[[2; 32]]);
-        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![]), "let go by a short picture: the page's copy waits on the page again");
-        assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32], [2; 32]]);
-        assert_eq!(page_said(&mut h, vec![([2; 32], Some(b"two'".to_vec()))]), vec![([2; 32], Some(b"two'".to_vec()))]);
-        assert!(got(&mut h, &[2; 32], Some(b"two'")));
-        let _ = take_answered(&mut h);
-        assert_eq!(issue(&mut h, vec![get(2, true)]), (vec![], vec![Reply::Got { id: [2; 32], state: Some(b"two'".to_vec()) }]), "its new copy answers");
-        assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
-        // (The page gone: what still waited on it is sent at the wake-up, and what its word made held is SUBSCRIBED.)
-        wake(&mut h, 5 + PAGE_AWAY);
-        assert!(!page_open(&h));
-        let left = woke(&mut h).io;
-        assert_eq!(left, vec![get(3, false), get(2, true)], "the block that waited, and the held one's subscription");
-        assert!(identity::upkeep_first_reads(&h).is_empty());
-        assert_eq!(issue(&mut h, left).0, vec![get(3, false), get(2, true)], "handed back unissued: the wake-up's one issue SENDS them (11-26: issued twice, they never went out)");
-        assert_eq!(issue(&mut h, vec![get(4, true)]).0, vec![get(4, true)], "no page open: a first read goes out at once");
-        // (CONTROL of the let-go: a SUBSCRIBED copy — its changes notified — stays.)
-        assert!(got(&mut h, &[4; 32], Some(b"four")));
-        let _ = take_answered(&mut h);
-        notified(&mut h, &[4; 32], b"four'");
-        let_go_page_copies(&mut h, &[[4; 32]]);
-        assert_eq!(issue(&mut h, vec![get(4, true)]).1, vec![Reply::Got { id: [4; 32], state: Some(b"four'".to_vec()) }], "control: a subscribed copy stays");
-        // (A content-addressed read NOT THERE comes due with a page open again: it waits on the page, never sent.)
+        let (out, here) = issue(&mut h, vec![get(1, true), get(3, false)]);
+        assert_eq!((out, here), (vec![get(1, true), get(3, false)], vec![]), "a page open: the node's reads sent");
         assert!(got(&mut h, &[3; 32], None));
+        let _ = take_answered(&mut h);
+        wake(&mut h, 6);
+        let Woke { due, .. } = woke(&mut h);
+        assert_eq!(due, vec![[3; 32]], "its backoff came due");
         page_here(&mut h);
-        assert!(page_open(&h));
-        let due = (5 + PAGE_AWAY..5 + PAGE_AWAY + 3).find(|w| { wake(&mut h, *w); !woke(&mut h).due.is_empty() });
-        assert!(due.is_some(), "its backoff came due");
-        page_here(&mut h);
-        assert!(issue(&mut h, vec![get(3, false)]).0.is_empty(), "due with a page open: waits on the page");
-        assert_eq!(identity::upkeep_first_reads(&h), vec![[3; 32]]);
+        assert_eq!(issue(&mut h, vec![get(3, false)]).0, vec![get(3, false)], "due with a page open: sent");
     }
 
-    /// A CONTRACT FIRST READ UNSUBSCRIBED IS FOLLOWED ONCE ASKED TO BE (k95-long-tree on 81eec94, 11-29): fx's node read
-    /// the account's key log and card at 16:48:26 for a member not followed yet (a fresh account before its mandate's
-    /// first tick: `door::follows` false, its round's asks unsubscribed), and held them AS CONTENT-ADDRESSED for good —
-    /// every later `+sub` ask answered from that copy, never let go by the page's tree ahead, never subscribed — so fy's
-    /// device, credentialed at 16:48:49, never reached its check, and the account's tree never settled. Now: asked to
-    /// subscribe, it is a followed copy — with a page open answered from it until the page's tree is ahead (then read
-    /// from the page again); with none, read again and subscribed. CONTROL: a read its round DECLARED content-addressed
-    /// stays held, asked `+sub` or not.
+    /// A CONTRACT FIRST READ UNSUBSCRIBED IS FOLLOWED ONCE ASKED TO BE (k95-long-tree on 81eec94, 11-29: fx's node held
+    /// the account's key log and card, first read unsubscribed for a member not followed yet, AS CONTENT-ADDRESSED for
+    /// good — every later `+sub` ask answered from that copy; fy's device, credentialed after, never reached its check).
+    /// Asked to subscribe, it is read again with its subscription — never answered from the unsubscribed copy. A member
+    /// never followed (`can_change`): each ask read again. CONTROL: a read its round DECLARED content-addressed stays
+    /// held, asked `+sub` or not. NEGATIVE CONTROL (`HELD_FOR_GOOD`): the first copy answers the `+sub` ask.
     #[test]
     fn a_contract_first_read_unsubscribed_is_followed_once_asked_to_be() {
-        let mut h = Map::default();
-        let m = [0x11; 32];
-        wake(&mut h, 5);
-        identity::upkeep_set_mandate(&mut h, &m, "did", &[]);
-        // (The member not followed yet, its page open: the card read unsubscribed — from the page's word.)
-        page_here(&mut h);
-        assert!(issue(&mut h, vec![get(1, false)]).0.is_empty(), "with a page open: from the page");
-        assert_eq!(page_said(&mut h, vec![([1; 32], Some(b"card v1".to_vec()))]).len(), 1);
-        assert!(got(&mut h, &[1; 32], Some(b"card v1")));
-        let _ = take_answered(&mut h);
-        // (A block its round declared, held too.)
-        content_addressed(&mut h, &[[3; 32]]);
-        assert!(issue(&mut h, vec![get(3, false)]).0.is_empty());
-        assert_eq!(page_said(&mut h, vec![([3; 32], Some(b"block".to_vec()))]).len(), 1);
-        assert!(got(&mut h, &[3; 32], Some(b"block")));
-        let _ = take_answered(&mut h);
-        // THE MEMBER FOLLOWED NOW: its round asks `+sub`. The page's tree goes ahead (its key change): the card read from
-        // the page again — its new state (fy's credential on it) taken.
-        assert_eq!(issue(&mut h, vec![get(1, true)]).1, vec![Reply::Got { id: [1; 32], state: Some(b"card v1".to_vec()) }], "a page open: its copy answers");
-        page_ahead(&mut h);
-        assert_eq!(issue(&mut h, vec![get(1, true)]), (vec![], vec![]), "the page's tree ahead: the card read from the page again");
-        assert_eq!(page_said(&mut h, vec![([1; 32], Some(b"card v2".to_vec()))]).len(), 1);
-        assert!(got(&mut h, &[1; 32], Some(b"card v2")));
-        let _ = take_answered(&mut h);
-        assert_eq!(issue(&mut h, vec![get(1, true)]).1, vec![Reply::Got { id: [1; 32], state: Some(b"card v2".to_vec()) }], "its new state answers");
-        // NO PAGE OPEN: read again from the network, subscribed (the held copy is not known current).
-        wake(&mut h, 5 + PAGE_AWAY);
-        let _ = woke(&mut h);
-        assert_eq!(issue(&mut h, vec![get(1, true)]).0, vec![get(1, true)], "no page: read again and subscribed");
-        // CONTROL: the declared block stays held, asked `+sub` or not — never read again, never subscribed.
-        assert_eq!(issue(&mut h, vec![get(3, true)]), (vec![], vec![Reply::Got { id: [3; 32], state: Some(b"block".to_vec()) }]), "control: content-addressed stays held");
-        // A MEMBER NEVER FOLLOWED (dormant: "read, not followed") — its round says what it reads can change
-        // (`can_change`): with a page open its copy answers until the page's tree is ahead; with none, read again.
-        page_here(&mut h);
-        can_change(&mut h, &[[5; 32]]);
-        assert!(issue(&mut h, vec![get(5, false)]).0.is_empty());
-        assert_eq!(page_said(&mut h, vec![([5; 32], Some(b"log v1".to_vec()))]).len(), 1);
-        assert!(got(&mut h, &[5; 32], Some(b"log v1")));
-        let _ = take_answered(&mut h);
-        assert_eq!(issue(&mut h, vec![get(5, false)]).1.len(), 1, "its copy answers");
-        page_ahead(&mut h);
-        assert_eq!(issue(&mut h, vec![get(5, false)]), (vec![], vec![]), "unfollowed, the page's tree ahead: read from the page again");
-        assert_eq!(page_said(&mut h, vec![([5; 32], Some(b"log v2".to_vec()))]).len(), 1);
-        assert!(got(&mut h, &[5; 32], Some(b"log v2")));
-        let _ = take_answered(&mut h);
-        wake(&mut h, 20);
-        let _ = woke(&mut h);
-        assert_eq!(issue(&mut h, vec![get(5, false)]).0, vec![get(5, false)], "unfollowed, no page: read again, not subscribed");
+        let run = |for_good: bool| {
+            HELD_FOR_GOOD.with(|f| f.set(for_good));
+            let mut h = Map::default();
+            wake(&mut h, 5);
+            identity::upkeep_set_mandate(&mut h, &[0x11; 32], "did", &[]);
+            assert_eq!(issue(&mut h, vec![get(1, false)]).0, vec![get(1, false)]);
+            assert!(got(&mut h, &[1; 32], Some(b"card v1")));
+            let _ = take_answered(&mut h);
+            content_addressed(&mut h, &[[3; 32]]);
+            assert_eq!(issue(&mut h, vec![get(3, false)]).0, vec![get(3, false)]);
+            assert!(got(&mut h, &[3; 32], Some(b"block")));
+            let _ = take_answered(&mut h);
+            let followed = issue(&mut h, vec![get(1, true)]).0;
+            // CONTROL: the declared block stays held, asked `+sub` or not.
+            assert_eq!(issue(&mut h, vec![get(3, true)]), (vec![], vec![Reply::Got { id: [3; 32], state: Some(b"block".to_vec()) }]), "control: content-addressed stays held");
+            can_change(&mut h, &[[5; 32]]);
+            assert_eq!(issue(&mut h, vec![get(5, false)]).0, vec![get(5, false)]);
+            assert!(got(&mut h, &[5; 32], Some(b"log v1")));
+            let _ = take_answered(&mut h);
+            let unfollowed = issue(&mut h, vec![get(5, false)]).0;
+            HELD_FOR_GOOD.with(|f| f.set(false));
+            (followed, unfollowed)
+        };
+        assert_eq!(run(false), (vec![get(1, true)], vec![get(5, false)]), "read again with its subscription; the unfollowed one read again");
+        assert_eq!(run(true).0, vec![], "NEGATIVE CONTROL: the first copy answers the +sub ask");
     }
 
     /// Writes pass through untouched; an answer the door did not ask is not its own.

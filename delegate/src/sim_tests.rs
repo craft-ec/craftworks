@@ -528,7 +528,6 @@ fn page_write(w: &mut World, i: usize, new: &[Vec<u8>]) -> bool {
     {
         let id = o.id_bytes();
         let h = &mut w.nodes[i].h;
-        crate::door::page_signed(h, &[id]);
         let mut io = crate::upkeep::notified_by(h, &id);
         io.extend(crate::account_round::notified(h, &id));
         let out = crate::node::pump(h, io);
@@ -624,29 +623,9 @@ fn act(w: &mut World, people: &People, rng: &mut Rng, faults: bool) {
         }
     }
 }
-/// A PAGE ASKS ITS NODE TO DECIDE (`Request::Decide`, in its request — G2c phase 2), now and then as about to write; then
-/// answers at once the reads its node's door waits on it for (`FirstReads`), as `upkeep.js` does — each from the network
-/// as it stands.
-/// THE PAGE FOLLOWS WHAT ITS NODE HOLDS FROM ITS WORD (`Decided.follow`, identity.js `followForNode`): each such copy
-/// that changed on the network since is SAID AGAIN (`FirstReads`, its new state) — the page's own push of it.
-/// THE PAGE's FOLLOW of what its node holds from its word (identity.js `followForNode`): a change its subscription
-/// notifies, said again to the node. (NOTIFIED LATE: the page's subscription is its node's freenet's — one change in two
-/// reaches it only at a later ask; live 12-01 its copy lagged for minutes. Before, every change was said at once and a
-/// node's copy never stood behind what the network held long enough for its re-read rule to matter: the 3b control
-/// `NoReread` was caught nowhere.)
-fn page_follows(w: &mut World, n: usize, rng: &mut Rng) {
-    let held: Vec<[u8; 32]> = w.nodes[n].h.get_secret(identity::UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let said: Vec<([u8; 32], Option<Vec<u8>>)> = held.iter().filter_map(|id| node_copy(w, n, id).filter(|st| crate::door::held(&w.nodes[n].h, id).as_ref() != Some(st)).map(|st| (*id, Some(st)))).filter(|_| rng.below(2) == 0).collect();
-    if said.is_empty() {
-        return;
-    }
-    let node = &mut w.nodes[n];
-    identity::serve(&mut node.h, Request::FirstReads { said }, [9u8; 32]);
-    let out = crate::node::page_asked(&mut node.h);
-    emit(&mut node.outbox, out);
-}
+/// A PAGE ASKS ITS NODE TO DECIDE (`Request::Decide`, in its request — G2c phase 2), now and then as about to write —
+/// the node reads for its round itself (ONE READ PATH).
 fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
-    page_follows(w, n, rng);
     // (An UPLOAD into a space whose files hold no salt yet — G2c 4a: the page asks its node for the first; this build's
     // pages only.)
     let salt = w.unsalted && !w.old_build[n] && w.salt_asker.is_none_or(|a| a == n) && rng.chance(25);
@@ -659,22 +638,6 @@ fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
     assert!(matches!(a, identity::Answer::Decided { .. }), "a page's Decide is answered Decided: {a:?}");
     let out = crate::node::page_asked(&mut node.h);
     emit(&mut node.outbox, out);
-    for _ in 0..4 {
-        let wanted = identity::upkeep_first_reads(&w.nodes[n].h);
-        if wanted.is_empty() {
-            break;
-        }
-        let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, node_copy(w, n, id))).collect();
-        let node = &mut w.nodes[n];
-        for (id, st) in &said {
-            if let Some(st) = st {
-                node.told.insert(*id, st.clone());
-            }
-        }
-        identity::serve(&mut node.h, Request::FirstReads { said }, app);
-        let out = crate::node::page_asked(&mut node.h);
-        emit(&mut node.outbox, out);
-    }
     // (A WRITE: sealed with what the identity holds now — the node's mark; the page computes and sends none. None: the
     // write refused for now, as `storage` refuses it.)
     if why == identity::DECIDE_WRITE {
@@ -685,7 +648,7 @@ fn page_decides(w: &mut World, rng: &mut Rng, n: usize) {
         }
     }
 }
-/// A page asking its node to decide, LOOKING (no write) — the reads it names answered (`page_decides`' loop).
+/// A page asking its node to decide, LOOKING (no write).
 fn page_looks(w: &mut World, n: usize) {
     let app = [9u8; 32];
     let node = &mut w.nodes[n];
@@ -693,17 +656,6 @@ fn page_looks(w: &mut World, n: usize) {
     assert!(matches!(a, identity::Answer::Decided { .. }), "a page's Decide is answered Decided: {a:?}");
     let out = crate::node::page_asked(&mut node.h);
     emit(&mut node.outbox, out);
-    for _ in 0..4 {
-        let wanted = identity::upkeep_first_reads(&w.nodes[n].h);
-        if wanted.is_empty() {
-            break;
-        }
-        let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, node_copy(w, n, id))).collect();
-        let node = &mut w.nodes[n];
-        identity::serve(&mut node.h, Request::FirstReads { said }, app);
-        let out = crate::node::page_asked(&mut node.h);
-        emit(&mut node.outbox, out);
-    }
 }
 /// I-r: each node up, since `since` (its sequence when the space became one it only knows of): its latest word `listed`
 /// where the list names its account (the owner's too), and never `listed` where it does not.
@@ -2476,7 +2428,7 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                     // key change its rounds left short ONLY of a copy the network holds past, no read on its way, is the
                     // refusal I-i names — 16c3391's rules (`NoReread`) caught here.)
                     count.checks += 1;
-                    let reading = crate::door::outstanding(&w.nodes[0].h) || !identity::upkeep_first_reads(&w.nodes[0].h).is_empty() || w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Get { .. }));
+                    let reading = crate::door::outstanding(&w.nodes[0].h) || w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Get { .. }));
                     let net = channel_open(&w, base).map_or(0, |o| o.seq());
                     let settles = |m: &crate::picture::Missing| match m {
                         crate::picture::Missing::StateBehind { seen, .. } => net >= *seen,
@@ -2504,7 +2456,7 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                 // (The answer names THIS ask's case when it says what its rounds judged missing — recorded again it stays
                 // the latest, unchanged: `identity::upkeep_decide`.)
                 let names_its_case = !missing.is_empty() && why.contains(&crate::picture::said(&missing));
-                let on_its_way = !identity::upkeep_first_reads(&w.nodes[0].h).is_empty() || crate::door::outstanding(&w.nodes[0].h) || w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Get { .. }));
+                let on_its_way = crate::door::outstanding(&w.nodes[0].h) || w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Get { .. }));
                 if writing.is_none() && ran && !names_its_case && !on_its_way && after.as_ref().map(|d| d.seq) == before && before.is_some() {
                     count.once("I-j", format!("step {step}: I-j — a write answered no mark with a case its ask's rounds did not record: {}", why.chars().take(160).collect::<String>()));
                 }
@@ -2521,7 +2473,7 @@ fn run_account_page_seeds(w0: &World, base: &crate::account_tests::World, range:
                 // of its tree the round walks.)
                 // (…or one the scheduler still holds: a GET in the node's outbox is out to the network — G2c 3a.3, seed
                 // 746 under the network's model: the channel's read sat in the outbox, its door entry already answered.)
-                let reading = crate::door::outstanding(&w.nodes[0].h) || !identity::upkeep_first_reads(&w.nodes[0].h).is_empty() || w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Get { .. }));
+                let reading = crate::door::outstanding(&w.nodes[0].h) || w.nodes[0].outbox.iter().any(|x| matches!(x, Io::Get { .. }));
                 // (The channel opened only when the rest holds — it is the costly part.)
                 let net_seq = || channel_open(&w, base).map_or(0, |o| o.seq());
                 let settles = |m: &crate::picture::Missing, net: u64| match m {
@@ -2687,33 +2639,17 @@ fn page_asks_account(w: &mut World, rng: &mut Rng, why: u8) -> (Option<u64>, Str
     crate::picture::JUDGED.with(|j| j.borrow_mut().clear());
     let mut answer: Option<identity::Answer> = None;
     for _ in 0..1 + 8 {
-        page_follows(w, 0, rng);
-        if let Some(identity::Answer::Decided { wanted, .. }) = &answer {
-            if wanted.is_empty() {
+        // (ONE READ PATH: the node reads for its round itself — its reads answered by the network between the page's
+        // asks, as freenet answers them; the page asks again while the node marks no generation to write, as identity.js
+        // waits on the node's mark.)
+        if let Some(identity::Answer::Decided { writing, .. }) = &answer {
+            if writing.is_some() {
                 break;
             }
-            // (THE PAGE's COPY CAN LAG THE NETWORK — its own node's freenet copy, as any read: live 12-01, fx's copy of
-            // fy's catalog never took fy's update for minutes, every GET "returning locally cached contract state". One
-            // answer in five is an EARLIER state the network held — what the node's re-read rule settles: a picture short
-            // of a copy behind one it read is read again at once, the page answering again. Before this, every page
-            // answer was the network's newest and the 3b control `NoReread` was caught nowhere.)
-            let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted
-                .iter()
-                .map(|id| {
-                    let hist = w.net.history.get(id).map(Vec::as_slice).unwrap_or_default();
-                    let st = if hist.len() > 1 && rng.below(5) == 0 { Some(hist[rng.below(hist.len() - 1)].clone()) } else { w.net.st.get(id).cloned() };
-                    (*id, st)
-                })
-                .collect();
-            let node = &mut w.nodes[0];
-            for (id, st) in &said {
-                if let Some(st) = st {
-                    node.told.insert(*id, st.clone());
-                }
+            while !w.nodes[0].outbox.is_empty() {
+                let io = w.nodes[0].outbox.remove(0);
+                deliver(w, 0, io, false, rng);
             }
-            identity::serve(&mut node.h, Request::FirstReads { said }, app);
-            let out = crate::node::page_asked(&mut node.h);
-            emit(&mut node.outbox, out);
         }
         let stir: [u8; 32] = blake3::derive_key("sim page stir", &rng.next().to_le_bytes());
         let node = &mut w.nodes[0];
@@ -2764,8 +2700,7 @@ enum Control {
     PageMarks,
     /// G2c 3a: the node never marks (`decide::NO_MARK`) — only a page did, before.
     NoNodeMark,
-    /// G2c 3b: a stale copy neither read again at once (`picture::NO_REREAD`) nor let go by what the page did
-    /// (`door::NO_AHEAD`) — 16c3391's rules.
+    /// G2c 3b: a stale copy not read again at once (`picture::NO_REREAD`) — 16c3391's rule.
     NoReread,
     /// k87-three on 81eec94: a card's tree read one level only (`table::ONE_LEVEL_CARDS`).
     OneLevelCards,
@@ -2826,7 +2761,7 @@ fn set_control(c: Control) {
     crate::upkeep::keys_round::NO_DEPARTED.with(|f| f.set(c == Control::NoDeparted));
     crate::decide::NO_MARK.with(|f| f.set(c == Control::NoNodeMark));
     crate::picture::NO_REREAD.with(|f| f.set(c == Control::NoReread));
-    crate::door::NO_AHEAD.with(|f| f.set(c == Control::NoReread));    crate::table::ONE_LEVEL_CARDS.with(|f| f.set(c == Control::OneLevelCards));
+    crate::table::ONE_LEVEL_CARDS.with(|f| f.set(c == Control::OneLevelCards));
     crate::door::HELD_FOR_GOOD.with(|f| f.set(c == Control::HeldForGood));
     crate::decide::NO_RECONCILE.with(|f| f.set(c == Control::NoReconcile));
     crate::decide::NO_HOLD.with(|f| f.set(c == Control::NoHold));
@@ -3362,8 +3297,8 @@ fn heads_resolved_with(concurrent: bool, down: Option<usize>, writer: Option<usi
     }
     w.down = down.into_iter().collect();
     if let Some(n) = writer {
-        // (Its page about to write: the node runs the space's round in that request, its reads answered by the page —
-        // the heads' writes notified first, as freenet pushes them.)
+        // (Its page about to write: the node runs the space's round in that request, reading what it needs itself — the
+        // heads' writes notified first, as freenet pushes them.)
         notify(&mut w, n);
         let mut rng = Rng::new(3);
         identity::upkeep_stir(&mut w.nodes[n].h, &[0x99; 32]);
@@ -3373,13 +3308,6 @@ fn heads_resolved_with(concurrent: bool, down: Option<usize>, writer: Option<usi
         let out = crate::node::page_asked(&mut w.nodes[n].h);
         emit(&mut w.nodes[n].outbox, out);
         for _ in 0..40 {
-            let wanted = identity::upkeep_first_reads(&w.nodes[n].h);
-            if !wanted.is_empty() {
-                let said = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
-                identity::serve(&mut w.nodes[n].h, Request::FirstReads { said }, app);
-                let out = crate::node::page_asked(&mut w.nodes[n].h);
-                emit(&mut w.nodes[n].outbox, out);
-            }
             while !w.nodes[n].outbox.is_empty() {
                 let io = w.nodes[n].outbox.remove(0);
                 deliver(&mut w, n, io, false, &mut rng);
@@ -3750,13 +3678,6 @@ fn a_node_with_no_wake_ups_decides_in_its_pages_requests() {
     assert!(rest.is_some(), "control: no Decide, no wake-up — nothing decided ({ops0} op(s))");
     let (_, rest) = run(true);
     assert_eq!(rest, None, "decided in the pages' requests alone: B placed, every listed member holds its keys");
-    // (G2c 3a.3 — the network notifies only what a node subscribed: a copy held from the page's word of ANOTHER
-    // member's feed is current only while the page follows it. CONTROL: its word on that copy taken for nothing — the
-    // copy never let go while the page stays open and no wake-up runs.)
-    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(true));
-    let (_, rest) = run(true);
-    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(false));
-    assert!(rest.is_some(), "control: the page's follow off — decided from a stale copy for as long as the page is open");
 }
 
 /// (Debugging a focused test: `SIM_DEBUG=1` — each node's trace and the operations at the end.)
@@ -3803,7 +3724,10 @@ thread_local! {
 ///   that one too: 101 was the one kick seed of 0..200 the control caught — until G2c 3e seeded kick's files (its salt,
 ///   sim I-a's salts): that moved its schedule, and the control is caught on NO kick seed of 0..200 (scanned 12-12);
 ///   101 is kept as a seed that must come to rest, its control asserted on join 206 and long-feed 900);
-/// - self-enter 522: an inbox item a held record names, a standing wait — control `versioned::NAMED_LET_GO`;
+/// - self-enter 522: an inbox item a held record names, a standing wait — control `versioned::NAMED_LET_GO`. SINCE ONE
+///   READ PATH (12-22: the page's follow, which drew from the sim's stream, removed) that control is caught on NO
+///   self-enter seed of 0..1000 (scanned 12-22); 522 is kept as a seed that must come to rest, the control asserted by
+///   its unit test in `versioned.rs`;
 /// - kick+join 749: an operation waiting, a standing wait — control `keys_round::WAITING_LET_GO`. SINCE THE RUN's LIMIT
 ///   (`door::metered`, 12-09) that control is caught on NO seed scanned: kick+join 0..800, join, self-enter, kick, enter,
 ///   long-feed, heads-down, re-key, create 0..400 each — the schedule that let a waiting picture go is not reached any
@@ -3820,16 +3744,15 @@ fn the_seeds_of_3d8_come_to_rest_and_fail_with_their_rule_off() {
     // (long-feed 900: kept as a seed that must come to rest — since 12-20's eligible heads (no node key change for two
     // key changes made after every membership change) its STALE_UNMERGED control is caught on no long-feed seed of
     // 880..1000 (scanned 12-20); the control stays asserted on join 206.)
-    let cases: [(&str, u64, fn(bool)); 2] = [
-        ("join", 206, |on| STALE_UNMERGED.with(|f| f.set(on))),
-        ("self-enter", 522, |on| crate::versioned::NAMED_LET_GO.with(|f| f.set(on))),
-    ];
+    let cases: [(&str, u64, fn(bool)); 1] = [("join", 206, |on| STALE_UNMERGED.with(|f| f.set(on)))];
     let v = run("long-feed", 900);
     assert!(v.is_empty(), "long-feed 900: at rest — {v:?}");
     let v = run("kick+join", 749);
     assert!(v.is_empty(), "kick+join 749: at rest — {v:?}");
     let v = run("kick", 101);
     assert!(v.is_empty(), "kick 101: at rest — {v:?}");
+    let v = run("self-enter", 522);
+    assert!(v.is_empty(), "self-enter 522: at rest — {v:?}");
     for (name, seed, control) in cases {
         let v = run(name, seed);
         assert!(v.is_empty(), "{name} {seed}: at rest — {v:?}");
@@ -3934,4 +3857,5 @@ fn sim_a_removal_whose_remover_is_away_is_made_by_the_others() {
     eprintln!("CONTROL (the remover's turn), 4 seeds: {:?}", c.iter().take(2).collect::<Vec<_>>());
     assert!(c.iter().any(|x| x.contains("I-a") && x.contains("not removed")), "control: with the remover's turn B is never taken out: {c:?}");
 }
+
 

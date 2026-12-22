@@ -326,14 +326,8 @@ export async function start(ctx) {
   // account group a member) — paused, and said why, otherwise.
   const life = await ctx.require("lifecycle");
   const job = life.job("upkeep", { every: 30000, needs: () => keys.writable(), run: tick });
-  // THE PAGE READS FIRST, ITS OWN JOB (11-28, the owner's node on v461): what the delegate waits on this page for is
-  // asked every 30 s whatever the tick is doing — a first login's tick runs for minutes (a 60 s not-found per read before
-  // its mandate), and the delegate's rounds wait on these reads, never on the network, while this page asks it anything
-  // (`door::page_open`: judged by the page's requests).
-  // (Its one home is the identity's — `readsForNode`, a `Decide`'s too, G2c 3a: each read once, said once answered.)
-  life.job("upkeep: first reads", { every: 30000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: first reads", auth.identity.readsForNode()) });
   // THE NODE's WRITES THIS PAGE CARRIES (interim — `identity.carryForNode`: a sole holder's writes freenet 0.2.146 does
-  // not host when its delegate puts them), asked as the first reads are.
+  // not host when its delegate puts them), every 30 s.
   life.job("upkeep: carry", { every: 30000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: carry", auth.identity.carryForNode()) });
   // A SPACE THE NODE IS NOT HANDED (its `Decide` said so — a space made a moment ago, its first write asking): the
   // mandate handed at once, never at the next tick (the write waits on the node's mark for it, G2c 3a).

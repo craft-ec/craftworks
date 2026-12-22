@@ -248,8 +248,6 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
         crate::picture::Whole::Whole(p) => p,
         crate::picture::Whole::Short(missing) => {
             crate::decide::keep_generations::<_, ListCheck>(h, &r.member, Some(r.space), &mut g, None);
-            // (Its inputs held from the page's word let go: the next round reads them anew — `door::let_go_page_copies`.)
-            crate::door::let_go_page_copies(h, &r.inputs);
             followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_SHORT, &format!("{}: {} — what the check takes merged, {} deferred; nothing reconciled this round{}", m.name, crate::picture::said(&missing), merged.refused.len(), if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) }));
             return next_space(h, c, r);
         }

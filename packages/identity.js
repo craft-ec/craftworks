@@ -299,63 +299,8 @@ export async function start(ctx) {
   };
   // A call that changes keys: `sp` the space it moves (null: every key), before it is sent and once it is answered.
   const changing = (sp, p) => (moved(sp), p.finally(() => moved(sp)));
-  // THE PAGE READS FIRST (FOUNDATION §2): while this page is open its delegate sends NO read to the network — a
-  // delegate's GET parks it as long as the operation lasts, found or not, and every request of this page queues behind
-  // (11-25, the owner's first login on v459: 4 parks, 15 requests refused; 11-27 on v460: 4 parks to freenet's 75 s
-  // budget, 3 refused, the page quiet until a reload). It hands those reads here: each read ONCE through this page's
-  // node (the one door for a plain GET, `node.get`: not followed — it is the delegate's read, no follow budget spent),
-  // and SAID as soon as it is answered — WITH ITS STATE as the node sent it (`core.first_read` keeps it), or NOT THERE
-  // (the node answered not found). A read whose wait ran out is not said: it is still waited on, read at the next ask.
-  // The answer names what it waits on next. (One home: upkeep's job and a `Decide` both — G2c 3a, from upkeep.js.)
-  const reading = new Map(); // id hex → the read in flight, said once answered
-  const readForNode = wanted =>
-    Promise.all(wanted.map(id => {
-      if (reading.has(id)) return reading.get(id);
-      node.core.first_read(node.bytes(id));
-      const read = node.get(id, "a read for the node", {
-        // (A TREE BLOCK a table of this page waits on too is answered as that TABLE's view, naming the block it answers
-        // — `block` — never by its own id: matched by either. Live k87-three on 2301, 11-29: the node wanted a card's
-        // blocks 80 times over, each read of them waited out WAIT.ask unmatched and was never said; the fresh space's
-        // picture stayed short, "their card not read", and its first write was refused.)
-        match: x => (x.id === id || x.block === id) && (x.kind === "got" || x.kind === "get-failed" || String(x.kind).startsWith("tail")),
-      });
-      // (Resolved once SAID — never on the reads its answer names next: those go on their own, so a read never waits on
-      // itself — live k85-two on 2298, 11-29: a node naming the same reads again had each read await its own promise,
-      // and the account's first write waited out WAIT.answer on reads that never ended.)
-      // (ONE NOT SAID is said here — 12-10, k90 on 09084ec: the node waited nine wake-ups on one block, nothing on the
-      // page saying whether it read it.)
-      const p = ctx.background("identity: a read for the node", read.then(a => (a.waited ? ctx.log("read for the node", { what: `${id.slice(0, 8)}: not answered in time — asked again at the next ask` }) : say([[id, a.kind !== "get-failed"]]))).finally(() => reading.delete(id)));
-      reading.set(id, p);
-      return p;
-    }));
-  // (What it said of them told — then what it still waits on read, on their own.)
-  const say = async said => {
-    const next = (await call(() => core.frames_first_reads(JSON.stringify(said)), "the node's first reads"))?.firstReads ?? [];
-    if (next.length) ctx.background("identity: the node's next reads", readForNode(next));
-  };
-  // WHAT THE NODE HOLDS FROM THIS PAGE's WORD IS CURRENT ONLY WHILE THIS PAGE FOLLOWS IT (G2c 3a.3): the copies its door
-  // holds so, that can change and it does not follow (`Decided.follow`), are FOLLOWED here (the one door, `node.read`:
-  // a member's read, followed by intent) and SAID AGAIN on each push (`readForNode`: its state as this page's node now
-  // holds it) — the node takes it as a notification. Before, such a copy of ANOTHER member's contract (their feed, the
-  // account's card another device wrote) was current until this identity's own steps said otherwise, and reached the
-  // node only at a wake-up with no page open (live k95-long-tree on 81eec94: fx's node never learned fy's device).
-  // (A push said once a second at most per contract: a run of pushes, one read.)
-  const followed = new Set(); // id hex
-  const againAt = new Map(); // id hex → timer
-  const sayAgain = id => againAt.has(id) || againAt.set(id, setTimeout(() => (againAt.delete(id), ctx.background("identity: a held read said again", readForNode([id]))), 1000));
-  const followForNode = ids => {
-    for (const id of ids ?? []) {
-      if (followed.has(id)) continue;
-      followed.add(id);
-      node.onContract(id, () => sayAgain(id));
-      // …and SAID ONCE NOW, its state as this page's node holds it (G2c 4a, live k87-resume on 46f07a8, 12-14): a copy
-      // the node holds from an earlier page's word is current only while a page follows it — a page that wrote the key
-      // log and closed within its push's second (17:58:26.988 "device removed", closed 17:58:27) left fy's node on the
-      // old head; the page opened again followed it but said it only on a LATER push, and the key log did not change
-      // again: the node never saw its own rotation, nothing moved, the key never kept.
-      ctx.background("identity: a held read followed for the node", node.read(node.bytes(id), "a read the node holds, followed for it").then(() => readForNode([id])));
-    }
-  };
+  // ONE READ PATH (FOUNDATION §3 R7): the node reads for itself — this page reads nothing for it, follows nothing for
+  // it, and says it no state (the page's word was a second answer to "what is X now", stale on its own clock).
   // THE PAGE CARRIES ITS NODE's WRITES (interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE CARRIED BY ITS PAGE"; gone
   // once freenet hosts a delegate's PUT): freenet 0.2.146 serves this node's pages what a CLIENT put here, not what its
   // DELEGATE put, so a write the node made with no other holder (the account's one device re-keying its own files) is
@@ -385,11 +330,8 @@ export async function start(ctx) {
         if (!done.length) return;
       }
     })().finally(() => (carrying = null)));
-  const sayRead = async said => readForNode((await call(() => core.frames_first_reads(JSON.stringify(said)), "the node's first reads"))?.firstReads ?? []);
-  // THE NODE DECIDES, IN THIS REQUEST (`Decide`): asked, the reads it names answered at once and asked again while it
-  // names any (each `Decide` runs the round on: its door holds what the page said) — `DECIDE_ROUNDS` at most.
-  // (The space's keys may move in it: `changing`, as any call that moves them.)
-  const DECIDE_ROUNDS = 8;
+  // THE NODE DECIDES, IN THIS REQUEST (`Decide`): its round run on what the node reads itself (the space's keys may
+  // move in it: `changing`, as any call that moves them).
   // (A space the node is NOT HANDED — its mandate does not name it yet, a space made a moment ago: said by the identity
   // (`unmandated`), the mandate handed again by upkeep at once, `craftworks:mandate`.)
   const UNMANDATED = "unmandated";
@@ -400,18 +342,7 @@ export async function start(ctx) {
     // carried in the request's wake, never only at the carry tick 30 s away — live k93 on bccc310: the node made the
     // space's catalog, the page logged out 1.2 s later, NEW on the same node read it "not there".)
     const carry = d => (d?.carry && ctx.background("identity: carry now", carryForNode()), d);
-    let d = carry(await ask());
-    followForNode(d?.follow);
-    // (Each round's reads waited on WAIT.show at most — a contract not there costs the door a 60 s not-found, and a
-    // fresh account's node waits on several (live k85-two, 11-29: its first write refused, "did not answer in time"):
-    // they go on, said as each is answered; asked again once, and no more while all it names are still being read.)
-    for (let n = 0; d?.wanted?.length && n < DECIDE_ROUNDS; n++) {
-      ctx.log("node decides", { what: `${sp.slice(0, 6) || "account"}: it waits on ${d.wanted.length} read(s) of this page (${d.wanted.map(x => String(x).slice(0, 8)).join(" ")}), round ${n + 1}` });
-      await node.within(readForNode(d.wanted), node.WAIT.show, null);
-      d = carry(await ask());
-      followForNode(d?.follow);
-      if (d?.wanted?.length && d.wanted.every(id => reading.has(id))) break;
-    }
+    const d = carry(await ask());
     if (String(d?.why ?? "").startsWith(UNMANDATED)) dispatchEvent(new CustomEvent("craftworks:mandate", { detail: { space: sp } }));
     return d;
   }
@@ -560,9 +491,6 @@ export async function start(ctx) {
     upkeepMandate: (me, spaces) => call(() => core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
     // The groups this page loaded (space ids, hex): no longer reported as moved.
     upkeepAck: groups => call(() => core.frames_upkeep_ack(JSON.stringify(groups)), "telling upkeep what was loaded"),
-    // THE PAGE READS FIRST (FOUNDATION §2): what the delegate waits on this page for, each read once and said
-    // (`readForNode`, below). Resolves once each is said (or its wait ran out).
-    readsForNode: () => sayRead([]),
     // The node's writes this page carries (interim — `carryForNode`).
     carryForNode,
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).

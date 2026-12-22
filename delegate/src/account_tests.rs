@@ -605,32 +605,6 @@ fn a_round_read_unfollowed_begins_again_once_followed() {
     assert!(account_round::woke(&mut w.h).is_empty(), "served followed, nothing changed: nothing begun");
 }
 
-/// A ROUND RUN WITH A PAGE OPEN IS SERVED UNFOLLOWED (G2c 3a, live k87-three on 2301): the page reads for it, nothing
-/// is subscribed — so once the page is away the next wake-up begins it again, its reads subscribed (its key log's change
-/// then begins it, the removal's new key adopted with the page closed). Before: recorded followed, never begun again.
-/// CONTROL: a round run with no page open, followed, is not begun again with nothing changed.
-#[test]
-fn a_round_run_with_a_page_open_begins_again_once_the_page_is_away() {
-    let mut w = world(true);
-    assert!(identity::upkeep_set_tick(&mut w.h, &w.member));
-    assert!(crate::door::follows(&w.h, &w.member), "followed");
-    let gets = |io: &[Io]| io.iter().filter_map(|x| if let Io::Get { subscribe, .. } = x { Some(*subscribe) } else { None }).collect::<Vec<bool>>();
-    // (A page here: its round run in its request — `Decide` for the account.)
-    crate::door::page_here(&mut w.h);
-    assert!(crate::door::page_open(&w.h));
-    let _ = account_round::start(&mut w.h, w.member);
-    w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
-    // (The page away: PAGE_AWAY wake-ups with no request.)
-    let wk = identity::upkeep_wakeups(&w.h) + crate::door::PAGE_AWAY + 1;
-    w.h.set_secret(identity::UPKEEP_WAKEUPS, &wk.to_le_bytes());
-    assert!(!crate::door::page_open(&w.h), "control: the page away");
-    let again = gets(&account_round::woke(&mut w.h));
-    assert!(!again.is_empty() && again.iter().all(|s| *s), "served with a page open: begun again once it is away, its reads subscribed: {again:?}");
-    // CONTROL: run so (no page), it is not begun again with nothing changed.
-    w.h.set_secret(&[account_round::ROUND, &w.member[..]].concat(), &[]);
-    assert!(account_round::woke(&mut w.h).is_empty(), "served followed with no page: nothing begun");
-}
-
 /// A PICTURE BEHIND WHAT THIS NODE SAW IS SHORT (G2c, `picture`): the account's channel read at an EARLIER state than
 /// one this node already read or wrote (a stale copy, a late answer) rebuilds a tree that does not place the device the
 /// node added since — judged whole, the round ADDED IT AGAIN (a second add and key change, written over a channel that
@@ -681,24 +655,17 @@ fn an_account_round_merges_only_what_its_saved_tree_lacks() {
 // ---- G2c 3b: A LONG RUN OF THE PAGE's OWN STEPS PAST THE NODE's COPY (live k95-long-tree, 16c3391 / v465, 11-29) ----
 
 /// THE PAGE (this device's, open) ASKS ITS NODE TO DECIDE for the account (`Request::Decide`, identity.js `decide`): the
-/// request answered with what its round decided (read after the round, as the delegate's entry answers it — `lib.rs`),
-/// the reads the node waits on answered from the network as it stands (`FirstReads`, each SAID with its state), asked
-/// again while it names any — `DECIDE_ROUNDS` (8) at most. The node's writes land on the network. The last answer.
+/// request answered with what its round decided (read after the round, as the delegate's entry answers it — `lib.rs`);
+/// the node reads for its round itself (ONE READ PATH), its reads and writes landing on the network; asked again while it
+/// marks no generation to write (identity.js waits on the node's mark) — 9 asks at most. The last answer.
 fn page_decides_account(w: &mut World, write: bool) -> identity::Answer {
     let app = [9u8; 32];
     let why = if write { identity::DECIDE_WRITE } else { identity::DECIDE_LOOK };
     let mut answer: Option<identity::Answer> = None;
     for _ in 0..1 + 8 {
         crate::door::page_here(&mut w.h);
-        page_follows(w);
-        if let Some(identity::Answer::Decided { wanted, .. }) = &answer {
-            if wanted.is_empty() {
-                break;
-            }
-            let said: Vec<([u8; 32], Option<Vec<u8>>)> = wanted.iter().map(|id| (*id, w.net.st.get(id).cloned())).collect();
-            identity::serve(&mut w.h, Request::FirstReads { said }, app);
-            let io = crate::node::page_asked(&mut w.h);
-            land(w, io);
+        if let Some(identity::Answer::Decided { writing: Some(_), .. }) = &answer {
+            break;
         }
         let a = identity::serve(&mut w.h, Request::Decide { space: None, stir: [3; 32], why }, app);
         assert!(matches!(a, identity::Answer::Decided { .. }), "{a:?}");
@@ -708,20 +675,8 @@ fn page_decides_account(w: &mut World, write: bool) -> identity::Answer {
     }
     answer.expect("asked")
 }
-/// THE PAGE FOLLOWS WHAT ITS NODE HOLDS FROM ITS WORD (`Decided.follow`, identity.js `followForNode` — G2c 3a.3): each
-/// such copy changed on the network since is SAID AGAIN (`FirstReads`, its new state) — the page's own push of it.
-fn page_follows(w: &mut World) {
-    let held: Vec<[u8; 32]> = w.h.get_secret(identity::UPKEEP_PAGE_HELD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let said: Vec<([u8; 32], Option<Vec<u8>>)> = held.iter().filter_map(|id| w.net.st.get(id).filter(|st| crate::door::held(&w.h, id).as_ref() != Some(*st)).map(|st| (*id, Some(st.clone())))).collect();
-    if said.is_empty() {
-        return;
-    }
-    identity::serve(&mut w.h, Request::FirstReads { said }, [9; 32]);
-    let io = crate::node::page_asked(&mut w.h);
-    land(w, io);
-}
 /// What the node sent, landed: its writes taken by the network and answered (`node::put` / `updated`); a read answered
-/// from the network (none goes out with a page open).
+/// from the network.
 fn land(w: &mut World, mut io: Vec<Io>) {
     while let Some(x) = (!io.is_empty()).then(|| io.remove(0)) {
         match w.net.answer(&x) {
@@ -786,11 +741,11 @@ fn a_write_after_a_long_run_of_the_pages_own_steps(changes: u8) -> (Option<u64>,
 /// page made 31 key changes of the account's tree — its channel from seq 7 to 77, each step signed by this identity —
 /// while its node held the channel at seq 7 from the page's word; the write after asked `Decide { why: write }` 30 times
 /// and every answer was "its own feed read at seq 7, below seq 77 its identity signed". Now (a) the round reads exactly
-/// that contract again AT ONCE (`picture::reread`: with the page open, the request's answer — given after its round,
-/// `node::decided_answer` — names it and the page reads it), and (b) a copy from the page's word is current until
-/// what changes it is known (the page's signed steps, its tree ahead: `door::page_signed`, `page_ahead`). FAILS on
-/// 16c3391 (one write's ask: no mark — "its own feed read at seq 2, below seq 14 its identity signed").
-/// NEGATIVE CONTROL: both off (`NO_REREAD`, `NO_AHEAD`) — refused for the stale copy; each alone settles it.
+/// that contract again AT ONCE (`picture::reread`), and (b) ONE READ PATH: no copy from the page's word — a kept copy
+/// answers only while immutable or subscribed (`door::current`). FAILS on 16c3391 (one write's ask: no mark — "its own
+/// feed read at seq 2, below seq 14 its identity signed"). With no copy from the page's word the stale copy this needed
+/// is not reachable: settled with either rule off and with both (measured, printed). The removed path's control is the
+/// group-check ban on a page-said copy (`tools/group-check.mjs`).
 #[test]
 fn a_write_after_a_long_run_of_the_pages_own_steps_is_decided_in_its_ask() {
     let (writing, why, newest) = a_write_after_a_long_run_of_the_pages_own_steps(12);
@@ -800,21 +755,17 @@ fn a_write_after_a_long_run_of_the_pages_own_steps_is_decided_in_its_ask() {
     // per-instance state — `door`'s spacing of a contract's UPDATEs — starts fresh, as an instance's does.)
     // (Copies let go by the page's word ALONE no longer settle it: the page's hold of its tree's new generation — which
     // let every copy go, `page_ahead` — is refused since 3d; this build's page makes no key change of its own.)
-    for (reread, ahead) in [(true, false), (false, false)] {
+    for (reread, one_path) in [(true, false), (false, true), (false, false)] {
         let (writing, why, newest) = std::thread::spawn(move || {
-            crate::door::NO_PAGE_FOLLOW.with(|f| f.set(true));
             crate::node::NO_CARRY.with(|f| f.set(true));
             crate::picture::NO_REREAD.with(|f| f.set(!reread));
-            crate::door::NO_AHEAD.with(|f| f.set(!ahead));
+            crate::door::NO_FRESH_RULE.with(|f| f.set(!one_path));
             a_write_after_a_long_run_of_the_pages_own_steps(12)
         })
         .join()
         .expect("the run");
-        if reread || ahead {
-            assert!(writing.is_some() && writing == newest, "one rule alone (read again at once {reread}, copies let go {ahead}) settles it: {writing:?} {why}");
-        } else {
-            assert!(writing != newest && why.contains("below seq"), "negative control: both off — no mark on the current generation, a copy behind its own steps: {writing:?} {why}");
-        }
+        eprintln!("LONG RUN OF OWN STEPS (read again at once {reread}, one read path {one_path}): mark {writing:?} newest {newest:?} — {why}");
+        assert!(writing.is_some() && writing == newest, "settled (read again at once {reread}, one read path {one_path}): {writing:?} {why}");
     }
 }
 
@@ -892,15 +843,12 @@ fn a_device_credentialed_while_the_page_writes_reaches_the_node() {
         let (writing, why, newest) = a_write_after_a_device_joined(followed);
         assert!(writing.is_some() && writing == newest, "followed meanwhile {followed}: the write's ask found the node's mark on the current generation ({newest:?}): {writing:?} {why}");
     }
-    // (G2c 3d: the page's own hold no longer lets the copies go — `EpochHold` refused — so the devices list reaches the
-    // node by the page FOLLOWING it, `page_follows`; with that word taken for nothing the copy stays as first read.)
+    // (The devices list reaches the node by its own read — ONE READ PATH; held for good, the copy stays as first read.)
     crate::door::HELD_FOR_GOOD.with(|f| f.set(true));
-    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(true));
     let (writing, why, newest) = a_write_after_a_device_joined(true);
     crate::account_round::NO_MERGE_CASE.with(|f| f.set(true));
     let (writing2, why2, _) = a_write_after_a_device_joined(true);
     crate::door::HELD_FOR_GOOD.with(|f| f.set(false));
-    crate::door::NO_PAGE_FOLLOW.with(|f| f.set(false));
     crate::account_round::NO_MERGE_CASE.with(|f| f.set(false));
     assert!(writing != newest && why.contains("merge waits"), "negative control: held for good, unfollowed — no mark on the current generation, the merge's wait named: {writing:?} {why}");
     assert!(!why2.contains("merge waits"), "negative control: and no merge case — answered a case from before: {writing2:?} {why2}");
