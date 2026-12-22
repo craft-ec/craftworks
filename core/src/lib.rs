@@ -2347,6 +2347,32 @@ mod js {
             prepared(&o.params, seq, hash)
         }
 
+        /// SEVERAL ROWS in ONE step (`data::Open::prepare_rows`, the node's door for the same): `rows` is `[[key, value]]`
+        /// (bytes; an empty value deletes). Returns what `tail_prepare` returns; refused, the first row the tail refuses
+        /// named (or the step's size).
+        pub fn tail_prepare_rows(&mut self, id: &[u8], rows: js_sys::Array) -> Result<js_sys::Object, JsValue> {
+            let rows: Vec<(Vec<u8>, Vec<u8>)> = rows
+                .iter()
+                .map(|r| {
+                    let a = js_sys::Array::from(&r);
+                    (js_sys::Uint8Array::new(&a.get(0)).to_vec(), js_sys::Uint8Array::new(&a.get(1)).to_vec())
+                })
+                .collect();
+            let o = self.0.tail(&b32(id)?).map_err(err)?;
+            if o.writes.is_none() && !o.public {
+                return Err(err(if o.group {
+                    "no generation of its group to write with yet (the tree not clean): not written".into()
+                } else {
+                    "this table's key is not held here: it cannot be written".into()
+                }));
+            }
+            let Some((seq, hash)) = o.prepare_rows(&rows) else {
+                let why = rows.iter().map(|(k, v)| o.row_refusal(k, v)).find(|w| !w.contains("operation(s) at step")).unwrap_or_else(|| format!("{} rows in one step: not a step the tail takes", rows.len()));
+                return Err(err(format!("the tail refuses that write: {why}")));
+            };
+            prepared(&o.params, seq, hash)
+        }
+
         /// HISTORY (`data::ROOT_LOG`): the table's tree root now (hex, or null), and the roots it had — `[[at, root]]`,
         /// oldest first (each with when it was replaced).
         pub fn tail_root(&mut self, id: &[u8]) -> Result<JsValue, JsValue> {

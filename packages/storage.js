@@ -537,8 +537,10 @@ export async function start(ctx) {
       // `value`: bytes, text, or a function giving the bytes at the moment of writing (a version names the feed's
       // next sequence, so it is made in the write's own turn).
       // (`user`: asked by the person — a click or key just now — so said on the save line; background writes are not.)
-      put: (key, value, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write(key, value), user))),
-      remove: (key, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write(key, ""), user))),
+      put: (key, value, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write([[key, value]]), user))),
+      // MANY ROWS in as few steps as the tail takes (`write`): `[[key, value]]`, each as `put` takes it.
+      putRows: (rows, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write(rows), user))),
+      remove: (key, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write([[key, ""]]), user))),
       tailNext: () => core.tail_next(id),
       // Ask again (a tail that was not there: its writer may have made it since).
       reread: () => read(),
@@ -842,8 +844,11 @@ export async function start(ctx) {
       const u = unkeyed.get(idHex);
       if (u?.epochs.size) throw new Fault("sealed", `${app}: ${doing}, rows under epoch(s) ${[...u.epochs].join(", ")} not readable here yet`, { message: `${app}: ${doing} — part of it is sealed with a key this device does not hold yet; it is saved once the key arrives`, d: { app, epochs: [...u.epochs] } });
     };
-    // One write: prepared by the core, signed by the identity delegate with this tail's key, sent as one delta.
-    async function write(key, value) {
+    // One write of `rows` (`[[key, value]]`): prepared by the core, signed by the identity delegate with this tail's key,
+    // sent as one delta a STEP — as many rows a step as the tail takes before its flush is due (`data::FLUSH_AT`), so
+    // N rows cost N / FLUSH_AT steps, never N (12-23, gate on 67d5390: a login's 167 journal moves written one step each
+    // took 63 s; the unlock's 60 s bound reloaded the page with its retirement unwritten).
+    async function write(rows) {
       if (!(await allowed())) throw new Error(`this app may not change your “${app}”: allow it when your node asks`);
       if (refusing) throw new Error(refusing);
       // R1 (FOUNDATION.md §2): written only on a DECIDED table — made only where the node answered it is not there,
@@ -897,19 +902,25 @@ export async function start(ctx) {
       // fx's `pins` made, the page gone 44 ms later, its catalog row never written; fy never found the row).
       const making = now.s === "absent";
       if (making && beforeCreate) await beforeCreate();
-      await signed(() => {
-        const v = typeof value === "function" ? value() : typeof value === "string" ? enc.encode(value) : value;
-        return core.tail_prepare(id, enc.encode(key), v);
-      }, "saving to");
-      if (afterCreate && (making || !listedHere))
-        await Promise.resolve()
-          .then(afterCreate)
-          .then(
-            () => (listedHere = true),
-            e => ctx.failed("storage", e, `${app}: listing it: ${e?.message ?? e}`),
-          );
-      // FLUSH once the tail is long: its rows into the tree, the tail emptied (in this write's turn of the queue).
-      if (Core.flush_due(core.tail_pending(id))) await flush().catch(e => ctx.failed("flush failed", e, `${app}: ${e.message}`));
+      const valueOf = value => (typeof value === "function" ? value() : typeof value === "string" ? enc.encode(value) : value);
+      for (let i = 0; i < rows.length; ) {
+        // (The rows this step takes: up to the tail's flush — at least one.)
+        const these = rows.slice(i, i + Math.max(1, Core.flush_at() - core.tail_pending(id)));
+        await signed(() => {
+          const kv = these.map(([key, value]) => [enc.encode(key), valueOf(value)]);
+          return kv.length === 1 ? core.tail_prepare(id, kv[0][0], kv[0][1]) : core.tail_prepare_rows(id, kv);
+        }, "saving to");
+        if (i === 0 && afterCreate && (making || !listedHere))
+          await Promise.resolve()
+            .then(afterCreate)
+            .then(
+              () => (listedHere = true),
+              e => ctx.failed("storage", e, `${app}: listing it: ${e?.message ?? e}`),
+            );
+        i += these.length;
+        // FLUSH once the tail is long: its rows into the tree, the tail emptied (in this write's turn of the queue).
+        if (Core.flush_due(core.tail_pending(id))) await flush().catch(e => ctx.failed("flush failed", e, `${app}: ${e.message}`));
+      }
       t.absent = false;
       st = { s: "present" };
       whenQuiet();
@@ -1228,8 +1239,10 @@ export async function start(ctx) {
   };
   // A write to a feed, as a VERSION replacing `after` (the id of the version current where it is written).
   // (`user`: the person's own save — said by the `save` machine; carried from the merged table's put.)
-  const versioned = (t, key, value, after, user) =>
-    t.put(key, () => feed.version(bytes(t.owner), t.tailNext(), after ?? "", value === null ? undefined : enc.encode(value)), user);
+  const versioned = (t, key, value, after, user) => versionedRows(t, [[key, value, after]], user);
+  // MANY VERSIONS in as few steps as the tail takes (`putRows`): `[[key, value, after]]`.
+  const versionedRows = (t, rows, user) =>
+    t.putRows(rows.map(([key, value, after]) => [key, () => feed.version(bytes(t.owner), t.tailNext(), after ?? "", value === null ? undefined : enc.encode(value))]), user);
 
   // THE DIRECTORY: the account's shared catalog (its data key). Its rows: its channels and public tables found by name,
   // and `node:<key>` for every node that has feeds; its `CATALOG` row keeps upkeep's marks. Made with the account.
@@ -1808,25 +1821,30 @@ export async function start(ctx) {
         if (held || !t.lazy) return held?.id;
         return (await page({ lo: key, hi: `${key}\u0000`, limit: 1 })).rows.find(r => r.key === key)?.id;
       };
-      const write = async (key, value, user = !!navigator.userActivation?.isActive) => {
+      // `rows`: `[[key, value]]` (a null value deletes) — many rows in as few steps as the tail takes (`putRows`).
+      const writeRows = async (rows, user = !!navigator.userActivation?.isActive) => {
         // (K8.3: no fresh MLS group read before a write — the table's newest key is checked below, its own only.)
         // A newer epoch just learned: the open tails move onto it before this is sealed — the ACCOUNT's tables too
         // (K8.5: a write right after a device was removed went out under the generation before, which the removed
         // device holds, and it read it — fx/fy 10-27; under MLS the account's writes waited on its group instead).
         await ctx.background("storage: sealNewest", sealOwn(hexOf(me.id), me));
-        const out = await versioned(me, key, value, await currentId(key), user);
+        const versions = [];
+        for (const [key, value] of rows) versions.push([key, value, await currentId(key)]);
+        const out = await versionedRows(me, versions, user);
         // THE WRITE ENDS PLACED: merged in from this writer's own feed NOW — never left to a change its feed tells (one
         // told while a merge failed was taken as told already, and the table kept its rows: 11-26, k88 on v459, a kicked
         // member's write resolved and was on no board, its own included). A merge that fails here, or its own feed not
         // holding what it wrote, is this write's fault — said to whoever wrote, never a success.
         if (!t.lazy) {
           remerge();
-          const mine = own(me).find(r => r.key === key);
-          if (value === null ? mine : mine?.value !== String(value))
-            throw new Fault("bug", `${name}: written, not in its own feed here`, { message: `${name}: not saved here — what was written does not read back on this device`, d: { app: name } });
+          const mine = new Map(own(me).map(r => [r.key, r]));
+          for (const [key, value] of rows)
+            if (value === null ? mine.get(key) : mine.get(key)?.value !== String(value))
+              throw new Fault("bug", `${name}: written, not in its own feed here`, { message: `${name}: not saved here — what was written does not read back on this device`, d: { app: name } });
         }
         return out;
       };
+      const write = (key, value, user) => writeRows([[key, value]], user);
       const t = {
         app: name,
         lazy,
@@ -1913,6 +1931,7 @@ export async function start(ctx) {
           return all.map(f => hexOf(f.id ?? new Uint8Array()));
         },
         put: (key, value, user) => write(key, value, user),
+        putRows: (rows, user) => writeRows(rows, user),
         // (WRITABLE now and the generation it writes with — this writer's OWN feed's: `canWrite`, `sealing`, as a tail's;
         // the own feed not open yet: not writable, none — 10-29 inventory: the bridge's and the file re-key's gates read
         // them on a merged table, which had neither, so one never wrote and the other never passed.)
@@ -1980,6 +1999,7 @@ export async function start(ctx) {
       history: async () => [],
       onChange: () => {},
       put: refuse,
+      putRows: refuse,
       flushOwn: async () => {},
       remove: refuse,
       sealed: false,

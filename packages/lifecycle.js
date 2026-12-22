@@ -295,15 +295,23 @@ const MACHINES = {
       // (The SAME rule as `transition`'s, `repeats`: per machine, key AND step — 11-05, v457: a space's key check said
       // keys-unmapped, keys-refused and keys-waiting each pass, identical; a rule keyed by the last step of the key
       // alone saw each one follow a different one, and wrote all three every ~3 s — 237 moves in 25 minutes.)
+      // ONCE PER KEY'S STATE: a MOVE into the state the journal last recorded this key in ON THIS DEVICE, by the same
+      // event, is recorded already — a page loaded again starts each machine afresh and walks into the same states
+      // (12-23, gate on 67d5390: every page load moved 159 builds never on this node UNKNOWN → ABSENT, 160 of a login's
+      // 167 moves). Another device's move is its own: recorded.
       const last = repeats();
       for (const r of [...t.rows()].filter(r => r.value).sort((a, b) => (a.key < b.key ? -1 : 1))) {
         try {
           const x = JSON.parse(r.value);
-          last(x.m, x.key, x.event, x.why, x.from !== x.to);
+          last(x.m, x.key, x.event, x.why, x.from !== x.to, [x.device, x.to]);
         } catch {}
       }
-      const fresh = these.filter(e => !last(e.m, e.key, e.event, e.why, e.from !== e.to));
-      for (const { row, ...e } of fresh.slice(0, Math.max(0, room))) await t.put(row ?? `${e.at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, JSON.stringify({ ...e, device }), false);
+      const fresh = these.filter(e => !last(e.m, e.key, e.event, e.why, e.from !== e.to, [device, e.to]));
+      // ONE WRITE for the batch (`putRows`: as many rows a step as the tail takes) — never a step a move: a login's
+      // moves one step each outran the unlock's bound (12-23, gate on 67d5390: 167 steps, 63 s; the reload lost the
+      // retirement).
+      const rows = fresh.slice(0, Math.max(0, room)).map(({ row, ...e }) => [row ?? `${e.at.toString(36)}-${Math.random().toString(36).slice(2, 8)}`, JSON.stringify({ ...e, device })]);
+      if (rows.length) await t.putRows(rows, false);
       // (What was kept, said — 10-31, gate93-2: a retirement missing from the journal and nothing said where it went.)
       ctx.log("lifecycle", { what: `${Math.min(fresh.length, Math.max(0, room))} move(s) kept in the journal of ${day} (${these.length - fresh.length} repeated steps skipped): ${[...new Set(fresh.map(e => `${e.m}:${e.event}`))].slice(0, 12).join(", ")}` });
     }
@@ -423,11 +431,22 @@ const MACHINES = {
   // the SAME step recorded for its key with the same reason, whatever other steps came between (a check that says three
   // things each pass says each once); a MOVE of the key forgets its steps (after it, each is said again). One rule, for
   // the page's record (`transition`) and the journal across pages (`keep`).
+  // (`to`, given — `[device, state]`, the journal's own rule: a MOVE repeating the last move of its key on that device,
+  // same event into the same state, is a repeat too; without it, every move is new.)
   function repeats() {
     const said = new Map(); // `${machine}|${key}` → Map(step → why)
-    return (machine, key, event, why, move) => {
+    const moved = new Map(); // `${machine}|${key}|${device}` → its last move's `${event}|${state}`
+    return (machine, key, event, why, move, to) => {
       const k = `${machine}|${key}`;
-      if (move) return void said.delete(k), false;
+      if (move) {
+        said.delete(k);
+        if (!to) return false;
+        const [device, state] = to;
+        const mk = `${k}|${device ?? ""}`;
+        const was = moved.get(mk);
+        moved.set(mk, `${event}|${state}`);
+        return was === `${event}|${state}`;
+      }
       const steps = said.get(k) ?? new Map();
       if (steps.get(event) === String(why ?? "")) return true;
       said.set(k, steps.set(event, String(why ?? "")));

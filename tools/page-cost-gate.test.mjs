@@ -202,6 +202,8 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
     }
     static idlog_id = (_code, did) => reg(`log ${labelOf(did)}`);
     static id_name = () => "name";
+    static flush_at = () => 32; // data::FLUSH_AT
+    static flush_due = n => n >= 32;
   }
   const glue = new Proxy(
     {
@@ -303,6 +305,10 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
         if (x.from === x.to && journalSeen.has(same)) c.journalRepeats.push(`${x.m} ${x.key} ${x.event}`);
         journalSeen.add(same);
         rows.set(k, v);
+      },
+      // (Many rows: each counted as a row put — assertion 3 counts rows.)
+      putRows: async function (rs) {
+        for (const [k, v] of rs) await this.put(k, v);
       },
     };
   };

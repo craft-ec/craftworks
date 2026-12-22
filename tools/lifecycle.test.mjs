@@ -36,8 +36,9 @@ const stepsRs = readFileSync(new URL("../rules/src/steps.rs", import.meta.url), 
 const stepConsts = Object.fromEntries([...stepsRs.matchAll(/pub const ([A-Z_]+): &str = "([a-z-]+)";/g)].map(m => [m[1], m[2]]));
 const groupSteps = [...stepsRs.matchAll(/\(("?[A-Za-z_-]+"?), (true|false)\)/g)].map(m => [m[1].startsWith('"') ? m[1].slice(1, -1) : stepConsts[m[1]], m[2] === "true"]);
 const healths = [];
-// A JOURNAL's STORE, when a test gives one (`store`): each day's table a map of rows; `failAt`: the put number that
-// throws once (a write refused part-way through a batch). None: the store throws (nothing kept).
+// A JOURNAL's STORE, when a test gives one (`store`): each day's table a map of rows; `failAt`: the row number that
+// throws once (a write refused part-way through a batch); `writes`: the store's write calls (a `put` or a `putRows`).
+// None: the store throws (nothing kept).
 let store = null;
 const ctx = {
   log: () => {},
@@ -45,7 +46,13 @@ const ctx = {
   optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
   require: async name => {
     if (name === "fault") return fault;
-    if (name === "storage" && store) return { table: async n => (store.tables[n] ??= { rows: () => [...(store.rows[n] ??= new Map())].map(([key, value]) => ({ key, value })), put: async (k, v) => { if (++store.puts === store.failAt) throw new Error("refused once"); (store.rows[n] ??= new Map()).set(k, v); } }) };
+    if (name === "storage" && store) {
+      const row = (n, k, v) => {
+        if (++store.puts === store.failAt) throw new Error("refused once");
+        (store.rows[n] ??= new Map()).set(k, v);
+      };
+      return { table: async n => (store.tables[n] ??= { rows: () => [...(store.rows[n] ??= new Map())].map(([key, value]) => ({ key, value })), put: async (k, v) => ((store.writes = (store.writes ?? 0) + 1), row(n, k, v)), putRows: async rows => { store.writes = (store.writes ?? 0) + 1; for (const [k, v] of rows) row(n, k, v); } }) };
+    }
     if (name === "auth") return { check: async () => ({ member: "dev" }) };
     if (name === "index") return { health: async item => (healths.push(item), true) };
     if (name === "node") return { glue: { group_steps: () => JSON.stringify(groupSteps) } };
@@ -412,6 +419,42 @@ test("the journal does not write again a step an earlier page recorded, whatever
   assert.equal(await L.keepNow(), true);
   const mine = [...store.rows[day].values()].map(v => JSON.parse(v)).filter(v => v.key === k && v.device !== undefined);
   assert.deepEqual(mine.map(v => `${v.event}:${v.why}`), ["keys-waiting:2 operation(s) wait"], "only the changed step written");
+  store = null;
+});
+
+// A LOGIN's OWED MOVES ARE ONE WRITE (12-23, gate on 67d5390: B's 167 owed moves were 167 writes, one step each — 63 s,
+// past the unlock's 60 s bound; the page reloaded with its retirement unwritten). The control (67d5390's lifecycle.js:
+// a `put` a move) makes 167.
+test("a login's 167 owed moves go to the journal as one write, every one kept", async () => {
+  store = { tables: {}, rows: {}, puts: 0, failAt: 0 };
+  assert.equal(await L.keepNow(), true, "control: the backlog kept");
+  store = { tables: {}, rows: {}, puts: 0, failAt: 0, writes: 0 };
+  for (let i = 0; i < 166; i++) L.transition("build", `login-${i}`, "absent", { accounts: null });
+  L.transition("build", "login-own", "lists", { accounts: ["did:b"] });
+  assert.equal(await L.keepNow(), true);
+  const kept = Object.values(store.rows).flatMap(m => [...m.values()].map(v => JSON.parse(v).key)).filter(k => k.startsWith("login-"));
+  console.log(`journal writes for 167 owed moves: ${store.writes}`);
+  assert.equal(kept.length, 167, "every move kept");
+  assert.equal(store.writes, 1, `one write (${store.writes})`);
+  store = null;
+});
+
+// A PAGE LOADED AGAIN does not record again a move into the state THIS DEVICE recorded the key in, by the same event
+// (12-23: each load moved the node's 159 absent builds UNKNOWN → ABSENT, written again every time); another device's
+// move is its own, and a move into another state is new. The control (67d5390's) writes all three again.
+test("a move this device recorded already — same event, same state — is not written again; another device's is", async () => {
+  store = { tables: {}, rows: {}, puts: 0, failAt: 0 };
+  assert.equal(await L.keepNow(), true, "control: the backlog kept");
+  const now = Date.now();
+  const day = `moves-${new Date(now).toISOString().slice(0, 10).replace(/-/g, "")}`;
+  const prior = [["again-mine", "dev"], ["again-other", "other-device"], ["again-moved", "dev"]];
+  store.rows[day] = new Map(prior.map(([key, device], i) => [`${(now - 1000 + i).toString(36)}-again${i}`, JSON.stringify({ m: "build", key, from: "UNKNOWN", to: "ABSENT", event: "absent", at: now - 1000 + i, device })]));
+  L.transition("build", "again-mine", "absent", { accounts: null });
+  L.transition("build", "again-other", "absent", { accounts: null });
+  L.transition("build", "again-moved", "lists", { accounts: ["did:z"] });
+  assert.equal(await L.keepNow(), true);
+  const mine = [...store.rows[day].values()].map(v => JSON.parse(v)).filter(v => v.key.startsWith("again-") && v.device === "dev" && v.at >= now);
+  assert.deepEqual(mine.map(v => `${v.key}:${v.event}`).sort(), ["again-moved:lists", "again-other:absent"], "only the moves not recorded by this device written");
   store = null;
 });
 
