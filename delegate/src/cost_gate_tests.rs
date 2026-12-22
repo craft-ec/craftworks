@@ -1382,6 +1382,45 @@ fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
 /// window (13:16:12): C never placed. Here: a delegate at `SUBS_MAX` reads 40 decision inputs, the node's inbox among
 /// them; the wake-ups after. Counted: whether the inbox holds a subscription (its changes notified). NEGATIVE CONTROL
 /// (`door::NO_INBOX_SLOT`, b429206's door): never — its changes reach the node only when some round reads it again.
+/// A CONTRACT THAT CAN CHANGE, NOT THERE, IS NOT ASKED AGAIN BEFORE ITS BACKOFF (live k68 on dcb1c1f, 12-22, fx: a bag
+/// a write was held back for, NOT FOUND, read `+sub` 5 times in one wake-up period — each arrival's run asked it again).
+/// A held-back write's bag and a round's reads of it, 5 runs in one period after its NOT FOUND: no operation; at the
+/// wake-up its backoff makes due, asked again. NEGATIVE CONTROL (`door::NO_GONE_BACKOFF`): asked in every run.
+#[test]
+fn a_changing_contract_not_there_waits_its_backoff_for_every_read() {
+    fn run(control: bool) -> (usize, usize) {
+        crate::door::NO_GONE_BACKOFF.with(|f| f.set(control));
+        let mut h = Secrets::default();
+        identity::upkeep_set_clock(&mut h, 1_800_000_000);
+        let id = [0x5E; 32];
+        let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+        assert_eq!(out.len(), 1, "first read out");
+        crate::door::got(&mut h, &id, None);
+        crate::door::take_answered(&mut h);
+        let mut ops = 0;
+        for _ in 0..5 {
+            let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+            ops += out.iter().map(crate::duty::cap_of).sum::<usize>();
+            for x in &out {
+                if let Io::Get { id, .. } = x {
+                    crate::door::got(&mut h, id, None);
+                }
+            }
+            crate::door::take_answered(&mut h);
+        }
+        let w = identity::upkeep_wakeups(&h) + 1;
+        h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+        let (due, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+        crate::door::NO_GONE_BACKOFF.with(|f| f.set(false));
+        (ops, due.len())
+    }
+    let (ops, due) = run(false);
+    let (control, _) = run(true);
+    eprintln!("NOT THERE, 5 runs in its period: {ops} operation(s), asked at the next wake-up {due}; NEGATIVE CONTROL (forgotten): {control}");
+    assert_eq!((ops, due), (0, 1), "within its backoff: answered here; due at the next wake-up");
+    assert_eq!(control, 10, "control: asked `+sub` in each run");
+}
+
 /// A READ ANSWERED BEFORE ITS SUBSCRIBE's REPLY IS NOT ASKED AGAIN (live k68 on a96c5da, 12-22, fx: C's key log, card
 /// and feeds each asked `+sub` twice — freenet answers the GET first, and the round's next ask, in the answer's own run,
 /// found the copy not current). A `+sub` read answered, its subscribe's reply not come: the next `+sub` ask of it is

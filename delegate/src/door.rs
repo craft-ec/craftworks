@@ -82,6 +82,17 @@ thread_local! {
     /// THE NEGATIVE CONTROL (a96c5da's door): a held copy is current only once its subscribe's reply came.
     pub(crate) static NO_SUB_SENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
+thread_local! {
+    /// THE NEGATIVE CONTROL (dcb1c1f's door): a contract that can change, not there, forgotten — asked again at once.
+    pub(crate) static NO_GONE_BACKOFF: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn no_gone_backoff() -> bool {
+    #[cfg(test)]
+    if NO_GONE_BACKOFF.with(|f| f.get()) {
+        return true;
+    }
+    false
+}
 fn sub_sent() -> bool {
     #[cfg(test)]
     if NO_SUB_SENT.with(|f| f.get()) {
@@ -739,6 +750,9 @@ fn release_puts<H: Host>(h: &mut H) -> Vec<Io> {
             // (Out on the network: a try when it comes back without the bag.)
             x.asked = true;
             keep.push(x);
+        } else if not_there_yet(h, &x.id) && !no_gone_backoff() {
+            // (Read and NOT THERE, its backoff not due — `got`: kept, asked again once it is.)
+            keep.push(x);
         } else if !every_due && (behind || !x.asked) {
             // (BEHIND THE CAP — never asked yet: not a try. Asked again when it is not already waiting.)
             if !behind {
@@ -853,7 +867,8 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             // stalled. An entry its list lost is asked again now, as a first ask is.
             Some(S::Asked(_)) if asked.contains(&id) || waits_unlisted() => continue,
             // NOT THERE (content-addressed), not due again yet: answered here.
-            Some(S::Gone { at }) if !subscribe && w < at + again_after(e.map_or(1, |e| e.misses)) => {
+            // (…and a contract that can change, not there: the same backoff, subscribed or not — `got`.)
+            Some(S::Gone { at }) if (!subscribe || e.is_some_and(|e| e.changes())) && w < at + again_after(e.map_or(1, |e| e.misses)) => {
                 here.push(Reply::Got { id, state: None });
                 continue;
             }
@@ -942,10 +957,12 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> bool {
             }
         }
         None if e.changes() => {
-            // (A contract not there: nothing held, never asked again here — DECIDED ABSENT by its round, asked again
-            // only when its listing moved, §2 R5.)
+            // (A contract not there: nothing held — DECIDED ABSENT by its round, asked again only when its listing
+            // moved, §2 R5 — and THE NOT-THERE BACKOFF kept for every read of it (`again_after`): 12-22, live k68 on
+            // dcb1c1f, fx: a bag a write was held back for, NOT FOUND, read `+sub` 5 times in one period — every
+            // arrival's run asked it again, 10 of the period's 10 operations.)
             h.set_secret(&key(H, id), &[]);
-            put_entry(h, id, None);
+            put_entry(h, id, if no_gone_backoff() { None } else { Some(Entry { s: S::Gone { at: w }, misses: e.misses + 1, ..e }) });
         }
         None => {
             put_entry(h, id, Some(Entry { s: S::Gone { at: w }, misses: e.misses + 1, ..e }));
@@ -1015,6 +1032,11 @@ pub fn written<H: Host>(h: &mut H, id: &[u8; 32]) {
     if let Some(e) = entry(h, id).filter(|e| e.s == S::Held) {
         put_entry(h, id, Some(Entry { s: S::New, ..e }));
         h.set_secret(&key(H, id), &[]);
+    }
+    // (WRITTEN HERE, a contract read NOT THERE is there now: its backoff ends — a fresh account's channel, read not
+    // there and PUT by its first round, read back at once.)
+    if let Some(e) = entry(h, id).filter(|e| matches!(e.s, S::Gone { .. }) && e.changes()) {
+        put_entry(h, id, Some(Entry { s: S::New, misses: 0, ..e }));
     }
 }
 
@@ -1518,13 +1540,19 @@ mod tests {
         assert!(woke(&mut h).due.contains(&[9; 32]));
     }
 
-    /// A CONTRACT not there is not remembered: asked again (its round asks only when its listing moved).
+    /// A CONTRACT not there waits its backoff (12-22, `got`), then goes out again — at once once written here.
     #[test]
     fn a_contract_not_there_goes_out_again() {
         let mut h = Map::default();
         issue(&mut h, vec![get(3, true)]);
         assert!(got(&mut h, &[3; 32], None));
-        assert_eq!(issue(&mut h, vec![get(3, true)]).0, vec![get(3, true)]);
+        assert_eq!(issue(&mut h, vec![get(3, true)]), (vec![], vec![Reply::Got { id: [3; 32], state: None }]), "within its backoff: answered here");
+        wake(&mut h, 1);
+        assert!(matches!(issue(&mut h, vec![get(3, true)]).0.as_slice(), [Io::Get { id: [3, ..], .. }]), "its backoff due: out again");
+        assert!(got(&mut h, &[3; 32], None));
+        take_answered(&mut h);
+        written(&mut h, &[3; 32]);
+        assert!(matches!(issue(&mut h, vec![get(3, true)]).0.as_slice(), [Io::Get { id: [3, ..], .. }]), "written here: read back at once");
     }
 
     /// THE BUDGET: past it, a read is kept WANTED — never sent to be refused (a refusal reads as "not there") — and
