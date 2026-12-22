@@ -31,6 +31,9 @@ fn main() {
             .join(format!("{file}.wasm"));
         println!("cargo:rerun-if-changed={}", path.display());
         let code = fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        // (Its HASH too, computed here: 12-23, a run hashed the four codes again at every `Held::of` — 329 KB of blake3
+        // a call, the delegate's biggest cost.)
+        src += &format!("const {}_HASH: [u8; 32] = {:?};\n", file.to_uppercase(), blake3::hash(&code).as_bytes());
         let packed = miniz_oxide::deflate::compress_to_vec(&code, 10);
         let out = Path::new(&env::var("OUT_DIR").unwrap()).join(format!("{file}.deflate"));
         fs::write(out, packed).unwrap();

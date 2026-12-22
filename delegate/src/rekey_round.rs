@@ -376,7 +376,7 @@ pub(crate) fn id_of_io(c: &Held, x: &Io) -> [u8; 32] {
         Io::Get { id, .. } | Io::Update { id, .. } => *id,
         Io::Put { code, params, .. } => {
             let hash = match code {
-                crate::upkeep::Code::Tail => contract_keys::code_hash(&c.tail),
+                crate::upkeep::Code::Tail => c.tail_hash,
                 crate::upkeep::Code::Bag => c.bag,
                 crate::upkeep::Code::Sealed => c.sealed,
                 crate::upkeep::Code::Piece => c.piece,
@@ -503,7 +503,8 @@ fn let_held<H: Host>(h: &mut H, mut r: Round) -> Vec<Io> {
 
 /// The contracts, as upkeep holds them.
 pub struct Held {
-    pub(crate) tail: Vec<u8>,
+    pub(crate) tail: std::borrow::Cow<'static, [u8]>,
+    pub(crate) tail_hash: [u8; 32],
     pub(crate) bag: [u8; 32],
     sealed: [u8; 32],
     pub(crate) block: [u8; 32],
@@ -514,17 +515,18 @@ pub struct Held {
 impl Held {
     pub fn of<H: Host>(h: &H) -> Option<Held> {
         Some(Held {
-            tail: crate::codes::get(h, identity::UPKEEP_TAIL)?,
-            bag: contract_keys::code_hash(&crate::codes::get(h, identity::UPKEEP_BAG)?),
-            sealed: contract_keys::code_hash(&crate::codes::get(h, identity::UPKEEP_SEALED)?),
-            block: crate::codes::get(h, identity::UPKEEP_BLOCK)?.try_into().ok()?,
-            piece: contract_keys::code_hash(&crate::codes::get(h, identity::UPKEEP_PIECE)?),
-            idlog: crate::codes::get(h, identity::UPKEEP_IDLOG)?.try_into().ok()?,
-            devices: crate::codes::get(h, identity::UPKEEP_DEVICES)?.try_into().ok()?,
+            tail: crate::codes::tail(h),
+            tail_hash: crate::codes::hash(h, identity::UPKEEP_TAIL)?,
+            bag: crate::codes::hash(h, identity::UPKEEP_BAG)?,
+            sealed: crate::codes::hash(h, identity::UPKEEP_SEALED)?,
+            block: crate::codes::hash(h, identity::UPKEEP_BLOCK)?,
+            piece: crate::codes::hash(h, identity::UPKEEP_PIECE)?,
+            idlog: crate::codes::hash(h, identity::UPKEEP_IDLOG)?,
+            devices: crate::codes::hash(h, identity::UPKEEP_DEVICES)?,
         })
     }
     pub(crate) fn codes(&self) -> Codes<'_> {
-        Codes { tail: &self.tail, bag_hash: self.bag, sealed_hash: self.sealed, block_hash: self.block, idlog_hash: self.idlog, devices_hash: self.devices }
+        Codes { tail: &self.tail, tail_hash: self.tail_hash, bag_hash: self.bag, sealed_hash: self.sealed, block_hash: self.block, idlog_hash: self.idlog, devices_hash: self.devices }
     }
 }
 

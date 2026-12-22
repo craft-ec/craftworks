@@ -34,9 +34,9 @@ fn inbox_read<H: Host>(c: &mut H, id: [u8; 32], state: Option<&[u8]>) {
 /// A GET's ANSWER to every round (each takes only its own — R2), from the network or from the door's copy.
 pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<Io> {
     // (A READ OF A TAIL this node's UPDATE was answered for: did its step land — `picture::landing_read`.)
-    crate::picture::landing_read(c, &id, state.as_deref());
+    sec!("landing_read", crate::picture::landing_read(c, &id, state.as_deref()));
     // (A VERSIONED COPY this node asked for — `versioned::answered`: its X updated, X's rounds begun.)
-    if let Some(io) = crate::versioned::answered(c, &id, state.as_deref()) {
+    if let Some(io) = sec!("versioned::answered", crate::versioned::answered(c, &id, state.as_deref())) {
         return io;
     }
     if identity::upkeep_inbox(c) == Some(id) {
@@ -45,13 +45,13 @@ pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec
     }
     let now = clock_now(c);
     // (A WORK LIST read: its items taken in this run, `work::taken`.)
-    let mut io = if state.is_some() && crate::work::is_list(c, &id) { crate::work::arrived(c, &id) } else { Vec::new() };
+    let mut io = sec!("work", if state.is_some() && crate::work::is_list(c, &id) { crate::work::arrived(c, &id) } else { Vec::new() });
     let reply = Reply::Got { id, state };
-    io.extend(crate::witness_round::replied(c, &reply));
-    io.extend(crate::keeper_round::replied(c, &reply));
-    io.extend(crate::account_round::replied(c, &reply));
-    io.extend(crate::upkeep::replied(c, reply, now));
-    io.extend(crate::rekey_round::run_now(c));
+    io.extend(sec!("witness::replied", crate::witness_round::replied(c, &reply)));
+    io.extend(sec!("keeper::replied", crate::keeper_round::replied(c, &reply)));
+    io.extend(sec!("account::replied", crate::account_round::replied(c, &reply)));
+    io.extend(sec!("upkeep::replied", crate::upkeep::replied(c, reply, now)));
+    io.extend(sec!("rekey::run_now", crate::rekey_round::run_now(c)));
     io
 }
 
@@ -59,7 +59,7 @@ pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec
 /// holds is answered here and the rounds driven on — nothing a round asks dropped (past the cap: sent, or carried).
 /// What goes out to the network.
 pub fn pump<H: Host>(c: &mut H, io: Vec<Io>) -> Vec<Io> {
-    crate::door::pump(c, io, &mut |c, id, state| answered(c, id, state))
+    sec!("pump", crate::door::pump(c, io, &mut |c, id, state| answered(c, id, state)))
 }
 
 /// THE SPACES AN ARRIVAL MARKED, run in its run (`upkeep::pass_now`): never a wake-up later — owner 12-22, "GET/PUT
@@ -69,7 +69,7 @@ fn arrived<H: Host>(c: &mut H) -> Vec<Io> {
     if NO_ARRIVAL.with(|f| f.get()) {
         return Vec::new();
     }
-    crate::upkeep::pass_now(c)
+    sec!("pass_now", crate::upkeep::pass_now(c))
 }
 
 /// A WAKE-UP: counted; the account's inbox read (and watched, so the node keeps it current); every round's wake-up
@@ -170,7 +170,7 @@ pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
 /// answer to what a free run sent, `duty::answer_for` — is free: under the run's limit only, what it sends kept as the
 /// chain's.
 fn unprompted<H: Host>(c: &mut H, out: Vec<Io>) -> Vec<Io> {
-    let out = crate::door::metered(c, out);
+    let out = sec!("metered", crate::door::metered(c, out));
     crate::duty::sent(c, &out);
     out
 }
@@ -183,7 +183,7 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
     let end = |c: &mut H, out: Vec<Io>| unprompted(c, out);
     // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
     // rounds driven once no ask is out — every answer taken together, from the door's copies.
-    if crate::door::got(c, &id, state.as_deref()) {
+    if sec!("door::got", crate::door::got(c, &id, state.as_deref())) {
         // (A WORK LIST not there: decided absent under what lists it, `work::answered`.)
         crate::work::answered(c, &id, state.is_some());
         // (…but A DECISION's ANSWER — a read the follower's round waits on, an asker's listing — continues its round in
@@ -199,7 +199,7 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
             return Some((0, Vec::new(), end(c, Vec::new())));
         }
         crate::door::loud(true);
-        let mut taken = crate::door::take_answered(c);
+        let mut taken = sec!("take_answered", crate::door::take_answered(c));
         // (Its NOT THERE answers FIRST: a listed contract not there is DECIDED ABSENT by the round that asked before any
         // other round of the batch steps on — one that reaches the same listing next asks nothing. Before, a space's read
         // answered a member's card in the same batch asked their marked devices contract again, the door's entry gone
@@ -267,7 +267,7 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
     let signed = identity::upkeep_take_page_signed(c);
     if !signed.is_empty() {
         if let Some(held) = crate::rekey_round::Held::of(c) {
-            let code = contract_keys::code_hash(held.codes().tail);
+            let code = held.tail_hash;
             let ids: Vec<[u8; 32]> = signed.iter().map(|p| contract_keys::instance(&code, p)).collect();
             changed.extend(ids);
         }
@@ -382,7 +382,7 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
             crate::history_round::answer_refused(c, &held.bag, &id);
         }
     }
-    let mut io = crate::upkeep::replied(c, Reply::Put { id, ok }, now);
+    let mut io = sec!("upkeep::replied", crate::upkeep::replied(c, Reply::Put { id, ok }, now));
     io.extend(written_out(c, &id, ok));
     // (…and the spaces its answer marked — its write's landing among their inputs: run now, `upkeep::pass_now`.)
     io.extend(arrived(c));
@@ -396,7 +396,7 @@ pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>)
     crate::duty::answer_for(c, &id);
     let now = clock_now(c);
     crate::picture::update_answered(c, &id);
-    let mut io = crate::upkeep::replied(c, Reply::Updated { id, ok }, now);
+    let mut io = sec!("upkeep::replied", crate::upkeep::replied(c, Reply::Updated { id, ok }, now));
     io.extend(written_out(c, &id, ok));
     // (…and the spaces its answer marked — its write's landing among their inputs: run now, `upkeep::pass_now`.)
     io.extend(arrived(c));
@@ -409,7 +409,7 @@ pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>)
 /// the files round's, and the account rounds that read it (R7). `(what the rounds asked, what goes out)`.
 pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
     crate::duty::set_free(false);
-    crate::door::notified(c, &id, state);
+    sec!("door::notified", crate::door::notified(c, &id, state));
     // (THE INBOX changed: OPENED IN THE RUN IT ARRIVES — each new item once (`inbox_read`), a history ask answered now
     // from what the node keeps (`history_round::answer_pending`), the space an ask marked run now (`upkeep::pass_now`).
     // Never the next wake-up's: owner 12-22, live k68 — A opened B's ask at its next tick. Under the wake-up period's
@@ -423,25 +423,25 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
     }
     if identity::upkeep_inbox(c) == Some(id) {
         let st = crate::versioned::read(c, &id, crate::door::held(c, &id));
-        inbox_read(c, id, st.as_deref());
+        sec!("inbox_read", inbox_read(c, id, st.as_deref()));
         let now = clock_now(c);
-        let mut io = crate::history_round::answer_pending(c, now);
+        let mut io = sec!("answer_pending", crate::history_round::answer_pending(c, now));
         io.extend(arrived(c));
         let out = pump(c, io.clone());
         return (io, unprompted(c, out));
     }
     // (A WORK LIST's change: its space marked — run below, an arrival — and its items taken, `work::marks`/`taken`; and
     // any list decided absent under a bag that just moved, read now — `work::follow`.)
-    let mut io = if crate::work::marks(c, &id) { crate::work::arrived(c, &id) } else { Vec::new() };
-    io.extend(crate::work::follow(c));
-    crate::rekey_round::notified_by(c, &id);
-    io.extend(crate::upkeep::notified_by(c, &id));
-    io.extend(crate::account_round::notified(c, &id));
+    let mut io = sec!("work", if crate::work::marks(c, &id) { crate::work::arrived(c, &id) } else { Vec::new() });
+    io.extend(sec!("work::follow", crate::work::follow(c)));
+    sec!("rekey::notified_by", crate::rekey_round::notified_by(c, &id));
+    io.extend(sec!("upkeep::notified_by", crate::upkeep::notified_by(c, &id)));
+    io.extend(sec!("account::notified", crate::account_round::notified(c, &id)));
     // (THE SPACES A CHANGE MARKED run in this run when no round is there — never the next wake-up's pass.)
     io.extend(arrived(c));
     // (…and the account's own round, where the change is its circles' input — `rekey_round::notified_by` brought it
     // forward: run in the run the change arrives, never on the next wake-up.)
-    io.extend(crate::rekey_round::run_now(c));
+    io.extend(sec!("rekey::run_now", crate::rekey_round::run_now(c)));
     let out = pump(c, io.clone());
     (io, unprompted(c, out))
 }

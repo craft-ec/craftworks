@@ -21,6 +21,23 @@ pub struct Store {
     pub get_us: u64,
     pub set_us: u64,
     pub bytes: u64,
+    /// THE RUN's PHASES (12-23, the per-run profile): the journal's load (read + decode), its bytes and segments; the
+    /// commit (`flush`); the run from entry to exit.
+    #[serde(default)]
+    pub load_us: u64,
+    #[serde(default)]
+    pub load_kb: u64,
+    #[serde(default)]
+    pub segs: u64,
+    #[serde(default)]
+    pub flush_us: u64,
+    #[serde(default)]
+    pub whole_us: u64,
+    /// (Bytes written by the commit.)
+    #[serde(default)]
+    pub flush_kb: u64,
+    #[serde(default)]
+    pub decide_us: u64,
 }
 
 /// A kind's totals: runs, µs, and the store's share.
@@ -146,12 +163,55 @@ pub fn whole<H: Host>(h: &mut H, kind: &str, entry_us: i64, exit_us: i64, flush_
     h.set_secret(LAST, &bincode::serialize(&Last { exit_us, flush_us, sent: pend }).expect("encodes"));
 }
 #[cfg(feature = "freenet-main-delegate")]
-fn now_us() -> i64 {
+pub fn now_us() -> i64 {
     freenet_stdlib::time::now().timestamp_micros()
 }
 #[cfg(not(feature = "freenet-main-delegate"))]
-fn now_us() -> i64 {
+pub fn now_us() -> i64 {
     0
+}
+
+/// THE RUN's SECTIONS (`sec!`): µs and calls by name, this run's; kept by kind across runs, said at a wake-up.
+static mut SECS: Option<BTreeMap<&'static str, (u64, u64)>> = None;
+const SECS_KEY: &[u8] = b"identity_upkeep/spend-secs";
+#[allow(static_mut_refs)]
+pub fn sec(name: &'static str, t0: i64) {
+    let us = (now_us() - t0).max(0) as u64;
+    unsafe {
+        let e = SECS.get_or_insert_with(BTreeMap::new).entry(name).or_insert((0, 0));
+        e.0 += 1;
+        e.1 += us;
+    }
+}
+/// This run's sections kept under its kind.
+#[allow(static_mut_refs)]
+pub fn secs_flush<H: Host>(h: &mut H, kind: &str) {
+    let run = unsafe { SECS.take() }.unwrap_or_default();
+    if run.is_empty() {
+        return;
+    }
+    let mut m: BTreeMap<String, (u64, u64)> = h.get_secret(SECS_KEY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    for (n, (c, us)) in run {
+        let e = m.entry(format!("{kind}|{n}")).or_insert((0, 0));
+        e.0 += c;
+        e.1 += us;
+    }
+    h.set_secret(SECS_KEY, &bincode::serialize(&m).expect("encodes"));
+}
+fn secs_report<H: Host>(h: &mut H, runs: &BTreeMap<String, u64>) {
+    let m: BTreeMap<String, (u64, u64)> = h.get_secret(SECS_KEY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let mut by: BTreeMap<String, Vec<(String, u64, u64)>> = BTreeMap::new();
+    for (k, (c, us)) in m {
+        let (kind, n) = k.split_once('|').unwrap_or(("?", &k));
+        by.entry(kind.to_string()).or_default().push((n.to_string(), c, us));
+    }
+    for (kind, mut v) in by {
+        let r = runs.get(&kind).copied().unwrap_or(1).max(1);
+        v.sort_by(|a, b| b.2.cmp(&a.2));
+        let parts: Vec<String> = v.iter().map(|(n, c, us)| format!("{n} {:.2}ms/run ({} calls)", *us as f64 / 1000.0 / r as f64, c)).collect();
+        identity::upkeep_trace(h, &[format!("sections {kind} x{r}: {}", parts.join(", "))]);
+    }
+    h.set_secret(SECS_KEY, &bincode::serialize(&BTreeMap::<String, (u64, u64)>::new()).expect("encodes"));
 }
 
 /// A run's kind, by what woke it.
@@ -204,6 +264,13 @@ pub fn add<H: Host>(h: &mut H, kind: &str, us: u64, store: Store) {
     e.store.get_us += store.get_us;
     e.store.set_us += store.set_us;
     e.store.bytes += store.bytes;
+    e.store.load_us += store.load_us;
+    e.store.load_kb += store.load_kb;
+    e.store.segs += store.segs;
+    e.store.flush_us += store.flush_us;
+    e.store.whole_us += store.whole_us;
+    e.store.flush_kb += store.flush_kb;
+    e.store.decide_us += store.decide_us;
     // (…and the run's writes by prefix, added to what was kept.)
     let run_wrote = take_wrote();
     let mut w: BTreeMap<String, u64> = h.get_secret(WROTE_KEY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
@@ -315,6 +382,19 @@ pub fn report<H: Host>(h: &mut H) {
         .map(|(k, n)| format!("{k} {n}"))
         .collect();
     identity::upkeep_trace(h, &[format!("spent since the last wake-up: {:.1}ms — {} — writes by key: {}", ms(total), parts.join(", "), writes.join(", "))]);
+    secs_report(h, &v.iter().map(|(n, k)| (n.clone(), k.runs)).collect());
+    // (THE PROFILE, a run's mean by kind: entry→exit, the journal's load, the store's reads, the decision (the rest), the
+    // commit — its writes and KB.)
+    for (n, k) in v.iter().filter(|(n, _)| !n.starts_with("whole:")) {
+        let r = k.runs.max(1) as f64;
+        let s = &k.store;
+        let decide = s.decide_us;
+        let other = s.whole_us.saturating_sub(s.load_us + s.get_us + s.decide_us + s.flush_us);
+        identity::upkeep_trace(h, &[format!(
+            "profile {n} x{}: whole {:.2}ms = load {:.2}ms ({}KB, {:.1} seg) + store reads {:.2}ms ({:.1}r) + decide {:.2}ms + commit {:.2}ms ({:.1}w {:.1}KB) + other {:.2}ms",
+            k.runs, ms(s.whole_us) / r, ms(s.load_us) / r, s.load_kb / k.runs.max(1), s.segs as f64 / r, ms(s.get_us) / r, s.gets as f64 / r, ms(decide) / r, ms(s.flush_us) / r, s.sets as f64 / r, s.flush_kb as f64 / r / 1024.0, ms(other) / r
+        )]);
+    }
     let g: Vec<Gap> = h.get_secret(GAPS).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     let clock = now_us();
     for (i, chunk) in g.chunks(60).enumerate() {

@@ -17,11 +17,14 @@ use craftworks_identity::{self as identity, Host};
 
 /// freenet's refill over one wake-up (10 ms a second, a wake-up a minute: `contract/delegate_capabilities.rs:688-690`).
 pub const REFILL_A_WAKEUP_US: u64 = 600_000;
-/// A wake-up's own run, measured (the `spend` build, fz/fx 12-10 and 12-21: 43–120 ms with its commit) — its most.
-pub const WAKE_US: u64 = 120_000;
-/// One network operation's answer run, measured the same: a GET's 41–51 ms, a PUT's 38–41, an UPDATE's 22–41, a
-/// subscription's 21–25, each with an instance (~3 ms) — the mean of the heaviest kinds.
-pub const OP_US: u64 = 45_000;
+/// A wake-up's own run, measured (the `spend` build, fx in k68 12-23, after the code hashes were carried: 20–49 ms with
+/// its commit, mean 32) — its most.
+pub const WAKE_US: u64 = 50_000;
+/// One network operation's answer run, measured the same: a GET's 40 ms mean (21–81, 44 runs; two writes — its door
+/// copy and its commit — about 5 ms each and the most of it), a PUT's 13, an UPDATE's 17, a subscription's 12 — the
+/// heaviest kind's mean. (12-22, before: a GET's 55, every answer run's 43 — `Held::of` and each table's `Open` hashed
+/// the contracts' code again, ~329 KB of blake3 a call.)
+pub const OP_US: u64 = 40_000;
 /// The network operations sent at most in a WAKE-UP PERIOD — every charged run from one wake-up to the next together:
 /// the wake-up's own and every UNPROMPTED run after it (an answer that came back charged) — what the refill leaves
 /// after the wake-up's own run, at the measured cost of one: the SUSTAINABLE rate (10). One cap for all of them, no

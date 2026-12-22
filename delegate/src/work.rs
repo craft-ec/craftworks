@@ -285,6 +285,11 @@ pub fn follow<H: Host>(h: &mut H) -> Vec<Io> {
     let Some(held) = crate::rekey_round::Held::of(h) else { return Vec::new() };
     let mut out: Vec<Io> = Vec::new();
     for (m, space, id) in lists(h) {
+        // (FOLLOWED BY INTENT, as every contract of a member is (`door::follows`): the `FOLLOWED_MAX` most recent
+        // members' lists; a dormant member's spaces are run on their wake-ups, from their inputs.)
+        if !crate::door::follows(h, &m) {
+            continue;
+        }
         if crate::door::followed(h, &id) || out.iter().any(|x| matches!(x, Io::Get { id: g, .. } if *g == id)) {
             continue;
         }
@@ -303,8 +308,9 @@ pub fn follow<H: Host>(h: &mut H) -> Vec<Io> {
         out.push(Io::Get { id, subscribe: true });
     }
     // (WORTH LOW until the inputs they replace are no longer followed — FOUNDATION §3 "Following": at the subscription
-    // cap a list must not take a decision input's slot while that input still drives its round (the cost gate's owner
-    // shape, 40 spaces: 5 of 160 decision inputs unfollowed). Each work kind moved onto a list frees its inputs' slots.)
+    // cap a list must not take a decision input's slot while that input still drives its round (12-23, lists as decision
+    // inputs: the owner shape's 40 spaces left 4 of 160 decision inputs unfollowed; 20 accounts, 5 spaces' rounds never
+    // ran after settling). Each work kind moved onto a list frees its inputs' slots.)
     crate::door::worth(out.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }), crate::door::Worth::Low);
     out
 }

@@ -212,7 +212,7 @@ fn carried<H: Host>(h: &mut H, c: &Codes, io: &[Io]) {
         .filter_map(|x| {
             let Io::Put { code, params, .. } = x else { return None };
             let hash = match code {
-                Code::Tail => contract_keys::code_hash(c.tail),
+                Code::Tail => c.tail_hash,
                 Code::Bag => c.bag_hash,
                 Code::Sealed => c.sealed_hash,
                 Code::Block => c.block_hash,

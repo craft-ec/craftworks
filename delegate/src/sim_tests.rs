@@ -3203,7 +3203,7 @@ fn sim_negative_controls_of_the_device_join_are_caught() {
 // ---- THE FINDINGS' FOCUSED TESTS (each seed's mechanism, offline: failed before its fix, passes after, its control) ----
 
 fn codes() -> table::Codes<'static> {
-    table::Codes { tail: TAIL, bag_hash: contract_keys::code_hash(BAG), sealed_hash: contract_keys::code_hash(SEALED), block_hash: contract_keys::code_hash(BLOCK), idlog_hash: contract_keys::code_hash(IDLOG), devices_hash: contract_keys::code_hash(DEVICES) }
+    table::Codes { tail: TAIL, tail_hash: contract_keys::code_hash(TAIL), bag_hash: contract_keys::code_hash(BAG), sealed_hash: contract_keys::code_hash(SEALED), block_hash: contract_keys::code_hash(BLOCK), idlog_hash: contract_keys::code_hash(IDLOG), devices_hash: contract_keys::code_hash(DEVICES) }
 }
 /// A read by the owner's devices run to its end; `early`: the writers bag's answer handed to it FIRST — before its
 /// members' devices are read (another round's ask of the same bag answered: `upkeep::replied` gives an answer to every

@@ -28,6 +28,8 @@ use crate::upkeep::Io;
 /// Bag, Sealed and Block codes.
 pub struct Codes<'a> {
     pub tail: &'a [u8],
+    /// The tail code's hash (carried: never hashed again a call).
+    pub tail_hash: [u8; 32],
     pub bag_hash: [u8; 32],
     pub sealed_hash: [u8; 32],
     pub block_hash: [u8; 32],

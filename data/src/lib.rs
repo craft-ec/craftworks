@@ -312,6 +312,24 @@ struct Rows {
     unreadable: usize,
 }
 
+/// THE TAIL CODE's HASH, kept for the code last hashed (12-23, k68 on fx: the identity delegate makes an `Open` for every
+/// table a round touches — blake3 of the 140 KB tail code each time, in its duty time). The kept hash answers only the
+/// same bytes: compared whole, never by address alone.
+fn tail_hash(code: &[u8]) -> [u8; 32] {
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(Vec<u8>, [u8; 32])>> = const { std::cell::RefCell::new(None) };
+    }
+    LAST.with(|l| {
+        let mut l = l.borrow_mut();
+        if let Some((_, h)) = l.as_ref().filter(|(c, _)| c.as_slice() == code) {
+            return *h;
+        }
+        let h = contract_keys::code_hash(code);
+        *l = Some((code.to_vec(), h));
+        h
+    })
+}
+
 impl Open {
     /// Table `table` of the account whose data key is `key`.
     pub fn new(tail_code: &[u8], key: &[u8; 32], table: &str) -> Open {
@@ -320,7 +338,7 @@ impl Open {
         Open {
             params,
             code: std::sync::Arc::new(tail_code.to_vec()),
-            code_hash: contract_keys::code_hash(tail_code),
+            code_hash: tail_hash(tail_code),
             writer,
             on_network: false,
             pending: None,

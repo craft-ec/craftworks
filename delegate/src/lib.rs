@@ -1,6 +1,18 @@
 //! THE IDENTITY DELEGATE the node runs: the identity's rules (`craftworks_identity::serve_bytes`) over the real delegate
 //! context, and UPKEEP when the node wakes it. The entry is behind `freenet-main-delegate` (OFF natively).
 
+/// A SECTION OF A RUN TIMED (`spend` builds only: the per-run profile, 12-23) — elsewhere just the expression.
+macro_rules! sec {
+    ($n:expr, $e:expr) => {{
+        #[cfg(feature = "spend")]
+        let __t = crate::spend::now_us();
+        let __r = $e;
+        #[cfg(feature = "spend")]
+        crate::spend::sec($n, __t);
+        __r
+    }};
+}
+
 pub mod commit;
 pub mod file_io;
 pub mod recode;
@@ -88,7 +100,7 @@ mod entry {
 
     // THE SECRET STORE's SHARE of a run (`spend`, a build for measuring only): its reads and writes, the µs in them.
     #[cfg(feature = "spend")]
-    pub(crate) static mut STORE: crate::spend::Store = crate::spend::Store { gets: 0, sets: 0, same: 0, get_us: 0, set_us: 0, bytes: 0 };
+    pub(crate) static mut STORE: crate::spend::Store = crate::spend::Store { gets: 0, sets: 0, same: 0, get_us: 0, set_us: 0, bytes: 0, load_us: 0, load_kb: 0, segs: 0, flush_us: 0, whole_us: 0, flush_kb: 0, decide_us: 0 };
     #[cfg(feature = "spend")]
     fn clock_us() -> i64 {
         freenet_stdlib::time::now().timestamp_micros()
@@ -164,6 +176,7 @@ mod entry {
                 crate::spend::wrote_sized(value.len(), clock_us().saturating_sub(t0).max(0) as u64);
                 unsafe {
                     STORE.sets += 1;
+                    STORE.flush_kb += value.len() as u64;
                     STORE.bytes += value.len() as u64;
                     STORE.set_us += clock_us().saturating_sub(t0).max(0) as u64;
                 }
@@ -232,7 +245,7 @@ mod entry {
                         Code::Piece => identity::UPKEEP_PIECE,
                         Code::Block => crate::codes::BLOCK_CODE,
                     };
-                    let Some(code) = crate::codes::get(c, key) else { continue };
+                    let Some(code) = sec!("codes::get", crate::codes::get(c, key)) else { continue };
                     let contract = ContractContainer::from(ContractWasmAPIVersion::V1(WrappedContract::new(
                         std::sync::Arc::new(ContractCode::from(code)),
                         Parameters::from(params),
@@ -250,6 +263,9 @@ mod entry {
 
     /// THE NODE's DEBUG TRACE at the one door: what came in, and every request this call sends out (`identity::upkeep_trace`).
     fn traced(c: &mut Ctx, inbound: String, io: &[crate::upkeep::Io]) {
+        sec!("traced", traced_(c, inbound, io))
+    }
+    fn traced_(c: &mut Ctx, inbound: String, io: &[crate::upkeep::Io]) {
         use crate::upkeep::Io;
         // (Only a run that drives says its lines — `door::loud`, FOUNDATION §3 R7: a trace line is a store write.)
         if !crate::door::is_loud() {
@@ -296,7 +312,11 @@ mod entry {
             let entry_us = clock_us();
             pending().clear();
             // (The journal read first: the newest value of the keys runs changed lately — `commit`.)
+            #[cfg(feature = "spend")]
+            let l0 = clock_us();
             *journal() = crate::commit::load(&Raw(ctx));
+            #[cfg(feature = "spend")]
+            let (load_us, load_kb, segs) = ((clock_us() - l0).max(0) as u64, (journal().bytes() / 1024) as u64, journal().segments());
             // (A PAGE's REQUEST is free — and an answer to what a free run sent: `node::got`, `put`, … say so, `duty`.)
             crate::duty::set_free(matches!(inbound, InboundDelegateMsg::ApplicationMessage(_) | InboundDelegateMsg::UserResponse(_)));
             // (The runs that DRIVE say their lines; an answer's, a push's, a subscription's own run does not.)
@@ -309,18 +329,24 @@ mod entry {
             crate::door::set_now_ms((freenet_stdlib::time::now().timestamp_micros().max(0) / 1000) as u64);
             #[cfg(feature = "spend")]
             let (kind, t0) = {
-                unsafe { STORE = crate::spend::Store::default() };
+                unsafe { STORE = crate::spend::Store { load_us, load_kb, segs, ..Default::default() } };
                 (crate::spend::kind(&inbound), clock_us())
             };
             let out = run(ctx, origin, inbound);
             #[cfg(feature = "spend")]
-            let f0 = clock_us();
+            let (f0, run_get_us, run_gets) = (clock_us(), unsafe { STORE.get_us }, unsafe { STORE.gets });
             flush(ctx);
             #[cfg(feature = "spend")]
             {
                 let exit_us = clock_us();
                 let us = exit_us.saturating_sub(t0).max(0) as u64;
-                let store = unsafe { STORE };
+                let mut store = unsafe { STORE };
+                store.flush_us = (exit_us - f0).max(0) as u64;
+                store.whole_us = (exit_us - entry_us).max(0) as u64;
+                // (The decision: the run's own time less its store reads — the commit's reads are the commit's.)
+                store.decide_us = ((f0 - t0).max(0) as u64).saturating_sub(run_get_us);
+                store.get_us = run_get_us;
+                store.gets = run_gets;
                 let mut sent = crate::spend::Sent::default();
                 if let Ok(o) = &out {
                     for m in o {
@@ -337,6 +363,7 @@ mod entry {
                     }
                 }
                 crate::spend::add(&mut Ctx(ctx), kind, us, store);
+                crate::spend::secs_flush(&mut Ctx(ctx), kind);
                 crate::spend::flushed(&mut Ctx(ctx), kind, f0.saturating_sub(t0).max(0) as u64, (exit_us - f0).max(0) as u64);
                 // (Its measuring flush, below, is as long as the run's own: taken out of the next gap.)
                 crate::spend::whole(&mut Ctx(ctx), kind, entry_us, exit_us, exit_us - f0, sent);
