@@ -4,7 +4,8 @@
 //! An ask (a member whose tables are sealed with an epoch it was never given): `{ kind: "history-ask", space, from,
 //! below, at }` in a member's inbox. Answered only when the asker is a member of the space's list NOW, with every
 //! epoch secret held, once for each ASK — (space, asker, bound, `at`): an ask not answered is asked again with a new
-//! `at` (R7: the asker retries, the side that can see the host's copy), and answered again — `{ kind: "history",
+//! `at` (R7: the asker retries, the side that can see the host's copy) — each answerer answers an asker's bound once
+//! (its PUT refused, again) and the other members' nodes answer the re-ask — `{ kind: "history",
 //! space, from, epochs: [[epoch, secret hex]…], at }`, sealed to the asker's inbox key in its inbox; the asker keeps
 //! it whoever sent it.
 

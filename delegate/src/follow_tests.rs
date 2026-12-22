@@ -610,8 +610,13 @@ fn the_node_answers_a_members_history_ask_once_per_ask() {
     assert!(identity::open_with(&identity::inbox_seed(&d.data), craftworks_bag_contract::payload(&items[0])).is_none(), "not D's to read");
     assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW, crate::history_round::ANSWERS_A_WAKEUP).is_empty(), "never again");
     assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &state).is_empty(), "answered: not kept again");
-    // A RE-ASK (C not answered as it sees it: a new `at`) — answered again.
+    // A RE-ASK OF THE BOUND ANSWERED (a new `at`) — not answered again (owner 12-22: each asker's ask once).
     let again = craftworks_bag_contract::encode(&mine, &[ask(&c, 5, 2)]);
+    assert!(crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &again).is_empty(), "the re-ask of a bound answered: not kept");
+    assert!(crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW, crate::history_round::ANSWERS_A_WAKEUP).is_empty(), "nothing to answer");
+    // …ITS ANSWER's PUT REFUSED: the next re-ask answered again.
+    crate::history_round::answer_refused(&mut w.h, &bag, &upkeep::id_of(&bag, &to));
+    let again = craftworks_bag_contract::encode(&mine, &[ask(&c, 5, 3)]);
     assert!(!crate::history_round::inbox(&mut w.h, &bag, &inbox_id, &again).is_empty(), "the re-ask kept");
     let io = crate::history_round::answers(&mut w.h, &w.member, &SPACE, &listed, &keys, NOW, crate::history_round::ANSWERS_A_WAKEUP);
     assert!(matches!(io.as_slice(), [Io::Put { params, .. }] if params.as_slice() == to.as_slice()), "the re-ask answered again: {io:?}");
@@ -798,8 +803,9 @@ fn the_round_that_lists_an_asker_answers_its_history_ask() {
     asked.extend(crate::door::pump(&mut w.h, Vec::new(), &mut |_, _, _| Vec::new()));
     assert!(w.said().len() > n, "control: the round ran again: {:?}", w.said());
     assert_eq!(puts_to(&asked, &to_c), 0, "control: an asker listed before is not the round's to answer: {:?}", w.said());
+    // (…nor the step's: its bound answered here — each asker's ask once, owner 12-22.)
     let io = crate::history_round::woke(&mut w.h, NOW);
-    assert!(matches!(io.as_slice(), [Io::Put { params, .. }] if params.as_slice() == to_c.as_slice()), "…the step's: {io:?}");
+    assert!(io.iter().all(|x| !matches!(x, Io::Put { params, .. } if params.as_slice() == to_c.as_slice())), "…nor the step's: {io:?}");
 }
 
 /// fx 10-17: A CARD FLUSHED into blocks still names its member to the node — B added. (Before: the node read such a

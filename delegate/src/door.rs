@@ -79,6 +79,17 @@ thread_local! {
 }
 #[cfg(test)]
 thread_local! {
+    /// THE NEGATIVE CONTROL (a96c5da's door): a held copy is current only once its subscribe's reply came.
+    pub(crate) static NO_SUB_SENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn sub_sent() -> bool {
+    #[cfg(test)]
+    if NO_SUB_SENT.with(|f| f.get()) {
+        return false;
+    }
+    true
+}
+thread_local! {
     /// THE NEGATIVE CONTROL (09084ec's door): a read's entry alone says it waits — listed or not.
     pub(crate) static UNLISTED_WAITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -814,7 +825,11 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             out.push(x);
             continue;
         };
-        let e = entry(h, &id);
+        // (A SUBSCRIPTION SENT — listed among this delegate's, `SUBS`, not refused — is the contract FOLLOWED from its
+        // GET's answer on: freenet answers the GET and the subscribe apart, the GET first. Live k68 on a96c5da, 12-22,
+        // fx: each of C's key log, card and feeds asked `+sub`, answered, and asked `+sub` again in the answer's own run
+        // — its copy not current till the subscribe's reply — two operations twice for every read C's admission took.)
+        let e = entry(h, &id).map(|e| if sub_sent() && !e.subscribed && subs.contains(&id) { Entry { subscribed: true, ..e } } else { e });
         // (CONTENT-ADDRESSED — its round SAID so, `content_addressed` — is never subscribed, whatever it asked. A contract
         // that can change is FOLLOWED once any ask subscribes it — an entry its first, unsubscribed ask made (a member
         // not followed yet: a fresh account before its mandate's first tick) is never kept as content-addressed: k95-long-
@@ -1435,10 +1450,10 @@ mod tests {
         assert_eq!((out, here.len()), (vec![get(1, true)], 0));
         assert_eq!(issue(&mut h, vec![get(1, true)]), (vec![], vec![]), "asked: not asked twice");
         assert!(got(&mut h, &[1; 32], Some(b"v1")));
-        // (Its subscription not taken yet: the copy may be old — read again, and subscribed again.)
-        let (out, _) = issue(&mut h, vec![get(1, true)]);
-        assert_eq!(out, vec![get(1, true)], "not subscribed yet: read again, subscribed again");
-        assert!(got(&mut h, &[1; 32], Some(b"v1")));
+        // (Its subscribe sent before its GET, the reply not come: the copy is current — never asked twice. 12-22, live
+        // k68 on a96c5da: the second ask was two operations for every read a newcomer's admission took.)
+        let (out, here) = issue(&mut h, vec![get(1, true)]);
+        assert_eq!((out, here.len()), (vec![], 1), "the subscribe sent: answered from its copy");
         subscribed(&mut h, &[1; 32], true);
         assert_eq!(issue(&mut h, vec![get(1, true)]), (vec![], vec![Reply::Got { id: [1; 32], state: Some(b"v1".to_vec()) }]));
         notified(&mut h, &[1; 32], b"v2");

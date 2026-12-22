@@ -873,9 +873,11 @@ fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
 /// `history_round::ANSWERS_A_WAKEUP`), never growing with the burst (30 against 9); every minute after the burst, and
 /// the whole run on average, under freenet's refill (`REFILL_WRITES`); every listed asker answered within
 /// ceil(the burst's operations / `duty::CAP`) wake-ups; at the end only the unlisted asker's ask pending — once.
-/// NEGATIVE CONTROL (`node::NO_ARRIVAL`, the node before: the inbox opened at the next wake-up): no notification opens
-/// an ask. (Measured 12-22, said in the run: at this cap the burst's listed askers are answered by wake-up 7 opened at
-/// arrival, 4 opened at the wake-up — every re-ask answered as it arrives spends the period's cap.)
+/// Each asker's ask of a bound ANSWERED ONCE (owner 12-22): its re-asks while the answer is out or gone are not sealed
+/// and PUT again. NEGATIVE CONTROLS: `node::NO_ARRIVAL` (the inbox opened at the next wake-up) — no notification opens
+/// an ask; `history_round::REANSWER` (a96c5da: every re-ask answered again) — measured 12-22, the 9-ask burst's
+/// operations 80 and its listed askers answered by wake-up 7, against 38 and 3: every re-ask of an asker answered
+/// before took the period's cap ahead of the askers not answered yet.
 #[test]
 fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
     let mut most = Vec::new();
@@ -912,6 +914,13 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
     let ours = first_answered.flatten();
     eprintln!("CONTROL (inbox opened at the wake-up): every listed asker answered by wake-up {:?} (opened at arrival: {ours:?}); notification runs' keys changed {:?}", b.all_answered, b.notified_keys);
     assert!(b.notified_keys.iter().all(|w| *w <= 2), "control: an ask opened in a notification's run: {:?}", b.notified_keys);
+    // NEGATIVE CONTROL: every re-ask answered again — answered later, more operations.
+    let ours9 = history_burst(9, 6, false);
+    crate::history_round::REANSWER.with(|f| f.set(true));
+    let b = history_burst(9, 6, false);
+    crate::history_round::REANSWER.with(|f| f.set(false));
+    eprintln!("CONTROL (every re-ask answered again): every listed asker answered by wake-up {:?}, operations {} (answered once: {:?}, {})", b.all_answered, b.ops, ours9.all_answered, ours9.ops);
+    assert!(b.all_answered > ours9.all_answered && b.ops > ours9.ops, "control: re-asks answered again cost nothing more");
 }
 
 impl Gate {
@@ -1191,7 +1200,6 @@ fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
         let Gate { net, accts, .. } = &mut g;
         net.seed_tail(&accts[0].spaces[0].cat.o);
         g.notify();
-        g.wake();
         assert!(g.held_late.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == late)), "the round's read of A's public acts is out, unanswered");
         // (THE NEXT WAKE-UP: not moved — it gives way, and begins again, still waiting.)
         g.wake();
@@ -1274,18 +1282,67 @@ fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
     }
     let (at, capped, trace) = run(false, false);
     eprintln!("C PLACED: {at:?} (the wake-up period's cap {} reached in the late input's chain: {capped})", crate::duty::CAP);
-    let controls = [("NO_RESUME (c)", run(true, false).0), ("NO_DRIVE_NOW (d)", run(false, true).0)];
+    // (NO_RESUME no longer a control here: 12-22, C's reads asked once — `door::sub_sent` — the late input's chain
+    // places C without the resume. The resume's control is `an_arrival_continues_a_running_round_in_its_run`'s.)
+    let controls = [("NO_DRIVE_NOW (d)", run(false, true).0)];
     for (name, c) in &controls {
         eprintln!("NEGATIVE CONTROL {name}: C placed {c:?}");
     }
     // (THE BOUND, derived: in the run chain its last input drives — or, that chain having reached the wake-up period's
     // cap (`duty::CAP`: what is left waits, in order, for the next period), in the first wake-up after it. Never later.)
     let bound = if capped { At::Wake(1) } else { At::Late };
-    assert_eq!(at, bound, "C placed in the run chain its last input drives, or the first period after it when that chain reached the cap — trace:\n{}", trace.join("\n"));
     let rank = |a: &At| match a { At::Late => 0, At::Wake(k) => 1 + *k, At::Never => usize::MAX };
+    assert!(rank(&at) <= rank(&bound), "C placed {at:?}, past {bound:?}: the run chain its last input drives, or the first period after it when that chain reached the cap — trace:\n{}", trace.join("\n"));
     for (name, c) in &controls {
         assert!(rank(c) > rank(&at), "control {name}: placed {c:?}, not later than {at:?} — the scenario does not exercise it");
     }
+}
+
+/// AN ARRIVAL CONTINUES A RUNNING ROUND IN ITS RUN (owner 12-22: "a round never needs a wake-up to give way" — live k68
+/// on a96c5da, fx: C's ask opened 15 s after its join, the space's round still running, nothing ran until the next
+/// wake-up made it give way). A's space's round waits on a LATE read (its catalog lists a feed newly); before any
+/// wake-up makes it give way, a change of the space's acts arrives: the round there is set aside and the space run in
+/// the notification's run. NEGATIVE CONTROLS (`upkeep::GAVE_WAY_ONLY`, the rule before; `upkeep::NO_RESUME`): nothing
+/// runs until a wake-up.
+#[test]
+fn an_arrival_continues_a_running_round_in_its_run() {
+    fn run(control: bool, no_resume: bool) -> bool {
+        crate::upkeep::GAVE_WAY_ONLY.with(|f| f.set(control));
+        crate::upkeep::NO_RESUME.with(|f| f.set(no_resume));
+        let mut g = Gate::with(1, 1);
+        g.settle();
+        let sp = g.accts[0].spaces[0].id;
+        let me_key = SigningKey::from_bytes(&[0x40; 32]);
+        let pn = table::table_name(&sp, "pub-acts");
+        let mut pa = SFeed::new(&me_key, &sp, &pn, &pn, &[]);
+        pa.o.public = true;
+        pa.put("note", "{}");
+        g.net.seed_tail(&pa.o);
+        let late = pa.o.id_bytes();
+        g.late.insert(late);
+        g.accts[0].spaces[0].cat.put(&pn, r#"{"b":1}"#);
+        let Gate { net, accts, .. } = &mut g;
+        net.seed_tail(&accts[0].spaces[0].cat.o);
+        g.notify();
+        assert!(g.held_late.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == late)), "the round's read is out, unanswered");
+        let resumed = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("resumed [")).count();
+        let r0 = resumed(&g);
+        // (A CHANGE of the space's acts arrives — before any wake-up.)
+        let did = g.accts[0].p.id();
+        g.accts[0].spaces[0].acts.put("n1", &json!({ "act": "named", "did": did, "at": 3 }).to_string());
+        let Gate { net, accts, .. } = &mut g;
+        net.seed_tail(&accts[0].spaces[0].acts.o);
+        g.notify();
+        let ran = resumed(&g) > r0;
+        crate::upkeep::GAVE_WAY_ONLY.with(|f| f.set(false));
+        crate::upkeep::NO_RESUME.with(|f| f.set(false));
+        ran
+    }
+    let ran = run(false, false);
+    let (control, no_resume) = (run(true, false), run(false, true));
+    eprintln!("ARRIVAL INTO A RUNNING ROUND: run in its run {ran}; NEGATIVE CONTROLS: only a gave-way round resumed {control}, NO_RESUME {no_resume}");
+    assert!(ran, "the arrival ran the space in its run");
+    assert!(!control && !no_resume, "control: nothing ran before a wake-up");
 }
 
 /// A BURST's QUEUED SUBSCRIPTIONS DO NOT HOLD A DECISION READ (live k68 r1 on 52a6536, fx w42: the first wake-up after A's
@@ -1325,6 +1382,33 @@ fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
 /// window (13:16:12): C never placed. Here: a delegate at `SUBS_MAX` reads 40 decision inputs, the node's inbox among
 /// them; the wake-ups after. Counted: whether the inbox holds a subscription (its changes notified). NEGATIVE CONTROL
 /// (`door::NO_INBOX_SLOT`, b429206's door): never — its changes reach the node only when some round reads it again.
+/// A READ ANSWERED BEFORE ITS SUBSCRIBE's REPLY IS NOT ASKED AGAIN (live k68 on a96c5da, 12-22, fx: C's key log, card
+/// and feeds each asked `+sub` twice — freenet answers the GET first, and the round's next ask, in the answer's own run,
+/// found the copy not current). A `+sub` read answered, its subscribe's reply not come: the next `+sub` ask of it is
+/// answered from the copy, no operation. NEGATIVE CONTROL (`door::NO_SUB_SENT`): asked again, `+sub`, 2 operations.
+#[test]
+fn a_read_answered_before_its_subscribes_reply_is_not_asked_again() {
+    fn run(control: bool) -> usize {
+        crate::door::NO_SUB_SENT.with(|f| f.set(control));
+        let mut h = Secrets::default();
+        identity::upkeep_set_clock(&mut h, 1_800_000_000);
+        let id = [0x5C; 32];
+        let (out, _) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+        assert!(matches!(out.as_slice(), [Io::Get { subscribe: true, .. }]), "first ask out, subscribed");
+        crate::door::got(&mut h, &id, Some(b"state"));
+        crate::door::take_answered(&mut h);
+        let (again, here) = crate::door::issue(&mut h, vec![Io::Get { id, subscribe: true }]);
+        crate::door::NO_SUB_SENT.with(|f| f.set(false));
+        assert_eq!(here.len() + again.len(), 1);
+        again.iter().map(crate::duty::cap_of).sum()
+    }
+    let ops = run(false);
+    let control = run(true);
+    eprintln!("RE-ASK BEFORE THE SUBSCRIBE's REPLY: {ops} operation(s); NEGATIVE CONTROL (copy current only at the reply): {control}");
+    assert_eq!(ops, 0, "answered from its copy");
+    assert_eq!(control, 2, "control: asked again, subscribed");
+}
+
 #[test]
 fn the_nodes_inbox_is_followed_whatever_the_subscriptions_held() {
     fn tagged(i: u32, t: u8) -> [u8; 32] {

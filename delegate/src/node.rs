@@ -369,6 +369,12 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     crate::door::written(c, &id);
     crate::account_round::block_put(c, &id, ok);
     crate::account_round::move_put(c, &id, ok);
+    // (A history answer refused: its asker answered again at its next re-ask — `history_round::answer_refused`.)
+    if !ok {
+        if let Some(held) = crate::rekey_round::Held::of(c) {
+            crate::history_round::answer_refused(c, &held.bag, &id);
+        }
+    }
     let mut io = crate::upkeep::replied(c, Reply::Put { id, ok }, now);
     io.extend(written_out(c, &id, ok));
     // (…and the spaces its answer marked — its write's landing among their inputs: run now, `upkeep::pass_now`.)

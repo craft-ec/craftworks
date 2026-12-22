@@ -841,8 +841,11 @@ pub fn pass_now<H: Host>(h: &mut H) -> Vec<Io> {
     // reading the door's copies, the input just come among them. (Live k68 r1 on f43dc69, 12-19, fx: the space's round
     // gave way at w50 and was begun again, still waiting; C's listing came at w51 — "read from its copy" — and nothing
     // ran: the round there read the bag before it, and the space waited for the next wake-up's pass.)
-    let Some(space) = resumes(h, &r, &dirty) else { return Vec::new() };
-    identity::upkeep_trace(h, &[format!("resumed [{}]: its round gave way and the input it waited on came — run now", hex(&space[..6]))]);
+    // (12-22, owner: AN ARRIVAL CONTINUES A RUNNING ROUND IN ITS RUN — a round never needs a wake-up to give way. Live
+    // k68 on a96c5da, fx: C's ask opened 15 s after its join, the space's round there still running — nothing ran
+    // until w9's wake-up made it give way.)
+    let Some((member, space)) = resumes(h, &r, &dirty) else { return Vec::new() };
+    identity::upkeep_trace(h, &[format!("resumed [{}]: an input it waits on came — the round there set aside, run now", hex(&space[..6]))]);
     mark(h, std::iter::once((r.member, r.space)).chain(r.rest.iter().map(|s| (r.member, *s))).collect());
     // (…and THE PASS SET ASIDE CARRIED WHOLE: every member it had not served yet, its spaces this pass covered, marked
     // for the new one — never dropped. 12-22, runs driven by arrivals (`node`: every answer, notification and write's
@@ -851,7 +854,7 @@ pub fn pass_now<H: Host>(h: &mut H) -> Vec<Io> {
     // back in its landing's check until the next change came.)
     mark(h, unserved(h, &r.member));
     keep(h, None);
-    pass_from(h, Some((r.member, space)))
+    pass_from(h, Some((member, space)))
 }
 /// The (member, space)s the pass now running has not served yet — besides `running`'s own round: each member not in
 /// `PASS_DONE`, its spaces the pass covers (`PASS_ONLY`, or all in a whole pass).
@@ -875,9 +878,10 @@ fn unserved<H: Host>(h: &H, running: &[u8; 32]) -> Marked {
     }
     out
 }
-/// The marked space of `r`'s member whose round GAVE WAY this pass (`GAVE_WAY`) — `r`'s own, begun again, or one in its
-/// `rest` — while `r` has written nothing (`Step::Acts`): resumed now (`pass_now`).
-fn resumes<H: Host>(h: &H, r: &Round, dirty: &Marked) -> Option<[u8; 32]> {
+/// The MARKED space resumed now (`pass_now`) while the round there has written nothing (`Step::Acts`, still reading):
+/// `r`'s own or one in its `rest` first, else any member's. (`GAVE_WAY_ONLY`, the control: only one whose round gave
+/// way this pass — the rule before 12-22.)
+fn resumes<H: Host>(h: &H, r: &Round, dirty: &Marked) -> Option<([u8; 32], [u8; 32])> {
     #[cfg(test)]
     if NO_RESUME.with(|f| f.get()) {
         return None;
@@ -885,8 +889,13 @@ fn resumes<H: Host>(h: &H, r: &Round, dirty: &Marked) -> Option<[u8; 32]> {
     if !matches!(r.step, Step::Acts) {
         return None;
     }
-    let gw = gave_way(h);
-    dirty.iter().find(|(m, s)| *m == r.member && gw.contains(s) && (r.space == *s || r.rest.contains(s))).map(|(_, s)| *s)
+    #[cfg(test)]
+    if GAVE_WAY_ONLY.with(|f| f.get()) {
+        let gw = gave_way(h);
+        return dirty.iter().find(|(m, s)| *m == r.member && gw.contains(s) && (r.space == *s || r.rest.contains(s))).copied();
+    }
+    let _ = h;
+    dirty.iter().find(|(m, s)| *m == r.member && (r.space == *s || r.rest.contains(s))).or_else(|| dirty.first()).copied()
 }
 /// Whether the follower's round waits on an answer of `id` now (its read: `Reading::wants`) — the controls' old rule
 /// (`node::batches`).
@@ -902,6 +911,8 @@ thread_local! {
     pub(crate) static NO_RESUME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (the resume before 12-22): a pass set aside by a resume drops the members it had not served.
     pub(crate) static NO_CARRY_PASS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (the resume before 12-22): only a space whose round GAVE WAY — at a wake-up — is resumed.
+    pub(crate) static GAVE_WAY_ONLY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A PAGE ASKED (`Request::FollowNow`): a round begun now when none is running (a running one sees the change itself).
