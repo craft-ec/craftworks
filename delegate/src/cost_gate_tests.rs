@@ -143,6 +143,8 @@ struct Gate {
     h: Counting,
     net: Net,
     subs: BTreeSet<[u8; 32]>,
+    /// Subscriptions REFUSED (freenet's answer at the subscription room, as a contract not followed is read by GET).
+    refused: BTreeSet<[u8; 32]>,
     seen: BTreeMap<[u8; 32], Vec<u8>>,
     accts: Vec<Acct>,
     /// Every GET answered NOT THERE, in order (each a 60–75 s not-found parking the delegate on a real node).
@@ -311,7 +313,7 @@ impl Gate {
         // (The world's making is no run: what it wrote is the store the node starts from, no journal.)
         h.kept = h.m.clone();
         h.run.clear();
-        Gate { h, net, subs: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new(), cap_ops: BTreeMap::new(), sub_runs: false, late: BTreeSet::new(), held_late: Vec::new() }
+        Gate { h, net, subs: BTreeSet::new(), refused: BTreeSet::new(), seen, accts, not_there: Vec::new(), page_read: 0, inbox_on_notify: false, sent: Vec::new(), origin: "setup", ops: Vec::new(), page_on: false, run_ops: Vec::new(), run_all: Vec::new(), cap_ops: BTreeMap::new(), sub_runs: false, late: BTreeSet::new(), held_late: Vec::new() }
     }
 
     /// The network answers what went out; each answer comes back through its entry point, until nothing is out.
@@ -351,14 +353,18 @@ impl Gate {
                 continue;
             }
             if let Io::Get { id, subscribe: true } = &io {
-                self.subs.insert(*id);
-                if self.sub_runs {
-                    let o = node::subscribed(&mut self.h, *id, true);
-                    self.h.end_run();
-                    self.ran(&o);
-                    out.extend(o);
+                if self.refused.contains(id) {
+                    crate::door::subscribed(&mut self.h, id, false);
                 } else {
-                    crate::door::subscribed(&mut self.h, id, true);
+                    self.subs.insert(*id);
+                    if self.sub_runs {
+                        let o = node::subscribed(&mut self.h, *id, true);
+                        self.h.end_run();
+                        self.ran(&o);
+                        out.extend(o);
+                    } else {
+                        crate::door::subscribed(&mut self.h, id, true);
+                    }
                 }
             }
             match self.net.answer(&io) {
@@ -1422,6 +1428,53 @@ fn a_history_ask_on_the_work_list_is_answered_in_the_run_it_arrives() {
     eprintln!("LIST ASK ANSWERED: in its arrival's run {} (after the next wake-up {}); NEGATIVE CONTROL (the answer left to the wake-up) {} ({})", ours.0, ours.1, control.0, control.1);
     assert_eq!(ours.0, 1, "answered into C's inbox in the run the ask arrived");
     assert_eq!(control, (0, 1), "control: answered only at the next wake-up");
+}
+
+/// A LIST READ BUT NOT FOLLOWED IS STILL TAKEN (live k88 on 9e709b2, 12-23): at its subscription room fx read A's list
+/// by GET — B's history ask in it — at w91–w93 and took nothing, the copy never "current" unsubscribed (`door::held`);
+/// B was never placed by its own tree. A list's arrival is taken from the state it carried. Here the list's
+/// subscription refused (as at the room), C's ask posted: answered into C's inbox from the GET's answer. NEGATIVE
+/// CONTROL (`work::FROM_HELD`, 9e709b2's): taken from the door's copy only — never answered.
+#[test]
+fn a_list_read_but_not_followed_is_taken_from_the_state_it_carried() {
+    fn run(control: bool) -> usize {
+        let mut g = Gate::with(1, 1);
+        let c = person(0x6B);
+        let sp = g.accts[0].spaces[0].id;
+        let list = crate::work::list_address(&sp);
+        let lid = upkeep::id_of(&contract_keys::code_hash(BAG), &list);
+        let to = identity::inbox_address(&c.did);
+        g.event(|g| {
+            c.publish(&mut g.net, &[]);
+            g.net.st.insert(id(BAG, &to), craftworks_bag_contract::encode(&to, &[]));
+            g.accts[0].spaces[0].acts.put("addC", &json!({ "act": "added", "did": c.id(), "at": 2 }).to_string());
+            g.net.seed_tail(&g.accts[0].spaces[0].acts.o);
+            g.net.st.insert(lid, craftworks_bag_contract::encode(&list, &[]));
+        });
+        g.settle();
+        assert!(upkeep::roster_kept(&g.h.m, &g.accts[0].member, &sp).contains(&c.id()), "C listed");
+        // THE LIST NOT FOLLOWED (its subscription refused — no room): read by GET only.
+        g.subs.remove(&lid);
+        g.refused.insert(lid);
+        crate::door::subscribed(&mut g.h.m, &lid, false);
+        crate::work::FROM_HELD.with(|f| f.set(control));
+        // (…and no subscription counted as sent: refused, its copy current only by a subscribe's reply that never comes.)
+        crate::door::NO_SUB_SENT.with(|f| f.set(true));
+        let Io::Put { state, .. } = crate::work::post(&list, &crate::work::Entry::Item(crate::history_round::ask_item(&c.id(), 5, None)), crate::work::Seal::Open(&sp)) else { panic!() };
+        g.net.st.insert(lid, state);
+        for _ in 0..3 {
+            g.wake();
+        }
+        crate::work::FROM_HELD.with(|f| f.set(false));
+        crate::door::NO_SUB_SENT.with(|f| f.set(false));
+        assert!(g.ops.iter().any(|o| o.id == lid), "the list read by GET");
+        g.net.bag_items(to).len()
+    }
+    let ours = run(false);
+    let control = run(true);
+    eprintln!("LIST NOT FOLLOWED: C's ask answered {ours} time(s); NEGATIVE CONTROL (the door's copy only) {control}");
+    assert_eq!(ours, 1, "answered from the state the list's read carried");
+    assert_eq!(control, 0, "control: the unfollowed copy is never current — the ask never taken");
 }
 
 /// A JOIN IS AN ARRIVAL ON A MEMBER's NODE THROUGH THE WORK LIST (FOUNDATION §3 "Work lists"): the space's list not

@@ -136,26 +136,45 @@ fn open(keys: &Keys, item: &[u8]) -> Option<Entry> {
     Entry::parse(&serde_json::from_slice(&identity::bag_open(&key, item)?).ok()?)
 }
 
+/// WHY an entry did not open with `keys` (said, never dropped unsaid).
+fn unopened_why(keys: &Keys, item: &[u8]) -> String {
+    let Some(epoch) = identity::bag_item_epoch(item) else { return "not a sealed entry".to_string() };
+    match keys {
+        Keys::Space(_, _) if epoch == identity::BAG_OPEN => "open-sealed, and the space's open key does not open it".to_string(),
+        Keys::Space(_, epochs) if !epochs.iter().any(|(e, _)| *e == epoch as u64) => format!("sealed at epoch {epoch}, whose key is not held here ({} held)", epochs.len()),
+        Keys::Space(..) => format!("sealed at epoch {epoch}: its key here does not open it, or it is not an entry"),
+        Keys::Account(_) | Keys::Public => format!("sealed at {epoch}: this list's key does not open it, or it is not an entry"),
+    }
+}
+
 /// A LIST AS READ: its open items (no done names them) by id, and the done ones with their results.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Listed {
     pub open: BTreeMap<[u8; 32], Item>,
     pub done: BTreeMap<[u8; 32], [u8; 32]>,
+    /// The entries that did NOT open here, each with why (never dropped unsaid — k88 on 9e709b2, 12-23: B's ask on the
+    /// list read by A's node three times, and nothing said of it).
+    pub unopened: Vec<String>,
 }
 
 /// A list's STATE read (`address`, the bag's): every entry that opens with `keys` — what does not open is not this
 /// reader's (skipped).
 pub fn read(address: &[u8; 32], state: &[u8], keys: &Keys) -> Listed {
     let mut l = Listed::default();
-    for it in craftworks_bag_contract::read(address, state).unwrap_or_default() {
-        match open(keys, craftworks_bag_contract::payload(&it)) {
+    let Some(items) = craftworks_bag_contract::read(address, state) else {
+        l.unopened.push("the copy is not this list's bag state".to_string());
+        return l;
+    };
+    for it in items {
+        let payload = craftworks_bag_contract::payload(&it);
+        match open(keys, payload) {
             Some(Entry::Item(i)) => {
                 l.open.insert(i.id(), i);
             }
             Some(Entry::Done { item, result }) => {
                 l.done.insert(item, result);
             }
-            None => {}
+            None => l.unopened.push(unopened_why(keys, payload)),
         }
     }
     l.open.retain(|id, _| !l.done.contains_key(id));
@@ -355,17 +374,26 @@ pub fn marks<H: Host>(h: &mut H, id: &[u8; 32]) -> bool {
 /// its entries read with the epochs held and handed to the work they are (`history_round::work_listed`). What goes out.
 pub fn taken<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
     let Some(state) = crate::door::held(h, id) else { return Vec::new() };
+    taken_from(h, id, &state)
+}
+/// …its items read from `state` — the copy in hand.
+fn taken_from<H: Host>(h: &mut H, id: &[u8; 32], state: &[u8]) -> Vec<Io> {
     let mut io = Vec::new();
     for (m, space, x) in lists(h) {
         let Some(space) = space.filter(|_| x == *id) else { continue };
         let epochs = identity::epochs_below(h, &m, space, u64::MAX);
-        let l = read(&list_address(&space), &state, &Keys::Space(&space, &epochs));
-        // (Written when it moved only: a wake-up that finds the list as it was writes nothing.)
+        let l = read(&list_address(&space), state, &Keys::Space(&space, &epochs));
+        // (Written when it moved only: a wake-up that finds the list as it was writes nothing — and says what it did not
+        // take only then: once a change, never once a read.)
         let s: Seen = (l.open.keys().copied().collect(), l.done.keys().copied().collect());
-        if seen(h, &space) != s {
+        let moved = seen(h, &space) != s;
+        if moved {
             h.set_secret(&[SEEN, &space[..]].concat(), &bincode::serialize(&s).expect("ids encode"));
+            let sp = identity::hex(&space[..6]);
+            let lines: Vec<String> = l.unopened.iter().map(|why| format!("work list [{sp}]: an entry not opened here — {why}")).collect();
+            identity::upkeep_trace(h, &lines);
         }
-        io.extend(crate::history_round::work_listed(h, &m, &space, &l));
+        io.extend(crate::history_round::work_listed(h, &m, &space, &l, moved));
     }
     io
 }
@@ -373,8 +401,22 @@ pub fn taken<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
 /// pending ANSWERED IN THIS RUN from what is kept (`history_round::answer_pending`, within its caps) — as the inbox's
 /// arrival does (`node::notified`). Never the next wake-up's: live k68 on d068372, fx took B's ask off the list at w7
 /// and answered it at w8 — the list path took the ask and left the answer to the wake-up.
-pub fn arrived<H: Host>(h: &mut H, id: &[u8; 32]) -> Vec<Io> {
-    let mut io = taken(h, id);
+///
+/// `state`: the copy the arrival CARRIED (a GET's answer) — taken from it, current by definition. Never from the door's
+/// copy alone (`door::held`): a list read but not subscribed is never "current" there (a bag changes), so its read was
+/// stored and its items never taken — live k88 on 9e709b2, 12-23: fx at its subscription room read A's list (B's ask in
+/// it, 633 B) at w91–w93 and took nothing; B was never placed by its own tree. `None` (a notification): the door's copy,
+/// current there — the list is followed.
+pub fn arrived<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Vec<Io> {
+    #[cfg(test)]
+    let state = if FROM_HELD.with(|f| f.get()) { None } else { state };
+    let copy = state.map(<[u8]>::to_vec).or_else(|| crate::door::held(h, id));
+    // (ARRIVED, no copy in hand: its items not taken — said. A wake-up's re-take of a list not there says nothing.)
+    let Some(copy) = copy else {
+        identity::upkeep_trace(h, &[format!("work list copy {}: arrived but not held here (or not current) — its items not taken", identity::hex(&id[..4]))]);
+        return Vec::new();
+    };
+    let mut io = taken_from(h, id, &copy);
     #[cfg(test)]
     if NO_LIST_ANSWER.with(|f| f.get()) {
         return io;
@@ -396,6 +438,8 @@ pub fn woke<H: Host>(h: &mut H) -> Vec<Io> {
 thread_local! {
     /// THE NEGATIVE CONTROL (d068372): a list's arrival takes its asks, the answer left to the wake-up.
     pub(crate) static NO_LIST_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (9e709b2): a list's arrival taken from the door's copy only, never the one it carried.
+    pub(crate) static FROM_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL: the node follows no list.
     pub(crate) static NO_FOLLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The account's list followed too (not yet in the node: no account work is posted there).
@@ -435,6 +479,9 @@ mod tests {
         assert_eq!(l.open.len(), 2, "a member reads both: {l:?}");
         let lacking = read(&address, &state, &Keys::Space(&SPACE, &[]));
         assert_eq!(lacking.open.keys().collect::<Vec<_>>(), vec![&b.id()], "control: the epoch's item does not open without its key");
+        // AN ENTRY NOT OPENED IS SAID, with why (k88 on 9e709b2: dropped unsaid) — and one that opens is not.
+        assert_eq!(lacking.unopened, vec!["sealed at epoch 7, whose key is not held here (0 held)".to_string()], "the unopened entry said");
+        assert!(l.unopened.is_empty(), "control: a reader holding the key says nothing unopened");
         // A DONE closes its item.
         let done = post(&address, &Entry::Done { item: a.id(), result: [9; 32] }, Seal::Epoch(7, &SECRET));
         let Io::Put { state: d, .. } = done else { panic!() };

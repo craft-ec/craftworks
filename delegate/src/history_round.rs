@@ -156,7 +156,7 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
             continue;
         }
         let Some(a) = craftworks_rules::history::ask(&v) else { continue };
-        take_ask(h, bag_hash, &m, &v, &a, &d, &mut p, &mut new, &mut trace_pending);
+        take_ask(h, bag_hash, &m, &v, &a, &d, &mut p, &mut new, &mut trace_pending, true);
     }
     if p != p0 {
         set_pending(h, &m, &p);
@@ -171,8 +171,11 @@ pub fn inbox<H: Host>(h: &mut H, bag_hash: &[u8; 32], id: &[u8; 32], state: &[u8
 /// AN ASK TAKEN — from the inbox (`inbox`) or the space's work list (`work_asks`): kept pending (one an asker a space,
 /// its newest), its space's round begun when what is kept cannot answer it (`new`).
 #[allow(clippy::too_many_arguments)]
-fn take_ask<H: Host>(h: &mut H, bag_hash: &[u8; 32], m: &[u8; 32], v: &serde_json::Value, a: &craftworks_rules::history::Ask, d: &[String], p: &mut Pending, new: &mut Vec<([u8; 32], [u8; 32])>, trace_pending: &mut Vec<String>) {
+fn take_ask<H: Host>(h: &mut H, bag_hash: &[u8; 32], m: &[u8; 32], v: &serde_json::Value, a: &craftworks_rules::history::Ask, d: &[String], p: &mut Pending, new: &mut Vec<([u8; 32], [u8; 32])>, trace_pending: &mut Vec<String>, say: bool) {
     if d.contains(&craftworks_rules::history::done_key(&a)) {
+        if say {
+            trace_pending.push(format!("history [{}]: {}'s ask (bound {}) — answered here already (its done kept): not again", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below));
+        }
         return;
     }
     if answered_once(&d, &a) {
@@ -199,7 +202,12 @@ fn take_ask<H: Host>(h: &mut H, bag_hash: &[u8; 32], m: &[u8; 32], v: &serde_jso
     // one it follows, never queues beside it, so a burst of re-asks costs one answer (R7: answered once a wake-up,
     // by the newest — it holds every epoch a lower bound asked for; a bound answered here not again, `answered_once`).
     match p.iter().position(|(s, f, ..)| *s == a.space && *f == a.from) {
-        Some(i) if (p[i].2, p[i].3) >= (a.below, a.at) => return,
+        Some(i) if (p[i].2, p[i].3) >= (a.below, a.at) => {
+            if say {
+                trace_pending.push(format!("history [{}]: {}'s ask (bound {}) — already pending here (bound {}): answered with it", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, p[i].2));
+            }
+            return;
+        }
         // (A re-ask of one already pending: its round was begun for the first — a change to the list begins it
         // again by its own input, never the re-ask.)
         Some(i) => {
@@ -253,7 +261,8 @@ fn post_done<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], item: [u8; 32],
 /// THE SPACE's WORK LIST AS READ (`work::taken`): each open HISTORY ASK taken as an inbox's is (`take_ask`); an ask a
 /// done names — another member answered it — dropped; each open ADMIT whose asker the list kept here names, closed.
 /// What goes out (dones).
-pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate::work::Listed) -> Vec<Io> {
+/// `say`: the list moved since it was last read here — every item NOT TAKEN is said, with why (once a change).
+pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate::work::Listed, say: bool) -> Vec<Io> {
     let Some(bag_hash) = crate::rekey_round::Held::of(h).map(|x| x.bag) else { return Vec::new() };
     let sp = identity::hex(space);
     let (mut p, d) = (pending(h, m), done(h, m));
@@ -268,13 +277,22 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
     // own ask and began its space's round for it.)
     let me = identity::upkeep_account(h, m).map(|(did, _)| craftworks_account::did(&did));
     for (id, item) in &l.open {
+        let not_taken = |why: &str| format!("work list [{}]: item {} ({}) not taken — {why}", &sp[..12], &identity::hex(id)[..8], item.kind);
         if item.kind == "history-ask" && me.as_deref().is_some_and(|me| item.target.split('|').next() == Some(me)) {
+            if say {
+                trace.push(not_taken("this account's own ask"));
+            }
             continue;
         }
         let mut t = item.target.split('|');
         match item.kind.as_str() {
             "history-ask" => {
-                let (Some(from), Some(below)) = (t.next(), t.next().and_then(|b| b.parse::<u64>().ok())) else { continue };
+                let (Some(from), Some(below)) = (t.next(), t.next().and_then(|b| b.parse::<u64>().ok())) else {
+                    if say {
+                        trace.push(not_taken(&format!("its target does not parse ({})", item.target)));
+                    }
+                    continue;
+                };
                 let w = t.next().filter(|w| !w.is_empty());
                 let mut v = serde_json::json!({ "kind": "history-ask", "space": sp, "from": from, "below": below, "at": 0 });
                 if let Some(w) = w {
@@ -284,7 +302,7 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
                 if !asks.iter().any(|x| x.3 == *id) {
                     asks.push((sp.clone(), from.to_string(), below, *id));
                 }
-                take_ask(h, &bag_hash, m, &v, &a, &d, &mut p, &mut new, &mut trace);
+                take_ask(h, &bag_hash, m, &v, &a, &d, &mut p, &mut new, &mut trace, say);
             }
             "admit" => {
                 if t.next().is_some_and(|from| roster.iter().any(|x| x == from)) {
@@ -293,6 +311,7 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
                     new.push((*m, *space));
                 }
             }
+            k if say => trace.push(not_taken(&format!("no work of kind {k} is done here"))),
             _ => {}
         }
     }

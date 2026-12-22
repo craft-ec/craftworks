@@ -37,6 +37,9 @@ pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec
     sec!("landing_read", crate::picture::landing_read(c, &id, state.as_deref()));
     // (A VERSIONED COPY this node asked for — `versioned::answered`: its X updated, X's rounds begun.)
     if let Some(io) = sec!("versioned::answered", crate::versioned::answered(c, &id, state.as_deref())) {
+        if crate::work::is_list(c, &id) {
+            identity::upkeep_trace(c, &[format!("work list copy {}: answered as a versioned read — its items not taken in this run", identity::hex(&id[..4]))]);
+        }
         return io;
     }
     if identity::upkeep_inbox(c) == Some(id) {
@@ -45,7 +48,7 @@ pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec
     }
     let now = clock_now(c);
     // (A WORK LIST read: its items taken in this run, `work::taken`.)
-    let mut io = sec!("work", if state.is_some() && crate::work::is_list(c, &id) { crate::work::arrived(c, &id) } else { Vec::new() });
+    let mut io = sec!("work", if state.is_some() && crate::work::is_list(c, &id) { crate::work::arrived(c, &id, state.as_deref()) } else { Vec::new() });
     let reply = Reply::Got { id, state };
     io.extend(sec!("witness::replied", crate::witness_round::replied(c, &reply)));
     io.extend(sec!("keeper::replied", crate::keeper_round::replied(c, &reply)));
@@ -432,7 +435,7 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
     }
     // (A WORK LIST's change: its space marked — run below, an arrival — and its items taken, `work::marks`/`taken`; and
     // any list decided absent under a bag that just moved, read now — `work::follow`.)
-    let mut io = sec!("work", if crate::work::marks(c, &id) { crate::work::arrived(c, &id) } else { Vec::new() });
+    let mut io = sec!("work", if crate::work::marks(c, &id) { crate::work::arrived(c, &id, None) } else { Vec::new() });
     io.extend(sec!("work::follow", crate::work::follow(c)));
     sec!("rekey::notified_by", crate::rekey_round::notified_by(c, &id));
     io.extend(sec!("upkeep::notified_by", crate::upkeep::notified_by(c, &id)));

@@ -776,7 +776,7 @@ fn a_history_ask_on_the_work_list_is_answered_once_and_closed() {
     let state = craftworks_bag_contract::encode(&list, &open);
     let l = crate::work::read(&list, &state, &crate::work::Keys::Space(&SPACE, &epochs));
     assert_eq!(l.open.len(), 2);
-    let io = crate::history_round::work_listed(&mut w.h, &w.member, &SPACE, &l);
+    let io = crate::history_round::work_listed(&mut w.h, &w.member, &SPACE, &l, true);
     let dones = |io: &[Io]| -> Vec<[u8; 32]> {
         io.iter().filter_map(|x| match x {
             Io::Put { params, state, .. } if params.as_slice() == list.as_slice() => Some(crate::work::read(&list, state, &crate::work::Keys::Space(&SPACE, &epochs)).done.into_keys().collect::<Vec<_>>()),
@@ -798,7 +798,7 @@ fn a_history_ask_on_the_work_list_is_answered_once_and_closed() {
             items.extend(entries(&[crate::work::Entry::Done { item: ask.id(), result: [1; 32] }], crate::work::Seal::Epoch(e, &s)));
         }
         let l = crate::work::read(&list, &craftworks_bag_contract::encode(&list, &items), &crate::work::Keys::Space(&SPACE, &epochs));
-        crate::history_round::work_listed(&mut x.h, &x.member, &SPACE, &l);
+        crate::history_round::work_listed(&mut x.h, &x.member, &SPACE, &l, true);
         crate::history_round::answer_pending(&mut x.h, NOW).iter().filter(|x| matches!(x, Io::Put { params, .. } if params.as_slice() == to_c.as_slice())).count()
     };
     let (dropped, kept) = (other(true), other(false));
