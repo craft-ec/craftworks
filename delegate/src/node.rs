@@ -61,6 +61,16 @@ pub fn pump<H: Host>(c: &mut H, io: Vec<Io>) -> Vec<Io> {
     crate::door::pump(c, io, &mut |c, id, state| answered(c, id, state))
 }
 
+/// THE SPACES AN ARRIVAL MARKED, run in its run (`upkeep::pass_now`): never a wake-up later — owner 12-22, "GET/PUT
+/// take seconds; the minutes are ours". Only what the arrival marked runs; a pass it sets aside is carried whole.
+fn arrived<H: Host>(c: &mut H) -> Vec<Io> {
+    #[cfg(test)]
+    if NO_ARRIVAL.with(|f| f.get()) {
+        return Vec::new();
+    }
+    crate::upkeep::pass_now(c)
+}
+
 /// A WAKE-UP: counted; the account's inbox read (and watched, so the node keeps it current); every round's wake-up
 /// step. `(what the rounds asked, what goes out)`.
 pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
@@ -173,8 +183,12 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
         // the run it arrives, within the wake-up's cap, whatever else is still out: live k68 r1 on f43dc69, 12-19, fx —
         // the read the space's round waited on came between w51 and w52 and was driven only by w52's wake-up, another
         // ask being out; C's reads then went one a wake-up.)
-        if crate::door::outstanding(c) && !drives_now(c, &id) {
-            // (Nothing driven yet — but the operations the run's limit queued take this run's: `door::metered`.)
+        // (EVERY ANSWER MOVES ITS ROUND ON IN ITS RUN — 12-22, owner: "GET/PUT take seconds; the minutes are ours". Before,
+        // an answer waited while any other ask was out unless it was a decision's (`drives_now`): live k68 and the
+        // newcomer gate, the last input's answer came with another round's read out and drove nothing until the next
+        // wake-up. Under the wake-up period's cap like every unprompted run's work, `duty::CAP`.)
+        #[cfg(test)]
+        if crate::door::outstanding(c) && batches(c, &id) {
             return Some((0, Vec::new(), end(c, Vec::new())));
         }
         crate::door::loud(true);
@@ -198,6 +212,8 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
                 io.extend(answered(c, id, state));
             }
         }
+        // (…and the spaces the answers marked: run now when no round is there, `upkeep::pass_now`.)
+        io.extend(arrived(c));
         if !later.is_empty() {
             let k = crate::door::carry(c, &[], &later);
             identity::upkeep_trace(c, &[format!("door: this run wrote {} keys (bound {}) — {} taken answer(s) carried to the next call ({k} carried)", c.run_writes(), crate::door::RUN_WRITES, later.len())]);
@@ -210,15 +226,15 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
     Some((0, io, end(c, out)))
 }
 
-/// Whether an answer to `id`, other asks still out, drives the rounds now (`got_in`): a DECISION's — the follower's round
-/// waits on it (`upkeep::waits_on`), or it is an asker's listing (`versioned::decides`). (What it sends is under the
-/// wake-up's cap, `duty::CAP`; a page's chain is free.)
-fn drives_now<H: Host>(c: &H, id: &[u8; 32]) -> bool {
-    #[cfg(test)]
+/// THE NEGATIVE CONTROLS' RULES (the node before 12-22): an answer, other asks still out, waits for them —
+/// `NO_EVERY_ANSWER`: unless it is a decision's (the follower's round waits on it, `upkeep::waits_on`, or an asker's
+/// listing, `versioned::decides`); `NO_DRIVE_NOW`: always.
+#[cfg(test)]
+fn batches<H: Host>(c: &H, id: &[u8; 32]) -> bool {
     if NO_DRIVE_NOW.with(|f| f.get()) {
-        return false;
+        return true;
     }
-    crate::upkeep::waits_on(c, id) || crate::versioned::decides(c, id)
+    NO_EVERY_ANSWER.with(|f| f.get()) && !(crate::upkeep::waits_on(c, id) || crate::versioned::decides(c, id))
 }
 
 
@@ -296,6 +312,11 @@ thread_local! {
     /// THE NEGATIVE CONTROL (f43dc69's rule): an answer is driven only once no ask is out — a round's read waits behind
     /// any other.
     pub(crate) static NO_DRIVE_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (the rule 12-19 to 12-22): an answer waits while another ask is out, unless a decision's.
+    pub(crate) static NO_EVERY_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (the node before 12-22): an arrival only keeps — the inbox opened, and the spaces it marked
+    /// run, at the next wake-up.
+    pub(crate) static NO_ARRIVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// What a page's request CARRIES of a wake-up's background (`page_asked_deciding`): a re-key's held reads, let out as
@@ -350,6 +371,8 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     crate::account_round::move_put(c, &id, ok);
     let mut io = crate::upkeep::replied(c, Reply::Put { id, ok }, now);
     io.extend(written_out(c, &id, ok));
+    // (…and the spaces its answer marked — its write's landing among their inputs: run now, `upkeep::pass_now`.)
+    io.extend(arrived(c));
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
     (io, unprompted(c, out))
@@ -362,6 +385,8 @@ pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>)
     crate::picture::update_answered(c, &id);
     let mut io = crate::upkeep::replied(c, Reply::Updated { id, ok }, now);
     io.extend(written_out(c, &id, ok));
+    // (…and the spaces its answer marked — its write's landing among their inputs: run now, `upkeep::pass_now`.)
+    io.extend(arrived(c));
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
     (io, unprompted(c, out))
@@ -372,14 +397,31 @@ pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>)
 pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
     crate::duty::set_free(false);
     crate::door::notified(c, &id, state);
-    // (THE INBOX changed: only its copy kept — read at the next wake-up, everything that came in the minute together; a
-    // burst of asks costs one write each here, never a read, an opening and a round each. Nothing else reads it.)
-    if identity::upkeep_inbox(c) == Some(id) {
+    // (THE INBOX changed: OPENED IN THE RUN IT ARRIVES — each new item once (`inbox_read`), a history ask answered now
+    // from what the node keeps (`history_round::answer_pending`), the space an ask marked run now (`upkeep::pass_now`).
+    // Never the next wake-up's: owner 12-22, live k68 — A opened B's ask at its next tick. Under the wake-up period's
+    // cap like every unprompted run's work, `duty::CAP`.)
+    #[cfg(test)]
+    let arrival = !NO_ARRIVAL.with(|f| f.get());
+    #[cfg(not(test))]
+    let arrival = true;
+    if identity::upkeep_inbox(c) == Some(id) && !arrival {
         return (Vec::new(), unprompted(c, Vec::new()));
+    }
+    if identity::upkeep_inbox(c) == Some(id) {
+        let st = crate::versioned::read(c, &id, crate::door::held(c, &id));
+        inbox_read(c, id, st.as_deref());
+        let now = clock_now(c);
+        let mut io = crate::history_round::answer_pending(c, now);
+        io.extend(arrived(c));
+        let out = pump(c, io.clone());
+        return (io, unprompted(c, out));
     }
     crate::rekey_round::notified_by(c, &id);
     let mut io = crate::upkeep::notified_by(c, &id);
     io.extend(crate::account_round::notified(c, &id));
+    // (THE SPACES A CHANGE MARKED run in this run when no round is there — never the next wake-up's pass.)
+    io.extend(arrived(c));
     // (…and the account's own round, where the change is its circles' input — `rekey_round::notified_by` brought it
     // forward: run in the run the change arrives, never on the next wake-up.)
     io.extend(crate::rekey_round::run_now(c));

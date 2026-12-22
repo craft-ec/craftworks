@@ -629,7 +629,7 @@ fn own_signed_unread<H: Host>(h: &mut H, id: &[u8; 32], seq: u64) -> Option<Miss
 /// again). (12-22, the G2c collapse P5b: the sent-unanswered record `WRITING` — the same fact as `LANDING`'s, kept
 /// twice — removed.)
 pub(crate) fn written<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> bool {
-    let Some(l) = h.get_secret(&[LANDING, &id[..]].concat()).and_then(|v| Landing::parse(&v)) else { return false };
+    let Some(_l) = h.get_secret(&[LANDING, &id[..]].concat()).and_then(|v| Landing::parse(&v)) else { return false };
     if ok {
         // (ANSWERED IS NOT LANDED — `tail::landed`, the page's rule: the step is never taken as SEEN by its answer; X read
         // after it says whether it landed — `landing_read`. Before (one write path's duplicate): seen at the answer, a
@@ -637,7 +637,7 @@ pub(crate) fn written<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) -> bool {
         // (its step 8 delivered after it), answered, never in X; A waited on it to rest.)
         #[cfg(test)]
         if NO_LANDED.with(|f| f.get()) || std::env::var("SIM_NO_LANDED").is_ok() {
-            let _ = behind(h, &l.member, id, l.step);
+            let _ = behind(h, &_l.member, id, _l.step);
         }
     }
     let _ = ok;
@@ -658,6 +658,7 @@ struct Landing {
     at: u64,
     step: u64,
     mine: Vec<u8>,
+    #[cfg_attr(not(test), allow(dead_code))]
     member: [u8; 32],
     params: Vec<u8>,
 }

@@ -605,6 +605,28 @@ fn cost_gate_idle_is_free_and_a_change_costs_only_what_it_touches() {
     }
 }
 
+/// A PASS SET ASIDE BY A RESUME IS CARRIED WHOLE (`upkeep::pass_now`, 12-22 — runs driven by arrivals call it on every
+/// answer): the cost gate's 20-account node settled, an input change costs what it does at 10. NEGATIVE CONTROL
+/// (`upkeep::NO_CARRY_PASS`, the resume before): the members a resumed pass had not served lose their turn — at 20 a
+/// space's own key change is never read back while settling, and the change after pays for it (or a space never runs).
+#[test]
+fn a_resumed_pass_carries_the_members_it_had_not_served() {
+    let input = |n: usize| {
+        let (_, c) = costs(n);
+        c.iter().find(|(k, _)| *k == "input").map(|(_, m)| total(m)).unwrap_or(usize::MAX)
+    };
+    let (a, b) = (input(10), input(20));
+    let control = std::thread::spawn(move || {
+        crate::upkeep::NO_CARRY_PASS.with(|f| f.set(true));
+        std::panic::catch_unwind(|| input(20)).ok()
+    })
+    .join()
+    .expect("the control");
+    eprintln!("INPUT CHANGE: {a} writes at 10 accounts, {b} at 20; NEGATIVE CONTROL (a resume drops the pass's unserved members): {control:?} at 20");
+    assert!(b <= a + 2, "the input's cost grows with the accounts held: {a} at 10, {b} at 20");
+    assert!(control.is_none_or(|c| c > a + 2), "control: the members a resume dropped are paid for by the next change ({control:?} vs {a})");
+}
+
 /// A LISTED CONTRACT NOT THERE COSTS ONE GET PER LISTING STATE (FOUNDATION §2 R5, §3 R7): a catalog lists a table nobody
 /// made — asked once, DECIDED ABSENT, and never asked again over the wake-ups that follow (11-05, the owner's node: each
 /// asked 6 times on the door's backoff, every ask a 60–75 s not-found parking the delegate — 11 parks in 15 min, 65 page
@@ -844,22 +866,26 @@ fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
 }
 
 /// THE GATE ON A BURST OF HISTORY ASKS: whatever arrives at once — 9 or 30 asks, 6 listed askers (more than a
-/// wake-up answers) and one not listed, every one asking again each minute — a notification costs one commit (the
-/// door's copy and its charge in the duty ledger), a wake-up a bound that does not grow with the burst, every minute after the burst stays under the
-/// budget's refill and so does the whole run on average; each inbox item is opened once; every listed asker is
-/// answered within the cap's bound — ceil(the burst's operations / `duty::CAP`) wake-ups — and at the end only the unlisted asker's ask is pending — once. NEGATIVE CONTROL: the
-/// inbox read on every notification (the rule before) — the gate fires.
+/// wake-up answers) and one not listed, every one asking again each minute. Each ask is OPENED IN ITS NOTIFICATION's
+/// RUN (12-22, owner: "the minutes are ours") — each inbox item once — and answered there from what the node keeps.
+/// Bounded, derived: every wake-up PERIOD's network operations at most `duty::CAP`; a notification's charged writes,
+/// and a wake-up's, at most what one wake-up may (`BURST_WAKEUP_WRITES`: its answers at most
+/// `history_round::ANSWERS_A_WAKEUP`), never growing with the burst (30 against 9); every minute after the burst, and
+/// the whole run on average, under freenet's refill (`REFILL_WRITES`); every listed asker answered within
+/// ceil(the burst's operations / `duty::CAP`) wake-ups; at the end only the unlisted asker's ask pending — once.
+/// NEGATIVE CONTROL (`node::NO_ARRIVAL`, the node before: the inbox opened at the next wake-up): no notification opens
+/// an ask. (Measured 12-22, said in the run: at this cap the burst's listed askers are answered by wake-up 7 opened at
+/// arrival, 4 opened at the wake-up — every re-ask answered as it arrives spends the period's cap.)
 #[test]
 fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
-    let mut woke_first = Vec::new();
+    let mut most = Vec::new();
+    let mut first_answered = None;
     for n in [9, 30] {
         let b = history_burst(n, 6, false);
         let minutes: Vec<usize> = b.woke.clone();
         eprintln!("HISTORY BURST of {n} (6 listed askers + 1 not): notification runs' charged writes {:?} (sum {}); wake-ups' {:?}; opened {} of {} asks; every listed asker answered by wake-up {:?}; left {:?}\n  the burst's minute by key: {:?}", b.notified, b.notified.iter().sum::<usize>(), minutes, b.opened, b.asked, b.all_answered, b.left, b.first);
-        assert!(b.notified_own.iter().all(|w| *w <= 1), "{n} asks: a notification charged more than its one commit: {:?}", b.notified_own);
-        // (…the door's copy — 12-22: the duty ledger's key, the second it allowed, is gone.)
-        assert!(b.notified_keys.iter().all(|w| *w <= 2), "{n} asks: a notification changed more than the door's copy and its charge: {:?}", b.notified_keys);
-        assert!(b.notified.iter().all(|w| *w <= 1 + crate::commit::OUT_A_RUN), "{n} asks: a notification charged more than its copy and the journal's bounded write-out: {:?}", b.notified);
+        assert!(b.periods.iter().all(|p| *p <= crate::duty::CAP), "{n} asks: a wake-up period past the cap {}: {:?}", crate::duty::CAP, b.periods);
+        assert!(b.notified.iter().all(|w| *w <= BURST_WAKEUP_WRITES), "{n} asks: a notification charged past what a wake-up may ({BURST_WAKEUP_WRITES}): {:?}", b.notified);
         assert!(b.woke.iter().all(|w| *w <= BURST_WAKEUP_WRITES), "{n} asks: a wake-up charged past {BURST_WAKEUP_WRITES}: {:?}", b.woke);
         let per_minute: Vec<usize> = (1..b.woke.len()).map(|i| b.woke[i] + b.notified_minute[i]).collect();
         assert!(per_minute.iter().all(|w| *w <= REFILL_WRITES), "{n} asks: a minute after the burst past the refill ({REFILL_WRITES}): {per_minute:?}");
@@ -869,18 +895,23 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
         // (THE CAP's BOUND, derived: the burst sent `b.ops` operations before its last listed asker held an answer — each
         // answer a PUT into the asker's inbox bag, its subscribing read first (`door::hold_first`), beside the burst's
         // other reads — and a wake-up period carries at most `duty::CAP` of them: so at most ceil(ops / CAP) wake-ups.
-        // Before the collapse, by the 2nd: nothing capped a period. Faster bursts are other members' nodes answering too.)
+        // Faster bursts are other members' nodes answering too.)
         let bound = b.ops.div_ceil(crate::duty::CAP);
         eprintln!("{n} asks: every listed asker answered by wake-up {:?}; the burst's operations {} (a period {:?}) — ceil(ops / CAP {}) = {bound}", b.all_answered, b.ops, b.periods, crate::duty::CAP);
         assert!(b.all_answered.is_some_and(|w| w <= bound.max(1)), "{n} asks: a listed asker not answered within ceil({} ops / CAP {}) = {bound} wake-ups: {:?}", b.ops, crate::duty::CAP, b.all_answered);
         assert!(b.left.len() == 1 && b.left[0].0 == person(0x7D).id(), "{n} asks: only D's ask left pending, once: {:?}", b.left);
-        woke_first.push(b.woke[0]);
+        most.push(b.woke[0]);
+        assert!(b.notified_keys.iter().any(|w| *w > 2), "{n} asks: no notification opened its ask (each changed only the door's copy): {:?}", b.notified_keys);
+        first_answered.get_or_insert(b.all_answered);
     }
-    assert!(woke_first[1] <= woke_first[0] + 2, "the burst's wake-up grows with the burst: {woke_first:?}");
-    // NEGATIVE CONTROL: the inbox read on every notification — each charges its read, its trace, its pending list.
-    let b = history_burst(9, 6, true);
-    eprintln!("CONTROL (inbox read on every notification): notification runs' keys changed {:?}", b.notified_keys);
-    assert!(b.notified_keys.iter().any(|w| *w > 2), "control: reading the inbox on every notification must fire the gate: {:?}", b.notified_keys);
+    assert!(most[1] <= most[0] + 2, "the burst's wake-up grows with the burst (9 against 30): {most:?}");
+    // NEGATIVE CONTROL: the inbox opened only at the next wake-up — the asks answered later.
+    crate::node::NO_ARRIVAL.with(|f| f.set(true));
+    let b = history_burst(9, 6, false);
+    crate::node::NO_ARRIVAL.with(|f| f.set(false));
+    let ours = first_answered.flatten();
+    eprintln!("CONTROL (inbox opened at the wake-up): every listed asker answered by wake-up {:?} (opened at arrival: {ours:?}); notification runs' keys changed {:?}", b.all_answered, b.notified_keys);
+    assert!(b.notified_keys.iter().all(|w| *w <= 2), "control: an ask opened in a notification's run: {:?}", b.notified_keys);
 }
 
 impl Gate {
@@ -1039,19 +1070,20 @@ fn cost_gate_owner_shape_with_its_page_asking_decisions_reads_within_a_park() {
     // — `NO_METER`; this shape stays within 4 unmetered too (measured), so it is a MEASUREMENT of the page-open reads.)
 }
 
-/// AN UNLISTED ASKER's LISTING IS READ AND DECIDED ON IN THE WAKE-UP THAT OPENS ITS ASK (live k68 r1 on 52a6536, 12-18,
+/// AN UNLISTED ASKER's LISTING IS READ AND DECIDED ON IN THE RUN THAT OPENS ITS ASK — the inbox notification's, 12-22
+/// (live k68 r1 on 52a6536, 12-18,
 /// fx: C's ask opened at w43, its node's writers bag lacking C — "its copy d8d59d33 asked", then "1 read(s) held for the
 /// duty budget … balance 4423 ms" (a versioned copy is LOW: held to the 4.8 s reserve); got at w44 — "its node's copy
 /// updated" — and nothing ran; the pass that placed C at w45, 48 s before the probe's end. r2 the same: asked w51 and
 /// held at 4827 ms, got w52, placed w54). Here: the bag's push lost (the network's bag lists C, the node's copy does
-/// not), C's ask naming its device in the inbox; the live balances (4.4 s, then 4.9 s). Counted: the wake-ups from the
-/// one that opens the ask to the one whose pass runs with the bag's copy holding C — 0 (the same). NEGATIVE CONTROL
-/// (`versioned::NO_DECIDES`, 52a6536's rule: the copy LOW, its answer only marking): 2, as live (1 on the ledger's
-/// refill re-measured 12-21).
+/// not), C's ask naming its device in the inbox. Counted, step 0 the inbox notification's run and then the wake-ups:
+/// the ask OPENED in the notification's run (never a wake-up later — owner 12-22, "the minutes are ours"), and the pass
+/// with the bag's copy holding C run there too. NEGATIVE CONTROL (`node::NO_ARRIVAL`, the node before: an arrival only
+/// keeps): the ask opened at the first wake-up.
 #[test]
-fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() {
+fn an_unlisted_askers_listing_is_decided_on_in_the_run_that_opens_its_ask() {
     fn run(control: bool) -> (Option<usize>, Option<usize>, Option<usize>) {
-        crate::versioned::NO_DECIDES.with(|f| f.set(control));
+        crate::node::NO_ARRIVAL.with(|f| f.set(control));
         let mut g = Gate::with(1, 1);
         g.settle();
         let sp = g.accts[0].spaces[0].id;
@@ -1073,12 +1105,14 @@ fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() 
         let v = json!({ "kind": "history-ask", "space": hex(sp), "from": c.id(), "below": 5, "at": 1, "w": hex(cdev) }).to_string();
         let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&g.accts[0].p.data), v.as_bytes(), [0x6C; 32]));
         g.net.st.insert(inbox, craftworks_bag_contract::encode(&mine, &[item]));
-        g.notify();
-        // THE LIVE BALANCES (fx, w43 on): 4.4 s, then 4.9 s.
+        // (Step 0: the inbox's NOTIFICATION's run — the ask opens there, 12-22; then the wake-ups.)
         let (mut opened, mut read, mut placed) = (None, None, None);
-        for (k, bal) in [4_423_000, 4_900_000, 4_900_000, 4_900_000].into_iter().enumerate() {
+        for (k, bal) in [None, Some(4_423_000), Some(4_900_000), Some(4_900_000), Some(4_900_000)].into_iter().enumerate() {
             let from = identity::upkeep_trace_lines(&g.h.m).len();
-            g.wake_at(bal);
+            match bal {
+                None => g.notify(),
+                Some(b) => g.wake_at(b),
+            }
             let lines = identity::upkeep_trace_lines(&g.h.m);
             let new = &lines[from.min(lines.len())..];
             if opened.is_none() && new.iter().any(|l| l.contains("its ask names its device")) {
@@ -1094,18 +1128,16 @@ fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() 
                 placed = Some(k);
             }
         }
-        crate::versioned::NO_DECIDES.with(|f| f.set(false));
+        crate::node::NO_ARRIVAL.with(|f| f.set(false));
         (opened, read, placed)
     }
     let (o, r, p) = run(false);
     eprintln!("ASK OPENED at wake-up {o:?}, ITS LISTING READ at {r:?}, ITS PASS at {p:?}");
     let (co, cr, cp) = run(true);
-    eprintln!("NEGATIVE CONTROL (the copy LOW, its answer only marking): opened {co:?}, read {cr:?}, pass {cp:?}");
-    assert_eq!(co, Some(0), "control: the ask opened at the first wake-up");
-    // (Two wake-ups more live, on the budget of then — removed with the collapse, 12-22.)
-    assert!(cp.is_some_and(|c| c >= 1), "control: 52a6536's rule takes a wake-up more ({cr:?}, {cp:?})");
-    assert_eq!(o, Some(0), "the ask opened at the first wake-up");
-    assert_eq!((r, p), (Some(0), Some(0)), "the asker's listing read and decided on in the wake-up that opened its ask");
+    eprintln!("NEGATIVE CONTROL (an arrival only keeps): opened {co:?}, read {cr:?}, pass {cp:?}");
+    assert_eq!(co, Some(1), "control: the ask opened at the first wake-up after its notification");
+    assert_eq!(o, Some(0), "the ask opened in its notification's run, not at a wake-up");
+    assert_eq!((r, p), (Some(0), Some(0)), "the asker's listing read and decided on in the run that opened its ask");
 }
 
 /// A NEWCOMER IS PLACED IN THE RUN ITS LAST INPUT ARRIVES (live k68 r1 on f43dc69 + e416f06, 12-19, fx — A's node): C
@@ -1117,12 +1149,13 @@ fn an_unlisted_askers_listing_is_decided_on_in_the_wake_up_that_opens_its_ask() 
 /// of a LOW feed held to the 4.8 s reserve) — C never placed before the probe's end (5:07 after the join).
 /// Here: A's node, its space's round waiting on a LATE read (A's catalog lists a feed newly: its read not answered) — it
 /// gives way at the next wake-up and begins again; C joins by a code (its `join` act in its own feed, its catalog listing
-/// a LOW table too, its writers-bag item's push lost) and asks its history; the ask opens at the next wake-up (the live
-/// balance 4.4 s), another round's read still out; then the late read comes. COUNTED: where C is placed — in the run
-/// chain that late read drives (the last input), before any later wake-up. NEGATIVE CONTROLS, one per change:
-/// `upkeep::NO_RESUME` (a round there: `pass_now` does nothing), `node::NO_DRIVE_NOW` (an answer waits while another ask
-/// is out) — each places C a wake-up later. (12-22, the G2c collapse: no read is held for a budget — the third control,
-/// `door::NO_ROUND_DECIDES`, went with the duty ledger.)
+/// a LOW table too, its writers-bag item's push lost) and asks its history; the ask opens IN ITS NOTIFICATION's RUN
+/// (12-22) and resumes the round; a wake-up, another round's read still out; then the late read comes. COUNTED: where C
+/// is placed — in the run chain that late read drives (the last input), or, when that chain has reached the wake-up
+/// period's cap (`duty::CAP` — measured here: the resumed round's reads took it), the first wake-up after it; never
+/// later. NEGATIVE CONTROLS: `upkeep::NO_RESUME` (a round there: `pass_now` does nothing), `node::NO_DRIVE_NOW` (an
+/// answer waits while another ask is out) — each places C later. (12-22, the G2c collapse: no read is held for a budget
+/// — the control `door::NO_ROUND_DECIDES` went with the duty ledger.)
 #[test]
 fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1131,7 +1164,7 @@ fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
         Wake(usize),
         Never,
     }
-    fn run(c_off: bool, d1_off: bool) -> (At, Vec<String>) {
+    fn run(c_off: bool, d1_off: bool) -> (At, bool, Vec<String>) {
         crate::upkeep::NO_RESUME.with(|f| f.set(c_off));
         crate::node::NO_DRIVE_NOW.with(|f| f.set(d1_off));
         let mut g = Gate::with(1, 1);
@@ -1201,12 +1234,13 @@ fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
         let v = json!({ "kind": "history-ask", "space": hex(sp), "from": c.id(), "below": 5, "at": 1, "w": hex(cdev) }).to_string();
         let item = craftworks_bag_contract::grind(&mine, &identity::seal_to(&identity::inbox_public(&g.accts[0].p.data), v.as_bytes(), [0x6C; 32]));
         g.net.st.insert(inbox, craftworks_bag_contract::encode(&mine, &[item]));
-        g.notify();
-        // THE ASK OPENS (the live balance 4.4 s) — another round's read still out (any: live, a held copy's +sub).
+        // THE ASK OPENS IN ITS NOTIFICATION's RUN (12-22: never a wake-up later) — then a wake-up, another round's read
+        // still out (any: live, a held copy's +sub).
         let opened = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("its ask names its device")).count();
         let o0 = opened(&g);
+        g.notify();
+        assert!(opened(&g) > o0, "C's ask opened in its notification's run");
         g.wake_at(4_423_000);
-        assert!(opened(&g) > o0, "C's ask opened at this wake-up");
         let mut other = [0u8; 32];
         other[31] = 0x07;
         g.late.insert(other);
@@ -1214,9 +1248,12 @@ fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
         g.h.end_run();
         g.drive(out);
         let mut at = if added(&g) > base { At::Wake(0) } else { At::Never };
+        let mut capped = false;
         // THE LATE READ COMES (the last input): its run, and every call it drives.
         if at == At::Never {
             g.late_answer(&late);
+            crate::duty::set_free(false);
+            capped = crate::duty::room(&g.h.m) == 0;
             if added(&g) > base {
                 at = At::Late;
             }
@@ -1233,17 +1270,21 @@ fn a_newcomer_is_placed_in_the_run_its_last_input_arrives() {
         crate::upkeep::NO_RESUME.with(|f| f.set(false));
         crate::node::NO_DRIVE_NOW.with(|f| f.set(false));
         let t = identity::upkeep_trace_lines(&g.h.m);
-        (at, t[t.len().saturating_sub(60)..].to_vec())
+        (at, capped, t[t.len().saturating_sub(60)..].to_vec())
     }
-    let (at, trace) = run(false, false);
-    eprintln!("C PLACED: {at:?}");
+    let (at, capped, trace) = run(false, false);
+    eprintln!("C PLACED: {at:?} (the wake-up period's cap {} reached in the late input's chain: {capped})", crate::duty::CAP);
     let controls = [("NO_RESUME (c)", run(true, false).0), ("NO_DRIVE_NOW (d)", run(false, true).0)];
     for (name, c) in &controls {
         eprintln!("NEGATIVE CONTROL {name}: C placed {c:?}");
     }
-    assert_eq!(at, At::Late, "C placed in the run chain its last input drives — trace:\n{}", trace.join("\n"));
+    // (THE BOUND, derived: in the run chain its last input drives — or, that chain having reached the wake-up period's
+    // cap (`duty::CAP`: what is left waits, in order, for the next period), in the first wake-up after it. Never later.)
+    let bound = if capped { At::Wake(1) } else { At::Late };
+    assert_eq!(at, bound, "C placed in the run chain its last input drives, or the first period after it when that chain reached the cap — trace:\n{}", trace.join("\n"));
+    let rank = |a: &At| match a { At::Late => 0, At::Wake(k) => 1 + *k, At::Never => usize::MAX };
     for (name, c) in &controls {
-        assert!(!matches!(c, At::Late | At::Wake(0)), "control {name}: placed {c:?} — the scenario does not exercise it");
+        assert!(rank(c) > rank(&at), "control {name}: placed {c:?}, not later than {at:?} — the scenario does not exercise it");
     }
 }
 

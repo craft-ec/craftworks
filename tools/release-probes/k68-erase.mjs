@@ -130,10 +130,9 @@ await A.ctx.close();
 // C: a NEW ACCOUNT on fz, joining after the erase.
 const Z = await open(17693);
 const cDid = await step("C registers on fz", register(Z, PIN.z, "carol"), 300000);
-// (Control: the card C reads for B really has no member now — else this run tests nothing.)
-let bCard = null;
-for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) { bCard = await Z.ev(async d => { const c = await (await app.require("directory")).card(d, { fresh: true }); return c ? { beekem: c.beekem ?? null } : null; }, bDid).catch(e => ({ ERR: e.message })); if (bCard && !bCard.beekem) break; await wait(5000); }
-check("control: C reads B's card without its member", !!bCard && !bCard.beekem, bCard);
+// (No control on B's card: its member is its NODE's to write (G2c 3c/3d.4, `account_round::own_member`) and is
+// restored after the erase — a fresh node judging B's add without it is the unit test
+// `k68_a_fresh_node_judges_an_add_whose_member_dropped_its_card`, with its control.)
 await step("C joins", Z.ev(async c => (await app.require("conversation")).join(c), code2), 180000).catch(e => say("join C:", e.message));
 let tZ = null;
 for (const end = Date.now() + CROSS_DEVICE_MS; Date.now() < end; ) {

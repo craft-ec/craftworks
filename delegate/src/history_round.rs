@@ -255,6 +255,16 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
     for m in identity::upkeep_members(h) {
         re.extend(card_step(h, &m));
     }
+    let mut io = answer_pending(h, now_ms);
+    io.extend(re);
+    io
+}
+
+/// AN ASK ANSWERED IN THE RUN IT ARRIVES (`node::notified`, the inbox's change): the pending asks answered from what this
+/// node keeps — `woke`'s answers, never a wake-up later (owner 12-22: "GET/PUT take seconds; the minutes are ours" —
+/// live k68, an ask opened at its node's next tick). Under the same caps: `ANSWERS_A_WAKEUP` and the wake-up period's
+/// `duty::CAP`.
+pub fn answer_pending<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
     let mut io = Vec::new();
     for m in identity::upkeep_members(h) {
         let mut spaces: Vec<String> = Vec::new();
@@ -267,7 +277,6 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             // (Answers counted — a card step naming them is not one.)
             let left = ANSWERS_A_WAKEUP.saturating_sub(io.iter().filter(|x| matches!(x, Io::Put { code: crate::upkeep::Code::Bag, .. })).count());
             if left == 0 {
-                io.extend(re);
                 return io;
             }
             let Some(space) = identity::unhex32(&sp) else { continue };
@@ -277,7 +286,6 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             io.extend(answers(h, &m, &space, &roster, &keys, now_ms, left));
         }
     }
-    io.extend(re);
     io
 }
 
@@ -637,6 +645,12 @@ pub fn card_step<H: Host>(h: &mut H, m: &[u8; 32]) -> Option<Io> {
         return crate::door::held_copy(h, &o.id_bytes()).then(|| Io::Get { id: o.id_bytes(), subscribe: true });
     };
     if !o.absorb(&st) || craftworks_data::flush_due(o.pending_rows(), owed.len()) {
+        return None;
+    }
+    // (UNDER THE WAKE-UP PERIOD's CAP — its step and its versioned copy, two operations that go out together
+    // (`versioned::asks`): owed, written in a period with room for both. 12-22, the burst gate: a notification's run
+    // signed the card past the cap — its UPDATE queued, its copy's PUT sent, the period at 11.)
+    if crate::duty::room(h) < 2 {
         return None;
     }
     let step = o.prepare_rows(&owed.iter().map(|(_, k)| (k.clone(), b"1".to_vec())).collect::<Vec<_>>())?;
