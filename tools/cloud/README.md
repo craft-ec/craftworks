@@ -75,8 +75,10 @@ A node is up when `http://127.0.0.1:<ws>/v1/contract/web/$SITE/` answers 200 aft
 
 ## 5. Runs
 
-- Per change: `./build.sh`, the affected delegate groups (never `sim_tests`), one k68 run with the chain's earlier
-  probes first, so A is loaded.
+- Per change: `./build.sh`, the affected delegate groups (never `sim_tests`), then the probes the change touches, at the
+  same time: `tools/cloud/side-by-side.sh k88-join-kick k87-rot k68-erase` (joining and removing a person; adding and
+  removing a device; a newcomer let in with every other page closed). Each has its own copy of the four nodes. After a
+  fix, only the probe that failed.
 - Per release candidate: one two-hop upgrade gate (OLD → NEW), then the probe set once
   (`tools/release-probes/run.sh`). A failure stops the run; no reruns for a pass.
 - The verdict goes back to the Mac session with the sha, the logs and every FAILED line. Only the Mac publishes.
