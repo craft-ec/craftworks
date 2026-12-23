@@ -5,12 +5,12 @@
 //! (`:807-821`, `contract.rs:5046-5062`). A page's request and every leg of it are never charged (`:5357`).
 //!
 //! THE DELEGATE KEEPS NO MODEL OF THAT BUCKET (no balance, no reserve, no price of a run): an UNPROMPTED run's network
-//! operations are CAPPED at `CAP` a wake-up — a GET, its SUBSCRIBE, a PUT, an UPDATE each one, each an answer's run
+//! operations are CAPPED at `CAP` a wake-up, what a quiet one left unused SAVED for a busy one (`SAVED_MAX`) — a GET, its SUBSCRIBE, a PUT, an UPDATE each one, each an answer's run
 //! freenet charges — and what is past it waits: a read WANTED, asked by a later wake-up (`door::issue`), an UPDATE in
 //! the door's queue (`door::metered`), or taken by a page's request (free). A PUT is never held: its producer makes only what the cap leaves it and builds
 //! the rest again from its inputs at a later wake-up. Nothing is dropped; nothing is priced.
 //!
-//! SIZED FROM THE MEASURED COSTS, under the REFILL — the burst never relied on (`CAP`).
+//! SIZED FROM THE MEASURED COSTS: `CAP` under the REFILL, what is saved under a third of the burst (`SAVED_MAX`).
 
 use crate::upkeep::Io;
 use craftworks_identity::{self as identity, Host};
@@ -30,9 +30,15 @@ pub const OP_US: u64 = 40_000;
 /// after the wake-up's own run, at the measured cost of one: the SUSTAINABLE rate (10). One cap for all of them, no
 /// kind of run outside it.
 pub const CAP: usize = ((REFILL_A_WAKEUP_US - WAKE_US) / OP_US) as usize;
-/// This wake-up period's operations sent so far: `(wake-up count, ops)` — keyed by the count, so every charged run of
-/// the period adds to the same tally and the next wake-up starts a new one.
-const SPENT: &[u8] = b"identity_upkeep/cap";
+/// WHAT QUIET WAKE-UPS LEAVE UNUSED IS KEPT, this much in all (12-23) — freenet keeps it too: its bucket holds 10 s, and
+/// 78 operations at `OP_US` are 3.1 s of it; the rest is for what no cap holds, a burst of notifications. Before, a
+/// period's unused operations were lost and work with every page closed crawled on an idle node: live k90,
+/// 12-23, a kick's file re-key ready at wake-up 3 and done at 8 — 291 s, 13 operations a minute, the bucket near
+/// full. (Under freenet's 100 legs a chain too.)
+pub const SAVED_MAX: usize = 6 * CAP;
+/// The operations left: `(wake-up count, left)` as of that wake-up — each wake-up since adds `CAP`, up to `SAVED_MAX`.
+/// None kept yet: all of it, as freenet's bucket for a delegate it has not run starts full.
+const LEFT: &[u8] = b"identity_upkeep/cap-left";
 /// What a network operation counts against the cap: each answer freenet charges (a GET that subscribes: two).
 pub fn cap_of(x: &Io) -> usize {
     match x {
@@ -40,9 +46,16 @@ pub fn cap_of(x: &Io) -> usize {
         Io::Put { .. } | Io::Update { .. } => 1,
     }
 }
-fn spent<H: Host>(h: &H) -> usize {
-    let w = identity::upkeep_wakeups(h);
-    h.get_secret(SPENT).filter(|b| b.len() == 16).filter(|b| u64::from_le_bytes(b[..8].try_into().expect("8")) == w).map_or(0, |b| u64::from_le_bytes(b[8..].try_into().expect("8")) as usize)
+fn left<H: Host>(h: &H) -> usize {
+    #[cfg(test)]
+    let lost = NO_SAVED.with(|f| f.get());
+    #[cfg(not(test))]
+    let lost = false;
+    let most = if lost { CAP } else { SAVED_MAX };
+    let Some(b) = h.get_secret(LEFT).filter(|b| b.len() == 16) else { return most };
+    let n = |r: std::ops::Range<usize>| u64::from_le_bytes(b[r].try_into().expect("8"));
+    let wakes = identity::upkeep_wakeups(h).saturating_sub(n(0..8)) as usize;
+    (n(8..16) as usize).saturating_add(wakes.saturating_mul(CAP)).min(most)
 }
 /// What this run may still send under the cap: unbounded in a free run (a page's request or a leg of it).
 pub fn room<H: Host>(h: &H) -> usize {
@@ -53,21 +66,48 @@ pub fn room<H: Host>(h: &H) -> usize {
     if free() {
         return usize::MAX;
     }
-    CAP.saturating_sub(spent(h))
+    left(h)
 }
 #[cfg(test)]
 thread_local! {
     /// THE NEGATIVE CONTROL: no cap — an unprompted run sends all it may (freenet's 4 a run only).
     pub(crate) static NO_CAP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL: a notification's run takes nothing from what is saved.
+    pub(crate) static NO_NOTIFIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (5362ba82's rule): a period's unused operations are lost, each wake-up has `CAP`.
+    pub(crate) static NO_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-/// `n` operations sent by an unprompted run, counted against this wake-up's cap.
+/// `n` operations sent by an unprompted run, taken from what is left.
 pub fn took<H: Host>(h: &mut H, n: usize) {
     if free() || n == 0 {
         return;
     }
     let w = identity::upkeep_wakeups(h);
-    h.set_secret(SPENT, &[w.to_le_bytes(), ((spent(h) + n) as u64).to_le_bytes()].concat());
+    h.set_secret(LEFT, &[w.to_le_bytes(), (left(h).saturating_sub(n) as u64).to_le_bytes()].concat());
 }
+/// A NOTIFICATION's RUN: `NOTIFIED_OPS` taken from what is SAVED, never from this wake-up's own `CAP` — freenet charges it
+/// too, and no cap holds it: it comes when another node writes. Without it the saved operations went out on top of a burst
+/// of them: k90, 12-23 (spend build), joins and a kick in one period, 41 notifications and the 78 — 11.7 s charged, the
+/// bucket 2.6 s in debt, the next wake-ups skipped and the re-key not taken up for minutes. Only `CAP` is promised, so a
+/// busy space's notifications never starve the node's own work. (`asked`: what its rounds asked. One no round here reads
+/// asks nothing, ends at once and writes nothing for this.)
+pub fn notified<H: Host>(h: &mut H, asked: &[Io]) {
+    if asked.is_empty() {
+        return;
+    }
+    #[cfg(test)]
+    if NO_NOTIFIED.with(|f| f.get()) {
+        return;
+    }
+    let l = left(h);
+    let to = l.saturating_sub(NOTIFIED_OPS).max(l.min(CAP));
+    if to < l {
+        let w = identity::upkeep_wakeups(h);
+        h.set_secret(LEFT, &[w.to_le_bytes(), (to as u64).to_le_bytes()].concat());
+    }
+}
+/// A notification's run against an operation's answer, measured (k90, 12-23): 111 ms against 26–83.
+const NOTIFIED_OPS: usize = 2;
 // ---- FREE WORK: A PAGE's REQUEST AND EVERY LEG OF IT ----
 //
 // freenet 0.2.146 charges ONLY unprompted runs (`contract.rs:4680` `is_unprompted_run`: a wake-up, a notification and
@@ -157,4 +197,61 @@ pub fn chain_takes<H: Host>(h: &mut H, n: u32) -> bool {
     }
     h.set_secret(CHAIN, &(used + n).to_le_bytes());
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testhost::Map;
+
+    /// WHAT QUIET WAKE-UPS LEAVE UNUSED IS THERE FOR A BUSY ONE, up to `SAVED_MAX`, and never sent twice: work all day
+    /// goes at `CAP` a wake-up. NEGATIVE CONTROL (`NO_SAVED`): `CAP`, however long the node was idle.
+    #[test]
+    fn quiet_wake_ups_unused_operations_are_saved_for_a_busy_one() {
+        fn run(control: bool) -> Vec<usize> {
+            NO_SAVED.with(|f| f.set(control));
+            set_free(false);
+            let mut h = Map::default();
+            let mut w = 0u64;
+            let mut wake = |h: &mut Map, n: u64| {
+                w += n;
+                h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+            };
+            wake(&mut h, 1);
+            took(&mut h, SAVED_MAX);
+            let mut rooms = vec![room(&h)];
+            for quiet in [1, 1, 2, 60] {
+                wake(&mut h, quiet);
+                rooms.push(room(&h));
+                let all = room(&h);
+                took(&mut h, all);
+                assert_eq!(room(&h), 0, "taken once");
+            }
+            NO_SAVED.with(|f| f.set(false));
+            rooms
+        }
+        assert_eq!(run(false), vec![0, CAP, CAP, 2 * CAP, SAVED_MAX]);
+        assert_eq!(run(true), vec![0, CAP, CAP, CAP, CAP], "control: the unused lost");
+        // (Notifications take from what is saved, down to a wake-up's own — which they never touch.)
+        let asked = [Io::Get { id: [1; 32], subscribe: false }];
+        let saved = |control: bool| {
+            NO_NOTIFIED.with(|f| f.set(control));
+            let mut h = Map::default();
+            let mut seen = vec![room(&h)];
+            for n in [1, 9, 200] {
+                (0..n).for_each(|_| notified(&mut h, &asked));
+                notified(&mut h, &[]);
+                seen.push(room(&h));
+            }
+            took(&mut h, 3);
+            notified(&mut h, &asked);
+            seen.push(room(&h));
+            NO_NOTIFIED.with(|f| f.set(false));
+            seen
+        };
+        assert_eq!(saved(false), vec![SAVED_MAX, SAVED_MAX - 2, SAVED_MAX - 20, CAP, CAP - 3]);
+        assert_eq!(saved(true), vec![SAVED_MAX, SAVED_MAX, SAVED_MAX, SAVED_MAX, SAVED_MAX - 3], "control: they take nothing");
+        assert!(SAVED_MAX as u64 * OP_US * 3 < 10_000_000, "under a third of freenet's burst");
+        assert!(SAVED_MAX < 100, "under the legs freenet lets a chain take");
+    }
 }

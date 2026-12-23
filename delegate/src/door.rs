@@ -1451,6 +1451,8 @@ mod tests {
             crate::duty::NO_CAP.with(|f| f.set(control));
             crate::duty::set_free(false);
             let mut h = Map::default();
+            // (Nothing saved: a node busy until now.)
+            crate::duty::took(&mut h, crate::duty::SAVED_MAX);
             wake(&mut h, 1);
             let mut first = Vec::new();
             let mut at = 1u8;
@@ -1477,7 +1479,7 @@ mod tests {
             NO_WANTED_NOW.with(|f| f.set(control));
             let mut h = Map::default();
             wake(&mut h, 1);
-            crate::duty::took(&mut h, crate::duty::CAP);
+            crate::duty::took(&mut h, crate::duty::SAVED_MAX);
             let (out, _) = issue(&mut h, (1..6).map(|i| get(i, true)).collect());
             assert!(metered(&mut h, out).is_empty(), "the cap spent: all wait");
             crate::duty::set_free(true);

@@ -519,11 +519,18 @@ fn costs(n: usize) -> (BTreeMap<String, usize>, Vec<(&'static str, BTreeMap<Stri
     assert_eq!(g.passes().len(), before, "idle: no round ran");
     let mut out = Vec::new();
     // (2) ONE CHANGE of each kind.
-    // A space's INPUT changed: an act added in account 3's second space.
+    // A space's INPUT changed: an act added in an account's second space — one whose inputs are FOLLOWED: 20 accounts of
+    // 3 spaces are past the 240 subscriptions a delegate holds, and which go without depends on the order they were first
+    // read in; one not followed is read again each time its round runs, one GET whatever the accounts held.
+    let i = (3..n).find(|i| {
+        let s = &g.accts[*i].spaces[1];
+        [&s.acts.o, &s.keyops.o, &s.cat.o].iter().all(|o| g.subs.contains(&id(TAIL, &o.params)))
+    });
+    let i = i.expect("an account whose second space is followed");
     out.push(("input", g.event(|g| {
-        let did = g.accts[3].p.id();
-        g.accts[3].spaces[1].acts.put("a1", &json!({ "act": "named", "did": did, "at": 2 }).to_string());
-        g.net.seed_tail(&g.accts[3].spaces[1].acts.o);
+        let did = g.accts[i].p.id();
+        g.accts[i].spaces[1].acts.put("a1", &json!({ "act": "named", "did": did, "at": 2 }).to_string());
+        g.net.seed_tail(&g.accts[i].spaces[1].acts.o);
     })));
     // A HISTORY ASK in the inbox (the first account's first space, from a newcomer).
     out.push(("history ask", g.event(|g| {
@@ -874,7 +881,7 @@ fn history_burst(asks: usize, listed: usize, inbox_on_notify: bool) -> Burst {
 /// THE GATE ON A BURST OF HISTORY ASKS: whatever arrives at once — 9 or 30 asks, 6 listed askers (more than a
 /// wake-up answers) and one not listed, every one asking again each minute. Each ask is OPENED IN ITS NOTIFICATION's
 /// RUN (12-22, owner: "the minutes are ours") — each inbox item once — and answered there from what the node keeps.
-/// Bounded, derived: every wake-up PERIOD's network operations at most `duty::CAP`; a notification's charged writes,
+/// Bounded, derived: the network operations at most what was saved (`duty::SAVED_MAX`) and `duty::CAP` a wake-up since; a notification's charged writes,
 /// and a wake-up's, at most what one wake-up may (`BURST_WAKEUP_WRITES`: its answers at most
 /// `history_round::ANSWERS_A_WAKEUP`), never growing with the burst (30 against 9); every minute after the burst, and
 /// the whole run on average, under freenet's refill (`REFILL_WRITES`); every listed asker answered within
@@ -892,7 +899,7 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
         let b = history_burst(n, 6, false);
         let minutes: Vec<usize> = b.woke.clone();
         eprintln!("HISTORY BURST of {n} (6 listed askers + 1 not): notification runs' charged writes {:?} (sum {}); wake-ups' {:?}; opened {} of {} asks; every listed asker answered by wake-up {:?}; left {:?}\n  the burst's minute by key: {:?}", b.notified, b.notified.iter().sum::<usize>(), minutes, b.opened, b.asked, b.all_answered, b.left, b.first);
-        assert!(b.periods.iter().all(|p| *p <= crate::duty::CAP), "{n} asks: a wake-up period past the cap {}: {:?}", crate::duty::CAP, b.periods);
+        assert!(b.periods.iter().enumerate().all(|(i, _)| b.periods[..=i].iter().sum::<usize>() <= crate::duty::SAVED_MAX + i * crate::duty::CAP), "{n} asks: past what was saved ({}) and the cap a wake-up since ({}): {:?}", crate::duty::SAVED_MAX, crate::duty::CAP, b.periods);
         assert!(b.notified.iter().all(|w| *w <= BURST_WAKEUP_WRITES), "{n} asks: a notification charged past what a wake-up may ({BURST_WAKEUP_WRITES}): {:?}", b.notified);
         assert!(b.woke.iter().all(|w| *w <= BURST_WAKEUP_WRITES), "{n} asks: a wake-up charged past {BURST_WAKEUP_WRITES}: {:?}", b.woke);
         let per_minute: Vec<usize> = (1..b.woke.len()).map(|i| b.woke[i] + b.notified_minute[i]).collect();
@@ -920,11 +927,14 @@ fn cost_gate_a_burst_of_history_asks_stays_under_the_refill() {
     let ours = first_answered.flatten();
     eprintln!("CONTROL (inbox opened at the wake-up): every listed asker answered by wake-up {:?} (opened at arrival: {ours:?}); notification runs' keys changed {:?}", b.all_answered, b.notified_keys);
     assert!(b.notified_keys.iter().all(|w| *w <= 2), "control: an ask opened in a notification's run: {:?}", b.notified_keys);
-    // NEGATIVE CONTROL: every re-ask answered again — answered later, more operations.
+    // NEGATIVE CONTROL: every re-ask answered again — answered later, more operations. (On a node with nothing saved, where
+    // the cap holds the answers over wake-ups: with `SAVED_MAX` the first answers all go at once, before any re-ask.)
+    crate::duty::NO_SAVED.with(|f| f.set(true));
     let ours9 = history_burst(9, 6, false);
     crate::history_round::REANSWER.with(|f| f.set(true));
     let b = history_burst(9, 6, false);
     crate::history_round::REANSWER.with(|f| f.set(false));
+    crate::duty::NO_SAVED.with(|f| f.set(false));
     eprintln!("CONTROL (every re-ask answered again): every listed asker answered by wake-up {:?}, operations {} (answered once: {:?}, {})", b.all_answered, b.ops, ours9.all_answered, ours9.ops);
     assert!(b.all_answered > ours9.all_answered && b.ops > ours9.ops, "control: re-asks answered again cost nothing more");
 }
@@ -2100,13 +2110,13 @@ fn a_pending_write_survives_wake_ups_whose_cap_is_taken() {
             h.set_secret(identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
         };
         wake(&mut h);
-        crate::duty::took(&mut h, crate::duty::CAP);
+        crate::duty::took(&mut h, crate::duty::SAVED_MAX);
         let out = crate::door::pump(&mut h, vec![put], &mut |_, _, _| Vec::new());
         assert!(!out.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == bag)), "behind the cap: the read waits");
         assert!(crate::door::held_back_bags(&h).contains(&bag), "the write pending");
         for _ in 0..CAPPED {
             wake(&mut h);
-            crate::duty::took(&mut h, crate::duty::CAP);
+            crate::duty::took(&mut h, crate::duty::SAVED_MAX);
             let back = crate::door::woke(&mut h).io;
             let out = crate::door::pump(&mut h, back, &mut |_, _, _| Vec::new());
             assert!(!out.iter().any(|x| matches!(x, Io::Get { id, .. } if *id == bag)), "the cap taken: nothing of it out");

@@ -909,12 +909,23 @@ one item. Whoever CAUSES work posts it, in the same run as its cause (a removal 
 posts its history ask on its space's list instead of in one node's inbox). **Done** = a done entry with the item's id
 and the id of its result; a node that reads it skips the item.
 
+**A re-key's item names its salt itself**, by a hash, not by its number (12-23): two nodes that each saw one removal their
+own way make two salts of one number until their trees merge. By number, the done of the re-key under the losing salt
+closed the one under the salt that won, and the row stayed on a key whose pieces one node held.
+
 **Taking** needs no lock and no claim. Each node works the open items it can do, ordered by
 `hash(its node id ‖ item id)`, so different nodes start on different items; within the per-period cap (`duty::CAP`),
 the rest at its next arrival or wake-up, or by another node first. Two nodes doing one item is harmless because its
 result is the same: identical bytes (a re-key derives its pieces from the file, the new key and the file's id — no
 random nonce — so two nodes write the same pieces) or a merge (BeeKEM operations, set unions). The re-key round's
 `Taking` state (a row another node re-keyed) is this rule already.
+
+**The cap saves up** (12-23): operations a wake-up period leaves unused are kept, up to six periods' (`duty::SAVED_MAX`, 78),
+as freenet keeps the time unused, up to 10 s. A period's worth was lost before: a kick's file re-key with every page
+closed waited over 5 wake-ups at 13 operations each (291 s) on a node freenet had charged almost nothing; now 23 s.
+Steady work still goes at `duty::CAP` a wake-up. A notification's run takes two from what is saved, never from a
+wake-up's own 13 (`duty::notified`): freenet charges it too, and joins with a kick in one minute overspent the bucket
+(11.7 s charged, 2.6 s in debt) until it counted; the least left since is 2.4 s.
 
 **Following**: a node subscribes to the lists of its spaces and its account — one contract each — not to every input;
 an item's inputs are plain GETs when it is taken. A list's change is an arrival (R7): it runs at once.

@@ -435,6 +435,7 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
         let now = clock_now(c);
         let mut io = sec!("answer_pending", crate::history_round::answer_pending(c, now));
         io.extend(arrived(c));
+        crate::duty::notified(c, &io);
         let out = pump(c, io.clone());
         return (io, unprompted(c, out));
     }
@@ -450,6 +451,8 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
     // (…and the account's own round, where the change is its circles' input — `rekey_round::notified_by` brought it
     // forward: run in the run the change arrives, never on the next wake-up.)
     io.extend(sec!("rekey::run_now", crate::rekey_round::run_now(c)));
+    // (Before what it asks is let out: freenet charges this run too, `duty::notified`.)
+    crate::duty::notified(c, &io);
     let out = pump(c, io.clone());
     (io, unprompted(c, out))
 }

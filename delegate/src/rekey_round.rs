@@ -1392,15 +1392,33 @@ fn write_row<H: Host>(h: &mut H, c: &Held, r: Round, due: &Task, row: &str, burn
 }
 
 /// A RE-KEY's ITEM on the space's work list (FOUNDATION §3 "Work lists"): `kind` "rekey", `target` "<file id>|<salt
-/// number>" ("|pub": a public file, keyed by its content alone) — every member that finds the row due posts the same
-/// item. Its pieces are the same whoever makes them (`files`: key and nonces derived, no random one), so two doing it
+/// number>|<the salt's tag>" ("|pub": a public file, keyed by its content alone) — every member that finds the row due
+/// posts the same item. (THE SALT ITSELF, not its number alone: two nodes that each saw one removal their own way make two
+/// salts of one number until their trees merge, and the row under the losing one is due again (`rekey::stale`). By number,
+/// the done of the losing re-key closed the winning one: k90, 12-23, both nodes re-keyed in one second, each skipped the
+/// other's, the row stayed on a key only one node held the pieces of, and no page could open the file.) Its pieces are the same whoever makes them (`files`: key and nonces derived, no random one), so two doing it
 /// is harmless; a done read skips it.
 fn rekey_item(t: &Task, salt: Option<([u8; 32], i64)>) -> crate::work::Item {
-    let n = if t.public { "pub".to_string() } else { salt.map(|s| s.1.to_string()).unwrap_or_default() };
+    let n = if t.public { "pub".to_string() } else { salt.map(|s| salt_name(&s)).unwrap_or_default() };
     crate::work::Item::new("rekey", &format!("{}|{n}", t.id), &[])
+}
+/// A salt named on the list: its number, and a hash of it that tells it from another of that number (never the salt).
+fn salt_name((s, n): &([u8; 32], i64)) -> String {
+    #[cfg(test)]
+    if SALT_BY_NUMBER.with(|f| f.get()) {
+        return n.to_string();
+    }
+    format!("{n}|{}", table::hex(&blake3::derive_key("craftworks rekey item salt", s)[..8]))
+}
+/// (Tests: the item of file `id` under salt `s`, numbered `n`.)
+#[cfg(test)]
+pub(crate) fn item_id_for_tests(id: &str, s: [u8; 32], n: i64) -> [u8; 32] {
+    crate::work::Item::new("rekey", &format!("{id}|{}", salt_name(&(s, n))), &[]).id()
 }
 #[cfg(test)]
 thread_local! {
+    /// THE NEGATIVE CONTROL (5362ba82's rule): a re-key's item names its salt by number alone.
+    pub(crate) static SALT_BY_NUMBER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL: the space's work list neither posted to nor read by the re-key — every due row re-keyed
     /// here, each node deriving its work from its own copies alone.
     pub(crate) static NO_REKEY_ITEMS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };

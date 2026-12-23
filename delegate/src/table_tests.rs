@@ -1835,7 +1835,7 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
 /// joins — with a page of the node open. The page's requests carry the re-key (`node::carry`) and every leg of their
 /// chains is free; what an UNPROMPTED run sends — an answer that came back charged — is under the same cap as everything
 /// (`duty::CAP`, a wake-up PERIOD: every charged run between two wake-ups). THE DERIVED BOUND: each period's charged
-/// answer runs — each the answer to one operation the cap let out, a subscription's its own — at most `CAP`; the file
+/// answer runs — each the answer to one operation the cap let out, a subscription's its own — at most what was saved and `CAP` a wake-up since; the file
 /// re-keyed within 300 s (5 wake-ups), its old pieces burned, no wake-up skipped. (Before the collapse, 12-22: ~0
 /// charged, the budget holding an unprompted run's reads for the page — the page-reads-for-node layer P2 deleted.)
 /// CONTROL (`duty::NO_CAP`): the same re-key uncapped — a period past the cap. (Each on its own thread: the delegate's
@@ -1856,8 +1856,17 @@ fn a_files_rekey_with_a_page_open_is_charged_within_the_cap() {
     assert!(skipped.is_empty(), "wake-ups skipped: {skipped:?}");
     assert!(rekeyed.is_some_and(|w| w <= 5), "re-keyed by wake-up {rekeyed:?}: past 300 s");
     assert!(burned.is_some(), "its old pieces never burned");
-    assert!(periods.iter().all(|n| *n <= crate::duty::CAP), "a period's charged answer runs past the cap {}: {periods:?}", crate::duty::CAP);
-    assert!(control.6.iter().any(|n| *n > crate::duty::CAP), "control: uncapped, a period past the cap — the scenario exercises it: {:?}", control.6);
+    let within = |p: &[usize]| (0..p.len()).all(|i| p[..=i].iter().sum::<usize>() <= crate::duty::SAVED_MAX + i * crate::duty::CAP);
+    assert!(within(&periods), "charged answer runs past what was saved ({}) and the cap a wake-up since ({}): {periods:?}", crate::duty::SAVED_MAX, crate::duty::CAP);
+    // (CONTROL, the rule before: nothing saved — the re-key's operations held over later periods.)
+    let unsaved = std::thread::spawn(|| {
+        crate::duty::NO_SAVED.with(|f| f.set(true));
+        rekey_with_a_page_open(START)
+    })
+    .join()
+    .expect("the control");
+    eprintln!("CONTROL (NO_SAVED): re-keyed by wake-up {:?}, charged answer runs a period {:?}", unsaved.2, unsaved.6);
+    assert!(unsaved.6.iter().all(|n| *n <= crate::duty::CAP) && periods[0] > crate::duty::CAP, "the scenario takes what was saved: {periods:?}, control {:?}", unsaved.6);
 }
 
 thread_local! {
@@ -1995,7 +2004,21 @@ fn a_rekey_done_by_another_member_on_the_work_list_is_skipped() {
     crate::rekey_round::NO_REKEY_ITEMS.with(|f| f.set(true));
     let (_, _, _, _, control) = rekey_pieces(4, &others);
     crate::rekey_round::NO_REKEY_ITEMS.with(|f| f.set(false));
+    // A DONE UNDER ANOTHER SALT OF THE SAME NUMBER (a node that saw the removal its own way, before the trees merged)
+    // closes nothing: every row re-keyed here under the merged salt. CONTROL (`SALT_BY_NUMBER`): every row skipped, left
+    // under a salt that lost.
+    let under_another = || {
+        let ids: std::collections::BTreeSet<[u8; 32]> = (1..=4).map(|i| crate::rekey_round::item_id_for_tests(&format!("file{i}"), [0x99; 32], 1)).collect();
+        LIST_SEEN.with(|l| *l.borrow_mut() = Some((ids.clone(), ids)));
+        rekey_pieces(4, &others).4
+    };
+    let another = under_another();
+    crate::rekey_round::SALT_BY_NUMBER.with(|f| f.set(true));
+    let by_number = under_another();
+    crate::rekey_round::SALT_BY_NUMBER.with(|f| f.set(false));
     LIST_SEEN.with(|l| *l.borrow_mut() = None);
+    assert_eq!(another, pieces, "a done under a losing salt closes nothing");
+    assert!(by_number.is_empty(), "control: by number alone, it closed every row");
     crate::duty::NO_CAP.with(|f| f.set(false));
     eprintln!("RE-KEY ITEMS, 4 files: posted {} item(s) ({item_writes} entries), {} done(s); re-keyed here {}; with the dones read {}; CONTROL (no list) {}", items.len(), dones.len(), pieces.len(), skipped.len(), control.len());
     assert_eq!((items.len(), item_writes, dones.len(), pieces.len()), (4, 4, 4, 4), "each due row an item, posted once, closed once");

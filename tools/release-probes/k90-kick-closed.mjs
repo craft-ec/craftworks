@@ -143,6 +143,9 @@ for (let end = Date.now() + 180000; Date.now() < end; ) {
   if (JSON.stringify(again) === JSON.stringify(base)) break;
   base = again;
 }
+// (K90_QUIET_MS: the space left alone this long first — a kick on nodes that have been quiet, their unused operations
+// saved (`duty::SAVED_MAX`), beside the default's kick in the same minutes as the joins.)
+if (process.env.K90_QUIET_MS) { say("quiet for", Number(process.env.K90_QUIET_MS) / 1000, "s"); await wait(Number(process.env.K90_QUIET_MS)); }
 // THE KICK — then every A and C page closed.
 const tKick = Date.now();
 await step("A kicks B", A.ev(async ([id, did]) => { const sp = (await (await app.require("space")).mine()).find(s => s.id === id); return (await (await app.require("moderation")).of(sp)).remove(did); }, [sid, bDid]), 180000).catch(e => say("kick:", e.message));
@@ -232,7 +235,12 @@ const decided = [...after(aNode).map(x => ({ node: "A", ...x })), ...after(cNode
 // (Who took B out is reported, not judged: B's own page — open, for the raw reads — takes its member out when kicked;
 // otherwise a node does. That B is out is checked above.)
 say("B taken out by:", decided.some(x => x.step === "keys-reconciled" && /1 removed/.test(x.why ?? "")) ? "a node" : "B's own page (kicked, it leaves)");
-check("a NODE re-keyed the space's files (files-rekeyed, after the kick)", decided.some(x => x.step === "files-rekeyed"), decided.map(x => `${x.node} ${x.step}: ${String(x.why).slice(0, 90)}`));
+// (By the nodes' own lines naming this run's space — new, so only its kick re-keys it — never by the step's time: a step
+// carries its WAKE-UP's, and a re-key done in the period the kick fell in says one from before the kick — 12-23, done 23 s
+// after it.)
+const rekeyedBy = [["A", 17693], ["C", 17691]].filter(([, port]) => nodeTraceRaw(port).some(l => l.includes(`decided files-rekeyed [${String(sid).slice(0, 12)}]`))).map(([w]) => w);
+say("files re-keyed by the node of:", rekeyedBy.join(", ") || "none");
+check("a NODE re-keyed the space's files (files-rekeyed, after the kick)", rekeyedBy.length > 0, decided.map(x => `${x.node} ${x.step}: ${String(x.why).slice(0, 90)}`));
 // A's PAGE did no key change after the kick (its whole trace, on file).
 const fsm = await import("node:fs");
 const aTrace = (() => { try { return fsm.readFileSync(`${TRACE}/17693-1.trace`, "utf8"); } catch { return ""; } })();
