@@ -53,6 +53,11 @@ address comes from the key that signs it, and that key's seed is not in the repo
     export SITE=<address>
     tools/release-probes/publish-to.sh "$PWD" 17692
     unset PUBLISH_KEY_SEED                               # the nodes' signers hold the key now
+    node tools/cloud/allow-background.mjs                # "allowed" for each of the four
+
+The last step presses Allow on freenet's one prompt per node, "run in the background". It is asked for 60 s at the first
+page load; unanswered, the node's delegate never wakes up (its trace stays at `w0`) and the probes fail. Run it before
+any page or probe opens the site on a fresh node; `NOT ASKED` on a node whose trace stays at `w0` means wipe it.
 
 A node is up when `http://127.0.0.1:<ws>/v1/contract/web/$SITE/` answers 200 after a publish to it.
 
