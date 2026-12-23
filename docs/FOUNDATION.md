@@ -926,6 +926,10 @@ closed waited over 5 wake-ups at 13 operations each (291 s) on a node freenet ha
 Steady work still goes at `duty::CAP` a wake-up. A notification's run takes two from what is saved, never from a
 wake-up's own 13 (`duty::notified`): freenet charges it too, and joins with a kick in one minute overspent the bucket
 (11.7 s charged, 2.6 s in debt) until it counted; the least left since is 2.4 s.
+**It refills by the clock, not by the wake-ups that ran** (12-23): freenet refills by the clock, and skips wake-ups while a
+delegate is in debt, but never a notification. Counted by wake-ups, a node in debt read a newcomer's asks for ten
+minutes and sent none of the reads that let it in (k68 after eight probes). What waits is taken by the next
+notification with room under the cap (`node::waiting`), not by a wake-up alone.
 
 **Following**: a node subscribes to the lists of its spaces and its account — one contract each — not to every input;
 an item's inputs are plain GETs when it is taken. A list's change is an arrival (R7): it runs at once.

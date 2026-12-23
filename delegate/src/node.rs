@@ -413,6 +413,12 @@ pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>)
     (io, unprompted(c, out))
 }
 
+/// WHAT THE CAP LEFT WANTED, taken by a notification's run once the cap has room again (`duty::room`, by the clock): not
+/// the next wake-up's alone — freenet skips wake-ups while the delegate is in debt, never notifications (12-23, k68).
+fn waiting<H: Host>(c: &mut H) -> Vec<Io> {
+    if crate::duty::room(c) < 2 { Vec::new() } else { crate::door::wanted_now(c) }
+}
+
 /// A SUBSCRIBED contract's CHANGE: the door's copy replaced; the spaces whose rounds read it marked, the follower's and
 /// the files round's, and the account rounds that read it (R7). `(what the rounds asked, what goes out)`.
 pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
@@ -435,6 +441,7 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
         let now = clock_now(c);
         let mut io = sec!("answer_pending", crate::history_round::answer_pending(c, now));
         io.extend(arrived(c));
+        io.extend(waiting(c));
         crate::duty::notified(c, &io);
         let out = pump(c, io.clone());
         return (io, unprompted(c, out));
@@ -451,6 +458,7 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
     // (…and the account's own round, where the change is its circles' input — `rekey_round::notified_by` brought it
     // forward: run in the run the change arrives, never on the next wake-up.)
     io.extend(sec!("rekey::run_now", crate::rekey_round::run_now(c)));
+    io.extend(waiting(c));
     // (Before what it asks is let out: freenet charges this run too, `duty::notified`.)
     crate::duty::notified(c, &io);
     let out = pump(c, io.clone());

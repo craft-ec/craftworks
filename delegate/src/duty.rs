@@ -5,7 +5,7 @@
 //! (`:807-821`, `contract.rs:5046-5062`). A page's request and every leg of it are never charged (`:5357`).
 //!
 //! THE DELEGATE KEEPS NO MODEL OF THAT BUCKET (no balance, no reserve, no price of a run): an UNPROMPTED run's network
-//! operations are CAPPED at `CAP` a wake-up, what a quiet one left unused SAVED for a busy one (`SAVED_MAX`) — a GET, its SUBSCRIBE, a PUT, an UPDATE each one, each an answer's run
+//! operations are CAPPED at `CAP` a wake-up's period (by the clock, `LEFT`), what a quiet one left unused SAVED for a busy one (`SAVED_MAX`) — a GET, its SUBSCRIBE, a PUT, an UPDATE each one, each an answer's run
 //! freenet charges — and what is past it waits: a read WANTED, asked by a later wake-up (`door::issue`), an UPDATE in
 //! the door's queue (`door::metered`), or taken by a page's request (free). A PUT is never held: its producer makes only what the cap leaves it and builds
 //! the rest again from its inputs at a later wake-up. Nothing is dropped; nothing is priced.
@@ -36,8 +36,14 @@ pub const CAP: usize = ((REFILL_A_WAKEUP_US - WAKE_US) / OP_US) as usize;
 /// 12-23, a kick's file re-key ready at wake-up 3 and done at 8 — 291 s, 13 operations a minute, the bucket near
 /// full. (Under freenet's 100 legs a chain too.)
 pub const SAVED_MAX: usize = 6 * CAP;
-/// The operations left: `(wake-up count, left)` as of that wake-up — each wake-up since adds `CAP`, up to `SAVED_MAX`.
-/// None kept yet: all of it, as freenet's bucket for a delegate it has not run starts full.
+/// The operations left: `(wake-up count, left, the run's clock)` as of that run — since then `CAP` a minute BY THE CLOCK,
+/// up to `SAVED_MAX`; with no clock (`door::now_ms` 0), or one gone back, `CAP` a wake-up. None kept yet: all of it, as
+/// freenet's bucket for a delegate it has not run starts full.
+///
+/// BY THE CLOCK, NEVER BY THE WAKE-UPS THAT RAN (12-23): freenet refills by the clock and SKIPS wake-ups while a delegate
+/// is in debt — and notifications, charged and never refused, keep it there on a busy node. Counted by wake-ups, a
+/// skipped one was a minute's operations lost: live k68 after eight probes, fx — no wake-up for 10 minutes, a newcomer's
+/// asks read in five notification runs, and not one of the reads that let it in sent.
 const LEFT: &[u8] = b"identity_upkeep/cap-left";
 /// What a network operation counts against the cap: each answer freenet charges (a GET that subscribes: two).
 pub fn cap_of(x: &Io) -> usize {
@@ -46,16 +52,40 @@ pub fn cap_of(x: &Io) -> usize {
         Io::Put { .. } | Io::Update { .. } => 1,
     }
 }
+/// A wake-up's period, as freenet runs them.
+const PERIOD_MS: u64 = 60_000;
+/// The run's clock (ms; 0: none known).
+fn clock_ms() -> u64 {
+    #[cfg(test)]
+    return CLOCK_MS.with(|c| c.get());
+    #[cfg(not(test))]
+    crate::door::now_ms()
+}
 fn left<H: Host>(h: &H) -> usize {
+    left_at(h).0
+}
+/// `left`, and the clock it is counted to: a part of an operation's time not yet one is kept for the next run.
+fn left_at<H: Host>(h: &H) -> (usize, u64) {
+    let now = clock_ms();
     #[cfg(test)]
     let lost = NO_SAVED.with(|f| f.get());
     #[cfg(not(test))]
     let lost = false;
     let most = if lost { CAP } else { SAVED_MAX };
-    let Some(b) = h.get_secret(LEFT).filter(|b| b.len() == 16) else { return most };
+    let Some(b) = h.get_secret(LEFT).filter(|b| b.len() == 24) else { return (most, now) };
     let n = |r: std::ops::Range<usize>| u64::from_le_bytes(b[r].try_into().expect("8"));
-    let wakes = identity::upkeep_wakeups(h).saturating_sub(n(0..8)) as usize;
-    (n(8..16) as usize).saturating_add(wakes.saturating_mul(CAP)).min(most)
+    let (kept, at) = (n(8..16) as usize, n(16..24));
+    if at == 0 || now < at {
+        let wakes = identity::upkeep_wakeups(h).saturating_sub(n(0..8)) as usize;
+        return (kept.saturating_add(wakes.saturating_mul(CAP)).min(most), now);
+    }
+    let since = (now - at).saturating_mul(CAP as u64) / PERIOD_MS;
+    let all = kept.saturating_add(since as usize);
+    (all.min(most), if all >= most { now } else { at + since * PERIOD_MS / CAP as u64 })
+}
+fn keep_left<H: Host>(h: &mut H, left: usize, at: u64) {
+    let w = identity::upkeep_wakeups(h);
+    h.set_secret(LEFT, &[w.to_le_bytes(), (left as u64).to_le_bytes(), at.to_le_bytes()].concat());
 }
 /// What this run may still send under the cap: unbounded in a free run (a page's request or a leg of it).
 pub fn room<H: Host>(h: &H) -> usize {
@@ -76,14 +106,16 @@ thread_local! {
     pub(crate) static NO_NOTIFIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (5362ba82's rule): a period's unused operations are lost, each wake-up has `CAP`.
     pub(crate) static NO_SAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A test's clock (ms; 0: none — operations counted by wake-ups; also THE NEGATIVE CONTROL of counting by the clock).
+    pub(crate) static CLOCK_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 /// `n` operations sent by an unprompted run, taken from what is left.
 pub fn took<H: Host>(h: &mut H, n: usize) {
     if free() || n == 0 {
         return;
     }
-    let w = identity::upkeep_wakeups(h);
-    h.set_secret(LEFT, &[w.to_le_bytes(), (left(h).saturating_sub(n) as u64).to_le_bytes()].concat());
+    let (l, at) = left_at(h);
+    keep_left(h, l.saturating_sub(n), at);
 }
 /// A NOTIFICATION's RUN: `NOTIFIED_OPS` taken from what is SAVED, never from this wake-up's own `CAP` — freenet charges it
 /// too, and no cap holds it: it comes when another node writes. Without it the saved operations went out on top of a burst
@@ -99,11 +131,10 @@ pub fn notified<H: Host>(h: &mut H, asked: &[Io]) {
     if NO_NOTIFIED.with(|f| f.get()) {
         return;
     }
-    let l = left(h);
+    let (l, at) = left_at(h);
     let to = l.saturating_sub(NOTIFIED_OPS).max(l.min(CAP));
     if to < l {
-        let w = identity::upkeep_wakeups(h);
-        h.set_secret(LEFT, &[w.to_le_bytes(), (to as u64).to_le_bytes()].concat());
+        keep_left(h, to, at);
     }
 }
 /// A notification's run against an operation's answer, measured (k90, 12-23): 111 ms against 26–83.
@@ -203,6 +234,40 @@ pub fn chain_takes<H: Host>(h: &mut H, n: u32) -> bool {
 mod tests {
     use super::*;
     use crate::testhost::Map;
+
+    /// WAKE-UPS SKIPPED, THE CLOCK GOES ON: `CAP` a minute whether or not one ran, small takings losing no part of it, and
+    /// a wake-up adding nothing of its own; a clock gone back counts by wake-ups. NEGATIVE CONTROL (no clock): nothing.
+    #[test]
+    fn a_skipped_wake_up_loses_no_operations() {
+        set_free(false);
+        let sent = |clock: bool| {
+            let mut h = Map::default();
+            let at = |s: u64| CLOCK_MS.with(|c| c.set(if clock { 1_000_000 + s * 1000 } else { 0 }));
+            at(0);
+            took(&mut h, SAVED_MAX);
+            let mut sent = 0;
+            // (Ten minutes of notifications, one every 3 s: no wake-up.)
+            for s in (3..=600).step_by(3) {
+                at(s);
+                let n = room(&h);
+                sent += n;
+                took(&mut h, n);
+            }
+            h.set_secret(identity::UPKEEP_WAKEUPS, &1u64.to_le_bytes());
+            let woke = room(&h);
+            (sent, woke, h)
+        };
+        let (n, woke, h) = sent(true);
+        assert!(n == 10 * CAP || n + 1 == 10 * CAP, "{n} of {}", 10 * CAP);
+        assert!(woke <= 1, "the wake-up adds nothing of its own: {woke}");
+        CLOCK_MS.with(|c| c.set(500_000));
+        assert_eq!(room(&h), CAP, "a clock gone back: by wake-ups");
+        CLOCK_MS.with(|c| c.set(1_000_000_000));
+        assert_eq!(room(&h), SAVED_MAX, "never past what is saved");
+        let (n, woke, _) = sent(false);
+        CLOCK_MS.with(|c| c.set(0));
+        assert_eq!((n, woke), (0, CAP), "control: nothing until a wake-up runs");
+    }
 
     /// WHAT QUIET WAKE-UPS LEAVE UNUSED IS THERE FOR A BUSY ONE, up to `SAVED_MAX`, and never sent twice: work all day
     /// goes at `CAP` a wake-up. NEGATIVE CONTROL (`NO_SAVED`): `CAP`, however long the node was idle.

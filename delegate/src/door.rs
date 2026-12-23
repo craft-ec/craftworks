@@ -1235,7 +1235,8 @@ thread_local! {
     /// THE NEGATIVE CONTROL (0d5a12b's door): what the cap left wanted waits for the next wake-up, a page asking or not.
     pub(crate) static NO_WANTED_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
-/// A PAGE ASKED: the reads the cap left WANTED, taken by its request (free, `duty`'s "or taken by a page's request") —
+/// A PAGE ASKED (or a notification came with room under the cap, `node::waiting`): the reads the cap left WANTED, taken by
+/// its request (free, `duty`'s "or taken by a page's request") —
 /// as many as one run sends (freenet's 4 a run), in order; the rest by the next request, or the next wake-up. Handed
 /// back as `woke` does: issued by the request's own pump. (Live k68, 12-23, fx: a joiner's last read left wanted; 18
 /// requests of A's open page went by in 40 s, and the wake-up sent it — B let in 74 s after it joined.)
@@ -1505,6 +1506,35 @@ mod tests {
     }
     fn get(id: u8, subscribe: bool) -> Io {
         Io::Get { id: [id; 32], subscribe }
+    }
+
+    /// WAKE-UPS SKIPPED (freenet, the delegate in debt), what the cap left wanted goes with the next notifications as the
+    /// clock refills it. NEGATIVE CONTROL (no clock: counted by wake-ups): nothing goes, however many come.
+    #[test]
+    fn with_its_wake_ups_skipped_a_node_still_asks_what_waits() {
+        let run = |clock: bool| {
+            let at = |s: u64| crate::duty::CLOCK_MS.with(|c| c.set(if clock { 1_000_000 + s * 1000 } else { 0 }));
+            at(0);
+            crate::duty::set_free(false);
+            let mut h = Map::default();
+            wake(&mut h, 1);
+            crate::duty::took(&mut h, crate::duty::SAVED_MAX);
+            let (out, _) = issue(&mut h, (1..6).map(|i| get(i, true)).collect());
+            assert!(metered(&mut h, out).is_empty(), "the cap spent: all wait");
+            let sent: Vec<usize> = (1..=4)
+                .map(|i| {
+                    at(i * 20);
+                    INSTANCE_OPS.with(|s| s.set(0));
+                    crate::node::notified(&mut h, [200; 32], b"a change").1.len()
+                })
+                .collect();
+            crate::duty::CLOCK_MS.with(|c| c.set(0));
+            sent
+        };
+        let (with, without) = (run(true), run(false));
+        eprintln!("SKIPPED WAKE-UPS: reads sent a notification {with:?}; NEGATIVE CONTROL (by wake-ups): {without:?}");
+        assert_eq!(with.iter().sum::<usize>(), 5, "all five asked");
+        assert_eq!(without, vec![0; 4], "control: nothing asked");
     }
 
     /// AN ANSWER WRITES ONLY ITSELF (FOUNDATION §3 R7 — 11-03, spend build: a GET answer's run wrote ~10 keys, 85–225 ms,
