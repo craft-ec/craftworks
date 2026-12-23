@@ -935,6 +935,15 @@ it took nine operations of a period's 13 (the inbox read and followed, the put, 
 has heard nothing by its second re-ask posts that re-ask as an item of its own, and that one is answered into its inbox, copied
 and named there (a lost push healed as before).
 
+**A done says what it handed** (12-23): a history ask's done names the generations handed, and a member's node holding one
+more below the ask's bound answers too (`work::Listed::covered`). Any done closed it before: a node that held one
+generation answered first, and the members who held the rest, back later, never did (sim `enter`).
+
+**A page makes the list, before the listing that leads to it** (12-23): a node never makes a bag, and reads a list not
+there again only when the writers bag moves. So a joiner's page posts its admit first and lists itself after, saying the
+list is there (`list`); in a space where no listing says so (made before work lists), the first member's page to read the
+writers makes the list and lists itself again (storage.js `listSelf`). Without it every ask there was lost.
+
 A space's list is followed once its writers bag is held. A space just made is served before its page has put that bag:
 read NOT THERE, it is read again at the page's own requests (3, 6, 12, 24 s apart, four at most, `work::look_again`),
 and in the run it lands the list is followed; not left to the next wake-up (12-23, live k68: B joined in between and

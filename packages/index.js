@@ -213,7 +213,9 @@ export async function start(ctx) {
   // THE SPACE's WORK LIST (FOUNDATION §3 "Work lists"; the node's `work.rs` — one format): an item `{ kind, target,
   // reads }` posted OPEN (the space's own `bag-work-open` key: a joiner holds no key yet). A page's post is a client PUT
   // — hosted — so the joiner's page MAKES the list (a delegate never makes a bag); every member's node follows it.
-  async function workPost(sp, item) {
+  // No `item`: the list made, empty.
+  async function workPost(sp, item = null) {
+    if (!item) return drop(await sealedAddress(sp, "work"), new Uint8Array(0), "making the space's work list");
     const key = glue.space_table_key(sp.idBytes, "bag-work-open");
     const out = glue.bag_seal(key, OPEN, enc.encode(JSON.stringify(item)), crypto.getRandomValues(new Uint8Array(12)));
     await drop(await sealedAddress(sp, "work"), out, "the space's work list");

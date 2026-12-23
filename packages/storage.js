@@ -1460,6 +1460,7 @@ export async function start(ctx) {
   // Read once per space (again when asked).
   const bags = new Map(); // space id → Promise<{ set }>
   const copied = new Set(); // `space|writer` listed again with the space's own key
+  const workListed = new Set(); // space ids whose work list this page made for a space from before work lists
   // A FRESH read shared: one in flight, or one done in the last few seconds, answers every table that asks (each open
   // table asked on every key or device change: a dozen identical reads at once).
   const freshAt = new Map(); // space id → when its last fresh read began
@@ -1484,6 +1485,12 @@ export async function start(ctx) {
               copied.add(`${sp.id}|${w}`);
               index.spacePoint(sp, "writers", { w }).catch(e => (copied.delete(`${sp.id}|${w}`), ctx.failed("storage", e, `${sp.name ?? sp.id.slice(0, 8)}: listing ${w.slice(0, 8)} for every member: ${e?.message ?? e}`)));
             }
+          // A SPACE MADE BEFORE WORK LISTS: no listing says its list is there (`list`), and a node's ask on a list not
+          // there is lost (a delegate never makes a bag). A member's page makes it, once per page and space.
+          if (sp.self && b.set.has(sp.self) && !items.some(i => i?.list) && !workListed.has(sp.id)) {
+            workListed.add(sp.id);
+            ctx.background("storage: work list", listSelf(index, sp, sp.self, null));
+          }
           return b;
         })().catch(e => (bags.delete(sp.id), Promise.reject(e))),
       );
@@ -1497,17 +1504,25 @@ export async function start(ctx) {
     await (await ctx.require("index")).spacePoint(sp, "writers", { w, pub: app });
     b.pub?.add(`${w}|${app}`);
   }
+  // THIS DEVICE LISTED in the space's writers bag, the space's WORK LIST made FIRST (`item(did)` posted on it, or empty):
+  // a node reads the list again only when the writers bag moves (`work::follow`), so the listing comes after what it is
+  // to find — and says the list is there (`list`).
+  async function listSelf(index, sp, w, item) {
+    const acc = await space.account();
+    if (!acc?.id) return item ? index.spacePoint(sp, "writers", { w }) : undefined;
+    const list = await index.workPost(sp, item?.(acc.id)).then(() => true, e => (ctx.failed("storage", e, `${sp.name ?? sp.id.slice(0, 8)}: its work list: ${e?.message ?? e}`), false));
+    if (list || item) await index.spacePoint(sp, "writers", { w, did: acc.id, ...(list ? { list } : {}) });
+  }
   async function listWriters(sp, ws) {
     const index = await ctx.require("index");
     const b = await ctx.optional("storage: writersBag", writersBag(sp), () => ({ set: new Set() }));
     for (const w of ws)
       if (!b.set.has(w)) {
         // (THIS device's listing names its account too — K8.3: a self-joiner's acts are read before the list names it.)
-        const acc = w === sp.self ? await space.account() : null;
-        await index.spacePoint(sp, "writers", acc?.id ? { w, did: acc.id } : { w });
-        // (…and ITS ADMIT on the space's work list: every member's node follows the list — the join an arrival there,
+        // (…with ITS ADMIT on the space's work list: every member's node follows the list — the join an arrival there,
         // whoever's node runs first; the node closes it once its list names the joiner — `history_round::work_listed`.)
-        if (acc?.id) await index.workPost(sp, { kind: "admit", target: `${acc.id}|${w}`, reads: [] }).catch(e => ctx.failed("storage", e, `${sp.name ?? sp.id.slice(0, 8)}: its admit on the work list: ${e?.message ?? e}`));
+        if (w === sp.self) await listSelf(index, sp, w, did => ({ kind: "admit", target: `${did}|${w}`, reads: [] }));
+        else await index.spacePoint(sp, "writers", { w });
         b.set.add(w);
       }
   }

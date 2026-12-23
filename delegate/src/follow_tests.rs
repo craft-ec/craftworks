@@ -814,7 +814,7 @@ fn a_history_ask_on_the_work_list_is_answered_once_and_closed() {
         let mut items = open.clone();
         if with_done {
             let (e, s) = epochs[epochs.len() - 1];
-            items.extend(entries(&[crate::work::Entry::Done { item: ask.id(), result: [1; 32] }], crate::work::Seal::Epoch(e, &s)));
+            items.extend(entries(&[crate::work::Entry::Done { item: ask.id(), result: [1; 32], gave: Vec::new() }], crate::work::Seal::Epoch(e, &s)));
         }
         let l = crate::work::read(&list, &craftworks_bag_contract::encode(&list, &items), &crate::work::Keys::Space(&SPACE, &epochs));
         crate::history_round::work_listed(&mut x.h, &x.member, &SPACE, &l, true);
@@ -1721,6 +1721,49 @@ fn g2c3b_the_node_alone_takes_out_a_replaced_member() {
     let mut g = tree();
     let ops = with_switch(&crate::decide::NO_RETIRE, || crate::decide::retire(&mut g, proof, &[bi], [3; 32]).expect("answers"));
     assert!(ops.is_empty() && g.members().contains(&bi), "control (`NO_RETIRE`): it stays placed");
+}
+
+/// AN ACCOUNT's NEW MEMBER BESIDE ITS CARD READ STALE (from before the rotation: it names the replaced member): the
+/// replaced one taken out once, then nothing more to do (`picture::named_now`). NEGATIVE CONTROL (`STALE_CARD_PLACES`):
+/// added back by the card and retired again, a key change every round, for good.
+#[test]
+fn a_replaced_member_a_stale_card_still_names_is_taken_out_once() {
+    let space = [0x5D; 32];
+    let me = "did:me".to_string();
+    let (old, new) = (groups::Account::of(&[0xA3; 32]), groups::Account::of(&[0xB3; 32]));
+    let card = |x: &groups::Account| (me.clone(), x.id.0.to_bytes(), x.leaf_key().to_bytes());
+    let (was, now) = (card(&old), card(&new));
+    let rounds = || {
+        let mut chk = groups::ListCheck { owner: me.clone(), listed: vec![me.clone()], ..Default::default() };
+        for (d, id, leaf) in [&was, &now] {
+            chk.by_member.insert(*id, d.clone());
+            chk.leaves.insert(*id, *leaf);
+        }
+        chk.superseded.insert(was.1);
+        let (mut g, root) = groups::Group::create(&space, old.clone()).unwrap();
+        let mut ops = vec![root, g.rotate_seeded([1; 32]).unwrap()];
+        let mut g = groups::Group::empty(&space, new.clone());
+        g.merge_all(&ops, &chk);
+        ops.push(g.add_member_raw(&now.1, &now.2, &[0; 32]).unwrap().unwrap());
+        ops.push(g.rotate_seeded([3; 32]).unwrap());
+        let mut changed = 0;
+        for n in 0..10u8 {
+            let mut g = groups::Group::empty(&space, new.clone());
+            g.merge_all(&ops, &chk);
+            let retiring: Vec<[u8; 32]> = g.members().into_iter().filter(|m| *m == was.1).collect();
+            let cards = crate::picture::named_now(vec![was.clone()], &[was.clone()]);
+            let mut made = g.reconcile(&cards, &|d| d == me, &Default::default(), &Default::default(), [10 + n; 32]).ops;
+            made.extend(g.retire_superseded(&retiring, [100 + n; 32]).unwrap());
+            if made.is_empty() {
+                return (changed, g.members());
+            }
+            changed += 1;
+            ops.extend(made);
+        }
+        (changed, Vec::new())
+    };
+    assert_eq!(rounds(), (1, vec![now.1]), "out once, the new member alone, at rest");
+    assert_eq!(with_switch(&crate::picture::STALE_CARD_PLACES, rounds).0, 10, "control: never at rest");
 }
 
 /// members.js `crossBridge` (the space's `keys-history`: the MLS epochs before its tree, `e<epoch>`, and a dropped

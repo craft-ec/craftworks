@@ -491,6 +491,7 @@ pub(crate) fn space<H: Host>(h: &mut H, tail: &[u8], r: &Round, m: &Mandate, gov
             removed_at.insert(did, at.max(0.0) as u64);
         }
     }
+    let members = named_now(members, &superseded);
     Ok(SpacePicture { list, members, own, superseded, data_keys, values, ops, ins, outs, removers, removed_at, now_ms, missing })
 }
 
@@ -780,6 +781,22 @@ pub(crate) fn known<H: Host>(h: &H, member: &[u8; 32], space: &[u8; 32]) -> Vec<
     }
     let before: Vec<(String, [u8; 32], [u8; 32])> = h.get_secret(&[KNOWN_BEFORE, &member[..], &space[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     before.into_iter().map(|(d, id, leaf)| (d, id, leaf, 0)).collect()
+}
+/// THE MEMBERS TO PLACE: the cards' as learned, never one its account REPLACED — a card read stale (from before its
+/// account's rotation) names it still. Placed by it and retired as replaced, in turns, each a key change: ~50 in one
+/// wake-up, the old member never out (12-23, live k87-three: fy's node held its account's card from before the removal).
+/// The new member is placed by its own entry, or once its card is read.
+pub(crate) fn named_now(members: Vec<Card>, superseded: &[Card]) -> Vec<Card> {
+    #[cfg(test)]
+    if STALE_CARD_PLACES.with(|f| f.get()) {
+        return members;
+    }
+    members.into_iter().filter(|(_, id, _)| !superseded.iter().any(|s| s.1 == *id)).collect()
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (029a68d): a member a stale card names is placed though its account replaced it.
+    pub(crate) static STALE_CARD_PLACES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// The members their accounts REPLACED (K8.7), as learned from cards — KEPT (a card not read this round: its old member
 /// still authors its history in every fresh merge). `(DID, member id, leaf)`, grow-only.

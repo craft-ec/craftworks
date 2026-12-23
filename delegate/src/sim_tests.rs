@@ -367,8 +367,13 @@ fn writer(w: &mut World, people: &People, i: usize) {
     if !w.writers_in.insert(i) {
         return;
     }
+    // (ITS ADMIT on the space's work list FIRST — storage.js `listSelf`: a page's post makes the list, a node's never does.)
+    let list = crate::work::list_address(&SPACE);
+    let admit = crate::work::Entry::Item(crate::history_round::admit_item(&people.did(i), &w.nodes[i].member));
+    w.net.answer(&crate::work::post(&list, &admit, crate::work::Seal::Open(&SPACE)));
+    page_lands(w, i, &crate::testnet::id(BAG, &list));
     let address = table::sealed_bag_address(&SPACE, "writers");
-    let item = table::seal_open_item(&SPACE, &json!({ "w": hex(w.nodes[i].member), "did": people.did(i) }), [i as u8 + 1; 12]);
+    let item = table::seal_open_item(&SPACE, &json!({ "w": hex(w.nodes[i].member), "did": people.did(i), "list": true }), [i as u8 + 1; 12]);
     let state = craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]);
     w.net.answer(&Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: state.clone() });
     // (A PAGE's bag write puts its VERSIONED COPY too — `index.drop`, the one rule: by the writer it lists.)
@@ -3567,6 +3572,41 @@ fn rest_then_up(people: &People, w: &mut World, down: &[usize]) -> (Option<Strin
     (first, holds_its_keys(w, people), holds_its_history(w, people))
 }
 
+/// A SPACE MADE BEFORE WORK LISTS (v466): no list, each node's absence of it decided under the writers bag. A member's
+/// page makes it and lists itself again (storage.js `listSelf`): every node reads it. CONTROL: the list made and nobody
+/// listed after it (before 12-23: the listing came first) — no node ever reads it, and an ask on it is lost.
+#[test]
+fn a_work_list_made_later_is_found_by_every_node_once_its_maker_lists_itself_again() {
+    let people = People::new();
+    let id = crate::testnet::id(BAG, &crate::work::list_address(&SPACE));
+    let read_it = |listed_after: bool| {
+        let mut w = world(&people, &[json!({ "act": "added", "did": people.did(1), "at": 10 })], &[1]);
+        let list = crate::work::list_address(&SPACE);
+        w.net.st.remove(&id);
+        for n in &mut w.nodes {
+            n.told.remove(&id);
+        }
+        let mut count = Count::default();
+        settle(&mut w, &people, &mut count, &[]);
+        assert!(!w.net.st.contains_key(&id), "no node makes the list");
+        // (NOT THERE: no subscription taken either — a node learns of it only by reading it again.)
+        for n in &mut w.nodes {
+            n.subs.remove(&id);
+            crate::door::subscribed(&mut n.h, &id, false);
+        }
+        w.net.answer(&Io::Put { code: crate::upkeep::Code::Bag, params: list.to_vec(), state: craftworks_bag_contract::encode(&list, &[]) });
+        if listed_after {
+            let address = table::sealed_bag_address(&SPACE, "writers");
+            let item = table::seal_open_item(&SPACE, &json!({ "w": hex(w.nodes[0].member), "did": people.did(0), "list": true }), [0x77; 12]);
+            w.net.answer(&Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+        }
+        settle(&mut w, &people, &mut count, &[]);
+        [0, 1].map(|n: usize| crate::door::held(&w.nodes[n].h, &id).is_some())
+    };
+    assert_eq!(read_it(true), [true, true], "read by each member's node");
+    assert_eq!(read_it(false), [false, false], "control: made with no listing after it, never read");
+}
+
 /// THE TREE MADE BY ITS CREATOR's NODE (`decide::create`, members.js / space.js — every page closed): no tree yet, B
 /// listed — the owner's node makes the root and adds B. Off (`NO_CREATE`): no tree at rest. CONTROL: the creator's node
 /// down — no other node makes a root (one root: the creator's).
@@ -3591,8 +3631,13 @@ fn the_creators_node_makes_the_tree_with_every_page_closed() {
 /// A LISTED ACCOUNT ENTERS BY ITSELF AND ASKS ITS HISTORY (`decide::enter`, `history_round::ask` — members.js
 /// `reconcileNow`, conversation.js's ask): C added by the owner's page while the owner's and B's nodes are away — C's node
 /// enters (its add, a key change) and asks for the history below its entry; the others back, they answer: C holds every
-/// generation below its entry. Off (`NO_ENTER`): C not placed while they are away. Off (`NO_ASK`): placed, but the
-/// history below its entry never held. CONTROL: D, never listed, never enters.
+/// generation below its entry. Off (`NO_ENTER`): C not placed while they are away. CONTROL: D, never listed, never enters.
+/// THE ASK ITSELF is judged where nothing else hands the history over: the others back answer but make no key change
+/// (`NO_RECONCILE`). Where they do — the owner's node adds C too, not having read C's own add yet, and the two heads are
+/// merged (a28c36fa: by any eligible node) — that change's own chain carries the generations before it to C, asked or
+/// not. Off (`NO_ASK`): the history below its entry never held. D's node, holding the first generation alone, answers
+/// C's asks while A and B are away: theirs hands the rest all the same. Off (`work::ANY_DONE`, 029a68d): D's done closed
+/// each ask, A and B never answered.
 #[test]
 fn a_listed_member_enters_by_itself_and_asks_its_history() {
     let people = People::new();
@@ -3618,11 +3663,24 @@ fn a_listed_member_enters_by_itself_and_asks_its_history() {
     let (first, _, _) = rest_then_up(&people, &mut w, &[0, 1]);
     crate::decide::NO_ENTER.with(|f| f.set(false));
     assert!(first.is_some_and(|v| v.contains("listed C not placed")), "before: C never placed while the others are away");
-    crate::history_round::NO_ASK.with(|f| f.set(true));
-    let mut w = base();
-    let (_, _, history) = rest_then_up(&people, &mut w, &[0, 1]);
-    crate::history_round::NO_ASK.with(|f| f.set(false));
-    assert!(history.is_some_and(|v| v.contains("below its entry")), "before: its history never asked, never held");
+    let only_answered = |no_ask: bool, any_done: bool| {
+        crate::history_round::NO_ASK.with(|f| f.set(no_ask));
+        crate::work::ANY_DONE.with(|f| f.set(any_done));
+        let mut w = base();
+        let before = all_ops(&w, &w.net.st).len();
+        crate::decide::NO_RECONCILE.with(|f| f.set(true));
+        let (first, _, history) = rest_then_up(&people, &mut w, &[0, 1]);
+        crate::decide::NO_RECONCILE.with(|f| f.set(false));
+        crate::history_round::NO_ASK.with(|f| f.set(false));
+        crate::work::ANY_DONE.with(|f| f.set(false));
+        assert_eq!(first, None, "C entered by itself with the others away");
+        let mut seen = BTreeSet::new();
+        assert_eq!(all_ops(&w, &w.net.st).iter().filter(|(_, o)| seen.insert(hash_of(o))).count(), before + 2, "C's add and its key change, nobody else's");
+        history
+    };
+    assert_eq!(only_answered(false, false), None, "asked, answered: C holds its history with no key change but its own");
+    assert!(only_answered(true, false).is_some_and(|v| v.contains("below its entry")), "before: its history never asked, never held");
+    assert!(only_answered(false, true).is_some_and(|v| v.contains("below its entry")), "before: closed by whoever answered first, whatever it held");
 }
 
 /// WHERE A DEPARTED ACCOUNT's FEEDS STOOD, RECORDED BY THE NODE THAT TAKES IT OUT (moderation.js `departed`, P43/P44):

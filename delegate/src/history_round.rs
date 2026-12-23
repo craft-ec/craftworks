@@ -258,13 +258,13 @@ pub fn admit_item(from: &str, w: &[u8; 32]) -> crate::work::Item {
     crate::work::Item::new("admit", &format!("{from}|{}", identity::hex(w)), &[])
 }
 /// THE DONE of `item`, posted once by this member, sealed at the newest epoch it holds (`work::post_sealed`).
-fn post_done<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], item: [u8; 32], result: [u8; 32]) -> Option<Io> {
-    let io = crate::work::post_sealed(h, m, space, vec![crate::work::Entry::Done { item, result }])?;
+fn post_done<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], item: [u8; 32], result: [u8; 32], gave: Vec<u64>) -> Option<Io> {
+    let io = crate::work::post_sealed(h, m, space, vec![crate::work::Entry::Done { item, result, gave }])?;
     identity::upkeep_trace(h, &[format!("work list [{}]: item {} done here", &identity::hex(space)[..12], &identity::hex(item)[..8])]);
     Some(io)
 }
 /// THE SPACE's WORK LIST AS READ (`work::taken`): each open HISTORY ASK taken as an inbox's is (`take_ask`); an ask a
-/// done names — another member answered it — dropped; each open ADMIT whose asker the list kept here names, closed.
+/// done names — another member answered it with all this one holds (`Listed::covered`) — dropped; each open ADMIT whose asker the list kept here names, closed.
 /// What goes out (dones).
 /// `say`: the list moved since it was last read here — every item NOT TAKEN is said, with why (once a change).
 pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate::work::Listed, say: bool) -> Vec<Io> {
@@ -298,7 +298,11 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
             kept_history(h, m, &v);
         }
     }
-    for (id, item) in &l.open {
+    // (…and each history ask closed with less than this member holds: open to it still.)
+    let held = identity::epochs_below(h, m, *space, u64::MAX);
+    let bound = |i: &crate::work::Item| i.target.split('|').nth(1).and_then(|b| b.parse::<u64>().ok()).unwrap_or(0);
+    let short = l.closed.iter().filter(|(id, i)| i.kind == "history-ask" && !l.covered(id, bound(i), &held));
+    for (id, item) in l.open.iter().chain(short) {
         let not_taken = |why: &str| format!("work list [{}]: item {} ({}) not taken — {why}", &sp[..12], &identity::hex(id)[..8], item.kind);
         if item.kind == "history-ask" && me.as_deref().is_some_and(|me| item.target.split('|').next() == Some(me)) {
             if say {
@@ -333,7 +337,7 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
             }
             "admit" => {
                 if t.next().is_some_and(|from| roster.iter().any(|x| x == from)) {
-                    io.extend(post_done(h, m, space, *id, *blake3::hash(item.target.as_bytes()).as_bytes()));
+                    io.extend(post_done(h, m, space, *id, *blake3::hash(item.target.as_bytes()).as_bytes(), Vec::new()));
                 } else if !new.contains(&(*m, *space)) {
                     new.push((*m, *space));
                 }
@@ -343,10 +347,10 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
         }
     }
     // (ANSWERED BY ANOTHER MEMBER — its done read: the ask dropped here.)
-    let gone: Vec<(String, String, u64)> = asks.iter().filter(|x| x.0 == sp && l.done.contains_key(&x.3)).map(|x| (x.0.clone(), x.1.clone(), x.2)).collect();
+    let gone: Vec<(String, String, u64)> = asks.iter().filter(|x| x.0 == sp && l.covered(&x.3, x.2, &held)).map(|x| (x.0.clone(), x.1.clone(), x.2)).collect();
     if !gone.is_empty() {
         p.retain(|(s, f, b, _)| !gone.iter().any(|(gs, gf, gb)| gs == s && gf == f && gb == b));
-        asks.retain(|x| !l.done.contains_key(&x.3));
+        asks.retain(|x| x.0 != sp || !l.covered(&x.3, x.2, &held));
         trace.push(format!("work list [{}]: {} ask(s) answered by another member — dropped here", &sp[..12], gone.len()));
     }
     if p != p0 {
@@ -763,7 +767,10 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
         set_done(h, member, answered_key(&s, &from, below));
         // (Its work-list item closed: the other members skip it — `work_listed`.)
         if let Some(item) = item {
-            if let Some(d) = post_done(h, member, space, item, *blake3::hash(&sealed).as_bytes()) {
+            // (Its result: the generations handed — two nodes that hand the same post one done.)
+            let gave: Vec<u64> = held.iter().map(|(e, _)| *e).collect();
+            let result = *blake3::hash(&bincode::serialize(&gave).expect("numbers encode")).as_bytes();
+            if let Some(d) = post_done(h, member, space, item, result, gave) {
                 io.push(d);
             }
         }

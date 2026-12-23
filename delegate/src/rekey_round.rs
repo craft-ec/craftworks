@@ -793,7 +793,7 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                     let mut io = Vec::new();
                     // (ITS ITEM CLOSED on the space's work list: another member reading the done skips it — `plan_rows`.)
                     if let Some(item) = done {
-                        io.extend(crate::work::post_sealed(h, &r.member, &r.space, vec![crate::work::Entry::Done { item, result: *blake3::hash(item.as_slice()).as_bytes() }]));
+                        io.extend(crate::work::post_sealed(h, &r.member, &r.space, vec![crate::work::Entry::Done { item, result: *blake3::hash(item.as_slice()).as_bytes(), gave: Vec::new() }]));
                     }
                     if let Some((old_key, old, secret)) = burn {
                         let still = rekey::key_rows(&r.reading.rows("files")).iter().any(|k| k.v.get("key").and_then(|v| v.as_str()) == Some(&table::hex(&old_key)));

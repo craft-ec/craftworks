@@ -54,11 +54,12 @@ impl Item {
 }
 
 /// An entry of a list: an item, the done of one, or AN ANSWER to one — what an asker asked for, sealed to its own inbox
-/// key (`sealed`), so only `to` opens it.
+/// key (`sealed`), so only `to` opens it. A history ask's done names the generations it handed (`gave`): a member's node
+/// that holds one more below the ask's bound answers too (`Listed::covered`); any other work's names none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Item(Item),
-    Done { item: [u8; 32], result: [u8; 32] },
+    Done { item: [u8; 32], result: [u8; 32], gave: Vec<u64> },
     Answer { item: [u8; 32], to: String, sealed: Vec<u8> },
 }
 
@@ -66,7 +67,8 @@ impl Entry {
     fn json(&self) -> serde_json::Value {
         match self {
             Entry::Item(i) => i.json(),
-            Entry::Done { item, result } => serde_json::json!({ "done": identity::hex(item), "result": identity::hex(result) }),
+            Entry::Done { item, result, gave } if gave.is_empty() => serde_json::json!({ "done": identity::hex(item), "result": identity::hex(result) }),
+            Entry::Done { item, result, gave } => serde_json::json!({ "done": identity::hex(item), "result": identity::hex(result), "gave": gave }),
             Entry::Answer { item, to, sealed } => serde_json::json!({ "answer": identity::hex(item), "to": to, "sealed": identity::hex(sealed) }),
         }
     }
@@ -74,13 +76,13 @@ impl Entry {
     pub fn id(&self) -> [u8; 32] {
         match self {
             Entry::Item(i) => i.id(),
-            Entry::Done { item, result } => *blake3::Hasher::new_derive_key("craftworks 2026-12-22 work done").update(item).update(result).finalize().as_bytes(),
+            Entry::Done { item, result, .. } => *blake3::Hasher::new_derive_key("craftworks 2026-12-22 work done").update(item).update(result).finalize().as_bytes(),
             Entry::Answer { item, to, sealed } => *blake3::Hasher::new_derive_key("craftworks 2026-12-23 work answer").update(item).update(to.as_bytes()).update(sealed).finalize().as_bytes(),
         }
     }
     pub fn parse(v: &serde_json::Value) -> Option<Entry> {
         if let Some(d) = v["done"].as_str() {
-            return Some(Entry::Done { item: identity::unhex32(d)?, result: identity::unhex32(v["result"].as_str()?)? });
+            return Some(Entry::Done { item: identity::unhex32(d)?, result: identity::unhex32(v["result"].as_str()?)?, gave: v["gave"].as_array().map(|g| g.iter().filter_map(|x| x.as_u64()).collect()).unwrap_or_default() });
         }
         if let Some(a) = v["answer"].as_str() {
             return Some(Entry::Answer { item: identity::unhex32(a)?, to: v["to"].as_str()?.to_string(), sealed: identity::unhex(v["sealed"].as_str()?)? });
@@ -159,11 +161,27 @@ fn unopened_why(keys: &Keys, item: &[u8]) -> String {
 pub struct Listed {
     pub open: BTreeMap<[u8; 32], Item>,
     pub done: BTreeMap<[u8; 32], [u8; 32]>,
+    /// The done ones themselves, and the generations their dones say they handed (a history ask's).
+    pub closed: BTreeMap<[u8; 32], Item>,
+    pub gave: BTreeMap<[u8; 32], std::collections::BTreeSet<u64>>,
     /// The answers: `(entry id, whom to, sealed)`.
     pub answers: Vec<([u8; 32], String, Vec<u8>)>,
     /// The entries that did NOT open here, each with why (never dropped unsaid — k88 on 9e709b2, 12-23: B's ask on the
     /// list read by A's node three times, and nothing said of it).
     pub unopened: Vec<String>,
+}
+
+impl Listed {
+    /// Whether the history ask `id` (its bound `below`) is ANSWERED for a member holding `held`: a done names it, and what
+    /// was handed has every generation `held` has below the bound. One that holds more answers too: an answer from a node
+    /// that joined late, or one behind, closed the ask for the members who held the rest (12-23, sim `enter`).
+    pub fn covered(&self, id: &[u8; 32], below: u64, held: &[(u64, [u8; 32])]) -> bool {
+        #[cfg(test)]
+        if ANY_DONE.with(|f| f.get()) {
+            return self.done.contains_key(id);
+        }
+        self.done.contains_key(id) && held.iter().filter(|(e, _)| *e < below).all(|(e, _)| self.gave.get(id).is_none_or(|g| g.contains(e)))
+    }
 }
 
 /// A list's STATE read (`address`, the bag's): every entry that opens with `keys` — what does not open is not this
@@ -180,8 +198,11 @@ pub fn read(address: &[u8; 32], state: &[u8], keys: &Keys) -> Listed {
             Some(Entry::Item(i)) => {
                 l.open.insert(i.id(), i);
             }
-            Some(Entry::Done { item, result }) => {
+            Some(Entry::Done { item, result, gave }) => {
                 l.done.insert(item, result);
+                if !gave.is_empty() {
+                    l.gave.entry(item).or_default().extend(gave);
+                }
             }
             Some(e @ Entry::Answer { .. }) => {
                 let id = e.id();
@@ -192,7 +213,7 @@ pub fn read(address: &[u8; 32], state: &[u8], keys: &Keys) -> Listed {
             None => l.unopened.push(unopened_why(keys, payload)),
         }
     }
-    l.open.retain(|id, _| !l.done.contains_key(id));
+    (l.closed, l.open) = std::mem::take(&mut l.open).into_iter().partition(|(id, _)| l.done.contains_key(id));
     l
 }
 
@@ -275,7 +296,8 @@ pub fn post_sealed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], es: Vec<E
             !mine.contains(&id)
                 && match e {
                     Entry::Item(i) => !open.contains(&i.id()) && !done.contains(&i.id()),
-                    Entry::Done { item, .. } => !done.contains(item),
+                    // (One naming what it handed adds to the others'.)
+                    Entry::Done { item, gave, .. } => !gave.is_empty() || !done.contains(item),
                     Entry::Answer { .. } => true,
                 }
         })
@@ -550,6 +572,8 @@ thread_local! {
     pub(crate) static NO_LIST_ANSWER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (9e709b2): a list's arrival taken from the door's copy only, never the one it carried.
     pub(crate) static FROM_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (029a68d): any done closes a history ask, whatever it handed.
+    pub(crate) static ANY_DONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL: the node follows no list.
     pub(crate) static NO_FOLLOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The account's list followed too (not yet in the node: no account work is posted there).
@@ -593,7 +617,7 @@ mod tests {
         assert_eq!(lacking.unopened, vec!["sealed at epoch 7, whose key is not held here (0 held)".to_string()], "the unopened entry said");
         assert!(l.unopened.is_empty(), "control: a reader holding the key says nothing unopened");
         // A DONE closes its item.
-        let done = post(&address, &Entry::Done { item: a.id(), result: [9; 32] }, Seal::Epoch(7, &SECRET));
+        let done = post(&address, &Entry::Done { item: a.id(), result: [9; 32], gave: Vec::new() }, Seal::Epoch(7, &SECRET));
         let Io::Put { state: d, .. } = done else { panic!() };
         let all = craftworks_bag_contract::merge(&address, &merged, &craftworks_bag_contract::read(&address, &d).unwrap());
         let l = read(&address, &craftworks_bag_contract::encode(&address, &all), &Keys::Space(&SPACE, &epochs));

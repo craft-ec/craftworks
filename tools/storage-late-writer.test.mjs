@@ -53,11 +53,14 @@ const contract = async id => {
 };
 // THE WRITERS BAG: ME and A have catalogs; A's DEVICES unresolved at the open (its card read late), resolved after.
 let items = [];
+const posts = []; // what the page put into a space's bags, in order
+let account = null;
 const index = {
   OPEN: "open",
   spacePointers: Object.assign(async () => items, { strict: async () => items }),
   watchSpace: async () => {},
-  spacePoint: async () => {},
+  spacePoint: async (sp, name, item) => void posts.push([sp.id, name, item]),
+  workPost: async (sp, item) => void posts.push([sp.id, "work", item ?? null]),
 };
 const devices = new Map([["did:a", []]]);
 const onDevices = [];
@@ -105,7 +108,7 @@ const ctx = {
     if (name === "index") return index;
     if (name === "directory") return directory;
     if (name === "access") return { key: async () => ({}), keyAt: async () => ({}) };
-    if (name === "space") return { tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (_sp, n) => n, shared: s => !!s?.id, account: Object.assign(async () => null, { strict: async () => null }) };
+    if (name === "space") return { tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (_sp, n) => n, shared: s => !!s?.id, account: Object.assign(async () => account, { strict: async () => account }) };
     if (name === "blocks") return { fetch: async () => {} };
     if (name === "feed-glue") return { default: async () => {}, named_behind_feeds: () => [], merge_feeds: feeds => feeds.flatMap(([o]) => (answering.has(`t-${o}-${CATALOG}`) ? [{ key: new TextEncoder().encode(BOARD), value: new TextEncoder().encode("blinded") }] : [])) };
     if (name === "lifecycle") return { on: () => {}, transition: () => {}, logOnce: () => {} };
@@ -152,4 +155,22 @@ test("CONTROL: a writer found late whose catalog answers at once — its listed 
   const { A } = await lateWriter({ silent: false });
   await settle(200);
   assert.ok(openedFeed(A), "A's listed board feed opened");
+});
+
+// A SPACE FROM BEFORE WORK LISTS (v466): a node cannot make the list, and an ask on one not there is lost — a member's
+// page makes it, THEN lists itself again (a node reads the list again only when the writers bag moves), once.
+test("a space whose writers say no work list is there: this page makes it, then lists itself again; CONTROL: one that says so is left alone", async () => {
+  account = { id: "did:me" };
+  const opened = async listed => {
+    n += 1;
+    const sp = { id: `${SPACE.slice(0, -2)}${String(n).padStart(2, "0")}`, kind: "server", self: "ME", name: `s${n}`, tables: { catalog: CATALOG } };
+    items = [{ w: "ME", did: "did:me", sealedAt: "open", ...listed }];
+    storage.setRoster(sp.id, []);
+    await storage.table(BOARD, sp).catch(() => {});
+    await settle(100);
+    return posts.filter(([id]) => id === sp.id).map(([, name, item]) => [name, item]);
+  };
+  assert.deepEqual(await opened({}), [["work", null], ["writers", { w: "ME", did: "did:me", list: true }]]);
+  assert.deepEqual(await opened({ list: true }), []);
+  account = null;
 });
