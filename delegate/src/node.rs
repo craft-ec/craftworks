@@ -279,6 +279,8 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
     }
     // (A space's writers bag read not there as its page was making it: looked for again now, not a wake-up later.)
     let mut io = crate::work::look_again(c, crate::door::now_ms());
+    // (WHAT THE CAP LEFT WANTED, taken by this request: free — `door::wanted_now`.)
+    io.extend(crate::door::wanted_now(c));
     for id in changed {
         io.extend(crate::upkeep::notified_by(c, &id));
         io.extend(crate::account_round::notified(c, &id));

@@ -1337,6 +1337,7 @@ fn next_take<H: Host>(h: &mut H, c: &Held, mut r: Round) -> Vec<Io> {
     }
     let take = r.take.remove(0);
     let (read, io) = FileRead::start(TAKE_SLOT, &c.piece, take.key, take.root);
+    let read = read.every();
     let (mut out, mut queued) = (0, Vec::new());
     let io = let_out(h, &mut out, &mut queued, io);
     r.step = Step::Taking { read, take, out, queued };

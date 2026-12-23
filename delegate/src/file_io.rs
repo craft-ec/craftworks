@@ -68,15 +68,34 @@ pub struct FileRead {
     phase: ReadPhase,
     /// Every contract a GET of it still waits on.
     pending: Vec<[u8; 32]>,
+    /// EVERY listed fragment asked at once (`every`: read to be kept here), not only as many as rebuild it.
+    #[serde(default)]
+    every: bool,
+}
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (0d5a12b's reader): every read asks every listed fragment.
+    pub(crate) static ASK_SPARES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 impl FileRead {
     /// The read of the file keyed `key` whose root is `root_hash`: its root asked.
     pub fn start(slot: &[u8], piece_hash: &[u8; 32], key: [u8; 32], root_hash: [u8; 32]) -> (FileRead, Vec<Io>) {
         let io = vec![get_io(piece_hash, &files::hashed_address(&key, &root_hash))];
-        let mut r = FileRead { slot: slot.to_vec(), key, root_hash, size: 0, depth: 0, index: Default::default(), listed: Vec::new(), phase: ReadPhase::Root, pending: Vec::new() };
+        let mut r = FileRead { slot: slot.to_vec(), key, root_hash, size: 0, depth: 0, index: Default::default(), listed: Vec::new(), phase: ReadPhase::Root, pending: Vec::new(), every: false };
         r.track(&io);
         (r, io)
+    }
+    /// Read so that EVERY piece of it is kept here (a re-keyed file taken for its maker, `rekey_round` `Taking`).
+    pub fn every(self) -> FileRead {
+        FileRead { every: true, ..self }
+    }
+    fn spares_too(&self) -> bool {
+        #[cfg(test)]
+        if ASK_SPARES.with(|f| f.get()) {
+            return true;
+        }
+        self.every
     }
     fn track(&mut self, io: &[Io]) {
         for x in io {
@@ -155,6 +174,7 @@ impl FileRead {
             ReadPhase::Fragments { g, mut out, mut held, mut empty, round } => {
                 let Some(at) = out.iter().position(|(_, w)| *w == id) else { return Ok(Read::Io(Vec::new())) };
                 let (j, _) = out.remove(at);
+                let lost = piece.is_none();
                 match piece {
                     Some(st) => {
                         h.set_secret(&self.frag(j), &st);
@@ -184,8 +204,16 @@ impl FileRead {
                         return Err(format!("part {} could not be rebuilt ({} of {} pieces found after {} rounds)", g + 1, d.rank(), d.k(), files::ASK_ROUNDS));
                     }
                 }
+                // (ONE NOT THERE: a spare not asked yet in its place, now.)
+                let spare = self.listed[g as usize].iter().map(|(j, _)| *j).find(|j| lost && !held.contains(j) && !empty.contains(j) && !out.iter().any(|(o, _)| o == j));
+                let mut io = Vec::new();
+                if let Some(j) = spare {
+                    let id = crate::upkeep::id_of(piece_hash, &files::fragment_address(&self.key, g, j));
+                    out.push((j, id));
+                    io.push(piece_get(id));
+                }
                 self.phase = ReadPhase::Fragments { g, out, held, empty, round };
-                Ok(Read::Io(Vec::new()))
+                Ok(Read::Io(io))
             }
             ReadPhase::Handed(_) | ReadPhase::Done => Ok(Read::Io(Vec::new())),
         }
@@ -227,8 +255,11 @@ impl FileRead {
         for (j, _) in &self.listed[g as usize] {
             h.set_secret(&self.frag(*j), &[]);
         }
-        let all: Vec<u8> = self.listed[g as usize].iter().map(|(j, _)| *j).collect();
-        Ok(self.ask_fragments(piece_hash, g, &all, Vec::new(), Vec::new(), 0))
+        // (AS MANY AS REBUILD IT, the spares only for those not there — each a GET against the period's cap: live k90 on
+        // 0d5a12b, 12-23, a 200 KB file's re-key asked 21 fragments and needed 13. A next round asks every one missing.)
+        let n = if self.spares_too() { usize::MAX } else { self.plan().k(g) };
+        let first: Vec<u8> = self.listed[g as usize].iter().map(|(j, _)| *j).take(n).collect();
+        Ok(self.ask_fragments(piece_hash, g, &first, Vec::new(), Vec::new(), 0))
     }
     fn ask_fragments(&mut self, piece_hash: &[u8; 32], g: u64, ask: &[u8], held: Vec<u8>, empty: Vec<u8>, round: usize) -> Vec<Io> {
         let out: Vec<(u8, [u8; 32])> = ask.iter().map(|j| (*j, crate::upkeep::id_of(piece_hash, &files::fragment_address(&self.key, g, *j)))).collect();

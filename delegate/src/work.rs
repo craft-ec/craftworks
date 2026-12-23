@@ -53,11 +53,13 @@ impl Item {
     }
 }
 
-/// An entry of a list: an item, or the done of one.
+/// An entry of a list: an item, the done of one, or AN ANSWER to one — what an asker asked for, sealed to its own inbox
+/// key (`sealed`), so only `to` opens it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Entry {
     Item(Item),
     Done { item: [u8; 32], result: [u8; 32] },
+    Answer { item: [u8; 32], to: String, sealed: Vec<u8> },
 }
 
 impl Entry {
@@ -65,6 +67,7 @@ impl Entry {
         match self {
             Entry::Item(i) => i.json(),
             Entry::Done { item, result } => serde_json::json!({ "done": identity::hex(item), "result": identity::hex(result) }),
+            Entry::Answer { item, to, sealed } => serde_json::json!({ "answer": identity::hex(item), "to": to, "sealed": identity::hex(sealed) }),
         }
     }
     /// Its id: an item's, or its done's (the item's id and its result).
@@ -72,11 +75,15 @@ impl Entry {
         match self {
             Entry::Item(i) => i.id(),
             Entry::Done { item, result } => *blake3::Hasher::new_derive_key("craftworks 2026-12-22 work done").update(item).update(result).finalize().as_bytes(),
+            Entry::Answer { item, to, sealed } => *blake3::Hasher::new_derive_key("craftworks 2026-12-23 work answer").update(item).update(to.as_bytes()).update(sealed).finalize().as_bytes(),
         }
     }
     pub fn parse(v: &serde_json::Value) -> Option<Entry> {
         if let Some(d) = v["done"].as_str() {
             return Some(Entry::Done { item: identity::unhex32(d)?, result: identity::unhex32(v["result"].as_str()?)? });
+        }
+        if let Some(a) = v["answer"].as_str() {
+            return Some(Entry::Answer { item: identity::unhex32(a)?, to: v["to"].as_str()?.to_string(), sealed: identity::unhex(v["sealed"].as_str()?)? });
         }
         let reads = v["reads"].as_array()?.iter().map(|r| r.as_str().and_then(identity::unhex32)).collect::<Option<Vec<_>>>()?;
         Some(Entry::Item(Item::new(v["kind"].as_str()?, v["target"].as_str()?, &reads)))
@@ -152,6 +159,8 @@ fn unopened_why(keys: &Keys, item: &[u8]) -> String {
 pub struct Listed {
     pub open: BTreeMap<[u8; 32], Item>,
     pub done: BTreeMap<[u8; 32], [u8; 32]>,
+    /// The answers: `(entry id, whom to, sealed)`.
+    pub answers: Vec<([u8; 32], String, Vec<u8>)>,
     /// The entries that did NOT open here, each with why (never dropped unsaid — k88 on 9e709b2, 12-23: B's ask on the
     /// list read by A's node three times, and nothing said of it).
     pub unopened: Vec<String>,
@@ -173,6 +182,12 @@ pub fn read(address: &[u8; 32], state: &[u8], keys: &Keys) -> Listed {
             }
             Some(Entry::Done { item, result }) => {
                 l.done.insert(item, result);
+            }
+            Some(e @ Entry::Answer { .. }) => {
+                let id = e.id();
+                if let Entry::Answer { to, sealed, .. } = e {
+                    l.answers.push((id, to, sealed));
+                }
             }
             None => l.unopened.push(unopened_why(keys, payload)),
         }
@@ -200,6 +215,25 @@ pub fn post(address: &[u8; 32], e: &Entry, how: Seal) -> Io {
 pub fn post_all(address: &[u8; 32], es: &[Entry], how: Seal) -> Io {
     let items: Vec<Vec<u8>> = es.iter().map(|e| craftworks_bag_contract::grind(address, &seal(e, how))).collect();
     Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(address, &items) }
+}
+/// EVERY WRITE INTO THE LIST at `address` among `io` MADE ONE (one PUT, one operation): the bag unions their items.
+pub fn one_put(address: &[u8; 32], io: Vec<Io>) -> Vec<Io> {
+    let (mut items, mut out, mut at) = (Vec::new(), Vec::new(), None);
+    for x in io {
+        match x {
+            Io::Put { code: crate::upkeep::Code::Bag, params, state } if params.as_slice() == address.as_slice() => {
+                at.get_or_insert(out.len());
+                items.extend(craftworks_bag_contract::read(address, &state).unwrap_or_default());
+            }
+            x => out.push(x),
+        }
+    }
+    if let Some(at) = at {
+        items.sort();
+        items.dedup();
+        out.insert(at, Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(address, &items) });
+    }
+    out
 }
 /// THE TAKING ORDER of an item at a node: `hash(node ‖ item)` — different nodes start on different items.
 pub fn rank(node: &[u8; 32], id: &[u8; 32]) -> [u8; 32] {
@@ -242,6 +276,7 @@ pub fn post_sealed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], es: Vec<E
                 && match e {
                     Entry::Item(i) => !open.contains(&i.id()) && !done.contains(&i.id()),
                     Entry::Done { item, .. } => !done.contains(item),
+                    Entry::Answer { .. } => true,
                 }
         })
         .collect();

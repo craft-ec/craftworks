@@ -749,7 +749,7 @@ fn an_unlisted_askers_device_is_read_from_its_writers_bag_copy() {
 }
 
 /// A HISTORY ASK AND AN ADMIT ON THE SPACE's WORK LIST (FOUNDATION §3 "Work lists"): a member's node that reads the list
-/// takes C's ask as an inbox's (pending), answers it into C's inbox and posts its DONE; the admit, C on the list kept
+/// takes C's ask as an inbox's (pending), answers it on the list, sealed to C, and posts its DONE with it; the admit, C on the list kept
 /// here, closed by a done. Another member's node reading that done drops the ask. NEGATIVE CONTROL: the same list
 /// without the done — the other member keeps the ask.
 #[test]
@@ -785,8 +785,27 @@ fn a_history_ask_on_the_work_list_is_answered_once_and_closed() {
     };
     assert_eq!(dones(&io), vec![admit.id()], "the admit closed: C on the list kept here");
     let io = crate::history_round::answer_pending(&mut w.h, NOW);
-    let into_c = io.iter().filter(|x| matches!(x, Io::Put { params, .. } if params.as_slice() == to_c.as_slice())).count();
-    assert_eq!((into_c, dones(&io)), (1, vec![ask.id()]), "C answered into its inbox, the ask's item closed: {io:?}");
+    let to_list = |io: &[Io]| -> Vec<Vec<u8>> {
+        io.iter().filter_map(|x| match x {
+            Io::Put { params, state, .. } if params.as_slice() == list.as_slice() => Some(crate::work::read(&list, state, &crate::work::Keys::Space(&SPACE, &[])).answers),
+            _ => None,
+        }).flatten().filter(|(_, to, _)| *to == c.id()).map(|(_, _, sealed)| sealed).collect()
+    };
+    let given = to_list(&io);
+    assert_eq!((io.len(), given.len(), dones(&io)), (1, 1, vec![ask.id()]), "C answered on the list, the ask's item closed, one write: {io:?}");
+    // (Only C opens it: this node, a member that reads the list, does not.)
+    assert!(identity::inbox_open(&w.h, &w.member, &given)[0].is_none(), "sealed to C");
+    // ASKED AGAIN, nothing having reached C: into its inbox (`owe` heals it there), once.
+    let again = crate::history_round::ask_again_item(&c.id(), 5, Some(&[0xC7; 32]), 1);
+    let l = crate::work::read(&list, &craftworks_bag_contract::encode(&list, &entries(&[crate::work::Entry::Item(again.clone())], crate::work::Seal::Open(&SPACE))), &crate::work::Keys::Space(&SPACE, &epochs));
+    let into_c = |io: &[Io]| io.iter().filter(|x| matches!(x, Io::Put { params, .. } if params.as_slice() == to_c.as_slice())).count();
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        crate::history_round::work_listed(&mut w.h, &w.member, &SPACE, &l, true);
+        let io = crate::history_round::answer_pending(&mut w.h, NOW);
+        seen.push((into_c(&io), to_list(&io).len(), dones(&io)));
+    }
+    assert_eq!(seen, vec![(1, 0, vec![again.id()]), (0, 0, vec![])], "a re-ask unheard: into the inbox, once");
     // ANOTHER MEMBER's NODE reads the list with that done: the ask dropped. CONTROL: without it, kept.
     let other = |with_done: bool| {
         let mut x = bee_world(&[json!({ "act": "added", "did": c.id(), "at": 10 })], &c);
@@ -799,7 +818,7 @@ fn a_history_ask_on_the_work_list_is_answered_once_and_closed() {
         }
         let l = crate::work::read(&list, &craftworks_bag_contract::encode(&list, &items), &crate::work::Keys::Space(&SPACE, &epochs));
         crate::history_round::work_listed(&mut x.h, &x.member, &SPACE, &l, true);
-        crate::history_round::answer_pending(&mut x.h, NOW).iter().filter(|x| matches!(x, Io::Put { params, .. } if params.as_slice() == to_c.as_slice())).count()
+        to_list(&crate::history_round::answer_pending(&mut x.h, NOW)).len()
     };
     let (dropped, kept) = (other(true), other(false));
     eprintln!("WORK LIST ASK: answered here 1; another member with the done answers {dropped}; CONTROL without it {kept}");

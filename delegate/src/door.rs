@@ -1230,6 +1230,30 @@ pub struct Woke {
     pub io: Vec<Io>,
     pub due: Vec<[u8; 32]>,
 }
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (0d5a12b's door): what the cap left wanted waits for the next wake-up, a page asking or not.
+    pub(crate) static NO_WANTED_NOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// A PAGE ASKED: the reads the cap left WANTED, taken by its request (free, `duty`'s "or taken by a page's request") —
+/// as many as one run sends (freenet's 4 a run), in order; the rest by the next request, or the next wake-up. Handed
+/// back as `woke` does: issued by the request's own pump. (Live k68, 12-23, fx: a joiner's last read left wanted; 18
+/// requests of A's open page went by in 40 s, and the wake-up sent it — B let in 74 s after it joined.)
+pub fn wanted_now<H: Host>(h: &mut H) -> Vec<Io> {
+    #[cfg(test)]
+    if NO_WANTED_NOW.with(|f| f.get()) {
+        return Vec::new();
+    }
+    let mut wanted: Vec<([u8; 32], bool)> = list(h, WANTED);
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut ops = 0;
+    let n = wanted.iter().take_while(|(_, subscribe)| { ops += 1 + usize::from(*subscribe); ops <= MAX_OPS_PER_RUN }).count();
+    let io = wanted.drain(..n).map(|(id, subscribe)| Io::Get { id, subscribe }).collect();
+    put_list(h, WANTED, &wanted);
+    io
+}
 /// The reads `woke` handed back this wake-up (`(wake-up, ids)`): still behind the cap until the wake-up's pump asks them —
 /// a round's stuck check in the same wake-up (`upkeep::woke`, after `door::woke`) sees them so.
 const HANDED_BACK: &[u8] = b"door/handed-back";
@@ -1447,6 +1471,28 @@ mod tests {
             let order: Vec<u8> = first.iter().chain(&next).map(|x| if let Io::Get { id, .. } = x { id[0] } else { 0 }).collect();
             (in_wake, order, page.len())
         }
+        // WHAT WAITS IS TAKEN BY A PAGE's REQUEST, no wake-up between (`wanted_now`): 2 of the 5 left wanted (`+sub`, four
+        // operations: a run's), then 2, then the last. NEGATIVE CONTROL (`NO_WANTED_NOW`): none.
+        fn page_takes(control: bool) -> Vec<Vec<u8>> {
+            NO_WANTED_NOW.with(|f| f.set(control));
+            let mut h = Map::default();
+            wake(&mut h, 1);
+            crate::duty::took(&mut h, crate::duty::CAP);
+            let (out, _) = issue(&mut h, (1..6).map(|i| get(i, true)).collect());
+            assert!(metered(&mut h, out).is_empty(), "the cap spent: all wait");
+            crate::duty::set_free(true);
+            let asked = (0..4).map(|_| {
+                INSTANCE_OPS.with(|s| s.set(0));
+                let io = wanted_now(&mut h);
+                let (out, _) = issue(&mut h, io);
+                metered(&mut h, out).iter().map(|x| if let Io::Get { id, .. } = x { id[0] } else { 0 }).collect()
+            }).collect();
+            crate::duty::set_free(false);
+            NO_WANTED_NOW.with(|f| f.set(false));
+            asked
+        }
+        assert_eq!(page_takes(false), vec![vec![1, 2], vec![3, 4], vec![5], vec![]], "a page's requests take what waits");
+        assert_eq!(page_takes(true), vec![Vec::<u8>::new(); 4], "control: it waits for the wake-up");
         let (in_wake, order, page) = run(false);
         let control = run(true);
         eprintln!("CAP {}: the wake-up sent {in_wake}, in order {order:?}, a page's request {page}; NEGATIVE CONTROL (NO_CAP): {} sent", crate::duty::CAP, control.0);

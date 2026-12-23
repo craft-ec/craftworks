@@ -1382,6 +1382,52 @@ fn a_bursts_queued_subscriptions_do_not_hold_a_decision_read() {
     assert_eq!(runs, 0, "the decision read goes out in the run that asks it");
 }
 
+/// The answers to `did` on `sp`'s work list, as the network holds it.
+fn list_answers(g: &Gate, sp: &[u8; 32], did: &str) -> usize {
+    let list = crate::work::list_address(sp);
+    let st = &g.net.st[&upkeep::id_of(&contract_keys::code_hash(BAG), &list)];
+    crate::work::read(&list, st, &crate::work::Keys::Space(sp, &[])).answers.iter().filter(|(_, to, _)| to == did).count()
+}
+/// AN ASK ON THE LIST IS ANSWERED ON THE LIST (live k68 on 0d5a12b, 12-23: C's answer went into C's inbox — read and
+/// followed, put, copied, named on the card — and the period's cap held its read to the next wake-up, C's keys 52 s
+/// late). C's ask answered: the network operations the answering node spends. NEGATIVE CONTROL
+/// (`history_round::TO_INBOX`, 0d5a12b's rule): the inbox's.
+#[test]
+fn a_list_asks_answer_on_the_list_costs_one_write() {
+    fn run(control: bool) -> (usize, usize, usize) {
+        crate::history_round::TO_INBOX.with(|f| f.set(control));
+        let mut g = Gate::with(1, 1);
+        let c = person(0x6C);
+        let sp = g.accts[0].spaces[0].id;
+        let list = crate::work::list_address(&sp);
+        let lid = upkeep::id_of(&contract_keys::code_hash(BAG), &list);
+        let to = identity::inbox_address(&c.did);
+        g.event(|g| {
+            c.publish(&mut g.net, &[]);
+            g.net.st.insert(id(BAG, &to), craftworks_bag_contract::encode(&to, &[]));
+            g.accts[0].spaces[0].acts.put("addC", &json!({ "act": "added", "did": c.id(), "at": 2 }).to_string());
+            g.net.seed_tail(&g.accts[0].spaces[0].acts.o);
+            g.net.st.insert(lid, craftworks_bag_contract::encode(&list, &[]));
+        });
+        g.settle();
+        let Io::Put { state, .. } = crate::work::post(&list, &crate::work::Entry::Item(crate::history_round::ask_item(&c.id(), 5, None)), crate::work::Seal::Open(&sp)) else { panic!() };
+        g.net.st.insert(lid, state);
+        let spent = |g: &Gate| g.cap_ops.values().sum::<usize>();
+        let before = spent(&g);
+        g.notify();
+        for _ in 0..3 {
+            g.wake();
+        }
+        crate::history_round::TO_INBOX.with(|f| f.set(false));
+        (spent(&g) - before, list_answers(&g, &sp, &c.id()), g.net.bag_items(to).len())
+    }
+    let (ours, control) = (run(false), run(true));
+    eprintln!("A LIST ASK's ANSWER (operations, on the list, in the inbox): {ours:?}; NEGATIVE CONTROL {control:?}");
+    assert_eq!((ours.1, ours.2), (1, 0), "answered on the list, once");
+    assert_eq!((control.1, control.2), (0, 1), "control: into the inbox");
+    assert!(ours.0 + 4 <= control.0, "at least four operations fewer");
+}
+
 /// THE NODE's INBOX IS ALWAYS FOLLOWED (live k68-erase in the b429206 chain, 12-21, fx — 240 subscriptions taken, 221 of
 /// them decision inputs): "83 kept unfollowed (no subscription to take)" (w176) — the inbox among them. C's history asks,
 /// put 13:12:36, 13:13:36, 13:14:36, were opened only at w178 (13:15:31), answered w179 (13:16:31) — after the probe's
@@ -1417,23 +1463,23 @@ fn a_history_ask_on_the_work_list_is_answered_in_the_run_it_arrives() {
         let Io::Put { state, .. } = crate::work::post(&list, &crate::work::Entry::Item(crate::history_round::ask_item(&c.id(), 5, None)), crate::work::Seal::Open(&sp)) else { panic!() };
         g.net.st.insert(lid, state);
         g.notify();
-        let in_run = g.net.bag_items(to).len();
+        let in_run = list_answers(&g, &sp, &c.id());
         g.wake();
-        let after_wake = g.net.bag_items(to).len();
+        let after_wake = list_answers(&g, &sp, &c.id());
         crate::work::NO_LIST_ANSWER.with(|f| f.set(false));
         (in_run, after_wake)
     }
     let ours = run(false);
     let control = run(true);
     eprintln!("LIST ASK ANSWERED: in its arrival's run {} (after the next wake-up {}); NEGATIVE CONTROL (the answer left to the wake-up) {} ({})", ours.0, ours.1, control.0, control.1);
-    assert_eq!(ours.0, 1, "answered into C's inbox in the run the ask arrived");
+    assert_eq!(ours.0, 1, "answered on the list in the run the ask arrived");
     assert_eq!(control, (0, 1), "control: answered only at the next wake-up");
 }
 
 /// A LIST READ BUT NOT FOLLOWED IS STILL TAKEN (live k88 on 9e709b2, 12-23): at its subscription room fx read A's list
 /// by GET — B's history ask in it — at w91–w93 and took nothing, the copy never "current" unsubscribed (`door::held`);
 /// B was never placed by its own tree. A list's arrival is taken from the state it carried. Here the list's
-/// subscription refused (as at the room), C's ask posted: answered into C's inbox from the GET's answer. NEGATIVE
+/// subscription refused (as at the room), C's ask posted: answered on it from the GET's answer. NEGATIVE
 /// CONTROL (`work::FROM_HELD`, 9e709b2's): taken from the door's copy only — never answered.
 #[test]
 fn a_list_read_but_not_followed_is_taken_from_the_state_it_carried() {
@@ -1468,7 +1514,7 @@ fn a_list_read_but_not_followed_is_taken_from_the_state_it_carried() {
         crate::work::FROM_HELD.with(|f| f.set(false));
         crate::door::NO_SUB_SENT.with(|f| f.set(false));
         assert!(g.ops.iter().any(|o| o.id == lid), "the list read by GET");
-        g.net.bag_items(to).len()
+        list_answers(&g, &sp, &c.id())
     }
     let ours = run(false);
     let control = run(true);

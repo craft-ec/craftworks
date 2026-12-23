@@ -640,6 +640,44 @@ fn read_file(net: &Net, key: &[u8; 32], root: &[u8; 32]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A RE-KEY READS AS MANY PIECES AS REBUILD THE FILE, a spare only for one not there (live k90 on 0d5a12b, 12-23: a
+/// 200 KB file's 21 fragments asked, 13 needed — 8 GETs of the period's 13 on every node re-keying it). NEGATIVE CONTROL
+/// (`file_io::ASK_SPARES`): all 21. Three lost: three spares more. More lost than it has spares: said lost, every one asked.
+#[test]
+fn a_read_asks_a_spare_piece_only_for_one_not_there() {
+    fn run(control: bool, lost: usize) -> Result<usize, usize> {
+        crate::file_io::ASK_SPARES.with(|f| f.set(control));
+        let content: Vec<u8> = (0..200_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();
+        let key = [0x71; 32];
+        let mut net = Net::default();
+        let root = store_file(&mut net, &key, &content, &[0; 32]);
+        for j in 0..lost {
+            net.0.remove(&upkeep::id_of(&piece_hash(), &files::fragment_address(&key, 0, j as u8)));
+        }
+        let mut hs = Secrets::default();
+        let (mut r, mut todo) = crate::file_io::FileRead::start(b"t/", &piece_hash(), key, root);
+        let (mut gets, mut end) = (0, None);
+        while end.is_none() {
+            let Io::Get { id, .. } = todo.remove(0) else { panic!("a read only GETs") };
+            gets += 1;
+            match r.got(&mut hs, &piece_hash(), id, net.0.get(&id).cloned()) {
+                Ok(crate::file_io::Read::Io(io)) => todo.extend(io),
+                Ok(crate::file_io::Read::Part(_, plain)) => {
+                    assert_eq!(plain, content);
+                    end = Some(Ok(gets + todo.len()));
+                }
+                Err(_) => end = Some(Err(gets)),
+            }
+        }
+        crate::file_io::ASK_SPARES.with(|f| f.set(false));
+        end.unwrap()
+    }
+    // (Its root and its one leaf: two of each count.)
+    assert_eq!((run(false, 0), run(false, 3)), (Ok(2 + 13), Ok(2 + 16)));
+    assert_eq!(run(true, 0), Ok(2 + 21), "control: every fragment asked");
+    assert!(matches!(run(false, 9), Err(n) if n > 2 + 21), "nine of 21 gone: every one asked, and again, then said lost");
+}
+
 #[test]
 fn a_file_is_re_keyed_under_the_new_salt_read_whole_and_its_old_pieces_burned() {
     let content: Vec<u8> = (0..5 * 1024 * 1024 + 777u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();

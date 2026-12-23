@@ -918,6 +918,12 @@ random nonce — so two nodes write the same pieces) or a merge (BeeKEM operatio
 
 **Following**: a node subscribes to the lists of its spaces and its account — one contract each — not to every input;
 an item's inputs are plain GETs when it is taken. A list's change is an arrival (R7): it runs at once.
+**An ask's answer goes on the list too** (12-23): a history ask taken off the list is answered there, sealed to the asker's
+inbox key, in ONE write with its done (`work::Entry::Answer`): both nodes follow the list already. Into the asker's inbox
+it took nine operations of a period's 13 (the inbox read and followed, the put, its copy, its name on the card). An asker that
+has heard nothing by its second re-ask posts that re-ask as an item of its own, and that one is answered into its inbox, copied
+and named there (a lost push healed as before).
+
 A space's list is followed once its writers bag is held. A space just made is served before its page has put that bag:
 read NOT THERE, it is read again at the page's own requests (3, 6, 12, 24 s apart, four at most, `work::look_again`),
 and in the run it lands the list is followed; not left to the next wake-up (12-23, live k68: B joined in between and

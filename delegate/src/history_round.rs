@@ -178,7 +178,7 @@ fn take_ask<H: Host>(h: &mut H, bag_hash: &[u8; 32], m: &[u8; 32], v: &serde_jso
         }
         return;
     }
-    if answered_once(&d, &a) {
+    if v["again"] != true && answered_once(&d, &a) {
         trace_pending.push(format!("history [{}]: {}'s re-ask (bound {}) read at run clock {} — answered here before: not again", a.space.get(..12).unwrap_or(""), a.from.get(12..20).unwrap_or(&a.from), a.below, crate::door::now_ms()));
         return;
     }
@@ -248,6 +248,11 @@ fn work_asks<H: Host>(h: &H, m: &[u8; 32]) -> WorkAsks {
 pub fn ask_item(from: &str, below: u64, w: Option<&[u8; 32]>) -> crate::work::Item {
     crate::work::Item::new("history-ask", &format!("{from}|{below}|{}", w.map(identity::hex).unwrap_or_default()), &[])
 }
+/// The same ask made again, its `n`-th time, no answer to it having come (`…|<n>`): an item of its own.
+pub fn ask_again_item(from: &str, below: u64, w: Option<&[u8; 32]>, n: u32) -> crate::work::Item {
+    let first = ask_item(from, below, w);
+    crate::work::Item::new(&first.kind, &format!("{}|{n}", first.target), &[])
+}
 /// An admit's item (`kind` "admit", `target` "<asker>|<its device, hex>") — the joiner's page posts it as it lists itself.
 pub fn admit_item(from: &str, w: &[u8; 32]) -> crate::work::Item {
     crate::work::Item::new("admit", &format!("{from}|{}", identity::hex(w)), &[])
@@ -276,6 +281,23 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
     // (THIS ACCOUNT's OWN asks: never taken here — the asker cannot answer itself; live k68 on d068372, B's node took its
     // own ask and began its space's round for it.)
     let me = identity::upkeep_account(h, m).map(|(did, _)| craftworks_account::did(&did));
+    // (THE ANSWERS TO THIS ACCOUNT on it, each opened once: kept as its inbox's are.)
+    for (id, to, sealed) in &l.answers {
+        let key = format!("list-answer:{}", identity::hex(id));
+        if me.as_deref() != Some(to.as_str()) || d.contains(&key) {
+            continue;
+        }
+        let Some(v) = identity::inbox_open(h, m, std::slice::from_ref(sealed)).pop().flatten().and_then(|o| serde_json::from_slice::<serde_json::Value>(&o).ok()) else {
+            if say {
+                trace.push(format!("work list [{}]: an answer to this account does not open with its inbox keys here", &sp[..12]));
+            }
+            continue;
+        };
+        set_done(h, m, key);
+        if v["kind"] == "history" && v["space"].as_str() == Some(sp.as_str()) {
+            kept_history(h, m, &v);
+        }
+    }
     for (id, item) in &l.open {
         let not_taken = |why: &str| format!("work list [{}]: item {} ({}) not taken — {why}", &sp[..12], &identity::hex(id)[..8], item.kind);
         if item.kind == "history-ask" && me.as_deref().is_some_and(|me| item.target.split('|').next() == Some(me)) {
@@ -294,11 +316,16 @@ pub fn work_listed<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], l: &crate
                     continue;
                 };
                 let w = t.next().filter(|w| !w.is_empty());
-                let mut v = serde_json::json!({ "kind": "history-ask", "space": sp, "from": from, "below": below, "at": 0 });
+                // (ASKED AGAIN, nothing having come: which re-ask it is — another item, answered into the inbox.)
+                let again = t.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+                let mut v = serde_json::json!({ "kind": "history-ask", "space": sp, "from": from, "below": below, "at": again });
                 if let Some(w) = w {
                     v["w"] = w.into();
                 }
-                let a = ask_of(&sp, from, below, 0);
+                let a = ask_of(&sp, from, below, again);
+                if again > 0 {
+                    v["again"] = true.into();
+                }
                 if !asks.iter().any(|x| x.3 == *id) {
                     asks.push((sp.clone(), from.to_string(), below, *id));
                 }
@@ -374,6 +401,9 @@ fn kept_history<H: Host>(h: &mut H, m: &[u8; 32], v: &serde_json::Value) {
     }
     identity::upkeep_trace(h, &[format!("{head}: {} epoch(s) — {}", epochs.len(), each.join(", "))]);
     set_done(h, m, key);
+    if asking(h, m, &sp).is_some() {
+        h.set_secret(&[HEARD, &m[..], &sp[..]].concat(), b"1");
+    }
     // (ITS OWN ASK ANSWERED WITH NOTHING NEW by another account: asked no more — `ask`. An answer bringing epochs not held
     // here keeps it asked at its next re-ask: its answerer may not have read every generation below the bound yet — a
     // member's node answers from what it KEEPS at its wake-up, before its keys round reads (G2c phase 2, sim `enter`: the
@@ -418,6 +448,7 @@ pub fn woke<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
 /// `duty::CAP`.
 pub fn answer_pending<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
     let mut io = Vec::new();
+    let mut given = 0;
     for m in identity::upkeep_members(h) {
         let mut spaces: Vec<String> = Vec::new();
         for (s, ..) in pending(h, &m) {
@@ -426,10 +457,8 @@ pub fn answer_pending<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             }
         }
         for sp in spaces {
-            // (Answers counted — a card step naming them is not one.)
-            // (…a work list's done is not one.)
-            let lists: Vec<Vec<u8>> = identity::upkeep_mandate(h, &m).map(|(_, s)| s).unwrap_or_default().iter().map(|x| crate::work::list_address(&x.space).to_vec()).collect();
-            let left = ANSWERS_A_WAKEUP.saturating_sub(io.iter().filter(|x| matches!(x, Io::Put { code: crate::upkeep::Code::Bag, params, .. } if !lists.contains(params))).count());
+            // (Answers counted — a card step naming them, a work list's done are not one.)
+            let left = ANSWERS_A_WAKEUP.saturating_sub(given);
             if left == 0 {
                 return io;
             }
@@ -437,7 +466,9 @@ pub fn answer_pending<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             // (The list as a WHOLE picture last had it — `picture::roster`: answered against nothing else.)
             let roster = crate::picture::roster(h, &m, &space);
             let keys = crate::upkeep::keys_round::inbox_keys_kept(h, &m, &space);
-            io.extend(answers(h, &m, &space, &roster, &keys, now_ms, left));
+            let (out, n) = answers_by(h, &m, &space, &roster, &keys, now_ms, left, true);
+            io.extend(out);
+            given += n;
         }
     }
     io
@@ -481,7 +512,7 @@ pub(crate) fn entered<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], inbox_
     if e.dids().is_empty() {
         return Vec::new();
     }
-    answers_by(h, m, space, &e, inbox_keys, now_ms, ANSWERS_A_WAKEUP, false)
+    answers_by(h, m, space, &e, inbox_keys, now_ms, ANSWERS_A_WAKEUP, false).0
 }
 /// The askers a whole read listed first, TAKEN (`picture::entered` wraps them: only a whole picture lists).
 pub(crate) fn take_entered<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32]) -> Vec<String> {
@@ -618,15 +649,15 @@ fn left_pending<H: Host>(h: &mut H, m: &[u8; 32], sp: &str, from: &str, below: u
 /// bound too) — once; an ask of one not listed, one whose asker's inbox key is not read yet, or with no randomness drawn
 /// yet, left pending (judged again each round). At most `limit` answers; past it, left pending — carried, in order.
 pub fn answers<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &crate::picture::Roster, inbox_keys: &[(String, [u8; 32])], now_ms: u64, limit: usize) -> Vec<Io> {
-    answers_by(h, member, space, roster, inbox_keys, now_ms, limit, true)
+    answers_by(h, member, space, roster, inbox_keys, now_ms, limit, true).0
 }
-/// `answers`; `ranked`: the test's control of the first-responder rule (`first_responder`, `RANKED`) applies — never to
+/// `answers`, and how many were given; `ranked`: the test's control of the first-responder rule (`first_responder`, `RANKED`) applies — never to
 /// the ADMITTING round's (`entered`: the newcomer it lists first is answered in its run — 11-27).
 #[allow(clippy::too_many_arguments)]
-fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &crate::picture::Roster, inbox_keys: &[(String, [u8; 32])], now_ms: u64, limit: usize, ranked: bool) -> Vec<Io> {
+fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &crate::picture::Roster, inbox_keys: &[(String, [u8; 32])], now_ms: u64, limit: usize, ranked: bool) -> (Vec<Io>, usize) {
     #[cfg(test)]
     if NO_ANSWER.with(|f| f.get()) {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
     // (…and no more than the wake-up's cap leaves room for, `duty::CAP`: an answer past it stays pending, SEALED AGAIN
     // by a later wake-up from what is kept — never held as a PUT.)
@@ -634,12 +665,13 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
     let sp = identity::hex(space);
     let p = pending(h, member);
     if !p.iter().any(|(s, ..)| *s == sp) {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
-    let Some((did, _)) = identity::upkeep_account(h, member) else { return Vec::new() };
+    let Some((did, _)) = identity::upkeep_account(h, member) else { return (Vec::new(), 0) };
     let me = craftworks_account::did(&did);
     let mut keep: Pending = Vec::new();
     let mut io = Vec::new();
+    let mut given = 0;
     // (An asker's asks of this space answered ONCE a round, by its NEWEST — the highest bound, then the latest `at`: it
     // holds every epoch a lower one asked for; the others done with it. 11-03 fx: two answered in one round carried one
     // `at`, and the asker kept one of them once: `history-kept:<space>|<from>|<at>`. A re-ask — a new `at` — of a bound
@@ -679,7 +711,7 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
             continue;
         }
         // (THE CAP: past it, carried to the next wake-up — never dropped.)
-        if io.iter().filter(|x| matches!(x, Io::Put { params, .. } if *params != crate::work::list_address(space).to_vec())).count() >= limit {
+        if given >= limit {
             left_pending(h, member, &sp, &from, below, format!("past the cap ({limit} answers this run: `ANSWERS_A_WAKEUP` or the wake-up's `duty::CAP`)"));
             keep.push((s, from, below, at));
             continue;
@@ -702,20 +734,35 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
             continue;
         };
         let sealed = identity::seal_to(&key, answer.to_string().as_bytes(), eph);
+        // (The newest of its items this ask stands for.)
+        let item = work_asks(h, member).iter().rev().find(|x| x.0 == s && x.1 == from && x.2 <= below).map(|x| x.3);
+        // (AN ASK TAKEN OFF THE SPACE's LIST IS ANSWERED ON IT — FOUNDATION §3 "Work lists", 12-23: one write into a
+        // contract both nodes follow, with the item's done. Into the asker's inbox it cost this node six operations more:
+        // the inbox read and followed, the answer put, its copy put, its name on the card — live k68 on 0d5a12b, the
+        // period's 13 spent on them and the read held to the next wake-up, C's keys 52 s late. An ask it says was not
+        // answered there (`again`: its `at`), and an answer too long for the list, go to the inbox as before.)
+        let on_list = item.filter(|_| at == 0 && sealed.len() <= LIST_ANSWER_MAX && !to_inbox());
         // (ONE WRITE RULE, page `index.drop` and node: a PUT of the bag's item. Neither a PUT accepted nor an UPDATE
         // acknowledged where it was sent is delivered for sure — 11-03, measured, R7 — so delivery is the ASKER's: it
         // asks again while it is not answered; this node answers its bound once (`answered_key`, taken back if the PUT is
         // refused), the other members' nodes the re-ask.)
-        let address = identity::inbox_address(&to);
-        io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
-        // (NAMED where the asker reads — its first answer from here, and copied: `owe`, `card_step`.)
-        if let Some(x) = io.last().cloned() {
-            owe(h, member, space, &x);
+        if let Some(item) = on_list {
+            // (Open-sealed: the asker holds no key of what it asks. What it carries only the asker's inbox key opens.)
+            let e = crate::work::Entry::Answer { item, to: from.clone(), sealed: sealed.clone() };
+            io.push(crate::work::post(&crate::work::list_address(space), &e, crate::work::Seal::Open(space)));
+        } else {
+            let address = identity::inbox_address(&to);
+            io.push(Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &sealed)]) });
+            // (NAMED where the asker reads — its first answer from here, and copied: `owe`, `card_step`.)
+            if let Some(x) = io.last().cloned() {
+                owe(h, member, space, &x);
+            }
         }
+        given += 1;
         set_done(h, member, craftworks_rules::history::done_key(&a));
         set_done(h, member, answered_key(&s, &from, below));
         // (Its work-list item closed: the other members skip it — `work_listed`.)
-        if let Some(item) = work_asks(h, member).iter().find(|x| x.0 == s && x.1 == from && x.2 <= below).map(|x| x.3) {
+        if let Some(item) = item {
             if let Some(d) = post_done(h, member, space, item, *blake3::hash(&sealed).as_bytes()) {
                 io.push(d);
             }
@@ -729,7 +776,20 @@ fn answers_by<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], roster: &
     }
     // (The answers' names, one card step for them all, in this run — `card_step`.)
     io.extend(card_step(h, member));
-    io
+    (crate::work::one_put(&crate::work::list_address(space), io), given)
+}
+/// The longest answer (sealed) put on a space's list: about 45 epochs. The list is every member's to read whole.
+const LIST_ANSWER_MAX: usize = 4096;
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (0d5a12b's rule): an ask on the list answered into its asker's inbox.
+    pub(crate) static TO_INBOX: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn to_inbox() -> bool {
+    #[cfg(test)]
+    return TO_INBOX.with(|f| f.get());
+    #[cfg(not(test))]
+    false
 }
 
 // ---- AN ASK NAMED WHERE ITS ANSWERER READS (VERSIONED COPIES of a bag, G2c 3c/3d.7) ----
@@ -890,6 +950,9 @@ pub fn named_in_mine<H: Host>(h: &H, member: &[u8; 32], keys: &[Vec<u8>]) -> Opt
 /// made, whom: (DID, inbox key))`.
 const ASKING: &[u8] = b"identity_history/asking/";
 type Asking = (u64, u64, u32, Vec<(String, [u8; 32])>);
+/// An answer to what this member asks now HAS COME (`kept_history`): its answerers reach it on the list, and it asks
+/// again there as before — never the inbox's way (`reasks`).
+const HEARD: &[u8] = b"identity_history/heard/";
 fn asking_key(m: &[u8; 32], space: &[u8; 32]) -> Vec<u8> {
     [ASKING, &m[..], &space[..]].concat()
 }
@@ -938,7 +1001,11 @@ pub fn ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], below: u64, roste
     h.set_secret(&asking_key(m, space), &bincode::serialize(&(below, w, 0u32, to.clone())).expect("an ask encodes"));
     identity::upkeep_trace(h, &[format!("history [{}]: asked on its work list (bound {below}) — {why}", &identity::hex(space)[..12])]);
     let _ = (to, now_ms);
-    vec![list_ask(h, m, &me, space, below)]
+    let heard = [HEARD, &m[..], &space[..]].concat();
+    if h.get_secret(&heard).is_some_and(|b| !b.is_empty()) {
+        h.set_secret(&heard, &[]);
+    }
+    vec![list_ask(h, m, &me, space, below, 0)]
 }
 
 /// A SPACE's EPOCH A PAGE's READ FOUND NO KEY FOR (`identity::KEY_MISSING`, noted by `Request::TableKeyAt` — G2c 3c:
@@ -1010,10 +1077,12 @@ pub(crate) fn gap_ask<H: Host>(h: &mut H, m: &[u8; 32], space: &[u8; 32], roster
 }
 /// THE ASK POSTED on the space's WORK LIST (FOUNDATION §3 "Work lists" — before, sealed to named members' inboxes,
 /// `asked of N`): open-sealed (the asker holds no key of what it asks), naming this node's DEVICE in the space (`w`, what
-/// it listed in the writers bag) — every member's node follows the list; the same ask, the same item, re-asks included.
-fn list_ask<H: Host>(h: &mut H, m: &[u8; 32], me: &str, space: &[u8; 32], below: u64) -> Io {
+/// it listed in the writers bag) — every member's node follows the list; the same ask, the same item, a re-ask included —
+/// but one made `again` (its count) with nothing heard is another item, its answer healed the inbox's way (`owe`).
+fn list_ask<H: Host>(h: &mut H, m: &[u8; 32], me: &str, space: &[u8; 32], below: u64, again: u32) -> Io {
     let w = identity::upkeep_space_writer(h, m);
-    crate::work::post(&crate::work::list_address(space), &crate::work::Entry::Item(ask_item(me, below, w.as_ref())), crate::work::Seal::Open(space))
+    let item = if again == 0 { ask_item(me, below, w.as_ref()) } else { ask_again_item(me, below, w.as_ref(), again) };
+    crate::work::post(&crate::work::list_address(space), &crate::work::Entry::Item(item), crate::work::Seal::Open(space))
 }
 /// This node's unanswered asks whose re-ask is due, asked again (each once at each of `REASK_AT`; past the last, given
 /// up — a later gap or entry asks anew).
@@ -1049,7 +1118,9 @@ fn reasks<H: Host>(h: &mut H, now_ms: u64) -> Vec<Io> {
             h.set_secret(&asking_key(&m, &sp.space), &bincode::serialize(&(below, at, tries + 1, to.clone())).expect("an ask encodes"));
             identity::upkeep_trace(h, &[format!("history [{}]: not answered — asked again on its work list ({} of {})", &identity::hex(&sp.space)[..12], tries + 1, REASK_AT.len())]);
             let _ = now_ms;
-            io.push(list_ask(h, &m, &me, &sp.space, below));
+            // (The first re-ask posts the same item; from the second, nothing heard, a new one.)
+            let heard = h.get_secret(&[HEARD, &m[..], &sp.space[..]].concat()).is_some_and(|b| !b.is_empty());
+            io.push(list_ask(h, &m, &me, &sp.space, below, if heard { 0 } else { tries }));
         }
     }
     io
