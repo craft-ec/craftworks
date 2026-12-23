@@ -75,12 +75,12 @@ export async function start(ctx) {
       return stalled < STALLED;
     };
   };
-  async function settle(view, app) {
+  async function settle(view, app, { afresh = false } = {}) {
     const going = progress();
     for (let round = 0; view.kind === "tail-need" || view.kind === "tail-keys"; round++) {
       if (!going(view)) throw new Fault("not-yet", `${app}: the tree did not finish loading`, { message: `${app}: the tree did not finish loading (${round} rounds, the last ${STALLED} asked nothing new)`, d: { app, rounds: round } });
       if (view.kind === "tail-keys") await epochKeys(view.id, view.epochs, app);
-      else await blocks.fetch(view.id, view.blocks, app);
+      else await blocks.fetch(view.id, view.blocks, app, { afresh });
       view = JSON.parse(core.tail_view(bytes(view.id)));
     }
     if (view.kind === "tail-unreadable") throw new Fault("sealed", `${app}: unreadable here`, { message: `${app}: ${view.said}`, d: { app } });
@@ -375,7 +375,7 @@ export async function start(ctx) {
           ctx.log("table changed", { what: `${t.app}: seq ${v.tail.seq}, pushed by the node` });
           t.took(v.tail);
         },
-        e => ctx.failed("table changed", e, `${t.app}: ${e.message}`),
+        e => (ctx.failed("table changed", e, `${t.app}: ${e.message}`), t.openAgain(e)),
       );
   });
 
@@ -544,6 +544,8 @@ export async function start(ctx) {
       tailNext: () => core.tail_next(id),
       // Ask again (a tail that was not there: its writer may have made it since).
       reread: () => read(),
+      // Its tree did not open (`e`): asked again until it does (`openAgain`, below).
+      openAgain: e => openAgain(e),
       // LAZY (phase 3, Reads): its tree read only by PAGES — the blocks on a page's path, never the whole tree.
       lazy,
       page: o => pageOf(idHex, app, o),
@@ -730,7 +732,7 @@ export async function start(ctx) {
     // Through the DOOR (FOUNDATION §2 R6): read once and followed; a HELD tail answers from the core's copy (its view,
     // with whatever keys are held now) — no GET. `again`: this page knows its copy is wrong (a write refused, its tail
     // reset): read from the node.
-    async function read(ms = wait, { again = false } = {}) {
+    async function read(ms = wait, { again = false, afresh = false } = {}) {
       if (again) wrote(idHex);
       let said;
       try {
@@ -777,9 +779,10 @@ export async function start(ctx) {
         return;
       }
       if (said.kind !== "get-failed")
-        said = await settle(said, app).catch(e => {
+        said = await settle(said, app, { afresh }).catch(e => {
           // There, but its tree did not open here (a key not held: unreadable; blocks not arriving: still unknown).
           if (e?.kind === "sealed") (st = { s: "unreadable", why: e.message }), waiting.add(idHex);
+          else openAgain(e);
           throw e;
         });
       t.absent = said.kind !== "tail";
@@ -794,6 +797,22 @@ export async function start(ctx) {
         if (follows && !stopAbsent)
           stopAbsent = onContract(idHex, () => ctx.background("storage: an absent feed appeared", read().then(() => !t.absent && (stopAbsent?.(), (stopAbsent = null)))));
       }
+    }
+
+    // A TREE NOT ALL HERE YET IS ASKED AGAIN (12-23, k95-long-tree: the node flushed the account's channel, its page was
+    // told of the new root before its blocks reached where a page reads them; "not there" was kept for `LOST_FOR` and
+    // nothing asked again — the table stood still until the page was loaded anew). Followed tables only, one run of
+    // asks at a time, its blocks asked afresh: 2 s doubling to 30 s, then left to its next step.
+    let openingAgain = null;
+    function openAgain(why) {
+      if (!follows || t.lazy || why?.kind === "sealed" || openingAgain) return;
+      const notYet = e => new Fault("not-yet", `${app}: its tree not all here yet`, { message: e?.message ?? String(e), d: { app } });
+      openingAgain = ctx
+        .optional("storage: a tree asked again", fault.attempt("storage", `${app}: its tree`, async n => {
+          if (!n) throw notYet(why);
+          await read(wait, { afresh: true }).catch(e => Promise.reject(e?.kind === "sealed" ? e : notYet(e)));
+        }, { policy: { "not-yet": { tries: 7, wait: n => Math.min(2000 * 2 ** n, 30000), report: "never" } } }), () => null)
+        .finally(() => (openingAgain = null));
     }
 
     // How long a step the identity signed, not yet on the network as read here, is waited for before it counts as
@@ -1321,12 +1340,26 @@ export async function start(ctx) {
     // "not listed" made it start a SECOND group for the account (fx/fy 10-12: "this node created the account's group"
     // instead of joining it). The channel is always read for what it is.
     // A REGISTRATION's channel cannot exist yet (the account was made this moment): known absent, never waited on
-    // (audit 10-13: on a slow node the long read ended undecided and the new group was never made).
-    const t = tail(sp.shared, name, { known: sp.fresh ? false : null, beforeCreate: () => ctx.background("storage: listInDirectory", listInDirectory(name)) });
-    if (!sp.fresh) return t;
-    const d = await directory();
-    return whenListedIn(d, () => d.rows().some(r => r.key === name), t);
+    // (audit 10-13: on a slow node the long read ended undecided and the new group was never made) — until its NODE,
+    // which alone makes it, has decided on the account (below): read from then on.
+    const t = tail(sp.shared, name, { known: sp.fresh && channelMadeFor !== sp.shared ? false : null, beforeCreate: () => ctx.background("storage: listInDirectory", listInDirectory(name)) });
+    if (sp.fresh) await directory(); // (made with the account)
+    return t;
   }
+  // THE CHANNEL ITS NODE MADE, READ (12-23, k95-long-tree on c5842068: the page that registered kept the channel as
+  // assumed absent until it was loaded again — no key change of its node seen, and words changed on that page would
+  // have found no escrow to seal again). The node's first decision on the account (`craftworks:node-decided`) ends the
+  // assumption: opened once more as unknown, which reads and follows it (`tailAt`, R4). The page's reads for its node
+  // had filled it unseen until they went (919dd75); the directory never lists it (no page makes it).
+  let channelMadeFor = null; // the account (its data key) whose node decided on it here
+  addEventListener("craftworks:node-decided", ({ detail }) => {
+    if (!/^0+$/.test(String(detail?.space ?? ""))) return;
+    ctx.background("storage: the channel its node made", space.account.strict().then(sp => {
+      if (!sp?.fresh || channelMadeFor === sp.shared) return;
+      channelMadeFor = sp.shared;
+      return channel(CHANNEL);
+    }));
+  });
   // THE SPACE's MEMBERS and their CURRENT devices: the group's members whose credential is really their DID's (signed
   // by the data key its key log names — a credential names any DID it likes), each DID's devices (`directory.devices`:
   // the one resolution). → { members: [{ did, key, index }], devices: [[did, nodes]], nodes }.

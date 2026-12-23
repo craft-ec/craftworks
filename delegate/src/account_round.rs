@@ -742,6 +742,7 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
     }
     let step = o.prepare_rows(&out_rows).ok_or("the account's channel would not take the rows")?;
     let io = crate::write::signed_with(h, &member, &mut o, step, identity::upkeep_sign_channel)?;
+    crate::write::carried(h, &c, std::slice::from_ref(&io)); // (a registration's channel, made by this step)
     crate::upkeep::followed(h, &member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &format!("{} row(s) written to the channel ({said}; {read_of})", out_rows.len()));
     Ok((vec![io], Vec::new(), None))
 }
@@ -846,6 +847,9 @@ fn flush<H: Host>(h: &mut H, member: &[u8; 32], c: &crate::table::Codes, o: &mut
         _ => {
             let (io, ids) = crate::write::block_puts(c, &f)?;
             h.set_secret(&key, &bincode::serialize(&(f.hash, event, &ids)).expect("a flush encodes"));
+            // (CONTRACTS THIS NODE MAKES, as any other write's — `write::carried`: this node's pages read the channel too,
+            // and read a delegate's PUT NOT THERE. 12-23, k95-long-tree: fx's page lost its channel at the first flush.)
+            crate::write::carried(h, c, &io);
             let why = format!("the channel due a flush: {} tree block(s) put, its step once they are answered ({read_of})", io.len());
             crate::upkeep::followed(h, member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::ACCOUNT_TREE, &why);
             Ok((io, Vec::new(), Some(why)))

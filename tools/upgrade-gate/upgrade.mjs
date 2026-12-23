@@ -375,6 +375,27 @@ try {
       const j = await u.ev(async () => (await (await app.require("lifecycle")).journal()).filter(e => e.m === "group" && /^(keys|follow-keys)/.test(e.event)).map(e => `${e.event}: ${String(e.why ?? "").slice(0, 120)}`)).catch(e => ["ERR " + e.message]);
       say(`9 ${n} key moves:\n     ` + j.join("\n     "));
     }
+    // A NEWCOMER TO A SPACE MADE ON THE OLD BUILD (12-23): it had no work list, where a newcomer asks for the older keys.
+    // C (fz) joins with A's and B's pages open; then D (fw) with every other page closed — the nodes alone answer. Each
+    // must read the row written on the OLD build, and the one written after.
+    const invite = () => KA.ev(async id => { const s = (await (await app.require("space")).mine()).find(x => x.id === id); return (await app.require("conversation")).createInvite(s, { uses: 1 }); }, st.sid);
+    const codes = [await sub("A's code for C", invite()), await sub("A's code for D", invite())];
+    const others = [KA, KB];
+    for (const [i, n, port, handle] of [[0, "C", 17693, "carol"], [1, "D", 17694, "dave"]]) {
+      const u = await open(port, "#/settings");
+      const did = await sub(`${n} registers`, register(u, `${fresh}n${i}`, handle), 400000);
+      if (n === "D") for (const o of others) await o.ctx.close();
+      const since = Date.now();
+      await sub(`${n} joins`, u.ev(async c => (await app.require("conversation")).join(c).then(() => null), codes[i]), 180000);
+      say(`10 ${n} (${did.slice(12, 20)}) joined, ${n === "D" ? "every other page closed" : "A's and B's pages open"}`);
+      const old = await readable(u, st.sid, "up", "before", "written on the old build", since, `${n} joined`);
+      const now = await readable(u, st.sid, "up", "after", "written on the new build", since, `${n} joined`);
+      const chans = await channels(u, st.sid).catch(e => "ERR " + e.message);
+      const ok = /\(readable /.test(old) && /\(readable /.test(now);
+      say(`10${n.toLowerCase()} ${n} ${ok ? "READS" : "DOES NOT READ"} the old build's space: before: ${old}; after: ${now}; channels ${JSON.stringify(chans)}`);
+      if (!ok) await trace(n, u);
+      others.push(u);
+    }
   }
 } catch (e) {
   say("FAILED:", e.message);

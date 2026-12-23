@@ -202,7 +202,7 @@ pub fn rows<H: Host>(h: &mut H, member: &[u8; 32], c: &Codes, r: &mut Reading, n
 /// BROADCAST_NO_TARGETS); MID's page logged out 1.2 s later, nothing carried it; NEW's page on the same node asked it
 /// 11 ms after its login and fw answered NotFound in 41 ms ("asked, not there") — the row on MID never read on NEW.
 /// (Only the PUTs: an UPDATE of a contract a page made is served — hosted by that page's PUT.)
-fn carried<H: Host>(h: &mut H, c: &Codes, io: &[Io]) {
+pub(crate) fn carried<H: Host>(h: &mut H, c: &Codes, io: &[Io]) {
     #[cfg(test)]
     if NO_WRITE_CARRY.with(|x| x.get()) {
         return;

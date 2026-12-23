@@ -33,7 +33,9 @@ export async function start(ctx) {
   // then HELD by the core for every table — or "not there"), and every race that wants that block joins it. A block
   // the node answered "not there" is not asked again for LOST_FOR: nothing is looked up twice known not to be there.
   const LOST_FOR = 5 * 60 * 1000;
-  const get = (b, what) => nodeGet(b, what, { match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: LOST_FOR });
+  // (`afresh`: asked again whatever was answered — a tree its writer has just named, its blocks still on their way:
+  // `storage`'s `openAgain`, a few tries on a backoff.)
+  const get = (b, what, afresh = false) => nodeGet(b, what, { match: x => x.block === b || (x.kind === "get-failed" && x.id === b), forget: afresh ? 0 : LOST_FOR });
 
   // (A block LOST — neither it nor enough of its group came back — is remembered ONCE, by the door: each "not there"
   // above, for LOST_FOR. A race of it again answers at once from that; no second memory of the loss here — R4.)
@@ -41,12 +43,12 @@ export async function start(ctx) {
   // ONE RACE per table and block at a time: a walk that wants a block already raced for joins that race (a table's
   // update walks its tree again while the first walk still waits — never a second race for the same block).
   const racing = new Map(); // `${tail}/${b}` → Promise
-  function race(tail, b, what) {
+  function race(tail, b, what, afresh) {
     const k = `${tail}/${b}`;
-    if (!racing.has(k)) racing.set(k, raceOnce(tail, b, what).finally(() => racing.delete(k)));
+    if (!racing.has(k)) racing.set(k, raceOnce(tail, b, what, afresh).finally(() => racing.delete(k)));
     return racing.get(k);
   }
-  function raceOnce(tail, b, what) {
+  function raceOnce(tail, b, what, afresh) {
     let group = [];
     // NAMED: a group holds it — perhaps with nothing of it left to ask (every member held here already: owner 10-07,
     // such a block was declared lost, never rebuilt). Not named: asked alone.
@@ -95,7 +97,7 @@ export async function start(ctx) {
           reject(new Error(`${what}: block ${b.slice(0, 12)}… is not on the network, and too little of its group is to rebuild it`));
         }
       };
-      get(b, what).then(a => {
+      get(b, what, afresh).then(a => {
         open--;
         if (a.kind === "get-failed" && !a.waited) absent = true;
         if (done) return repair();
@@ -118,7 +120,7 @@ export async function start(ctx) {
         } else settle();
       });
       for (const g of group)
-        get(g, what).then(a => {
+        get(g, what, afresh).then(a => {
           open--;
           if (a?.kind !== "get-failed" && a?.kind !== "tail-unreadable") answered += 1;
           settle();
@@ -130,14 +132,14 @@ export async function start(ctx) {
   // fetched more than once per version is named where it is asked.
   const calls = [];
   const races = [];
-  async function fetch(tail, ids, what) {
+  async function fetch(tail, ids, what, { afresh = false } = {}) {
     const t0 = performance.now();
     const chain = (new Error().stack ?? "").split("\n").slice(2, 9).map(l => l.trim().replace(/^at /, "").replace(/\(?blob:[^)]*\)?/g, "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" < ");
     calls.push({ what, tail: String(tail).slice(0, 12), ids: ids.map(b => b.slice(0, 8)).join(","), at: Math.round(t0), chain });
     // Said by the read that RACES: one joining races already running (every page of a feed waiting on the same block)
     // says nothing — 10-25, one Home load: 851 fetches joined 467 races, each logged as a read of its own.
     const starts = ids.some(b => !racing.has(`${tail}/${b}`));
-    const how = await Promise.all(ids.map(b => race(tail, b, `reading ${what}'s tree`)));
+    const how = await Promise.all(ids.map(b => race(tail, b, `reading ${what}'s tree`, afresh)));
     if (!starts) return;
     const rebuilt = how.filter(h => h === "rebuilt").length;
     stats.read += ids.length;

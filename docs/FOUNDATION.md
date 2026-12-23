@@ -1603,6 +1603,16 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    THAN ONE STEP HOLDS on a tail with none pending (operations its saved tree kept while a flush waited) are written
    `FLUSH_AT - 1` a step, the rest the next round's (sim device-joins seed 2: 37 waiting, "nothing to flush", for good).
    A REGISTRATION's CHANNEL is made by its node (a PUT of the tail, where no account generation is held: live k86-reg).
+   THE PAGE THAT REGISTERED READS IT FROM ITS NODE's FIRST DECISION ON THE ACCOUNT (`craftworks:node-decided`,
+   `storage`'s `channel`): until then known absent, never waited on. It had been filled only by the page's reads for its
+   node, gone with ONE READ PATH: live k95-long-tree on c5842068, twice, that page saw no operation until it was loaded
+   again, and words changed on it would have found no escrow to seal again.
+   THE CHANNEL's FLUSH IS CARRIED BY THIS NODE's PAGES as every contract it makes (`write::carried`; the step that makes
+   the channel too): none of its blocks was listed, and fx's own page, told of the new root, read them NOT THERE (live
+   k95-long-tree 12-23, at the 12th key change). Gate `g2c3d_the_accounts_channel_flush_is_carried_by_its_page` (control
+   `NO_WRITE_CARRY`). A FOLLOWED TABLE WHOSE TREE IS NOT ALL HERE YET IS ASKED AGAIN, its blocks afresh (`storage`
+   `openAgain`: 2 s doubling to 30 s, 6 asks, then left to its next step): "not there" was kept 5 min (`blocks.js`) and
+   nothing asked again, so the table stood still until the page was loaded anew (`tools/channel-node-only.test.mjs`).
    A REMOVAL reads the devices list FRESH before it credentials the devices that stay (`membership.remove`: live
    k87-three, a copy kept from before a device's credential dropped that staying device, which forgot everything — the
    page's tree used to refresh it by the way). A space's FILE SALT is made only from its table read whole (live

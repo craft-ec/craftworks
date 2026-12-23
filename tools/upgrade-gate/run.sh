@@ -98,6 +98,8 @@ if ! cmp -s "$OLD/packages/build/identity.wasm" "$NEW/packages/build/identity.wa
 fi
 # Every read: the before row, the DM (polled to its deadline: 8d) and the after row read on the new build.
 grep -q '"aBefore":"written on the old build"' "$OUT/new.log" && grep -q "^[0-9:]* 8d B reads the DM: a direct message on the old build (readable" "$OUT/new.log" && grep -q "B reads after: written on the new build" "$OUT/new.log" || { echo "GATE: a read failed"; exit 1; }
+# A newcomer to the space made on the old build reads it: C with the members' pages open, D with every page closed.
+for n in c:C d:D; do grep -E "^[0-9:]+ 10${n%:*} " "$OUT/new.log" | cut -c1-500; grep -q "^[0-9:]* 10${n%:*} ${n#*:} READS " "$OUT/new.log" || { echo "GATE: newcomer ${n#*:} did not read the space made on the old build"; exit 1; }; done
 # Every app DRAWS on the candidate (a read answering is not a screen: 10-25, every app frame drew nothing for a day).
 perl -e 'alarm 900; exec @ARGV' node "$here/frames.mjs" "${F}c" > "$OUT/frames.log" 2>&1; cat "$OUT/frames.log"
 grep -q "^FRAMES: PASS" "$OUT/frames.log" || { echo "GATE: an app did not draw"; exit 1; }

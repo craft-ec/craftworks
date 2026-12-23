@@ -960,6 +960,49 @@ fn g2c3d_the_node_flushes_the_accounts_channel() {
     assert!(!b_in, "control (`NO_ACCOUNT_FLUSH`): left to a page — B never added: {said:?}");
 }
 
+/// THE FLUSH's BLOCKS ARE CARRIED BY THIS NODE's PAGES, as every contract a node makes (`write::carried`): a page reads a
+/// delegate's PUT NOT THERE (freenet #6409). Live k95-long-tree 12-23: fx's node flushed the channel (50 blocks), none
+/// listed, and fx's own page could not open the new tree. CONTROL (`NO_WRITE_CARRY`): put, none listed.
+#[test]
+fn g2c3d_the_accounts_channel_flush_is_carried_by_its_page() {
+    let go = |off: bool| {
+        let mut w = world(true);
+        let data_key = SigningKey::from_bytes(&w.data);
+        let name = account_round::channel_name(&w.did);
+        let mut o = data::Open::new(TAIL, &data_key.verifying_key().to_bytes(), &name);
+        o.set_table_key(identity::table_key(&w.data, &name, 0));
+        o.absorb(&w.net.st[&o.id_bytes()]);
+        let rows: Vec<(Vec<u8>, Vec<u8>)> = (0..28).map(|i| (format!("x/{i}").into_bytes(), b"filler".to_vec())).collect();
+        let (seq, hh) = o.prepare_rows(&rows).unwrap();
+        let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
+        o.commit(data_key.sign(&p.signed_message(false, seq, &hh)).to_bytes()).unwrap();
+        w.net.st.insert(o.id_bytes(), o.state());
+        let (mut put, mut listed) = (Vec::new(), Vec::new());
+        let body = |w: &mut World, put: &mut Vec<[u8; 32]>, listed: &mut Vec<[u8; 32]>| {
+            let mut todo = account_round::start(&mut w.h, w.member);
+            while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
+                let block = matches!(io, Io::Put { code: crate::upkeep::Code::Block | crate::upkeep::Code::Sealed, .. });
+                let reply = w.net.answer(&io);
+                if let (true, super::upkeep::Reply::Put { id, .. }) = (block, &reply) {
+                    put.push(*id);
+                }
+                todo.extend(account_round::replied(&mut w.h, &reply));
+            }
+            *listed = crate::door::page_carrying(&w.h);
+        };
+        if off {
+            with_switch(&crate::write::NO_WRITE_CARRY, || body(&mut w, &mut put, &mut listed));
+        } else {
+            body(&mut w, &mut put, &mut listed);
+        }
+        (put.len(), put.iter().filter(|id| listed.contains(id)).count())
+    };
+    let (put, listed) = go(false);
+    assert!(put > 0 && listed == put, "{listed} of {put} block(s) listed for the pages to carry");
+    let (put, listed) = go(true);
+    assert!(put > 0 && listed == 0, "control (`NO_WRITE_CARRY`): {listed} of {put} listed");
+}
+
 /// THE FLUSH's STEP NEVER LANDS BEFORE ITS BLOCKS — signed once every block's PUT is answered (sim device-joins seeds
 /// 291/398 at 1000 seeds: the node signed the step at the next event while its blocks' PUTs were still out; the step
 /// landed first, its own round read a block NOT THERE and stopped for good — the mark ahead of the channel's generation at rest). Here every block PUT is HELD back for
