@@ -463,6 +463,8 @@ thread_local! {
     /// THE NEGATIVE CONTROL (`release_puts` before 12-22): every due re-read of a pending write's bag a try — waiting
     /// behind the cap too.
     pub(crate) static NO_ASKED_TRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL (12-23): a held-back write's read queued as any other read — behind each run's own.
+    pub(crate) static NO_PUT_READ_FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 /// What one operation costs against freenet's limit.
 pub fn ops_of(x: &Io) -> usize {
@@ -521,12 +523,25 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     #[cfg(not(test))]
     let decisions_first = true;
     let mut queued_subs = Vec::new();
+    // A WRITE's READ FIRST: the read a decided write into a bag waits on (`hold_first`, `door/puts`) goes ahead of every
+    // other read, queued or this run's — the write is made; nothing else this node asks finishes anything sooner.
+    // 12-23, k68 in chain 108 on 680e8fb, fx: C's history answer made at w134, "door: write into 33293a34 held back —
+    // read first (not held here)", its read pushed behind each later run's own reads ("4 network operation(s) this run,
+    // 8 queued") until 00:36:34 — C held the keys 2 s past the probe's window.
+    #[cfg(test)]
+    let puts_first = !NO_PUT_READ_FIRST.with(|f| f.get());
+    #[cfg(not(test))]
+    let puts_first = true;
+    let pending_puts: Vec<[u8; 32]> = if puts_first { list::<H, PendingPut>(h, PUTS).into_iter().map(|p| p.id).collect() } else { Vec::new() };
+    let mut first = Vec::new();
     for q in queued {
         let x = match q.op {
             Q::Get(id, subscribe) => Io::Get { id, subscribe },
             Q::Update(id, delta) => Io::Update { id, delta },
         };
-        if q.low {
+        if matches!(&x, Io::Get { id, .. } if pending_puts.contains(id)) {
+            first.push(x)
+        } else if q.low {
             lows.push(x)
         } else if decisions_first && matches!(x, Io::Get { subscribe: true, .. }) {
             queued_subs.push(x)
@@ -546,6 +561,10 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
                 capped += crate::duty::cap_of(&x);
                 sent.push(x)
             }
+            Io::Get { id, .. } if pending_puts.contains(&id) => {
+                fresh += 1;
+                first.push(x)
+            }
             Io::Get { id, .. } if low.contains(&id) => {
                 fresh += 1;
                 lows.push(x)
@@ -557,6 +576,8 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
         }
     }
     high.extend(queued_subs);
+    first.extend(high);
+    let high = first;
     let mut spent = INSTANCE_OPS.with(|s| s.get());
     let mut updated: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();
     let mut held_updates: std::collections::BTreeSet<[u8; 32]> = std::collections::BTreeSet::new();

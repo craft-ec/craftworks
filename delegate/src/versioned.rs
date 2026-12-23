@@ -352,40 +352,40 @@ pub fn wrote_element<H: Host>(h: &mut H, x: &[u8; 32], kind: sets::Kind, params:
 }
 
 /// EVIDENCE WITH NO VERSION NAMED (an operation waiting on a predecessor no feed read here holds; this account not
-/// placed by what it read): every tail the read holds, its NEXT step read from its copy — `V(X, held + 1)`: a copy not
-/// there is a feed with no later step (let go after its asks, never asked again for that state).
-/// A STANDING CONDITION (it holds until a step is read): the space's round marked for the next pass, so it is judged
-/// again — and its copies asked again once their let-go has run out (`GONE_FOR`): a step made after the last ask is
-/// read then. (Sim enter seed 9: C judged not listed at w32, A's act listing it written and its push lost at w52 — C's
-/// round never ran again, nothing changed for it.)
+/// placed by what it read): NO copy GUESSED. A step no record names is learned from its feed's ARRIVAL — a followed
+/// feed's notification, a work list's item — never by asking `V(X, held + 1)` of every feed read (12-23, k68 in chain 108
+/// on 680e8fb, fz: "versioned: d6a7b4e6 held at 3 — an operation waits on what no feed read here holds names seq 4: its
+/// copy 066bd101 asked", 12 such copies NOT FOUND, asked again on their backoff, C's wake-up cap spent on them).
+/// What it keeps: the WRITERS BAG BEHIND — a member device the list names and the bag as read here lacks (its element's
+/// copy, the device named); and a STANDING CONDITION (the round ends on it) marks the space's round for the next pass.
 /// `standing`: the round ENDS on it (not placed, not listed) — marked; an operation waiting mid-round is not (its round
 /// may still write: run again while its write is out, it would decide on its feed without that write).
 pub fn next<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], reading: &crate::table::Reading, tail: &[u8], why: &str, standing: bool) {
     if off() {
         return;
     }
-    // (Only the feeds a waiting operation, a placement or a listing is WRITTEN in — key operations, acts, and the catalogs
-    // listing them (`Reading::seqs_judged`): any other table's next step names none; asked, a copy no one made is a miss —
-    // G2c 3c/3d.7, live k90 on 85a5de0.)
-    // (A STANDING wait — the round ends on it — asks its copies while it stands, on the short backoff, never let go:
-    // `data::standing_again_ms`; G2c 3c/3d.7, live k90 r5 #2 — the step waited on made just after the one ask.)
-    for (id, seq) in reading.seqs_judged(tail) {
-        if let Some(params) = reading.params_of(tail, &id) {
+    #[cfg(test)]
+    if GUESS_NEXT.with(|f| f.get()) {
+        // THE NEGATIVE CONTROL (12-23): every judged feed's and card's next step guessed from its copy.
+        for (id, seq) in reading.seqs_judged(tail) {
+            if let Some(params) = reading.params_of(tail, &id) {
+                want_in(h, &id, &params, Some(seq), seq + 1, why, standing);
+            }
+        }
+        for (id, params, seq) in reading.cards_read.clone() {
             want_in(h, &id, &params, Some(seq), seq + 1, why, standing);
         }
     }
-    // (…and the CARDS read: a card's step names a member, and what its account put in an inbox — G2c 3c/3d.7, sim
-    // deep-card seed 6: B "not in the tree yet" holding C's card one step behind, its push lost.)
-    for (id, params, seq) in reading.cards_read.clone() {
-        want_in(h, &id, &params, Some(seq), seq + 1, why, standing);
-    }
-    // (…and THE WRITERS BAG BEHIND — a SET's copy, G2c 3c/3d.7: a member device the bag as read here does not list, so
-    // none of its feeds was asked — what is waited on may be in them. Its listing read from its copy V(bag, device).
-    // Sim join seed 9 on 85a5de0: the bag's push naming B lost to C, C judged on A's feeds alone for good.)
+    #[cfg(not(test))]
+    let _ = tail;
     writers_lacked_in(h, reading, why, standing);
     if standing {
         crate::upkeep::stand(h, member, space);
     }
+}
+#[cfg(test)]
+thread_local! {
+    pub(crate) static GUESS_NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// THE WRITERS BAG LACKING A MEMBER DEVICE (`Reading::writers_bag_lacks`): each one's listing read from its copy.
@@ -716,6 +716,41 @@ mod tests {
         let asked = want_element(&mut h2, &bag, Kind::Writers, &params, false, &other, "test");
         NO_VERSIONED.with(|f| f.set(false));
         assert!(put.is_empty() && !asked, "negative control: no set copy on 85a5de0");
+    }
+
+    /// A WAITING OPERATION GUESSES NO STEP (12-23, k68 in chain 108 on 680e8fb, fz: 12 guessed copies NOT FOUND, asked
+    /// again on their backoff, C's wake-up cap spent on them): an operation waiting with a followed card held at 3 — `next`
+    /// asks no copy; the step arrives by the card's notification and is read. NEGATIVE CONTROL (`GUESS_NEXT`, the rule
+    /// before): V(card, 4) asked.
+    #[test]
+    fn a_waiting_operation_asks_no_guessed_step_and_reads_it_on_arrival() {
+        let run = |guess: bool| {
+            let mut h = host();
+            let f4 = feed(4);
+            let x = f4.o.id_bytes();
+            let v4 = crate::testnet::id(SEALED, &data::versioned_address(&x, &data::tail_version(4)));
+            // (The card followed here, held at 3.)
+            crate::door::issue(&mut h, vec![Io::Get { id: x, subscribe: true }]);
+            assert!(crate::door::got(&mut h, &x, Some(&feed(3).o.state())));
+            let codes = crate::table::Codes { tail: TAIL, tail_hash: contract_keys::code_hash(TAIL), bag_hash: contract_keys::code_hash(crate::testnet::BAG), sealed_hash: contract_keys::code_hash(SEALED), block_hash: contract_keys::code_hash(crate::testnet::BLOCK), idlog_hash: contract_keys::code_hash(crate::testnet::IDLOG), devices_hash: contract_keys::code_hash(crate::testnet::DEVICES) };
+            let (mut r, _) = crate::table::Reading::new(&codes, SPACE, Default::default(), vec![], &[]);
+            r.cards_read = vec![(x, f4.o.params.clone(), 3)];
+            GUESS_NEXT.with(|f| f.set(guess));
+            let mut gets = 0;
+            for _ in 0..4 {
+                next(&mut h, &[7; 32], &SPACE, &r, TAIL, "test", false);
+                gets += asks(&mut h).iter().filter(|io| matches!(io, Io::Get { id, .. } if *id == v4)).count();
+            }
+            GUESS_NEXT.with(|f| f.set(false));
+            // (The step arrives: the followed card's notification.)
+            crate::door::notified(&mut h, &x, &f4.o.state());
+            let read = read_x(&mut h, &x).and_then(|s| seq_of(&f4.o.params, &s));
+            (gets, read)
+        };
+        let (gets, read) = run(false);
+        assert_eq!((gets, read), (0, Some(4)), "no guessed copy asked; the step read when it arrives");
+        let (gets, _) = run(true);
+        assert!(gets > 0, "negative control: the next step's copy guessed and asked");
     }
 
     /// A STANDING WAIT (G2c 3c/3d.7, live k90 r5 #2 on 8476bff — `data::standing_again_ms`): X held at 3, a round ending

@@ -1066,6 +1066,46 @@ fn a_write_into_a_bag_not_held_here_reads_it_first_and_never_makes_it() {
     assert_eq!(crate::door::pump(&mut w.h, vec![again.clone()], none), vec![again], "held: straight through");
 }
 
+/// A HELD-BACK WRITE's READ GOES FIRST (`door::metered`, `door/puts`): the read a decided write into a bag waits on is
+/// sent ahead of every other read — queued or the run's own. 12-23, k68 in chain 108 on 680e8fb, fx: C's history answer
+/// held back for its inbox's read at w134, the read pushed behind each later run's own reads ("4 network operation(s)
+/// this run, 8 queued") until 00:36:34 — C held the keys 2 s past the probe's window. Here, at freenet's 4 a run: a run
+/// of 6 reads (2 queued), then the write held back in a run of 4 more, then runs of 4 fresh reads each.
+/// CONTROL (`NO_PUT_READ_FIRST`): its read waits behind the queued and the run's own.
+#[test]
+fn a_held_back_writes_read_goes_ahead_of_every_other_read() {
+    let run = |off: bool| {
+        let mut w = world(&[], &[]);
+        let bag = contract_keys::code_hash(BAG);
+        let address = [0x43u8; 32];
+        let id = upkeep::id_of(&bag, &address);
+        let put = Io::Put { code: upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, b"an answer")]) };
+        let none = &mut |_: &mut crate::testhost::Map, _: [u8; 32], _: Option<Vec<u8>>| Vec::<Io>::new();
+        let reads = |k: u8, n: u8| (0..n).map(|i| Io::Get { id: [k ^ 0x80, i, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7], subscribe: false }).collect::<Vec<_>>();
+        crate::door::NO_PUT_READ_FIRST.with(|f| f.set(off));
+        let held = crate::door::pump(&mut w.h, vec![put], none);
+        assert_eq!(held, vec![Io::Get { id, subscribe: true }], "held back: its bag read first");
+        let mut sent_at = None;
+        for k in 0..5u8 {
+            let mut out = reads(k + 1, if k == 0 { 6 } else { 4 });
+            if k == 1 {
+                out.extend(held.clone());
+            }
+            let sent = crate::door::metered(&mut w.h, out);
+            assert!(sent.len() <= crate::door::MAX_OPS_PER_RUN, "freenet's limit kept: {sent:?}");
+            if sent_at.is_none() && sent.iter().any(|x| matches!(x, Io::Get { id: x, .. } if *x == id)) {
+                sent_at = Some(k);
+            }
+        }
+        crate::door::NO_PUT_READ_FIRST.with(|f| f.set(false));
+        sent_at
+    };
+    let (ours, control) = (run(false), run(true));
+    eprintln!("the held-back write's read sent at run {ours:?} (control: {control:?})");
+    assert_eq!(ours, Some(1), "the write's read sent in the run that holds it back, ahead of the queued and the run's own");
+    assert!(control.is_none_or(|k| k > 1), "control: queued behind the reads before it: {control:?}");
+}
+
 /// THE KEYS ROUND MERGES ONLY WHAT ITS SAVED TREE DOES NOT HOLD (FOUNDATION §3 R7 — 11-04, k68: every pass merged every
 /// operation of a space from an empty tree, each signature verified again — most of a wake-up's 200–800 ms): the tree
 /// merged once is saved (`keep_tree`); the next pass, given those operations and ONE new, merges exactly that one.
