@@ -918,6 +918,10 @@ random nonce — so two nodes write the same pieces) or a merge (BeeKEM operatio
 
 **Following**: a node subscribes to the lists of its spaces and its account — one contract each — not to every input;
 an item's inputs are plain GETs when it is taken. A list's change is an arrival (R7): it runs at once.
+A space's list is followed once its writers bag is held. A space just made is served before its page has put that bag:
+read NOT THERE, it is read again at the page's own requests (3, 6, 12, 24 s apart, four at most, `work::look_again`),
+and in the run it lands the list is followed; not left to the next wake-up (12-23, live k68: B joined in between and
+was placed up to 60 s later).
 
 Replaces: history asks sent to named nodes (`asked of 2`), each node deriving its re-key work from its own copies, the
 invite/stuck request bags (already this shape: they become the space list's admit items).

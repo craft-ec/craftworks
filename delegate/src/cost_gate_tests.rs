@@ -1563,6 +1563,61 @@ fn the_node_follows_its_work_lists_and_a_change_runs_its_space() {
     assert_eq!((c_first, c_ran), (0, false));
 }
 
+/// A SPACE JUST MADE IS FOLLOWED WITHOUT WAITING FOR A WAKE-UP (live k68 on a4f0145, 12-23, fx: A's node read the new
+/// space's writers bag before its page had put it, NOT FOUND, and read it again — and first followed the space's list —
+/// a wake-up later; B joined in between and was placed up to 60 s after). The bag not there at the wake-up, put after it:
+/// a page's request a few seconds on reads it, the list is followed, and an item posted there runs the space — no wake-up
+/// between. A bag nobody puts is looked for `work::SOON_LOOKS` times, never each request. NEGATIVE CONTROL
+/// (`work::NO_SOON`): neither read before the next wake-up.
+#[test]
+fn a_new_spaces_list_is_followed_once_its_bag_is_there_without_a_wake_up() {
+    fn run(control: bool, made: bool) -> (usize, usize, bool) {
+        crate::work::NO_SOON.with(|f| f.set(control));
+        let mut g = Gate::with(1, 1);
+        let sp = g.accts[0].spaces[0].id;
+        let of = |a: &[u8; 32]| upkeep::id_of(&contract_keys::code_hash(BAG), a);
+        let (bag, address) = (of(&table::sealed_bag_address(&sp, "writers")), crate::work::list_address(&sp));
+        let list = of(&address);
+        let state = g.net.st.remove(&bag).expect("the space's writers bag");
+        g.net.st.insert(list, craftworks_bag_contract::encode(&address, &[]));
+        while !g.not_there.contains(&bag) {
+            g.wake();
+        }
+        if made {
+            g.net.st.insert(bag, state);
+        }
+        let from = g.ops.len();
+        for s in 0..90u64 {
+            crate::duty::set_free(true);
+            crate::duty::chain_begin(&mut g.h);
+            let io = crate::work::look_again(&mut g.h, 1_000_000 + s * 1000);
+            let out = node::pump(&mut g.h, io);
+            let out = crate::door::metered(&mut g.h, out);
+            crate::duty::sent(&mut g.h, &out);
+            g.h.end_run();
+            g.origin = "a page's request";
+            g.drive(out);
+        }
+        let asked = |g: &Gate, id: [u8; 32]| g.ops[from..].iter().filter(|o| o.id == id).count();
+        let (bags, lists) = (asked(&g, bag), asked(&g, list));
+        g.seen = g.net.st.clone();
+        let e = crate::work::Entry::Item(crate::work::Item::new("admit", "did:craftec:x", &[[1; 32]]));
+        let Io::Put { state, .. } = crate::work::post(&address, &e, crate::work::Seal::Open(&sp)) else { panic!() };
+        g.net.st.insert(list, state);
+        let said = |g: &Gate| identity::upkeep_trace_lines(&g.h.m).iter().filter(|l| l.contains("work list [")).count();
+        let n = said(&g);
+        g.notify();
+        crate::duty::set_free(false);
+        crate::work::NO_SOON.with(|f| f.set(false));
+        (bags, lists, said(&g) > n)
+    }
+    let (there, never, control) = (run(false, true), run(false, false), run(true, true));
+    eprintln!("A NEW SPACE's BAG, before a wake-up (its reads, its list's, an item ran it): put {there:?}; never put {never:?}; NEGATIVE CONTROL {control:?}");
+    assert_eq!(there, (1, 1, true), "the bag read, its list followed, an item run — no wake-up between");
+    assert_eq!(never, (4, 0, false), "nobody puts it: looked for 4 times, not each request");
+    assert_eq!(control, (0, 0, false), "control: nothing before the next wake-up");
+}
+
 /// A CONTRACT THAT CAN CHANGE, NOT THERE, IS NOT ASKED AGAIN BEFORE ITS BACKOFF (live k68 on dcb1c1f, 12-22, fx: a bag
 /// a write was held back for, NOT FOUND, read `+sub` 5 times in one wake-up period — each arrival's run asked it again).
 /// A held-back write's bag and a round's reads of it, 5 runs in one period after its NOT FOUND: no operation; at the

@@ -344,6 +344,81 @@ fn listed_by<H: Host>(h: &H, bag: &[u8; 32], m: &[u8; 32], space: Option<[u8; 32
     }
 }
 
+/// A SPACE's WRITERS BAG NOT THERE YET (each: its id, the looks made, when the next is due, ms — 0: from the next page's
+/// request on). A space just made is served before its page has put the bag: until the bag is held here the space's list is
+/// not followed either (`listed_by`), so an arrival reached this node only at its next wake-up.
+const SOON: &[u8] = b"work/soon";
+/// The looks a page's requests make for one bag (at least 3, 6, 12, 24 s apart); past them, the wake-ups' backoff alone.
+const SOON_LOOKS: u32 = 4;
+const SOON_MS: u64 = 3_000;
+type Soon = ([u8; 32], u32, u64);
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (680e8fb's node): a bag not there is read again only at a wake-up.
+    pub(crate) static NO_SOON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+fn soon<H: Host>(h: &H) -> Vec<Soon> {
+    #[cfg(test)]
+    if NO_SOON.with(|f| f.get()) {
+        return Vec::new();
+    }
+    h.get_secret(SOON).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn put_soon<H: Host>(h: &mut H, all: &[Soon]) {
+    h.set_secret(SOON, &bincode::serialize(all).expect("a list encodes"));
+}
+/// A read of `id` ANSWERED: a served space's writers bag not there is noted (looked for again at a page's requests,
+/// `look_again`); one noted and there now — its space marked and the lists it lists followed, in this run.
+pub fn bag_answered<H: Host>(h: &mut H, id: &[u8; 32], there: bool) -> Vec<Io> {
+    let mut all = soon(h);
+    let noted = all.iter().any(|(x, ..)| x == id);
+    if there {
+        if !noted {
+            return Vec::new();
+        }
+        all.retain(|(x, ..)| x != id);
+        put_soon(h, &all);
+        let mut io = crate::upkeep::notified_by(h, id);
+        io.extend(follow(h));
+        return io;
+    }
+    if !noted {
+        let Some(held) = crate::rekey_round::Held::of(h) else { return Vec::new() };
+        let served = lists(h).iter().any(|(_, s, _)| s.is_some_and(|s| id_of(&held.bag, &crate::table::sealed_bag_address(&s, "writers")) == *id));
+        if served {
+            all.push((*id, 0, 0));
+            put_soon(h, &all);
+        }
+    }
+    Vec::new()
+}
+/// A PAGE ASKED, at `now` (ms; 0: no clock known, nothing looked for): the noted bags whose look is due, read again —
+/// free, as every leg of a page's request.
+pub fn look_again<H: Host>(h: &mut H, now: u64) -> Vec<Io> {
+    let mut all = soon(h);
+    if now == 0 || all.is_empty() {
+        return Vec::new();
+    }
+    let (mut out, mut moved) = (Vec::new(), false);
+    for (id, looks, due) in all.iter_mut() {
+        if *looks >= SOON_LOOKS || now < *due || !crate::door::read_not_there(h, id) {
+            continue;
+        }
+        moved = true;
+        // (The first request after the answer starts the wait; each look doubles it.)
+        if *due > 0 {
+            *looks += 1;
+            crate::door::forget_not_there(h, id);
+            out.push(Io::Get { id: *id, subscribe: true });
+        }
+        *due = now + (SOON_MS << *looks);
+    }
+    if moved {
+        put_soon(h, &all);
+    }
+    out
+}
+
 /// A LIST's READ ANSWERED NOT THERE: decided absent in the run it comes (`listed_by`).
 pub fn answered<H: Host>(h: &mut H, id: &[u8; 32], there: bool) {
     if there {

@@ -189,6 +189,8 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
     if sec!("door::got", crate::door::got(c, &id, state.as_deref())) {
         // (A WORK LIST not there: decided absent under what lists it, `work::answered`.)
         crate::work::answered(c, &id, state.is_some());
+        // (A space's WRITERS BAG read not there before, there now: its space run and its list followed in this run.)
+        let landed = crate::work::bag_answered(c, &id, state.is_some());
         // (…but A DECISION's ANSWER — a read the follower's round waits on, an asker's listing — continues its round in
         // the run it arrives, within the wake-up's cap, whatever else is still out: live k68 r1 on f43dc69, 12-19, fx —
         // the read the space's round waited on came between w51 and w52 and was driven only by w52's wake-up, another
@@ -209,7 +211,7 @@ pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(
         // with the first answer: two 60 s not-founds for one decision, 11-06.)
         taken.sort_by_key(|r| matches!(r, Reply::Got { state: Some(_), .. }));
         let n = taken.len();
-        let mut io = Vec::new();
+        let mut io = landed;
         let mut later = Vec::new();
         for r in taken {
             // (A RUN's WORK BOUNDED BY ITS WRITES, `door::RUN_WRITES`: past it, an answer HELD is carried — the next call
@@ -275,7 +277,8 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
             changed.extend(ids);
         }
     }
-    let mut io = Vec::new();
+    // (A space's writers bag read not there as its page was making it: looked for again now, not a wake-up later.)
+    let mut io = crate::work::look_again(c, crate::door::now_ms());
     for id in changed {
         io.extend(crate::upkeep::notified_by(c, &id));
         io.extend(crate::account_round::notified(c, &id));
