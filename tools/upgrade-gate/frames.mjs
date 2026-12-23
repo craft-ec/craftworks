@@ -5,8 +5,9 @@
 // loaded").
 //   node frames.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
+const { SITE } = await import(new URL("../release-probes/trace.mjs", import.meta.url));
 const [fresh] = process.argv.slice(2);
-const site = `http://127.0.0.1:17691/v1/contract/web/EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ/?fresh=${fresh}`;
+const site = `http://127.0.0.1:17691/v1/contract/web/${SITE}/?fresh=${fresh}`;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 const PAGES = [
   ["#/discover/board", p => p.frames().find(f => f.url() === "about:srcdoc"), () => document.getElementById("cw-app")?.innerText ?? ""],

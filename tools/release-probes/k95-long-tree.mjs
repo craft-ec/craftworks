@@ -8,12 +8,11 @@
 // saved row, `g3/`, past the tail's one-row limit — the page keeps no tree now.)
 //   node k95-long-tree.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
 const PIN = { a: `${fresh}1`, b: `${fresh}2` };
-const SITE = "EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ";
 const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}`;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);

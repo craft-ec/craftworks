@@ -14,7 +14,7 @@
 # A probe with no RESULT line FAILED (a crash, a stall, a probe gone): the verdict is per declared probe, never a tally.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; tree="$(cd "$here/../.." && pwd)"
-CHROME=${CHROME:-$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell | tail -1)}; export CHROME
+. "$here/platform.sh"
 OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-probes}; mkdir -p "$OUT"
 ALL="k86-reg k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k68-erase k92-react k90-kick-closed k91-parked k93-newest-member k94-keys-late k95-long-tree k-circles k86-mls"
 PROBES=${*:-$ALL}

@@ -7,20 +7,20 @@
 // reopened lets nobody in again (the node's record read).
 //   node admit.mjs <fresh> [phase]
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh, phase = "all"] = process.argv.slice(2);
 // A PIN is the node's: each run its own (a PIN registered by an earlier run is taken).
 const PIN = { a: `${fresh}1`, b: `${fresh}2`, c: `${fresh}3` };
-const site = port => `http://127.0.0.1:${port}/v1/contract/web/EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ/?fresh=${fresh}`;
+const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}`;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const wait = ms => new Promise(r => setTimeout(r, ms));
 let target = null; // the build just published (set by `pub`)
 const wants = new Map();
 // (PER NODE: each page must run what ITS node serves — 10-28, nodes served their own copies of the site.)
-const wantV = port => { if (!wants.has(port)) wants.set(port, fetch(`http://127.0.0.1:${port}/v1/contract/web/EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ/manifest.json`).then(r => r.arrayBuffer()).then(b => crypto.subtle.digest("SHA-256", b)).then(h => Buffer.from(h).toString("hex").slice(0, 12))); return wants.get(port); };
+const wantV = port => { if (!wants.has(port)) wants.set(port, fetch(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/manifest.json`).then(r => r.arrayBuffer()).then(b => crypto.subtle.digest("SHA-256", b)).then(h => Buffer.from(h).toString("hex").slice(0, 12))); return wants.get(port); };
 async function open(port, hash = "#/settings") {
   const ctx = await b.newContext();
   const p = await ctx.newPage();
@@ -102,7 +102,7 @@ const here = new URL(".", import.meta.url).pathname;
 // from before the publish).
 const pub = dir => {
   say("publish", dir.split("/").pop(), execSync(`bash ${here}publish-to.sh ${dir} 17691`, { encoding: "utf8" }).trim().replace(/\n/g, " | "));
-  target = execSync(`curl -sf -m 60 "http://127.0.0.1:17691/v1/contract/web/EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ/manifest.json" | shasum -a 256 | cut -c1-12`, { encoding: "utf8" }).trim();
+  target = execSync(`curl -sf -m 60 "http://127.0.0.1:17691/v1/contract/web/${SITE}/manifest.json" | shasum -a 256 | cut -c1-12`, { encoding: "utf8" }).trim();
   say("  the build now:", target);
 };
 async function pinned(u, port, hash = "#/settings") {

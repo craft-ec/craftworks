@@ -10,11 +10,13 @@ node's log** (ssh). A cloud run never publishes live and never contacts the owne
 
 It sets `PLAYWRIGHT`, `CHROME`, `FREENET` and `CW_HOME`. The probes already read `PLAYWRIGHT` and `CHROME`.
 
-## 2. The four test nodes (Mac layout to port)
+## 2. The four test nodes
+
+    tools/cloud/nodes.sh start | stop | status | wipe
 
 Each node has its **own HOME** (freenet keeps its webapp cache under HOME; nodes sharing one clobber each other's
-unpacked sites) and its own data/config/log dirs. fx is the gateway; fy, fz and fw list it in
-`<config>/gateways.toml`:
+unpacked sites) and its own data/config/log dirs, under `$PRIVATE_NODES/<node>`. fx is the gateway; fy, fz and fw list
+it in `<config>/gateways.toml`. Stopped by PID (`<node>/pid`), only while that PID is still the node:
 
 | node | ws-api | network |
 |---|---|---|
@@ -34,19 +36,37 @@ unpacked sites) and its own data/config/log dirs. fx is the gateway; fy, fz and 
     address = { host_address = "127.0.0.1:37691" }
     public_key = "<fx>/keys/gw_public_key.pem"
 
-The site key the scripts serve is `EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ`; a node is up when
-`http://127.0.0.1:<ws>/v1/contract/web/<site>/` answers 200 after a publish to it.
+Beside the Mac's flags: `--ws-api-address` and `--network-address` 127.0.0.1 (freenet's defaults are IPv6 sockets; a
+cloud box may have no IPv6), and telemetry off.
+
+**The gateway's keypair is made beforehand** (freenet 0.2.146, `config/secret.rs`): `--transport-keypair <path>` READS
+the file, a missing one is an error. Without the flag the node makes its own but writes no public key file for the
+others to list. Both files hold 64 hex digits, the raw X25519 bytes, whatever their `.pem` names say. `nodes.sh` makes
+them with openssl.
+
+**The site.** The scripts open `$SITE`, by default the Mac nodes' `EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ`. An
+address comes from the key that signs it, and that key's seed is not in the repository, so a box's nodes have their own
+(`$PRIVATE_NODES/site-seed`, made by `nodes.sh start`). A fresh node is provisioned by its first publish:
+
+    export PUBLISH_KEY_SEED=$(cat $PRIVATE_NODES/site-seed)
+    tools/release-probes/publish-to.sh "$PWD" 17691      # prints "SITE <address>"
+    export SITE=<address>
+    tools/release-probes/publish-to.sh "$PWD" 17692
+    unset PUBLISH_KEY_SEED                               # the nodes' signers hold the key now
+
+A node is up when `http://127.0.0.1:<ws>/v1/contract/web/$SITE/` answers 200 after a publish to it.
 
 ## 3. Fixtures
 
 - **OLD** (the live build, v466) = commit `230c9c6`, a worktree of its own, built.
-- **MLS_OLD** (v446) = the v446 release (feature-progress: 4019e5b with d135a31 riding); find its commit there.
+- **MLS_OLD** (v446) = commit `4019e5b` (d135a31 is its ancestor), the same way.
+- Built = `./build.sh && cargo build -p craftworks-publish`, in a worktree with its own `target/`.
 - `contracts/identity-history` is written by publish itself; fresh nodes start their own.
 
-## 4. Mac-only commands in the scripts
+## 4. What differs from the Mac
 
-`lockf -t N <lock> cmd` → `flock -w N <lock> cmd`; `sysctl -n vm.loadavg` → `/proc/loadavg`;
-`stat -f%z` → `stat -c%s`; `sed -i ''` → `sed -i`; the Mac CHROME default under `~/Library/Caches`.
+`tools/release-probes/platform.sh`, sourced by the probe and gate scripts, holds it once: the lock (`lockf` or
+`flock`) and where playwright keeps its browsers. `setup.sh` uses the headless shell the image brings, if there is one.
 
 ## 5. Runs
 

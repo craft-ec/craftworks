@@ -8,12 +8,11 @@
 //   OLD=<built tree> NEW=<built tree> node k91-parked.mjs <fresh>
 import { execSync } from "node:child_process";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until, pinSpray, pinOnListing } = await import(new URL("./trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, pageReady, until, pinSpray, pinOnListing } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
 const PIN = { x: `${fresh}1`, y: `${fresh}2` };
-const SITE = "EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ";
 const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}`;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);

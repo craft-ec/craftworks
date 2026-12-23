@@ -14,13 +14,12 @@ import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until, pinOnListing, register: registerOn, loginForm } = await import(new URL("./trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, pageReady, until, pinOnListing, register: registerOn, loginForm } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
 // (6 or more, whatever the run id: a shorter PIN never leaves the form.)
 const PIN = `${fresh}-k93-7`;
-const SITE = "EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ";
 const AP = Number(process.env.K93_PORT ?? 17694);
 const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}`;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });

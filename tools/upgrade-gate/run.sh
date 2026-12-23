@@ -13,14 +13,14 @@ here="$(cd "$(dirname "$0")" && pwd)"
 BIRTH=${BIRTH:-}; OLD=${OLD:?the live release tree}; NEW=${NEW:?the candidate tree}; FX_LOG=${FX_LOG:?fx log dir}; FY_LOG=${FY_LOG:?fy log dir}
 OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-upgrade}; mkdir -p "$OUT"; export OUT
 WS='ws://127.0.0.1:17691/v1/contract/command?encodingProtocol=native'
-CHROME=${CHROME:-$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell | tail -1)}; export CHROME
+. "$here/../release-probes/platform.sh"
 # A publish that FAILS stops the gate: a phase run on the site left from before tests nothing (10-19: a candidate too
 # large to publish, and the gate passed on the old code).
 # WHAT IS UP ALREADY (the live manifest, PUBLISHED_MANIFEST): its packages are not sent again — a PUT of a piece the node
 # held already went unanswered (10-28, fx: 971 of 1516 pieces, every try — sent again with this, 2 of 144), and the publish failed.
 SITE=${SITE:-EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ}
 # (The live site WITH its entries — `previous-site.sh`: what is up is judged by its pieces' addresses, 10-31.)
-pub() { bash "$here/../previous-site.sh" "http://127.0.0.1:17691/v1/contract/web/$SITE" "$OUT/live" > /dev/null 2>&1 || { mkdir -p "$OUT/live"; echo '{}' > "$OUT/live/manifest.json"; }; (cd "$1" && PUBLISHED_MANIFEST="$OUT/live/manifest.json" CRAFTWORKS_TOKEN=off lockf -t 600 /tmp/craftworks-realnet.lock "$1/target/debug/publish-craftworks" "$WS" "$1" > "$2" 2>&1); local rc=$?; echo "publish $(basename "$1"): $rc $(grep -E '^site craftworks' "$2")"; [ "$rc" = 0 ] || { echo "GATE: publishing $(basename "$1") failed: $(tail -1 "$2")"; exit 1; }; }
+pub() { bash "$here/../previous-site.sh" "http://127.0.0.1:17691/v1/contract/web/$SITE" "$OUT/live" > /dev/null 2>&1 || { mkdir -p "$OUT/live"; echo '{}' > "$OUT/live/manifest.json"; }; (cd "$1" && PUBLISHED_MANIFEST="$OUT/live/manifest.json" CRAFTWORKS_TOKEN=off locked 600 /tmp/craftworks-realnet.lock "$1/target/debug/publish-craftworks" "$WS" "$1" > "$2" 2>&1); local rc=$?; echo "publish $(basename "$1"): $rc $(grep -E '^site craftworks' "$2")"; [ "$rc" = 0 ] || { echo "GATE: publishing $(basename "$1") failed: $(tail -1 "$2")"; exit 1; }; }
 # THE GATE's OWN COUNTERS (v466 check, 12-08: the newest hour file was counted WHOLE — fx cap=4 and fy cap=6 from two
 # extras runs before the gate began, fy cap=13 in all, where the gate's own window held 7): only the lines logged SINCE
 # THE GATE BEGAN (`GATE_START`, UTC, against each line's own timestamp), from every log file written since it began (an

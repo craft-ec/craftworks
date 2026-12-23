@@ -6,6 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 
+// THE SITE the probes open, one owner: SITE, else the Mac's private nodes' (a box whose nodes were provisioned with
+// another PUBLISH_KEY_SEED serves the app at another address: docs/RELEASE.md §0, tools/cloud/README.md §2).
+export const SITE = process.env.SITE ?? "EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ";
+
 export function traceDir(probeUrl) {
   const probe = path.basename(new URL(probeUrl).pathname, ".mjs");
   const d = path.join(process.env.OUT ?? `${process.env.TMPDIR ?? "/tmp"}/craftworks-probes`, `${probe}-trace`);

@@ -8,12 +8,12 @@ const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}
 const [fresh, phase = "all"] = process.argv.slice(2);
 // A PIN is the node's: each run its own (a PIN registered by an earlier run is taken).
 const PIN = { a: `${fresh}1`, b: `${fresh}2`, c: `${fresh}3` };
-const site = port => `http://127.0.0.1:${port}/v1/contract/web/EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ/?fresh=${fresh}`;
+const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}`;
 let SID = null;
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 // EVERY PAGE's WHOLE TRACE kept (<OUT>/upgrade-trace/<port>-<n>.trace), as the probes keep theirs: a failure READ, never
 // re-run (10-31, gate 2: B's login retired nothing, and nothing said where its walk was).
-const { traced, traceDir, CROSS_DEVICE_MS } = await import(new URL("../release-probes/trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, CROSS_DEVICE_MS } = await import(new URL("../release-probes/trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);

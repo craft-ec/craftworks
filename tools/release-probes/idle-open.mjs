@@ -3,11 +3,11 @@
 // from the node (the delegate's trace, the node's log), not here.
 //   node idle-open.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, pageReady, until } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 const [fresh] = process.argv.slice(2);
 const MIN = Number(process.env.IDLE_MIN ?? 30);
-const site = port => `http://127.0.0.1:${port}/v1/contract/web/EckhKsQWCG6hSJqhRvxXqBEkFMBCm41YHTKnKRmMznpJ/?fresh=${fresh}`;
+const site = port => `http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}`;
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const b = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 const ctx = await b.newContext();
