@@ -58,11 +58,24 @@ pub fn answered<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Vec
     io
 }
 
+/// THE ROUNDS HELD while a run steps them, each written once at its end (`live`).
+fn held<H: Host, R>(c: &mut H, f: impl FnOnce(&mut H) -> R) -> R {
+    let (space, files) = (crate::upkeep::live_begin(), crate::rekey_round::live_begin());
+    let r = f(c);
+    if space {
+        crate::upkeep::live_end(c);
+    }
+    if files {
+        crate::rekey_round::live_end(c);
+    }
+    r
+}
+
 /// THROUGH THE DOOR (`door::pump`, FOUNDATION §3 R7): what the rounds ask goes out within the budget; what the door
 /// holds is answered here and the rounds driven on — nothing a round asks dropped (past the cap: sent, or carried).
 /// What goes out to the network.
 pub fn pump<H: Host>(c: &mut H, io: Vec<Io>) -> Vec<Io> {
-    sec!("pump", crate::door::pump(c, io, &mut |c, id, state| answered(c, id, state)))
+    held(c, |c| sec!("pump", crate::door::pump(c, io, &mut |c, id, state| answered(c, id, state))))
 }
 
 /// THE SPACES AN ARRIVAL MARKED, run in its run (`upkeep::pass_now`): never a wake-up later — owner 12-22, "GET/PUT
@@ -78,6 +91,9 @@ fn arrived<H: Host>(c: &mut H) -> Vec<Io> {
 /// A WAKE-UP: counted; the account's inbox read (and watched, so the node keeps it current); every round's wake-up
 /// step. `(what the rounds asked, what goes out)`.
 pub fn wakeup<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
+    held(c, |c| wakeup_held(c))
+}
+fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
     crate::duty::set_free(false);
     // (What every kind of run spent since the last wake-up, as freenet charges it: `spend`, a build for measuring.)
     #[cfg(feature = "spend")]
@@ -182,6 +198,9 @@ fn unprompted<H: Host>(c: &mut H, out: Vec<Io>) -> Vec<Io> {
 /// is still out and nothing was driven yet; what the rounds asked; what goes out — the operations the run's limit queued
 /// among them, `door::metered`)`.
 pub fn got<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(usize, Vec<Io>, Vec<Io>)> {
+    held(c, |c| got_held(c, id, state))
+}
+fn got_held<H: Host>(c: &mut H, id: [u8; 32], state: Option<Vec<u8>>) -> Option<(usize, Vec<Io>, Vec<Io>)> {
     crate::duty::answer_for(c, &id);
     let end = |c: &mut H, out: Vec<Io>| unprompted(c, out);
     // THE DOOR's ASK ANSWERED: kept (its copy, its entry — FOUNDATION §3 R7: an answer's run writes only itself); the
@@ -379,6 +398,9 @@ fn written_out<H: Host>(c: &mut H, id: &[u8; 32], ok: bool) -> Vec<Io> {
 
 /// A PUT's answer. `(what the rounds asked, what goes out)`.
 pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
+    held(c, |c| put_held(c, id, ok))
+}
+fn put_held<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     crate::duty::answer_for(c, &id);
     let now = clock_now(c);
     crate::door::written(c, &id);
@@ -413,6 +435,9 @@ pub(crate) fn follow<H: Host>(c: &mut H) -> Vec<Io> {
 
 /// An UPDATE's answer. `(what the rounds asked, what goes out)`.
 pub fn updated<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
+    held(c, |c| updated_held(c, id, ok))
+}
+fn updated_held<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     crate::duty::answer_for(c, &id);
     let now = clock_now(c);
     crate::picture::update_answered(c, &id);
@@ -434,6 +459,9 @@ fn waiting<H: Host>(c: &mut H) -> Vec<Io> {
 /// A SUBSCRIBED contract's CHANGE: the door's copy replaced; the spaces whose rounds read it marked, the follower's and
 /// the files round's, and the account rounds that read it (R7). `(what the rounds asked, what goes out)`.
 pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
+    held(c, |c| notified_held(c, id, state))
+}
+fn notified_held<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
     crate::duty::set_free(false);
     sec!("door::notified", crate::door::notified(c, &id, state));
     // (THE INBOX changed: OPENED IN THE RUN IT ARRIVES — each new item once (`inbox_read`), a history ask answered now
