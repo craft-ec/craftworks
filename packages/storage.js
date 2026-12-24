@@ -1115,7 +1115,7 @@ export async function start(ctx) {
           if (a.groups) return a;
           if (!going(a.keys ? { kind: "tail-keys", epochs: a.keys } : { kind: "tail-need", blocks: a.need })) throw new Error("it did not finish loading");
           if (a.keys) await epochKeys(idHex, a.keys, app);
-          else await Promise.all(a.need.map(b => blocks.fetch(idHex, [b], app).catch(() => lost.add(b))));
+          else await Promise.all(a.need.map(b => ctx.optional("storage: an old block", blocks.fetch(idHex, [b], app), () => lost.add(b))));
         }
       };
       const current = await assetOf();
