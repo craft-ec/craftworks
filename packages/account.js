@@ -539,12 +539,13 @@ export async function mount(ctx, el) {
     box.append(sec);
   };
   const titles = { card: "Your card", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation" };
+  const ICON = { card: "person", permissions: "lock", nodes: "nodes", security: "shield", storage: "drive", apps: "apps", content: "hide", recovery: "key", moderation: "flag" };
   const [subName, focus] = String(ctx.sub ?? "").split("/");
   const sub = sections[subName] ? subName : "card";
-  // The top bar: the sub-pages, and Log out.
+  // The side panel: its parts, and Log out.
   (await ctx.require("where")).menu([
-    ...Object.entries(titles).map(([k, label]) => ({ label, href: k === "card" ? "#/settings" : `#/settings/${k}`, on: k === sub })),
-    { label: "Log out", run: () => auth.logout(), end: true },
+    ...Object.entries(titles).map(([k, label]) => ({ label, icon: ICON[k], href: k === "card" ? "#/settings" : `#/settings/${k}`, on: k === sub })),
+    { label: "Log out", icon: "out", run: () => auth.logout(), role: "foot" },
   ]);
   dispatchEvent(new CustomEvent("craftworks:actions"));
   box.replaceChildren(theme.head(titles[sub]));

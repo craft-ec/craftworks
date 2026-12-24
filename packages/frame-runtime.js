@@ -105,7 +105,8 @@ export const SOURCE = `
     let runs = [];
     addEventListener("craftworks:actions", () => {
       runs = [];
-      const entries = (ctx.actions[ctx.route] ?? []).map(e => { const x = { label: e.label, href: e.href, on: e.on, end: e.end, role: e.role }; if (typeof e.run === "function") (x.run = runs.length), runs.push(e.run); return x; });
+      const plain = e => { const x = { label: e.label, href: e.href, on: e.on, end: e.end, role: e.role, icon: e.icon, who: e.who, face: e.face, count: e.count, menu: e.menu?.map(plain) }; if (typeof e.run === "function") (x.run = runs.length), runs.push(e.run); return x; };
+      const entries = (ctx.actions[ctx.route] ?? []).map(plain);
       call("actions", entries).catch(() => {});
     });
     const appEl = document.getElementById("cw-app");

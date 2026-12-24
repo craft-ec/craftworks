@@ -15,6 +15,7 @@ export async function mount(ctx, el) {
     .ex .note { color: var(--cw-muted); font-size: var(--cw-text-sm); max-width: 70ch; }
     .ex code { font-size: var(--cw-text-sm); }
   }</style><div class="ex"><div data-x="body"></div></div>`;
+  (await ctx.require("where")).menu([{ label: "Overview", icon: "network", href: "#/network", on: true }]);
   const headEl = theme.head("Network", { sub: "Reading…" });
   el.querySelector(".ex").prepend(headEl);
   const said = headEl.querySelector("p");

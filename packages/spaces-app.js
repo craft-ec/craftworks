@@ -59,7 +59,7 @@ export async function mount(ctx, el) {
     views = [
       ctx.view(mineEl, {
         read: async () => (await space.mine()).filter(s => s.kind === "server").map(s => ({ id: s.id, name: space.shown(s) })),
-        draw: mine => h("div", { className: "cw-rows" }, ...mine.map(s => row({ pic: theme.face(s.name, s.id, { size: 44, square: true }), name: h("a", { href: `#/s/${s.id}`, textContent: s.name, style: "color:inherit;text-decoration:none" }), end: [h("a", { className: "cw-btn", href: `#/spaces/${s.id}` }, icon("cog"), "Settings"), h("a", { className: "cw-btn primary", href: `#/s/${s.id}`, textContent: "Open" })] }))),
+        draw: mine => h("div", { className: "cw-rows" }, ...mine.map(s => row({ pic: theme.face(s.name, s.id, { size: 44, square: true }), name: h("a", { href: `#/spaces/${s.id}`, textContent: s.name, style: "color:inherit;text-decoration:none" }), end: [h("a", { className: "cw-btn", href: `#/spaces/${s.id}` }, icon("settings"), "Settings")] }))),
         looks: { empty: "You are in no shared space yet." },
       }),
       ctx.view(requested, {
@@ -84,8 +84,12 @@ export async function mount(ctx, el) {
     if (sp === undefined) return;
     if (!sp || sp.kind !== "server") return outside(id);
     const host = h("div", { className: "set" });
-    root.replaceChildren(back("#/spaces", "Your spaces"), host);
-    await (await ctx.require("server-settings")).render(host, sp, { tab: tab || "overview", focus: focus || null, left: () => (location.hash = "#/spaces") });
+    const settings = await ctx.require("server-settings");
+    // ITS PARTS, in the side panel beneath the space (as your Settings' are).
+    tab ||= "overview";
+    menu((await settings.parts(sp)).map(p => ({ label: p.label, icon: p.icon, href: p.key === "overview" ? `#/spaces/${id}` : `#/spaces/${id}/${p.key}`, on: p.key === tab, role: "here" })));
+    root.replaceChildren(host);
+    await settings.render(host, sp, { tab, focus: focus || null, left: () => (location.hash = "#/spaces") });
   }
   async function outside(id) {
     const desc = await (await ctx.require("items")).publicSpace(id);
@@ -104,14 +108,17 @@ export async function mount(ctx, el) {
     );
   }
 
+  const where = await ctx.require("where");
+  const menu = (parts, on = false) => where.menu([{ label: "Your spaces", icon: "spaces", href: "#/spaces", on }, ...parts]);
   const draw = () => {
     for (const v of views) v.stop();
     views = [];
     said.hidden = true;
     const [id, tab, focus] = (ctx.sub ?? "").split("/");
+    menu([], !id);
     root.replaceChildren(theme.loading?.("Opening…") ?? "");
     return (id ? one(id, tab, focus) : list()).catch(fail);
   };
-  (await ctx.require("where")).onMove(el, () => draw());
+  where.onMove(el, () => draw());
   await draw();
 }

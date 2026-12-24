@@ -425,7 +425,7 @@ export async function mount(ctx, el) {
     const s = at.sub;
     // A space this person is IN (read from outside: its public polls and proposals, nothing of a member's to do).
     const inSp = at.who === "space" && !at.outside;
-    at.tabs(inSp ? [{ label: "Delegation", href: at.href("delegation"), on: s === "delegation" }, { label: "Graph", href: at.href("graph"), on: s === "graph" }, { label: "＋ New proposal", href: at.href("new-proposal"), on: s === "new-proposal" }] : [], { yoursOn: !s, ...(at.who === "mine" || inSp ? { create: { label: "New poll", href: inSp ? at.href("new-poll") : "#/vote/new-poll", on: s === "new-poll" } } : {}) });
+    at.tabs(inSp ? [{ label: "Delegation", href: at.href("delegation"), on: s === "delegation", here: true }, { label: "Graph", href: at.href("graph"), on: s === "graph", here: true }] : [], { yoursOn: !s, ...(at.who === "mine" || inSp ? { create: { label: "New poll", href: inSp ? at.href("new-poll") : "#/vote/new-poll", on: s === "new-poll" } } : {}) });
     view?.stop();
     view = null;
     // A MAKER (a poll, a proposal): drawn once — never again under its writer.

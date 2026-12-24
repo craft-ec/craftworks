@@ -475,7 +475,7 @@ export async function mount(ctx, el) {
     const s = at.sub;
     const mayMake = at.who === "mine" || at.who === "space";
     // (Sent: always there, whichever page is open — owner 10-22.)
-    at.tabs([{ label: "Sent", href: "#/form/sent", on: at.who === "mine" && s === "sent" }], { yoursOn: !s, ...(mayMake || at.who === "discover" ? { create: { label: "New form", href: at.who === "space" ? at.href("new") : "#/form/new", on: s === "new" } } : {}) });
+    at.tabs([{ label: "Sent", icon: "send", href: "#/form/sent", on: at.who === "mine" && s === "sent" }], { yoursOn: !s, ...(mayMake || at.who === "discover" ? { create: { label: "New form", href: at.who === "space" ? at.href("new") : "#/form/new", on: s === "new" } } : {}) });
     view?.stop();
     view = null;
     // A FORM BEING ANSWERED or BUILT: drawn once — never again under its writer.

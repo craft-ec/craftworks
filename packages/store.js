@@ -35,20 +35,29 @@ export async function mount(ctx, el) {
     let shown = 0;
     for (const s of box.querySelectorAll("section")) {
       let here = 0;
+      const off = !q && !!shelf() && s.dataset.shelf !== shelf(); // (what is typed is looked for on every shelf)
       for (const li of s.querySelectorAll("li")) li.hidden = !!q && !li.dataset.words.includes(q), here += !li.hidden;
-      s.hidden = !here;
+      s.hidden = !here || off;
       shown += here;
     }
     none.hidden = !!shown;
     none.firstChild.textContent = `No app matches “${find.value.trim()}”.`;
   };
+  // ITS SHELVES, in the side panel (`#/store/<kind of app>`): all of them, or one.
+  const where = await ctx.require("where");
+  const SHELF = { Communication: "chat", Media: "play", Productivity: "docs", Social: "people", System: "cog" };
+  const shelf = () => decodeURIComponent(ctx.sub ?? "").toLowerCase();
+  const shelves = () => where.menu([{ label: "All apps", icon: "store", href: "#/store", on: !shelf() }, ...byCategory(ctx.apps ?? []).map(([c]) => ({ label: c, icon: SHELF[c] ?? "apps", href: `#/store/${c.toLowerCase()}`, on: shelf() === c.toLowerCase() }))]);
+  shelves();
+  where.onMove(el, () => (shelves(), narrow()));
   find.oninput = () => narrow();
+  const shelved = (c, s) => ((s.dataset.shelf = c.toLowerCase()), s);
   const v = ctx.view(list, {
     read: async () => [...(await installed.list()).map(a => a.route)].sort(),
     draw: haveList => {
       const have = new Set(haveList);
       // BY CATEGORY (`app-icons.byCategory`: the one grouping, Home's too).
-      const box = h("div", {}, ...byCategory(ctx.apps ?? []).map(([c, apps]) => h("section", { style: "margin:0" }, h("h2", { textContent: c }), h(
+      const box = h("div", {}, ...byCategory(ctx.apps ?? []).map(([c, apps]) => shelved(c, h("section", { style: "margin:0" }, h("h2", { textContent: c }), h(
         "ul",
         {},
         ...apps.map(a => {
@@ -62,7 +71,7 @@ export async function mount(ctx, el) {
           li.dataset.words = `${a.name} ${c} ${a.about ?? ""}`.toLowerCase();
           return li;
         }),
-      ))), none);
+      )))), none);
       narrow(box); // (drawn again after an install: still what was typed)
       return box;
     },

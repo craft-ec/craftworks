@@ -1,32 +1,22 @@
 // SERVER SETTINGS, a component: a space's GOVERNANCE (who owns it, handing it on), ADMINISTRATION (members and their
 // roles, channels, invite codes) and MODERATION (removing people; the log of every act that counted). UI only: roles
-// and acts are `roles`', removals `moderation`'s, invites and admissions `conversation`'s, names `directory`'s; the
-// server's channels are the caller's (`channels`: { list, add, rename, remove }).
+// and acts are `roles`', removals `moderation`'s, invites and admissions `conversation`'s, names `directory`'s.
 //
 //   const settings = await ctx.require("server-settings");
-//   settings.open(server, { tab: "members", channels })   // a dialog
-//   settings.render(host, server, { tab, left })          // the same, as a PAGE (the Settings app's)
+//   settings.render(host, server, { tab, left })   // one part, as the Space app's page
+//   await settings.parts(server)                   // its parts, for the side panel: [{ key, label, icon }]
 export async function start(ctx) {
   const [roles, moderation, conversation, directory, theme, node] = await Promise.all(["roles", "moderation", "conversation", "directory", "theme", "node"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer apps {
 
-    .cw-set { border: 0; border-radius: var(--cw-radius); padding: 0; width: min(760px, calc(100vw - 32px)); height: min(620px, calc(100vh - 64px));
-      box-shadow: var(--cw-shadow-lg); background: var(--cw-surface); color: var(--cw-fg); }
-    .cw-set[open] { display: grid; grid-template-columns: 180px 1fr; }
+    .cw-set { display: grid; gap: var(--cw-space-4); }
     .cw-set .chip { display: inline-flex; align-items: center; gap: 4px; margin: 2px 6px 2px 0; font-size: var(--cw-text-sm); white-space: nowrap; }
     .cw-set span.chip { border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill); padding: 1px 8px; }
     .cw-set .role-form { display: grid; gap: var(--cw-space-2); padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); margin-bottom: var(--cw-space-3); }
     .cw-set .role-form .perms { display: flex; flex-wrap: wrap; }
     .cw-set .role-form .row { display: flex; gap: var(--cw-space-2); }
-    .cw-set nav { background: var(--cw-bg); border-right: 1px solid var(--cw-line); padding: var(--cw-space-3) var(--cw-space-2); display: grid; align-content: start; gap: 2px; }
-    .cw-set nav h2 { font-size: var(--cw-text-xs); letter-spacing: .08em; color: var(--cw-muted); margin: var(--cw-space-2) var(--cw-space-2) var(--cw-space-2); text-transform: uppercase;
-      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .cw-set nav button { text-align: left; border: 0; background: none; color: var(--cw-fg); padding: 6px var(--cw-space-2); border-radius: var(--cw-radius-sm); cursor: pointer; font: inherit; }
-    .cw-set nav button:hover { background: var(--cw-hover); }
-    .cw-set nav button[aria-current="true"] { background: var(--cw-pressed); font-weight: 600; }
-    .cw-set nav .close { margin-top: var(--cw-space-4); color: var(--cw-muted); }
-    .cw-set main { overflow-y: auto; padding: var(--cw-space-4) var(--cw-space-5); min-width: 0; }
+    .cw-set main { min-width: 0; max-width: 760px; }
     .cw-set main h3 { margin: 0 0 var(--cw-space-3); font-size: 1.1rem; }
     .cw-set main p.note { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0 0 var(--cw-space-3); }
     .cw-set .said { color: var(--cw-danger); font-size: var(--cw-text-sm); min-height: 1.2em; margin: 0 0 var(--cw-space-2); }
@@ -44,18 +34,8 @@ export async function start(ctx) {
     .cw-set dd { margin: 0; }
     .cw-set ol.log { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--cw-text-sm); }
     .cw-set ol.log time { color: var(--cw-muted); margin-right: var(--cw-space-2); font-size: var(--cw-text-xs); }
-    /* AS A PAGE (the Space app's): who the space is, its tabs in a line, and one column of settings. */
-    .cw-set.page { width: auto; height: auto; box-shadow: none; background: none; display: grid; gap: var(--cw-space-4); }
-    .cw-set.page > nav { display: flex; overflow-x: auto; scrollbar-width: none; gap: var(--cw-space-1); padding: 0; background: none; border: 0; border-bottom: 1px solid var(--cw-line); }
-    .cw-set.page > nav h2 { display: none; }
-    .cw-set.page .said:empty { display: none; }
+    .cw-set .said:empty { display: none; }
     .cw-set .log li { padding: 9px 0; border-bottom: 1px solid var(--cw-line); }
-    .cw-set.page > nav button { flex: none; white-space: nowrap; padding: 9px var(--cw-space-3); border-radius: 0; border-bottom: 2px solid transparent; color: var(--cw-muted); font-weight: 600; }
-    .cw-set.page > nav button[aria-current="true"] { background: none; color: var(--cw-fg); border-bottom-color: var(--cw-accent); }
-    .cw-set.page > main { padding: 0; overflow: visible; max-width: 760px; }
-    .cw-set.page .id { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--cw-space-4); align-items: center; }
-    .cw-set.page .id h1, .cw-set.page .id p { margin: 0; }
-    .cw-set.page .id p { color: var(--cw-muted); }
     .cw-set main section { margin-bottom: calc(var(--cw-space-5) * 1.3); }
     .cw-set main h4 { margin: var(--cw-space-4) 0 var(--cw-space-1); font-size: 1rem; }
     .cw-set ul { list-style: none; margin: 0; padding: 0; }
@@ -66,7 +46,6 @@ export async function start(ctx) {
     .cw-set .cap summary { color: var(--cw-muted); font-size: var(--cw-text-sm); cursor: pointer; }
     .cw-set .cap details > :not(summary) { padding: var(--cw-space-2) 0 var(--cw-space-2) var(--cw-space-4); }
     .cw-set .cap summary:hover { color: var(--cw-fg); }
-    @media (max-width: 640px) { .cw-set[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; } .cw-set nav { display: flex; overflow-x: auto; } .cw-set nav button { flex: none; white-space: nowrap; } }
 }`;
   document.head.append(style);
   const el = (tag, props = {}, ...kids) => {
@@ -80,39 +59,42 @@ export async function start(ctx) {
   const PERM_NAMES = { post: "Post", invite: "Invite people", channels: "Make and change channels", moderate: "Moderate (hide anything)", remove: "Remove and ban people", apps: "Manage apps and rules", roles: "Manage roles" };
   const newRoleId = () => node.newHex(6);
   const TABS = [
-    ["overview", "Overview"],
-    ["members", "Members"],
-    ["roles", "Roles"],
-    ["invites", "Invites"],
-    ["log", "Moderation log"],
+    ["overview", "Overview", "spaces"],
+    ["members", "Members", "people"],
+    ["roles", "Roles", "tag"],
+    ["invites", "Invites", "follow"],
+    ["log", "Moderation log", "list"],
   ];
   // THE ONE PLACE for a space's settings and config (owner 10-13: "space app only show setting and config"; its content
-  // belongs to each app): these tabs, as the Space app's page for the space (`#/spaces/<id>`). CAPABILITIES — what the
-  // space enables (every app composes from it) and each one's rules (who may read, post, edit …) — is here too; "Space
-  // rules" was the same thing a second time.
-  TABS.splice(1, 0, ["capabilities", "Features"]);
+  // belongs to each app): these parts, as the Space app's page for the space (`#/spaces/<id>/<part>`), then each app's
+  // own that is on there (`app-settings`: Board, Blog, Chat). FEATURES — what the space enables (every app composes from
+  // it) and each one's rules (who may read, post, edit …) — is here too. The side panel lists them, as your Settings'.
+  TABS.splice(1, 0, ["capabilities", "Features", "grid"]);
   const WORDS = {
     text: "Posts and articles", video: "Videos", audio: "Music and podcasts", image: "Pictures", book: "Books and comics", caption: "Captions",
     note: "Notes", file: "Files", chat: "Chat channels", form: "Forms", wiki: "Wiki pages", vote: "Polls and proposals",
     bundle: "Bundles (sets of any items)", comments: "Comments", reactions: "Votes and reactions", mail: "Mail to the space", doc: "Documents", sheet: "Sheets", slides: "Slides", contact: "Its people (Contact)",
   };
+  // ITS PARTS for the side panel: `[{ key, label, icon }]`.
+  async function parts(server) {
+    const [r, A] = await Promise.all([roles.of.strict(server), ctx.require("app-settings")]);
+    await r.settled;
+    const on = r.apps();
+    return [...TABS.map(([key, label, icon]) => ({ key, label, icon })), ...A.sections.filter(s => on.includes(s.key)).map(s => ({ key: s.key, label: s.title, icon: s.key }))];
+  }
 
-  const render = (host, server, opts = {}) => open(server, { ...opts, host });
-  async function open(server, { tab = "overview", focus = null, channels, left = () => {}, host = null } = {}) {
-    const [r, mod, me] = await Promise.all([roles.of.strict(server), moderation.of(server), ctx.require("space").then(s => s.account())]);
+  async function render(host, server, { tab = "overview", focus = null, left = () => {} } = {}) {
+    const [r, me, all] = await Promise.all([roles.of.strict(server), ctx.require("space").then(s => s.account()), parts(server)]);
     await r.refresh();
-    // A DIALOG, or (`host`) a PAGE: the same tabs.
-    const d = host ? el("div", { className: "cw-set page" }) : el("dialog", { className: "cw-set" });
-    const close = () => (host ? null : d.close());
-    const nav = el("nav", {}, el("h2", { textContent: server.name }));
+    const part = all.find(p => p.key === tab) ?? all[0];
+    const current = part.key;
+    // Its head, as every settings page's: what this part is, and whose.
+    const head = theme.head(part.label, { sub: " " });
+    const counted = () => (head.querySelector("p").textContent = `${server.name} · ${r.membersText()} · you: ${r.role(me.id) ?? "not a member"}`);
+    counted();
     const main = el("main");
-    // (A page says whose settings these are; a dialog has its name over its tabs.)
-    const count = el("p");
-    const counted = () => (count.textContent = `${r.membersText()} · you: ${r.role(me.id) ?? "not a member"}`);
-    if (host) (counted(), d.append(el("div", { className: "id" }, theme.face(server.name, server.id, { size: 56, square: true }), el("div", {}, el("h1", { textContent: server.name }), count), el("a", { className: "cw-btn", href: `#/s/${server.id}`, textContent: "Open" }))));
-    d.append(nav, main);
-    (host ?? document.body).append(d);
-    let current = tab === "apps" ? "capabilities" : TABS.some(([k]) => k === tab) ? tab : "overview";
+    const d = el("div", { className: "cw-set" }, head, main);
+    host.append(d);
     const said = el("p", { className: "said" });
     const say = m => (said.textContent = m ? String(m) : "");
     // An action button. `confirm`: a lasting act asks again on the button itself ("Confirm: …") before it runs.
@@ -146,7 +128,7 @@ export async function start(ctx) {
     const nameOf = did => {
       if (!names.has(did)) {
         names.set(did, directory.shown(did, null));
-        directory.name(did).then(n => (names.set(did, n), (host ? d.isConnected : d.open) && ["overview", "log"].includes(current) && draw()));
+        directory.name(did).then(n => (names.set(did, n), d.isConnected && ["overview", "log"].includes(current) && draw()));
       }
       return names.get(did);
     };
@@ -175,7 +157,6 @@ export async function start(ctx) {
             el("p", { className: "note", textContent: "Off your list, on every device." }),
             el("div", { className: "row" }, act("Leave space", async () => {
               await (await ctx.require("space")).leave(server);
-              close();
               left(server);
             }, "danger", `leave ${server.name}`)),
           );
@@ -251,35 +232,6 @@ export async function start(ctx) {
         };
         for (const ro of r.roles()) main.append(form(ro));
         if (mayCompose) main.append(el("h4", { textContent: "New role" }), form());
-      },
-      channels() {
-        main.append(el("h3", { textContent: "Channels" }));
-        if (!channels) return main.append(el("p", { className: "note", textContent: "Open the server in Chat to manage its channels." }));
-        const can = may("channels");
-        if (!can) main.append(el("p", { className: "note", textContent: "Owner and admins only." }));
-        const rows = channels.list().map(c => {
-          const name = el("input", { value: c.name, disabled: !can });
-          return el(
-            "tr",
-            {},
-            el("td", {}, el("span", { textContent: "# " }), name),
-            el(
-              "td",
-              {},
-              ...(can
-                ? [
-                    act("Rename", () => channels.rename(c, name.value)),
-                    act("Delete", () => channels.remove(c), "danger", `delete #${c.name}`),
-                  ]
-                : []),
-            ),
-          );
-        });
-        main.append(el("table", {}, el("tbody", {}, ...rows)));
-        if (can) {
-          const fresh = el("input", { placeholder: "new-channel" });
-          main.append(el("div", { className: "row", style: "margin-top: var(--cw-space-3)" }, fresh, act("Add channel", () => channels.add(fresh.value), "main")));
-        }
       },
       invites() {
         if (!may("invite")) return main.append(el("p", { className: "note", textContent: "You cannot invite to this space." }));
@@ -362,8 +314,7 @@ export async function start(ctx) {
           ),
         );
       },
-      // SPACE RULES: the space's own section (`app-settings`) — its capabilities' rules are in the Space app, each app's
-      // settings in the app (ARCHITECTURE §1).
+      // FEATURES: what the space enables, and each one's rules (`app-settings`' capability page).
       capabilities() {
         const can = may("apps");
         const on = new Set(r.enabled());
@@ -384,10 +335,6 @@ export async function start(ctx) {
             drawn = true;
             const A = await ctx.require("app-settings");
             rules.append(await A.capabilityPage(server, cap, WORDS[cap] ?? cap).catch(e => el("p", { className: "said", textContent: ctx.say(e) })));
-            // ITS APPS' OWN SETTINGS here too (Board's rules, Blog's approval, Chat's channels: each app built on this
-            // capability) — a space's settings are the Space app's, never an entry in an app's side panel (owner 10-22).
-            for (const a of (ctx.apps ?? []).filter(x => (x.needs ?? []).includes(cap) && A.has(x.route.slice(1))))
-              rules.append(await A.appPage(server, a.route.slice(1)).catch(e => el("p", { className: "said", textContent: ctx.say(e) })) ?? "");
           };
           rules.ontoggle = fill;
           fill();
@@ -449,30 +396,16 @@ export async function start(ctx) {
 
     let lastCode = null; // the code just made: shown until another tab
     function draw() {
-      nav.replaceChildren(
-        ...[
-          nav.firstChild,
-          ...TABS.map(([k, label]) => {
-            const b = el("button", { type: "button", textContent: label, onclick: () => ((current = k), (lastCode = null), draw()) });
-            b.setAttribute("aria-current", String(k === current));
-            return b;
-          }),
-          host ? null : el("button", { type: "button", className: "close", textContent: "Close", onclick: () => d.close() }),
-        ].filter(Boolean),
-      );
-      if (host) nav.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       main.replaceChildren(said);
-      pages[current]();
+      if (pages[current]) return pages[current]();
+      // AN APP's OWN (`app-settings`: Board's rules, Blog's approval, Chat's channels): for who may manage the apps here.
+      if (!may("apps")) return main.append(el("p", { className: "note", textContent: "Its owner and admins keep these." }));
+      ctx.require("app-settings").then(a => a.appPage(server, current)).then(x => main.replaceChildren(said, x), e => say(ctx.say(e)));
     }
-    r.onChange(() => (host ? d.isConnected : d.open) && (counted(), draw()));
+    // (An app's own page keeps what is typed in it: its section draws itself again.)
+    r.onChange(() => d.isConnected && (counted(), pages[current] && draw()));
     draw();
-    if (host) return { close };
-    d.onclose = () => d.remove();
-    // A click outside (on the backdrop: the dialog itself, not its panes) closes it, as Esc does.
-    d.addEventListener("click", e => e.target === d && d.close());
-    d.showModal();
-    return { close };
   }
 
-  return { open, render };
+  return { render, parts };
 }

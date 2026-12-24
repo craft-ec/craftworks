@@ -13,11 +13,11 @@ export async function mount(ctx, el) {
   el.classList.add("cw-fill");
   el.innerHTML = `
     <style>@layer apps {
-      .dc { display: grid; grid-template-columns: 230px minmax(0, 1fr) 240px; min-height: 420px; position: relative;
+      .dc { display: grid; grid-template-columns: minmax(0, 1fr) 240px; min-height: 420px; position: relative;
         overflow: hidden; }
       .dc button { font: inherit; cursor: pointer; }
       .dc .side, .dc .people { display: flex; flex-direction: column; min-width: 0; }
-      .dc .people { background: var(--cw-bg); border-top: 1px solid var(--cw-line); border-left: 1px solid var(--cw-line); padding: var(--cw-space-3) var(--cw-space-2); overflow-y: auto; }
+      .dc .people { background: var(--cw-bg); border-left: 1px solid var(--cw-line); padding: var(--cw-space-3) var(--cw-space-2); overflow-y: auto; }
       .dc .side h2 { margin: 0; font-size: 1.0625rem; line-height: 24px; padding: 13px var(--cw-space-3) 9px;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dc .chans { flex: 1; overflow-y: auto; padding: var(--cw-space-2); display: grid; align-content: start; gap: 2px; }
@@ -27,7 +27,7 @@ export async function mount(ctx, el) {
       .dc .chans button[aria-current="true"] { background: color-mix(in srgb, var(--cw-accent) 14%, transparent); color: var(--cw-accent); font-weight: 600; }
       .dc .chans button.unread { color: var(--cw-fg); font-weight: 600; }
       .dc .chans button .cw-badge { margin-left: auto; }
-      .dc .room { min-width: 0; min-height: 0; margin: 0; background: var(--cw-bg); border-top: 1px solid var(--cw-line); border-left: 1px solid var(--cw-line); border-top-left-radius: var(--cw-radius); overflow: hidden; }
+      .dc .room { min-width: 0; min-height: 0; margin: 0; background: var(--cw-bg); overflow: hidden; }
       .dc .people h3 { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); margin: 2px var(--cw-space-2) var(--cw-space-2); }
       .dc .people ul { margin: 0; padding: 0; }
       .dc .people li { list-style: none; padding: 5px var(--cw-space-2); display: flex; align-items: center; gap: var(--cw-space-2); }
@@ -44,23 +44,18 @@ export async function mount(ctx, el) {
         box-shadow: var(--cw-shadow-lg); }
       .dc dialog.ask form, .dc dialog.start form { display: grid; gap: var(--cw-space-3); }
       .dc dialog.ask .row, .dc dialog.start .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; }
-      @media (max-width: 940px) { .dc { grid-template-columns: 200px minmax(0, 1fr); } .dc .people { display: none; } }
-      /* A PHONE: one pane — the list, or what is open (with a way back). */
-      .dc .back { display: none; }
-      @media (max-width: 640px) {
-        .dc { grid-template-columns: minmax(0, 1fr); }
-        .dc .room { border-left: 0; border-top-left-radius: 0; }
+      @media (max-width: 940px) { .dc { grid-template-columns: minmax(0, 1fr); } .dc .people { display: none; } }
+      /* THE LIST is the side panel's; on a phone it is also the first pane — then what is open (with a way back). */
+      .dc .back, .dc .side { display: none; }
+      @media (max-width: 760px) {
+        .dc .side { display: flex; }
+        .dc .chans button { min-height: 48px; font-size: 1rem; }
         .dc.open .side { display: none; }
         .dc:not(.open) .room { display: none; }
-        /* (A room open has its own way back, in its head.) */
-        .dc.open:not(:has(.cw-room)) .back { display: grid; place-items: center; position: absolute; top: 3px; left: 2px; width: 44px; height: 44px; z-index: 2; }
-        .dc.open .room:not(:has(.cw-room)) { padding-top: 40px; }
       }
     }</style>
-    <div class="dcw" style="display:flex;min-height:420px"><nav class="rail" aria-label="Spaces"></nav>
-    <div class="dc" style="flex:1">
+    <div class="dc">
       <aside class="side"><h2>—</h2><div class="chans"></div><p class="said" hidden></p></aside>
-      <button type="button" class="back cw-flat" title="Back to the list" aria-label="Back to the list"></button>
       <section class="room"></section>
       <aside class="people"><h3>Members</h3><ul></ul></aside>
       <dialog class="start"><form method="dialog"><label>Who? One person, or several separated by commas for a group — name#abc123 or did:craftec:… <input name="who" autocomplete="off" required></label>
@@ -68,10 +63,7 @@ export async function mount(ctx, el) {
         <div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok">Start</button></div></form></dialog>
       <dialog class="ask"><form method="dialog"><label><span></span><input name="answer" autocomplete="off" required></label>
         <div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok">Create</button></div></form></dialog>
-    </div></div>`;
-  // CHAT's PLACES, as Discord shows them: a RAIL of spaces beside it — You (your conversations), each space with chat
-  // on, Discover (`places`: the one list; how it is drawn is Chat's).
-  ctx.background("chat: ctx.require", ctx.require("places").then(p => p.rail(el.querySelector(".rail"))));
+    </div>`;
   const $ = s => el.querySelector(s);
   // A click outside a question (on its backdrop) cancels it, as Esc does.
   $(".ask").addEventListener("click", e => e.target === e.currentTarget && e.currentTarget.close("cancel"));
@@ -79,9 +71,7 @@ export async function mount(ctx, el) {
   // (A phone shows one pane: what is open, or the list — `open` on the layout.)
   const dc = $(".dc");
   const showOpen = on => dc.classList.toggle("open", !!on);
-  $(".back").append(theme.icon("back"));
   const back = () => (ctx.space ? showOpen(false) : (location.hash = "#/chat"));
-  $(".back").onclick = back;
   const say = m => ((said.textContent = m), (said.hidden = !m));
   // One question, in the page's own dialog: the answer, or null.
   const ask = (question, button = "Create") =>
@@ -95,6 +85,25 @@ export async function mount(ctx, el) {
       d.showModal();
       field.focus();
     });
+
+  // THE SIDE PANEL's lines (`where.menu`): Home, Discover (the open spaces), YOU — your conversations, wherever you are —, and beneath
+  // the open space its channels.
+  const where = await ctx.require("where");
+  let talks = [];
+  const menu = () =>
+    where.menu([
+      { label: "Home", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
+      { label: "Discover", href: "#/discover/chat", role: "discover" },
+      ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
+      { label: "New conversation", run: start, role: "add" },
+      ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
+      ...(server && ctx.space && may("channels") ? [{ label: "Add a channel", run: addChannel, role: "here", icon: "plus" }] : []),
+    ], "/chat");
+  const readTalks = async () => {
+    talks = (await conversation.list()).map(sp => ({ id: sp.id, kind: sp.kind, name: sp.name, with: sp.with ?? null, unread: activity.unread(sp.id) }));
+    menu();
+    return talks;
+  };
 
   let server = null, chs = null, channel = null, shown = null, rs = null, mod = null;
   const may = what => !!rs?.can(account.id, what);
@@ -190,6 +199,7 @@ export async function mount(ctx, el) {
 
   function drawChannels() {
     if (!chs) return;
+    menu();
     // A server's channels come from its members' feeds: none yet is not "none" until every one has been tried.
     if (!list().length && !chs.done) return chans.replaceChildren(theme.loading("Loading channels…"));
     chans.replaceChildren(
@@ -279,7 +289,8 @@ export async function mount(ctx, el) {
   // Spaces this person was told of, entered, are `upkeep`'s (every page, every 30 s): asked once now.
   ctx.background("chat: ctx.require", ctx.require("upkeep").then(u => u.tick()));
   // New since read: the channel list says so.
-  activity.onChange(() => el.isConnected && (!ctx.space && personalDraw ? personalDraw() : drawChannels()));
+  activity.onChange(() => el.isConnected && (!ctx.space && personalDraw ? personalDraw() : (drawChannels(), ctx.background("chat: conversations", readTalks()))));
+  if (ctx.space) ctx.background("chat: conversations", readTalks());
   // YOUR CHAT (your personal space): your CONVERSATIONS — direct and group, each its own sealed space with its own
   // members — as the channels of your space; one opened in the same room as any channel (`#/chat/<conversation>`).
   // Conversations begun with you while you were away: joined when it opens.
@@ -296,7 +307,7 @@ export async function mount(ctx, el) {
     personalView?.stop();
     personalView = ctx.view(chans, {
       read: async () => ({
-        list: (await conversation.list()).map(sp => ({ id: sp.id, kind: sp.kind, name: sp.name, with: sp.with ?? null, unread: activity.unread(sp.id) })),
+        list: await readTalks(),
         open: shownConv?.id ?? null,
         inboxRead,
       }),
@@ -374,24 +385,12 @@ export async function mount(ctx, el) {
     const s = f?.kind === "server" ? f : null;
     if (!s) return;
     const cid = ctx.sub || null;
-    // CHAT's OWN SETTINGS (its channels, who posts and reads each — `app-settings`), drawn in its room.
-    if (cid === "settings") {
-      if (server?.id !== s.id) await openServer(s, null);
-      if (!rs?.can?.(account?.id, "apps")) return void roomEl.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Its owner and admins keep Chat's settings." }));
-      const page = document.createElement("div");
-      page.style.cssText = "padding:var(--cw-space-4) var(--cw-gutter);overflow-y:auto;min-height:0";
-      page.append(await (await ctx.require("app-settings")).appPage(s, "chat").catch(e => Object.assign(document.createElement("p"), { textContent: ctx.say(e) })));
-      return void roomEl.replaceChildren(page);
-    }
+    // CHAT's OWN SETTINGS (its channels, who posts and reads each — `app-settings`): the space's settings page has them.
+    if (cid === "settings") return void location.replace((await ctx.require("app-settings")).href(s, "chat"));
     if (server?.id !== s.id) return openServer(s, cid);
     const c = cid && list().find(x => x.id.endsWith(`/${cid}`));
     if (c && channel?.id !== c.id) openChannel(c);
   };
-  const menu = () => {
-    // ITS SETTINGS (its channels — the app's own): a link in its menu, for who may manage the space's apps.
-    ctx.background("chat: menu", ctx.require("where").then(w => w.menu(server && rs?.can?.(account?.id, "apps") ? [{ label: "Settings", href: `#/s/${server.id}/chat/settings`, on: ctx.sub === "settings" }] : [], "/chat")));
-  };
-  menu();
   addEventListener("craftworks:route", () => el.isConnected && ctx.route === "/chat" && at());
   await at();
 }
@@ -404,7 +403,6 @@ async function openSpaces(ctx, el, { space, roles, conversation, theme }) {
     <style>@layer apps {
       .dir { display: grid; gap: var(--cw-space-3); }
       .dir h2 { margin: 0; font-size: 1.4rem; }
-      .dir .back { justify-self: start; }
       .dir .note { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
       .dir .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--cw-space-3); }
       .dir .card { display: grid; gap: var(--cw-space-2); padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
@@ -414,10 +412,10 @@ async function openSpaces(ctx, el, { space, roles, conversation, theme }) {
         background: var(--cw-accent); color: var(--cw-accent-fg); cursor: pointer; text-decoration: none; font-weight: 600; }
       .dir .card .said { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
     }</style>
-    <div class="dir"><a class="back" href="#/chat">← Your messages</a><h2>Open spaces</h2><p class="note">Spaces anyone may join. What is said in them is for their members.</p><div class="grid"></div></div>`;
+    <div class="dir"><h2>Open spaces</h2><p class="note">Spaces anyone may join. What is said in them is for their members.</p><div class="grid"></div></div>`;
   const grid = el.querySelector(".grid");
   const h = (await ctx.require("theme")).h;
-  (await ctx.require("where")).menu([], "/chat");
+  (await ctx.require("where")).menu([{ label: "Home", href: "#/chat", role: "home" }, { label: "Discover", href: "#/discover/chat", role: "discover", on: true }, ...(await conversation.list()).map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` }))], "/chat");
   grid.replaceChildren(theme.loading("Finding open spaces…"));
   const joins = await ctx.require("join-button");
   const cards = [];

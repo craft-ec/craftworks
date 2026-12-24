@@ -26,7 +26,7 @@ export async function mount(ctx, el) {
   const PAGES = [["", "Nodes"], ["keeper", "Keeper"], ["data", "Data used"]];
   const TITLES = { "": ["Your nodes", "The machines on your account, and the work they do for the network"], keeper: ["Keeper", "What this node keeps for others"], data: ["Data used", "What you watched, listened to and opened, and the data it took"] };
   const page = PAGES.some(([k]) => k === (ctx.sub ?? "")) ? (ctx.sub ?? "") : "";
-  (await ctx.require("where")).menu(PAGES.map(([k, label]) => ({ label, href: k ? `#/nodes/${k}` : "#/nodes", on: k === page })));
+  (await ctx.require("where")).menu(PAGES.map(([k, label]) => ({ label, icon: { keeper: "archive", data: "chart" }[k] ?? "nodes", href: k ? `#/nodes/${k}` : "#/nodes", on: k === page })));
   const size = b => (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b >= 1e3 ? `${Math.round(b / 1e3)} KB` : `${b} B`);
   const craft = n => (Number(BigInt(n ?? "0") / 1000000n) / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 });
   const section = (title, note, n) => h("section", {}, title ? h("h3", { textContent: title }) : null, note ? h("p", { className: "note", textContent: note }) : null, n);

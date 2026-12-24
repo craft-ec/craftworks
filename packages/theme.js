@@ -97,6 +97,15 @@ const LINES = {
   archive: "M4 5h16v4H4zM5.5 9v10.5h13V9M10 13h4",
   tag: "M4 4h8l8.5 8.5-8 8L4 12zM8 8h.01",
   key: "M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 12l8.5-8.5M16 7l3 3",
+  bookmark: "M6.5 4h11v16.5L12 16l-5.5 4.5z",
+  person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0",
+  follow: "M10 11.5a3.7 3.7 0 1 0 0-7.4 3.7 3.7 0 0 0 0 7.4zM3 20a7 7 0 0 1 14 0M18.5 8v6M15.5 11h6",
+  shared: "M17 8.5a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM7 14.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM17 20.9a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM9.4 10.7l5.2-3.3M9.4 13.3l5.2 3.3",
+  inbox: "M4 13l3-8.5h10l3 8.5v6.5H4zM4 13h5a3 3 0 0 0 6 0h5",
+  shield: "M12 3.5l7.5 2.8v5.2c0 4.6-3.2 7.7-7.5 9-4.3-1.3-7.5-4.4-7.5-9V6.3z",
+  flag: "M5.5 21V4M5.5 4.5h12l-2.5 4 2.5 4h-12",
+  chart: "M4 20h16M6.5 16.5v-5M12 16.5v-11M17.5 16.5V9",
+  out: "M10 4H5v16h5M14.5 8l4 4-4 4M18 12H9.5",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
 };
 // A PERSON's (or a space's) MARK, by what names it: always the same one, of these.
@@ -258,11 +267,11 @@ export async function start(ctx) {
     #app > .slot-side { grid-area: side; min-height: 0; overflow: hidden; display: flex; }
     #app > .slot-side > section { margin: 0; display: flex; min-height: 0; position: relative; min-width: 64px; }
     /* On a phone the side (a layout's side slot, when one has any) folds away: the page has the whole width. */
-    @media (max-width: 600px) {
+    @media (max-width: 760px) {
       #app { grid-template: "head" auto "body" minmax(0, 1fr) "foot" auto / minmax(0, 1fr); }
       #app > .slot-side { position: fixed; top: var(--cw-bar-now, var(--cw-bar)); bottom: var(--cw-dock-h); left: 0; z-index: 40; background: var(--cw-chrome); box-shadow: var(--cw-shadow-lg);
         transform: translateX(-110%); transition: transform .18s ease-out; }
-      #app > .slot-side.open { transform: none; }
+      #app > .slot-side.open { transform: none; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .45); }
     }
     /* A side slot's placeholder: its bars only (no room for words). */
     #app > .slot-side > section > .cw-loading.cw-cover { padding: var(--cw-space-2); font-size: 0; }
@@ -274,8 +283,6 @@ export async function start(ctx) {
     /* (Two in a bar while a page of another layout takes over — the old one until the new is ready: in one place.) */
     #app > .slot-header, #app > .slot-footer { display: grid; grid-template-columns: minmax(0, 1fr); }
     #app > .slot-header > section, #app > .slot-footer > section { grid-area: 1 / 1; min-width: 0; }
-    /* An app with a rail of its own (Chat): its rail and lists are the chrome, what is open in it the sheet. */
-    #app > .slot-body:has(.cw-rail) { background: var(--cw-chrome); border-top: 0; }
     /* A side panel with nothing in it takes no room. */
     #app > .slot-side:has(.cw-side):not(:has(.cw-side > *)) { display: none; }
     #app > .slot-header > section, #app > .slot-footer > section { margin: 0; }
@@ -382,6 +389,7 @@ export async function start(ctx) {
     return s;
   };
   // AN ICON by its name (`LINES`), or an app's own lines by its route.
+  const has = name => !!(LINES[name] ?? APPS[name]);
   const icon = name => svg(LINES[name] ?? APPS[name]?.[2] ?? "");
   // AN APP's TILE: `app` as the manifest has it (one not drawn here shows its emoji). Its size:
   // `px`, else the text's.
@@ -502,6 +510,7 @@ export async function start(ctx) {
       no.onclick = () => finish(null);
       box.onkeydown = e => e.key === "Escape" && finish(null);
       document.body.append(box);
+      box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 8))}px`;
       addEventListener("pointerdown", outside, true);
       (input ?? yes).focus();
     });
@@ -540,5 +549,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, appIcon, face, blank, row, stats, table, setting, back, head, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, icon, has, appIcon, face, blank, row, stats, table, setting, back, head, when, at, time, named, state, size, cell, loading, action, ask };
 }

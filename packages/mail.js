@@ -23,8 +23,7 @@ export async function mount(ctx, el) {
   (await ctx.require("where")).menu([
     { label: "Inbox", href: base, on: box === "in" },
     { label: "Sent", href: `${base}/sent`, on: box === "sent" },
-    { label: "＋ Compose", run: () => compose(), end: true },
-  ], "/mail");
+      ], "/mail");
   // WHO a mail is from or to: a person (their name, their menu), or a space (its name).
   const spaceName = (m, ref) => (m.space?.id && ref === `space:${m.space.id}` ? m.space.name : sp && ref === `space:${sp.id}` ? sp.name : "a space");
   const nameOf = (m, ref, props) => (String(ref).startsWith("space:") ? Object.assign(document.createElement("span"), { textContent: spaceName(m, ref) }) : directory.nameEl(ref, ...(props ? ["a", props(ref)] : [])));
@@ -110,7 +109,7 @@ export async function mount(ctx, el) {
         b.setAttribute("aria-current", String(open?.id === m.id));
         const who = node("span", { className: "who" });
         who.append(...(box === "sent" ? ["To ", ...toNames(m)] : [nameOf(m, m.from)]));
-        b.append(faceOf(m, box === "sent" ? m.to[0] : m.from, 38), who, Object.assign(theme.time(m.at), { className: "when" }), node("span", { className: "sub", textContent: m.subject || "(no subject)" }), node("span", { className: "bit", textContent: markdown.plain(String(m.body ?? "").slice(0, 300)).slice(0, 120) }));
+        b.append(faceOf(m, box === "sent" ? m.to[0] : m.from, 38), who, Object.assign(theme.time(m.at), { className: "when" }), node("span", { className: "sub", textContent: m.subject || "(no subject)" }), node("span", { className: "bit", textContent: answerTo(m) ? "Answered your form" : markdown.plain(String(m.body ?? "").slice(0, 300)).slice(0, 120) }));
         b.onclick = () => show(m);
         return b;
       }),
@@ -118,6 +117,15 @@ export async function mount(ctx, el) {
     return ul;
   };
 
+  // A FORM's ANSWER is a mail too (`form-fields`): said, with its form — never its data as text.
+  const answerTo = m => {
+    if (!/^\{"kind":"form-response"/.test(m.body ?? "")) return null;
+    try {
+      return JSON.parse(m.body).form ?? null;
+    } catch {
+      return null;
+    }
+  };
   async function show(m) {
     open = m;
     root.classList.add("reading");
@@ -136,7 +144,7 @@ export async function mount(ctx, el) {
           h("span", { className: "s" }, theme.time(m.at, theme.at))),
         // WHAT WAS WRITTEN, as every item's text reads (`markdown`): its media and embedded items where they were written,
         // its other files below.
-        h("div", { className: "body" }, markdown.render(m.body ?? "", m.files ?? [])),
+        h("div", { className: "body" }, answerTo(m) ? h("p", {}, box === "in" ? "An answer to a form. " : "Your answer to a form. ", h("a", { href: `#/form/p/${encodeURIComponent(answerTo(m))}`, textContent: "Open the form" })) : markdown.render(m.body ?? "", m.files ?? [])),
         files,
         box === "in" ? h("div", {}, h("button", { type: "button", className: "cw-btn primary reply", onclick: () => compose(m) }, theme.icon("reply"), " Reply")) : null,
       ),

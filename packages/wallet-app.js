@@ -300,7 +300,7 @@ export async function mount(ctx, el) {
   // THE TABS: Tokens (balances, a token's page), Contribute (what you give: your level, its split), Earnings (the
   // contribution ledger's lines for you) — every one money.
   const tab = ctx.sub === "contribute" || ctx.sub === "earnings" ? ctx.sub : "";
-  (await ctx.require("where")).menu([["", "Tokens"], ["contribute", "Contribute"], ["earnings", "Earnings"]].map(([k, label]) => ({ label, href: k ? `#/wallet/${k}` : "#/wallet", on: k === tab })));
+  (await ctx.require("where")).menu([["", "Tokens"], ["contribute", "Contribute"], ["earnings", "Earnings"]].map(([k, label]) => ({ label, icon: { contribute: "star", earnings: "chart" }[k] ?? "wallet", href: k ? `#/wallet/${k}` : "#/wallet", on: k === tab })));
   // A VIEW (`ctx.view`, render form): built again when the purse or the table change, put in place only when it differs.
   const view = ctx.view(body, { render: async () => (tab === "contribute" ? await contribute() : tab === "earnings" ? await earnings() : opened ? detail(opened, me) : await list(me)) });
   const draw = () => view.refresh();

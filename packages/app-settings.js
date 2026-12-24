@@ -176,7 +176,7 @@ export async function start(ctx) {
       return parts.length && r.policy("", "read") !== "anyone" ? h("p", { className: "said", style: "color:var(--cw-fg)" }, `Public in part: ${parts.join(" · ")} — so it is listed in Discover. Set each to Members to keep it private.`) : null;
     })() : null;
     const more = S.extra ? h("div", {}) : null;
-    const form = h("form", { className: "cw-appset", id: `settings-${(key || "space").replace("me:", "") || "everything"}` }, h("h3", { textContent: S.title }), publicParts, ...inputs.map(({ f, input }) => ((input.id ||= `set-${key || "space"}-${f.action ?? f.key}-${f.path ?? ""}`), theme.setting(f.label, f.note ?? null, input))), more, S.fields.length ? h("div", { className: "row" }, said, btn) : said);
+    const form = h("form", { className: "cw-appset", id: `settings-${(key || "space").replace("me:", "") || "everything"}` }, h("h3", { textContent: S.title, hidden: !!sp && !!key && !key.startsWith("cap:") }), publicParts, ...inputs.map(({ f, input }) => ((input.id ||= `set-${key || "space"}-${f.action ?? f.key}-${f.path ?? ""}`), theme.setting(f.label, f.note ?? null, input))), more, S.fields.length ? h("div", { className: "row" }, said, btn) : said);
     // The button says saving and saved (`theme.action`, the one button feedback); a failure, said beside it.
     const submit = theme.action(btn, async () => {
         const changed = {};
@@ -227,8 +227,10 @@ export async function start(ctx) {
     const me = (await (await ctx.require("space")).account()).id;
     return h("div", { className: "cw-settings", style: "display:grid;gap:var(--cw-space-5)" }, await whole(r, () => section(sp, "", r, me)));
   }
-  // AN APP's settings, drawn INSIDE the app (its own Settings page): null when it has none.
-  const has = key => !!SECTIONS[key];
+  // AN APP's settings in a space (a part of the space's settings page): null when it has none. `sections`: every app with
+  // some, by its key.
+  const sections = Object.entries(SECTIONS).filter(([k]) => k).map(([key, s]) => ({ key, title: s.title }));
+  const has = key => sections.some(s => s.key === key);
   async function appPage(sp, key) {
     if (!SECTIONS[key]) return null;
     const r = await roles.of.strict(sp);
@@ -246,9 +248,9 @@ export async function start(ctx) {
     };
     return whole(r, () => section(sp, `cap:${cap}`, r, me));
   }
-  // WHERE A SECTION IS SET: a space's capability rules in the Space app (its Capabilities, at that capability), an app's
-  // own settings in the app; yours in Settings, "Permissions".
-  const href = (sp, key) => (sp ? (String(key).startsWith("cap:") ? `#/spaces/${sp.id}/capabilities/${String(key).slice(4)}` : `#/s/${sp.id}/${key}/settings`) : `#/settings/permissions/${key}`);
+  // WHERE A SECTION IS SET: a space's, all of them on the space's settings page (a capability's rules at that capability,
+  // an app's own beside them); yours in Settings, "Permissions".
+  const href = (sp, key) => (sp ? (String(key).startsWith("cap:") ? `#/spaces/${sp.id}/capabilities/${String(key).slice(4)}` : `#/spaces/${sp.id}/${key}`) : `#/settings/permissions/${key}`);
   // YOUR SPACE's SETTINGS (your Home): who may comment and vote on what you post — everything, then each app, an
   // item's own setting over both; inherited and kept in time as a space's are. The same sections, read and written
   // through `roles.personal`.
@@ -288,5 +290,5 @@ export async function start(ctx) {
   }
 
 
-  return { page, personalPage, appPage, capabilityPage, has, href, who: (r, path, action) => who(r, path, action) };
+  return { page, personalPage, appPage, capabilityPage, sections, has, href, who: (r, path, action) => who(r, path, action) };
 }

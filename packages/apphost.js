@@ -527,14 +527,21 @@ export async function start(ctx) {
       // ITS MENU (the frame's `where`): its entries, to the side panel through the one door (`where.menu`); an entry
       // that runs something is run in the frame (`run`: its number) when chosen here.
       actions: async entries => {
-        const list = (Array.isArray(entries) ? entries : []).slice(0, 16).map(e => ({
+        const word = (x, re) => (typeof x === "string" && re.test(x) ? x : undefined);
+        const line = (e, deep) => ({
           label: String(e?.label ?? "").slice(0, 40),
           href: /^#\//.test(e?.href) ? e.href : undefined,
           on: !!e?.on,
           end: !!e?.end,
-          role: ["home", "discover", "you", "create"].includes(e?.role) ? e.role : undefined,
+          role: ["home", "discover", "you", "here", "add", "foot", "create"].includes(e?.role) ? e.role : undefined,
+          icon: word(e?.icon, /^[a-z]{1,20}$/),
+          who: word(e?.who, /^did:[\w:]{1,120}$/),
+          face: word(e?.face, /^[\w:-]{1,120}$/),
+          count: Number.isInteger(e?.count) ? e.count : 0,
+          ...(Array.isArray(e?.menu) && deep ? { menu: e.menu.slice(0, 16).map(m => line(m, false)) } : {}),
           ...(Number.isInteger(e?.run) ? { run: () => frame.contentWindow?.postMessage({ event: "run", i: e.run }, "*") } : {}),
-        }));
+        });
+        const list = (Array.isArray(entries) ? entries : []).slice(0, 60).map(e => line(e, true));
         (await ctx.require("where")).menu(list);
         return true;
       },

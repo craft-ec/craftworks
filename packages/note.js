@@ -463,7 +463,7 @@ export async function mount(ctx, el) {
   rs?.onChange(() => root.isConnected && decide().then(() => (gate(), render())));
   // THE TABS (`where`'s, in every app's order): Your notes · the app's own · Discover.
   const actions = () => {
-    at.tabs([{ label: "Archive", href: at.space && !at.outside ? at.href("archive") : "#/note/archive", on: archive }], { yoursOn: !archive });
+    at.tabs([{ label: "Archive", href: "#/note/archive", on: archive && !at.space }, ...(at.space && !at.outside ? [{ label: "Archive", href: at.href("archive"), on: archive, here: true }] : [])], { yoursOn: !archive });
   };
   actions();
   notesView = ctx.view(notesEl, {
