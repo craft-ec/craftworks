@@ -244,9 +244,9 @@ check("a NODE re-keyed the space's files (files-rekeyed, after the kick)", rekey
 // A's PAGE did no key change after the kick (its whole trace, on file).
 const fsm = await import("node:fs");
 const aTrace = (() => { try { return fsm.readFileSync(`${TRACE}/17693-1.trace`, "utf8"); } catch { return ""; } })();
-const tag = String(spHex ?? "").slice(0, 12), hhmmss = new Date(tClosed).toISOString().slice(11, 19); // (from the page CLOSED: while open it may reconcile — 10-30, a kick of 8 s)
-const reopened = new Date(tReopenA).toISOString().slice(11, 19);
-const pageAfter = aTrace.split("\n").filter(l => l.slice(0, 8) >= hhmmss && l.slice(0, 8) < reopened && l.includes(tag) && /keys-reconciled|keys-tree-entered/.test(l));
+const tag = String(spHex ?? "").slice(0, 12), closedAt = new Date(tClosed).toISOString().slice(11, 23); // (to the ms: a step in the second it closed in was the open page's, 12-24; from the page CLOSED: while open it may reconcile — 10-30, a kick of 8 s)
+const reopened = new Date(tReopenA).toISOString().slice(11, 23);
+const pageAfter = aTrace.split("\n").filter(l => l.slice(0, 12) >= closedAt && l.slice(0, 12) < reopened && l.includes(tag) && /keys-reconciled|keys-tree-entered/.test(l));
 check("A's page made no key change after the kick (its trace)", pageAfter.length === 0, pageAfter.slice(0, 3));
 say("RESULT", fails.length ? "FAIL " + fails.join("; ") : "PASS");
 await b.close();

@@ -58,7 +58,7 @@ async function register(u, pin) {
   await until("the card written", () => u.ev(async () => ((await (await app.require("directory")).publish()), true)).catch(e => (say("card publish:", e.message), null)), 180000).catch(e => say(e.message));
   return u.ev(async () => (await (await app.require("space")).account()).id);
 }
-const bounded = (what, p, ms = 180000) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`STALLED: ${what} (${ms / 1000} s)`)), ms))]);
+const bounded = (what, p, ms = 180000) => { let t; return Promise.race([p, new Promise((_, no) => (t = setTimeout(() => no(new Error(`STALLED: ${what} (${ms / 1000} s)`)), ms)))]).finally(() => clearTimeout(t)); }; // (its timer let go: left running, the probe stayed up to 5 min after its RESULT, 12-24)
 // (trace.mjs's one loop; here a condition not met in time is null — what this probe's checks read.)
 const until = (what, test, ms) => T.until(what, test, ms, { every: 15000, each: 120000, said: say }).catch(() => null);
 
