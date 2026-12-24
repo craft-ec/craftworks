@@ -139,7 +139,10 @@ export async function start(ctx) {
     for (const newer of ctx.identityPrior.slice(0, ctx.identityPrior.indexOf(prior))) {
       await reads.get(newer);
       if (at(newer).s !== "LISTS" && at(newer).s !== "RETIRED") continue;
-      const x = ((await ctx.cache(parkedAsked, newer, () => id.parkedFrom(newer), null))?.parked ?? []).find(p => p.prior === prior);
+      const a = await ctx.cache(parkedAsked, newer, () => id.parkedFrom(newer), { silent: true });
+      // (It keeps lists and did not answer: what it kept for this one is unknown, never "nothing".)
+      if (a?.silent) return { silent: true };
+      const x = (a?.parked ?? []).find(p => p.prior === prior);
       // (Kept HERE from now on: that build is unregistered itself after this login, and is asked no more.)
       if (x) return (await ctx.optional("auth: park", id.park(prior, x.accounts), () => null), { accounts: x.accounts });
     }
@@ -148,10 +151,15 @@ export async function start(ctx) {
   // READ one build into the machine: whom it holds, as it answers (a RETIRED one stays so).
   async function read(prior, kept) {
     if (at(prior).s === "RETIRED") return;
-    const a = await ctx.optional("auth: accountsFrom", id.accountsFrom(prior), () => null);
+    const ask = () => ctx.optional("auth: accountsFrom", id.accountsFrom(prior), () => ({ silent: true }));
+    const late = at(prior).s === "SILENT";
+    let a = await ask();
+    // (A build silent before says TWICE that it cannot read the question: the first may be its late answer to another.)
+    if (late && a === null) a = await ask();
     if (a?.silent) return void move(prior, "silent");
     if (!a?.missing && !Array.isArray(a?.accounts)) return void move(prior, "cannot-say", { accounts: null });
     const k = await keptFor(prior, kept);
+    if (a.missing && k?.silent) return void move(prior, "silent");
     if (a.missing) return void move(prior, k ? "kept" : "absent", { accounts: k?.accounts ?? null });
     // (B10: an account that LEFT it — the list kept here no longer names it, and a newer build holds it — is not its.)
     const gone = Array.isArray(k?.accounts) ? a.accounts.filter(d => !k.accounts.includes(d)) : [];
@@ -187,6 +195,41 @@ export async function start(ctx) {
     return kept;
   }
   const readAll = why => readList(ctx.identityPrior, why);
+  // THE SILENT ONES READ AGAIN (B12), by the fault POLICY as the PIN walks ask them again: 10 s apart, 7 times, until none
+  // is silent or `enough()`. (12-24, freenet 0.2.160: a node held v467's queue for 44 s — read once and given up after 30,
+  // the accounts it holds were on no list.)
+  const silentNow = () => ctx.identityPrior.filter(p => at(p).s === "SILENT");
+  async function readAgain(enough = () => false, seen = () => {}) {
+    if (!silentNow().length || enough()) return;
+    await fault
+      .attempt("earlier build", "reading the earlier builds not answering yet", async () => {
+        for (const [p, a] of parkedAsked) if ((await a)?.silent) parkedAsked.delete(p);
+        for (const p of silentNow()) reads.delete(p);
+        await readAll("the ones not answering before");
+        seen();
+        const n = silentNow().length;
+        if (n && !enough()) throw new fault.Fault("not-yet", `${n} earlier build(s) not answering yet`, { d: { silent: n } });
+        return null;
+      }, { policy: { "not-yet": { tries: 7, wait: () => 10000, report: "never" } } })
+      .catch(fault.absentOnly);
+  }
+  // A BUILD KEPT AS "CANNOT SAY" THAT CAN (B12: unregistered while its list was never read — v467's logins did so, and
+  // its accounts were on no list): registered again, read, its list kept. Newest first, and no further than the first
+  // that truly cannot say: the question came with one build, and every newer one answers it.
+  async function readKeptUnread(seen = () => {}) {
+    for (const prior of ctx.identityPrior) {
+      if (at(prior).s === "CANNOT_SAY") return;
+      if (at(prior).s !== "UNREGISTERED" || accountsAt(prior) || !(await id.archived()).has(prior)) continue;
+      // (Reached for its list alone — what `reach` says of a PIN is not asked: one naming accounts takes none unnamed.)
+      await reach(prior, null);
+      if (at(prior).s === "CANNOT_SAY") return;
+      const accounts = accountsAt(prior);
+      if (!accounts) continue;
+      await ctx.optional("auth: park", id.park(prior, accounts), () => null);
+      ctx.log("earlier build", { what: `${keyOf(prior).slice(0, 12)}…: kept as one that cannot say, it lists ${accounts.length} account(s)` });
+      seen();
+    }
+  }
   // NO STORE OF ITS OWN (FOUNDATION B7): the page runs in the node shell's frame, sandboxed without allow-same-origin —
   // localStorage, sessionStorage, IndexedDB, cookies and the Cache API all refuse (measured 11-25 on fx). What a login
   // knows of the earlier builds it reads from them: every build, once a login (`readAll`).
@@ -235,7 +278,10 @@ export async function start(ctx) {
       if (!(await reach(prior, did, { gather: true, movedFrom: prior === movedFrom }))) return { missing: true };
       const accounts = accountsAt(prior);
       const r = await id.retireFrom(prior, pin, did).catch(e => ({ said: e.message }));
-      if (r.retired) move(prior, "retired", { accounts, witnessed: r.witnessed ?? 0 });
+      // (ITS LIST, if it was never read — it answers now: kept as "cannot say", the OTHER accounts there were on no list
+      // after its unregistering, 12-24. Still not read: said, and the sweep leaves it for the next login.)
+      if (r.retired && at(prior).s === "SILENT") await read(prior, await (keptOnce ??= keptHere()));
+      if (r.retired) move(prior, "retired", { accounts: accountsAt(prior) ?? accounts, unread: at(prior).s === "SILENT", witnessed: r.witnessed ?? 0 });
       else if (r.silent) move(prior, "silent");
       else if (!r.missing) move(prior, "stopped", { why: r.said ?? null });
       if (r.retired && prior !== movedFrom) {
@@ -304,8 +350,10 @@ export async function start(ctx) {
     let gone = 0;
     const one = async prior => {
       const accounts = accountsAt(prior);
-      const kept = !!(await ctx.optional("auth: park", id.park(prior, accounts), () => null))?.parked;
-      if (!move(prior, "sweep", { archived: archive.has(prior), inUse: busy.has(prior), kept, did })) return;
+      // (Not read: nothing is kept for it — "cannot say" kept in its place would hide whom it holds.)
+      const unread = !!at(prior).detail?.unread || !!(parkedAsked.has(prior) && (await parkedAsked.get(prior))?.silent);
+      const kept = !unread && !!(await ctx.optional("auth: park", id.park(prior, accounts), () => null))?.parked;
+      if (!move(prior, "sweep", { unread, archived: archive.has(prior), inUse: busy.has(prior), kept, did })) return;
       if ((await id.unregisterPrior(prior)).gone) (move(prior, "unregistered", { accounts }), (gone += 1));
     };
     await Promise.all(Array.from({ length: 8 }, async () => {
@@ -320,7 +368,8 @@ export async function start(ctx) {
   // In order: this build's, then the earlier builds' newest first (each account under the newest build listing it).
   // `seen(list)`: what is known so far, as it is — this build's, then with the newest earlier builds' — for a page to
   // show while the rest are read (a node with ~160 of them: up to a minute after an update).
-  async function accounts(seen = null) {
+  // `wanted`: an account a login names — no more is waited for than the newest build naming it.
+  async function accounts(seen = null, wanted = null) {
     const own = await ownAccounts();
     const listed = () => {
       const out = new Map(own.map(did => [did, null]));
@@ -334,12 +383,23 @@ export async function start(ctx) {
     }
     // (Each build read into the machine: its own list, or the one kept here when it was unregistered — B2.)
     await readAll("the accounts on this node: every build");
+    const tell = () => seen?.(listed());
+    tell();
+    // (Found: listed, and no newer build is silent — it may name it too, B8.)
+    const found = () => {
+      const a = wanted && listed().find(a => a.did === wanted);
+      return !!a && !silentNow().some(p => !a.prior || ctx.identityPrior.indexOf(p) < ctx.identityPrior.indexOf(a.prior));
+    };
+    if (!found()) await readAgain(found, tell);
+    if (!found()) await readKeptUnread(tell);
     return listed();
   }
   const ownAccounts = async () => (await ctx.optional("auth: accounts", id.accounts(), () => null))?.accounts ?? [];
   // WHETHER AN ACCOUNT MAY BE HERE THAT NO LIST NAMES: a build a PIN may go to that cannot say whom it holds (B1, B6).
   // After `accounts()`. Without one, "an account from an earlier version" is nothing a person can have.
   const unnamed = () => ctx.identityPrior.some(p => PIN_FROM.includes(at(p).s) && accountsAt(p) == null);
+  // …and one that did not answer: an account it holds is not on the list, and may be when it is read again (B12).
+  const unread = () => silentNow().length > 0;
   // THE ACCOUNT A LOGIN NAMES WHEN THE PERSON PICKED NONE (FOUNDATION B1, B7): the one the NEWEST build listing accounts
   // lists — this build first, then the earlier builds newest first (`accounts`' order): the account used last on this
   // node. That build lists several, or no build lists any: none (the person picks). No store: derived from the lists.
@@ -394,7 +454,7 @@ export async function start(ctx) {
     if (did) {
       // (This build's own list first: an account on it needs no earlier build read.)
       if ((await ownAccounts()).includes(did)) return id.unlock(pin, did);
-      const held = (await accounts()).find(a => a.did === did);
+      const held = (await accounts(null, did)).find(a => a.did === did);
       if (held) {
         const h = await askOnce(held.prior);
         return h?.handed ? take(held.prior, h) : (h ?? { missing: true });
@@ -471,7 +531,7 @@ export async function start(ctx) {
   // still only there keeps its old PIN THERE — never asked again by this page, which finds the account in this build.
   async function memberBefore(did, data) {
     const own = (await ownAccounts()).includes(did);
-    const prior = own ? null : (await accounts()).find(a => a.did === did)?.prior;
+    const prior = own ? null : (await accounts(null, did)).find(a => a.did === did)?.prior;
     if (!own && !(prior && (await reach(prior, did)))) return null;
     return (await ctx.optional("auth: the member before", id.memberByWords(did, data, prior), () => null))?.handed ?? null;
   }
@@ -532,7 +592,7 @@ export async function start(ctx) {
 
   return {
     loggedInHere: () => !!current && startedOut === true,
-    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, unnamed, namedOf, join, logout, restart, current: () => current, identity: id,
+    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, unnamed, unread, namedOf, join, logout, restart, current: () => current, identity: id,
     // `fn({ entropy, did, node, fresh })`, called after a words login or a registration, before the words are wiped.
     onJoined: f => joined.push(f),
   };

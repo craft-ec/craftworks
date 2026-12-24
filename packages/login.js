@@ -290,14 +290,20 @@ export async function start(ctx) {
       };
       q("form.find .old").addEventListener("click", () => choose(null));
       ctx.background("login: accounts", (async () => {
+        // (An earlier version slow to answer is asked again, up to a few minutes: said, the ones found shown meanwhile.)
+        const looking = pick.querySelector(".looking");
+        const slow = setTimeout(() => (looking.textContent = "Still looking. An earlier version of Craftworks on this node is slow to answer."), 15000);
         const all = await ctx.optional("login: auth.accounts", auth.accounts(add), () => []);
+        clearTimeout(slow);
         add(all);
-        pick.querySelector(".looking").hidden = true;
+        looking.hidden = !auth.unread();
+        looking.textContent = "An earlier version of Craftworks on this node did not answer, so an account may be missing here. Reload the page to look again.";
         q("form.find .old").hidden = !auth.unnamed();
         ctx.log("login", { what: `${all.length} account(s) listed` });
         // NONE SAVED HERE: the next step is the only one (unless they went on already).
         pick.dataset.read = "1";
-        if (!saved.size && !pick.hidden) show("find");
+        // (Not while an earlier version has not answered: the note says one may be here.)
+        if (!saved.size && !pick.hidden && !auth.unread()) show("find");
       })());
       on(device, async () => auth.unlock(device.pin.value, chosen, { another: !chosen && saved.size > 0 }));
 

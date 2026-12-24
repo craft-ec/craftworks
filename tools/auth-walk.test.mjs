@@ -142,9 +142,9 @@ function routed(builds, { current = [], kept = [], ownPin = false } = {}) {
     buildKey: () => NEW,
     who: async () => ({}),
     accounts: async () => ({ accounts: current }),
-    accountsFrom: async p => (by.get(p).gone && !by.get(p).back ? { missing: true } : "lists" in by.get(p) ? { accounts: by.get(p).lists } : {}),
+    accountsFrom: async p => (by.get(p).gone && !by.get(p).back ? { missing: true } : by.get(p).late > 0 ? ((by.get(p).late -= 1), { silent: true }) : "lists" in by.get(p) ? { accounts: by.get(p).lists } : {}),
     parkedAccounts: async () => ({ parked: kept.map(([i, accounts]) => ({ prior: prior[i], accounts })) }),
-    parkedFrom: async p => ({ parked: (by.get(p).kept ?? []).map(([i, accounts]) => ({ prior: prior[i], accounts })) }),
+    parkedFrom: async p => (by.get(p).keptLate > 0 ? ((by.get(p).keptLate -= 1), { silent: true }) : { parked: (by.get(p).kept ?? []).map(([i, accounts]) => ({ prior: prior[i], accounts })) }),
     lockFrom: async p => (ev.push(["lock", p]), { loggedOut: true }),
     using: async () => ({}),
     inUse: async () => ({ inUse: [] }),
@@ -422,6 +422,66 @@ test("a build unregistered by the build BEFORE this one: its accounts listed fro
   assert.deepEqual(n.parks[0], [n.prior[1], [DID]]);
   assert.ok((await auth.unlock("1234", DID)).unlocked, JSON.stringify(n.ev));
   assert.ok(firstOf(n.ev, "register", n.prior[1]) >= 0);
+});
+
+// AN EARLIER BUILD SLOW TO ANSWER (B12; 12-24, freenet 0.2.160: v467's queue held 44 s, the page gave up after 30).
+// (The policy's 10 s waits, a hundredth of it here.)
+const quickly = async f => {
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (g, ms, ...a) => real(g, ms / 100, ...a);
+  try {
+    return await f();
+  } finally {
+    globalThis.setTimeout = real;
+  }
+};
+test("a build silent when the list is read is read again: its accounts listed, told as they come, nothing left unread", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "X", late: 3 }]);
+  const auth = await authMod.start(n.ctx);
+  const told = [];
+  const list = await quickly(() => auth.accounts(l => told.push(l.length)));
+  assert.deepEqual(list.map(a => a.did), [DID, OTHER]);
+  assert.equal(told[0], 0);
+  assert.equal(told.at(-1), 2);
+  assert.equal(auth.unread(), false);
+});
+test("one that never answers: the login says so, and it is never unregistered", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "X", late: 99 }]);
+  const auth = await authMod.start(n.ctx);
+  assert.deepEqual(await quickly(() => auth.accounts()), []);
+  assert.equal(auth.unread(), true);
+  assert.ok((await quickly(() => auth.unlock("1234", DID))).unlocked, "its PIN is answered");
+  assert.equal(firstOf(n.ev, "unregister", n.prior[0]), -1, JSON.stringify(n.ev));
+  assert.deepEqual(n.parks, [], "nothing kept of what was never read");
+});
+test("silent until the account logs in: its list is read before it is unregistered, the OTHER account there kept with it", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "X", late: 8 }]);
+  const auth = await authMod.start(n.ctx);
+  assert.ok((await quickly(() => auth.unlock("1234", DID))).unlocked);
+  assert.ok(firstOf(n.ev, "unregister", n.prior[0]) > firstOf(n.ev, "retire", n.prior[0]), JSON.stringify(n.ev));
+  assert.deepEqual(n.parks, [[n.prior[0], [DID, OTHER]]]);
+});
+test("a chosen account a build already lists waits for no OLDER silent build", async () => {
+  const n = routed([{ lists: [DID], holds: "X" }, { lists: [OTHER], holds: "O", late: 1 }]);
+  const auth = await authMod.start(n.ctx);
+  assert.ok((await auth.unlock("1234", DID)).unlocked);
+  assert.equal(auth.unread(), true, "the older one was not asked again");
+});
+test("a build kept as 'cannot say' that can (its list was never read): registered again, its accounts listed and kept; none older than one that truly cannot", async () => {
+  const n = routed([{ gone: true, lists: [DID, OTHER], holds: "X" }, { gone: true, cannot: true }, { gone: true, cannot: true }], { current: [DID], kept: [[0, null], [1, null], [2, null]] });
+  const list = await (await authMod.start(n.ctx)).accounts();
+  assert.deepEqual(list.map(a => [a.did, a.prior]), [[DID, null], [OTHER, n.prior[0]]]);
+  assert.deepEqual(n.parks, [[n.prior[0], [DID, OTHER]]]);
+  assert.deepEqual(n.ev.filter(e => e[0] === "register").map(e => e[1]), [n.prior[0], n.prior[1]]);
+});
+test("the build before slow to say what it kept: asked again, never taken for 'nothing'", async () => {
+  const builds = keptLate => [{ lists: [OTHER], holds: "O", kept: [[1, [DID]]], keptLate }, { gone: true, lists: [DID], holds: "X" }];
+  const n = routed(builds(2));
+  assert.deepEqual((await quickly(async () => (await authMod.start(n.ctx)).accounts())).map(a => a.did), [OTHER, DID]);
+  // …and never answering, it is not unregistered by the login of its own account: what it kept would be gone with it.
+  const m = routed([{ ...builds(99)[0], holds: "X", lists: [DID] }, { gone: true, lists: [OTHER], holds: "O" }]);
+  assert.ok((await quickly(async () => (await authMod.start(m.ctx)).unlock("1234", DID))).unlocked);
+  assert.equal(firstOf(m.ev, "unregister", m.prior[0]), -1, JSON.stringify(m.ev));
 });
 
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

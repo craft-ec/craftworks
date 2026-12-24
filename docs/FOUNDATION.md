@@ -508,6 +508,13 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   build's. **The kept lists go with an update**: each build keeps its own (`Park`), so a login reads those of the earlier
   builds too, the newest first, and keeps them here (before, an account only in an unregistered build was on no list
   after the NEXT update: only its words opened it). Nothing in an earlier build is ever erased.
+- **B12** SILENT is not "nothing" (12-24, k91 on freenet 0.2.160: v467's queue was held 44 s, the page gave up after 30; its
+  accounts were on no list, and the first login there kept it as one that "cannot say"). The login's LIST asks a silent
+  build again as the PIN walks do (10 s apart, 7 times), its accounts shown as they come, and says when one never
+  answered; a login that names its account waits no longer than for the newest build naming it. A build is unregistered
+  only once its list was READ, and what it kept for others where that was asked (`unread`): "cannot say" is kept only
+  for one that answered so. One already kept so is registered again and read by the list, the newest first, no further
+  than the first that truly cannot say: every build newer than that one can.
 
 **Events** (the walk's answers and its acts; `—` impossible, `·` nothing). `take` (the member moved here from it) is a
 step of `LISTS`, `CANNOT_SAY` and `SILENT`, refused where a newer build names the account (B8):
@@ -515,7 +522,7 @@ step of `LISTS`, `CANNOT_SAY` and `SILENT`, refused where a newer build names th
 | State | answered: lists | answered: cannot say | no answer | missing | PIN asked (B1) | revived | retired | swept |
 |---|---|---|---|---|---|---|---|---|
 | `UNKNOWN` | → `LISTS` | → `CANNOT_SAY` | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | — (asked first) | — | — | — |
-| `LISTS` | · | — | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | only naming the account | — | → `RETIRED` | archived, not in use, not naming the account logged in (B9): list kept → `UNREGISTERED`; an account `left` it (B10): · without that account |
+| `LISTS` | · | — | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | only naming the account | — | → `RETIRED` | archived, its list read (B12), not in use, not naming the account logged in (B9): list kept → `UNREGISTERED`; an account `left` it (B10): · without that account |
 | `CANNOT_SAY` | — | · | → `SILENT` | kept → `UNREGISTERED`; none → `ABSENT` | yes | — | → `RETIRED` | archived, not in use: "cannot say" kept → `UNREGISTERED` |
 | `SILENT` | → `LISTS` | → `CANNOT_SAY` | · | kept → `UNREGISTERED`; none → `ABSENT` | yes | — | → `RETIRED` | kept (B4) |
 | `RETIRED` | · | · | · | · | — | — | · | archived, not in use: its list (or "cannot say") kept → `UNREGISTERED` |
