@@ -2,7 +2,7 @@
 # THE RELEASE PROBES on the private nodes fx/fy/fz (17691/17692/17693): every state that writes, on the candidate
 # (decided 10-29: tested on the nodes, not an offline harness). Run with the candidate published to fx and fy.
 #   MLS_OLD=<built v446 tree> PARKED_OLD=<built tree of the build before> NODE_LOGS="fx=<dir> fy=<dir> fz=<dir>" tools/release-probes/run.sh [probe …]
-# k91-parked and k93-newest-member need an earlier IDENTITY BUILD than this tree's (k91's OLD, k93's MID): IDENTITY_OLD,
+# k91-parked (and k103-late-old-build, its flow with OLD answering late) and k93-newest-member need an earlier IDENTITY BUILD than this tree's (k91's OLD, k93's MID): IDENTITY_OLD,
 # else PARKED_OLD when its identity build differs from this tree's, else the newest built sibling below it (releaseN-1,
 # N-2, …) whose does — and for k93 differs from MLS_OLD's too (its OLDEST, a build that cannot say whom it holds). None
 # distinct: both FAIL, said. (11-25, v459: PARKED_OLD was v458, the same identity build as the candidate — k91 found
@@ -17,7 +17,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; tree="$(cd "$here/../.." && pwd)"
 . "$here/platform.sh"
 OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-probes}; mkdir -p "$OUT"
-ALL="k99-discover-listing k86-reg k98-login k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k68-erase k92-react k90-kick-closed k91-parked k93-newest-member k94-keys-late k95-long-tree k97-history-after-removal k-circles k100-public-joiner k101-captions k102-made-private k86-mls"
+ALL="k99-discover-listing k86-reg k98-login k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k68-erase k92-react k90-kick-closed k91-parked k103-late-old-build k93-newest-member k94-keys-late k95-long-tree k97-history-after-removal k-circles k100-public-joiner k101-captions k102-made-private k86-mls"
 PROBES=${*:-$ALL}
 pass=0; fail=0
 # A RUN's FRESH ID — its PINs (`<fresh>1`…) stay registered on the nodes for good: unique across runs, never 15 random
@@ -48,7 +48,7 @@ for p in $PROBES; do
   [ -f "$here/$p.mjs" ] || { echo "$p: NO SUCH PROBE"; fail=$((fail + 1)); continue; }
   for port in 17691 17692 17693 17694; do perl -e 'alarm 120; exec @ARGV' node "$here/logout.mjs" "$port" > /dev/null 2>&1; done
   t0=$(date +%s); since=$(date -u +%FT%T)
-  if [ "$p" = k91-parked ]; then
+  if [ "$p" = k91-parked ] || [ "$p" = k103-late-old-build ]; then
     # (OLD: a built tree whose identity build lists its accounts — the release before; k91 ends on this tree.)
     [ -n "${PARKED_OLD:-}${IDENTITY_OLD:-}" ] || { echo "$p: FAIL (PARKED_OLD — a built tree of the build before — not given)"; fail=$((fail + 1)); continue; }
     old=$(identity_old) || { echo "$p: FAIL (no earlier identity build — see above)"; fail=$((fail + 1)); continue; }
