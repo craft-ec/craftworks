@@ -36,14 +36,14 @@ const time = (s, { hours = false, point = "." } = {}) => {
   return `${hours || hh ? `${p(hh)}:` : ""}${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)}${point}${p(ms % 1000, 3)}`;
 };
 function parse(source, { duration = 0 } = {}) {
-  const text = String(source ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
-  if (!text.trim()) return { head: "", cues: [] };
+  const given = String(source ?? "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+  if (!given.trim()) return { head: "", cues: [] };
   // TIMED BLOCKS (WebVTT, SRT): a line with an arrow, its words up to the next empty line. What stands before the first
   // one in a WebVTT file (its header, its styles) is kept as it is.
-  if (/-->/.test(text)) {
+  if (/-->/.test(given)) {
     const cues = [];
     const head = [];
-    for (const block of text.split(/\n[ \t]*\n+/)) {
+    for (const block of given.split(/\n[ \t]*\n+/)) {
       const lines = block.split("\n");
       const at = lines.findIndex(l => l.includes("-->"));
       if (at < 0 || /^NOTE\b/.test(lines[0])) {
@@ -58,9 +58,9 @@ function parse(source, { duration = 0 } = {}) {
     return { head: head.join("\n\n"), cues: cues.sort((a, b) => a.start - b.start) };
   }
   // LRC: [mm:ss.xx] before each line (several: the line sung again); each lasts until the next.
-  if (/^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/m.test(text)) {
+  if (/^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/m.test(given)) {
     const cues = [];
-    for (const l of text.split("\n")) {
+    for (const l of given.split("\n")) {
       const times = [...l.matchAll(/\[(\d{1,3}:\d{2}(?:[.:]\d{1,3})?)\]/g)].map(m => seconds(m[1].replace(/^(\d+:\d+):/, "$1.")));
       const words = l.replace(/\[[^\]]*\]/g, "").trim();
       for (const start of times) cues.push({ start, end: null, text: words, settings: "" });
@@ -70,7 +70,7 @@ function parse(source, { duration = 0 } = {}) {
     return { head: "", cues: cues.filter(c => c.text) };
   }
   // PLAIN LINES, no times: one after another over the whole length, to be timed.
-  const words = text.split("\n").map(l => l.trim()).filter(l => l && !/^WEBVTT/.test(l));
+  const words = given.split("\n").map(l => l.trim()).filter(l => l && !/^WEBVTT/.test(l));
   const each = duration ? duration / Math.max(1, words.length) : 3;
   return { head: "", cues: words.map((w, i) => ({ start: i * each, end: (i + 1) * each, text: w, settings: "" })), untimed: true };
 }
