@@ -29,9 +29,10 @@ export async function start(ctx) {
   // PDF.js, loaded once from its bytes. Its WORKER runs on the page (PDF.js's own way: `globalThis.pdfjsWorker`): the
   // app's page is of no origin (sandboxed), where a module worker from bytes does not start.
   let pdfLoading = null;
+  // (From a data: URL, as the frame's own packages are: its policy runs no script from a blob: one.)
   const asModule = async name => {
-    const url = URL.createObjectURL(new Blob([await ctx.require(name)], { type: "text/javascript" }));
-    return import(url).finally(() => URL.revokeObjectURL(url));
+    const blob = new Blob([await ctx.require(name)], { type: "text/javascript" });
+    return import(await new Promise((done, no) => Object.assign(new FileReader(), { onload: e => done(e.target.result), onerror: e => no(e.target.error) }).readAsDataURL(blob)));
   };
   const pdfjs = () =>
     (pdfLoading ??= (async () => {
@@ -108,10 +109,10 @@ export async function start(ctx) {
     if (!opfPath) throw new Error("not an EPUB: no package file named");
     const opf = await xml(opfPath);
     const items = new Map([...opf.getElementsByTagName("item")].map(i => [i.getAttribute("id"), { href: resolve(opfPath, i.getAttribute("href") ?? ""), type: i.getAttribute("media-type") ?? "", props: i.getAttribute("properties") ?? "" }]));
-    const spine = [...opf.getElementsByTagName("itemref")].map(r => items.get.strict(r.getAttribute("idref"))).filter(i => i && /html/.test(i.type));
+    const spine = [...opf.getElementsByTagName("itemref")].map(r => items.get(r.getAttribute("idref"))).filter(i => i && /html/.test(i.type));
     const dc = tag => opf.getElementsByTagNameNS("*", tag)[0]?.textContent?.trim() ?? "";
     const coverId = [...opf.getElementsByTagName("meta")].find(m => m.getAttribute("name") === "cover")?.getAttribute("content");
-    const coverItem = [...items.values()].find(i => /\bcover-image\b/.test(i.props)) ?? items.get.strict(coverId) ?? null;
+    const coverItem = [...items.values()].find(i => /\bcover-image\b/.test(i.props)) ?? items.get(coverId) ?? null;
     // A chapter is shown in a frame of no origin of its own (the reader's), where no object URL loads: its pictures
     // go in as data: URLs and its stylesheets as text, each read once.
     const datas = new Map(); // an entry's path → its data: URL
