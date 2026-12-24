@@ -380,6 +380,16 @@ test("only an earlier build has it: its member asked there; one from before the 
   assert.deepEqual(by, [[DID, n.prior[0]]]);
   assert.deepEqual(cancelled, []);
 });
+test("this build's own list not answered as a PIN is set anew: this build is asked for the member, and the old PIN there is still replaced", async () => {
+  const { n, by, cancelled } = await resetting([{ lists: [DID], holds: "X" }], { current: [DID], handed: true });
+  const id = await n.ctx.require("identity");
+  id.accounts = async () => {
+    throw new Error("held");
+  };
+  assert.ok((await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777")).unlocked);
+  assert.deepEqual(by, [[DID, null]]);
+  assert.deepEqual(cancelled.map(c => c[0]), [n.prior[0]]);
+});
 test("a registration, and an account not on this node: no earlier build asked for a member", async () => {
   const { n, by } = await resetting([{ lists: [OTHER], holds: "O" }], { current: [], handed: true });
   const auth = await authMod.start(n.ctx);

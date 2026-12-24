@@ -558,10 +558,13 @@ export async function start(ctx) {
   // earlier build naming the account does. A build from before that question (v467) hands a member on its PIN alone: one
   // still only there keeps its old PIN THERE — never asked again by this page, which finds the account in this build.
   async function memberBefore(did, data) {
-    const own = (await ownAccounts()).includes(did);
-    const prior = own ? null : (await accounts(null, did)).find(a => a.did === did)?.prior;
-    if (!own && !(prior && (await reach(prior, did)))) return null;
-    return (await ctx.optional("auth: the member before", id.memberByWords(did, data, prior), () => null))?.handed ?? null;
+    const from = async prior => (await ctx.optional("auth: the member before", id.memberByWords(did, data, prior), () => null))?.handed ?? null;
+    // (This build's own list not answered: it may hold it, and is asked — taken for "not here", the old PIN stayed there.)
+    const own = await ownRead();
+    const here = !own || own.includes(did) ? await from(null) : null;
+    if (here || own?.includes(did)) return here;
+    const prior = (await accounts(null, did)).find(a => a.did === did)?.prior;
+    return prior && (await reach(prior, did)) ? from(prior) : null;
   }
   // Where: every earlier build naming the account, one unregistered registered again for it (v467 under a newer build that
   // names the account too: its data still opens on the old PIN). The member retired there as after a PIN login: its upkeep is this build's.
