@@ -88,7 +88,7 @@ export async function start(ctx) {
           if (x.count) a.append(h("span", { className: "cw-badge", textContent: String(x.count) }));
           return a;
         };
-        const lines = xs => h("ul", {}, ...xs.map(x => h("li", {}, line(x), x.menu && (x.on || x.menu.some(m => m.on)) ? lines(x.menu) : null)));
+        const lines = xs => h("ul", {}, ...xs.map(x => h("li", {}, line(x.menu?.some(m => m.on) ? { ...x, on: false } : x, x.menu?.some(m => m.on) ? "open" : ""), x.menu && (x.on || x.menu.some(m => m.on)) ? lines(x.menu) : null)));
         const sections = [];
         if (main.length) sections.push(h("section", { ariaLabel: "Main" }, lines(main)));
         if (you.length) sections.push(h("section", { ariaLabel: "You" }, h("h4", { textContent: "You" }), lines(you)));

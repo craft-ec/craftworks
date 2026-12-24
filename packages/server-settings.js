@@ -210,6 +210,8 @@ export async function start(ctx) {
             if (!name.value.trim()) return say("Give the role a name.");
             try {
               await r.act({ act: "role", role: ro?.id ?? newRoleId(), name: name.value.trim(), perms: boxes.filter(([, b]) => b.checked).map(([p]) => p) });
+              // (Made: the empty form is empty again, its draft dropped — `drafts`.)
+              if (!ro) (name.value = ""), name.dispatchEvent(new Event("input", { bubbles: true }));
               await r.refresh();
               draw();
             } catch (err) {
