@@ -13,7 +13,7 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-members { display: grid; gap: 2px; }
-    .cw-members .m { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 5px 8px; border-radius: var(--cw-radius-sm); }
+    .cw-members .m { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 9px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
     .cw-members .m:hover { background: var(--cw-hover); }
     .cw-members .n { font-weight: 600; cursor: pointer; }
     .cw-members .chip.key.ok { color: var(--cw-muted); }
@@ -110,7 +110,7 @@ export async function start(ctx) {
           return h(
             "div",
             { className: "m", title: m.did },
-            directory.faceEl(m.did, 28),
+            directory.faceEl(m.did, 34),
             directory.nameEl(m.did, "span", { className: "n", onclick: e => person.open(e.currentTarget, m.did, { space: sp }) }),
             m.did === me.id ? h("span", { className: "chip", textContent: "you" }) : null,
             ...chips,

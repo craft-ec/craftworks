@@ -24,12 +24,13 @@ export async function start(ctx) {
     .cw-mv .cover { position: relative; padding: 0; cursor: pointer; aspect-ratio: 16 / 9; width: min(560px, 100%); overflow: hidden; color: #fff; background: #111;
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); }
     .cw-mv .cover.audio { aspect-ratio: 1; width: min(320px, 100%); background: var(--cw-accent-soft); color: var(--cw-accent); border: 0; border-radius: var(--cw-radius); }
+    .cw-mv .cover.audio .ic { place-items: start; padding: var(--cw-space-4); opacity: 1; }
     .cw-mv .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .cw-mv .cover .ic { font-size: 2rem; position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.6; }
     .cw-mv .cover .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 40px; border-radius: 12px;
-      background: rgba(0, 0, 0, 0.7); display: grid; place-items: center; font-size: 18px; }
+      background: rgba(0, 0, 0, 0.7); color: #fff; display: grid; place-items: center; font-size: 18px; }
     .cw-mv .cover:hover .play { background: #e00; }
-    .cw-mv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: 12px; text-align: left;
+    .cw-mv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: 12px; text-align: left; color: #fff;
       background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cw-mv .line { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-mv .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }

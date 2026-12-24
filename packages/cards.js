@@ -94,14 +94,17 @@ export async function start(ctx) {
     .cw-post { display: block; color: inherit; text-decoration: none; min-width: 0; }
     .cw-post.link { border-bottom: 1px solid var(--cw-line); }
     .cw-post.link:hover { background: var(--cw-hover); cursor: pointer; }
-    .cw-post .in { padding: var(--cw-space-2) var(--cw-space-1); display: grid; gap: 4px; min-width: 0; }
-    .cw-post h1 { margin: 0; font-size: 1.45rem; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
+    .cw-post .in { padding: var(--cw-space-4) var(--cw-space-2) var(--cw-space-3); display: grid; gap: 6px; min-width: 0; }
+    .cw-post.full .in { padding-top: var(--cw-space-2); gap: var(--cw-space-3); }
+    .cw-post h1 { margin: 0; font-size: 1.7rem; letter-spacing: -.01em; line-height: 1.3; font-weight: 700; overflow-wrap: anywhere; }
     .cw-post .acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; }
-    .cw-post .meta { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; color: var(--cw-muted); font-size: var(--cw-text-xs); }
+    .cw-post .meta { display: flex; flex-wrap: wrap; gap: 2px 7px; align-items: center; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-post .meta .by { color: var(--cw-fg); font-weight: 600; }
+    .cw-post .meta .cw-i { font-size: 1em; }
     .cw-post .meta .b { color: var(--cw-fg); font-weight: 700; }
     .cw-post .meta .by:hover { text-decoration: underline; cursor: pointer; }
-    .cw-post h3 { margin: 0; font-size: 1.1rem; font-weight: 600; overflow-wrap: anywhere; }
-    .cw-post .text { overflow-wrap: anywhere; line-height: 1.5; margin: 0; font-size: var(--cw-text-sm); }
+    .cw-post h3 { margin: 0; font-size: 1.2rem; line-height: 1.3; font-weight: 600; overflow-wrap: anywhere; }
+    .cw-post .text { overflow-wrap: anywhere; line-height: 1.55; margin: 0; }
     .cw-post.link .text { color: var(--cw-muted); }
     /* NOTHING HIDES UNTIL HOVER (a touch screen has none): what is there is shown. */
     .cw-stack { position: relative; margin: 6px 0; --stack-h: 340px; }
@@ -274,29 +277,30 @@ export async function start(ctx) {
   // short and its files' thumbnails (a list never plays anything) — on its own page (`body`) its content whole.
   function text(it, { href, actions, by, open, lead, body }) {
     const list = !body;
-    const where = it.board ? h("span", { className: "b", textContent: `b/${it.board.name ?? it.board.id?.slice(0, 8)}` }) : h("span", { textContent: "profile" });
+    const where = it.board ? h("span", { className: "b", textContent: `b/${it.board.name ?? it.board.id?.slice(0, 8)}` }) : null;
     if (it.board) when("space", s => void (where.textContent = `b/${s.shown(it.board)}`));
-    // AS GRID'S: the title first, where and who and when under it, the text (cut short in a list; whole on its page),
-    // then ONE row of what can be done — its votes (`lead`) first — the same in a list and on its page.
+    // WHO posted it, where and when; the title; the text (cut short in a list; whole on its page); then ONE row of what
+    // can be done — its votes (`lead`) first — the same in a list and on its page.
     const c = h(
       list && href ? "a" : "article",
       { className: `cw-post${list ? " link" : " full"}`, ...(list && href ? { href } : {}) },
       h(
         "div",
         { className: "in" },
-        it.title ? h(list ? "h3" : "h1", { textContent: it.title }) : null,
         h(
           "div",
           { className: "meta" },
-          where,
-          it.pub ? h("span", { textContent: "· 🌐 public" }) : null,
-          it.private ? h("span", { textContent: "· 🔒 only you" }) : null,
-          by ? h("span", { textContent: "· Posted by" }) : null,
+          by ? directory.faceEl(it.by, 24) : null,
           by ? author(it.by, "board") : null,
+          where ? h("span", { textContent: "in" }) : null,
+          where,
+          it.pub ? h("span", { title: "Public" }, icon("globe")) : null,
+          it.private ? h("span", {}, icon("lock"), " only you") : null,
           h("time", { textContent: ago(it.at), title: new Date(it.at).toLocaleString() }),
           it.edited ? h("span", { textContent: "(edited)" }) : null,
           counted(it) ? h("span", { textContent: counted(it).slice(1) }) : null,
         ),
+        it.title ? h(list ? "h3" : "h1", { textContent: it.title }) : null,
         // In a list (Grid's): its photos and videos first, as ONE carousel; then its text cut short; then any other file.
         body ??
           h(

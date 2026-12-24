@@ -189,7 +189,7 @@ export async function start(ctx) {
         // The row's count is the thread's: the very comments drawn.
         it.comments = n;
         const b = bar.querySelector("button.count");
-        if (b) b.lastChild.textContent = label(n);
+        if (b) (b.querySelector("span").textContent = String(n)), (b.querySelector(".w").textContent = ` Comment${n === 1 ? "" : "s"}`);
       });
       threadAt = h("div", { className: "thread" }, head, thread.el);
       page.append(threadAt);

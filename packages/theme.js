@@ -78,6 +78,7 @@ const LINES = {
   numbers: "M10 6h10M10 12h10M10 18h10M4 4.5l1.5-1v5M3.8 14.5a1.3 1.3 0 0 1 2.4.8c0 1-2.4 2.2-2.4 3.2h2.6",
   code: "M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5",
   clear: "M6 5h12M12 5l-2 9M4 4l16 16M8 19h6",
+  palette: "M12 3.5a8.5 8.5 0 1 0 0 17c1.8 0 2-1.2 1.4-2.2-.8-1.5.2-2.8 1.8-2.8h2.3a3 3 0 0 0 3-3c0-5-3.8-9-8.5-9zM7.5 12h.01M10 7.8h.01M14.5 8h.01",
   play: "M7.5 4.5l12 7.5-12 7.5z",
   folder: "M3.5 6h6l2 2.5h9V19h-17z",
   file: "M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5",
@@ -204,6 +205,9 @@ export async function start(ctx) {
       font-size: var(--cw-text-sm); font-weight: 600; cursor: pointer; }
     .cw-btn:hover { background: var(--cw-hover); }
     .cw-btn.primary, button.go { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
+    /* A drawn icon alone, beside others; and a big one, for the one thing a page asks. */
+    .cw-btn.icon { border: 0; padding: 8px; line-height: 0; color: var(--cw-muted); }
+    .cw-btn.big { padding: 12px var(--cw-space-4); font-weight: 600; }
     .cw-btn.danger { color: var(--cw-danger); }
     .cw-btn.chip { border-radius: var(--cw-radius-pill); padding: 2px 10px; font-size: var(--cw-text-xs); }
     .cw-btn:disabled { opacity: .5; cursor: default; }
@@ -305,6 +309,8 @@ export async function start(ctx) {
     .cw-head > div { flex: 1 1 12rem; min-width: 0; }
     .cw-head h1 { margin: 0; }
     .cw-head p { margin: 2px 0 0; color: var(--cw-muted); }
+    .cw-back { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 6px 10px 6px 4px; margin-left: -4px; border-radius: var(--cw-radius-sm); color: var(--cw-muted); text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; }
+    .cw-back:hover { background: var(--cw-hover); color: var(--cw-fg); }
     /* NO PICTURE of it (a track, a file, a book without a cover): its app's icon, on a soft ground. */
     .cw-blank { display: grid; place-items: center; width: 100%; height: 100%; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 2.4rem; }
     /* A LIST's ROW: what it is (an icon, a picture, a face), its name over a quiet line, what is done at its end. */
@@ -376,6 +382,8 @@ export async function start(ctx) {
   // `href`: the whole row opens it.
   const row = ({ pic = null, name, sub = null, end = [], href = null }) =>
     h(href ? "a" : "div", { className: "cw-row", ...(href ? { href } : {}) }, pic ? h("span", { className: "pic" }, pic) : null, h("span", { className: "n" }, h("b", {}, name), sub ? h("span", {}, ...[sub].flat()) : null), end.length ? h("span", { className: "end" }, ...end) : null);
+  // THE WAY BACK from a page inside an app: where to, by its name.
+  const back = (href, name) => h("a", { className: "cw-back", href }, icon("back"), name);
   // A PAGE's HEAD: its title, a line under it (`sub`), and its actions (`acts`: elements).
   const head = (title, { sub = null, acts = [] } = {}) => h("header", { className: "cw-head" }, h("div", {}, h("h1", { textContent: title }), sub ? h("p", { textContent: sub }) : null), ...acts);
   // LOADING: what stands in place of something still on its way — a label and three shimmering lines. The one
@@ -499,5 +507,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, appIcon, face, blank, row, head, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, icon, appIcon, face, blank, row, back, head, when, at, time, named, state, size, cell, loading, action, ask };
 }

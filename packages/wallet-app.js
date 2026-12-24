@@ -40,7 +40,8 @@ export async function mount(ctx, el) {
   const { core } = node;
   const { beacon, code, idlogCode, run, putAll, now, bytes, hexOf } = tokens;
   const table = await storage.table("tokens");
-  const h = (await ctx.require("theme")).h;
+  const theme = await ctx.require("theme");
+  const { h } = theme;
 
   // AMOUNTS: the smallest unit (a decimal string) shown with the token's decimals, and back.
   const shown = (v, dec) => {
@@ -119,7 +120,7 @@ export async function mount(ctx, el) {
 
   // A TOKEN's PAGE: its balance, send, move to private, and its HISTORY with each payment's status.
   function detail(id, me) {
-    const out = h("div", { className: "wl" }, h("a", { href: "#/wallet", className: "note", textContent: "← Tokens" }));
+    const out = h("div", { className: "wl" }, theme.back("#/wallet", "Tokens"));
     const head = h("div", { className: "tok" }, h("span", { className: "note", textContent: "reading…" }));
     const said = h("span", { className: "said" });
     const hist = h("div", { className: "tok" }, h("h3", { textContent: "History" }));

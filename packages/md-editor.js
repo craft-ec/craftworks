@@ -20,7 +20,11 @@ export async function start(ctx) {
 
     .cw-mde { display: grid; gap: 4px; position: relative; }
     .cw-mde:not(.compact) { gap: 0; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
-    .cw-mde:not(.compact):focus-within { border-color: var(--cw-accent); }
+    /* BARE: in a box of its host's own (a note, a page being written): no box, no least height. */
+    div.cw-mde.bare, div.cw-mde.bare:focus-within { border-color: transparent; background: none; }
+    div.cw-mde.bare textarea, div.cw-mde.bare div.rich { min-height: 1.5em; padding: 6px 2px; }
+    .cw-mde.bare .bar { padding: 2px 0; }
+    .cw-mde:not(.compact, .bare):focus-within { border-color: var(--cw-accent); }
     .cw-mde .bar { display: flex; flex-wrap: wrap; height: auto; background: none; gap: 1px; align-items: center; }
     .cw-mde:not(.compact) .bar { padding: 4px 6px; border-bottom: 1px solid var(--cw-line); }
     .cw-mde .bar[hidden] { display: none; }
@@ -261,7 +265,7 @@ export async function start(ctx) {
     document.addEventListener("pointerdown", e => insertGroup.isConnected && !insertMenu.hidden && !insertGroup.contains(e.target) && (insertMenu.hidden = true));
     return insertGroup;
   }
-  function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null } = {}) {
+  function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null, bare = false } = {}) {
     let mode = savedMode();
     const ta = h("textarea", { name, value, placeholder, ariaLabel: label || placeholder || "Text", hidden: true });
     const rich = h("div", { className: "rich cw-md", contentEditable: "true", role: "textbox", ariaMultiLine: "true", ariaLabel: label || placeholder || "Text", hidden: true });
@@ -539,7 +543,7 @@ export async function start(ctx) {
     insertGroup.firstChild.replaceChildren(icon("plus"), ...(compact ? [] : ["Insert"]));
     const el = compact
       ? h("div", { className: "cw-mde compact" }, list, bar, h("div", { className: "line-in" }, h("span", { className: "tools-in" }, aa, ...mediaGroup, insertGroup), ta, rich))
-      : h("div", { className: "cw-mde" }, list, bar, ta, rich);
+      : h("div", { className: `cw-mde${bare ? " bare" : ""}` }, list, bar, ta, rich);
     setMode(mode);
     if (mode === "rich") toRich(value);
     else ((ta.value = value), requestAnimationFrame(grow));

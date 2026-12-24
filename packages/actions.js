@@ -41,6 +41,7 @@ export async function start(ctx) {
     .cw-acts button.on { color: var(--cw-accent); }
     .cw-acts button.on .cw-i { fill: currentColor; }
     .cw-acts button .cw-i { width: 1.15em; height: 1.15em; margin-right: 5px; }
+    @media (max-width: 480px) { .cw-acts button .w { display: none; } .cw-acts button { padding: 4px 6px; } }
     .cw-acts.tight { flex-wrap: nowrap; }
     .cw-acts.tight > button { background: var(--cw-accent-soft); color: var(--cw-accent); padding: 7px 14px; white-space: nowrap; }
     .cw-acts button.dots .cw-i { margin: 0; width: 1.35em; height: 1.35em; stroke-width: 2.75; }
@@ -299,7 +300,7 @@ export async function start(ctx) {
           voteEl,
           ...extra,
           tight ? null : reacts(it, { outside }),
-          comments && open ? h("button", { type: "button", className: "count", title: "Comments", onclick: e => (e.stopPropagation(), e.preventDefault(), open(e)) }, icon("comment"), `${it.comments ?? 0} Comment${it.comments === 1 ? "" : "s"}`) : null,
+          comments && open ? h("button", { type: "button", className: "count", title: "Comments", onclick: e => (e.stopPropagation(), e.preventDefault(), open(e)) }, icon("comment"), h("span", { textContent: String(it.comments ?? 0) }), h("span", { className: "w", textContent: ` Comment${it.comments === 1 ? "" : "s"}` })) : null,
           tight ? withPeople : linkBtn(),
           // VIEWS: how many people opened it (counted, never pressed).
           countOf(it, "view") ? h("span", { className: "n", title: "People who opened it", textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,

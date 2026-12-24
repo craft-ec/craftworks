@@ -55,14 +55,20 @@ export async function mount(ctx, el) {
     <style>@layer apps {
       /* The whole area (.cw-fill, as Chat and Mail): its posts and its side, each a pane scrolling itself. */
       .bd { display: grid; grid-template-columns: minmax(0, 1fr) 300px; height: 100%; min-height: 0; }
-      .bd > .main { overflow-y: auto; min-height: 0; padding: var(--cw-space-3) var(--cw-gutter); align-content: start; }
-      .bd > .side { overflow-y: auto; min-height: 0; padding: var(--cw-space-3) var(--cw-gutter); border-left: 1px solid var(--cw-line); background: var(--cw-bg); align-content: start; }
-      @media (max-width: 900px) { .bd { display: block; overflow-y: auto; } .bd > .side { border-left: 0; } .bd > .main, .bd > .side { overflow: visible; } }
+      .bd:has(> .side:empty) { grid-template-columns: minmax(0, 1fr); }
+      .bd > .side:empty { display: none; }
+      .bd > .main { overflow-y: auto; min-height: 0; padding: var(--cw-space-3) var(--cw-gutter); align-content: start; justify-items: center; }
+      .bd > .main > * { width: 100%; max-width: 760px; box-sizing: border-box; }
+      .bd > .side { overflow-y: auto; min-height: 0; padding: var(--cw-space-4) var(--cw-gutter); align-content: start; }
+      @media (max-width: 900px) { .bd { display: block; overflow-y: auto; } .bd > .side { border-top: 1px solid var(--cw-line); } .bd > .main, .bd > .side { overflow: visible; } }
       .bd button { font: inherit; cursor: pointer; }
-      .bd a { color: inherit; text-decoration: none; }
+      .bd a:not(.cw-btn, .go) { color: inherit; }
+      .bd a { text-decoration: none; }
       .bd .main { display: grid; gap: var(--cw-space-2); min-width: 0; }
-      .bd .panel { background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
+      .bd .panel { background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-4); display: grid; gap: var(--cw-space-2); }
       .bd .side { display: grid; gap: var(--cw-space-3); }
+      .bd .side .who { display: flex; align-items: center; gap: var(--cw-space-2); }
+      .bd .posts { display: grid; min-width: 0; }
       .bd .side h3 { margin: 0; }
       .bd .side p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
       .bd .side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
@@ -72,19 +78,8 @@ export async function mount(ctx, el) {
       .bd .side li a:hover { background: var(--cw-hover); }
       .bd .side form { display: flex; gap: var(--cw-space-2); }
       .bd .side input { flex: 1; min-width: 0; padding: 6px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
-      .bd .go { border: 0; border-radius: var(--cw-radius-pill); padding: 6px var(--cw-space-4); background: var(--cw-accent); color: var(--cw-accent-fg); font-weight: 600; text-align: center; }
-      .bd .ghost { border: 1px solid var(--cw-accent); border-radius: var(--cw-radius-pill); padding: 6px var(--cw-space-4); background: none; color: var(--cw-accent); font-weight: 600; text-align: center; }
-      .bd .banner { display: flex; align-items: center; gap: var(--cw-space-3); padding: var(--cw-space-3); }
-      .bd .banner h2 { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .bd .sorts { display: flex; gap: var(--cw-space-2); padding: var(--cw-space-2); align-items: center; flex-wrap: wrap; }
-      .bd .sorts .lbl { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .bd .sorts select { font: inherit; padding: 3px 6px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); }
-      .bd .sorts button { border: 0; background: none; color: var(--cw-muted); border-radius: var(--cw-radius-pill); padding: 4px var(--cw-space-3); font-weight: 600; }
-      .bd .sorts button:hover { background: var(--cw-hover); }
-      .bd .sorts button[aria-pressed="true"] { background: var(--cw-pressed); color: var(--cw-fg); }
-      .bd .meta { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; color: var(--cw-muted); font-size: var(--cw-text-xs); }
-      .bd .meta .b { color: var(--cw-fg); font-weight: 700; }
-      .bd .meta .b:hover, .bd .meta .by:hover { text-decoration: underline; cursor: pointer; }
+      .bd .go { border: 0; border-radius: var(--cw-radius-sm); padding: 8px var(--cw-space-4); background: var(--cw-accent); color: var(--cw-accent-fg); font-weight: 600; text-align: center; }
+      .bd .ghost { border: 1px solid var(--cw-accent); border-radius: var(--cw-radius-sm); padding: 7px var(--cw-space-4); background: none; color: var(--cw-accent); font-weight: 600; text-align: center; }
       .bd .acts .votes { display: flex; align-items: center; gap: 2px; }
       .bd .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); margin: 0; }
     }</style>
@@ -130,9 +125,9 @@ export async function mount(ctx, el) {
     return h(
       "div",
       { className: "panel" },
-      h("h3", { textContent: `b/${space.shown(d)}` }),
+      h("h3", { className: "who" }, theme.face(space.shown(d), d.id, { size: 32, square: true }), space.shown(d)),
       // Who takes part, as its policy says (`roles`: each of post, comment, vote — anyone, or its members).
-      h("p", { textContent: `🌐 Public · ${["post", "comment", "vote"].map(a => `${a[0].toUpperCase()}${a.slice(1)}: ${pol[a] === "anyone" ? "anyone" : "its members"}`).join(" · ")}` }),
+      h("p", { textContent: `Public · ${["post", "comment", "vote"].map(a => `${a[0].toUpperCase()}${a.slice(1)}: ${pol[a] === "anyone" ? "anyone" : "its members"}`).join(" · ")}` }),
       !mine && pol.post === "anyone" ? h("a", { className: "go", href: `#/discover/board/b/${d.id}/submit`, textContent: "Create post" }) : null,
       mine ? h("a", { className: "go", href: `#/s/${d.id}/board`, textContent: "Open in your space" }) : join ?? h("p", { textContent: "Joining is by invite." }),
     );
@@ -170,27 +165,28 @@ export async function mount(ctx, el) {
         h(
           "div",
           { className: "panel" },
-          h("h3", { textContent: `b/${space.shown(sp)}` }),
+          h("h3", { className: "who" }, theme.face(space.shown(sp), sp.id, { size: 32, square: true }), space.shown(sp)),
           h("p", { textContent: `${n} member${n === 1 ? "" : "s"} · you: ${myRole ?? "member"}` }),
-          pubRead ? h("p", { textContent: "🌐 Public: anyone reads its posts." }) : null,
-          mayPost ? create : h("p", { textContent: "Only admins post here; comment and vote on any post." }),
+          pubRead ? h("p", { textContent: "Public: anyone reads its posts." }) : null,
+          mayPost ? null : h("p", { textContent: "Only admins post here; comment and vote on any post." }),
         ),
         rules ? h("div", { className: "panel" }, h("h3", { textContent: "Rules" }), h("p", { className: "text", style: "white-space: pre-wrap", textContent: rules })) : null,
       ].filter(Boolean);
     }
     const by = w.by ?? me;
+    // (Your own page has nothing to say about you: its posts take the whole width.)
+    if (by === me) return [];
     return [
       h(
         "div",
         { className: "panel" },
-        h("h3", {}, who(by)),
-        by === me ? h("p", { textContent: "Your profile: posts your followers read." }) : h("button", { type: "button", className: "ghost", textContent: "Follow, message…", onclick: e => person.open(e.currentTarget, by) }),
-        by === me ? create : null,
+        h("h3", { className: "who" }, directory.faceEl(by, 32), who(by)),
+        h("button", { type: "button", className: "ghost", textContent: "Follow, message…", onclick: e => person.open(e.currentTarget, by) }),
       ),
     ];
   }
 
-  const sortBar = () => h("div", { className: "panel sorts" }, bar.el());
+  const sortBar = () => bar.el();
 
   // THE POSTS: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes); the banner and the sort bar
   // drawn once. Its own cards.
@@ -199,18 +195,16 @@ export async function mount(ctx, el) {
     const outside = w.pub ? await descOf(w.pub) : null;
     const pub = w.discover || w.pub;
     const sp = !pub && w.board ? await posts.boardOf(w.board) : null;
-    const head = pub
-      ? h("div", { className: "panel banner" }, h("h2", { textContent: w.pub ? `b/${outside ? space.shown(outside) : "?"} · 🌐 public` : "🧭 Public boards" }))
-      : w.board
-        ? h("div", { className: "panel banner" }, h("h2", { textContent: `b/${sp ? space.shown(sp) : "?"}` }))
-        : w.by
-          ? h("div", { className: "panel banner" }, h("h2", {}, who(w.by)))
-          : null;
+    // ITS HEAD: whose posts these are, and Create post where this person may.
+    const mayPost = !sp || (await (await roles.of(sp)).allowsIn("post", me, "text"));
+    const create = !pub && mayPost && (!w.by || w.by === me) && !w.via ? [h("a", { className: "cw-btn primary", href: at.space ? `${base()}/submit` : "#/board/submit" }, theme.icon("plus"), "Create post")] : [];
+    const head = theme.head(w.pub ? (outside ? space.shown(outside) : "A public board") : w.discover ? "Public boards" : w.board ? (sp ? space.shown(sp) : "A space") : w.by === me ? "Your posts" : (at.title ?? "Posts"), { sub: w.pub ? "Public" : null, acts: create });
+    if (w.by && w.by !== me) head.querySelector("h1").replaceChildren(who(w.by));
     const empty = () => {
       const span = bar.span();
       return pub ? `No public posts ${span}.` : w.board ? `No posts ${span}.` : w.feed ? `Nothing ${span}: your spaces' boards, the people you follow and your friends post here.` : w.by === me ? `You have not posted ${span}.` : `No posts ${span}.`;
     };
-    const host = h("div", { style: "display:contents" });
+    const host = h("div", { className: "posts" });
     listView = ctx.view(host, {
       // SAVED: `where`'s (what you saved, of Board's kinds).
       read: async () => (w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", bar.options()))),
@@ -236,7 +230,7 @@ export async function mount(ctx, el) {
   async function submitPage(board) {
     const sp = board ? (await posts.boardOf(board)) ?? (await descOf(board)) : null;
     const f = await (await ctx.require("publisher")).form({ domain: "text", space: sp, app: "board", onPublished: ({ item }) => (location.hash = `${base()}/p/${item}`) });
-    return [h("div", { className: "panel" }, h("h3", { textContent: "Create a post" }), f)];
+    return [theme.back(base(), sp ? space.shown(sp) : "Your posts"), theme.head("Create a post"), f];
   }
 
   // What is drawn (its route): the loader's route event right after mounting names the same page — drawing it again

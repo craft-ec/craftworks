@@ -23,33 +23,53 @@
 export async function mount(ctx, el) {
   const [items, theme, F, directory, space, conversation, roles] = await Promise.all(["items", "theme", "form-fields", "directory", "space", "conversation", "roles"].map(n => ctx.require(n)));
   const mail = conversation.mail;
-  const h = (await ctx.require("theme")).h;
+  const { h, icon, row, back, head } = theme;
   el.innerHTML = `
     <style>@layer apps {
-      .fm { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
-      .fm h2 { margin: 0; }
-      .fm .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--cw-space-3); align-items: start; }
-      .fm .card { display: grid; gap: 4px; padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); color: inherit; text-decoration: none; }
-      .fm .card .t { font-weight: 600; }
+      .fm { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-4); }
+      .fm h2 { margin: 0; font-size: 1.05rem; }
+      /* ONE FORM, answered or built: a reading column. */
+      .fm .page { display: grid; gap: var(--cw-space-5); max-width: 680px; }
+      .fm .page h1 { margin: 0; overflow-wrap: anywhere; }
+      .fm .chip { display: inline-flex; align-items: center; border-radius: var(--cw-radius-pill); padding: 2px 10px; font-size: var(--cw-text-xs); font-weight: 600; background: var(--cw-hover); color: var(--cw-muted); white-space: nowrap; }
+      .fm .chip.open { background: var(--cw-accent-soft); color: var(--cw-accent); }
+      .fm .by { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 6px 0 0; }
+      .fm .about { white-space: pre-wrap; margin: var(--cw-space-3) 0 0; }
       .fm .s, .fm .none, .fm .help { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
       .fm .said, .fm .err { color: var(--cw-danger); margin: 0; font-size: var(--cw-text-sm); }
+      .fm .said:empty, .fm .err:empty { display: none; }
       .fm .tools { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
-      .fm .q { display: grid; gap: 6px; padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
-      .fm .q .label { font-weight: 600; }
+      .fm .tools .cw-back { margin-right: auto; }
+      .fm .answer, .fm .meta { display: grid; gap: var(--cw-space-5); }
+      .fm .q { display: grid; gap: 8px; }
+      .fm .q .label { font-weight: 600; font-size: 1.0625rem; }
       .fm .q .req { color: var(--cw-danger); }
-      .fm .q.bad { border-color: var(--cw-danger); }
-      .fm .q input[type=text], .fm .q input[type=email], .fm .q input[type=number], .fm .q input[type=date], .fm .q textarea, .fm .q select { width: 100%; box-sizing: border-box; }
-      .fm .opt { display: flex; gap: 8px; align-items: center; }
-      .fm .ed { display: grid; gap: 6px; padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); }
+      .fm .q.bad :is(input, textarea) { border-color: var(--cw-danger); }
+      .fm :is(.q, .ed, .meta) :is(input:not([type=checkbox], [type=radio], [type=file]), textarea, select) { width: 100%; box-sizing: border-box; padding: 10px 12px; }
+      .fm .opt { display: flex; gap: 10px; align-items: center; }
+      .fm .opt input { width: 18px; height: 18px; margin: 0; accent-color: var(--cw-accent); flex: none; }
+      /* A CHOICE in a question: the whole row chooses it. */
+      .fm .q .opt { padding: 11px 14px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); cursor: pointer; }
+      .fm .q .opt:hover, .fm .q .opt:has(input:checked) { border-color: var(--cw-accent); }
+      .fm .q .opt:has(input:checked) { background: var(--cw-accent-soft); }
+      .fm .ed { display: grid; gap: 10px; padding: var(--cw-space-4); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); }
       .fm .ed .row { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
-      .fm .ed .row input[type=text] { flex: 1 1 220px; }
-      .fm .ed textarea { width: 100%; box-sizing: border-box; min-height: 5em; }
-      .fm .meta input[type=text], .fm .meta textarea { width: 100%; box-sizing: border-box; }
+      .fm .ed .row > input[type=text] { flex: 1 1 240px; width: auto; font-weight: 600; }
+      .fm .ed .row > select { flex: 0 1 190px; width: auto; }
+      .fm .ed .row .end { margin-left: auto; display: flex; gap: 2px; }
+      .fm .ed textarea { min-height: 5em; }
+      .fm .meta > input[type=text] { font-size: 1.35rem; font-weight: 600; }
+      .fm .add { justify-self: start; }
+      .fm .rules { display: grid; gap: var(--cw-space-3); padding-top: var(--cw-space-4); border-top: 1px solid var(--cw-line); }
+      .fm .sums { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--cw-space-4); }
+      .fm .sums .q { padding: var(--cw-space-4); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); align-content: start; }
       .fm .scroll { overflow-x: auto; }
       .fm table { border-collapse: collapse; font-size: var(--cw-text-sm); }
-      .fm th, .fm td { border: 1px solid var(--cw-line); padding: 4px 8px; text-align: left; vertical-align: top; }
+      .fm table { width: 100%; }
+      .fm th { color: var(--cw-muted); font-weight: 600; }
+      .fm th, .fm td { border: 0; border-bottom: 1px solid var(--cw-line); padding: 9px 12px 9px 0; text-align: left; vertical-align: top; }
       .fm .bar { display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto; gap: 8px; align-items: center; font-size: var(--cw-text-sm); }
-      .fm .bar i { display: block; height: 10px; border-radius: 5px; background: var(--cw-accent); min-width: 2px; }
+      .fm .bar i { display: block; height: 8px; border-radius: 4px; background: var(--cw-accent); min-width: 2px; }
     }</style>
     <div class="fm"></div>`;
   const outer = el.querySelector(".fm");
@@ -186,12 +206,14 @@ export async function mount(ctx, el) {
   }
 
   // THE FORM's PAGE: answer it (or change an answer, where allowed); its owners' and maker's links.
-  async function page(ref, at) {
+  async function openForm(ref, at) {
     root.replaceChildren(theme.loading("Opening the form…"));
     const form = await getForm(ref);
     if (!form) return root.replaceChildren(theme.state("This form is not there, or not yours to see."));
     const m = metaOf(form);
-    const tools = h("div", { className: "tools" }, h("a", { href: at.base, textContent: "← Forms" }));
+    const page = h("div", { className: "page" });
+    root.replaceChildren(page);
+    const tools = h("div", { className: "tools" }, back(at.base, "Forms"));
     const said = h("p", { className: "said" });
     const place = await placeOf(form);
     if (await ctx.optional("form: reads", reads(form, place), () => false)) tools.append(h("a", { className: "cw-btn", href: at.href(`r/${encodeURIComponent(ref)}`), textContent: "Results" }));
@@ -199,23 +221,23 @@ export async function mount(ctx, el) {
       tools.append(h("a", { className: "cw-btn", href: at.href(`e/${encodeURIComponent(ref)}`), textContent: "Edit" }));
       const flip = h("button", { type: "button", className: "cw-btn", textContent: m.open ? "Close responses" : "Reopen" });
       const run = theme.action(flip, () => items.editItem(ref, form.body ?? "", { meta: { ...m, open: !m.open, ...(m.open ? { closedAt: Date.now() } : { closedAt: null }) } }), { busy: "Saving…" });
-      flip.onclick = () => run().then(() => page(ref, at), e => fail(said, e));
+      flip.onclick = () => run().then(() => openForm(ref, at), e => fail(said, e));
       tools.append(flip);
     }
     tools.append(h("button", { type: "button", className: "cw-btn", textContent: "Copy link", onclick: e => navigator.clipboard?.writeText(items.linkOf(ref, "form")).then(() => (e.target.textContent = "Copied"), x => fail(said, x)) }));
-    const head = h("div", {}, h("h2", { textContent: `🗒 ${form.title || "Untitled form"}` }), h("p", { className: "s" }, m.open ? "Accepting responses" : "Closed", m.once ? " · one response per account" : "", " · by ", directory.nameEl(form.by)));
-    if (form.body) head.append(h("p", { textContent: form.body, style: "white-space:pre-wrap" }));
-    root.replaceChildren(tools, said, head);
+    const top = h("div", {}, h("h1", { textContent: form.title || "Untitled form" }), h("p", { className: "by" }, h("span", { className: `chip${m.open ? " open" : ""}`, textContent: m.open ? "Open" : "Closed" }), directory.nameEl(form.by), m.once ? h("span", { textContent: "One response per account" }) : null));
+    if (form.body) top.append(h("p", { className: "about", textContent: form.body }));
+    page.replaceChildren(tools, said, top);
     const mine = await ctx.optional("form: myResponse", myResponse(form), () => null);
-    if (!m.open) return root.append(theme.state(mine ? "This form is closed. Your response is kept (Sent)." : "This form is closed."));
+    if (!m.open) return page.append(theme.state(mine ? "This form is closed. Your response is kept (Sent)." : "This form is closed."));
     // ANSWERED already, one per account: changed where the form allows, else said. (Not one per account: each send a
     // further response.)
-    if (mine && m.once && !m.editable) return root.append(theme.state("You answered this form. It does not allow changing a response."));
+    if (mine && m.once && !m.editable) return page.append(theme.state("You answered this form. It does not allow changing a response."));
     const had = mine && m.once && m.editable ? mine : null;
     const qs = await Promise.all(m.fields.map(f => question(f, had?.answers?.[f.id])));
     const send = h("button", { type: "submit", className: "cw-btn primary", textContent: had ? "Update response" : "Send" });
     const fsaid = h("p", { className: "said" });
-    const fm = h("form", { className: "answer", style: "display:grid;gap:var(--cw-space-3)" }, had ? h("p", { className: "s", textContent: `You answered on ${theme.at(had.at)}; sending again replaces it (the newest counts).` }) : null, ...qs, h("div", { className: "tools" }, send), fsaid);
+    const fm = h("form", { className: "answer" }, had ? h("p", { className: "s", textContent: `You answered on ${theme.at(had.at)}; sending again replaces it (the newest counts).` }) : null, ...qs, h("div", { className: "tools" }, send), fsaid);
     const go = theme.action(send, async () => {
       fsaid.textContent = "";
       if (qs.some(q => q.busy?.())) throw new Error("a file is still uploading");
@@ -227,9 +249,9 @@ export async function mount(ctx, el) {
     }, { busy: "Sending…", done: "Sent ✓" });
     fm.onsubmit = e => {
       e.preventDefault();
-      go().then(() => root.replaceChildren(tools, head, h("p", { textContent: F.toSpace(place) ? `Thank you — your response was sent as mail to ${space.shown(place)}. It is in your Sent mail.` : "Thank you — your response was sent as mail to the form's maker. It is in your Sent mail." })), e => fail(fsaid, e));
+      go().then(() => page.replaceChildren(tools, top, h("p", { textContent: F.toSpace(place) ? `Thank you. Your response was sent as mail to ${space.shown(place)}. It is in your Sent mail.` : "Thank you. Your response was sent as mail to the form's maker. It is in your Sent mail." })), e => fail(fsaid, e));
     };
-    root.append(fm);
+    page.append(fm);
   }
 
   // THE BUILDER: a new form (in this place) or one of this person's own, edited.
@@ -262,7 +284,9 @@ export async function mount(ctx, el) {
     const editable = h("input", { type: "checkbox", checked: m.editable !== false });
     const who = was ? null : await (await ctx.require("audience")).picker({ space: sp, kind: "form" });
     let fields = m.fields.map(f => ({ ...f }));
-    const list = h("div", { style: "display:grid;gap:var(--cw-space-2)" });
+    // (A new form starts with its first question to write.)
+    if (!was && !fields.length) fields.push({ type: "short", label: "", required: false });
+    const list = h("div", { style: "display:grid;gap:var(--cw-space-3)" });
     const drawFields = () =>
       list.replaceChildren(
         ...fields.map((f, i) => {
@@ -283,15 +307,15 @@ export async function mount(ctx, el) {
           return h(
             "div",
             { className: "ed" },
-            h("div", { className: "row" }, label, type, h("label", { className: "opt" }, req, "Required")),
+            h("div", { className: "row" }, label, type),
             help,
             choices,
-            h("div", { className: "row" }, h("button", { type: "button", className: "cw-btn", textContent: "↑", title: "Up", onclick: move(-1) }), h("button", { type: "button", className: "cw-btn", textContent: "↓", title: "Down", onclick: move(1) }), h("button", { type: "button", className: "cw-btn", textContent: "Remove", onclick: () => ((fields = fields.filter(x => x !== f)), drawFields()) })),
+            h("div", { className: "row" }, h("label", { className: "opt" }, req, "Required"), h("span", { className: "end" }, h("button", { type: "button", className: "cw-btn icon", title: "Move up", ariaLabel: "Move up", disabled: !i, onclick: move(-1) }, icon("arrowup")), h("button", { type: "button", className: "cw-btn icon", title: "Move down", ariaLabel: "Move down", disabled: i === fields.length - 1, onclick: move(1) }, icon("arrowdown")), h("button", { type: "button", className: "cw-btn icon", title: "Remove", ariaLabel: "Remove", onclick: () => ((fields = fields.filter(x => x !== f)), drawFields()) }, icon("trash")))),
           );
         }),
       );
     drawFields();
-    const add = h("button", { type: "button", className: "cw-btn", textContent: "＋ Add a question", onclick: () => (fields.push({ type: "short", label: "", required: false }), drawFields()) });
+    const add = h("button", { type: "button", className: "cw-btn add", onclick: () => (fields.push({ type: "short", label: "", required: false }), drawFields()) }, icon("plus"), " Add a question");
     const save = h("button", { type: "submit", className: "cw-btn primary", textContent: was ? "Save" : "Create form" });
     const said = h("p", { className: "said" });
     const run = theme.action(
@@ -312,13 +336,12 @@ export async function mount(ctx, el) {
     );
     const form = h(
       "form",
-      { className: "meta", style: "display:grid;gap:var(--cw-space-3)" },
+      { className: "meta" },
       title,
       about,
       list,
-      h("div", { className: "tools" }, add),
-      h("div", { className: "tools" }, h("label", { className: "opt" }, open, "Accepting responses"), h("label", { className: "opt" }, once, "One response per account"), h("label", { className: "opt" }, editable, "Respondents may change their response while open (one per account)")),
-      h("p", { className: "help", textContent: F.toSpace(place) ? `Responses arrive as ${space.shown(place)}'s mail: its owner and admins read them (an admin added later reads them all).` : "Responses arrive as mail to you (in Mail too)." }),
+      add,
+      h("div", { className: "rules" }, h("label", { className: "opt" }, open, "Accepting responses"), h("label", { className: "opt" }, once, "One response per account"), h("label", { className: "opt" }, editable, "People may change their response while the form is open"), h("p", { className: "help", textContent: F.toSpace(place) ? `Responses arrive as ${space.shown(place)}'s mail: its owner and admins read them (an admin added later reads them all).` : "Responses arrive as mail to you (in Mail too)." })),
       who?.el,
       h("div", { className: "tools" }, save),
       said,
@@ -327,7 +350,7 @@ export async function mount(ctx, el) {
       e.preventDefault();
       run().then(r => (location.hash = at.href(`p/${encodeURIComponent(r)}`)), err => fail(said, err));
     };
-    root.replaceChildren(h("div", { className: "tools" }, h("a", { href: at.base, textContent: "← Forms" })), h("h2", { textContent: was ? "Edit form" : "🗒 New form" }), form);
+    root.replaceChildren(h("div", { className: "page" }, back(at.base, "Forms"), head(was ? "Edit form" : "New form"), form));
   }
 
   // RESULTS (who reads them): the mailbox's responses to this form — fetched first (as Mail does), checked — a table,
@@ -394,13 +417,12 @@ export async function mount(ctx, el) {
         ),
       ),
     );
-    root.replaceChildren(
-      h("div", { className: "tools" }, h("a", { href: at.href(`p/${encodeURIComponent(ref)}`), textContent: "← The form" }), csv),
-      h("h2", { textContent: `Results: ${form.title || "Untitled form"}` }),
-      h("p", { className: "s", textContent: `${counted.length} response(s)${m.once ? " (one per account: each person's newest)" : ""}${late.length ? ` · ${late.length} sent after it closed, not counted` : ""}` }),
-      ...summary,
+    root.replaceChildren(...[
+      h("div", { className: "tools" }, back(at.href(`p/${encodeURIComponent(ref)}`), "The form"), csv),
+      head(form.title || "Untitled form", { sub: `${counted.length} response${counted.length === 1 ? "" : "s"}${m.once ? " (one per account: each person's newest)" : ""}${late.length ? ` · ${late.length} sent after it closed, not counted` : ""}` }),
+      counted.length ? h("div", { className: "sums" }, ...summary) : null,
       counted.length ? h("div", { className: "scroll" }, table) : theme.state("No responses yet."),
-    );
+    ].filter(Boolean));
   }
 
   // SENT: what this person answered — their Sent mail's responses (each mail's body names its form; one sent by them).
@@ -412,9 +434,9 @@ export async function mount(ctx, el) {
       })
       .filter(Boolean);
     root.replaceChildren(
-      h("h2", { textContent: "🗒 Your responses" }),
+      head("Your responses", { sub: "Forms you answered" }),
       rows.length
-        ? h("div", { className: "list" }, ...rows.map(x => h("a", { className: "card", href: items.pageOf(x.form, "form") }, h("div", { className: "t", textContent: x.title || "Untitled form" }), h("p", { className: "s", textContent: `Sent ${theme.when(x.at)} · ${Object.keys(x.answers ?? {}).length} answer(s)` }))))
+        ? h("div", { className: "cw-rows" }, ...rows.map(x => row({ pic: icon("form"), name: x.title || "Untitled form", sub: `${Object.keys(x.answers ?? {}).length} answers`, end: [h("span", { textContent: theme.when(x.at) })], href: items.pageOf(x.form, "form") })))
         : theme.state("You have not answered a form yet."),
     );
   }
@@ -422,9 +444,9 @@ export async function mount(ctx, el) {
   // A PLACE's forms (`where`): yours (and those for your followers or friends: your circles' places), a space's, a
   // person's, Discover, Saved.
   async function place(at) {
-    const list = h("div", { className: "list" }, theme.loading("Forms…"));
-    const title = at.saved ? "Saved forms" : at.who === "discover" ? "Public forms" : at.who === "person" ? "Their forms" : at.who === "space" ? `${space.shown(at.space)}'s forms` : "Your forms";
-    root.replaceChildren(h("h2", { textContent: `🗒 ${title}` }), list);
+    const list = h("div", { className: "cw-rows" }, theme.loading("Forms…"));
+    const title = at.saved ? "Saved forms" : at.who === "discover" ? "Public forms" : at.who === "person" ? "Their forms" : at.who === "space" ? space.shown(at.space) : "Your forms";
+    root.replaceChildren(head(title, { sub: at.who === "space" ? "Forms" : null, acts: (at.who === "mine" && !at.saved) || (at.who === "space" && !at.outside) ? [h("a", { className: "cw-btn primary", href: at.who === "space" ? at.href("new") : "#/form/new" }, icon("plus"), "New form")] : [] }), list);
     let all = await at.read({ kinds: ["form"] });
     if (at.who === "mine" && !at.saved) {
       const circles = (await space.mine()).filter(s => s.circle && space.madeBy(s, me));
@@ -432,12 +454,12 @@ export async function mount(ctx, el) {
     }
     const seen = new Set();
     all = all.filter(f => f.kind === "form" && !seen.has(f.ref) && seen.add(f.ref)).sort((a, b) => b.at - a.at);
-    const none = at.saved ? "Nothing saved." : at.who === "discover" ? "No public forms yet." : at.who === "mine" || at.who === "space" ? "No forms yet: ＋ New form above." : "No forms.";
+    const none = at.saved ? "Nothing saved." : at.who === "discover" ? "No public forms yet." : at.who === "mine" || at.who === "space" ? "No forms yet. Make one with New form." : "No forms.";
     list.replaceChildren(
       ...(all.length
         ? all.map(f => {
             const m = metaOf(f);
-            return h("a", { className: "card", href: at.href(`p/${encodeURIComponent(f.ref)}`) }, h("div", { className: "t", textContent: f.title || "Untitled form" }), h("p", { className: "s" }, `${m.fields.length} question(s) · ${m.open ? "open" : "closed"}${!items.spaceIdOf(f.ref) && f.by === me ? " · you read its responses" : ""}`, at.others ? h("span", {}, " · ", directory.nameEl(f.by)) : null));
+            return row({ pic: icon("form"), name: f.title || "Untitled form", sub: [`${m.fields.length} question${m.fields.length === 1 ? "" : "s"}`, at.others ? h("span", {}, " · ", directory.nameEl(f.by)) : null].filter(Boolean), end: [h("span", { className: `chip${m.open ? " open" : ""}`, textContent: m.open ? "Open" : "Closed" })], href: at.href(`p/${encodeURIComponent(f.ref)}`) });
           })
         : [theme.state(none)]),
     );
@@ -457,7 +479,7 @@ export async function mount(ctx, el) {
     view?.stop();
     view = null;
     // A FORM BEING ANSWERED or BUILT: drawn once — never again under its writer.
-    const once = s.startsWith("p/") ? () => page(refIn(s), at) : s.startsWith("e/") ? () => builder(at, refIn(s)) : s === "new" && mayMake ? () => builder(at) : null;
+    const once = s.startsWith("p/") ? () => openForm(refIn(s), at) : s.startsWith("e/") ? () => builder(at, refIn(s)) : s === "new" && mayMake ? () => builder(at) : null;
     if (once) return void ((root = outer), await once().catch(e => outer.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) }))));
     // THE RESULTS, SENT and the LISTS: a VIEW (`ctx.view`, render form) — built again when a response (mail) or a form
     // changes, put in place only when it differs.

@@ -10,15 +10,14 @@ export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
-    .cw-people { display: grid; gap: var(--cw-space-4); padding: var(--cw-space-3); align-content: start; }
-    .cw-people h4 { margin: 0 0 var(--cw-space-2); font-size: var(--cw-text-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--cw-muted); }
-    .cw-people ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-    .cw-people li { display: flex; align-items: center; gap: var(--cw-space-2); padding: 6px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
-    .cw-people li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-    .cw-people li .n:hover { text-decoration: underline; }
+    .cw-people { display: grid; gap: var(--cw-space-5); align-content: start; }
+    .cw-people h2 { margin: 0 0 var(--cw-space-1); font-size: 1.05rem; }
+    .cw-people h2 span { color: var(--cw-muted); font-weight: 400; }
+    .cw-people ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); column-gap: var(--cw-space-4); }
+    .cw-people li { display: flex; align-items: center; gap: var(--cw-space-3); padding: 9px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
+    .cw-people li .n { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
     .cw-people li:hover { background: var(--cw-hover); }
-    .cw-people button { font: inherit; border: 1px solid var(--cw-line); background: none; color: var(--cw-fg); border-radius: var(--cw-radius-sm); padding: 2px var(--cw-space-2); cursor: pointer; }
-    .cw-people button.yes { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
+    .cw-people .asking { background: var(--cw-accent-soft); border-radius: var(--cw-radius); padding: var(--cw-space-3) var(--cw-space-4); }
     .cw-people .none { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
 }`;
   document.head.append(style);
@@ -28,7 +27,7 @@ export async function start(ctx) {
     return e;
   };
   const SECTIONS = [
-    ["friend", "Friends", "No friends yet — add one from anyone's name."],
+    ["friend", "Friends", "No friends yet. Find someone above, or press anyone's name, and add them as a friend."],
     ["asked", "Requests you sent", null],
     ["follow", "Following", "You follow nobody yet."],
     ["hide", "Hidden", null],
@@ -40,7 +39,7 @@ export async function start(ctx) {
     const box = el("div", { className: "cw-people" }, theme.loading("Loading people…"));
     host.replaceChildren(box);
     let open = true;
-    const row = (did, ...extra) => el("li", { title: did }, directory.nameEl(did, "span", { className: "n", onclick: e => person.open(e.currentTarget, did) }), ...extra);
+    const row = (did, ...extra) => el("li", { title: did }, directory.faceEl(did, 38), directory.nameEl(did, "span", { className: "n", onclick: e => person.open(e.currentTarget, did) }), ...extra);
     async function draw() {
       const asking = await conversation.friendRequests();
       const all = [...new Set([...asking, ...SECTIONS.flatMap(([rel]) => people.list(rel))])].filter(d => d.startsWith("did:"));
@@ -48,9 +47,9 @@ export async function start(ctx) {
       const parts = [];
       if (asking.length)
         parts.push(
-          el("section", {}, el("h4", { textContent: "Friend requests" }), el("ul", {}, ...asking.map(d => {
-            const yes = el("button", { type: "button", className: "yes", textContent: "Accept", onclick: () => conversation.answerFriend(d, true).then(draw) });
-            const no = el("button", { type: "button", textContent: "Decline", onclick: () => conversation.answerFriend(d, false).then(draw) });
+          el("section", { className: "asking" }, el("h2", { textContent: "Friend requests" }), el("ul", {}, ...asking.map(d => {
+            const yes = el("button", { type: "button", className: "cw-btn primary", textContent: "Accept", onclick: () => conversation.answerFriend(d, true).then(draw) });
+            const no = el("button", { type: "button", className: "cw-btn", textContent: "Decline", onclick: () => conversation.answerFriend(d, false).then(draw) });
             return row(d, yes, no);
           }))),
         );
@@ -61,8 +60,8 @@ export async function start(ctx) {
         const item = d =>
           d.startsWith("did:")
             ? row(d)
-            : el("li", { title: d }, el("span", { className: "n", textContent: `🌐 ${people.about(rel, d)?.name || "a space"}#${d.slice(0, 6)}` }), el("button", { type: "button", textContent: "Unfollow", onclick: () => people.set(rel, d, false) }));
-        parts.push(el("section", {}, el("h4", { textContent: title }), list.length ? el("ul", {}, ...list.map(item)) : el("p", { className: "none", textContent: none })));
+            : el("li", { title: d }, theme.face(people.about(rel, d)?.name || "a space", d, { size: 38, square: true }), el("span", { className: "n", textContent: `${people.about(rel, d)?.name || "a space"}#${d.slice(0, 6)}` }), el("button", { type: "button", className: "cw-btn", textContent: "Unfollow", onclick: () => people.set(rel, d, false) }));
+        parts.push(el("section", {}, el("h2", { textContent: title }, list.length ? el("span", { textContent: ` ${list.length}` }) : null), list.length ? el("ul", {}, ...list.map(item)) : el("p", { className: "none", textContent: none })));
       }
       box.replaceChildren(...parts);
     }
