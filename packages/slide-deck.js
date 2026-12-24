@@ -39,7 +39,7 @@ export async function start(ctx) {
   const h = theme.h;
   const css = document.createElement("style");
   css.textContent = `@layer components {
-    .sd { display: grid; grid-template-columns: 180px 1fr; gap: 0; min-height: 70vh; background: var(--cw-bg-sunken, #f1f3f4); }
+    .sd { display: grid; grid-template-columns: 180px 1fr; gap: 0; min-height: 70vh; background: var(--cw-bg-sunken); }
     .sd .strip { padding: 10px; display: grid; gap: 10px; align-content: start; overflow-y: auto; max-height: 80vh; border-right: 1px solid var(--cw-line); }
     .sd .thumb { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; cursor: pointer; }
     .sd .thumb .n { color: var(--cw-muted); font-size: var(--cw-text-xs); text-align: right; padding-top: 4px; }
@@ -48,7 +48,7 @@ export async function start(ctx) {
     .sd .mini .sl { transform: scale(.14); transform-origin: top left; width: 960px; height: 540px; pointer-events: none; }
     @media (max-width: 700px) {
       /* (No wider than the screen, in its page's padding: the shell's bars are wider there, and cut the slide.) */
-      .sd { grid-template-columns: minmax(0, 1fr); align-content: start; box-sizing: border-box; max-width: calc(100vw - 2 * var(--cw-space-4) - 2px); }
+      .sd { grid-template-columns: minmax(0, 1fr); align-content: start; box-sizing: border-box; max-width: 100vw; }
       .sd .strip { display: flex; overflow: auto hidden; border-right: 0; border-bottom: 1px solid var(--cw-line); }
       .sd .thumb { flex: none; grid-template-columns: 18px 138px; }
     }
