@@ -398,13 +398,17 @@ export async function run(boot) {
   // CLOSING a component (its slot filled anew): its `ctx.signal` aborted — listeners added with it, fetches and timers
   // it tied to it end with it (FOUNDATION.md §3: an app's work ends when it closes).
   const mountedIn = { header: [], side: [], body: [], footer: [] }; // slot → [{ name, ac }]
+  const turns = {};
   async function fill(slot, names) {
     for (const m of mountedIn[slot].splice(0)) {
       m.ac.abort();
       if (slot === "body") lifeOf()?.then(l => l?.become("app", m.name, "closed", {})).catch(() => {});
     }
     slots[slot].replaceChildren();
+    // (Filled again while this waits — two quick moves —: the later one alone fills it, or the slot held two of each.)
+    const turn = (turns[slot] = (turns[slot] ?? 0) + 1);
     const theme = manifest.theme ? await require(manifest.theme) : null;
+    if (turn !== turns[slot]) return;
     const els = names.map(name => {
       const el = document.createElement("section");
       el.dataset.component = name;
