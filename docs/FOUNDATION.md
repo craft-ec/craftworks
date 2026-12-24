@@ -508,6 +508,12 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   build's. **The kept lists go with an update**: each build keeps its own (`Park`), so a login reads those of the earlier
   builds too, the newest first, and keeps them here (before, an account only in an unregistered build was on no list
   after the NEXT update: only its words opened it). Nothing in an earlier build is ever erased.
+- **B11** an account's PIN in a build that finds a member by the PIN ALONE (v467 and older: five tries for the whole node,
+  one taken back by any right PIN) is REPLACED by one nobody knows, once every key it holds there was read by this login
+  (`whole`: a build silent at any part keeps its PIN until a login reads it all); then the account has left it (B10). A
+  build that asks for the account (`ForAccount`) keeps its PIN: a node going back one release opens with it. What it
+  costs: back on v467 a moved account needs its recovery words. Its keys are still there, and its member's key — which
+  the newer build hands on the account's PIN — sets a PIN there again.
 - **B12** SILENT is not "nothing" (12-24, k91 on freenet 0.2.160: v467's queue was held 44 s, the page gave up after 30; its
   accounts were on no list, and the first login there kept it as one that "cannot say"). The login's LIST asks a silent
   build again as the PIN walks do (10 s apart, 7 times), its accounts shown as they come, and says when one never

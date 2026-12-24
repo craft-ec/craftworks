@@ -100,3 +100,26 @@ test("a PIN set anew in an earlier build: one nobody knows first, then the new o
   assert.deepEqual(free.logs, taken.logs);
   assert.ok(taken.logs.length === 2 && !/refused/.test(taken.logs.join()));
 });
+
+// THE OLD PIN THERE REPLACED BY ONE NOBODY KNOWS (FOUNDATION B11).
+test("a build that finds a member by its PIN alone: the account's PIN replaced by a random one, its seeds left as held", async () => {
+  const w = await world((ask, pin, did) => (ask === "provision" ? { unlocked: { did: "A" } } : old(ask, pin, did)));
+  await w.id.handoverFrom(PRIOR, "1111", "did:A");
+  w.asks.length = 0;
+  assert.deepEqual(await w.id.closePinFrom(PRIOR, "1111", "did:A"), { replaced: true });
+  const set = w.asks.filter(a => a[0] === "provision");
+  assert.equal(set.length, 1);
+  assert.match(set[0][1], /^[0-9a-f]{64}$/);
+  assert.ok(!w.logs.join().includes(set[0][1]), "never told");
+});
+test("another account's PIN given there: no PIN replaced", async () => {
+  const w = await world(old);
+  await w.id.handoverFrom(PRIOR, "2222", "did:A");
+  assert.ok((await w.id.closePinFrom(PRIOR, "2222", "did:A")).said);
+  assert.ok(!w.asks.some(a => a[0] === "provision"));
+});
+test("a build that asks for the account keeps its PIN: the one a node goes back to", async () => {
+  const w = await world((ask, _pin, did) => (did ? { handed: { did: "A" } } : null));
+  await w.id.handoverFrom(PRIOR, "1111", "did:A");
+  assert.deepEqual(await w.id.closePinFrom(PRIOR, "1111", "did:A"), { kept: true });
+});
