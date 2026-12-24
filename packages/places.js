@@ -100,7 +100,8 @@ export async function start(ctx) {
             const pr = await (await ctx.require("roles")).ofPublic(d);
             await pr.settled;
             const ctl = await (await ctx.require("join-button")).control(d, { open: `#/spaces/${d.id}`, policy: pr.policy("", "join") });
-            return h("section", { ariaLabel: "This space" }, h("h4", { textContent: d.name ?? "This space" }), ctl);
+            const it = line({ label: space.shown(d), id: d.id, face: d.id, href: `#/s/${d.id}${ctx.route}`, on: true });
+            return h("section", { ariaLabel: "This space" }, h("h4", { textContent: "This space" }), it, h("div", { className: "ctl" }, ctl));
           })(), null);
           if (join) sections.push(join);
         }

@@ -135,7 +135,8 @@ check("a visitor sees the owner's post and the joiner's", now.posts.includes("by
 // BLOG's OWN PAGE, as the visitor opens it by a link: both writers' articles on it (12-24, 5 of 9 were).
 const page = await step("a visitor on Blog", (async () => {
   const v = await open(17693, `#/s/${open_.id}/blog`);
-  const words = () => v.ev(() => document.querySelector(".slot-main, main")?.innerText ?? document.body.innerText).catch(() => "");
+  // (Blog runs in a frame of its own: every frame's words.)
+  const words = async () => (await Promise.all(v.p.frames().map(f => f.evaluate(() => document.body?.innerText ?? "").catch(() => "")))).join("\n");
   const both = x => /by the owner/.test(x) && /by the joiner/.test(x);
   let x = await words();
   for (const end = Date.now() + 240000; !both(x) && Date.now() < end; x = await words()) await new Promise(r => setTimeout(r, 2000));
