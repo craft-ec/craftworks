@@ -196,7 +196,7 @@ export async function start(ctx) {
         location.hash = hash;
         return true;
       },
-      copy: async text => (gesture("copying"), await navigator.clipboard.writeText(String(text).slice(0, 100000)), true),
+      copy: async text => (gesture("copying"), await (await ctx.require("theme")).copy(String(text).slice(0, 100000)), true),
       say: async message => ctx.say(new Error(message)),
       lib: async name => {
         if (!LIBS.has(name)) throw Object.assign(new Error(`no library "${name}" for apps`), { kind: "refused" });
@@ -469,7 +469,7 @@ export async function start(ctx) {
       },
       log: async (step, detail) => (ctx.log(`${app}: ${String(step).slice(0, 40)}`, detail), true),
       // A COPY (the bar's Share): the host writes the clipboard, on the person's gesture, capped — never the frame.
-      copy: async text => (gesture("copying"), await navigator.clipboard.writeText(String(text).slice(0, 100000)), true),
+      copy: async text => (gesture("copying"), await (await ctx.require("theme")).copy(String(text).slice(0, 100000)), true),
       say: async (message, kind) => ctx.say(Object.assign(new Error(message), { kind })),
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.

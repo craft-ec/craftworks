@@ -287,6 +287,39 @@ test("control: the chosen account THIS build lists, its PIN wrong — a wrong PI
   assert.deepEqual(tries, ["000000"], "the PIN went to this build (it holds the account)");
   assert.ok(r.wrongPin, `a wrong PIN (${JSON.stringify(r)})`);
 });
+// ANOTHER ACCOUNT's PIN (12-24): a build opens whichever of its accounts the PIN is of, not told which was chosen. The
+// person picked DID and typed OTHER's PIN: OTHER must not be logged in.
+const opening = async (n, hexDid) => {
+  const id = await n.ctx.require("identity");
+  const acts = [];
+  id.unlock = async () => (acts.push("unlock"), { unlocked: { did: hexDid, member: "m2", data: null } });
+  id.lock = async () => (acts.push("lock"), {});
+  const node = { glue: { did_of: b => (b === "bb" ? OTHER : DID) }, hex: x => x, bytes: x => x };
+  const require = n.ctx.require;
+  n.ctx.require = async name => (name === "node" ? node : require(name));
+  return acts;
+};
+test("the PIN of another account this build holds: closed again, a wrong PIN for the one picked; its own opens", async () => {
+  for (const [did, want] of [["bb", ["unlock", "lock"]], ["aa", ["unlock"]]]) {
+    const n = routed([{ lists: [] }], { current: [DID, OTHER] });
+    const acts = await opening(n, did);
+    const r = await (await authMod.start(n.ctx)).unlock("1234", DID);
+    assert.deepEqual(acts, want);
+    assert.equal(!!r.unlocked, did === "aa", JSON.stringify(r));
+    assert.equal(!!r.wrongPin, did === "bb", JSON.stringify(r));
+  }
+});
+test("the PIN of another account the same EARLIER build holds: nothing moved here, a wrong PIN", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "X" }]);
+  await opening(n, "bb");
+  const id = await n.ctx.require("identity");
+  let moved = 0;
+  id.handoverFrom = async () => ({ handed: { seed: "00", did: "bb", data: null } });
+  id.provision = async () => ((moved += 1), { unlocked: { did: "bb", member: "m1", data: null } });
+  const r = await (await authMod.start(n.ctx)).unlock("1234", DID);
+  assert.ok(r.wrongPin && !r.unlocked, JSON.stringify(r));
+  assert.equal(moved, 0);
+});
 test("control: this build lists NOTHING (a node's first build): the PIN still goes to it (nothing held: no try spent there)", async () => {
   const n = routed([{ lists: [] }], { current: [] });
   const tries = await counting(n);

@@ -8,7 +8,7 @@
 // saved row, `g3/`, past the tail's one-row limit — the page keeps no tree now.)
 //   node k95-long-tree.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { SITE, traced, traceDir, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
+const { SITE, traced, traceDir, pageReady, until, wordsForm, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
@@ -65,8 +65,7 @@ async function register(u, pin) {
 async function byWords(u, words, pin) {
   await logOut(u);
   const dlg = u.f.locator(".auth-dialog");
-  await dlg.locator("[data-tab=login]").click();
-  await dlg.locator("button.swap[data-to=words]").click();
+  await wordsForm(dlg);
   await dlg.locator("form.words textarea[name=words]").fill(words);
   await dlg.locator("form.words input[name=pin]").fill(pin);
   await dlg.locator("form.words input[name=again]").fill(pin);

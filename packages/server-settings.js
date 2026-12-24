@@ -272,7 +272,7 @@ export async function start(ctx) {
         const days = el("select", {}, ...[["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["0", "never"]].map(([v, t]) => el("option", { value: v, textContent: `expires: ${t}`, selected: v === "7" })));
         const uses = el("select", {}, ...[["0", "no limit"], ["1", "1 use"], ["5", "5 uses"], ["25", "25 uses"]].map(([v, t]) => el("option", { value: v, textContent: t })));
         const made = el("div", { className: "row" });
-        if (lastCode) made.append(el("code", { className: "code", textContent: lastCode }), act("Copy", () => navigator.clipboard.writeText(lastCode)));
+        if (lastCode) made.append(el("code", { className: "code", textContent: lastCode }), act("Copy", () => theme.copy(lastCode)));
         main.append(
           el(
             "div",
@@ -307,7 +307,7 @@ export async function start(ctx) {
                   el("td", { textContent: nameOf(i.by) }),
                   el("td", { textContent: when(i.expires) }),
                   el("td", { textContent: `${i.admitted.length}${i.uses ? ` of ${i.uses}` : ""}` }),
-                  el("td", {}, act("Copy", () => navigator.clipboard.writeText(i.code)), ...(i.by === me.id || may("moderate") ? [act("Revoke", () => conversation.revokeInvite(server, i.code), "danger")] : [])),
+                  el("td", {}, act("Copy", () => theme.copy(i.code)), ...(i.by === me.id || may("moderate") ? [act("Revoke", () => conversation.revokeInvite(server, i.code), "danger")] : [])),
                 ),
               ),
             ),

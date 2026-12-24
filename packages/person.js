@@ -163,7 +163,7 @@ export async function start(ctx) {
       );
       box.replaceChildren(
         el("h3", { textContent: directory.shown(did, handle) }),
-        el("div", { className: "id", textContent: did, title: "Copy the id", onclick: () => navigator.clipboard.writeText(did) }),
+        el("div", { className: "id", textContent: did, title: "Copy the id", onclick: () => theme.copy(did) }),
         rep,
         ...personal,
         ...server,

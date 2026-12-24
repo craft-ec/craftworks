@@ -9,10 +9,12 @@
 //   await recovery.set(words, passphrase)   // this account's words (checked to be its own), sealed
 //   await recovery.has()                    // this account has a passphrase copy
 //   await recovery.clear()
+//   await recovery.find(text)               // the account an id, a link with one, or a Discover name (`pat#8r4orC`) names:
+//                                           // { did, handle, passphrase: it has a copy }, { missing } or { unreadable }
 //   await recovery.open(id, passphrase)     // the words' entropy (then `auth.join(entropy, pin)`)
 export async function start(ctx) {
   const [auth, space, storage, directory] = await Promise.all(["auth", "space", "storage", "directory"].map(n => ctx.require(n)));
-  const { glue } = await ctx.require("node");
+  const { glue, WAIT } = await ctx.require("node");
   const Core = glue.CraftworksCore;
   const TAIL = "card";
   const ROW = "recovery";
@@ -47,6 +49,32 @@ export async function start(ctx) {
     if (t.rows().some(r => r.key === ROW)) await t.remove(ROW);
   }
 
+  // WHOSE ACCOUNT, before any proof (the login's first step on a new node): only what its card shows everyone. An account
+  // IS its key log: none on the network, no account — and that is waited for (`WAIT.answer`), never guessed from silence.
+  async function find(text) {
+    let said = String(text ?? "").trim();
+    if (/%3a/i.test(said)) said = said.replace(/%3a/gi, ":"); // (a link's address, encoded)
+    let did = /did:craftec:[1-9A-HJ-NP-Za-km-z]+/.exec(said)?.[0] ?? null;
+    if (!did && said.includes("#")) {
+      const people = await directory.named(said);
+      if (people.length !== 1) return { missing: true, name: true };
+      did = people[0];
+    }
+    let b = null;
+    try {
+      b = did && glue.did_bytes(did);
+    } catch (e) {
+      ctx.log("recovery", { what: `not an account's id: ${e?.message ?? e}` });
+    }
+    if (!b) return { unreadable: true };
+    if (!(await auth.identity.readKeyLog(b, { ms: WAIT.answer }))) return { missing: true };
+    // (Its card not read: the account is there all the same — shown by its id, a passphrase still to be tried.)
+    const t = await ctx.optional("recovery: the card", directory.publicOf.strict(did, TAIL), () => null);
+    await t?.answer?.();
+    const row = k => t?.rows().find(r => r.key === k)?.value || null;
+    return { did, handle: row("handle"), passphrase: !!row(ROW) };
+  }
+
   // A NEW DEVICE: the account by its full id (nothing else is known here), its recovery copy opened.
   async function open(id, passphrase) {
     const did = String(id ?? "").trim();
@@ -61,5 +89,5 @@ export async function start(ctx) {
   // New words: the copy holds the old ones — dropped.
   auth.identity.onWordsChanged(() => ctx.background("recovery: clear", clear()));
 
-  return { set, has: ctx.total("recovery.has", () => false, has), clear, open };
+  return { set, find, has: ctx.total("recovery.has", () => false, has), clear, open };
 }

@@ -99,7 +99,7 @@ export async function mount(ctx, el) {
       flip.onclick = () => run().then(() => draw(), e => fail(said, e));
       tools.append(flip);
     }
-    tools.append(h("button", { type: "button", className: "cw-btn", textContent: "Copy link", onclick: e => navigator.clipboard?.writeText(items.linkOf(poll.ref, "poll")).then(() => (e.target.textContent = "Copied"), x => fail(said, x)) }));
+    tools.append(h("button", { type: "button", className: "cw-btn", textContent: "Copy link", onclick: e => theme.copy(items.linkOf(poll.ref, "poll")).then(() => (e.target.textContent = "Copied"), x => fail(said, x)) }));
     const t = v.tally;
     // RESULTS: live, or once closed (a display rule — every record is readable by the poll's readers: transparent v1).
     const shown = !(m.results === "after" && m.open);

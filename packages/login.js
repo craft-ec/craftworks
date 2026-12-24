@@ -1,13 +1,22 @@
-// LOGIN, a component: the dialog — LOGIN | REGISTER — shown when a page needs someone logged in, like any website's,
-// and not before. The ways in are the `auth` capability's; this is only their UI.
+// LOGIN, a component: the dialog — LOG IN | CREATE ACCOUNT — shown when a page needs someone logged in, like any
+// website's, and not before. The ways in are the `auth` capability's; this is only their UI.
 //
 //   const login = await ctx.require("login");
 //   const s = await login.session({ tab: "login" | "register" })   // the person; the dialog if nobody is; null if closed
+//
+// WHO FIRST, THEN THE PROOF (owner 12-24: "saved account on the node is selectable then only enter the correct pin"):
+// one screen at a time —
+//   pick    the accounts saved on this node, by name
+//   device  the PIN of the one picked
+//   find    an account not saved here: its id, looked up on the network and shown before anything secret is asked
+//   words / pass   that account's recovery words, or its passphrase where it set one; and a PIN for this node.
+// A PIN never logs in on a new node: it is this node's alone, and nothing of it is on the network.
 export async function start(ctx) {
   const auth = await ctx.require("auth");
   // Loaded before anyone logs in: after a words login it takes this node into the account's MLS group.
   await ctx.require("keys");
   const { glue } = await ctx.require("node");
+  const theme = await ctx.require("theme");
 
   async function session({ tab = "login" } = {}) {
     return (await auth.check.strict()) ?? dialog(tab);
@@ -42,61 +51,95 @@ export async function start(ctx) {
             max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); display: grid; grid-template-rows: auto minmax(0, 1fr);
             gap: .7em; }
           .auth-dialog [data-panel] { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-          .auth-dialog .accounts { display: grid; max-height: min(12em, 30dvh); overflow-y: auto; overscroll-behavior: contain; }
-          .auth-dialog .tabs { display: flex; gap: .5em; }
-          .auth-dialog .tabs button { border: 0; background: none; cursor: pointer; padding: var(--cw-space-1) var(--cw-space-2); border-radius: var(--cw-radius-sm); }
+          .auth-dialog .tabs { display: flex; gap: var(--cw-space-1); align-items: center; }
+          .auth-dialog .tabs button { border: 0; background: none; color: var(--cw-muted); padding: 6px var(--cw-space-2); }
           .auth-dialog .tabs button:hover { background: var(--cw-hover); }
-          .auth-dialog .close { margin-left: auto; }
-          .auth-dialog .tabs button[aria-selected="true"] { font-weight: 600; box-shadow: inset 0 -2px var(--cw-accent); }
-          .auth-dialog form { display: grid; gap: .5em; }
-                    .auth-dialog input:not([type="checkbox"]), .auth-dialog textarea { padding: .4em; }
-          .auth-dialog form > button:not(.swap) { background: var(--cw-accent); color: var(--cw-accent-fg); border: 0; border-radius: var(--cw-radius-sm); padding: var(--cw-space-2); cursor: pointer; }
-          .auth-dialog .swap { border: 0; background: none; color: var(--cw-accent); cursor: pointer; padding: 0; justify-self: start; }
-          .auth-dialog .said { min-height: 1.2em; font-size: var(--cw-text-sm); margin: 0; }
+          .auth-dialog .tabs button[aria-selected="true"] { color: var(--cw-fg); font-weight: 600; background: var(--cw-accent-soft); }
+          .auth-dialog .close { margin-left: auto; display: grid; place-items: center; }
+          .auth-dialog form, .auth-dialog .pick { display: grid; gap: var(--cw-space-3); padding: 2px; }
+          .auth-dialog h2 { margin: 0; }
+          .auth-dialog label { display: grid; gap: var(--cw-space-1); font-size: var(--cw-text-sm); font-weight: 600; }
+          .auth-dialog label:has([type="checkbox"]) { display: flex; gap: var(--cw-space-2); align-items: center; font-weight: 400; }
+          .auth-dialog input:not([type="checkbox"]), .auth-dialog textarea { padding: 9px var(--cw-space-3); font-weight: 400; font-size: 1rem; width: 100%; box-sizing: border-box; }
+          .auth-dialog form > button:not(.swap) { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; padding: 10px var(--cw-space-3); font-weight: 600; }
+          .auth-dialog .swap { border: 0; background: none; color: var(--cw-accent); padding: var(--cw-space-1) 0; justify-self: start; text-align: left; }
+          .auth-dialog .swap:hover { background: none; text-decoration: underline; }
+          .auth-dialog .said:empty { display: none; }
+          .auth-dialog .said { font-size: var(--cw-text-sm); margin: 0; }
+          .auth-dialog .said.bad { color: var(--cw-danger); }
+          /* THE ACCOUNTS: a bounded list of its own, so the other ways in stay beside it. */
+          .auth-dialog .accounts { display: grid; gap: 2px; max-height: min(20em, 45dvh); overflow-y: auto; overscroll-behavior: contain; }
+          .auth-dialog .accounts button { display: flex; align-items: center; gap: var(--cw-space-3); border: 0; background: none; text-align: left; padding: var(--cw-space-2); min-height: 52px; }
+          .auth-dialog .accounts button:focus-visible { outline-offset: -2px; }
+          .auth-dialog .accounts button:hover { background: var(--cw-hover); }
+          .auth-dialog .accounts button > .n, .auth-dialog .whom .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+          .auth-dialog .whom { display: flex; align-items: center; gap: var(--cw-space-3); padding: var(--cw-space-2) var(--cw-space-3); background: var(--cw-hover); border-radius: var(--cw-radius-sm); }
+          .auth-dialog .shown { columns: 3; font-family: var(--cw-font-mono); margin: 0; }
           .auth-dialog.busy .card { cursor: progress; }
           .auth-dialog .note { font-size: var(--cw-text-sm); color: var(--cw-muted); margin: 0; }
         }</style>
         <div class="card">
           <div class="tabs" role="tablist">
-            <button type="button" role="tab" data-tab="login" aria-selected="true">Login</button>
-            <button type="button" role="tab" data-tab="register" aria-selected="false">Register</button>
-            <button type="button" class="close" aria-label="Close">✕</button>
+            <button type="button" role="tab" data-tab="login" aria-selected="true">Log in</button>
+            <button type="button" role="tab" data-tab="register" aria-selected="false">Create account</button>
+            <button type="button" class="close" aria-label="Close"></button>
           </div>
           <div data-panel="login">
-            <form class="device">
-              <strong>Log in with this node</strong>
-              <div class="accounts" role="radiogroup" aria-label="Your account"></div>
+            <div class="pick" data-screen="pick">
+              <h2>Choose your account</h2>
+              <div class="accounts"></div>
+              <p class="note looking" role="status">Looking for the accounts saved on this node…</p>
+              <button type="button" class="swap" data-to="find">Log in to another account</button>
+            </div>
+            <form class="device" data-screen="device" hidden>
+              <h2>Enter your PIN</h2>
+              <div class="whom"></div>
+              <p class="note older" hidden>For an account saved here by an earlier version of Craftworks, which this one cannot list by name.</p>
               <label>PIN <input name="pin" type="password" inputmode="numeric" autocomplete="off" required></label>
               <button>Log in</button>
-              <p class="said"></p>
-              <button type="button" class="swap" data-to="words">Use recovery words instead</button>
-              <button type="button" class="swap" data-to="pass">Use a passphrase instead</button>
+              <p class="said" role="status"></p>
+              <button type="button" class="swap forgot">Forgot the PIN?</button>
+              <button type="button" class="swap" data-to="pick">Choose another account</button>
             </form>
-            <form class="words" hidden>
-              <strong>Log in with recovery words</strong>
-              <p class="note">On any node: your words open your account, and this node joins it with its own PIN.</p>
-              <label>Your 12 or 24 words <textarea name="words" rows="3" autocomplete="off" spellcheck="false" required></textarea></label>
-              <label>Create a PIN (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
+            <form class="find" data-screen="find" hidden>
+              <h2>Log in on this node for the first time</h2>
+              <p class="note">Enter your account's id, or a link to your page. The id is in Settings, under Card, on a node where you are logged in. If you are shown in Discover, name#code works too.</p>
+              <label>Account id <input name="id" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="did:craftec:…" required></label>
+              <button>Find my account</button>
+              <p class="said" role="status"></p>
+              <button type="button" class="swap" data-to="words">I only have my recovery words</button>
+              <button type="button" class="swap old" hidden>My account is from an earlier version</button>
+              <button type="button" class="swap back" data-to="pick" hidden>Back to the accounts on this node</button>
+            </form>
+            <form class="words" data-screen="words" hidden>
+              <h2>Enter your recovery words</h2>
+              <div class="whom" hidden></div>
+              <p class="note">They prove the account is yours. The PIN is new, and opens your account on this node only.</p>
+              <label>Your 12 or 24 words <textarea name="words" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea></label>
+              <label>Choose a PIN for this node (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
               <label>Confirm the PIN <input name="again" type="password" minlength="6" autocomplete="off" required></label>
               <button>Log in</button>
-              <p class="said"></p>
-              <button type="button" class="swap" data-to="device">Back to PIN</button>
+              <p class="said" role="status"></p>
+              <button type="button" class="swap" data-to="pass" hidden>Use my passphrase instead</button>
+              <button type="button" class="swap" data-to="find">Back</button>
             </form>
-            <form class="pass" hidden>
-              <strong>Log in with your passphrase</strong>
-              <p class="note">On a new node, without your words: your account's id and the passphrase you set (Account → Security).</p>
-              <label>Your account's id <input name="id" autocomplete="off" spellcheck="false" placeholder="did:craftec:…" required></label>
+            <form class="pass" data-screen="pass" hidden>
+              <h2>Enter your passphrase</h2>
+              <div class="whom"></div>
+              <p class="note">The recovery passphrase you set for this account. The PIN is new, and opens your account on this node only.</p>
               <label>Passphrase <input name="passphrase" type="password" autocomplete="off" required></label>
-              <label>Create a PIN (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
+              <label>Choose a PIN for this node (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
               <label>Confirm the PIN <input name="again" type="password" minlength="6" autocomplete="off" required></label>
               <button>Log in</button>
-              <p class="said"></p>
-              <button type="button" class="swap" data-to="device">Back to PIN</button>
+              <p class="said" role="status"></p>
+              <button type="button" class="swap" data-to="words">Use my recovery words instead</button>
+              <button type="button" class="swap" data-to="find">Back</button>
             </form>
           </div>
           <div data-panel="register" hidden>
             <form class="register">
-              <strong>Register with this node</strong>
+              <h2>Create an account</h2>
+              <p class="note">The PIN opens it on this node. Next, you are shown the recovery words that open it anywhere else.</p>
               <label>Create a PIN (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
               <label>Confirm the PIN <input name="again" type="password" minlength="6" autocomplete="off" required></label>
               <label><input type="checkbox" name="bring"> I bring my own recovery words</label>
@@ -106,10 +149,10 @@ export async function start(ctx) {
               <p class="said"></p>
             </form>
             <form class="words-once" hidden>
-              <strong>Your recovery words</strong>
+              <h2>Your recovery words</h2>
               <p class="note">Write these down and keep them offline. They are your account: with them you log in on any
               node and get your account back. They are shown only now; no node keeps them.</p>
-              <ol class="shown" style="columns:3;font-family:monospace"></ol>
+              <ol class="shown"></ol>
               <label><input type="checkbox" name="kept" required> I have written them down</label>
               <button>Create my account</button>
               <p class="said"></p>
@@ -118,15 +161,23 @@ export async function start(ctx) {
         </div>`;
       document.body.append(box);
       const q = s => box.querySelector(s);
-      const say = (f, t) => (f.querySelector(".said").textContent = t);
+      const say = (f, t, bad = false) => {
+        const s = f.querySelector(".said");
+        s.textContent = t;
+        s.classList.toggle("bad", bad);
+      };
+      q(".close").append(theme.icon("close"));
+      // The first thing to fill in or press on what shows.
+      const focusIn = el => [...el.querySelectorAll("input, textarea, .accounts button")].find(x => x.offsetParent)?.focus();
       for (const t of box.querySelectorAll("[data-tab]")) {
         t.addEventListener("click", () => {
           for (const u of box.querySelectorAll("[data-tab]")) u.setAttribute("aria-selected", String(u === t));
           for (const p of box.querySelectorAll("[data-panel]")) p.hidden = p.dataset.panel !== t.dataset.tab;
-          box.querySelector(`[data-panel="${t.dataset.tab}"] input`).focus();
+          focusIn(q(`[data-panel="${t.dataset.tab}"]`));
         });
       }
       const done = a => {
+        moves += 1;
         box.remove();
         resolve(auth.accept(a));
       };
@@ -144,14 +195,17 @@ export async function start(ctx) {
         resolve(null);
       });
       const why = r =>
-        r.choose ? "Choose your account above, then log in."
+        r.choose ? "Go back and choose your account first."
         : r.slow ? "Your node is still loading the new version of your login (a minute, after an update): try again shortly — this did not count as a wrong PIN here."
-        : r.wrongPin ? `Wrong PIN. ${r.wrongPin.triesLeft} tries left on this node.`
-        : r.locked ? "Too many wrong PINs: this node is locked. Log in with your recovery words or your passphrase: that opens it again."
+        : r.wrongPin ? `Wrong PIN for this account.${r.wrongPin.triesLeft == null ? "" : ` ${r.wrongPin.triesLeft} ${r.wrongPin.triesLeft === 1 ? "try" : "tries"} left on this node.`}`
+        : r.locked ? "Too many wrong PINs: PINs are locked on this node. Press “Forgot the PIN?” and log in with your recovery words or passphrase: that opens it again."
         : r.refused === "PinTaken" ? "That PIN is taken on this node: choose another."
-        : r.missing ? "That account is not on this node's login: log in with your recovery words or your passphrase — this did not count as a wrong PIN."
+        : r.unreadable ? "That is not an account id. It starts with did:craftec: and is about 56 characters long."
+        : r.missing && r.name ? "No account shown in Discover has that name. Enter the account's full id instead."
+        : r.missing && r.asked ? "No account with that id was found on the network. Check the id, or try again in a minute."
+        : r.missing ? "That account is no longer saved on this node. Press “Forgot the PIN?” to log in with your recovery words or passphrase. This did not count as a wrong PIN."
         : r.error ?? `Refused: ${r.refused}`;
-      const on = (form, run) =>
+      const on = (form, run, { free = false } = {}) =>
         form.addEventListener("submit", async e => {
           e.preventDefault();
           // (Every submit said, and one turned away while another runs — 10-31, k88: "Next" left the dialog as it was and
@@ -159,74 +213,159 @@ export async function start(ctx) {
           ctx.log("login", { what: `${form.className || "form"}: submitted${busy ? " — turned away: another is still working" : ""}` });
           if (busy) return;
           say(form, "Working…");
-          hold(true);
+          // (`free`: a step that changes nothing — a lookup — holds only its own button; an answer that comes after the
+          // person went elsewhere in the dialog, or closed it, is dropped.)
+          const was = moves;
+          const go = form.querySelector("button:not(.swap)");
+          free ? (go.disabled = true) : hold(true);
           let r;
           try {
-            r = await run().catch(err => ({ error: err?.message ?? String(err) }));
+            r = await run().catch(err => ({ error: ctx.say(err) }));
           } finally {
-            hold(false);
+            free ? (go.disabled = false) : hold(false);
           }
           ctx.log("login", { what: `${form.className || "form"}: ${r?.unlocked ? "logged in" : r ? `said: ${why(r)}` : "next step shown"}` });
+          if (free && was !== moves) return;
           if (r?.unlocked) return done(r);
-          if (r) say(form, why(r));
+          if (!r) return;
+          say(form, why(r), true);
+          if (r.wrongPin) (form.pin.select(), form.pin.focus());
         });
 
-      // The Login tab's ways — this node's PIN, the recovery words, a passphrase — one at a time.
-      for (const b of box.querySelectorAll("button.swap")) {
+      // ONE SCREEN AT A TIME of the Log in tab; `moves` counts the changes (what a lookup under way is checked against).
+      let moves = 0;
+      const show = name => {
+        moves += 1;
+        for (const s of box.querySelectorAll("[data-screen]")) s.hidden = s.dataset.screen !== name;
+        if (q(`[data-screen=${name}] .said`)) say(q(`[data-screen=${name}]`), "");
+        focusIn(q(`[data-screen=${name}]`));
+      };
+      // AN ACCOUNT AS SHOWN HERE: its mark and its name, by its id until its card is read.
+      const directory = ctx.optional("login: directory", ctx.require("directory"), () => null);
+      const nameOf = did => directory.then(d => ctx.optional("login: a name", d?.name(did), () => null));
+      const draw = (el, did, name) => el.replaceChildren(theme.face(name, did, { size: 34 }), theme.h("span", { className: "n", title: did }, theme.named(name)));
+      const person = (el, did, { read = true } = {}) => {
+        const known = names.get(did);
+        draw(el, did, known ?? `#${did.replace(/^did:craftec:/, "").slice(0, 6)}`);
+        if (read && !known) ctx.background("login: a name", nameOf(did).then(n => n && (names.set(did, n), el.dataset.did === did && draw(el, did, n))));
+        el.dataset.did = did;
+      };
+      const names = new Map(); // did → the name shown
+
+      // 1. THE ACCOUNTS ON THIS NODE (by the build holding each — `auth.accounts`), as they become known: this build's at
+      // once, an update's from the earlier builds after. Added at the end, never moved: a row is not pulled from under a
+      // finger. A row's NAME is read once the row is in view (a test node lists 100+).
+      const pick = q(".pick");
+      const list = pick.querySelector(".accounts");
+      const saved = new Set();
+      const inView = new IntersectionObserver(es => {
+        for (const e of es) if (e.isIntersecting) (inView.unobserve(e.target), person(e.target, e.target.dataset.did));
+      }, { root: list });
+      const add = accounts => {
+        for (const { did } of accounts) {
+          if (saved.has(did)) continue;
+          saved.add(did);
+          const b = theme.h("button", { type: "button", onclick: () => choose(did) });
+          person(b, did, { read: false });
+          list.append(b);
+          inView.observe(b);
+          if (saved.size === 1 && !pick.hidden && document.activeElement?.closest?.(".auth-dialog") == null) b.focus();
+        }
+        q("form.find .back").hidden = !saved.size;
+      };
+      // The one whose PIN is asked: a did, or null — "from an earlier version" (a build that cannot say whom it holds).
+      let chosen = null;
+      const device = q("form.device");
+      const choose = (did, said = "") => {
+        chosen = did;
+        const whom = device.querySelector(".whom");
+        whom.hidden = !did;
+        device.querySelector(".older").hidden = !!did;
+        device.querySelector(".forgot").hidden = !did;
+        device.querySelector("[data-to=pick]").textContent = saved.size ? "Choose another account" : "Back";
+        device.querySelector("[data-to=pick]").dataset.to = saved.size ? "pick" : "find";
+        if (did) person(whom, did);
+        device.reset();
+        show("device");
+        say(device, said);
+      };
+      q("form.find .old").addEventListener("click", () => choose(null));
+      ctx.background("login: accounts", (async () => {
+        const all = await ctx.optional("login: auth.accounts", auth.accounts(add), () => []);
+        add(all);
+        pick.querySelector(".looking").hidden = true;
+        q("form.find .old").hidden = !auth.unnamed();
+        ctx.log("login", { what: `${all.length} account(s) listed` });
+        // NONE SAVED HERE: the next step is the only one (unless they went on already).
+        pick.dataset.read = "1";
+        if (!saved.size && !pick.hidden) show("find");
+      })());
+      on(device, async () => auth.unlock(device.pin.value, chosen, { another: !chosen && saved.size > 0 }));
+
+      // 2. AN ACCOUNT NOT SAVED HERE: found by its id, shown, then its proof — its passphrase where it set one, else its
+      // words. (`found`: null — the words alone, which name their account themselves.)
+      let found = null;
+      const find = q("form.find");
+      const words = q("form.words");
+      const pass = q("form.pass");
+      const prove = (f, to) => {
+        found = f;
+        for (const form of [words, pass]) {
+          form.reset();
+          form.querySelector(".whom").hidden = !f;
+          if (f) person(form.querySelector(".whom"), f.did);
+        }
+        words.querySelector("[data-to=pass]").hidden = !f?.passphrase;
+        show(to);
+      };
+      on(find, async () => {
+        const was = moves;
+        const slow = setTimeout(() => was === moves && box.isConnected && say(find, "Still looking. An account far away on the network can take a minute or two."), 15000);
+        let f;
+        try {
+          f = await (await ctx.require("recovery")).find(find.id.value);
+        } finally {
+          clearTimeout(slow);
+        }
+        if (!f.did) return { ...f, asked: true };
+        if (was !== moves || !box.isConnected) return null;
+        if (f.handle) names.set(f.did, `${f.handle}#${f.did.replace(/^did:craftec:/, "").slice(0, 6)}`);
+        // (Already saved here: its PIN is enough.)
+        if (saved.has(f.did)) choose(f.did, "This account is already saved on this node.");
+        else prove(f, f.passphrase ? "pass" : "words");
+        return null;
+      }, { free: true });
+      // THE PIN FORGOTTEN (or locked): the same proof for the account picked; whether it has a passphrase is read behind.
+      device.querySelector(".forgot").addEventListener("click", () => {
+        const did = chosen;
+        prove({ did, passphrase: false }, "words");
+        const mine = found;
+        ctx.background("login: a passphrase", ctx.require("recovery").then(r => r.find(did)).then(f => {
+          if (f.passphrase && found === mine) ((found.passphrase = true), (words.querySelector("[data-to=pass]").hidden = false));
+        }));
+      });
+      for (const b of box.querySelectorAll("button.swap[data-to]")) {
         b.addEventListener("click", () => {
-          for (const f of ["device", "words", "pass"]) q(`form.${f}`).hidden = f !== b.dataset.to;
-          q(`form.${b.dataset.to}`).querySelector("textarea, input").focus();
+          const from = b.closest("[data-screen]").dataset.screen;
+          if (from === "find" && b.dataset.to === "words") return prove(null, "words");
+          show(b.dataset.to);
         });
       }
-      const device = q("form.device");
-      // WHICH ACCOUNT (the accounts on this node, by the build holding each — `auth.accounts`): the PIN goes only to
-      // that one's build, never tried against another person's (10-30). "Another account": one from before the builds
-      // listed their accounts — the PIN asked of each, as before. PRESELECTED: the account the newest build listing
-      // accounts lists alone (`auth.namedOf` — used last on this node); none such, nothing is: the person picks. (No
-      // choice is kept: the page has no store — FOUNDATION B7.)
-      const picked = () => device.querySelector("input[name=acct]:checked")?.value || null;
-      ctx.background("login: accounts", (async () => {
-        const list = await ctx.optional("login: auth.accounts", auth.accounts(), () => []);
-        if (!list.length) return;
-        const directory = await ctx.optional("login: directory", ctx.require("directory"), () => null);
-        const preset = auth.namedOf(list);
-        const choice = (value, text) => {
-          const l = document.createElement("label");
-          // (A pick is required: with none preselected, the form does not send a PIN with no account.)
-          const i = Object.assign(document.createElement("input"), { type: "radio", name: "acct", value, checked: value === preset, required: true });
-          l.append(i, ` ${text}`);
-          return l;
-        };
-        const named = list.map(a => choice(a.did, directory?.shown?.(a.did) || `${a.did.slice(12, 20)}…`));
-        named.push(choice("", "Another account (from an earlier version)"));
-        device.querySelector(".accounts").replaceChildren(...named);
-        ctx.log("login", { what: `${list.length} account(s) listed, ${preset ? `${preset.slice(0, 24)}… preselected (the newest build listing accounts lists it alone)` : "none preselected: the person picks"}` });
-      })());
-      on(device, async () => {
-        // ("Another account" picked: the PIN is not named from the lists — `auth.unlock`; none drawn yet: it is.)
-        const another = device.querySelector("input[name=acct]:checked")?.value === "";
-        return auth.unlock(device.pin.value, picked(), { another });
-      });
-
-      const words = q("form.words");
-      on(words, async () => {
-        if (words.pin.value !== words.again.value) return { error: "The two PINs differ." };
-        let entropy;
-        try {
-          entropy = glue.CraftworksCore.entropy_of(words.words.value);
-        } catch (e) {
-          return { error: String(e) };
-        }
-        return auth.join(entropy, words.pin.value);
-      });
-
+      const join = async (form, entropy) => {
+        if (form.pin.value !== form.again.value) return { error: "The two PINs differ." };
+        return auth.join(await entropy(), form.pin.value, { did: found?.did ?? null });
+      };
+      on(words, () =>
+        join(words, () => {
+          try {
+            return glue.CraftworksCore.entropy_of(words.words.value);
+          } catch (e) {
+            throw new Error(String(e?.message ?? e));
+          }
+        }),
+      );
       // A PASSPHRASE: the words' entropy out of the account's recovery copy, then as with the words.
-      const pass = q("form.pass");
-      on(pass, async () => {
-        if (pass.pin.value !== pass.again.value) return { error: "The two PINs differ." };
-        const entropy = await (await ctx.require("recovery")).open(pass.id.value, pass.passphrase.value);
-        return auth.join(entropy, pass.pin.value);
-      });
+      on(pass, () => join(pass, async () => (await ctx.require("recovery")).open(found.did, pass.passphrase.value)));
 
       // REGISTER: the PIN, then the new words shown once, then the account.
       const register = q("form.register");

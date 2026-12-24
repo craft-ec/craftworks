@@ -224,7 +224,7 @@ export async function mount(ctx, el) {
       flip.onclick = () => run().then(() => openForm(ref, at), e => fail(said, e));
       tools.append(flip);
     }
-    tools.append(h("button", { type: "button", className: "cw-btn", textContent: "Copy link", onclick: e => navigator.clipboard?.writeText(items.linkOf(ref, "form")).then(() => (e.target.textContent = "Copied"), x => fail(said, x)) }));
+    tools.append(h("button", { type: "button", className: "cw-btn", textContent: "Copy link", onclick: e => theme.copy(items.linkOf(ref, "form")).then(() => (e.target.textContent = "Copied"), x => fail(said, x)) }));
     const top = h("div", {}, h("h1", { textContent: form.title || "Untitled form" }), h("p", { className: "by" }, h("span", { className: `chip${m.open ? " open" : ""}`, textContent: m.open ? "Open" : "Closed" }), directory.nameEl(form.by), m.once ? h("span", { textContent: "One response per account" }) : null));
     if (form.body) top.append(h("p", { className: "about", textContent: form.body }));
     page.replaceChildren(tools, said, top);

@@ -67,7 +67,7 @@ export async function mount(ctx, el) {
         <p class="line said note"></p><p class="note">Your card is public: anyone with your id sees it. Your name is only a name to show; your id is what makes you you.</p>`;
       box.append(card);
       const idLine = (label, value) => {
-        const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy", onclick: () => navigator.clipboard?.writeText(value).then(() => (copy.textContent = "Copied"), e => (copy.textContent = ctx.say(e))) });
+        const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy", onclick: () => theme.copy(value).then(() => (copy.textContent = "Copied"), e => (copy.textContent = ctx.say(e))) });
         return h("div", { className: "id" }, h("b", { textContent: label }), h("code", { textContent: value }), copy);
       };
       box.append(h("section", {}, h("div", {}, idLine("Your id", s.did), idLine("This node's key", s.member))));
@@ -439,8 +439,8 @@ export async function mount(ctx, el) {
       const pass = document.createElement("section");
       pass.innerHTML = `<h3>Recovery passphrase (optional)</h3>
         <p>A shortcut for your words: they are sealed with a passphrase you choose, and the sealed copy is kept on your
-        card. On a new device you then log in with your account's id and this passphrase (Log in → Use a passphrase
-        instead) — no words to type. It does not replace the words; changing the words removes it (set it again).</p>
+        card. On a new device you then log in with your account's id and this passphrase (Log in → Log in to another
+        account) — no words to type. It does not replace the words; changing the words removes it (set it again).</p>
         <p class="note">Anyone can fetch the sealed copy and try guesses, so make it long: a sentence of 4 or more words.</p>
         <p class="line state">Reading…</p>
         <form class="rec-form"><label>Your recovery words (once, to seal them) <textarea name="words" rows="2" autocomplete="off" spellcheck="false" required></textarea></label>
@@ -465,7 +465,7 @@ export async function mount(ctx, el) {
         try {
           await recovery.set(recForm.words.value, recForm.passphrase.value);
           recForm.reset();
-          recSaid.textContent = "Set. On a new device: Log in → Use a passphrase instead.";
+          recSaid.textContent = "Set. On a new device: Log in → Log in to another account, with your account's id.";
           recState();
         } catch (err) {
           recSaid.textContent = `Not set: ${ctx.say(err)}`;

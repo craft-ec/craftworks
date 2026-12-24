@@ -515,6 +515,19 @@ export async function start(ctx) {
       (input ?? yes).focus();
     });
   }
+  // A COPY to the clipboard, the one way: selected and copied as Ctrl+C does — the node shell's frame has no
+  // clipboard-write permission, where `writeText` is refused —, else the clipboard's own door.
+  async function copy(text) {
+    const from = document.activeElement;
+    const t = Object.assign(document.createElement("textarea"), { value: String(text), readOnly: true });
+    t.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+    (from?.closest?.("dialog[open]") ?? document.body).append(t);
+    t.select();
+    const done = document.execCommand("copy");
+    t.remove();
+    from?.focus?.({ preventScroll: true });
+    if (!done) await navigator.clipboard.writeText(String(text));
+  }
   // AN ELEMENT (every package's): `tag` with `props` set on it, then `kids` appended — nested lists flattened; nothing,
   // false and "" left out.
   const h = (tag, props = {}, ...kids) => {
@@ -549,5 +562,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, has, appIcon, face, blank, row, stats, table, setting, back, head, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, when, at, time, named, state, size, cell, loading, action, ask };
 }
