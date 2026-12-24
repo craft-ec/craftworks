@@ -448,6 +448,7 @@ export async function run(boot) {
         mod = { mount: async (c, host) => (await require("where")).spacesPage(host, appEntry.route.slice(1)) };
       // AN APP NOT RUN HERE (a page published as BYTES, not a module): run in its OWN FRAME by the app host, with the
       // system API only (FOUNDATION.md §3, "Apps are installed").
+      if (turn !== turns[slot]) return; // (left while its package came: never mounted where nobody looks)
       if (mod instanceof Uint8Array) {
         const bytes = mod;
         // Its app (the manifest's entry for this page's route): its key and the KINDS it may make and read.
@@ -497,7 +498,12 @@ export async function run(boot) {
     inShow += 1;
     return showNow(at).finally(() => (inShow -= 1));
   }
+  // THE LAST MOVE ALONE is drawn: a show overtaken by the next (a login still being checked on a slow node, while a page
+  // open to all was drawn) stops there — it used to draw its own app over the one opened after it.
+  let moves = 0;
   async function showNow(at) {
+    const mine = ++moves;
+    const left = () => mine !== moves;
     const { inSpace, full } = placeOf(at);
     ctx.space = inSpace ? inSpace[1] : null;
     // A page MOVED (the manifest's `moved`: an app renamed): its old links open the new page, the address made the new.
@@ -524,7 +530,9 @@ export async function run(boot) {
       const key = JSON.stringify(names);
       // A header or footer the new page shares is kept, not rebuilt; each shown component hears the new route.
       if (filled[slot] !== key) {
+        filled[slot] = null; // (neither, until it is filled: a move meanwhile fills it itself)
         await fill(slot, names);
+        if (left()) return;
         filled[slot] = key;
       }
     }
@@ -536,8 +544,10 @@ export async function run(boot) {
       if (location.hash.replace(/^#/, "") === at) location.hash = "#/";
       return;
     }
+    if (left()) return;
     if (rec.out === "login") rec.out = "loading";
     await fill("body", page.body ?? []);
+    if (left()) return;
     dispatchEvent(new CustomEvent("craftworks:route", { detail: route }));
     shellAddress();
     ctx.appsOpened.add(route);
