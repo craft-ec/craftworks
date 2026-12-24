@@ -11,7 +11,8 @@ export async function mount(ctx, el) {
          colour; what belongs to the open space (or to a page with parts) sits indented beneath it; Settings last. */
       .cw-side { width: 232px; box-sizing: border-box; padding: var(--cw-space-3) var(--cw-space-2); overflow-y: auto; scrollbar-width: thin; background: var(--cw-chrome); }
       .cw-side:empty { display: none; }
-      .cw-side nav { min-height: 100%; display: flex; flex-direction: column; gap: var(--cw-space-4); }
+      .cw-side section { margin: 0; }
+      .cw-side nav { min-height: 100%; display: flex; flex-direction: column; gap: var(--cw-space-5); }
       .cw-side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
       .cw-side .line { display: flex; align-items: center; gap: 10px; box-sizing: border-box; width: 100%; min-height: 34px; margin: 0; padding: 4px 10px; border: 0; border-radius: var(--cw-radius-sm); background: none; color: inherit; font: inherit; line-height: 1.3; text-align: left; text-decoration: none; cursor: pointer; }
       .cw-side .line:hover { background: var(--cw-hover); }
