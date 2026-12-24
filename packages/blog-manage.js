@@ -49,7 +49,7 @@ export async function start(ctx) {
       .blm form h3 { margin: 0; }
       .blm form label.f { display: grid; gap: 4px; font-size: var(--cw-text-sm); font-weight: 600; }
       .blm form label.f input { font-weight: 400; }
-      .blm .tools > label { display: inline-flex; align-items: center; }
+      .blm .tools > label { box-sizing: border-box; display: inline-flex; align-items: center; }
       .blm .looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cw-space-3); border: 0; margin: 0; padding: 0; }
       .blm .looks label { display: grid; align-content: start; gap: var(--cw-space-1); cursor: pointer; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-2); position: relative; }
       .blm .looks label:has(:checked) { border-color: var(--cw-accent); box-shadow: 0 0 0 1px var(--cw-accent); }
