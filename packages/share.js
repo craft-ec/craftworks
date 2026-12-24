@@ -135,7 +135,13 @@ export async function start(ctx) {
     // saves, bundles and links still open it). Another's row (an admin's move): removed, as before.
     if (it.by === (await space.me.strict())) await items.editItem(it.ref, "", { title: "", files: [], meta: { movedTo: moved } });
     else await items.remove(it.ref);
-    return moved;
+    return carried(it, moved);
+  }
+  // A video's or an audio's CAPTIONS go with it (`caption-store.carry`: this person's, never left read more widely than
+  // it now is). One that could not follow is reported; the move itself stands.
+  async function carried(it, now) {
+    if ((await ctx.require("kinds")).attachesTo("caption").includes((await ctx.require("kinds")).domain(it.kind))) await (await ctx.require("caption-store")).carry(it.ref, now).catch(e => ctx.failed("captions", e, `${it.title}: its captions did not follow it: ${e.message}`));
+    return now;
   }
   const moveTo = (it, to, meta = it.meta) => relocate(it, { board: to?.id ?? null, audience: to ? "members" : "private", meta });
 
@@ -162,7 +168,7 @@ export async function start(ctx) {
     const codoc = (await ctx.require("kinds")).coedited(it.kind) ? await ctx.require("codoc") : null;
     const carry = codoc ? { before: async () => { const snap = await codoc.snapshot(ref); await codoc.clear(ref); return snap; }, after: snap => codoc.seed(ref, snap) } : {};
     const here = await items.setAudienceHere(ref, audience, carry);
-    if (here) return here;
+    if (here) return carried(it, here);
     // ANOTHER PLACE (a group, a circle, a role's): moved — the old one left pointing at the new (`relocate`).
     return relocate(it, { board: at.home?.id ?? null, audience });
   }

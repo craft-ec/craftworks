@@ -239,7 +239,7 @@ renderer: the source escaped first, so the only markup is the rules'). A file is
 file shows only to who reads the item. An image shows its preview, then loads once in view; a video or an audio shows a
 COVER (its poster or album cover, ▶, its length) and loads only when played. Video and audio written inline go through
 the media pipeline (`video-studio`: streamed, a cover, a video id), so their subtitles, lyrics and transcripts are found
-by that id — ONE lookup (`subtitle-store.tracksFor(item, file)`) and ONE view (`media-view`: a cover until played, the player,
+by that id — ONE lookup (`caption-store.tracksFor(item, file)`) and ONE view (`media-view`: a cover until played, the player,
 its tracks, "💬" to add or edit, an audio's lines in time) for a Videos or Audio item and for media inline in a post, so
 the same video shows the same tracks wherever it shows. Videos and Audio have a public view (Discover), as Board. The editor (`md-editor`, Reddit's): RICH TEXT by default —
 formatted as it reads, media shown as itself — with Markdown as the alternative (the choice kept); what is kept is always
@@ -283,20 +283,30 @@ duration, at }`, the file's reference as `files` makes it). Playing: an MP4 by B
 it on the fly — the range read as the file's chunks (a seek reads only the chunks it lands in); any other container
 (or a browser without MediaSource) loads whole. What follows is where it goes once the basic works.
 
-**Subtitles — data of their own, like Drive's files (built; owner 09-30).** A subtitle track is `content` of the
-attaching kind "subtitle": its language and label, its cues a WebVTT file (never in the row), and what it is FOR — the
-VIDEO's ID, fixed at upload from the original's key (public: the content alone, so the same video anywhere has one
-id; private: salted by its space, so only its readers can name it). KEPT where its author chooses — with the video,
-their own, or a team's space — and FOUND by the video's id in the places the viewer can READ (the video's own, theirs,
-the spaces they are in, the people and spaces they follow): access control and privacy decide what loads, and nothing
-else is asked. `subtitle-store` owns it; players compose it; the SUBTITLES app is its lens (personal, and in a space:
-a group working on its videos' tracks); WebVTT or SRT in and out.
+**Captions — data of their own, like Drive's files (built; owner 09-30, reworked 12-24).** A caption is `content` of
+the attaching kind "caption": its language and name, its lines a WebVTT file (never in the row), and what it is FOR — the
+MEDIA's ID, fixed at upload from the original's key (public: the content alone, so the same video anywhere has one id;
+private: salted by its space, so only its readers can name it); a video kept as it was uploaded: its file's own id. KEPT
+where its author chooses — with the video, their own, or a team's space — and FOUND by the media's id in the places the
+viewer can READ (the video's own, theirs, the spaces they are in, the people they follow): access control and privacy
+decide what loads, and nothing else is asked. The post's own captions come first, then the like ones made elsewhere.
+- NEVER READ MORE WIDELY THAN ITS VIDEO: a caption's row names its file and the file's key. So one kept elsewhere is
+  written as its video is read (`items.attach`), and when a video moves or its audience changes its author's own captions
+  go with it (`share` calls `caption-store.carry`). Others' captions stay theirs: only its author changes a caption;
+  anyone else makes their own version, or a translation.
+- LOADED beside the media, not after it: the list at once, and only the lines of the one shown. The one shown is the
+  language this person chose last (`caption-store.prefs`, on every device), else their browser's.
+- DRAWN by the player (`media-view`, in `player-chrome`): over the picture and above its controls, with a menu for the
+  language, the size and Off; the same lines as a transcript under it, where a click plays from a line.
+- MANAGED in the CAPTION app: yours by what each is for, one whose video is gone moved to another; an editor with the
+  player beside the lines. What is not saved is kept as the account's own draft (`caption-store.keepDraft`).
+`caption-store` owns the data and the text formats (WebVTT, SRT, LRC or plain lines in; WebVTT or SRT out).
 
 **Media apps: one page, a domain each (built).** VIDEOS (`#/videos`: video, movie, TV episode, music video, short) and
 AUDIO (`#/audio`: music, podcast, audiobook) are ONE page (`media`) whose route names the domain; its sub-types filter
 the list. Audio is made like video (one AAC rendition, fragmented, streamed and seekable; its cover and tags — title,
 artist, album, year, genre, embedded lyrics — taken from the file). The timed text of an item is ONE capability named
-for what it is on: Subtitles on a video, LYRICS on a song or a music video, a TRANSCRIPT on a podcast or an audiobook
+for what it is on: CAPTIONS on a video, LYRICS on a song or a music video, a TRANSCRIPT on a podcast or an audiobook
 (`kinds.attachLabel`); for audio it is shown in time beside the player (the line playing lit; a click plays from it).
 
 **Settings are the CONTENT's, not the app's.** In a space, what may be read or written is set per DOMAIN (text,

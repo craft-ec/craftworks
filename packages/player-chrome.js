@@ -1,6 +1,7 @@
 // PLAYER CHROME, a component: a video's controls ON the picture — play/pause, the TIMELINE (what is buffered, what is
 // played, a frame from the scrub strip where the pointer or finger is; a click or a drag seeks), the time, QUALITY
-// (Auto or one rendition), subtitles, sound and full screen. Shown while paused; while playing, hidden 3 s after the
+// (Auto or one rendition), CAPTIONS (their words over the picture, above the controls while those show; which language,
+// their size), sound and full screen. Shown while paused; while playing, hidden 3 s after the
 // last touch, and back on any touch, tap or key (nothing is hover-only).
 //
 //   const chrome = await ctx.require("player-chrome");
@@ -8,6 +9,9 @@
 //   c.strip({ url, w, h, n, cols, every })     // the frames sprite, once read
 //   c.levels(labels, pick)                     // the renditions (`video-player`'s onLevels); pick(i | null)
 //   c.level(label)                             // the one playing (`video-player`'s onLevel)
+//   c.words(node | null)                       // the caption said now, over the picture
+//   c.captions({ name, tracks: [{ id, name, note }], id, on, size, pick(id | null), resize(n), manage })
+//                                              // what the CC menu offers (`media-view` keeps the choice)
 export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer components {
@@ -33,6 +37,12 @@ export async function start(ctx) {
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); pointer-events: none; }
     .cw-pc .cw-pc-tip[hidden] { display: none; }
     .cw-pc .cw-pc-tip span { position: absolute; left: 0; right: 0; bottom: -20px; text-align: center; text-shadow: 0 0 3px #000; }
+    /* THE WORDS: over the picture, clear of the controls while those show. Sized by the picture's width (--cw-pc-u, set
+       as it changes), times the reader's own choice. */
+    .cw-pc .cw-pc-words { position: absolute; left: 5%; right: 5%; bottom: 16px; z-index: 1; display: grid; justify-items: center; pointer-events: none; text-align: center;
+      font: 500 calc(var(--cw-pc-u, 20px) * var(--cw-pc-size, 1))/1.35 system-ui, sans-serif; color: #fff; transition: bottom 0.2s; }
+    .cw-pc:not(.idle) .cw-pc-words { bottom: 66px; }
+    .cw-pc .cw-pc-words > span { white-space: pre-line; overflow-wrap: anywhere; padding: 0.1em 0.45em; border-radius: 0.2em; background: rgba(0, 0, 0, 0.72); }
     .cw-pc .cw-pc-row { display: flex; align-items: center; gap: 6px; }
     .cw-pc.cw-pc button { font: inherit; color: #fff; background: none; border: 0; box-shadow: none; padding: 4px 6px; border-radius: 4px; cursor: pointer; min-height: 0; }
     .cw-pc.cw-pc button:focus-visible { outline: 2px solid #fff; }
@@ -47,9 +57,16 @@ export async function start(ctx) {
     .cw-pc .cw-pc-menu .speeds { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 10px 6px; }
     .cw-pc.cw-pc .cw-pc-menu .speeds button { width: auto; padding: 5px 9px; border-radius: 14px; background: rgba(255, 255, 255, 0.1); }
     .cw-pc.cw-pc .cw-pc-menu .speeds button.on { background: #fff; color: #000; }
-    .cw-pc .cw-pc-row button[aria-pressed="true"] { background: rgba(255, 255, 255, 0.25); }
+    .cw-pc .cw-pc-menu a { display: block; padding: 8px 14px 8px 36px; color: #fff; border-top: 1px solid rgba(255, 255, 255, 0.15); margin-top: 6px; }
+    /* A PHONE: the menus are a sheet at the foot of the screen, never cut off by a small picture. */
+    @media (max-width: 640px) {
+      .cw-pc:not(:fullscreen) .cw-pc-menu { position: fixed; left: 8px; right: 8px; bottom: 8px; max-height: 60vh; z-index: 50; font-size: 15px; }
+      .cw-pc.cw-pc:not(:fullscreen) .cw-pc-menu button { min-height: 44px; align-items: center; }
+      .cw-pc .cw-pc-row .sound input { display: none; } /* (a phone's own keys set its volume) */
+    }
+    .cw-pc.cw-pc .cw-pc-row button.cc[aria-pressed="true"] { box-shadow: inset 0 -3px #f03; border-radius: 0; }
     .cw-pc .cw-pc-row [hidden] { display: none; }
-    .cw-pc .cw-pc-row .time { font-variant-numeric: tabular-nums; }
+    .cw-pc .cw-pc-row .time { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .cw-pc .cw-pc-row .fill { flex: 1; }
     .cw-pc.cw-pc .cw-pc-row button { display: inline-grid; place-items: center; width: 34px; height: 30px; padding: 0; }
     .cw-pc .cw-pc-row button svg { width: 22px; height: 22px; fill: currentColor; }
@@ -101,13 +118,17 @@ export async function start(ctx) {
     const time = h("span", { className: "time", textContent: "0:00 / 0:00" });
     const mute = h("button", { type: "button", title: "Mute (m)", innerHTML: ICON.sound });
     const vol = h("input", { type: "range", min: 0, max: 1, step: 0.05, value: video.volume, title: "Volume" });
-    const cc = h("button", { type: "button", className: "cc", title: "Subtitles (c)", textContent: "CC", hidden: true });
+    const cc = h("button", { type: "button", className: "cc", title: "Captions (c)", textContent: "CC", hidden: true, "aria-haspopup": "true" });
     const gear = h("button", { type: "button", title: "Settings: quality, speed", innerHTML: ICON.gear, "aria-haspopup": "true" });
     const full = h("button", { type: "button", title: "Full screen (f)", innerHTML: ICON.full });
     const bar = h("div", { className: "cw-pc-bar" }, line, h("div", { className: "cw-pc-row" }, play, h("span", { className: "sound" }, mute, vol), time, h("span", { className: "fill" }), cc, gear, full));
     // SETTINGS: quality (Auto, and what Auto plays now; or one rendition) and playback speed.
     const menu = h("div", { className: "cw-pc-menu", hidden: true, role: "menu" });
-    stage.append(bar, menu);
+    // CAPTIONS: the languages there are, their size, and where they are managed — the CC button's own menu.
+    const ccMenu = h("div", { className: "cw-pc-menu", hidden: true, role: "menu" });
+    const words = h("div", { className: "cw-pc-words" });
+    stage.append(words, bar, menu, ccMenu);
+    new ResizeObserver(() => stage.style.setProperty("--cw-pc-u", `${Math.max(14, Math.min(44, stage.clientWidth * 0.027))}px`)).observe(stage);
     let labels = [];
     let pick = null;
     let chosen = null; // a rendition's index, or null: Auto
@@ -132,8 +153,9 @@ export async function start(ctx) {
       pick?.(i);
       menu.hidden = true;
     };
-    gear.onclick = e => (e.stopPropagation(), (menu.hidden = !menu.hidden), menu.hidden || drawMenu(), wake());
+    gear.onclick = e => (e.stopPropagation(), (ccMenu.hidden = true), (menu.hidden = !menu.hidden), menu.hidden || drawMenu(), wake());
     stage.addEventListener("pointerdown", e => !menu.hidden && !menu.contains(e.target) && e.target !== gear && !gear.contains(e.target) && (menu.hidden = true));
+    stage.addEventListener("pointerdown", e => !ccMenu.hidden && !ccMenu.contains(e.target) && !cc.contains(e.target) && (ccMenu.hidden = true));
 
     const len = () => (Number.isFinite(video.duration) && video.duration) || duration || 0;
     const draw = () => {
@@ -159,7 +181,7 @@ export async function start(ctx) {
     const wake = () => {
       stage.classList.remove("idle");
       clearTimeout(idle);
-      idle = setTimeout(() => !video.paused && !line.dragging && menu.hidden && stage.classList.add("idle"), 3000);
+      idle = setTimeout(() => !video.paused && !line.dragging && menu.hidden && ccMenu.hidden && stage.classList.add("idle"), 3000);
     };
     for (const ev of ["pointermove", "pointerdown", "keydown", "focusin"]) stage.addEventListener(ev, wake);
     video.addEventListener("play", wake);
@@ -181,26 +203,33 @@ export async function start(ctx) {
       else if (k === "arrowleft") video.currentTime = Math.max(0, video.currentTime - 5);
       else if (k === "m") mute.onclick();
       else if (k === "f") full.onclick();
-      else if (k === "c" && !cc.hidden) cc.onclick();
+      else if (k === "c" && !cc.hidden) flip();
+      else if (k === "escape" && !(menu.hidden && ccMenu.hidden)) menu.hidden = ccMenu.hidden = true;
       else return;
       e.preventDefault();
     });
 
-    // SUBTITLES: the element's tracks (added by whoever reads them), the first one on or off.
-    const tracks = () => [...video.textTracks].filter(t => t.kind === "subtitles" || t.kind === "captions");
-    const ccDraw = () => {
-      const ts = tracks();
-      cc.hidden = !ts.length;
-      cc.setAttribute("aria-pressed", String(ts.some(t => t.mode === "showing")));
+    // CAPTIONS, as they are given (`captions`): on or off (c), one of the languages, and how large.
+    let caps = null;
+    const SIZES = [["Small", 0.8], ["Normal", 1], ["Large", 1.35], ["Larger", 1.75]];
+    const flip = () => caps?.pick(caps.on ? null : caps.id);
+    const drawCc = () => {
+      cc.hidden = !caps?.tracks.length;
+      cc.setAttribute("aria-pressed", String(!!caps?.on));
+      if (!caps) return;
+      stage.style.setProperty("--cw-pc-size", String(caps.size));
+      if (ccMenu.hidden) return;
+      const one = (on, name, note, run) => h("button", { type: "button", role: "menuitemradio", "aria-checked": String(on), onclick: () => (run(), (ccMenu.hidden = true)) }, h("i", { textContent: on ? "✓" : "" }), name, note ? h("small", { textContent: note }) : null);
+      ccMenu.replaceChildren(
+        h("h4", { textContent: caps.name }),
+        one(!caps.on, "Off", "", () => caps.pick(null)),
+        ...caps.tracks.map(t => one(caps.on && t.id === caps.id, t.name, t.note, () => caps.pick(t.id))),
+        h("h4", { textContent: "Size" }),
+        h("div", { className: "speeds" }, ...SIZES.map(([name, n]) => h("button", { type: "button", className: caps.size === n ? "on" : "", textContent: name, onclick: () => caps.resize(n) }))),
+        ...(caps.manage ? [h("a", { href: caps.manage, textContent: "Add or edit captions" })] : []),
+      );
     };
-    cc.onclick = () => {
-      const ts = tracks();
-      const on = ts.some(t => t.mode === "showing");
-      ts.forEach((t, i) => (t.mode = !on && i === 0 ? "showing" : "disabled"));
-      ccDraw();
-    };
-    video.textTracks.addEventListener?.("addtrack", ccDraw);
-    video.textTracks.addEventListener?.("change", ccDraw);
+    cc.onclick = e => (e?.stopPropagation(), (menu.hidden = true), (ccMenu.hidden = !ccMenu.hidden), drawCc(), wake());
 
     // THE TIMELINE: a frame and its time where the pointer is (a finger too); a click or a drag seeks.
     let st = null;
@@ -233,6 +262,8 @@ export async function start(ctx) {
 
     return {
       el: stage,
+      words: node => words.replaceChildren(...(node ? [h("span", {}, node)] : [])),
+      captions: given => ((caps = given), drawCc()),
       strip(s) {
         st = s;
         Object.assign(tip.style, { width: `${s.w}px`, height: `${s.h}px`, backgroundImage: `url(${s.url})` });

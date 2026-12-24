@@ -17,7 +17,7 @@
 //   kinds.all()              // every kind that stands on its own (a comment answers one; a message is a conversation's)
 //   kinds.attaching()        // kinds that ATTACH to another item (`in`): a subtitle to a video or an audio item
 //   kinds.attachesTo("caption")   // the domains it attaches to: ["video", "audio"]
-//   kinds.attachLabel("caption", "music")   // "Lyrics" ("Transcript" on a podcast, "Subtitles" on a video)
+//   kinds.attachLabel("caption", "music")   // "Lyrics" ("Transcript" on a podcast, "Captions" on a video)
 //   kinds.parts("movie")     // its PAGE's parts (`item-page`): { look: "player"|"card", votes, comments, about } — what
 //                            // shows around the item, declared once per domain, never per app
 //   kinds.action("ballot")   // the policy action a kind is written under when not the default ("vote"), else null
@@ -171,8 +171,8 @@ export async function start() {
     // seen (a post, a video, a poll) public; what is kept or worked on (a document, a note, a file) private.
     yoursStartsAs: kind => (KEPT_PRIVATE.has(byKind.get(kind)?.domain ?? kind) ? "private" : "public"),
     // What an attaching kind is CALLED on an item of `target` kind: a caption on a song is its Lyrics, on a podcast
-    // or an audiobook its Transcript — one capability, named for what it is on.
+    // an audiobook or a recording its Transcript — one capability, named for what it is on.
     attachLabel: (kind, target) =>
-      kind !== "caption" ? (onTo.get(kind)?.label ?? kind) : ["music", "music-video"].includes(target) ? "Lyrics" : ["podcast", "audiobook"].includes(target) ? "Transcript" : "Subtitles",
+      kind !== "caption" ? (onTo.get(kind)?.label ?? kind) : ["music", "music-video"].includes(target) ? "Lyrics" : ["audio", "podcast", "audiobook"].includes(target) ? "Transcript" : "Captions",
   };
 }

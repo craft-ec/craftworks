@@ -1,6 +1,6 @@
 // MEDIA LOOK, a component: a video's, an audio's, an image's or a book's look WHOLE — on its own page (`item-page`), the same wherever it
 // opens. The player (`media-view`: its tracks by its video id), a video's scrub strip of frames, an audio's cover
-// (and a speed for a podcast or an audiobook), its lyrics or transcript line, its timed text; while its uploader's
+// (and a speed for a podcast or an audiobook), its captions or lyrics, said in time beside it; while its uploader's
 // devices still make it, what is done.
 //
 //   const look = await ctx.require("media-look");
@@ -23,9 +23,6 @@ export async function start(ctx) {
     .cw-media .stage .start:focus-visible span { outline: 2px solid var(--cw-accent); }
     .cw-media .cover { width: min(320px, 70vw); aspect-ratio: 1; border-radius: var(--cw-radius); overflow: hidden; background: var(--cw-hover); display: grid; place-items: center; font-size: 4rem; }
     .cw-media .cover img { width: 100%; height: 100%; object-fit: cover; }
-    .cw-media .timed { max-height: 320px; overflow: auto; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); }
-    .cw-media .timed p { margin: 4px 0; cursor: pointer; color: var(--cw-muted); }
-    .cw-media .timed p.on { color: var(--cw-fg); font-weight: 600; }
     .cw-media.pic .frame { display: grid; place-items: center; background: #111; border-radius: var(--cw-radius); overflow: auto; max-height: 80vh; cursor: zoom-in; }
     .cw-media.pic .frame img { max-width: 100%; max-height: 80vh; object-fit: contain; }
     .cw-media.pic.actual .frame { cursor: zoom-out; place-items: start; }
@@ -89,7 +86,7 @@ export async function start(ctx) {
     let strip = null;
     const onLevels = (labels, pick) => ((levels = [labels, pick]), c?.levels(labels, pick));
     const onLevel = l => ((label = l), c?.level(l));
-    const view = mediaView.create({ file: f, item: v.ref, kind: audio ? "audio" : "video", outside, itemKind: v.kind, onLevel, onLevels, cover: audio, place: audio });
+    const view = mediaView.create({ file: f, item: v.ref, kind: audio ? "audio" : "video", outside, itemKind: v.kind, onLevel, onLevels, cover: audio, place: audio, begin: audio ? null : () => start.click() });
     const video = view.media;
     if (!audio && f?.preview) video.poster = f.preview;
     // The whole poster is the ▶ (a click anywhere on it starts the player).
@@ -107,7 +104,7 @@ export async function start(ctx) {
     // STILL BEING MADE (the uploader's devices, in the background): what is done, and what now.
     const making = h("span", { className: "level" });
     const kept = h("span", { className: "level" });
-    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making, kept), view.note, speed, view.line, view.timed);
+    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making, kept), view.note, speed, view.said);
     let quiet = 0; // checks in a row with nothing being made (the work may not have started yet)
     const showMaking = async () => {
       if (!el.isConnected || v.by !== (await space.me.strict())) return;
@@ -138,14 +135,15 @@ export async function start(ctx) {
         const ds = new Set((await Promise.all(roots.map(r => keep.keepers(r)))).flat());
         if (ds.size && el.isConnected) kept.textContent = ` · kept by ${ds.size} ${ds.size === 1 ? "person" : "people"}`;
       }));
-      if (f && audio) view.prepare().catch(e => (view.note.textContent = ctx.say(e)));
-      else if (f)
+      if (f) view.prepare().catch(e => (view.note.textContent = ctx.say(e)));
+      if (f && !audio)
         start.onclick = () => {
           start.remove();
           c = chrome.attach(stage, video, { duration: f.duration ?? 0, width: f.width, height: f.height });
           if (strip) c.strip(strip);
           if (levels) c.levels(...levels);
           if (label) c.level(label);
+          view.on(c);
           view.play({ autoplay: true }).catch(e => (view.note.textContent = ctx.say(e)));
         };
       ctx.background("media-look: scrubStrip", scrubStrip());

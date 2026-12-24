@@ -92,6 +92,9 @@ export async function start(ctx) {
   // What stands on its own (a post, a video, a movie …: `kinds`): comments and votes answer these.
   const kinds = await ctx.require("kinds");
   const TOP = new Set(kinds.all());
+  // One item BY ITS REFERENCE may also be one that attaches to another (a caption): opened, saved and edited as any is
+  // (12-24: `placeOf` a caption answered "that item is not here", so no edit of a caption was ever saved).
+  const ANY = [...TOP, ...kinds.attaching()];
   // What a list shows: a kind, or KINDS (a domain's: `kinds.inDomain("video")` — videos, movies, episodes …).
   const kindsFor = k => (Array.isArray(k) ? k : [k]);
   const domainOf = k => kinds.policyDomain(k);
@@ -364,7 +367,7 @@ export async function start(ctx) {
         isPrivate: ref => isPrivate(idIn(ref)),
         // Its private posts read (before deciding whether something about one is private).
         whenPrivate: () => ctx.background("items: privReady", privReady),
-        post: async (kind, body, opts = {}) => (TOP.has(kind) ? (opts.private ? await privReady : pub) : await roomOf(idIn(opts.in))).post(kind, body, opts),
+        post: async (kind, body, opts = {}) => (opts.private ? await privReady : TOP.has(kind) ? pub : await roomOf(idIn(opts.in))).post(kind, body, opts),
         react: async (item, e, on, o) => (await roomOf(idIn(item))).react(item, e, on, o),
         remove: async id => (await roomOf(id)).remove(id),
         edit: async (id, body) => (await roomOf(id)).edit(id, body),
@@ -830,7 +833,7 @@ export async function start(ctx) {
       // ONE item: through the one read (`roomItems`) — what its room holds at once, its place read from the item's own
       // time on (it, its votes and comments; never the place whole).
       const at = /^t([0-9a-z]{9})/.exec(idOf(ref)) ? parseInt(idOf(ref).slice(1, 10), 36) : 0;
-      const read = () => roomItems(sp, [...TOP], at, { outside: !!outside });
+      const read = () => roomItems(sp, ANY, at, { outside: !!outside });
       const it = (await read()).find(x => x.ref === ref);
       if (it) return it;
       // NOT FOUND YET is not "not there" (R4: nothing from a short read): its room's writers each tried once
@@ -847,7 +850,7 @@ export async function start(ctx) {
     }
     // One of THIS person's own: their private items read first (a private note, a post "only you" is among them).
     if (whereOf(ref) === (await me())) await (await profileRoom(whereOf(ref))).whenPrivate?.();
-    return (await profilePosts([whereOf(ref)], await pointersTo(ref), [...TOP])).find(p => p.ref === ref) ?? null;
+    return (await profilePosts([whereOf(ref)], await pointersTo(ref), ANY)).find(p => p.ref === ref) ?? null;
   }
 
   // WHERE AN ITEM GOES for who is to see it (the one routing: `submit`, and an item moved — `share.relocate`): the
@@ -1280,10 +1283,13 @@ export async function start(ctx) {
       if (at && !at.outside) files = await placeFiles(files, at.place, at.public, at.domain);
     }
     // KEPT ELSEWHERE (`place`: a space, or null — this person's own): about `post` by its full reference.
+    // Never read more widely than `post` is: its row names its file AND the file's key (12-24: a caption of a
+    // members-only video, kept as its maker's own, was a row anyone could read). Not known: as not public.
     if (place !== undefined && !(place && post.startsWith(`space:${place.id}/`))) {
-      if (place) return `space:${place.id}/${await (await boardRoom(place)).post(kind, body, { in: post, meta, files })}`;
+      const open = !!(await ctx.optional("items: placeOf", placeOf(post), () => null))?.public;
+      if (place) return `space:${place.id}/${await (await boardRoom(place)).post(kind, body, { in: post, meta, files, aud: open ? null : "members" })}`;
       const mine = await profileRoom(await me());
-      return `${await me()}/${await mine.post(kind, body, { in: post, meta, files })}`;
+      return `${await me()}/${await mine.post(kind, body, { in: post, meta, files, private: !open })}`;
     }
     if (post.startsWith("space:")) {
       const sp = await boardOf(post);
@@ -1382,6 +1388,9 @@ export async function start(ctx) {
       if (after) await sinceItem(await boardRoom(sp), after);
       return after ? boardPosts(sp, { kinds: ks, window: "held" }) : roomItems(sp, ks, 0);
     };
+    // (This person's own: their private items too, read before it answers.)
+    const self = await me();
+    if (dids.includes(self)) await (await profileRoom(self)).whenPrivate?.();
     const [a, b] = await Promise.all([Promise.all(spaces.map(sp => ctx.optional("items: read", read(sp), () => []))), ctx.optional("items: profilePosts", profilePosts(dids, [], ks, 0, { withVotes }), () => [])]);
     // (An item moved elsewhere left a pointer here: not listed — it is listed where it is.)
     return [...a.flat(), ...b].filter(p => !p?.meta?.movedTo);
