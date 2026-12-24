@@ -37,7 +37,12 @@ export async function mount(ctx, el) {
       copy.type = "button";
       copy.className = "cw-btn chip";
       copy.textContent = "Copy";
-      copy.onclick = () => navigator.clipboard.writeText(s.did).then(() => (copy.textContent = "Copied"), e => (copy.textContent = `Not copied: ${ctx.say(e)}`));
+      // (Selected and copied as Ctrl+C does: the node shell's frame has no clipboard-write permission — `writeText` is
+      // refused there. Not copied, it stays selected for the person to.)
+      copy.onclick = () => {
+        getSelection().selectAllChildren(copy.parentElement.querySelector("code"));
+        copy.textContent = document.execCommand("copy") ? "Copied" : "Selected: press Ctrl+C";
+      };
       box.lastChild.append(" ", copy);
       line("This node's member key", s.member);
 
