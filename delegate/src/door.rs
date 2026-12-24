@@ -1310,6 +1310,7 @@ pub fn woke<H: Host>(h: &mut H) -> Woke {
     // took them for "asked: its answer is on its way" — never sent (11-26, v460: fz's account round and fx's inbox read
     // lost `LOST` wake-ups each, k87-three and k68-erase).
     let io = wanted.into_iter().map(|(id, subscribe)| Io::Get { id, subscribe }).chain(made_lost(h)).collect();
+    made_uncarried(h);
     let due = list::<H, [u8; 32]>(h, GONE)
         .into_iter()
         .filter(|id| matches!(entry(h, id), Some(Entry { s: S::Gone { at }, misses, .. }) if w == at + again_after(misses)))
@@ -1341,11 +1342,14 @@ pub const PAGE_CARRY_MAX: usize = 4096;
 // 0.2.165 and 0.2.180; on 0.2.146 the other node read all, its own client none). A delegate's SUBSCRIPTION to a contract
 // its node holds is a use (`contract.rs` `record_delegate_demand`): followed right after its PUT, 12 of 12 are read by
 // both, on 0.2.146 and 0.2.180 alike. So a write with no other holder (`page_carry`'s list) is followed once its PUT is
-// answered, no page needed. A subscription is never given back and freenet keeps 256 a delegate, so these take
-// `MADE_MAX` of the slots at most, and only those a LOW read could have (`sub_free`): past that the page's carry is
+// answered — ONLY WITH NO PAGE OPEN: an open one carries it (`page_carry`), and what it closed on uncarried is followed
+// at the next wake-up (`made_uncarried`). A subscription is never given back and freenet keeps 256 a delegate (past it
+// the coldest is evicted, untold), so these take `MADE_MAX` places for files' pieces and `MADE_ROWS_MAX` for the rest (a
+// file's row must be read with it), and only those a LOW read could have (`sub_free`): past that the page's carry is
 // what gets a write out, as before. Both go once no supported freenet lacks the fix (a00fd75c).
 pub const MADE_MAX: usize = 96;
-/// The contracts followed because this node made them: `(id, Made, the wake-up it was last moved)`.
+pub const MADE_ROWS_MAX: usize = 48;
+/// The contracts followed because this node made them: `(id, Made, the wake-up it was last moved, a file's piece)`.
 const MADE: &[u8] = b"door/made";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Made {
@@ -1358,29 +1362,30 @@ enum Made {
     /// Freenet answered: this node serves it.
     Followed,
 }
-type MadeList = Vec<([u8; 32], Made, u64)>;
+type MadeList = Vec<([u8; 32], Made, u64, bool)>;
 /// An answer lost (a run freenet killed): after this many wake-ups nothing waits on that write any more — an old piece
 /// is what a removed member can still read (owner: burned within 15 min).
 const MADE_LOST: u64 = 10;
 /// Subscriptions one run sends at most (each answer a run of its own).
 const FOLLOWS_A_RUN: usize = 16;
 /// A place among the subscriptions for a contract this node makes, or none (`MADE_MAX`, `sub_free` as a LOW one).
-fn made_place<H: Host>(h: &mut H, id: &[u8; 32], at: Made) -> bool {
+fn made_place<H: Host>(h: &mut H, id: &[u8; 32], at: Made, piece: bool) -> bool {
     #[cfg(test)]
     if NO_FOLLOW_MADE.with(|f| f.get()) {
         return false;
     }
     let mut made: MadeList = list(h, MADE);
     let mut subs: Vec<[u8; 32]> = list(h, SUBS);
-    if made.len() >= MADE_MAX || subs.contains(id) || !sub_room(&mut subs, id, Worth::Low as u8, &mut || reserved(h)) {
+    let most = if piece { MADE_MAX } else { MADE_ROWS_MAX };
+    if made.iter().filter(|m| m.3 == piece).count() >= most || subs.contains(id) || !sub_room(&mut subs, id, Worth::Low as u8, &mut || reserved(h)) {
         return false;
     }
     put_list(h, SUBS, &subs);
-    made.push((*id, at, identity::upkeep_wakeups(h)));
+    made.push((*id, at, identity::upkeep_wakeups(h), piece));
     put_list(h, MADE, &made);
     true
 }
-/// The places left for contracts made here (`made_place` takes one each).
+/// The places left for a file's pieces made here (`made_place` takes one each).
 pub fn made_places<H: Host>(h: &H) -> usize {
     #[cfg(test)]
     if NO_FOLLOW_MADE.with(|f| f.get()) {
@@ -1388,19 +1393,22 @@ pub fn made_places<H: Host>(h: &H) -> usize {
     }
     let made: MadeList = list(h, MADE);
     let subs: Vec<[u8; 32]> = list(h, SUBS);
-    MADE_MAX.saturating_sub(made.len()).min((SUBS_MAX - reserved(h)).saturating_sub(subs.len()))
+    MADE_MAX.saturating_sub(made.iter().filter(|m| m.3).count()).min((SUBS_MAX - reserved(h)).saturating_sub(subs.len()))
 }
 /// THESE PUTS ARE READ BY OTHER DEVICES (a shared space's re-keyed pieces): each followed once answered; past the places,
-/// listed for a page to carry. (Followed alone is enough here — the readers' own nodes then hold them — and spares the
+/// or with a page open here, listed for a page to carry. (Followed alone is enough here — the readers' own nodes then hold them — and spares the
 /// store a second copy of every piece.)
 pub fn serve<H: Host>(h: &mut H, puts: &[([u8; 32], &Io)]) {
     #[cfg(test)]
     if NO_PAGE_CARRY.with(|f| f.get()) {
         return;
     }
+    if page_open(h) {
+        return page_carry(h, puts);
+    }
     let made: MadeList = list(h, MADE);
     let mut left: Vec<([u8; 32], &Io)> = puts.iter().filter(|(id, _)| !made.iter().any(|(x, ..)| x == id)).copied().collect();
-    left.retain(|(id, _)| !made_place(h, id, Made::Put));
+    left.retain(|(id, x)| !made_place(h, id, Made::Put, matches!(x, Io::Put { code: crate::upkeep::Code::Piece, .. })));
     page_carry(h, &left);
 }
 /// A PUT's ANSWER: that contract due to be followed (`serve`'s, or one listed for a page to carry with a place left); a
@@ -1420,9 +1428,24 @@ pub fn made_put<H: Host>(h: &mut H, id: &[u8; 32], ok: bool) {
         }
         Some(_) => {}
         None => {
-            if ok && page_carrying(h).contains(id) {
-                made_place(h, id, Made::Due);
+            if ok && !page_open(h) {
+                if let Some(c) = identity::upkeep_carry(h).iter().find(|c| c.id == *id) {
+                    made_place(h, id, Made::Due, c.kind == identity::CARRY_PIECE);
+                }
             }
+        }
+    }
+}
+/// A WAKE-UP WITH NO PAGE OPEN: what its page closed on uncarried is followed, as places are left.
+fn made_uncarried<H: Host>(h: &mut H) {
+    if page_open(h) {
+        return;
+    }
+    let made: MadeList = list(h, MADE);
+    let kinds: Vec<([u8; 32], bool)> = identity::upkeep_carry(h).into_iter().map(|c| (c.id, c.kind == identity::CARRY_PIECE)).collect();
+    for (id, piece) in kinds {
+        if !made.iter().any(|m| m.0 == id) {
+            made_place(h, &id, Made::Due, piece);
         }
     }
 }
@@ -1463,7 +1486,7 @@ fn made_lost<H: Host>(h: &mut H) -> Vec<Io> {
     let mut made: MadeList = list(h, MADE);
     let w = identity::upkeep_wakeups(h);
     let n = made.len();
-    made.retain(|(_, m, at)| matches!(m, Made::Followed | Made::Due) || w.saturating_sub(*at) < MADE_LOST);
+    made.retain(|(_, m, at, _)| matches!(m, Made::Followed | Made::Due) || w.saturating_sub(*at) < MADE_LOST);
     if made.len() != n {
         put_list(h, MADE, &made);
         identity::upkeep_trace(h, &[format!("door: {} write(s) made here never answered as followed — waited on no longer", n - made.len())]);

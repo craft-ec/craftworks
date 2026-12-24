@@ -806,11 +806,13 @@ correlated request/response (an answer moves only the step that asked for it).
   (`tools/cloud/freenet-check.sh`): the other node reads 12 of 12 of a delegate's writes on 0.2.146, 0 of 12 on 0.2.165
   and 0.2.180; the delegate SUBSCRIBED to each right after its PUT, 12 of 12 on 0.2.146 and 0.2.180, its own client too.
   So `door::serve` (a shared space's re-keyed pieces and blocks) and every write listed for a page to carry take a
-  subscription once their PUT is answered (`door::to_follow`, each run's last step, within the wake-up's cap). Never
-  given back (freenet keeps 256 a delegate, no unsubscribe), so at most `MADE_MAX` of them, and only places a LOW read
-  could have (300 followed at once on 0.2.180: the oldest 44 no longer served; 96, their node restarted: all read). Past
-  that a sole holder's writes go out by the page's carry, and a shared space's file is NOT re-keyed here
-  (`rekey_round::left_for_places`): left whole, its item on the space's list, for a node with places or once a page is
+  subscription once their PUT is answered (`door::to_follow`, each run's last step, within the wake-up's cap) — only with
+  NO PAGE OPEN: an open one carries them, and what it closed on uncarried is followed at the next wake-up
+  (`door::made_uncarried`). Never given back (freenet keeps 256 a delegate, no unsubscribe: 300 followed at once on
+  0.2.180, the oldest 44 no longer served; 96, their node restarted, all read), so at most `MADE_MAX` for files' pieces
+  and `MADE_ROWS_MAX` for the rest, and only places a LOW read could have. Past that a sole holder's writes go out by the
+  page's carry, and a shared space's file is NOT re-keyed here (`rekey_round::left_for_places`): left whole, its item on
+  the space's list, for a node with places or once a page is
   open. A burn waits until the new pieces are followed or carried;
   an answer that never comes is waited on for 10 wake-ups.
   EVERY CONTRACT A NODE'S WRITE MAKES (`write::rows`: a new feed, the space's catalog, a writers-bag item, a flush's

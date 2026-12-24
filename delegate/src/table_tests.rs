@@ -1092,6 +1092,26 @@ fn a_spaces_rekey_burns_the_old_once_the_new_are_followed_or_carried() {
     }
     assert_eq!(crate::door::subscriptions(&h), new.len() - 1, "its place given back");
     assert!(burns(&says_carried(&mut h, &[refused])) > 0, "carried by a page: the old burned");
+    // A PAGE OPEN: it carries them, no place taken; closed with them uncarried, they are followed from the next wake-up.
+    FOLLOWS.with(|f| f.set(false));
+    let World { mut h, mut n, .. } = world_of_shape(true, true, Shape::Removal);
+    identity::upkeep_set_tree_members(&mut h, &member, Some(SPACE), &[[1; 32], [2; 32]]);
+    crate::door::page_here(&mut h);
+    round_in(&mut h, &mut n, false);
+    let new = unserved(&h);
+    assert!(new.len() > 1 && new.iter().all(|id| page_carrying(&h).contains(id)), "a page open: listed for it");
+    new.iter().for_each(|id| { made_put(&mut h, id, true); });
+    assert!(to_follow(&mut h).is_empty() && waiting(&h) == 1, "a page open: none followed, the burn waits on its carry");
+    let w = identity::upkeep_wakeups(&h) + crate::door::PAGE_AWAY;
+    identity::Host::set_secret(&mut h, identity::UPKEEP_WAKEUPS, &w.to_le_bytes());
+    crate::door::woke(&mut h);
+    let mut out = Vec::new();
+    for _ in 0..4 {
+        for id in to_follow(&mut h) {
+            out.extend(subscribed(&mut h, &id, true));
+        }
+    }
+    assert!(burns(&out) > 0 && waiting(&h) == 0, "the page closed: followed, the old burned");
     // NO PLACE LEFT, no page open: a shared space's file is left whole for a node with places, or a page.
     FOLLOWS.with(|f| f.set(false));
     crate::door::NO_FOLLOW_MADE.with(|f| f.set(true));
