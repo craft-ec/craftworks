@@ -23,11 +23,13 @@ export async function start(ctx) {
     (loading ??= (async () => {
       if (window.MP4Box) return window.MP4Box;
       const code = await ctx.require("mp4box");
-      const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+      // (From a data: URL, as the frame's own packages are: its policy runs no script from a blob: one — 12-24, refused in
+      // every app's frame, so a video kept as it was uploaded loaded whole before it played.)
+      const url = await new Promise((done, no) => Object.assign(new FileReader(), { onload: e => done(e.target.result), onerror: e => no(e.target.error) }).readAsDataURL(new Blob([code], { type: "text/javascript" })));
       await new Promise((ok, no) => {
         const s = Object.assign(document.createElement("script"), { src: url, onload: ok, onerror: () => no(new Error("mp4box did not load")) });
         document.head.append(s);
-      }).finally(() => URL.revokeObjectURL(url));
+      });
       if (!window.MP4Box) throw new Error("mp4box did not load");
       // Its one benign self-correcting parse message (a `colr` box over-read) is logged as an error: kept quiet.
       const L = window.Log;
