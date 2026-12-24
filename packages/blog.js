@@ -31,7 +31,7 @@ export async function mount(ctx, el) {
       .bl .head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
       .bl .chips { display: flex; gap: 6px; flex-wrap: wrap; }
       .bl .chips a { text-decoration: none; font-size: var(--cw-text-sm); padding: 2px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill); }
-      .bl .page { max-width: 1080px; width: 100%; margin: 0 auto; display: grid; gap: var(--cw-space-5); min-width: 0; }
+      .bl .pg { max-width: 1080px; width: 100%; margin: 0 auto; display: grid; gap: var(--cw-space-5); min-width: 0; }
       .bl .more { justify-self: center; }
       .bl .pic { display: block; overflow: hidden; border-radius: var(--cw-radius); background: var(--cw-hover); aspect-ratio: 16 / 9; }
       .bl .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -89,7 +89,7 @@ export async function mount(ctx, el) {
       .bl .min h4 { margin: 0 0 var(--cw-space-1); color: var(--cw-muted); font-weight: 400; font-size: 1rem; }
       .bl .min .post { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--cw-space-3); align-items: baseline; padding: var(--cw-space-2) 0; }
       .bl .min .post h3 { font-size: 1.1rem; }
-      .bl .page:has(.min) .mast { max-width: 40rem; width: 100%; margin: 0 auto; }
+      .bl .pg:has(.min) .mast { max-width: 40rem; width: 100%; margin: 0 auto; }
 
       /* A LIST across blogs (Discover, Following, Saved): one article a row. */
       .bl .list { display: grid; gap: var(--cw-space-5); max-width: 860px; width: 100%; margin: 0 auto; }
@@ -190,7 +190,12 @@ export async function mount(ctx, el) {
     return src ? h("a", { className: "pic", href, tabIndex: -1, ariaHidden: "true" }, h("img", { src, alt: "", loading: "lazy" })) : null;
   };
   const heading = (it, href) => h("h3", {}, h("a", { href, textContent: it.title || "Untitled" }));
-  const excerpt = it => (it.body ? h("p", { className: "ex", textContent: markdown.plain(it.body).slice(0, 320) }) : null);
+  // (Its opening words: what stands before its first heading, else all of it.)
+  const excerpt = it => {
+    const opening = String(it.body ?? "").split(/^#{1,6}\s/m).find(x => markdown.plain(x).trim()) ?? "";
+    const text = markdown.plain(opening).trim();
+    return text ? h("p", { className: "ex", textContent: text.slice(0, 320) }) : null;
+  };
   const line = (it, { by = true, where = false } = {}) =>
     h("p", { className: "s" }, ...(by ? [cards.author(it.by, "blog"), " · "] : []), day(it.at), ` · ${minutes(it)} min read`, where && it.board ? ` · ${space.shown(it.board)}` : "", it.aud === "members" ? " · members only" : "");
   const catOf = (it, front) => front.categories.find(c => items.tagsOf(it).includes(c.tag)) ?? null;
@@ -242,7 +247,7 @@ export async function mount(ctx, el) {
     const [front, all] = await Promise.all([frontHere(), here()]);
     const [kind, raw = ""] = [sub.split("/")[0], sub.slice(sub.indexOf("/") + 1)];
     const arg = sub.includes("/") ? decodeURIComponent(raw) : "";
-    const page = (on, head, list, empty, opts) => h("div", { className: "page" }, mast(front, on), head, ...(list.length ? themed(list, all, front, opts) : [none(empty)]));
+    const page = (on, head, list, empty, opts) => h("div", { className: "pg" }, mast(front, on), head, ...(list.length ? themed(list, all, front, opts) : [none(empty)]));
     if (kind === "cat" || kind === "t") {
       const cat = front.categories.find(c => c.tag === arg);
       return page(cat ? `cat/${encodeURIComponent(arg)}` : null, h("h2", { textContent: cat?.name ?? `#${arg}` }), all.filter(it => items.tagsOf(it).includes(arg)), `Nothing in ${cat?.name ?? `#${arg}`} yet.`);
@@ -253,7 +258,7 @@ export async function mount(ctx, el) {
       return page("search", h("h2", { textContent: `${found.length} ${found.length === 1 ? "article" : "articles"} for “${arg}”` }), found, "Nothing here has all of those words. Try fewer, or another spelling.");
     }
     if (kind === "by") return page(null, h("h2", {}, "Articles by ", cards.author(arg, "blog")), all.filter(it => it.by === arg), "Nothing published here by this writer.");
-    if (kind === "about") return h("div", { className: "page" }, mast(front, "about"), h("div", { className: "art" }, h("div", { className: "col" }, h("h1", { textContent: "About" }), front.about.trim() ? h("div", { className: "body" }, markdown.render(front.about)) : none("This blog has not said anything about itself."))));
+    if (kind === "about") return h("div", { className: "pg" }, mast(front, "about"), h("div", { className: "art" }, h("div", { className: "col" }, h("h1", { textContent: "About" }), front.about.trim() ? h("div", { className: "body" }, markdown.render(front.about)) : none("This blog has not said anything about itself."))));
     const mine = at.who === "mine" || (at.space && !at.others && !at.space.outside);
     return page("", null, all, mine ? "Nothing published yet. Write your first article and it shows here." : "Nothing published yet.", { home: true });
   }
@@ -365,7 +370,7 @@ export async function mount(ctx, el) {
     // (Its blog's top, small: read from Discover too, it says whose it is and leads there.)
     const top = at.who === "discover" ? h("div", { className: "head" }, link("Back to public articles", at.base), link("Open this blog", home)) : mast(front, null, { slim: true });
     const page = h("div", { className: "art" }, col, nav);
-    outer.replaceChildren(h("div", { className: "page" }, top, page));
+    outer.replaceChildren(h("div", { className: "pg" }, top, page));
     // ITS TIME read (`usage`), as every item page counts it.
     ctx.background("blog: ctx.require", ctx.require("usage").then(u => (u.opened(it.ref, { kind: it.kind, title: it.title ?? null }), u.reading(page, it.ref, { kind: it.kind, title: it.title ?? null }))));
   }
@@ -410,7 +415,7 @@ export async function mount(ctx, el) {
       ? () => article(decodeURIComponent(s.slice(2)))
       : s === "write" && !at.others
         ? () => write()
-        : s.startsWith("write/") && mine
+        : s.startsWith("write/") && !at.others
           ? () => write({ draftRef: decodeURIComponent(s.slice(6)) })
           : s.startsWith("edit/") && !at.others
             ? () => write({ editRef: decodeURIComponent(s.slice(5)) })

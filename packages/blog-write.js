@@ -16,9 +16,9 @@ export async function start(ctx) {
   const css = document.createElement("style");
   css.textContent = `@layer components {
       .blw { display: grid; grid-template-columns: minmax(0, 1fr) 300px; height: 100dvh; }
-      .blw .side { display: grid; align-content: start; gap: var(--cw-space-4); padding: var(--cw-space-4); border-left: 1px solid var(--cw-line); min-width: 0; overflow-y: auto; }
+      .blw .side { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--cw-space-4); padding: var(--cw-space-4); border-left: 1px solid var(--cw-line); min-width: 0; overflow-y: auto; }
       .blw .side h3 { margin: 0; }
-      .blw .side section { display: grid; gap: var(--cw-space-2); }
+      .blw .side section { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-2); }
       .blw .side input:not([type=checkbox]), .blw .side select { width: 100%; box-sizing: border-box; }
       .blw .side .s { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
       .blw .side .said { margin: 0; color: var(--cw-danger); }
@@ -42,27 +42,31 @@ export async function start(ctx) {
     const placed = editRef && it ? await ctx.optional("blog: placeOf", items.placeOf(it), () => null) : null;
     let who = null;
     const draftAudience = () => { const a = who?.value?.() ?? (sp ? "members" : "private"); return a === "public" ? (sp ? "members" : "private") : a; };
-    const pick = placed
-      ? attachments.picker({ space: placed.place, from: { app: "blog" }, media: true, publish: true, public: () => placed.public })
-      : attachments.picker({ space: sp, from: { app: "blog" }, media: true, publish: true, audience: draftAudience });
+    const put = placed ? { space: placed.place, public: () => placed.public } : { space: sp, audience: draftAudience };
+    const pick = attachments.picker({ ...put, from: { app: "blog" }, media: true, publish: true });
     if (it) pick.preset(it.files ?? []);
+    // (A picture chosen AS THE COVER is the article's own file: no item of its own, and never put in the text.)
+    const coverPick = attachments.picker({ ...put, from: { app: "blog" }, media: true });
+    const files = () => [...pick.files(), ...coverPick.files()];
+    const sending = () => pick.busy() || coverPick.busy();
 
     // THE EDITOR. Unchanged, its text goes back as it was (never rewritten by being opened).
     const was = it?.body ?? "";
-    let changed = false;
+    let rewritten = false; // its text, by this editor (from then on the editor's is the text)
     let shell = null;
-    const touch = () => ((changed = true), shell?.status("Not saved yet"));
+    const touch = () => shell?.status("Not saved yet");
+    const typed = () => ((rewritten = true), touch());
     // (A picture or an embedded item shows under its line — one element each, kept while the page is drawn again.)
     const shown = new Map();
     const embed = md => {
       const f = /^!\[[^\]]*\]\(file:([A-Za-z0-9_-]{1,80})\)$/.exec(md)?.[1];
-      const ref = f ? pick.files().find(x => markdown.keyOf(x) === f) : null;
+      const ref = f ? files().find(x => markdown.keyOf(x) === f) : null;
       if (!ref || markdown.kindOf(ref) !== "image") return null;
       if (!shown.has(f)) shown.set(f, markdown.fileView(ref, { alt: "" }));
       return shown.get(f);
     };
-    const ed = docEditor.create({ ...docEditor.toDoc(was), without: ["underline"], embed, placeholder: "Write your article…", onSplice: touch, onMark: touch });
-    const body = () => (changed ? docEditor.toMarkdown(ed.value()) : was);
+    const ed = docEditor.create({ ...docEditor.toDoc(was), without: ["underline"], embed, placeholder: "Write your article…", onSplice: typed, onMark: typed });
+    const body = () => (rewritten ? docEditor.toMarkdown(ed.value()) : was);
     const insert = mdEditor.inserter({ pick, put: md => ed.insert(md) });
 
     // ITS CATEGORY (its blog's: each a tag) and its other TAGS.
@@ -79,8 +83,8 @@ export async function start(ctx) {
     const coverBox = h("div", { className: "cover", hidden: true });
     let chosen = it?.meta?.cover ?? "";
     const covers = () => {
-      const imgs = pick.files().filter(f => markdown.kindOf(f) === "image");
-      if (chosen && !imgs.some(f => markdown.keyOf(f) === chosen) && !pick.busy()) chosen = "";
+      const imgs = files().filter(f => markdown.kindOf(f) === "image");
+      if (chosen && !imgs.some(f => markdown.keyOf(f) === chosen) && !sending()) chosen = "";
       coverSel.replaceChildren(h("option", { value: "", textContent: imgs.length ? "Its first picture not in the text" : "No pictures yet" }), ...imgs.map(f => h("option", { value: markdown.keyOf(f), textContent: f.name ?? "Picture", selected: markdown.keyOf(f) === chosen })));
       const md = body();
       const f = press.coverOf({ files: imgs, meta: { cover: chosen || null } }, { kindOf: markdown.kindOf, keyOf: markdown.keyOf, inlined: markdown.inlined(md) });
@@ -90,7 +94,10 @@ export async function start(ctx) {
     };
     coverSel.onchange = () => ((chosen = coverSel.value), covers(), touch());
     covers();
-    pick.onChange?.(() => (covers(), touch()));
+    pick.onChange(() => (covers(), touch()));
+    coverPick.onReady(ref => ((chosen = markdown.keyOf(ref)), covers(), touch()));
+    const coverBtn = attachments.fileButton("Choose a picture", { accept: "image/*", onFiles: ([f]) => (coverPick.clear(), coverPick.addFiles([f]), touch()) });
+    coverBtn.classList.add("cw-btn");
 
     // WHOM IT IS FOR (`audience`, the one choice), once published — a published article keeps its own.
     who = editRef ? null : await audience.picker({ space: sp, kind: "post", initial: b.audience ?? null });
@@ -102,17 +109,25 @@ export async function start(ctx) {
     const schedule = btn("Schedule");
     const publish = btn(editRef ? "Update" : review ? "Send to the editors" : "Publish", true);
 
+    // ITS PICTURES' PREVIEWS (kept with the article, one row of at most 64 KiB): the cover's first, then as many as
+    // leave room for its words — a picture without one is read whole as it comes into view.
+    const light = list => {
+      let room = 28 * 1024;
+      const first = f => (markdown.keyOf(f) === chosen ? 0 : 1);
+      const kept = new Set([...list].sort((a, b) => first(a) - first(b)).filter(f => f.preview && f.preview.length <= room && ((room -= f.preview.length), true)));
+      return list.map(f => (f.preview && !kept.has(f) ? (({ preview: _p, ...rest }) => rest)(f) : f));
+    };
     let ref = draftRef;
     const title = () => shell.name();
-    const fields = () => ({ title: title(), body: body(), files: pick.files(), tags: tags(), cover: chosen || null });
+    const fields = () => ({ title: title(), body: body(), files: light(files()), tags: tags(), cover: chosen || null });
     const draftOf = async due => (ref = await press.saveDraft({ ref, ...fields(), place: sp?.id ?? null, audience: who?.value() ?? "public", write: who?.write() ?? null, level: who?.level() ?? "", due }));
-    const saved = () => ((changed = false), shell.status("saved"));
+    const saved = () => shell.status("saved");
     // Each button RUNS ONCE at a time (`theme.action`: locked and saying so), its error said by the buttons.
     const run = (button, fn, words) => {
       const act = theme.action(button, async () => {
         said.textContent = "";
         try {
-          if (pick.busy()) throw new Error("Still sending the files: a moment…");
+          if (sending()) throw new Error("Still sending the files: a moment…");
           if (!title()) throw new Error("An article needs a title: write it at the top.");
           await fn();
         } catch (e) {
@@ -135,7 +150,7 @@ export async function start(ctx) {
         await draftOf(Number.isFinite(b.due) && b.due > Date.now() ? b.due : null);
         if (body() === text) saved();
         // (The address names the draft, for a reload; nothing is drawn again under the writer.)
-        stay(`#/blog/write/${ref}`);
+        stay(`${home}/write/${ref}`);
       }, { busy: "Saving…", done: "Saved ✓" });
       run(schedule, async () => {
         const due = when.value ? new Date(when.value).getTime() : NaN;
@@ -174,7 +189,7 @@ export async function start(ctx) {
       h("section", {}, h("h3", { textContent: editRef ? "Published article" : review ? "Send to the editors" : "Publish" }), h("p", { className: "s", textContent: where }), who?.el ?? null, h("div", { className: "do" }, publish, editRef ? null : save, editRef ? h("a", { className: "cw-btn", href: pageOf(it), textContent: "Cancel" }) : null), said),
       catSel || cats.length ? h("section", {}, h("h3", { textContent: "Category" }), catSel) : null,
       h("section", {}, h("h3", { textContent: "Tags" }), tg.el),
-      h("section", {}, h("h3", { textContent: "Cover" }), coverBox, coverSel),
+      h("section", {}, h("h3", { textContent: "Cover" }), coverBox, h("div", { className: "tools" }, coverBtn), coverSel),
       h("section", {}, h("h3", { textContent: "Files" }), h("p", { className: "s", textContent: "Pictures you insert show in the text; other files are listed under it." }), pick.el),
       editRef ? null : h("section", {}, h("h3", { textContent: "Later" }), when, schedule, h("p", { className: "s", textContent: "Published at that time while Craftworks is open on one of your devices, or else the next time you open it." })),
     );

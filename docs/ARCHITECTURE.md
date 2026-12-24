@@ -421,6 +421,11 @@ snapshot), and the wiki commons' disputes (an edit war, a ban, a rule change go 
    whichever page of the author's is open (`upkeep`'s tick) — none open then: the next page that opens publishes it.
    EDITORS = who may `moderate`; with the space's `blog`/`approval` = editors, a member's article goes first as a
    members-only review copy, an editor's "✅ Approved"/"❌ Declined" comment decides, the author's page publishes.
+   STEPPED UP (12-24, private nodes, not published): a blog's FRONT — title, tagline, header picture, theme (classic,
+   magazine, minimal), categories, About — is `config` acts of the app `blog` in a space, the person's public table
+   `blog` for their own; a CATEGORY is a name for a tag (old posts are in it at once, no post changes). Category, tag,
+   About, search and writer pages; the articles before and after one. `blog-manage`: posts, writers, comments, look,
+   stats. `blog-write`: the Docs editor, its text kept as Markdown (`doc-editor`'s toDoc / toMarkdown).
 3. FORMS — collecting information: surveys, sign-ups, applications; a form builder (field types, required, choices);
    answers SEALED to the form's owners; a results table and export.
    STATUS (10-11, local, not published): built — `form` app + `form-fields` (pure: fields, validation, summaries, CSV);

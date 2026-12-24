@@ -298,7 +298,7 @@ export async function start(ctx) {
       .de .page .raw { font-family: var(--cw-font-mono); font-size: .85em; background: var(--cw-hover); margin: 0; padding: 0 .5em; }
       .de .page .soft { margin-top: -.35em; }
       .de .page .kept { color: var(--cw-muted); }
-      .de .page .embed .kept { font-size: var(--cw-text-xs); }
+      .de .page .embed .kept { font-size: 1px; line-height: 0; color: transparent; }
       .de .page .embed .shown { display: block; user-select: none; }
       .de .page .embed .shown > * { max-width: 100%; }
       .de .page.empty > :first-child::before { content: attr(data-placeholder); color: var(--cw-muted); position: absolute; pointer-events: none; }
@@ -583,6 +583,18 @@ export async function start(ctx) {
 
     // EVERY INPUT TAKEN HERE (the browser never edits the page itself): typed, pasted, deleted, a new paragraph.
     let composing = null;
+    // A PICTURE or an embedded item alone on its line is ONE THING to the hand, whatever text keeps it: a delete that
+    // touches it takes it whole, and what is typed beside it goes on a line of its own.
+    const embedAt = pos => {
+      if (!embed) return null;
+      const line = linesOf(doc.text).find(l => l.start <= pos && pos <= l.end);
+      const runs = line && line.end > line.start ? runsOf(doc.text, doc.marks, line) : [];
+      return runs.length === 1 && runs[0].marks.md && embed(runs[0].text) ? line : null;
+    };
+    const type = (s, text) => {
+      const at = s.start === s.end ? embedAt(s.start) : null;
+      return at && !text.startsWith("\n") ? splice(at.end, 0, `\n${text}`) : splice(at ? at.end : s.start, s.end - s.start, text);
+    };
     page.addEventListener("beforeinput", e => {
       if (readOnly) return e.preventDefault();
       const t = e.inputType;
@@ -597,11 +609,13 @@ export async function start(ctx) {
         const b = posOf(r.endContainer, r.endOffset);
         return a == null || b == null ? null : { start: a, end: b };
       };
-      if (t === "insertText" || t === "insertReplacementText") return splice(s.start, s.end - s.start, e.data ?? e.dataTransfer?.getData("text/plain") ?? "");
-      if (t === "insertParagraph" || t === "insertLineBreak") return splice(s.start, s.end - s.start, "\n");
-      if (t === "insertFromPaste" || t === "insertFromDrop") return splice(s.start, s.end - s.start, (e.dataTransfer?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n"));
+      if (t === "insertText" || t === "insertReplacementText") return type(s, e.data ?? e.dataTransfer?.getData("text/plain") ?? "");
+      if (t === "insertParagraph" || t === "insertLineBreak") return type(s, "\n");
+      if (t === "insertFromPaste" || t === "insertFromDrop") return type(s, (e.dataTransfer?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n"));
       if (t.startsWith("delete")) {
         if (s.end > s.start) return splice(s.start, s.end - s.start, "");
+        const whole = embedAt(s.start);
+        if (whole && (t.includes("Backward") ? s.start > whole.start : s.start < whole.end)) return splice(whole.start, whole.end - whole.start, "");
         const r = span();
         if (r && r.end > r.start) return splice(r.start, r.end - r.start, "");
         // (A collapsed caret with no range given: one character, a surrogate pair whole.)
