@@ -3,37 +3,68 @@
 // their own frames (FOUNDATION.md build order 8): until then the catalog is the site's own apps.
 export async function mount(ctx, el) {
   const installed = await ctx.require("installed");
-  const h = (await ctx.require("theme")).h;
+  const { h, icon, appIcon, head, state } = await ctx.require("theme");
   const { byCategory } = await ctx.require("app-icons");
-  el.innerHTML = `<style>@layer components {
-    .st { padding: 16px; }
-    .st ul { list-style: none; padding: 0; display: grid; gap: 10px; }
-    .st li { display: grid; grid-template-columns: 40px 1fr auto; gap: 12px; align-items: center; padding: 10px; border: 1px solid var(--line, #8883); border-radius: 10px; }
-    .st .ic { font-size: 28px; text-align: center; }
-    .st small { color: var(--muted, #888); display: block; }
+  el.innerHTML = `<style>@layer apps {
+    .st { max-width: 1120px; margin-inline: auto; box-sizing: border-box; padding: var(--cw-space-5) var(--cw-gutter) calc(var(--cw-space-5) * 2); }
+    .st .find { position: relative; max-width: 420px; margin-top: var(--cw-space-4); }
+    .st .find .cw-i { position: absolute; left: 12px; top: 50%; translate: 0 -50%; color: var(--cw-muted); }
+    .st .find input { width: 100%; box-sizing: border-box; padding: 10px 12px 10px 38px; font-size: 1rem; }
+    .st h2 { margin: calc(var(--cw-space-5) * 1.5) 0 var(--cw-space-2); }
+    .st ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); column-gap: calc(var(--cw-space-5) * 1.5); }
+    .st li { display: grid; grid-template-columns: 60px minmax(0, 1fr) auto; column-gap: var(--cw-space-4); align-items: center; padding: var(--cw-space-4) 0; border-bottom: 1px solid var(--cw-line); }
+    .st li b { font-size: 1.0625rem; font-weight: 650; }
+    .st li p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); line-height: 1.4; }
+    .st .do { display: grid; justify-items: center; gap: 2px; }
+    .st .do .open { background: var(--cw-accent-soft); color: var(--cw-accent); border-color: transparent; border-radius: var(--cw-radius-pill); padding: 5px 18px; min-height: 0; }
+    .st .do .go { border-radius: var(--cw-radius-pill); padding: 5px 18px; font-size: var(--cw-text-sm); font-weight: 600; }
+    .st .do .off { border: 0; background: none; color: var(--cw-muted); font-size: var(--cw-text-xs); padding: 4px 8px; }
+    .st .do .off:hover { color: var(--cw-danger); }
   }</style><div class="st"></div>`;
   const root = el.querySelector(".st");
   const said = h("p", { className: "said", hidden: true });
   // THE CATALOG: a VIEW (`ctx.view`) — what is installed read, drawn, and drawn again when it changes (here or on
   // another device of the account).
   const list = h("div");
-  root.replaceChildren(list, said); // (its name is the header's)
+  const find = h("input", { type: "search", placeholder: "Find an app", ariaLabel: "Find an app" });
+  root.replaceChildren(head("App Store", { sub: "Every app here is yours to add or remove. Removing one keeps what you made with it." }), h("div", { className: "find" }, icon("search"), find), said, list);
+  // WHAT IS TYPED: only the apps whose name, kind or words have it.
+  const none = state("", {});
+  const narrow = (box = list) => {
+    const q = find.value.trim().toLowerCase();
+    let shown = 0;
+    for (const s of box.querySelectorAll("section")) {
+      let here = 0;
+      for (const li of s.querySelectorAll("li")) li.hidden = !!q && !li.dataset.words.includes(q), here += !li.hidden;
+      s.hidden = !here;
+      shown += here;
+    }
+    none.hidden = !!shown;
+    none.firstChild.textContent = `No app matches “${find.value.trim()}”.`;
+  };
+  find.oninput = () => narrow();
   const v = ctx.view(list, {
     read: async () => [...(await installed.list()).map(a => a.route)].sort(),
     draw: haveList => {
       const have = new Set(haveList);
       // BY CATEGORY (`app-icons.byCategory`: the one grouping, Home's too).
-      return h("div", {}, ...byCategory(ctx.apps ?? []).flatMap(([c, apps]) => [h("h4", { textContent: c }), h(
+      const box = h("div", {}, ...byCategory(ctx.apps ?? []).map(([c, apps]) => h("section", { style: "margin:0" }, h("h2", { textContent: c }), h(
         "ul",
         {},
         ...apps.map(a => {
           const on = have.has(a.route);
-          const b = h("button", { type: "button", className: on ? "" : "main", textContent: installed.system(a.route) ? "System" : on ? "Remove" : "Install", disabled: installed.system(a.route) });
-          b.onclick = () => installed.set(a.route, !on).then(() => v.refresh(), e => ((said.textContent = ctx.say(e)), (said.hidden = false)));
-          const needs = (a.needs ?? []).length ? `In a space, it needs: ${a.needs.join(", ")}` : "Your own space only";
-          return h("li", {}, h("span", { className: "ic", textContent: a.icon ?? "▫️" }), h("div", {}, h("strong", { textContent: a.name }), h("small", { textContent: a.about ?? "" }), h("small", { textContent: needs })), b);
+          const set = to => installed.set(a.route, to).then(() => v.refresh(), e => ((said.textContent = ctx.say(e)), (said.hidden = false)));
+          // Installed: OPEN is what is done here; Remove beside it, quiet (the system's own apps stay).
+          const act = on
+            ? [h("a", { className: "cw-btn open", href: ctx.entryOf(a), textContent: "Open" }), installed.system(a.route) ? null : h("button", { type: "button", className: "off", textContent: "Remove", title: `Remove ${a.name}: what you made with it stays yours`, onclick: () => set(false) })]
+            : [h("button", { type: "button", className: "go", textContent: "Install", onclick: () => set(true) })];
+          const li = h("li", {}, appIcon(a, 60), h("div", {}, h("b", { textContent: a.name }), h("p", { textContent: a.about ?? "" })), h("div", { className: "do" }, ...act));
+          li.dataset.words = `${a.name} ${c} ${a.about ?? ""}`.toLowerCase();
+          return li;
         }),
-      )]));
+      ))), none);
+      narrow(box); // (drawn again after an install: still what was typed)
+      return box;
     },
     // (Nothing installed is still a catalog to draw.)
     empty: () => false,

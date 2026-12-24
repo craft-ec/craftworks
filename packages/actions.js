@@ -36,6 +36,13 @@ export async function start(ctx) {
       padding: 4px 8px; border-radius: var(--cw-radius-sm); }
     .cw-acts button:hover { background: var(--cw-hover); color: var(--cw-fg); }
     .cw-acts button.on { color: var(--cw-accent); }
+    .cw-acts button .cw-i { width: 1.15em; height: 1.15em; margin-right: 5px; }
+    .cw-acts.tight { flex-wrap: nowrap; }
+    .cw-acts.tight > button { background: var(--cw-accent-soft); color: var(--cw-accent); padding: 7px 14px; white-space: nowrap; }
+    .cw-acts button.dots .cw-i { margin: 0; width: 1.35em; height: 1.35em; stroke-width: 2.75; }
+    .cw-acts .more-menu hr { border: 0; border-top: 1px solid var(--cw-line); margin: 4px 0; width: 100%; }
+    .cw-acts .more-menu button { color: var(--cw-fg); font-weight: 500; padding: 7px 12px; width: 100%; }
+    .cw-acts .more-menu button.danger { color: var(--cw-danger); }
     .cw-acts .said { color: var(--cw-danger); font-size: var(--cw-text-sm); }
     .cw-acts .n { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 600; padding: 4px 8px; }
     .cw-reacts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; position: relative; }
@@ -49,7 +56,9 @@ export async function start(ctx) {
     .cw-reacts .more-menu button { font-size: var(--cw-text-sm); text-align: left; white-space: nowrap; padding: 4px 10px; }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const { h, icon } = await ctx.require("theme");
+  // A ⋯ menu closes on a click anywhere outside it.
+  document.addEventListener("pointerdown", e => document.querySelectorAll(".cw-reacts .more-menu:not([hidden])").forEach(m => m.parentElement.contains(e.target) || (m.hidden = true)));
 
   // `outside`: the public description of the space it is in, when this person is not (a value, or a function that
   // finds it).
@@ -109,7 +118,7 @@ export async function start(ctx) {
 
   // TAG IT: a word typed, put on the item as everyone's tag (taken back by tagging it the same again).
   function tagButton(it) {
-    const b = h("button", { type: "button", textContent: "＃ Tag", title: "Tag it, for everyone (your private sorting is Label)" });
+    const b = h("button", { type: "button", textContent: "Tag…", title: "Tag it, for everyone (your private sorting is Label)" });
     b.onclick = e => {
       e.preventDefault();
       e.stopPropagation();
@@ -136,18 +145,29 @@ export async function start(ctx) {
     return b;
   }
 
-  // THE ⋯ MENU: Hide post · Hide author · Hide space | Flag post · Flag author · Flag space — each on or off, as on a
-  // person's card and a space's.
-  function more(it, { changed, fail }) {
-    const menu = h("span", { className: "pick more-menu", hidden: true });
-    const wrap = h("span", { className: "cw-reacts" }, h("button", { type: "button", className: "chip", title: "Hide or flag", textContent: "⋯", onclick: e => (e.preventDefault(), e.stopPropagation(), (menu.hidden = !menu.hidden), menu.hidden || draw().then(() => fit(menu, e.currentTarget))) }), menu);
+  // THE ⋯ MENU: what is done to an item now and then — `mine` (elements: Share with…, Tag, Label, Edit, History), then for
+  // someone else's: Hide post · author · space, Flag post · author · space, each on or off as on a person's card and a
+  // space's; what removes it last. What is done to every item — votes, reactions, comments, Share, Save — stays in the row.
+  function more(it, { changed, fail, given = [], last = [], others = false }) {
+    const flags = h("span", { style: "display:contents" });
+    const menu = h("span", { className: "pick more-menu", hidden: true }, ...given, flags, ...(last.length ? [h("hr", {}), ...last] : []));
+    const show = e => {
+      e.preventDefault();
+      e.stopPropagation();
+      menu.hidden = !menu.hidden;
+      if (menu.hidden) return;
+      const at = e.currentTarget;
+      (others ? draw() : Promise.resolve()).then(() => fit(menu, at), fail);
+    };
+    const wrap = h("span", { className: "cw-reacts" }, h("button", { type: "button", className: "dots", title: "More", ariaLabel: "More", onclick: show }, icon("more")), menu);
     const post = { by: it.by, id: it.id ?? String(it.ref).split("/").pop() };
     const sid = it.board?.id ?? null;
     const draw = async () => {
       const l = await (await ctx.require("moderation")).lists();
       const opt = (label, on, run) => h("button", { type: "button", textContent: on ? `✓ ${label}` : label, onclick: e => (e.preventDefault(), e.stopPropagation(), Promise.resolve(run(!on)).then(() => ((menu.hidden = true), changed?.()), fail)) });
-      menu.replaceChildren(
+      flags.replaceChildren(
         ...[
+          given.length ? h("hr", {}) : null,
           opt("Hide post", l.isHidden(post), on => l.setHidden(post, on)),
           opt("Hide author", l.isHidden({ person: it.by }), on => l.setHidden({ person: it.by }, on)),
           sid ? opt("Hide space", l.isHidden({ space: sid }), on => l.setHidden({ space: sid }, on)) : null,
@@ -157,7 +177,8 @@ export async function start(ctx) {
         ].filter(Boolean),
       );
     };
-    return wrap;
+    // (Where Label and History open: by the ⋯, their own entry gone with the menu.)
+    return Object.assign(wrap, { dots: wrap.firstChild, close: () => (menu.hidden = true) });
   }
 
   // SAVED: any item, one key (`saved:<ref>`).
@@ -198,16 +219,17 @@ export async function start(ctx) {
     return b;
   }
 
-  // THE BAR: Comments · Share · Save · Hide · Flag · Edit · Delete/Remove — each where it applies.
+  // THE BAR: Comments · Share · Save, and ⋯ for the rest — each where it applies.
+  // `tight`: a toolbar's (an open document's): Share with… and ⋯ alone.
   // `extra`: the app's own, first (a comment's Reply).
   // `vote`: its VOTES first in the row (true, or `votes`' options: a comment's `post` and `may`) — the ONE row, votes
   // included, on every page: a list, an item's page, a comment, a tile.
-  function bar(it, { outside = null, open = null, edit = null, removed = null, changed = null, discover = false, comments = true, extra = [], vote = false, link = null } = {}) {
+  function bar(it, { outside = null, open = null, edit = null, removed = null, changed = null, discover = false, comments = true, extra = [], vote = false, link = null, tight = false } = {}) {
     const voteEl = vote ? votes(it, { outside, row: true, ...(vote === true ? {} : vote) }) : null;
     const said = h("span", { className: "said", hidden: true });
     const fail = e => ((said.textContent = ctx.say(e)), (said.hidden = false));
     const btn = (textContent, run, extra = {}) => h("button", { type: "button", textContent, ...extra, onclick: e => (e.stopPropagation(), e.preventDefault(), run(e)) });
-    const el = h("div", { className: "cw-acts" });
+    const el = h("div", { className: `cw-acts${tight ? " tight" : ""}` });
 
     // SHARING (`share`: the one sharing piece): one's own personal item, or an item shared with chosen people.
     // (Yours — in your space or in a shared one, where its setting says with whom —, or one shared with you.)
@@ -224,43 +246,56 @@ export async function start(ctx) {
         save.className = on ? "on" : "";
         await setSaved(it.ref, on).catch(fail);
       }, { className: isOn ? "on" : "" });
+      // SHARE: its LINK copied (`items.linkOf`: opens it in a browser with a node; pasted in the app, opens it here, or
+      // embeds it through Insert) — and the share signal, counted where it is.
+      // (`link`: the lens it is read in shares ITS page — Blog an article, not the post's Board page; owner 10-11.)
+      const linkBtn = () => {
+        const b = btn(`${tight ? "Copy its link" : "Share"}${n("share")}`, () =>
+          Promise.resolve(ctx.copy(link?.() ?? items.linkOf(it.ref, it.kind))).then(() => {
+            if (!it.signaled?.share) bump(it, "share", true), ctx.background("actions: items.signal", items.signal(it.ref, "share", true));
+            b.replaceChildren(...(tight ? [] : [icon("link")]), `Link copied${n("share")}`);
+          }, fail),
+        );
+        if (!tight) b.prepend(icon("link"));
+        return b;
+      };
+      // SHARE WITH PEOPLE: who has it, as owner, editor or viewer (`share`).
+      const withPeople = share ? share.button(it) : null;
+      // NOW AND THEN, in the ⋯ menu.
+      const menu = more(it, {
+        changed,
+        fail,
+        others: !mine,
+        given: [
+          // (A toolbar's row, `tight`: only Share with… beside the ⋯, the rest in it.)
+          ...(tight ? [linkBtn(), save] : [withPeople]),
+          // TAG: a public tag on it (the tag signal: counted, everyone sees it — its author's own are set in the composer).
+          tagButton(it),
+          // LABEL: this person's private tags on it (any kind, as Notes' — `label-menu`).
+          btn("Label…", () => (menu.close(), labelUI.menu(menu.dots, labelUI.key(it.ref), { title: "Label" }))),
+          // EDIT one's own, wherever it is shown (Discover, a space this person is not in: their own copy is edited).
+          mine && edit ? btn("Edit", e => (menu.close(), edit(e))) : null,
+          // HISTORY of an item that was CHANGED (`history`): who changed it and when — Restore only for whoever may edit it.
+          it.edited ? btn("History…", () => (menu.close(), history.open(menu.dots, it.ref, { current: it, mayRestore: mine || !!it.mayEdit, restored: () => changed?.() }))) : null,
+        ].filter(Boolean),
+        last: it.mayRemove
+          ? [btn(mine ? "Delete" : "Remove", async e => {
+              if (e.target.dataset.armed !== "1") return ((e.target.dataset.armed = "1"), (e.target.textContent = `Confirm: ${mine ? "delete" : "remove"}`));
+              await items.remove(it.ref).then(() => removed?.(), fail);
+            }, { className: "danger" })]
+          : [],
+      });
       el.replaceChildren(
         ...[
           voteEl,
           ...extra,
-          reacts(it, { outside }),
-          comments && open ? btn(`💬 ${it.comments ?? 0} Comment${it.comments === 1 ? "" : "s"}`, open) : null,
-          // SHARE: its LINK copied (`items.linkOf`: opens it in a browser with a node; pasted in the app, opens it here, or
-          // embeds it through Insert) — and the share signal, counted where it is.
-          btn(`↗ Share${n("share")}`, e =>
-            // (`link`: the lens it is read in shares ITS page — Blog an article, not the post's Board page; owner 10-11.)
-            Promise.resolve(ctx.copy(link?.() ?? items.linkOf(it.ref, it.kind))).then(() => {
-              if (!it.signaled?.share) bump(it, "share", true), ctx.background("actions: items.signal", items.signal(it.ref, "share", true));
-              e.target.textContent = `Link copied${n("share")}`;
-            }, fail),
-          ),
-          // SHARE WITH PEOPLE: who has it, as owner, editor or viewer (`share`).
-          share ? share.button(it) : null,
+          tight ? null : reacts(it, { outside }),
+          comments && open ? h("button", { type: "button", title: "Comments", onclick: e => (e.stopPropagation(), e.preventDefault(), open(e)) }, icon("comment"), `${it.comments ?? 0} Comment${it.comments === 1 ? "" : "s"}`) : null,
+          tight ? withPeople : linkBtn(),
           // VIEWS: how many people opened it (counted, never pressed).
-          countOf(it, "view") ? h("span", { className: "n", title: "People who opened it", textContent: `👁 ${short(countOf(it, "view"))}` }) : null,
-          save,
-          // TAG: a public tag on it (the tag signal: counted, everyone sees it — its author's own are set in the composer).
-          tagButton(it),
-          // LABEL: this person's private tags on it (any kind, as Notes' — `label-menu`).
-          btn("🏷 Label", e => labelUI.menu(e.currentTarget, labelUI.key(it.ref), { title: "Label" })),
-          // ⋯ HIDE and FLAG, the same six everywhere (`moderation.lists`): hide (private, everywhere) or flag (public:
-          // your list — Discover, for you and whoever applies it) the post, its author, or its space.
-          !mine ? more(it, { changed, fail }) : null,
-          // EDIT one's own, wherever it is shown (Discover, a space this person is not in: their own copy is edited).
-          mine && edit ? btn("Edit", edit) : null,
-          // HISTORY of an item that was CHANGED (`history`): who changed it and when — Restore only for whoever may edit it.
-          it.edited ? btn("🕘 History", e => history.open(e.currentTarget, it.ref, { current: it, mayRestore: mine || !!it.mayEdit, restored: () => changed?.() })) : null,
-          it.mayRemove
-            ? btn(mine ? "Delete" : "Remove", async e => {
-                if (e.target.dataset.armed !== "1") return ((e.target.dataset.armed = "1"), (e.target.textContent = `Confirm: ${mine ? "delete" : "remove"}`));
-                await items.remove(it.ref).then(() => removed?.(), fail);
-              })
-            : null,
+          countOf(it, "view") ? h("span", { className: "n", title: "People who opened it", textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,
+          tight ? null : save,
+          menu,
           said,
         ].filter(Boolean),
       );

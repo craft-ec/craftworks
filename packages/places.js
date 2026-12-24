@@ -35,6 +35,8 @@ export async function start(ctx) {
   const { h, named, icon, face } = await ctx.require("theme");
   document.head.append(h("style", { textContent: `@layer components {
     .cw-rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: var(--cw-space-2) 0; width: 64px; box-sizing: border-box; flex: none; overflow-y: auto; scrollbar-width: none; background: var(--cw-chrome); }
+    /* On a phone, what is beside it open: the rail makes room for it. */
+    @media (max-width: 640px) { .cw-rail:has(+ .open) { display: none; } }
     .cw-rail a { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 28%; color: var(--cw-muted); text-decoration: none; font-size: 1.1rem; }
     .cw-rail a:hover { background: var(--cw-hover); color: var(--cw-fg); }
     .cw-rail a.on { color: var(--cw-accent); background: var(--cw-accent-soft); }

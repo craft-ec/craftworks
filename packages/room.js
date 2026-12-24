@@ -19,16 +19,26 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-room { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; }
-    .cw-room h2 { margin: 0; font-size: 1rem; padding: 12px var(--cw-space-4); border-bottom: 1px solid var(--cw-line);
+    .cw-room h2 { margin: 0; font-size: 1rem; line-height: 24px; padding: 12px var(--cw-space-4); border-bottom: 1px solid var(--cw-line);
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cw-room .msgs { flex: 1; overflow-y: auto; margin: 0; padding: var(--cw-space-3) var(--cw-space-4); list-style: none; display: flex;
-      flex-direction: column; gap: var(--cw-space-3); }
+      flex-direction: column; gap: 1px; }
     /* Few messages sit at the bottom; many scroll all the way up (an end-aligned grid cut the top off, unreachable). */
     .cw-room .msgs > :first-child { margin-top: auto; }
     .cw-room .earlier { align-self: center; display: block; margin: 0 auto; border: 1px solid var(--cw-line); background: none; color: var(--cw-fg); border-radius: 999px;
       padding: 2px var(--cw-space-3); font-size: var(--cw-text-sm); cursor: pointer; }
-    .cw-room .msg { position: relative; padding: 2px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
-    .cw-room .msg:hover { background: var(--cw-hover); }
+    /* A person's messages in a row are one block: their mark and name on its first, the rest under it. */
+    .cw-room .msg { position: relative; display: grid; grid-template-columns: 38px minmax(0, 1fr); column-gap: var(--cw-space-3); padding: 2px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
+    .cw-room .msg > * { grid-column: 2; }
+    .cw-room .msg > .face { grid-column: 1; grid-row: 1 / span 3; align-self: start; margin-top: 2px; cursor: pointer; }
+    .cw-room .msg.first { margin-top: var(--cw-space-3); }
+    .cw-room .day { display: flex; align-items: center; gap: var(--cw-space-3); margin: var(--cw-space-4) var(--cw-space-2) 0; color: var(--cw-muted); font-size: var(--cw-text-xs); font-weight: 600; }
+    .cw-room .day::before, .cw-room .day::after { content: ""; flex: 1; border-top: 1px solid var(--cw-line); }
+    /* A DIRECT conversation: two people — yours at the right on your colour, theirs at the left; no names needed. */
+    .cw-room.direct .msg { display: block; width: fit-content; max-width: min(78%, 60ch); padding: 7px 12px; border-radius: 16px 16px 16px 5px; background: var(--cw-hover); }
+    .cw-room.direct .msg .who, .cw-room.direct .msg > .face { display: none; }
+    .cw-room.direct .msg.mine { align-self: flex-end; background: var(--cw-accent-soft); border-radius: 16px 16px 5px 16px; }
+    .cw-room:not(.direct) .msg:hover { background: var(--cw-hover); }
     .cw-room .msg.flash { outline: 2px solid var(--cw-accent); outline-offset: 2px; border-radius: var(--cw-radius-sm); }
     .cw-room .msg.me-mentioned { background: color-mix(in srgb, var(--cw-accent) 12%, transparent); box-shadow: inset 3px 0 var(--cw-accent); }
     .cw-room .msg .who { font-weight: 600; margin-right: var(--cw-space-2); cursor: pointer; }
@@ -40,10 +50,10 @@ export async function start(ctx) {
     .cw-room .msg .quote { color: var(--cw-muted); font-size: var(--cw-text-sm); border-left: 2px solid var(--cw-line); padding-left: var(--cw-space-2);
       margin-bottom: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cw-room .msg.system { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-room .msg .tools { position: absolute; top: -10px; right: 4px; display: none; gap: 2px; background: var(--cw-surface);
+    .cw-room .msg .tools { position: absolute; top: -14px; right: 4px; z-index: 2; display: none; gap: 2px; background: var(--cw-surface);
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 2px; box-shadow: var(--cw-shadow); }
     .cw-room .msg .tools.open { display: flex; }
-    .cw-room .msg .tools button { border: 0; background: none; cursor: pointer; font-size: var(--cw-text-xs); padding: 2px 6px; border-radius: var(--cw-radius-sm); color: var(--cw-fg); }
+    .cw-room .msg .tools button { border: 0; background: none; cursor: pointer; font-size: var(--cw-text-sm); padding: 4px 8px; border-radius: var(--cw-radius-sm); color: var(--cw-fg); }
     .cw-room .msg .tools button:hover { background: var(--cw-hover); }
     .cw-room .msg .tools button.danger { color: var(--cw-danger); }
     .cw-room .msg .pick { display: flex; gap: 2px; }
@@ -54,9 +64,10 @@ export async function start(ctx) {
     .cw-room .msg .editing { width: 100%; box-sizing: border-box; }
     .cw-room .empty { color: var(--cw-muted); text-align: center; margin: auto; padding: var(--cw-space-5); }
     .cw-room .said { color: var(--cw-danger); font-size: var(--cw-text-sm); padding: 0 var(--cw-space-4); margin: 0; }
-    .cw-room .compose { position: relative; padding: var(--cw-space-3) var(--cw-space-4) var(--cw-space-4); }
+    .cw-room .compose { position: relative; padding: var(--cw-space-2) var(--cw-space-4) var(--cw-space-3); }
     .cw-room .compose input { width: 100%; box-sizing: border-box; padding: 10px var(--cw-space-3); border-radius: var(--cw-radius); }
-    .cw-room .compose .line { display: flex; align-items: center; gap: 6px; }
+    .cw-room .compose .line { display: flex; align-items: flex-end; gap: var(--cw-space-2); position: relative; }
+    .cw-room .compose .send { padding: 0 var(--cw-space-4); height: 46px; border-radius: var(--cw-radius); }
     .cw-room .compose .line > .cw-mde { flex: 1; min-width: 0; }
     .cw-room .compose .line > input { flex: 1; min-width: 0; }
     .cw-room .replying { display: flex; gap: var(--cw-space-2); align-items: center; font-size: var(--cw-text-sm); color: var(--cw-muted);
@@ -67,6 +78,14 @@ export async function start(ctx) {
       background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); box-shadow: var(--cw-shadow-lg); min-width: 200px; }
     .cw-room .suggest li { padding: 4px 8px; border-radius: var(--cw-radius-sm); cursor: pointer; }
     .cw-room .suggest li:hover, .cw-room .suggest li.on { background: var(--cw-hover); }
+    .cw-room h2 .back { display: none; }
+    @media (max-width: 640px) {
+      .cw-room h2:has(.back) { padding: 2px var(--cw-space-3) 2px 2px; display: flex; align-items: center; gap: 2px; }
+      .cw-room h2 .back { display: grid; place-items: center; width: 44px; height: 44px; }
+      .cw-room .msgs { padding: var(--cw-space-2); }
+      .cw-room .compose { padding: var(--cw-space-2); }
+      .cw-room .compose .send { position: absolute; right: 6px; bottom: 5px; height: 34px; min-height: 0; border-radius: var(--cw-radius-sm); }
+    }
 }`;
   document.head.append(style);
   const el = (tag, props = {}, ...kids) => {
@@ -79,11 +98,14 @@ export async function start(ctx) {
   const person = { then: f => (personing ??= ctx.require("person")).then(f) };
 
   // `title`: text, or an element (a person's name: `directory.nameEl`, filled in when their card is read).
-  async function show(host, conversation, title) {
+  // `back`: on a phone, the way back to the list (a button in the head).
+  async function show(host, conversation, title, { back = null } = {}) {
     const titleEl = typeof title === "string" ? null : title;
-    title = titleEl ? titleEl.textContent : title;
+    // (A name still being read is not said in the composer: "Message", never a bare code.)
+    title = titleEl ? "" : title;
+    const placeholder = `Message ${title}`.trim();
     const me = await space.me.strict();
-    const box = el("div", { className: "cw-room" });
+    const box = el("div", { className: `cw-room${conversation.kind === "direct" ? " direct" : ""}` });
     const msgs = el("ol", { className: "msgs" });
     const said = el("p", { className: "said", hidden: true });
     const form = el("form", { className: "compose" });
@@ -93,19 +115,20 @@ export async function start(ctx) {
     const pick = attachments.picker({ space: conversation.scope ?? null, from: { app: "chat" }, media: true });
     // MENTIONS: the one source (`person.mentionable`), with this room's own people.
     const suggestPeople = async q => (await ctx.require("person")).mentionable(q, { extra: (await candidates()).map(p => p.did) });
-    const ed = mdEditor.create({ compact: true, pick, placeholder: `Message ${title}`, label: `Message ${title}`, onSubmit: () => form.requestSubmit(), suggest: suggestPeople });
-    ed.disable(true, `Message ${title}`);
+    const ed = mdEditor.create({ compact: true, pick, placeholder, label: placeholder, onSubmit: () => form.requestSubmit(), suggest: suggestPeople });
+    ed.disable(true, placeholder);
     // SEND, a button too (touch has no Enter): the one way a write is sent (`theme.action`, as a comment is) — the text
     // kept and "Sending…" said until it is saved, cleared only then; refused, it stays with why (10-22: the text was
     // cleared at once and a refusal came up to 2 minutes later, after the person had left — a message "lost").
     const sendBtn = el("button", { type: "submit", className: "cw-btn primary send", textContent: "Send" });
     const line = el("div", { className: "line" }, ed.el, sendBtn);
     form.append(replying, line);
-    box.append(titleEl ? el("h2", {}, titleEl) : el("h2", { textContent: title }), msgs, said, form);
+    const theme = await ctx.require("theme");
+    const backBtn = back ? el("button", { type: "button", className: "cw-flat back", title: "Back to the list", ariaLabel: "Back to the list", onclick: back }, theme.icon("back")) : null;
+    box.append(el("h2", {}, backBtn, titleEl ?? title), msgs, said, form);
     host.replaceChildren(box);
     const say = m => ((said.textContent = m ?? ""), (said.hidden = !m));
     // Until every author's feed has been tried, an empty room is not known to be empty: the theme's placeholder.
-    const theme = await ctx.require("theme");
     msgs.replaceChildren(el("li", {}, theme.loading("Loading messages…")));
     let open = true;
     let settled = false;
@@ -132,20 +155,40 @@ export async function start(ctx) {
     const bodyOf = (text, files = []) => el("div", { className: "text" }, markdown.render(text ?? "", files));
     // This person MENTIONED: by their id (`[@…](person:DID)`), or as written before (`@name#abc123`).
     const mentionsMe = text => String(text ?? "").includes(`(person:${me})`) || [...String(text ?? "").matchAll(MENTION)].some(m => m[0].endsWith(`#${me.replace(/^did:craftec:/, "").slice(0, 6)}`));
+    // A person's mark, made once their name is known here (one element a message: a node is in one place).
+    const faceOf = did => theme.face(nameOf(did), did, { size: 38 });
+    const hourOf = t => (t ? new Date(t).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "");
+    const dayOf = t => {
+      const d = new Date(t);
+      const ago = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400000);
+      return ago === 0 ? "Today" : ago === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+    };
+    // The messages with the DAY said where it changes, and each author's run of them (within ten minutes) as one block.
+    const blocks = (list, byId) =>
+      list.flatMap((m, i) => {
+        const before = list[i - 1];
+        const newDay = !before || dayOf(before.at) !== dayOf(m.at);
+        const first = newDay || before.by !== m.by || before.kind === "system" || !!m.re || m.at - before.at > 600000;
+        return [newDay ? el("li", { className: "day", textContent: dayOf(m.at) }) : null, message(m, byId, first)].filter(Boolean);
+      });
     const fail = what => err => say(`${what}: ${ctx.say(err)}`);
 
-    function message(m, byId) {
-      const li = el("li", { className: m.kind === "system" ? "msg system" : `msg${m.by !== me && mentionsMe(m.body) ? " me-mentioned" : ""}` });
+    // `first`: the first of its author's messages in a row (their mark, name and hour; the rest under it have none).
+    function message(m, byId, first) {
+      const li = el("li", { className: m.kind === "system" ? "msg system" : `msg${first ? " first" : ""}${m.by === me ? " mine" : ""}${m.by !== me && mentionsMe(m.body) ? " me-mentioned" : ""}` });
       li.dataset.id = m.id;
       if (m.re) {
         const q = byId.get(m.re);
         li.append(el("div", { className: "quote", textContent: q ? `↪ ${nameOf(q.by)}: ${markdown.plain(q.body)}` : "↪ a message not shown" }));
       }
-      li.append(
-        el("span", { className: "who", textContent: nameOf(m.by), title: m.by ?? "", onclick: e => m.by && person.then(p => p.open(e.currentTarget, m.by, { space: conversation })) }),
-        el("time", { textContent: new Date(m.at).toLocaleString() }),
-      );
-      if (m.edited) li.append(el("span", { className: "edited", textContent: "(edited)" }));
+      const card = e => m.by && person.then(p => p.open(e.currentTarget, m.by, { space: conversation }));
+      if (first && m.by) {
+        const mark = faceOf(m.by);
+        mark.classList.add("face");
+        mark.onclick = card;
+        li.prepend(mark);
+      }
+      if (first) li.append(el("div", {}, el("span", { className: "who", title: m.by ?? "", onclick: card }, ...theme.named(nameOf(m.by))), theme.time(m.at, hourOf)));
       if (editing === m.id) {
         // EDITING: the same editor, its text and files; Enter saves, Escape leaves it as it was.
         const epick = attachments.picker({ space: conversation.scope ?? null, from: { app: "chat" }, media: true });
@@ -161,6 +204,7 @@ export async function start(ctx) {
         li.append(el("div", { className: "editing" }, fed.el, el("div", { className: "hint", textContent: "Enter saves · Escape cancels" })));
         queueMicrotask(() => fed.focus());
       } else li.append(bodyOf(m.body, m.files));
+      if (m.edited) li.append(el("span", { className: "edited", textContent: "(edited)" }));
       const att = attachments.show((m.files ?? []).filter(f => !markdown.inlined(m.body).has(markdown.keyOf(f))));
       if (att && editing !== m.id) li.append(att);
       // Reactions: a chip per emoji, yours marked; a click takes yours back or adds it.
@@ -204,7 +248,7 @@ export async function start(ctx) {
       const items = room.list().filter(m => !(m.kind === "system" && (conversation.kind === "direct" || conversation.kind === "group")));
       if (!items.length) {
         if (!settled) return;
-        msgs.replaceChildren(el("li", { className: "empty", textContent: `This is the start of ${title}.` }));
+        msgs.replaceChildren(el("li", { className: "empty", textContent: title ? `This is the start of ${title}.` : "This is the start of your conversation." }));
         return;
       }
       const atEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
@@ -224,7 +268,7 @@ export async function start(ctx) {
               draw();
             } }))]
           : []),
-        ...shown.map(m => message(m, byId)),
+        ...blocks(shown, byId),
       );
       // A MESSAGE asked for (`focus`: a mention opened): shown — earlier ones brought in until it is — and marked.
       if (focusOn && items.some(m => m.id === focusOn)) {
@@ -287,7 +331,7 @@ export async function start(ctx) {
     const gate = () => {
       const ok = room.mayPost();
       sendBtn.hidden = !ok;
-      ed.disable(!ok, ok ? `Message ${title}` : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here" }[room.postingRule()] ?? "You may not post here"));
+      ed.disable(!ok, ok ? placeholder : ({ admins: "Only admins post here", owner: "Only the owner posts here", nobody: "Nobody posts here" }[room.postingRule()] ?? "You may not post here"));
       mayPostNow = ok;
     };
     gate();

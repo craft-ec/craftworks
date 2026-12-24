@@ -284,9 +284,9 @@ export async function start(ctx) {
   // ITS LOOK, once, in the components' layer (a component's own: a page places it, never restyles it — theme.js's cascade).
   const css = document.createElement("style");
   css.textContent = `@layer components {
-      .de .desk { padding: 12px 12px 48px; }
-      .de .page { box-sizing: border-box; max-width: 816px; min-height: 1056px; margin: 0 auto; padding: 72px 80px; background: var(--cw-surface); color: var(--cw-fg); box-shadow: 0 1px 3px rgba(0,0,0,.15), 0 4px 12px rgba(0,0,0,.06); outline: none; font-size: 15px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: break-word; }
-      @media (max-width: 700px) { .de .page { padding: 28px 20px; min-height: 70vh; } }
+      .de .desk { padding: 24px 12px 64px; }
+      .de .page { box-sizing: border-box; max-width: 816px; min-height: 1056px; margin: 0 auto; padding: 80px 96px; background: var(--cw-surface); color: var(--cw-fg); box-shadow: var(--cw-shadow); outline: none; font-family: var(--cw-font-read); font-size: 1.0625rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: break-word; }
+      @media (max-width: 700px) { .de .desk { padding: 0; } .de .page { padding: 24px 20px; min-height: 100vh; box-shadow: none; } }
       .de .page > * { margin: 0 0 .35em; }
       .de .page h1 { font-size: 1.9em; line-height: 1.25; margin-top: .6em; }
       .de .page h2 { font-size: 1.45em; line-height: 1.3; margin-top: .5em; }
@@ -313,7 +313,7 @@ export async function start(ctx) {
     const desk = h("div", { className: "desk" }, page);
     const styleSel = h("select", { ariaLabel: "Paragraph style", title: "Paragraph style" }, ...BLOCKS.map(([v, t]) => h("option", { value: v, textContent: t })));
     const btn = (label, title, run, style = "") => {
-      const b = h("button", { type: "button", textContent: label, title, ariaLabel: title, style });
+      const b = h("button", { type: "button", title, ariaLabel: title, style }, label);
       b.onmousedown = e => e.preventDefault(); // (the selection stays where it is)
       b.onclick = () => run();
       return b;
@@ -324,9 +324,9 @@ export async function start(ctx) {
     const has = name => !without.includes(name);
     const tools = [
       [styleSel],
-      [tog("bold", "B", "Bold (Ctrl+B)", "font-weight:700"), tog("italic", "I", "Italic (Ctrl+I)", "font-style:italic"), tog("underline", "U", "Underline (Ctrl+U)", "text-decoration:underline"), tog("strike", "S", "Strikethrough", "text-decoration:line-through"), tog("code", "</>", "Code"), btn("🔗", "Link (Ctrl+K)", () => link())].filter(b => !without.some(n => toggles[n] === b)),
-      [btn("•≡", "Bulleted list", () => block("ul")), btn("1≡", "Numbered list", () => block("ol"))],
-      [btn("T̸", "Clear formatting", () => clear())],
+      [tog("bold", "B", "Bold (Ctrl+B)", "font-weight:700"), tog("italic", "I", "Italic (Ctrl+I)", "font-style:italic"), tog("underline", "U", "Underline (Ctrl+U)", "text-decoration:underline"), tog("strike", "S", "Strikethrough", "text-decoration:line-through"), tog("code", theme.icon("code"), "Code"), btn(theme.icon("link"), "Link (Ctrl+K)", () => link())].filter(b => !without.some(n => toggles[n] === b)),
+      [btn(theme.icon("list"), "Bulleted list", () => block("ul")), btn(theme.icon("numbers"), "Numbered list", () => block("ol"))],
+      [btn(theme.icon("clear"), "Clear formatting", () => clear())],
     ];
     const menus = {
       Insert: [{ label: "Link…", run: () => link(), keys: "Ctrl+K" }],
