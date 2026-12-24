@@ -73,7 +73,9 @@ export async function start(ctx) {
     const who = discover || guestDiscover ? "discover" : sp ? "space" : person ? "person" : "mine";
     const base = who === "discover" ? `#/discover/${app}` : sp ? `#/s/${sp.id}/${app}` : person ? `#/${app}/u/${person}` : `#/${app}`;
     const sub = (p ? (ctx.sub ?? "").replace(/^u\/did:[^/]+\/?/, "") : (ctx.sub ?? "")).replace(/^\/+/, "");
-    if (guestDiscover) history.replaceState(history.state, "", `#/discover/${app}${sub ? `/${sub}` : ""}`), dispatchEvent(new CustomEvent("craftworks:address"));
+    // (In an app's frame the address is the page's, not the frame's: `ctx.stay` is what a frame has. WebKit refuses a frame
+    // written in place any address of its site, and the app did not start for a guest — 12-24.)
+    if (guestDiscover && !ctx.stay) history.replaceState(history.state, "", `#/discover/${app}${sub ? `/${sub}` : ""}`), dispatchEvent(new CustomEvent("craftworks:address"));
     const saved = saves && who === "mine" && /^saved(\/|$)/.test(sub);
     // SHARED: items shared with chosen people (`share`: each in its own group) — by this person or with them.
     const shared = saves && who === "mine" && /^shared(\/|$)/.test(sub);
