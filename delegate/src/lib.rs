@@ -13,7 +13,9 @@ macro_rules! sec {
     }};
 }
 
+pub mod bytes;
 pub mod commit;
+pub mod live;
 pub mod file_io;
 pub mod recode;
 pub mod rekey;
@@ -319,6 +321,8 @@ mod entry {
             #[cfg(feature = "spend")]
             let l0 = clock_us();
             *journal() = crate::commit::load(&Raw(ctx));
+            crate::upkeep::live_drop();
+            crate::rekey_round::live_drop();
             #[cfg(feature = "spend")]
             let (load_us, load_kb, segs) = ((clock_us() - l0).max(0) as u64, (journal().bytes() / 1024) as u64, journal().segments());
             // (A PAGE's REQUEST is free — and an answer to what a free run sent: `node::got`, `put`, … say so, `duty`.)
