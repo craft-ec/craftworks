@@ -22,7 +22,7 @@ export async function start(ctx) {
       .blm .tabs a.on { color: var(--cw-fg); font-weight: 600; border-color: var(--cw-accent); }
       .blm .which { display: flex; gap: 6px; flex-wrap: wrap; }
       .blm .which a { text-decoration: none; color: inherit; font-size: var(--cw-text-sm); padding: 2px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill); }
-      .blm .which a.on { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
+      .blm .which a.on { background: var(--cw-accent-soft); color: var(--cw-accent); border-color: transparent; font-weight: 600; }
       .blm .lines { list-style: none; margin: 0; padding: 0; display: grid; }
       .blm .lines > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--cw-space-3); align-items: center; padding: var(--cw-space-3) 0; border-bottom: 1px solid var(--cw-line); }
       .blm .lines .t { font-weight: 600; color: var(--cw-fg); text-decoration: none; overflow-wrap: anywhere; }
@@ -31,10 +31,8 @@ export async function start(ctx) {
       .blm .lines .tools { grid-column: 2; grid-row: 1 / span 2; }
       .blm .lines .wide { grid-column: 1 / -1; }
       .blm .tools { display: flex; gap: var(--cw-space-2); flex-wrap: wrap; align-items: center; }
-      .blm .tools a.cw-btn { text-decoration: none; }
       .blm .s { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
       .blm .said { color: var(--cw-danger); margin: 0; } .blm .said:empty { display: none; }
-      .blm .none { color: var(--cw-muted); margin: 0; padding: var(--cw-space-5) 0; }
       .blm .what { margin: 2px 0; overflow-wrap: anywhere; }
       .blm .nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--cw-space-4); margin: 0; }
       .blm .nums div { display: grid; }
@@ -64,7 +62,7 @@ export async function start(ctx) {
   document.head.append(css);
 
   const blogOf = it => (it?.meta?.blog && typeof it.meta.blog === "object" ? it.meta.blog : {});
-  const day = at => new Date(at).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  const day = theme.when;
   const link = (textContent, href) => h("a", { className: "cw-btn", href, textContent });
   const button = (textContent, cls = "") => h("button", { type: "button", className: `cw-btn${cls}`, textContent });
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -135,14 +133,14 @@ export async function start(ctx) {
     const NONE = { published: "Nothing published yet.", drafts: "No drafts. Save one while you write and it waits here.", scheduled: "Nothing scheduled. Choose a time under Later while you write.", review: "Nothing is waiting for an editor." };
     return [
       h("nav", { className: "which", ariaLabel: "Which posts" }, ...kinds.map(k => h("a", { href: `${at.base}/manage/posts/${k}`, className: k === on ? "on" : "", textContent: `${NAMES[k]} ${k === "review" ? theirs.length + sets.review.length : sets[k].length}` }))),
-      lines.length ? h("ul", { className: "lines" }, ...lines) : h("p", { className: "none", textContent: NONE[on] }),
+      lines.length ? h("ul", { className: "lines" }, ...lines) : theme.state(NONE[on]),
     ];
   }
 
   // ── WRITERS ──
   async function writers({ at, articles }) {
     const sp = at.space;
-    if (!sp) return [h("p", { className: "none" }, "Only you write on your blog. For a blog with several writers, ", h("a", { href: "#/spaces", textContent: "make a space" }), " and add the people who will write there.")];
+    if (!sp) return [h("p", {}, "Only you write on your blog. For a blog with several writers, ", h("a", { href: "#/spaces", textContent: "make a space" }), " and add the people who will write there.")];
     const r = await roles.of.strict(sp);
     const all = await articles();
     const ms = await r.members();
@@ -164,7 +162,7 @@ export async function start(ctx) {
     const talked = mine.filter(it => it.comments).slice(0, 40);
     const flat = (cs, it) => cs.flatMap(c => [{ c, it }, ...flat(c.replies ?? [], it)]);
     const all = (await Promise.all(talked.map(async it => flat(await items.thread(it.ref), it)))).flat().sort((a, b) => b.c.at - a.c.at);
-    if (!all.length) return [h("p", { className: "none", textContent: "No comments yet." })];
+    if (!all.length) return [theme.state("No comments yet.")];
     return [
       h("ul", { className: "lines" }, ...all.slice(0, 200).map(({ c, it }) => {
         const said = h("p", { className: "said wide" });
@@ -180,7 +178,7 @@ export async function start(ctx) {
   // ── STATS ──
   async function stats({ at, articles, pageOf, editor }) {
     const mine = (await articles()).filter(it => !at.space || editor || it.by === at.me);
-    if (!mine.length) return [h("p", { className: "none", textContent: "Numbers show here once something is published." })];
+    if (!mine.length) return [theme.state("Numbers show here once something is published.")];
     const t = press.totals(mine);
     const nums = [["Views", t.views], ["Time read", spent(t.time)], ["Votes", t.votes], ["Comments", t.comments], ["Saves", t.saves], ["Shares", t.shares]];
     const by = [...mine].sort((a, b) => (b.counts?.view ?? 0) - (a.counts?.view ?? 0) || b.at - a.at);
@@ -196,9 +194,8 @@ export async function start(ctx) {
   // ── LOOK ──
   // A header picture, made small enough to be kept with the blog's settings (WebP, or JPEG where there is none).
   async function banner(file) {
-    const bmp = await createImageBitmap(file).catch(() => {
-      throw new Error("that file is not a picture this browser can open");
-    });
+    const bmp = await ctx.optional("blog: picture", createImageBitmap(file), () => null);
+    if (!bmp) throw new Error("That file is not a picture this browser can open.");
     for (const [width, q] of [[1400, 0.7], [1200, 0.6], [1000, 0.5], [800, 0.45]]) {
       const s = Math.min(1, width / bmp.width);
       const w = Math.round(bmp.width * s);
@@ -211,7 +208,7 @@ export async function start(ctx) {
       const url = webp.startsWith("data:image/webp") ? webp : c.toDataURL("image/jpeg", q);
       if (url.length <= 64 * 1024) return url;
     }
-    throw new Error("that picture stays too large: choose a simpler one");
+    throw new Error("That picture stays too large: choose a simpler one.");
   }
   const LOOKS = {
     classic: ["Classic", "Articles in one column, with About and categories beside them", '<rect x="8" y="8" width="104" height="10"/><rect x="8" y="24" width="70" height="22"/><rect x="8" y="50" width="70" height="4"/><rect x="8" y="58" width="70" height="14"/><rect x="86" y="24" width="26" height="14"/><rect x="86" y="42" width="26" height="4"/><rect x="86" y="50" width="26" height="4"/>'],
@@ -219,8 +216,8 @@ export async function start(ctx) {
     minimal: ["Minimal", "Titles and dates only, by year", '<rect x="40" y="8" width="40" height="8"/><rect x="24" y="28" width="52" height="4"/><rect x="84" y="28" width="12" height="4"/><rect x="24" y="38" width="44" height="4"/><rect x="84" y="38" width="12" height="4"/><rect x="24" y="48" width="58" height="4"/><rect x="86" y="48" width="10" height="4"/><rect x="24" y="58" width="40" height="4"/><rect x="84" y="58" width="12" height="4"/>'],
   };
   async function look({ at, articles, front, draw, touched }) {
-    if (!front.whole) return [h("p", { className: "none", textContent: "This blog's settings are still arriving…" })];
-    if (!front.mayChange) return [h("p", { className: "none", textContent: "Only the people who manage this space's apps change how its blog looks." })];
+    if (!front.whole) return [theme.state("This blog's settings are still arriving…")];
+    if (!front.mayChange) return [theme.state("Only the people who manage this space's apps change how its blog looks.")];
     const said = h("p", { className: "said", role: "alert" });
     const field = (label, value, maxLength, placeholder = "") => {
       const input = h("input", { value, maxLength, placeholder, oninput: touched });
@@ -249,7 +246,7 @@ export async function start(ctx) {
         cover = await banner(f);
         touched();
       } catch (e) {
-        said.textContent = e.message;
+        said.textContent = (await ctx.say(e)) ?? "";
       }
       input.value = "";
       drawCover();

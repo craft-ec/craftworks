@@ -4,7 +4,7 @@
 //   A BLOG     yours `#/blog`, a person's `#/blog/u/<did>`, a space's `#/s/<space>/blog` (several writers; where its
 //              editors approve — its setting, `app-settings` — a member's article goes to them first)
 //     …                       its FRONT PAGE, in its theme: classic, magazine, minimal
-//     …/c/<tag>  …/t/<tag>    a category (a name for a tag)   a tag
+//     …/cat/<tag>  …/t/<tag>  a category (a name for a tag)   a tag
 //     …/about  …/search/<q>   its About page   its articles found
 //     …/by/<did>              a writer's articles there
 //     …/p/<ref>               AN ARTICLE: cover, reading column, contents, byline, tags, the ones before and after it,
@@ -19,7 +19,7 @@ export async function mount(ctx, el) {
   );
   const me = await space.me();
   const whereCap = await ctx.require("where");
-  const h = (await ctx.require("theme")).h;
+  const h = theme.h;
   el.innerHTML = `
     <style>@layer apps {
       .bl { display: grid; gap: var(--cw-space-4); padding: var(--cw-space-4) var(--cw-gutter) var(--cw-space-5); min-width: 0; }
@@ -27,8 +27,6 @@ export async function mount(ctx, el) {
       .bl h2 { margin: 0; }
       .bl a { color: inherit; }
       .bl .s { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
-      .bl .said { color: var(--cw-danger); margin: 0; }
-      .bl .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); margin: 0; }
       .bl .head { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
       .bl .head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
       .bl .chips { display: flex; gap: 6px; flex-wrap: wrap; }
@@ -38,10 +36,10 @@ export async function mount(ctx, el) {
       .bl .pic { display: block; overflow: hidden; border-radius: var(--cw-radius); background: var(--cw-hover); aspect-ratio: 16 / 9; }
       .bl .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
       .bl .post { min-width: 0; }
-      .bl .post h3 { margin: 0; overflow-wrap: anywhere; line-height: 1.25; }
+      .bl .post h3 { margin: 0; font-family: var(--cw-font-read); overflow-wrap: anywhere; line-height: 1.25; }
       .bl .post h3 a, .bl .post .in { text-decoration: none; }
       .bl .post h3 a:hover { text-decoration: underline; }
-      .bl .post .ex { margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+      .bl .post .ex { margin: 0; font-family: var(--cw-font-read); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
       .bl .post .in { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-accent); }
 
       /* THE BLOG's OWN TOP: its picture, its name, its menu. */
@@ -49,7 +47,7 @@ export async function mount(ctx, el) {
       .bl .mast .banner { width: 100%; aspect-ratio: 4 / 1; min-height: 120px; object-fit: cover; border-radius: var(--cw-radius); display: block; }
       .bl .mast .name { display: flex; gap: var(--cw-space-2) var(--cw-space-3); align-items: center; flex-wrap: wrap; }
       .bl .mast .name > div { flex: 1; min-width: min(16em, 100%); }
-      .bl .mast h1 { margin: 0; font-size: clamp(1.75rem, 5vw, 2.75rem); line-height: 1.1; overflow-wrap: anywhere; }
+      .bl .mast h1 { margin: 0; font-family: var(--cw-font-read); font-size: clamp(1.75rem, 5vw, 2.75rem); line-height: 1.1; overflow-wrap: anywhere; }
       .bl .mast h1 a { text-decoration: none; }
       .bl .mast .tagline { margin: var(--cw-space-1) 0 0; color: var(--cw-muted); }
       .bl .mast.slim h1 { font-size: 1.15rem; }
@@ -57,9 +55,10 @@ export async function mount(ctx, el) {
       .bl .menu nav { flex: 1; display: flex; gap: var(--cw-space-4); overflow-x: auto; min-width: 0; }
       .bl .menu nav a { text-decoration: none; white-space: nowrap; color: var(--cw-muted); padding: var(--cw-space-1) 0; }
       .bl .menu nav a:hover, .bl .menu nav a.on { color: var(--cw-fg); }
-      .bl .menu nav a.on { font-weight: 600; }
+      .bl .menu nav a.on { font-weight: 600; box-shadow: 0 2px var(--cw-accent); }
+      .bl .find { display: flex; align-items: center; gap: 6px; color: var(--cw-muted); }
       .bl .find input { width: 11em; box-sizing: border-box; }
-      @media (max-width: 600px) { .bl .menu nav { flex-basis: 100%; } .bl .find, .bl .find input { width: 100%; } }
+      @media (max-width: 600px) { .bl .menu nav { flex-basis: 100%; } .bl .find { width: 100%; } .bl .find input { flex: 1; min-width: 0; } }
 
       /* CLASSIC: one column of articles, the blog's own things beside it. */
       .bl .classic { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--cw-space-5) calc(2 * var(--cw-space-5)); }
@@ -102,16 +101,16 @@ export async function mount(ctx, el) {
       @media (max-width: 600px) { .bl .list .post { grid-template-columns: minmax(0, 1fr) 96px; gap: var(--cw-space-3); } .bl .list .pic { aspect-ratio: 1; } }
 
       /* THE ARTICLE: a wide reading column, its contents beside it where there is room. */
-      .bl .art { display: grid; grid-template-columns: minmax(0, 44rem) 14rem; gap: var(--cw-space-5); justify-content: center; }
-      .bl .art:not(:has(.toc)) { grid-template-columns: minmax(0, 44rem); }
+      .bl .art { display: grid; grid-template-columns: minmax(0, 42rem) 14rem; gap: var(--cw-space-5); justify-content: center; }
+      .bl .art:not(:has(.toc)) { grid-template-columns: minmax(0, 42rem); }
       .bl .art > .col { display: grid; gap: var(--cw-space-3); min-width: 0; align-content: start; }
       .bl .art .cover { border-radius: var(--cw-radius); overflow: hidden; }
       .bl .art .cover > * { display: block; width: 100%; max-width: none; max-height: 60vh; margin: 0; }
       .bl .art .cover img { object-fit: cover; }
-      .bl .art h1 { margin: 0; font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }
+      .bl .art h1 { margin: 0; font-family: var(--cw-font-read); font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }
       .bl .art .in { text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-accent); }
       .bl .art .by { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .bl .art .body { font-size: 1.0938rem; line-height: 1.65; }
+      .bl .art .body { font-family: var(--cw-font-read); font-size: 1.1875rem; line-height: 1.65; }
       .bl .art .body .cw-md h1, .bl .art .body .cw-md h2, .bl .art .body .cw-md h3 { scroll-margin-top: var(--cw-space-4); }
       .bl .art .flag { padding: var(--cw-space-2) var(--cw-space-3); border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
       .bl .art .beside { display: grid; grid-template-columns: 1fr 1fr; gap: var(--cw-space-4); border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); }
@@ -126,7 +125,7 @@ export async function mount(ctx, el) {
       .bl .toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
       .bl .toc button { font: inherit; text-align: left; background: none; border: 0; padding: 2px 0; color: var(--cw-fg); cursor: pointer; }
       .bl .toc button:hover { color: var(--cw-accent); }
-      @media (max-width: 1000px) { .bl .art, .bl .art:has(.toc) { grid-template-columns: minmax(0, 44rem); } .bl .toc { position: static; order: -1; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); } }
+      @media (max-width: 1000px) { .bl .art, .bl .art:has(.toc) { grid-template-columns: minmax(0, 42rem); } .bl .toc { position: static; order: -1; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); } }
     }</style>
     <div class="bl"></div>`;
   const outer = el.querySelector(".bl");
@@ -138,7 +137,7 @@ export async function mount(ctx, el) {
     const f = press.coverOf(it, { kindOf: markdown.kindOf, keyOf: markdown.keyOf, inlined: markdown.inlined(it.body) }) ?? it.files?.find(x => markdown.kindOf(x) === "image");
     return f?.preview ?? (f?.inline ? `data:${f.type};base64,${f.inline}` : null);
   };
-  const none = text => h("p", { className: "none", textContent: text });
+  const none = text => theme.state(text);
   const link = (textContent, href, cls = "") => h("a", { className: `cw-btn${cls}`, href, textContent });
 
   let at = null;
@@ -158,7 +157,7 @@ export async function mount(ctx, el) {
     if (held?.key !== key) {
       const list = items.list.strict(sp ? { board: sp.id } : { by: did }, "new", "post", { window: "all" }).then(all => all.filter(it => press.isArticle(it) && !it.private));
       held = { key, list };
-      list.catch(() => held?.list === list && (held = null));
+      ctx.optional("blog: articles", list, () => (held?.list === list && (held = null)));
     }
     return held.list;
   };
@@ -167,7 +166,7 @@ export async function mount(ctx, el) {
 
   // THE BLOG's TOP: its picture (its own pages), its name, its tagline, its menu and search. `on`: the entry open.
   function mast(front, on, { slim = false } = {}) {
-    const entries = [["", "Home"], ...front.categories.map(c => [`c/${encodeURIComponent(c.tag)}`, c.name]), ...(front.about.trim() ? [["about", "About"]] : [])];
+    const entries = [["", "Home"], ...front.categories.map(c => [`cat/${encodeURIComponent(c.tag)}`, c.name]), ...(front.about.trim() ? [["about", "About"]] : [])];
     const q = h("input", { type: "search", placeholder: "Search this blog", ariaLabel: "Search this blog", value: on === "search" ? decodeURIComponent(at.sub.slice(7)) : "" });
     const name = h("a", { href: at.base });
     if (front.title) name.textContent = front.title;
@@ -182,7 +181,7 @@ export async function mount(ctx, el) {
         front.mayChange && !slim ? link("Change the look", at.href("manage/look")) : null),
       h("div", { className: "menu" },
         h("nav", { ariaLabel: "Blog" }, ...entries.map(([sub, text]) => h("a", { href: sub ? at.href(sub) : at.base, className: sub === on ? "on" : "", textContent: text, ...(sub === on ? { ariaCurrent: "page" } : {}) }))),
-        h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), q.blur(), q.value.trim() && (location.hash = at.href(`search/${encodeURIComponent(q.value.trim())}`))) }, q)));
+        h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), q.blur(), q.value.trim() && (location.hash = at.href(`search/${encodeURIComponent(q.value.trim())}`))) }, theme.icon("search"), q)));
   }
 
   // AN ARTICLE in a list: its parts, laid out by the list it is in.
@@ -197,7 +196,7 @@ export async function mount(ctx, el) {
   const catOf = (it, front) => front.categories.find(c => items.tagsOf(it).includes(c.tag)) ?? null;
   const inCat = (it, front) => {
     const c = catOf(it, front);
-    return c ? h("a", { className: "in", href: `${placeBase(it)}/c/${encodeURIComponent(c.tag)}`, textContent: c.name }) : null;
+    return c ? h("a", { className: "in", href: `${placeBase(it)}/cat/${encodeURIComponent(c.tag)}`, textContent: c.name }) : null;
   };
 
   // THE ARTICLES in the blog's THEME (its front page, a category, a tag, a search, a writer: all alike).
@@ -230,7 +229,7 @@ export async function mount(ctx, el) {
     const read = all.filter(it => it.counts?.view).sort((a, b) => b.counts.view - a.counts.view).slice(0, 5);
     const aside = [
       front.about.trim() ? h("section", {}, h("h4", { textContent: "About" }), h("p", {}, `${markdown.plain(front.about).slice(0, 180)}${markdown.plain(front.about).length > 180 ? "… " : " "}`, h("a", { href: at.href("about"), textContent: "More" }))) : null,
-      front.categories.length ? h("section", {}, h("h4", { textContent: "Categories" }), h("ul", {}, ...front.categories.map(c => h("li", {}, h("a", { href: at.href(`c/${encodeURIComponent(c.tag)}`), textContent: c.name }), h("span", { className: "s", textContent: String(counts(c.tag)) }))))) : null,
+      front.categories.length ? h("section", {}, h("h4", { textContent: "Categories" }), h("ul", {}, ...front.categories.map(c => h("li", {}, h("a", { href: at.href(`cat/${encodeURIComponent(c.tag)}`), textContent: c.name }), h("span", { className: "s", textContent: String(counts(c.tag)) }))))) : null,
       read.length >= 3 ? h("section", {}, h("h4", { textContent: "Most read" }), h("ul", {}, ...read.map(it => h("li", {}, h("a", { href: pageOf(it), textContent: it.title || "Untitled" }))))) : null,
     ].filter(Boolean);
     const box = h("div", { className: "classic" }, h("div", { className: "posts" }, ...some.map(it => post(it, picture(it, pageOf(it)), inCat(it, front), heading(it, pageOf(it)), line(it, { by }), excerpt(it))), more), aside.length ? h("aside", {}, ...aside) : null);
@@ -244,9 +243,9 @@ export async function mount(ctx, el) {
     const [kind, raw = ""] = [sub.split("/")[0], sub.slice(sub.indexOf("/") + 1)];
     const arg = sub.includes("/") ? decodeURIComponent(raw) : "";
     const page = (on, head, list, empty, opts) => h("div", { className: "page" }, mast(front, on), head, ...(list.length ? themed(list, all, front, opts) : [none(empty)]));
-    if (kind === "c" || kind === "t") {
+    if (kind === "cat" || kind === "t") {
       const cat = front.categories.find(c => c.tag === arg);
-      return page(cat ? `c/${encodeURIComponent(arg)}` : null, h("h2", { textContent: cat?.name ?? `#${arg}` }), all.filter(it => items.tagsOf(it).includes(arg)), `Nothing in ${cat?.name ?? `#${arg}`} yet.`);
+      return page(cat ? `cat/${encodeURIComponent(arg)}` : null, h("h2", { textContent: cat?.name ?? `#${arg}` }), all.filter(it => items.tagsOf(it).includes(arg)), `Nothing in ${cat?.name ?? `#${arg}`} yet.`);
     }
     if (kind === "search") {
       const names = new Map(await Promise.all([...new Set(all.map(it => it.by))].map(async did => [did, await ctx.optional("blog: directory.name", directory.name(did), () => "")])));
@@ -270,7 +269,7 @@ export async function mount(ctx, el) {
     const href = it => (at.who === "discover" ? at.href(`p/${it.ref}`) : pageOf(it));
     const say = at.saved ? "Nothing saved yet. Save on an article keeps it here." : at.shared ? "Nothing shared with you." : q ? "No public article of the last year has all of those words." : at.who === "discover" ? `No public articles ${bar.span()}.` : `Nothing ${bar.span()}. What the people and spaces you follow publish shows here.`;
     return h("div", { className: "list" },
-      h("div", { className: "head" }, h("h2", { textContent: title }), at.who === "discover" ? h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), find.blur(), (location.hash = find.value.trim() ? at.href(`search/${encodeURIComponent(find.value.trim())}`) : at.base)) }, find) : null),
+      h("div", { className: "head" }, h("h2", { textContent: title }), at.who === "discover" ? h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), find.blur(), (location.hash = find.value.trim() ? at.href(`search/${encodeURIComponent(find.value.trim())}`) : at.base)) }, theme.icon("search"), find) : null),
       at.saved || at.shared || q ? null : bar.el(),
       ...(list.length ? list.map(it => h("article", { className: "post" }, h("div", { className: "txt" }, heading(it, href(it)), excerpt(it), line(it, { where: true })), picture(it, href(it)))) : [none(say)]),
       at.saved || at.shared || q ? null : bar.older("Older articles", list.length));
@@ -364,8 +363,7 @@ export async function mount(ctx, el) {
     threadAt = h("div", { className: "thread" }, head, thread.el);
     col.append(beside, threadAt);
     // (Its blog's top, small: read from Discover too, it says whose it is and leads there.)
-    const was = at;
-    const top = at.who === "discover" ? h("div", { className: "head" }, link("Back to public articles", at.base), link("Open this blog", home)) : (at = was, mast(front, null, { slim: true }));
+    const top = at.who === "discover" ? h("div", { className: "head" }, link("Back to public articles", at.base), link("Open this blog", home)) : mast(front, null, { slim: true });
     const page = h("div", { className: "art" }, col, nav);
     outer.replaceChildren(h("div", { className: "page" }, top, page));
     // ITS TIME read (`usage`), as every item page counts it.
@@ -417,7 +415,7 @@ export async function mount(ctx, el) {
           : s.startsWith("edit/") && !at.others
             ? () => write({ editRef: decodeURIComponent(s.slice(5)) })
             : null;
-    if (once) return void (await once().catch(async e => outer.replaceChildren(h("p", { className: "said", textContent: (await ctx.say(e)) ?? "" }))));
+    if (once) return void (await once().catch(async e => outer.replaceChildren(theme.state((await ctx.say(e)) ?? "", { failed: true }))));
     // EVERY OTHER PAGE: a VIEW (`ctx.view`, render form) — built again when what it reads changes, put in place only
     // when it differs, never over what is being typed.
     // (`…/drafts` and `…/review`, as they were linked before Manage: its Posts.)
