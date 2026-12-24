@@ -451,9 +451,10 @@ export async function start(ctx) {
     for (const prior of naming.filter((p, i) => i === 0 || at(p).s !== "UNREGISTERED")) {
       const accounts = accountsAt(prior);
       if (at(prior).s !== "RETIRED" && !(await reach(prior, did))) continue;
-      const set = await id.replacePinFrom(prior, hexBytes(before.seed), did, pin, data).catch(() => null);
+      const set = await ctx.optional("auth: the old PIN there", id.replacePinFrom(prior, hexBytes(before.seed), did, pin, data), () => null);
       ctx.log("earlier build", { what: `${keyOf(prior).slice(0, 12)}…: the account's old PIN there ${set ? "cancelled" : "NOT cancelled"}` });
-      if (set && (await id.retireFrom(prior, set.pin, did).catch(() => null))?.retired && at(prior).s !== "RETIRED") move(prior, "retired", { accounts });
+      const gone = set && (await ctx.optional("auth: retired there", id.retireFrom(prior, set.pin, did), () => null));
+      if (gone?.retired && at(prior).s !== "RETIRED") move(prior, "retired", { accounts });
     }
   }
   let joining = null;
