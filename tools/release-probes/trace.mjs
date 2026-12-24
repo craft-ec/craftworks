@@ -62,7 +62,8 @@ export const REKEY_MS = 900000;
 export async function until(what, check, ms = 120000, { every = 500, each = null, said = null } = {}) {
   for (const end = Date.now() + ms; ; ) {
     const one = Promise.resolve().then(check);
-    const bounded = each ? Promise.race([one, new Promise((_, no) => setTimeout(() => no(new Error(`a check took over ${each / 1000} s`)), each))]) : one;
+    let t; // (each check's limit, let go once it answered: left running, a probe stayed that long after its RESULT, 12-24)
+    const bounded = each ? Promise.race([one, new Promise((_, no) => (t = setTimeout(() => no(new Error(`a check took over ${each / 1000} s`)), each)))]).finally(() => clearTimeout(t)) : one;
     const v = await bounded.catch(e => (said?.(what, "check:", e.message), null));
     if (v) return v;
     if (Date.now() > end) throw new Error(`not within ${ms / 1000} s: ${what}`);
