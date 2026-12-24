@@ -104,7 +104,7 @@ export async function start(ctx) {
     // STILL BEING MADE (the uploader's devices, in the background): what is done, and what now.
     const making = h("span", { className: "level" });
     const kept = h("span", { className: "level" });
-    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making, kept), view.note, speed, view.said);
+    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making, kept), view.note, speed, audio ? null : view.said);
     let quiet = 0; // checks in a row with nothing being made (the work may not have started yet)
     const showMaking = async () => {
       if (!el.isConnected || v.by !== (await space.me.strict())) return;
@@ -148,7 +148,8 @@ export async function start(ctx) {
         };
       ctx.background("media-look: scrubStrip", scrubStrip());
     };
-    return { el, start: begin, media: video };
+    // (`said`: an audio's lyrics or transcript, for the page to place beside its cover.)
+    return { el, start: begin, media: video, said: audio ? view.said : null, file: f };
   }
 
   return { full, fileOf };

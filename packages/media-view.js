@@ -8,6 +8,7 @@
 // only the one SHOWN is fetched. The reader's language first, as they last chose it (`caption-store.prefs`: on or off,
 // language, size — every video, every device). A video says them on its picture; and for either, THE WORDS under it:
 // every line in order, in that same language, the one said now lit and kept in view, a click plays from it.
+// (An audio's are read with `read-along`: lyrics, or a transcript with its search.)
 //
 //   const mv = await ctx.require("media-view");
 //   const v = mv.create({ file, item, kind, cover, outside, label, onNote, onLevel, onLevels })
@@ -38,7 +39,7 @@ export async function start(ctx) {
     .cw-mv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: 12px; text-align: left; color: #fff;
       background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cw-mv .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-said { display: grid; gap: var(--cw-space-2); min-width: 0; }
+    .cw-said { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-2); min-width: 0; }
     .cw-said:empty { display: none; }
     .cw-said .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--cw-space-2); font-size: var(--cw-text-sm); color: var(--cw-muted); }
     .cw-said .bar > .end { margin-left: auto; }
@@ -54,7 +55,6 @@ export async function start(ctx) {
     .cw-said .all p span { white-space: pre-line; overflow-wrap: anywhere; }
     .cw-said .all p.on { background: var(--cw-accent-soft); }
     .cw-said .all p.on time { color: var(--cw-accent); }
-    .cw-said .all.whole p { grid-template-columns: minmax(0, 1fr); cursor: default; background: none; }
 }`;
   document.head.append(style);
   const { h, icon } = await ctx.require("theme");
@@ -111,13 +111,22 @@ export async function start(ctx) {
     let asked = 0;
     let problem = "";
     let rows = [];
-    const all = h("div", { className: "all" });
+    let untimed = false; // an audio's words with no times: plain text
+    const all = h("div", { className: kind === "video" ? "all" : "" });
+    // AN AUDIO's words (`read-along`): loaded with the first there are.
+    let along = null;
+    const reader = () => (along ??= ctx.require("read-along").then(ra => {
+      const r = ra.create({ media, lyrics: NAME === "Lyrics", small: inside, words: wordsOf, from });
+      all.replaceChildren(r.el);
+      return (along.made = r);
+    }));
     const bar = h("div", { className: "bar" });
 
     // WHAT IS SAID NOW: on the picture, and lit among the words.
     let lit = "";
     const now = (force = false) => {
       const at = media.currentTime;
+      if (kind === "audio") return along?.made?.now(at);
       const on = cues.flatMap((q, i) => (q.start <= at && at < q.end ? [i] : []));
       const key = on.join();
       if (key === lit && !force) return;
@@ -143,7 +152,7 @@ export async function start(ctx) {
     function draw() {
       c?.captions({ name: NAME, tracks: tracks.map(t => ({ id: t.ref, name: nameOf(t), note: t.lang && t.name !== subs.languageName(t.lang) ? subs.languageName(t.lang) : "" })), id: shown, on: choice.on, size: choice.size, pick: chosen, resize: size => save({ size }), manage: may ? manage : null });
       if (fixed) return;
-      const add = may && manage ? h("a", { className: "end", href: manage, textContent: tracks.length ? "Manage" : `Add ${NAME.toLowerCase()}` }) : null;
+      const add = may && manage ? h("a", { className: "end", href: manage, textContent: tracks.length ? "Manage" : `Add ${NAME === "Transcript" ? "a " : ""}${NAME.toLowerCase()}` }) : null;
       if (!tracks.length && !cues.length) return said.replaceChildren(...(add ? [h("div", { className: "bar" }, h("span", { textContent: `No ${NAME.toLowerCase()} yet` }), add)] : []));
       bar.replaceChildren(
         ...[
@@ -161,11 +170,9 @@ export async function start(ctx) {
       all.hidden = !opened || !cues.length;
       if (!said.contains(bar)) said.replaceChildren(bar, all);
     }
-    const drawWords = () => {
-      // (One line over the whole length: lyrics with no times, shown as they are.)
-      const whole = cues.length === 1 && cues[0].end - cues[0].start > 60;
-      all.classList.toggle("whole", whole);
-      rows = cues.map(q => h("p", { onclick: () => !whole && from(q.start) }, whole ? null : h("time", { textContent: clock(q.start) }), h("span", {}, wordsOf(q.text))));
+    const drawWords = async () => {
+      if (kind === "audio") return (cues.length || along) && (await reader()).set({ cues, untimed });
+      rows = cues.map(q => h("p", { onclick: () => from(q.start) }, h("time", { textContent: clock(q.start) }), h("span", {}, wordsOf(q.text))));
       all.replaceChildren(...rows);
       now(true);
     };
@@ -184,9 +191,9 @@ export async function start(ctx) {
       problem = "";
       const got = await subs.lines(t);
       if (mine !== asked) return;
-      if (got) cues = got.cues;
+      if (got) ({ cues, untimed = false } = subs.asHeard(got, kind === "audio"));
       else (cues = []), (problem = `${t.name} did not load.`);
-      drawWords();
+      await drawWords();
       draw();
     }
     // Remembered for every video, on this person's gesture (a guest's: for this page).
@@ -220,7 +227,7 @@ export async function start(ctx) {
         await have(ts);
         // An audio with none: the lyrics its own tags carry.
         const own = !ts.length && kind === "audio" ? await subs.carried(file) : null;
-        if (own && !fixed) (cues = own.cues), drawWords(), draw();
+        if (own && !fixed) ({ cues, untimed = false } = own), await drawWords(), draw();
       })().catch(e => ((prepared = null), (problem = ctx.say(e)), said.replaceChildren(h("div", { className: "bar" }, h("span", { role: "alert", textContent: `${NAME} did not load: ${problem}` }), h("button", { type: "button", className: "cw-btn chip", textContent: "Try again", onclick: () => prepare() }))))));
 
     let started = false;

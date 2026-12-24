@@ -298,6 +298,11 @@ decide what loads, and nothing else is asked. The post's own captions come first
   language this person chose last (`caption-store.prefs`, on every device), else their browser's.
 - DRAWN by the player (`media-view`, in `player-chrome`): over the picture and above its controls, with a menu for the
   language, the size and Off; the same lines as a transcript under it, where a click plays from a line.
+- AN AUDIO's are something to READ (`read-along`, 12-24), beside its cover on its page: LYRICS, each line large, the one
+  sung now standing out; or a TRANSCRIPT, in paragraphs by who speaks and where they pause, each with its time, with a
+  search. Both follow what plays until the reader scrolls, and a press on any words plays from there. WITH NO TIMES
+  (typed, pasted, or in the file's own tags) they are plain text, kept verse by verse under a `NOTE no times`, never lit
+  by a guess; the editor sets the times as it plays, one press a line. Over a picture there is no text without times.
 - MANAGED in the CAPTION app: yours by what each is for, one whose video is gone moved to another; an editor with the
   player beside the lines. What is not saved is kept as the account's own draft (`caption-store.keepDraft`).
 `caption-store` owns the data and the text formats (WebVTT, SRT, LRC or plain lines in; WebVTT or SRT out).
