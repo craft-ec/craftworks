@@ -37,7 +37,9 @@ export async function start(ctx) {
     const key = prior.split(":")[0];
     const said = await ctx.optional("identity: ask", laneAsk(key,
       frames,
-      s => (s.kind === "identity" && s.answers.some(a => a.id === id || a.id === 0)) || (s.kind === "delegate-missing" && String(s.delegate).includes(key)),
+      // (Id 0: a build that cannot read the question. IT said so, or it is another's answer — 12-24, k93: two builds asked
+      // at once, the older's "0" was taken for the newer's, and the login form listed no account.)
+      s => (s.kind === "identity" && s.answers.some(a => a.id === id || (a.id === 0 && s.delegate === key))) || (s.kind === "delegate-missing" && String(s.delegate).includes(key)),
       `asking an earlier identity build for ${what}`,
       30000,
     ), () => ({ kind: "silent" }));

@@ -154,7 +154,10 @@ pub enum Incoming {
     /// `TrailingBytes` — correctly: a run of messages is not a message, and
     /// a decoder that accepted the prefix would have read the first one and
     /// thrown the rest away.
-    EngineBytes(Vec<Vec<u8>>),
+    ///
+    /// `delegate`: WHO answered (its key). An answer without its ask's id (a
+    /// build from before the question says id 0) is told apart by it alone.
+    EngineBytes { delegate: String, msgs: Vec<Vec<u8>> },
     /// A subscribed contract changed.
     ///
     /// **A HINT, never an authority.** See the module docs: a root from the
@@ -741,7 +744,7 @@ fn classify(r: HostResponse) -> Incoming {
                 // reply to the first message of every session into an error.
                 Incoming::Ack(AckKind::Registered(key.to_string()))
             } else {
-                Incoming::EngineBytes(out)
+                Incoming::EngineBytes { delegate: key.to_string(), msgs: out }
             }
         }
         // A GET answered with NO state: the node holds the contract and nothing in it (the live run told, 10-22: the
