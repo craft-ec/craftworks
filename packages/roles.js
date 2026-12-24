@@ -305,6 +305,14 @@ export async function start(ctx) {
       const ws = await index.pointers(ACTS);
       if (!ws.some(p => p?.w === sp.self)) await ctx.optional("roles: index.point", index.point(ACTS, { w: sp.self }), () => actListed = false);
     }
+    // DISCOVER's LIST THERE for this account's public space: its node puts the space in it, and makes no bag
+    // (`index.openSpaces`). On opening the space, and after an act here (the one that makes it public).
+    let listMade = false;
+    const listable = () => {
+      if (out || listMade || !me || owner !== me.id || sp.kind !== "server" || !gv.is_public()) return;
+      listMade = true;
+      ctx.background("roles: Discover's list", index.openSpaces().catch(e => ((listMade = false), Promise.reject(e))));
+    };
     // The policy set at exactly a path.
     const policyAt = (path, action, at) => gv.policy_at(path, action, at) || null;
     // Set at a path or any path above it (a channel, its app, the space).
@@ -477,6 +485,7 @@ export async function start(ctx) {
         // in while no page ran: the act says when); and the acts it builds on.
         await (toPublic ? pubActs : sealedActs).put(newId(), JSON.stringify(stamp(a)));
         if (toPublic) await listActWriter();
+        listable();
         // (MADE PUBLIC: its acts published and the space listed in Discover by its owner's NODE, on its next round — the
         // act is its input: `acts::published`, `acts::listing`.)
       },
@@ -495,7 +504,7 @@ export async function start(ctx) {
       const v = r.config("space", "history", "");
       storage.setRetention(sp.id, v === "" || v == null ? null : Number(v));
     };
-    ctx.background("roles: t.settled.then", t.settled.then(retain));
+    ctx.background("roles: t.settled.then", t.settled.then(() => (retain(), listable())));
     changed.push(retain);
     return r;
   }

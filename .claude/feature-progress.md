@@ -2891,6 +2891,18 @@ are files (erasure). Freenet merges each contract's state commutatively — the 
       browser: app-icons.byCategory); dock Home | pins | last 4 opened | browser.
 - Next: release (owner's say), then Blog stepped up (plan above).
 
+## 12-24: BLOG stepped up — built, private nodes only, not published (branch claude/project-thread-qy5apu)
+- [x] FRONT: classic / magazine / minimal, header (name, tagline, picture), categories (a name for a tag), About, writer
+      pages, search; ARTICLE: reading layout, contents, previous / next. Kept in the space's `config` acts (app `blog`), a
+      person's own in their public table `blog`. No second store; the text stays Markdown.
+- [x] MANAGE: posts (published / drafts / scheduled / in review), writers, comments, look, stats. WRITE: the Docs editor.
+- [x] Old blogs open after the upgrade; an old article's title edited leaves its text byte for byte.
+- [x] Shared: `ctx.stay(href)` (the address changed, the app not reloaded); pictures over 8 KB stored as pieces (an item
+      is ONE row, 64 KiB sealed); a visitor's link waits for the space's public acts (`publicSpace`, `wait`).
+- Owed (shared, another thread): a member who joined by invite code is not counted by a reader outside (the invite is
+  sealed), so their public posts do not show to visitors; check Blog as a visitor again after it. The Discover listing
+  is marked done before its PUT is known to have landed.
+
 ## 10-21: ONE PLACEMENT (owner: "you are patching things up… look at how everything fits together")
 Audit found ~9 placement rules (items row, board public copies, codoc, files by app name, comment files, captions,
 Drive, publisher, per-app audience defaults) — policy engine one, its SUBJECT chosen per caller. Design: ARCHITECTURE §7

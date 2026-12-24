@@ -44,11 +44,13 @@ export async function start(ctx) {
     const h = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null && k !== false)); return e; };
     const ui = {
       h,
+      // (As the page's own way back.)
+      back: (href, name) => h("a", { className: "cw-back", href }, "‹ ", name),
       loading: text => h("p", { className: "cw-app-loading", textContent: text }),
       card: (it, { href } = {}) => h("a", { className: "cw-app-card cw-box", href: href ?? "#" },
         h("b", { textContent: it.title || String(it.body ?? "").split("\\n")[0].slice(0, 80) || "untitled" }),
         h("pre", { className: "cw-excerpt", textContent: String(it.body ?? "").slice(0, 240) }),
-        h("small", { textContent: new Date(it.at ?? Date.now()).toLocaleString() })),
+        h("small", { textContent: new Date(it.at ?? Date.now()).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) })),
       action: (btn, fn, { busy = "Working…", done = "Done ✓" } = {}) => async () => {
         if (btn.disabled) return; const was = btn.textContent; btn.disabled = true; btn.textContent = busy;
         try { const r = await fn(); btn.textContent = done; return r; } catch (e) { btn.textContent = was; btn.disabled = false; throw e; }
@@ -113,7 +115,7 @@ export async function start(ctx) {
     frame.style.cssText = "border:0;width:100%;min-height:120px;display:block;background:transparent";
     const csp = "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'";
     const theme = document.querySelector("style[data-theme]")?.textContent ?? "";
-    frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
+    frame.srcdoc = `<!doctype html><html data-app="${document.documentElement.dataset.app ?? ""}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
       <style>${theme.replace(/</g, "\\3c ")}</style>
       <style>body{margin:0;font-family:var(--cw-font);color:var(--cw-fg);background:transparent}.cw-app-card{display:grid;gap:4px;padding:var(--cw-space-3);text-decoration:none;color:inherit}
       .cw-excerpt{margin:0;white-space:pre-wrap;font:12px/1.4 var(--cw-font-mono);color:var(--cw-muted);max-height:6em;overflow:hidden}.cw-app-loading{color:var(--cw-muted)}</style></head>
@@ -194,7 +196,7 @@ export async function start(ctx) {
         location.hash = hash;
         return true;
       },
-      copy: async text => (gesture("copying"), await navigator.clipboard.writeText(String(text).slice(0, 100000)), true),
+      copy: async text => (gesture("copying"), await (await ctx.require("theme")).copy(String(text).slice(0, 100000)), true),
       say: async message => ctx.say(new Error(message)),
       lib: async name => {
         if (!LIBS.has(name)) throw Object.assign(new Error(`no library "${name}" for apps`), { kind: "refused" });
@@ -225,7 +227,7 @@ export async function start(ctx) {
       const m = e.data ?? {};
       clicked();
       if (typeof m.id === "number" && budget-- <= 0) return frame.contentWindow?.postMessage({ id: m.id, ok: false, error: "too many calls", kind: "refused" }, "*");
-      if (m.event === "height") return void (frame.style.height = `${Math.max(120, Math.min(Number(m.h) || 0, 20000))}px`);
+      if (m.event === "height") return void ((frame.style.minHeight = "0"), frame.style.height = `${Math.max(40, Math.min(Number(m.h) || 0, 20000))}px`);
       const { id, op, args = [] } = m;
       if (typeof id !== "number") return;
       const reply = r => frame.contentWindow?.postMessage({ id, ...r }, "*");
@@ -242,9 +244,11 @@ export async function start(ctx) {
     const showSystem = async () => {
       const { plain: w } = await where();
       const m = /(?:^|\/)p\/(.+)$/.exec(w.sub);
+      // Its margins are the app area's own (the frame above it brings the app's).
+      system.style.padding = m ? "0 var(--cw-gutter) var(--cw-space-3)" : "";
       if (!m) return system.replaceChildren();
       const ref = decodeURIComponent(m[1]);
-      system.replaceChildren(await (await ctx.require("item-page")).show(ref, { app, back: w.base }).catch(err => Object.assign(document.createElement("p"), { textContent: ctx.say(err) })));
+      system.replaceChildren(await (await ctx.require("item-page")).show(ref, { app, back: w.base }).catch(async err => (await ctx.require("theme")).state(ctx.say(err), { failed: true })));
     };
     const onRoute = async () => {
       if (!frame.isConnected || ctx.route !== `/${app}`) return;
@@ -376,11 +380,11 @@ export async function start(ctx) {
     // A READ (by its exact name) needs no gesture; EVERY OTHER call — a capability's or a handle's (a step a call gave
     // back, named by its key) — only on the person's gesture. Fails closed: a read not named here is refused until named
     // (a visible refusal), never a write let through because its name was not on a list (fx 10-15: \`delegate\` was not).
-    const READS = new Set(["bagOf", "get", "list", "feed", "placeOf", "uploadPlace", "readsAnyone", "isPublic", "read", "of", "ofPublic", "find", "mine", "me", "account", "shown", "name", "nameEl", "handle", "card", "levelOf", "publicOf", "devices", "isListed", "view", "attached", "inPlaces", "mayWriteOn", "mayWrite", "spaceOf", "pollView", "proposalView", "inSpace", "people", "personal", "tagsOf", "pageOf", "appOf", "graphOf", "participation", "delegationChains", "onChange", "onChecked", "onDevices", "followable", "credToCite", "policy", "policyIn", "policiesAt", "members", "role", "allowsIn", "can", "config", "enabled", "capabilities", "apps", "tableOf", "owner", "answer", "rows", "held", "loaded", "isNsfw", "spaceIdOf", "linkOf", "refOf", "loginNeeded", "level", "settled", "ready",
+    const READS = new Set(["bagOf", "href", "get", "list", "feed", "placeOf", "uploadPlace", "readsAnyone", "isPublic", "read", "of", "ofPublic", "find", "mine", "me", "account", "shown", "name", "nameEl", "handle", "card", "levelOf", "publicOf", "devices", "isListed", "view", "attached", "inPlaces", "mayWriteOn", "mayWrite", "spaceOf", "pollView", "proposalView", "inSpace", "people", "personal", "tagsOf", "pageOf", "appOf", "graphOf", "participation", "delegationChains", "onChange", "onChecked", "onDevices", "followable", "credToCite", "policy", "policyIn", "policiesAt", "members", "role", "allowsIn", "can", "config", "enabled", "capabilities", "apps", "tableOf", "owner", "answer", "rows", "held", "loaded", "isNsfw", "spaceIdOf", "linkOf", "refOf", "loginNeeded", "level", "settled", "ready",
       // (10-16, from what the framed apps' code calls — and the methods of what those calls return.)
       "allows", "asked", "askedCodes", "boardOf", "boards", "following", "history", "keepers", "mayOpen", "nsfwShown", "outsideOf", "personalPolicy",
       "pins", "labels", "people", "prefs", "progress", "publicIn", "publicSpace", "publicSpaces", "range", "reaches", "visible", "waiting", "page", "pages",
-      "has", "is", "at", "about", "refs", "lists", "roles", "domains", "acts", "mayEdit", "needsReview", "drafts", "thread", "probe", "editorAt",
+      "has", "is", "at", "about", "refs", "lists", "roles", "domains", "acts", "mayEdit", "needsReview", "front", "review", "drafts", "thread", "probe", "editorAt",
       "opened", "reading", "played", "showing", "settings", "policyIn", "config",
       // (10-20: Docs — a document's text and marks as they are now, `codoc.state`.)
       "state",
@@ -393,7 +397,7 @@ export async function start(ctx) {
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.
-    const WRITES_DECLARED = new Set(["appPage", "approve", "publish", "review", "saveDraft", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose"]);
+    const WRITES_DECLARED = new Set(["appPage", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose"]);
     void WRITES_DECLARED;
     const WRITES = { test: name => !READS.has(name) };
     // The files this frame READ through its door (by their root), and the calls that read one.
@@ -407,7 +411,7 @@ export async function start(ctx) {
     frame.title = app;
     frame.style.cssText = "border:0;width:100%;min-height:120px;display:block;background:transparent";
     const csp = "default-src 'none'; script-src 'unsafe-inline' data:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'";
-    frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
+    frame.srcdoc = `<!doctype html><html data-app="${document.documentElement.dataset.app ?? ""}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">
       <style>html,body{height:100%;margin:0;background:transparent}body{overflow-y:auto}#cw-app{display:flow-root}</style></head>
       <body><div id="cw-app"></div><script>${RUNTIME_CTX}</script></body></html>`;
     // EVERY APP FILLS ITS AREA, as Chat (owner 10-21: "every app should be like chat"): the frame the whole area, its
@@ -465,7 +469,7 @@ export async function start(ctx) {
       },
       log: async (step, detail) => (ctx.log(`${app}: ${String(step).slice(0, 40)}`, detail), true),
       // A COPY (the bar's Share): the host writes the clipboard, on the person's gesture, capped — never the frame.
-      copy: async text => (gesture("copying"), await navigator.clipboard.writeText(String(text).slice(0, 100000)), true),
+      copy: async text => (gesture("copying"), await (await ctx.require("theme")).copy(String(text).slice(0, 100000)), true),
       say: async (message, kind) => ctx.say(Object.assign(new Error(message), { kind })),
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.
@@ -512,17 +516,32 @@ export async function start(ctx) {
       },
       // ITS NAVIGATION: a place in this site (#/…), routed by the page.
       go: async href => (/^#\/[^\s]*$/.test(href) && (location.hash = href), true),
+      // THE ADDRESS follows what the app has open (as Chat's its channel): this app's own only, nothing mounted again.
+      stay: async href => {
+        const app = x => /^#(?:\/s\/[^/\s]+)?(\/[^/\s]+)(?:\/\S*)?$/.exec(x)?.[1];
+        if (!app(href) || app(href) !== app(location.hash)) return false;
+        history.replaceState(history.state, "", href);
+        dispatchEvent(new CustomEvent("craftworks:address"));
+        return true;
+      },
       // ITS MENU (the frame's `where`): its entries, to the side panel through the one door (`where.menu`); an entry
       // that runs something is run in the frame (`run`: its number) when chosen here.
       actions: async entries => {
-        const list = (Array.isArray(entries) ? entries : []).slice(0, 16).map(e => ({
+        const word = (x, re) => (typeof x === "string" && re.test(x) ? x : undefined);
+        const line = (e, deep) => ({
           label: String(e?.label ?? "").slice(0, 40),
           href: /^#\//.test(e?.href) ? e.href : undefined,
           on: !!e?.on,
           end: !!e?.end,
-          role: ["home", "discover", "you", "create"].includes(e?.role) ? e.role : undefined,
+          role: ["home", "discover", "you", "here", "add", "foot", "create"].includes(e?.role) ? e.role : undefined,
+          icon: word(e?.icon, /^[a-z]{1,20}$/),
+          who: word(e?.who, /^did:[\w:]{1,120}$/),
+          face: word(e?.face, /^[\w:-]{1,120}$/),
+          count: Number.isInteger(e?.count) ? e.count : 0,
+          ...(Array.isArray(e?.menu) && deep ? { menu: e.menu.slice(0, 16).map(m => line(m, false)) } : {}),
           ...(Number.isInteger(e?.run) ? { run: () => frame.contentWindow?.postMessage({ event: "run", i: e.run }, "*") } : {}),
-        }));
+        });
+        const list = (Array.isArray(entries) ? entries : []).slice(0, 60).map(e => line(e, true));
         (await ctx.require("where")).menu(list);
         return true;
       },

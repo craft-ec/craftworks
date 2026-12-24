@@ -26,7 +26,7 @@
 // THE BUTTON, the same in the page and in an app's frame (FOUNDATION §3: a host capability's frame helper): it asks
 // the host to open the dialog — what crosses is the item's ref, never the page.
 const buttonOf = open => it => {
-  const b = Object.assign(document.createElement("button"), { type: "button", textContent: "👥 Share with…" });
+  const b = Object.assign(document.createElement("button"), { type: "button", textContent: "Share with…" });
   b.onclick = e => (e.stopPropagation(), e.preventDefault(), open(it.ref));
   return b;
 };

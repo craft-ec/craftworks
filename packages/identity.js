@@ -108,12 +108,13 @@ export async function start(ctx) {
     // Written here: the door's copy is the old one — read again on the next ask.
     if (p.idBytes) node.changed(node.hex(p.idBytes));
   }
-  const get = (id, what) => node.read(id, what);
+  const get = (id, what, ms) => node.read(id, what, { ms });
   const codes = () => Promise.all(["idlog-wasm", "register-wasm", "devices-wasm"].map(n => ctx.require(n)));
   const logOf = async did => glue.CraftworksCore.idlog_id((await codes())[0], did);
 
   // The account's key log, read so the core holds it: true if the network has it.
-  const readKeyLog = async did => get(await logOf(did), "reading the account's key log");
+  // (`ms`: how long its answer is waited for — `node.WAIT.answer` where "not there" is what a person is told.)
+  const readKeyLog = async (did, { ms } = {}) => get(await logOf(did), "reading the account's key log", ms);
 
   // `{ events, changes }` of the account's key log (read now).
   async function keyLogInfo(did) {
@@ -139,13 +140,15 @@ export async function start(ctx) {
   // BROUGHT (`own`) refused if some account has them already (words drawn here are 128 random bits: never asked);
   // typed words the account that holds them — refused if none does (a typo never makes an empty account). The log is put (again: re-publishing a signed log keeps it on the network). `{ did, didBytes,
   // data }` — data: the data key's seed.
-  async function accountOf(entropy, { fresh = false, own = false } = {}) {
+  // (`did`: the account they must be the words of — another's are refused here, nothing put.)
+  async function accountOf(entropy, { fresh = false, own = false, did: wanted = null } = {}) {
     const [idlogCode, registerCode] = await codes();
     const plan = core.words_plan(registerCode, entropy);
     const held = fresh && !own ? null : await heldBy(entropy);
     if (fresh && held) throw new Error("these words already open an account: log in with them instead");
     if (!fresh && !held) throw new Error("no account has these recovery words: check them, or register to make a new account with them");
     const did = fresh ? plan.inceptionDid : held;
+    if (wanted && glue.did_of(did) !== wanted) throw new Error("those are the recovery words of a different account");
     const a = core.join_account(idlogCode, entropy, did);
     await put(a.log, "the account's key log");
     ctx.log("account", { what: a.did });
@@ -407,7 +410,8 @@ export async function start(ctx) {
     // A new member on this node: its key minted here and the account's data key, handed to the delegate once, never
     // kept by the page.
     provision: (seed, did, pin, data) => changing(null, call(() => core.frames_provision(seed, did, pin, data), "adding this node", undefined, { once: true })),
-    unlock: pin => changing(null, call(() => core.frames_unlock(pin), "unlocking with the PIN", undefined, { once: true })),
+    // (`did`: the account picked — the node opens no other's with the PIN; null: whichever it is of.)
+    unlock: (pin, did = null) => changing(null, call(() => core.frames_unlock(pin, did ? node.didBytes(did) : undefined), "unlocking with the PIN", undefined, { once: true })),
     lock: () => changing(null, call(() => core.frames_lock(), "logging out")),
     // This node's member forgotten (key, PIN, grants, group state, every epoch's secret): for a removed node.
     forget: () => changing(null, call(() => core.frames_forget(), "forgetting this node's member")),

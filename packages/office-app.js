@@ -12,21 +12,32 @@ export async function open(ctx, el, spec) {
   // (Named, so the app check sees each: an editor loads only when its kind opens.)
   const EDITORS = { doc: () => ctx.require("doc-editor"), sheet: () => ctx.require("sheet-grid"), deck: () => ctx.require("slide-deck") };
   const nouns = spec.nouns ?? `${noun}s`;
-  const Noun = noun[0].toUpperCase() + noun.slice(1);
+  const Nouns = nouns[0].toUpperCase() + nouns.slice(1);
   const [items, where, codoc, actionsCap] = await Promise.all(["items", "where", "codoc", "actions"].map(n => ctx.require(n)));
-  const h = (await ctx.require("theme")).h;
+  const { h, icon: line, head, state, time } = await ctx.require("theme");
   el.innerHTML = `
     <style>@layer apps {
-      .oa { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); min-width: 0; }
-      .oa h2 { margin: 0; }
-      .oa .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--cw-space-3); }
-      .oa .list a { display: grid; gap: 6px; padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); color: var(--cw-fg); text-decoration: none; }
-      .oa .list a:hover { box-shadow: var(--cw-shadow); }
-      .oa .list .ic { font-size: 28px; }
-      .oa .list .when { color: var(--cw-muted); font-size: var(--cw-text-xs); }
-      .oa .none { color: var(--cw-muted); }
+      .oa { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--cw-space-5); padding: var(--cw-space-5) var(--cw-gutter); max-width: 1120px; margin-inline: auto; box-sizing: border-box; }
+      /* AN ITEM OPEN: its editor has the whole app. */
+      .cw-fill > .oa { padding: 0; max-width: none; width: 100%; gap: 0; align-content: stretch; grid-template-rows: auto minmax(0, 1fr); }
+      .oa .os { grid-row: 2; min-height: 0; }
+      .oa .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(168px, 42vw), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
+      .oa .list a { display: grid; gap: 2px; align-content: start; color: var(--cw-fg); text-decoration: none; min-width: 0; }
+      .oa .list b { font-weight: 600; margin-top: var(--cw-space-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      /* What it is, drawn as what it is: a page, a grid, a slide — its own first words in it once read. */
+      .oa .paper { display: block; box-sizing: border-box; border: 1px solid var(--cw-line); border-radius: 4px; background: var(--cw-surface); overflow: hidden; color: var(--cw-muted); font-size: 7.5px; line-height: 1.55; }
+      .oa .list a:hover .paper, .oa .list a:focus-visible .paper { border-color: var(--cw-accent); box-shadow: var(--cw-shadow); }
+      .oa .paper.doc { aspect-ratio: 4 / 5; padding: 12% 11%; font-family: var(--cw-font-read); white-space: pre-wrap; overflow-wrap: anywhere; }
+      .oa .paper.doc strong { display: block; color: var(--cw-fg); font-size: 11px; line-height: 1.3; margin-bottom: 5px; }
+      .oa .paper.sheet { aspect-ratio: 4 / 3; display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(8, 1fr); }
+      .oa .paper.sheet > span { border: solid var(--cw-line); border-width: 0 1px 1px 0; padding: 0 3px; overflow: hidden; white-space: nowrap; color: var(--cw-fg); font-size: 8px; line-height: 2; }
+      .oa .paper.deck { aspect-ratio: 16 / 9; display: grid; place-content: center; text-align: center; padding: 8%; }
+      .oa .paper.deck strong { color: var(--cw-fg); font-size: 13px; line-height: 1.25; }
+      .oa .when { color: var(--cw-muted); font-size: var(--cw-text-xs); }
       .oa .said { color: var(--cw-danger); margin: 0; }
-      .oa .new { display: grid; gap: var(--cw-space-2); max-width: 640px; }
+      .oa .new { display: grid; gap: var(--cw-space-3); max-width: 560px; }
+      .oa .new input { font-size: 1.125rem; padding: 10px 12px; }
+      .oa .new .cw-btn { justify-self: start; }
     }</style>
     <div class="oa"></div>`;
   const root = el.querySelector(".oa");
@@ -43,7 +54,7 @@ export async function open(ctx, el, spec) {
 
   // NEW: its title and who sees it (the one picker); made, it opens.
   async function create(box) {
-    const title = h("input", { className: "field", placeholder: "Title", maxLength: 300 });
+    const title = h("input", { className: "field", placeholder: "Title", ariaLabel: "Title", maxLength: 300 });
     const who = await (await ctx.require("audience")).picker({ space: at.space, kind });
     const go = h("button", { type: "button", className: "cw-btn primary", textContent: "Create", onclick: async () => {
       go.disabled = true;
@@ -51,14 +62,14 @@ export async function open(ctx, el, spec) {
       go.disabled = false;
       if (ref) location.hash = at.href(`p/${encodeURIComponent(ref)}`);
     } });
-    box.replaceChildren(h("h2", { textContent: `New ${noun}` }), h("div", { className: "new" }, title, who.el, go), said);
+    box.replaceChildren(head(`New ${noun}`), h("div", { className: "new" }, title, who.el, go), said);
   }
 
   // AN ITEM OPEN: its editor in the shell; every edit sent in order; others' changes drawn when this page is quiet.
   async function edit(box, ref) {
     // (Strict: waited for, a failure said — a total read gives its fallback while it is still arriving.)
     const it = await items.get.strict(ref).catch(e => (fail(e), null));
-    if (!it) return box.replaceChildren(h("p", { className: "none", textContent: `This ${noun} is not there, or not yours to read.` }), said);
+    if (!it) return box.replaceChildren(state(`This ${noun} is not there, or not yours to read.`, { act: h("a", { className: "cw-btn", href: at.base, textContent: `Back to ${nouns}` }) }), said);
     const first = await codoc.state(ref).catch(e => (fail(e), null));
     let v = first?.v ?? 0;
     let queued = 0;
@@ -83,7 +94,7 @@ export async function open(ctx, el, spec) {
       title: it.title || `Untitled ${noun}`,
       readOnly: !first?.mayEdit,
       onRename: first?.mayEdit ? title => items.editItem(ref, it.body ?? "", { title }).catch(fail) : null,
-      actions: actionsCap.bar(it, { comments: false }),
+      actions: actionsCap.bar(it, { comments: false, tight: true }),
       menus: ed.menus,
       tools: ed.tools,
       edit: { undo: ed.undo, redo: ed.redo },
@@ -109,19 +120,34 @@ export async function open(ctx, el, spec) {
     setTimeout(tick, 700);
   }
 
-  // THE LIST: its items as cards, newest first; ＋ New in the page itself (the side panel's is not shown on a narrow screen).
+  // (A formula's result is the grid's to work out: a tile leaves it blank.)
+  const shownCell = v => (v == null || String(v).startsWith("=") ? "" : String(v));
+  // THE LIST: its items as tiles, newest first; ＋ New in the page itself (the side panel's is not shown on a narrow screen).
   async function home(box) {
     const list = (await at.read({ whole: true }).catch(e => (fail(e), []))).filter(x => x.kind === kind).sort((a, b) => (b.edited || b.at) - (a.edited || a.at));
     const mayMake = !at.guest && !at.discover && !at.saved && !at.shared && !at.others;
-    // (Nothing in its place where nothing is made here: `replaceChildren` writes a null as the word "null".)
+    const title = at.shared ? `Shared ${nouns}` : at.saved ? `Saved ${nouns}` : at.following ? `${Nouns} of people you follow` : at.friends ? `Your friends' ${nouns}` : at.space || at.discover || at.others ? Nouns : `Your ${nouns}`;
+    const make = mayMake ? h("a", { className: "cw-btn primary", href: at.href("new") }, line("plus"), `New ${noun}`) : null;
+    const tiles = list.map(d => {
+      const paper = h("span", { className: `paper ${kind}`, ariaHidden: "true" });
+      if (kind !== "sheet") paper.append(h("strong", { textContent: d.title || `Untitled ${noun}` }));
+      else paper.append(...Array.from({ length: 32 }, () => h("span")));
+      return { d, paper, el: h("a", { href: at.href(`p/${encodeURIComponent(d.ref)}`) }, paper, h("b", { textContent: d.title || `Untitled ${noun}` }), h("span", { className: "when" }, time(d.edited || d.at))) };
+    });
     box.replaceChildren(
-      ...[h("h2", { textContent: at.shared ? `Shared ${nouns}` : at.saved ? `Saved ${nouns}` : `${Noun}s` }),
-      mayMake ? h("a", { className: "cw-btn primary", href: at.href("new"), textContent: `＋ New ${noun}`, style: "justify-self:start" }) : null,
-      list.length
-        ? h("div", { className: "list" }, ...list.map(d => h("a", { href: at.href(`p/${encodeURIComponent(d.ref)}`) }, h("span", { className: "ic", textContent: icon }), h("b", { textContent: d.title || `Untitled ${noun}` }), h("span", { className: "when", textContent: new Date(d.edited || d.at).toLocaleString() }))))
-        : h("p", { className: "none", textContent: `No ${nouns} here yet.` }),
-      said].filter(Boolean),
+      head(title, { acts: make && list.length ? [make] : [] }),
+      list.length ? h("div", { className: "list" }, ...tiles.map(t => t.el)) : state(`No ${nouns} here yet.`, { act: make }),
+      said,
     );
+    // THE NEWEST ONES' FIRST WORDS on their tiles, one at a time after the list is drawn (each read opens that item).
+    ctx.background("office-app: previews", (async () => {
+      for (const { d, paper } of tiles.slice(0, 8)) {
+        const s = await ctx.optional("office-app: preview", codoc.state(d.ref), () => null);
+        if (!box.isConnected) return;
+        if (kind === "doc" && s?.text) paper.append((s.text.startsWith(d.title) ? s.text.slice(d.title.length) : s.text).trim().slice(0, 700));
+        if (kind === "sheet") [...paper.children].forEach((c, i) => (c.textContent = shownCell(s?.cells?.[`c:${"ABCD"[i % 4]}${Math.floor(i / 4) + 1}`])));
+      }
+    })());
   }
 
   // ONE VIEW (`ctx.view`, render form); an open editor never drawn again under the person (`hold`, while on screen).
@@ -129,6 +155,8 @@ export async function open(ctx, el, spec) {
   ctx.view(root, {
     render: async () => {
       const box = h("div", { style: "display:contents" });
+      // (Open, it fills the app and scrolls itself; a list scrolls as a page.)
+      el.classList.toggle("cw-fill", sub.startsWith("p/"));
       if (sub === "new") await create(box);
       else if (sub.startsWith("p/")) await edit(box, decodeURIComponent(sub.slice(2)));
       else await home(box);

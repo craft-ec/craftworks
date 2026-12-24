@@ -606,7 +606,19 @@ export async function start(ctx) {
   const sorter = (sort, by) => (sort === "new" ? (a, b) => b.at - a.at : (a, b) => RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](b) - RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](a) || b.at - a.at);
 
   // ONE public space's description (as Discover lists it), or null.
-  const publicSpace = async id => (await ctx.optional("items: publicSpaces", publicSpaces(), () => [])).find(d => d.id === id) ?? null;
+  // (`wait`, ms: a page about to say "not in that space" waits that long for a list still ARRIVING — a visitor opening a
+  // shared link first thing was told so while the space's public acts were still being read, and never shown it after.)
+  // (Read again by the one retry policy, `fault.attempt`: "not yet" until the list answers or the wait is over.)
+  const publicSpace = async (id, { wait = 0 } = {}) => {
+    const fault = await ctx.require("fault");
+    const read = async n => {
+      const list = await ctx.optional("items: publicSpaces", publicSpaces(), () => []);
+      const found = list.find(d => d.id === id);
+      if (!found && n * 500 < wait && !["present", "absent"].includes(list.state?.s)) throw new fault.Fault("not-yet", "the public spaces");
+      return found ?? null;
+    };
+    return fault.attempt("items", "the public spaces", read, { policy: { "not-yet": { tries: 1 + Math.ceil(wait / 500), wait: () => 500, report: "never" } } });
+  };
   // An item SEEN FROM OUTSIDE: its space's public description when this person is not in it (listed, else followed),
   // null when they are (or it is a person's) — what `get`, `list`, votes and comments are given as `outside`.
   async function outsideOf(ref) {
@@ -625,6 +637,7 @@ export async function start(ctx) {
   // later, a departed writer's record arriving after its acts, counts as it comes) and any counted. Asked each time,
   // never kept: a "no" decided before its departed record arrived stayed "no" for the page (fx 10-16, a space whose
   // rules a dropped device wrote).
+  const keyOps = new Map(); // a space's id → its public key operations, read from outside
   const opens = async d => {
     const pr = await (await ctx.require("roles")).ofPublic(d);
     const st = (await pr.decided?.()) ?? pr.state;
@@ -640,8 +653,10 @@ export async function start(ctx) {
     const listed = await index.pointers(`acts ${d.id}`);
     // (A bag NOT READ is not EMPTY — R2: no writers read is "not migrated", 11-01 audit; not decided: undecided.)
     if (listed.state && listed.state.s !== "present" && listed.state.s !== "absent") throw new Error(`${d.id.slice(0, 8)}: its acts bag not read yet`);
-    const ko = (await ctx.require("storage")).readOnly(space.tableOf(d, "pub-keyops"), [...new Set(listed.map(p => p?.w).filter(w => typeof w === "string"))]);
-    await ko.settled;
+    // (ONE VIEW a space, kept: a new one says DATA CHANGED as it takes its feeds in, and this list is made again on that
+    // — made anew each time, it re-read itself about 6 times a second on every visitor's Discover, 12-24.)
+    const ko = await ctx.cache(keyOps, d.id, async () => (await ctx.require("storage")).readOnly(space.tableOf(d, "pub-keyops")));
+    await ko.add([...new Set(listed.map(p => p?.w).filter(w => typeof w === "string"))]);
     if (ko.state?.s === "unknown") throw new Error(`${d.id.slice(0, 8)}: its key operations not read yet`);
     return ko.rows().some(r => r.value) || `no tree: its key operations hold none (${ko.state?.s ?? "?"}, ${listed.length} writer(s) listed)`;
   };

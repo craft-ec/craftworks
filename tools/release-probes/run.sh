@@ -11,12 +11,13 @@
 # k86-mls publishes MLS_OLD then this tree to fx, and the candidate again after it. Every probe page waits until it runs
 # the build its node serves. Before a run: the nodes propagate (a publish via fx reached fy and fz in 34 s after a
 # restart; nodes up for days had stopped — 10-28).
+# k99-discover-listing goes first: on nodes where no public space was ever listed, the list itself is still to be made.
 # A probe with no RESULT line FAILED (a crash, a stall, a probe gone): the verdict is per declared probe, never a tally.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; tree="$(cd "$here/../.." && pwd)"
 . "$here/platform.sh"
 OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-probes}; mkdir -p "$OUT"
-ALL="k86-reg k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k68-erase k92-react k90-kick-closed k91-parked k93-newest-member k94-keys-late k95-long-tree k97-history-after-removal k-circles k86-mls"
+ALL="k99-discover-listing k86-reg k98-login k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k68-erase k92-react k90-kick-closed k91-parked k93-newest-member k94-keys-late k95-long-tree k97-history-after-removal k-circles k100-public-joiner k86-mls"
 PROBES=${*:-$ALL}
 pass=0; fail=0
 # A RUN's FRESH ID — its PINs (`<fresh>1`…) stay registered on the nodes for good: unique across runs, never 15 random

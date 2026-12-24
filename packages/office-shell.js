@@ -11,6 +11,7 @@
 //     menus: { Insert: [...], Format: [...] },  // each entry { label, run, keys?, on?() } or "-" (a divider)
 //     tools: [[el, el], [el]],     // the app's toolbar groups
 //     edit: { undo, redo },        // the app's own (the toolbar's and Edit menu's Undo, Redo, and Ctrl+Z / Ctrl+Y)
+//     file,                        // its own first File entries, in place of New and Open…
 //     canvas,                      // the app's body (zoomed by View → Zoom)
 //   })
 //   el.append(shell.el)   shell.status("saving" | "saved" | "offline" | text)   shell.readOnly(on)
@@ -20,14 +21,15 @@ export async function start(ctx) {
   // ITS LOOK, once, in the components' layer (a component's own: a page places it, never restyles it — theme.js's cascade).
   const css = document.createElement("style");
   css.textContent = `@layer components {
-      .os { display: grid; grid-template-rows: auto auto auto 1fr; min-height: 80vh; background: var(--cw-bg-sunken, #f1f3f4); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); overflow: hidden; }
-      .os .top { display: flex; align-items: center; gap: 10px; padding: 8px 12px 0; background: var(--cw-surface); }
-      .os .icon { font-size: 26px; text-decoration: none; line-height: 1; }
-      .os .name { font: inherit; font-size: 18px; border: 1px solid transparent; border-radius: var(--cw-radius-sm); padding: 2px 6px; background: none; color: var(--cw-fg); min-width: 8ch; max-width: 60vw; }
+      .os { display: grid; grid-template-rows: auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); min-height: 80vh; background: var(--cw-bg-sunken); overflow: hidden; }
+      .os .top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0 10px; padding: 8px var(--cw-space-3) 4px; background: var(--cw-surface); }
+      .os .icon { text-decoration: none; line-height: 1; display: grid; }
+      .os .line { display: flex; align-items: center; gap: var(--cw-space-2); min-width: 0; }
+      .os .name { font: inherit; font-size: 1.125rem; font-weight: 650; letter-spacing: -.01em; border: 1px solid transparent; border-radius: var(--cw-radius-sm); padding: 1px 8px; background: none; color: var(--cw-fg); min-width: 8ch; max-width: 100%; field-sizing: content; text-overflow: ellipsis; }
       .os .name:hover:not(:read-only), .os .name:focus { border-color: var(--cw-line); outline: none; }
-      .os .state { color: var(--cw-muted); font-size: var(--cw-text-sm); white-space: nowrap; }
-      .os .acts { margin-left: auto; display: flex; gap: 6px; align-items: center; }
-      .os .menus { display: flex; gap: 2px; padding: 0 12px 4px 46px; background: var(--cw-surface); flex-wrap: wrap; }
+      .os .state { color: var(--cw-muted); font-size: var(--cw-text-xs); white-space: nowrap; }
+      .os .acts { display: flex; gap: 6px; align-items: center; }
+      .os .menus { display: flex; flex-wrap: wrap; }
       .os .menus > div { position: relative; }
       .os .menus > div > button { border: 0; background: none; color: var(--cw-fg); padding: 3px 8px; border-radius: var(--cw-radius-sm); cursor: pointer; font: inherit; font-size: var(--cw-text-sm); }
       .os .menus > div > button:hover, .os .menus > div.open > button { background: var(--cw-hover); }
@@ -37,19 +39,33 @@ export async function start(ctx) {
       .os .drop button:disabled { color: var(--cw-muted); cursor: default; }
       .os .drop .keys { color: var(--cw-muted); }
       .os .drop hr { border: 0; border-top: 1px solid var(--cw-line); margin: 6px 0; }
-      .os .tools { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin: 0 8px 8px; padding: 4px 8px; background: var(--cw-surface-2, var(--cw-surface)); border-radius: 24px; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
-      .os .tools button, .os .tools select { border: 0; background: none; color: var(--cw-fg); padding: 5px 8px; border-radius: var(--cw-radius-sm); cursor: pointer; font: inherit; font-size: var(--cw-text-sm); min-width: 30px; }
+      .os .tools { z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px var(--cw-space-3); background: var(--cw-surface); border-block: 1px solid var(--cw-line); }
+      .os .tools button, .os .tools select { border: 0; background: none; color: var(--cw-fg); padding: 5px 8px; border-radius: var(--cw-radius-sm); cursor: pointer; font: inherit; font-size: var(--cw-text-sm); min-width: 32px; min-height: 32px; }
+      .os .tools button .cw-i { width: 18px; height: 18px; display: block; margin: auto; }
       .os .tools button:hover, .os .tools select:hover { background: var(--cw-hover); }
-      .os .tools button[aria-pressed="true"] { background: var(--cw-accent-soft, #d3e3fd); color: var(--cw-accent, #0b57d0); }
+      .os .tools button[aria-pressed="true"] { background: var(--cw-accent-soft); color: var(--cw-accent); }
       .os .tools .sep { width: 1px; height: 20px; background: var(--cw-line); margin: 0 6px; }
       .os .body { overflow: auto; min-width: 0; }
       .os .zoomed { transform-origin: top center; }
       .os.ro .tools, .os.ro .menus .edits { display: none; }
+      /* A PHONE: the name and what is done with it on one row, the menus on the next, the tools one row that scrolls. */
+      @media (max-width: 640px) {
+        .os .top { grid-template-columns: auto minmax(0, 1fr) auto; padding: 6px 8px 0; }
+        .os .who { display: contents; }
+        .os .line { display: grid; gap: 0; }
+        .os .state { padding-left: 9px; }
+        .os .menus { grid-column: 1 / -1; order: 4; justify-content: space-between; }
+        .os .menus > div > button { padding: 8px 6px; }
+        .os .menus > div:nth-last-child(-n+2) .drop { left: auto; right: 0; }
+        .os .tools { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 2px 8px; }
+        .os .tools > * { flex: none; }
+        .os .tools button, .os .tools select { min-width: 40px; min-height: 40px; }
+      }
       @media print { .os .top, .os .menus, .os .tools { display: none; } .os { border: 0; background: none; } }
   }`;
   document.head.append(css);
 
-  function create({ app = { name: "", icon: "", home: "#/" }, title = "", readOnly = false, onRename = null, actions = null, menus = {}, tools = [], edit = {}, canvas }) {
+  function create({ app = { name: "", icon: "", home: "#/" }, title = "", readOnly = false, onRename = null, actions = null, menus = {}, tools = [], edit = {}, file = null, canvas }) {
     const state = h("span", { className: "state" });
     const name = h("input", { className: "name", value: title, readOnly: readOnly || !onRename, ariaLabel: "Document name", spellcheck: false });
     let named = title;
@@ -73,8 +89,10 @@ export async function start(ctx) {
     // THE MENU BAR: the shell's common entries, the app's added — one drop open at a time, closed on a click outside.
     const common = {
       File: [
-        { label: "New", run: () => (location.hash = `${app.home}/new`) },
-        { label: "Open…", run: () => (location.hash = app.home) },
+        ...(file ?? [
+          { label: "New", run: () => (location.hash = `${app.home}/new`) },
+          { label: "Open…", run: () => (location.hash = app.home) },
+        ]),
         "-",
         { label: "Print", run: () => print(), keys: "Ctrl+P" },
       ],
@@ -126,7 +144,7 @@ export async function start(ctx) {
 
     // THE TOOLBAR: common, then the app's groups.
     const tool = (label, title, run) => {
-      const b = h("button", { type: "button", textContent: label, title, ariaLabel: title });
+      const b = h("button", { type: "button", title, ariaLabel: title }, theme.icon(label));
       b.onmousedown = e => e.preventDefault();
       b.onclick = run;
       return b;
@@ -135,15 +153,15 @@ export async function start(ctx) {
     const toolBar = h("div", { className: "tools" });
     const setTools = groups =>
       toolBar.replaceChildren(
-        ...(edit.undo ? [tool("↶", "Undo (Ctrl+Z)", () => edit.undo()), tool("↷", "Redo (Ctrl+Y)", () => edit.redo?.())] : []),
-        tool("🖨", "Print (Ctrl+P)", () => print()),
+        ...(edit.undo ? [tool("undo", "Undo (Ctrl+Z)", () => edit.undo()), tool("redo", "Redo (Ctrl+Y)", () => edit.redo?.())] : []),
+        tool("print", "Print (Ctrl+P)", () => print()),
         zoomSel,
         ...groups.flatMap(g => [sep(), ...g]),
       );
     setTools(tools);
 
     // THE APP's KEYS for the shell's own: undo, redo (in the canvas, or anywhere in the shell but a field).
-    const el = h("div", { className: `os${readOnly ? " ro" : ""}` }, h("div", { className: "top" }, h("a", { className: "icon", href: app.home, title: app.name, textContent: app.icon }), name, state, h("div", { className: "acts" }, actions)), menuBar, toolBar, body);
+    const el = h("div", { className: `os${readOnly ? " ro" : ""}` }, h("div", { className: "top" }, h("a", { className: "icon", href: app.home, title: `Back to ${app.name}`, ariaLabel: `Back to ${app.name}` }, theme.appIcon({ route: ctx.route, icon: app.icon }, 34)), h("div", { className: "who" }, h("div", { className: "line" }, name, state), menuBar), h("div", { className: "acts" }, actions)), toolBar, body);
     el.addEventListener("keydown", e => {
       if (!(e.metaKey || e.ctrlKey) || readOnly) return;
       if (/^(INPUT|SELECT)$/.test(document.activeElement?.tagName ?? "")) return;
@@ -158,6 +176,7 @@ export async function start(ctx) {
       status: s => (state.textContent = { saving: "Saving…", saved: "All changes saved", offline: "Not saved: offline" }[s] ?? String(s ?? "")),
       readOnly: on => ((readOnly = on), el.classList.toggle("ro", on), (name.readOnly = on || !onRename)),
       tools: setTools,
+      name: () => name.value.trim(),
       title: t => ((named = t), (name.value = t)),
     };
   }

@@ -11,7 +11,7 @@ export async function mount(ctx, el) {
   const src = sp ? await conversation.mail.of(sp) : conversation.mail;
   const base = sp ? `#/s/${sp.id}/mail` : "#/mail";
   if (sp) {
-    const say = t => (el.replaceChildren(Object.assign(document.createElement("p"), { className: "none", textContent: t, style: "padding:var(--cw-space-5);text-align:center;color:var(--cw-muted)" })), el.firstChild);
+    const say = t => (el.replaceChildren(theme.state(t)), el.firstChild);
     if (!src.may()) return void say(`${sp.name}'s mail is its owner's and admins' to use.`);
     if (!(await src.enabled())) {
       const p = say(`${sp.name} has no mail address yet.`);
@@ -23,63 +23,78 @@ export async function mount(ctx, el) {
   (await ctx.require("where")).menu([
     { label: "Inbox", href: base, on: box === "in" },
     { label: "Sent", href: `${base}/sent`, on: box === "sent" },
-    { label: "＋ Compose", run: () => compose(), end: true },
-  ], "/mail");
+      ], "/mail");
   // WHO a mail is from or to: a person (their name, their menu), or a space (its name).
   const spaceName = (m, ref) => (m.space?.id && ref === `space:${m.space.id}` ? m.space.name : sp && ref === `space:${sp.id}` ? sp.name : "a space");
-  const nameOf = (m, ref, props) => (String(ref).startsWith("space:") ? Object.assign(document.createElement("span"), { textContent: `🏠 ${spaceName(m, ref)}` }) : directory.nameEl(ref, ...(props ? ["a", props(ref)] : [])));
+  const nameOf = (m, ref, props) => (String(ref).startsWith("space:") ? Object.assign(document.createElement("span"), { textContent: spaceName(m, ref) }) : directory.nameEl(ref, ...(props ? ["a", props(ref)] : [])));
   el.classList.add("cw-fill");
   el.innerHTML = `
     <style>@layer apps {
-      .ml { display: grid; grid-template-columns: 340px 1fr; min-height: 420px; overflow: hidden; background: var(--cw-surface); }
+.ml { display: grid; grid-template-columns: 380px 1fr; min-height: 420px; overflow: hidden; }
       .ml button { font: inherit; cursor: pointer; }
-      .ml .list { background: var(--cw-bg); border-right: 1px solid var(--cw-line); overflow-y: auto; min-width: 0; }
-      .ml .list button { display: grid; gap: 2px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--cw-line);
-        background: none; color: var(--cw-fg); padding: var(--cw-space-2) var(--cw-space-3); }
+      .ml .side { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; border-right: 1px solid var(--cw-line); }
+      .ml .side .top { padding: var(--cw-space-3) var(--cw-gutter); }
+      .ml .list { overflow-y: auto; min-width: 0; padding: 0 var(--cw-space-2) var(--cw-space-2); }
+      .ml .list button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--cw-space-3); align-items: baseline; width: 100%; text-align: left; border: 0;
+        background: none; color: var(--cw-fg); padding: 10px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
       .ml .list button:hover { background: var(--cw-hover); }
-      .ml .list button[aria-current="true"] { background: var(--cw-pressed); }
-      .ml .list .who { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .ml .list .sub, .ml .list .when { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--cw-text-sm); }
-      .ml .list .when { color: var(--cw-muted); font-size: var(--cw-text-xs); }
-      .ml .read { overflow-y: auto; padding: var(--cw-space-4) var(--cw-space-5); min-width: 0; }
-      .ml .read h2 { margin: 0 0 var(--cw-space-2); }
-      .ml .read .meta { color: var(--cw-muted); font-size: var(--cw-text-sm); margin-bottom: var(--cw-space-4); }
-      .ml .read .body { overflow-wrap: anywhere; line-height: 1.5; }
-      .ml .read .reply { margin-top: var(--cw-space-4); border: 1px solid var(--cw-line); background: none; color: var(--cw-accent);
-        border-radius: var(--cw-radius-sm); padding: var(--cw-space-1) var(--cw-space-3); }
-      .ml .empty { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); }
+      .ml .list button[aria-current="true"] { background: var(--cw-accent-soft); }
+      .ml .list .cw-face { grid-row: 1 / 4; align-self: start; margin-top: 2px; }
+      .ml .list :is(.who, .sub, .bit) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+      .ml .list .who { font-weight: 600; }
+      .ml .list :is(.sub, .bit) { grid-column: 2 / -1; font-size: var(--cw-text-sm); }
+      .ml .list .bit { color: var(--cw-muted); }
+      .ml .list .when { color: var(--cw-muted); font-size: var(--cw-text-xs); white-space: nowrap; }
+      .ml .read { overflow-y: auto; padding: var(--cw-space-4) var(--cw-space-6, 32px); min-width: 0; }
+      .ml .read > .mail { max-width: 720px; display: grid; gap: var(--cw-space-4); }
+      .ml .read h1 { margin: 0; overflow-wrap: anywhere; }
+      .ml .read .meta { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: var(--cw-space-3); align-items: center; padding-bottom: var(--cw-space-4); border-bottom: 1px solid var(--cw-line); }
+      .ml .read .meta b { font-weight: 600; }
+      .ml .read .meta .s { color: var(--cw-muted); font-size: var(--cw-text-sm); overflow-wrap: anywhere; }
+      .ml .read .meta a { color: inherit; text-decoration: none; }
+      .ml .read .meta a:hover { text-decoration: underline; }
+      .ml .read .body { overflow-wrap: anywhere; line-height: 1.6; }
+      .ml .read .cw-back { display: none; }
       .ml .said { color: var(--cw-danger); font-size: var(--cw-text-sm); padding: var(--cw-space-2) var(--cw-space-3); margin: 0; }
-      .ml dialog { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(560px, calc(100vw - 32px));
-        box-shadow: var(--cw-shadow-lg); }
+.ml dialog { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-5); width: min(680px, calc(100vw - 24px)); box-sizing: border-box;
+        box-shadow: var(--cw-shadow-lg); background: var(--cw-bg); color: var(--cw-fg); }
+      .ml dialog h2 { margin: 0; }
+      .ml dialog label > input { width: 100%; box-sizing: border-box; }
       .ml dialog form { display: grid; gap: var(--cw-space-3); }
       .ml dialog label { display: grid; gap: var(--cw-space-1); font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .ml dialog textarea { min-height: 12em; resize: vertical; font: inherit; }
       .ml dialog .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; align-items: center; }
       .ml dialog .row .said { flex: 1; padding: 0; }
-      .ml dialog button { border: 1px solid var(--cw-line); background: none; color: inherit; border-radius: var(--cw-radius-sm);
-        padding: var(--cw-space-1) var(--cw-space-3); }
       .ml dialog .to { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 3px; }
       .ml dialog .to input { flex: 1; min-width: 10em; border: 0; outline: none; }
       .ml dialog .chips { display: contents; }
       .ml dialog .chip { display: inline-flex; gap: 4px; align-items: center; background: var(--cw-hover); color: var(--cw-fg); border-radius: 999px; padding: 2px 4px 2px 10px; font-size: var(--cw-text-sm); }
-      .ml dialog .chip button { border: 0; background: none; color: var(--cw-muted); cursor: pointer; padding: 0 4px; }
-      .ml dialog button[value="ok"] { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
-      @media (max-width: 700px) { .ml { grid-template-columns: 1fr; } .ml.reading .list { display: none; } .ml:not(.reading) .read { display: none; } }
+      .ml dialog .chip button { font: inherit; border: 0; background: none; color: var(--cw-muted); cursor: pointer; padding: 0 4px; }
+      @media (max-width: 760px) { .ml { grid-template-columns: minmax(0, 1fr); } .ml .side { border: 0; } .ml.reading .side { display: none; } .ml:not(.reading) .read { display: none; } .ml .read { padding: var(--cw-space-2) var(--cw-gutter) var(--cw-space-5); } .ml .read .cw-back { display: inline-flex; } }
     }</style>
     <div class="ml">
-      <nav class="list" aria-label="${box === "sent" ? "Sent" : "Inbox"}"></nav>
-      <article class="read"><p class="empty">Pick a mail.</p></article>
+      <div class="side"><nav class="list" aria-label="${box === "sent" ? "Sent" : "Inbox"}"></nav></div>
+      <article class="read"></article>
       <dialog class="compose"><form method="dialog">
-        <label>To — a person or a space by name (or name#abc123, an id) <span class="to"><span class="chips"></span><input name="to" autocomplete="off" list="ml-to" placeholder="Type a name…"></span><datalist id="ml-to"></datalist></label>
+        <h2>New mail</h2>
+        <label>To <span class="to"><span class="chips"></span><input name="to" autocomplete="off" list="ml-to" placeholder="A person or a space: name, name#abc123 or id"></span><datalist id="ml-to"></datalist></label>
         <label>Subject <input name="subject" autocomplete="off"></label>
         <div class="message"></div>
-        <div class="row"><p class="said" hidden></p><button value="cancel" formnovalidate>Cancel</button><button value="ok">Send</button></div>
+        <div class="row"><p class="said" hidden></p><button class="cw-btn" value="cancel" formnovalidate>Cancel</button><button class="cw-btn primary" value="ok">Send</button></div>
       </form></dialog>
     </div>`;
   const $ = s => el.querySelector(s);
   const root = $(".ml"), list = $(".list"), read = $(".read"), dlg = $(".compose");
   const node = (tag, props) => Object.assign(document.createElement(tag), props);
   let open = null;
+  // ITS HEAD, over the list: which box, and Compose.
+  el.querySelector(".side").prepend(
+    theme.h("div", { className: "top" }, theme.head(box === "sent" ? "Sent" : "Inbox", { sub: sp ? sp.name : null, acts: [theme.h("button", { type: "button", className: "cw-btn primary", onclick: () => compose() }, theme.icon("edit"), " Compose")] })),
+  );
+  const noneOpen = () => read.replaceChildren(theme.state("Choose a mail to read it here."));
+  noneOpen();
+  // A face: a person's, or a space's initials.
+  const faceOf = (m, ref, size) => (String(ref).startsWith("space:") ? theme.face(spaceName(m, ref), ref, { size, square: true }) : directory.faceEl(ref, size));
 
   // THE LIST: a VIEW (`ctx.view` — loading, empty, redrawn when mail arrives or is sent); the one open marked.
   let listView = null;
@@ -94,7 +109,7 @@ export async function mount(ctx, el) {
         b.setAttribute("aria-current", String(open?.id === m.id));
         const who = node("span", { className: "who" });
         who.append(...(box === "sent" ? ["To ", ...toNames(m)] : [nameOf(m, m.from)]));
-        b.append(who, node("span", { className: "sub", textContent: m.subject || "(no subject)" }), node("span", { className: "when", textContent: new Date(m.at).toLocaleString() }));
+        b.append(faceOf(m, box === "sent" ? m.to[0] : m.from, 38), who, Object.assign(theme.time(m.at), { className: "when" }), node("span", { className: "sub", textContent: m.subject || "(no subject)" }), node("span", { className: "bit", textContent: answerTo(m) ? "Answered your form" : markdown.plain(String(m.body ?? "").slice(0, 300)).slice(0, 120) }));
         b.onclick = () => show(m);
         return b;
       }),
@@ -102,26 +117,39 @@ export async function mount(ctx, el) {
     return ul;
   };
 
+  // A FORM's ANSWER is a mail too (`form-fields`): said, with its form — never its data as text.
+  const answerTo = m => {
+    if (!/^\{"kind":"form-response"/.test(m.body ?? "")) return null;
+    try {
+      return JSON.parse(m.body).form ?? null;
+    } catch {
+      return null;
+    }
+  };
   async function show(m) {
     open = m;
     root.classList.add("reading");
     draw();
     // Each name: what can be done with that person.
     const who = ref => nameOf(m, ref, did => ({ href: "#", onclick: e => (e.preventDefault(), person.open(e.currentTarget, did)) }));
-    const meta = node("div", { className: "meta" });
-    meta.append("From ", who(m.from), " · to ");
-    m.to.forEach((d, i) => meta.append(...(i ? [", "] : []), who(d)));
-    meta.append(` · ${new Date(m.at).toLocaleString()}`);
+    const { h } = theme;
+    const files = attachments.show((m.files ?? []).filter(f => !markdown.inlined(m.body).has(markdown.keyOf(f))));
     read.replaceChildren(
-      node("h2", { textContent: m.subject || "(no subject)" }),
-      meta,
-      // WHAT WAS WRITTEN, as every item's text reads (`markdown`): its media and embedded items where they were written,
-      // its other files below.
-      node("div", { className: "body" }),
-      attachments.show((m.files ?? []).filter(f => !markdown.inlined(m.body).has(markdown.keyOf(f)))) ?? "",
+      h("div", { className: "mail" },
+        h("a", { className: "cw-back", href: base, onclick: e => (e.preventDefault(), (open = null), root.classList.remove("reading"), noneOpen(), draw()) }, theme.icon("back"), box === "sent" ? "Sent" : "Inbox"),
+        h("h1", { textContent: m.subject || "(no subject)" }),
+        h("div", { className: "meta" },
+          faceOf(m, m.from, 42),
+          h("div", {}, h("b", {}, who(m.from)), h("div", { className: "s" }, "to ", ...m.to.flatMap((d, i) => [...(i ? [", "] : []), who(d)]))),
+          h("span", { className: "s" }, theme.time(m.at, theme.at))),
+        // WHAT WAS WRITTEN, as every item's text reads (`markdown`): its media and embedded items where they were written,
+        // its other files below.
+        h("div", { className: "body" }, answerTo(m) ? h("p", {}, box === "in" ? "An answer to a form. " : "Your answer to a form. ", h("a", { href: `#/form/p/${encodeURIComponent(answerTo(m))}`, textContent: "Open the form" })) : markdown.render(m.body ?? "", m.files ?? [])),
+        files,
+        box === "in" ? h("div", {}, h("button", { type: "button", className: "cw-btn primary reply", onclick: () => compose(m) }, theme.icon("reply"), " Reply")) : null,
+      ),
     );
-    read.querySelector(".body").append(markdown.render(m.body ?? "", m.files ?? []));
-    if (box === "in") read.append(node("button", { type: "button", className: "reply", textContent: "Reply", onclick: () => compose(m) }));
+    read.scrollTop = 0;
   }
 
   // THE RECIPIENTS: chips — picked by name from whom mail can go to (`conversation.mail.addresses`: people known,
@@ -176,6 +204,7 @@ export async function mount(ctx, el) {
     }
     if (to) addTo(to);
     drawChips();
+    dlg.querySelector("h2").textContent = re ? "Reply" : "New mail";
     dlg.onclose = null;
     // THE ONE EDITOR (`md-editor`): its media inline, any item inserted, files attached — sent as picked (sealed; the
     // mail's recipients read them).
@@ -217,7 +246,7 @@ export async function mount(ctx, el) {
     read: async () => ({ mails: await src.list(box), open: open?.id ?? null }),
     draw: drawList,
     empty: d => !d.mails.length,
-    looks: { empty: () => node("p", { className: "empty", textContent: box === "sent" ? "Nothing sent yet." : "No mail yet." }), loading: () => theme.loading(box === "sent" ? "Loading sent mail…" : "Loading your mail…") },
+    looks: { empty: () => theme.state(box === "sent" ? "Nothing sent yet." : "No mail yet."), loading: () => theme.loading(box === "sent" ? "Loading sent mail…" : "Loading your mail…") },
   });
   // WRITE TO someone named in the address (`…/mail/to/<did | space:id>`: a card's ✉ Mail): the composer opened to them.
   if (String(ctx.sub ?? "").startsWith("to/")) compose(null, decodeURIComponent(ctx.sub.slice(3)));

@@ -5,18 +5,30 @@
 // page (the system's item page, drawn under this frame); its RAW view (`r/<ref>`: the text alone). Its menu: Your
 // pastes, Saved, Discover, ＋ New paste. Everything through `api` — no capability here, no page DOM.
 export async function mount(api, el) {
-  const { h, loading, card, action } = api.ui;
+  const { h, loading, action, back } = api.ui;
   const style = h("style", {
     textContent: `
-      .pb { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-space-4, 16px); }
-      .pb h2 { margin: 0; }
-      .pb .new { display: grid; gap: var(--cw-space-2); }
-      .pb .opts { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
-      .pb .opts label { display: inline-flex; gap: 6px; align-items: center; font-size: var(--cw-text-sm); color: var(--cw-muted); }
-      .pb textarea.code { box-sizing: border-box; min-height: 360px; width: 100%; font: 13px/1.5 var(--cw-font-mono); tab-size: 2; resize: vertical; white-space: pre; }
-      .pb .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--cw-space-3); align-items: start; }
+      .pb { display: grid; gap: var(--cw-space-4); padding: var(--cw-space-3) var(--cw-gutter); }
+      .pb header { display: flex; align-items: center; gap: var(--cw-space-3); }
+      .pb header h1 { margin: 0; flex: 1; min-width: 0; }
+      .pb .new { display: grid; gap: var(--cw-space-3); }
+      .pb .new input { font-size: 1.0625rem; padding: 9px 12px; }
+      .pb .opts { display: flex; flex-wrap: wrap; gap: var(--cw-space-3) var(--cw-space-4); align-items: end; }
+      .pb .opts label { display: grid; gap: 4px; font-size: var(--cw-text-sm); color: var(--cw-muted); }
+      .pb .opts select { padding: 7px 8px; }
+      .pb .opts button { margin-left: auto; padding: 9px 22px; }
+      .pb textarea.code { box-sizing: border-box; min-height: min(52vh, 460px); width: 100%; font: 13.5px/1.6 var(--cw-font-mono); tab-size: 2; resize: vertical; white-space: pre; background: var(--cw-surface-2); padding: var(--cw-space-3); border-radius: var(--cw-radius); }
+      /* EACH PASTE as a file: its name on top, its first lines under it, cut by a fade. */
+      .pb .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: var(--cw-space-4); align-items: start; }
+      .pb a.file { display: grid; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); overflow: hidden; color: inherit; text-decoration: none; }
+      .pb a.file:hover { border-color: var(--cw-accent); }
+      .pb .file > div { display: flex; align-items: baseline; gap: var(--cw-space-3); padding: 9px 12px; border-bottom: 1px solid var(--cw-line); }
+      .pb .file b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--cw-font-mono); font-size: var(--cw-text-sm); }
+      .pb .file span { color: var(--cw-muted); font-size: var(--cw-text-xs); white-space: nowrap; }
+      .pb .file pre { margin: 0; padding: 10px 12px; height: 9.6em; overflow: hidden; font: 12.5px/1.6 var(--cw-font-mono); tab-size: 2; background: var(--cw-surface-2);
+        -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
       .pb .said { color: var(--cw-danger); margin: 0; }
-      .pb .none { color: var(--cw-muted); }
+      .pb .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); margin: 0; }
       .pb .tools { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
       .pb pre.raw { margin: 0; padding: var(--cw-space-3); overflow: auto; font: 13px/1.5 var(--cw-font-mono); white-space: pre; }`,
   });
@@ -42,7 +54,7 @@ export async function mount(api, el) {
       textContent: "Copy link",
       onclick: async () => api.copy(await api.linkOf(ref)).then(() => (copy.textContent = "Copied"), async e => (said.textContent = await api.say(e))),
     });
-    root.replaceChildren(h("div", { className: "tools" }, h("a", { href: base, textContent: "← Paste" }), h("a", { className: "cw-btn", href: `#/paste/r/${encodeURIComponent(ref)}`, textContent: "Raw" }), copy, said));
+    root.replaceChildren(h("div", { className: "tools" }, back(base, "Paste"), h("a", { className: "cw-btn", href: `#/paste/r/${encodeURIComponent(ref)}`, textContent: "Raw" }), copy, said));
   }
 
   // THE RAW VIEW: the text alone (to read, select, copy).
@@ -52,7 +64,7 @@ export async function mount(api, el) {
     if (!it) return root.replaceChildren(h("p", { className: "none", textContent: "This paste is not there, or not yours to read." }));
     if (expired(it)) return root.replaceChildren(h("p", { className: "none", textContent: "This paste has expired." }));
     const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy", onclick: () => api.copy(it.body ?? "").then(() => (copy.textContent = "Copied")) });
-    root.replaceChildren(h("div", { className: "tools" }, h("a", { href: await api.pageOf(ref), textContent: "← Back" }), copy), h("pre", { className: "raw cw-box", textContent: it.body ?? "" }));
+    root.replaceChildren(h("div", { className: "tools" }, back(await api.pageOf(ref), "Back"), copy), h("pre", { className: "raw cw-box", textContent: it.body ?? "" }));
   }
 
   // NEW (`new`, the ＋ tab): the editor and its options.
@@ -77,7 +89,7 @@ export async function mount(api, el) {
     });
     const said = h("p", { className: "said" });
     const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Save" });
-    const form = h("form", { className: "new cw-box" }, title, text, h("div", { className: "opts" }, h("label", {}, "Language ", lang), h("label", {}, "Who sees it ", who), h("label", {}, "Expires ", expiry), save), said);
+    const form = h("form", { className: "new" }, title, text, h("div", { className: "opts" }, h("label", {}, "Language ", lang), h("label", {}, "Who sees it ", who), h("label", {}, "Expires ", expiry), save), said);
     const saveOnce = action(save, async () => {
       said.textContent = "";
       try {
@@ -100,17 +112,23 @@ export async function mount(api, el) {
       if (!text.value.trim()) return (said.textContent = "Nothing to save yet.");
       saveOnce().catch(() => {});
     };
-    root.replaceChildren(h("h2", { textContent: "📄 New paste" }), form);
+    root.replaceChildren(h("header", {}, h("h1", { textContent: "New paste" })), form);
   }
+
+  const day = t => new Date(t ?? Date.now()).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const file = (p, href) => {
+    const lang = LANGUAGES.find(([v]) => v === p.meta?.language)?.[1];
+    return h("a", { className: "file", href }, h("div", {}, h("b", { textContent: p.title || "untitled" }), h("span", { textContent: `${lang && p.meta.language !== "plain" ? `${lang} · ` : ""}${p.meta?.unlisted ? "unlisted · " : ""}${day(p.at)}` })), h("pre", { textContent: String(p.body ?? "").slice(0, 600) }));
+  };
 
   // A PLACE's pastes (yours, Saved, Discover, a person's) — expired ones, and elsewhere unlisted ones, left out.
   async function place(w) {
     const list = h("div", { className: "list" }, loading("Pastes…"));
-    const title = w.saved ? "Saved pastes" : w.who === "discover" ? "Public pastes" : w.who === "person" ? "Their pastes" : "Your pastes";
-    root.replaceChildren(h("h2", { textContent: `📄 ${title}` }), list);
+    const title = w.saved ? "Saved" : w.who === "discover" ? "Public pastes" : w.who === "person" ? "Their pastes" : "Your pastes";
+    root.replaceChildren(h("header", {}, h("h1", { textContent: title }), h("a", { className: "cw-btn primary", href: "#/paste/new", textContent: "New paste" })), list);
     const all = (await api.read({ saved: w.saved }).catch(() => [])).filter(p => !expired(p) && !(w.others && p.meta?.unlisted));
-    const none = w.saved ? "Nothing saved: “Save” on a paste keeps it here." : w.who === "discover" ? "No public pastes yet." : w.who === "person" ? "No pastes." : "Nothing yet: ＋ New paste above.";
-    list.replaceChildren(...(all.length ? all.map(p => card(p, { href: `${w.base}/p/${encodeURIComponent(p.ref)}` })) : [h("p", { className: "none", textContent: none })]));
+    const none = w.saved ? "Nothing saved: “Save” on a paste keeps it here." : w.who === "discover" ? "No public pastes yet." : w.who === "person" ? "No pastes." : "Nothing yet: make one with New paste.";
+    list.replaceChildren(...(all.length ? all.map(p => file(p, `${w.base}/p/${encodeURIComponent(p.ref)}`)) : [h("p", { className: "none", textContent: none })]));
   }
 
   async function draw(w) {

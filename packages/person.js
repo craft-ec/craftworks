@@ -11,7 +11,7 @@
 //                                            // account's conversations, friends and followed, and `extra` (a room's)
 //   person.openMention(anchor, { did, typed })  // a MENTION clicked: their card (`typed`: an old `name#abc123`)
 export async function start(ctx) {
-  const [edge, conversation, directory, roles, moderation, space, vouch, reputation] = await Promise.all(["edge", "conversation", "directory", "roles", "moderation", "space", "vouch", "reputation"].map(n => ctx.require(n)));
+  const [edge, conversation, directory, roles, moderation, space, vouch, reputation, theme] = await Promise.all(["edge", "conversation", "directory", "roles", "moderation", "space", "vouch", "reputation", "theme"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -121,7 +121,7 @@ export async function start(ctx) {
               vouch.has(did)
                 ? act("Vouched ✓ · withdraw", () => vouch.set(did, false), "on")
                 : act("Vouch", () => vouch.set(did, true), "", "vouch for them: public, at most 10 — if they cheat, you lose reputation too"),
-              act("✉ Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(did)}`))),
+              act("Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(did)}`))),
               posts,
               toggle("modlist", "Use their moderation list", "Their list applies ✓"),
             ),
@@ -163,7 +163,7 @@ export async function start(ctx) {
       );
       box.replaceChildren(
         el("h3", { textContent: directory.shown(did, handle) }),
-        el("div", { className: "id", textContent: did, title: "Copy the id", onclick: () => navigator.clipboard.writeText(did) }),
+        el("div", { className: "id", textContent: did, title: "Copy the id", onclick: () => theme.copy(did) }),
         rep,
         ...personal,
         ...server,
@@ -207,7 +207,7 @@ export async function start(ctx) {
       el("h3", { textContent: space.shown(desc) }),
       about ? el("p", { textContent: String(about).slice(0, 400) }) : el("p", { className: "id", textContent: "A space." }),
       el("p", { className: "id", textContent: `${n} member${n === 1 ? "" : "s"} · ${apps.map(a => `${a.icon ?? ""} ${a.name}`).join("  ") || "no apps yet"}` }),
-      el("div", { className: "grid" }, act0("Open", () => (close(), (location.hash = `#/s/${desc.id}`)), "main"), mailable ? act0("✉ Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(`space:${desc.id}`)}`))) : null),
+      el("div", { className: "grid" }, act0("Open", () => (close(), (location.hash = `#/s/${desc.id}`)), "main"), mailable ? act0("Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(`space:${desc.id}`)}`))) : null),
       join,
       mine ? null : hideFlag(),
     );

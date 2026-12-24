@@ -90,7 +90,9 @@ export const SOURCE = `
       // A COPY to the clipboard: the host's (its gesture check and cap) — a frame is never given the clipboard itself.
       copy: text => call("copy", String(text)),
       // A SYSTEM PAGE (an app's settings in a space): drawn by the host in the app's place.
-      system: (page, opts) => call("system", page, opts) };
+      system: (page, opts) => call("system", page, opts),
+      // THE ADDRESS of what is open already (a new item saved: its own, for a reload or a link): changed, the app kept.
+      stay: href => call("stay", String(href)) };
     globalThis.app = ctx;
     // ITS NAVIGATION is the page's: a link to a place (#/…) or a hash set by the app goes to the host, which routes.
     addEventListener("click", e => {
@@ -103,7 +105,8 @@ export const SOURCE = `
     let runs = [];
     addEventListener("craftworks:actions", () => {
       runs = [];
-      const entries = (ctx.actions[ctx.route] ?? []).map(e => { const x = { label: e.label, href: e.href, on: e.on, end: e.end, role: e.role }; if (typeof e.run === "function") (x.run = runs.length), runs.push(e.run); return x; });
+      const plain = e => { const x = { label: e.label, href: e.href, on: e.on, end: e.end, role: e.role, icon: e.icon, who: e.who, face: e.face, count: e.count, menu: e.menu?.map(plain) }; if (typeof e.run === "function") (x.run = runs.length), runs.push(e.run); return x; };
+      const entries = (ctx.actions[ctx.route] ?? []).map(plain);
       call("actions", entries).catch(() => {});
     });
     const appEl = document.getElementById("cw-app");
@@ -132,5 +135,13 @@ export const SOURCE = `
       await require("theme");
       const m = await importB64(boot.app);
       await m.mount(ctx, appEl);
-    })().catch(e => call("say", String(e && e.message ? e.message : e), e && e.kind).then(t => (appEl.textContent = "This app did not start: " + t)));
+    })().catch(e => call("say", String(e && e.message ? e.message : e), e && e.kind).then(t => {
+      // (A refusal is an ANSWER, "for its members": said as it is. Only a failure is the app not starting.)
+      const no = ["refused-expected", "login-needed"].includes(e && e.kind);
+      const p = Object.assign(document.createElement("p"), { textContent: no ? t : "This app did not start: " + t });
+      const box = Object.assign(document.createElement("div"), { className: "cw-state" + (no ? "" : " failed") });
+      box.setAttribute("role", no ? "status" : "alert");
+      box.append(p);
+      appEl.replaceChildren(box);
+    }));
   `;

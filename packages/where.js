@@ -14,6 +14,7 @@
 //   at.shared         // SHARED with chosen people (`#/<app>/shared`: `share`'s item groups) — every app has it
 //   at.others         // someone else's (a person's, Discover's): read only
 //   at.space  at.person  at.me
+//   at.title          // the place's name, for a page's head ("Your notes", a space's, a person's, "Saved"…)
 //   at.sub            // the rest of the address, after the place (`f/Photos`, `p/<ref>`)
 //   at.href(sub)      // a link that stays in this place
 //   await at.read({ kinds, sort, window, whole })   // its items (whole: every one, not a list's window)
@@ -38,7 +39,7 @@ export async function start(ctx) {
     // app — its public description, its public acts' rules (the app on, its kind's `read` policy "anyone"); else said.
     let sp = mineSp;
     if (ctx.space && !discover && !sp) {
-      const desc = await items.publicSpace(ctx.space);
+      const desc = await items.publicSpace(ctx.space, { wait: 30000 });
       const pr = desc ? await roles.ofPublic.strict(desc) : null;
       if (pr) await pr.settled;
       const domain = (await ctx.require("kinds")).policyDomain(kind);
@@ -92,14 +93,6 @@ export async function start(ctx) {
     // then Discover (an app with a public side); elsewhere the extras alone.
     // THE APP's PLACES (You, each space with the app, Discover) are the SIDE PANEL's (`places.side`, owner 10-15) —
     // never listed in the menu as well.
-    // THE APP's OWN SETTINGS in a space (ARCHITECTURE §1: an app defines its settings and shows them itself) — for who
-    // may manage the space's apps, where the app has any (`app-settings`: Board's rules, Blog's approval, Chat's channels).
-    const settingsRead = sp && !sp.outside && me
-      ? ctx.optional("where: app settings", (async () => {
-          const st = await ctx.require("app-settings");
-          return (await st.has(app)) === true && (await (await roles.of.strict(sp)).can(me, "apps")) === true;
-        })(), () => false)
-      : Promise.resolve(false);
     // Each entry's ROLE, where the side panel puts it (owner 10-15, YouTube's: Home · Subscriptions, then You): `discover`,
     // `feed` (what you follow — `feed: true` where the app's own page IS its feed, as Videos'), `you` (yours, saved,
     // the app's extras unless they say otherwise), `create`.
@@ -118,7 +111,7 @@ export async function start(ctx) {
         ? [
             ...top,
             ...extra.filter(e => e.public).map(e => ({ role: "you", ...e })),
-            { label: "Log in", run: async () => (await (await ctx.require("login")).session()) && location.reload(), end: true, role: "create" },
+            { label: "Log in", run: async () => (await (await ctx.require("login")).session()) && location.reload(), end: true, role: "foot", icon: "person" },
           ]
         : [
             ...top,
@@ -128,27 +121,26 @@ export async function start(ctx) {
             { label: "Friends", href: `#/${app}/friends`, on: friends, role: "you" },
             ...(saves ? [{ label: "Saved", href: `#/${app}/saved`, on: saved, role: "you" }] : []),
             ...(saves ? [{ label: "Shared", href: `#/${app}/shared`, on: shared, role: "you" }] : []),
-            ...extra.map(e => ({ role: "you", ...e })),
+            // (An extra of the OPEN SPACE's — `here` — beneath it; else yours.)
+            ...extra.map(e => ({ role: e.here ? "here" : "you", ...e })),
             ...(create && who !== "person" && !sp?.outside ? [{ ...create, label: `＋ ${create.label}`, end: true, role: "create" }] : []),
           ];
       dispatchEvent(new CustomEvent("craftworks:actions"));
       };
       draw();
     };
-    // ITS SETTINGS PAGE, drawn into `host` when the address is `…/settings` in a space: true when drawn (the app draws
-    // nothing else then).
+    // ITS SETTINGS in a space (`…/settings`, an old address): one place for all of them, the space's settings page — sent
+    // there; true when it was that address (the app draws nothing else then).
     const settings = async host => {
       if (sub !== "settings" || !sp || sp.outside) return false;
-      // IN AN APP's FRAME: a SYSTEM page — the host draws it in the app's place (its rules are the space's governance,
-      // never the app's to draw; FOUNDATION §3).
-      if (ctx.system) return void (await ctx.system("settings", { kind, app, yours })), true;
-      // (Only for who may manage the space's apps — the menu offers it to them alone, and so does the address.)
-      if (!(await settingsRead)) return void host.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Its owner and admins keep this app's settings." })), true;
-      const page = await (await ctx.require("app-settings")).appPage(sp, app).catch(e => Object.assign(document.createElement("p"), { textContent: ctx.say(e) }));
-      host.replaceChildren(page ?? Object.assign(document.createElement("p"), { textContent: "This app has no settings of its own." }));
+      // IN AN APP's FRAME: the host's to go there (its rules are the space's governance, never the app's; FOUNDATION §3).
+      if (ctx.system) await ctx.system("settings", { kind, app, yours });
+      else location.replace(await (await ctx.require("app-settings")).href(sp, app));
       return true;
     };
-    return { settings, who, saved, shared, following, friends, outside: !!sp?.outside, others: who === "person" || who === "discover" || saved || following || friends || !!sp?.outside, discover: who === "discover", guest: !me, space: sp, person, me, sub, base, href: s => (s ? `${base}/${s}` : base), read, tabs };
+    // THE PLACE's NAME, for a page's head: the space's, the person's, or what this list is.
+    const title = sp ? space.shown(sp) : person ? await (await ctx.require("directory")).shown(person) : who === "discover" ? (app_?.name ?? "Home") : saved ? "Saved" : shared ? "Shared" : following ? "Following" : friends ? "Friends" : yours;
+    return { title, settings, who, saved, shared, following, friends, outside: !!sp?.outside, others: who === "person" || who === "discover" || saved || following || friends || !!sp?.outside, discover: who === "discover", guest: !me, space: sp, person, me, sub, base, href: s => (s ? `${base}/${s}` : base), read, tabs };
   }
   // A SPACE OPENED FROM OUTSIDE in an app (the one rule — opening it here, and Discover listing it): the app on there
   // and its domain read by anyone (10-22: Board's panel listed spaces by their posts' reading, Discover by the app — each

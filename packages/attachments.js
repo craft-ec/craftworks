@@ -55,7 +55,7 @@ export async function start(ctx) {
     .cw-att-full p { color: #fff; margin: 8px 0 0; font-size: var(--cw-text-sm); }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const { h, icon } = await ctx.require("theme");
   const sizeOf = (await ctx.require("theme")).size;
   const isImage = r => kinds.mediaOf(r)?.domain === "image";
 
@@ -106,8 +106,8 @@ export async function start(ctx) {
       fileButton("From this device", { onFiles: fs => fs.forEach(f => add(f)), after: () => (menu.hidden = true) }),
       h("button", { type: "button", textContent: "From Drive", onclick: () => ((menu.hidden = true), fromDrive()) }),
     );
-    const el = h("span", { className: "cw-att-pick" }, h("button", { type: "button", className: "clip", title: "Attach files", ariaLabel: "Attach files", textContent: "📎", onclick: () => ((menu.hidden = !menu.hidden), menu.hidden || fitMenu(menu)) }), menu, chips);
-    // The menu closes on a click anywhere outside it (and its 📎).
+    const el = h("span", { className: "cw-att-pick" }, h("button", { type: "button", className: "clip", title: "Attach files", ariaLabel: "Attach files", onclick: () => ((menu.hidden = !menu.hidden), menu.hidden || fitMenu(menu)) }, icon("clip")), menu, chips);
+    // The menu closes on a click anywhere outside it (and its clip).
     document.addEventListener("pointerdown", e => {
       if (el.isConnected && !menu.hidden && !el.contains(e.target)) menu.hidden = true;
     });
@@ -134,7 +134,7 @@ export async function start(ctx) {
           ...(rows.length
             ? rows.map(r => {
                 const src = r.ref.preview ?? (isImage(r.ref) && r.ref.inline ? `data:${r.ref.type};base64,${r.ref.inline}` : null);
-                return h("li", { onclick: () => (take(r.ref), d.close()) }, src ? h("img", { src, alt: "" }) : h("span", { className: "ic", textContent: /^video\//.test(r.ref.type) ? "🎬" : /^image\//.test(r.ref.type) ? "🖼️" : "📄" }), h("span", { className: "n", textContent: r.ref.name }), h("span", { className: "s", textContent: `${sizeOf(r.ref.size)} · ${r.folder}` }));
+                return h("li", { onclick: () => (take(r.ref), d.close()) }, src ? h("img", { src, alt: "" }) : h("span", { className: "ic" }, icon(/^video\//.test(r.ref.type) ? "play" : /^image\//.test(r.ref.type) ? "image" : "file")), h("span", { className: "n", textContent: r.ref.name }), h("span", { className: "s", textContent: `${sizeOf(r.ref.size)} · ${r.folder}` }));
               })
             : [h("li", { textContent: "Nothing in this Drive yet." })]),
         );

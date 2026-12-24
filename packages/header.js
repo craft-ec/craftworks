@@ -9,30 +9,37 @@ export function mount(ctx, el) {
   const theme = ctx.require("theme");
   el.innerHTML = `
     <style>@layer components {
-      .bar { display: flex; align-items: center; gap: 14px; border-bottom: 1px solid var(--cw-line); height: var(--cw-bar); box-sizing: border-box;
-        font-size: var(--cw-text-sm); }
-        border-radius: var(--cw-radius-sm); max-width: 16em; min-width: 6em; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .bar .name { font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
-      .bar .name .close { border: 0; background: none; color: var(--cw-muted); font: inherit; font-size: 1.1em; line-height: 1; padding: 2px 6px; border-radius: var(--cw-radius-sm); cursor: pointer; }
+      .bar { display: flex; align-items: center; gap: 6px; background: var(--cw-chrome); height: var(--cw-bar); box-sizing: border-box;
+        font-size: var(--cw-text-sm); position: relative; }
+      .bar .name { white-space: nowrap; min-width: 0; font-size: 1rem; font-weight: 650; letter-spacing: -.01em; display: inline-flex; align-items: center; gap: 9px; }
+      .bar .inbox > button { display: inline-flex; align-items: center; justify-content: center; min-width: 36px; height: 36px; font-size: 1rem; }
+      .bar .name .close { border: 0; background: none; color: var(--cw-muted); font: inherit; font-size: 1.1em; line-height: 1; padding: 6px; border-radius: var(--cw-radius-sm); cursor: pointer; display: inline-grid; margin-left: -4px; }
+      .bar .name .close .cw-i { width: 14px; height: 14px; }
       .bar .name .close:hover, .bar .name .close:focus-visible { background: var(--cw-hover); color: var(--cw-fg); }
       .bar .end { margin-left: auto; }
       .bar .find { position: relative; }
-      .bar .find > input { font: inherit; padding: 2px 10px; border-radius: var(--cw-radius-pill); border: 1px solid var(--cw-line); width: 14em; background: var(--cw-surface); color: inherit; }
+      .bar .find > input { font: inherit; padding: 5px 12px 5px 34px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); width: 17em; background: var(--cw-surface); color: inherit; }
+      .bar .find > .cw-i { position: absolute; left: 10px; top: 50%; translate: 0 -50%; color: var(--cw-muted); pointer-events: none; z-index: 62; }
       .bar .find .results { position: absolute; top: calc(100% + 4px); right: 0; z-index: 60; display: grid; padding: var(--cw-space-1); width: min(28em, calc(100vw - 32px));
         max-height: 70vh; overflow-y: auto; background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); box-shadow: var(--cw-shadow-lg); }
       .bar .find .results[hidden] { display: none; }
-      .bar .find .results .head { color: var(--cw-muted); font-size: var(--cw-text-xs); letter-spacing: .08em; text-transform: uppercase; padding: 6px var(--cw-space-2) 2px; }
+      .bar .find .results .head { color: var(--cw-muted); font-size: var(--cw-text-xs); font-weight: 600; padding: 8px var(--cw-space-2) 2px; }
       .bar .find .results a, .bar .find .results button { display: block; text-align: left; font: inherit; color: inherit; text-decoration: none; border: 0; background: none;
         padding: 5px var(--cw-space-2); border-radius: var(--cw-radius-sm); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .bar .find .results a:hover, .bar .find .results button:hover, .bar .find .results .sel { background: var(--cw-hover); }
       .bar .find .results .none { color: var(--cw-muted); padding: 6px var(--cw-space-2); margin: 0; }
-      /* A PHONE: the search box shrinks to its icon and opens out while typed in; the header's buttons never wrap. */
-      @media (max-width: 640px) { .bar .find > input { width: 2.4em; padding: 2px 6px; transition: width .15s; } .bar .find > input:focus { width: 11em; }
-        .bar { gap: 8px; }
-        /* The search on a second row of its own, the whole width (the theme's --cw-bar is two rows here). */
-        .bar { flex-wrap: wrap; align-content: center; row-gap: 2px; height: auto; min-height: 48px; padding-block: 4px; }
-        .bar::after { content: ""; order: 9; flex-basis: 100%; height: 0; }
-        .bar .find { order: 11; }
+      /* A PHONE: one row — the search its icon, opened over the whole bar while it is used. */
+      @media (max-width: 640px) {
+        .bar { gap: 6px; }
+        .bar .find > input { width: 40px; height: 40px; padding: 0; box-sizing: border-box; border-color: transparent; background: none; cursor: pointer; }
+        .bar .find > input::placeholder { color: transparent; }
+        .bar .find { position: relative; }
+        .bar .find:focus-within, .bar .find:has(.results:not([hidden])) { position: static; }
+        .bar .find:focus-within > .cw-i, .bar .find:has(.results:not([hidden])) > .cw-i { left: 18px; }
+        .bar .find:focus-within > input::placeholder { color: var(--cw-muted); }
+        .bar .inbox > button { min-width: 40px; height: 40px; }
+        .bar .find:focus-within > input, .bar .find:has(.results:not([hidden])) > input { position: absolute; inset: 6px 8px; z-index: 61; width: auto; height: auto; padding: 0 12px 0 36px; background: var(--cw-surface); border-color: var(--cw-line); font-size: 1rem; }
+        .bar .find .results { left: 8px; right: 8px; width: auto; }
       }
       .bar .inbox > button { white-space: nowrap; }
       .bar .find, .bar .inbox, .bar .end { flex: 0 0 auto; }
@@ -51,27 +58,34 @@ export function mount(ctx, el) {
     <nav class="bar">
       <span class="name"></span>
       <span class="end"></span>
-      <span class="inbox" data-of="recent"><button type="button" class="cw-flat" title="Notifications">🔔</button><div class="results" hidden></div></span>
-      <span class="inbox" data-of="mentions"><button type="button" class="cw-flat" title="Mentions">@</button><div class="results" hidden></div></span>
-      <span class="inbox tasks" hidden><button type="button" class="cw-flat" title="Background work: uploads and videos still being made">⏳</button><div class="results" hidden></div></span>
-      <span class="find"><input type="search" placeholder="🔍 Search or paste a link" aria-label="Search everything" autocomplete="off"><div class="results" hidden></div></span>
+      <span class="inbox" data-of="recent"><button type="button" class="cw-flat" title="Notifications" aria-label="Notifications"></button><div class="results" hidden></div></span>
+      <span class="inbox" data-of="mentions"><button type="button" class="cw-flat" title="Mentions" aria-label="Mentions"></button><div class="results" hidden></div></span>
+      <span class="inbox tasks" hidden><button type="button" class="cw-flat" title="Background work: uploads and videos still being made" aria-label="Background work"></button><div class="results" hidden></div></span>
+      <span class="find"><input type="search" placeholder="Search or paste a link" aria-label="Search everything" autocomplete="off"><div class="results" hidden></div></span>
     </nav>`;
-  // NOTIFICATIONS (🔔: each place with something unread, newest first — opened there) and MENTIONS (@: every message,
+  // Its icons, as soon as the theme is here (it is what every page starts with).
+  ctx.background("header: icons", theme.then(t => {
+    for (const [at, name] of [[".inbox[data-of=recent] > button", "bell"], [".inbox[data-of=mentions] > button", "at"], [".tasks > button", "clock"]]) {
+      const b = el.querySelector(at);
+      if (b && !b.querySelector(".cw-i")) b.prepend(t.icon(name));
+    }
+    el.querySelector(".find")?.prepend(t.icon("search"));
+  }));
+  // NOTIFICATIONS (the bell: each place with something unread, newest first — opened there) and MENTIONS (@: every message,
   // post or comment that mentions this person — opened at that very item), each with its count (`activity`).
   for (const box of el.querySelectorAll(".inbox:not(.tasks)")) {
     const of = box.dataset.of;
     const btn = box.querySelector("button");
     const out = box.querySelector(".results");
-    const label = btn.textContent;
     ctx.optional("header: activity", ctx
       .require("activity")
       .then(async activity => {
-        const { h } = await theme;
+        const { h, icon, time } = await theme;
         const badge = n => (n ? h("span", { className: "cw-badge", textContent: String(n) }) : null);
         const directory = await ctx.require("directory");
         const markdown = await ctx.require("markdown");
         const count = () => (of === "recent" ? activity.recent().reduce((n, x) => n + x.count, 0) : activity.mentionsNew());
-        const drawBtn = () => btn.replaceChildren(label, ...[badge(count())].filter(Boolean));
+        const drawBtn = () => btn.replaceChildren(icon(of === "recent" ? "bell" : "at"), ...[badge(count())].filter(Boolean));
         const drawList = () => {
           const list = of === "recent" ? activity.recent() : activity.mentions().slice(0, 30);
           out.replaceChildren(
@@ -80,7 +94,7 @@ export function mount(ctx, el) {
                   h(
                     "button",
                     { type: "button", onclick: () => ((out.hidden = true), of === "recent" ? (location.hash = x.route) : x.open()) },
-                    h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : null, ` · ${x.where}${x.count > 1 ? ` · ${x.count} new` : ""} · ${new Date(x.at).toLocaleString()}`),
+                    h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : null, ` · ${x.where}${x.count > 1 ? ` · ${x.count} new` : ""} · `, time(x.at)),
                     h("span", { className: "what", textContent: markdown.plain(x.text ?? "") }),
                   ),
                 )
@@ -96,7 +110,7 @@ export function mount(ctx, el) {
       }), () => box.hidden = true);
     addEventListener("mousedown", e => !out.hidden && !box.contains(e.target) && (out.hidden = true), true);
   }
-  // BACKGROUND WORK (⏳, shown only while there is some): this person's uploads not finished and videos with renditions
+  // BACKGROUND WORK (the clock, shown only while there is some): this person's uploads not finished and videos with renditions
   // still to make — the stage, how far, on this page or another, and what went quiet (its page gone: an open page of
   // theirs takes it over within a minute). Read every 30 s; every 3 s while open. A video opens its page.
   {
@@ -119,9 +133,9 @@ export function mount(ctx, el) {
       ];
     };
     const draw = async () => {
-      const { h } = await theme;
+      const { h, icon } = await theme;
       box.hidden = !list.length;
-      btn.replaceChildren("⏳", ...(list.length ? [h("span", { className: "cw-badge", textContent: String(list.length) })] : []));
+      btn.replaceChildren(icon("clock"), ...(list.length ? [h("span", { className: "cw-badge", textContent: String(list.length) })] : []));
       if (out.hidden) return;
       out.replaceChildren(
         ...(list.length
@@ -157,7 +171,7 @@ export function mount(ctx, el) {
     let itemsHeld = null; // the items read once per opening of the search (not per key)
     let asked = 0;
     async function find() {
-      const { h } = await theme;
+      const { h, appIcon } = await theme;
       const q = input.value.trim();
       const n = ++asked;
       if (!q) return close();
@@ -166,30 +180,30 @@ export function mount(ctx, el) {
       const ref = items.refOf(q);
       if (ref) {
         const page = /#\/\S*\/p\//.test(q) ? q.slice(q.indexOf("#")) : null;
-        groups.push(["Open", [h("button", { type: "button", textContent: "🔗 Open this item", onclick: async () => go(page ?? items.pageOf(ref, (await items.get(ref))?.kind ?? "post")) })]]);
+        groups.push(["Open", [h("button", { type: "button", textContent: "Open this item", onclick: async () => go(page ?? items.pageOf(ref, (await items.get(ref))?.kind ?? "post")) })]]);
       } else if (/^did:craftec:[1-9A-HJ-NP-Za-km-z]{20,64}$/.test(q)) {
         // A PERSON's id: their card, and their space.
         const shownAs = (await ctx.require("directory")).nameEl(q);
-        groups.push(["Person", [h("button", { type: "button", onclick: e => person.open(e.currentTarget, q) }, "👤 ", shownAs, " — their card"), h("a", { href: `#/u/${q}`, textContent: "🏠 Their space", onclick: e => (e.preventDefault(), go(`#/u/${q}`)) })]]);
+        groups.push(["Person", [h("button", { type: "button", onclick: e => person.open(e.currentTarget, q) }, "", shownAs, " — their card"), h("a", { href: `#/u/${q}`, textContent: "Their space", onclick: e => (e.preventDefault(), go(`#/u/${q}`)) })]]);
       } else if (/^(space:)?[0-9a-f]{64}$/.test(q)) {
         // A SPACE's id: opened (yours, or a public one).
         const id = q.replace(/^space:/, "");
         const known = [...(await space.mine()), ...(await items.publicSpaces())].find(s => s.id === id);
-        groups.push(["Space", [h("a", { href: `#/s/${id}`, textContent: `🏠 ${known?.name ?? "This space"}`, onclick: e => (e.preventDefault(), go(`#/s/${id}`)) })]]);
+        groups.push(["Space", [h("a", { href: `#/s/${id}`, textContent: `${known?.name ?? "This space"}`, onclick: e => (e.preventDefault(), go(`#/s/${id}`)) })]]);
       } else if (/^#[^\s#]+$/.test(q)) {
         groups.push(["Tag", [h("a", { href: `#/tag/${encodeURIComponent(q.slice(1).toLowerCase())}`, textContent: `# ${q.slice(1).toLowerCase()}`, onclick: e => (e.preventDefault(), go(`#/tag/${encodeURIComponent(q.slice(1).toLowerCase())}`)) })]]);
       } else {
         const t = q.replace(/^@/, "").toLowerCase();
         const apps = ctx.apps.filter(a => (a.views ?? []).includes("personal") && a.name.toLowerCase().includes(t));
-        if (apps.length) groups.push(["Apps", apps.slice(0, 5).map(a => h("a", { href: ctx.entryOf(a), textContent: `${a.icon ?? ""} ${a.name}`, onclick: e => (e.preventDefault(), go(`#${a.route}`)) }))]);
+        if (apps.length) groups.push(["Apps", apps.slice(0, 5).map(a => h("a", { href: ctx.entryOf(a), onclick: e => (e.preventDefault(), go(`#${a.route}`)) }, appIcon(a), ` ${a.name}`))]);
         const mine = (await space.mine()).filter(s => s.kind === "server" && !s.group);
         const pub = await items.publicSpaces();
         const seen = new Set();
         const sps = [...mine, ...pub].filter(s => s?.name && s.name.toLowerCase().includes(t) && !seen.has(s.id) && seen.add(s.id)).slice(0, 5);
-        if (sps.length) groups.push(["Spaces", sps.map(s => h("a", { href: `#/s/${s.id}`, textContent: `🏠 ${s.name}`, onclick: e => (e.preventDefault(), go(`#/s/${s.id}`)) }))]);
+        if (sps.length) groups.push(["Spaces", sps.map(s => h("a", { href: `#/s/${s.id}`, textContent: `${s.name}`, onclick: e => (e.preventDefault(), go(`#/s/${s.id}`)) }))]);
         if (n !== asked) return;
         const people = (await person.mentionable(t)).slice(0, 5);
-        if (people.length) groups.push(["People", people.map(p => h("button", { type: "button", textContent: `👤 ${p.shown}`, onclick: e => person.open(e.currentTarget, p.did) }))]);
+        if (people.length) groups.push(["People", people.map(p => h("button", { type: "button", textContent: `${p.shown}`, onclick: e => person.open(e.currentTarget, p.did) }))]);
         out.replaceChildren(...groups.flatMap(([head, rows]) => [h("div", { className: "head", textContent: head }), ...rows]), h("p", { className: "none", textContent: "Looking in items…" }));
         out.hidden = false;
         const shown = kinds.all().filter(k => !["channel", "folder", "delegation"].includes(k));
@@ -202,7 +216,7 @@ export function mount(ctx, el) {
         });
         const found = (await itemsHeld).filter(it => !(it.meta?.expires < Date.now()) && `${it.title ?? ""} ${it.body ?? ""}`.toLowerCase().includes(t)).slice(0, 8);
         if (n !== asked) return;
-        if (found.length) groups.push(["Items", found.map(it => h("a", { href: items.pageOf(it.ref, it.kind), textContent: `${ctx.apps.find(a => a.route === `/${items.appOf(it.kind)}`)?.icon ?? "📄"} ${it.title || String(it.body ?? "").slice(0, 60) || "untitled"}`, onclick: e => (e.preventDefault(), go(items.pageOf(it.ref, it.kind))) }))]);
+        if (found.length) groups.push(["Items", found.map(it => h("a", { href: items.pageOf(it.ref, it.kind), onclick: e => (e.preventDefault(), go(items.pageOf(it.ref, it.kind))) }, appIcon(ctx.apps.find(a => a.route === `/${items.appOf(it.kind)}`) ?? { icon: "📄" }), ` ${it.title || String(it.body ?? "").slice(0, 60) || "untitled"}`))]);
       }
       if (n !== asked) return;
       out.replaceChildren(...(groups.length ? groups.flatMap(([head, rows]) => [h("div", { className: "head", textContent: head }), ...rows]) : [h("p", { className: "none", textContent: `Nothing found for “${q}”.` })]));
@@ -219,16 +233,18 @@ export function mount(ctx, el) {
   }
   // THE APP's NAME (ARCHITECTURE §1, "The desktop": no space dropdown, no app dropdown — apps are opened from Home, and
   // where an app is, its spaces, is the APP's to show: `places`, as its manifest says).
-  function switcher() {
+  async function switcher() {
+    const { icon, appIcon } = await theme;
     const box = el.querySelector(".name");
     const app = ctx.apps.find(a => a.route === ctx.route);
     const here = ctx.route === "/" || ctx.route === "/space" ? "Home" : ctx.route === "/settings" ? "Settings" : (app?.name ?? "");
     // CLOSE THE APP (×, beside its name): back where it was opened from — a space's home in a space, yours otherwise —
     // and out of the dock's open apps (`craftworks:close-app`: the footer drops it).
     const close = app && ctx.route !== "/" && ctx.route !== "/space"
-      ? Object.assign(document.createElement("button"), { type: "button", className: "close", textContent: "×", title: `Close ${app.name}`, ariaLabel: `Close ${app.name}`, onclick: () => (dispatchEvent(new CustomEvent("craftworks:close-app", { detail: { route: app.route } })), (location.hash = ctx.space && ctx.space !== "discover" ? `#/s/${ctx.space}` : "#/")) })
+      ? Object.assign(document.createElement("button"), { type: "button", className: "close", title: `Close ${app.name}`, ariaLabel: `Close ${app.name}`, onclick: () => (dispatchEvent(new CustomEvent("craftworks:close-app", { detail: { route: app.route } })), (location.hash = ctx.space && ctx.space !== "discover" ? `#/s/${ctx.space}` : "#/")) })
       : null;
-    box.replaceChildren(app ? `${app.icon ?? ""} ${here}` : here, ...(close ? [close] : []));
+    close?.append(icon("close"));
+    box.replaceChildren(...(app ? [appIcon(app, 26)] : []), here, ...(close ? [close] : []));
   }
 
   // THE SPACE you are in: its name (logged in); a click opens the spaces panel. What is unread in your other spaces on it.

@@ -407,6 +407,10 @@ pub enum Request {
     /// delegate (`upkeep_take_carried`), which lets go what waited on them (a burn of the old pieces). Answered `Carry`
     /// with what it still asks the page to PUT. Home only. (Appended LAST.)
     Carried { done: Vec<[u8; 32]> },
+    /// `Unlock` FOR THE ACCOUNT THE PERSON PICKED (`did`; owner 12-24): a PIN of another account here is a wrong PIN —
+    /// counted, no session opened, nothing said of whose it is. (`Unlock` opens whichever account the PIN is of: what an
+    /// earlier build answers, and a login that names no account.) Answered as `Unlock`. (Appended LAST.)
+    UnlockAccount { did: [u8; 32], pin: String },
 }
 
 /// `Request::Decide`'s `why`: entering, a change seen, showing.
@@ -1839,13 +1843,13 @@ fn pin_ok(pin: &str) -> bool {
 }
 
 /// The member a PIN opens, counting a wrong PIN as a try (before the answer leaves: a crash never gives a free
-/// guess). `Err` is the answer to give instead.
-fn try_pin<H: Host>(h: &mut H, pin: &str) -> Result<Member, Answer> {
+/// guess). `did`: only a member of that account — another's PIN is a wrong one. `Err` is the answer to give instead.
+fn try_pin<H: Host>(h: &mut H, pin: &str, did: Option<[u8; 32]>) -> Result<Member, Answer> {
     let t = tries(h);
     if t >= MAX_TRIES {
         return Err(Answer::Locked);
     }
-    match by_pin(h, &pin_hash(pin)) {
+    match by_pin(h, &pin_hash(pin)).filter(|a| did.is_none_or(|d| a.did == d)) {
         Some(a) => Ok(a),
         // Nothing held here yet: not a guess at anything (the page asks the earlier builds next).
         None if h.get_secret(ANY_MEMBER).is_none() => Err(Answer::WrongPin { tries_left: MAX_TRIES - t }),
@@ -1916,7 +1920,11 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             }
             open(h, &app, &a)
         }
-        Request::Unlock { pin } => match try_pin(h, &pin) {
+        Request::Unlock { pin } => match try_pin(h, &pin, None) {
+            Ok(a) => open(h, &app, &a),
+            Err(answer) => answer,
+        },
+        Request::UnlockAccount { did, pin } => match try_pin(h, &pin, Some(did)) {
             Ok(a) => open(h, &app, &a),
             Err(answer) => answer,
         },
@@ -1931,7 +1939,7 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             Some(a) => a.unlocked(),
             None => Refused(Why::NoSession),
         },
-        Request::Handover { pin } => match try_pin(h, &pin) {
+        Request::Handover { pin } => match try_pin(h, &pin, None) {
             Err(answer) => answer,
             // The right PIN from another app is not a handover: that app never held this member.
             Ok(a) if a.home != app => Refused(Why::NotHome),
@@ -2105,7 +2113,7 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
                 Refused(Why::NotSaved)
             }
         }
-        Request::HandoverKeys { pin } => match try_pin(h, &pin) {
+        Request::HandoverKeys { pin } => match try_pin(h, &pin, None) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
@@ -2122,7 +2130,7 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
                 HandedKeys { mls: h.get_secret(&[MLS, &m[..]].concat()).filter(|s| !s.is_empty()), epochs }
             }
         },
-        Request::HandoverSpaces { pin } => match try_pin(h, &pin) {
+        Request::HandoverSpaces { pin } => match try_pin(h, &pin, None) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
@@ -2230,7 +2238,7 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             }
             a.unlocked()
         }
-        Request::HandoverNames { pin } => match try_pin(h, &pin) {
+        Request::HandoverNames { pin } => match try_pin(h, &pin, None) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {
@@ -2430,7 +2438,7 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             Ok(()) => WitnessMandated,
             Err(w) => Refused(w),
         },
-        Request::HandoverWitnessed { pin } => match try_pin(h, &pin) {
+        Request::HandoverWitnessed { pin } => match try_pin(h, &pin, None) {
             Err(answer) => answer,
             Ok(a) if a.home != app => Refused(Why::NotHome),
             Ok(a) => {

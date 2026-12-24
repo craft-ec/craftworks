@@ -20,34 +20,38 @@ export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
-    .cw-icons { display: grid; grid-template-columns: repeat(auto-fit, 96px); justify-content: center; gap: var(--cw-space-3); }
+    .cw-icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: var(--cw-space-1); }
     .cw-icons .tile { position: relative; }
-    .cw-icons .app { position: relative; display: grid; justify-items: center; gap: 6px; padding: var(--cw-space-3) 6px; border-radius: var(--cw-radius);
+    .cw-icons .app { position: relative; display: grid; justify-items: center; align-content: start; gap: 8px; padding: var(--cw-space-3) 4px 10px; border-radius: var(--cw-radius);
       text-decoration: none; color: inherit; text-align: center; }
     .cw-icons a.app:hover { background: var(--cw-hover); }
-    .cw-icons .icon { font-size: 40px; line-height: 1; }
-    .cw-icons .name { font-size: var(--cw-text-sm); }
-    .cw-icons .app .new { position: absolute; top: 2px; left: calc(50% + 10px); margin: 0; }
-    .cw-icons .cw-pin { position: absolute; top: 2px; right: 2px; }
+    .cw-icons .icon { font-size: 52px; line-height: 1; display: grid; }
+    .cw-icons .name { font-size: var(--cw-text-sm); font-weight: 500; line-height: 1.25; }
+    .cw-icons .app .new { position: absolute; top: 4px; left: calc(50% + 12px); margin: 0; box-shadow: 0 0 0 2px var(--cw-bg); }
+    .cw-icons .cw-pin { position: absolute; top: 4px; right: 4px; }
     .cw-icons .off .icon, .cw-icons .off .name { opacity: .45; }
     .cw-icons .off button { font: inherit; font-size: var(--cw-text-xs); border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-accent);
       border-radius: var(--cw-radius-pill); padding: 1px 8px; cursor: pointer; }
-    .cw-icons .empty { grid-column: 1 / -1; color: var(--cw-muted); font-size: var(--cw-text-sm); text-align: center; }
-    .cw-desk-h { margin: 1.2em 0 .5em; font-size: 1rem; color: var(--cw-muted); text-align: center; }
+    .cw-icons .empty { grid-column: 1 / -1; color: var(--cw-muted); font-size: var(--cw-text-sm); margin: var(--cw-space-3) 0; }
+    /* A category a row: its name in a column of its own, its apps beside it — every row's apps on the same grid. */
+    .cw-desk { max-width: 1040px; margin-inline: auto; padding: var(--cw-space-5) var(--cw-gutter); display: grid; gap: var(--cw-space-2); }
     .cw-drawer { display: grid; gap: var(--cw-space-2); }
-    .cw-drawer .how { justify-self: center; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-drawer h4 { margin: var(--cw-space-2) 0 0; text-align: center; font-size: var(--cw-text-sm); color: var(--cw-muted); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; }
+    .cw-drawer > section { margin: 0; display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); column-gap: var(--cw-space-4); padding-top: var(--cw-space-2); border-top: 1px solid var(--cw-line); }
+    .cw-drawer > section:first-child { border-top: 0; }
+    .cw-drawer h3 { margin: var(--cw-space-3) 0 0; font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); }
+    @media (max-width: 640px) {
+      .cw-desk { padding: var(--cw-space-3) var(--cw-space-3) var(--cw-space-5); }
+      .cw-drawer > section { grid-template-columns: minmax(0, 1fr); }
+      .cw-drawer h3 { margin: var(--cw-space-2) var(--cw-space-2) 0; }
+      .cw-icons { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
 }`;
   document.head.append(style);
-  const el = (tag, props = {}, ...kids) => {
-    const e = Object.assign(document.createElement(tag), props);
-    e.append(...kids.filter(k => k != null && k !== false));
-    return e;
-  };
+  const { h: el, appIcon, icon } = await ctx.require("theme");
   // A tile: the app's link (or, not used yet, the dimmed app and its Add) and, beside it — never inside: the loader
   // takes every click on a `#` link — its pin.
   function tile({ app, href, count = 0, pin = null, add = null, note = null }) {
-    const face = [el("span", { className: "icon", textContent: app.icon ?? "▫️" }), el("span", { className: "name", textContent: app.name })];
+    const face = [el("span", { className: "icon" }, appIcon(app)), el("span", { className: "name", textContent: app.name })];
     // No link (`note`: why — "members", from outside): the app shown, dimmed, not opened.
     const body = add
       ? el("div", { className: "app off" }, ...face, el("button", { type: "button", textContent: "+ Add", onclick: add }))
@@ -60,28 +64,34 @@ export async function start(ctx) {
     host.classList.add("cw-icons");
     host.replaceChildren(...(items.length ? items.map(tile) : empty ? [el("p", { className: "empty", textContent: empty })] : []));
   }
+  const row = (title, items) => {
+    const g = el("div", {});
+    grid(g, items);
+    return el("section", {}, el("h3", { textContent: title }), g);
+  };
   // THE DRAWER: the apps GROUPED BY CATEGORY, always (owner 10-21: "group app in home and app browser by default.
   // remove the option") — `byCategory`, the one grouping (the App Store's too).
   function drawer(host, items, { empty = null } = {}) {
     if (!items.length) return grid(host, [], empty);
-    host.replaceChildren(el("div", { className: "cw-drawer" }, ...byCategory(items, i => i.app).flatMap(([c, xs]) => {
-      const g = el("div", {});
-      grid(g, xs);
-      return [el("h4", { textContent: c }), g];
-    })));
+    host.replaceChildren(el("div", { className: "cw-drawer" }, ...byCategory(items, i => i.app).map(([c, xs]) => row(c, xs))));
   }
   // THE DESK: Pinned (this person's pins of these apps) and All apps — pins and their buttons once they are read.
   function desk(host, { items, pinKey, empty = null }) {
-    const pinned = el("div", {});
+    // (Nothing pinned: no empty place for it — one line under the apps saying how.)
+    const pinned = el("div", { className: "cw-drawer", hidden: true });
     const all = el("div", {});
-    host.replaceChildren(el("h3", { className: "cw-desk-h", textContent: "Pinned" }), pinned, el("h3", { className: "cw-desk-h", textContent: "All apps" }), all);
+    const how = el("p", { className: "cw-code", hidden: true }, "Press ", icon("pin"), " on an app to keep it at the top and in the dock.");
+    host.replaceChildren(el("div", { className: "cw-desk" }, pinned, all, how));
     let pins = null;
     let pinUI = null;
     const redraw = () => {
       if (!host.isConnected) return;
       const on = new Set(pins?.refs("app:") ?? []);
       const tiles = items().map(t => ({ ...t, pin: pins && pinUI && t.href ? pinUI.button(pinKey(t.app), { className: "small" }) : null }));
-      grid(pinned, tiles.filter(t => on.has(pinKey(t.app))), "Pin an app with 📌 to keep it here.");
+      const kept = tiles.filter(t => on.has(pinKey(t.app)));
+      pinned.hidden = !kept.length;
+      pinned.replaceChildren(...(kept.length ? [row("Pinned", kept)] : []));
+      how.hidden = !!kept.length || !pins || !tiles.length;
       drawer(all, tiles, { empty });
     };
     redraw();

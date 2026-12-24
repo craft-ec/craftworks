@@ -6,23 +6,27 @@ export async function mount(ctx, el) {
   const [drive, space, attachments, theme, kinds] = await Promise.all(["drive-store", "space", "attachments", "theme", "kinds"].map(n => ctx.require(n)));
   el.innerHTML = `
     <style>@layer apps {
-      .dv { display: grid; gap: var(--cw-space-3); }
-      .dv .top { display: flex; align-items: center; gap: var(--cw-space-2); flex-wrap: wrap; }
-      .dv .top h2 { margin: 0; flex: 1; min-width: 0; }
-      .dv .crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .dv .crumbs a { color: var(--cw-fg); text-decoration: none; }
-      .dv .crumbs a:hover { text-decoration: underline; }
+      .dv { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
+      .dv.over::after { content: "Drop to upload here"; position: absolute; inset: var(--cw-space-2); z-index: 8; display: grid; place-items: center; border: 2px dashed var(--cw-accent); border-radius: var(--cw-radius); background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 1.25rem; font-weight: 650; }
+      .dv { position: relative; min-height: 100%; box-sizing: border-box; align-content: start; }
+      .dv h1 a { color: inherit; text-decoration: none; }
+      .dv h1 a:not(:last-child) { color: var(--cw-muted); font-weight: 500; }
+      .dv h1 a:hover { text-decoration: underline; }
+      .dv h1 i { color: var(--cw-muted); font-style: normal; font-weight: 400; margin: 0 .35em; }
+      .dv .crumbs { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
       .dv-who { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-bg); color: var(--cw-fg); min-width: min(420px, 92vw); }
       .dv-who form { display: grid; gap: var(--cw-space-3); }
       .dv-who h3 { margin: 0; overflow-wrap: anywhere; }
       .dv-who .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; }
       .dv select { font: inherit; padding: 5px 8px; border-radius: var(--cw-radius-sm); max-width: 260px; }
-      .dv label.up { font: inherit; cursor: pointer; border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg);
-        border-radius: var(--cw-radius-sm); padding: 6px var(--cw-space-3); }
-      .dv label.up { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
-      .dv .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--cw-space-3); }
-      .dv .folder .pic { font-size: 2.8rem; }
-      .dv .folder { text-decoration: none; }
+      .dv h2 { font-size: var(--cw-text-sm); color: var(--cw-muted); margin: var(--cw-space-3) 0 var(--cw-space-2); }
+      .dv .folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--cw-space-2); }
+      .dv .folders a { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: var(--cw-radius); background: var(--cw-surface-2); color: inherit; text-decoration: none; font-weight: 550; min-width: 0; }
+      .dv .folders a:hover { background: var(--cw-accent-soft); }
+      .dv .folders .cw-i { color: var(--cw-accent); font-size: 1.15rem; }
+      .dv .folders span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .dv .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--cw-space-3); }
+      @media (max-width: 640px) { .dv .grid, .dv .folders { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cw-space-2); } }
       .dv .ups { display: grid; gap: 4px; font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .dv .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); }
       .dv .said { color: var(--cw-danger); font-size: var(--cw-text-sm); margin: 0; }
@@ -34,7 +38,7 @@ export async function mount(ctx, el) {
     }</style>
     <div class="dv"></div>`;
   const root = el.querySelector(".dv");
-  const h = (await ctx.require("theme")).h;
+  const { h, icon, head, row: line } = await ctx.require("theme");
   // Where Drive is: yours, or the space open; and the folder (`f/<path>`).
   // WHERE (`where`: yours, a space's, a person's, Discover — the last two read only).
   const where = await ctx.require("where");
@@ -114,60 +118,78 @@ export async function mount(ctx, el) {
             note,
           ]
         : [];
-      return root.replaceChildren(h("nav", { className: "crumbs" }, h("a", { href: base(), textContent: "← Drive" }), " ", ...tools.filter(Boolean)), page);
+      return root.replaceChildren(h("nav", { className: "crumbs" }, theme.back(row ? hrefOf(row.folder) : base(), row && row.folder !== "/" ? row.folder.split("/").pop() : "Drive"), ...tools.filter(Boolean)), page);
     }
     const at = folder();
     // SAVED: `where`'s (the files you saved, of anyone's) — one folder.
     const savedRows = () => place.read().then(list => list.filter(it => it.files?.[0]).map(it => ({ id: it.ref, ref: it.files[0], at: it.at, folder: "/", by: it.by, readOnly: true, others: true })));
     // The path, each step a link.
-    const crumbs = h("nav", { className: "crumbs", ariaLabel: "Folder" }, h("a", { href: hrefOf("/"), textContent: sp ? `${space.shown(sp)} Drive` : discover ? "Public files" : place.saved ? "Saved" : them ? `${directory.shown(them)}'s Drive` : "Your Drive" }));
+    const crumbs = h("h1", {}, h("a", { href: hrefOf("/"), textContent: sp ? `${space.shown(sp)} Drive` : discover ? "Public files" : place.saved ? "Saved" : them ? `${directory.shown(them)}'s Drive` : place.title }));
     at.split("/").filter(Boolean).reduce((path, part) => {
       const p = `${path}/${part}`;
-      crumbs.append(" / ", h("a", { href: hrefOf(p), textContent: part }));
+      crumbs.append(h("i", { textContent: "/" }), h("a", { href: hrefOf(p), textContent: part }));
       return p;
     }, "");
-    const top = h(
-      "div",
-      { className: "top" },
-      others ? null : h("button", {
-        type: "button",
-        textContent: "New folder",
-        onclick: async () => {
-          const name = await ask("New folder");
-          if (name) await drive.mkdir(sp, `${at === "/" ? "" : at}/${name}`).then(() => grid?.refresh(), fail);
-        },
-      }),
-    );
+    const view = h("button", { type: "button", className: "cw-btn", onclick: () => ((asList = !asList), viewLabel(), grid?.refresh()) });
+    const viewLabel = () => ((view.title = view.ariaLabel = asList ? "Show as a grid" : "Show as a list"), view.replaceChildren(icon(asList ? "grid" : "list")));
+    viewLabel();
+    const newFolder = others ? null : h("button", {
+      type: "button",
+      className: "cw-btn",
+      onclick: async () => {
+        const name = await ask("New folder");
+        if (name) await drive.mkdir(sp, `${at === "/" ? "" : at}/${name}`).then(() => grid?.refresh(), fail);
+      },
+    }, icon("folder"), " New folder");
+    const top = head("", { acts: [view, newFolder, others ? null : h("button", { type: "button", className: "cw-btn primary", onclick: () => input.click() }, icon("upload"), " Upload")].filter(Boolean) });
+    top.querySelector("h1").replaceWith(crumbs);
     // THE FOLDER: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes: an upload here or on another
     // device, a folder made); the path and the tools drawn once.
     const host = h("div");
-    root.replaceChildren(top, crumbs, ups, said, host);
+    root.replaceChildren(top, ups, said, host);
     grid?.stop();
     grid = ctx.view(host, {
       read: async () => {
         const [rows, folders] = place.saved ? [await savedRows(), ["/"]] : await Promise.all([drive.list(sp, opts), drive.folders(sp, opts)]);
-        return { here: rows.filter(r => r.folder === at), subs: folders.filter(f => f !== at && f.startsWith(at === "/" ? "/" : `${at}/`) && !f.slice(at === "/" ? 1 : at.length + 1).includes("/")) };
+        return { asList, here: rows.filter(r => r.folder === at), subs: folders.filter(f => f !== at && f.startsWith(at === "/" ? "/" : `${at}/`) && !f.slice(at === "/" ? 1 : at.length + 1).includes("/")) };
       },
       empty: d => !d.here.length && !d.subs.length,
       draw: ({ here, subs }) =>
         h(
           "div",
-          { className: "grid" },
-          ...subs.map(f => h("a", { className: "cw-card cw-file folder", href: hrefOf(f) }, h("div", { className: "pic", textContent: "📁" }), h("div", { className: "cap" }, h("span", { className: "n", textContent: f.slice(f.lastIndexOf("/") + 1) }), h("span", { className: "s", textContent: "Folder" })))),
-          ...here.map(tile),
+          {},
+          subs.length ? h("div", { className: "folders" }, ...subs.map(f => h("a", { href: hrefOf(f) }, icon("folder"), h("span", { textContent: f.slice(f.lastIndexOf("/") + 1) })))) : null,
+          here.length && subs.length ? h("h2", { textContent: "Files" }) : null,
+          here.length ? h("div", { className: asList ? "cw-rows" : "grid" }, ...here.map(asList ? listed : tile)) : null,
         ),
-      looks: { empty: at === "/" ? "No files yet" : "This folder is empty.", loading: () => theme.loading("Opening Drive…") },
+      looks: { empty: others ? "No files here yet." : at === "/" ? "No files yet. Upload one, or drop it anywhere on this page." : "This folder is empty. Drop files here to add them.", loading: () => theme.loading("Opening Drive…") },
     });
   }
   let grid = null;
+  let asList = false; // the same files as rows (name, size, when), for a long folder
+  // DROPPED on the page: uploaded into the folder open (where files may be added).
+  if (!others) {
+    const files = e => [...(e.dataTransfer?.types ?? [])].includes("Files");
+    el.addEventListener("dragover", e => files(e) && (e.preventDefault(), root.classList.add("over")));
+    el.addEventListener("dragleave", e => el.contains(e.relatedTarget) || root.classList.remove("over"));
+    el.addEventListener("drop", e => files(e) && (e.preventDefault(), root.classList.remove("over"), upload([...e.dataTransfer.files])));
+  }
 
   // A FILE's tile: the file look (`cards`: the same wherever a file shows), linked to its page — the action row and
   // Drive's Open and Move… are there, not on the tile (owner 10-06: feeds show items; their page acts on one). A file
   // of an item made in another app opens that item's page.
   const cards = await ctx.require("cards");
+  const pageOf = r => r.page ?? (String(r.id).includes("#") ? null : `${base()}/p/${encodeURIComponent(r.id)}`);
+  function listed(r) {
+    const note = h("span", {});
+    const d = kinds.mediaOf(r.ref)?.domain;
+    const x = line({ pic: r.ref.preview ? h("img", { src: r.ref.preview, alt: "" }) : icon(["video", "audio", "image", "book"].includes(d) ? d : "file"), name: r.ref.name, sub: [theme.size(r.ref.size ?? 0), r.others ? " · " : null, r.others ? directory.nameEl(r.by) : null, note].filter(Boolean), end: [h("span", { textContent: r.at ? theme.when(r.at) : "" })], href: pageOf(r) });
+    if (!x.href) x.classList.add("go"), (x.onclick = () => attachments.open(r.ref, note));
+    return x;
+  }
   function tile(r) {
     const note = h("span", { className: "s" });
-    const href = r.page ?? (String(r.id).includes("#") ? null : `${base()}/p/${encodeURIComponent(r.id)}`);
+    const href = pageOf(r);
     return cards.card({ kind: "file", files: [r.ref], title: r.ref.name, at: r.at, by: r.by }, { href, actions: [], by: !!r.others, open: href ? () => (location.hash = href) : () => attachments.open(r.ref, note), below: note });
   }
 

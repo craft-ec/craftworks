@@ -3,7 +3,7 @@
 // menu: message, friend, follow, hide, block); and "Show me in Discover". In DISCOVER (`#/discover/contacts`, its
 // public view): the people who chose to be shown, each opening the same menu. UI only: people are `directory`'s.
 export async function mount(ctx, el) {
-  const [conversation, person, list, directory] = await Promise.all(["conversation", "person", "people-list", "directory"].map(n => ctx.require(n)));
+  const [conversation, person, list, directory, theme] = await Promise.all(["conversation", "person", "people-list", "directory", "theme"].map(n => ctx.require(n)));
   // WHERE (`where`): your people, or DISCOVER (anyone listed) — the tabs every app has.
   const at = await (await ctx.require("where")).of({ kind: "contact", app: "contact", saves: false });
   at.tabs([], { groups: false });
@@ -11,19 +11,30 @@ export async function mount(ctx, el) {
   if (at.space) return spacePeople(ctx, el, at.space);
   el.innerHTML = `
     <style>@layer apps {
-      .ct { display: grid; gap: var(--cw-space-3); }
-      .ct form { display: flex; gap: var(--cw-space-2); padding: 0 var(--cw-space-3); }
-      .ct form input { flex: 1; min-width: 0; padding: 8px var(--cw-space-3); border-radius: var(--cw-radius); }
-      .ct form button { font: inherit; border: 0; border-radius: var(--cw-radius); padding: 0 var(--cw-space-4); background: var(--cw-accent); color: var(--cw-accent-fg); cursor: pointer; }
-      .ct .said { color: var(--cw-danger); font-size: var(--cw-text-sm); margin: 0; padding: 0 var(--cw-space-3); }
-      .ct .listed { display: flex; gap: var(--cw-space-2); align-items: center; padding: 0 var(--cw-space-3); font-size: var(--cw-text-sm); color: var(--cw-muted); }
+      .ct { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-5); max-width: 860px; }
+      .ct form { display: flex; gap: var(--cw-space-2); }
+      .ct form input { flex: 1; min-width: 0; padding: 10px var(--cw-space-3); border-radius: var(--cw-radius-sm); }
+      .ct .said { color: var(--cw-danger); font-size: var(--cw-text-sm); margin: 0; }
+      .ct .listed { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--cw-space-3); align-items: center; cursor: pointer; border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); }
+      .ct .listed input { width: 18px; height: 18px; margin: 0; accent-color: var(--cw-accent); }
+      .ct .listed span { grid-column: 2; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+      .ct .spaces h2 { margin: 0 0 var(--cw-space-1); font-size: 1.05rem; }
+      .ct details { border-bottom: 1px solid var(--cw-line); }
+      .ct summary { display: flex; align-items: center; gap: var(--cw-space-3); padding: 10px var(--cw-space-2); cursor: pointer; font-weight: 600; list-style: none; border-radius: var(--cw-radius-sm); }
+      .ct summary:hover { background: var(--cw-hover); }
+      .ct summary::-webkit-details-marker { display: none; }
+      .ct summary::after { content: ""; margin-left: auto; width: 7px; height: 7px; border: solid var(--cw-muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+      .ct details[open] summary::after { transform: rotate(225deg); }
+      .ct details .inside { padding: 0 0 var(--cw-space-3) var(--cw-space-4); }
     }</style>
     <div class="ct">
-      <form><input name="who" autocomplete="off" placeholder="Find someone: name#abc123 or did:craftec:…" aria-label="Find someone"><button>Find</button></form>
+      <form><input name="who" autocomplete="off" placeholder="Find someone: name#abc123 or their id" aria-label="Find someone"><button class="cw-btn primary">Find</button></form>
       <p class="said" hidden></p>
-      <label class="listed"><input type="checkbox"> Show me in Discover (anyone can find your name, id and public posts)</label>
       <div class="list"></div>
+      <div class="spaces"></div>
+      <label class="listed"><input type="checkbox"><b>Show me in Discover</b><span>Anyone can find your name, your id and your public posts.</span></label>
     </div>`;
+  el.querySelector(".ct").prepend(theme.head("Your people"));
   const said = el.querySelector(".said");
   const form = el.querySelector("form");
   form.onsubmit = async e => {
@@ -51,22 +62,20 @@ export async function mount(ctx, el) {
   // as it chooses: each space its own section, opened when wanted; no switching between spaces).
   const [ml, space] = await Promise.all([ctx.require("members-list"), ctx.require("space")]);
   // (A VIEW: a space joined on another device gets its section here with no page change.)
-  const sections = document.createElement("div");
-  el.querySelector(".ct").append(sections);
+  const sections = el.querySelector(".spaces");
   ctx.view(sections, {
     read: async () => (await space.mine()).filter(s => s.kind === "server").map(s => ({ id: s.id, name: space.shown(s) })),
     draw: list => {
-      const all = document.createElement("div");
+      const all = theme.h("div", {}, theme.h("h2", { textContent: "In your spaces" }));
       for (const { id, name } of list) {
         const d = Object.assign(document.createElement("details"), { className: "space-people" });
-        d.style.cssText = "padding:0 var(--cw-space-3)";
-        d.append(Object.assign(document.createElement("summary"), { textContent: `${name} · people` }));
+        d.append(theme.h("summary", {}, theme.face(name, id, { size: 38, square: true }), name));
         let shown = false;
         d.ontoggle = async () => {
           if (!d.open || shown) return;
           shown = true;
           const sp = (await space.mine()).find(x => x.id === id);
-          d.append(sp ? await ml.show(sp, { manage: false }).catch(e => Object.assign(document.createElement("p"), { textContent: ctx.say(e) })) : Object.assign(document.createElement("p"), { textContent: "Not one of your spaces now." }));
+          d.append(theme.h("div", { className: "inside" }, sp ? await ml.show(sp, { manage: false }).catch(e => Object.assign(document.createElement("p"), { textContent: ctx.say(e) })) : Object.assign(document.createElement("p"), { textContent: "Not one of your spaces now." })));
         };
         all.append(d);
       }
@@ -79,24 +88,19 @@ export async function mount(ctx, el) {
 // A SPACE's Contact: its people and their roles — the one list (`members-list`), with its tools for who may — and,
 // for who may invite, Invite.
 async function spacePeople(ctx, el, sp) {
-  const [ml, roles, space] = await Promise.all(["members-list", "roles", "space"].map(n => ctx.require(n)));
+  const [ml, roles, space, theme] = await Promise.all(["members-list", "roles", "space", "theme"].map(n => ctx.require(n)));
   const [r, me] = await Promise.all([roles.of(sp), space.account()]);
   el.innerHTML = `
     <style>@layer apps {
-      .ct { display: grid; gap: var(--cw-space-3); }
-      .ct .top { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
-      .ct .top h2 { margin: 0; font-size: 1.3rem; }
-      .ct .top button { font: inherit; border: 0; border-radius: var(--cw-radius); padding: 6px var(--cw-space-4); background: var(--cw-accent); color: var(--cw-accent-fg); cursor: pointer; }
-      .ct .s { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+      .ct { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-4); max-width: 860px; }
     }</style>
-    <div class="ct"><div class="top"><h2></h2><span class="s"></span></div></div>`;
+    <div class="ct"></div>`;
   const root = el.querySelector(".ct");
-  root.querySelector("h2").textContent = `${space.shown(sp)} · people`;
-  const count = () => (root.querySelector(".top .s").textContent = `${r.membersText()} · you: ${r.role(me.id) ?? "member"}`);
+  const head = theme.head(space.shown(sp), { sub: " ", acts: r.can(me.id, "invite") ? [theme.h("a", { className: "cw-btn primary", href: `#/s/${sp.id}/settings/invites` }, theme.icon("plus"), "Invite")] : [] });
+  root.append(head);
+  const count = () => (head.querySelector("p").textContent = `${r.membersText()} · you: ${r.role(me.id) ?? "member"}`);
   count();
   r.onChange(() => root.isConnected && count());
-  if (r.can(me.id, "invite"))
-    root.querySelector(".top").append(Object.assign(document.createElement("button"), { type: "button", textContent: "Invite", onclick: () => (location.hash = `#/s/${sp.id}/settings/invites`) }));
   root.append(await ml.show(sp, { manage: true }));
 }
 
@@ -105,16 +109,16 @@ async function people(ctx, el, { directory, person }) {
   const [moderation, posts, theme] = await Promise.all(["moderation", "items", "theme"].map(n => ctx.require(n)));
   el.innerHTML = `
     <style>@layer apps {
-      .ppl { display: grid; gap: var(--cw-space-3); }
-      .ppl h2 { margin: 0; font-size: 1.4rem; }
+      .ppl { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-3); }
       .ppl .note { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .ppl .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--cw-space-3); }
-      .ppl .card { display: grid; gap: 4px; padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); cursor: pointer; }
-      .ppl .card:hover { border-color: var(--cw-muted); }
+      .ppl .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--cw-space-3); }
+      .ppl .card { display: grid; justify-items: center; text-align: center; gap: 6px; padding: var(--cw-space-5) var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); cursor: pointer; }
+      .ppl .card:hover { background: var(--cw-hover); }
       .ppl .card b { overflow-wrap: anywhere; }
-      .ppl .card span { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+      .ppl .card .s { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     }</style>
-    <div class="ppl"><h2>👤 People</h2><p class="note">People who chose to be shown in Discover. Show yourself from your Contacts.</p><div class="grid"></div></div>`;
+    <div class="ppl"><div class="grid"></div></div>`;
+  el.querySelector(".ppl").prepend(theme.head("People", { sub: "People who chose to be shown here. Show yourself from your own people page." }));
   const grid = el.querySelector(".grid");
   const h = (await ctx.require("theme")).h;
   // A VIEW: who chose to be shown, drawn again when that changes.
@@ -129,9 +133,9 @@ async function people(ctx, el, { directory, person }) {
         { style: "display:contents" },
         ...dids.map(d => {
           const name = directory.nameEl(d, "b");
-          const about = h("span", { textContent: "public profile" });
+          const about = h("span", { className: "s", textContent: "public profile" });
           ctx.background("contact: posts.list", posts.list({ by: d }).then(ps => (about.textContent = `${ps.length} public post${ps.length === 1 ? "" : "s"}`)));
-          return h("div", { className: "card", onclick: e => person.open(e.currentTarget, d) }, name, about);
+          return h("div", { className: "card", onclick: e => person.open(e.currentTarget, d) }, directory.faceEl(d, 64), name, about);
         }),
       ),
     looks: { empty: () => h("p", { className: "note", textContent: "Nobody listed" }), loading: () => theme.loading("Finding people…") },

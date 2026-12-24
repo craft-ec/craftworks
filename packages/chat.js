@@ -13,61 +13,57 @@ export async function mount(ctx, el) {
   el.classList.add("cw-fill");
   el.innerHTML = `
     <style>@layer apps {
-      .dc { display: grid; grid-template-columns: 240px 1fr 220px; min-height: 420px;
-        overflow: hidden; background: var(--cw-surface); }
+      .dc { display: grid; grid-template-columns: minmax(0, 1fr) 240px; min-height: 420px; position: relative;
+        overflow: hidden; }
       .dc button { font: inherit; cursor: pointer; }
-      .dc .side, .dc .people { background: var(--cw-bg); display: flex; flex-direction: column; min-width: 0; }
-      .dc .side { border-right: 1px solid var(--cw-line); }
-      .dc .people { border-left: 1px solid var(--cw-line); padding: var(--cw-space-3); overflow-y: auto; }
-      .dc .side h2 { margin: 0; font-size: 1rem; padding: 12px var(--cw-space-4); border-bottom: 1px solid var(--cw-line);
+      .dc .side, .dc .people { display: flex; flex-direction: column; min-width: 0; }
+      .dc .people { background: var(--cw-bg); border-left: 1px solid var(--cw-line); padding: var(--cw-space-3) var(--cw-space-2); overflow-y: auto; }
+      .dc .side h2 { margin: 0; font-size: 1.0625rem; line-height: 24px; padding: 13px var(--cw-space-3) 9px;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dc .chans { flex: 1; overflow-y: auto; padding: var(--cw-space-2); display: grid; align-content: start; gap: 2px; }
-      .dc .chans button { text-align: left; border: 0; background: none; color: var(--cw-muted); padding: 6px var(--cw-space-2);
+      .dc .chans button { text-align: left; border: 0; background: none; color: var(--cw-muted); padding: 7px var(--cw-space-2); display: flex; align-items: center; gap: 9px;
         border-radius: var(--cw-radius-sm); }
       .dc .chans button:hover { background: var(--cw-hover); color: var(--cw-fg); }
-      .dc .chans button[aria-current="true"] { background: var(--cw-pressed); color: var(--cw-fg); }
-      .dc .chans .new { color: var(--cw-accent); }
-      .dc .room { min-width: 0; min-height: 0; }
-      .dc .people h3 { font-size: var(--cw-text-xs); letter-spacing: .08em; color: var(--cw-muted); margin: 0 0 var(--cw-space-2); }
+      .dc .chans button[aria-current="true"] { background: color-mix(in srgb, var(--cw-accent) 14%, transparent); color: var(--cw-accent); font-weight: 600; }
+      .dc .chans button.unread { color: var(--cw-fg); font-weight: 600; }
+      .dc .chans button .cw-badge { margin-left: auto; }
+      .dc .room { min-width: 0; min-height: 0; margin: 0; background: var(--cw-bg); overflow: hidden; }
+      .dc .people h3 { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); margin: 2px var(--cw-space-2) var(--cw-space-2); }
       .dc .people ul { margin: 0; padding: 0; }
-      .dc .people li { list-style: none; padding: var(--cw-space-1) 0; display: flex; align-items: center; gap: var(--cw-space-1); }
+      .dc .people li { list-style: none; padding: 5px var(--cw-space-2); display: flex; align-items: center; gap: var(--cw-space-2); }
       .dc .people li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dc .people li .r { color: var(--cw-muted); font-size: var(--cw-text-xs); }
-      .dc .people li.who { cursor: pointer; border-radius: var(--cw-radius-sm); padding-left: var(--cw-space-1); }
+      .dc .people li.who { cursor: pointer; border-radius: var(--cw-radius-sm); }
       .dc .people li.who:hover { background: var(--cw-hover); }
       .dc .chans .ch { display: flex; align-items: center; }
       .dc .chans .ch > button:first-child { flex: 1; min-width: 0; }
-      .dc .empty { color: var(--cw-muted); text-align: center; margin: auto; padding: var(--cw-space-5); }
+      .dc .empty { color: var(--cw-muted); text-align: center; margin: 0; padding: var(--cw-space-5); }
+      .dc .room > .empty { box-sizing: border-box; height: 100%; display: grid; place-content: center; }
       .dc .said { color: var(--cw-danger); font-size: var(--cw-text-sm); padding: var(--cw-space-2) var(--cw-space-4); margin: 0; }
       .dc dialog.ask, .dc dialog.start { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(360px, calc(100vw - 32px));
         box-shadow: var(--cw-shadow-lg); }
       .dc dialog.ask form, .dc dialog.start form { display: grid; gap: var(--cw-space-3); }
       .dc dialog.ask .row, .dc dialog.start .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; }
-      @media (max-width: 800px) { .dc { grid-template-columns: 180px 1fr; } .dc .people { display: none; } }
-      /* A PHONE: one pane — the list, or what is open (with a way back). */
-      .dc .back { display: none; justify-self: start; margin: var(--cw-space-1) var(--cw-space-2) 0; }
-      @media (max-width: 640px) {
-        .dc { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+      @media (max-width: 940px) { .dc { grid-template-columns: minmax(0, 1fr); } .dc .people { display: none; } }
+      /* THE LIST is the side panel's; on a phone it is also the first pane — then what is open (with a way back). */
+      .dc .back, .dc .side { display: none; }
+      @media (max-width: 760px) {
+        .dc .side { display: flex; }
+        .dc .chans button { min-height: 48px; font-size: 1rem; }
         .dc.open .side { display: none; }
         .dc:not(.open) .room { display: none; }
-        .dc.open .back { display: block; }
       }
     }</style>
-    <div class="dcw" style="display:flex;min-height:420px"><nav class="rail" aria-label="Spaces"></nav>
-    <div class="dc" style="flex:1">
+    <div class="dc">
       <aside class="side"><h2>—</h2><div class="chans"></div><p class="said" hidden></p></aside>
-      <button type="button" class="back cw-flat">‹ Back</button>
       <section class="room"></section>
-      <aside class="people"><h3>MEMBERS</h3><ul></ul></aside>
+      <aside class="people"><h3>Members</h3><ul></ul></aside>
       <dialog class="start"><form method="dialog"><label>Who? One person, or several separated by commas for a group — name#abc123 or did:craftec:… <input name="who" autocomplete="off" required></label>
         <label>Group name (for several) <input name="group" autocomplete="off"></label>
         <div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok">Start</button></div></form></dialog>
       <dialog class="ask"><form method="dialog"><label><span></span><input name="answer" autocomplete="off" required></label>
         <div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok">Create</button></div></form></dialog>
-    </div></div>`;
-  // CHAT's PLACES, as Discord shows them: a RAIL of spaces beside it — You (your conversations), each space with chat
-  // on, Discover (`places`: the one list; how it is drawn is Chat's).
-  ctx.background("chat: ctx.require", ctx.require("places").then(p => p.rail(el.querySelector(".rail"))));
+    </div>`;
   const $ = s => el.querySelector(s);
   // A click outside a question (on its backdrop) cancels it, as Esc does.
   $(".ask").addEventListener("click", e => e.target === e.currentTarget && e.currentTarget.close("cancel"));
@@ -75,7 +71,7 @@ export async function mount(ctx, el) {
   // (A phone shows one pane: what is open, or the list — `open` on the layout.)
   const dc = $(".dc");
   const showOpen = on => dc.classList.toggle("open", !!on);
-  $(".back").onclick = () => (ctx.space ? showOpen(false) : (location.hash = "#/chat"));
+  const back = () => (ctx.space ? showOpen(false) : (location.hash = "#/chat"));
   const say = m => ((said.textContent = m), (said.hidden = !m));
   // One question, in the page's own dialog: the answer, or null.
   const ask = (question, button = "Create") =>
@@ -89,6 +85,25 @@ export async function mount(ctx, el) {
       d.showModal();
       field.focus();
     });
+
+  // THE SIDE PANEL's lines (`where.menu`): Home, Discover (the open spaces), YOU — your conversations, wherever you are —, and beneath
+  // the open space its channels.
+  const where = await ctx.require("where");
+  let talks = [];
+  const menu = () =>
+    where.menu([
+      { label: "Home", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
+      { label: "Discover", href: "#/discover/chat", role: "discover" },
+      ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
+      { label: "New conversation", run: start, role: "add" },
+      ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
+      ...(server && ctx.space && may("channels") ? [{ label: "Add a channel", run: addChannel, role: "here", icon: "plus" }] : []),
+    ], "/chat");
+  const readTalks = async () => {
+    talks = (await conversation.list()).map(sp => ({ id: sp.id, kind: sp.kind, name: sp.name, with: sp.with ?? null, unread: activity.unread(sp.id) }));
+    menu();
+    return talks;
+  };
 
   let server = null, chs = null, channel = null, shown = null, rs = null, mod = null;
   const may = what => !!rs?.can(account.id, what);
@@ -169,7 +184,7 @@ export async function mount(ctx, el) {
       if (first) openChannel(first);
       else roomEl.replaceChildren();
     } catch (e) {
-      say(`Could not open the server: ${ctx.say(e)}`);
+      say(`Could not open the space: ${ctx.say(e)}`);
     }
   }
 
@@ -184,20 +199,22 @@ export async function mount(ctx, el) {
 
   function drawChannels() {
     if (!chs) return;
+    menu();
     // A server's channels come from its members' feeds: none yet is not "none" until every one has been tried.
     if (!list().length && !chs.done) return chans.replaceChildren(theme.loading("Loading channels…"));
     chans.replaceChildren(
       ...list().map(c => {
         const row = Object.assign(document.createElement("div"), { className: "ch" });
-        const b = Object.assign(document.createElement("button"), { type: "button", textContent: `${c.item?.meta?.group ? "🔒" : "#"} ${c.name}` });
+        const b = Object.assign(document.createElement("button"), { type: "button" });
+        b.append(theme.icon(c.item?.meta?.group ? "lock" : "hash"), c.name);
         b.setAttribute("aria-current", String(channel?.id === c.id));
         b.onclick = () => openChannel(c);
         const n = activity.unread(c.id);
-        if (n) b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(n) }));
+        if (n) b.classList.add("unread"), b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(n) }));
         row.append(b);
         return row;
       }),
-      ...(may("channels") ? [Object.assign(document.createElement("button"), { type: "button", className: "new", textContent: "+ Add a channel", onclick: addChannel })] : []),
+      ...(may("channels") ? [theme.h("button", { type: "button", className: "new", onclick: addChannel }, theme.icon("plus"), "Add a channel")] : []),
     );
   }
 
@@ -227,7 +244,8 @@ export async function mount(ctx, el) {
           const li = Object.assign(document.createElement("li"), { title: d, className: "who", onclick: e => person.open(e.currentTarget, d, { space: s }) });
           const role = rs?.role(d) ?? "member";
           li.append(
-            Object.assign(document.createElement("span"), { className: "n", textContent: `${directory.shown(d, names[i])}${d === account.id ? " (you)" : ""}` }),
+            theme.face(directory.shown(d, names[i]), d, { size: 28 }),
+            theme.h("span", { className: "n" }, ...theme.named(directory.shown(d, names[i])), d === account.id ? " (you)" : ""),
             Object.assign(document.createElement("span"), { className: "r", textContent: role === "member" ? "" : role }),
           );
           return li;
@@ -255,9 +273,9 @@ export async function mount(ctx, el) {
       shown?.close();
       if (!gsp) {
         shown = null;
-        return roomEl.replaceChildren(Object.assign(document.createElement("p"), { className: "empty", textContent: `🔒 #${c.name} is read by ${whoName(c.item.meta.read)} only.` }));
+        return roomEl.replaceChildren(Object.assign(document.createElement("p"), { className: "empty", textContent: `#${c.name} is read by ${whoName(c.item.meta.read)} only.` }));
       }
-      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `🔒 #${c.name}`);
+      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `#${c.name}`, { back });
       return;
     }
     // The address follows the channel open (a reload, a link: the same channel).
@@ -265,13 +283,14 @@ export async function mount(ctx, el) {
     if (location.hash !== to) history.replaceState(null, "", to), dispatchEvent(new CustomEvent("craftworks:address"));
     drawChannels();
     shown?.close();
-    shown = await roomUI.show(roomEl, c, `#${c.name}`);
+    shown = await roomUI.show(roomEl, c, `#${c.name}`, { back });
   }
 
   // Spaces this person was told of, entered, are `upkeep`'s (every page, every 30 s): asked once now.
   ctx.background("chat: ctx.require", ctx.require("upkeep").then(u => u.tick()));
   // New since read: the channel list says so.
-  activity.onChange(() => el.isConnected && (!ctx.space && personalDraw ? personalDraw() : drawChannels()));
+  activity.onChange(() => el.isConnected && (!ctx.space && personalDraw ? personalDraw() : (drawChannels(), ctx.background("chat: conversations", readTalks()))));
+  if (ctx.space) ctx.background("chat: conversations", readTalks());
   // YOUR CHAT (your personal space): your CONVERSATIONS — direct and group, each its own sealed space with its own
   // members — as the channels of your space; one opened in the same room as any channel (`#/chat/<conversation>`).
   // Conversations begun with you while you were away: joined when it opens.
@@ -288,26 +307,26 @@ export async function mount(ctx, el) {
     personalView?.stop();
     personalView = ctx.view(chans, {
       read: async () => ({
-        list: (await conversation.list()).map(sp => ({ id: sp.id, kind: sp.kind, name: sp.name, with: sp.with ?? null, unread: activity.unread(sp.id) })),
+        list: await readTalks(),
         open: shownConv?.id ?? null,
         inboxRead,
       }),
       empty: () => false,
       draw: ({ list: l, open, inboxRead: read }) => {
-        const name = sp => (sp.kind === "group" ? `👥 ${sp.name}` : sp.with ? directory.nameEl(sp.with) : sp.name);
+        const name = sp => (sp.with && sp.kind !== "group" ? [directory.faceEl(sp.with, 28), directory.nameEl(sp.with)] : [theme.face(sp.name, sp.id, { size: 28, square: true }), sp.name]);
         const box = document.createElement("div");
         box.style.display = "contents";
         box.append(
           ...l.map(sp => {
             const b = Object.assign(document.createElement("button"), { type: "button", title: sp.with ?? "" });
-            b.append(name(sp));
-            if (sp.unread) b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(sp.unread) }));
+            b.append(...name(sp));
+            if (sp.unread) b.classList.add("unread"), b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(sp.unread) }));
             b.setAttribute("aria-current", String(open === sp.id));
             b.onclick = () => (location.hash = `#/chat/${sp.id}`);
             return b;
           }),
           ...(read ? [] : [theme.loading("Checking your inbox…", 1)]),
-          Object.assign(document.createElement("button"), { type: "button", className: "new", textContent: "+ New conversation", onclick: start }),
+          theme.h("button", { type: "button", className: "new", onclick: start }, theme.icon("plus"), "New conversation"),
         );
         return box;
       },
@@ -326,8 +345,8 @@ export async function mount(ctx, el) {
       drawMembers(sp);
       shown?.close();
       const title = sp.kind === "group" ? sp.name : document.createElement("span");
-      if (typeof title !== "string") title.append("@", directory.nameEl(sp.with));
-      shown = await roomUI.show(roomEl, sp, title);
+      if (typeof title !== "string") title.append(directory.nameEl(sp.with));
+      shown = await roomUI.show(roomEl, sp, title, { back });
     };
     personalDraw = draw;
     await openAt();
@@ -366,22 +385,12 @@ export async function mount(ctx, el) {
     const s = f?.kind === "server" ? f : null;
     if (!s) return;
     const cid = ctx.sub || null;
-    // CHAT's OWN SETTINGS (its channels, who posts and reads each — `app-settings`), drawn in its room.
-    if (cid === "settings") {
-      if (server?.id !== s.id) await openServer(s, null);
-      if (!rs?.can?.(account?.id, "apps")) return void roomEl.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Its owner and admins keep Chat's settings." }));
-      const page = await (await ctx.require("app-settings")).appPage(s, "chat").catch(e => Object.assign(document.createElement("p"), { textContent: ctx.say(e) }));
-      return void roomEl.replaceChildren(page);
-    }
+    // CHAT's OWN SETTINGS (its channels, who posts and reads each — `app-settings`): the space's settings page has them.
+    if (cid === "settings") return void location.replace((await ctx.require("app-settings")).href(s, "chat"));
     if (server?.id !== s.id) return openServer(s, cid);
     const c = cid && list().find(x => x.id.endsWith(`/${cid}`));
     if (c && channel?.id !== c.id) openChannel(c);
   };
-  const menu = () => {
-    // ITS SETTINGS (its channels — the app's own): a link in its menu, for who may manage the space's apps.
-    ctx.background("chat: menu", ctx.require("where").then(w => w.menu(server && rs?.can?.(account?.id, "apps") ? [{ label: "Settings", href: `#/s/${server.id}/chat/settings`, on: ctx.sub === "settings" }] : [], "/chat")));
-  };
-  menu();
   addEventListener("craftworks:route", () => el.isConnected && ctx.route === "/chat" && at());
   await at();
 }
@@ -394,7 +403,6 @@ async function openSpaces(ctx, el, { space, roles, conversation, theme }) {
     <style>@layer apps {
       .dir { display: grid; gap: var(--cw-space-3); }
       .dir h2 { margin: 0; font-size: 1.4rem; }
-      .dir .back { justify-self: start; }
       .dir .note { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
       .dir .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--cw-space-3); }
       .dir .card { display: grid; gap: var(--cw-space-2); padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
@@ -404,10 +412,10 @@ async function openSpaces(ctx, el, { space, roles, conversation, theme }) {
         background: var(--cw-accent); color: var(--cw-accent-fg); cursor: pointer; text-decoration: none; font-weight: 600; }
       .dir .card .said { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
     }</style>
-    <div class="dir"><a class="back" href="#/chat">← Your messages</a><h2>Open spaces</h2><p class="note">Spaces anyone may join. What is said in them is for their members.</p><div class="grid"></div></div>`;
+    <div class="dir"><h2>Open spaces</h2><p class="note">Spaces anyone may join. What is said in them is for their members.</p><div class="grid"></div></div>`;
   const grid = el.querySelector(".grid");
   const h = (await ctx.require("theme")).h;
-  (await ctx.require("where")).menu([], "/chat");
+  (await ctx.require("where")).menu([{ label: "Home", href: "#/chat", role: "home" }, { label: "Discover", href: "#/discover/chat", role: "discover", on: true }, ...(await conversation.list()).map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` }))], "/chat");
   grid.replaceChildren(theme.loading("Finding open spaces…"));
   const joins = await ctx.require("join-button");
   const cards = [];

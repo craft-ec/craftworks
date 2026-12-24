@@ -19,18 +19,30 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-mde { display: grid; gap: 4px; position: relative; }
-    .cw-mde .bar { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+    .cw-mde:not(.compact) { gap: 0; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
+    /* BARE: in a box of its host's own (a note, a page being written): no box, no least height. */
+    div.cw-mde.bare, div.cw-mde.bare:focus-within { border-color: transparent; background: none; }
+    div.cw-mde.bare textarea, div.cw-mde.bare div.rich { min-height: 1.5em; padding: 6px 2px; }
+    .cw-mde.bare .bar { padding: 2px 0; }
+    .cw-mde:not(.compact, .bare):focus-within { border-color: var(--cw-accent); }
+    .cw-mde .bar { display: flex; flex-wrap: wrap; height: auto; background: none; gap: 1px; align-items: center; }
+    .cw-mde:not(.compact) .bar { padding: 4px 6px; border-bottom: 1px solid var(--cw-line); }
     .cw-mde .bar[hidden] { display: none; }
-    .cw-mde .bar button:not(.cw-att-menu *), .cw-mde .aa { font: inherit; font-size: 13px; font-weight: 700; min-width: 28px; line-height: 1.4; padding: 2px 7px; cursor: pointer;
-      border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); }
-    .cw-mde .bar button:not(.cw-att-menu *):hover, .cw-mde .bar button.on:not(.cw-att-menu *), .cw-mde .aa.on { border-color: var(--cw-accent); color: var(--cw-accent); }
+    .cw-mde .bar button:not(.cw-att-menu *), .cw-mde .aa { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: 14px; font-weight: 700; min-width: 32px; height: 32px; line-height: 1; padding: 0 7px; cursor: pointer;
+      border: 0; border-radius: var(--cw-radius-sm); background: none; color: var(--cw-muted); }
+    .cw-mde .bar button:not(.cw-att-menu *):hover, .cw-mde .bar button.on:not(.cw-att-menu *), .cw-mde .aa.on { background: var(--cw-hover); color: var(--cw-fg); }
+    .cw-mde .bar button .cw-i { width: 18px; height: 18px; }
+    .cw-mde .bar .insert { gap: 4px; }
     .cw-mde .bar .sp { flex: 1; }
-    .cw-mde .bar .mode { font-weight: 400; }
-    div.cw-mde textarea, div.cw-mde div.rich { font: inherit; width: 100%; box-sizing: border-box; min-height: 110px; resize: none; overflow-y: hidden; padding: var(--cw-space-2);
-      border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); outline: none; }
-    div.cw-mde div.rich:focus, div.cw-mde textarea:focus { border-color: var(--cw-accent); }
+    .cw-mde .bar button.mode:not(.cw-att-menu *) { font-weight: 500; font-size: var(--cw-text-xs); }
+    div.cw-mde textarea, div.cw-mde div.rich { font: inherit; width: 100%; box-sizing: border-box; min-height: 110px; resize: none; overflow-y: hidden; padding: 10px 12px;
+      border: 0; border-radius: var(--cw-radius); background: none; color: var(--cw-fg); outline: none; }
     div.cw-mde div.rich:empty::before { content: attr(data-placeholder); color: var(--cw-muted); }
-    div.cw-mde.compact textarea, div.cw-mde.compact div.rich { min-height: 38px; }
+    div.cw-mde.compact textarea, div.cw-mde.compact div.rich { min-height: 40px; padding: 9px var(--cw-space-2); border: 0; background: none; }
+    /* COMPACT (a chat line, a comment): one box — its tools and its text in it. */
+    .cw-mde.compact .line-in { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); padding: 2px 4px; }
+    .cw-mde.compact .line-in:focus-within { border-color: var(--cw-accent); }
+    div.cw-mde.compact .rich p { margin: 0; }
     .cw-mde .rich .media { display: inline-block; vertical-align: middle; margin: 4px 0; user-select: none; }
     .cw-mde .rich .media img { max-width: min(320px, 100%); max-height: 200px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); display: block; }
     .cw-mde .rich .media .tag { display: inline-block; padding: 6px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
@@ -40,6 +52,10 @@ export async function start(ctx) {
     .cw-mde .tools-in { display: flex; gap: 3px; align-items: center; padding-top: 5px; }
     .cw-mde .tools-in button:not(.cw-att-menu *) { font: inherit; font-size: 13px; min-width: 28px; line-height: 1.4; padding: 2px 6px; cursor: pointer; border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); }
+    .cw-mde.compact .tools-in { padding-top: 4px; gap: 0; }
+    .cw-mde.compact .tools-in button:not(.cw-att-menu *) { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; background: none; color: var(--cw-muted); font-weight: 600; }
+    .cw-mde.compact .tools-in button:not(.cw-att-menu *):hover, .cw-mde.compact .tools-in .aa.on { background: var(--cw-hover); color: var(--cw-fg); }
+    @media (max-width: 640px) { .cw-mde.compact .line-in { grid-template-columns: minmax(0, 1fr); } .cw-mde.compact .tools-in { order: 2; } .cw-mde.compact .tools-in button:not(.cw-att-menu *) { width: 40px; height: 36px; } }
     .cw-mde .tools-in .cw-att-menu { bottom: 100%; top: auto; }
     .cw-mde .suggest { position: absolute; bottom: 100%; left: 0; z-index: 6; list-style: none; margin: 0; padding: 4px; min-width: 180px;
       background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); box-shadow: var(--cw-shadow-lg); }
@@ -48,7 +64,7 @@ export async function start(ctx) {
     .cw-mde .suggest li:hover { background: var(--cw-hover); }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const { h, icon } = await ctx.require("theme");
   // What is MEDIA (shown inline): what `kinds` declares a media domain.
   const isMedia = ref => !!kinds.mediaOf(ref);
   // The editor's mode for this PAGE: held in memory (the page has no browser store — measured 11-25: localStorage
@@ -158,7 +174,98 @@ export async function start(ctx) {
     return blocks.join("\n\n");
   }
 
-  function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null } = {}) {
+  // A TOOL's button (the text's selection kept).
+  const btn = (label, title, fn) => h("button", { type: "button", textContent: label, title, onmousedown: e => e.preventDefault(), onclick: e => (e.preventDefault(), fn()) });
+  // ＋ INSERT, for any editor of this kind of text (this one, Blog's writer in `doc-editor`): its button and menu, in one
+  // element. `put(md, { file, alt } | { item, title })`: what was chosen, as Markdown (a file once it is sent: `pick`'s);
+  // `opening()`: the menu about to open (the editor keeps its cursor).
+  function inserter({ pick = null, put, opening = () => {} }) {
+    // MEDIA: a file picked here goes inline once sent (and one attached with 📎 that is media, too).
+    const inlineNext = new Set();
+    // A file picked here goes inline once sent.
+    const pickedInline = fs => {
+      for (const f of fs) inlineNext.add(f);
+      pick?.addFiles?.(fs);
+    };
+    // UPLOAD (Insert's first part): an image, a video, an audio or a book from this device — each kind its own line
+    // (`attachments.fileButton`: a label the browser opens the chooser from), published as its kind and placed where
+    // the caret is — or one from Drive.
+    const uploads = pick
+      ? [
+          h("div", { className: "s", style: "margin:4px 8px 0", textContent: "Upload — placed here" }),
+          ...kinds.media().map(m => attachments.fileButton(`${m.icon} ${m.label}`, { accept: m.accept, onFiles: pickedInline, after: () => (insertMenu.hidden = true) })),
+          h("button", { type: "button", textContent: "From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
+        ]
+      : [];
+    pick?.onReady?.((ref, file) => {
+      if (!ref || !isMedia(ref)) return;
+      if (file && !inlineNext.has(file) && !kinds.mediaOf(file.type)) return;
+      inlineNext.delete(file);
+      const alt = String(ref.name ?? "").replace(/[\[\]\n]/g, " ");
+      const md = `![${alt}](file:${markdown.keyOf(ref)})`;
+      put(md, { file: markdown.keyOf(ref), alt });
+    });
+    // INSERT ANY ITEM (a post, a note, a file, a video…): one of this person's or one they SAVED — the newest, or
+    // found by its title — or any by its reference (what Share copies). It shows where it is written (`cards.embed`), read as its reader may.
+    const find = h("input", { type: "search", placeholder: "Find yours by title, or paste a reference", style: "width:18em;margin:4px 8px" });
+    const found = h("div", {});
+    // NEW: an item of any kind made in the one composer (`publisher.dialog`) where this text goes, then put here.
+    const makeNew = async domain => {
+      insertMenu.hidden = true;
+      const w = pick?.where?.() ?? { space: null, public: false };
+      const sp = w.space && w.space.kind !== "account" ? w.space : null;
+      const done = await (await ctx.require("publisher")).dialog(null, { domain, space: sp, initial: w.public ? "public" : sp ? "members" : "private" }).catch(e => (ctx.log("insert", { what: e.message }), null));
+      // Untitled (a note): named by its kind.
+      if (done?.item) putItem(done.item, done.title || (kinds.media().find(m => m.domain === domain)?.label ?? kinds.of(kinds.inDomain(domain)[0])?.label));
+    };
+    // NEW (what is written, not uploaded: a post, a note) — an upload is Upload's.
+    const newRow = h(
+      "div",
+      { style: "display:flex;flex-wrap:wrap;gap:4px;margin:4px 8px" },
+      h("span", { className: "s", textContent: "New:" }),
+      ...kinds.written().map(d => btn(kinds.of(kinds.inDomain(d)[0]).label, `A new ${kinds.of(kinds.inDomain(d)[0]).label.toLowerCase()}, put here`, () => makeNew(d))),
+    );
+    // INSERT, the one menu: Upload · New · Find (yours, saved, or by reference).
+    const insertMenu = h("span", { className: "cw-att-menu", hidden: true }, ...uploads, newRow, find, found);
+    const putItem = (ref, title) => {
+      insertMenu.hidden = true;
+      find.value = "";
+      put(`![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`, { item: ref, title });
+    };
+    // Only the NEWEST lookup draws (the list loading on opening must not draw over what was typed since).
+    let asked = 0;
+    const listFound = async () => {
+      const n = ++asked;
+      const items = await ctx.require("items");
+      const q = find.value.trim();
+      // A REFERENCE or a shared LINK (`items.refOf`): the item read first (as this person may), so it is named — or said
+      // not to be readable.
+      const named = items.refOf(q);
+      if (named) {
+        const it = await items.get(named);
+        if (n !== asked) return;
+        return found.replaceChildren(it ? btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
+      }
+      // In an APP's FRAME: yours are found in the HOST's picker — the app gets the one chosen, never the list.
+      if (ctx.system) {
+        if (n !== asked) return;
+        return found.replaceChildren(btn("Find among yours…", "Pick one of your items or what you saved", async () => {
+          const picked = await ctx.system("pick-item", { q }).catch(e => (found.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) })), null));
+          if (picked?.ref) putItem(picked.ref, picked.title);
+        }));
+      }
+      const list = await findYours(q);
+      if (n !== asked) return;
+      found.replaceChildren(...(list.length ? list.map(it => btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title))) : [h("span", { className: "s", textContent: q ? "None found." : "Nothing of yours yet." })]));
+    };
+    find.oninput = () => listFound();
+    find.onkeydown = e => e.key === "Escape" && (insertMenu.hidden = true);
+    const insertGroup = h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert: upload an image, a video, an audio or a book; a new post or note; or any item — yours, or by its reference", () => (opening(), (insertMenu.hidden = !insertMenu.hidden), insertMenu.hidden || (attachments.fitMenu(insertMenu), listFound(), find.focus()))), insertMenu);
+    // (It closes on a click anywhere outside it and its button.)
+    document.addEventListener("pointerdown", e => insertGroup.isConnected && !insertMenu.hidden && !insertGroup.contains(e.target) && (insertMenu.hidden = true));
+    return insertGroup;
+  }
+  function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null, bare = false } = {}) {
     let mode = savedMode();
     const ta = h("textarea", { name, value, placeholder, ariaLabel: label || placeholder || "Text", hidden: true });
     const rich = h("div", { className: "rich cw-md", contentEditable: "true", role: "textbox", ariaMultiLine: "true", ariaLabel: label || placeholder || "Text", hidden: true });
@@ -178,12 +285,12 @@ export async function start(ctx) {
       chip.dataset.md = md;
       const small = ref?.preview ?? (ref?.inline && /^image\//.test(ref.type) ? `data:${ref.type};base64,${ref.inline}` : null);
       if (small) chip.append(h("img", { src: small, alt: alt || ref?.name || "" }));
-      else chip.append(h("span", { className: "tag", textContent: `${ref ? (kinds.mediaOf(ref)?.icon ?? "📄") : "📄"} ${alt || ref?.name || key}` }));
+      else chip.append(h("span", { className: "tag", textContent: alt || ref?.name || key }));
       return chip;
     }
     // AN ITEM embedded (`![title](item:REF)`: any kind): a chip naming it, kept as its Markdown.
     function itemChip(ref, title) {
-      const chip = h("span", { className: "media", contentEditable: "false" }, h("span", { className: "tag", textContent: `🔗 ${title || "an item"}` }));
+      const chip = h("span", { className: "media", contentEditable: "false" }, h("span", { className: "tag", textContent: `${title || "an item"}` }));
       chip.dataset.md = `![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`;
       return chip;
     }
@@ -192,7 +299,7 @@ export async function start(ctx) {
       for (const s of rich.querySelectorAll("[data-item]")) s.replaceWith(itemChip(s.dataset.item, s.dataset.alt));
       for (const s of rich.querySelectorAll("[data-file]")) s.replaceWith(mediaChip(`![${s.dataset.alt ?? ""}](file:${s.dataset.file})`, s.dataset.file, s.dataset.alt));
       for (const a of rich.querySelectorAll("[data-file-link]")) {
-        const c = h("span", { className: "media", contentEditable: "false", textContent: `📄 ${a.textContent}` });
+        const c = h("span", { className: "media", contentEditable: "false", textContent: a.textContent });
         c.dataset.md = `[${a.textContent}](file:${a.dataset.fileLink})`;
         a.replaceWith(c);
       }
@@ -301,11 +408,11 @@ export async function start(ctx) {
       ["i", "Italic", both(() => exec("italic"), () => surround("*"))],
       ["S", "Strikethrough", both(() => exec("strikeThrough"), () => surround("~~"))],
       ["x²", "Superscript", both(() => exec("superscript"), () => surround("^(", ")"))],
-      ["🙈", "Hidden (a spoiler: shown on a click)", both(() => wrapIn("span", "spoiler", "hidden"), () => surround(">!", "!<", "hidden"))],
-      ["`", "Inline code", both(() => wrapIn("code", "", "code"), () => surround("`", "`", "code"))],
-      ["```", "Code block", both(() => exec("formatBlock", blockIs("pre") ? "P" : "PRE"), () => surround("```\n", "\n```\n", "code"))],
+      ["hide", "Hidden (a spoiler: shown on a click)", both(() => wrapIn("span", "spoiler", "hidden"), () => surround(">!", "!<", "hidden"))],
+      ["code", "Inline code", both(() => wrapIn("code", "", "code"), () => surround("`", "`", "code"))],
+      ["codeblock", "Code block", both(() => exec("formatBlock", blockIs("pre") ? "P" : "PRE"), () => surround("```\n", "\n```\n", "code"))],
       [
-        "🔗",
+        "link",
         "Link",
         both(
           async () => {
@@ -319,11 +426,11 @@ export async function start(ctx) {
           () => surround("[", "](https://)", "text"),
         ),
       ],
-      ["❝", "Quote", both(() => exec("formatBlock", blockIs("blockquote") ? "P" : "BLOCKQUOTE"), () => linePrefix("> "))],
-      ["•", "List", both(() => exec("insertUnorderedList"), () => linePrefix("- "))],
-      ["1.", "Numbered list", both(() => exec("insertOrderedList"), () => linePrefix(i => `${i + 1}. `))],
+      ["quote", "Quote", both(() => exec("formatBlock", blockIs("blockquote") ? "P" : "BLOCKQUOTE"), () => linePrefix("> "))],
+      ["list", "List", both(() => exec("insertUnorderedList"), () => linePrefix("- "))],
+      ["numbers", "Numbered list", both(() => exec("insertOrderedList"), () => linePrefix(i => `${i + 1}. `))],
       [
-        "☑",
+        "tasks",
         "Task list",
         both(
           () => {
@@ -334,101 +441,26 @@ export async function start(ctx) {
           () => linePrefix("- [ ] "),
         ),
       ],
-      ["▦", "Table", both(() => exec("insertHTML", "<table><tr><th>Column</th><th>Column</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr></table><p><br></p>"), () => insertText("| Column | Column |\n| --- | --- |\n| | |"))],
-      ["—", "Divider", both(() => exec("insertHorizontalRule"), () => insertText("\n---\n"))],
+      ["table", "Table", both(() => exec("insertHTML", "<table><tr><th>Column</th><th>Column</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr></table><p><br></p>"), () => insertText("| Column | Column |\n| --- | --- |\n| | |"))],
+      ["rule", "Divider", both(() => exec("insertHorizontalRule"), () => insertText("\n---\n"))],
     ];
-    const btn = (label, title, fn) => h("button", { type: "button", textContent: label, title, onmousedown: e => e.preventDefault(), onclick: e => (e.preventDefault(), fn()) });
 
-    // MEDIA: a file picked here goes inline once sent (and one attached with 📎 that is media, too).
-    const inlineNext = new Set();
-    // A file picked here goes inline once sent.
-    const pickedInline = fs => {
-      for (const f of fs) inlineNext.add(f);
-      pick?.addFiles?.(fs);
-    };
-    // UPLOAD (Insert's first part): an image, a video, an audio or a book from this device — each kind its own line
-    // (`attachments.fileButton`: a label the browser opens the chooser from), published as its kind and placed where
-    // the caret is — or one from Drive.
-    const uploads = pick
-      ? [
-          h("div", { className: "s", style: "margin:4px 8px 0", textContent: "Upload — placed here" }),
-          ...kinds.media().map(m => attachments.fileButton(`${m.icon} ${m.label}`, { accept: m.accept, onFiles: pickedInline, after: () => (insertMenu.hidden = true) })),
-          h("button", { type: "button", textContent: "🗂️ From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
-        ]
-      : [];
-    pick?.onReady?.((ref, file) => {
-      if (!ref || !isMedia(ref)) return;
-      if (file && !inlineNext.has(file) && !kinds.mediaOf(file.type)) return;
-      inlineNext.delete(file);
-      const alt = String(ref.name ?? "").replace(/[\[\]\n]/g, " ");
-      const md = `![${alt}](file:${markdown.keyOf(ref)})`;
-      if (mode === "rich") insertRich(mediaChip(md, markdown.keyOf(ref), alt));
-      else insertText(md);
-    });
-    // INSERT ANY ITEM (a post, a note, a file, a video…): one of this person's or one they SAVED — the newest, or
-    // found by its title — or any by its reference (what Share copies). It shows where it is written (`cards.embed`), read as its reader may.
-    const find = h("input", { type: "search", placeholder: "Find yours by title, or paste a reference", style: "width:18em;margin:4px 8px" });
-    const found = h("div", {});
-    // NEW: an item of any kind made in the one composer (`publisher.dialog`) where this text goes, then put here.
-    const makeNew = async domain => {
-      insertMenu.hidden = true;
-      const w = pick?.where?.() ?? { space: null, public: false };
-      const sp = w.space && w.space.kind !== "account" ? w.space : null;
-      const done = await (await ctx.require("publisher")).dialog(null, { domain, space: sp, initial: w.public ? "public" : sp ? "members" : "private" }).catch(e => (ctx.log("insert", { what: e.message }), null));
-      // Untitled (a note): named by its kind.
-      if (done?.item) putItem(done.item, done.title || (kinds.media().find(m => m.domain === domain)?.label ?? kinds.of(kinds.inDomain(domain)[0])?.label));
-    };
-    // NEW (what is written, not uploaded: a post, a note) — an upload is Upload's.
-    const newRow = h(
-      "div",
-      { style: "display:flex;flex-wrap:wrap;gap:4px;margin:4px 8px" },
-      h("span", { className: "s", textContent: "New:" }),
-      ...kinds.written().map(d => btn(kinds.of(kinds.inDomain(d)[0]).label, `A new ${kinds.of(kinds.inDomain(d)[0]).label.toLowerCase()}, put here`, () => makeNew(d))),
-    );
-    // INSERT, the one menu: Upload · New · Find (yours, saved, or by reference).
-    const insertMenu = h("span", { className: "cw-att-menu", hidden: true }, ...uploads, newRow, find, found);
-    const putItem = (ref, title) => {
-      insertMenu.hidden = true;
-      find.value = "";
-      if (mode === "rich") insertRich(itemChip(ref, title));
-      else insertText(`![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`);
-    };
-    // Only the NEWEST lookup draws (the list loading on opening must not draw over what was typed since).
-    let asked = 0;
-    const listFound = async () => {
-      const n = ++asked;
-      const items = await ctx.require("items");
-      const q = find.value.trim();
-      // A REFERENCE or a shared LINK (`items.refOf`): the item read first (as this person may), so it is named — or said
-      // not to be readable.
-      const named = items.refOf(q);
-      if (named) {
-        const it = await items.get(named);
-        if (n !== asked) return;
-        return found.replaceChildren(it ? btn(`🔗 ${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
-      }
-      // In an APP's FRAME: yours are found in the HOST's picker — the app gets the one chosen, never the list.
-      if (ctx.system) {
-        if (n !== asked) return;
-        return found.replaceChildren(btn("🔎 Find among yours…", "Pick one of your items or what you saved", async () => {
-          const picked = await ctx.system("pick-item", { q }).catch(e => (found.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) })), null));
-          if (picked?.ref) putItem(picked.ref, picked.title);
-        }));
-      }
-      const list = await findYours(q);
-      if (n !== asked) return;
-      found.replaceChildren(...(list.length ? list.map(it => btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title))) : [h("span", { className: "s", textContent: q ? "None found." : "Nothing of yours yet." })]));
-    };
-    find.oninput = () => listFound();
-    find.onkeydown = e => e.key === "Escape" && (insertMenu.hidden = true);
-    const insertGroup = h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert: upload an image, a video, an audio or a book; a new post or note; or any item — yours, or by its reference", () => (mode === "rich" && keep(), (insertMenu.hidden = !insertMenu.hidden), insertMenu.hidden || (attachments.fitMenu(insertMenu), listFound(), find.focus()))), insertMenu);
+    // ＋ INSERT: the one menu (`inserter`, below), its choice put where the cursor was.
+    const insertGroup = inserter({ pick, opening: () => mode === "rich" && keep(), put: (md, x) => (mode !== "rich" ? insertText(md) : insertRich(x.item ? itemChip(x.item, x.title) : mediaChip(md, x.file, x.alt))) });
     const modeBtn = h("button", { type: "button", className: "mode", onclick: e => (e.preventDefault(), setMode(mode === "rich" ? "markdown" : "rich")) });
     // FILES attached below (📎: any file, listed under what is written — not placed in it; on a chat line beside Aa).
     const mediaGroup = pick ? [pick.el] : [];
     const bar = h(
       "div",
       { className: "bar", hidden: compact },
-      ...tools.map(([l, t, f]) => btn(l, t, f)),
+      ...tools.map(([l, t, f]) => {
+        const b = btn(l, t, f);
+        b.ariaLabel = t;
+        if (l.length > 2) b.replaceChildren(icon(l));
+        else if (l === "i") b.style.fontStyle = "italic";
+        else if (l === "S") b.style.textDecoration = "line-through";
+        return b;
+      }),
       ...(compact ? [] : mediaGroup),
       ...(compact ? [] : [insertGroup]),
       h("span", { className: "sp" }),
@@ -507,15 +539,11 @@ export async function start(ctx) {
 
     // The compact line (a chat line): Aa, 🖼, 📎 and ＋ (Insert: any item — a note, a post, a file, a video… — or a new
     // one) beside the text: the same tools as every editor.
-    if (compact) insertGroup.firstChild.textContent = "＋";
+    insertGroup.firstChild.className = "insert";
+    insertGroup.firstChild.replaceChildren(icon("plus"), ...(compact ? [] : ["Insert"]));
     const el = compact
       ? h("div", { className: "cw-mde compact" }, list, bar, h("div", { className: "line-in" }, h("span", { className: "tools-in" }, aa, ...mediaGroup, insertGroup), ta, rich))
-      : h("div", { className: "cw-mde" }, list, bar, ta, rich);
-    document.addEventListener("pointerdown", e => {
-      if (!el.isConnected) return;
-      // Insert's menu closes on a click anywhere outside it (and its button).
-      if (!insertMenu.hidden && !insertMenu.parentElement.contains(e.target)) insertMenu.hidden = true;
-    });
+      : h("div", { className: `cw-mde${bare ? " bare" : ""}` }, list, bar, ta, rich);
     setMode(mode);
     if (mode === "rich") toRich(value);
     else ((ta.value = value), requestAnimationFrame(grow));
@@ -558,5 +586,5 @@ export async function start(ctx) {
     q = String(q ?? "").trim().toLowerCase();
     return (await mine).filter(it => !q || (it.title ?? "").toLowerCase().includes(q)).slice(0, n);
   }
-  return { create, toMd, findYours };
+  return { create, inserter, toMd, findYours };
 }

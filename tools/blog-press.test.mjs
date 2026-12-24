@@ -140,3 +140,38 @@ test("an editor's draft, or one in a publication without approval, is published 
   assert.equal(pub[0].meta.blog.from, ref.slice(ref.lastIndexOf("/") + 1));
   assert.equal(await items.get(ref), null);
 });
+
+// ── THE FRONT, SEARCH, THE ARTICLES BESIDE ONE, THE NUMBERS ──
+const { frontOf, categoryTag, find, around, totals } = await import(src.startsWith("file:") ? src : pathToFileURL(src).href);
+
+test("front: a blog that set nothing has the defaults; what is not valid is as if unset", () => {
+  assert.deepEqual(frontOf(), { title: "", tagline: "", about: "", theme: "classic", categories: [], cover: null });
+  const f = frontOf({ theme: "neon", title: 7, cover: "https://example.org/x.png", categories: [{ name: "Field Notes" }, { name: "field  notes" }, { name: "" }, { name: "nsfw" }, null, { name: "Recipes", tag: "cooking" }] });
+  assert.equal(f.theme, "classic");
+  assert.equal(f.title, "");
+  assert.equal(f.cover, null, "a header picture is held here, never fetched from an address");
+  assert.deepEqual(f.categories, [{ name: "Field Notes", tag: "field-notes" }, { name: "Recipes", tag: "cooking" }]);
+  assert.equal(categoryTag("  R&D / Café  "), "rd-café");
+});
+
+test("search: every word asked for, a title's match first; the writer's name counts; accents and case do not", () => {
+  const a = (ref, at, title, body = "", tags = [], by = "d1") => ({ ref, at, title, body, by, meta: { tags } });
+  const list = [a("1", 1, "Bread at home", "flour and salt"), a("2", 2, "Salt", "of the earth"), a("3", 3, "Café notes", "bread", ["salt"]), a("4", 4, "Else", "", [], "d2")];
+  const refs = (q, o) => find(list, q, o).map(x => x.ref);
+  assert.deepEqual(refs("salt"), ["2", "3", "1"]);
+  assert.deepEqual(refs("CAFE bread"), ["3"]);
+  assert.deepEqual(refs("ann", { nameOf: d => (d === "d2" ? "Ann" : "Bo") }), ["4"]);
+  assert.deepEqual(refs("  "), []);
+  assert.deepEqual(refs("nothing"), []);
+});
+
+test("the articles beside one, by when they were published; none past the ends", () => {
+  const list = [{ ref: "c", at: 3 }, { ref: "a", at: 1 }, { ref: "b", at: 2 }];
+  assert.deepEqual([around(list, "b").older.ref, around(list, "b").newer.ref], ["a", "c"]);
+  assert.deepEqual([around(list, "a").older, around(list, "c").newer], [null, null]);
+  assert.deepEqual(around(list, "gone"), { older: null, newer: null });
+});
+
+test("the numbers: signals added up, an article with none counting nothing", () => {
+  assert.deepEqual(totals([{ counts: { view: 3, time: 60, save: 1 }, score: 2, comments: 1 }, {}]), { articles: 2, views: 3, time: 60, votes: 2, comments: 1, saves: 1, shares: 0 });
+});

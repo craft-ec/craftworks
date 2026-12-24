@@ -34,6 +34,10 @@ thread_local! {
     pub(crate) static NO_LAPSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL: the space never listed in Discover by the node (roles.js `keepListed`, as before).
     pub(crate) static NO_LISTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL: joins copied, none vouched for (a reader outside lists nobody who came in by a code).
+    pub(crate) static NO_VOUCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// THE NEGATIVE CONTROL: Discover's item taken as listed once sent (never looked for, never sent again that day).
+    pub(crate) static LISTED_ONCE_SENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A MUTANT: each act keyed by a fresh draw (a page's `newId`), not by what it is about — two nodes, two rows.
     pub(crate) static DRAWN_KEYS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -50,6 +54,11 @@ macro_rules! control {
 control!(no_publish, NO_PUBLISH);
 control!(no_lapse, NO_LAPSE);
 control!(no_listing, NO_LISTING);
+control!(no_vouch, NO_VOUCH);
+control!(listed_once_sent_, LISTED_ONCE_SENT);
+pub(crate) fn listed_once_sent() -> bool {
+    listed_once_sent_()
+}
 
 fn keyed(act: &str, did: &str, basis: &str) -> String {
     #[cfg(test)]
@@ -87,13 +96,32 @@ pub fn published(i: &Inputs) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
     if no_publish() || i.gov.owner.as_deref() != Some(i.me) || !i.gov.is_public() {
         return Vec::new();
     }
-    i.gov
+    let mut rows: Vec<(Vec<u8>, Option<Vec<u8>>)> = i
+        .gov
         .counted
         .iter()
         .filter(|a| a.get("act").and_then(Value::as_str).is_some_and(|x| !SECRET_ACTS.contains(&x)))
         .filter_map(|a| a.get("id").and_then(Value::as_str))
         .filter(|id| !i.public.contains_key(id.as_bytes()))
         .filter_map(|id| Some((id.as_bytes().to_vec(), Some(i.sealed.get(id.as_bytes())?.value.clone()))))
+        .collect();
+    if !no_vouch() {
+        rows.extend(vouched(i));
+    }
+    rows
+}
+/// WHO ENTERED BY ITSELF, VOUCHED FOR (`gov::vouch`): a reader outside cannot judge a `join` by a code (its invite is
+/// never public), nor tell whose device wrote it — so for each listed member's counted `join`, the owner's word that it
+/// counted. Keyed by the join: once, whichever owner's node writes it; joins from before this are owed like any other.
+fn vouched(i: &Inputs) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
+    i.gov
+        .counted
+        .iter()
+        .filter(|a| a.get("by").and_then(Value::as_str).is_some_and(|d| i.gov.roster.contains(d)))
+        .filter_map(craftworks_gov::vouch)
+        .filter_map(|v| Some((keyed(craftworks_gov::VOUCHED, v["did"].as_str()?, v["join"].as_str()?), v)))
+        .filter(|(k, _)| !i.public.contains_key(k.as_bytes()))
+        .map(|(k, v)| (k.into_bytes(), Some(v.to_string().into_bytes())))
         .collect()
 }
 
@@ -184,6 +212,10 @@ pub fn listing(gov: &Gov, me: &str, m: &Mandate) -> Option<Vec<u8>> {
 pub fn pointers_address(r: &str) -> [u8; 32] {
     let d: [u8; 32] = sha2::Sha256::digest(format!("craftworks pointers {r}").as_bytes()).into();
     identity::inbox_address(&d)
+}
+/// Whether the bag `state` (Discover's list) holds `item`.
+pub fn lists(state: &[u8], item: &[u8]) -> bool {
+    craftworks_bag_contract::read(&pointers_address("discover:spaces"), state).is_some_and(|its| its.iter().any(|x| craftworks_bag_contract::payload(x) == item))
 }
 /// Its PUT: the item in the bag (a host merges it into what it holds).
 pub fn listing_put(item: &[u8]) -> crate::upkeep::Io {

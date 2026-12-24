@@ -24,7 +24,15 @@
 //   await press.publishDue()                    // the due ones published, the approved ones too (`upkeep`)
 //   await press.review(sp)  press.approve(ref, yes)  press.mayEdit(sp)  press.needsReview(sp)
 //   press.isArticle(it)                         // a post Blog lists as published (no draft, no review copy)
-// Pure (no page, no node — `tools/blog-press.test.mjs`): readingTime, headingsOf, isDue, approvalOf, coverOf.
+//   await press.front({ space } | { person })   // HOW A BLOG LOOKS (below), its defaults where nothing is set
+//   await press.setFront(space | null, { theme, … })   // what changed, written (null: yours)
+// A BLOG's FRONT — its title, tagline, header picture, theme, categories and About — is a few values, one a row, never
+// in the posts: a SPACE's are the space's own settings (`config` acts of the app `blog`, beside `approval`: who may
+// manage its apps writes them); a PERSON's are their public table `blog` (as their card is: only their account writes
+// it). A CATEGORY is a name for a TAG: an article is in it by carrying the tag, so the posts written before categories
+// are in theirs at once, and a category renamed or dropped changes no post. A blog that set nothing has the defaults.
+// Pure (no page, no node — `tools/blog-press.test.mjs`): readingTime, headingsOf, isDue, approvalOf, coverOf, frontOf,
+// categoryTag, find, around, totals.
 
 // READING TIME: words at 230 a minute (a CJK character counts as a word), at least a minute for any text; code, images,
 // embedded items and link targets are not read as words.
@@ -101,13 +109,67 @@ export function coverOf(it, { kindOf, keyOf, inlined = new Set() }) {
   return chosen ?? files.find(f => kindOf(f) === "image" && !inlined.has(keyOf(f))) ?? null;
 }
 
+// THE FRONT, read: every value checked (it is anyone's to write in their own table), the default for what is not there.
+export const THEMES = Object.freeze(["classic", "magazine", "minimal"]);
+const LIMIT = { title: 80, tagline: 200, about: 20000, categories: 12, cover: 96 * 1024 };
+const words_ = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
+// A category's tag: its name as a tag is written (`items.normalTags`: lower case, words joined by "-").
+export const categoryTag = name =>
+  String(name ?? "").trim().toLowerCase().replace(/\s+/g, "-").replace(/[^\p{L}\p{N}_-]/gu, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+export function frontOf(v = {}) {
+  const seen = new Set();
+  const categories = (Array.isArray(v?.categories) ? v.categories : [])
+    .map(c => ({ name: words_(c?.name, 40).trim(), tag: categoryTag(c?.tag || c?.name) }))
+    .filter(c => c.name && c.tag && c.tag !== "nsfw" && !seen.has(c.tag) && seen.add(c.tag))
+    .slice(0, LIMIT.categories);
+  const cover = typeof v?.cover === "string" && v.cover.length <= LIMIT.cover && /^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(v.cover) ? v.cover : null;
+  return { title: words_(v?.title, LIMIT.title).trim(), tagline: words_(v?.tagline, LIMIT.tagline).trim(), about: words_(v?.about, LIMIT.about), theme: THEMES.includes(v?.theme) ? v.theme : THEMES[0], categories, cover };
+}
+
+// SEARCH: the articles with every word asked for, in the title, the tags, the text or the writer's name (`nameOf`) — a
+// title's match first, then a tag's, then the rest, newest first in each.
+export function find(list, query, { nameOf = () => "" } = {}) {
+  const fold = s => String(s ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase();
+  const asked = fold(query).split(/\s+/).map(w => w.replace(/^#/, "")).filter(Boolean);
+  if (!asked.length) return [];
+  const rank = it => {
+    const title = fold(it.title);
+    const tags = fold((it.meta?.tags ?? []).join(" "));
+    const all = `${title} ${tags} ${fold(it.body)} ${fold(nameOf(it.by))}`;
+    if (!asked.every(w => all.includes(w))) return 0;
+    return asked.every(w => title.includes(w)) ? 3 : asked.every(w => title.includes(w) || tags.includes(w)) ? 2 : 1;
+  };
+  return list.map(it => [rank(it), it]).filter(([n]) => n).sort((a, b) => b[0] - a[0] || b[1].at - a[1].at).map(([, it]) => it);
+}
+
+// THE ARTICLES BESIDE ONE in its blog, by when they were published: `{ older, newer }` (null: none).
+export function around(list, ref) {
+  const by = [...list].sort((a, b) => a.at - b.at || (a.ref < b.ref ? -1 : 1));
+  const i = by.findIndex(x => x.ref === ref);
+  return { older: i > 0 ? by[i - 1] : null, newer: i >= 0 && i < by.length - 1 ? by[i + 1] : null };
+}
+
+// A BLOG's NUMBERS, from its articles' signals (`items`' counts, as every reader sees them).
+export function totals(list) {
+  const t = { articles: list.length, views: 0, time: 0, votes: 0, comments: 0, saves: 0, shares: 0 };
+  for (const it of list) {
+    t.views += it.counts?.view ?? 0;
+    t.time += it.counts?.time ?? 0;
+    t.votes += it.score ?? 0;
+    t.comments += it.comments ?? 0;
+    t.saves += it.counts?.save ?? 0;
+    t.shares += it.counts?.share ?? 0;
+  }
+  return t;
+}
+
 // A post's blog state, and whether Blog lists it as an article (a post neither a draft nor a review copy).
 const blogOf = it => (it?.meta?.blog && typeof it.meta.blog === "object" ? it.meta.blog : {});
 const isArticle = it => it?.kind === "post" && !blogOf(it).draft && !blogOf(it).review;
 // IN AN APP's FRAME (FOUNDATION §3): the pure parts beside the host's proxy — drafts, publishing and who approves are
 // the host's.
 export function frame() {
-  return { isArticle, readingTime, headingsOf, isDue, approvalOf, coverOf, WPM, APPROVED, DECLINED };
+  return { isArticle, readingTime, headingsOf, isDue, approvalOf, coverOf, frontOf, categoryTag, find, around, totals, THEMES, WPM, APPROVED, DECLINED };
 }
 
 export async function start(ctx) {
@@ -249,5 +311,50 @@ export async function start(ctx) {
     await items.comment(ref, null, `${yes ? APPROVED : DECLINED}${note ? ` — ${note}` : ""}`);
   }
 
-  return { drafts, saveDraft, publish, publishDue, review, approve, mayEdit, needsReview, isArticle, readingTime, headingsOf, isDue, approvalOf, coverOf };
+  // THE FRONT (the header above): a space's from its settings — from outside, its public ones —, a person's from their
+  // table. `whole`: read whole, so what is shown is what is set (a form saves only then; nothing is written over values
+  // still arriving).
+  const KEYS = ["title", "tagline", "about", "theme", "categories", "cover"];
+  const TABLE = "blog";
+  const front = ctx.total("blog-press.front", () => ({ ...frontOf(), whole: false, mayChange: false }), async ({ space: sp = null, person = null } = {}) => {
+    if (sp) {
+      const r = await (sp.outside ? roles.ofPublic : roles.of).strict(sp);
+      await r.settled;
+      const self = await space.me();
+      return { ...frontOf(Object.fromEntries(KEYS.map(k => [k, r.config("blog", k, null)]))), whole: sp.outside ? true : r.whole(), mayChange: !sp.outside && !!self && r.can(self, "apps") === true };
+    }
+    const self = await space.me();
+    const did = person ?? self;
+    const t = did ? await (await ctx.require("directory")).publicOf.strict(did, TABLE) : null;
+    if (!t) return { ...frontOf(), whole: false, mayChange: false };
+    const st = (await t.decided?.()) ?? { s: "present" };
+    const rows = new Map(t.rows().map(x => [x.key, x.value]));
+    const value = k => {
+      try {
+        return JSON.parse(rows.get(k) ?? "null");
+      } catch {
+        return null; // (not one of ours: as if unset)
+      }
+    };
+    return { ...frontOf(Object.fromEntries(KEYS.map(k => [k, value(k)]))), whole: ["present", "absent"].includes(st.s), mayChange: did === self };
+  });
+  async function setFront(sp, patch) {
+    const now = await front.strict({ space: sp });
+    if (!now.whole) throw new Error("its settings are still arriving: a moment…");
+    if (!now.mayChange) throw new Error("only who manages this space's apps changes how its blog looks");
+    const next = frontOf({ ...now, ...patch });
+    if (patch.cover && !next.cover) throw new Error("that picture cannot be the header: choose a smaller one");
+    // Only what CHANGED is written, each value its own row.
+    const changed = KEYS.filter(k => k in patch && JSON.stringify(next[k]) !== JSON.stringify(now[k]));
+    if (sp) {
+      const r = await ruleOf(sp);
+      for (const key of changed) await r.act({ act: "config", app: "blog", key, value: next[key] });
+      return changed;
+    }
+    const t = await (await ctx.require("directory")).publicOf.strict(await me(), TABLE);
+    for (const key of changed) await t.put(key, JSON.stringify(next[key]));
+    return changed;
+  }
+
+  return { drafts, saveDraft, publish, publishDue, review, approve, mayEdit, needsReview, front, setFront, isArticle, readingTime, headingsOf, isDue, approvalOf, coverOf, frontOf, categoryTag, find, around, totals, THEMES };
 }

@@ -1,6 +1,6 @@
 // THE LOGIN DIALOG FITS ITS SCREEN (`packages/login.js`): whatever the dialog holds — a node listing many accounts (the
 // test nodes list 100+: every run registers its own) — the dialog stays inside the viewport and scrolls its own body;
-// every way in (the swap buttons, Log in, the tabs) can be reached, on a desktop and at a phone's width. In a real
+// every way in (the accounts, the ways on, the tabs) can be reached, on a desktop and at a phone's width. In a real
 // browser (headless Chrome), the theme and the login component with a stub `auth` listing N accounts:
 //   node --test tools/login-dialog.test.mjs
 // (11-28, k95-long-tree / k85-two / k87-three: "Use recovery words instead" visible but outside the viewport — the
@@ -28,20 +28,40 @@ const CHROME =
 const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <body><main style="height:3000px">a page behind</main><script type="module">
   const N = +new URLSearchParams(location.search).get("n");
-  await (await import("/theme.js")).start();
-  const accounts = Array.from({ length: N }, (_, i) => ({ did: "did:craftec:" + String(i).padStart(8, "0") + "abcdefgh" }));
-  const auth = { check: { strict: async () => null }, accounts: async () => accounts, namedOf: () => null };
-  const mods = { auth, keys: {}, node: { glue: {} }, directory: null };
+  const theme = await (await import("/theme.js")).start({ require: async () => null });
+  const NAMES = ["Mira Lindqvist", "Tomas", "Ada Okafor"];
+  const didOf = i => "did:craftec:" + ((i + 11) * 7654321).toString(16).slice(-6).padStart(6, "a").replaceAll("0", "z") + "7khJ4mQxT8vRk2pWcN5sYb7LdGe3UfZa9XtM";
+  const accounts = Array.from({ length: N }, (_, i) => ({ did: didOf(i), prior: null }));
+  const AWAY = didOf(900), NOPASS = didOf(901);
+  const names = new Map([...accounts.map((a, i) => [a.did, NAMES[i]]), [AWAY, "Mira Lindqvist"], [NOPASS, "Tomas"]]);
+  const shown = did => (names.get(did) ?? "") + "#" + did.slice(12, 18);
+  window.said = { unlock: [], join: [] };
+  let tries = 5;
+  const auth = {
+    check: { strict: async () => null },
+    accounts: async seen => (seen?.(accounts.slice(0, 1)), await new Promise(r => setTimeout(r, 50)), accounts),
+    unnamed: () => new URLSearchParams(location.search).has("old"),
+    unlock: async (pin, did, o) => (window.said.unlock.push([pin, did, o]), pin === "246810" ? { unlocked: { did } } : --tries ? { wrongPin: { triesLeft: tries } } : { locked: true }),
+    join: async (entropy, pin, o) => (window.said.join.push([entropy, pin, o]), { unlocked: { did: o?.did } }),
+    accept: a => ((window.opened = a.unlocked.did), a),
+  };
+  const recovery = {
+    find: async t => (await new Promise(r => setTimeout(r, 50)), !t.startsWith("did:craftec:") ? { unreadable: true } : names.has(t) ? { did: t, handle: names.get(t), passphrase: t === AWAY } : { missing: true }),
+    open: async (did, p) => { if (p !== "a long passphrase here") throw new Error("that passphrase does not open this account's recovery"); return "ENTROPY"; },
+  };
+  const mods = { auth, theme, recovery, keys: {}, node: { glue: { CraftworksCore: { entropy_of: w => { if (w.split(" ").length !== 12) throw "those are not recovery words"; return "WORDS"; } } } }, directory: { name: async did => shown(did) } };
   const ctx = {
     require: async n => mods[n],
     background: (_, p) => p,
     optional: (_, p) => p,
     log: () => {},
+    say: e => e.message,
   };
+  Object.assign(window, { AWAY, NOPASS, accounts });
   const login = await (await import("/login.js")).start(ctx);
   login.session({ tab: "login" });
-  // Drawn: the accounts listed (in the background, as on a node).
-  while (document.querySelectorAll(".auth-dialog input[name=acct]").length < N + (N ? 1 : 0)) await new Promise(r => setTimeout(r, 10));
+  // Drawn: every account listed (in the background, as on a node).
+  while (document.querySelector(".pick")?.dataset.read !== "1" || document.querySelectorAll(".auth-dialog .accounts button").length < N) await new Promise(r => setTimeout(r, 10));
   window.drawn = true;
 </script>`;
 const server = createServer((req, res) => {
@@ -85,14 +105,18 @@ for (const [w, h] of [[1280, 720], [390, 700]]) {
       });
       if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/login-${w}x${h}-${n}.png` });
       assert.ok(card.top >= 0 && card.bottom <= h && card.left >= 0 && card.right <= w, `the card inside ${w}×${h}: ${JSON.stringify(card)}`);
-      for (const sel of [".auth-dialog [data-tab=register]", ".auth-dialog .close", "form.device button:not(.swap)", "button.swap[data-to=words]", "button.swap[data-to=pass]"]) {
-        const r = await reach(p, sel);
-        assert.ok(r.inside && r.hit, `${sel} reachable: ${JSON.stringify(r)}`);
-      }
-      // The probe's step, as a person's: the swap pressed (a real click, no force), then the words form's Log in.
-      await p.locator("button.swap[data-to=words]").click({ timeout: 3000 });
-      const go = await reach(p, "form.words button:not(.swap)");
-      assert.ok(go.inside && go.hit, `the words form's Log in reachable: ${JSON.stringify(go)}`);
+      const reachable = async (...sels) => {
+        for (const sel of sels) {
+          const r = await reach(p, sel);
+          assert.ok(r.inside && r.hit, `${sel} reachable: ${JSON.stringify(r)}`);
+        }
+      };
+      await reachable(".auth-dialog [data-tab=register]", ".auth-dialog .close");
+      // None saved here: the next step is already there. Else the list, its last account included, and the way past it.
+      if (n) (await reachable(".accounts button:last-child", ".pick [data-to=find]"), await p.locator(".pick [data-to=find]").click({ timeout: 3000 }));
+      await reachable("form.find button:not(.swap)", "form.find [data-to=words]");
+      await p.locator("form.find [data-to=words]").click({ timeout: 3000 });
+      await reachable("form.words button:not(.swap)", "form.words [data-to=find]");
       // The page behind never scrolls (the dialog's body does).
       await p.mouse.move(w / 2, h / 2);
       await p.mouse.wheel(0, 4000);
@@ -102,3 +126,122 @@ for (const [w, h] of [[1280, 720], [390, 700]]) {
     });
   }
 }
+
+// THE STEPS, as a person takes them: who first, then the proof.
+const open = async (query, [w, h] = [1280, 720]) => {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: process.env.SHOTS ? 2 : 1, colorScheme: process.env.DARK ? "dark" : "light" });
+  const p = await ctx.newPage();
+  await p.goto(`${base}?${query}`);
+  await p.waitForFunction(() => window.drawn === true, null, { timeout: 10000 });
+  const shot = name => (process.env.SHOTS ? p.screenshot({ path: `${process.env.SHOTS}/${name}-${w}.png` }) : null);
+  const shows = async name => assert.deepEqual(await p.locator("[data-screen]:visible").evaluateAll(l => l.map(x => x.dataset.screen)), [name], `the ${name} screen, alone`);
+  return { p, shot, shows, close: () => ctx.close() };
+};
+for (const size of [[1280, 720], [390, 700]]) {
+  test(`${size[0]}: a saved account: picked by name, its own PIN; a wrong one said, and the tries left`, async () => {
+    const { p, shot, shows, close } = await open("n=3", size);
+    await shows("pick");
+    assert.equal(await p.locator("input[name=pin]:visible").count(), 0, "no PIN asked before an account is picked");
+    await p.locator(".accounts button", { hasText: "Tomas" }).waitFor();
+    await shot("1-pick");
+    await p.locator(".accounts button", { hasText: "Tomas" }).click();
+    await shows("device");
+    assert.match(await p.locator("form.device .whom").innerText(), /Tomas/, "whose PIN is asked is shown");
+    await shot("2-pin");
+    await p.keyboard.type("111111");
+    await p.keyboard.press("Enter");
+    await p.locator("form.device .said.bad").waitFor();
+    assert.match(await p.locator("form.device .said").innerText(), /Wrong PIN for this account\. 4 tries left/);
+    await shot("3-wrong-pin");
+    await p.keyboard.type("246810"); // (the wrong one is selected: typing replaces it)
+    await p.keyboard.press("Enter");
+    await p.waitForFunction(() => window.opened);
+    const did = await p.evaluate(() => accounts[1].did);
+    assert.equal(await p.evaluate(() => window.opened), did);
+    assert.deepEqual((await p.evaluate(() => window.said.unlock)).map(([pin, d]) => [pin, d]), [["111111", did], ["246810", did]], "each PIN sent for the account picked");
+    await close();
+  });
+  test(`${size[0]}: a first login on this node: the id, whose account it is, then its passphrase or its words`, async () => {
+    const { p, shot, shows, close } = await open("n=0", size);
+    await shows("find");
+    await shot("4-find");
+    const look = async text => (await p.locator("form.find input[name=id]").fill(text), await p.locator("form.find button:not(.swap)").click());
+    await look("mira");
+    await p.locator("form.find .said.bad", { hasText: "not an account id" }).waitFor();
+    await look("did:craftec:nobody");
+    await p.locator("form.find .said.bad", { hasText: "No account with that id" }).waitFor();
+    await shot("5-not-found");
+    await look(await p.evaluate(() => AWAY));
+    await p.locator("form.pass").waitFor();
+    await shows("pass");
+    assert.match(await p.locator("form.pass .whom").innerText(), /Mira Lindqvist/, "whose account it is, before anything secret");
+    await shot("6-passphrase");
+    await p.locator("form.pass [data-to=find]").click();
+    await look(await p.evaluate(() => NOPASS));
+    await p.locator("form.words").waitFor();
+    await shows("words");
+    assert.equal(await p.locator("form.words [data-to=pass]").isVisible(), false, "no passphrase offered where none is set");
+    await shot("7-words");
+    await p.locator("form.words textarea").fill("a b c d e f g h i j k l");
+    await p.locator("form.words input[name=pin]").fill("135790");
+    await p.locator("form.words input[name=again]").fill("135791");
+    await p.locator("form.words button:not(.swap)").click();
+    await p.locator("form.words .said", { hasText: "differ" }).waitFor();
+    await p.locator("form.words input[name=again]").fill("135790");
+    await p.locator("form.words button:not(.swap)").click();
+    await p.waitForFunction(() => window.opened);
+    assert.deepEqual(await p.evaluate(() => window.said.join), [["WORDS", "135790", { did: await p.evaluate(() => NOPASS) }]], "the words checked against the account found");
+    await close();
+  });
+}
+test("a wrong passphrase said; the id of an account saved here asks only its PIN; the words alone name no account", async () => {
+  const { p, shows, close } = await open("n=3");
+  await p.locator(".pick [data-to=find]").click();
+  await p.locator("form.find input[name=id]").fill(await p.evaluate(() => AWAY));
+  await p.keyboard.press("Enter");
+  await p.locator("form.pass input[name=passphrase]").fill("not the passphrase");
+  await p.locator("form.pass input[name=pin]").fill("135790");
+  await p.locator("form.pass input[name=again]").fill("135790");
+  await p.keyboard.press("Enter");
+  await p.locator("form.pass .said.bad", { hasText: "does not open" }).waitFor();
+  await p.locator("form.pass [data-to=find]").click();
+  await p.locator("form.find input[name=id]").fill(await p.evaluate(() => accounts[2].did));
+  await p.keyboard.press("Enter");
+  await p.locator("form.device").waitFor();
+  assert.match(await p.locator("form.device").innerText(), /Ada Okafor[\s\S]*already saved/);
+  await p.locator("form.device [data-to=pick]").click();
+  await p.locator(".pick [data-to=find]").click();
+  await p.locator("form.find [data-to=words]").click();
+  await shows("words");
+  assert.equal(await p.locator("form.words .whom").isVisible(), false, "nobody named");
+  await p.locator("form.words textarea").fill("a b c d e f g h i j k l");
+  await p.locator("form.words input[name=pin]").fill("135790");
+  await p.locator("form.words input[name=again]").fill("135790");
+  await p.keyboard.press("Enter");
+  await p.waitForFunction(() => window.said.join.length);
+  assert.equal((await p.evaluate(() => window.said.join))[0][2].did, null);
+  await close();
+});
+test("the PIN forgotten or locked: the proof of the account picked, its passphrase offered once known; an earlier version's account only where one may be", async () => {
+  const { p, shows, close } = await open("n=1");
+  await p.locator(".accounts button").click();
+  for (let i = 0; i < 5; i++) {
+    await p.locator("form.device input[name=pin]").fill("111111");
+    await p.keyboard.press("Enter");
+    await p.locator("form.device .said.bad", { hasText: i < 4 ? `${4 - i} tr` : "locked" }).waitFor();
+  }
+  await p.locator("form.device .forgot").click();
+  await shows("words");
+  assert.match(await p.locator("form.words .whom").innerText(), /Mira Lindqvist/);
+  await p.locator("form.words [data-to=find]").click();
+  assert.equal(await p.locator("form.find .old").isVisible(), false);
+  await close();
+  const old = await open("n=0&old");
+  await old.p.locator("form.find .old").click();
+  await old.shows("device");
+  await old.p.keyboard.type("246810");
+  await old.p.keyboard.press("Enter");
+  await old.p.waitForFunction(() => window.said.unlock.length);
+  assert.deepEqual((await old.p.evaluate(() => window.said.unlock))[0].slice(0, 2), ["246810", null]);
+  await old.close();
+});

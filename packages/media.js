@@ -8,7 +8,7 @@
 // (`caption-store`: Subtitles on a video, Lyrics on a song, a Transcript on a podcast — shown in time for audio).
 // UPLOAD: `…/up` (tags and cover from the file). UI only.
 export async function mount(ctx, el) {
-  const [items, directory, person, theme, space, kinds] = await Promise.all(["items", "directory", "person", "theme", "space", "kinds"].map(n => ctx.require(n)));
+  const [items, person, theme, space, kinds] = await Promise.all(["items", "person", "theme", "space", "kinds"].map(n => ctx.require(n)));
   // WHICH APP this page is (its route): its domain, its words.
   const APPS = {
     "/video": { app: "video", domain: "video", icon: "▶️", name: "Video", one: "video", ones: "videos", accept: "video/*", mine: "Your channel", audio: false },
@@ -24,31 +24,22 @@ export async function mount(ctx, el) {
   const me = await space.me();
   el.innerHTML = `
     <style>@layer apps {
-      .vd { display: grid; gap: var(--cw-space-3); }
-      .vd .top { display: flex; align-items: center; gap: var(--cw-space-2); flex-wrap: wrap; }
-      .vd .top h2 { margin: 0; }
-      .vd .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--cw-space-4) var(--cw-space-3); }
-      .vd .t { font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-      .vd .s { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .vd .by { cursor: pointer; }
-      .vd .by:hover { color: var(--cw-fg); }
-      .vd .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); }
-      .vd .row { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
-      .vd form { display: grid; gap: var(--cw-space-2); max-width: 640px; }
-      .vd input:not(.cw-pc input), .vd textarea, .vd select:not(.cw-pc select) { font: inherit; padding: 6px 8px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); }
+      .vd { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
+      .vd h1 { overflow-wrap: anywhere; }
+      .vd .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
       .vd .said { color: var(--cw-danger); margin: 0; }
-      .vd .chips { flex-basis: 100%; display: flex; gap: 6px; flex-wrap: wrap; }
-      .vd .grid.sq { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
-      .vd .grid.shelf { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-      .vd .wall { columns: 240px; column-gap: var(--cw-space-2); }
-      .vd .wall > * { break-inside: avoid; margin-bottom: var(--cw-space-2); }
-      .vd .subs { display: grid; gap: 6px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); }
-      .vd .subs .row input[name=label] { width: 12em; }
-      .vd .subs .row input[name=lang] { width: 4em; }
+      .vd form { max-width: 640px; }
+      /* BOOKS stand on their shelf: covers of one height, the board under them. */
+      .vd .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--cw-space-5) var(--cw-space-5); }
+      @media (max-width: 640px) { .vd .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cw-space-5) var(--cw-space-4); } }
+      /* PICTURES fill each line edge to edge, every line one height, none cropped (its shape: --r). */
+      .vd .wall { display: flex; flex-wrap: wrap; gap: var(--cw-space-3) var(--cw-space-2); --line: 230px; }
+      .vd .wall > * { flex: var(--r, 1.5) 1 calc(var(--r, 1.5) * var(--line)); max-width: calc(var(--r, 1.5) * var(--line) * 1.7); min-width: 0; }
+      @media (max-width: 640px) { .vd .wall { --line: 170px; } .vd .wall > * { max-width: 100%; } }
     }</style>
     <div class="vd"></div>`;
   const root = el.querySelector(".vd");
-  const h = (await ctx.require("theme")).h;
+  const { h, icon, head } = theme;
   // WHERE it is (`where`: the one reading of an address — yours, a space's, a person's, Discover), read at each draw.
   const where = await ctx.require("where");
   let at = await where.of({ kinds: VIDEO, app: C.app });
@@ -65,31 +56,39 @@ export async function mount(ctx, el) {
   };
   // A public space's video seen from OUTSIDE (Discover, a followed space): `items.outsideOf`.
   const outsideOf = items.outsideOf;
-  // One wording of time everywhere (`cards`).
-  const who = did => {
-    const n = directory.nameEl(did, "span", { className: "by", onclick: e => (e.preventDefault(), e.stopPropagation(), person.open(e.currentTarget, did)) });
-    return n;
-  };
-
   function top(w) {
     // THE TABS (`where`'s, the same in every app): Home · Discover · You (yours, following, friends, saved, shared); Upload.
     at.tabs([], {
       yoursOn: !!w.via && !at.saved && !at.shared && !at.following && !at.friends,
       create: { label: "Upload", href: at.space ? `${base()}/up` : `#/${C.app}/up`, on: !!w.up },
     });
-    // In a space, it is a CHANNEL (the space named in this app's own words).
-    const title = at.space ? `${C.icon} ${space.shown(at.space)} · channel` : `${C.icon} ${C.name}`;
-    // The SUB-TYPES (a filter): all, or one kind of the domain.
-    const feedBar = w.watch || w.up || w.saved ? null : h("div", { className: "chips" }, bar.el());
-    // (The app's own name is the header's: a heading only for a space's channel.)
-    return h("div", { className: "top" }, at.space ? h("h2", { textContent: title }) : null, feedBar);
+    // (Its page, and the upload, have their own heading.)
+    if (w.watch || w.up) return [];
+    const mayUp = !at.guest && at.who !== "person" && !at.outside;
+    const title = w.via && !at.saved && !at.shared && !at.following && !at.friends ? C.mine : at.title;
+    return [
+      head(title, {
+        sub: at.space ? C.name : null,
+        acts: [
+          at.who === "person" ? h("button", { type: "button", className: "cw-btn", textContent: "Follow, message…", onclick: e => person.open(e.currentTarget, at.person) }) : null,
+          mayUp ? h("a", { className: "cw-btn primary", href: at.space ? `${base()}/up` : `#/${C.app}/up` }, icon("upload"), "Upload") : null,
+        ].filter(Boolean),
+      }),
+      w.saved ? null : bar.el(),
+    ].filter(Boolean);
   }
 
   // A video's or a track's CARD: its kind's look (`cards`), opened here (in Discover: from outside).
   const cards = await ctx.require("cards");
   // A tile: the item, linked to its page — the action row (votes, comments, share, …) is on the page, not here
   // (owner 10-06: feeds show items; their page acts on one).
-  const card = v => (C.picture ? cards.picture : cards.card)(v, { href: `${base()}/p/${v.ref}`, actions: [] });
+  const card = v => {
+    const c = (C.picture ? cards.picture : C.audio ? cards.track : cards.card)(v, { href: `${base()}/p/${v.ref}`, actions: [] });
+    // (A picture's shape is known once it is here: its line is filled by it.)
+    const img = C.picture && c.querySelector("img");
+    if (img) img.onload = () => c.style.setProperty("--r", (img.naturalWidth / Math.max(1, img.naturalHeight)).toFixed(3));
+    return c;
+  };
 
   // THE LIST: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes); its own grid and cards.
   let listView = null;
@@ -105,8 +104,8 @@ export async function mount(ctx, el) {
         const vs = w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await items.list(w, bar.sort(), VIDEO, bar.options()));
         return bar.kind() ? vs.filter(v => v.kind === bar.kind()) : vs;
       },
-      draw: shown => h("div", {}, h("div", { className: C.picture ? "wall" : `grid${C.audio ? " sq" : C.shelf ? " shelf" : ""}` }, ...shown.map(card)), w.saved ? null : bar.older("Older", shown.length)),
-      looks: { empty: () => h("div", {}, h("p", { className: "none", textContent: none() }), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
+      draw: shown => h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...shown.map(card)), w.saved ? null : bar.older("Older", shown.length)),
+      looks: { empty: () => h("div", {}, theme.state(none()), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
     });
     return host;
   }
@@ -118,7 +117,7 @@ export async function mount(ctx, el) {
 
   async function upload() {
     const f = await (await ctx.require("publisher")).form({ domain: C.domain, space: at.space, app: C.app, onPublished: ({ item }) => (location.hash = `${base()}/p/${item}`) });
-    return h("div", {}, h("h3", { textContent: `Upload ${/^[aeiou]/.test(C.one) ? "an" : "a"} ${C.one}` }), f);
+    return h("div", {}, head(`Upload ${/^[aeiou]/.test(C.one) ? "an" : "a"} ${C.one}`), f);
   }
 
   let drawn = "";
@@ -128,9 +127,9 @@ export async function mount(ctx, el) {
     at = await where.of({ kinds: VIDEO, app: C.app });
     const w = route();
     drawn = where.key();
-    root.replaceChildren(top(w), theme.loading(w.watch ? `Opening the ${C.one}…` : `Reading the ${C.ones}…`));
+    root.replaceChildren(...top(w), theme.loading(w.watch ? `Opening the ${C.one}…` : `Reading the ${C.ones}…`));
     const body = await Promise.resolve(w.watch ? watch(w.watch) : w.up ? upload() : list(w)).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
-    if (drawn === where.key()) root.replaceChildren(top(w), ...(w.by && w.by !== me && !w.watch ? [h("div", { className: "row" }, h("h3", {}, who(w.by)), h("button", { type: "button", textContent: "Follow…", onclick: e => person.open(e.currentTarget, w.by) }))] : []), body);
+    if (drawn === where.key()) root.replaceChildren(...top(w), body);
   }
   await draw();
   where.onMove(el, () => where.key() !== drawn && draw(), C_ROUTE);

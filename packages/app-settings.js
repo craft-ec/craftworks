@@ -16,15 +16,16 @@ export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer apps {
 
-    .cw-appset { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-4); background: var(--cw-surface); color: var(--cw-fg); }
-    .cw-appset h3 { margin: 0 0 var(--cw-space-3); font-size: 1.05rem; }
-    .cw-appset h4 { margin: var(--cw-space-3) 0 var(--cw-space-2); font-size: var(--cw-text-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--cw-muted); }
-    .cw-appset label { display: grid; gap: 4px; margin-bottom: var(--cw-space-3); font-size: var(--cw-text-sm); font-weight: 600; }
-    .cw-appset select, .cw-appset textarea, .cw-appset input { font: inherit; padding: 6px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
-    .cw-appset textarea { min-height: 90px; resize: vertical; }
-    .cw-appset .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; align-items: center; }
+    .cw-appset { display: grid; min-width: 0; }
+    .cw-appset h3 { margin: 0; font-size: 1.05rem; }
+    .cw-appset h4 { margin: var(--cw-space-3) 0 var(--cw-space-2); font-size: var(--cw-text-sm); color: var(--cw-muted); }
+    .cw-appset .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; align-items: center; margin-top: var(--cw-space-3); }
+    .cw-appset .channels { display: grid; gap: var(--cw-space-2); }
+    .cw-appset .channel { display: grid; grid-template-columns: minmax(120px, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--cw-space-2); align-items: end; }
+    .cw-appset .channel label { display: grid; gap: 3px; color: var(--cw-muted); font-size: var(--cw-text-xs); min-width: 0; }
+    .cw-appset .channel :is(select, input), .cw-appset .row input { width: 100%; box-sizing: border-box; padding: 7px 9px; }
+    @media (max-width: 720px) { .cw-appset .channel { grid-template-columns: 1fr 1fr; padding-bottom: var(--cw-space-3); border-bottom: 1px solid var(--cw-line); } }
     .cw-appset .said { color: var(--cw-danger); font-size: var(--cw-text-sm); margin: 0; flex: 1; }
-    .cw-appset .ok { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; flex: 1; }
 }`;
   document.head.append(style);
   const h = (await ctx.require("theme")).h;
@@ -94,17 +95,17 @@ export async function start(ctx) {
     "": {
       title: "The space",
       fields: [
-        { key: "about", app: "space", label: "About" },
-        { key: "history", app: "space", label: "History", choices: [["", "7 days · 20 versions"], ["3", "3 days"], ["1", "1 day"], ["0", "Off"]] },
+        { key: "about", app: "space", label: "About", note: "What the space is for, shown to who finds it." },
+        { key: "history", app: "space", label: "Version history", note: "How long earlier versions are kept.", choices: [["", "7 days · 20 versions"], ["3", "3 days"], ["1", "1 day"], ["0", "Off"]] },
         // WHO SEES IT — the space's own read (owner only): every app inherits it unless it sets its own. "Anyone": the
         // space is PUBLIC (listed in Discover, its acts published). (10-16, Ivvor: no way to make a space public — read
         // was set per app only.)
-        { action: "read", path: "", label: "Visibility" },
-        { action: "join", path: "", label: "Join" },
-        { action: "invite", path: "", label: "Invite" },
-        { action: "post", path: "", label: "Post" },
+        { action: "read", path: "", label: "Visibility", note: "Who can see the space." },
+        { action: "join", path: "", label: "Who may join" },
+        { action: "invite", path: "", label: "Who may invite" },
+        { action: "post", path: "", label: "Who may post" },
         ...SIGNAL_FIELDS(""),
-        { action: "edit", path: "", label: "Edit" },
+        { action: "edit", path: "", label: "Who may edit" },
         // WHO WHAT IS IN IT MAY BE SHARED WITH (`share`): its members only, or people outside it too.
         { key: "with", app: "share", label: "Share with", choices: [["", "Members only"], ["anyone", "Members and people outside it"]] },
       ],
@@ -130,9 +131,9 @@ export async function start(ctx) {
       const add = h("input", { placeholder: "New channel", ariaLabel: "New channel" });
       host.replaceChildren(
         h("h4", { textContent: "Channels" }),
-        h("div", { style: "display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:var(--cw-space-2);align-items:center;overflow-x:auto" }, ...["Channel", "Post", "Read", ""].map(t => h("b", { textContent: t })), ...channels.list().flatMap(c => {
+        h("div", { className: "channels" }, ...channels.list().map(c => {
           const name = h("input", { value: c.name, ariaLabel: "Channel name" });
-          const acts = h("span", { className: "row" }, h("button", { type: "button", textContent: "Rename", onclick: () => channels.rename(c, name.value.trim()).then(draw, e => say(ctx.say(e))) }), h("button", { type: "button", textContent: "Delete", onclick: () => channels.remove(c).then(draw, e => say(ctx.say(e))) }));
+          const acts = h("span", {}, h("button", { type: "button", className: "cw-btn", textContent: "Rename", onclick: () => channels.rename(c, name.value.trim()).then(draw, e => say(ctx.say(e))) }), " ", h("button", { type: "button", className: "cw-btn icon", title: "Delete this channel", ariaLabel: `Delete ${c.name}`, onclick: () => channels.remove(c).then(draw, e => say(ctx.say(e))) }, theme.icon("trash")));
           // WHO MAY POST in it: the channel item's own rule (none: as Chat's), saved as chosen.
           const own = c.item?.meta?.write?.post ?? "";
           const sel = h("select", { ariaLabel: `Who may post in ${c.name}` }, h("option", { value: "", textContent: `As Chat: ${NAMES[r.policyIn("chat", "post")] ?? r.policyIn("chat", "post")}` }), ...["anyone", "members", "admins", "owner"].map(w => h("option", { value: w, textContent: NAMES[w] })));
@@ -143,9 +144,9 @@ export async function start(ctx) {
           const readSel = h("select", { ariaLabel: `Who may read ${c.name}` }, h("option", { value: "", textContent: "Members" }), ...["admins", "owner", ...(r.roles?.() ?? []).map(ro => `role:${ro.id}`), ...Object.keys(r.lists?.() ?? {}).map(id => `list:${id}`)].map(w => h("option", { value: w, textContent: `${w.startsWith("role:") ? `Role: ${(r.roles?.() ?? []).find(ro => `role:${ro.id}` === w)?.name}` : w.startsWith("list:") ? `${(r.lists?.()[w.slice(5)]?.people ?? []).length} chosen people` : NAMES[w]}` })));
           readSel.value = c.item?.meta?.read ?? "";
           readSel.onchange = () => channels.setRead(c, readSel.value || null).then(draw, e => say(ctx.say(e)));
-          return [name, sel, readSel, acts];
+          return h("div", { className: "channel" }, h("label", {}, "Name", name), h("label", {}, "Who may post", sel), h("label", {}, "Who may read", readSel), acts);
         })),
-        h("div", { className: "row" }, add, h("button", { type: "button", textContent: "Add", onclick: () => add.value.trim() && channels.add(add.value.trim()).then(draw, e => say(ctx.say(e))) })),
+        h("div", { className: "row" }, add, h("button", { type: "button", className: "cw-btn", textContent: "Add", onclick: () => add.value.trim() && channels.add(add.value.trim()).then(draw, e => say(ctx.say(e))) })),
       );
     };
     draw();
@@ -161,8 +162,7 @@ export async function start(ctx) {
       if (f.choices) return { f, input: h("select", {}, ...f.choices.map(([v, t]) => h("option", { value: v, textContent: t, selected: String(now ?? "") === v }))), now: String(now ?? "") };
       return { f, input: h("textarea", { value: now ?? "", maxLength: 2000 }), now };
     });
-    const btn = h("button", { type: "submit", className: "main", textContent: "Save" });
-    const f0 = S.fields.some(f => f.action) ? "Who" : "Setting";
+    const btn = h("button", { type: "submit", className: "cw-btn primary", textContent: "Save" });
     // WHAT IS PUBLIC ANYWAY (the space's own section): Visibility is the space's own read; a part made public at its own
     // level — joining, an app's or a kind's reading — said beside it (10-22: "Private" showed for a space anyone could
     // join and read the posts of).
@@ -176,7 +176,7 @@ export async function start(ctx) {
       return parts.length && r.policy("", "read") !== "anyone" ? h("p", { className: "said", style: "color:var(--cw-fg)" }, `Public in part: ${parts.join(" · ")} — so it is listed in Discover. Set each to Members to keep it private.`) : null;
     })() : null;
     const more = S.extra ? h("div", {}) : null;
-    const form = h("form", { className: "cw-appset", id: `settings-${(key || "space").replace("me:", "") || "everything"}` }, h("h3", { textContent: S.title }), publicParts, h("div", { className: "set-grid", style: "display:grid;grid-template-columns:max-content minmax(0,24rem);gap:var(--cw-space-2) var(--cw-space-3);align-items:center" }, h("b", { textContent: "Action" }), h("b", { textContent: f0 }), ...inputs.flatMap(({ f, input }) => [h("label", { textContent: f.label, style: "margin:0", htmlFor: (input.id ||= `set-${key || "space"}-${f.action ?? f.key}-${f.path ?? ""}`) }), input])), more, h("div", { className: "row" }, said, btn));
+    const form = h("form", { className: "cw-appset", id: `settings-${(key || "space").replace("me:", "") || "everything"}` }, h("h3", { textContent: S.title, hidden: !!sp && !!key && !key.startsWith("cap:") }), publicParts, ...inputs.map(({ f, input }) => ((input.id ||= `set-${key || "space"}-${f.action ?? f.key}-${f.path ?? ""}`), theme.setting(f.label, f.note ?? null, input))), more, S.fields.length ? h("div", { className: "row" }, said, btn) : said);
     // The button says saving and saved (`theme.action`, the one button feedback); a failure, said beside it.
     const submit = theme.action(btn, async () => {
         const changed = {};
@@ -225,10 +225,12 @@ export async function start(ctx) {
   async function page(sp) {
     const r = await roles.of.strict(sp);
     const me = (await (await ctx.require("space")).account()).id;
-    return h("div", { className: "cw-settings", style: "display:grid;gap:var(--cw-space-3)" }, await whole(r, () => section(sp, "", r, me)));
+    return h("div", { className: "cw-settings", style: "display:grid;gap:var(--cw-space-5)" }, await whole(r, () => section(sp, "", r, me)));
   }
-  // AN APP's settings, drawn INSIDE the app (its own Settings page): null when it has none.
-  const has = key => !!SECTIONS[key];
+  // AN APP's settings in a space (a part of the space's settings page): null when it has none. `sections`: every app with
+  // some, by its key.
+  const sections = Object.entries(SECTIONS).filter(([k]) => k).map(([key, s]) => ({ key, title: s.title }));
+  const has = key => sections.some(s => s.key === key);
   async function appPage(sp, key) {
     if (!SECTIONS[key]) return null;
     const r = await roles.of.strict(sp);
@@ -246,9 +248,9 @@ export async function start(ctx) {
     };
     return whole(r, () => section(sp, `cap:${cap}`, r, me));
   }
-  // WHERE A SECTION IS SET: a space's capability rules in the Space app (its Capabilities, at that capability), an app's
-  // own settings in the app; yours in Settings, "Permissions".
-  const href = (sp, key) => (sp ? (String(key).startsWith("cap:") ? `#/spaces/${sp.id}/capabilities/${String(key).slice(4)}` : `#/s/${sp.id}/${key}/settings`) : `#/settings/permissions/${key}`);
+  // WHERE A SECTION IS SET: a space's, all of them on the space's settings page (a capability's rules at that capability,
+  // an app's own beside them); yours in Settings, "Permissions".
+  const href = (sp, key) => (sp ? (String(key).startsWith("cap:") ? `#/spaces/${sp.id}/capabilities/${String(key).slice(4)}` : `#/spaces/${sp.id}/${key}`) : `#/settings/permissions/${key}`);
   // YOUR SPACE's SETTINGS (your Home): who may comment and vote on what you post — everything, then each app, an
   // item's own setting over both; inherited and kept in time as a space's are. The same sections, read and written
   // through `roles.personal`.
@@ -275,7 +277,7 @@ export async function start(ctx) {
     // (The choice is the card's — `directory.isListed` / `listMe`, Contact's checkbox the same.)
     const directory = await ctx.require("directory");
     const said = h("p", { className: "said", hidden: true });
-    const box = h("input", { type: "checkbox" });
+    const box = h("input", { type: "checkbox", className: "cw-switch" });
     ctx.background("app-settings: directory.isListed", directory.isListed().then(on => (box.checked = on)));
     box.onchange = () =>
       directory.listMe(box.checked).catch(e => {
@@ -283,10 +285,10 @@ export async function start(ctx) {
         said.textContent = ctx.say(e);
         said.hidden = false;
       });
-    const profile = h("section", { className: "cw-appset" }, h("h3", { textContent: "Your profile" }), h("label", {}, box, " Show me in Discover (anyone can find your name, id and public posts)"), said);
-    return h("div", { className: "cw-settings", style: "display:grid;gap:var(--cw-space-3)" }, profile, ...forms);
+    const profile = h("section", { className: "cw-appset" }, h("h3", { textContent: "Your profile" }), theme.setting("Show me in Discover", "Anyone can find your name, your id and your public posts.", box), said);
+    return h("div", { className: "cw-settings", style: "display:grid;gap:calc(var(--cw-space-5) * 1.5);max-width:760px" }, profile, ...forms);
   }
 
 
-  return { page, personalPage, appPage, capabilityPage, has, href, who: (r, path, action) => who(r, path, action) };
+  return { page, personalPage, appPage, capabilityPage, sections, has, href, who: (r, path, action) => who(r, path, action) };
 }

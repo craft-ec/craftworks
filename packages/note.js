@@ -19,25 +19,29 @@ const COLORS = [
 export async function mount(ctx, el) {
   el.innerHTML = `
     <style>@layer apps {
-      .keep { position: relative; }
-            .keep .composer { max-width: 600px; margin: 8px auto 28px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius);
-        box-shadow: var(--cw-shadow); padding: 10px var(--cw-space-4); display: grid; gap: var(--cw-space-2); background: var(--cw-surface); }
+      .keep { position: relative; padding: var(--cw-space-3) var(--cw-gutter); }
+      .keep .top { display: flex; align-items: center; gap: var(--cw-space-2) var(--cw-space-3); flex-wrap: wrap; }
+      .keep .top h1 { margin: 0; }
+      .keep .top .labelbar { flex: 1; min-width: 0; }
+      .keep .composer { max-width: 620px; margin: var(--cw-space-4) auto var(--cw-space-5); border: 1px solid var(--cw-line); border-radius: var(--cw-radius);
+        box-shadow: var(--cw-shadow); padding: 6px var(--cw-space-4); display: grid; gap: var(--cw-space-2); background: var(--cw-surface); }
       .keep .composer input, .keep .composer textarea, .keep .editor input, .keep .editor textarea { font: inherit;
         border: 0; outline: 0; background: transparent; color: inherit; resize: none; width: 100%; }
       .keep .composer .title, .keep .editor .title { font-weight: 600; }
       .keep .composer .row, .keep .editor .row { display: flex; align-items: center; gap: 6px; }
       .keep .row .end { margin-left: auto; }
-      .keep .section { font-size: var(--cw-text-xs); letter-spacing: .08em; color: var(--cw-muted); margin: 18px 0 var(--cw-space-2); }
-      .keep .cards { columns: 240px; column-gap: 12px; }
-      .keep.list .cards { columns: 1; max-width: 600px; margin: 0 auto; }
-      .keep .tools button, .keep .row button, .keep .pin { border: 0; background: none; cursor: pointer; font-size: 15px;
-        padding: var(--cw-space-1) 6px; border-radius: 50%; color: inherit; }
+      .keep .section { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); margin: var(--cw-space-4) 0 var(--cw-space-2); }
+      .keep .cards { columns: 230px; column-gap: 12px; }
+      @media (max-width: 640px) { .keep .cards { columns: 2; column-gap: 8px; } }
+      .keep.list .cards { columns: 1; max-width: 620px; margin: 0 auto; }
+      .keep .tools button, .keep .row button, .keep .pin { border: 0; background: none; cursor: pointer; font-size: 15px; line-height: 0;
+        padding: 8px; border-radius: 50%; color: inherit; }
+      .keep .row button.end { line-height: 1.4; border-radius: var(--cw-radius-sm); padding: 6px 12px; font-weight: 600; font-size: var(--cw-text-sm); }
       .keep .tools button:hover, .keep .row button:hover { background: var(--cw-hover); }
       .keep .swatches { display: flex; flex-wrap: wrap; gap: var(--cw-space-1); padding: 6px; border: 1px solid var(--cw-line);
         border-radius: var(--cw-radius); background: var(--cw-surface); position: absolute; z-index: 5; width: max-content; max-width: 90vw;
         box-shadow: var(--cw-shadow-lg); }
       .keep .swatches button { width: 26px; height: 26px; border-radius: 50%; border: 1px solid var(--cw-line); }
-      .keep .empty { text-align: center; color: var(--cw-muted); margin-top: 40px; }
       .keep .said { text-align: center; font-size: var(--cw-text-sm); }
       .keep dialog.editor { position: fixed; overflow: visible; width: min(600px, calc(100vw - 32px)); border: 0; border-radius: var(--cw-radius); padding: 14px var(--cw-space-4);
         box-shadow: var(--cw-shadow-lg); display: grid; gap: var(--cw-space-2); }
@@ -47,13 +51,12 @@ export async function mount(ctx, el) {
       .keep dialog.editor { max-height: calc(100vh - 32px); grid-template-rows: auto minmax(0, 1fr) auto auto auto; }
       .keep dialog.editor .body { overflow-y: auto; min-height: 0; }
       .keep dialog.editor .who { margin: 0; font-size: var(--cw-text-xs); opacity: .7; }
-      .keep .labelbar { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 0 auto 12px; max-width: 800px; }
-      .keep .labelbar:has(> :only-child) { display: none; }
+      .keep .labelbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
       .keep .labelbar button { font-size: var(--cw-text-sm); border: 1px solid var(--cw-line); background: none;
         border-radius: var(--cw-radius-pill); padding: 3px var(--cw-space-3); cursor: pointer; }
       .keep .labelbar button:hover { background: var(--cw-hover); }
       .keep .labelbar button[aria-pressed="true"] { background: var(--cw-selected); color: var(--cw-on-selected); border-color: transparent; }
-      .keep .labelbar .edit-labels { border-style: dashed; }
+      .keep .labelbar .edit-labels { border-color: transparent; color: var(--cw-muted); }
       .keep dialog.labels-editor { border: 0; border-radius: var(--cw-radius); padding: 14px var(--cw-space-4); width: min(320px, calc(100vw - 32px));
         box-shadow: var(--cw-shadow-lg); }
       .keep dialog.labels-editor:not([open]) { display: none; }
@@ -65,11 +68,11 @@ export async function mount(ctx, el) {
       .keep .labels-editor .done-l { display: block; margin: 12px 0 0 auto; }
     }</style>
     <div class="keep">
-      <div class="labelbar"></div>
+      <div class="top"><h1></h1><div class="labelbar"></div><span class="view"></span></div>
       <form class="composer">
         <input class="title" name="title" placeholder="Title" hidden>
         <div class="body"></div>
-        <div class="row" hidden><button type="button" class="palette" title="Background">🎨</button>
+        <div class="row" hidden><button type="button" class="palette" title="Background" aria-label="Background" data-i="palette"></button>
           <span class="audience-slot"></span>
           <button type="button" class="end close">Close</button></div>
       </form>
@@ -81,19 +84,21 @@ export async function mount(ctx, el) {
         <div class="label-slot"></div>
         <p class="who"></p>
         <div class="row"><span class="pin-slot"></span>
-          <button type="button" class="palette" title="Background">🎨</button>
-          <button type="button" class="archive-e" title="Archive">🗃️</button>
+          <button type="button" class="palette" title="Background" aria-label="Background" data-i="palette"></button>
+          <button type="button" class="archive-e" title="Archive" aria-label="Archive" data-i="archive"></button>
           <span class="acts-slot"></span>
           <button type="button" class="end done">Close</button></div>
       </dialog>
       <dialog class="labels-editor">
         <h3>Edit labels</h3>
-        <form class="line new-label"><input name="name" placeholder="Create new label" maxlength="50"><button title="Create">✔️</button></form>
+        <form class="line new-label"><input name="name" placeholder="Create new label" maxlength="50"><button title="Create" aria-label="Create" data-i="check"></button></form>
         <div class="label-lines"></div>
         <button type="button" class="done-l">Done</button>
       </dialog>
     </div>`;
   const root = el.querySelector(".keep");
+  const { icon, state, back } = await ctx.require("theme");
+  for (const b of root.querySelectorAll("[data-i]")) b.append(icon(b.dataset.i));
   const said = t => (root.querySelector(".said").textContent = t);
   let items, who, edge, pins, labels, pinUI, labelUI, sp = null, rs = null, at = null;
   // WHAT THE LIST LAST READ of this person's pins and labels (its view's read: awaited, the same in the page and in an
@@ -125,7 +130,7 @@ export async function mount(ctx, el) {
   // A NOTE's PAGE (`…/note/p/<ref>`): the one item page — the note, its comments — framed here.
   if (at.sub.startsWith("p/")) {
     const page = await (await ctx.require("item-page")).show(decodeURIComponent(at.sub.slice(2)), { app: "note", back: at.base, discover: at.who === "discover" });
-    root.replaceChildren(Object.assign(document.createElement("a"), { href: at.base, textContent: "← Notes" }), page);
+    root.replaceChildren(back(at.base, "Notes"), page);
     const stop = (await ctx.require("where")).onMove(root, () => (stop(), el.replaceChildren(), mount(ctx, el)));
     return;
   }
@@ -215,7 +220,7 @@ export async function mount(ctx, el) {
   const editorOf = (placeholder, files = []) => {
     const pick = attachments.picker({ space: sp, from: { app: "note" }, audience: () => who.value(), media: true });
     pick.preset?.(files);
-    return mdEditor.create({ pick, placeholder, label: "Note" });
+    return mdEditor.create({ pick, placeholder, label: "Note", bare: true });
   };
   // THE COMPOSER: a line until clicked, then title and body; a note is made when it closes with something in it.
   const composer = root.querySelector(".composer");
@@ -355,11 +360,11 @@ export async function mount(ctx, el) {
   // toggle draws it too (`render()`).
   const notesEl = root.querySelector(".notes");
   // THE VIEW, the page's: grid or list (a switch in its toolbar).
-  const viewBtn = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", style: "justify-self:end;margin:0 0 8px" });
-  const viewLabel = () => (viewBtn.textContent = list ? "▦ Grid view" : "☰ List view");
+  const viewBtn = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn" });
+  const viewLabel = () => ((viewBtn.title = viewBtn.ariaLabel = list ? "Show as a grid" : "Show as a list"), viewBtn.replaceChildren(icon(list ? "grid" : "list")));
   viewBtn.onclick = () => ((list = !list), viewLabel(), render());
   viewLabel();
-  notesEl.before(viewBtn);
+  root.querySelector(".view").replaceWith(viewBtn);
   let notesView = null;
   const render = () => notesView?.refresh();
   const drawNotes = () => {
@@ -368,6 +373,7 @@ export async function mount(ctx, el) {
     composer.hidden = others || archive || (!!rs && !mayPost);
     if (label && !now.labels.some(l => l.id === label)) label = null; // deleted meanwhile
     bar();
+    root.querySelector("h1").textContent = archive ? "Archive" : at.title;
     const inLabel = label ? new Set(now.labels.find(l => l.id === label)?.refs ?? []) : null;
     const all = held
       .map(note)
@@ -379,17 +385,17 @@ export async function mount(ctx, el) {
     const box = document.createElement("div");
     if (pinned.length) {
       const sec = Object.assign(document.createElement("div"), { className: "pinned-section" });
-      sec.append(Object.assign(document.createElement("div"), { className: "section", textContent: "PINNED" }), Object.assign(document.createElement("div"), { className: "cards pinned" }));
+      sec.append(Object.assign(document.createElement("div"), { className: "section", textContent: "Pinned" }), Object.assign(document.createElement("div"), { className: "cards pinned" }));
       sec.lastChild.append(...pinned.map(card));
       box.append(sec);
     }
     const others_ = Object.assign(document.createElement("div"), { className: "others-section" });
-    if (pinned.length && rest.length) others_.append(Object.assign(document.createElement("div"), { className: "section others-label", textContent: "OTHERS" }));
+    if (pinned.length && rest.length) others_.append(Object.assign(document.createElement("div"), { className: "section others-label", textContent: "Others" }));
     const cs = Object.assign(document.createElement("div"), { className: "cards others" });
     cs.append(...rest.map(card));
     others_.append(cs);
     box.append(others_);
-    if (!all.length) box.append(Object.assign(document.createElement("p"), { className: "empty", textContent: archive ? "Your archived notes appear here." : label ? "No notes with this label yet." : "Notes you add appear here." }));
+    if (!all.length) box.append(state(archive ? "Notes you archive are kept here." : label ? "No notes with this label yet." : at.others ? "No notes here yet." : "Notes you add appear here."));
     return box;
   };
 
@@ -409,9 +415,9 @@ export async function mount(ctx, el) {
       return x;
     };
     b.replaceChildren(
-      chip("All notes", !label, () => show(null)),
-      ...now.labels.map(l => chip(`🏷️ ${l.name}`, label === l.id, () => show(label === l.id ? null : l.id))),
-      chip("✏️ Edit labels", false, editLabels, "edit-labels"),
+      ...(now.labels.length ? [chip("All", !label, () => show(null))] : []),
+      ...now.labels.map(l => chip(l.name, label === l.id, () => show(label === l.id ? null : l.id))),
+      chip(now.labels.length ? "Edit labels" : "Add labels", false, editLabels, "edit-labels"),
     );
   }
 
@@ -421,7 +427,8 @@ export async function mount(ctx, el) {
     lEditor.querySelector(".label-lines").replaceChildren(
       ...(await labels.list()).map(l => {
         const line = Object.assign(document.createElement("div"), { className: "line" });
-        const del = Object.assign(document.createElement("button"), { type: "button", textContent: "🗑️", title: "Delete label" });
+        const del = Object.assign(document.createElement("button"), { type: "button", title: "Delete label", ariaLabel: "Delete label" });
+        del.append(icon("trash"));
         del.onclick = async () => {
           if (await (await ctx.require("theme")).ask(del, { text: `Delete the label “${l.name}”? It is removed from every note; the notes stay.`, ok: "Delete" })) labels.remove(l.id).catch(e => said(`Could not delete the label: ${ctx.say(e)}`));
         };
@@ -456,7 +463,7 @@ export async function mount(ctx, el) {
   rs?.onChange(() => root.isConnected && decide().then(() => (gate(), render())));
   // THE TABS (`where`'s, in every app's order): Your notes · the app's own · Discover.
   const actions = () => {
-    at.tabs([{ label: "Archive", href: at.space && !at.outside ? at.href("archive") : "#/note/archive", on: archive }], { yoursOn: !archive });
+    at.tabs([{ label: "Archive", href: "#/note/archive", on: archive && !at.space }, ...(at.space && !at.outside ? [{ label: "Archive", href: at.href("archive"), on: archive, here: true }] : [])], { yoursOn: !archive });
   };
   actions();
   notesView = ctx.view(notesEl, {

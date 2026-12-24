@@ -282,14 +282,28 @@ export async function start(ctx) {
   // with its PIN; each holding another account counted a wrong try, most were locked). A build from before the
   // question lists nothing: its accounts are reached by "another account" (the PIN asked of each, as before).
   // In order: this build's, then the earlier builds' newest first (each account under the newest build listing it).
-  async function accounts() {
-    const out = new Map();
-    for (const did of (await ctx.optional("auth: accounts", id.accounts(), () => null))?.accounts ?? []) out.set(did, null);
+  // `seen(list)`: what is known so far, as it is — this build's, then with the newest earlier builds' — for a page to
+  // show while the rest are read (a node with ~160 of them: up to a minute after an update).
+  async function accounts(seen = null) {
+    const own = await ownAccounts();
+    const listed = () => {
+      const out = new Map(own.map(did => [did, null]));
+      for (const prior of ctx.identityPrior) for (const did of accountsAt(prior) ?? []) if (!out.has(did)) out.set(did, prior);
+      return [...out].map(([did, prior]) => ({ did, prior }));
+    };
+    if (seen) {
+      seen(own.map(did => ({ did, prior: null })));
+      await readList(ctx.identityPrior.slice(0, 8), "the accounts on this node: the newest builds first");
+      seen(listed());
+    }
     // (Each build read into the machine: its own list, or the one kept here when it was unregistered — B2.)
     await readAll("the accounts on this node: every build");
-    for (const prior of ctx.identityPrior) for (const did of accountsAt(prior) ?? []) if (!out.has(did)) out.set(did, prior);
-    return [...out].map(([did, prior]) => ({ did, prior }));
+    return listed();
   }
+  const ownAccounts = async () => (await ctx.optional("auth: accounts", id.accounts(), () => null))?.accounts ?? [];
+  // WHETHER AN ACCOUNT MAY BE HERE THAT NO LIST NAMES: a build a PIN may go to that cannot say whom it holds (B1, B6).
+  // After `accounts()`. Without one, "an account from an earlier version" is nothing a person can have.
+  const unnamed = () => ctx.identityPrior.some(p => PIN_FROM.includes(at(p).s) && accountsAt(p) == null);
   // THE ACCOUNT A LOGIN NAMES WHEN THE PERSON PICKED NONE (FOUNDATION B1, B7): the one the NEWEST build listing accounts
   // lists — this build first, then the earlier builds newest first (`accounts`' order): the account used last on this
   // node. That build lists several, or no build lists any: none (the person picks). No store: derived from the lists.
@@ -344,16 +358,22 @@ export async function start(ctx) {
     // opens nothing, against the accounts this build does hold) and no "wrong PIN" is made of it: the find walk, then
     // `missing` (11-27, gate107-1: B's account held only by a candidate build this one's history never had — this build,
     // listing 6 others, counted B's right PIN as wrong).
+    // THE PIN IS THE CHOSEN ACCOUNT's, OR IT IS WRONG (12-24: another account's PIN logged that person in instead). This
+    // build is told which was chosen and opens no other (`UnlockAccount`). An EARLIER build is not — it hands over
+    // whichever member the PIN is of: another's is never taken.
+    const isChosen = hexDid => glue.did_of(hexBytes(hexDid)) === did;
     let r = null;
     if (did) {
+      // (This build's own list first: an account on it needs no earlier build read.)
+      if ((await ownAccounts()).includes(did)) return id.unlock(pin, did);
       const list = await accounts();
       const held = list.find(a => a.did === did);
-      if (held && !held.prior) return id.unlock(pin);
       if (held) {
         const h = await askOnce(held.prior);
+        if (h?.handed && !isChosen(h.handed.did)) return { wrongPin: {} };
         return h?.handed ? take(held.prior, h) : (h ?? { missing: true });
       }
-      if (!list.some(a => !a.prior)) r = await id.unlock(pin);
+      if (!list.some(a => !a.prior)) r = await id.unlock(pin, did);
     } else r = await id.unlock(pin);
     if (r && !r.wrongPin) return r;
     // NOT CHOSEN (the login's list not drawn yet when the PIN came — 11-06, v458: every build read, 45 s), and not
@@ -420,11 +440,12 @@ export async function start(ctx) {
   // (no account has them — a typo never makes an empty account).
   let joining = null;
   const joined = [];
-  async function join(entropy, pin, { fresh = false, own = false } = {}) {
-    if (!joining || joining.entropyHex !== hex(entropy)) {
+  // (`did`: the account the person said is theirs — words that open another are refused before anything is made.)
+  async function join(entropy, pin, { fresh = false, own = false, did = null } = {}) {
+    if (!joining || joining.entropyHex !== hex(entropy) || joining.wanted !== did) {
       const member = crypto.getRandomValues(new Uint8Array(32));
-      const a = await id.accountOf(entropy, { fresh, own });
-      joining = { entropyHex: hex(entropy), entropy, did: a.didBytes, data: a.data, member };
+      const a = await id.accountOf(entropy, { fresh, own, did });
+      joining = { entropyHex: hex(entropy), wanted: did, entropy, did: a.didBytes, data: a.data, member };
     }
     const r = await id.provision(joining.member, joining.did, pin, joining.data);
     if (r.unlocked) {
@@ -455,7 +476,7 @@ export async function start(ctx) {
 
   return {
     loggedInHere: () => !!current && startedOut === true,
-    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, namedOf, join, logout, restart, current: () => current, identity: id,
+    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, unnamed, namedOf, join, logout, restart, current: () => current, identity: id,
     // `fn({ entropy, did, node, fresh })`, called after a words login or a registration, before the words are wiped.
     onJoined: f => joined.push(f),
   };

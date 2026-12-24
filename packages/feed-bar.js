@@ -15,15 +15,21 @@
 //                                                  // reaches further on its own; an empty or stalled list waits for a click
 //   bar.span()                                     // words for the window ("this week", "in the last 30 days")
 export async function start() {
-  const h = (await ctx.require("theme")).h;
+  const { h, icon } = await ctx.require("theme");
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
-    .cw-feedbar { display: flex; gap: var(--cw-space-2); align-items: center; flex-wrap: wrap; }
-    .cw-feedbar .lbl { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-feedbar select, .cw-feedbar button { font: inherit; padding: 3px 8px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line);
-      background: var(--cw-surface); color: var(--cw-fg); cursor: pointer; }
-    .cw-feedbar-older { display: block; margin: var(--cw-space-3) auto; font: inherit; padding: 5px 14px; border-radius: 999px;
+    .cw-feedbar { display: flex; gap: var(--cw-space-2) var(--cw-space-4); align-items: center; flex-wrap: wrap; justify-content: space-between; border-bottom: 1px solid var(--cw-line); min-width: 0; }
+    .cw-feedbar .feeds { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; margin-bottom: -1px; }
+    .cw-feedbar .feeds button { flex: none; border: 0; border-radius: 0; background: none; color: var(--cw-muted); font: inherit; font-weight: 500; padding: 9px 12px; cursor: pointer; border-bottom: 2px solid transparent; }
+    .cw-feedbar .feeds button:hover { color: var(--cw-fg); }
+    .cw-feedbar .feeds button[aria-pressed="true"] { color: var(--cw-fg); font-weight: 650; border-bottom-color: var(--cw-accent); }
+    .cw-feedbar .narrow { display: flex; gap: 2px; align-items: center; min-width: 0; }
+    .cw-feedbar .narrow select, .cw-feedbar .narrow button { font: inherit; font-size: var(--cw-text-sm); padding: 5px 6px; border-radius: var(--cw-radius-sm); border: 0; background: none; color: var(--cw-muted); cursor: pointer; }
+    .cw-feedbar .narrow :is(select, button):hover { background: var(--cw-hover); color: var(--cw-fg); }
+    .cw-feedbar .narrow option { background: var(--cw-surface); color: var(--cw-fg); }
+    @media (max-width: 640px) { .cw-feedbar { row-gap: 0; border-bottom: 0; } .cw-feedbar .feeds { flex: 1 0 100%; border-bottom: 1px solid var(--cw-line); margin: 0; } }
+    .cw-feedbar-older { display: block; margin: var(--cw-space-5) auto; font: inherit; font-size: var(--cw-text-sm); font-weight: 600; padding: 7px 18px; border-radius: 999px;
       border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); cursor: pointer; }
 }`;
   document.head.append(style);
@@ -36,7 +42,7 @@ export async function start() {
   function create({ onChange = () => {}, kinds = [] } = {}) {
     const st = { sort: "new", window: "week", by: "votes", reorder: "ranked", desc: true, months: 1, counts: [], kind: null };
     const changed = () => onChange(st);
-    const pick = (options, value, set) => h("select", { onchange: e => (set(e.target.value), changed()) }, ...options.map(([v, t]) => h("option", { value: v, textContent: t, selected: v === value })));
+    const pick = (ariaLabel, options, value, set) => h("select", { ariaLabel, onchange: e => (set(e.target.value), changed()) }, ...options.map(([v, t]) => h("option", { value: v, textContent: t, selected: v === value })));
     return {
       state: st,
       sort: () => st.sort,
@@ -47,14 +53,15 @@ export async function start() {
         h(
           "div",
           { className: "cw-feedbar" },
-          h("span", { className: "lbl", textContent: "feed" }),
-          pick([["new", "✨ New"], ["hot", "🔥 Hot"], ["best", "👍 Best"], ["rising", "📈 Rising"], ["top", "🏆 Top"], ["popular", "👁 Popular"]], st.sort, v => ((st.sort = v), (st.months = 1), (st.counts = []))),
-          st.sort === "new" ? null : pick([["day", "Today"], ["week", "This week"], ["month", "This month"]], st.window, v => (st.window = v)),
-          kinds.length > 1 ? pick([["", "All kinds"], ...kinds.map(k => [k.id, k.label])], st.kind ?? "", v => (st.kind = v || null)) : null,
-          st.sort === "top" ? pick([["votes", "Top votes"], ["comments", "Top comments"]], st.by, v => (st.by = v)) : null,
-          h("span", { className: "lbl", textContent: "sort" }),
-          pick([["ranked", "Default"], ["time", "Time"], ["votes", "Votes"], ["comments", "Comments"], ["views", "Views"]], st.reorder, v => (st.reorder = v)),
-          st.reorder === "ranked" ? null : h("button", { type: "button", title: "Direction", textContent: st.desc ? "▼" : "▲", onclick: () => ((st.desc = !st.desc), changed()) }),
+          h("div", { className: "feeds", role: "group", ariaLabel: "Which ones" }, ...[["new", "New"], ["hot", "Hot"], ["best", "Best"], ["rising", "Rising"], ["top", "Top"], ["popular", "Popular"]].map(([v, t]) =>
+            h("button", { type: "button", textContent: t, ariaPressed: String(st.sort === v), onclick: () => ((st.sort = v), (st.months = 1), (st.counts = []), changed()) }))),
+          h("div", { className: "narrow" },
+            st.sort === "new" ? null : pick("Over", [["day", "Today"], ["week", "This week"], ["month", "This month"]], st.window, v => (st.window = v)),
+            st.sort === "top" ? pick("Top by", [["votes", "By votes"], ["comments", "By comments"]], st.by, v => (st.by = v)) : null,
+            kinds.length > 1 ? pick("Kind", [["", "All kinds"], ...kinds.map(k => [k.id, k.label])], st.kind ?? "", v => (st.kind = v || null)) : null,
+            pick("Order", [["ranked", "Default order"], ["time", "By time"], ["votes", "By votes"], ["comments", "By comments"], ["views", "By views"]], st.reorder, v => (st.reorder = v)),
+            st.reorder === "ranked" ? null : h("button", { type: "button", title: st.desc ? "Most first" : "Least first", ariaLabel: st.desc ? "Most first" : "Least first", onclick: () => ((st.desc = !st.desc), changed()) }, icon(st.desc ? "arrowdown" : "arrowup")),
+          ),
         ),
       reorder: list => {
         if (st.reorder === "ranked") return list;

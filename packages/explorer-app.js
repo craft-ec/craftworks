@@ -4,22 +4,24 @@
 // marked (what your nodes do is the Nodes app's, your money the Wallet's). Read-only; every value is the core's reading of a public contract (`clock`, `statement_status`,
 // `stakers`, `entry_status`, …). Refreshed as the beacon advances.
 export async function mount(ctx, el) {
+  const theme = await ctx.require("theme");
+  const { h, cell, table, stats } = theme;
   el.innerHTML = `<style>@layer apps {
-    .ex { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); max-width: 64rem; }
-    .ex h2, .ex h3, .ex p { margin: 0; }
-    .ex h3 { font-size: 1rem; margin-top: var(--cw-space-2); }
-    .ex .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .ex table { border-collapse: collapse; width: 100%; font-size: var(--cw-text-sm); }
-    .ex th, .ex td { text-align: left; padding: 4px 10px 4px 0; border-bottom: 1px solid var(--cw-line); vertical-align: top; white-space: nowrap; }
-    .ex td.num, .ex th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .ex { display: grid; gap: calc(var(--cw-space-5) * 1.3); padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); max-width: 1040px; }
+    .ex > div { display: grid; gap: calc(var(--cw-space-5) * 1.3); min-width: 0; }
+    .ex section { display: grid; gap: var(--cw-space-3); min-width: 0; }
+    .ex h3, .ex p { margin: 0; }
+    .ex h3 { font-size: 1.05rem; }
+    .ex .note { color: var(--cw-muted); font-size: var(--cw-text-sm); max-width: 70ch; }
     .ex code { font-size: var(--cw-text-sm); }
-    .ex .ok { color: #2aa876; } .ex .wait { color: #b38700; } .ex .bad { color: var(--cw-danger); }
-    .ex .scroll { overflow-x: auto; }
-  }</style><div class="ex"><h2>🌐 Network</h2><p class="note" data-x="said"></p><div data-x="body"></div></div>`;
-  const said = el.querySelector('[data-x="said"]');
+  }</style><div class="ex"><div data-x="body"></div></div>`;
+  (await ctx.require("where")).menu([{ label: "Overview", icon: "network", href: "#/network", on: true }]);
+  const headEl = theme.head("Network", { sub: "Reading…" });
+  el.querySelector(".ex").prepend(headEl);
+  const said = headEl.querySelector("p");
   const body = el.querySelector('[data-x="body"]');
   const tokens = await ctx.require("tokens");
-  if (!tokens.on) return (said.textContent = "No beacon on this site.");
+  if (!tokens.on) return (said.textContent = "This site does not follow the token network yet.");
   const [node, index, beaconSvc, statement, keeper, auth] = await Promise.all(["node", "index", "beacon", "statement", "keeper", "auth"].map(n => ctx.require(n)));
   const { core } = node;
   const Core = node.glue.CraftworksCore;
@@ -31,27 +33,12 @@ export async function mount(ctx, el) {
   const clk = Core.clock();
   const short = h => (h ? `${h.slice(0, 8)}…` : "—");
   const craft = n => (Number(BigInt(n) / 1000000n) / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 });
-  const cell = (await ctx.require("theme")).cell;
   const code = t => {
     const td = document.createElement("td");
     td.append(Object.assign(document.createElement("code"), { textContent: t }));
     return td;
   };
-  const table = (head, rows) => {
-    const t = document.createElement("table");
-    t.createTHead().insertRow().append(...head.map(([x, cls]) => Object.assign(document.createElement("th"), { textContent: x, className: cls ?? "" })));
-    const tb = t.createTBody();
-    for (const r of rows) tb.insertRow().append(...r);
-    if (!rows.length) tb.insertRow().append(Object.assign(cell("none"), { colSpan: head.length, className: "note" }));
-    const w = Object.assign(document.createElement("div"), { className: "scroll" });
-    w.append(t);
-    return w;
-  };
-  const section = (title, note, node_) => {
-    const s = document.createElement("section");
-    s.append(Object.assign(document.createElement("h3"), { textContent: title }), Object.assign(document.createElement("p"), { className: "note", textContent: note }), node_);
-    return s;
-  };
+  const section = (title, note, node_) => h("section", {}, h("h3", { textContent: title }), h("p", { className: "note", textContent: note }), node_);
   // A contract's state as the node gives it (null: not there).
   const stateOf = async idBytes => {
     const idHex = hexOf(idBytes);
@@ -62,17 +49,18 @@ export async function mount(ctx, el) {
   // A VIEW (`ctx.view`, render form): built again on each data change and each beacon height, put in place only when
   // it differs.
   async function draw() {
-    const h = beaconSvc.status().height;
-    if (h == null) return (said.textContent = "Reading the beacon…");
-    const e = Math.floor(h / clk.standing);
-    const c = Math.floor(h / clk.claims);
+    const height = beaconSvc.status().height;
+    if (height == null) return (said.textContent = "Reading the clock…"), theme.loading("Reading the network…");
+    const e = Math.floor(height / clk.standing);
+    const c = Math.floor(height / clk.claims);
     const parts = [];
 
     // CLOCK
-    parts.push(section("Clock", "One beacon for the network: every stamp, epoch and lot is read from it.", table(
-      [["Height", "num"], ["Standing epoch", "num"], ["Claims epoch", "num"], ["Next claims epoch at", "num"], ["Its entrants close at", "num"]],
-      [[cell(String(h), "num"), cell(String(e), "num"), cell(String(c), "num"), cell(String((c + 1) * clk.claims), "num"), cell(String((c + 1) * clk.claims - clk.lead), "num")]],
-    )));
+    parts.push(section("Clock", "One clock for the whole network: every stamp, epoch and lot is read from it.", stats([["Height", String(height)], ["Standing epoch", String(e)], ["Claims epoch", String(c)], ["Next claims epoch at", String((c + 1) * clk.claims)], ["Its entrants close at", String((c + 1) * clk.claims - clk.lead)]])));
+
+    // REGISTRIES
+    const net = await ctx.optional("explorer-app: keeper.network", keeper.network?.(e), () => null);
+    if (net) parts.push(section("Kept by the network", "What is kept, and by how many (this epoch and the last).", stats([["Files", String(net.files)], ["Size", theme.size(net.bytes)], ["Keepers", String(net.keepers)]])));
 
     // STATEMENTS
     const st = [];
@@ -85,7 +73,7 @@ export async function mount(ctx, el) {
         st.push([cell(String(x), "num"), code(short(p.root)), s?.accepted != null ? cell(`accepted (${s.accepted})`, "ok") : cell(s?.waiting ?? "—", "wait"), cell(iss ? String(iss.keepers) : "—", "num"), cell(iss ? craft(iss.total) : "—", "num")]);
       }
     }
-    parts.push(section("Statements", "Each epoch's root of who kept and earned; value once its witnesses sign it.", table([["Epoch", "num"], ["Root"], ["Witnesses"], ["Keepers paid", "num"], ["$CRAFT minted", "num"]], st)));
+    parts.push(section("Statements", "Who kept and earned in each epoch. It counts once its witnesses have signed it.", table([["Epoch", "num"], ["Root"], ["Witnesses"], ["Keepers paid", "num"], ["$CRAFT minted", "num"]], st)));
 
     // WITNESS LOT
     const lotRows = [];
@@ -94,7 +82,7 @@ export async function mount(ctx, el) {
       if (!claims.length) lotRows.push([cell(String(x), "num"), cell("no entrants: the baseline witnesses alone", "note"), cell(""), cell(""), cell("")]);
       for (const k of claims) lotRows.push([cell(String(x), "num"), cell(k.owner === myDid ? "you" : short(k.owner)), cell(craft(k.amount), "num"), code(short(k.key)), cell(k.key === myKey ? "this node" : "")]);
     }
-    parts.push(section("Witness lot", "The valid stakers of each claims epoch — a claim in their own chain, accepted before the epoch froze: each entry's witnesses are drawn from them, by stake.", table([["Claims epoch", "num"], ["Account"], ["$CRAFT staked", "num"], ["Witness key"], [""]], lotRows)));
+    parts.push(section("Witness lot", "The accounts whose stake lets them be drawn as witnesses in each claims epoch.", table([["Claims epoch", "num"], ["Account"], ["$CRAFT staked", "num"], ["Witness key"], [""]], lotRows)));
 
     // WITNESS QUEUE
     const qRows = [];
@@ -108,14 +96,10 @@ export async function mount(ctx, el) {
         qRows.push([cell(String(x), "num"), code(short(q.token)), cell(q.owner === myDid ? "you" : short(q.owner)), cell(String(q.seq), "num"), cell(s?.kind ?? "—"), cell(s?.stamp != null ? String(s.stamp) : "—", "num"), cell(s?.signatures != null ? String(s.signatures) : "—", "num"), status]);
       }
     }
-    parts.push(section("Witness queue", "Every new token entry, waiting for its drawn witnesses (this epoch and the last, newest first).", table([["Epoch", "num"], ["Token"], ["Chain owner"], ["Seq", "num"], ["Entry"], ["Stamp", "num"], ["Signatures", "num"], ["Status"]], qRows)));
+    parts.push(section("Witness queue", "New token entries and their signatures (this epoch and the last, newest first).", table([["Epoch", "num"], ["Token"], ["Chain owner"], ["Seq", "num"], ["Entry"], ["Stamp", "num"], ["Signatures", "num"], ["Status"]], qRows)));
 
-    // REGISTRIES
-    const net = await ctx.optional("explorer-app: keeper.network", keeper.network?.(e), () => null);
-    parts.push(section("Registries", "What the network keeps, and who keeps it (this epoch and the last).", table([["Files listed", "num"], ["Bytes", "num"], ["Keepers", "num"]], net ? [[cell(String(net.files), "num"), cell(`${(net.bytes / 1e6).toFixed(1)} MB`, "num"), cell(String(net.keepers), "num")]] : [])));
-
-    said.textContent = `At height ${h}.`;
-    const box = document.createElement("div");
+    said.textContent = `At height ${height}: the public records tokens and keepers run on`;
+    const box = h("div", { style: "display:contents" });
     box.append(...parts);
     return box;
   }
@@ -123,9 +107,9 @@ export async function mount(ctx, el) {
   const view = ctx.view(body, { render: async () => (await draw()) ?? document.createTextNode("") });
   // (The beacon's clock: a new height is what this page shows — every 8 heights at most.)
   let drawnAt = -Infinity;
-  beaconSvc.onHeight(h => {
-    if (!el.isConnected || (h != null && h - drawnAt < 8)) return;
-    drawnAt = h ?? drawnAt;
+  beaconSvc.onHeight(at => {
+    if (!el.isConnected || (at != null && at - drawnAt < 8)) return;
+    drawnAt = at ?? drawnAt;
     view.refresh();
   });
 }

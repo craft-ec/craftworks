@@ -8,8 +8,110 @@
 //   --cw-font --cw-font-mono --cw-text-sm --cw-text-xs
 //   --cw-bg --cw-fg --cw-muted --cw-line --cw-surface --cw-hover --cw-pressed --cw-scrim
 //   --cw-accent --cw-accent-fg --cw-selected --cw-on-selected --cw-danger --cw-on-pastel
+//   --cw-chrome (the header, the side panel, the dock: what is around an app) --cw-accent-soft --cw-font-read
 //   --cw-space-1…5 --cw-radius-sm --cw-radius --cw-radius-pill --cw-shadow --cw-shadow-lg
-export async function start() {
+//
+// ONE SYSTEM, EACH APP ITS OWN: every app shares the type, the spacing, the parts and the chrome; its ACCENT is its own
+// (`APPS`: what its buttons, links, marks and icon are drawn in, on the page and in its frame: `data-app` on the root,
+// kept to the route), and so is its LAYOUT, made for its job. Contrast of each pair: tools/theme-contrast.mjs.
+export const APPS = {
+  // route: [its colour on light (white on it, and it on white), its colour on dark, its icon's lines]
+  chat: ["#5b4bd6", "#aba0ff", "M4 5h16v11h-9l-5 4v-4H4zM8 9h8M8 12.5h5"],
+  mail: ["#1b66c4", "#8ab8ff", "M3 6h18v12.5H3zM3.5 6.5L12 13l8.5-6.5"],
+  contact: ["#0b7a75", "#5fd0c9", "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0"],
+  board: ["#c0400f", "#ff9d78", "M12 3.5l7 7.5h-4v5H9v-5H5zM6 20h12"],
+  blog: ["#a8325a", "#f79bb9", "M4 20l1.5-5.5L16 4l4 4L9.5 18.5zM13.5 6.5l4 4"],
+  wiki: ["#3a6173", "#9cc3d5", "M12 6.5c-2-1.5-5-2-9-2v13.5c4 0 7 .5 9 2 2-1.5 5-2 9-2V4.5c-4 0-7 .5-9 2zM12 6.5V20"],
+  docs: ["#2460c0", "#93b9ff", "M6 3h8l4.5 4.5V21H6zM9 11h6.5M9 14h6.5M9 17h4"],
+  sheets: ["#1d7544", "#77d39d", "M4 4h16v16H4zM4 9.5h16M4 14.8h16M10 4v16"],
+  slides: ["#9a5200", "#f6b25f", "M3 4.5h18V16H3zM12 16v4M8 20.5h8M10.3 8l4 2.3-4 2.3z"],
+  note: ["#7d6000", "#e6c65a", "M5 4h14v10.5L13.5 20H5zM13.5 20v-5.5H19M8.5 8.5h7"],
+  form: ["#7a3fb5", "#cfa4f5", "M5 3.5h14v17H5zM8 9l1.2 1.2L11.5 8M14 9.5h2M8 15l1.2 1.2 2.3-2.2M14 15.5h2"],
+  vote: ["#127062", "#6fd3c1", "M4.5 11h15v9.5h-15zM8.5 11V3.5h7V11M9 15.5h6"],
+  paste: ["#4b5563", "#b6c0cd", "M8.5 7.5L4 12l4.5 4.5M15.5 7.5L20 12l-4.5 4.5M13.5 5l-3 14"],
+  drive: ["#0e6b9a", "#7cc7ee", "M3 6h6.5L12 8.5h9V19H3z"],
+  bundle: ["#8a5434", "#e3b08f", "M12 3l8 4.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"],
+  video: ["#c42c39", "#ff9a9f", "M3 5h18v14H3zM10 8.8l5.5 3.2-5.5 3.2z"],
+  audio: ["#a92f88", "#f39bda", "M9 18V6l11-2.5V15.5M9 18a2.7 2.7 0 1 1-5.4 0A2.7 2.7 0 0 1 9 18zM20 15.5a2.7 2.7 0 1 1-5.4 0 2.7 2.7 0 0 1 5.4 0z"],
+  image: ["#4a7519", "#a9d273", "M4 4.5h16v15H4zM4 16l5-5 4.5 4.5 2.5-2.5 4 4M15.5 8.5h.01"],
+  book: ["#93402f", "#f0a593", "M5 5.5A2.5 2.5 0 0 1 7.5 3H19v15H7.5A2.5 2.5 0 0 0 5 20.5zM5 20a1.5 1.5 0 0 0 1.5 1H19v-3M9 7.5h6"],
+  caption: ["#0e6f8a", "#74cbe3", "M3 5h18v14H3zM10.5 10.3a2.2 2.2 0 1 0 0 3.4M17.5 10.3a2.2 2.2 0 1 0 0 3.4"],
+  spaces: ["#3d5a80", "#a3bfe0", "M3 20.5V10l5.5-5 5.5 5v10.5zM14 11.5l2.5-2 4.5 4v7h-7M7 20.5V15h3v5.5"],
+  store: ["#2f4fc4", "#a0b3ff", "M5 8h14l1 12.5H4zM8.5 11V7a3.5 3.5 0 0 1 7 0v4"],
+  settings: ["#525b66", "#bac3ce", "M3.5 8h8M16.5 8h4M3.5 16h4M12.5 16h8M14 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM10 13.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"],
+  nodes: ["#3f6b4f", "#9bcfac", "M4 4.5h16V11H4zM4 13.5h16V20H4zM7.5 7.8h.01M7.5 16.8h.01"],
+  wallet: ["#6b5b1e", "#d9c77c", "M4 7.5h16V20H4zM4 7.5l12-4v4M16 13.8h.01"],
+  network: ["#3a5fa0", "#a1bdf0", "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c4.5 5 4.5 13 0 18M12 3c-4.5 5-4.5 13 0 18"],
+};
+// THE ICONS every page draws its controls with: lines on a 24 grid, in the text's own colour.
+const LINES = {
+  home: "M4 11l8-7 8 7v9h-5.5v-6h-5v6H4z",
+  apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5L16 16",
+  bell: "M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7zM10 20a2 2 0 0 0 4 0",
+  at: "M16 12a4 4 0 1 0-8 0 4 4 0 0 0 8 0zM16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.5 7.1",
+  clock: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3.5 2",
+  menu: "M4 7h16M4 12h16M4 17h16",
+  close: "M6 6l12 12M18 6L6 18",
+  plus: "M12 5v14M5 12h14",
+  back: "M15 5l-7 7 7 7",
+  down: "M6 9l6 6 6-6",
+  check: "M5 12.5l4.5 4.5L19 7",
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  send: "M20.5 3.5L3 10.5l7 3.5 3.5 7zM10 14L20.5 3.5",
+  comment: "M4 5h16v11h-9l-5 4v-4H4z",
+  clip: "M19.5 11.5L12 19a4.6 4.6 0 0 1-6.5-6.5L13.3 4.7a3.1 3.1 0 0 1 4.4 4.4l-7.7 7.7a1.5 1.5 0 0 1-2.2-2.2L14.5 8",
+  lock: "M6 11h12v9.5H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11",
+  hash: "M9.5 4l-2 16M16.5 4l-2 16M5 9h15M4 15h15",
+  pin: "M8.5 3.5h7l-1 6.5 4 4h-13l4-4zM12 14v6.5",
+  undo: "M8 5L4 9l4 4M4 9h10a5.5 5.5 0 0 1 0 11h-3",
+  redo: "M16 5l4 4-4 4M20 9H10a5.5 5.5 0 0 0 0 11h3",
+  print: "M7 9V3.5h10V9M7 17H4V9h16v8h-3M7 14h10v6.5H7z",
+  people: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.3a3.5 3.5 0 0 1 0 6.4M18 14.3a6.5 6.5 0 0 1 3.5 5.7",
+  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c4.5 5 4.5 13 0 18M12 3c-4.5 5-4.5 13 0 18",
+  reply: "M9 6l-5 5 5 5M4 11h10a6 6 0 0 1 6 6v1.5",
+  smile: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.3 14a4.2 4.2 0 0 0 7.4 0M9 9.5h.01M15 9.5h.01",
+  edit: "M4 20l1-4L16 5l3 3L8 19z",
+  trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13",
+  hide: "M4 4l16 16M9.5 9.7a3.5 3.5 0 0 0 4.8 4.8M6.5 7.3C4.2 9 3 12 3 12s3 6 9 6c1.5 0 2.8-.4 4-1M11 6.05C18 5.5 21 12 21 12s-.7 1.5-2 2.9",
+  list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+  numbers: "M10 6h10M10 12h10M10 18h10M4 4.5l1.5-1v5M3.8 14.5a1.3 1.3 0 0 1 2.4.8c0 1-2.4 2.2-2.4 3.2h2.6",
+  code: "M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5",
+  clear: "M6 5h12M12 5l-2 9M4 4l16 16M8 19h6",
+  palette: "M12 3.5a8.5 8.5 0 1 0 0 17c1.8 0 2-1.2 1.4-2.2-.8-1.5.2-2.8 1.8-2.8h2.3a3 3 0 0 0 3-3c0-5-3.8-9-8.5-9zM7.5 12h.01M10 7.8h.01M14.5 8h.01",
+  play: "M7.5 4.5l12 7.5-12 7.5z",
+  folder: "M3.5 6h6l2 2.5h9V19h-17z",
+  file: "M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5",
+  star: "M12 3.8l2.5 5.3 5.7.8-4.1 4 1 5.8-5.1-2.8-5.1 2.8 1-5.8-4.1-4 5.7-.8z",
+  arrowup: "M12 19V5M6 11l6-6 6 6",
+  arrowdown: "M12 5v14M6 13l6 6 6-6",
+  upload: "M12 16V4M7 9l5-5 5 5M4 16v4h16v-4",
+  download: "M12 4v12M7 11l5 5 5-5M4 16v4h16v-4",
+  quote: "M5 17c2.5-1 4-3 4-6V7H4v5h4M15 17c2.5-1 4-3 4-6V7h-5v5h4",
+  tasks: "M4 6l1.5 1.5L8 5M4 13l1.5 1.5L8 12M11.5 6.5H20M11.5 13.5H20M11.5 19.5H20M5 19.5h1.5",
+  table: "M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14",
+  rule: "M4 12h16M7 6.5h10M7 17.5h10",
+  codeblock: "M4 5h16v14H4zM10 9.5L7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5",
+  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  cog: "M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4",
+  archive: "M4 5h16v4H4zM5.5 9v10.5h13V9M10 13h4",
+  tag: "M4 4h8l8.5 8.5-8 8L4 12zM8 8h.01",
+  key: "M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 12l8.5-8.5M16 7l3 3",
+  bookmark: "M6.5 4h11v16.5L12 16l-5.5 4.5z",
+  person: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0",
+  follow: "M10 11.5a3.7 3.7 0 1 0 0-7.4 3.7 3.7 0 0 0 0 7.4zM3 20a7 7 0 0 1 14 0M18.5 8v6M15.5 11h6",
+  shared: "M17 8.5a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM7 14.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM17 20.9a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM9.4 10.7l5.2-3.3M9.4 13.3l5.2 3.3",
+  inbox: "M4 13l3-8.5h10l3 8.5v6.5H4zM4 13h5a3 3 0 0 0 6 0h5",
+  shield: "M12 3.5l7.5 2.8v5.2c0 4.6-3.2 7.7-7.5 9-4.3-1.3-7.5-4.4-7.5-9V6.3z",
+  flag: "M5.5 21V4M5.5 4.5h12l-2.5 4 2.5 4h-12",
+  chart: "M4 20h16M6.5 16.5v-5M12 16.5v-11M17.5 16.5V9",
+  out: "M10 4H5v16h5M14.5 8l4 4-4 4M18 12H9.5",
+  link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
+};
+// A PERSON's (or a space's) MARK, by what names it: always the same one, of these.
+const FACES = ["#5b4bd6", "#1b66c4", "#0b7a75", "#1d7544", "#7d6000", "#9a5200", "#c0400f", "#a8325a", "#7a3fb5", "#3a6173"];
+
+export async function start(ctx) {
   const style = document.createElement("style");
   style.dataset.theme = "craftworks";
   style.textContent = `/* THE CASCADE, in layers (owner 10-06): base (the theme) < apps (pages) < components (shared parts) < templates (a
@@ -24,16 +126,19 @@ export async function start() {
       --cw-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
       --cw-text-sm: .875rem;
       --cw-text-xs: .75rem;
+      /* What is READ at length (an article, a document's page, a book). */
+      --cw-font-read: Charter, "Bitstream Charter", "Iowan Old Style", "Source Serif 4", "Noto Serif", Georgia, serif;
 
       --cw-bg: #ffffff;
-      --cw-fg: #1f1f1f;
-      --cw-muted: #5f6368;
-      --cw-line: #dadce0;
+      --cw-fg: #1b1c1f;
+      --cw-muted: #5e636b;
+      --cw-line: #e1e2e6;
       --cw-surface: #ffffff;
       --cw-hover: #00000010;
       --cw-pressed: #0000001c;
       --cw-scrim: #00000080;
-      --cw-accent: #1a73e8;
+      --cw-chrome-base: #f3f4f5;
+      --cw-accent: #2b50d8;
       --cw-accent-fg: #ffffff;
       --cw-selected: #feefc3;
       --cw-on-selected: #202124;
@@ -46,24 +151,25 @@ export async function start() {
       --cw-space-3: 12px;
       --cw-space-4: 16px;
       --cw-space-5: 24px;
-      --cw-radius-sm: 4px;
-      --cw-radius: 8px;
+      --cw-radius-sm: 7px;
+      --cw-radius: 12px;
       --cw-radius-pill: 999px;
-      --cw-shadow: 0 1px 3px #0000002e;
-      --cw-shadow-lg: 0 4px 24px #0000004d;
+      --cw-shadow: 0 1px 2px #1b1c1f1f, 0 1px 6px #1b1c1f0f;
+      --cw-shadow-lg: 0 10px 34px #1b1c1f33;
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --cw-bg: #202124;
+        --cw-bg: #17181b;
         --cw-fg: #e8eaed;
-        --cw-muted: #9aa0a6;
-        --cw-line: #5f6368;
-        --cw-surface: #2d2e31;
+        --cw-muted: #a8adb4;
+        --cw-line: #33353b;
+        --cw-surface: #1f2125;
         --cw-hover: #ffffff14;
         --cw-pressed: #ffffff24;
         --cw-scrim: #000000a0;
-        --cw-accent: #8ab4f8;
-        --cw-accent-fg: #202124;
+        --cw-chrome-base: #101113;
+        --cw-accent: #a0b3ff;
+        --cw-accent-fg: #17181b;
         --cw-selected: #41331c;
         --cw-on-selected: #fdd663;
         --cw-danger: #f2b8b5;
@@ -71,40 +177,79 @@ export async function start() {
         --cw-shadow-lg: 0 4px 24px #000000b3;
       }
     }
-    html, body { background: var(--cw-bg); color: var(--cw-fg); font-family: var(--cw-font); }
+    /* WHAT IS AROUND AN APP takes a little of the app's colour; its SOFT accent marks what is chosen or on. */
+    :root { --cw-chrome: color-mix(in srgb, var(--cw-accent) 4%, var(--cw-chrome-base)); --cw-accent-soft: color-mix(in srgb, var(--cw-accent) 13%, var(--cw-bg)); --cw-bg-sunken: var(--cw-chrome); --cw-surface-2: var(--cw-surface); --cw-ok: #1d7544; }
+    @media (prefers-color-scheme: dark) { :root { --cw-ok: #77d39d; } }
+    html, body { accent-color: var(--cw-accent); background: var(--cw-bg); color: var(--cw-fg); font-family: var(--cw-font); }
+    body { font-size: .9375rem; line-height: 1.5; }
     a { color: var(--cw-accent); }
     code, pre { font-family: var(--cw-font-mono); }
     button, input, textarea, select { font: inherit; color: inherit; }
     /* ONE BUTTON LOOK for every page (owner: apps use the theme's parts): a component or a page's special button (a list
        row, a chip, a tool) still sets its own — its layer is above this one. */
     button { border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); border-radius: var(--cw-radius-sm);
-      padding: var(--cw-space-1) 10px; cursor: pointer; }
+      padding: 5px var(--cw-space-3); cursor: pointer; }
     button:hover:not(:disabled) { background: var(--cw-hover); }
     button.go, button.main, button.primary, button[value="ok"] { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
     button.danger { color: var(--cw-danger); }
     button:disabled { opacity: .5; cursor: default; }
+    /* What the keyboard is on, the same everywhere (a mouse click shows none). */
+    :focus-visible { outline: 2px solid var(--cw-accent); outline-offset: 1px; }
     input:not([type="checkbox"]):not([type="radio"]), textarea, select {
       background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm);
       padding: var(--cw-space-1) var(--cw-space-2);
     }
-    dialog { background: var(--cw-surface); color: var(--cw-fg); }
+    dialog { background: var(--cw-surface); color: var(--cw-fg); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); box-shadow: var(--cw-shadow-lg); padding: var(--cw-space-4); }
     dialog::backdrop { background: var(--cw-scrim); }
     [hidden] { display: none !important; }
     /* THE SHARED PARTS — every app's, so a page looks the same wherever it is (an app adds only what is its own):
        one heading scale, one page width, one button family, one box. */
     :root { --cw-page: 860px; }
-    h1 { font-size: 1.45rem; line-height: 1.3; font-weight: 700; margin: 0 0 var(--cw-space-2); }
-    h2 { font-size: 1.2rem; line-height: 1.3; font-weight: 700; margin: 0 0 var(--cw-space-2); }
+    h1 { font-size: 1.625rem; line-height: 1.25; font-weight: 700; letter-spacing: -.015em; margin: 0 0 var(--cw-space-2); }
+    h2 { font-size: 1.25rem; line-height: 1.3; font-weight: 650; letter-spacing: -.01em; margin: 0 0 var(--cw-space-2); }
     h3 { font-size: 1rem; line-height: 1.35; font-weight: 600; margin: 0 0 var(--cw-space-1); }
     .cw-page-w { max-width: var(--cw-page); margin-inline: auto; width: 100%; }
     .cw-box { background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); }
-    .cw-btn { border: 1px solid var(--cw-line); background: none; color: var(--cw-fg); border-radius: var(--cw-radius-sm); padding: var(--cw-space-1) 10px;
+    .cw-btn { border: 1px solid var(--cw-line); background: none; color: var(--cw-fg); border-radius: var(--cw-radius-sm); padding: 6px var(--cw-space-3);
       font-size: var(--cw-text-sm); font-weight: 600; cursor: pointer; }
     .cw-btn:hover { background: var(--cw-hover); }
     .cw-btn.primary, button.go { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
+    /* NUMBERS at a glance , and a TABLE of records: headings, numbers to the right, scrolled when wide. */
+    .cw-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--cw-space-3) var(--cw-space-4); margin: 0; }
+    .cw-stats > div { display: grid; gap: 1px; align-content: start; }
+    .cw-stats dt { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-stats dd { margin: 0; font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .cw-table { overflow-x: auto; }
+    .cw-table table { border-collapse: collapse; width: 100%; font-size: var(--cw-text-sm); }
+    .cw-table :is(th, td) { text-align: left; padding: 9px 16px 9px 0; border-bottom: 1px solid var(--cw-line); vertical-align: top; white-space: nowrap; }
+    .cw-table th { color: var(--cw-muted); font-weight: 600; }
+    .cw-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .cw-table tfoot td { font-weight: 600; border-bottom: 0; }
+    .cw-table .ok { color: var(--cw-ok); }
+    .cw-table .bad { color: var(--cw-danger); }
+    .cw-table :is(.no, .wait, .note) { color: var(--cw-muted); }
+    /* A SWITCH (a checkbox that turns one thing on), and a SETTING's line: what it is, a note under it, its control. */
+    input.cw-switch { appearance: none; flex: none; width: 38px; height: 22px; margin: 0; padding: 0; border: 0; border-radius: 11px; background: color-mix(in srgb, var(--cw-muted) 55%, var(--cw-bg)); position: relative; cursor: pointer; transition: background .15s; }
+    input.cw-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+    input.cw-switch:checked { background: var(--cw-accent); }
+    input.cw-switch:checked::after { transform: translateX(16px); }
+    input.cw-switch:disabled { opacity: .5; cursor: default; }
+    .cw-setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--cw-space-4); padding: 13px 0; border-bottom: 1px solid var(--cw-line); }
+    .cw-setting > b { font-weight: 600; }
+    .cw-setting > p { grid-column: 1; margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-setting > .to { grid-column: 2; grid-row: 1 / span 2; }
+    .cw-setting > .to:is(select) { width: min(300px, 46vw); padding: 8px 10px; }
+    .cw-setting > textarea.to { grid-column: 1 / -1; grid-row: auto; width: 100%; box-sizing: border-box; min-height: 84px; margin-top: 8px; padding: 10px 12px; resize: vertical; }
+    /* A drawn icon alone, beside others; and a big one, for the one thing a page asks. */
+    .cw-btn.icon { border: 0; padding: 8px; line-height: 0; color: var(--cw-muted); }
+    .cw-btn.big { padding: 12px var(--cw-space-4); font-weight: 600; }
     .cw-btn.danger { color: var(--cw-danger); }
     .cw-btn.chip { border-radius: var(--cw-radius-pill); padding: 2px 10px; font-size: var(--cw-text-xs); }
     .cw-btn:disabled { opacity: .5; cursor: default; }
+    a.cw-btn { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+    .cw-btn .cw-i { vertical-align: -.2em; }
+    /* TOUCH: a control is as tall as a fingertip. */
+    @media (pointer: coarse) { .cw-btn:not(.chip) { min-height: 40px; } }
     /* A FLAT button: no border or fill until hovered (a header's, a toolbar's, a row's quiet action) — pressed shows. */
     .cw-flat { border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 2px var(--cw-space-1); border-radius: var(--cw-radius-sm); }
     .cw-flat:hover:not(:disabled) { background: var(--cw-hover); }
@@ -117,15 +262,16 @@ export async function start() {
     html, body { height: 100%; overflow: hidden; overflow: clip; }
     body { box-sizing: border-box; max-width: none; margin: 0; padding: 0; }
     #app { height: 100dvh; overflow: clip; display: grid; grid-template: "head head" auto "side body" minmax(0, 1fr) "foot foot" auto / auto minmax(0, 1fr); }
+    #app { background: var(--cw-chrome); }
     #app > .slot-header { grid-area: head; } #app > .slot-footer { grid-area: foot; } #app > .slot-body { grid-area: body; }
     #app > .slot-side { grid-area: side; min-height: 0; overflow: hidden; display: flex; }
     #app > .slot-side > section { margin: 0; display: flex; min-height: 0; position: relative; min-width: 64px; }
     /* On a phone the side (a layout's side slot, when one has any) folds away: the page has the whole width. */
-    @media (max-width: 600px) {
+    @media (max-width: 760px) {
       #app { grid-template: "head" auto "body" minmax(0, 1fr) "foot" auto / minmax(0, 1fr); }
-      #app > .slot-side { position: fixed; top: var(--cw-bar-now, var(--cw-bar)); bottom: 0; left: 0; z-index: 40; background: var(--cw-bg); box-shadow: var(--cw-shadow-lg);
+      #app > .slot-side { position: fixed; top: var(--cw-bar-now, var(--cw-bar)); bottom: var(--cw-dock-h); left: 0; z-index: 40; background: var(--cw-chrome); box-shadow: var(--cw-shadow-lg);
         transform: translateX(-110%); transition: transform .18s ease-out; }
-      #app > .slot-side.open { transform: none; }
+      #app > .slot-side.open { transform: none; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .45); }
     }
     /* A side slot's placeholder: its bars only (no room for words). */
     #app > .slot-side > section > .cw-loading.cw-cover { padding: var(--cw-space-2); font-size: 0; }
@@ -133,8 +279,12 @@ export async function start() {
     #app > .slot-side > section[aria-busy="true"]::before { content: ""; position: absolute; top: 0; left: 0; right: 0; z-index: 6; height: 2px;
       background: linear-gradient(90deg, transparent, var(--cw-accent), transparent) 0 0 / 40% 100% no-repeat; animation: cw-busy 1.1s ease-in-out infinite; }
     /* The two bars: a fixed height each, their content on the bar's middle line. */
-    :root { --cw-bar: 48px; --cw-bar-low: 36px; --cw-gutter: 16px; }
-    #app > .slot-header, #app > .slot-footer { flex: none; }
+    :root { --cw-bar: 48px; --cw-bar-low: 36px; --cw-dock-h: 60px; --cw-gutter: 16px; }
+    /* (Two in a bar while a page of another layout takes over — the old one until the new is ready: in one place.) */
+    #app > .slot-header, #app > .slot-footer { display: grid; grid-template-columns: minmax(0, 1fr); }
+    #app > .slot-header > section, #app > .slot-footer > section { grid-area: 1 / 1; min-width: 0; }
+    /* A side panel with nothing in it takes no room. */
+    #app > .slot-side:has(.cw-side):not(:has(.cw-side > *)) { display: none; }
     #app > .slot-header > section, #app > .slot-footer > section { margin: 0; }
     #app > .slot-header .bar, #app > .slot-footer p { padding-left: var(--cw-gutter); padding-right: var(--cw-gutter); }
     #app > .slot-body { flex: 1 1 auto; min-height: 0; overflow: hidden; overflow: clip; display: flex; flex-direction: column; }
@@ -144,6 +294,9 @@ export async function start() {
     #app > .slot-body > section { flex: 1 1 auto; min-height: 0; margin: 0; overflow-y: auto; scrollbar-gutter: stable;
       padding: 0; box-sizing: border-box; }
     #app > .slot-body > section { position: relative; }
+    /* THE APP, a sheet on the chrome: one line around it, its corner round where a side panel is beside it. */
+    #app > .slot-body { background: var(--cw-bg); border-top: 1px solid var(--cw-line); border-bottom: 1px solid var(--cw-line); }
+    @media (min-width: 761px) { #app:has(> .slot-side .cw-side > *) > .slot-body { border-left: 1px solid var(--cw-line); border-top-left-radius: var(--cw-radius); } }
     /* A count of what is new (unread): the one badge. */
     .cw-badge { display: inline-block; min-width: 1.4em; padding: 0 .4em; margin-left: .4em; border-radius: 999px; background: var(--cw-accent);
       color: var(--cw-accent-fg); font-size: var(--cw-text-xs); font-weight: 700; line-height: 1.5; text-align: center; vertical-align: middle; }
@@ -155,7 +308,7 @@ export async function start() {
     @media (prefers-reduced-motion: reduce) { #app > .slot-body > section[aria-busy="true"]::before { animation: none; background-size: 100% 100%; } }
     .cw-loading.cw-cover { position: absolute; inset: 0; z-index: 5; align-content: start; background: var(--cw-bg);
       padding: var(--cw-space-3) var(--cw-gutter); }
-    #app > .slot-body > section.cw-fill { overflow: hidden; padding: 0; display: flex; flex-direction: column; }
+    #app > .slot-body > section.cw-fill { overflow: hidden; scrollbar-gutter: auto; padding: 0; display: flex; flex-direction: column; }
     #app > .slot-body > section.cw-fill > * { flex: 1 1 auto; min-height: 0; }
     #status { position: fixed; left: 16px; bottom: 40px; margin: 0; }
     .cw-loading { display: grid; gap: var(--cw-space-2); padding: var(--cw-space-3) 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
@@ -166,6 +319,43 @@ export async function start() {
     @media (prefers-reduced-motion: reduce) { .cw-loading i { animation: none; } }
 }`;
   style.textContent += `@layer components {
+    /* EMPTY, STILL ARRIVING, FAILED (ctx.view's looks, and a page's own): one look — a quiet line in the middle of
+       its place, a failure in the danger colour with its way back under it. */
+    .cw-state { display: grid; justify-items: center; gap: var(--cw-space-3); margin: 0; padding: var(--cw-space-5) var(--cw-space-4); text-align: center;
+      color: var(--cw-muted); font-size: 1rem; }
+    .cw-state p { margin: 0; max-width: 46ch; }
+    .cw-state.failed p { color: var(--cw-danger); }
+    /* A name's code (#abc123: names are not unique): there, and quieter than the name. */
+    .cw-code { color: var(--cw-muted); font-weight: 400; font-size: .85em; }
+    /* AN ICON (theme.icon): the text's size and colour. AN APP's TILE (theme.appIcon): its own colour, 1em square. */
+    .cw-i { width: 1.25em; height: 1.25em; flex: none; vertical-align: -.25em; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+    .cw-app-i { display: inline-grid; place-items: center; flex: none; width: 1em; height: 1em; border-radius: .27em; background: var(--of); color: #fff; line-height: 1; vertical-align: -.15em; }
+    .cw-app-i > .cw-i { width: .64em; height: .64em; }
+    .cw-app-i.emoji { background: var(--cw-hover); }
+    .cw-app-i.emoji > span { font-size: .6em; }
+    /* A PERSON's or a space's MARK (theme.face): its first letters on its own colour. */
+    .cw-face { display: inline-grid; place-items: center; flex: none; width: 1em; height: 1em; border-radius: 50%; background: var(--of); color: #fff; user-select: none; }
+    .cw-face > b { font-size: .38em; font-weight: 650; line-height: 1; letter-spacing: 0; }
+    .cw-face.square { border-radius: 28%; }
+    /* A PAGE's HEAD (theme.head): what it is, a line under it, and what is done here at its end. */
+    .cw-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-2) var(--cw-space-4); margin: 0; }
+    .cw-head > div { flex: 1 1 12rem; min-width: 0; }
+    .cw-head h1 { margin: 0; }
+    .cw-head p { margin: 2px 0 0; color: var(--cw-muted); }
+    .cw-back { display: inline-flex; align-items: center; gap: 4px; justify-self: start; padding: 6px 10px 6px 4px; margin-left: -4px; border-radius: var(--cw-radius-sm); color: var(--cw-muted); text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; }
+    .cw-back:hover { background: var(--cw-hover); color: var(--cw-fg); }
+    /* NO PICTURE of it (a track, a file, a book without a cover): its app's icon, on a soft ground. */
+    .cw-blank { display: grid; place-items: center; width: 100%; height: 100%; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 2.4rem; }
+    /* A LIST's ROW: what it is (an icon, a picture, a face), its name over a quiet line, what is done at its end. */
+    .cw-rows { list-style: none; margin: 0; padding: 0; display: grid; }
+    .cw-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--cw-space-3); padding: 10px var(--cw-space-2); border-bottom: 1px solid var(--cw-line); color: inherit; text-decoration: none; border-radius: 0; }
+    a.cw-row:hover, .cw-row.go:hover { background: var(--cw-hover); }
+    .cw-row > .pic { width: 44px; height: 44px; border-radius: var(--cw-radius-sm); overflow: hidden; display: grid; place-items: center; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 1.15rem; }
+    .cw-row > .pic img { width: 100%; height: 100%; object-fit: cover; }
+    .cw-row > .n { min-width: 0; display: grid; gap: 1px; grid-column: 2; }
+    .cw-row > .n > b { font-weight: 600; overflow-wrap: anywhere; }
+    .cw-row > .n > span { color: var(--cw-muted); font-size: var(--cw-text-sm); overflow-wrap: anywhere; }
+    .cw-row > .end { grid-column: 3; display: flex; align-items: center; gap: var(--cw-space-1); color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-ask { position: fixed; z-index: 95; width: 300px; background: var(--cw-surface); color: var(--cw-fg); border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius); box-shadow: var(--cw-shadow-lg); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
     .cw-ask p { margin: 0; }
@@ -175,7 +365,68 @@ export async function start() {
       color: var(--cw-fg); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
     .cw-sheet::backdrop { background: var(--cw-scrim); }
   }`;
+  // Each app's accent, light and dark (`data-app` on the root: below).
+  const dark = Object.entries(APPS).map(([a, [, d]]) => `:root[data-app="${a}"] { --cw-accent: ${d}; }`).join("\n");
+  style.textContent += `@layer base { ${Object.entries(APPS).map(([a, [l]]) => `:root[data-app="${a}"] { --cw-accent: ${l}; }`).join("\n")}
+    @media (prefers-color-scheme: dark) { ${dark} } }`;
   document.head.append(style);
+  // THE APP ON SCREEN names itself on the root (its accent); Home and what is not an app's: the site's own.
+  const mark = () => {
+    const a = String(ctx?.route ?? "").replace(/^\//, "").split("/")[0];
+    if (APPS[a]) document.documentElement.dataset.app = a;
+    else delete document.documentElement.dataset.app;
+  };
+  mark();
+  addEventListener("craftworks:route", mark);
+  const svg = d => {
+    const NS = "http://www.w3.org/2000/svg";
+    const s = document.createElementNS(NS, "svg");
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("class", "cw-i");
+    s.setAttribute("aria-hidden", "true");
+    s.append(Object.assign(document.createElementNS(NS, "path")));
+    s.firstChild.setAttribute("d", d);
+    return s;
+  };
+  // AN ICON by its name (`LINES`), or an app's own lines by its route.
+  const has = name => !!(LINES[name] ?? APPS[name]);
+  const icon = name => svg(LINES[name] ?? APPS[name]?.[2] ?? "");
+  // AN APP's TILE: `app` as the manifest has it (one not drawn here shows its emoji). Its size:
+  // `px`, else the text's.
+  const appIcon = (app, px = null) => {
+    const own = APPS[String(app?.route ?? "").replace(/^\//, "")];
+    const t = h("span", { className: `cw-app-i${own ? "" : " emoji"}`, ariaHidden: "true" }, own ? svg(own[2]) : h("span", { textContent: app?.icon ?? "▫️" }));
+    if (own) t.style.setProperty("--of", own[0]);
+    if (px) t.style.fontSize = `${px}px`;
+    return t;
+  };
+  // A MARK for a person or a space: their name's first letters, on a colour of its own (`seed`: what never changes — an id).
+  const face = (name, seed = name, { size = 36, square = false } = {}) => {
+    const words = String(name ?? "").replace(/#[^#\s]+$/, "").trim().split(/\s+/).filter(Boolean);
+    const f = h("span", { className: `cw-face${square ? " square" : ""}`, ariaHidden: "true" }, h("b", { textContent: (words.length > 1 ? words.slice(0, 2).map(w => [...w][0]).join("") : [...(words[0] ?? "?")].slice(0, square ? 2 : 1).join("")).toUpperCase() }));
+    let n = 0;
+    for (const c of String(seed ?? "")) n = (n * 31 + c.codePointAt(0)) >>> 0;
+    f.style.fontSize = `${size}px`;
+    f.style.setProperty("--of", FACES[n % FACES.length]);
+    return f;
+  };
+  // NO PICTURE of it: its app's icon (`name`: a route, or one of LINES).
+  const blank = name => h("span", { className: "cw-blank", ariaHidden: "true" }, icon(name));
+  // A LIST's ROW (`cw-row`, in a `cw-rows` list): `pic` (an element), its name, a line under it, what is at its end;
+  // `href`: the whole row opens it.
+  const row = ({ pic = null, name, sub = null, end = [], href = null }) =>
+    h(href ? "a" : "div", { className: "cw-row", ...(href ? { href } : {}) }, pic ? h("span", { className: "pic" }, pic) : null, h("span", { className: "n" }, h("b", {}, name), sub ? h("span", {}, ...[sub].flat()) : null), end.length ? h("span", { className: "end" }, ...end) : null);
+  // NUMBERS at a glance: `[name, value]` each. A TABLE of records: `head` its columns (`[name, class?]`), `rows` of cells
+  // (`cell`), `foot` its last line.
+  const stats = pairs => h("dl", { className: "cw-stats" }, ...pairs.map(([name, value]) => h("div", {}, h("dt", { textContent: name }), h("dd", {}, value))));
+  const table = (head, rows, foot = null) =>
+    h("div", { className: "cw-table" }, h("table", {}, h("thead", {}, h("tr", {}, ...head.map(([t, cls]) => h("th", { textContent: t, className: cls ?? "" })))), h("tbody", {}, ...(rows.length ? rows.map(r => h("tr", {}, ...r)) : [h("tr", {}, h("td", { colSpan: head.length, className: "note", textContent: "None" }))])), foot ? h("tfoot", {}, h("tr", {}, ...foot)) : null));
+  // ONE SETTING's line: its name, a note under it, its control (`to`: an element).
+  const setting = (name, note, to) => (to.classList.add("to"), h("label", { className: "cw-setting" }, h("b", {}, name), note ? h("p", { textContent: note }) : null, to));
+  // THE WAY BACK from a page inside an app: where to, by its name.
+  const back = (href, name) => h("a", { className: "cw-back", href }, icon("back"), name);
+  // A PAGE's HEAD: its title, a line under it (`sub`), and its actions (`acts`: elements).
+  const head = (title, { sub = null, acts = [] } = {}) => h("header", { className: "cw-head" }, h("div", {}, h("h1", { textContent: title }), sub ? h("p", { textContent: sub }) : null), ...acts);
   // LOADING: what stands in place of something still on its way — a label and three shimmering lines. The one
   // placeholder: the loader's for a component, a component's for its own parts (a list, a room). `label` may change.
   function loading(label, lines = 3) {
@@ -257,11 +508,25 @@ export async function start() {
       asking = finish;
       box.onsubmit = e => (e.preventDefault(), finish(input ? input.value : true));
       no.onclick = () => finish(null);
-      box.onkeydown = e => e.key === "Escape" && finish(null);
+      box.onkeydown = e => void (e.key === "Escape" && finish(null)); // (never `false` back: that stops the key, so nothing could be typed)
       document.body.append(box);
+      box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 8))}px`;
       addEventListener("pointerdown", outside, true);
       (input ?? yes).focus();
     });
+  }
+  // A COPY to the clipboard, the one way: selected and copied as Ctrl+C does — the node shell's frame has no
+  // clipboard-write permission, where `writeText` is refused —, else the clipboard's own door.
+  async function copy(text) {
+    const from = document.activeElement;
+    const t = Object.assign(document.createElement("textarea"), { value: String(text), readOnly: true });
+    t.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+    (from?.closest?.("dialog[open]") ?? document.body).append(t);
+    t.select();
+    const done = document.execCommand("copy");
+    t.remove();
+    from?.focus?.({ preventScroll: true });
+    if (!done) await navigator.clipboard.writeText(String(text));
   }
   // AN ELEMENT (every package's): `tag` with `props` set on it, then `kids` appended — nested lists flattened; nothing,
   // false and "" left out.
@@ -270,9 +535,32 @@ export async function start() {
     e.append(...kids.flat(Infinity).filter(k => k != null && k !== false && k !== ""));
     return e;
   };
-  // A TIME as people read it (empty when none); a SIZE in bytes; a table CELL ("—" when empty).
-  const when = t => (t ? new Date(t).toLocaleString() : "");
+  // A TIME as people read it, ONE wording everywhere (empty when none): how long ago within a week, then its date (its
+  // year only when another); `at`: with its hour (a message's, a mail's). Whole, on hover: `time`, its element.
+  const dayOf = d => d.toLocaleDateString(undefined, { month: "short", day: "numeric", ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" }) });
+  const when = t => {
+    if (!t) return "";
+    const s = (Date.now() - t) / 1000;
+    if (s < 0 || s >= 7 * 86400) return dayOf(new Date(t));
+    if (s < 60) return "just now";
+    const [n, u] = s >= 86400 ? [86400, "day"] : s >= 3600 ? [3600, "hour"] : [60, "minute"];
+    return `${Math.floor(s / n)} ${u}${Math.floor(s / n) > 1 ? "s" : ""} ago`;
+  };
+  const at = t => {
+    if (!t) return "";
+    const d = new Date(t);
+    const hour = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    return d.toDateString() === new Date().toDateString() ? hour : `${dayOf(d)}, ${hour}`;
+  };
+  const time = (t, say = when) => h("time", { textContent: say(t), title: t ? new Date(t).toLocaleString() : "" });
+  // A SHOWN NAME (`name#abc123`) as its parts: the name, its code quieter.
+  const named = shown => {
+    const [, name, code] = /^(.+)(#[^#\s]+)$/s.exec(String(shown ?? "")) ?? [null, String(shown ?? ""), ""];
+    return [name, ...(code ? [h("span", { className: "cw-code", textContent: code })] : [])];
+  };
+  // NOTHING THERE, or it FAILED: the one look (`cw-state`) — words, and what can be done about it.
+  const state = (text, { failed = false, act = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, when, size, cell, loading, action, ask };
+  return { h, icon, has, copy, appIcon, face, blank, row, stats, table, setting, back, head, when, at, time, named, state, size, cell, loading, action, ask };
 }

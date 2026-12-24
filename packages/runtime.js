@@ -71,11 +71,12 @@ export function install(ctx, { handled, stateOf, theme }) {
     let stopped = false;
     let retryIn = 0; // (a read still arriving: read again after this long, doubling)
     let retryT = null;
-    const look = async (k, text) => {
+    const look = async (k, text, act = null) => {
       const own = looks[k];
-      if (own) return typeof own === "function" ? own() : Object.assign(document.createElement("p"), { className: "none", textContent: own });
-      if (k === "loading") return (await require("theme")).loading(text);
-      return Object.assign(document.createElement("p"), { className: k === "failed" ? "said" : "none", textContent: text });
+      if (typeof own === "function") return own();
+      const theme = await require("theme");
+      if (k === "loading") return theme.loading(own ?? text);
+      return theme.state(own ?? text, { failed: k === "failed", act });
     };
     const attached = () =>
       new Promise(done => {
@@ -109,7 +110,8 @@ export function install(ctx, { handled, stateOf, theme }) {
           return el.replaceChildren(await look("notRead", "Still arriving…"));
         }
         const b = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Try again", onclick: () => refresh() });
-        return el.replaceChildren(await look("failed", ctx.say(e)), b);
+        const said = await look("failed", ctx.say(e), b);
+        return el.replaceChildren(said, ...(said.contains(b) ? [] : [b]));
       }
       clearTimeout(slow);
       // WHAT IS READ SO FAR, STILL ARRIVING (its state unknown — `ctx.stated`): drawn, and read again by itself the same

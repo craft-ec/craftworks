@@ -451,8 +451,11 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
 - **B1** a PIN goes only to a build that cannot say whom it holds (`CANNOT_SAY`, `SILENT`, `UNREGISTERED{cannot say}`), or
   one naming the account (`LISTS`, `UNREGISTERED{accounts}`) (no try
   spent where it opens nothing; 10-30 and 10-31: builds locked by a walk's PIN). THE ACCOUNT is the one the person
-  chose — the login form preselects the one NAMED FROM THE LISTS (B7), and a PIN given before the list was drawn, not
-  "another account", goes to that same one. Its PIN goes to the newest build naming it; a wrong PIN there is a wrong PIN
+  chose, and it is chosen BEFORE a PIN is asked (owner 12-24; until then the form preselected the one named from the
+  lists): the dialog preselects none. The identity is told which (`UnlockAccount`): another account's PIN is a wrong
+  PIN there, counted, no session opened. An EARLIER build hands over whichever member a PIN is of, so what it hands is
+  checked by the page and another's never taken (`auth.unlock`, `isChosen`).
+  A login by code that names no account goes to the one NAMED FROM THE LISTS (B7). Its PIN goes to the newest build naming it; a wrong PIN there is a wrong PIN
   (no find walk follows). None nameable while some build lists an account: the person picks. Only for an account NO
   build lists ("another account", one chosen that none lists, or none listed at all): the find walk, over builds that
   cannot say — never a PIN to a build that lists (11-06, v458, the owner's first login: the PIN came before the list,
@@ -1070,6 +1073,15 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    members no longer in the space removed (its owner's), an audience's members as who passes its `who` (its maker's
    and its admins' — the member put in told in their inbox; the space's admins made its admins by its maker's). Every
    eligible node acts at once: each act keyed by its member and the act it follows (`acts::key`), so all write one row.
+   WHO JOINED BY A CODE, FOR A READER OUTSIDE (12-24): a `join` by a code is judged by its invite, and an invite is never
+   public — so a visitor of a public space listed nobody who came in by one and read none of their public posts. The
+   owner's node writes `vouched { did, join }` beside its copies (`gov::vouch`: the owner's word that this `join` counted;
+   it names no code): it counts only from the owner, lets back in nobody put out, and says nothing to a reader who judges
+   the join itself — members' lists and keys follow the join, as before. Joins from before are vouched for on the owner's
+   next round; a space not public is vouched for nowhere.
+   LISTED IN DISCOVER is said when SEEN there, never when sent (`keys_round::list_space`): sent again after 6 wake-ups,
+   then 12, 24 … 60. The list (`discover:spaces`) is made by a page of a public space's owner when it is not there
+   (`index.openSpaces`): a delegate makes no bag. "Seen" is this node's copy of it; what a peer missed is freenet's to heal.
    BEEKEM ADMITS AT ONCE (K4, 10-22): a space's content is sealed with its BeeKEM generations (`BeeGroup.current`: a
    key change made when none is current). A newcomer is in within seconds, nothing called: entering a space (every way
    in, `conversation.enterSpace`) reconciles it — this account's member written on its card, the add of it merged as

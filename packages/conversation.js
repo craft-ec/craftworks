@@ -811,7 +811,7 @@ export async function start(ctx) {
         await Promise.all(
           descs
             .filter(d => !seen.has(d.id) && seen.add(d.id))
-            .map(async d => ((await mail.accepts(d.id)) ? { ref: `space:${d.id}`, label: `🏠 ${space.shown(d)}`, kind: "space" } : null)),
+            .map(async d => ((await mail.accepts(d.id)) ? { ref: `space:${d.id}`, label: `${space.shown(d)}`, kind: "space" } : null)),
         )
       ).filter(Boolean);
       return [...spaces, ...persons];

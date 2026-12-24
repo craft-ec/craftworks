@@ -287,6 +287,34 @@ test("control: the chosen account THIS build lists, its PIN wrong — a wrong PI
   assert.deepEqual(tries, ["000000"], "the PIN went to this build (it holds the account)");
   assert.ok(r.wrongPin, `a wrong PIN (${JSON.stringify(r)})`);
 });
+// ANOTHER ACCOUNT's PIN (12-24): this build is told which account was picked (`UnlockAccount`: identity's own test says
+// what it does with it); an earlier build is not, and hands over whichever member the PIN is of — checked here.
+const node2 = n => {
+  const node = { glue: { did_of: b => (b === "bb" ? OTHER : DID) }, hex: x => x, bytes: x => x };
+  const require = n.ctx.require;
+  n.ctx.require = async name => (name === "node" ? node : require(name));
+};
+test("the account picked goes to this build with its PIN; a login naming none names none", async () => {
+  const n = routed([{ lists: [] }], { current: [DID, OTHER] });
+  const id = await n.ctx.require("identity");
+  const asks = [];
+  id.unlock = async (pin, did = null) => (asks.push([pin, did]), { wrongPin: { triesLeft: 4 } });
+  const auth = await authMod.start(n.ctx);
+  await auth.unlock("1234", OTHER);
+  await auth.unlock("1234", null);
+  assert.deepEqual(asks, [["1234", OTHER], ["1234", null]]);
+});
+test("the PIN of another account the same EARLIER build holds: nothing moved here, a wrong PIN", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "X" }]);
+  node2(n);
+  const id = await n.ctx.require("identity");
+  let moved = 0;
+  id.handoverFrom = async () => ({ handed: { seed: "00", did: "bb", data: null } });
+  id.provision = async () => ((moved += 1), { unlocked: { did: "bb", member: "m1", data: null } });
+  const r = await (await authMod.start(n.ctx)).unlock("1234", DID);
+  assert.ok(r.wrongPin && !r.unlocked, JSON.stringify(r));
+  assert.equal(moved, 0);
+});
 test("control: this build lists NOTHING (a node's first build): the PIN still goes to it (nothing held: no try spent there)", async () => {
   const n = routed([{ lists: [] }], { current: [] });
   const tries = await counting(n);

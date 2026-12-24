@@ -34,7 +34,7 @@ export async function start(ctx) {
     .cw-bv:fullscreen .flow { height: calc(100vh - 80px); }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const { h, icon } = await ctx.require("theme");
   // WHERE THE READER WAS, per book, for this PAGE (a convenience). The page runs sandboxed with no browser store
   // (measured 11-25: localStorage throws), so it is held in memory and gone on reload — said, not pretended.
   const places = new Map();
@@ -131,8 +131,8 @@ export async function start(ctx) {
         h(
           "button",
           { type: "button", className: "cover", title: `Read ${file?.name ?? "the book"}`, onclick: () => open() },
-          file?.preview ? h("img", { src: file.preview, alt: "" }) : h("span", { className: "ic", textContent: k?.icon ?? "📚" }),
-          h("span", { className: "cap", textContent: `📖 Read${file?.pages ? ` · ${file.pages} pages` : ""}` }),
+          file?.preview ? h("img", { src: file.preview, alt: "" }) : h("span", { className: "ic" }, icon("book")),
+          h("span", { className: "cap", textContent: `Read${file?.pages ? ` · ${file.pages} pages` : ""}` }),
         ),
       );
     } else queueMicrotask(open);

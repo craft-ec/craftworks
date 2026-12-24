@@ -13,14 +13,15 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-members { display: grid; gap: 2px; }
-    .cw-members .m { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 8px; border-radius: var(--cw-radius-sm); }
+    .cw-members .m { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 9px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
     .cw-members .m:hover { background: var(--cw-hover); }
     .cw-members .n { font-weight: 600; cursor: pointer; }
     .cw-members .chip.key.ok { color: var(--cw-muted); }
     .cw-members .chip.key.warn { color: var(--cw-danger); border-color: var(--cw-danger); }
     .cw-members .chip { font-size: var(--cw-text-xs); border: 1px solid var(--cw-line); border-radius: 999px; padding: 1px 8px; color: var(--cw-muted); display: inline-flex; gap: 4px; align-items: center; }
     .cw-members .acts { margin-left: auto; }
-    .cw-members .acts button { font: inherit; font-size: var(--cw-text-sm); cursor: pointer; border: 0; background: none; color: var(--cw-danger); }
+    .cw-members .acts button { font: inherit; font-size: var(--cw-text-sm); cursor: pointer; border: 0; background: none; color: var(--cw-muted); padding: 2px 6px; }
+    .cw-members .acts button:hover { color: var(--cw-danger); }
     .cw-members .said { color: var(--cw-danger); margin: 0; font-size: var(--cw-text-sm); }
 }`;
   document.head.append(style);
@@ -78,16 +79,16 @@ export async function start(ctx) {
       if (!tree) return null;
       const m = tree.of.get(did);
       const inTree = m === true;
-      const text = !tree.size ? `🌳 no key tree here${tree.why ? ` (${String(tree.why).slice(0, 80)})` : ""}` : inTree ? "🌳 in the key tree" : m?.why ? `🌳 not in the key tree (${m.why})` : "🌳 not in the key tree";
+      const text = !tree.size ? `no key tree here${tree.why ? ` (${String(tree.why).slice(0, 80)})` : ""}` : inTree ? "in the key tree" : m?.why ? `not in the key tree (${m.why})` : "not in the key tree";
       return h("span", { className: `chip key ${inTree ? "ok" : "warn"}`, textContent: text });
     };
     const keyChip = did => {
       const k = keyState?.members.get(did);
       if (!k) return null;
       // (In the tree or not: `treeChip`. Here what is NOT read: their devices, or what their page reported.)
-      if (k.state === "devices not read") return h("span", { className: "chip key warn", textContent: `🔑 devices not read here (${k.why})` });
+      if (k.state === "devices not read") return h("span", { className: "chip key warn", textContent: `devices not read here (${k.why})` });
       // What their page reported it cannot read here — shown in full (no hover on a touch screen).
-      return k.unread?.length ? h("span", { className: "chip key warn", textContent: `⚠ can't read: ${k.unread.join(" · ")}` }) : null;
+      return k.unread?.length ? h("span", { className: "chip key warn", textContent: `can't read: ${k.unread.join(" · ")}` }) : null;
     };
     const draw = () => {
       const people = r.members().filter(m => !who || r.passes(who, m.did));
@@ -109,6 +110,7 @@ export async function start(ctx) {
           return h(
             "div",
             { className: "m", title: m.did },
+            directory.faceEl(m.did, 34),
             directory.nameEl(m.did, "span", { className: "n", onclick: e => person.open(e.currentTarget, m.did, { space: sp }) }),
             m.did === me.id ? h("span", { className: "chip", textContent: "you" }) : null,
             ...chips,

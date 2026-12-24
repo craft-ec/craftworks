@@ -50,6 +50,11 @@ async function page(ctx = null) {
 }
 // The page (re)loaded on the build just published — the node's copy, which follows fx by the network.
 async function pinned(u, hash = "#/settings") {
+  // THE NODE SERVES IT FIRST (12-24: the page opened 15 ms after the publish, the site's new version not yet on this
+  // node but the loader's, a site of its own, already there: the old manifest's runtime was never served, and the page
+  // gave up after its 120 s — past this probe's wait for it to settle). Asked as a browser does: the node unpacks a new
+  // version when its page is asked for.
+  await until(`${AP} serves the build just published`, async () => (await fetch(site(AP)).then(r => r.text()), manifestOf(AP) === target), 180000, { every: 1000 });
   for (let end = Date.now() + 300000; ; ) {
     await (await u.p.context().newCDPSession(u.p)).send("Network.clearBrowserCache").catch(() => {});
     await u.p.goto("about:blank");

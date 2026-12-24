@@ -1,19 +1,21 @@
 // PLACES, a service (ARCHITECTURE §1, "The desktop"): WHERE an app can be — You (your personal space, where it has a
-// personal view), each of your spaces that enables what the app needs (`roles.apps()`), and Discover (where it has a
-// public view) — kept here, once. HOW an app shows them is the APP's own choice, made in its own code: a RAIL of spaces
-// beside it (Discord's — Chat), a subtle GROUP line above it (Reddit's "in: …" — Board, Blog), or the app's own terms
-// with no switcher at all: each app lists its groups (yours, each space enabling it) in its own menu (`where`), and
-// Contact shows every space's people in one list. The loader draws none.
+// personal view), each of your spaces that enables what the app needs (`roles.apps()`), and Home (where it has a
+// public view) — kept here, once, and drawn once: the SIDE PANEL, every app's one navigation.
 //
 //   const places = await ctx.require("places");
 //   await places.list("/chat")          // [{ id, label, href, on, count }]
-//   places.rail(host) / places.group(host) / places.picker(host)   // drawn for the app open, kept current
+//   places.side(host)                   // the side panel for the app open, kept current
 export async function start(ctx) {
   const [space, roles] = await Promise.all([ctx.require("space"), ctx.require("roles")]);
   const activity = await ctx.optional("places: ctx.require", ctx.require("activity"), () => null);
   const appOf = route => (ctx.apps ?? []).find(a => a.route === route);
 
   async function list(route = ctx.route) {
+    // SETTINGS and the Space app: every space of yours, each to its own settings.
+    if (route === "/settings" || route === "/spaces") {
+      const open = route === "/spaces" ? (ctx.sub ?? "").split("/")[0] : "";
+      return !(await space.account()) ? [] : (await space.mine()).filter(s => s.kind === "server" && !space.isGroup(s)).map(sp => ({ id: sp.id, label: space.shown(sp), href: `#/spaces/${sp.id}`, on: open === sp.id, count: 0 }));
+    }
     const app = appOf(route);
     if (!app) return [];
     const key = app.route.slice(1);
@@ -32,132 +34,64 @@ export async function start(ctx) {
     return out;
   }
 
-  const h = (await ctx.require("theme")).h;
-  const initials = s =>
-    String(s)
-      .split(/\s+/)
-      .map(w => [...w][0] ?? "")
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || "?";
-  // Kept current: drawn again on every route, and when a space's apps change or someone logs in.
-  // (ONE pair of listeners for every host drawn; a host no longer on the page is dropped.)
-  const hosts = new Map(); // host → draw
-  const redraw = () => {
-    for (const [host, draw] of hosts) host.isConnected ? ctx.background("places: draw", draw()) : hosts.delete(host);
-  };
-  addEventListener("craftworks:route", redraw);
-  addEventListener("craftworks:route", () => dispatchEvent(new CustomEvent("craftworks:data"))); // (the side panel's mark moves)
-  addEventListener("craftworks:auth", redraw);
-  const keep = (host, draw) => {
-    hosts.set(host, draw);
-    ctx.background("places: draw", draw());
-  };
-
-  // A RAIL (Discord's): a column of the places, each a round mark; the one open lit.
-  function rail(host) {
-    host.classList.add("cw-rail");
-    host.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:8px 6px;width:56px;align-items:center;background:var(--cw-surface-2,#8881);";
-    keep(host, async () => {
-      const ps = await list();
-      host.replaceChildren(
-        ...ps.map(p => {
-          const a = h("a", { href: p.href, title: p.label, textContent: p.id === "" ? "Me" : p.id === "discover" ? "🌐" : initials(p.label) });
-          a.style.cssText = `display:grid;place-items:center;width:42px;height:42px;border-radius:${p.on ? "14px" : "50%"};background:${p.on ? "var(--cw-accent,#5865f2)" : "var(--cw-surface,#8882)"};color:${p.on ? "#fff" : "inherit"};text-decoration:none;font-weight:600;font-size:.85rem;position:relative`;
-          if (p.count) a.append(h("span", { className: "cw-badge", textContent: String(p.count) }));
-          return a;
-        }),
-        h("a", { href: "#/spaces", title: "Spaces: make or join one", textContent: "+", style: "display:grid;place-items:center;width:42px;height:42px;border-radius:50%;border:1px dashed #8886;text-decoration:none" }),
-      );
-    });
-    return host;
-  }
-
-  // A GROUP line (Reddit's): subtle — "in: <place> ▾" above the content, a choice moving there.
-  function group(host) {
-    host.classList.add("cw-group");
-    host.style.cssText = "font-size:.85rem;color:var(--cw-muted,#888);padding:4px 16px;";
-    keep(host, async () => {
-      const ps = await list();
-      if (ps.length < 2) return void host.replaceChildren();
-      const sel = h("select", { ariaLabel: "Where" }, ...ps.map(p => h("option", { value: p.href, textContent: p.label, selected: p.on })));
-      sel.style.cssText = "border:0;background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer";
-      sel.onchange = () => (location.hash = sel.value);
-      host.replaceChildren("in ", sel);
-    });
-    return host;
-  }
-
-  // A PICKER: the places as small links in a row.
-  function picker(host) {
-    host.classList.add("cw-picker");
-    host.style.cssText = "display:flex;gap:10px;flex-wrap:wrap;font-size:.85rem;padding:4px 16px;";
-    keep(host, async () => {
-      const ps = await list();
-      if (ps.length < 2) return void host.replaceChildren();
-      host.replaceChildren(
-        ...ps.map(p => {
-          const a = h("a", { href: p.href, textContent: p.label });
-          if (p.on) (a.setAttribute("aria-current", "page"), (a.style.fontWeight = "600"));
-          return a;
-        }),
-      );
-    });
-    return host;
-  }
-
-  // ATTACHED to an app's element, in the app's chosen style ("group" or "picker"): kept first in it, put back whenever
-  // the app draws itself anew (its element's contents replaced).
-  function attach(el, style = "picker") {
-    const host = document.createElement("div");
-    ({ group, picker, rail }[style] ?? picker)(host);
-    const put = () => el.isConnected && host.parentNode !== el && el.prepend(host);
-    new MutationObserver(put).observe(el, { childList: true });
-    put();
-    return host;
-  }
+  const theme = await ctx.require("theme");
+  const { h, named, icon, face } = theme;
 
   // THE SIDE PANEL — THE APP's ONE NAVIGATION (owner 10-15: "remove the top navigation and maintain only side
   // navigation and load discover by default. also separate the spaces with you/discover into its own section. show join /
   // follow"). Three sections, a VIEW (`ctx.view`: drawn when read, again when the app's entries, its places or the
   // spaces change):
-  //   the APP — its own entries (`ctx.actions`, what `where.tabs` gives every app: Discover first, then Following /
-  //     Yours / Saved / its extras, ＋ its create), else You and Discover;
-  //   THIS SPACE — a space seen from outside: Join or Request (`join-button`) and Follow;
-  //   SPACES — each of yours that has the app (its unread count), ＋ Join or make a space.
-  // Search boxes stay in the header (a tool, not a place). Nothing when the app has one place and no entries.
+  // THE SAME IN EVERY APP (onlyabrak 12-24: "rework on the sidebar navigation so that it is consistent across"):
+  //   HOME · DISCOVER; YOU — what is yours in this app; SPACES — each of yours that has the app, the open one with its
+  //   own lines beneath it (channels, Delegation …, its Settings last); at the foot, your Settings (a guest: Log in).
+  // An app gives only its lines (`ctx.actions`, through `where`): { label, href | run, on, icon, count, role, menu }.
+  //   role: "home" | "discover" | "you" (default) | "here" (the open space's) | "add" (makes a line of the panel:
+  //     a conversation, a channel) | "foot" | "create" (making an item is the page's own button: not drawn here)
+  //   menu: lines beneath it, shown while it or one of them is open     who: a person's id, for their face and name
+  const ICONS = { home: "home", discover: "globe", Following: "follow", Friends: "people", Saved: "bookmark", Shared: "shared", Archive: "archive", Sent: "send", Inbox: "inbox", Manage: "list", Settings: "settings", Delegation: "reply", Graph: "shared" };
   function side(host) {
     host.classList.add("cw-side");
-    const entry = a => ({ label: a.label, href: a.href ?? null, on: !!a.on, end: !!a.end, role: a.role ?? (a.end ? "create" : "you"), menu: a.menu ? a.menu.map(m => ({ label: m.label, href: m.href ?? null, on: !!m.on })) : null, run: !!a.run && !a.href });
-    let runs = new Map(); // label → the entry's own run (a button that is not a link)
+    const entry = a => ({ label: a.label, href: a.href ?? null, on: !!a.on, role: a.role ?? (a.end ? "create" : "you"), icon: a.icon ?? null, who: a.who ?? null, face: a.face ?? null, count: a.count ?? 0, menu: a.menu ? a.menu.map(entry) : null });
+    let runs = new Map(); // label → the line's own run (one that is not a link)
     const v = ctx.view(host, {
       read: async () => {
         const ps = await list();
         const acts = ctx.actions?.[ctx.route] ?? [];
         runs = new Map(acts.filter(a => a.run && !a.href).map(a => [a.label, a.run]));
         const own = acts.map(entry);
-        const app = own.length ? own : ps.filter(p => p.id === "" || p.id === "discover").map(p => ({ label: p.id === "discover" ? "Home" : p.label, href: p.href, on: p.on, role: p.id === "discover" ? "home" : "you" }));
-        // THE SAME ORDER IN EVERY APP (owner 10-21): Home · Discover · You · Spaces.
-        const main = [...app.filter(a => a.role === "home"), ...app.filter(a => a.role === "discover")];
-        // YOU: yours, saved, the app's own; its create last.
-        const you = [...app.filter(a => a.role === "you"), ...app.filter(a => a.role === "create")];
-        const spaces = ps.filter(p => p.id && p.id !== "discover").map(p => ({ label: p.label, href: p.href, on: p.on, count: p.count ?? 0 }));
+        const app = own.some(a => a.role !== "here" && a.role !== "foot") ? own : [...ps.filter(p => p.id === "" || p.id === "discover").map(p => entry({ label: p.id === "discover" ? "Home" : p.label, href: p.href, on: p.on, role: p.id === "discover" ? "home" : "you" })), ...own];
+        const of = (...roles) => app.filter(a => roles.includes(a.role));
+        const me = await space.account();
+        const inIt = ps.filter(p => p.id && p.id !== "discover").map(p => ({ label: p.label, id: p.id, href: p.href, on: p.on, count: p.count ?? 0 }));
+        const open = inIt.find(p => p.on);
+        // THE OPEN SPACE's own lines, then its settings (the Space app's page, at this app's own section where it has one).
+        const within = open ? of("here") : [];
+        if (open && !ctx.route.startsWith("/spaces")) within.push(entry({ label: "Settings", href: await settingsOf(open.id) }));
         // A SPACE SEEN FROM OUTSIDE (in it nowhere: Discover's, a link): Join / Follow there.
-        const here = ctx.space && ctx.space !== "discover" && !spaces.some(p => p.on) ? ctx.space : null;
-        return app.length + spaces.length + (here ? 1 : 0) < 2 && !here ? [] : { main, you, spaces, here };
+        const here = ctx.space && ctx.space !== "discover" && !open ? ctx.space : null;
+        if (app.length + inIt.length + (here ? 1 : 0) < 2 && !here) return [];
+        const foot = of("foot").length ? of("foot") : me ? [entry({ label: "Settings", href: "#/settings" })] : [];
+        const shared = ctx.route === "/settings" || ctx.route === "/spaces" || (appOf(ctx.route)?.views ?? []).includes("shared");
+        return { shared, main: [...of("home"), ...of("discover")], you: of("you", "add"), spaces: inIt, within, here, foot, guest: !me };
       },
       empty: d => Array.isArray(d) && !d.length,
-      draw: async ({ main, you, spaces, here }) => {
-        const link = (x, cls = "") => {
-          const a = x.href ? h("a", { href: x.href, className: `${cls}${x.on ? " on" : ""}`.trim(), textContent: x.label }) : h("button", { type: "button", className: `cw-flat ${cls}`.trim(), textContent: x.label, onclick: () => runs.get(x.label)?.() });
+      draw: async ({ shared, main, you, spaces, within, here, foot, guest }) => {
+        const directory = you.some(x => x.who) ? await ctx.require("directory") : null;
+        const own = theme.has(ctx.route.slice(1)) ? ctx.route.slice(1) : "file";
+        const pic = x => (x.who ? directory.faceEl(x.who, 20) : x.face ? face(x.label, x.face, { size: 20, square: true }) : icon(x.role === "add" ? "plus" : (x.icon ?? ICONS[x.role] ?? ICONS[x.label] ?? own)));
+        const line = (x, cls = "") => {
+          const a = h(x.href ? "a" : "button", { className: ["line", cls, x.role === "add" ? "add" : "", x.on ? "on" : "", x.count ? "unread" : ""].filter(Boolean).join(" ") },
+            h("span", { className: "pic" }, pic(x)), h("span", { className: "what" }, ...(x.who ? [directory.nameEl(x.who, "span")] : x.id ? named(x.label) : [x.label])));
+          if (x.href) a.href = x.href;
+          else (a.type = "button"), (a.onclick = () => runs.get(x.label)?.());
           if (x.on) a.setAttribute("aria-current", "page");
           if (x.count) a.append(h("span", { className: "cw-badge", textContent: String(x.count) }));
           return a;
         };
-        const items = xs => h("ul", {}, ...xs.flatMap(x => (x.menu ? [h("li", { className: "group" }, x.label), ...x.menu.map(m => h("li", {}, link(m, "sub")))] : [h("li", {}, link(x, x.end ? "make" : ""))])));
+        const lines = xs => h("ul", {}, ...xs.map(x => h("li", {}, line(x.menu?.some(m => m.on) ? { ...x, on: false } : x, x.menu?.some(m => m.on) ? "open" : ""), x.menu && (x.on || x.menu.some(m => m.on)) ? lines(x.menu) : null)));
         const sections = [];
-        if (main.length) sections.push(h("section", { ariaLabel: "Main" }, items(main)));
-        if (you.length) sections.push(h("section", { ariaLabel: "You" }, h("h4", { textContent: "You" }), items(you)));
+        if (main.length) sections.push(h("section", { ariaLabel: "Main" }, lines(main)));
+        if (you.length) sections.push(h("section", { ariaLabel: "You" }, h("h4", { textContent: "You" }), lines(you)));
         if (here) {
           const join = await ctx.optional("places: join", (async () => {
             const items = await ctx.require("items");
@@ -166,18 +100,33 @@ export async function start(ctx) {
             const pr = await (await ctx.require("roles")).ofPublic(d);
             await pr.settled;
             const ctl = await (await ctx.require("join-button")).control(d, { open: `#/spaces/${d.id}`, policy: pr.policy("", "join") });
-            return h("section", { ariaLabel: "This space" }, h("h4", { textContent: d.name ?? "This space" }), ctl);
+            const it = line({ label: space.shown(d), id: d.id, face: d.id, href: `#/s/${d.id}${ctx.route}`, on: true });
+            return h("section", { ariaLabel: "This space" }, h("h4", { textContent: "This space" }), it, h("div", { className: "ctl" }, ctl));
           })(), null);
           if (join) sections.push(join);
         }
-        sections.push(h("section", { ariaLabel: "Spaces" }, h("h4", { textContent: "Spaces" }), items(spaces), h("a", { className: "more", href: "#/spaces", textContent: "＋ Join or make a space" })));
+        // SPACES: the open one lit itself only where none of its own lines is.
+        if (!guest && (shared || spaces.length))
+          sections.push(h("section", { ariaLabel: "Spaces" }, h("h4", { textContent: "Spaces" }), h("ul", {},
+            ...spaces.map(s => {
+              const inner = s.on ? within : [];
+              return h("li", {}, line({ ...s, face: s.id, on: s.on && !inner.some(x => x.on) }, s.on ? "open" : ""), inner.length ? lines(inner) : null);
+            }),
+            h("li", {}, line({ label: "Join or make a space", href: "#/spaces", role: "add" })))));
+        if (foot.length) sections.push(h("section", { className: "foot", ariaLabel: "Settings" }, lines(foot)));
         return h("nav", { ariaLabel: "Places" }, ...sections);
       },
       looks: { empty: () => document.createTextNode(""), loading: () => document.createTextNode(""), failed: () => document.createTextNode("") },
     });
-    addEventListener("craftworks:actions", () => (host.isConnected ? v.refresh() : null));
+    for (const e of ["craftworks:actions", "craftworks:route", "craftworks:address", "craftworks:auth"]) addEventListener(e, () => (host.isConnected ? v.refresh() : null));
     return v;
   }
+  // A SPACE's SETTINGS, from the app open: its own section there where it has one (`app-settings`), else the first.
+  async function settingsOf(id) {
+    const key = ctx.route.slice(1);
+    const S = await ctx.require("app-settings");
+    return S.has(key) ? S.href({ id }, key) : `#/spaces/${id}`;
+  }
 
-  return { list, rail, group, picker, attach, side };
+  return { list, side };
 }

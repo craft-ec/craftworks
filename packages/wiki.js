@@ -12,38 +12,62 @@
 // not built: said where it would be.
 export async function mount(ctx, el) {
   const [items, theme, markdown, mdEditor, directory, W, where, spaceCap] = await Promise.all(["items", "theme", "markdown", "md-editor", "directory", "wiki-pages", "where", "space"].map(n => ctx.require(n)));
-  const h = (await ctx.require("theme")).h;
+  const { h, icon, head, back: goBack } = theme;
   el.innerHTML = `
     <style>@layer apps {
       .wk { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); min-width: 0; }
       .wk h2, .wk h1 { margin: 0; }
+      /* A PAGE and what is beside it: its contents, the wiki's other pages, what links here (under it on a phone). */
+      .wk .page { display: grid; gap: var(--cw-space-3); min-width: 0; align-content: start; max-width: 760px; width: 100%; }
+      .wk .page > h1 { font-family: var(--cw-font-read); font-size: 2.1rem; font-weight: 600; letter-spacing: -.01em; }
+      .wk .page .text { font-family: var(--cw-font-read); font-size: 1.0625rem; line-height: 1.7; }
+      .wk .page .text :is(h1, h2, h3) { margin: 1.1em 0 .3em; }
+      .wk .page .text :is(h1, h2) { font-size: 1.45rem; border-bottom: 1px solid var(--cw-line); padding-bottom: 6px; }
+      .wk .page .text > *:first-child, .wk .page .text > * > :first-child:not(h1, h2, h3) { margin-top: 0; }
+      .wk .page .text .sec:not(:first-child) { margin-top: 1.3em; }
+      .wk .page .text p { margin: 0 0 .7em; }
+      .wk aside { display: grid; gap: var(--cw-space-5); align-content: start; font-size: var(--cw-text-sm); min-width: 0; }
+      .wk aside h3 { font-size: var(--cw-text-sm); color: var(--cw-muted); margin: 0 0 6px; }
+      .wk aside a { display: block; padding: 4px 8px; margin-left: -8px; border-radius: var(--cw-radius-sm); color: inherit; text-decoration: none; overflow-wrap: anywhere; cursor: pointer; }
+      .wk aside a:hover { background: var(--cw-hover); }
+      .wk aside a[aria-current] { background: var(--cw-accent-soft); color: var(--cw-accent); font-weight: 600; }
+      .wk aside .none { margin: 0; }
+      @media (min-width: 1000px) { .wk .open { display: grid; grid-template-columns: minmax(0, 1fr) 230px; column-gap: calc(var(--cw-space-5) * 2); align-items: start; } .wk .open aside { position: sticky; top: var(--cw-space-3); padding-top: 6px; } }
+      @media (max-width: 999px) { .wk .open { display: grid; gap: var(--cw-space-5); } .wk .open aside { border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); } }
       .wk .tools { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
       .wk .tools .end { margin-left: auto; }
       .wk .meta { color: var(--cw-muted); font-size: var(--cw-text-sm); display: flex; flex-wrap: wrap; gap: 6px; }
       .wk .said { color: var(--cw-danger); margin: 0; }
       .wk .said.ok { color: var(--cw-muted); }
       .wk .none { color: var(--cw-muted); }
-      .wk .find { width: 100%; box-sizing: border-box; }
-      .wk ul.tree { list-style: none; margin: 0; padding-left: 0; display: grid; gap: 2px; }
-      .wk ul.tree ul.tree { padding-left: 1.2em; border-left: 1px solid var(--cw-line); margin-left: .4em; }
-      .wk ul.tree .row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+      .wk .find { width: 100%; max-width: 460px; box-sizing: border-box; padding: 9px 12px; }
+      .wk ul.tree { list-style: none; margin: 0; padding-left: 0; display: grid; }
+      .wk ul.tree ul.tree { padding-left: 1.4em; border-left: 2px solid var(--cw-line); margin-left: .5em; }
+      .wk ul.tree .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--cw-space-3); align-items: baseline; padding: 11px var(--cw-space-2); border-bottom: 1px solid var(--cw-line); color: inherit; text-decoration: none; }
+      .wk ul.tree a.row:hover { background: var(--cw-hover); }
+      .wk ul.tree .row b { font-weight: 600; }
+      .wk ul.tree .row p { grid-column: 1 / -1; margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .wk ul.tree .row .marks { display: flex; gap: 10px; }
       .wk ul.tree .group { color: var(--cw-muted); }
       .wk .badge { font-size: var(--cw-text-xs); color: var(--cw-muted); }
       .wk .badge.warn { color: var(--cw-danger); }
-      .wk .hit { display: grid; gap: 2px; padding: var(--cw-space-2) 0; border-bottom: 1px solid var(--cw-line); }
+      .wk .hit { display: grid; gap: 2px; padding: 11px var(--cw-space-2); border-bottom: 1px solid var(--cw-line); color: inherit; text-decoration: none; }
+      .wk .hit:hover { background: var(--cw-hover); }
       .wk .hit p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
       .wk .sec { position: relative; padding: 2px 0; }
-      .wk .sec > .edit { position: absolute; top: 0; right: 0; border: 0; background: none; cursor: pointer; color: var(--cw-muted); padding: 2px 6px; border-radius: var(--cw-radius-sm); }
+      .wk .sec > .edit { position: absolute; top: 0; right: 0; border: 0; background: none; cursor: pointer; color: var(--cw-muted); padding: 6px; line-height: 0; border-radius: var(--cw-radius-sm); }
+      .wk .sec > .edit { top: 0; }
       .wk .sec > .edit:hover, .wk .sec > .edit:focus-visible { background: var(--cw-hover); color: var(--cw-fg); }
       .wk .sec > .text { padding-right: 2em; min-width: 0; }
       .wk a.wk-missing { color: var(--cw-danger); text-decoration: underline dotted; }
-      .wk .box { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-2) var(--cw-space-3); display: grid; gap: var(--cw-space-2); background: var(--cw-surface); }
+      .wk .box { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3) var(--cw-space-4); display: grid; gap: var(--cw-space-2); background: var(--cw-surface); }
+      .wk .editing.box { border: 0; padding: 0; background: none; gap: var(--cw-space-3); }
       .wk .box.conflict { border-color: var(--cw-danger); }
       .wk .box h3, .wk .box h4 { margin: 0; font-size: 1rem; }
       .wk .heads { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--cw-space-2); }
       .wk .head { border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: var(--cw-space-2); display: grid; gap: 6px; align-content: start; min-width: 0; }
       .wk .editing { display: grid; gap: var(--cw-space-2); }
-      .wk .editing input.title { font: inherit; font-size: 1.2rem; }
+      .wk .editing input.title { font-family: var(--cw-font-read); font-size: 1.6rem; font-weight: 600; padding: 9px 12px; }
       .wk .links { display: flex; flex-wrap: wrap; gap: 6px 12px; }
       .wk details > summary { cursor: pointer; }
       dialog.wk-history { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-3) var(--cw-space-4); width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
@@ -97,8 +121,8 @@ export async function mount(ctx, el) {
         const box = h("div", { style: "display:contents" });
         root = box;
         // DISCOVER: every public wiki page (people's, public spaces'), each opened in its own wiki.
-        if (at.discover) await pages(at, "📖 Public wiki pages", "No public wiki pages yet.");
-        else if (at.saved) await pages(at, "📖 Saved pages", "Nothing saved: ☆ on a page keeps it here.");
+        if (at.discover) await pages(at, "Public wiki pages", "No public wiki pages yet.");
+        else if (at.saved) await pages(at, "Saved", "Nothing saved: the star on a page keeps it here.");
         else {
           const wiki = await W.of(at);
           const v = { at, wiki, n };
@@ -144,9 +168,9 @@ export async function mount(ctx, el) {
     const find = h("input", { type: "search", className: "find", placeholder: "Find a page (its title or text)", ariaLabel: "Find a page" });
     const list = h("div", {});
     const badges = p => [
-      p.conflicts ? h("span", { className: "badge warn", textContent: `⚠ ${p.conflicts} conflict${p.conflicts > 1 ? "s" : ""}` }) : null,
-      p.pending.length ? h("span", { className: "badge", textContent: `✉ ${p.pending.length} suggested` }) : null,
-      p.private ? h("span", { className: "badge", textContent: "🔒" }) : p.pub ? h("span", { className: "badge", textContent: "🌐" }) : null,
+      p.conflicts ? h("span", { className: "badge warn", textContent: `${p.conflicts} conflict${p.conflicts > 1 ? "s" : ""}` }) : null,
+      p.pending.length ? h("span", { className: "badge", textContent: `${p.pending.length} suggested` }) : null,
+      p.private ? h("span", { className: "badge", title: "Only you" }, icon("lock")) : p.pub ? h("span", { className: "badge", title: "Public" }, icon("globe")) : null,
       h("span", { className: "badge", textContent: when(p.updated) }),
     ];
     const branch = nodes =>
@@ -157,36 +181,38 @@ export async function mount(ctx, el) {
           h(
             "li",
             {},
-            h("div", { className: "row" }, nd.page ? h("a", { href: titleHref(at, nd.page.title), textContent: nd.name }) : h("span", { className: "group", textContent: nd.name }), ...(nd.page ? badges(nd.page) : [])),
+            nd.page ? h("a", { className: "row", href: titleHref(at, nd.page.title) }, h("b", { textContent: nd.name }), h("span", { className: "marks" }, ...badges(nd.page)), h("p", { textContent: markdown.plain(nd.page.text.slice(0, 400)).slice(0, 180) })) : h("div", { className: "row" }, h("span", { className: "group", textContent: nd.name })),
             nd.children.length ? branch(nd.children) : null,
           ),
         ),
       );
     const fill = () => {
       const q = find.value.trim().toLowerCase();
-      if (!pages.length) return list.replaceChildren(h("p", { className: "none", textContent: wiki.may.edit ? "No pages yet: ＋ New page above, or link one as [[Its title]] and follow the link." : "No pages yet." }));
+      if (!pages.length) return list.replaceChildren(theme.state(wiki.may.edit ? "No pages yet. Make one with New page, or write [[Its title]] in a page and follow the link." : "No pages yet."));
       if (!q) return list.replaceChildren(branch(W.tree(pages)));
       const hits = pages.filter(p => p.title.toLowerCase().includes(q) || p.text.toLowerCase().includes(q));
       list.replaceChildren(
         ...(hits.length
           ? hits.map(p => {
               const i = p.text.toLowerCase().indexOf(q);
-              return h("div", { className: "hit" }, h("a", { href: titleHref(at, p.title), textContent: p.title }), i >= 0 ? h("p", { textContent: `…${markdown.plain(p.text.slice(Math.max(0, i - 60), i + 100))}…` }) : null);
+              return h("a", { className: "hit", href: titleHref(at, p.title) }, h("b", { textContent: p.title }), i >= 0 ? h("p", { textContent: `…${markdown.plain(p.text.slice(Math.max(0, i - 60), i + 100))}…` }) : null);
             })
-          : [h("p", { className: "none", textContent: `No page has “${find.value.trim()}”.` })]),
+          : [theme.state(`No page has “${find.value.trim()}”.`)]),
       );
     };
     find.oninput = fill;
     fill();
-    root.replaceChildren(h("h2", {}, "📖 ", placeName(at, wiki)), find, list);
+    const top = head("", { sub: pages.length ? `${pages.length} page${pages.length === 1 ? "" : "s"}` : null, acts: wiki.may.edit ? [h("a", { className: "cw-btn primary", href: at.href("new") }, icon("plus"), "New page")] : [] });
+    top.querySelector("h1").append(placeName(at, wiki));
+    root.replaceChildren(top, find, list);
   }
 
   // PAGES LISTED from many wikis (your Saved; Discover's public ones), each a link into its own wiki.
   async function pages(at, title, none) {
     const list = (await at.read()).filter(p => p.kind === "wiki");
     root.replaceChildren(
-      h("h2", { textContent: title }),
-      list.length ? h("ul", {}, ...list.map(p => h("li", {}, h("a", { href: items.pageOf(p.ref, p.kind), textContent: p.title || "Untitled" }), at.discover ? h("span", { className: "s" }, " · ", directory.nameEl(p.by)) : null))) : h("p", { className: "none", textContent: none }),
+      head(title),
+      list.length ? h("div", { className: "cw-rows" }, ...list.map(p => theme.row({ pic: icon("wiki"), name: p.title || "Untitled", sub: [directory.nameEl(p.by)], end: [h("span", { textContent: when(p.edited || p.at) })], href: items.pageOf(p.ref, p.kind) }))) : theme.state(none),
     );
   }
 
@@ -213,13 +239,13 @@ export async function mount(ctx, el) {
 
   // ── A NEW PAGE ──
   async function create({ at, wiki }, title) {
-    if (!wiki.may.edit) return root.replaceChildren(h("a", { href: at.href(""), textContent: "← Index" }), said(wiki.owner ? "Only its owner writes pages in this wiki." : "This space's rules do not let you write pages in its wiki."));
+    if (!wiki.may.edit) return root.replaceChildren(goBack(at.href(""), "All pages"), said(wiki.owner ? "Only its owner writes pages in this wiki." : "This space's rules do not let you write pages in its wiki."));
     const t = h("input", { type: "text", className: "title", placeholder: "Title", maxLength: 200, value: W.cleanTitle(title) });
     // Who sees it: yours, the one choice (a space's: as its wiki reads).
     const who = wiki.scope === "personal" ? await (await ctx.require("audience")).picker({ space: null, kind: "wiki" }) : null;
     root.replaceChildren(
-      h("div", { className: "tools" }, h("a", { href: at.href(""), textContent: "← Index" })),
-      h("h2", { textContent: "📖 New page" }),
+      goBack(at.href(""), "All pages"),
+      head("New page"),
       editorBox({
         label: "Page",
         saveLabel: "Create",
@@ -242,7 +268,7 @@ export async function mount(ctx, el) {
     if (n !== drawing) return;
     const all = await wiki.pages({ fresh: false });
     const keys = new Set(all.map(x => x.key));
-    const back = h("a", { href: at.href(""), textContent: "← Index" });
+    const back = goBack(at.href(""), "All pages");
     if (!p) {
       const title = /^(space:|did:)/.test(keyOrRef) ? "" : W.cleanTitle(keyOrRef);
       // (Optional parts filtered: `replaceChildren` makes a null child the TEXT "null".)
@@ -250,7 +276,7 @@ export async function mount(ctx, el) {
         ...[
           h("div", { className: "tools" }, back),
           h("h1", { textContent: title || "Not here" }),
-          h("p", { className: "none", textContent: title ? "There is no page with this title in this wiki yet." : "This page is not here, or not yours to read." }),
+          theme.state(title ? "There is no page with this title in this wiki yet." : "This page is not here, or not yours to read."),
           title && wiki.may.edit ? h("a", { className: "cw-btn primary", href: at.href(`new/${encodeURIComponent(title)}`), textContent: "Create it" }) : null,
         ].filter(Boolean),
       );
@@ -265,7 +291,7 @@ export async function mount(ctx, el) {
     // ITS SECTIONS: each as it reads, ✎ to edit it (an editor) or suggest a change (anyone else who may write).
     const drawSections = () => {
       const live = p.sections.filter(s => !s.gone || s.conflict);
-      if (!live.length) return sectionsEl.replaceChildren(h("p", { className: "none", textContent: "This page is empty." }));
+      if (!live.length) return sectionsEl.replaceChildren(theme.state("This page is empty."));
       sectionsEl.replaceChildren(...live.map(s => (s.conflict ? conflictBox(s) : sectionEl(s))));
     };
     const sectionEl = s => {
@@ -276,7 +302,7 @@ export async function mount(ctx, el) {
             type: "button",
             className: "edit",
             title: editor ? "Edit this section" : "Suggest a change to this section",
-            textContent: "✎",
+            ariaLabel: "Edit this section",
             onclick: () =>
               box.replaceWith(
                 editorBox({
@@ -290,7 +316,7 @@ export async function mount(ctx, el) {
                   },
                 }),
               ),
-          }),
+          }, icon("edit")),
         );
       return box;
     };
@@ -299,7 +325,7 @@ export async function mount(ctx, el) {
       const box = h("div", { className: "box conflict" });
       const settle = (base, text) => wiki.apply(p, W.planSection(p.sections, s.sid, text, { base: base.h, merges: s.heads.map(x => x.h) })).then(redraw);
       box.append(
-        h("h4", { textContent: `⚠ This section was changed at once by ${s.heads.length} people: every version is kept until an editor settles it.` }),
+        h("h4", { textContent: `This section was changed at once by ${s.heads.length} people: every version is kept until an editor settles it.` }),
         h(
           "div",
           { className: "heads" },
@@ -338,7 +364,6 @@ export async function mount(ctx, el) {
     const editPage = h("button", {
       type: "button",
       className: "cw-btn",
-      textContent: editor ? "✎ Edit page" : "✎ Suggest an edit",
       hidden: !writer,
       onclick: () => {
         if (p.conflicts) return say("Settle the conflicts below first: the whole page is edited once every section has one version.");
@@ -356,8 +381,8 @@ export async function mount(ctx, el) {
           }),
         );
       },
-    });
-    const historyBtn = h("button", { type: "button", className: "cw-btn", textContent: "🕘 History", onclick: () => openHistory(view, p, editor, redraw) });
+    }, icon("edit"), editor ? " Edit" : " Suggest an edit");
+    const historyBtn = h("button", { type: "button", className: "cw-btn", onclick: () => openHistory(view, p, editor, redraw) }, icon("clock"), " History");
     // COPY to your wiki: a page that is not yours (a space's, a person's) — with its lineage.
     const mineAlready = wiki.scope === "personal" && wiki.owner === me;
     const copy = mineAlready
@@ -365,7 +390,7 @@ export async function mount(ctx, el) {
       : h("button", {
           type: "button",
           className: "cw-btn",
-          textContent: "📥 Copy to my wiki",
+          textContent: "Copy to my wiki",
           onclick: async e => {
             e.currentTarget.disabled = true;
             try {
@@ -384,7 +409,7 @@ export async function mount(ctx, el) {
         ? h("button", {
             type: "button",
             className: "cw-btn",
-            textContent: "📤 Propose to its origin",
+            textContent: "Propose to its origin",
             title: "Your changes, as edits where you may edit there, else as suggestions",
             onclick: async e => {
               e.currentTarget.disabled = true;
@@ -408,7 +433,7 @@ export async function mount(ctx, el) {
       ? h(
           "details",
           { className: "box", open: editor },
-          h("summary", { textContent: `✉ ${p.pending.length} suggestion${p.pending.length > 1 ? "s" : ""}` }),
+          h("summary", { textContent: `${p.pending.length} suggestion${p.pending.length > 1 ? "s" : ""}` }),
           ...p.pending.map(s => {
             const cur = p.sections.find(x => x.sid === s.sid);
             const what = s.gone ? "deleting a section" : cur ? `a change to “${cur.heading ?? "the lead"}”` : "a new section";
@@ -432,26 +457,34 @@ export async function mount(ctx, el) {
     // WHAT LINKS HERE.
     const links = W.backlinks(all, p.key);
     // (Optional parts filtered: `replaceChildren` makes a null child the TEXT "null" — measured on fx: "nullnull".)
-    root.replaceChildren(
-      ...[
+    // BESIDE IT: its contents (each going to its section), the wiki's pages, what links here.
+    const heads = p.sections.filter(s => !s.gone || s.conflict).map((s, i) => [s.heading, i]).filter(([t]) => t);
+    const part = (title, xs, none = null) => (xs.length || none ? h("section", {}, h("h3", { textContent: title }), ...(xs.length ? xs : [h("p", { className: "none", textContent: none })])) : null);
+    const aside = h(
+      "aside",
+      {},
+      heads.length > 1 ? part("On this page", heads.map(([t, i]) => h("a", { textContent: markdown.plain(t), tabIndex: 0, onclick: () => sectionsEl.children[i]?.scrollIntoView({ behavior: "smooth", block: "start" }) }))) : null,
+      part("Pages", [...all].sort((a, b) => a.title.localeCompare(b.title)).slice(0, 60).map(x => h("a", { href: titleHref(at, x.title), textContent: x.title, ...(x.key === p.key ? { ariaCurrent: "page" } : {}) }))),
+      part("Links to this page", links.map(x => h("a", { href: titleHref(at, x.title), textContent: x.title })), "None yet."),
+    );
+    const box = h("div", { className: "page" }, ...[
       h("div", { className: "tools" }, back, editPage, historyBtn, copy, propose, h("span", { className: "end" }, save)),
       h("h1", { textContent: p.title }),
       h(
         "div",
         { className: "meta" },
-        h("span", {}, "📖 ", placeName(at, wiki)),
-        p.private ? h("span", { textContent: "· 🔒 only you" }) : p.pub ? h("span", { textContent: "· 🌐 public" }) : null,
+        h("span", {}, placeName(at, wiki)),
+        p.private ? h("span", { textContent: "· only you" }) : p.pub ? h("span", { textContent: "· public" }) : null,
         h("span", { textContent: `· updated ${when(p.updated)}` }),
         lineage,
         editor ? null : h("span", { textContent: writer ? "· you suggest changes here" : "· read only" }),
       ),
-      p.conflicts ? said(`⚠ ${p.conflicts} section${p.conflicts > 1 ? "s are" : " is"} in conflict below: nothing is lost — settle each.`) : null,
+      p.conflicts ? said(`${p.conflicts} section${p.conflicts > 1 ? "s are" : " is"} in conflict below: nothing is lost — settle each.`) : null,
       msg,
       pendingEl,
       sectionsEl,
-      h("details", { className: "box" }, h("summary", { textContent: `What links here (${links.length})` }), links.length ? h("div", { className: "links" }, ...links.map(x => h("a", { href: titleHref(at, x.title), textContent: x.title }))) : h("p", { className: "none", textContent: "No page links here yet." })),
-      ].filter(Boolean),
-    );
+      ].filter(Boolean));
+    root.replaceChildren(h("div", { className: "open" }, box, aside));
   }
 
   // ── HISTORY: every version of every section, who and when; RESTORE one (an editor; else a suggestion of it) ──
@@ -471,7 +504,7 @@ export async function mount(ctx, el) {
       note.textContent = `Its history did not read: ${errText(e)}`;
     }
     const current = new Set(p.sections.flatMap(s => s.heads.map(x => x.h)));
-    if (!vs.length) return list.replaceChildren(h("p", { className: "none", textContent: "No versions read." }));
+    if (!vs.length) return list.replaceChildren(theme.state("No versions read."));
     list.replaceChildren(
       ...vs.map(v => {
         const kind = v.gone ? "deleted a section" : !v.editor ? "suggested" : "wrote";

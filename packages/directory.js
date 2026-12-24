@@ -33,13 +33,23 @@ const nameElOf =
   (ctx, { name, levelOf, known = () => null }) =>
   (did, tag = "span", props = {}) => {
     const e = Object.assign(document.createElement(tag), props, { textContent: shown(did, known(did)) });
-    ctx.background("directory: Promise.all", Promise.all([name(did), ctx.optional("directory: levelOf", levelOf(did), () => null)]).then(([t, lv]) => (e.textContent = t + (BADGE[lv?.id] ?? ""))));
+    ctx.background("directory: Promise.all", Promise.all([name(did), ctx.optional("directory: levelOf", levelOf(did), () => null), ctx.require("theme")]).then(([t, lv, theme]) => e.replaceChildren(...theme.named(t), BADGE[lv?.id] ?? "")));
+    return e;
+  };
+// A person's MARK (`theme.face`: their name's first letter on their own colour), `size` px, filled once their name is read.
+const faceElOf =
+  (ctx, { name, known = () => null }) =>
+  (did, size = 36) => {
+    const e = document.createElement("span");
+    e.style.cssText = `display:inline-grid;flex:none;width:${size}px;height:${size}px`;
+    const draw = (theme, t) => e.replaceChildren(theme.face(t, did, { size }));
+    ctx.background("directory: face", ctx.require("theme").then(async theme => (known(did) && draw(theme, known(did)), draw(theme, await name(did)))));
     return e;
   };
 // IN AN APP's FRAME (FOUNDATION §3, "THE FRAME RUNTIME"): the same helpers over the host's proxy (`cap`) — a name
 // shown at once by its id, then as read.
 export function frame(cap, ctx) {
-  return { shown, nameEl: nameElOf(ctx, { name: cap.name, levelOf: cap.levelOf }) };
+  return { shown, nameEl: nameElOf(ctx, { name: cap.name, levelOf: cap.levelOf }), faceEl: faceElOf(ctx, { name: cap.name }) };
 }
 
 export async function start(ctx) {
@@ -227,6 +237,7 @@ export async function start(ctx) {
 
   const name = async did => shown(did, await handle(did));
   const nameEl = nameElOf(ctx, { name, levelOf, known: did => knownHandles.get(did) });
+  const faceEl = faceElOf(ctx, { name, known: did => knownHandles.get(did) });
 
   // A person's DATA key, from their key log (once per page): what signs their member's credential in a space.
   const dataKeys = new Map();
@@ -370,5 +381,15 @@ export async function start(ctx) {
     return dids.filter((_, i) => ok[i]);
   }
 
-  return { credTable, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  // THE PEOPLE a shown name (`pat#8r4orC`) may be of, among those shown in Discover — names are not looked up anywhere
+  // else: [did]. The code picks them; their card's handle must be the name.
+  async function named(text) {
+    const [, handle, code] = /^\s*(.*?)\s*#([1-9A-HJ-NP-Za-km-z]{6})\s*$/.exec(String(text)) ?? [];
+    if (!code) return [];
+    const near = (await (await ctx.require("index")).pointers(PEOPLE, { show: true })).map(p => p.did).filter(d => typeof d === "string" && d.startsWith(`did:craftec:${code}`));
+    const cards = await Promise.all([...new Set(near)].map(d => card(d)));
+    return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
+  }
+
+  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }

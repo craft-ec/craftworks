@@ -15,24 +15,42 @@
 // in each. Telemetry is the loader's collector's.
 export async function mount(ctx, el) {
   const [items, theme, V, directory, space, roles] = await Promise.all(["items", "theme", "vote-tally", "directory", "space", "roles"].map(n => ctx.require(n)));
-  const h = (await ctx.require("theme")).h;
+  const { h, icon, row, back, head } = theme;
   el.innerHTML = `
     <style>@layer apps {
-      .vt { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
+      .vt { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-5); }
       .vt h2, .vt h3 { margin: 0; }
-      .vt .list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--cw-space-3); align-items: start; }
-      .vt .card { display: grid; gap: 4px; padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); color: inherit; text-decoration: none; }
-      .vt .card .t { font-weight: 600; }
+      .vt section { display: grid; gap: var(--cw-space-1); }
+      .vt section > h2, .vt h3 { font-size: 1.05rem; }
+      /* ONE VOTE's page, and a maker: a reading column. */
+      .vt .page { display: grid; gap: var(--cw-space-4); max-width: 680px; }
+      .vt .page h1 { margin: 0; overflow-wrap: anywhere; }
+      .vt .chip { display: inline-flex; align-items: center; border-radius: var(--cw-radius-pill); padding: 2px 10px; font-size: var(--cw-text-xs); font-weight: 600; background: var(--cw-hover); color: var(--cw-muted); white-space: nowrap; }
+      .vt .chip.open { background: var(--cw-accent-soft); color: var(--cw-accent); }
+      .vt .by { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 6px 0 0; }
       .vt .s, .vt .none, .vt .help { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
       .vt .said { color: var(--cw-danger); margin: 0; font-size: var(--cw-text-sm); }
-      .vt .you { padding: var(--cw-space-2) var(--cw-space-3); border-radius: var(--cw-radius); background: var(--cw-selected); color: var(--cw-on-selected); margin: 0; }
+      .vt .said:empty { display: none; }
+      .vt .you { padding: 10px var(--cw-space-3); border-radius: var(--cw-radius-sm); background: var(--cw-accent-soft); margin: 0; }
       .vt .tools { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
-      .vt .opt { display: flex; gap: 8px; align-items: center; }
-      .vt .box { display: grid; gap: 6px; padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
-      .vt .bar { display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto; gap: 8px; align-items: center; font-size: var(--cw-text-sm); }
-      .vt .bar i { display: block; height: 10px; border-radius: 5px; background: var(--cw-accent); min-width: 2px; }
-      .vt form { display: grid; gap: var(--cw-space-2); }
-      .vt input[type=text], .vt textarea, .vt select { width: 100%; box-sizing: border-box; }
+      .vt .tools .cw-back { margin-right: auto; }
+      .vt .opt { display: flex; gap: 10px; align-items: center; }
+      .vt .opt input { width: 18px; height: 18px; margin: 0; accent-color: var(--cw-accent); flex: none; }
+      .vt .box { display: grid; gap: var(--cw-space-3); padding-top: var(--cw-space-4); border-top: 1px solid var(--cw-line); }
+      /* A CHOICE: the whole row chooses it; its share of the votes fills it. */
+      .vt .choices { display: grid; gap: var(--cw-space-2); }
+      .vt .choice { position: relative; isolation: isolate; display: flex; align-items: center; gap: 12px; padding: 13px var(--cw-space-4); border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); overflow: hidden; }
+      .vt .choice > i { position: absolute; z-index: -1; inset: 0 auto 0 0; background: var(--cw-accent-soft); }
+      .vt .choice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      .vt .choice > b { font-variant-numeric: tabular-nums; }
+      .vt .choice > small { color: var(--cw-muted); font-size: var(--cw-text-sm); min-width: 3.5em; text-align: right; }
+      .vt .choice input { width: 18px; height: 18px; margin: 0; accent-color: var(--cw-accent); flex: none; }
+      .vt label.choice { cursor: pointer; }
+      .vt label.choice:hover, .vt .choice:has(input:checked) { border-color: var(--cw-accent); }
+      .vt .cast { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--cw-space-2); }
+      .vt form { display: grid; gap: var(--cw-space-4); }
+      .vt form label:not(.opt, .choice) { display: grid; gap: 5px; font-weight: 600; font-size: var(--cw-text-sm); }
+      .vt input[type=text], .vt textarea, .vt select { width: 100%; box-sizing: border-box; padding: 10px 12px; font-weight: 400; }
       .vt .graph { overflow-x: auto; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
       .vt .graph svg text { font: 12px var(--cw-font); fill: var(--cw-fg); }
       .vt .graph .n rect { fill: var(--cw-bg); stroke: var(--cw-line); }
@@ -52,10 +70,15 @@ export async function mount(ctx, el) {
   const names = new Map();
   const learnNames = dids => Promise.all([...new Set(dids)].filter(d => !names.has(d)).map(async d => names.set(d, await ctx.optional("vote: directory.name", directory.name(d), () => directory.shown(d)))));
   const nameOf = d => (d === me ? "you" : (names.get(d) ?? directory.shown(d)));
-  const bars = (counts, of) => {
-    const max = Math.max(1, ...Object.values(counts));
-    return Object.entries(counts).map(([c, k]) => h("div", { className: "bar" }, h("span", { textContent: c }), h("i", { style: `width:${(100 * k) / max}%` }), h("span", { textContent: `${k}${of ? ` (${Math.round((100 * k) / Math.max(1, of))}%)` : ""}` })));
-  };
+  // CHOICES with what each has (`counts` null: not shown yet), each led by its input where one is given.
+  const choices = (names, counts, of, inputs = null) =>
+    h("div", { className: "choices" }, ...names.map((c, i) => {
+      const k = counts?.[c] ?? 0;
+      const share = Math.round((100 * k) / Math.max(1, of ?? 0));
+      return h(inputs ? "label" : "div", { className: "choice" }, counts ? h("i", { style: `width:${share}%` }) : null, inputs?.[i] ?? null, h("span", { textContent: c }), counts ? h("b", { textContent: String(k) }) : null, counts ? h("small", { textContent: `${share}%` }) : null);
+    }));
+  const chip = (text, open = false) => h("span", { className: `chip${open ? " open" : ""}`, textContent: text });
+  const people = (n, does) => `${n} ${n === 1 ? "person" : "people"} ${does}`;
 
   // ONE ITEM read where it is: a space this person is in, or from outside (a person's).
   async function getItem(ref) {
@@ -68,17 +91,25 @@ export async function mount(ctx, el) {
     const v = await V.pollView(poll);
     const said = h("p", { className: "said" });
     const m = v.meta;
-    const tools = h("div", { className: "tools" }, h("a", { href: at.base, textContent: "← Vote" }));
+    const page = h("div", { className: "page" });
+    const tools = h("div", { className: "tools" }, back(at.base, "Votes"));
     if (poll.by === me) {
       const flip = h("button", { type: "button", className: "cw-btn", textContent: m.open ? "Close the poll" : "Reopen" });
       const run = theme.action(flip, () => V.setOpen(poll, !m.open), { busy: "Saving…" });
       flip.onclick = () => run().then(() => draw(), e => fail(said, e));
       tools.append(flip);
     }
-    tools.append(h("button", { type: "button", className: "cw-btn", textContent: "Copy link", onclick: e => navigator.clipboard?.writeText(items.linkOf(poll.ref, "poll")).then(() => (e.target.textContent = "Copied"), x => fail(said, x)) }));
-    const head = h("div", {}, h("h2", { textContent: `📊 ${poll.title}` }), h("p", { className: "s" }, m.open ? "Open" : `Closed${m.closedAt ? ` ${new Date(m.closedAt).toLocaleString()}` : ""}`, ` · ${m.multiple ? "choose any" : "choose one"} · results ${m.results === "after" ? "after it closes" : "live"} · by `, directory.nameEl(poll.by)));
-    root.replaceChildren(tools, said, head);
-    root.append(h("p", { className: "you", textContent: v.mine?.length ? `You voted: ${v.mine.join(", ")}${m.open ? " (you may change it while the poll is open; your newest vote counts)" : ""}.` : m.open ? (v.may ? "You have not voted." : "This poll is not open to you.") : "You did not vote." }));
+    tools.append(h("button", { type: "button", className: "cw-btn", textContent: "Copy link", onclick: e => theme.copy(items.linkOf(poll.ref, "poll")).then(() => (e.target.textContent = "Copied"), x => fail(said, x)) }));
+    const t = v.tally;
+    // RESULTS: live, or once closed (a display rule — every record is readable by the poll's readers: transparent v1).
+    const shown = !(m.results === "after" && m.open);
+    const counts = shown ? t.counts : null;
+    page.append(
+      tools,
+      said,
+      h("div", {}, h("h1", { textContent: poll.title }), h("p", { className: "by" }, chip(m.open ? "Open" : "Closed", m.open), directory.nameEl(poll.by), h("span", { textContent: m.multiple ? "Choose any" : "Choose one" }), !m.open && m.closedAt ? h("span", { textContent: `closed ${theme.at(m.closedAt)}` }) : null)),
+    );
+    root.replaceChildren(page);
     if (m.open && v.may) {
       const name = `o-${Math.random().toString(36).slice(2)}`;
       const ins = m.options.map(o => h("input", { type: m.multiple ? "checkbox" : "radio", name, value: o, checked: !!v.mine?.includes(o) }));
@@ -86,27 +117,28 @@ export async function mount(ctx, el) {
       const clear = v.mine?.length ? h("button", { type: "button", className: "cw-btn", textContent: "Withdraw my vote" }) : null;
       const fsaid = h("p", { className: "said" });
       const go = theme.action(send, () => V.vote(poll, ins.filter(i => i.checked).map(i => i.value)), { busy: "Voting…", done: "Voted ✓" });
-      const f = h("form", { className: "box" }, ...m.options.map((o, i) => h("label", { className: "opt" }, ins[i], o)), h("div", { className: "tools" }, send, clear), fsaid);
+      const f = h("form", {}, choices(m.options, counts, t.voters, ins), h("div", { className: "tools" }, send, clear), fsaid);
       f.onsubmit = e => (e.preventDefault(), go().then(() => draw(), x => fail(fsaid, x)));
       if (clear) clear.onclick = () => V.vote(poll, []).then(() => draw(), x => fail(fsaid, x));
-      root.append(f);
-    }
-    // RESULTS: live, or once closed (a display rule — every record is readable by the poll's readers: transparent v1).
-    const t = v.tally;
-    if (m.results === "after" && m.open) root.append(h("p", { className: "none", textContent: "Results are shown when the poll closes." }));
-    else
-      root.append(
-        h("div", { className: "box" }, h("h3", { textContent: "Results" }), ...bars(t.counts, t.voters), h("p", { className: "s", textContent: `${t.voters} voter(s), one vote each — each person's newest${t.late ? ` · ${t.late} vote(s) after it closed, not counted` : ""}${t.ineligible ? ` · ${t.ineligible} from people it is not open to, not counted` : ""}${t.pending ? ` · ${t.pending} still being checked` : ""}${t.invalid ? ` · ${t.invalid} not valid choices` : ""}` })),
-      );
+      page.append(f);
+    } else page.append(choices(m.options, counts, t.voters), h("p", { className: "s", textContent: v.mine?.length ? `You voted: ${v.mine.join(", ")}.` : m.open ? "This poll is not open to you." : "You did not vote." }));
+    page.append(
+      h("p", {
+        className: "s",
+        textContent: shown
+          ? `${people(t.voters, "voted")}${m.open && v.may ? "; your newest vote is the one that counts" : ""}${t.late ? ` · ${t.late} vote(s) after it closed, not counted` : ""}${t.ineligible ? ` · ${t.ineligible} from people it is not open to, not counted` : ""}${t.pending ? ` · ${t.pending} still being checked` : ""}${t.invalid ? ` · ${t.invalid} not valid choices` : ""}`
+          : "Results are shown when the poll closes.",
+      }),
+    );
   }
   async function pollMaker(at) {
     const sp = at.space ?? null;
     if (sp) {
       const r = await roles.of(sp);
       await r.settled;
-      if (!(await r.allowsIn("post", me, "vote"))) return root.replaceChildren(h("p", { className: "none", textContent: `${space.shown(sp)} does not let you make polls here (its policy).` }));
+      if (!(await r.allowsIn("post", me, "vote"))) return root.replaceChildren(theme.state(`${space.shown(sp)} does not let you make polls here (its policy).`));
     }
-    const q = h("input", { type: "text", placeholder: "The question", maxLength: 300 });
+    const q = h("input", { type: "text", placeholder: "What do you want to ask?", maxLength: 300 });
     const opts = h("textarea", { rows: 5, placeholder: "One option per line (two or more)" });
     const multiple = h("input", { type: "checkbox" });
     const results = h("select", {}, h("option", { value: "live", textContent: "Results shown live" }), h("option", { value: "after", textContent: "Results shown after it closes" }));
@@ -114,16 +146,16 @@ export async function mount(ctx, el) {
     const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Create poll" });
     const said = h("p", { className: "said" });
     const run = theme.action(save, () => V.createPoll({ board: sp?.id ?? null, question: q.value, options: opts.value.split("\n"), multiple: multiple.checked, results: results.value, audience: who.value(), write: who.write() }), { busy: "Saving…", done: "Saved ✓" });
-    const f = h("form", {}, q, opts, h("label", { className: "opt" }, multiple, "Several options may be chosen"), results, h("p", { className: "help", textContent: "Who may vote: who sees it and may interact (below). One vote per account; the newest counts." }), who.el, h("div", { className: "tools" }, save), said);
+    const f = h("form", {}, h("label", {}, "Question", q), h("label", {}, "Options", opts), h("label", { className: "opt" }, multiple, "Let people choose several"), h("label", {}, "Results", results), h("p", { className: "help", textContent: "Whoever can see it and interact with it may vote. One vote per account; the newest counts." }), who.el, h("div", { className: "tools" }, save), said);
     f.onsubmit = e => (e.preventDefault(), run().then(ref => (location.hash = at.href(`p/${encodeURIComponent(ref)}`)), x => fail(said, x)));
-    root.replaceChildren(h("div", { className: "tools" }, h("a", { href: at.base, textContent: "← Vote" })), h("h2", { textContent: "📊 New poll" }), f);
+    root.replaceChildren(h("div", { className: "page" }, back(at.base, "Votes"), head("New poll"), f));
   }
 
   // ── PROPOSALS ─────────────────────────────────────────────────────────────────────────────────────────────────────
   const spaceOfRef = async ref => (await V.spaceOf(ref)) ?? null;
   async function proposalPage(p, at) {
     const sp = await spaceOfRef(p.ref);
-    if (!sp) return root.replaceChildren(h("p", { className: "none", textContent: "A proposal is a space's: you are not in this one." }));
+    if (!sp) return root.replaceChildren(theme.state("A proposal is a space's: you are not in this one."));
     const S = await V.inSpace(sp);
     let v = await S.proposalView(p);
     await learnNames([...S.members, p.by, ...(v.final ? [v.final.by] : []), ...(v.outcome?.did ? [v.outcome.did] : [])]);
@@ -134,45 +166,48 @@ export async function mount(ctx, el) {
     }
     const said = h("p", { className: "said" });
     const res = v.result;
-    const status = v.final ? `Finalized — ${res.passed ? "PASSED" : "NOT PASSED"}` : "Open";
-    root.replaceChildren(
-      h("div", { className: "tools" }, h("a", { href: at.base, textContent: "← Vote" }), h("a", { className: "cw-btn", href: at.href(`g/${encodeURIComponent(p.ref)}`), textContent: "Delegation graph" }), h("a", { className: "cw-btn", href: at.href("delegation"), textContent: "Your delegation" })),
+    const status = v.final ? (res.passed ? "Passed" : "Not passed") : "Open";
+    const page = h("div", { className: "page" });
+    root.replaceChildren(page);
+    page.append(...[
+      h("div", { className: "tools" }, back(at.base, "Votes"), h("a", { className: "cw-btn", href: at.href(`g/${encodeURIComponent(p.ref)}`), textContent: "Who votes through whom" }), h("a", { className: "cw-btn", href: at.href("delegation"), textContent: "Your delegation" })),
       said,
-      h("h2", { textContent: `🗳 ${p.title}` }),
-      h("p", { className: "s" }, `${status} · by `, directory.nameEl(p.by), ` · ${v.electorate.length} member(s) may vote · quorum ${res.quorum}`),
+      h("div", {}, h("h1", { textContent: p.title }), h("p", { className: "by" }, chip(status, !v.final || res.passed), directory.nameEl(p.by), h("span", { textContent: `${people(v.electorate.length, "may vote")}, at least ${res.quorum} must` }))),
       p.body ? h("p", { textContent: p.body, style: "white-space:pre-wrap" }) : null,
       h("p", { className: "s", textContent: `If it passes: ${V.outcomeText(v.outcome, nameOf)}.` }),
-      h("p", { className: "you", textContent: v.tally.resolution.has(me) ? V.participation(me, v.tally.resolution, nameOf) : "You are not in this proposal's electorate." }),
-    );
+      h("p", { className: "you", textContent: v.tally.resolution.has(me) ? V.participation(me, v.tally.resolution, nameOf) : "You may not vote on this proposal." }),
+    ].filter(Boolean));
     if (v.mayVote) {
-      const row = h("div", { className: "tools" });
+      const cast = h("div", { className: "cast" });
+      let withdraw = null;
       for (const c of [...V.CHOICES, null]) {
         if (c === null && !v.mine) continue;
-        const b = h("button", { type: "button", className: `cw-btn${v.mine === c ? " primary" : ""}`, textContent: c ? WORD[c] : "Withdraw my direct vote (back to my delegate)" });
+        const b = h("button", { type: "button", className: `cw-btn${c ? " big" : ""}${v.mine === c ? " primary" : ""}`, textContent: c ? WORD[c] : "Withdraw my vote" });
         const run = theme.action(b, () => V.vote(p, c), { busy: "Voting…" });
         b.onclick = () => run().then(() => draw(), e => fail(said, e));
-        row.append(b);
+        if (c) cast.append(b);
+        else withdraw = b;
       }
-      root.append(h("div", { className: "box" }, h("h3", { textContent: v.mine ? "Change your vote" : "Vote directly" }), h("p", { className: "help", textContent: "A direct vote overrides your delegation on this proposal; your newest vote counts until it is finalized." }), row));
+      page.append(h("div", { className: "box" }, h("h3", { textContent: v.mine ? "Your vote" : "Vote" }), cast, h("p", { className: "help", textContent: "Voting yourself overrides your delegation here. You may change it until the result is final." }), withdraw ? h("div", {}, withdraw) : null));
     }
     const counts = { [WORD.yes]: res.yes, [WORD.no]: res.no, [WORD.abstain]: res.abstain };
-    const box = h("div", { className: "box" }, h("h3", { textContent: v.final ? "Finalized result" : "Tally now" }), ...bars(counts, res.electorate));
+    const box = h("div", { className: "box" }, h("h3", { textContent: v.final ? "Final result" : "So far" }), choices(Object.keys(counts), counts, res.electorate));
     if (v.final) {
-      const st = { verified: "✓ checked here: the same result from the records it names", partial: `not all its records are here yet (${v.verified?.missing} missing) — shown as recorded`, mismatch: "✗ DOES NOT CHECK: its records give another result", forged: "✗ DOES NOT CHECK: its hash does not match what it says" }[v.verified?.status] ?? "";
-      box.append(h("p", { className: "s" }, "Finalized by ", directory.nameEl(v.final.by), ` on ${new Date(v.final.at).toLocaleString()} over ${v.final.final.inputs.length} record(s) of ${v.final.final.electorate.length} member(s) · snapshot ${v.final.final.hash.slice(0, 16)}… · ${st}`));
+      const st = { verified: "checked here: the same result from the records it names", partial: `not all its records are here yet (${v.verified?.missing} missing) — shown as recorded`, mismatch: "DOES NOT CHECK: its records give another result", forged: "DOES NOT CHECK: its hash does not match what it says" }[v.verified?.status] ?? "";
+      box.append(h("p", { className: "s" }, "Finalized by ", directory.nameEl(v.final.by), ` on ${theme.at(v.final.at)} over ${v.final.final.inputs.length} record(s) of ${v.final.final.electorate.length} member(s) · snapshot ${v.final.final.hash.slice(0, 16)}… · ${st}`));
       const liveRes = v.tally.result;
       if (liveRes.yes !== res.yes || liveRes.no !== res.no || liveRes.abstain !== res.abstain) box.append(h("p", { className: "s", textContent: `Written since (not counted): today it would be ${liveRes.yes} yes · ${liveRes.no} no · ${liveRes.abstain} abstain.` }));
     } else box.append(h("p", { className: "s", textContent: `${res.yes + res.no + res.abstain} of ${res.electorate} count — directly or through their delegates; passes with more yes than no and at least ${res.quorum} vote(s).` }));
-    root.append(box);
+    page.append(box);
     if (v.mayFinalize) {
       const fin = h("button", { type: "button", className: "cw-btn primary", textContent: "Finalize now" });
       const run = theme.action(fin, () => S.finalize(p), { busy: "Finalizing…" });
       fin.onclick = async () => (await theme.ask(fin, { text: "Finalize: the result is fixed as it is now; later votes and delegations change nothing.", ok: "Finalize" })) && run().then(() => draw(), e => fail(said, e));
-      root.append(h("div", { className: "tools" }, fin, h("span", { className: "s", textContent: "Its proposer or an admin finalizes." })));
+      page.append(h("div", { className: "tools" }, fin, h("span", { className: "s", textContent: "Its proposer or an admin finalizes." })));
     }
     if (v.outcome) {
       const o = h("div", { className: "box" }, h("h3", { textContent: "Outcome" }), h("p", { textContent: V.outcomeText(v.outcome, nameOf) }));
-      if (v.applied) o.append(h("p", { className: "s" }, "✓ Applied by ", directory.nameEl(v.applied.by), ` (the space's act, ${new Date(v.applied.at).toLocaleString()}).`));
+      if (v.applied) o.append(h("p", { className: "s" }, "✓ Applied by ", directory.nameEl(v.applied.by), ` (the space's act, ${theme.at(v.applied.at)}).`));
       else if (!v.final) o.append(h("p", { className: "s", textContent: "Applied once it is finalized as passed." }));
       else if (!res.passed) o.append(h("p", { className: "s", textContent: "Not applied: it did not pass." }));
       else if (v.mayApply) {
@@ -181,16 +216,16 @@ export async function mount(ctx, el) {
         b.onclick = () => run().then(() => draw(), e => fail(said, e));
         o.append(b);
       } else o.append(h("p", { className: "s", textContent: "Passed — waiting to be applied: a member who may do this act applies it when they open Vote (nobody with that right has yet)." }));
-      root.append(o);
+      page.append(o);
     }
   }
   async function proposalMaker(at) {
     const sp = at.space;
     const S = await V.inSpace(sp);
-    if (!S.mayPropose) return root.replaceChildren(h("p", { className: "none", textContent: `${space.shown(sp)} does not let you make proposals here (its policy).` }));
+    if (!S.mayPropose) return root.replaceChildren(theme.state(`${space.shown(sp)} does not let you make proposals here (its policy).`));
     await learnNames(S.members);
     const title = h("input", { type: "text", placeholder: "What is proposed", maxLength: 300 });
-    const body = h("textarea", { rows: 5, placeholder: "Why (optional)" });
+    const body = h("textarea", { rows: 5, placeholder: "Optional" });
     const quorum = h("input", { type: "number", min: 1, value: 1, style: "width:6em" });
     const memberSel = () => h("select", {}, ...S.members.map(d => h("option", { value: d, textContent: nameOf(d) })));
     const kind = h("select", {}, h("option", { value: "", textContent: "No outcome (a decision only)" }), h("option", { value: "grant", textContent: "Make a member an admin, or a member again" }), h("option", { value: "assign", textContent: "Give or take back one of the space's roles" }), h("option", { value: "policy", textContent: "Set who may do something (a policy)" }));
@@ -222,9 +257,9 @@ export async function mount(ctx, el) {
     const save = h("button", { type: "submit", className: "cw-btn primary", textContent: "Propose" });
     const said = h("p", { className: "said" });
     const run = theme.action(save, () => S.propose({ title: title.value, body: body.value, quorum: quorum.value, action: read() }), { busy: "Saving…", done: "Saved ✓" });
-    const f = h("form", {}, title, body, h("label", { className: "opt" }, "Votes needed (quorum) ", quorum), h("label", {}, "If it passes ", kind), parts, h("p", { className: "help", textContent: `Its electorate: ${space.shown(sp)}'s members whom its vote rule lets vote — directly, or through the member they delegate to.` }), h("div", { className: "tools" }, save), said);
+    const f = h("form", {}, h("label", {}, "Proposal", title), h("label", {}, "Why", body), h("label", {}, "How many must vote for it to count", quorum), h("label", {}, "If it passes", kind), parts, h("p", { className: "help", textContent: `The members of ${space.shown(sp)} who may vote there decide, themselves or through the member they delegate to.` }), h("div", { className: "tools" }, save), said);
     f.onsubmit = e => (e.preventDefault(), run().then(ref => (location.hash = at.href(`p/${encodeURIComponent(ref)}`)), x => fail(said, x)));
-    root.replaceChildren(h("div", { className: "tools" }, h("a", { href: at.base, textContent: "← Vote" })), h("h2", { textContent: "🗳 New proposal" }), f);
+    root.replaceChildren(h("div", { className: "page" }, back(at.base, "Votes"), head("New proposal"), f));
   }
 
   // ── DELEGATION ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -241,13 +276,13 @@ export async function mount(ctx, el) {
     save.onclick = () => run().then(() => draw(), e => fail(said, e));
     const revoke = cur ? h("button", { type: "button", className: "cw-btn", textContent: "Revoke my delegation" }) : null;
     if (revoke) revoke.onclick = () => S.delegate(null).then(() => draw(), e => fail(said, e));
-    root.replaceChildren(
-      h("div", { className: "tools" }, h("a", { href: at.base, textContent: "← Vote" }), h("a", { className: "cw-btn", href: at.href("graph"), textContent: "Delegation graph" })),
-      h("h2", { textContent: `🤝 Your delegation in ${space.shown(at.space)}` }),
+    root.replaceChildren(h("div", { className: "page" },
+      back(at.base, "Votes"),
+      head("Your delegation", { sub: `In ${space.shown(at.space)}: who votes for you when you do not`, acts: [h("a", { className: "cw-btn", href: at.href("graph"), textContent: "Who votes through whom" })] }),
       h("p", { className: "you", textContent: cur ? `Your vote is delegated to ${nameOf(cur)} on every proposal here where you do not vote yourself.` : "You do not delegate: only your own votes count." }),
-      h("div", { className: "box" }, h("label", {}, "Delegate to ", sel), h("div", { className: "tools" }, save, revoke), said, h("p", { className: "help", textContent: `Transitive: if they delegate too, your vote follows (up to ${V.DEPTH} steps) to the first who votes; a circle nobody on it votes in counts for nothing. Your direct vote on a proposal always overrides this. Every member sees who delegates to whom.` })),
+      h("div", { className: "box" }, h("h3", { textContent: "Delegate to" }), sel, h("div", { className: "tools" }, save, revoke), said, h("p", { className: "help", textContent: `Transitive: if they delegate too, your vote follows (up to ${V.DEPTH} steps) to the first who votes; a circle nobody on it votes in counts for nothing. Your direct vote on a proposal always overrides this. Every member sees who delegates to whom.` })),
       h("div", { className: "box" }, h("h3", { textContent: "Who delegates to you" }), toMe.length ? h("p", {}, toMe.map(nameOf).join(", ")) : h("p", { className: "none", textContent: "Nobody yet." })),
-    );
+    ));
   }
   // THE GRAPH: arrows from delegators to their delegates, ending at each direct vote (a proposal's), or at whoever the
   // chains end at (the space's delegations alone). Plain SVG: columns by steps to the vote.
@@ -297,8 +332,8 @@ export async function mount(ctx, el) {
     }
     if (dead.length) svg.append(s("text", { x: PAD, y: deadTop - 8 }, "Counting for nothing (a circle, a chain that ends without a vote, or too long):"));
     root.replaceChildren(
-      h("div", { className: "tools" }, h("a", { href: p ? at.href(`p/${encodeURIComponent(p.ref)}`) : at.base, textContent: p ? "← The proposal" : "← Vote" }), h("a", { className: "cw-btn", href: at.href("delegation"), textContent: "Your delegation" })),
-      h("h2", { textContent: p ? `Delegation graph: ${p.title}` : `Delegation graph: ${space.shown(at.space)}` }),
+      h("div", { className: "tools" }, back(p ? at.href(`p/${encodeURIComponent(p.ref)}`) : at.base, p ? "The proposal" : "Votes"), h("a", { className: "cw-btn", href: at.href("delegation"), textContent: "Your delegation" })),
+      head("Who votes through whom", { sub: p ? p.title : space.shown(at.space) }),
       h("p", { className: "s", textContent: p ? "Each arrow: a member's vote carried to their delegate, ending at a direct vote (right). A direct vote overrides the voter's own delegation." : "Each arrow: a member's delegation. Who it reaches on a proposal depends on who votes there: open a proposal for its graph." }),
       g.nodes.length ? h("div", { className: "graph" }, svg) : h("p", { className: "none", textContent: "Nobody has voted or delegated yet." }),
     );
@@ -307,7 +342,7 @@ export async function mount(ctx, el) {
   // ── LISTS ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   const pollCard = (p, at) => {
     const m = V.normalizePoll(p.meta);
-    return h("a", { className: "card", href: at.href(`p/${encodeURIComponent(p.ref)}`) }, h("div", { className: "t", textContent: `📊 ${p.title}` }), h("p", { className: "s" }, `${m.options.length} options · ${m.open ? "open" : "closed"}`, at.others ? h("span", {}, " · ", directory.nameEl(p.by)) : null));
+    return row({ pic: icon("vote"), name: p.title, sub: [m.options.join(" · "), at.others ? h("span", {}, " · ", directory.nameEl(p.by)) : null].filter(Boolean), end: [chip(m.open ? "Open" : "Closed", m.open)], href: at.href(`p/${encodeURIComponent(p.ref)}`) });
   };
   async function proposalCards(S, at, { openOnly = false } = {}) {
     const out = [];
@@ -315,12 +350,22 @@ export async function mount(ctx, el) {
       const v = await S.proposalView(p);
       if (openOnly && v.final) continue;
       const r = v.result;
-      out.push(h("a", { className: "card", href: `#/s/${S.sp.id}/vote/p/${encodeURIComponent(p.ref)}` }, h("div", { className: "t", textContent: `🗳 ${p.title}` }), h("p", { className: "s", textContent: `${v.final ? `Finalized — ${r.passed ? "passed" : "not passed"}` : "Open"} · ${r.yes} yes · ${r.no} no · ${r.abstain} abstain${at.who === "mine" ? ` · ${space.shown(S.sp)}` : ""}` }), h("p", { className: "s", textContent: v.tally.resolution.has(me) ? V.participation(me, v.tally.resolution, nameOf) : "Not in its electorate." })));
+      out.push(
+        row({
+          pic: icon("people"),
+          name: p.title,
+          sub: `${at.who === "mine" ? `${space.shown(S.sp)} · ` : ""}${r.yes} yes, ${r.no} no, ${r.abstain} abstain · ${v.tally.resolution.has(me) ? V.participation(me, v.tally.resolution, nameOf) : "You may not vote on it."}`,
+          end: [chip(v.final ? (r.passed ? "Passed" : "Not passed") : "Open", !v.final || r.passed)],
+          href: `#/s/${S.sp.id}/vote/p/${encodeURIComponent(p.ref)}`,
+        }),
+      );
     }
     return out;
   }
   async function list(at) {
-    const body = h("div", { style: "display:grid;gap:var(--cw-space-3)" }, theme.loading("Votes…"));
+    const body = h("div", { style: "display:contents" }, theme.loading("Votes…"));
+    const section = (title, rows, none) => h("section", {}, title ? h("h2", { textContent: title }) : null, rows.length ? h("div", { className: "cw-rows" }, ...rows) : h("p", { className: "none", textContent: none }));
+    const made = (name, sub, primary = true) => h("a", { className: `cw-btn${primary ? " primary" : ""}`, href: at.who === "space" ? at.href(sub) : `#/vote/${sub}` }, icon("plus"), name);
     root.replaceChildren(body);
     if (at.who === "space") {
       const S = await V.inSpace(at.space);
@@ -329,13 +374,13 @@ export async function mount(ctx, el) {
       const props = await proposalCards(S, at);
       const polls = S.polls;
       body.replaceChildren(
-        h("h2", { textContent: `🗳 ${space.shown(at.space)}'s votes` }),
-        // (Read from outside — not a member, a guest: nobody's vote here to delegate.)
-        at.outside ? null : h("p", { className: "you" }, cur ? `Your vote is delegated to ${nameOf(cur)} where you do not vote yourself. ` : "You do not delegate. ", h("a", { href: at.href("delegation"), textContent: "Change" })),
-        h("h3", { textContent: "Proposals" }),
-        props.length ? h("div", { className: "list" }, ...props) : h("p", { className: "none", textContent: "No proposals yet." }),
-        h("h3", { textContent: "Polls" }),
-        polls.length ? h("div", { className: "list" }, ...polls.map(p => pollCard(p, at))) : h("p", { className: "none", textContent: "No polls yet." }),
+        ...[
+          // (Read from outside — not a member, a guest: nothing of a member's to make or delegate.)
+          head(space.shown(at.space), { sub: "Polls and proposals", acts: at.outside ? [] : [made("New poll", "new-poll", false), made("New proposal", "new-proposal")] }),
+          at.outside ? null : h("p", { className: "you" }, cur ? `${nameOf(cur)} votes for you where you do not vote yourself. ` : "Only your own votes count: nobody votes for you. ", h("a", { href: at.href("delegation"), textContent: "Change" })),
+          section("Proposals", props, "No proposals yet."),
+          section("Polls", polls.map(p => pollCard(p, at)), "No polls yet."),
+        ].filter(Boolean),
       );
       return;
     }
@@ -347,7 +392,10 @@ export async function mount(ctx, el) {
     }
     const seen = new Set();
     polls = polls.filter(p => p.kind === "poll" && !seen.has(p.ref) && seen.add(p.ref)).sort((a, b) => b.at - a.at);
-    const parts = [h("h2", { textContent: at.saved ? "Saved polls" : at.discover ? "🗳 Public polls" : at.who === "person" ? "🗳 Their polls" : "🗳 Your polls" }), polls.length ? h("div", { className: "list" }, ...polls.map(p => pollCard(p, at))) : h("p", { className: "none", textContent: at.who === "mine" ? "No polls yet: ＋ New poll above." : "No polls." })];
+    const parts = [
+      head(at.saved ? "Saved polls" : at.discover ? "Public polls" : at.who === "person" ? "Their polls" : "Your polls", { acts: at.who === "mine" && !at.saved ? [made("New poll", "new-poll")] : [] }),
+      polls.length ? section(null, polls.map(p => pollCard(p, at))) : theme.state(at.who === "mine" && !at.saved ? "No polls yet. Ask a question with New poll." : "No polls."),
+    ];
     // The PERSONAL view gathers: every space you are in that uses Vote — its open proposals, your part in each.
     if (at.who === "mine" && !at.saved) {
       const withVote = [];
@@ -362,7 +410,7 @@ export async function mount(ctx, el) {
         await learnNames([...S.delegations.values()].filter(Boolean));
         cards.push(...(await proposalCards(S, at, { openOnly: true })));
       }
-      parts.push(h("h2", { textContent: "🗳 Open proposals in your spaces" }), cards.length ? h("div", { className: "list" }, ...cards) : h("p", { className: "none", textContent: withVote.length ? "None open." : "None of your spaces uses Vote yet (a space adds it on its Home)." }));
+      parts.push(section("Open proposals in your spaces", cards, withVote.length ? "None open." : "None of your spaces uses Vote yet (a space adds it on its Home)."));
     }
     body.replaceChildren(...parts);
   }
@@ -372,12 +420,12 @@ export async function mount(ctx, el) {
     try {
       at = await (await ctx.require("where")).of({ kind: "poll", kinds: ["poll", "proposal"], app: "vote" });
     } catch (e) {
-      return outer.replaceChildren(h("p", { className: "none", textContent: ctx.say(e) }));
+      return outer.replaceChildren(theme.state(ctx.say(e), { failed: true }));
     }
     const s = at.sub;
     // A space this person is IN (read from outside: its public polls and proposals, nothing of a member's to do).
     const inSp = at.who === "space" && !at.outside;
-    at.tabs(inSp ? [{ label: "Delegation", href: at.href("delegation"), on: s === "delegation" }, { label: "Graph", href: at.href("graph"), on: s === "graph" }, { label: "＋ New proposal", href: at.href("new-proposal"), on: s === "new-proposal" }] : [], { yoursOn: !s, ...(at.who === "mine" || inSp ? { create: { label: "New poll", href: inSp ? at.href("new-poll") : "#/vote/new-poll", on: s === "new-poll" } } : {}) });
+    at.tabs(inSp ? [{ label: "Delegation", href: at.href("delegation"), on: s === "delegation", here: true }, { label: "Graph", href: at.href("graph"), on: s === "graph", here: true }] : [], { yoursOn: !s, ...(at.who === "mine" || inSp ? { create: { label: "New poll", href: inSp ? at.href("new-poll") : "#/vote/new-poll", on: s === "new-poll" } } : {}) });
     view?.stop();
     view = null;
     // A MAKER (a poll, a proposal): drawn once — never again under its writer.
@@ -391,7 +439,7 @@ export async function mount(ctx, el) {
         root = box;
         if (s.startsWith("p/")) {
           const it = await getItem(refIn(s));
-          if (!it) return h("p", { className: "none", textContent: "This is not there, or not yours to see." });
+          if (!it) return theme.state("This is not there, or not yours to see.");
           await (it.kind === "poll" ? pollPage(it, at) : proposalPage(it, at));
         } else if (inSp && s.startsWith("g/")) await graphPage(at, refIn(s));
         else if (inSp && s === "graph") await graphPage(at, null);

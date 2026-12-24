@@ -743,6 +743,12 @@ struct PendingPut {
 fn bag_id<H: Host>(h: &H, params: &[u8]) -> Option<[u8; 32]> {
     crate::rekey_round::Held::of(h).map(|c| crate::upkeep::id_of(&c.bag, params))
 }
+/// The bag at `params`: its id, and the copy last read here if one is held — followed or not (past `SUBS_MAX` a bag is
+/// read, never followed: `held` would never answer).
+pub fn bag_copy<H: Host>(h: &H, params: &[u8]) -> Option<([u8; 32], Option<Vec<u8>>)> {
+    let id = bag_id(h, params)?;
+    Some((id, entry(h, &id).filter(|e| e.s == S::Held).and_then(|_| h.get_secret(&key(H, &id)))))
+}
 /// The write as it may go now: the PUT (the bag held), the bag's READ (not held: the write kept pending), or nothing
 /// (pending already, its read out or not due).
 fn hold_first<H: Host>(h: &mut H, params: Vec<u8>, state: Vec<u8>) -> Option<Io> {
