@@ -1365,14 +1365,12 @@ fn mark_pieces<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
     io
 }
 
-/// The places a re-keyed row's own blocks may take, beside its file's pieces.
-const ROW_PLACES: usize = 8;
 /// A SHARED space's file whose new pieces this node could not serve (`door::made_places`: they are followed, and a
 /// subscription is never given back) is LEFT AS IT IS, said: its row moved to pieces nobody else can read, it would open
 /// nowhere but here until a page came. Its item stays on the space's list for a node with places, or a page. (A page open
 /// here now: re-keyed, its page carries what is not followed.)
 fn left_for_places<H: Host>(h: &mut H, r: &Round, rec: &Recode, due: &Task) -> bool {
-    let (makes, places) = (rec.makes() + ROW_PLACES, crate::door::made_places(h));
+    let (makes, places) = (rec.makes(), crate::door::made_places(h));
     if makes <= places || sole(h, r) || crate::door::page_open(h) {
         return false;
     }
