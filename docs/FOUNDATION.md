@@ -433,6 +433,16 @@ of the table it writes only — the walk over every open table is the keys' even
 waited ~20 s while each table open on the page asked the identity for its key, one after another).
 
 
+### A busy login build (12-24)
+
+A delegate waiting on the network runs NOTHING else, up to 75 s a wait, wait after wait (freenet 0.2.160; v468, the
+owner's node after a login: four in 6 minutes, on subscribes peers did not answer). Meanwhile the node keeps 8 requests
+for it and refuses the rest, naming nobody ("operation_error"). So a page asking its login build reads **silence and a
+refusal as BUSY, never as missing** — a build the node lacks, it says so at once. It waits 80 s for an answer (asked again
+sooner, the question takes another of the 8 places), asks again on a pause after a refusal, registers only what the node
+said it lacks (or after two whole waits of silence), says so on the page after 8 s (`lifecycle` machine `login-build`),
+and opens by itself (`identity.js` `askWho`). Before: a Register after 10 s of silence, refused too — "Could not load".
+
 ### Earlier builds on a node (10-31)
 
 Every identity build a node ever registered wakes every minute, all on ONE node-wide duty budget (freenet 0.2.146:
