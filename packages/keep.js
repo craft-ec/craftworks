@@ -75,8 +75,8 @@ export async function start(ctx) {
   // know the request, or no session: not kept so, said once by its record.
   const identity = await ctx.require("identity");
   async function onNode(name, { ids, ...rec }) {
-    if (!ids || rec.error) return rec;
-    const a = await ctx.optional("keep: on this node", identity.keepOnNode(name, ids), () => null);
+    if (rec.error) return rec;
+    const a = ids && await ctx.optional("keep: on this node", identity.keepOnNode(name, ids), () => null);
     return { ...rec, onNode: a?.kept === true };
   }
   // THE APP ITSELF, once a version a page: every node that uses it keeps it.
@@ -132,14 +132,16 @@ export async function start(ctx) {
   }
   async function due() {
     const held = new Map((await records()).rows().map(r => [r.key, read(r)]));
+    const all = await allKey();
     const stale = (k, every) => {
       const r = held.get(k);
       // A FAILED attempt is not a keep. "Not found" can be a search that missed (asked again within the hour) or a
       // loss (no node holds it — this one neither): after TRIES failures it is LOST, said so, and never asked again.
       if (r?.lost) return false;
-      return !r || Date.now() - r.at > (r.error ? RETRY : every);
+      // (Kept before this node's identity took lists: due now, its list handed over with it.)
+      return !r || (!r.error && r.onNode === undefined && k !== all) || Date.now() - r.at > (r.error ? RETRY : every);
     };
-    return { tables: catalogFirst((await storage.own()).filter(t => stale(idOf(t), TABLE_EVERY))), files: (await allFiles()).filter(f => stale(f.key, EVERY)) };
+    return { tables: catalogFirst((await storage.own()).filter(t => stale(idOf(t), TABLE_EVERY))), files: (await allFiles()).filter(f => stale(f.key, EVERY)), all: stale(all, EVERY) };
   }
 
   // WATCHED: a file this person played, in their table `kept` (`w/<root>`): its ref (to read it again), the item it
@@ -323,6 +325,16 @@ export async function start(ctx) {
   }
   const watchedDue = async () => (await kept()).files.filter(w => Date.now() - w.at > DAY);
 
+  // A TABLE NOBODY OPENED (a space not visited for months): keeping keeps what this page opened (`storage.own`), so once
+  // a WEEK, with nothing else due, every table this node writes is opened — the account's and each space's, as the
+  // Storage page reads them — and is due from then on. Noted per NODE (`all/<its key>`): each writes its own feeds.
+  const allKey = async () => `all/${(await space.account.strict()).self}`;
+  async function openAll() {
+    await storage.describe();
+    await storage.describeSpaces();
+    await (await records()).put(await allKey(), JSON.stringify({ at: Date.now() }));
+  }
+
   let running = false;
   let said = false;
   async function tick() {
@@ -334,7 +346,7 @@ export async function start(ctx) {
       const d = await due().catch(e => {
         if (!said) ctx.failed("keep", e, `not keeping yet: ${e?.message ?? e}`);
         said = true;
-        return { tables: [], files: [] };
+        return { tables: [], files: [], all: false };
       });
       if (d.tables[0]) await keepOne(d.tables[0]).catch(e => ctx.failed("keep", e, `${d.tables[0].app}: ${e?.message ?? e}`));
       else if (d.files[0]) await keepFile(d.files[0]);
@@ -344,6 +356,7 @@ export async function start(ctx) {
         const w = a ? null : (await ctx.optional("keep: watchedDue", watchedDue(), () => []))[0];
         if (a) await keepAssigned(a);
         else if (w) await keepWatched(w);
+        else if (d.all) await openAll().catch(e => ctx.failed("keep", e, `not every table opened: ${e?.message ?? e}`));
         else await claimOwn().catch(e => ctx.failed("keep", e, `own files not said in the keepers bag: ${e?.message ?? e}`));
       }
     } finally {
@@ -353,6 +366,9 @@ export async function start(ctx) {
   // EVERY table and file kept now, saying how far it is (`onProgress({ done, of, name })`).
   async function now({ onProgress = () => {} } = {}) {
     const out = [];
+    // (Every table opened first: pressed on a page just up, `storage.own` knew of none, and "0 of 0 kept" said nothing.)
+    await storage.describe();
+    await storage.describeSpaces();
     const ts = catalogFirst(await storage.own());
     const fs = await allFiles();
     const of = ts.length + fs.length;
