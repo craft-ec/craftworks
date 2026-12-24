@@ -287,31 +287,26 @@ test("control: the chosen account THIS build lists, its PIN wrong — a wrong PI
   assert.deepEqual(tries, ["000000"], "the PIN went to this build (it holds the account)");
   assert.ok(r.wrongPin, `a wrong PIN (${JSON.stringify(r)})`);
 });
-// ANOTHER ACCOUNT's PIN (12-24): a build opens whichever of its accounts the PIN is of, not told which was chosen. The
-// person picked DID and typed OTHER's PIN: OTHER must not be logged in.
-const opening = async (n, hexDid) => {
-  const id = await n.ctx.require("identity");
-  const acts = [];
-  id.unlock = async () => (acts.push("unlock"), { unlocked: { did: hexDid, member: "m2", data: null } });
-  id.lock = async () => (acts.push("lock"), {});
+// ANOTHER ACCOUNT's PIN (12-24): this build is told which account was picked (`UnlockAccount`: identity's own test says
+// what it does with it); an earlier build is not, and hands over whichever member the PIN is of — checked here.
+const node2 = n => {
   const node = { glue: { did_of: b => (b === "bb" ? OTHER : DID) }, hex: x => x, bytes: x => x };
   const require = n.ctx.require;
   n.ctx.require = async name => (name === "node" ? node : require(name));
-  return acts;
 };
-test("the PIN of another account this build holds: closed again, a wrong PIN for the one picked; its own opens", async () => {
-  for (const [did, want] of [["bb", ["unlock", "lock"]], ["aa", ["unlock"]]]) {
-    const n = routed([{ lists: [] }], { current: [DID, OTHER] });
-    const acts = await opening(n, did);
-    const r = await (await authMod.start(n.ctx)).unlock("1234", DID);
-    assert.deepEqual(acts, want);
-    assert.equal(!!r.unlocked, did === "aa", JSON.stringify(r));
-    assert.equal(!!r.wrongPin, did === "bb", JSON.stringify(r));
-  }
+test("the account picked goes to this build with its PIN; a login naming none names none", async () => {
+  const n = routed([{ lists: [] }], { current: [DID, OTHER] });
+  const id = await n.ctx.require("identity");
+  const asks = [];
+  id.unlock = async (pin, did = null) => (asks.push([pin, did]), { wrongPin: { triesLeft: 4 } });
+  const auth = await authMod.start(n.ctx);
+  await auth.unlock("1234", OTHER);
+  await auth.unlock("1234", null);
+  assert.deepEqual(asks, [["1234", OTHER], ["1234", null]]);
 });
 test("the PIN of another account the same EARLIER build holds: nothing moved here, a wrong PIN", async () => {
   const n = routed([{ lists: [DID, OTHER], holds: "X" }]);
-  await opening(n, "bb");
+  node2(n);
   const id = await n.ctx.require("identity");
   let moved = 0;
   id.handoverFrom = async () => ({ handed: { seed: "00", did: "bb", data: null } });

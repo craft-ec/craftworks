@@ -410,7 +410,8 @@ export async function start(ctx) {
     // A new member on this node: its key minted here and the account's data key, handed to the delegate once, never
     // kept by the page.
     provision: (seed, did, pin, data) => changing(null, call(() => core.frames_provision(seed, did, pin, data), "adding this node", undefined, { once: true })),
-    unlock: pin => changing(null, call(() => core.frames_unlock(pin), "unlocking with the PIN", undefined, { once: true })),
+    // (`did`: the account picked — the node opens no other's with the PIN; null: whichever it is of.)
+    unlock: (pin, did = null) => changing(null, call(() => core.frames_unlock(pin, did ? node.didBytes(did) : undefined), "unlocking with the PIN", undefined, { once: true })),
     lock: () => changing(null, call(() => core.frames_lock(), "logging out")),
     // This node's member forgotten (key, PIN, grants, group state, every epoch's secret): for a removed node.
     forget: () => changing(null, call(() => core.frames_forget(), "forgetting this node's member")),

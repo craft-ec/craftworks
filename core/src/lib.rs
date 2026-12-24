@@ -1409,8 +1409,12 @@ mod js {
                 .into_iter()
                 .collect())
         }
-        pub fn frames_unlock(&mut self, pin: String) -> Result<js_sys::Array, JsValue> {
-            self.ask(Request::Unlock { pin })
+        /// `did`: the account picked (its 32 bytes) — another's PIN is a wrong one; none: whichever the PIN opens.
+        pub fn frames_unlock(&mut self, pin: String, did: Option<Vec<u8>>) -> Result<js_sys::Array, JsValue> {
+            self.ask(match did {
+                Some(did) => Request::UnlockAccount { did: b32(&did)?, pin },
+                None => Request::Unlock { pin },
+            })
         }
         pub fn frames_lock(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::Lock)

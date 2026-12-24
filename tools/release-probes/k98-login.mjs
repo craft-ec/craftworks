@@ -1,5 +1,5 @@
 // LOGIN: WHO FIRST, THEN THE PROOF (12-24). fx holds two accounts, A and B: the dialog lists both; A picked, B's PIN
-// opens NOTHING (a node's identity opens whichever account a PIN is of: B was logged in before), a wrong PIN is said with
+// opens NOTHING (the node's identity refuses it, counted as a wrong try: B was logged in before), a wrong PIN is said with
 // the tries left, A's own opens A. fy holds neither: an id nobody has is said to be nobody's; A's id shows whose account
 // it is, a wrong passphrase is refused, the right one logs in; B's id with A's words is refused, with B's own logs in;
 // and both are then on fy's list.
@@ -98,9 +98,9 @@ try {
   await shot(X, "2-pin");
   await pin(X, PIN.b);
   const other = await bad(X, "device").catch(e => e.message);
-  check("A picked, B's PIN: a wrong PIN, nobody logged in", /Wrong PIN/.test(other) && (await who(X).catch(() => "?")) === null, { other, who: await who(X).catch(e => e.message) });
+  check("A picked, B's PIN: a wrong PIN, nobody logged in", /Wrong PIN.*4 tries left/.test(other) && (await who(X).catch(() => "?")) === null, { other, who: await who(X).catch(e => e.message) });
   await pin(X, PIN.none);
-  const wrong = await until("the tries said", async () => { const t = await dlg(X).locator("form.device .said").innerText(); return /\d (try|tries) left/.test(t) && t; }, 60000).catch(e => e.message);
+  const wrong = await until("the tries said", async () => { const t = await dlg(X).locator("form.device .said").innerText(); return /3 tries left/.test(t) && t; }, 60000).catch(e => e.message);
   check("a PIN nobody has: wrong, with the tries left", /Wrong PIN.*left/.test(wrong), wrong);
   await shot(X, "3-wrong-pin");
   await pin(X, PIN.a);
