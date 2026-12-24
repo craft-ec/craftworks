@@ -411,6 +411,10 @@ export async function start(ctx) {
               return `${who} revoked invite ${a.code}`;
             case "admitted":
               return `${who} let ${whom} in by invite ${a.code}`;
+            case "join":
+              return `${who} joined`;
+            case "vouched":
+              return `${who} confirmed that ${whom} joined`;
             default:
               return `${who}: ${a.act}`;
           }

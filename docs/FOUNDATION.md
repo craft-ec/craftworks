@@ -1056,6 +1056,15 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    members no longer in the space removed (its owner's), an audience's members as who passes its `who` (its maker's
    and its admins' — the member put in told in their inbox; the space's admins made its admins by its maker's). Every
    eligible node acts at once: each act keyed by its member and the act it follows (`acts::key`), so all write one row.
+   WHO JOINED BY A CODE, FOR A READER OUTSIDE (12-24): a `join` by a code is judged by its invite, and an invite is never
+   public — so a visitor of a public space listed nobody who came in by one and read none of their public posts. The
+   owner's node writes `vouched { did, join }` beside its copies (`gov::vouch`: the owner's word that this `join` counted;
+   it names no code): it counts only from the owner, lets back in nobody put out, and says nothing to a reader who judges
+   the join itself — members' lists and keys follow the join, as before. Joins from before are vouched for on the owner's
+   next round; a space not public is vouched for nowhere.
+   LISTED IN DISCOVER is said when SEEN there, never when sent (`keys_round::list_space`): sent again after 6 wake-ups,
+   then 12, 24 … 60. The list (`discover:spaces`) is made by a page of a public space's owner when it is not there
+   (`index.openSpaces`): a delegate makes no bag. "Seen" is this node's copy of it; what a peer missed is freenet's to heal.
    BEEKEM ADMITS AT ONCE (K4, 10-22): a space's content is sealed with its BeeKEM generations (`BeeGroup.current`: a
    key change made when none is current). A newcomer is in within seconds, nothing called: entering a space (every way
    in, `conversation.enterSpace`) reconciles it — this account's member written on its card, the add of it merged as
