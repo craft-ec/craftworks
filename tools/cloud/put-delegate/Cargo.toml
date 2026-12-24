@@ -1,0 +1,15 @@
+[package]
+name = "put-delegate"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A test delegate that only PUTs the contract it is handed: what a node does with a delegate's write, apart from the app (tools/node-io `propagation`)."
+[workspace]
+[lib]
+crate-type = ["cdylib"]
+[dependencies]
+freenet-stdlib = { version = "0.12.1", features = ["contract"] }
+[features]
+default = ["freenet-main-delegate"]
+freenet-main-delegate = []
+trace = []

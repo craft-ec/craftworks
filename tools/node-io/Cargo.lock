@@ -297,6 +297,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "craftworks-bag-contract"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+]
+
+[[package]]
 name = "craftworks-beacon-contract"
 version = "0.1.0"
 dependencies = [
@@ -990,6 +997,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bs58",
+ "craftworks-bag-contract",
  "craftworks-beacon-contract",
  "craftworks-data",
  "craftworks-identity",

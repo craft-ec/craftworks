@@ -10,7 +10,7 @@
 set -euo pipefail
 CW_HOME=${CW_HOME:-$HOME/cw}; FREENET=${FREENET:-$HOME/.cargo/bin/freenet}
 ROOT=${PRIVATE_NODES:-$CW_HOME/nodes}
-NODES="fx fy fz fw"
+NODES=${NODES:-"fx fy fz fw"}   # (NODES="fx fy": a network of two)
 k() { case $1 in fx) echo 1 ;; fy) echo 2 ;; fz) echo 3 ;; fw) echo 4 ;; esac; }
 ws() { echo "1769$(k "$1")"; }
 net() { echo "3769$(k "$1")"; }
@@ -73,8 +73,8 @@ case ${1:-} in
     # THE SITE's KEY on these nodes: a seed of their own, made once (README §2, "The site").
     [ -s "$ROOT/site-seed" ] || (umask 077; openssl rand -hex 32 > "$ROOT/site-seed")
     start_one fx --is-gateway --transport-keypair "$ROOT/fx/keys/gw_private_key.pem"
-    for n in fy fz fw; do start_one "$n"; done ;;
-  stop) for n in fw fz fy fx; do stop_one "$n"; done ;;
+    for n in $NODES; do [ "$n" = fx ] || start_one "$n"; done ;;
+  stop) for n in fw fz fy fx; do case " $NODES " in *" $n "*) stop_one "$n" ;; esac; done ;;
   status) for n in $NODES; do if pid=$(alive "$n"); then echo "$n: pid $pid, ws $(ws "$n") $(answers "$n" && echo answers || echo silent)"; else echo "$n: not running"; fi; done ;;
   wipe) # (Every account and site on them gone: fresh nodes at the next start, to be provisioned again.)
     for n in $NODES; do alive "$n" > /dev/null && { echo "$n is running: stop first" >&2; exit 1; }; done

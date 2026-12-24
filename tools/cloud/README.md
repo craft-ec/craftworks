@@ -75,6 +75,13 @@ A node is up when `http://127.0.0.1:<ws>/v1/contract/web/$SITE/` answers 200 aft
 
 ## 5. Runs
 
+- **A freenet version, before the app runs on it** (each in a namespace of its own, two nodes): `tools/cloud/freenet-check.sh
+  <binary>` (does a delegate's or a client's write reach the other node; 0.2.146 fails the delegate part by #6409,
+  0.2.165 worse, by the same), then `tools/cloud/publish-check.sh <binary> <old tree> <new tree>` (two whole releases, every
+  piece served by both). On an idle box: from 0.2.173 a node drops what it hosts by the TIME its contracts took to run
+  (12-24: 405 of 1361 fresh pieces dropped with builds beside it, none without). The upgrade gate's `BEFORE_NEW`
+  restarts the nodes on another binary between the two builds.
+
 - Per change: `./build.sh`, the affected delegate groups (never `sim_tests`), then the probes the change touches, at the
   same time: `tools/cloud/side-by-side.sh k88-join-kick k87-rot k68-erase` (joining and removing a person; adding and
   removing a device; a newcomer let in with every other page closed). Each has its own copy of the four nodes. After a

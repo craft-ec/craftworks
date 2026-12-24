@@ -81,6 +81,8 @@ fi
 # The candidate takes every identity build the site before it knows, as a release does (PREVIOUS_SITE; 10-20: v409's
 # build missing from a copied history, and every v409 member's PIN read as wrong).
 bash "$here/../previous-site.sh" "http://127.0.0.1:17691/v1/contract/web/$site" "$OUT/previous" > /dev/null || { echo "GATE: the site before could not be read"; exit 1; }
+# THE NODES THEMSELVES UPGRADED between the builds (BEFORE_NEW, a command: say, the test nodes restarted on another freenet).
+[ -z "${BEFORE_NEW:-}" ] || { bash -c "$BEFORE_NEW" || { echo "GATE: BEFORE_NEW failed"; exit 1; }; }
 PREVIOUS_SITE="$OUT/previous" pub "$NEW" "$OUT/pub-new.log"
 export WANT_V=$(vOf); echo "new version: $WANT_V"
 grep -E "^identity: every build" "$OUT/pub-new.log"
