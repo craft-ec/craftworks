@@ -103,7 +103,7 @@ export async function start(ctx) {
             </form>
             <form class="find" data-screen="find" hidden>
               <h2>Log in on this node for the first time</h2>
-              <p class="note">Enter your account's id, or a link to your page. The id is in Settings, under Card, on a node where you are logged in. If you are shown in Discover, name#code works too.</p>
+              <p class="note">Enter your account's id, or a link to your page. The id is in Settings, under Your card, on a node where you are logged in. If you are shown in Discover, name#code works too.</p>
               <label>Account id <input name="id" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="did:craftec:…" required></label>
               <button>Find my account</button>
               <p class="said" role="status"></p>
