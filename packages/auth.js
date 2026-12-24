@@ -130,14 +130,41 @@ export async function start(ctx) {
   const accountsAt = prior => life.accountsOf(at(prior));
   // The accounts kept here for the builds unregistered from this node (`Park`): build → DIDs, or null.
   const keptHere = async () => new Map(((await ctx.optional("auth: parked", id.parkedAccounts(), () => null))?.parked ?? []).map(x => [x.prior, x.accounts]));
+  // THE LIST KEPT FOR A BUILD: this build's — else the one kept by the NEWEST earlier build that keeps one (12-24: each
+  // build's `Park` was read by itself alone, so after the NEXT update an account only in an unregistered build was on no
+  // list, and its PIN opened nothing). A build is unregistered by a newer one: those are read first (`readList`'s order).
+  const parkedAsked = new Map();
+  async function keptFor(prior, kept) {
+    if (kept.has(prior)) return { accounts: kept.get(prior) };
+    for (const newer of ctx.identityPrior.slice(0, ctx.identityPrior.indexOf(prior))) {
+      await reads.get(newer);
+      if (at(newer).s !== "LISTS" && at(newer).s !== "RETIRED") continue;
+      const x = ((await ctx.cache(parkedAsked, newer, () => id.parkedFrom(newer), null))?.parked ?? []).find(p => p.prior === prior);
+      // (Kept HERE from now on: that build is unregistered itself after this login, and is asked no more.)
+      if (x) return (await ctx.optional("auth: park", id.park(prior, x.accounts), () => null), { accounts: x.accounts });
+    }
+    return null;
+  }
   // READ one build into the machine: whom it holds, as it answers (a RETIRED one stays so).
   async function read(prior, kept) {
     if (at(prior).s === "RETIRED") return;
     const a = await ctx.optional("auth: accountsFrom", id.accountsFrom(prior), () => null);
-    if (a?.missing) move(prior, kept.has(prior) ? "kept" : "absent", { accounts: kept.get(prior) ?? null });
-    else if (a?.silent) move(prior, "silent");
-    else if (Array.isArray(a?.accounts)) move(prior, "lists", { accounts: a.accounts });
-    else move(prior, "cannot-say", { accounts: null });
+    if (a?.silent) return void move(prior, "silent");
+    if (!a?.missing && !Array.isArray(a?.accounts)) return void move(prior, "cannot-say", { accounts: null });
+    const k = await keptFor(prior, kept);
+    if (a.missing) return void move(prior, k ? "kept" : "absent", { accounts: k?.accounts ?? null });
+    // (B10: an account that LEFT it — the list kept here no longer names it, and a newer build holds it — is not its.)
+    const gone = Array.isArray(k?.accounts) ? a.accounts.filter(d => !k.accounts.includes(d)) : [];
+    const newer = gone.length ? new Set([...(await ownAccounts()), ...ctx.identityPrior.slice(0, ctx.identityPrior.indexOf(prior)).flatMap(p => accountsAt(p) ?? [])]) : null;
+    move(prior, "lists", { accounts: a.accounts.filter(d => !gone.includes(d) || !newer.has(d)) });
+  }
+  // AN ACCOUNT HAS LEFT an earlier build (B10): its PIN there is not the one it has here, so nothing there is asked for it
+  // again — kept so in the build's list, which a later login reads (`read`).
+  async function leave(prior, did) {
+    const accounts = accountsAt(prior);
+    if (!Array.isArray(accounts) || !accounts.includes(did)) return;
+    const rest = accounts.filter(d => d !== did);
+    if ((await ctx.optional("auth: park", id.park(prior, rest), () => null))?.parked) move(prior, "left", { accounts: rest });
   }
   // READ ONCE a login, eight at a time (FOUNDATION: a build not answering costs its 30 s once); the walks move what it
   // read. Each build once, whichever walk asks for it first (`reads`).
@@ -185,7 +212,7 @@ export async function start(ctx) {
     if (!move(prior, "revive", { did, gather: !!may.gather, archived })) return false;
     if (!(await id.registerPrior(prior)).registered) return false;
     move(prior, "revived");
-    await read(prior, new Map());
+    await read(prior, await (keptOnce ??= keptHere()));
     return at(prior).s !== "UNREGISTERED" && PIN_FROM.includes(at(prior).s) && move(prior, "pin", d);
   }
   // The EARLIER builds' upkeep for this member, retired (an empty mandate each): every build stays on the node and
@@ -224,7 +251,12 @@ export async function start(ctx) {
           spaces += 1;
         }
         move(prior, "epochs-kept", { kept, spaces });
+        // ITS LAST ASK THERE: the session this walk opened, closed (12-24: a node gone back to that build was logged in).
+        await ctx.optional("auth: its session closed", id.lockFrom(prior), () => null);
       }
+      // (A WRONG PIN there is this account's older one, B10: it opened this build. One try there, never one a login —
+      // five lock v467 and older for EVERY account on the node.)
+      if (r.wrong && did && (await ownAccounts()).includes(did)) await leave(prior, did);
       return r;
     };
     // Newest first, up to the first that does not hold this PIN. A SILENT one (an overloaded or still loading build —
@@ -455,6 +487,7 @@ export async function start(ctx) {
       ctx.log("earlier build", { what: `${keyOf(prior).slice(0, 12)}…: the account's old PIN there ${set ? "cancelled" : "NOT cancelled"}` });
       const gone = set && (await ctx.optional("auth: retired there", id.retireFrom(prior, set.pin, did), () => null));
       if (gone?.retired && at(prior).s !== "RETIRED") move(prior, "retired", { accounts });
+      if (set) await ctx.optional("auth: its session closed", id.lockFrom(prior), () => null);
     }
   }
   let joining = null;

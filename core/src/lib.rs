@@ -282,8 +282,12 @@ impl Core {
                 | Request::DeviceMember { .. }
                 // The account's NAMES seed there (K8.7: a build that kept two after a rotation).
                 | Request::HandoverNames { .. }
-                // THE ACCOUNTS it holds (no PIN): which build a chosen account's PIN goes to (10-30).
+                // THE ACCOUNTS it holds (no PIN): which build a chosen account's PIN goes to (10-30) — and those it kept
+                // for the builds IT unregistered (12-24: only the build that kept them knows them).
                 | Request::Accounts
+                | Request::ParkedAccounts
+                // The session this page opened there CLOSED (12-24: a node gone back to that build was still logged in).
+                | Request::Lock
         ) && !matches!(req, Request::UpkeepMandate { spaces, .. } if spaces.is_empty())
         {
             return Err("an earlier build is asked only to hand a member over, to give a space's earlier keys, or to retire its upkeep".into());
@@ -1369,6 +1373,16 @@ mod js {
         }
         pub fn frames_accounts_from(&mut self, prior: &str) -> Result<js_sys::Array, JsValue> {
             let (id, f) = self.0.frames_prior(prior, &Request::Accounts).map_err(err)?;
+            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
+        }
+        /// An earlier build's session for this site closed (`Lock`).
+        pub fn frames_lock_from(&mut self, prior: &str) -> Result<js_sys::Array, JsValue> {
+            let (id, f) = self.0.frames_prior(prior, &Request::Lock).map_err(err)?;
+            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
+        }
+        /// The accounts an earlier build kept for the builds it unregistered (`ParkedAccounts`).
+        pub fn frames_parked_accounts_from(&mut self, prior: &str) -> Result<js_sys::Array, JsValue> {
+            let (id, f) = self.0.frames_prior(prior, &Request::ParkedAccounts).map_err(err)?;
             Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
         }
         pub fn frames_retire_upkeep_from(&mut self, prior: &str) -> Result<js_sys::Array, JsValue> {
@@ -5171,14 +5185,15 @@ mod tests {
     }
 
     /// An earlier build is asked for a space's EPOCH SECRETS (10-18: what its handover left behind) — framed to it;
-    /// control: anything else (a grant, a lock) still refused there.
+    /// and to close its session (12-24); control: anything else (a grant, a forget) still refused there.
     #[test]
     fn an_earlier_build_is_asked_for_a_spaces_keys_and_nothing_else() {
         let mut c = Core::new(b"\0asm\x01\0\0\0");
         let prior = "AP3BuSjFrhJ45Fg7iTvsFb2ER8Hda3iXR3eXjTfrLvnQ:9gcqi8176H7WehFLSqsT1s6BZBxJD4DfX2X4g2Sma7r2";
         let (_, f) = c.frames_prior(prior, &Request::EpochSecrets { space: [5; 32], below: 1 << 24 }).expect("a space's keys may be asked of an earlier build");
         assert!(!f.is_empty());
-        assert!(c.frames_prior(prior, &Request::Lock).is_err(), "control: a lock is not asked of an earlier build");
+        assert!(c.frames_prior(prior, &Request::Lock).is_ok(), "its session may be closed");
+        assert!(c.frames_prior(prior, &Request::Forget).is_err(), "control: nothing there is ever erased");
         assert!(c.frames_prior(prior, &Request::Grant { tables: vec!["x".into()] }).is_err(), "control: nor a grant");
     }
 

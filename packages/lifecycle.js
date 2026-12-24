@@ -204,6 +204,8 @@ const MACHINES = {
         // walk's sweep — the member there is the account's, its keys not gathered); `unregistered` once the node answered.
         sweep: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], guard: (d, at) => (!d.archived ? "its code is not archived" : d.inUse ? "a login on this node is using it" : at.s !== "RETIRED" && names(at, d.did) ? "it holds the account logged in here and this login did not retire it" : !d.kept ? "its accounts were not kept here" : true) },
         unregistered: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], to: "UNREGISTERED" },
+        // B10: AN ACCOUNT LEFT it (its PIN there is not its PIN here): its list without that account, kept first.
+        left: { from: ["LISTS"], to: "LISTS" },
         // Steps of a retirement (nothing moves).
         stopped: { from: "*" },
         "keys-gathered": { from: "*" },

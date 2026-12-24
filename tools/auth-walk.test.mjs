@@ -56,6 +56,7 @@ const base = {
   background: (w, p) => Promise.resolve(p).catch(() => {}),
   optional: (w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
   total: (n, fb, f) => f,
+  cache: async (map, key, make) => (map.has(key) || map.set(key, make()), map.get(key)),
 };
 const fault = await faultMod.start({ ...base, require: async () => { throw new Error("none"); } });
 fault.reportTo(() => {});
@@ -91,6 +92,8 @@ function node(holder) {
     park: async () => ({ parked: true }),
     unregisterPrior: async () => ({ gone: true }),
     lock: async () => ({}),
+    parkedFrom: async () => ({ parked: [] }),
+    lockFrom: async () => ({ loggedOut: true }),
   };
   const ctx = {
     ...base,
@@ -129,28 +132,31 @@ test("no store: a chosen account's login reads every build once (said), its PIN 
 // THE MEMBER FROM THE NEWEST BUILD HOLDING IT (FOUNDATION B1, B8, B9; 11-06, v458, the owner's first login): a login
 // that does not name its account. A node of builds, newest first, each as `{ lists | cannot, holds }`: what it answers
 // asked for its accounts, and the account whose member its PIN opens ("X": the one logging in).
-function routed(builds, { current = [] } = {}) {
+function routed(builds, { current = [], kept = [], ownPin = false } = {}) {
   run += 1;
   const prior = builds.map((_, i) => `r${run}q${i}:h${i}`);
   const by = new Map(prior.map((p, i) => [p, builds[i]]));
   const ev = []; // every act, in order: [what, build]
+  const parks = []; // the lists kept HERE for the earlier builds: [build, accounts]
   const id = {
     buildKey: () => NEW,
     who: async () => ({}),
     accounts: async () => ({ accounts: current }),
-    accountsFrom: async p => ("lists" in by.get(p) ? { accounts: by.get(p).lists } : {}),
-    parkedAccounts: async () => ({ parked: [] }),
+    accountsFrom: async p => (by.get(p).gone && !by.get(p).back ? { missing: true } : "lists" in by.get(p) ? { accounts: by.get(p).lists } : {}),
+    parkedAccounts: async () => ({ parked: kept.map(([i, accounts]) => ({ prior: prior[i], accounts })) }),
+    parkedFrom: async p => ({ parked: (by.get(p).kept ?? []).map(([i, accounts]) => ({ prior: prior[i], accounts })) }),
+    lockFrom: async p => (ev.push(["lock", p]), { loggedOut: true }),
     using: async () => ({}),
     inUse: async () => ({ inUse: [] }),
     archived: async () => new Set(prior),
-    registerPrior: async () => ({ said: "not in this test" }),
-    unlock: async () => ({ wrongPin: { triesLeft: 4 } }),
+    registerPrior: async p => (by.get(p).gone ? ((by.get(p).back = true), ev.push(["register", p]), { registered: true }) : { said: "not in this test" }),
+    unlock: async (_pin, did) => (current.includes(did) && ownPin ? { unlocked: { did: "aa" } } : { wrongPin: { triesLeft: 4 } }),
     handoverFrom: async p => (ev.push(["handover", p]), by.get(p).holds === "X" ? { handed: { seed: "00", did: "aa", data: null } } : { wrongPin: { triesLeft: 4 } }),
     provision: async () => ({ unlocked: { did: "aa", member: "m1", data: null } }),
     moveKeysFrom: async (p, _pin, _did, o) => (ev.push([o?.epochsOnly ? "gather" : "keys", p]), { moved: 0, spaces: 0 }),
-    retireFrom: async p => (ev.push(["retire", p]), by.get(p).refuse ? { said: "refused" } : by.get(p).holds === "X" ? { retired: true, witnessed: 0 } : { said: "not a member there" }),
+    retireFrom: async p => (ev.push(["retire", p]), by.get(p).refuse ? { said: "refused" } : by.get(p).holds === "X" ? { retired: true, witnessed: 0 } : { wrong: true, said: "not a member there" }),
     epochsFrom: async () => ({ kept: 0 }),
-    park: async () => ({ parked: true }),
+    park: async (p, accounts) => (parks.push([p, accounts]), { parked: true }),
     unregisterPrior: async p => (ev.push(["unregister", p]), { gone: true }),
     lock: async () => ({}),
   };
@@ -166,7 +172,7 @@ function routed(builds, { current = [] } = {}) {
       throw new Error(`no ${n}`);
     },
   };
-  return { ctx, ev, prior };
+  return { ctx, ev, parks, prior };
 }
 const firstOf = (ev, what, p) => ev.findIndex(([w, x]) => w === what && x === p);
 const notSweptBeforeRetired = (ev, p) => firstOf(ev, "unregister", p) < 0 || firstOf(ev, "unregister", p) > firstOf(ev, "retire", p);
@@ -377,6 +383,45 @@ test("a registration, and an account not on this node: no earlier build asked fo
   await auth.join(new Uint8Array(16), "777777", { fresh: true });
   await auth.join(new Uint8Array(16), "777777");
   assert.deepEqual(by, []);
+});
+
+// WHAT A MOVE LEAVES IN THE EARLIER BUILDS (B10, 12-24).
+test("the session the walk opened in an earlier build is closed, after its last ask there and before the sweep", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "X" }]);
+  assert.ok((await (await authMod.start(n.ctx)).unlock("1234", DID)).unlocked);
+  const p = n.prior[0];
+  const [retire, lock, gone] = ["retire", "lock", "unregister"].map(w => firstOf(n.ev, w, p));
+  assert.ok(retire >= 0 && lock > retire && gone > lock, JSON.stringify(n.ev));
+});
+test("a words login that cancels an old PIN there closes the session it opened there", async () => {
+  const { n } = await resetting([{ lists: [DID], holds: "X" }], { current: [DID], handed: true });
+  await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777");
+  assert.ok(firstOf(n.ev, "lock", n.prior[0]) > firstOf(n.ev, "retire", n.prior[0]), JSON.stringify(n.ev));
+});
+test("this build opened the account, an earlier one has another PIN for it: one try there, then it is kept as left, the others there still listed", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "O" }], { current: [DID], ownPin: true });
+  await (await authMod.start(n.ctx)).unlock("1234", DID);
+  assert.deepEqual(n.ev.filter(e => e[0] === "retire"), [["retire", n.prior[0]]]);
+  assert.deepEqual(n.parks[0], [n.prior[0], [OTHER]]);
+});
+test("…and the next login asks it nothing for that account, though that build itself still names it", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "O" }], { current: [DID], ownPin: true, kept: [[0, [OTHER]]] });
+  const auth = await authMod.start(n.ctx);
+  await auth.unlock("1234", DID);
+  assert.equal(firstOf(n.ev, "retire", n.prior[0]), -1, JSON.stringify(n.ev));
+  assert.deepEqual((await auth.accounts()).map(a => [a.did, a.prior]), [[DID, null], [OTHER, n.prior[0]]]);
+});
+test("control: an account the kept list does not name and NO newer build holds is still that build's", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "X" }], { kept: [[0, [OTHER]]] });
+  assert.deepEqual((await (await authMod.start(n.ctx)).accounts()).map(a => a.did), [DID, OTHER]);
+});
+test("a build unregistered by the build BEFORE this one: its accounts listed from what that one kept, kept here, and its PIN opens it", async () => {
+  const n = routed([{ lists: [OTHER], holds: "O", kept: [[1, [DID]]] }, { gone: true, lists: [DID], holds: "X" }]);
+  const auth = await authMod.start(n.ctx);
+  assert.deepEqual((await auth.accounts()).map(a => [a.did, a.prior]), [[OTHER, n.prior[0]], [DID, n.prior[1]]]);
+  assert.deepEqual(n.parks[0], [n.prior[1], [DID]]);
+  assert.ok((await auth.unlock("1234", DID)).unlocked, JSON.stringify(n.ev));
+  assert.ok(firstOf(n.ev, "register", n.prior[1]) >= 0);
 });
 
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));
