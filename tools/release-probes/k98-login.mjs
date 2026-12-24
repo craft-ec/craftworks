@@ -106,7 +106,7 @@ try {
   await pin(X, PIN.a);
   check("A's own PIN opens A", (await opened(X)) === A.did, await who(X).catch(e => e.message));
 
-  const Y = await open(17692);
+  const Y = await open(Number(process.env.SECOND ?? 17692)); // (SECOND: a node nobody has an account on, when fy has one)
   await dlg(Y).waitFor({ timeout: 120000 });
   await dlg(Y).locator("form.find").waitFor({ timeout: 180000 });
   check("a node with no account saved asks which one", true);

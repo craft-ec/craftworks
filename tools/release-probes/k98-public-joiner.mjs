@@ -131,6 +131,18 @@ if (OLD) {
 const now = await step("a visitor", visit(open_, both, 600000), 900000);
 check("the visitor is logged in to nothing", now.guest === true, now.guest);
 check("a visitor sees the owner's post and the joiner's", now.posts.includes("by the owner") && now.posts.includes("by the joiner"), now.posts);
+// BLOG's OWN PAGE, as the visitor opens it by a link: both writers' articles on it (12-24, 5 of 9 were).
+const page = await step("a visitor on Blog", (async () => {
+  const v = await open(17693, `#/s/${open_.id}/blog`);
+  const words = () => v.ev(() => document.querySelector(".slot-main, main")?.innerText ?? document.body.innerText).catch(() => "");
+  const both = x => /by the owner/.test(x) && /by the joiner/.test(x);
+  let x = await words();
+  for (const end = Date.now() + 240000; !both(x) && Date.now() < end; x = await words()) await new Promise(r => setTimeout(r, 2000));
+  if (process.env.SHOTS) await v.p.screenshot({ path: `${process.env.SHOTS}/blog-visitor.png` });
+  await v.ctx.close();
+  return { ok: both(x), x: x.slice(0, 500) };
+})(), 700000);
+check("Blog's page shows a visitor both writers' articles", page.ok, page.x);
 check("a visitor sees the joiner on the member list", now.members.includes(A.did) && now.members.includes(B.did), now.members.map(short));
 check("Z, vouched for by a member and by no owner, is no member", !now.members.includes(Z.did), now.members.map(short));
 const text = JSON.stringify(now.acts);
