@@ -95,12 +95,8 @@ export async function start(ctx) {
     if (r.unlocked) {
       // (The account's generation to write with is the NODE's mark — asked by the first write that needs it, the
       // retirement's own moves among them: `storage` → `identity.writing`, G2c 3a. Nothing marked here.)
-      let timer;
-      await Promise.race([
-        // (The account is known now, whichever way it was chosen: the walk asks only builds that may hold it.)
-        retireEarlier(pin, r.movedFrom ?? null, did ?? glue.did_of(hexBytes(r.unlocked.did))).catch(e => ctx.log("earlier build", { what: `not finished: ${e?.message ?? e}` })),
-        new Promise(res => (timer = setTimeout(() => (ctx.log("earlier build", { what: "still working after 120 s: the rest left" }), res()), 120_000))),
-      ]).finally(() => clearTimeout(timer));
+      // (The account is known now, whichever way it was chosen: the walk asks only builds that may hold it.)
+      await bounded(retireEarlier(pin, r.movedFrom ?? null, did ?? glue.did_of(hexBytes(r.unlocked.did))), 120_000, "the retirement walk");
       // Its moves KEPT before the login reloads the page — waited on (the journal is writable once the account's keys are
       // in step, seconds after a handover), bounded: 10-31, gate: kept once and refused, the reload lost the retirement.
       // (Restored 11-01 after release100's gate 1.)
@@ -108,6 +104,14 @@ export async function start(ctx) {
       while (!(await ctx.optional("auth: moves kept", life.keepNow(), () => false)) && Date.now() < keepBy) await new Promise(r => setTimeout(r, 2000));
     }
     return r;
+  }
+  // Work on the earlier builds a login waits for, `ms` at most: what is left past it, and what failed, is said.
+  async function bounded(work, ms, what) {
+    let timer;
+    await Promise.race([
+      work.catch(e => ctx.log("earlier build", { what: `${what}: not finished: ${e?.message ?? e}` })),
+      new Promise(res => (timer = setTimeout(() => (ctx.log("earlier build", { what: `${what}: still working after ${ms / 1000} s: the rest left` }), res()), ms))),
+    ]).finally(() => clearTimeout(timer));
   }
   // EARLIER BUILDS ON THIS NODE — the `build` machine (FOUNDATION §3 "Earlier builds on a node"): each walk below reads
   // a build into it and acts only as it allows; none keeps its own conditions.
@@ -428,6 +432,30 @@ export async function start(ctx) {
   // inception's (an account's original words) or the one their whoami names (words rotated in): both are asked AT
   // ONCE and the first that answers wins, so the one that does not exist never holds the login up. Neither: refused
   // (no account has them — a typo never makes an empty account).
+  // A PIN SET ANEW (a words login of an account saved on this node) CANCELS THE ONE BEFORE (12-24: it is set anew because
+  // someone may know the old one). In this build the identity does it: an account has one PIN. In an EARLIER one the
+  // account's member there is given the new PIN — by its key, which this build hands on the account's words, or the newest
+  // earlier build naming the account does. A build from before that question (v467) hands a member on its PIN alone: one
+  // still only there keeps its old PIN THERE — never asked again by this page, which finds the account in this build.
+  async function memberBefore(did, data) {
+    const own = (await ownAccounts()).includes(did);
+    const prior = own ? null : (await accounts()).find(a => a.did === did)?.prior;
+    if (!own && !(prior && (await reach(prior, did)))) return null;
+    return (await ctx.optional("auth: the member before", id.memberByWords(did, data, prior), () => null))?.handed ?? null;
+  }
+  // Where: every earlier build naming the account that is on this node — and the NEWEST naming it, registered again for it
+  // (the one a node goes back to). The member retired there as after a PIN login: its upkeep is this build's.
+  async function cancelOldPins(before, did, pin, data) {
+    await readAll("a PIN set anew: every build");
+    const naming = ctx.identityPrior.filter(p => life.names(at(p), did));
+    for (const prior of naming.filter((p, i) => i === 0 || at(p).s !== "UNREGISTERED")) {
+      const accounts = accountsAt(prior);
+      if (at(prior).s !== "RETIRED" && !(await reach(prior, did))) continue;
+      const set = await id.replacePinFrom(prior, hexBytes(before.seed), did, pin, data).catch(() => null);
+      ctx.log("earlier build", { what: `${keyOf(prior).slice(0, 12)}…: the account's old PIN there ${set ? "cancelled" : "NOT cancelled"}` });
+      if (set && (await id.retireFrom(prior, set.pin, did).catch(() => null))?.retired && at(prior).s !== "RETIRED") move(prior, "retired", { accounts });
+    }
+  }
   let joining = null;
   const joined = [];
   // (`did`: the account the person said is theirs — words that open another are refused before anything is made.)
@@ -437,6 +465,8 @@ export async function start(ctx) {
       const a = await id.accountOf(entropy, { fresh, own, did });
       joining = { entropyHex: hex(entropy), wanted: did, entropy, did: a.didBytes, data: a.data, member };
     }
+    const who = glue.did_of(joining.did);
+    const before = fresh ? null : await memberBefore(who, joining.data);
     const r = await id.provision(joining.member, joining.did, pin, joining.data);
     if (r.unlocked) {
       nobody = false; // (a login made here: who is logged in is asked again)
@@ -452,6 +482,8 @@ export async function start(ctx) {
           ctx.log("after login", { what: why });
           ctx.background("auth: ctx.require", ctx.require("index").then(ix => ix.health({ k: "account-recovery", s: "", why: `failed: ${why}`.slice(0, 160), d: { fresh: !!fresh } })));
         });
+      // (Bounded, and waited for: the login loads the page again at once.)
+      if (before) await bounded(cancelOldPins(before, who, pin, joining.data), 60_000, "the old PIN in the earlier builds");
       joining.member.fill(0);
       joining.entropy.fill(0);
       joining.data.fill(0);

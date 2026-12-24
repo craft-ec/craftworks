@@ -266,6 +266,9 @@ impl Core {
         if !matches!(
             req,
             Request::ForAccount { .. }
+                // A PIN SET ANEW with the account's words: its member there, given the new PIN there too (12-24).
+                | Request::MemberByWords { .. }
+                | Request::Provision { .. }
                 | Request::Handover { .. }
                 | Request::HandoverKeys { .. }
                 | Request::HandoverSpaces { .. }
@@ -1284,6 +1287,18 @@ mod js {
                 pin,
                 data: data.to_vec(),
             })
+        }
+        /// `Provision` of an EARLIER build's own member (`seed`): its PIN there replaced by `pin`.
+        pub fn frames_provision_from(&mut self, prior: &str, seed: &[u8], did: &[u8], pin: String, data: &[u8]) -> Result<js_sys::Array, JsValue> {
+            let (id, f) = self.0.frames_prior(prior, &Request::Provision { seed: b32(seed)?, did: b32(did)?, pin, data: data.to_vec() }).map_err(err)?;
+            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
+        }
+        /// The account's member on its words (`MemberByWords`; `data`: its seeds): here, or in an earlier build (`prior`).
+        pub fn frames_member_by_words(&mut self, prior: Option<String>, did: &[u8], data: &[u8]) -> Result<js_sys::Array, JsValue> {
+            let req = Request::MemberByWords { did: b32(did)?, data: data.to_vec() };
+            let Some(prior) = prior else { return self.ask(req) };
+            let (id, f) = self.0.frames_prior(&prior, &req).map_err(err)?;
+            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
         }
         /// `[id, frames]` of a PIN ASK of an earlier build (`<key>:<code hash>`): `ask`, the request's name (`unlock`,
         /// `handover`, `keys`, `spaces`, `names`, `witnessed`), for the account `did` (`ForAccount`) — or, `did` none,

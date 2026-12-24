@@ -455,7 +455,10 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   lists): the dialog preselects none. **A PIN IS ONE ACCOUNT's** (owner 12-24: "why different account can't
   use the same PIN?"): two accounts here may have the same one, and nothing — an answer, a count, a log — says that a
   PIN is another's. The identity keeps each by account and PIN together, counts wrong tries by account (five lock that
-  account alone; only its own right PIN takes one back, its words all), and takes a new member of an account already
+  account alone; only its own right PIN takes one back, its words all), and
+  keeps ONE PIN an account: its words set a new one, which cancels the old and ends every site's session it opened —
+  in the earlier builds' data too, where one gives the account's member on its words (`auth.cancelOldPins`; v467 and
+  older do on the PIN alone: a member only they hold keeps its old PIN there, where no page asks it), and takes a new member of an account already
   here only with that account's data key. Every PIN ask names the account (`Request::ForAccount`), an earlier build's
   too (`identity.askPin`). A build from before it (v467 and older) reads only the PIN: what it hands of another account
   is told as a wrong PIN, with no count (`tools/identity-pin.test.mjs`).

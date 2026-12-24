@@ -340,4 +340,43 @@ test("a chosen account no build lists, this build listing NOTHING: no PIN to thi
   assert.ok(r.missing, JSON.stringify(r));
 });
 
+// A PIN SET ANEW (12-24): the words login of an account saved here cancels its old PIN in the earlier builds too.
+function resetting(builds, { current, handed }) {
+  const n = routed(builds, { current });
+  const by = [];
+  const cancelled = [];
+  return n.ctx.require("identity").then(id => {
+    Object.assign(id, {
+      accountOf: async () => ({ did: DID, didBytes: "aa", data: new Uint8Array(32) }),
+      publicOf: () => "p",
+      memberByWords: async (did, _data, prior) => (by.push([did, prior]), handed ? { handed: { seed: "5eed", did: "aa" } } : null),
+      replacePinFrom: async (prior, _seed, did, pin) => (cancelled.push([prior, did, pin]), { pin }),
+    });
+    return { n, by, cancelled };
+  });
+}
+test("the words of an account saved here, a new PIN: its old one cancelled in every earlier build naming it, no other", async () => {
+  const { n, by, cancelled } = await resetting([{ lists: [DID, OTHER], holds: "X" }, { lists: [OTHER], holds: "O" }, { lists: [DID], holds: "X" }, { cannot: true }], { current: [DID], handed: true });
+  const auth = await authMod.start(n.ctx);
+  const r = await auth.join(new Uint8Array(16), "777777");
+  assert.ok(r.unlocked);
+  assert.deepEqual(by, [[DID, null]], "its member asked of this build, which holds it");
+  assert.deepEqual(cancelled, [[n.prior[0], DID, "777777"], [n.prior[2], DID, "777777"]]);
+  assert.ok(firstOf(n.ev, "retire", n.prior[0]) >= 0, "and retired there: its upkeep is this build's");
+});
+test("only an earlier build has it: its member asked there; one from before the question gives none — logged in, nothing sent there", async () => {
+  const { n, by, cancelled } = await resetting([{ lists: [DID], holds: "X" }], { current: [], handed: false });
+  const r = await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777");
+  assert.ok(r.unlocked);
+  assert.deepEqual(by, [[DID, n.prior[0]]]);
+  assert.deepEqual(cancelled, []);
+});
+test("a registration, and an account not on this node: no earlier build asked for a member", async () => {
+  const { n, by } = await resetting([{ lists: [OTHER], holds: "O" }], { current: [], handed: true });
+  const auth = await authMod.start(n.ctx);
+  await auth.join(new Uint8Array(16), "777777", { fresh: true });
+  await auth.join(new Uint8Array(16), "777777");
+  assert.deepEqual(by, []);
+});
+
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

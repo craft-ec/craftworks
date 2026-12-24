@@ -23,7 +23,7 @@ async function world(said) {
   const node = {
     core,
     glue: { did_of: b => `did:${b}` },
-    hex: b => b,
+    hex: b => (b instanceof Uint8Array ? Buffer.from(b).toString("hex") : b),
     bytes: b => b,
     didBytes: d => d.slice(4),
     ask: async (frames, match) => {
@@ -34,6 +34,10 @@ async function world(said) {
         asks.push([ask, did ?? null]);
         const a = said(ask, pin, did);
         s = { kind: "identity", delegate: "earlier", answers: [a === null ? { id: 0, answer: { refused: "Unreadable" } } : { id: f.n, answer: a }] };
+      }
+      if (f.call === "frames_provision_from") {
+        asks.push(["provision", f.args[3]]);
+        s = { kind: "identity", delegate: "earlier", answers: [{ id: f.n, answer: said("provision", f.args[3]) }] };
       }
       if (!match(s)) throw new Error("no answer");
       return s;
@@ -80,4 +84,19 @@ test("a build from before: another account's PIN and one nobody has are told ali
   assert.deepEqual(other.r[0], { wrongPin: {} });
   assert.ok(!other.r[1].retired, "the other account's member there is not retired");
   assert.ok(other.logs.length >= 2 && !/handed|unlocked/.test(other.logs.join()), other.logs.join());
+});
+
+test("a PIN set anew in an earlier build: one nobody knows first, then the new one; the new one another account's there: the first stays, and the trace is the same", async () => {
+  const run = async taken => {
+    const w = await world((_a, pin) => (pin === "777777" && taken ? { refused: "PinTaken" } : { unlocked: { did: "A" } }));
+    const r = await w.id.replacePinFrom(PRIOR, "5eed", "did:A", "777777", "data");
+    return { r, asks: w.asks, logs: w.logs };
+  };
+  const free = await run(false);
+  const taken = await run(true);
+  assert.equal(free.r.pin, "777777");
+  assert.match(taken.asks[0][1], /^[0-9a-f]{64}$/);
+  assert.equal(taken.r.pin, taken.asks[0][1]);
+  assert.deepEqual(free.logs, taken.logs);
+  assert.ok(taken.logs.length === 2 && !/refused/.test(taken.logs.join()));
 });

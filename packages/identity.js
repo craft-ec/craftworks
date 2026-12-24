@@ -520,6 +520,25 @@ export async function start(ctx) {
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
     inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),
     publicOf: seed => glue.CraftworksCore.public_of(seed),
+    // A PIN SET ANEW WITH THE WORDS (12-24) cancels the one before in the earlier builds' data too. The account's member on
+    // its words (`data`: its seeds), here or in an earlier build — `{ handed }`; null: a build from before the question
+    // (v467 and older: it gives a member on its PIN alone).
+    memberByWords: (did, data, prior = null) =>
+      prior ? askPrior(prior, core.frames_member_by_words(prior, node.didBytes(did), data), "the account's member") : call(() => core.frames_member_by_words(undefined, node.didBytes(did), data), "the account's member here"),
+    // …and that member's PIN in an earlier build REPLACED: by one nobody knows first — taken whatever the other accounts
+    // there have — then by the new one, so an account still opens there with the PIN its person knows; a build that
+    // refuses it because another account has it (v467 and older) keeps the first, and nothing says so. `{ pin }`: the one
+    // it has now; null: not replaced.
+    replacePinFrom: async (prior, seed, did, pin, data) => {
+      const set = async p => {
+        let ok = false;
+        await askPrior(prior, core.frames_provision_from(prior, seed, node.didBytes(did), p, data), "a new PIN there", a => ((ok = !!a?.unlocked), a?.unlocked || a?.refused === "PinTaken" ? { asked: true } : a));
+        return ok;
+      };
+      const unknown = node.hex(crypto.getRandomValues(new Uint8Array(32)));
+      if (!(await set(unknown))) return null;
+      return { pin: (await set(pin)) ? pin : unknown };
+    },
     // HANDOVER: ask an earlier build (`<key>:<code hash>`) for the member `pin` opens there in the account `did` (`askPin`). `{ handed }` with its keys,
     // or its refusal, or `{ missing: true }` when this node never ran that build.
     // A member's KEYS from an earlier build (its group state, every epoch's secret), kept here: after `handoverFrom`,

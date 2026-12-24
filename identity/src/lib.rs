@@ -413,6 +413,10 @@ pub enum Request {
     /// nothing said of the other. Answered as the ask itself (`Unlock`, `Handover`…: the forms an earlier build reads,
     /// which name no account). (Appended LAST.)
     ForAccount { did: [u8; 32], ask: PinAsk, pin: String },
+    /// THE ACCOUNT's MEMBER HERE, HANDED ON ITS WORDS (12-24: a PIN set anew cancels the old one in the earlier builds'
+    /// data too): `data`, the account's seeds as `Provision` takes them (its words give them) — `Handed`, as
+    /// `Handover` answers a PIN; else `Refused(NotTheAccount)`. Home only. (Appended LAST.)
+    MemberByWords { did: [u8; 32], data: Vec<u8> },
 }
 
 /// What a PIN is given for (`Request::ForAccount`), each as the request of its name.
@@ -1323,8 +1327,8 @@ pub fn upkeep_now_ms<H: Host>(h: &H) -> u64 {
 
 /// `MEMBER ‖ public key` → the member (seed, DID, PIN hash, home, data key): one secret, one write.
 pub const MEMBER: &[u8] = b"identity_member/";
-/// `PIN ‖ PIN hash` → the public key of the member with that PIN (empty: none). The hash is of the ACCOUNT and the PIN
-/// (`pin_hash`): one PIN is another entry for each account, so none is ever found by a PIN alone.
+/// `PIN ‖ DID` → the public key of the member the account's PIN opens here (empty: none). ONE for each account: the PIN
+/// it was given LAST (12-24: a PIN is set anew because someone may know the old one). Found by the account, never by a PIN.
 pub const PIN: &[u8] = b"identity_pin/";
 /// `TRIES ‖ DID` → wrong PINs in a row for that account on this node (one byte). Each account its own: a member's own
 /// right PIN never buys a guess at another's, and guesses at one never lock another out.
@@ -1820,15 +1824,13 @@ fn member<H: Host>(h: &H, public: &[u8]) -> Option<Member> {
     h.get_secret(&[MEMBER, public].concat()).and_then(|b| Member::decode(&b))
 }
 
-/// The member whose PIN this is (`pin_hash`: its account's).
-fn by_pin<H: Host>(h: &H, pin: &[u8; 32]) -> Option<Member> {
-    let public = h.get_secret(&[PIN, &pin[..]].concat()).filter(|p| p.len() == KEY_LEN)?;
-    member(h, &public).filter(|a| a.pin == *pin)
+/// The member the account's PIN opens here (`PIN`): the one given its PIN last.
+fn current<H: Host>(h: &H, did: &[u8; 32]) -> Option<Member> {
+    let public = h.get_secret(&[PIN, &did[..]].concat()).filter(|p| p.len() == KEY_LEN)?;
+    member(h, &public).filter(|a| a.did == *did)
 }
-
-/// `a`'s PIN no longer opens it. (Its entry may be a NEWER member's of the same account, given the same PIN: left.)
-fn unname<H: Host>(h: &mut H, a: &Member) -> bool {
-    by_pin(h, &a.pin).is_none_or(|b| b.public() != a.public()) || h.set_secret(&[PIN, &a.pin[..]].concat(), &[])
+fn is_current<H: Host>(h: &H, a: &Member) -> bool {
+    current(h, &a.did).is_some_and(|b| b.public() == a.public())
 }
 
 fn tries_key(did: &[u8; 32]) -> Vec<u8> {
@@ -1842,9 +1844,10 @@ fn session_name(app: &[u8; 32]) -> Vec<u8> {
     [SESSION, &app[..]].concat()
 }
 
-/// The member `app`'s session opened, if it is still open.
+/// The member `app`'s session opened, if it is still open — on every site closed once the account's PIN is another
+/// member's (its words set it anew here: whoever logged in with the old one is out).
 fn session<H: Host>(h: &H, app: &[u8; 32]) -> Option<Member> {
-    member(h, &h.get_secret(&session_name(app))?)
+    member(h, &h.get_secret(&session_name(app))?).filter(|a| is_current(h, a))
 }
 
 /// A right PIN takes ONE of ITS ACCOUNT's tries back, never all (audit 10-11), and never another account's (12-24: with
@@ -1907,7 +1910,7 @@ fn try_pin<H: Host>(h: &mut H, pin: &str, did: Option<[u8; 32]>) -> Result<Membe
     if t >= MAX_TRIES {
         return Err(Answer::Locked);
     }
-    match by_pin(h, &pin_hash(&did, pin)) {
+    match current(h, &did).filter(|a| a.pin == pin_hash(&did, pin)) {
         Some(a) => Ok(a),
         None => {
             if !h.set_secret(&tries_key(&did), &[t + 1]) {
@@ -1915,6 +1918,16 @@ fn try_pin<H: Host>(h: &mut H, pin: &str, did: Option<[u8; 32]>) -> Result<Membe
             }
             Err(if t + 1 >= MAX_TRIES { Answer::Locked } else { Answer::WrongPin { tries_left: MAX_TRIES - t - 1 } })
         }
+    }
+}
+
+/// The account's seeds as a page brings them: `data`, or `names ‖ data` after a rotation (K8.7), or none. → `(data, names)`.
+fn seeds_of(b: &[u8]) -> Option<(Option<[u8; 32]>, Option<[u8; 32]>)> {
+    match b.len() {
+        0 => Some((None, None)),
+        32 => Some((b.try_into().ok(), None)),
+        64 => Some((b[32..].try_into().ok(), b[..32].try_into().ok())),
+        _ => None,
     }
 }
 
@@ -1936,12 +1949,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 return Refused(Why::BadPin);
             }
             // (`names ‖ data` — 64 bytes — after a rotation, K8.7; the one seed before.)
-            let (data, names): (Option<[u8; 32]>, Option<[u8; 32]>) = match data.len() {
-                0 => (None, None),
-                32 => (Some(data.try_into().expect("32 bytes")), None),
-                64 => (Some(data[32..].try_into().expect("32 bytes")), Some(data[..32].try_into().expect("32 bytes"))),
-                _ => return Refused(Why::BadDataKey),
-            };
+            let Some((data, names)) = seeds_of(&data) else { return Refused(Why::BadDataKey) };
             let pin = pin_hash(&did, &pin);
             let public = SigningKey::from_bytes(&seed).verifying_key().to_bytes();
             let existing = member(h, &public);
@@ -1955,10 +1963,6 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 // The key of a member here: a new PIN, the same DID and home.
                 Some(a) if a.did != did => return Refused(Why::OtherDid),
                 Some(a) => {
-                    // Its old PIN no longer opens it.
-                    if a.pin != pin && !unname(h, &a) {
-                        return Refused(Why::NotSaved);
-                    }
                     // A key file may bring no data key; one already held stays (and its names seed with it).
                     // (A 32-byte seed brings no names seed: the one held stays — 10-28 review.)
                     let (data, names) = if data.is_some() { (data, names.or(a.names)) } else { (a.data, a.names) };
@@ -1966,10 +1970,10 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 }
                 None => Member { seed, did, pin, home: app, data, names },
             };
-            // The member before its PIN entry: a crash between leaves a member a handover can reach, never a PIN that
-            // points at nothing. And the account's check: what its words prove on a locked node.
+            // The member before its PIN entry (which it takes from the account's member before it, whose PIN opens nothing
+            // from then on): a crash between leaves the old PIN, never one that points at nothing. And the account's check: what its words prove on a locked node.
             if !h.set_secret(&[MEMBER, &public[..]].concat(), &a.encode())
-                || !h.set_secret(&[PIN, &pin[..]].concat(), &public)
+                || !h.set_secret(&[PIN, &did[..]].concat(), &public)
                 || !note_account(h, &a.did)
                 || a.names_seed().is_some_and(|d| !h.set_secret(&[ACCOUNT_CHECK, &a.did[..]].concat(), &account_check(&d)))
             {
@@ -1980,6 +1984,14 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 return Refused(Why::NotSaved);
             }
             open(h, &app, &a)
+        }
+        Request::MemberByWords { did, data } => {
+            let proven = seeds_of(&data).and_then(|(data, names)| names.or(data)).is_some_and(|d| owns_account(h, &did, &d));
+            match current(h, &did) {
+                Some(a) if proven && a.home != app => Refused(Why::NotHome),
+                Some(a) if proven => Handed { seed: a.seed, did: a.did, data: a.data },
+                _ => Refused(Why::NotTheAccount),
+            }
         }
         Request::Unlock { pin } => match try_pin(h, &pin, picked) {
             Ok(a) => open(h, &app, &a),
@@ -2161,7 +2173,7 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
                 && set_grants(h, &m, &[])
                 && h.set_secret(&[EPOCH_LATEST, &m[..]].concat(), &[])
                 && h.set_secret(&[MLS, &m[..]].concat(), &[])
-                && unname(h, &a)
+                && h.set_secret(&[PIN, &a.did[..]].concat(), &[])
                 && h.set_secret(&[MEMBER, &m[..]].concat(), &[])
                 && h.set_secret(&session_name(&app), &[]);
             if ok {

@@ -114,7 +114,7 @@ export async function start(ctx) {
             <form class="words" data-screen="words" hidden>
               <h2>Enter your recovery words</h2>
               <div class="whom" hidden></div>
-              <p class="note">They prove the account is yours. The PIN is new, and opens your account on this node only.</p>
+              <p class="note">They prove the account is yours. The PIN opens it on this node only, and replaces any PIN it had here.</p>
               <label>Your 12 or 24 words <textarea name="words" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea></label>
               <label>Choose a PIN for this node (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
               <label>Confirm the PIN <input name="again" type="password" minlength="6" autocomplete="off" required></label>
@@ -126,7 +126,7 @@ export async function start(ctx) {
             <form class="pass" data-screen="pass" hidden>
               <h2>Enter your passphrase</h2>
               <div class="whom"></div>
-              <p class="note">The recovery passphrase you set for this account. The PIN is new, and opens your account on this node only.</p>
+              <p class="note">The recovery passphrase you set for this account. The PIN opens it on this node only, and replaces any PIN it had here.</p>
               <label>Passphrase <input name="passphrase" type="password" autocomplete="off" required></label>
               <label>Choose a PIN for this node (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
               <label>Confirm the PIN <input name="again" type="password" minlength="6" autocomplete="off" required></label>

@@ -174,21 +174,46 @@ fn same_node_same_pin_opens_the_same_member_another_pin_another_person() {
     assert_eq!(who(&mut m, OTHER), Answer::Refused(Why::NoSession));
 }
 
+/// A PIN SET ANEW with the account's words cancels the one before (12-24: it is set anew because someone may know the
+/// old one): the old PIN is a wrong PIN, and no site stays logged in by it. CONTROL: the site that set it is, as the new
+/// member; another account here keeps its PIN and session. (Before: both PINs opened the account, each its member.)
 #[test]
-fn two_pins_on_one_node_can_be_two_members_of_one_did() {
+fn the_words_with_a_new_pin_cancel_the_old_one_and_its_sessions() {
     let mut m = provisioned(APP);
+    assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
+    assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, [0xC3; 32]), bob());
     assert_eq!(provision(&mut m, ALICE2, ALICE_DID, ALICE2_PIN, APP), opened(ALICE2, ALICE_DID));
-    assert_eq!(unlock(&mut m, ALICE_PIN, APP), alice());
+    assert_eq!(who(&mut m, OTHER), Answer::Refused(Why::NoSession), "logged in with the old PIN: out");
+    assert_eq!(who(&mut m, APP), opened(ALICE2, ALICE_DID));
+    assert_eq!(who(&mut m, [0xC3; 32]), bob());
+    assert_eq!(unlock(&mut m, ALICE_PIN, APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
     assert_eq!(unlock(&mut m, ALICE2_PIN, APP), opened(ALICE2, ALICE_DID));
+    assert_eq!(unlock(&mut m, BOB_PIN, APP), bob());
+}
+
+/// THE MEMBER ON THE WORDS (`MemberByWords`): handed to its home for the account's data key alone — then the same member
+/// given another PIN is the same member, its old PIN cancelled (what a page does in an earlier build).
+#[test]
+fn the_account_s_member_is_handed_on_its_words_to_its_home_only() {
+    let mut m = provisioned(APP);
+    provision(&mut m, BOB, BOB_DID, BOB_PIN, APP);
+    let ask = |m: &mut Map, did, data: &[u8], app| serve(m, Request::MemberByWords { did, data: data.to_vec() }, app);
+    assert_eq!(ask(&mut m, ALICE_DID, &ALICE_DATA, APP), Answer::Handed { seed: ALICE, did: ALICE_DID, data: Some(ALICE_DATA) });
+    assert_eq!(ask(&mut m, ALICE_DID, &ALICE_DATA, OTHER), Answer::Refused(Why::NotHome));
+    for (did, data) in [(ALICE_DID, &BOB_DATA[..]), (ALICE_DID, &[][..]), (ALICE_DID, &[1; 20][..]), ([0xD9; 32], &ALICE_DATA[..])] {
+        assert_eq!(ask(&mut m, did, data, APP), Answer::Refused(Why::NotTheAccount));
+    }
+    assert_eq!(provision(&mut m, ALICE, ALICE_DID, "777777", APP), alice());
+    assert_eq!(pick(&mut m, ALICE_DID, "777777", APP), alice());
+    assert!(matches!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), Answer::WrongPin { .. }));
 }
 
 /// THE ACCOUNT PICKED (12-24): Alice picked, Bob's PIN opens nothing and counts against HER — Bob's session never opened,
-/// one that is open left as it was; Alice's own opens her, on any of her members here.
+/// one that is open left as it was; Alice's own opens her.
 #[test]
 fn a_pin_of_another_account_is_a_wrong_pin_for_the_one_picked() {
     let mut m = provisioned(APP);
     assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, APP), bob());
-    assert_eq!(provision(&mut m, ALICE2, ALICE_DID, ALICE2_PIN, APP), opened(ALICE2, ALICE_DID));
     assert_eq!(serve(&mut m, Request::Lock, APP), Answer::LoggedOut);
     // THE SAME ANSWER as a PIN nobody has, at every try: nothing tells them apart.
     let mut n = Map { s: m.s.clone(), refuse: false };
@@ -200,9 +225,9 @@ fn a_pin_of_another_account_is_a_wrong_pin_for_the_one_picked() {
     assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), Answer::Locked, "guesses at Alice with Bob's PIN lock like any");
     assert_eq!(pick(&mut m, BOB_DID, BOB_PIN, APP), bob(), "Bob is not locked out by them");
     let mut m = provisioned(APP);
-    provision(&mut m, ALICE2, ALICE_DID, ALICE2_PIN, APP);
+    provision(&mut m, BOB, BOB_DID, BOB_PIN, OTHER);
     assert!(matches!(pick(&mut m, ALICE_DID, BOB_PIN, APP), Answer::WrongPin { .. }));
-    assert_eq!(who(&mut m, APP), opened(ALICE2, ALICE_DID), "the session there was stays");
+    assert_eq!(who(&mut m, APP), alice(), "the session there was stays");
     assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), alice());
 }
 
@@ -285,17 +310,6 @@ fn five_wrong_pins_lock_the_account_until_its_words_reopen_it() {
     // A handover's own key again still sets a member's PIN anew.
     assert_eq!(provision(&mut m, ALICE, ALICE_DID, "777777", OTHER), alice());
     assert_eq!(provision(&mut m, ALICE, BOB_DID, "666666", APP), Answer::Refused(Why::OtherDid));
-}
-
-/// THE WORDS AGAIN WITH THE PIN THE ACCOUNT HAD: the new member's from then on; the older one, its own PIN changed later,
-/// takes nothing from it.
-#[test]
-fn the_words_with_the_same_pin_open_the_new_member() {
-    let mut m = provisioned(APP);
-    assert_eq!(provision(&mut m, ALICE2, ALICE_DID, ALICE_PIN, APP), opened(ALICE2, ALICE_DID));
-    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), opened(ALICE2, ALICE_DID));
-    assert_eq!(provision(&mut m, ALICE, ALICE_DID, "777777", APP), alice());
-    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), opened(ALICE2, ALICE_DID));
 }
 
 #[test]
@@ -771,10 +785,10 @@ fn a_dids_space_member_is_the_same_on_every_device_and_signs_in_spaces_only() {
     let Answer::SpaceMember { public: bobs, .. } = serve(&mut m, Request::SpaceMember, APP) else { panic!("bob's member") };
     assert_ne!(bobs, mls_pub);
     // Another site: not its to have.
-    assert_eq!(unlock(&mut m, ALICE_PIN, OTHER), alice());
+    assert_eq!(unlock(&mut m, ALICE2_PIN, OTHER), opened(ALICE2, ALICE_DID));
     assert_eq!(serve(&mut m, Request::SpaceMember, OTHER), Answer::Refused(Why::NotHome));
     // The feed key signs a space's table (the DID's feed there), and nothing of the account's own.
-    assert_eq!(unlock(&mut m, ALICE_PIN, APP), alice());
+    assert_eq!(unlock(&mut m, ALICE2_PIN, APP), opened(ALICE2, ALICE_DID));
     let feed = params(writer, b"t/x0123456789ab-messages");
     assert!(matches!(serve(&mut m, Request::Sign { params: feed.clone(), seq: 1, value_hash: [1; 32], space: Some([0x5A; 32]), table: None }, APP), Answer::Signed { .. }));
     assert_eq!(serve(&mut m, Request::Sign { params: feed, seq: 2, value_hash: [2; 32], space: None, table: None }, APP), Answer::Refused(Why::NotThisKey));
@@ -1158,6 +1172,7 @@ fn the_requests_and_answers_an_earlier_build_speaks_keep_their_index() {
         (Request::EpochSecrets { space: [0; 32], below: 0 }, 25),
         (Request::HandoverWitnessed { pin: pin() }, 30),
         (Request::ForAccount { did: [0; 32], ask: PinAsk::Unlock, pin: pin() }, 56),
+        (Request::MemberByWords { did: [0; 32], data: vec![] }, 57),
     ];
     for (r, i) in reqs {
         assert_eq!(idx(bincode::serialize(&r).unwrap()), i, "{r:?}");
