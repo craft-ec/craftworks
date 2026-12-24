@@ -19,7 +19,7 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-mde { display: grid; gap: 4px; position: relative; }
-    .cw-mde .bar { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; }
+    .cw-mde .bar { display: flex; flex-wrap: wrap; height: auto; background: none; gap: 3px; align-items: center; }
     .cw-mde .bar[hidden] { display: none; }
     .cw-mde .bar button:not(.cw-att-menu *), .cw-mde .aa { font: inherit; font-size: 13px; font-weight: 700; min-width: 28px; line-height: 1.4; padding: 2px 7px; cursor: pointer;
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); }
