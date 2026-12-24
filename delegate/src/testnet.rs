@@ -114,9 +114,9 @@ impl Net {
                     return Reply::Put { id, ok: true };
                 }
                 let st = if *code == Code::Bag {
-                    let mut items = self.st.get(&id).and_then(|s| craftworks_bag_contract::read(params, s)).unwrap_or_default();
-                    items.extend(craftworks_bag_contract::read(params, state).unwrap_or_default());
-                    craftworks_bag_contract::encode(params, &items)
+                    // (The contract's own union: the same item put again is one item.)
+                    let held = self.st.get(&id).and_then(|s| craftworks_bag_contract::read(params, s)).unwrap_or_default();
+                    craftworks_bag_contract::encode(params, &craftworks_bag_contract::merge(params, &held, &craftworks_bag_contract::read(params, state).unwrap_or_default()))
                 } else if *code == Code::Tail && self.st.contains_key(&id) {
                     // A TAIL PUT OVER ONE THAT IS THERE MERGES as the host does (`update_state`: the candidate whole
                     // state wins only by rank — a lower seq never replaces a higher one). Before (G2c 3a, sim long-feed

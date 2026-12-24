@@ -383,6 +383,8 @@ export async function start(ctx) {
               return `${who} said no to ${whom}`;
             case "unban":
               return `${who} let ${whom} join again`;
+            case "vouched":
+              return `${who} confirmed that ${whom} joined`;
             default:
               return `${who}: ${a.act}`;
           }
