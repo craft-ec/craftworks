@@ -46,17 +46,21 @@ export async function start(ctx) {
   const FRAGMENTS_IN_FLIGHT = 4; // fragments asked at once (~16 s of video; each its chunks all at once — 4K: ~20 each)
   const STEP = 512 * 1024; // bytes per range fed to mp4box
 
-  // One SourceBuffer's appends, one at a time (appendBuffer throws while updating).
+  // One SourceBuffer's appends, one at a time (appendBuffer throws while updating). A piece it has no ROOM for (4K: more
+  // than it holds ahead of the playhead) waits its turn, tried again as playing makes room (`pump`), never dropped.
   const appender = sb => {
     const queue = [];
     const pump = () => {
       if (sb.updating || !queue.length) return;
       try {
-        sb.appendBuffer(queue.shift());
-      } catch {}
+        sb.appendBuffer(queue[0]);
+        queue.shift();
+      } catch (e) {
+        if (e.name !== "QuotaExceededError") queue.shift();
+      }
     };
     sb.addEventListener("updateend", pump);
-    return buf => (queue.push(buf), pump());
+    return { add: buf => (queue.push(buf), pump()), pump, clear: () => (queue.length = 0), waiting: () => queue.length > 0 };
   };
   const anyUpdating = ms => [...ms.sourceBuffers].some(b => b.updating);
 
@@ -71,12 +75,14 @@ export async function start(ctx) {
     const apps = {};
     let started = false;
     let ended = false;
+    let closed = false;
     let feeding = false;
     let offset = 0;
     let eof = false;
     video.src = URL.createObjectURL(ms);
     const opened = await Promise.race([new Promise(r => ms.addEventListener("sourceopen", () => r(true), { once: true })), new Promise(r => setTimeout(() => r(false), 8000))]);
     if (!opened) return false;
+    ms.addEventListener("sourceclose", () => (closed = true)); // (another source in its place: nothing more read for this one)
     const ready = new Promise(resolve => {
       mp4.onError = () => resolve(started);
       mp4.onReady = moov => {
@@ -96,13 +102,14 @@ export async function start(ctx) {
           mp4.setSegmentOptions(t.id, t.id, { nbSamples: 200 });
         }
         if (!Object.keys(apps).length) return resolve(false);
-        for (const seg of mp4.initializeSegmentation()) apps[seg.id](seg.buffer);
+        for (const seg of mp4.initializeSegmentation()) apps[seg.id].add(seg.buffer);
         mp4.start();
         started = true;
         resolve(true);
       };
-      mp4.onSegment = (id, _u, buffer) => apps[id]?.(buffer);
+      mp4.onSegment = (id, _u, buffer) => apps[id]?.add(buffer);
     });
+    const waiting = () => Object.values(apps).some(a => a.waiting());
     const enough = () => {
       const t = video.currentTime;
       const b = video.buffered;
@@ -110,18 +117,20 @@ export async function start(ctx) {
       return false;
     };
     const feed = async () => {
-      if (feeding || ended) return;
+      if (feeding || ended || closed) return;
       feeding = true;
       try {
-        while (!ended && offset < size) {
-          if (started && enough()) break;
-          const bytes = await files.range(ref, offset, Math.min(STEP, size - offset));
+        while (!ended && !closed && offset < size) {
+          if (started && (enough() || waiting())) break;
+          const at = offset;
+          const bytes = await files.range(ref, at, Math.min(STEP, size - at));
           const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-          ab.fileStart = offset;
-          offset = mp4.appendBuffer(ab);
+          ab.fileStart = at;
+          const next = mp4.appendBuffer(ab);
+          if (offset === at) offset = next; // (else a seek named another place meanwhile)
           if (offset >= size) eof = true;
         }
-        if (eof && !ended) mp4.flush();
+        if (eof && !ended && !closed) mp4.flush();
       } catch (e) {
         ctx.failed("video", e, `${ref.name}: ${e.message ?? e}`);
       } finally {
@@ -137,43 +146,28 @@ export async function start(ctx) {
       } catch {}
       return false;
     }
-    // THE VIEWER CHOOSES a rendition (or automatic): what is buffered past the next second is dropped and fetched again
-    // in it, so the choice shows at once.
-    const pick = async i => {
-      fixed = i;
-      epoch++;
-      asked = new Map();
-      const from = video.currentTime + 1;
-      try {
-        await idle();
-        const b = video.buffered;
-        if (b.length && b.end(b.length - 1) > from) {
-          sb.remove(from, Infinity);
-          await idle();
-        }
-      } catch {}
-      next = from;
-      done = false;
-      pump();
-    };
-    onLevels?.(rs.map(label), pick);
     const tick = ctx.every(video, 500, () => {
-      if (ms.readyState !== "open") return;
+      if (closed) return tick();
+      if (ended || ms.readyState !== "open") return;
+      for (const a of Object.values(apps)) a.pump();
       if (offset < size && !enough()) feed();
-      else if (eof && !ended && !anyUpdating(ms)) {
+      else if (eof && !anyUpdating(ms) && !waiting()) {
         ended = true;
         try {
           ms.endOfStream();
         } catch {}
-        tick();
       }
     });
-    // A SEEK: mp4box names the byte where that time's samples start; reading goes on from there.
+    // A SEEK: mp4box names the byte where that time's samples start; reading goes on from there. (Not for a place held
+    // already; and after the end too: what was played may have made room for what came after.)
     video.addEventListener("seeking", () => {
-      if (ended) return;
+      const [t, b] = [video.currentTime, video.buffered];
+      for (let i = 0; i < b.length; i++) if (b.start(i) <= t && t < b.end(i)) return;
+      if (closed) return;
       try {
-        const s = mp4.seek(video.currentTime, true);
-        if (typeof s.offset === "number") (offset = Math.min(s.offset, size)), (eof = false), feed();
+        for (const a of Object.values(apps)) a.clear();
+        const s = mp4.seek(t, true);
+        if (typeof s.offset === "number") (offset = Math.min(s.offset, size)), (eof = false), (ended = false), feed();
       } catch {}
     });
     return true;
@@ -420,15 +414,32 @@ export async function start(ctx) {
       if (!low) throw new Error("this video has no rendition this browser plays");
       ref = { ...low.ref, type: "video/mp4" };
     }
+    // WHOLE: the file read through, then played.
+    const whole = async () => {
+      const blob = await files.get(ref, { onProgress: e => onNote(`Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
+      video.src = URL.createObjectURL(blob);
+      onNote("");
+      return "whole";
+    };
     if (await ctx.optional("video-player: stream", stream(video, ref), () => false)) {
       onNote("");
+      // (A browser that takes the pieces and then cannot decode them — WebKit, 12-24 — plays the file itself: loaded
+      // whole then, from where it stopped.)
+      const streamed = video.src;
+      const instead = async () => {
+        if (video.src !== streamed || !video.isConnected) return;
+        const [at, playing] = [video.currentTime, !video.paused];
+        ctx.log("video", { what: `${ref.name}: its stream did not play (${video.error?.message || "no reason given"}): loaded whole` });
+        await whole();
+        if (at) video.currentTime = at;
+        if (playing) await video.play();
+      };
+      const failed = () => ctx.background("video-player: whole instead", instead());
+      if (video.error) failed();
+      else video.addEventListener("error", failed, { once: true });
       return "stream";
     }
-    // WHOLE: the file read through, then played.
-    const blob = await files.get(ref, { onProgress: e => onNote(`Loading ${Math.round((100 * e.done) / Math.max(1, e.size))}%`) });
-    video.src = URL.createObjectURL(blob);
-    onNote("");
-    return "whole";
+    return whole();
   }
 
   // META at upload: a poster (a frame a little way in), the duration and size — from the file, in the browser.
