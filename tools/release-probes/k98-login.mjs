@@ -2,14 +2,15 @@
 // opens NOTHING (the node's identity refuses it, counted as a wrong try: B was logged in before), a wrong PIN is said with
 // the tries left, A's own opens A. fy holds neither: an id nobody has is said to be nobody's; A's id shows whose account
 // it is, a wrong passphrase is refused, the right one logs in; B's id with A's words is refused, with B's own logs in;
-// and both are then on fy's list.
+// both are then on fy's list — with ONE PIN there (12-24): B took A's and was told nothing, and each opens its own. A's PIN set
+// anew on fx with its words: the old one opens nothing there any more.
 //   node k98-login.mjs <fresh>          (SHOTS=<dir>: each step's screenshot, desktop and phone)
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
-const PIN = { a: `${fresh}1`, b: `${fresh}2`, a2: `${fresh}3`, b2: `${fresh}4`, none: `${fresh}9` };
+const PIN = { a: `${fresh}1`, b: `${fresh}2`, a2: `${fresh}3`, new: `${fresh}5`, none: `${fresh}9` };
 const PASS = "seven quiet herons over the estuary";
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -106,6 +107,23 @@ try {
   await pin(X, PIN.a);
   check("A's own PIN opens A", (await opened(X)) === A.did, await who(X).catch(e => e.message));
 
+  // THE PIN FORGOTTEN: a new one set with the words cancels the old one on this node (12-24).
+  await X.p.waitForTimeout(10000);
+  await logout(X);
+  await pick(X, A.did);
+  await dlg(X).locator("form.device .forgot").click();
+  await dlg(X).locator("form.words textarea").fill(A.words);
+  await newPin(X, "words", PIN.new);
+  check("A's words set a new PIN on fx", (await opened(X)) === A.did, await dlg(X).innerText().catch(e => e.message));
+  await X.p.waitForTimeout(10000);
+  await logout(X);
+  await pick(X, A.did);
+  await pin(X, PIN.a);
+  const gone = await bad(X, "device").catch(e => e.message);
+  check("the old PIN opens nothing", /Wrong PIN/.test(gone) && (await who(X).catch(() => "?")) === null, gone);
+  await pin(X, PIN.new);
+  check("the new one opens A", (await opened(X)) === A.did, await dlg(X).innerText().catch(e => e.message));
+
   const Y = await open(Number(process.env.SECOND ?? 17692)); // (SECOND: a node nobody has an account on, when fy has one)
   await dlg(Y).waitFor({ timeout: 120000 });
   await dlg(Y).locator("form.find").waitFor({ timeout: 180000 });
@@ -141,17 +159,21 @@ try {
   await dlg(Y).locator("form.words").waitFor({ timeout: 200000 });
   await shot(Y, "7-words");
   await dlg(Y).locator("form.words textarea").fill(A.words);
-  await newPin(Y, "words", PIN.b2);
+  await newPin(Y, "words", PIN.a2);
   const theirs = await bad(Y, "words").catch(e => e.message);
   check("another account's words are refused", /different account/.test(theirs) && (await who(Y).catch(() => "?")) === null, theirs);
   await dlg(Y).locator("form.words textarea").fill(B.words);
-  await newPin(Y, "words", PIN.b2);
-  check("B's own words log B in on fy", (await opened(Y)) === B.did, await dlg(Y).innerText().catch(e => e.message));
+  await newPin(Y, "words", PIN.a2);
+  check("B's own words log B in on fy, with the PIN A has there: nothing said of it", (await opened(Y)) === B.did, await dlg(Y).innerText().catch(e => e.message));
   await Y.p.waitForTimeout(20000);
   await logout(Y);
   await pick(Y, A.did);
   await pin(Y, PIN.a2);
   check("A, saved on fy now, by its PIN there", (await opened(Y)) === A.did, await dlg(Y).innerText().catch(e => e.message));
+  await logout(Y);
+  await pick(Y, B.did);
+  await pin(Y, PIN.a2);
+  check("B by the same PIN: B, not A", (await opened(Y)) === B.did, await dlg(Y).innerText().catch(e => e.message));
 } catch (e) {
   check(`the run: ${e.message}`, false, e.stack);
 }

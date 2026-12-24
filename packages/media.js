@@ -5,7 +5,7 @@
 // (each public, or only you) and those you follow (`…`: the feed; `…/mine`; `…/c/<did>`: someone's); SAVED (the pin
 // edge); DISCOVER. In a SPACE (`#/s/<space>/…`): its members' items, public while its domain reads in public. WATCH/
 // LISTEN: `…/p/<ref>` (its page: `item-page`) — streamed by byte range (`video-player`), a like (▲), comments, and its timed text
-// (`caption-store`: Subtitles on a video, Lyrics on a song, a Transcript on a podcast — shown in time for audio).
+// (`caption-store`: Captions on a video, Lyrics on a song, a Transcript on a podcast — shown in time for audio).
 // UPLOAD: `…/up` (tags and cover from the file). UI only.
 export async function mount(ctx, el) {
   const [items, person, theme, space, kinds] = await Promise.all(["items", "person", "theme", "space", "kinds"].map(n => ctx.require(n)));

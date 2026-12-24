@@ -452,9 +452,16 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   one naming the account (`LISTS`, `UNREGISTERED{accounts}`) (no try
   spent where it opens nothing; 10-30 and 10-31: builds locked by a walk's PIN). THE ACCOUNT is the one the person
   chose, and it is chosen BEFORE a PIN is asked (owner 12-24; until then the form preselected the one named from the
-  lists): the dialog preselects none. The identity is told which (`UnlockAccount`): another account's PIN is a wrong
-  PIN there, counted, no session opened. An EARLIER build hands over whichever member a PIN is of, so what it hands is
-  checked by the page and another's never taken (`auth.unlock`, `isChosen`).
+  lists): the dialog preselects none. **A PIN IS ONE ACCOUNT's** (owner 12-24: "why different account can't
+  use the same PIN?"): two accounts here may have the same one, and nothing — an answer, a count, a log — says that a
+  PIN is another's. The identity keeps each by account and PIN together, counts wrong tries by account (five lock that
+  account alone; only its own right PIN takes one back, its words all), and
+  keeps ONE PIN an account: its words set a new one, which cancels the old and ends every site's session it opened —
+  in the earlier builds' data too, where one gives the account's member on its words (`auth.cancelOldPins`; v467 and
+  older do on the PIN alone: a member only they hold keeps its old PIN there, where no page asks it), and takes a new member of an account already
+  here only with that account's data key. Every PIN ask names the account (`Request::ForAccount`), an earlier build's
+  too (`identity.askPin`). A build from before it (v467 and older) reads only the PIN: what it hands of another account
+  is told as a wrong PIN, with no count (`tools/identity-pin.test.mjs`).
   A login by code that names no account goes to the one NAMED FROM THE LISTS (B7). Its PIN goes to the newest build naming it; a wrong PIN there is a wrong PIN
   (no find walk follows). None nameable while some build lists an account: the person picks. Only for an account NO
   build lists ("another account", one chosen that none lists, or none listed at all): the find walk, over builds that
@@ -485,13 +492,29 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   last — both written to localStorage, both refused and swallowed: never kept in production; likely why the owner's
   login named no account and fell into the find walk.)
 - **B8** the member is TAKEN (moved here) only from the NEWEST build naming its account (`take`): a build that handed it
-  over while a newer one names that account — the account named by the handover's own answer — is passed over, and the
-  newer one asked with the account now named (B1 holds: it names it). A member is in every build from the one that made
+  over while a newer one names that account is passed over: the account is listed, so it is logged in to by picking it
+  (and a PIN given for an unlisted account that opens a listed one is said to open nothing — 12-24). A member is in every build from the one that made
   it to the newest it moved to; an older copy is stale — its epochs end where it was left (11-06, v458: the member taken
   from a build the v457 login had retired, while the v457 build listed the owner).
 - **B9** the sweep never unregisters a build naming the account the login opened that the login did not retire (a member
   of that account whose keys were not gathered — 11-06, v458: the v457 build holding the owner's member swept). A sweep
   with no account named (a words login's) is as B2–B5; one a login's reload cuts short is swept by the next login.
+- **B10** what a login leaves in an earlier build (12-24). **The session it opened there is closed** (`Lock`), its last ask
+  there: a node gone back to that build asks for the PIN (measured: it showed the last account logged in). **An account
+  whose PIN there is not its PIN here has LEFT that build** (`left`: its words set a new one here, and v467 and older
+  give a member on its PIN alone): one try there, once — this build's kept list of that build is without it from then on,
+  and no later login asks there for it. Before, each login of that account cost that build a try, and five lock v467 and
+  older for EVERY account on the node. An account the kept list does not name that no newer build holds is still that
+  build's. **The kept lists go with an update**: each build keeps its own (`Park`), so a login reads those of the earlier
+  builds too, the newest first, and keeps them here (before, an account only in an unregistered build was on no list
+  after the NEXT update: only its words opened it). Nothing in an earlier build is ever erased.
+- **B12** SILENT is not "nothing" (12-24, k91 on freenet 0.2.160: v467's queue was held 44 s, the page gave up after 30; its
+  accounts were on no list, and the first login there kept it as one that "cannot say"). The login's LIST asks a silent
+  build again as the PIN walks do (10 s apart, 7 times), its accounts shown as they come, and says when one never
+  answered; a login that names its account waits no longer than for the newest build naming it. A build is unregistered
+  only once its list was READ, and what it kept for others where that was asked (`unread`): "cannot say" is kept only
+  for one that answered so. One already kept so is registered again and read by the list, the newest first, no further
+  than the first that truly cannot say: every build newer than that one can.
 
 **Events** (the walk's answers and its acts; `—` impossible, `·` nothing). `take` (the member moved here from it) is a
 step of `LISTS`, `CANNOT_SAY` and `SILENT`, refused where a newer build names the account (B8):
@@ -499,7 +522,7 @@ step of `LISTS`, `CANNOT_SAY` and `SILENT`, refused where a newer build names th
 | State | answered: lists | answered: cannot say | no answer | missing | PIN asked (B1) | revived | retired | swept |
 |---|---|---|---|---|---|---|---|---|
 | `UNKNOWN` | → `LISTS` | → `CANNOT_SAY` | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | — (asked first) | — | — | — |
-| `LISTS` | · | — | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | only naming the account | — | → `RETIRED` | archived, not in use, not naming the account logged in (B9): list kept → `UNREGISTERED` |
+| `LISTS` | · | — | → `SILENT` | kept list → `UNREGISTERED`; none → `ABSENT` | only naming the account | — | → `RETIRED` | archived, its list read (B12), not in use, not naming the account logged in (B9): list kept → `UNREGISTERED`; an account `left` it (B10): · without that account |
 | `CANNOT_SAY` | — | · | → `SILENT` | kept → `UNREGISTERED`; none → `ABSENT` | yes | — | → `RETIRED` | archived, not in use: "cannot say" kept → `UNREGISTERED` |
 | `SILENT` | → `LISTS` | → `CANNOT_SAY` | · | kept → `UNREGISTERED`; none → `ABSENT` | yes | — | → `RETIRED` | kept (B4) |
 | `RETIRED` | · | · | · | · | — | — | · | archived, not in use: its list (or "cannot say") kept → `UNREGISTERED` |

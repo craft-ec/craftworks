@@ -46,7 +46,7 @@ export async function start(ctx) {
       const lyrics = !subtitles.length && spec.domain === "audio" ? (await ctx.optional("publisher: maker.probe", maker.probe(file), () => null))?.lyrics : null;
       if (lyrics)
         await ctx.background("publisher: subs.add", subs
-          .add(item, `WEBVTT\n\n00:00:00.000 --> ${new Date(Math.max(1, ref.duration || 3600) * 1000).toISOString().slice(11, 23)}\n${lyrics.trim()}\n`, { label: kinds.attachLabel("subtitle", kind) }));
+          .add(item, `WEBVTT\n\n00:00:00.000 --> ${new Date(Math.max(1, ref.duration || 3600) * 1000).toISOString().slice(11, 23)}\n${lyrics.trim()}\n`, { label: kinds.attachLabel("caption", kind) }));
     }
     return { item, ref };
   }
@@ -143,7 +143,7 @@ export async function start(ctx) {
       { className: "cw-pub" },
       file ? h("p", { className: "s", textContent: `${spec.icon} ${file.name}` }) : h("input", { type: "file", name: "file", accept: spec.accept, required: true, onchange: e => prefill(e.target.files[0]) }),
       spec.domain === "audio" || spec.domain === "book" ? h("label", { className: "s" }, "Cover (an image, optional: else the file's own) ", h("input", { type: "file", name: "cover", accept: "image/*" })) : null,
-      av ? h("label", { className: "s" }, `${spec.domain === "audio" ? "Lyrics or transcript" : "Subtitles"} (.vtt or .srt, optional) `, h("input", { type: "file", name: "subs", accept: ".vtt,.srt,text/vtt", multiple: true })) : null,
+      av ? h("label", { className: "s" }, `${spec.domain === "audio" ? "Lyrics or transcript" : "Captions"} (optional: .vtt, .srt${spec.domain === "audio" ? " or .lrc" : ""}; one file for each language) `, h("input", { type: "file", name: "subs", accept: ".vtt,.srt,.lrc,text/vtt", multiple: true })) : null,
       av ? h("label", { className: "s" }, h("input", { type: "checkbox", name: "keep" }), " Keep the original file too (as large as all the versions together; lets a newer format be made later)") : null,
       h("input", { name: "title", placeholder: "Title", required: true, maxLength: 300 }),
       h("textarea", { name: "body", rows: 3, placeholder: "Description" }),

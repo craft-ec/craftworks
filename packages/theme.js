@@ -191,6 +191,8 @@ export async function start(ctx) {
       padding: 5px var(--cw-space-3); cursor: pointer; }
     button:hover:not(:disabled) { background: var(--cw-hover); }
     button.go, button.main, button.primary, button[value="ok"] { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
+    /* (Its colour kept under the pointer: the rule above turned it pale, its words unreadable.) */
+    button:is(.go, .main, .primary, [value="ok"]):hover:not(:disabled) { background: color-mix(in srgb, var(--cw-accent) 88%, var(--cw-fg)); }
     button.danger { color: var(--cw-danger); }
     button:disabled { opacity: .5; cursor: default; }
     /* What the keyboard is on, the same everywhere (a mouse click shows none). */

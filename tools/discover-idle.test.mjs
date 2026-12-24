@@ -57,6 +57,7 @@ const parts = {
   roles: { ofPublic: both(async () => ({ state: { s: "present" }, settled: Promise.resolve(), isPublic: () => true, onChange: () => {} })) },
   space: proxied({ owner: both(async d => d.governance.owner), tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (d, n) => `x${d.id.slice(0, 12)}-${n}`, account: both(async () => null), mine: both(async () => []), me: both(async () => null) }),
   moderation: { lists: async () => null },
+  kinds: proxied({ attaching: () => ["caption"] }),
   directory: { devices: both(async () => []), onDevices: () => {}, rows: () => [] },
   "feed-glue": { default: async () => {}, named_behind_feeds: () => [], merge_feeds: feeds => feeds.map(([o]) => o) },
   lifecycle: { on: () => {}, transition: () => {} },

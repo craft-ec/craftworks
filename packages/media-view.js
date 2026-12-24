@@ -1,23 +1,28 @@
 // MEDIA VIEW, a component: the ONE way a video or an audio is shown — on its Videos or Audio page, and written inline
 // in a post or a comment. A COVER until played (its poster or album cover, ▶, its length: nothing loads before),
-// or playing at once; the player (`video-player`: a manifest adaptively, a plain file by its byte ranges); its
-// SUBTITLES, lyrics or transcript as tracks (`caption-store.tracksFor`: the one lookup, by the file's video id — the
-// same tracks wherever the video shows), named with a way to add or edit them (the Caption app, for THIS file of
-// this item); an audio's first track shown IN TIME beside it (the line playing lit; a click plays from it).
+// or playing at once; the player (`video-player`: a manifest adaptively, a plain file by its byte ranges), a video's
+// controls on its picture (`player-chrome`).
+//
+// ITS CAPTIONS (subtitles, lyrics, a transcript: `caption-store.tracksFor`, the one lookup — the same ones wherever it
+// shows): read beside the media, never after it; those on the item shown as soon as they are read, others as they come;
+// only the one SHOWN is fetched. The reader's language first, as they last chose it (`caption-store.prefs`: on or off,
+// language, size — every video, every device). A video says them on its picture; and for either, THE WORDS under it:
+// every line in order, in that same language, the one said now lit and kept in view, a click plays from it.
 //
 //   const mv = await ctx.require("media-view");
 //   const v = mv.create({ file, item, kind, cover, outside, label, onNote, onLevel, onLevels })
 //   host.append(v.el)      // cover, or the player (with an audio's cover above it)
-//   v.media                // the <video>/<audio> (once playing)      v.line   v.timed   (placed by the caller, or in v.el)
-//   v.play()               // start (a cover: its click does)      v.prepare()   // its tracks' line now, nothing played
+//   v.media                // the <video>/<audio> (once playing)      v.said   // its captions' part (placed by the caller, or in v.el)
+//   v.play()               // start (a cover: its click does)      v.prepare()   // its captions read now, nothing played
+//   v.on(chrome)           // a video whose controls the caller made (`player-chrome.attach`): its words go there
+//   v.show(cues)           // these lines in place of its captions (the Caption editor's, as they are typed)
 export async function start(ctx) {
-  const [player, subs, kindsCap] = await Promise.all(["video-player", "caption-store", "kinds"].map(n => ctx.require(n)));
+  const [player, subs, kindsCap, chrome, space] = await Promise.all(["video-player", "caption-store", "kinds", "player-chrome", "space"].map(n => ctx.require(n)));
   const markdown = await ctx.require("markdown");
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
     .cw-mv { display: grid; gap: 4px; max-width: 100%; }
-    .cw-mv video { width: 100%; max-height: 70vh; background: #000; border-radius: var(--cw-radius-sm); }
     .cw-mv audio { width: min(560px, 100%); }
     .cw-mv .tags { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-mv .album { width: min(240px, 100%); aspect-ratio: 1; object-fit: cover; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); }
@@ -32,91 +37,211 @@ export async function start(ctx) {
     .cw-mv .cover:hover .play { background: #e00; }
     .cw-mv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: 12px; text-align: left; color: #fff;
       background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .cw-mv .line { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-mv .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-mv .timed { max-height: 240px; overflow-y: auto; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 6px 10px; }
-    .cw-mv .timed[hidden] { display: none; }
-    .cw-mv .timed p { margin: 2px 0; cursor: pointer; color: var(--cw-muted); }
-    .cw-mv .timed p.on { color: var(--cw-fg); font-weight: 600; }
+    .cw-said { display: grid; gap: var(--cw-space-2); min-width: 0; }
+    .cw-said:empty { display: none; }
+    .cw-said .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--cw-space-2); font-size: var(--cw-text-sm); color: var(--cw-muted); }
+    .cw-said .bar > .end { margin-left: auto; }
+    .cw-said .bar select { font: inherit; width: auto; max-width: 16em; padding: 5px 8px; }
+    .cw-said .bar button.open { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; margin-left: -8px; border: 0; border-radius: var(--cw-radius-sm); background: none; color: var(--cw-fg); font: inherit; font-weight: 600; cursor: pointer; }
+    .cw-said .bar button.open:hover { background: var(--cw-hover); }
+    .cw-said .bar button.open svg { transition: transform .15s; }
+    .cw-said .bar button.open[aria-expanded="false"] svg { transform: rotate(-90deg); }
+    .cw-said .all { position: relative; max-height: 320px; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-2); }
+    .cw-said .all p { display: grid; grid-template-columns: 3.4em minmax(0, 1fr); gap: var(--cw-space-2); margin: 0; padding: 6px 8px; border-radius: var(--cw-radius-sm); cursor: pointer; line-height: 1.45; }
+    .cw-said .all p:hover { background: var(--cw-hover); }
+    .cw-said .all p time { color: var(--cw-muted); font-size: var(--cw-text-xs); font-variant-numeric: tabular-nums; line-height: calc(1.45rem); }
+    .cw-said .all p span { white-space: pre-line; overflow-wrap: anywhere; }
+    .cw-said .all p.on { background: var(--cw-accent-soft); }
+    .cw-said .all p.on time { color: var(--cw-accent); }
+    .cw-said .all.whole p { grid-template-columns: minmax(0, 1fr); cursor: default; background: none; }
 }`;
   document.head.append(style);
   const { h, icon } = await ctx.require("theme");
   const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
-  function create({ file, item = null, kind = null, cover = false, outside = null, label = null, itemKind = null, onNote = null, onLevel = null, onLevels = null, place = true } = {}) {
+  // A LINE's WORDS as elements: its <i>, <b> and <u> kept, who speaks (<v Name>) named, any other tag left out.
+  const ENTITY = { amp: "&", lt: "<", gt: ">", nbsp: "\u00a0", lrm: "\u200e", rlm: "\u200f", quot: '"', "#39": "'" };
+  function wordsOf(text) {
+    const root = document.createDocumentFragment();
+    const open = [root];
+    for (const part of String(text).split(/(<[^<>]*>)/)) {
+      const tag = /^<(\/?)([a-z]+)(?:\.[^\s>]*)?(?:\s+([^>]*))?>$/i.exec(part);
+      if (!tag) {
+        if (!/^<[\d:.]+>$/.test(part)) open.at(-1).append(part.replace(/&(\w+|#39);/g, (all, n) => ENTITY[n] ?? all));
+        continue;
+      }
+      const name = tag[2].toLowerCase();
+      if (["i", "b", "u"].includes(name)) {
+        if (tag[1]) open.length > 1 && open.pop();
+        else open.push(open.at(-1).appendChild(document.createElement(name)));
+      } else if (name === "v" && !tag[1] && tag[3]) open.at(-1).append(`${tag[3].trim()}: `);
+    }
+    return root;
+  }
+
+  function create({ file, item = null, kind = null, cover = false, outside = null, label = null, itemKind = null, onNote = null, onLevel = null, onLevels = null, place = true, begin = null } = {}) {
     kind ??= markdown.kindOf(file) === "audio" ? "audio" : "video";
-    // What its tracks are called: Subtitles, Lyrics (a song), Transcript (a podcast, an audiobook).
+    // What its captions are called: Captions, Lyrics (a song), Transcript (a podcast, an audiobook).
     const NAME = label ?? kindsCap.attachLabel("caption", itemKind ?? (kind === "audio" ? "music" : "video"));
     const el = h("div", { className: "cw-mv" });
     const note = h("span", { className: "note" });
-    const line = h("div", { className: "line" });
-    const timed = h("div", { className: "timed", hidden: true });
+    const said = h("div", { className: "cw-said" });
     // Its own TAGS (`video-studio`: title · artist · album), shown wherever it plays.
     const t = file?.tags ?? {};
     const caption = [t.title, t.artist, t.album].filter(Boolean).length ? h("div", { className: "tags", textContent: [t.title, t.artist, t.album].filter(Boolean).join(" · ") }) : null;
-    const media = h(kind, { controls: true, playsInline: true, preload: "none" });
+    // (An inline video's controls are on its picture, as on its page: `player-chrome`.)
+    const media = h(kind, { controls: kind === "audio", playsInline: true, preload: "none" });
     if (kind === "video" && file?.preview) media.poster = file.preview;
-    // Where its tracks are added: the Caption app, for the item's own video, or THIS file in the item.
-    const hasId = () => file?.type === "application/vnd.craftworks.video+json"; // what tracks are made for (its video id)
-    const subsHref = () => (item ? `#/caption/for/${encodeURIComponent(item)}${cover ? `~${markdown.keyOf(file)}` : ""}` : null);
-    let started = false;
-    // Its TRACKS read (a few rows, not the media): shown in its line at once, the player's once it plays.
+    const stage = kind === "video" && place ? chrome.frame(h("div", {}, media), { width: file?.width, height: file?.height }) : null;
+    // Where they are managed: the Caption app, for the item's own video, or THIS file in the item.
+    const inside = cover && !["video", "audio"].includes(kindsCap.domain(itemKind));
+    const manage = item ? `#/caption/for/${encodeURIComponent(item)}${inside ? `~${markdown.keyOf(file)}` : ""}` : null;
+
+    // ITS CAPTIONS: what there is, which is shown, its lines.
+    let c = null; // the picture's controls, once made
+    let tracks = [];
+    let choice = { on: true, lang: null, size: 1 };
+    let shown = null; // the track shown (its ref)
+    let byHand = false; // picked here by this person, not for them
+    let cues = [];
+    let fixed = false; // lines given by the caller (`show`)
+    let may = false; // whether this person can add one
+    let opened = kind === "audio"; // the words under it, open
+    let asked = 0;
+    let problem = "";
+    let rows = [];
+    const all = h("div", { className: "all" });
+    const bar = h("div", { className: "bar" });
+
+    // WHAT IS SAID NOW: on the picture, and lit among the words.
+    let lit = "";
+    const now = (force = false) => {
+      const at = media.currentTime;
+      const on = cues.flatMap((q, i) => (q.start <= at && at < q.end ? [i] : []));
+      const key = on.join();
+      if (key === lit && !force) return;
+      lit = key;
+      const over = c && (choice.on || fixed) ? on.map(i => cues[i]).filter(q => q.text) : [];
+      c?.words(over.length ? h("span", {}, ...over.flatMap((q, i) => [i ? "\n" : "", wordsOf(q.text)])) : null);
+      rows.forEach((p, i) => p.classList.toggle("on", on.includes(i) && cues.length > 1));
+      // (Kept in view inside its own box: the page itself never moves.)
+      const p = rows[on[0]];
+      if (p && !media.paused) all.scrollTop = p.offsetTop - all.clientHeight / 2 + p.clientHeight / 2;
+    };
+    for (const ev of ["timeupdate", "seeked", "play"]) media.addEventListener(ev, () => now());
+    // (A browser tells the time about four times a second: between, looked at while it plays, so a line is not late.)
+    media.addEventListener("play", () => {
+      const step = () => (now(), !media.paused && media.isConnected && requestAnimationFrame(step));
+      requestAnimationFrame(step);
+    });
+
+    const nameOf = t => {
+      const like = tracks.filter(x => x.name === t.name);
+      return like[0] === t ? t.name : `${t.name} (version ${like.indexOf(t) + 1})`;
+    };
+    function draw() {
+      c?.captions({ name: NAME, tracks: tracks.map(t => ({ id: t.ref, name: nameOf(t), note: t.lang && t.name !== subs.languageName(t.lang) ? subs.languageName(t.lang) : "" })), id: shown, on: choice.on, size: choice.size, pick: chosen, resize: size => save({ size }), manage: may ? manage : null });
+      if (fixed) return;
+      const add = may && manage ? h("a", { className: "end", href: manage, textContent: tracks.length ? "Manage" : `Add ${NAME.toLowerCase()}` }) : null;
+      if (!tracks.length && !cues.length) return said.replaceChildren(...(add ? [h("div", { className: "bar" }, h("span", { textContent: `No ${NAME.toLowerCase()} yet` }), add)] : []));
+      bar.replaceChildren(
+        ...[
+          h("button", { type: "button", className: "open", ariaExpanded: String(opened), onclick: () => ((opened = !opened), draw(), opened && read()) }, icon("down"), kind === "video" ? "Transcript" : NAME),
+          // (A video's language is chosen in ONE place, the menu on its picture, and the words follow it — 12-24. An audio
+          // has no such menu: its choice is here.)
+          kind === "audio" && tracks.length > 1
+            ? h("select", { ariaLabel: `${NAME}: language`, onchange: e => chosen(e.target.value, true) }, ...tracks.map(t => h("option", { value: t.ref, textContent: nameOf(t), selected: t.ref === shown })))
+            : tracks.length ? h("span", { textContent: nameOf(tracks.find(t => t.ref === shown) ?? tracks[0]) }) : null,
+          problem ? h("span", { role: "alert", textContent: problem }) : null,
+          problem ? h("button", { type: "button", className: "cw-btn chip", textContent: "Try again", onclick: () => read(true) }) : null,
+          add,
+        ].filter(Boolean),
+      );
+      all.hidden = !opened || !cues.length;
+      if (!said.contains(bar)) said.replaceChildren(bar, all);
+    }
+    const drawWords = () => {
+      // (One line over the whole length: lyrics with no times, shown as they are.)
+      const whole = cues.length === 1 && cues[0].end - cues[0].start > 60;
+      all.classList.toggle("whole", whole);
+      rows = cues.map(q => h("p", { onclick: () => !whole && from(q.start) }, whole ? null : h("time", { textContent: clock(q.start) }), h("span", {}, wordsOf(q.text))));
+      all.replaceChildren(...rows);
+      now(true);
+    };
+    // PLAYED FROM a line: one not started yet is started there (by its page's ▶, `begin`, where it has one).
+    const from = at => {
+      if (started) return (media.currentTime = at), ctx.background("media-view: play", media.play());
+      media.addEventListener("loadedmetadata", () => (media.currentTime = at), { once: true });
+      begin ? begin() : ctx.background("media-view: play", play({ autoplay: true }));
+    };
+    // Its LINES fetched: only the track shown, and only where something shows it.
+    async function read(again = false) {
+      const t = tracks.find(x => x.ref === shown);
+      if (fixed || !t) return;
+      if (!(opened || (choice.on && c))) return;
+      const mine = ++asked;
+      problem = "";
+      const got = await subs.lines(t);
+      if (mine !== asked) return;
+      if (got) cues = got.cues;
+      else (cues = []), (problem = `${t.name} did not load.`);
+      drawWords();
+      draw();
+    }
+    // Remembered for every video, on this person's gesture (a guest's: for this page).
+    const save = change => {
+      choice = { ...choice, ...change };
+      draw();
+      now(true);
+      ctx.background("media-view: prefs", subs.setPrefs(change));
+    };
+    // CHOSEN by the reader: a track, or none (`quiet`: from an audio's own list — whether videos say theirs stays as it is).
+    function chosen(ref, quiet = false) {
+      const t = tracks.find(x => x.ref === ref);
+      if (t) (shown = t.ref), (byHand = true);
+      save({ ...(quiet ? {} : { on: !!t }), ...(t?.lang ? { lang: t.lang } : {}) });
+      ctx.background("media-view: read", read());
+    }
+    async function have(ts) {
+      tracks = ts;
+      // (One this person picked here stays, though others came after it; one picked for them gives way to a better match.)
+      if (!byHand || !tracks.some(t => t.ref === shown)) shown = subs.pick(tracks, { lang: choice.lang })?.ref ?? null;
+      draw();
+      await read();
+    }
     let prepared = null;
-    const prepare = () => (prepared ??= tracks().catch(e => (line.textContent = ctx.say(e))));
+    const prepare = () =>
+      (prepared ??= (async () => {
+        const [p, me] = await Promise.all([subs.prefs(), space.me()]);
+        choice = { ...choice, ...p };
+        may = !!item && !!me && !outside;
+        const ts = item ? await subs.tracksFor(item, inside ? file : undefined, { outside, onPart: part => ctx.background("media-view: captions", have(part)) }) : [];
+        await have(ts);
+        // An audio with none: the lyrics its own tags carry.
+        const own = !ts.length && kind === "audio" ? await subs.carried(file) : null;
+        if (own && !fixed) (cues = own.cues), drawWords(), draw();
+      })().catch(e => ((prepared = null), (problem = ctx.say(e)), said.replaceChildren(h("div", { className: "bar" }, h("span", { role: "alert", textContent: `${NAME} did not load: ${problem}` }), h("button", { type: "button", className: "cw-btn chip", textContent: "Try again", onclick: () => prepare() }))))));
+
+    let started = false;
     async function play({ autoplay = false } = {}) {
       if (started) return;
       started = true;
       if (place) {
-        el.replaceChildren(...[kind === "audio" && file?.preview ? h("img", { className: "album", src: file.preview, alt: file?.name ?? "" }) : null, caption, media, note, line, timed].filter(Boolean));
+        el.replaceChildren(...[kind === "audio" && file?.preview ? h("img", { className: "album", src: file.preview, alt: file?.name ?? "" }) : null, caption, stage ?? media, note, said.parentNode ? null : said].filter(Boolean));
+        if (stage) on(chrome.attach(stage, media, { duration: file?.duration ?? 0, width: file?.width, height: file?.height }));
       }
       media.autoplay = cover || autoplay; // a click on a cover (or the player's ▶) asked for it to play
+      // (Beside the player, never after it: a long video's first half minute was buffered before its captions were asked.)
+      if (!fixed) ctx.background("media-view: captions", prepare());
       try {
-        await player.play(media, file, { onNote: t => ((note.textContent = t), onNote?.(t)), onLevel: onLevel ?? undefined, onLevels: onLevels ?? undefined });
+        await player.play(media, file, { onNote: t => ((note.textContent = t), onNote?.(t)), onLevel: onLevel ?? (l => c?.level(l)), onLevels: onLevels ?? ((ls, p) => c?.levels(ls, p)) });
       } catch (e) {
         note.textContent = `${file?.name ?? "it"}: ${ctx.say(e)}`;
       }
-      await prepare();
     }
-    async function tracks() {
-      const ts = item ? await subs.tracksFor(item, cover ? file : undefined, { outside }) : [];
-      for (const [i, t] of ts.entries()) {
-        const text = await ctx.optional("media-view: subs.text", subs.text(t), () => null);
-        if (text) media.append(h("track", { kind: "subtitles", label: t.label || t.lang || NAME, srclang: t.lang || "und", default: i === 0 && kind === "video", src: URL.createObjectURL(new Blob([text], { type: "text/vtt" })) }));
-      }
-      // An audio with no track: the lyrics its tags carried.
-      if (!ts.length && kind === "audio") for (const t of await ctx.optional("media-view: subs.forFile", subs.forFile(file), () => [])) media.append(h("track", { kind: "subtitles", label: t.label, srclang: "und", src: URL.createObjectURL(new Blob([t.text], { type: "text/vtt" })) }));
-      const href = subsHref();
-      line.replaceChildren(
-        `${NAME}: ${ts.length ? ts.map(t => `${t.label || t.lang}${t.lang ? ` (${t.lang})` : ""}`).join(", ") : "none yet"}`,
-        !outside && href && hasId() ? " · " : "",
-        !outside && href && hasId() ? h("a", { href, textContent: ts.length ? "Add or edit" : `Add ${NAME.toLowerCase()}` }) : "",
-      );
-      // AUDIO: the first track shown in time, the line playing lit; a click plays from it.
-      if (kind === "audio" && media.textTracks.length) {
-        const tt = media.textTracks[0];
-        tt.mode = "hidden";
-        const drawCues = () => {
-          const cues = [...(tt.cues ?? [])];
-          if (!cues.length) return;
-          timed.hidden = false;
-          timed.replaceChildren(
-            h("strong", { textContent: NAME }),
-            ...cues.map(c => {
-              const p = h("p", { textContent: c.text, onclick: () => ((media.currentTime = c.startTime), media.play()) });
-              p.setAttribute("data-s", String(c.startTime));
-              return p;
-            }),
-          );
-        };
-        for (const t of media.querySelectorAll("track")) t.addEventListener("load", drawCues);
-        setTimeout(drawCues, 500);
-        tt.oncuechange = () => {
-          const on = new Set([...(tt.activeCues ?? [])].map(c => String(c.startTime)));
-          for (const p of timed.querySelectorAll("p")) p.classList.toggle("on", on.has(p.dataset.s));
-          timed.querySelector("p.on")?.scrollIntoView({ block: "nearest" });
-        };
-      }
-    }
+    const on = made => ((c = made), draw(), now(true), ctx.background("media-view: read", read()));
+    const show = given => ((fixed = true), (cues = given), (rows = []), now(true));
     if (cover) {
       // A COVER until played: nothing loads before.
       const c = h("button", { type: "button", className: `cover${kind === "audio" ? " audio" : ""}`, title: `Play ${file?.name ?? kind}` });
@@ -125,9 +250,9 @@ export async function start(ctx) {
       c.append(h("span", { className: "play", textContent: "▶" }), h("span", { className: "cap", textContent: [file?.name, file?.duration ? clock(file.duration) : ""].filter(Boolean).join(" · ") }));
       c.onclick = e => (e.stopPropagation(), play());
       el.append(...[c, caption].filter(Boolean));
-    } else if (place) el.append(...[caption, media, note, line, timed].filter(Boolean));
+    } else if (place) el.append(...[caption, stage ?? media, note, said].filter(Boolean));
     el.addEventListener("click", e => e.stopPropagation());
-    return { el, media, line, timed, note, play, prepare };
+    return { el, media, said, note, play, prepare, on, show };
   }
   return { create };
 }

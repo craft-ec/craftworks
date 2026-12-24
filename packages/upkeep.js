@@ -11,6 +11,8 @@ export async function start(ctx) {
   ctx.background("upkeep: moderation", ctx.require("moderation"));
   let running = false;
   let renewed = false; // the card made current this page (once)
+  const SAID_EVERY = 120;
+  let runs = 0;
   async function tick() {
     if (running) return;
     // (Called directly too — a Chat or a Space Home asks — so its own rule here: only while this device may write for
@@ -100,6 +102,9 @@ export async function start(ctx) {
       // Boards: what this person wrote is public exactly while its board reads in public (a board made public shows
       // what was written before; one made private takes it back).
       await (await ctx.require("items")).syncPublic().catch(e => ctx.failed("upkeep", e, `boards: ${e.message}`));
+      // What they said about something is read as that thing is: made private since, or left public before 12-24.
+      // (The page's first run, then every hour's worth of runs.)
+      if (runs++ % SAID_EVERY === 0) await (await ctx.require("items")).settleAll().catch(e => ctx.failed("upkeep", e, `comments and marks: ${e.message}`));
     } finally {
       running = false;
     }

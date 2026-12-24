@@ -41,6 +41,7 @@ const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
     check: { strict: async () => null },
     accounts: async seen => (seen?.(accounts.slice(0, 1)), await new Promise(r => setTimeout(r, 50)), accounts),
     unnamed: () => new URLSearchParams(location.search).has("old"),
+    unread: () => new URLSearchParams(location.search).has("unread"),
     unlock: async (pin, did, o) => (window.said.unlock.push([pin, did, o]), pin === "246810" ? { unlocked: { did } } : --tries ? { wrongPin: { triesLeft: tries } } : { locked: true }),
     join: async (entropy, pin, o) => (window.said.join.push([entropy, pin, o]), { unlocked: { did: o?.did } }),
     accept: a => ((window.opened = a.unlocked.did), a),
@@ -194,6 +195,15 @@ for (const size of [[1280, 720], [390, 700]]) {
     await close();
   });
 }
+test("an earlier version that did not answer: the list says an account may be missing, saved accounts or none; and says nothing once all answered", async () => {
+  for (const [q, n] of [["n=2&unread", 2], ["n=0&unread", 0], ["n=2", 2]]) {
+    const { p, shows, close } = await open(q);
+    await shows("pick");
+    assert.equal(await p.locator(".accounts button").count(), n);
+    assert.equal(await p.locator(".looking:visible", { hasText: "did not answer" }).count(), q.includes("unread") ? 1 : 0);
+    await close();
+  }
+});
 test("a wrong passphrase said; the id of an account saved here asks only its PIN; the words alone name no account", async () => {
   const { p, shows, close } = await open("n=3");
   await p.locator(".pick [data-to=find]").click();
