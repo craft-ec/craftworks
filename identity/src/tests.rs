@@ -176,6 +176,31 @@ fn two_pins_on_one_node_can_be_two_members_of_one_did() {
     assert_eq!(unlock(&mut m, ALICE2_PIN, APP), opened(ALICE2, ALICE_DID));
 }
 
+/// THE ACCOUNT PICKED (12-24): Alice picked, Bob's PIN opens nothing and counts — Bob's session never opened, one that
+/// is open left as it was; Alice's own opens her, on any of her members here. CONTROL: `Unlock` names nobody, opens Bob.
+#[test]
+fn a_pin_of_another_account_is_a_wrong_pin_for_the_one_picked() {
+    let pick = |m: &mut Map, did, pin: &str| serve(m, Request::UnlockAccount { did, pin: pin.into() }, APP);
+    let mut m = provisioned(APP);
+    assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, APP), bob());
+    assert_eq!(provision(&mut m, ALICE2, ALICE_DID, ALICE2_PIN, APP), opened(ALICE2, ALICE_DID));
+    assert_eq!(serve(&mut m, Request::Lock, APP), Answer::LoggedOut);
+    assert_eq!(pick(&mut m, ALICE_DID, BOB_PIN), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
+    assert_eq!(who(&mut m, APP), Answer::Refused(Why::NoSession), "nobody logged in");
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN), alice());
+    assert!(matches!(pick(&mut m, ALICE_DID, BOB_PIN), Answer::WrongPin { .. }));
+    assert_eq!(who(&mut m, APP), alice(), "the session there was stays");
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE2_PIN), opened(ALICE2, ALICE_DID));
+    assert_eq!(pick(&mut m, BOB_DID, BOB_PIN), bob());
+    for _ in 0..MAX_TRIES {
+        pick(&mut m, ALICE_DID, BOB_PIN);
+    }
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN), Answer::Locked, "guesses at Alice with Bob's PIN lock like any");
+    let mut m = provisioned(APP);
+    provision(&mut m, BOB, BOB_DID, BOB_PIN, APP);
+    assert_eq!(unlock(&mut m, BOB_PIN, APP), bob());
+}
+
 #[test]
 fn a_pin_already_used_is_refused_and_counted_as_a_guess() {
     let mut m = provisioned(APP);

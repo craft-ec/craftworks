@@ -358,19 +358,14 @@ export async function start(ctx) {
     // opens nothing, against the accounts this build does hold) and no "wrong PIN" is made of it: the find walk, then
     // `missing` (11-27, gate107-1: B's account held only by a candidate build this one's history never had — this build,
     // listing 6 others, counted B's right PIN as wrong).
-    // THE PIN IS THE CHOSEN ACCOUNT's, OR IT IS WRONG (12-24): a build opens whichever of its accounts the PIN is of —
-    // it is not told which was chosen — so another account's PIN logged that person in instead. What it opened is
-    // checked here: another's is closed again, or never taken.
+    // THE PIN IS THE CHOSEN ACCOUNT's, OR IT IS WRONG (12-24: another account's PIN logged that person in instead). This
+    // build is told which was chosen and opens no other (`UnlockAccount`). An EARLIER build is not — it hands over
+    // whichever member the PIN is of: another's is never taken.
     const isChosen = hexDid => glue.did_of(hexBytes(hexDid)) === did;
     let r = null;
     if (did) {
       // (This build's own list first: an account on it needs no earlier build read.)
-      if ((await ownAccounts()).includes(did)) {
-        const u = await id.unlock(pin);
-        if (!u.unlocked || isChosen(u.unlocked.did)) return u;
-        await id.lock();
-        return { wrongPin: {} };
-      }
+      if ((await ownAccounts()).includes(did)) return id.unlock(pin, did);
       const list = await accounts();
       const held = list.find(a => a.did === did);
       if (held) {
@@ -378,7 +373,7 @@ export async function start(ctx) {
         if (h?.handed && !isChosen(h.handed.did)) return { wrongPin: {} };
         return h?.handed ? take(held.prior, h) : (h ?? { missing: true });
       }
-      if (!list.some(a => !a.prior)) r = await id.unlock(pin);
+      if (!list.some(a => !a.prior)) r = await id.unlock(pin, did);
     } else r = await id.unlock(pin);
     if (r && !r.wrongPin) return r;
     // NOT CHOSEN (the login's list not drawn yet when the PIN came — 11-06, v458: every build read, 45 s), and not
