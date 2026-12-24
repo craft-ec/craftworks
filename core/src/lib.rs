@@ -123,7 +123,7 @@ pub fn describe(incoming: Incoming) -> Value {
         Incoming::Ack(a) => json!({ "kind": "ack", "what": format!("{a:?}") }),
         Incoming::DelegateMissing { key } => json!({ "kind": "delegate-missing", "delegate": key }),
         Incoming::DelegateThrottled { said } => json!({ "kind": "throttled", "said": said }),
-        Incoming::EngineBytes(msgs) => {
+        Incoming::EngineBytes { delegate, msgs } => {
             let answers: Vec<Value> = msgs
                 .iter()
                 .map(|m| match decode_answer(m) {
@@ -136,7 +136,7 @@ pub fn describe(incoming: Incoming) -> Value {
                     }
                 })
                 .collect();
-            json!({ "kind": "identity", "answers": answers })
+            json!({ "kind": "identity", "delegate": delegate, "answers": answers })
         }
         Incoming::Refused(r) => json!({ "kind": "refused", "said": format!("{r:?}") }),
         Incoming::Unusable(u) => json!({ "kind": "unusable", "why": format!("{u:?}") }),
