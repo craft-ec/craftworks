@@ -394,7 +394,9 @@ export async function start(ctx) {
     if (!found()) await readKeptUnread(tell);
     return listed();
   }
-  const ownAccounts = async () => (await ctx.optional("auth: accounts", id.accounts(), () => null))?.accounts ?? [];
+  const ownAccounts = async () => (await ownRead()) ?? [];
+  // …null when this build did not answer: a login must know (B13), a list shows what it has.
+  const ownRead = async () => (await ctx.optional("auth: accounts", id.accounts(), () => null))?.accounts ?? null;
   // WHETHER AN ACCOUNT MAY BE HERE THAT NO LIST NAMES: a build a PIN may go to that cannot say whom it holds (B1, B6).
   // After `accounts()`. Without one, "an account from an earlier version" is nothing a person can have.
   const unnamed = () => ctx.identityPrior.some(p => PIN_FROM.includes(at(p).s) && accountsAt(p) == null);
@@ -441,7 +443,11 @@ export async function start(ctx) {
     const take = async (prior, h) => {
       const who = glue.did_of(hexBytes(h.handed.did));
       const newest = ctx.identityPrior.find(p => life.names(at(p), who));
-      if ((newest && ix(newest) < ix(prior)) || (!did && (await ownAccounts()).includes(who))) return { missing: true };
+      // NEVER ONE THIS BUILD HOLDS (B13): its PIN here is the only one it has — an earlier build may still have the one its
+      // words cancelled, and taking the member there would set that PIN again.
+      const own = await ownRead();
+      if (!own) return { slow: true };
+      if ((newest && ix(newest) < ix(prior)) || own.includes(who)) return { missing: true };
       return move(prior, "take", { did: who, newer: null }) ? moveIn(prior, h, who) : { missing: true };
     };
     // AN ACCOUNT CHOSEN: its PIN to the ONE build holding it — this one, or the earlier one that lists it (the newest:
@@ -453,7 +459,10 @@ export async function start(ctx) {
     // build is asked for that account (`identity.unlock`, `askPin`), and nothing says whose else the PIN is.
     if (did) {
       // (This build's own list first: an account on it needs no earlier build read.)
-      if ((await ownAccounts()).includes(did)) return id.unlock(pin, did);
+      // (Not answered: not "not here" — an earlier build would be asked, B13.)
+      const own = await ownRead();
+      if (!own) return { slow: true };
+      if (own.includes(did)) return id.unlock(pin, did);
       const held = (await accounts(null, did)).find(a => a.did === did);
       if (held) {
         const h = await askOnce(held.prior);

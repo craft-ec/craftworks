@@ -484,4 +484,19 @@ test("the build before slow to say what it kept: asked again, never taken for 'n
   assert.equal(firstOf(m.ev, "unregister", m.prior[0]), -1, JSON.stringify(m.ev));
 });
 
+// AN ACCOUNT THIS BUILD HOLDS is opened by this build alone (B13): its words may have cancelled the PIN an earlier one has.
+test("this build's own list not answered: the old PIN, picked or not, is asked of no earlier build and takes no member there", async () => {
+  for (const did of [DID, null]) {
+    const n = routed([{ lists: [DID], holds: "X", late: did ? 0 : 99 }], { current: [DID] });
+    const id = await n.ctx.require("identity");
+    let provisioned = 0;
+    id.accounts = async () => { throw new Error("no answer in time"); };
+    id.provision = async () => ((provisioned += 1), { unlocked: { did: "aa" } });
+    const r = await quickly(async () => (await authMod.start(n.ctx)).unlock("1234", did, { another: !did }));
+    assert.ok(r.slow, JSON.stringify(r));
+    assert.equal(provisioned, 0);
+    if (did) assert.equal(firstOf(n.ev, "handover", n.prior[0]), -1);
+  }
+});
+
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

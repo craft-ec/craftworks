@@ -515,6 +515,9 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   only once its list was READ, and what it kept for others where that was asked (`unread`): "cannot say" is kept only
   for one that answered so. One already kept so is registered again and read by the list, the newest first, no further
   than the first that truly cannot say: every build newer than that one can.
+- **B13** an account THIS build holds is opened by this build alone: its member is never taken from an earlier one, picked
+  or not (its words may have cancelled the PIN an earlier build still has). This build's own list not answered is not
+  "not here": the login says to try again, and asks no earlier build for the member.
 
 **Events** (the walk's answers and its acts; `—` impossible, `·` nothing). `take` (the member moved here from it) is a
 step of `LISTS`, `CANNOT_SAY` and `SILENT`, refused where a newer build names the account (B8):
