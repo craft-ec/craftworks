@@ -509,6 +509,11 @@ export async function start(ctx) {
     // AN EARLIER BUILD IN USE by this login (FOUNDATION B3): the sweep on another page leaves it registered meanwhile.
     using: prior => call(() => core.frames_using(prior), "marking an earlier build in use"),
     inUse: () => call(() => core.frames_in_use(), "the earlier builds in use"),
+    // …and the ones an EARLIER build kept for those it unregistered itself (null: a build from before the question).
+    parkedFrom: prior => askPrior(prior, core.frames_parked_accounts_from(prior), "the accounts it kept"),
+    // THE SESSION this page opened in an earlier build, closed (its last ask there): a node gone back to that build asks
+    // for the PIN (12-24: it was still logged in).
+    lockFrom: prior => askPrior(prior, core.frames_lock_from(prior), "closing its session"),
     parkedAccounts: () => call(() => core.frames_parked_accounts(), "the earlier builds' accounts kept here"),
     upkeepCodes: (bag, tail, idlog, sealed, piece, block, devices) => call(() => core.frames_upkeep_codes(bag, tail, idlog, sealed, piece, block, devices), "handing upkeep the contracts"),
     upkeepMandate: (me, spaces) => call(() => core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
@@ -586,7 +591,7 @@ export async function start(ctx) {
     retireFrom: async (prior, pin, did) => {
       const u = await askPin(prior, "unlock", pin, did, "a session");
       if (u?.missing) return { missing: true, said: "not on this node" };
-      if (!u?.unlocked) return { silent: !!u?.silent || !u, said: u?.silent || !u ? "no answer" : u?.wrongPin ? "not a member there" : JSON.stringify(u) };
+      if (!u?.unlocked) return { silent: !!u?.silent || !u, wrong: !!u?.wrongPin, said: u?.silent || !u ? "no answer" : u?.wrongPin ? "not a member there" : JSON.stringify(u) };
       const m = await askPrior(prior, core.frames_retire_upkeep_from(prior), "retiring its upkeep");
       // TAKEN: its upkeep answer — or one in its own build's layout (an earlier build's fields differ: answered, not
       // refused). A refusal or no answer: not retired.
