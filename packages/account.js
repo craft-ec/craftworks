@@ -13,6 +13,7 @@ export async function mount(ctx, el) {
     return;
   }
   const box = document.createElement("div");
+  box.style.padding = "var(--cw-space-3) var(--cw-gutter)";
 
   // Each sub-page: made only when it is the one shown.
   const sections = {
@@ -194,8 +195,8 @@ export async function mount(ctx, el) {
         the table itself — about once a week, one table at a time while a page is open; a missing block is made again
         from its group. HEALTH: a group is whole (all its blocks there), degraded (enough to rebuild), or damaged.</p>
         <p><button type="button" class="keep-now">Keep all now</button> <span class="note kept-said"></span></p>
-        <table class="tables"><thead><tr><th>Table</th><th>Rows</th><th>Sealed</th><th>Where</th><th>Kept</th><th>Health</th><th>Address</th></tr></thead>
-        <tbody><tr><td colspan="6">Reading…</td></tr></tbody></table><p class="files-kept"></p><p class="note blocks"></p>`;
+        <div style="overflow-x:auto"><table class="tables"><thead><tr><th>Table</th><th>Rows</th><th>Sealed</th><th>Where</th><th>Kept</th><th>Health</th><th>Address</th></tr></thead>
+        <tbody><tr><td colspan="7">Reading…</td></tr></tbody></table></div><p class="files-kept"></p><p class="note blocks"></p>`;
       box.append(sto);
       const keep = await ctx.require("keep");
       const ago = at => {

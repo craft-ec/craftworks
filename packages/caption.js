@@ -10,7 +10,7 @@ export async function mount(ctx, el) {
   const me = await space.me();
   el.innerHTML = `
     <style>@layer apps {
-      .sb { display: grid; gap: var(--cw-space-3); }
+      .sb { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
       .sb h2 { margin: 0; font-size: 1.3rem; }
       .sb .top { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
       .sb .top a { color: var(--cw-muted); text-decoration: none; }
@@ -88,7 +88,7 @@ export async function mount(ctx, el) {
       // SAVED: `where`'s (the tracks you saved).
       read: async () => (saved ? (await at.read()).map(subs.shape) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(by ? { person: by } : {}) }))),
       draw: async list => h("div", {}, h("ul", {}, ...(await Promise.all(list.map(row)))), bar.older("Older", list.length)),
-      looks: { empty: () => h("div", {}, h("p", { className: "none", textContent: `None ${bar.span()}.` }), bar.older("Older", 0)) },
+      looks: { empty: () => h("div", {}, theme.state(`None ${bar.span()}.`), bar.older("Older", 0)) },
     });
     return h("div", {}, h("p", { className: "s", textContent: by ? "Their subtitle, lyrics and transcript tracks, in their space." : "Every subtitle, lyrics or transcript track you made, on any video or audio. Add one from its page." }), bar.el(), host);
   }
@@ -122,7 +122,7 @@ export async function mount(ctx, el) {
     const itemNow = fileKey ? await itemOf(ref) : null;
     const markdownCap = fileKey ? await ctx.require("markdown") : null;
     const file = fileKey ? (itemNow?.files ?? []).find(f => markdownCap.keyOf(f) === fileKey) ?? null : null;
-    if (fileKey && !file) return h("p", { className: "none", textContent: "That file is not in this item (any more)." });
+    if (fileKey && !file) return theme.state("That file is not in this item (any more).");
     const list = file ? await subs.ofFile(ref, file) : await subs.of(ref);
     // The places a track can be kept: with the video (where this person may add), their own, their spaces with Subtitles.
     const roles = await ctx.require("roles");
@@ -164,7 +164,7 @@ export async function mount(ctx, el) {
 
   async function editor(ref) {
     const t = (await subs.mine()).find(x => x.ref === ref);
-    if (!t) return h("p", { className: "none", textContent: "Only its author edits a track." });
+    if (!t) return theme.state("Only its author edits a track.");
     const text = h("textarea", { value: await subs.text(t) });
     const label = h("input", { value: t.label, placeholder: "Label" });
     const lang = h("input", { value: t.lang, placeholder: "Language", style: "width:9em" });

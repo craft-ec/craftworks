@@ -189,7 +189,7 @@ export async function mount(ctx, el) {
   async function page(ref, at) {
     root.replaceChildren(theme.loading("Opening the form…"));
     const form = await getForm(ref);
-    if (!form) return root.replaceChildren(h("p", { className: "none", textContent: "This form is not there, or not yours to see." }));
+    if (!form) return root.replaceChildren(theme.state("This form is not there, or not yours to see."));
     const m = metaOf(form);
     const tools = h("div", { className: "tools" }, h("a", { href: at.base, textContent: "← Forms" }));
     const said = h("p", { className: "said" });
@@ -207,15 +207,15 @@ export async function mount(ctx, el) {
     if (form.body) head.append(h("p", { textContent: form.body, style: "white-space:pre-wrap" }));
     root.replaceChildren(tools, said, head);
     const mine = await ctx.optional("form: myResponse", myResponse(form), () => null);
-    if (!m.open) return root.append(h("p", { className: "none", textContent: mine ? "This form is closed. Your response is kept (Sent)." : "This form is closed." }));
+    if (!m.open) return root.append(theme.state(mine ? "This form is closed. Your response is kept (Sent)." : "This form is closed."));
     // ANSWERED already, one per account: changed where the form allows, else said. (Not one per account: each send a
     // further response.)
-    if (mine && m.once && !m.editable) return root.append(h("p", { className: "none", textContent: "You answered this form. It does not allow changing a response." }));
+    if (mine && m.once && !m.editable) return root.append(theme.state("You answered this form. It does not allow changing a response."));
     const had = mine && m.once && m.editable ? mine : null;
     const qs = await Promise.all(m.fields.map(f => question(f, had?.answers?.[f.id])));
     const send = h("button", { type: "submit", className: "cw-btn primary", textContent: had ? "Update response" : "Send" });
     const fsaid = h("p", { className: "said" });
-    const fm = h("form", { className: "answer", style: "display:grid;gap:var(--cw-space-3)" }, had ? h("p", { className: "s", textContent: `You answered on ${new Date(had.at).toLocaleString()}; sending again replaces it (the newest counts).` }) : null, ...qs, h("div", { className: "tools" }, send), fsaid);
+    const fm = h("form", { className: "answer", style: "display:grid;gap:var(--cw-space-3)" }, had ? h("p", { className: "s", textContent: `You answered on ${theme.at(had.at)}; sending again replaces it (the newest counts).` }) : null, ...qs, h("div", { className: "tools" }, send), fsaid);
     const go = theme.action(send, async () => {
       fsaid.textContent = "";
       if (qs.some(q => q.busy?.())) throw new Error("a file is still uploading");
@@ -236,16 +236,16 @@ export async function mount(ctx, el) {
   async function builder(at, ref = null) {
     root.replaceChildren(theme.loading("Opening…"));
     const was = ref ? await getForm(ref) : null;
-    if (ref && (!was || was.by !== me)) return root.replaceChildren(h("p", { className: "none", textContent: "Only its maker edits a form." }));
+    if (ref && (!was || was.by !== me)) return root.replaceChildren(theme.state("Only its maker edits a form."));
     const sp = at.space ?? null;
     if (!was && sp) {
       const r = await (await ctx.require("roles")).of(sp);
       await r.settled;
-      if (!(await r.allowsIn("post", me, "form"))) return root.replaceChildren(h("p", { className: "none", textContent: `${space.shown(sp)} does not let you make forms here (its policy).` }));
+      if (!(await r.allowsIn("post", me, "form"))) return root.replaceChildren(theme.state(`${space.shown(sp)} does not let you make forms here (its policy).`));
       // ITS RESPONSES ARE SPACE MAIL: none made while the space's mail is off — its owner turns it on (here, or Mail).
       if (F.toSpace(sp) && !(await mail.accepts(sp.id))) {
-        const off = h("p", { className: "none", textContent: `A form's responses here arrive as ${space.shown(sp)}'s mail (its owner and admins read them), and its mail is off.` });
-        if ((await r.role(me)) !== "owner") return root.replaceChildren(off, h("p", { className: "none", textContent: "Ask its owner to turn its mail on; then forms can be made here." }));
+        const off = theme.state(`A form's responses here arrive as ${space.shown(sp)}'s mail (its owner and admins read them), and its mail is off.`);
+        if ((await r.role(me)) !== "owner") return root.replaceChildren(off, theme.state("Ask its owner to turn its mail on; then forms can be made here."));
         const said = h("p", { className: "said" });
         const on = h("button", { type: "button", className: "cw-btn primary", textContent: "Turn on this space's mail" });
         const run = theme.action(on, async () => (await mail.of(sp)).enable(), { busy: "Turning on…" });
@@ -335,9 +335,9 @@ export async function mount(ctx, el) {
   async function results(ref, at) {
     root.replaceChildren(theme.loading("Opening the responses…"));
     const form = await getForm(ref);
-    if (!form) return root.replaceChildren(h("p", { className: "none", textContent: "This form is not there, or not yours to see." }));
+    if (!form) return root.replaceChildren(theme.state("This form is not there, or not yours to see."));
     const place = await placeOf(form);
-    if (!(await reads(form, place))) return root.replaceChildren(h("p", { className: "none", textContent: F.toSpace(place) ? `Only ${space.shown(place)}'s owner and admins read its forms' responses (its mail).` : "Only the form's maker reads its responses." }));
+    if (!(await reads(form, place))) return root.replaceChildren(theme.state(F.toSpace(place) ? `Only ${space.shown(place)}'s owner and admins read its forms' responses (its mail).` : "Only the form's maker reads its responses."));
     const m = metaOf(form);
     const box = await mailboxOf(place);
     // (A new response — mail — is a data change: the results' view draws it in.)
@@ -383,7 +383,7 @@ export async function mount(ctx, el) {
           h(
             "tr",
             {},
-            h("td", { textContent: new Date(r.edited ?? r.at).toLocaleString() }),
+            h("td", {}, theme.time(r.edited ?? r.at, theme.at)),
             h("td", {}, directory.nameEl(r.by)),
             ...m.fields.map(f => {
               const v = r.answers[f.id];
@@ -399,7 +399,7 @@ export async function mount(ctx, el) {
       h("h2", { textContent: `Results: ${form.title || "Untitled form"}` }),
       h("p", { className: "s", textContent: `${counted.length} response(s)${m.once ? " (one per account: each person's newest)" : ""}${late.length ? ` · ${late.length} sent after it closed, not counted` : ""}` }),
       ...summary,
-      counted.length ? h("div", { className: "scroll" }, table) : h("p", { className: "none", textContent: "No responses yet." }),
+      counted.length ? h("div", { className: "scroll" }, table) : theme.state("No responses yet."),
     );
   }
 
@@ -414,8 +414,8 @@ export async function mount(ctx, el) {
     root.replaceChildren(
       h("h2", { textContent: "🗒 Your responses" }),
       rows.length
-        ? h("div", { className: "list" }, ...rows.map(x => h("a", { className: "card", href: items.pageOf(x.form, "form") }, h("div", { className: "t", textContent: x.title || "Untitled form" }), h("p", { className: "s", textContent: `Sent ${new Date(x.at).toLocaleString()} · ${Object.keys(x.answers ?? {}).length} answer(s)` }))))
-        : h("p", { className: "none", textContent: "You have not answered a form yet." }),
+        ? h("div", { className: "list" }, ...rows.map(x => h("a", { className: "card", href: items.pageOf(x.form, "form") }, h("div", { className: "t", textContent: x.title || "Untitled form" }), h("p", { className: "s", textContent: `Sent ${theme.when(x.at)} · ${Object.keys(x.answers ?? {}).length} answer(s)` }))))
+        : theme.state("You have not answered a form yet."),
     );
   }
 
@@ -439,7 +439,7 @@ export async function mount(ctx, el) {
             const m = metaOf(f);
             return h("a", { className: "card", href: at.href(`p/${encodeURIComponent(f.ref)}`) }, h("div", { className: "t", textContent: f.title || "Untitled form" }), h("p", { className: "s" }, `${m.fields.length} question(s) · ${m.open ? "open" : "closed"}${!items.spaceIdOf(f.ref) && f.by === me ? " · you read its responses" : ""}`, at.others ? h("span", {}, " · ", directory.nameEl(f.by)) : null));
           })
-        : [h("p", { className: "none", textContent: none })]),
+        : [theme.state(none)]),
     );
   }
 
@@ -448,7 +448,7 @@ export async function mount(ctx, el) {
     try {
       at = await (await ctx.require("where")).of({ kind: "form", app: "form" });
     } catch (e) {
-      return outer.replaceChildren(h("p", { className: "none", textContent: ctx.say(e) }));
+      return outer.replaceChildren(theme.state(ctx.say(e), { failed: true }));
     }
     const s = at.sub;
     const mayMake = at.who === "mine" || at.who === "space";

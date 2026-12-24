@@ -19,7 +19,7 @@ const COLORS = [
 export async function mount(ctx, el) {
   el.innerHTML = `
     <style>@layer apps {
-      .keep { position: relative; }
+      .keep { position: relative; padding: var(--cw-space-3) var(--cw-gutter); }
             .keep .composer { max-width: 600px; margin: 8px auto 28px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius);
         box-shadow: var(--cw-shadow); padding: 10px var(--cw-space-4); display: grid; gap: var(--cw-space-2); background: var(--cw-surface); }
       .keep .composer input, .keep .composer textarea, .keep .editor input, .keep .editor textarea { font: inherit;

@@ -11,7 +11,7 @@ export async function mount(ctx, el) {
   const src = sp ? await conversation.mail.of(sp) : conversation.mail;
   const base = sp ? `#/s/${sp.id}/mail` : "#/mail";
   if (sp) {
-    const say = t => (el.replaceChildren(Object.assign(document.createElement("p"), { className: "none", textContent: t, style: "padding:var(--cw-space-5);text-align:center;color:var(--cw-muted)" })), el.firstChild);
+    const say = t => (el.replaceChildren(theme.state(t)), el.firstChild);
     if (!src.may()) return void say(`${sp.name}'s mail is its owner's and admins' to use.`);
     if (!(await src.enabled())) {
       const p = say(`${sp.name} has no mail address yet.`);
@@ -94,7 +94,7 @@ export async function mount(ctx, el) {
         b.setAttribute("aria-current", String(open?.id === m.id));
         const who = node("span", { className: "who" });
         who.append(...(box === "sent" ? ["To ", ...toNames(m)] : [nameOf(m, m.from)]));
-        b.append(who, node("span", { className: "sub", textContent: m.subject || "(no subject)" }), node("span", { className: "when", textContent: new Date(m.at).toLocaleString() }));
+        b.append(who, node("span", { className: "sub", textContent: m.subject || "(no subject)" }), Object.assign(theme.time(m.at), { className: "when" }));
         b.onclick = () => show(m);
         return b;
       }),
@@ -111,7 +111,7 @@ export async function mount(ctx, el) {
     const meta = node("div", { className: "meta" });
     meta.append("From ", who(m.from), " · to ");
     m.to.forEach((d, i) => meta.append(...(i ? [", "] : []), who(d)));
-    meta.append(` · ${new Date(m.at).toLocaleString()}`);
+    meta.append(" · ", theme.time(m.at, theme.at));
     read.replaceChildren(
       node("h2", { textContent: m.subject || "(no subject)" }),
       meta,
@@ -217,7 +217,7 @@ export async function mount(ctx, el) {
     read: async () => ({ mails: await src.list(box), open: open?.id ?? null }),
     draw: drawList,
     empty: d => !d.mails.length,
-    looks: { empty: () => node("p", { className: "empty", textContent: box === "sent" ? "Nothing sent yet." : "No mail yet." }), loading: () => theme.loading(box === "sent" ? "Loading sent mail…" : "Loading your mail…") },
+    looks: { empty: () => theme.state(box === "sent" ? "Nothing sent yet." : "No mail yet."), loading: () => theme.loading(box === "sent" ? "Loading sent mail…" : "Loading your mail…") },
   });
   // WRITE TO someone named in the address (`…/mail/to/<did | space:id>`: a card's ✉ Mail): the composer opened to them.
   if (String(ctx.sub ?? "").startsWith("to/")) compose(null, decodeURIComponent(ctx.sub.slice(3)));

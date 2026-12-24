@@ -38,7 +38,7 @@ export async function mount(ctx, el) {
           return cards.card(p, { open, actions: [actions.bar(p, { open, changed: () => results.refresh(), removed: () => results.refresh() })] });
         }),
       ),
-    looks: { empty: () => h("p", { className: "none", textContent: `Nothing tagged #${tagNow()} ${bar.span()}.` }), loading: () => theme.loading(`Finding #${tagNow()}…`) },
+    looks: { empty: () => theme.state(`Nothing tagged #${tagNow()} ${bar.span()}.`), loading: () => theme.loading(`Finding #${tagNow()}…`) },
   });
   function draw() {
     el.querySelector("h2").textContent = `#${tagNow()}`;

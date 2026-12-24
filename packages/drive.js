@@ -6,7 +6,7 @@ export async function mount(ctx, el) {
   const [drive, space, attachments, theme, kinds] = await Promise.all(["drive-store", "space", "attachments", "theme", "kinds"].map(n => ctx.require(n)));
   el.innerHTML = `
     <style>@layer apps {
-      .dv { display: grid; gap: var(--cw-space-3); }
+      .dv { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
       .dv .top { display: flex; align-items: center; gap: var(--cw-space-2); flex-wrap: wrap; }
       .dv .top h2 { margin: 0; flex: 1; min-width: 0; }
       .dv .crumbs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; color: var(--cw-muted); font-size: var(--cw-text-sm); }

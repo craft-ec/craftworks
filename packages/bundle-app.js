@@ -10,7 +10,7 @@ export async function mount(ctx, el) {
   const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw() });
   const h = (await ctx.require("theme")).h;
   el.innerHTML = `<style>@layer apps {
-    .bd { padding: 0 16px; display: grid; gap: 12px; }
+    .bd { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: 12px; }
     .bd ul { list-style: none; padding: 0; display: grid; gap: 8px; }
     .bd li.m { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center; }
     .bd .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
@@ -49,7 +49,7 @@ export async function mount(ctx, el) {
       ctx.view(listEl, {
         read,
         draw: bs => h("div", {}, h("ul", {}, ...bs.map(b => h("li", {}, h("a", { href: at.href(`b/${encodeURIComponent(b.ref)}`), textContent: `${b.title} · ${b.members.length} item${b.members.length === 1 ? "" : "s"}${b.item?.audience === "public" || b.item?.pub ? " · public" : ""}` })))), bar.older("Older bundles", bs.length)),
-        looks: { empty: () => h("div", {}, h("p", { className: "none", textContent: feed ? `Nothing ${bar.span()}: your spaces, the people you follow and your friends make bundles here.` : others ? `No public bundles ${bar.span()}.` : `No bundles ${bar.span()}.` }), bar.older("Older bundles", 0)), loading: () => theme.loading("Reading the bundles…") },
+        looks: { empty: () => h("div", {}, theme.state(feed ? `Nothing ${bar.span()}: your spaces, the people you follow and your friends make bundles here.` : others ? `No public bundles ${bar.span()}.` : `No bundles ${bar.span()}.`), bar.older("Older bundles", 0)), loading: () => theme.loading("Reading the bundles…") },
       }),
     );
   }
@@ -91,7 +91,7 @@ export async function mount(ctx, el) {
       {},
       h("h2", { textContent: b.title || "untitled" }),
       h("p", {}, h("a", { href: items.pageOf(bref, "bundle"), textContent: "Its page: comments, votes, who sees it" })),
-      rows.length ? h("ul", {}, ...rows) : h("p", { className: "none", textContent: "Nothing in it yet: “Add to a bundle” on any item's page." }),
+      rows.length ? h("ul", {}, ...rows) : theme.state("Nothing in it yet: “Add to a bundle” on any item's page."),
     );
   }
 
