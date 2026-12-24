@@ -49,22 +49,22 @@ export async function start(ctx) {
     const fewer = sp
       ? [
           // (A space's roles read with `await`: the same here and in an app's frame, where they cross the bridge.)
-          ...((await r?.roles()) ?? []).map(ro => [`role:${ro.id}`, `🔐 ${ro.name} only`]),
-          ["admins", "🔐 Admins only"],
-          ...Object.entries((await r?.lists?.()) ?? {}).filter(([, l]) => l.by === me).map(([id, l]) => [`list:${id}`, `🔐 ${listName(l).slice(0, 60)}`]),
-          ["list:new", "🔐 Chosen people…"],
+          ...((await r?.roles()) ?? []).map(ro => [`role:${ro.id}`, `${ro.name} only`]),
+          ["admins", "Admins only"],
+          ...Object.entries((await r?.lists?.()) ?? {}).filter(([, l]) => l.by === me).map(([id, l]) => [`list:${id}`, `${listName(l).slice(0, 60)}`]),
+          ["list:new", "Chosen people…"],
         ]
       : [];
     const choices = sp
       ? [
           ...((await items.publicIn(sp, kind))
-            ? [["public", "🌐 Everyone (public)"], ["members", `👥 ${space.shown(sp)}'s members`]]
-            : [["members", `👥 ${space.shown(sp)}'s members (the space keeps this app to its members)`]]),
+            ? [["public", "Everyone (public)"], ["members", `${space.shown(sp)}'s members`]]
+            : [["members", `${space.shown(sp)}'s members (the space keeps this app to its members)`]]),
           ...fewer,
           // ONLY YOU: yours alone in the space until shared (`share`: with whom, as the space's setting allows).
-          ["private", "🔒 Only you"],
+          ["private", "Only you"],
         ]
-      : [["public", "🌐 Everyone (public)"], ["followers", "👣 Your followers"], ["friends", "🤝 Your friends"], ["private", "🔒 Only you"]];
+      : [["public", "Everyone (public)"], ["followers", "Your followers"], ["friends", "Your friends"], ["private", "Only you"]];
     const sel = h("select", { className: "field", name: "audience" }, ...choices.map(([value, textContent]) => h("option", { value, textContent })));
     // CHOSEN PEOPLE: the space's members ticked; a list made of them (`list` act) and chosen.
     let was = initial ?? sel.value;
@@ -74,7 +74,7 @@ export async function start(ctx) {
       if (!picked?.length) return void (sel.value = was);
       const id = await node.newHex(6);
       await r.act({ act: "list", list: id, people: picked });
-      const o = h("option", { value: `list:${id}`, textContent: `🔐 ${picked.map(d => directory.shown(d)).join(", ").slice(0, 60)}` });
+      const o = h("option", { value: `list:${id}`, textContent: `${picked.map(d => directory.shown(d)).join(", ").slice(0, 60)}` });
       sel.querySelector('option[value="list:new"]').before(o);
       sel.value = was = `list:${id}`;
     };
@@ -87,8 +87,8 @@ export async function start(ctx) {
     // A SPACE's post: as the space allows (its own rule none), or NARROWER — its members, admins, owner, only you (a
     // public post with members-only comments). Never wider: `roles.mayWrite` holds a post's rule within the space's.
     const writes = sp
-      ? [["", "👥 Who the space allows"], ["members", "👥 Its members"], ["admins", "🛡 Its admins"], ["owner", "👑 Its owner"], ["author", "🔒 Only you"]]
-      : [["anyone", "🌐 Anyone who sees it"], ["followers", "👣 Your followers"], ["friends", "🤝 Your friends"], ["author", "🔒 Only you"]];
+      ? [["", "Who the space allows"], ["members", "Its members"], ["admins", "Its admins"], ["owner", "Its owner"], ["author", "Only you"]]
+      : [["anyone", "Anyone who sees it"], ["followers", "Your followers"], ["friends", "Your friends"], ["author", "Only you"]];
     // ONE choice for every interaction (comment, vote, and each signal's own: react, save, share, tag — `signals`);
     // CUSTOMIZE sets one apart ("" : as the one choice).
     const S = await ctx.require("signals");
@@ -97,8 +97,8 @@ export async function start(ctx) {
     const each = Object.fromEntries(ACTS.map(([a]) => [a, h("select", { className: "field", name: `write.${a}` }, h("option", { value: "", textContent: "As above" }), ...writes.map(([value, textContent]) => h("option", { value, textContent })))]));
     const custom = h("details", {}, h("summary", { textContent: `Customize each (${ACTS.map(([a]) => a).join(", ")})` }), ...ACTS.map(([a, label]) => h("label", {}, label, each[a])));
     // WHO CAN OPEN IT: a contribution LEVEL (rewards §5a), on top of who sees it.
-    const lsel = h("select", { className: "field", name: "level" }, ...[["", "Anyone who sees it"], ["pro", "🔒 PRO and VIP"], ["vip", "🔒 VIP only"]].map(([value, textContent]) => h("option", { value, textContent })));
-    const lnote = h("small", { textContent: "🔒 PRO/VIP only · public teaser" });
+    const lsel = h("select", { className: "field", name: "level" }, ...[["", "Anyone who sees it"], ["pro", "PRO and VIP"], ["vip", "VIP only"]].map(([value, textContent]) => h("option", { value, textContent })));
+    const lnote = h("small", { textContent: "PRO/VIP only · public teaser" });
     const el = h("div", { className: "cw-aud", style: "display:grid;gap:6px" }, h("label", {}, "Who sees it", sel), h("label", {}, "Who can open it", lsel), lnote, h("label", {}, "Who may interact", wsel), custom);
     return {
       el,

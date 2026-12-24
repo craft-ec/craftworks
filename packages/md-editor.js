@@ -194,7 +194,7 @@ export async function start(ctx) {
       ? [
           h("div", { className: "s", style: "margin:4px 8px 0", textContent: "Upload — placed here" }),
           ...kinds.media().map(m => attachments.fileButton(`${m.icon} ${m.label}`, { accept: m.accept, onFiles: pickedInline, after: () => (insertMenu.hidden = true) })),
-          h("button", { type: "button", textContent: "🗂️ From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
+          h("button", { type: "button", textContent: "From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
         ]
       : [];
     pick?.onReady?.((ref, file) => {
@@ -244,12 +244,12 @@ export async function start(ctx) {
       if (named) {
         const it = await items.get(named);
         if (n !== asked) return;
-        return found.replaceChildren(it ? btn(`🔗 ${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
+        return found.replaceChildren(it ? btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
       }
       // In an APP's FRAME: yours are found in the HOST's picker — the app gets the one chosen, never the list.
       if (ctx.system) {
         if (n !== asked) return;
-        return found.replaceChildren(btn("🔎 Find among yours…", "Pick one of your items or what you saved", async () => {
+        return found.replaceChildren(btn("Find among yours…", "Pick one of your items or what you saved", async () => {
           const picked = await ctx.system("pick-item", { q }).catch(e => (found.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) })), null));
           if (picked?.ref) putItem(picked.ref, picked.title);
         }));
@@ -285,12 +285,12 @@ export async function start(ctx) {
       chip.dataset.md = md;
       const small = ref?.preview ?? (ref?.inline && /^image\//.test(ref.type) ? `data:${ref.type};base64,${ref.inline}` : null);
       if (small) chip.append(h("img", { src: small, alt: alt || ref?.name || "" }));
-      else chip.append(h("span", { className: "tag", textContent: `${ref ? (kinds.mediaOf(ref)?.icon ?? "📄") : "📄"} ${alt || ref?.name || key}` }));
+      else chip.append(h("span", { className: "tag", textContent: alt || ref?.name || key }));
       return chip;
     }
     // AN ITEM embedded (`![title](item:REF)`: any kind): a chip naming it, kept as its Markdown.
     function itemChip(ref, title) {
-      const chip = h("span", { className: "media", contentEditable: "false" }, h("span", { className: "tag", textContent: `🔗 ${title || "an item"}` }));
+      const chip = h("span", { className: "media", contentEditable: "false" }, h("span", { className: "tag", textContent: `${title || "an item"}` }));
       chip.dataset.md = `![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`;
       return chip;
     }
@@ -299,7 +299,7 @@ export async function start(ctx) {
       for (const s of rich.querySelectorAll("[data-item]")) s.replaceWith(itemChip(s.dataset.item, s.dataset.alt));
       for (const s of rich.querySelectorAll("[data-file]")) s.replaceWith(mediaChip(`![${s.dataset.alt ?? ""}](file:${s.dataset.file})`, s.dataset.file, s.dataset.alt));
       for (const a of rich.querySelectorAll("[data-file-link]")) {
-        const c = h("span", { className: "media", contentEditable: "false", textContent: `📄 ${a.textContent}` });
+        const c = h("span", { className: "media", contentEditable: "false", textContent: a.textContent });
         c.dataset.md = `[${a.textContent}](file:${a.dataset.fileLink})`;
         a.replaceWith(c);
       }

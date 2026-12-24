@@ -10,38 +10,43 @@
 // account's table `tokens`. UI only: every entry is the core's (`wallet_*`, `stealth_*`), every step `tokens`' run.
 export async function mount(ctx, el) {
   el.innerHTML = `<style>@layer apps {
-    .wl { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); max-width: 44rem; }
+    .wl { display: grid; gap: var(--cw-space-5); min-width: 0; }
+    .wl.page { padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); max-width: 760px; }
+    .wl.page > .note:empty { display: none; }
     .wl h2, .wl h3, .wl p { margin: 0; }
-    .wl .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .wl h2, .wl h3 { font-size: 1.05rem; }
+    .wl section { display: grid; gap: var(--cw-space-3); min-width: 0; }
+    .wl .note { color: var(--cw-muted); font-size: var(--cw-text-sm); overflow-wrap: anywhere; }
     .wl .said { color: var(--cw-danger); font-size: var(--cw-text-sm); }
-    .wl .tok { background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
-    .wl .tok .top { display: flex; gap: var(--cw-space-3); align-items: baseline; flex-wrap: wrap; }
-    .wl .tok .name { font-weight: 600; }
-    .wl .tok .bal { font-variant-numeric: tabular-nums; font-size: 1.1rem; }
-    .wl form { display: flex; gap: var(--cw-space-2); align-items: end; flex-wrap: wrap; }
-    .wl label { display: grid; gap: var(--cw-space-1); font-size: var(--cw-text-sm); }
-    .wl input { min-width: 0; }
-    .wl a.tok { color: inherit; text-decoration: none; }
-    .wl .big { font-size: 1.8rem; font-variant-numeric: tabular-nums; font-weight: 600; }
-    .wl table { border-collapse: collapse; width: 100%; font-size: var(--cw-text-sm); }
-    .wl th, .wl td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--cw-line); vertical-align: top; }
-    .wl td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
-    .wl td.in { color: var(--cw-ok, #2aa876); } .wl td.out { color: inherit; }
-    .wl .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: var(--cw-text-sm); border: 1px solid var(--cw-line); white-space: nowrap; }
-    .wl .chip.accepted { border-color: #2aa876; color: #2aa876; } .wl .chip.witnessing { border-color: #d9a400; color: #b38700; } .wl .chip.settling { color: var(--cw-muted); }
-  }</style><div class="wl"><h2>👛 Wallet</h2></div>`;
+    .wl .said:empty { display: none; }
+    /* WHAT IS HELD: the amount first, where it is under it. */
+    .wl .held { display: grid; gap: 4px; padding: var(--cw-space-5); border-radius: var(--cw-radius); background: var(--cw-accent-soft); color: inherit; text-decoration: none; }
+    .wl .held .name { font-weight: 600; color: var(--cw-accent); }
+    .wl .held .big { font-size: clamp(1.9rem, 7vw, 2.6rem); line-height: 1.15; font-variant-numeric: tabular-nums; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+    .wl .send { display: grid; grid-template-columns: minmax(0, 1fr) 150px auto; gap: var(--cw-space-3); align-items: end; }
+    .wl .add { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--cw-space-3); align-items: end; }
+    .wl .give { display: flex; flex-wrap: wrap; gap: var(--cw-space-2); align-items: center; }
+    @media (max-width: 560px) { .wl .send { grid-template-columns: minmax(0, 1fr) auto; } .wl .send label:first-child { grid-column: 1 / -1; } }
+    .wl label { display: grid; gap: 5px; font-size: var(--cw-text-sm); font-weight: 600; }
+    .wl label input { width: 100%; box-sizing: border-box; padding: 10px 12px; font-weight: 400; }
+    .wl .amount { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--cw-fg); font-size: 1rem; }
+    .wl .amount.in { color: var(--cw-ok); }
+    .wl .chip { display: inline-block; padding: 1px 9px; border-radius: 999px; font-size: var(--cw-text-xs); background: var(--cw-hover); color: var(--cw-muted); white-space: nowrap; }
+    .wl .chip.accepted { color: var(--cw-ok); }
+    .wl .line { display: grid; justify-items: end; gap: 2px; }
+  }</style><div class="wl page"></div>`;
+  const theme = await ctx.require("theme");
+  const { h, icon } = theme;
   const root = el.querySelector(".wl");
   const tokens = await ctx.require("tokens");
   if (!tokens.on) {
-    root.append(Object.assign(document.createElement("p"), { className: "note", textContent: "Tokens are not set up on this site." }));
+    root.append(theme.head("Wallet"), theme.state("Tokens are not set up on this site."));
     return;
   }
   const [node, storage, conversation, directory] = await Promise.all(["node", "storage", "conversation", "directory"].map(n => ctx.require(n)));
   const { core } = node;
   const { beacon, code, idlogCode, run, putAll, now, bytes, hexOf } = tokens;
   const table = await storage.table("tokens");
-  const theme = await ctx.require("theme");
-  const { h } = theme;
 
   // AMOUNTS: the smallest unit (a decimal string) shown with the token's decimals, and back.
   const shown = (v, dec) => {
@@ -91,13 +96,18 @@ export async function mount(ctx, el) {
   }
 
   // A token's BALANCE line: its total and where it is (private chains · on the id).
-  const whereOf = v => [v.private !== "0" ? `${shown(v.private, v.decimals)} private (${v.chains} chain${v.chains === 1 ? "" : "s"})` : null, v.arriving && v.arriving !== "0" ? `${shown(v.arriving, v.decimals)} arriving` : null, v.onId !== "0" ? `${shown(v.onId, v.decimals)} on your id` : null, v.staked && v.staked !== "0" ? `${shown(v.staked, v.decimals)} staked (locked: earned by keeping)` : null].filter(Boolean).join(" · ");
+  const whereOf = v => [v.private !== "0" ? `${shown(v.private, v.decimals)} to spend` : null, v.arriving && v.arriving !== "0" ? `${shown(v.arriving, v.decimals)} arriving` : null, v.onId !== "0" ? `${shown(v.onId, v.decimals)} to move to private` : null, v.staked && v.staked !== "0" ? `${shown(v.staked, v.decimals)} staked (locked, earned by keeping)` : null].filter(Boolean).join(" · ");
 
   // THE LIST: a card per token (its balance), opening its page.
-  function card(id, me) {
-    const box = h("a", { className: "tok", href: `#/wallet/t/${id}` }, h("span", { className: "note", textContent: "reading…" }));
+  function card(id, me, big = false) {
+    const box = h("div", {}, h("span", { className: "note", textContent: "Reading…" }));
     viewOf(id, me).then(
-      v => box.replaceChildren(h("div", { className: "top" }, h("span", { className: "name", textContent: v.name || "a token" }), h("span", { className: "bal", textContent: shown(v.total, v.decimals) }), h("span", { className: "note", textContent: whereOf(v) || "nothing held" }))),
+      v => {
+        const href = `#/wallet/t/${id}`;
+        box.replaceChildren(big
+          ? h("a", { className: "held", href }, h("span", { className: "name", textContent: v.name || "A token" }), h("span", { className: "big", textContent: shown(v.total, v.decimals) }), h("span", { className: "note", textContent: whereOf(v) || "Nothing held yet" }))
+          : theme.row({ pic: theme.face(v.name || "?", id, { size: 44 }), name: v.name || "A token", sub: whereOf(v) || "Nothing held", end: [h("span", { className: "amount", textContent: shown(v.total, v.decimals) })], href }));
+      },
       e => box.replaceChildren(h("span", { className: "said", textContent: `${id.slice(0, 12)}… could not be read: ${ctx.say(e)}` })),
     );
     return box;
@@ -112,7 +122,7 @@ export async function mount(ctx, el) {
   // A payment's STATUS as a chip (its reason, when waiting, in its title).
   const chip = st => {
     if (!st || st.stage === "missing") return h("span", { className: "chip settling", textContent: "not seen yet", title: st?.why ?? "" });
-    if (st.stage === "accepted") return h("span", { className: "chip accepted", textContent: `accepted ✓ ${st.signed}`, title: `${st.signed} witness signature(s)` });
+    if (st.stage === "accepted") return h("span", { className: "chip accepted", textContent: `accepted`, title: `${st.signed} witness signature(s)` });
     if (st.stage === "witnessing") return h("span", { className: "chip witnessing", textContent: "waiting for witnesses", title: st.why ?? "" });
     if (st.stage === "superseded") return h("span", { className: "chip settling", textContent: "returned to its sender", title: st.why ?? "" });
     return h("span", { className: "chip settling", textContent: "settling", title: "inside its margin: final in a few beacon steps" });
@@ -121,16 +131,16 @@ export async function mount(ctx, el) {
   // A TOKEN's PAGE: its balance, send, move to private, and its HISTORY with each payment's status.
   function detail(id, me) {
     const out = h("div", { className: "wl" }, theme.back("#/wallet", "Tokens"));
-    const head = h("div", { className: "tok" }, h("span", { className: "note", textContent: "reading…" }));
+    const head = h("section", {}, h("span", { className: "note", textContent: "Reading…" }));
     const said = h("span", { className: "said" });
-    const hist = h("div", { className: "tok" }, h("h3", { textContent: "History" }));
+    const hist = h("section", {}, h("h3", { textContent: "History" }));
     out.append(head, hist);
     viewOf(id, me).then(
       v => {
-        const to = h("input", { placeholder: "name#abc123 or did:craftec:…", size: 28 });
-        const amount = h("input", { placeholder: "amount", size: 10 });
-        const go = h("button", { type: "submit", textContent: "Send" });
-        const f = h("form", {}, h("label", {}, "To", to), h("label", {}, "Amount", amount), go);
+        const to = h("input", { placeholder: "name#abc123 or their id" });
+        const amount = h("input", { placeholder: "0", inputMode: "decimal" });
+        const go = h("button", { type: "submit", className: "cw-btn primary", textContent: "Send" });
+        const f = h("form", { className: "send" }, h("label", {}, "To", to), h("label", {}, "Amount", amount), go);
         f.onsubmit = async ev => {
           ev.preventDefault();
           go.disabled = true;
@@ -162,31 +172,31 @@ export async function mount(ctx, el) {
           };
         const made = v.creator === hexOf(me.didBytes);
         head.replaceChildren(
-          h("div", { className: "top" }, h("span", { className: "name", textContent: v.name || "a token" }), made ? h("span", { className: "note", textContent: `you made it · supply ${shown(v.supply, v.decimals)}` }) : null),
-          h("span", { className: "big", textContent: shown(v.total, v.decimals) }),
-          h("span", { className: "note", textContent: whereOf(v) || "nothing held" }),
+          h("div", { className: "held" }, h("span", { className: "name", textContent: v.name || "A token" }), h("span", { className: "big", textContent: shown(v.total, v.decimals) }), h("span", { className: "note", textContent: whereOf(v) || "Nothing held yet" }), made ? h("span", { className: "note", textContent: `You made it: ${shown(v.supply, v.decimals)} in all` }) : null),
           // (Send only what is spendable: staked is locked.)
           ...[move, BigInt(v.private) + BigInt(v.onId) > 0n ? f : null, said].filter(Boolean),
-          h("span", { className: "note", textContent: `token ${id}` }),
+          h("span", { className: "note", textContent: `Its id: ${id}` }),
         );
         // THE HISTORY, newest first (the last 40): each line's status read from its chain and its witnesses.
         const items = purse.history(id).slice(0, 40);
         const mints = [...(v.mints ?? [])].reverse();
         if (!items.length && !mints.length) return hist.append(h("p", { className: "note", textContent: "Nothing yet." }));
-        const tb = h("tbody");
-        hist.append(h("table", {}, h("thead", {}, h("tr", {}, ...["When", "What", "Amount", "Status"].map(t => h("th", { textContent: t })))), tb));
+        const tb = h("div", { className: "cw-rows" });
+        hist.append(tb);
+        const line = (pic, name, sub, amount, st) => theme.row({ pic: icon(pic), name, sub, end: [h("span", { className: "line" }, amount, st)] });
+        const earned = (m, name, amount, st) => tb.append(line("star", name, `Epoch ${m.epoch}`, h("span", { className: "amount in", textContent: `+${shown(amount, v.decimals)}` }), h("span", { className: "chip accepted", textContent: st })));
         // EARNED BY KEEPING (TOKEN §7d): each epoch's keeper line, minted as stake (witnessed only under its accepted
         // statement — what the chain holds here).
         for (const m of mints) {
-          if (m.amount !== "0") tb.append(h("tr", {}, h("td", { textContent: `epoch ${m.epoch}` }), h("td", { textContent: "Earned by keeping" }), h("td", { className: "num in", textContent: `+${shown(m.amount, v.decimals)}` }), h("td", {}, h("span", { className: "chip accepted", textContent: "staked" }))));
-          if (m.fee && m.fee !== "0") tb.append(h("tr", {}, h("td", { textContent: `epoch ${m.epoch}` }), h("td", { textContent: "Earned by witnessing" }), h("td", { className: "num in", textContent: `+${shown(m.fee, v.decimals)}` }), h("td", {}, h("span", { className: "chip accepted", textContent: "spendable" }))));
+          if (m.amount !== "0") earned(m, "Earned by keeping", m.amount, "staked");
+          if (m.fee && m.fee !== "0") earned(m, "Earned by witnessing", m.fee, "to spend");
         }
         for (const it of items) {
           const what = it.kind === "send" ? `Sent to ${it.to ? directory.shown(it.to) : "someone"}` : it.kind === "shield" ? "Moved to private" : it.kind === "sale" ? "A sale of your edition" : "Received (private)";
           const out = it.kind === "send";
-          const amt = h("td", { className: `num ${out ? "out" : "in"}`, textContent: "…" });
-          const st = h("td", {}, h("span", { className: "note", textContent: "…" }));
-          tb.append(h("tr", {}, h("td", { textContent: when(it.at) }), h("td", { textContent: what }), amt, st));
+          const amt = h("span", { className: `amount ${out ? "out" : "in"}`, textContent: "…" });
+          const st = h("span", {}, h("span", { className: "note", textContent: "…" }));
+          tb.append(line(out ? "arrowup" : it.kind === "shield" ? "lock" : "arrowdown", what, when(it.at), amt, st));
           purse.status(it.a).then(
             s => {
               amt.textContent = s && s.stage !== "missing" ? `${out ? "−" : "+"}${shown(s.amount, v.decimals)}` : "—";
@@ -205,9 +215,9 @@ export async function mount(ctx, el) {
   async function list(me) {
     const out = h("div", { className: "wl" });
     const said = h("span", { className: "note" });
-    const add = h("input", { placeholder: "a token's id (64 hex)", size: 40 });
-    const addGo = h("button", { type: "submit", textContent: "Add" });
-    const addForm = h("form", {}, h("label", {}, "Add a token", add), addGo);
+    const add = h("input", { placeholder: "Its id (64 letters and numbers)" });
+    const addGo = h("button", { type: "submit", className: "cw-btn", textContent: "Add" });
+    const addForm = h("form", { className: "add" }, h("label", {}, "Add a token", add), addGo);
     addForm.onsubmit = async ev => {
       ev.preventDefault();
       const id = add.value.trim().toLowerCase();
@@ -225,9 +235,9 @@ export async function mount(ctx, el) {
     // once anyone has minted it.
     const craft = node.glue.CraftworksCore.craft_id(code, beacon, idlogCode);
     const craftCard = h("div");
-    ctx.optional("wallet-app: viewOf", viewOf(craft, me).then(() => craftCard.replaceWith(card(craft, me))), () => craftCard.replaceWith(h("p", { className: "note", textContent: "$CRAFT: nothing minted on this network yet — keeping earns it." })));
+    ctx.optional("wallet-app: viewOf", viewOf(craft, me).then(() => craftCard.replaceWith(card(craft, me, true))), () => craftCard.replaceWith(h("p", { className: "note", textContent: "$CRAFT: none on this network yet. Keeping files for others earns it." })));
     const others = rows.filter(r => r.key !== craft);
-    out.append(craftCard, ...(others.length ? others.map(r => card(r.key, me)) : [h("p", { className: "note", textContent: "No other tokens yet: be sent one, or add one by its id." })]), addForm, said);
+    out.append(craftCard, h("section", {}, h("h2", { textContent: "Other tokens" }), others.length ? h("div", { className: "cw-rows" }, ...others.map(r => card(r.key, me))) : h("p", { className: "note", textContent: "None yet. Someone can send you one, or add one by its id." }), addForm, said));
     return out;
   }
 
@@ -235,22 +245,18 @@ export async function mount(ctx, el) {
   // — creators by your time on their items, keepers by the data their copies brought you, the network the rest.
   const tok = n => Number(n).toFixed(9).replace(/\.?0+$/, "");
   const grid = (head, rows, foot) => {
-    const t = h("table");
-    t.createTHead().insertRow().append(...head.map(x => h("th", { textContent: x })));
-    const b = t.createTBody();
-    for (const r of rows) b.insertRow().append(...r.map((v, i) => (v instanceof Node ? h("td", {}, v) : h("td", { textContent: String(v), className: i ? "num" : "" }))));
-    if (foot) t.createTFoot().insertRow().append(...foot.map((v, i) => h("td", { textContent: String(v), className: i ? "num" : "" })));
-    return t;
+    const td = (v, i) => h("td", { className: i ? "num" : "" }, v instanceof Node ? v : String(v));
+    return theme.table(head.map((x, i) => [x, i ? "num" : ""]), rows.map(r => r.map(td)), foot ? foot.map(td) : null);
   };
   async function contribute() {
     const usage = await ctx.require("usage");
     const amount = h("input", { type: "number", min: "0", step: "0.000000001", value: "10", title: "Tokens (9 decimals)", size: 8 });
     const days = h("select", { title: "Spread over" }, ...[["7", "a week"], ["30", "a month"]].map(([v, t]) => h("option", { value: v, textContent: t, selected: v === "30" })));
-    const give = h("button", { type: "button", textContent: "Give (preview)" });
+    const give = h("button", { type: "button", className: "cw-btn primary", textContent: "Give (preview)" });
     const out = h("div");
     give.onclick = async () => {
       give.disabled = true;
-      await usage.contribute(amount.value, days.value).catch(e => (out.textContent = `✕ ${ctx.say(e)}`));
+      await usage.contribute(amount.value, days.value).catch(e => (out.textContent = ctx.say(e)));
       give.disabled = false;
       draw();
     };
@@ -264,13 +270,10 @@ export async function mount(ctx, el) {
         ], ["Total", `${st.days} day(s)`, tok(st.amount)])
       : h("p", { className: "note", textContent: "Nothing given this month." });
     return h("div", { className: "wl" },
-      h("h3", { textContent: "Level" }),
-      grid(["Level", "Per month", "Until"], lv ? [[lv.name, String(lv.perMonth), plan.find(p => p.id === lv.id)?.until ?? "—"], ...plan.filter(p => p.id !== lv.id).map(p => [p.name, "", p.until])] : []),
-      h("h3", { textContent: "Give (preview: nothing is charged yet)" }),
-      h("form", {}, amount, days, give), out,
-      grid(["Given", "Days", "From", "To"], cs.map(c => [tok(c.amount), String(c.days), usage.dayOf(c.at), usage.dayOf(c.at + (c.days - 1) * 86400000)])),
-      h("h3", { textContent: `Where it goes (${usage.monthOf()}): creators 60 · keepers 30 · network 10` }),
-      split);
+      h("section", {}, h("h3", { textContent: "Your level" }), grid(["Level", "Per month", "Until"], lv ? [[lv.name, String(lv.perMonth), plan.find(p => p.id === lv.id)?.until ?? "—"], ...plan.filter(p => p.id !== lv.id).map(p => [p.name, "", p.until])] : [])),
+      h("section", {}, h("h3", { textContent: "Give" }), h("p", { className: "note", textContent: "A preview: nothing is charged yet." }), h("form", { className: "give" }, amount, days, give), out,
+        grid(["Given", "Days", "From", "To"], cs.map(c => [tok(c.amount), String(c.days), usage.dayOf(c.at), usage.dayOf(c.at + (c.days - 1) * 86400000)]))),
+      h("section", {}, h("h3", { textContent: `Where it goes, ${usage.monthOf()}` }), h("p", { className: "note", textContent: "Creators 60%, keepers 30%, the network 10%." }), split));
   }
   // EARNINGS (rewards §5, SHADOW MODE): the contribution ledger, one row per day (today running) — your lines of it.
   async function earnings() {
@@ -280,7 +283,7 @@ export async function mount(ctx, el) {
     const did = (await (await ctx.require("space")).account())?.id ?? mine;
     const days = Object.entries(e.ledger.perDay).sort((x, y) => (x[0] < y[0] ? 1 : -1));
     return h("div", { className: "wl" },
-      h("h3", { textContent: `Contribution ledger (${usage.monthOf()}, preview: nothing is paid yet)` }),
+      h("p", { className: "note", textContent: `${usage.monthOf()}, day by day. A preview: nothing is paid yet.` }),
       grid(["Day", "", "You: creator", "You: keeper", "Ledger total", "To creators", "To keepers", "To network"], days.map(([day, d]) => {
         const m = d.by[did] ?? { creator: 0, carrier: 0 };
         return [day, d.final ? "final" : "running", tok(m.creator), tok(m.carrier), tok(d.total), tok(d.creators), tok(d.carriers), tok(d.network)];
@@ -289,7 +292,7 @@ export async function mount(ctx, el) {
 
   const status = h("p", { className: "note", role: "status" });
   const body = h("div");
-  root.append(status, body);
+  root.append(theme.head({ contribute: "Contribute", earnings: "Earnings" }[ctx.sub] ?? "Wallet"), status, body);
   const me = await (await ctx.require("auth")).check();
   purse.ensureCard(me).catch(e => ctx.failed("wallet", e, `the card's pay keys: ${e.message ?? e}`));
   // The VIEW: a token's page (`#/wallet/t/<id>`) or the list.

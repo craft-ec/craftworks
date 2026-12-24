@@ -145,7 +145,7 @@ export async function start(ctx) {
   // Its counts, and its LEVEL (rewards §5a): who may open it.
   // A LEVEL'S ITEM shows no body on a card (its page decides who opens it: `item-page`).
   const gated = it => it?.meta?.level === "pro" || it?.meta?.level === "vip";
-  const counted = it => signals.summary(it) + (it?.meta?.level === "pro" || it?.meta?.level === "vip" ? ` · 🔒 ${it.meta.level.toUpperCase()}` : "");
+  const counted = it => signals.summary(it) + (it?.meta?.level === "pro" || it?.meta?.level === "vip" ? ` · ${it.meta.level.toUpperCase()}` : "");
   const clock = d => {
     d = Math.round(d || 0);
     const hh = Math.floor(d / 3600);
@@ -374,7 +374,7 @@ export async function start(ctx) {
       "div",
       // A click on its marks never follows the card's own link (a video's, a book's).
       { className: "cw-marks", onclick: e => (e.stopPropagation(), e.preventDefault()) },
-      items.isNsfw(it) ? h("span", { className: "nsfw", title: "Adult content (NSFW)", textContent: "🔞" }) : null,
+      items.isNsfw(it) ? h("span", { className: "nsfw", title: "Adult content (NSFW)", textContent: "18+" }) : null,
       ...tags.filter(t => t !== "nsfw").map(t => h("button", { type: "button", className: "tag", textContent: `#${t}`, title: `Everything tagged #${t}`, onclick: go(t) })),
       // Tags OTHERS put on it (the tag signal: each with how many put it), beside its author's.
       ...Object.entries(it.counts?.tag ?? {})
@@ -390,7 +390,7 @@ export async function start(ctx) {
   // an expired one says so (the text not shown).
   function paste(it, { href, actions, by, open }) {
     const expired = !!it.meta?.expires && it.meta.expires < Date.now();
-    const pre = h("pre", { className: "code" }, gated(it) ? "🔒" : when("highlight", hl => hl.code(String(it.body ?? ""), it.meta?.language)));
+    const pre = h("pre", { className: "code" }, gated(it) ? icon("lock") : when("highlight", hl => hl.code(String(it.body ?? ""), it.meta?.language)));
     const lang = it.meta?.language && it.meta.language !== "plain" ? it.meta.language : "text";
     const c = h(
       href ? "a" : "div",
@@ -433,7 +433,7 @@ export async function start(ctx) {
           shown = true;
           // ADULT CONTENT someone chose not to see: said, shown on asking (as its page asks).
           if (items.isNsfw(it) && !(await items.nsfwShown()) && !(await items.visible([it])).length)
-            return ph.replaceChildren(h("button", { type: "button", className: "s", textContent: "🔞 Adult content (NSFW) — show", onclick: e => (e.preventDefault(), e.stopPropagation(), show(it)) }));
+            return ph.replaceChildren(h("button", { type: "button", className: "s", textContent: "Adult content, show it", onclick: e => (e.preventDefault(), e.stopPropagation(), show(it)) }));
           await show(it);
         })
         .catch(none);

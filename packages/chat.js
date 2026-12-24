@@ -54,6 +54,7 @@ export async function mount(ctx, el) {
         .dc:not(.open) .room { display: none; }
         /* (A room open has its own way back, in its head.) */
         .dc.open:not(:has(.cw-room)) .back { display: grid; place-items: center; position: absolute; top: 3px; left: 2px; width: 44px; height: 44px; z-index: 2; }
+        .dc.open .room:not(:has(.cw-room)) { padding-top: 40px; }
       }
     }</style>
     <div class="dcw" style="display:flex;min-height:420px"><nav class="rail" aria-label="Spaces"></nav>
@@ -262,9 +263,9 @@ export async function mount(ctx, el) {
       shown?.close();
       if (!gsp) {
         shown = null;
-        return roomEl.replaceChildren(Object.assign(document.createElement("p"), { className: "empty", textContent: `🔒 #${c.name} is read by ${whoName(c.item.meta.read)} only.` }));
+        return roomEl.replaceChildren(Object.assign(document.createElement("p"), { className: "empty", textContent: `#${c.name} is read by ${whoName(c.item.meta.read)} only.` }));
       }
-      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `🔒 #${c.name}`, { back });
+      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `#${c.name}`, { back });
       return;
     }
     // The address follows the channel open (a reload, a link: the same channel).
@@ -377,7 +378,9 @@ export async function mount(ctx, el) {
     if (cid === "settings") {
       if (server?.id !== s.id) await openServer(s, null);
       if (!rs?.can?.(account?.id, "apps")) return void roomEl.replaceChildren(Object.assign(document.createElement("p"), { textContent: "Its owner and admins keep Chat's settings." }));
-      const page = await (await ctx.require("app-settings")).appPage(s, "chat").catch(e => Object.assign(document.createElement("p"), { textContent: ctx.say(e) }));
+      const page = document.createElement("div");
+      page.style.cssText = "padding:var(--cw-space-4) var(--cw-gutter);overflow-y:auto;min-height:0";
+      page.append(await (await ctx.require("app-settings")).appPage(s, "chat").catch(e => Object.assign(document.createElement("p"), { textContent: ctx.say(e) })));
       return void roomEl.replaceChildren(page);
     }
     if (server?.id !== s.id) return openServer(s, cid);

@@ -246,26 +246,26 @@ export async function start(ctx) {
       const mine = it.by === self;
       const n = id => (countOf(it, id) ? ` ${short(countOf(it, id))}` : "");
       let isOn = wasSaved;
-      const saveLabel = (on = isOn) => [...(tight ? [] : [icon("star")]), `${on ? "Saved" : "Save"}${n("save")}`];
+      const saveLabel = (on = isOn) => [...(tight ? [] : [icon("star")]), h("span", { className: tight ? "" : "w", textContent: on ? "Saved" : "Save" }), n("save")];
       const save = btn("", async () => {
         const on = (isOn = !isOn);
         bump(it, "save", on);
         save.replaceChildren(...saveLabel(on));
         save.className = on ? "on" : "";
         await setSaved(it.ref, on).catch(fail);
-      }, { className: isOn ? "on" : "" });
+      }, { className: isOn ? "on" : "", ariaLabel: "Save" });
       save.append(...saveLabel());
       // SHARE: its LINK copied (`items.linkOf`: opens it in a browser with a node; pasted in the app, opens it here, or
       // embeds it through Insert) — and the share signal, counted where it is.
       // (`link`: the lens it is read in shares ITS page — Blog an article, not the post's Board page; owner 10-11.)
       const linkBtn = () => {
-        const b = btn(`${tight ? "Copy its link" : "Share"}${n("share")}`, () =>
+        const b = btn(tight ? `Copy its link${n("share")}` : "", () =>
           Promise.resolve(ctx.copy(link?.() ?? items.linkOf(it.ref, it.kind))).then(() => {
             if (!it.signaled?.share) bump(it, "share", true), ctx.background("actions: items.signal", items.signal(it.ref, "share", true));
             b.replaceChildren(...(tight ? [] : [icon("link")]), `Link copied${n("share")}`);
           }, fail),
         );
-        if (!tight) b.prepend(icon("link"));
+        if (!tight) b.append(icon("link"), h("span", { className: "w", textContent: "Share" }), n("share")), (b.ariaLabel = "Share: copy its link");
         return b;
       };
       // SHARE WITH PEOPLE: who has it, as owner, editor or viewer (`share`).

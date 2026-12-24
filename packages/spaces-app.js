@@ -13,10 +13,10 @@ export async function mount(ctx, el) {
     .sa h2 { margin: 0 0 var(--cw-space-1); font-size: 1.05rem; }
     .sa .narrow { max-width: 860px; }
     .sa .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--cw-space-4); }
-    .sa form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); align-content: start; background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-4); }
-    .sa form p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .sa form div { display: flex; gap: var(--cw-space-2); }
-    .sa form input { flex: 1; min-width: 0; padding: 9px 12px; }
+    .sa .two form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); align-content: start; background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-4); }
+    .sa .two form p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .sa .two form div { display: flex; gap: var(--cw-space-2); }
+    .sa .two form input { flex: 1; min-width: 0; padding: 9px 12px; }
     .sa .said { color: var(--cw-danger); margin: 0; }
     .sa .ok { margin: 0; }
   }</style><div class="sa"></div>`;

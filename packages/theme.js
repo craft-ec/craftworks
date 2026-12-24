@@ -205,6 +205,32 @@ export async function start(ctx) {
       font-size: var(--cw-text-sm); font-weight: 600; cursor: pointer; }
     .cw-btn:hover { background: var(--cw-hover); }
     .cw-btn.primary, button.go { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
+    /* NUMBERS at a glance , and a TABLE of records: headings, numbers to the right, scrolled when wide. */
+    .cw-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--cw-space-3) var(--cw-space-4); margin: 0; }
+    .cw-stats > div { display: grid; gap: 1px; align-content: start; }
+    .cw-stats dt { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-stats dd { margin: 0; font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .cw-table { overflow-x: auto; }
+    .cw-table table { border-collapse: collapse; width: 100%; font-size: var(--cw-text-sm); }
+    .cw-table :is(th, td) { text-align: left; padding: 9px 16px 9px 0; border-bottom: 1px solid var(--cw-line); vertical-align: top; white-space: nowrap; }
+    .cw-table th { color: var(--cw-muted); font-weight: 600; }
+    .cw-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .cw-table tfoot td { font-weight: 600; border-bottom: 0; }
+    .cw-table .ok { color: var(--cw-ok); }
+    .cw-table .bad { color: var(--cw-danger); }
+    .cw-table :is(.no, .wait, .note) { color: var(--cw-muted); }
+    /* A SWITCH (a checkbox that turns one thing on), and a SETTING's line: what it is, a note under it, its control. */
+    input.cw-switch { appearance: none; flex: none; width: 38px; height: 22px; margin: 0; padding: 0; border: 0; border-radius: 11px; background: color-mix(in srgb, var(--cw-muted) 55%, var(--cw-bg)); position: relative; cursor: pointer; transition: background .15s; }
+    input.cw-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; }
+    input.cw-switch:checked { background: var(--cw-accent); }
+    input.cw-switch:checked::after { transform: translateX(16px); }
+    input.cw-switch:disabled { opacity: .5; cursor: default; }
+    .cw-setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--cw-space-4); padding: 13px 0; border-bottom: 1px solid var(--cw-line); }
+    .cw-setting > b { font-weight: 600; }
+    .cw-setting > p { grid-column: 1; margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-setting > .to { grid-column: 2; grid-row: 1 / span 2; }
+    .cw-setting > .to:is(select) { width: min(300px, 46vw); padding: 8px 10px; }
+    .cw-setting > textarea.to { grid-column: 1 / -1; grid-row: auto; width: 100%; box-sizing: border-box; min-height: 84px; margin-top: 8px; padding: 10px 12px; resize: vertical; }
     /* A drawn icon alone, beside others; and a big one, for the one thing a page asks. */
     .cw-btn.icon { border: 0; padding: 8px; line-height: 0; color: var(--cw-muted); }
     .cw-btn.big { padding: 12px var(--cw-space-4); font-weight: 600; }
@@ -382,6 +408,13 @@ export async function start(ctx) {
   // `href`: the whole row opens it.
   const row = ({ pic = null, name, sub = null, end = [], href = null }) =>
     h(href ? "a" : "div", { className: "cw-row", ...(href ? { href } : {}) }, pic ? h("span", { className: "pic" }, pic) : null, h("span", { className: "n" }, h("b", {}, name), sub ? h("span", {}, ...[sub].flat()) : null), end.length ? h("span", { className: "end" }, ...end) : null);
+  // NUMBERS at a glance: `[name, value]` each. A TABLE of records: `head` its columns (`[name, class?]`), `rows` of cells
+  // (`cell`), `foot` its last line.
+  const stats = pairs => h("dl", { className: "cw-stats" }, ...pairs.map(([name, value]) => h("div", {}, h("dt", { textContent: name }), h("dd", {}, value))));
+  const table = (head, rows, foot = null) =>
+    h("div", { className: "cw-table" }, h("table", {}, h("thead", {}, h("tr", {}, ...head.map(([t, cls]) => h("th", { textContent: t, className: cls ?? "" })))), h("tbody", {}, ...(rows.length ? rows.map(r => h("tr", {}, ...r)) : [h("tr", {}, h("td", { colSpan: head.length, className: "note", textContent: "None" }))])), foot ? h("tfoot", {}, h("tr", {}, ...foot)) : null));
+  // ONE SETTING's line: its name, a note under it, its control (`to`: an element).
+  const setting = (name, note, to) => (to.classList.add("to"), h("label", { className: "cw-setting" }, h("b", {}, name), note ? h("p", { textContent: note }) : null, to));
   // THE WAY BACK from a page inside an app: where to, by its name.
   const back = (href, name) => h("a", { className: "cw-back", href }, icon("back"), name);
   // A PAGE's HEAD: its title, a line under it (`sub`), and its actions (`acts`: elements).
@@ -507,5 +540,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, appIcon, face, blank, row, back, head, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, icon, appIcon, face, blank, row, stats, table, setting, back, head, when, at, time, named, state, size, cell, loading, action, ask };
 }

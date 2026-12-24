@@ -79,16 +79,16 @@ export async function start(ctx) {
       if (!tree) return null;
       const m = tree.of.get(did);
       const inTree = m === true;
-      const text = !tree.size ? `🌳 no key tree here${tree.why ? ` (${String(tree.why).slice(0, 80)})` : ""}` : inTree ? "🌳 in the key tree" : m?.why ? `🌳 not in the key tree (${m.why})` : "🌳 not in the key tree";
+      const text = !tree.size ? `no key tree here${tree.why ? ` (${String(tree.why).slice(0, 80)})` : ""}` : inTree ? "in the key tree" : m?.why ? `not in the key tree (${m.why})` : "not in the key tree";
       return h("span", { className: `chip key ${inTree ? "ok" : "warn"}`, textContent: text });
     };
     const keyChip = did => {
       const k = keyState?.members.get(did);
       if (!k) return null;
       // (In the tree or not: `treeChip`. Here what is NOT read: their devices, or what their page reported.)
-      if (k.state === "devices not read") return h("span", { className: "chip key warn", textContent: `🔑 devices not read here (${k.why})` });
+      if (k.state === "devices not read") return h("span", { className: "chip key warn", textContent: `devices not read here (${k.why})` });
       // What their page reported it cannot read here — shown in full (no hover on a touch screen).
-      return k.unread?.length ? h("span", { className: "chip key warn", textContent: `⚠ can't read: ${k.unread.join(" · ")}` }) : null;
+      return k.unread?.length ? h("span", { className: "chip key warn", textContent: `can't read: ${k.unread.join(" · ")}` }) : null;
     };
     const draw = () => {
       const people = r.members().filter(m => !who || r.passes(who, m.did));

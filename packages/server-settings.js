@@ -44,9 +44,28 @@ export async function start(ctx) {
     .cw-set dd { margin: 0; }
     .cw-set ol.log { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--cw-text-sm); }
     .cw-set ol.log time { color: var(--cw-muted); margin-right: var(--cw-space-2); font-size: var(--cw-text-xs); }
-    .cw-set.page { display: grid; grid-template-columns: 200px 1fr; width: auto; height: 100%; min-height: 0; background: var(--cw-surface); }
-    .cw-set.page > nav { overflow-y: auto; min-height: 0; }
-    @media (max-width: 640px) { .cw-set.page { grid-template-columns: minmax(0, 1fr); } }
+    /* AS A PAGE (the Space app's): who the space is, its tabs in a line, and one column of settings. */
+    .cw-set.page { width: auto; height: auto; box-shadow: none; background: none; display: grid; gap: var(--cw-space-4); }
+    .cw-set.page > nav { display: flex; overflow-x: auto; scrollbar-width: none; gap: var(--cw-space-1); padding: 0; background: none; border: 0; border-bottom: 1px solid var(--cw-line); }
+    .cw-set.page > nav h2 { display: none; }
+    .cw-set.page .said:empty { display: none; }
+    .cw-set .log li { padding: 9px 0; border-bottom: 1px solid var(--cw-line); }
+    .cw-set.page > nav button { flex: none; white-space: nowrap; padding: 9px var(--cw-space-3); border-radius: 0; border-bottom: 2px solid transparent; color: var(--cw-muted); font-weight: 600; }
+    .cw-set.page > nav button[aria-current="true"] { background: none; color: var(--cw-fg); border-bottom-color: var(--cw-accent); }
+    .cw-set.page > main { padding: 0; overflow: visible; max-width: 760px; }
+    .cw-set.page .id { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--cw-space-4); align-items: center; }
+    .cw-set.page .id h1, .cw-set.page .id p { margin: 0; }
+    .cw-set.page .id p { color: var(--cw-muted); }
+    .cw-set main section { margin-bottom: calc(var(--cw-space-5) * 1.3); }
+    .cw-set main h4 { margin: var(--cw-space-4) 0 var(--cw-space-1); font-size: 1rem; }
+    .cw-set ul { list-style: none; margin: 0; padding: 0; }
+    .cw-set .cap { border-bottom: 1px solid var(--cw-line); padding: 12px 0; }
+    .cw-set .cap > label { display: flex; align-items: center; gap: var(--cw-space-3); font-weight: 600; cursor: pointer; }
+    .cw-set .cap > label > span { flex: 1; }
+    .cw-set .cap > details { margin-top: 4px; }
+    .cw-set .cap summary { color: var(--cw-muted); font-size: var(--cw-text-sm); cursor: pointer; }
+    .cw-set .cap details > :not(summary) { padding: var(--cw-space-2) 0 var(--cw-space-2) var(--cw-space-4); }
+    .cw-set .cap summary:hover { color: var(--cw-fg); }
     @media (max-width: 640px) { .cw-set[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; } .cw-set nav { display: flex; overflow-x: auto; } .cw-set nav button { flex: none; white-space: nowrap; } }
 }`;
   document.head.append(style);
@@ -62,7 +81,7 @@ export async function start(ctx) {
   const newRoleId = () => node.newHex(6);
   const TABS = [
     ["overview", "Overview"],
-    ["members", "Members & roles"],
+    ["members", "Members"],
     ["roles", "Roles"],
     ["invites", "Invites"],
     ["log", "Moderation log"],
@@ -71,11 +90,11 @@ export async function start(ctx) {
   // belongs to each app): these tabs, as the Space app's page for the space (`#/spaces/<id>`). CAPABILITIES — what the
   // space enables (every app composes from it) and each one's rules (who may read, post, edit …) — is here too; "Space
   // rules" was the same thing a second time.
-  TABS.splice(1, 0, ["capabilities", "Capabilities"]);
+  TABS.splice(1, 0, ["capabilities", "Features"]);
   const WORDS = {
     text: "Posts and articles", video: "Videos", audio: "Music and podcasts", image: "Pictures", book: "Books and comics", caption: "Captions",
     note: "Notes", file: "Files", chat: "Chat channels", form: "Forms", wiki: "Wiki pages", vote: "Polls and proposals",
-    bundle: "Bundles (sets of any items)", comments: "Comments", reactions: "Votes and reactions", mail: "Mail to the space", contact: "Its people (Contact)",
+    bundle: "Bundles (sets of any items)", comments: "Comments", reactions: "Votes and reactions", mail: "Mail to the space", doc: "Documents", sheet: "Sheets", slides: "Slides", contact: "Its people (Contact)",
   };
 
   const render = (host, server, opts = {}) => open(server, { ...opts, host });
@@ -87,6 +106,10 @@ export async function start(ctx) {
     const close = () => (host ? null : d.close());
     const nav = el("nav", {}, el("h2", { textContent: server.name }));
     const main = el("main");
+    // (A page says whose settings these are; a dialog has its name over its tabs.)
+    const count = el("p");
+    const counted = () => (count.textContent = `${r.membersText()} · you: ${r.role(me.id) ?? "not a member"}`);
+    if (host) (counted(), d.append(el("div", { className: "id" }, theme.face(server.name, server.id, { size: 56, square: true }), el("div", {}, el("h1", { textContent: server.name }), count), el("a", { className: "cw-btn", href: `#/s/${server.id}`, textContent: "Open" }))));
     d.append(nav, main);
     (host ?? document.body).append(d);
     let current = tab === "apps" ? "capabilities" : TABS.some(([k]) => k === tab) ? tab : "overview";
@@ -95,7 +118,7 @@ export async function start(ctx) {
     // An action button. `confirm`: a lasting act asks again on the button itself ("Confirm: …") before it runs.
     const act = (label, run, cls = "", confirm = null) => {
       let armed = false;
-      const b = el("button", { type: "button", className: `act ${cls}`, textContent: label });
+      const b = el("button", { type: "button", className: `act cw-btn ${cls === "main" ? "primary" : cls}`, textContent: label });
       b.onclick = async () => {
         if (confirm && !armed) {
           armed = true;
@@ -123,7 +146,7 @@ export async function start(ctx) {
     const nameOf = did => {
       if (!names.has(did)) {
         names.set(did, directory.shown(did, null));
-        directory.name(did).then(n => (names.set(did, n), d.open && draw()));
+        directory.name(did).then(n => (names.set(did, n), (host ? d.isConnected : d.open) && ["overview", "log"].includes(current) && draw()));
       }
       return names.get(did);
     };
@@ -131,26 +154,13 @@ export async function start(ctx) {
     const pages = {
       overview() {
         main.append(
-          el("h3", { textContent: "Overview" }),
-          el(
-            "dl",
-            {},
-            el("dt", { textContent: "Space" }),
-            el("dd", { textContent: server.name }),
-            el("dt", { textContent: "Owner" }),
-            el("dd", { textContent: r.owner ? nameOf(r.owner) : "nobody provable (made before owners were proven)" }),
-            el("dt", { textContent: "Your role" }),
-            el("dd", { textContent: mine() ?? "not a member" }),
-            el("dt", { textContent: "Members" }),
-            el("dd", { textContent: r.membersText() }),
-          ),
-          el("div", { style: "display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--cw-space-1) var(--cw-space-3);margin-bottom:var(--cw-space-3)" }, ...[["Role", "Can"], ["Owner", "everything · hand on"], ["Admin", "invite · channels · remove messages, members"], ["Member", "post · invite"]].flatMap(([a, b], i) => [el(i ? "span" : "b", { textContent: a }), el(i ? "span" : "b", { textContent: b })])),
+          el("p", { className: "note" }, "Owner: ", r.owner ? directory.nameEl(r.owner) : "nobody provable (made before owners were proven)"),
         );
         // THE SPACE's OWN SETTINGS (`app-settings`: Visibility — public or private —, joining, inviting, posting, its
         // about and history): drawn here, the one place (10-16, Ivvor: not shown anywhere — no way to make a space public).
-        main.append(el("h3", { textContent: "Settings" }));
-        const own = el("div", {}, el("p", { className: "note", textContent: "Reading its settings…" }));
+        const own = el("section", {}, el("p", { className: "note", textContent: "Reading its settings…" }));
         main.append(own);
+        main.append(el("h3", { textContent: "What each role may do" }), el("section", {}, ...[["Owner", "Everything, and hands the space on"], ["Admin", "Invite, manage channels, remove messages and members"], ["Member", "Post and invite"]].map(([a, b]) => el("div", { className: "cw-setting" }, el("b", { textContent: a }), el("p", { textContent: b })))));
         ctx.require("app-settings").then(a => a.page(server)).then(
           x => own.replaceChildren(x),
           e => own.replaceChildren(el("p", { className: "said", textContent: ctx.say(e) })),
@@ -194,8 +204,7 @@ export async function start(ctx) {
       // MEMBERS & ROLES: the one list of a space's people (`members-list`), with its tools.
       members() {
         main.append(
-          el("h3", { textContent: "Members & roles" }),
-          el("p", { className: "note", textContent: "Removed: reads nothing new, cannot rejoin by code." }),
+          el("p", { className: "note", textContent: "Someone removed reads nothing new, and cannot come back with a code." }),
         );
         const slot = el("div");
         main.append(slot);
@@ -206,8 +215,7 @@ export async function start(ctx) {
       roles() {
         const mayCompose = may("roles");
         main.append(
-          el("h3", { textContent: "Roles" }),
-          el("p", { className: "note", textContent: mayCompose ? "Given on Members & roles; usable in any app's rules." : "Made by the owner and admins." }),
+          el("p", { className: "note", textContent: mayCompose ? "Give a role to people on Members, and name it in any rule about who may do what." : "Made by the owner and admins." }),
         );
         const form = (ro = null) => {
           const name = el("input", { value: ro?.name ?? "", placeholder: "Role name (e.g. Moderators)", maxLength: 40, disabled: !mayCompose });
@@ -215,7 +223,7 @@ export async function start(ctx) {
             const box = el("input", { type: "checkbox", checked: !!ro?.perms.includes(p), disabled: !mayCompose || !r.can(me.id, p) });
             return [p, box, el("label", { className: "chip" }, box, ` ${PERM_NAMES[p] ?? p}`)];
           });
-          const save = el("button", { type: "button", textContent: ro ? "Save" : "Make role", disabled: !mayCompose });
+          const save = el("button", { type: "button", className: "cw-btn primary", textContent: ro ? "Save" : "Make role", disabled: !mayCompose });
           save.onclick = async () => {
             say("");
             if (!name.value.trim()) return say("Give the role a name.");
@@ -228,7 +236,7 @@ export async function start(ctx) {
             }
           };
           const del = ro && mayCompose
-            ? el("button", { type: "button", className: "danger", textContent: "Delete", onclick: async () => {
+            ? el("button", { type: "button", className: "cw-btn danger", textContent: "Delete", onclick: async () => {
                 if (!(await theme.ask(del, { text: `Delete the role “${ro.name}”? Whoever holds it loses what it gave.`, ok: "Delete" }))) return;
                 try {
                   await r.act({ act: "role", role: ro.id, on: false });
@@ -274,8 +282,7 @@ export async function start(ctx) {
         }
       },
       invites() {
-        main.append(el("h3", { textContent: "Invites" }));
-        if (!may("invite")) return main.append(el("p", { className: "note", textContent: "You cannot invite to this server." }));
+        if (!may("invite")) return main.append(el("p", { className: "note", textContent: "You cannot invite to this space." }));
         main.append(
           el("p", {
             className: "note",
@@ -301,9 +308,9 @@ export async function start(ctx) {
           },
           e => asking.replaceChildren(el("p", { className: "note", textContent: `Could not read who asked: ${ctx.say(e)}` })),
         );
-        const who = el("input", { placeholder: "name#abc123 or did:craftec:…", style: "min-width: 18em" });
+        const who = el("input", { placeholder: "name#abc123 or their id", style: "flex:1;min-width:0" });
         main.append(
-          el("div", { className: "row" }, who, act("Invite this person", async () => {
+          el("div", { className: "row", style: "margin-top:var(--cw-space-3)" }, who, act("Invite this person", async () => {
             const did = await conversation.person.strict(who.value);
             await conversation.invite(server, did);
             who.value = "";
@@ -361,16 +368,16 @@ export async function start(ctx) {
         const can = may("apps");
         const on = new Set(r.enabled());
         const base = new Set(r.base?.() ?? []);
-        main.append(el("h3", { textContent: "Capabilities" }), el("p", { className: "note", textContent: can ? "What this space enables: an app shows the space when what it needs is on. Each one's rules — who may read, post, edit — beside it." : "What this space enables (its owner and admins keep this list)." }));
+        main.append(el("p", { className: "note", textContent: can ? "What this space uses. An app shows the space when what it needs is on." : "What this space uses (its owner and admins choose)." }));
         for (const cap of r.capabilities()) {
-          const box = el("input", { type: "checkbox", checked: on.has(cap), disabled: !can || base.has(cap), title: base.has(cap) ? "Always on in a space" : "" });
+          const box = el("input", { type: "checkbox", className: "cw-switch", checked: on.has(cap), disabled: !can || base.has(cap), title: base.has(cap) ? "Always on in a space" : "" });
           box.onchange = () => r.enable(cap, box.checked).then(() => r.refresh().then(draw), e => ((box.checked = !box.checked), say(ctx.say(e))));
-          const row = el("label", { className: "cap" }, box, el("span", { textContent: `${WORDS[cap] ?? cap}${base.has(cap) ? " — always on" : ""}` }));
+          const row = el("label", {}, el("span", { textContent: `${WORDS[cap] ?? cap}${base.has(cap) ? " (always on)" : ""}` }), box);
           if (!can || !on.has(cap) || !(r.domains?.() ?? []).includes(cap)) {
-            main.append(row);
+            main.append(el("div", { className: "cap" }, row));
             continue;
           }
-          const rules = el("details", { open: focus === cap }, el("summary", { textContent: "Who may…" }));
+          const rules = el("details", { open: focus === cap }, el("summary", { textContent: "Who may read, post and edit" }));
           let drawn = false;
           const fill = async () => {
             if (!rules.open || drawn) return;
@@ -384,11 +391,11 @@ export async function start(ctx) {
           };
           rules.ontoggle = fill;
           fill();
-          main.append(el("div", {}, row, rules));
+          main.append(el("div", { className: "cap" }, row, rules));
         }
       },
       log() {
-        main.append(el("h3", { textContent: "Moderation log" }), el("p", { className: "note", textContent: "Counted acts, newest first." }));
+        main.append(el("p", { className: "note", textContent: "What its owner, admins and moderators did, newest first." }));
         const say = a => {
           const who = nameOf(a.by);
           const whom = a.did ? nameOf(a.did) : "";
@@ -411,6 +418,22 @@ export async function start(ctx) {
               return `${who} revoked invite ${a.code}`;
             case "admitted":
               return `${who} let ${whom} in by invite ${a.code}`;
+            case "app":
+              return `${who} turned ${WORDS[a.app] ?? a.app} ${a.on === false ? "off" : "on"}`;
+            case "policy":
+              return `${who} set who may ${a.action} in ${a.path ? (WORDS[a.path] ?? a.path) : "the space"}: ${a.who}`;
+            case "config":
+              return `${who} changed the setting “${a.key}”`;
+            case "added":
+              return `${who} added ${whom}`;
+            case "join":
+              return `${who} joined`;
+            case "leave":
+              return `${who} left`;
+            case "reject":
+              return `${who} said no to ${whom}`;
+            case "unban":
+              return `${who} let ${whom} join again`;
             default:
               return `${who}: ${a.act}`;
           }
@@ -437,10 +460,11 @@ export async function start(ctx) {
           host ? null : el("button", { type: "button", className: "close", textContent: "Close", onclick: () => d.close() }),
         ].filter(Boolean),
       );
+      if (host) nav.querySelector('[aria-current="true"]')?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
       main.replaceChildren(said);
       pages[current]();
     }
-    r.onChange(() => (host ? d.isConnected : d.open) && draw());
+    r.onChange(() => (host ? d.isConnected : d.open) && (counted(), draw()));
     draw();
     if (host) return { close };
     d.onclose = () => d.remove();

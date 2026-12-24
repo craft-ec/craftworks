@@ -62,7 +62,7 @@ export async function mount(ctx, el) {
       .bd > .side { overflow-y: auto; min-height: 0; padding: var(--cw-space-4) var(--cw-gutter); align-content: start; }
       @media (max-width: 900px) { .bd { display: block; overflow-y: auto; } .bd > .side { border-top: 1px solid var(--cw-line); } .bd > .main, .bd > .side { overflow: visible; } }
       .bd button { font: inherit; cursor: pointer; }
-      .bd a:not(.cw-btn, .go) { color: inherit; }
+      .bd a:not([class]) { color: inherit; }
       .bd a { text-decoration: none; }
       .bd .main { display: grid; gap: var(--cw-space-2); min-width: 0; }
       .bd .panel { background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-4); display: grid; gap: var(--cw-space-2); }
