@@ -637,6 +637,7 @@ export async function start(ctx) {
   // later, a departed writer's record arriving after its acts, counts as it comes) and any counted. Asked each time,
   // never kept: a "no" decided before its departed record arrived stayed "no" for the page (fx 10-16, a space whose
   // rules a dropped device wrote).
+  const keyOps = new Map(); // a space's id → its public key operations, read from outside
   const opens = async d => {
     const pr = await (await ctx.require("roles")).ofPublic(d);
     const st = (await pr.decided?.()) ?? pr.state;
@@ -652,8 +653,10 @@ export async function start(ctx) {
     const listed = await index.pointers(`acts ${d.id}`);
     // (A bag NOT READ is not EMPTY — R2: no writers read is "not migrated", 11-01 audit; not decided: undecided.)
     if (listed.state && listed.state.s !== "present" && listed.state.s !== "absent") throw new Error(`${d.id.slice(0, 8)}: its acts bag not read yet`);
-    const ko = (await ctx.require("storage")).readOnly(space.tableOf(d, "pub-keyops"), [...new Set(listed.map(p => p?.w).filter(w => typeof w === "string"))]);
-    await ko.settled;
+    // (ONE VIEW a space, kept: a new one says DATA CHANGED as it takes its feeds in, and this list is made again on that
+    // — made anew each time, it re-read itself about 6 times a second on every visitor's Discover, 12-24.)
+    const ko = await ctx.cache(keyOps, d.id, async () => (await ctx.require("storage")).readOnly(space.tableOf(d, "pub-keyops")));
+    await ko.add([...new Set(listed.map(p => p?.w).filter(w => typeof w === "string"))]);
     if (ko.state?.s === "unknown") throw new Error(`${d.id.slice(0, 8)}: its key operations not read yet`);
     return ko.rows().some(r => r.value) || `no tree: its key operations hold none (${ko.state?.s ?? "?"}, ${listed.length} writer(s) listed)`;
   };

@@ -135,5 +135,13 @@ export const SOURCE = `
       await require("theme");
       const m = await importB64(boot.app);
       await m.mount(ctx, appEl);
-    })().catch(e => call("say", String(e && e.message ? e.message : e), e && e.kind).then(t => (appEl.textContent = "This app did not start: " + t)));
+    })().catch(e => call("say", String(e && e.message ? e.message : e), e && e.kind).then(t => {
+      // (A refusal is an ANSWER, "for its members": said as it is. Only a failure is the app not starting.)
+      const no = ["refused-expected", "login-needed"].includes(e && e.kind);
+      const p = Object.assign(document.createElement("p"), { textContent: no ? t : "This app did not start: " + t });
+      const box = Object.assign(document.createElement("div"), { className: "cw-state" + (no ? "" : " failed") });
+      box.setAttribute("role", no ? "status" : "alert");
+      box.append(p);
+      appEl.replaceChildren(box);
+    }));
   `;

@@ -3,8 +3,8 @@
 // posts and both members — and nothing the visitor can read holds the code. FORGED: B writes a vouch and a join for Z
 // (fz, never let in), and Z a join of its own: Z is no member to anyone. PRIVATE: a second space of A's, B in by a code:
 // no vouch is ever written there, and a visitor sees its owner alone.
-//   node k98-public-joiner.mjs <fresh>
-//   OLD=<built tree before> NEW=<built tree under test> node k98-public-joiner.mjs <fresh>
+//   node k100-public-joiner.mjs <fresh>
+//   OLD=<built tree before> NEW=<built tree under test> node k100-public-joiner.mjs <fresh>
 // With OLD and NEW: everything up to the visitor is made on OLD (the control: the visitor sees A alone), then NEW is
 // published and A logs in again; B's page is never opened again, and nobody joins again.
 import { execSync } from "node:child_process";
@@ -56,6 +56,7 @@ const make = (u, name, pub) => until(`${name} made`, () => u.ev(async ([name, pu
   const r = await (await app.require("roles")).of(sp);
   await r.settled;
   if (pub) await r.act({ act: "policy", path: "", action: "read", who: "anyone" });
+  if (pub) await r.enable("text", true); // (Blog and Board on)
   const { id, kind, governance } = sp;
   return { id, name, kind, governance };
 }, [name, pub]).catch(e => (say(" ", e.message.slice(0, 160)), null)), 180000, { every: 10000 });
