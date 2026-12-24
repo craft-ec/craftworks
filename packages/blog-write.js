@@ -129,6 +129,8 @@ export async function start(ctx) {
         try {
           if (sending()) throw new Error("Still sending the files: a moment…");
           if (!title()) throw new Error("An article needs a title: write it at the top.");
+          // (An article is one row, at most 64 KiB sealed: said before it is refused.)
+          if (new Blob([JSON.stringify(fields())]).size > 60 * 1024) throw new Error("This article is too long to keep in one piece: split it into two.");
           await fn();
         } catch (e) {
           said.textContent = (await ctx.say(e)) ?? "";

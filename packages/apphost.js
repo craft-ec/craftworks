@@ -514,6 +514,14 @@ export async function start(ctx) {
       },
       // ITS NAVIGATION: a place in this site (#/…), routed by the page.
       go: async href => (/^#\/[^\s]*$/.test(href) && (location.hash = href), true),
+      // THE ADDRESS follows what the app has open (as Chat's its channel): this app's own only, nothing mounted again.
+      stay: async href => {
+        const app = x => /^#(?:\/s\/[^/\s]+)?(\/[^/\s]+)(?:\/\S*)?$/.exec(x)?.[1];
+        if (!app(href) || app(href) !== app(location.hash)) return false;
+        history.replaceState(history.state, "", href);
+        dispatchEvent(new CustomEvent("craftworks:address"));
+        return true;
+      },
       // ITS MENU (the frame's `where`): its entries, to the side panel through the one door (`where.menu`); an entry
       // that runs something is run in the frame (`run`: its number) when chosen here.
       actions: async entries => {

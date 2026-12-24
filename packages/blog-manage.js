@@ -29,7 +29,7 @@ export async function start(ctx) {
       .blm .lines .t:hover { text-decoration: underline; }
       .blm .lines .s { grid-column: 1; }
       .blm .lines .tools { grid-column: 2; grid-row: 1 / span 2; }
-      .blm .lines .wide { grid-column: 1 / -1; }
+      .blm .lines .wide { grid-column: 1 / -1; grid-row: auto; }
       .blm .tools { display: flex; gap: var(--cw-space-2); flex-wrap: wrap; align-items: center; }
       .blm .s { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
       .blm .said { color: var(--cw-danger); margin: 0; } .blm .said:empty { display: none; }

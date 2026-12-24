@@ -50,7 +50,7 @@ export async function mount(ctx, el) {
       .bl .mast h1 { margin: 0; font-family: var(--cw-font-read); font-size: clamp(1.75rem, 5vw, 2.75rem); line-height: 1.1; overflow-wrap: anywhere; }
       .bl .mast h1 a { text-decoration: none; }
       .bl .mast .tagline { margin: var(--cw-space-1) 0 0; color: var(--cw-muted); }
-      .bl .mast.slim h1 { font-size: 1.15rem; }
+      .bl .mast.slim .name a { font-family: var(--cw-font-read); font-size: 1.15rem; font-weight: 700; color: var(--cw-fg); text-decoration: none; }
       .bl .menu { display: flex; gap: var(--cw-space-2) var(--cw-space-4); align-items: center; flex-wrap: wrap; border-block: 1px solid var(--cw-line); padding: var(--cw-space-2) 0; }
       .bl .menu nav { flex: 1; display: flex; gap: var(--cw-space-4); overflow-x: auto; min-width: 0; }
       .bl .menu nav a { text-decoration: none; white-space: nowrap; color: var(--cw-muted); padding: var(--cw-space-1) 0; }
@@ -121,11 +121,14 @@ export async function mount(ctx, el) {
       .bl .art .thread { border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-3); }
       .bl .art .thread h3 { margin: 0 0 var(--cw-space-2); }
       .bl .toc { position: sticky; top: var(--cw-space-4); align-self: start; font-size: var(--cw-text-sm); }
+      .bl .toc.in-text { display: none; position: static; border-block: 1px solid var(--cw-line); padding: var(--cw-space-2) 0; }
+      .bl .toc summary { cursor: pointer; font-weight: 600; }
+      .bl .toc summary + ol { margin-top: var(--cw-space-2); }
       .bl .toc h4 { margin: 0 0 var(--cw-space-2); font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .bl .toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
       .bl .toc button { font: inherit; text-align: left; background: none; border: 0; padding: 2px 0; color: var(--cw-fg); cursor: pointer; }
       .bl .toc button:hover { color: var(--cw-accent); }
-      @media (max-width: 1000px) { .bl .art, .bl .art:has(.toc) { grid-template-columns: minmax(0, 42rem); } .bl .toc { position: static; order: -1; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); } }
+      @media (max-width: 1000px) { .bl .art, .bl .art:has(.toc) { grid-template-columns: minmax(0, 42rem); } .bl nav.toc { display: none; } .bl .toc.in-text { display: block; } }
     }</style>
     <div class="bl"></div>`;
   const outer = el.querySelector(".bl");
@@ -133,8 +136,9 @@ export async function mount(ctx, el) {
   const day = at => new Date(at).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
   const blogOf = it => (it?.meta?.blog && typeof it.meta.blog === "object" ? it.meta.blog : {});
   const minutes = it => press.readingTime(it.body).minutes || 1;
+  const coverIn = it => press.coverOf(it, { kindOf: markdown.kindOf, keyOf: markdown.keyOf, inlined: markdown.inlined(it.body) }) ?? it.files?.find(x => markdown.kindOf(x) === "image");
   const picOf = it => {
-    const f = press.coverOf(it, { kindOf: markdown.kindOf, keyOf: markdown.keyOf, inlined: markdown.inlined(it.body) }) ?? it.files?.find(x => markdown.kindOf(x) === "image");
+    const f = coverIn(it);
     return f?.preview ?? (f?.inline ? `data:${f.type};base64,${f.inline}` : null);
   };
   const none = text => theme.state(text);
@@ -185,7 +189,13 @@ export async function mount(ctx, el) {
   }
 
   // AN ARTICLE in a list: its parts, laid out by the list it is in.
-  const picture = (it, href) => {
+  // (`large`: shown wide, so read whole, its preview until then.)
+  const picture = (it, href, large = false) => {
+    if (large && coverIn(it)) {
+      const img = markdown.fileView(coverIn(it), { alt: "" });
+      img.onclick = null;
+      return h("a", { className: "pic", href, tabIndex: -1, ariaHidden: "true" }, img);
+    }
     const src = picOf(it);
     return src ? h("a", { className: "pic", href, tabIndex: -1, ariaHidden: "true" }, h("img", { src, alt: "", loading: "lazy" })) : null;
   };
@@ -225,7 +235,7 @@ export async function mount(ctx, el) {
       // (The first one large on the front page only: a category or a search is a plain grid.)
       const [lead, ...others] = home ? some : [null, ...some];
       const text = it => h("div", { className: "txt" }, inCat(it, front), heading(it, pageOf(it)), excerpt(it), line(it, { by }));
-      const large = lead ? post(lead, picture(lead, pageOf(lead)), text(lead)) : null;
+      const large = lead ? post(lead, picture(lead, pageOf(lead), true), text(lead)) : null;
       large?.classList.add("lead");
       return [h("div", { className: "mag" }, large, others.length ? h("div", { className: "grid" }, ...others.map(it => post(it, picture(it, pageOf(it)), text(it)))) : null, more)];
     }
@@ -237,7 +247,7 @@ export async function mount(ctx, el) {
       front.categories.length ? h("section", {}, h("h4", { textContent: "Categories" }), h("ul", {}, ...front.categories.map(c => h("li", {}, h("a", { href: at.href(`cat/${encodeURIComponent(c.tag)}`), textContent: c.name }), h("span", { className: "s", textContent: String(counts(c.tag)) }))))) : null,
       read.length >= 3 ? h("section", {}, h("h4", { textContent: "Most read" }), h("ul", {}, ...read.map(it => h("li", {}, h("a", { href: pageOf(it), textContent: it.title || "Untitled" }))))) : null,
     ].filter(Boolean);
-    const box = h("div", { className: "classic" }, h("div", { className: "posts" }, ...some.map(it => post(it, picture(it, pageOf(it)), inCat(it, front), heading(it, pageOf(it)), line(it, { by }), excerpt(it))), more), aside.length ? h("aside", {}, ...aside) : null);
+    const box = h("div", { className: "classic" }, h("div", { className: "posts" }, ...some.map(it => post(it, picture(it, pageOf(it), true), inCat(it, front), heading(it, pageOf(it)), line(it, { by }), excerpt(it))), more), aside.length ? h("aside", {}, ...aside) : null);
     if (!aside.length) box.style.gridTemplateColumns = "minmax(0, 46rem)", (box.style.justifyContent = "center");
     return [box];
   }
@@ -329,15 +339,10 @@ export async function mount(ctx, el) {
       const hd = drawnHeads[i]?.textContent.trim() === x.text ? drawnHeads[i] : drawnHeads.find(d => d.textContent.trim() === x.text && !d.id);
       if (hd) hd.id = `h-${x.slug}`;
     });
-    const nav =
-      toc.length >= 3
-        ? h(
-            "nav",
-            { className: "toc", ariaLabel: "Contents" },
-            h("h4", { textContent: "Contents" }),
-            h("ol", {}, ...toc.map(x => h("li", { style: `padding-left:${(x.level - Math.min(...toc.map(y => y.level))) * 12}px` }, h("button", { type: "button", textContent: x.text, onclick: () => md.querySelector(`#h-${CSS.escape(x.slug)}`)?.scrollIntoView({ behavior: "smooth", block: "start" }) })))),
-          )
-        : null;
+    // (Beside the text where there is room; on a narrow screen folded, under its title.)
+    const contents = () => h("ol", {}, ...toc.map(x => h("li", { style: `padding-left:${(x.level - Math.min(...toc.map(y => y.level))) * 12}px` }, h("button", { type: "button", textContent: x.text, onclick: () => md.querySelector(`#h-${CSS.escape(x.slug)}`)?.scrollIntoView({ behavior: "smooth", block: "start" }) }))));
+    const nav = toc.length >= 3 ? h("nav", { className: "toc", ariaLabel: "Contents" }, h("h4", { textContent: "Contents" }), contents()) : null;
+    if (nav) col.querySelector(".by").after(h("details", { className: "toc in-text" }, h("summary", { textContent: "Contents" }), contents()));
     const tags = items.tagsOf(it).filter(t => t !== "nsfw" && !front.categories.some(c => c.tag === t));
     if (tags.length) col.append(h("div", { className: "chips" }, ...tags.map(t => h("a", { href: `${home}/t/${encodeURIComponent(t)}`, textContent: `#${t}` }))));
     // ITS ACTIONS (`actions`: votes, share, save … edit, delete) and ITS COMMENTS (`comments`: the one thread).
@@ -386,11 +391,10 @@ export async function mount(ctx, el) {
     if (placeId && !sp) return outer.replaceChildren(none("You are not in the space this is for."));
     const front = await press.front(sp ? { space: sp } : { person: me });
     outer.classList.add("writing");
-    await (await ctx.require("blog-write")).open({ root: outer, sp, it, draftRef, editRef, front, home: sp ? `#/s/${sp.id}/blog` : "#/blog", pageOf, go: hash => (location.hash = hash), stay: hash => ((staying = hash), (location.hash = hash)) });
+    await (await ctx.require("blog-write")).open({ root: outer, sp, it, draftRef, editRef, front, home: sp ? `#/s/${sp.id}/blog` : "#/blog", pageOf, go: hash => (location.hash = hash), stay: hash => ctx.background("blog: address", ctx.stay(hash)) });
   }
 
   let drawn = null;
-  let staying = null; // an address this page moves to without being drawn again (a draft saved: its own)
   let holding = false; // something typed in Manage, not saved yet
   async function draw() {
     at = await whereCap.of({ kind: "post", app: "blog" });
@@ -437,7 +441,6 @@ export async function mount(ctx, el) {
   await draw();
   whereCap.onMove(el, () => {
     if (whereCap.key() === drawn) return;
-    if (staying && staying.endsWith(`/${ctx.sub}`)) return void ((drawn = whereCap.key()), (staying = null));
     draw();
   });
 }
