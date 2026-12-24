@@ -180,16 +180,16 @@ export function mount(ctx, el) {
       const ref = items.refOf(q);
       if (ref) {
         const page = /#\/\S*\/p\//.test(q) ? q.slice(q.indexOf("#")) : null;
-        groups.push(["Open", [h("button", { type: "button", textContent: "🔗 Open this item", onclick: async () => go(page ?? items.pageOf(ref, (await items.get(ref))?.kind ?? "post")) })]]);
+        groups.push(["Open", [h("button", { type: "button", textContent: "Open this item", onclick: async () => go(page ?? items.pageOf(ref, (await items.get(ref))?.kind ?? "post")) })]]);
       } else if (/^did:craftec:[1-9A-HJ-NP-Za-km-z]{20,64}$/.test(q)) {
         // A PERSON's id: their card, and their space.
         const shownAs = (await ctx.require("directory")).nameEl(q);
-        groups.push(["Person", [h("button", { type: "button", onclick: e => person.open(e.currentTarget, q) }, "👤 ", shownAs, " — their card"), h("a", { href: `#/u/${q}`, textContent: "🏠 Their space", onclick: e => (e.preventDefault(), go(`#/u/${q}`)) })]]);
+        groups.push(["Person", [h("button", { type: "button", onclick: e => person.open(e.currentTarget, q) }, "", shownAs, " — their card"), h("a", { href: `#/u/${q}`, textContent: "Their space", onclick: e => (e.preventDefault(), go(`#/u/${q}`)) })]]);
       } else if (/^(space:)?[0-9a-f]{64}$/.test(q)) {
         // A SPACE's id: opened (yours, or a public one).
         const id = q.replace(/^space:/, "");
         const known = [...(await space.mine()), ...(await items.publicSpaces())].find(s => s.id === id);
-        groups.push(["Space", [h("a", { href: `#/s/${id}`, textContent: `🏠 ${known?.name ?? "This space"}`, onclick: e => (e.preventDefault(), go(`#/s/${id}`)) })]]);
+        groups.push(["Space", [h("a", { href: `#/s/${id}`, textContent: `${known?.name ?? "This space"}`, onclick: e => (e.preventDefault(), go(`#/s/${id}`)) })]]);
       } else if (/^#[^\s#]+$/.test(q)) {
         groups.push(["Tag", [h("a", { href: `#/tag/${encodeURIComponent(q.slice(1).toLowerCase())}`, textContent: `# ${q.slice(1).toLowerCase()}`, onclick: e => (e.preventDefault(), go(`#/tag/${encodeURIComponent(q.slice(1).toLowerCase())}`)) })]]);
       } else {
@@ -200,10 +200,10 @@ export function mount(ctx, el) {
         const pub = await items.publicSpaces();
         const seen = new Set();
         const sps = [...mine, ...pub].filter(s => s?.name && s.name.toLowerCase().includes(t) && !seen.has(s.id) && seen.add(s.id)).slice(0, 5);
-        if (sps.length) groups.push(["Spaces", sps.map(s => h("a", { href: `#/s/${s.id}`, textContent: `🏠 ${s.name}`, onclick: e => (e.preventDefault(), go(`#/s/${s.id}`)) }))]);
+        if (sps.length) groups.push(["Spaces", sps.map(s => h("a", { href: `#/s/${s.id}`, textContent: `${s.name}`, onclick: e => (e.preventDefault(), go(`#/s/${s.id}`)) }))]);
         if (n !== asked) return;
         const people = (await person.mentionable(t)).slice(0, 5);
-        if (people.length) groups.push(["People", people.map(p => h("button", { type: "button", textContent: `👤 ${p.shown}`, onclick: e => person.open(e.currentTarget, p.did) }))]);
+        if (people.length) groups.push(["People", people.map(p => h("button", { type: "button", textContent: `${p.shown}`, onclick: e => person.open(e.currentTarget, p.did) }))]);
         out.replaceChildren(...groups.flatMap(([head, rows]) => [h("div", { className: "head", textContent: head }), ...rows]), h("p", { className: "none", textContent: "Looking in items…" }));
         out.hidden = false;
         const shown = kinds.all().filter(k => !["channel", "folder", "delegation"].includes(k));

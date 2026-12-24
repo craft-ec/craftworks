@@ -19,16 +19,24 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-mde { display: grid; gap: 4px; position: relative; }
-    .cw-mde .bar { display: flex; flex-wrap: wrap; height: auto; background: none; gap: 3px; align-items: center; }
+    .cw-mde:not(.compact) { gap: 0; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
+    /* BARE: in a box of its host's own (a note, a page being written): no box, no least height. */
+    div.cw-mde.bare, div.cw-mde.bare:focus-within { border-color: transparent; background: none; }
+    div.cw-mde.bare textarea, div.cw-mde.bare div.rich { min-height: 1.5em; padding: 6px 2px; }
+    .cw-mde.bare .bar { padding: 2px 0; }
+    .cw-mde:not(.compact, .bare):focus-within { border-color: var(--cw-accent); }
+    .cw-mde .bar { display: flex; flex-wrap: wrap; height: auto; background: none; gap: 1px; align-items: center; }
+    .cw-mde:not(.compact) .bar { padding: 4px 6px; border-bottom: 1px solid var(--cw-line); }
     .cw-mde .bar[hidden] { display: none; }
-    .cw-mde .bar button:not(.cw-att-menu *), .cw-mde .aa { font: inherit; font-size: 13px; font-weight: 700; min-width: 28px; line-height: 1.4; padding: 2px 7px; cursor: pointer;
-      border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); }
-    .cw-mde .bar button:not(.cw-att-menu *):hover, .cw-mde .bar button.on:not(.cw-att-menu *), .cw-mde .aa.on { border-color: var(--cw-accent); color: var(--cw-accent); }
+    .cw-mde .bar button:not(.cw-att-menu *), .cw-mde .aa { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: 14px; font-weight: 700; min-width: 32px; height: 32px; line-height: 1; padding: 0 7px; cursor: pointer;
+      border: 0; border-radius: var(--cw-radius-sm); background: none; color: var(--cw-muted); }
+    .cw-mde .bar button:not(.cw-att-menu *):hover, .cw-mde .bar button.on:not(.cw-att-menu *), .cw-mde .aa.on { background: var(--cw-hover); color: var(--cw-fg); }
+    .cw-mde .bar button .cw-i { width: 18px; height: 18px; }
+    .cw-mde .bar .insert { gap: 4px; }
     .cw-mde .bar .sp { flex: 1; }
-    .cw-mde .bar .mode { font-weight: 400; }
-    div.cw-mde textarea, div.cw-mde div.rich { font: inherit; width: 100%; box-sizing: border-box; min-height: 110px; resize: none; overflow-y: hidden; padding: var(--cw-space-2);
-      border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); outline: none; }
-    div.cw-mde div.rich:focus, div.cw-mde textarea:focus { border-color: var(--cw-accent); }
+    .cw-mde .bar button.mode:not(.cw-att-menu *) { font-weight: 500; font-size: var(--cw-text-xs); }
+    div.cw-mde textarea, div.cw-mde div.rich { font: inherit; width: 100%; box-sizing: border-box; min-height: 110px; resize: none; overflow-y: hidden; padding: 10px 12px;
+      border: 0; border-radius: var(--cw-radius); background: none; color: var(--cw-fg); outline: none; }
     div.cw-mde div.rich:empty::before { content: attr(data-placeholder); color: var(--cw-muted); }
     div.cw-mde.compact textarea, div.cw-mde.compact div.rich { min-height: 40px; padding: 9px var(--cw-space-2); border: 0; background: none; }
     /* COMPACT (a chat line, a comment): one box — its tools and its text in it. */
@@ -186,7 +194,7 @@ export async function start(ctx) {
       ? [
           h("div", { className: "s", style: "margin:4px 8px 0", textContent: "Upload — placed here" }),
           ...kinds.media().map(m => attachments.fileButton(`${m.icon} ${m.label}`, { accept: m.accept, onFiles: pickedInline, after: () => (insertMenu.hidden = true) })),
-          h("button", { type: "button", textContent: "🗂️ From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
+          h("button", { type: "button", textContent: "From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
         ]
       : [];
     pick?.onReady?.((ref, file) => {
@@ -236,12 +244,12 @@ export async function start(ctx) {
       if (named) {
         const it = await items.get(named);
         if (n !== asked) return;
-        return found.replaceChildren(it ? btn(`🔗 ${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
+        return found.replaceChildren(it ? btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
       }
       // In an APP's FRAME: yours are found in the HOST's picker — the app gets the one chosen, never the list.
       if (ctx.system) {
         if (n !== asked) return;
-        return found.replaceChildren(btn("🔎 Find among yours…", "Pick one of your items or what you saved", async () => {
+        return found.replaceChildren(btn("Find among yours…", "Pick one of your items or what you saved", async () => {
           const picked = await ctx.system("pick-item", { q }).catch(e => (found.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) })), null));
           if (picked?.ref) putItem(picked.ref, picked.title);
         }));
@@ -257,7 +265,7 @@ export async function start(ctx) {
     document.addEventListener("pointerdown", e => insertGroup.isConnected && !insertMenu.hidden && !insertGroup.contains(e.target) && (insertMenu.hidden = true));
     return insertGroup;
   }
-  function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null } = {}) {
+  function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null, bare = false } = {}) {
     let mode = savedMode();
     const ta = h("textarea", { name, value, placeholder, ariaLabel: label || placeholder || "Text", hidden: true });
     const rich = h("div", { className: "rich cw-md", contentEditable: "true", role: "textbox", ariaMultiLine: "true", ariaLabel: label || placeholder || "Text", hidden: true });
@@ -277,12 +285,12 @@ export async function start(ctx) {
       chip.dataset.md = md;
       const small = ref?.preview ?? (ref?.inline && /^image\//.test(ref.type) ? `data:${ref.type};base64,${ref.inline}` : null);
       if (small) chip.append(h("img", { src: small, alt: alt || ref?.name || "" }));
-      else chip.append(h("span", { className: "tag", textContent: `${ref ? (kinds.mediaOf(ref)?.icon ?? "📄") : "📄"} ${alt || ref?.name || key}` }));
+      else chip.append(h("span", { className: "tag", textContent: alt || ref?.name || key }));
       return chip;
     }
     // AN ITEM embedded (`![title](item:REF)`: any kind): a chip naming it, kept as its Markdown.
     function itemChip(ref, title) {
-      const chip = h("span", { className: "media", contentEditable: "false" }, h("span", { className: "tag", textContent: `🔗 ${title || "an item"}` }));
+      const chip = h("span", { className: "media", contentEditable: "false" }, h("span", { className: "tag", textContent: `${title || "an item"}` }));
       chip.dataset.md = `![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`;
       return chip;
     }
@@ -291,7 +299,7 @@ export async function start(ctx) {
       for (const s of rich.querySelectorAll("[data-item]")) s.replaceWith(itemChip(s.dataset.item, s.dataset.alt));
       for (const s of rich.querySelectorAll("[data-file]")) s.replaceWith(mediaChip(`![${s.dataset.alt ?? ""}](file:${s.dataset.file})`, s.dataset.file, s.dataset.alt));
       for (const a of rich.querySelectorAll("[data-file-link]")) {
-        const c = h("span", { className: "media", contentEditable: "false", textContent: `📄 ${a.textContent}` });
+        const c = h("span", { className: "media", contentEditable: "false", textContent: a.textContent });
         c.dataset.md = `[${a.textContent}](file:${a.dataset.fileLink})`;
         a.replaceWith(c);
       }
@@ -400,11 +408,11 @@ export async function start(ctx) {
       ["i", "Italic", both(() => exec("italic"), () => surround("*"))],
       ["S", "Strikethrough", both(() => exec("strikeThrough"), () => surround("~~"))],
       ["x²", "Superscript", both(() => exec("superscript"), () => surround("^(", ")"))],
-      ["🙈", "Hidden (a spoiler: shown on a click)", both(() => wrapIn("span", "spoiler", "hidden"), () => surround(">!", "!<", "hidden"))],
-      ["`", "Inline code", both(() => wrapIn("code", "", "code"), () => surround("`", "`", "code"))],
-      ["```", "Code block", both(() => exec("formatBlock", blockIs("pre") ? "P" : "PRE"), () => surround("```\n", "\n```\n", "code"))],
+      ["hide", "Hidden (a spoiler: shown on a click)", both(() => wrapIn("span", "spoiler", "hidden"), () => surround(">!", "!<", "hidden"))],
+      ["code", "Inline code", both(() => wrapIn("code", "", "code"), () => surround("`", "`", "code"))],
+      ["codeblock", "Code block", both(() => exec("formatBlock", blockIs("pre") ? "P" : "PRE"), () => surround("```\n", "\n```\n", "code"))],
       [
-        "🔗",
+        "link",
         "Link",
         both(
           async () => {
@@ -418,11 +426,11 @@ export async function start(ctx) {
           () => surround("[", "](https://)", "text"),
         ),
       ],
-      ["❝", "Quote", both(() => exec("formatBlock", blockIs("blockquote") ? "P" : "BLOCKQUOTE"), () => linePrefix("> "))],
-      ["•", "List", both(() => exec("insertUnorderedList"), () => linePrefix("- "))],
-      ["1.", "Numbered list", both(() => exec("insertOrderedList"), () => linePrefix(i => `${i + 1}. `))],
+      ["quote", "Quote", both(() => exec("formatBlock", blockIs("blockquote") ? "P" : "BLOCKQUOTE"), () => linePrefix("> "))],
+      ["list", "List", both(() => exec("insertUnorderedList"), () => linePrefix("- "))],
+      ["numbers", "Numbered list", both(() => exec("insertOrderedList"), () => linePrefix(i => `${i + 1}. `))],
       [
-        "☑",
+        "tasks",
         "Task list",
         both(
           () => {
@@ -433,8 +441,8 @@ export async function start(ctx) {
           () => linePrefix("- [ ] "),
         ),
       ],
-      ["▦", "Table", both(() => exec("insertHTML", "<table><tr><th>Column</th><th>Column</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr></table><p><br></p>"), () => insertText("| Column | Column |\n| --- | --- |\n| | |"))],
-      ["—", "Divider", both(() => exec("insertHorizontalRule"), () => insertText("\n---\n"))],
+      ["table", "Table", both(() => exec("insertHTML", "<table><tr><th>Column</th><th>Column</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr></table><p><br></p>"), () => insertText("| Column | Column |\n| --- | --- |\n| | |"))],
+      ["rule", "Divider", both(() => exec("insertHorizontalRule"), () => insertText("\n---\n"))],
     ];
 
     // ＋ INSERT: the one menu (`inserter`, below), its choice put where the cursor was.
@@ -445,7 +453,14 @@ export async function start(ctx) {
     const bar = h(
       "div",
       { className: "bar", hidden: compact },
-      ...tools.map(([l, t, f]) => btn(l, t, f)),
+      ...tools.map(([l, t, f]) => {
+        const b = btn(l, t, f);
+        b.ariaLabel = t;
+        if (l.length > 2) b.replaceChildren(icon(l));
+        else if (l === "i") b.style.fontStyle = "italic";
+        else if (l === "S") b.style.textDecoration = "line-through";
+        return b;
+      }),
       ...(compact ? [] : mediaGroup),
       ...(compact ? [] : [insertGroup]),
       h("span", { className: "sp" }),
@@ -524,10 +539,11 @@ export async function start(ctx) {
 
     // The compact line (a chat line): Aa, 🖼, 📎 and ＋ (Insert: any item — a note, a post, a file, a video… — or a new
     // one) beside the text: the same tools as every editor.
-    if (compact) insertGroup.firstChild.replaceChildren(icon("plus"));
+    insertGroup.firstChild.className = "insert";
+    insertGroup.firstChild.replaceChildren(icon("plus"), ...(compact ? [] : ["Insert"]));
     const el = compact
       ? h("div", { className: "cw-mde compact" }, list, bar, h("div", { className: "line-in" }, h("span", { className: "tools-in" }, aa, ...mediaGroup, insertGroup), ta, rich))
-      : h("div", { className: "cw-mde" }, list, bar, ta, rich);
+      : h("div", { className: `cw-mde${bare ? " bare" : ""}` }, list, bar, ta, rich);
     setMode(mode);
     if (mode === "rich") toRich(value);
     else ((ta.value = value), requestAnimationFrame(grow));

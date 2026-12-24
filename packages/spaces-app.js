@@ -5,14 +5,20 @@
 // is not in, what joining needs. UI only: spaces are `space`'s, joining `conversation`'s, the rules `roles`'.
 export async function mount(ctx, el) {
   const [space, roles, conversation, theme] = await Promise.all(["space", "roles", "conversation", "theme"].map(n => ctx.require(n)));
-  const h = (await ctx.require("theme")).h;
+  const { h, icon, row, back, head } = theme;
   el.innerHTML = `<style>@layer components {
-    .sa { padding: 16px; }
-    .sa ul { list-style: none; padding: 0; }
-    .sa li { padding: 8px 0; border-bottom: 1px solid var(--line, #8883); display: flex; gap: 12px; align-items: center; }
-    .sa form { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
-    .sa .caps label { display: flex; gap: 8px; align-items: center; padding: 6px 0; }
-    .sa .said { color: var(--bad, #b3261e); }
+    .sa { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-5); align-content: start; }
+    .sa > * { min-width: 0; }
+    .sa .set { min-height: 0; }
+    .sa h2 { margin: 0 0 var(--cw-space-1); font-size: 1.05rem; }
+    .sa .narrow { max-width: 860px; }
+    .sa .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--cw-space-4); }
+    .sa .two form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); align-content: start; background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-4); }
+    .sa .two form p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .sa .two form div { display: flex; gap: var(--cw-space-2); }
+    .sa .two form input { flex: 1; min-width: 0; padding: 9px 12px; }
+    .sa .said { color: var(--cw-danger); margin: 0; }
+    .sa .ok { margin: 0; }
   }</style><div class="sa"></div>`;
   const root = el.querySelector(".sa");
   const said = h("p", { className: "said", hidden: true });
@@ -22,7 +28,7 @@ export async function mount(ctx, el) {
   // another device appears here with no page change) and the two forms, drawn once (never redrawn under the typing).
   let views = [];
   async function list() {
-    const make = h("form", {}, h("input", { name: "name", placeholder: "A new space's name", autocomplete: "off", required: true, ariaLabel: "New space" }), h("button", { textContent: "Make" }));
+    const make = h("form", {}, h("h2", { textContent: "Make a space" }), h("p", { textContent: "For a club, a team or a family: its own chat, board, wiki and more." }), h("div", {}, h("input", { name: "name", placeholder: "Its name", autocomplete: "off", required: true, ariaLabel: "New space" }), h("button", { className: "cw-btn primary", textContent: "Make" })));
     make.onsubmit = async e => {
       e.preventDefault();
       try {
@@ -32,13 +38,13 @@ export async function mount(ctx, el) {
         fail(err);
       }
     };
-    const join = h("form", {}, h("input", { name: "code", placeholder: "An invite code", autocomplete: "off", required: true, ariaLabel: "Invite code" }), h("button", { textContent: "Join" }));
+    const join = h("form", {}, h("h2", { textContent: "Join a space" }), h("p", { textContent: "With the code someone in it gave you. A member lets you in." }), h("div", {}, h("input", { name: "code", placeholder: "Invite code", autocomplete: "off", required: true, ariaLabel: "Invite code" }), h("button", { className: "cw-btn primary", textContent: "Join" })));
     join.onsubmit = async e => {
       e.preventDefault();
       try {
         await conversation.join(join.elements.code.value);
         said.hidden = false;
-        said.className = "";
+        said.className = "ok";
         said.textContent = "Requested ✓ A member who may invite lets you in; the space appears here when you are in.";
       } catch (err) {
         fail(err);
@@ -47,18 +53,18 @@ export async function mount(ctx, el) {
     const mineEl = h("div");
     // REQUESTED: the spaces asked to join, each with where it stands.
     const requested = h("div");
-    const STATUS = { asked: "asked · a member lets you in or says no", code: "asked by a code · a member lets you in or says no" };
-    root.replaceChildren(h("h2", { textContent: "Your spaces" }), mineEl, requested, h("h3", { textContent: "Make one" }), make, h("h3", { textContent: "Join one" }), join, said);
+    const STATUS = { asked: "Asked: a member lets you in or says no", code: "Asked with a code: a member lets you in or says no" };
+    root.replaceChildren(h("div", { className: "narrow" }, head("Your spaces"), mineEl), h("div", { className: "narrow" }, requested), h("div", { className: "two narrow" }, make, join), said);
     const person = await ctx.require("person");
     views = [
       ctx.view(mineEl, {
         read: async () => (await space.mine()).filter(s => s.kind === "server").map(s => ({ id: s.id, name: space.shown(s) })),
-        draw: mine => h("ul", {}, ...mine.map(s => h("li", {}, h("a", { href: `#/spaces/${s.id}`, textContent: s.name }), h("a", { href: `#/s/${s.id}`, textContent: "Open" })))),
+        draw: mine => h("div", { className: "cw-rows" }, ...mine.map(s => row({ pic: theme.face(s.name, s.id, { size: 44, square: true }), name: h("a", { href: `#/s/${s.id}`, textContent: s.name, style: "color:inherit;text-decoration:none" }), end: [h("a", { className: "cw-btn", href: `#/spaces/${s.id}` }, icon("cog"), "Settings"), h("a", { className: "cw-btn primary", href: `#/s/${s.id}`, textContent: "Open" })] }))),
         looks: { empty: "You are in no shared space yet." },
       }),
       ctx.view(requested, {
         read: () => conversation.waiting(),
-        draw: ws => h("div", {}, h("h3", { textContent: "Requested" }), h("ul", {}, ...ws.map(w => h("li", {}, h("button", { type: "button", className: "cw-flat", title: w.id ?? w.code, textContent: w.name ?? (w.code ? `code ${w.code}` : `a space #${String(w.id).slice(0, 6)}`), onclick: e => w.desc && person.openSpace(e.currentTarget, w.desc) }), h("small", { textContent: STATUS[w.status] ?? w.status ?? "" }), " ", h("button", { type: "button", className: "cw-flat", textContent: "Cancel", onclick: async e => ((e.currentTarget.disabled = true), await conversation.cancelJoin(w.key)) }))))),
+        draw: ws => h("div", {}, h("h2", { textContent: "Requested" }), h("div", { className: "cw-rows" }, ...ws.map(w => row({ pic: icon("clock"), name: h("button", { type: "button", className: "cw-flat", title: w.id ?? w.code, textContent: w.name ?? (w.code ? `code ${w.code}` : `a space #${String(w.id).slice(0, 6)}`), onclick: e => w.desc && person.openSpace(e.currentTarget, w.desc) }), sub: STATUS[w.status] ?? w.status ?? "", end: [h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: async e => ((e.currentTarget.disabled = true), await conversation.cancelJoin(w.key)) })] })))),
         // (No requests: nothing shown — not a line saying so.)
         looks: { empty: () => document.createTextNode(""), loading: () => document.createTextNode(""), failed: () => document.createTextNode("") },
       }),
@@ -77,25 +83,24 @@ export async function mount(ctx, el) {
     });
     if (sp === undefined) return;
     if (!sp || sp.kind !== "server") return outside(id);
-    const host = h("div", { className: "cw-fill" });
-    root.replaceChildren(h("p", {}, h("a", { href: "#/spaces", textContent: "← Your spaces" })), host);
+    const host = h("div", { className: "set" });
+    root.replaceChildren(back("#/spaces", "Your spaces"), host);
     await (await ctx.require("server-settings")).render(host, sp, { tab: tab || "overview", focus: focus || null, left: () => (location.hash = "#/spaces") });
   }
   async function outside(id) {
     const desc = await (await ctx.require("items")).publicSpace(id);
-    if (!desc) return root.replaceChildren(h("p", { textContent: "Not listed: join it with an invite code." }), h("a", { href: "#/spaces", textContent: "← Your spaces" }));
+    if (!desc) return root.replaceChildren(back("#/spaces", "Your spaces"), theme.state("This space is not listed. Join it with an invite code."));
     const pr = await roles.ofPublic(desc);
     await pr.settled;
     const about = pr.config?.("space", "about", "") ?? "";
     const n = pr.members().length;
     const join = await (await ctx.require("join-button")).control(desc, { open: `#/spaces/${desc.id}`, policy: pr.policy("", "join") });
     root.replaceChildren(
-      h("p", {}, h("a", { href: "#/spaces", textContent: "← Your spaces" })),
-      h("h2", { textContent: space.shown(desc) }),
-      about ? h("p", { textContent: String(about) }) : null,
-      h("p", { textContent: `${n} member${n === 1 ? "" : "s"} · you are not in it` }),
+      back("#/spaces", "Your spaces"),
+      head(space.shown(desc), { sub: `${n} member${n === 1 ? "" : "s"} · you are not in it` }),
+      about ? h("p", { className: "ok", textContent: String(about) }) : null,
       join,
-      h("p", { textContent: "Its content opens in each app (Chat, Board, Wiki …) once you are in, or from outside where the space lets anyone read." }),
+      h("p", { className: "ok", textContent: "Its content opens in each app (Chat, Board, Wiki …) once you are in, or from outside where the space lets anyone read." }),
     );
   }
 

@@ -13,6 +13,7 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-media { display: grid; gap: var(--cw-space-3); }
+    .cw-media > :empty, .cw-media > .made:not(:has(:not(:empty))) { display: none; }
     .cw-media video:not(.cw-pc > video) { width: 100%; max-height: 70vh; background: #000; border-radius: var(--cw-radius); }
     .cw-media audio { width: 100%; }
     .cw-media .level { font-size: var(--cw-text-xs); color: var(--cw-muted); }
@@ -106,7 +107,7 @@ export async function start(ctx) {
     // STILL BEING MADE (the uploader's devices, in the background): what is done, and what now.
     const making = h("span", { className: "level" });
     const kept = h("span", { className: "level" });
-    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", {}, making, kept), view.note, speed, view.line, view.timed);
+    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making, kept), view.note, speed, view.line, view.timed);
     let quiet = 0; // checks in a row with nothing being made (the work may not have started yet)
     const showMaking = async () => {
       if (!el.isConnected || v.by !== (await space.me.strict())) return;

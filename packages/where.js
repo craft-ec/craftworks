@@ -14,6 +14,7 @@
 //   at.shared         // SHARED with chosen people (`#/<app>/shared`: `share`'s item groups) — every app has it
 //   at.others         // someone else's (a person's, Discover's): read only
 //   at.space  at.person  at.me
+//   at.title          // the place's name, for a page's head ("Your notes", a space's, a person's, "Saved"…)
 //   at.sub            // the rest of the address, after the place (`f/Photos`, `p/<ref>`)
 //   at.href(sub)      // a link that stays in this place
 //   await at.read({ kinds, sort, window, whole })   // its items (whole: every one, not a list's window)
@@ -148,7 +149,9 @@ export async function start(ctx) {
       host.replaceChildren(page ?? Object.assign(document.createElement("p"), { textContent: "This app has no settings of its own." }));
       return true;
     };
-    return { settings, who, saved, shared, following, friends, outside: !!sp?.outside, others: who === "person" || who === "discover" || saved || following || friends || !!sp?.outside, discover: who === "discover", guest: !me, space: sp, person, me, sub, base, href: s => (s ? `${base}/${s}` : base), read, tabs };
+    // THE PLACE's NAME, for a page's head: the space's, the person's, or what this list is.
+    const title = sp ? space.shown(sp) : person ? await (await ctx.require("directory")).shown(person) : who === "discover" ? (app_?.name ?? "Home") : saved ? "Saved" : shared ? "Shared" : following ? "Following" : friends ? "Friends" : yours;
+    return { title, settings, who, saved, shared, following, friends, outside: !!sp?.outside, others: who === "person" || who === "discover" || saved || following || friends || !!sp?.outside, discover: who === "discover", guest: !me, space: sp, person, me, sub, base, href: s => (s ? `${base}/${s}` : base), read, tabs };
   }
   // A SPACE OPENED FROM OUTSIDE in an app (the one rule — opening it here, and Discover listing it): the app on there
   // and its domain read by anyone (10-22: Board's panel listed spaces by their posts' reading, Discover by the app — each

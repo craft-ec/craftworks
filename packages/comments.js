@@ -17,25 +17,26 @@ export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
-    .cw-cm { display: grid; gap: var(--cw-space-2); }
+    .cw-cm { display: grid; gap: var(--cw-space-4); }
     .cw-cm button { font: inherit; cursor: pointer; }
-    .cw-cm .go { border: 0; border-radius: var(--cw-radius-pill); padding: 6px var(--cw-space-4); background: var(--cw-accent); color: var(--cw-accent-fg); font-weight: 600; }
-    .cw-cm .ghost { border: 1px solid var(--cw-accent); border-radius: var(--cw-radius-pill); padding: 6px var(--cw-space-4); background: none; color: var(--cw-accent); font-weight: 600; }
+    .cw-cm .go { border: 0; border-radius: var(--cw-radius-sm); padding: 7px var(--cw-space-4); background: var(--cw-accent); color: var(--cw-accent-fg); font-weight: 600; }
+    .cw-cm .ghost { border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 7px var(--cw-space-4); background: none; color: var(--cw-fg); font-weight: 600; }
     .cw-cm .reply { display: grid; gap: var(--cw-space-2); }
     .cw-cm .reply .row { display: flex; justify-content: flex-end; align-items: center; gap: var(--cw-space-2); }
-    .cw-cm .tree { display: grid; gap: var(--cw-space-2); }
-    .cw-cm .meta { display: flex; flex-wrap: wrap; gap: 4px; align-items: baseline; color: var(--cw-muted); font-size: var(--cw-text-xs); }
+    .cw-cm .tree { display: grid; gap: var(--cw-space-4); }
+    .cw-cm .meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-cm .meta .by { color: var(--cw-fg); font-weight: 600; }
     .cw-cm .meta .by:hover { text-decoration: underline; cursor: pointer; }
-    .cw-cm .acts { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
-    .cw-cm .acts button { border: 0; background: none; color: var(--cw-muted); font-size: var(--cw-text-xs); font-weight: 600; padding: 4px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
-    .cw-cm .acts button:hover { background: var(--cw-hover); color: var(--cw-fg); }
-    .cw-cm .c { display: grid; grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--cw-space-2); }
-    .cw-cm .c > .rail { display: flex; justify-content: center; cursor: pointer; }
-    .cw-cm .c > .rail::before { content: ""; width: 2px; background: var(--cw-line); border-radius: 1px; }
-    .cw-cm .c > .rail:hover::before { background: var(--cw-accent); }
+    .cw-cm .acts { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; margin-left: -4px; }
+    .cw-cm .c { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 10px; }
+    .cw-cm .c > .rail { display: grid; grid-template-rows: auto minmax(0, 1fr); justify-items: center; gap: 6px; cursor: pointer; }
+    .cw-cm .c > .rail::after { content: ""; width: 2px; background: var(--cw-line); border-radius: 1px; }
+    .cw-cm .c > .rail:hover::after { background: var(--cw-accent); }
     .cw-cm .c > .body { display: grid; gap: 4px; min-width: 0; }
-    .cw-cm .c .text { overflow-wrap: anywhere; line-height: 1.5; margin: 0; font-size: var(--cw-text-sm); }
-    .cw-cm .c .kids { display: grid; gap: var(--cw-space-2); margin-top: var(--cw-space-1); }
+    .cw-cm .c .text { overflow-wrap: anywhere; line-height: 1.55; margin: 0; }
+    .cw-cm .c .text p { margin: 0 0 6px; }
+    .cw-cm .c .kids { display: grid; gap: var(--cw-space-3); margin-top: var(--cw-space-2); }
+    .cw-cm .c .kids:empty { display: none; }
     .cw-cm .c.folded .text, .cw-cm .c.folded .acts, .cw-cm .c.folded .kids, .cw-cm .c.folded form { display: none; }
     .cw-cm .c .fold { border: 0; background: none; color: var(--cw-muted); font-size: var(--cw-text-xs); padding: 0; }
     .cw-cm .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-4); margin: 0; }
@@ -43,11 +44,7 @@ export async function start(ctx) {
 }`;
   document.head.append(style);
   const h = (await ctx.require("theme")).h;
-  const ago = t => {
-    const s = Math.max(0, Math.floor((Date.now() - t) / 1000));
-    if (s < 60) return "just now";
-    for (const [n, u] of [[31536000, "y"], [2592000, "mo"], [86400, "d"], [3600, "h"], [60, "m"]]) if (s >= n) return `${Math.floor(s / n)}${u} ago`;
-  };
+  const ago = theme.when;
   const errorTo = said => e => ((said.textContent = ctx.say(e)), (said.hidden = false));
 
   async function create({ item, outside = null, app = "board" }) {
@@ -76,7 +73,7 @@ export async function start(ctx) {
     const editorFor = ({ value = "", files = [], placeholder = "", label = "" } = {}) => {
       const pick = attachments.picker({ space: at && !at.outside ? at.place : sp, from: { app }, public: () => pub, media: true, publish: true });
       pick.preset(files);
-      return mdEditor.create({ value, pick, placeholder, label });
+      return mdEditor.create({ value, pick, placeholder, label, compact: true });
     };
 
     // EDIT one's own comment in place: saved as a new version (shown "(edited)").
@@ -124,7 +121,7 @@ export async function start(ctx) {
       const said = h("p", { className: "said", hidden: true });
       const box = h("div", { className: "c" });
       const kids = h("div", { className: "kids" }, ...(c.replies ?? []).map(commentTree));
-      const fold = () => box.classList.toggle("folded");
+      const fold = () => (box.querySelector(".fold").textContent = box.classList.toggle("folded") ? "· show" : count ? `· fold ${count + 1}` : "· fold");
       const count = (function all(x) {
         return (x.replies ?? []).reduce((n, r) => n + 1 + all(r), 0);
       })(c);
@@ -147,11 +144,11 @@ export async function start(ctx) {
         }),
       );
       box.append(
-        h("div", { className: "rail", title: "Fold", onclick: fold }),
+        h("div", { className: "rail", title: "Fold", onclick: fold }, directory.faceEl(c.by, 28)),
         h(
           "div",
           { className: "body" },
-          h("div", { className: "meta" }, who(c.by), h("time", { textContent: ago(c.at), title: new Date(c.at).toLocaleString() }), c.edited ? h("span", { textContent: "(edited)" }) : null, h("button", { type: "button", className: "fold", textContent: count ? `[–] ${count} more` : "[–]", onclick: fold })),
+          h("div", { className: "meta" }, who(c.by), h("time", { textContent: ago(c.at), title: new Date(c.at).toLocaleString() }), c.edited ? h("span", { textContent: "(edited)" }) : null, h("button", { type: "button", className: "fold", textContent: count ? `· fold ${count + 1}` : "· fold", onclick: fold })),
           text,
           acts,
           said,

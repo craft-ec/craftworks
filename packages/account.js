@@ -12,8 +12,43 @@ export async function mount(ctx, el) {
     location.hash = "#/";
     return;
   }
-  const box = document.createElement("div");
-  box.style.padding = "var(--cw-space-3) var(--cw-gutter)";
+  const theme = await ctx.require("theme");
+  const { h, icon } = theme;
+  const box = h("div", { className: "acc" });
+  const style = h("style", { textContent: `@layer apps {
+    .acc { padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); display: grid; gap: var(--cw-space-4); max-width: 860px; }
+    .acc > * { min-width: 0; }
+    .acc h1, .acc h3 { margin: 0; }
+    .acc h3 { font-size: 1.05rem; }
+    .acc section { display: grid; gap: var(--cw-space-3); min-width: 0; }
+    .acc section + section { padding-top: var(--cw-space-5); border-top: 1px solid var(--cw-line); }
+    .acc p { margin: 0; }
+    .acc .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .acc .who { display: flex; align-items: center; gap: var(--cw-space-4); }
+    .acc .who b { font-size: 1.35rem; }
+    .acc form:not(.cw-appset) { display: grid; gap: var(--cw-space-3); justify-items: start; max-width: 560px; }
+    .acc form[hidden], .acc label[hidden] { display: none; }
+    .acc form label:not(:has([type=checkbox])) { display: grid; gap: 5px; width: 100%; font-weight: 600; font-size: var(--cw-text-sm); }
+    .acc form label :is(input:not([type=checkbox]), textarea) { width: 100%; box-sizing: border-box; padding: 10px 12px; font-weight: 400; }
+    .acc form.card-form { grid-template-columns: minmax(0, 1fr) auto; align-items: end; width: 100%; }
+    .acc .id { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--cw-space-3); align-items: center; padding: 12px 0; border-bottom: 1px solid var(--cw-line); }
+    .acc .id b { font-weight: 600; }
+    .acc .id code { grid-column: 1; color: var(--cw-muted); font-size: var(--cw-text-sm); overflow-wrap: anywhere; }
+    .acc .id button { grid-column: 2; grid-row: 1 / span 2; }
+    .acc ul { list-style: none; margin: 0; padding: 0; }
+    .acc .facts li { padding: 11px 0; border-bottom: 1px solid var(--cw-line); display: flex; gap: var(--cw-space-3); }
+    .acc .facts li .cw-i { color: var(--cw-accent); flex: none; margin-top: 2px; }
+    .acc .asking { padding: 0 0 var(--cw-space-3) calc(44px + var(--cw-space-3) + var(--cw-space-2)); display: grid; gap: var(--cw-space-2); }
+    .acc .tag { border-radius: var(--cw-radius-pill); padding: 2px 10px; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: var(--cw-text-xs); font-weight: 600; }
+    .acc .words { columns: 3 130px; margin: 0; padding: var(--cw-space-3) var(--cw-space-3) var(--cw-space-3) 2.6em; background: var(--cw-chrome); border-radius: var(--cw-radius); font-weight: 600; line-height: 1.9; }
+    .acc .words:empty { display: none; }
+    .acc table { border-collapse: collapse; width: 100%; font-size: var(--cw-text-sm); }
+    .acc :is(th, td) { text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--cw-line); vertical-align: top; }
+    .acc th { color: var(--cw-muted); font-weight: 600; white-space: nowrap; }
+    .acc td:first-child { white-space: nowrap; font-weight: 600; }
+    .acc details > summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+    .acc .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: var(--cw-space-2) 0 var(--cw-space-3); }
+  }` });
 
   // Each sub-page: made only when it is the one shown.
   const sections = {
@@ -24,25 +59,22 @@ export async function mount(ctx, el) {
     },
     // CARD: who you are (your id, this node's key) and your public card.
     async card() {
-      const line = (label, value) => {
-        const row = document.createElement("p");
-        const code = document.createElement("code");
-        code.textContent = value;
-        row.append(`${label}: `, code);
-        box.append(row);
-      };
-      line("Account (DID)", s.did);
-      line("This node's member key", s.member);
-
       // YOUR CARD: the public face others find you by (your id, and a handle — not unique: people tell you apart by your
       // id), with this node's key so people can start a conversation with you while you are away.
       const card = document.createElement("section");
-      card.innerHTML = `<h3>Your card</h3><p class="note">Public: anyone with your id sees it. Your handle is a name to show; your id is what makes you you.</p>
-        <form class="card-form"><label>Handle <input name="handle" maxlength="40" autocomplete="off"></label> <button>Publish</button></form><p class="line said"></p>`;
+      card.innerHTML = `<div class="who"></div>
+        <form class="card-form"><label>Name <input name="handle" maxlength="40" autocomplete="off"></label> <button class="cw-btn primary">Save</button></form>
+        <p class="line said note"></p><p class="note">Your card is public: anyone with your id sees it. Your name is only a name to show; your id is what makes you you.</p>`;
       box.append(card);
+      const idLine = (label, value) => {
+        const copy = h("button", { type: "button", className: "cw-btn", textContent: "Copy", onclick: () => navigator.clipboard?.writeText(value).then(() => (copy.textContent = "Copied"), e => (copy.textContent = ctx.say(e))) });
+        return h("div", { className: "id" }, h("b", { textContent: label }), h("code", { textContent: value }), copy);
+      };
+      box.append(h("section", {}, h("div", {}, idLine("Your id", s.did), idLine("This node's key", s.member))));
       const directory = await ctx.require("directory");
       const cardForm = card.querySelector(".card-form");
       const cardSaid = card.querySelector(".said");
+      card.querySelector(".who").append(directory.faceEl(s.did, 72), directory.nameEl(s.did, "b"));
       directory
         .card(s.did)
         .then(c => {
@@ -66,7 +98,7 @@ export async function mount(ctx, el) {
       // YOUR NODES: the account's members — its MLS group's. A node that is lost, stolen or retired is REMOVED: the group
       // moves to a new epoch, and that node reads nothing written from then on.
       const dev = document.createElement("section");
-      dev.innerHTML = `<h3>Your nodes</h3><p class="line">Reading your account from the network…</p>
+      dev.innerHTML = `<p class="line">Reading your account from the network…</p>
         <p class="note">Remove a node you lost or no longer use: it will not be able to read anything written after.</p>`;
       box.append(dev);
       // A VIEW (`ctx.view`): the account's nodes, drawn again when they change — held while a removal asks for the words.
@@ -96,27 +128,24 @@ export async function mount(ctx, el) {
                 textContent: "Node not in account group · log out · log in with recovery words" }));
               return;
             }
-            const ul = document.createElement("ul");
+            const ul = h("div", { className: "cw-rows" });
             for (const m of list) {
-              const li = document.createElement("li");
-              const code = document.createElement("code");
-              code.textContent = `${m.key.slice(0, 16)}…`;
+              const li = h("div");
               // A node is shown by its key: a name guessed from the browser was wrong (the browser is not the member).
-              li.append("Node ", code);
-              if (m.me) li.append(" (this node)");
+              const node = end => theme.row({ pic: icon("nodes"), name: `Node ${m.key.slice(0, 8)}`, sub: `Key ${m.key.slice(0, 16)}…`, end: [end] });
+              if (m.me) li.append(node(h("span", { className: "tag", textContent: "This node" })));
               else {
-                const rm = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove", className: "remove" });
+                const rm = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove", className: "cw-btn danger" });
                 // WITH THE WORDS (owner 10-09): removing rotates the account's key, so a removed — or stolen — device
                 // is cut off for real, and nothing it holds can put it back.
                 rm.onclick = () => {
                   asking = true;
                   rm.hidden = true;
                   const words = Object.assign(document.createElement("textarea"), { rows: 2, placeholder: "Your recovery words", autocomplete: "off", spellcheck: false });
-                  const go = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove this device", className: "remove" });
-                  const back = Object.assign(document.createElement("button"), { type: "button", textContent: "Cancel" });
+                  const go = Object.assign(document.createElement("button"), { type: "button", textContent: "Remove this device", className: "cw-btn danger" });
+                  const back = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Cancel" });
                   const said = Object.assign(document.createElement("p"), { className: "said", textContent: "Removing a device needs your recovery words. It will be cut off: it reads nothing written after, and can no longer act as you." });
-                  const form = document.createElement("div");
-                  form.append(said, words, " ", go, " ", back);
+                  const form = h("div", { className: "asking" }, said, words, h("div", {}, go, " ", back));
                   li.append(form);
                   back.onclick = () => (form.remove(), (rm.hidden = false), (asking = false));
                   go.onclick = async () => {
@@ -150,7 +179,7 @@ export async function mount(ctx, el) {
                     nodesView.refresh();
                   };
                 };
-                li.append(" ", rm);
+                li.append(node(rm));
               }
               ul.append(li);
             }
@@ -168,10 +197,10 @@ export async function mount(ctx, el) {
       box.append(sec);
       // THE FACTS: a VIEW (`ctx.view`) — read, drawn, drawn again when the keys change.
       const factsOf = ({ log, st, escrowed }) => [
-          log ? `Recovery words changed ${log.changes} time${log.changes === 1 ? "" : "s"} (your key log has ${log.events} event${log.events === 1 ? "" : "s"}).` : "Your key log is not on the network yet.",
+          log ? (log.changes ? `You changed your recovery words ${log.changes} time${log.changes === 1 ? "" : "s"}. Only the newest ones open your account.` : "Your recovery words are the ones you registered with.") : "Your key log is not on the network yet.",
           st?.removed ? "This node was removed from your account: it holds no keys for anything written since." :
-          st ? `${st.members.length} ${st.members.length === 1 ? "device holds" : "devices hold"} your account's keys (key log event ${st.epoch}).` : "This site does not hold your account's keys.",
-          escrowed === null ? null : `${escrowed} epoch${escrowed === 1 ? "" : "s"} kept in escrow for your recovery words: with the words alone, every one of them opens again.`,
+          st ? `${st.members.length} ${st.members.length === 1 ? "device holds" : "devices hold"} your account's keys.` : "This site does not hold your account's keys.",
+          escrowed === null ? null : (escrowed ? "Your recovery words alone open everything on this account, also on a new device." : "Nothing is kept for your recovery words yet."),
         ].filter(Boolean);
       ctx.view(sec.querySelector(".facts"), {
         read: async () => {
@@ -181,7 +210,7 @@ export async function mount(ctx, el) {
         draw: facts => {
           const frag = document.createElement("div");
           frag.style.display = "contents";
-          frag.append(...facts.map(t => Object.assign(document.createElement("li"), { textContent: t })));
+          frag.append(...facts.map(t => h("li", {}, icon("check"), h("span", { textContent: t }))));
           return frag;
         },
       });
@@ -191,12 +220,12 @@ export async function mount(ctx, el) {
     async storage() {
       // STORAGE: each of the account's tables, and how this page read them.
       const sto = document.createElement("section");
-      sto.innerHTML = `<p class="note">KEPT: this node puts its tables back on the network — every block of each tree, and
-        the table itself — about once a week, one table at a time while a page is open; a missing block is made again
-        from its group. HEALTH: a group is whole (all its blocks there), degraded (enough to rebuild), or damaged.</p>
-        <p><button type="button" class="keep-now">Keep all now</button> <span class="note kept-said"></span></p>
+      sto.innerHTML = `<p>Your data lives on the network. This node puts it back there about once a week while a page is open, and makes missing pieces again.</p>
+        <p><button type="button" class="keep-now cw-btn primary">Keep everything now</button> <span class="note kept-said"></span></p>
+        <p class="files-kept"></p>
+        <details><summary>Every table</summary><p class="note">Health: whole (all its pieces are there), degraded (enough to rebuild it) or damaged.</p>
         <div style="overflow-x:auto"><table class="tables"><thead><tr><th>Table</th><th>Rows</th><th>Sealed</th><th>Where</th><th>Kept</th><th>Health</th><th>Address</th></tr></thead>
-        <tbody><tr><td colspan="7">Reading…</td></tr></tbody></table></div><p class="files-kept"></p><p class="note blocks"></p>`;
+        <tbody><tr><td colspan="7">Reading…</td></tr></tbody></table></div><p class="note blocks"></p></details>`;
       box.append(sto);
       const keep = await ctx.require("keep");
       const ago = at => {
@@ -263,8 +292,7 @@ export async function mount(ctx, el) {
     async apps() {
       // APPS WITH ACCESS: the sites this account allowed to write its tables (the home app's own need no prompt).
       const access = document.createElement("section");
-      access.innerHTML = `<h3>Apps with access</h3><p class="note">Your data belongs to your account. These sites may
-        change it; any site can be removed, and will ask again next time.</p><ul class="grants"><li>Reading…</li></ul>`;
+      access.innerHTML = `<p>Your data belongs to your account. These sites may change it. Take a site's access away and it asks again next time.</p><ul class="grants"><li>Reading…</li></ul>`;
       box.append(access);
       // A VIEW (`ctx.view`): the grants read, drawn, drawn again when they change (here or on another device).
       const grantsView = ctx.view(access.querySelector(".grants"), {
@@ -277,15 +305,10 @@ export async function mount(ctx, el) {
           const bySite = new Map();
           for (const [app, table] of list) bySite.set(app, [...(bySite.get(app) ?? []), table]);
           for (const [app, tables] of bySite) {
-            const li = document.createElement("li");
-            const code = document.createElement("code");
-            code.textContent = `${app.slice(0, 10)}…`;
-            li.append(app === here ? "This app " : "Site ", code, ": ");
-            tables.forEach((table, i) => {
-              const chip = Object.assign(document.createElement("button"), { type: "button", textContent: `${table} ✕`, title: `Remove its access to your ${table}` });
-              chip.onclick = async () => (await grantsOf.revoke(app, table), grantsView.refresh());
-              li.append(i ? " " : "", chip);
-            });
+            const chips = tables.map(table =>
+              h("button", { type: "button", className: "cw-btn chip", title: `Remove its access to your ${table}`, onclick: async () => (await grantsOf.revoke(app, table), grantsView.refresh()) }, table, icon("close")),
+            );
+            const li = h("li", {}, theme.row({ pic: icon("apps"), name: app === here ? "This app" : `Site ${app.slice(0, 10)}…`, sub: `${tables.length} kind${tables.length === 1 ? "" : "s"} of data${app === here ? ` · ${app.slice(0, 10)}…` : ""}` }), h("details", {}, h("summary", { textContent: "What it may change" }), h("div", { className: "chips" }, ...chips)));
             frag.append(li);
           }
           return frag;
@@ -299,25 +322,23 @@ export async function mount(ctx, el) {
       // RECOVERY WORDS: shown once, at registration; no node keeps them. They can be CHANGED: the account (its DID, its
       // data) stays; the old words stop opening it.
       const rec = document.createElement("section");
-      rec.innerHTML = `<p class="note">Two ways back into your account on a new device: your recovery words (the key itself),
-        and — if you set one — a passphrase that carries them.</p>
-        <h3>1 · Recovery words</h3>
+      rec.innerHTML = `<h3>Recovery words</h3>
         <p>Your account's master key: twelve words, shown once when you registered. With them you log in on any node and
         get your account back. No node keeps them, so a lost or stolen node cannot give your account away.</p>
         <p>You can change them: your account and its data stay the same, and the old words stop working.</p>
-        <button type="button" class="change">Change recovery words</button>
+        <button type="button" class="change cw-btn" style="justify-self:start">Change recovery words</button>
         <form class="old" hidden>
           <label>Your current recovery words<textarea name="words" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
-          <button>Next</button> <button type="button" class="cancel">Cancel</button>
+          <div><button class="cw-btn primary">Next</button> <button type="button" class="cancel cw-btn">Cancel</button></div>
         </form>
         <form class="new" hidden>
           <p><strong>Your new recovery words.</strong> Write them down and keep them offline. They are shown only now.</p>
-          <ol class="shown"></ol>
-          <p><button type="button" class="own">Use my own words instead</button></p>
+          <ol class="shown words"></ol>
+          <p><button type="button" class="own cw-btn">Use my own words instead</button></p>
           <label class="ownwords" hidden>Your own 12 or 24 words (a valid word list: its last word is a checksum)
             <textarea name="own" rows="2" autocomplete="off" spellcheck="false"></textarea></label>
           <label><input type="checkbox" name="kept" required> I have written them down</label>
-          <button>Change to these words</button> <button type="button" class="cancel">Cancel</button>
+          <div><button class="cw-btn primary">Change to these words</button> <button type="button" class="cancel cw-btn">Cancel</button></div>
         </form>
         <p class="said"></p>`;
       box.append(rec);
@@ -416,7 +437,7 @@ export async function mount(ctx, el) {
       }
       // RECOVERY PASSPHRASE: a new device opens the account with it (and the account's id) instead of the words.
       const pass = document.createElement("section");
-      pass.innerHTML = `<h3>2 · Recovery passphrase (optional)</h3>
+      pass.innerHTML = `<h3>Recovery passphrase (optional)</h3>
         <p>A shortcut for your words: they are sealed with a passphrase you choose, and the sealed copy is kept on your
         card. On a new device you then log in with your account's id and this passphrase (Log in → Use a passphrase
         instead) — no words to type. It does not replace the words; changing the words removes it (set it again).</p>
@@ -425,7 +446,7 @@ export async function mount(ctx, el) {
         <form class="rec-form"><label>Your recovery words (once, to seal them) <textarea name="words" rows="2" autocomplete="off" spellcheck="false" required></textarea></label>
           <label>Passphrase (12 or more) <input name="passphrase" type="password" minlength="12" autocomplete="off" required></label>
           <label>Confirm it <input name="again" type="password" minlength="12" autocomplete="off" required></label>
-          <button>Set the passphrase</button> <button type="button" class="clear">Remove it</button></form>
+          <div><button class="cw-btn primary">Set the passphrase</button> <button type="button" class="clear cw-btn">Remove it</button></div></form>
         <p class="line said"></p>`;
       box.append(pass);
       const recovery = await ctx.require("recovery");
@@ -471,23 +492,23 @@ export async function mount(ctx, el) {
       const who = lists.followed();
       const entries = lists.entries();
       sec.replaceChildren(
-        el("p", { className: "note", textContent: "Hide: private, everywhere · Flag: your public list" }),
-        el("h3", { textContent: `Flagged — your public list (${entries.length})` }),
+        el("p", { textContent: "Hiding something is private: only you stop seeing it. Flagging puts it on your public list, which others may apply." }),
+        el("h3", { textContent: `Flagged by you, your public list (${entries.length})` }),
         entries.length
-          ? el("ul", {}, ...entries.map(x => el("li", {}, `${x.kind}: ${x.ref.slice(0, 48)}${x.ref.length > 48 ? "…" : ""} `, el("button", { type: "button", textContent: "Remove", onclick: () => lists.unflag(x.kind, x.ref).then(draw) }))))
-          : el("p", { className: "note", textContent: "None · flag from ⋯" }),
+          ? el("ul", {}, ...entries.map(x => el("li", { className: "id" }, `${x.kind}: ${x.ref.slice(0, 48)}${x.ref.length > 48 ? "…" : ""} `, el("button", { type: "button", className: "cw-btn", textContent: "Remove", onclick: () => lists.unflag(x.kind, x.ref).then(draw) }))))
+          : el("p", { className: "note", textContent: "None. Flag something from its ⋯ menu." }),
         // HIDDEN BY YOU (private): each post, person or space hidden, shown again from here.
         el("h3", { textContent: `Hidden by you (${lists.hiddenList().length})` }),
         lists.hiddenList().length
-          ? el("ul", {}, ...lists.hiddenList().map(x => el("li", {}, `${x.kind}: `, x.kind === "person" ? directory.nameEl(x.ref) : `${x.ref.slice(0, 48)}${x.ref.length > 48 ? "…" : ""}`, " ", el("button", { type: "button", textContent: "Show again", onclick: () => lists.setHidden(x.kind === "person" ? { person: x.ref } : x.kind === "space" ? { space: x.ref } : { by: x.ref.slice(0, x.ref.lastIndexOf("/")), id: x.ref.slice(x.ref.lastIndexOf("/") + 1) }, false).then(draw) }))))
-          : el("p", { className: "note", textContent: "None · hide from ⋯" }),
+          ? el("ul", {}, ...lists.hiddenList().map(x => el("li", { className: "id" }, `${x.kind}: `, x.kind === "person" ? directory.nameEl(x.ref) : `${x.ref.slice(0, 48)}${x.ref.length > 48 ? "…" : ""}`, " ", el("button", { type: "button", className: "cw-btn", textContent: "Show again", onclick: () => lists.setHidden(x.kind === "person" ? { person: x.ref } : x.kind === "space" ? { space: x.ref } : { by: x.ref.slice(0, x.ref.lastIndexOf("/")), id: x.ref.slice(x.ref.lastIndexOf("/") + 1) }, false).then(draw) }))))
+          : el("p", { className: "note", textContent: "None. Hide something from its ⋯ menu." }),
         el("h3", { textContent: "Lists you apply" }),
         who.length
           ? el("ul", {}, ...who.map(did => {
               const n = directory.nameEl(did);
-              return el("li", {}, n, " ", el("button", { type: "button", textContent: "Stop applying", onclick: async () => ((await (await (await ctx.require("edge")).people()).set("modlist", did, false)), draw()) }));
+              return el("li", { className: "id" }, n, " ", el("button", { type: "button", className: "cw-btn", textContent: "Stop applying", onclick: async () => ((await (await (await ctx.require("edge")).people()).set("modlist", did, false)), draw()) }));
             }))
-          : el("p", { className: "note", textContent: "None · apply from a person's name" }),
+          : el("p", { className: "note", textContent: "None. Press a person's name to apply their list." }),
       );
     };
     draw();
@@ -499,31 +520,25 @@ export async function mount(ctx, el) {
   sections.content = async () => {
     const prefs = await (await ctx.require("edge")).prefs();
     const sec = document.createElement("section");
-    const box_ = Object.assign(document.createElement("input"), { type: "checkbox", checked: !!prefs.get("nsfw") });
+    const box_ = Object.assign(document.createElement("input"), { type: "checkbox", className: "cw-switch", checked: !!prefs.get("nsfw") });
     const said = Object.assign(document.createElement("span"), { className: "note" });
     box_.onchange = async () => {
       box_.disabled = true;
-      await prefs.set("nsfw", box_.checked).then(() => (said.textContent = box_.checked ? " Shown." : " Hidden."), e => (said.textContent = ` Not saved: ${ctx.say(e)}`));
+      await prefs.set("nsfw", box_.checked).then(() => (said.textContent = box_.checked ? " · shown" : " · hidden"), e => (said.textContent = ` Not saved: ${ctx.say(e)}`));
       box_.disabled = false;
     };
-    const label = document.createElement("label");
-    label.append(box_, " Show NSFW", said);
-    const note = Object.assign(document.createElement("p"), { className: "note", textContent: "Off: hidden in lists, asks on open · yours always shown" });
     // DIAGNOSTICS (debugging only): each space's members' keys and what their pages cannot read, on Members & roles.
-    const dbg = Object.assign(document.createElement("input"), { type: "checkbox", checked: !!prefs.get("diagnostics") });
+    const dbg = Object.assign(document.createElement("input"), { type: "checkbox", className: "cw-switch", checked: !!prefs.get("diagnostics") });
     const dsaid = Object.assign(document.createElement("span"), { className: "note" });
     dbg.onchange = async () => {
       dbg.disabled = true;
-      await prefs.set("diagnostics", dbg.checked).then(() => (dsaid.textContent = dbg.checked ? " Shown." : " Hidden."), e => (dsaid.textContent = ` Not saved: ${ctx.say(e)}`));
+      await prefs.set("diagnostics", dbg.checked).then(() => (dsaid.textContent = dbg.checked ? " · shown" : " · hidden"), e => (dsaid.textContent = ` Not saved: ${ctx.say(e)}`));
       dbg.disabled = false;
     };
-    const dlabel = document.createElement("label");
-    dlabel.append(dbg, " Diagnostics", dsaid);
-    const dnote = Object.assign(document.createElement("p"), { className: "note", textContent: "On: keys + read failures on Members & roles" });
-    sec.append(label, note, dlabel, dnote);
+    sec.append(h("div", {}, theme.setting(h("span", {}, "Show adult content", said), "Off: hidden in lists, and asked about before it opens. Your own is always shown.", box_), theme.setting(h("span", {}, "Show diagnostics", dsaid), "For finding faults: who holds which keys, on a space's Members page.", dbg)));
     box.append(sec);
   };
-  const titles = { card: "Card", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation" };
+  const titles = { card: "Your card", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation" };
   const [subName, focus] = String(ctx.sub ?? "").split("/");
   const sub = sections[subName] ? subName : "card";
   // The top bar: the sub-pages, and Log out.
@@ -532,8 +547,8 @@ export async function mount(ctx, el) {
     { label: "Log out", run: () => auth.logout(), end: true },
   ]);
   dispatchEvent(new CustomEvent("craftworks:actions"));
-  box.innerHTML = `<h2>${titles[sub]}</h2>`;
-  el.append(box);
+  box.replaceChildren(theme.head(titles[sub]));
+  el.append(style, box);
   await sections[sub]();
   if (focus) box.querySelector(`#settings-${focus}`)?.scrollIntoView({ block: "start" });
 }

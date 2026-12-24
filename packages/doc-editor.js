@@ -301,6 +301,7 @@ export async function start(ctx) {
       .de .page .embed .kept { font-size: 1px; line-height: 0; color: transparent; }
       .de .page .embed .shown { display: block; user-select: none; }
       .de .page .embed .shown > * { max-width: 100%; }
+      .de .page.empty > :first-child { position: relative; }
       .de .page.empty > :first-child::before { content: attr(data-placeholder); color: var(--cw-muted); position: absolute; pointer-events: none; }
       .de .page a { color: var(--cw-accent, #0b57d0); text-decoration: underline; }
   }`;

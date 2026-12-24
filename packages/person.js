@@ -121,7 +121,7 @@ export async function start(ctx) {
               vouch.has(did)
                 ? act("Vouched ✓ · withdraw", () => vouch.set(did, false), "on")
                 : act("Vouch", () => vouch.set(did, true), "", "vouch for them: public, at most 10 — if they cheat, you lose reputation too"),
-              act("✉ Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(did)}`))),
+              act("Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(did)}`))),
               posts,
               toggle("modlist", "Use their moderation list", "Their list applies ✓"),
             ),
@@ -207,7 +207,7 @@ export async function start(ctx) {
       el("h3", { textContent: space.shown(desc) }),
       about ? el("p", { textContent: String(about).slice(0, 400) }) : el("p", { className: "id", textContent: "A space." }),
       el("p", { className: "id", textContent: `${n} member${n === 1 ? "" : "s"} · ${apps.map(a => `${a.icon ?? ""} ${a.name}`).join("  ") || "no apps yet"}` }),
-      el("div", { className: "grid" }, act0("Open", () => (close(), (location.hash = `#/s/${desc.id}`)), "main"), mailable ? act0("✉ Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(`space:${desc.id}`)}`))) : null),
+      el("div", { className: "grid" }, act0("Open", () => (close(), (location.hash = `#/s/${desc.id}`)), "main"), mailable ? act0("Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(`space:${desc.id}`)}`))) : null),
       join,
       mine ? null : hideFlag(),
     );

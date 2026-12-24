@@ -83,7 +83,7 @@ export async function start(ctx) {
   return {
     open,
     button: (ref, opts = {}) => {
-      const b = h("button", { type: "button", className: "history-b", title: "History", textContent: "🕘" });
+      const b = h("button", { type: "button", className: "history-b", title: "History", ariaLabel: "History" }, theme.icon("clock"));
       b.onclick = () => open(b, ref, typeof opts === "function" ? opts() : opts);
       return b;
     },

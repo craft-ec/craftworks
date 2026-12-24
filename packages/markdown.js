@@ -88,7 +88,7 @@ export async function start(ctx) {
       FILE.test(u) ? `<a data-file-link="${FILE.exec(u)[1]}" href="#">${t}</a>` : PERSON.test(u) ? `<a class="cw-mention" data-did="${PERSON.exec(u)[1]}" href="person:${PERSON.exec(u)[1]}">${t}</a>` : anchor(u, t),
     );
     s = s.replace(BARE_MENTION, (_, pre, m) => `${pre}<a class="cw-mention" data-typed="${m.slice(1)}" href="#">${m}</a>`);
-    s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)]+)/g, (_, pre, u) => `${pre}${anchor(u, appPage(u) ? "🔗 Open in Craftworks" : u)}`);
+    s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)]+)/g, (_, pre, u) => `${pre}${anchor(u, appPage(u) ? "Open in Craftworks" : u)}`);
     s = s
       .replace(/\*\*\*([^*]+)\*\*\*/g, "<strong><em>$1</em></strong>")
       .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
