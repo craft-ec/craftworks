@@ -72,10 +72,10 @@ export async function start(ctx) {
   // ITS TAGS (public: what it is, for everyone — `items.tagsOf`) and ADULT CONTENT (the `nsfw` tag: shown only to
   // whoever chose to see it): the same two fields in every form.
   const tagFields = (initial = []) => {
-    const tags = h("input", { name: "tags", placeholder: "Tags (comma or space: cooking, travel…)", value: initial.filter(t => t !== "nsfw").join(", "), autocomplete: "off" });
+    const tags = h("input", { name: "tags", placeholder: "Tags: cooking, travel", ariaLabel: "Tags", value: initial.filter(t => t !== "nsfw").join(", "), autocomplete: "off" });
     const nsfw = h("input", { type: "checkbox", name: "nsfw", checked: initial.includes("nsfw") });
     return {
-      el: h("div", { style: "display:grid;gap:6px" }, tags, h("label", { className: "s" }, nsfw, " Adult content (NSFW): shown only to people who chose to see it")),
+      el: h("div", { style: "display:grid;gap:6px" }, tags, h("label", { className: "s", style: "display:flex;gap:8px;align-items:baseline" }, nsfw, h("span", { textContent: "Adult content: only people who chose to see it are shown it" }))),
       value: () => items.normalTags(`${tags.value}${nsfw.checked ? " nsfw" : ""}`),
     };
   };
