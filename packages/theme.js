@@ -508,7 +508,7 @@ export async function start(ctx) {
       asking = finish;
       box.onsubmit = e => (e.preventDefault(), finish(input ? input.value : true));
       no.onclick = () => finish(null);
-      box.onkeydown = e => e.key === "Escape" && finish(null);
+      box.onkeydown = e => void (e.key === "Escape" && finish(null)); // (never `false` back: that stops the key, so nothing could be typed)
       document.body.append(box);
       box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 8))}px`;
       addEventListener("pointerdown", outside, true);

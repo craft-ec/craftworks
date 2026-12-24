@@ -11,7 +11,7 @@
 //                                            // account's conversations, friends and followed, and `extra` (a room's)
 //   person.openMention(anchor, { did, typed })  // a MENTION clicked: their card (`typed`: an old `name#abc123`)
 export async function start(ctx) {
-  const [edge, conversation, directory, roles, moderation, space, vouch, reputation] = await Promise.all(["edge", "conversation", "directory", "roles", "moderation", "space", "vouch", "reputation"].map(n => ctx.require(n)));
+  const [edge, conversation, directory, roles, moderation, space, vouch, reputation, theme] = await Promise.all(["edge", "conversation", "directory", "roles", "moderation", "space", "vouch", "reputation", "theme"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 

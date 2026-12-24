@@ -135,7 +135,7 @@ export async function start(ctx) {
       if (sub !== "settings" || !sp || sp.outside) return false;
       // IN AN APP's FRAME: the host's to go there (its rules are the space's governance, never the app's; FOUNDATION §3).
       if (ctx.system) await ctx.system("settings", { kind, app, yours });
-      else location.replace((await ctx.require("app-settings")).href(sp, app));
+      else location.replace(await (await ctx.require("app-settings")).href(sp, app));
       return true;
     };
     // THE PLACE's NAME, for a page's head: the space's, the person's, or what this list is.

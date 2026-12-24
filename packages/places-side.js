@@ -44,7 +44,9 @@ export async function mount(ctx, el) {
   el.replaceChildren(style, panel);
   document.body.append(open);
   // A choice made, or a tap outside: the drawer closes (on a phone).
-  panel.addEventListener("click", e => e.target.closest(".line") && shut(false));
+  // (A link's click is the loader's, stopped there: its press is heard, and the address changing.)
+  panel.addEventListener("pointerup", e => e.target.closest(".line") && setTimeout(() => shut(false)));
+  addEventListener("hashchange", () => shut(false), { signal: ctx.signal });
   addEventListener("pointerdown", e => !el.contains(e.target) && !open.contains(e.target) && shut(false), { signal: ctx.signal });
   addEventListener("keydown", e => e.key === "Escape" && shut(false), { signal: ctx.signal });
   ctx.signal?.addEventListener("abort", () => open.remove());

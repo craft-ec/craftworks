@@ -40,7 +40,7 @@ export async function start(ctx) {
 }`;
   document.head.append(style);
   const { h } = await ctx.require("theme");
-  const { faceEl } = await ctx.require("directory");
+  const directory = await ctx.require("directory");
 
   // WHAT SOMEONE WROTE, whole (`markdown`): its media and embedded items where they were written, its other files below.
   const written = it =>
@@ -153,7 +153,7 @@ export async function start(ctx) {
         ...[
           m.el,
           h("h1", { textContent: it.title }),
-          h("div", { className: "line" }, h("span", { className: "who" }, faceEl(it.by, 36), h("span", {}, cards.author(it.by, items.appOf(it.kind)), h("span", { className: "s", textContent: `${cards.ago(it.at)}${k ? ` · ${k.label}` : ""}${cards.counted(it)}${it.private ? " · only you" : ""}` }))), bar),
+          h("div", { className: "line" }, h("span", { className: "who" }, directory.faceEl(it.by, 36), h("span", {}, cards.author(it.by, items.appOf(it.kind)), h("span", { className: "s", textContent: `${cards.ago(it.at)}${k ? ` · ${k.label}` : ""}${cards.counted(it)}${it.private ? " · only you" : ""}` }))), bar),
           fields.length ? h("div", { className: "fields" }, ...fields) : null,
           cards.marks(it),
           parts.about && it.body ? h("div", { className: "about" }, written(it)) : null,
