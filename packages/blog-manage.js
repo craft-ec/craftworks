@@ -17,10 +17,8 @@ export async function start(ctx) {
   css.textContent = `@layer components {
       .blm { display: grid; gap: var(--cw-space-4); max-width: 1040px; width: 100%; margin: 0 auto; min-width: 0; }
       .blm .head { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
-      .blm .head h2 { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
-      .blm .tabs { display: flex; gap: var(--cw-space-4); border-bottom: 1px solid var(--cw-line); overflow-x: auto; }
-      .blm .tabs a { padding: var(--cw-space-2) 0; color: var(--cw-muted); text-decoration: none; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px; }
-      .blm .tabs a.on { color: var(--cw-fg); font-weight: 600; border-color: var(--cw-accent); }
+      .blm .head .of { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+      .blm .head h2, .blm .head p { margin: 0; }
       .blm .which { display: flex; gap: 6px; flex-wrap: wrap; }
       .blm .which a { text-decoration: none; color: inherit; font-size: var(--cw-text-sm); padding: 2px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill); }
       .blm .which a.on { background: var(--cw-accent-soft); color: var(--cw-accent); border-color: transparent; font-weight: 600; }
@@ -154,7 +152,7 @@ export async function start(ctx) {
         h("span", { className: "t" }, cards.author(m.did, "blog")),
         h("p", { className: "s", textContent: [m.role === "owner" ? "Owner" : m.edits ? "Editor" : "Writer", plural(m.theirs.length, "article"), m.theirs[0] ? `latest ${day(m.theirs[0].at)}` : null].filter(Boolean).join(" · ") }),
         h("div", { className: "tools" }, m.theirs.length ? link("Their articles", `${at.base}/by/${m.did}`) : null)))),
-      h("div", { className: "tools" }, link("Add people and change roles", `#/spaces/${sp.id}`), (await r.can(at.me, "apps")) === true ? link("Who approves", `${at.base}/settings`) : null),
+      h("div", { className: "tools" }, link("Add people and change roles", `#/spaces/${sp.id}`), (await r.can(at.me, "apps")) === true ? link("Who approves", `#/spaces/${sp.id}/blog`) : null),
     ];
   }
 
@@ -302,12 +300,11 @@ export async function start(ctx) {
   async function page(v) {
     const { at, sub, front } = v;
     const [tab, which] = sub.split("/");
-    const [key, , make] = TABS.find(t => t[0] === tab) ?? TABS[0];
+    const [, name, make] = TABS.find(t => t[0] === tab) ?? TABS[0];
     const editor = at.space ? await ctx.optional("blog: press.mayEdit", press.mayEdit(at.space), () => false) : true;
     const inside = await make({ ...v, which, editor });
     return h("div", { className: "blm" },
-      h("div", { className: "head" }, h("h2", {}, "Manage ", ...(front.title ? [front.title] : at.space ? theme.named(space.shown(at.space)) : ["your blog"])), link("See the blog", at.base), h("a", { className: "cw-btn primary", href: `${at.base}/write`, textContent: "Write" })),
-      h("nav", { className: "tabs", ariaLabel: "Manage" }, ...TABS.map(([k, t]) => h("a", { href: `${at.base}/manage/${k}`, className: k === key ? "on" : "", textContent: t, ...(k === key ? { ariaCurrent: "page" } : {}) }))),
+      h("div", { className: "head" }, h("div", { className: "of" }, h("h2", { textContent: name }), h("p", { className: "s" }, ...(front.title ? [front.title] : at.space ? theme.named(space.shown(at.space)) : ["Your blog"]))), link("See the blog", at.base), h("a", { className: "cw-btn primary", href: `${at.base}/write`, textContent: "Write" })),
       ...inside);
   }
   return { page, verdict };

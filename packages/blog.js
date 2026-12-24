@@ -187,7 +187,8 @@ export async function mount(ctx, el) {
         h("div", {}, h(slim ? "div" : "h1", slim ? { className: "s" } : {}, name), front.tagline && !slim ? h("p", { className: "tagline", textContent: front.tagline }) : null),
         // FOLLOW: the one follow — a person's menu, as Board's; a space's is the side panel's (Join, Follow).
         at.who === "person" ? h("button", { type: "button", className: "cw-btn primary", textContent: "Follow…", onclick: e => person.open(e.currentTarget, at.person) }) : null,
-        front.mayChange && !slim ? link("Change the look", at.href("manage/look")) : null),
+        front.mayChange && !slim ? link("Change the look", at.href("manage/look")) : null,
+        !slim && me && (at.who === "mine" || (at.space && !at.others && !at.space.outside)) ? h("a", { className: "cw-btn primary", href: at.href("write"), textContent: "Write" }) : null),
       h("div", { className: "menu" },
         h("nav", { ariaLabel: "Blog" }, ...entries.map(([sub, text]) => h("a", { href: sub ? at.href(sub) : at.base, className: sub === on ? "on" : "", textContent: text, ...(sub === on ? { ariaCurrent: "page" } : {}) }))),
         h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), q.blur(), q.value.trim() && (location.hash = at.href(`search/${encodeURIComponent(q.value.trim())}`))) }, theme.icon("search"), q)));
@@ -289,7 +290,7 @@ export async function mount(ctx, el) {
     const href = it => (at.who === "discover" ? at.href(`p/${it.ref}`) : pageOf(it));
     const say = at.saved ? "Nothing saved yet. Save on an article keeps it here." : at.shared ? "Nothing shared with you." : q ? "No public article of the last year has all of those words." : at.who === "discover" ? `No public articles ${bar.span()}.` : `Nothing ${bar.span()}. What the people and spaces you follow publish shows here.`;
     return h("div", { className: "list" },
-      h("div", { className: "head" }, h("h2", { textContent: title }), at.who === "discover" ? h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), find.blur(), (location.hash = find.value.trim() ? at.href(`search/${encodeURIComponent(find.value.trim())}`) : at.base)) }, theme.icon("search"), find) : null),
+      h("div", { className: "head" }, h("h2", { textContent: title }), at.who === "discover" ? h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), find.blur(), (location.hash = find.value.trim() ? at.href(`search/${encodeURIComponent(find.value.trim())}`) : at.base)) }, theme.icon("search"), find) : null, at.who === "discover" && me ? h("a", { className: "cw-btn primary", href: "#/blog/write", textContent: "Write" }) : null),
       at.saved || at.shared || q ? null : bar.el(),
       ...(list.length ? list.map(it => h("article", { className: "post" }, h("div", { className: "txt" }, heading(it, href(it)), excerpt(it), line(it, { where: true })), picture(it, href(it)))) : [none(say)]),
       at.saved || at.shared || q ? null : bar.older("Older articles", list.length));
@@ -399,6 +400,7 @@ export async function mount(ctx, el) {
     await (await ctx.require("blog-write")).open({ root: outer, sp, it, draftRef, editRef, front, home: sp ? `#/s/${sp.id}/blog` : "#/blog", pageOf, go: hash => (location.hash = hash), stay: hash => ctx.background("blog: address", ctx.stay(hash)) });
   }
 
+  const SECTIONS = [["posts", "Posts", "file"], ["writers", "Writers", "people"], ["comments", "Comments", "comment"], ["look", "Look", "palette"], ["stats", "Stats", "chart"]];
   let drawn = null;
   let holding = false; // something typed in Manage, not saved yet
   async function draw() {
@@ -414,11 +416,13 @@ export async function mount(ctx, el) {
     const mine = at.who === "mine";
     const inside = !!at.space && !at.others && !at.space.outside;
     const manage = s === "manage" || s.startsWith("manage/") || s === "drafts" || s === "review";
-    at.tabs(
-      // (Always there, whichever page is open — owner 10-22, no nav that comes and goes: the blog open, else yours.)
-      [{ label: "Manage", href: inside ? at.href("manage") : "#/blog/manage", on: manage }],
-      { yoursOn: mine && !manage && !/^(write|edit|p)(\/|$)/.test(s), create: { label: "Write", href: inside ? at.href("write") : "#/blog/write", on: s === "write" || s.startsWith("write/") } },
-    );
+    // (`…/drafts` and `…/review`, as they were linked before Manage: its Posts.)
+    const sub = s === "drafts" ? "posts/drafts" : s === "review" ? "posts/review" : s.replace(/^manage\/?/, "") || "posts";
+    // MANAGE in the side panel, its pages beneath it: yours always there (owner 10-22, no nav that comes and goes), and
+    // the open space's own beneath the space.
+    const manageOf = (base, on) => ({ label: "Manage", icon: "edit", href: `${base}/manage`, on,
+      menu: SECTIONS.map(([k, label, icon]) => ({ label, icon, href: `${base}/manage/${k}`, on: on && sub.split("/")[0] === k })) });
+    at.tabs([manageOf("#/blog", mine && manage), ...(inside ? [{ ...manageOf(at.base, manage), here: true }] : [])], { yoursOn: mine && !manage && !/^(write|edit|p)(\/|$)/.test(s) });
     // WRITING (a new article, a draft, an edit) and an ARTICLE's page: drawn once — never again under its writer.
     const once = s.startsWith("p/")
       ? () => article(decodeURIComponent(s.slice(2)))
@@ -432,11 +436,9 @@ export async function mount(ctx, el) {
     if (once) return void (await once().catch(async e => outer.replaceChildren(theme.state((await ctx.say(e)) ?? "", { failed: true }))));
     // EVERY OTHER PAGE: a VIEW (`ctx.view`, render form) — built again when what it reads changes, put in place only
     // when it differs, never over what is being typed.
-    // (`…/drafts` and `…/review`, as they were linked before Manage: its Posts.)
-    const sub = s === "drafts" ? "posts/drafts" : s === "review" ? "posts/review" : s.replace(/^manage\/?/, "");
     const pageNow = async s => {
       if (at.who === "discover" || at.saved || at.shared || at.following || at.friends) return stream(s);
-      if (manage && (mine || inside)) return (await ctx.require("blog-manage")).page({ at: { ...at, me }, sub: sub || "posts", articles: here, front: await frontHere(), pageOf, touched: () => (holding = true), draw: () => draw() });
+      if (manage && (mine || inside)) return (await ctx.require("blog-manage")).page({ at: { ...at, me }, sub, articles: here, front: await frontHere(), pageOf, touched: () => (holding = true), draw: () => draw() });
       return blog(s);
     };
     view = ctx.view(outer, {
