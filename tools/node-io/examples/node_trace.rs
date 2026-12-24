@@ -26,7 +26,7 @@ async fn main() -> anyhow::Result<()> {
         if let wire::Incoming::DelegateMissing { .. } = got {
             anyhow::bail!("the node does not hold this build: {got:?}");
         }
-        if let wire::Incoming::EngineBytes(list) = got {
+        if let wire::Incoming::EngineBytes { msgs: list, .. } = got {
             for m in list {
                 match craftworks_identity::decode_answer(&m) {
                     Some((_, craftworks_identity::Answer::Trace { lines })) => {
