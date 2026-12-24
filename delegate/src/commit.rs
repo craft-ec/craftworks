@@ -32,6 +32,7 @@
 //! ITS ONE EXCEPTION, A DOOR's COPY (`copy`): a contract's state got, written once and read only through the entry that
 //! names it — written to its own key before the commit, the entry in it.
 
+use crate::bytes::{Buf, Ref};
 use std::collections::BTreeMap;
 
 /// THE BASE: `(key, value)`s, the newest value of each as of its last compaction — and, first among them, `NEXT`: the
@@ -141,9 +142,9 @@ fn copy(key: &[u8], value: &[u8]) -> bool {
 
 /// The journal kept (a run's first read): the base, then each segment after it in order, up to the first not there.
 pub fn load<S: Store + ?Sized>(s: &S) -> Journal {
-    let e: Vec<(Vec<u8>, Vec<u8>)> = s.stored(JOURNAL).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    let e: Vec<(Buf, Buf)> = s.stored(JOURNAL).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
     let mut j = Journal::default();
-    for (k, v) in e {
+    for (Buf(k), Buf(v)) in e {
         if k.as_slice() == NEXT {
             j.base = v.try_into().ok().map(u64::from_le_bytes).unwrap_or(0);
             continue;
@@ -151,9 +152,9 @@ pub fn load<S: Store + ?Sized>(s: &S) -> Journal {
         j.put(k, v);
     }
     j.next = j.base;
-    while let Some((_, e)) = s.stored(&seg_key(j.next)).and_then(|b| bincode::deserialize::<(u64, Vec<(Vec<u8>, Option<Vec<u8>>)>)>(&b).ok()).filter(|(n, _)| *n == j.next) {
-        for (k, v) in e {
-            j.apply(k, v);
+    while let Some((_, e)) = s.stored(&seg_key(j.next)).and_then(|b| bincode::deserialize::<(u64, Vec<(Buf, Option<Buf>)>)>(&b).ok()).filter(|(n, _)| *n == j.next) {
+        for (Buf(k), v) in e {
+            j.apply(k, v.map(|v| v.0));
         }
         j.next += 1;
     }
@@ -225,7 +226,8 @@ pub fn plan<S: Store + ?Sized>(s: &S, j: &Journal, writes: &BTreeMap<Vec<u8>, Ve
     let compact = out_due || j.segments() + 1 >= SEG_HARD || (spare && j.segments() + 1 >= SEG_SOFT);
     if !compact {
         // (THE COMMIT: one segment, this run's changes only.)
-        out.push((seg_key(j.next), bincode::serialize(&(j.next, &changes)).expect("a segment encodes")));
+        let seg: Vec<(Ref, Option<Ref>)> = changes.iter().map(|(k, v)| (Ref(k), v.as_deref().map(Ref))).collect();
+        out.push((seg_key(j.next), bincode::serialize(&(j.next, seg)).expect("a segment encodes")));
         next.next += 1;
         return Plan { writes: out, next };
     }
@@ -251,6 +253,7 @@ pub fn plan<S: Store + ?Sized>(s: &S, j: &Journal, writes: &BTreeMap<Vec<u8>, Ve
     let e = next.entries();
     let mut base: Vec<(Vec<u8>, Vec<u8>)> = vec![(NEXT.to_vec(), j.next.to_le_bytes().to_vec())];
     base.extend(e.iter().cloned());
+    let base: Vec<(Ref, Ref)> = base.iter().map(|(k, v)| (Ref(k), Ref(v))).collect();
     out.push((JOURNAL.to_vec(), bincode::serialize(&base).expect("a journal encodes")));
     next.at = e.len() as u64;
     next.m = e.into_iter().enumerate().map(|(i, (k, v))| (k, (i as u64, v))).collect();

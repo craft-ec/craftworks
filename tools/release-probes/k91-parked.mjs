@@ -7,6 +7,7 @@
 // Y's member moved, OLD unregistered again.
 //   OLD=<built tree> NEW=<built tree> node k91-parked.mjs <fresh>
 import { execSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, pinSpray, pinOnListing } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
@@ -79,7 +80,9 @@ const accounts = u => u.ev(async () => (await (await app.require("auth")).accoun
 // code stays and answers — gone from fz is asked only of an earlier one. Its binary: `FREENET_fz`, else `FREENET`.)
 const version = execSync(`"${process.env.FREENET_fz || process.env.FREENET || "freenet"}" --version`, { encoding: "utf8" }).match(/(\d+)\.(\d+)\.(\d+)/).slice(1).map(Number);
 const STAYS = version[0] > 0 || version[1] > 2 || (version[1] === 2 && version[2] >= 177);
-const unregistered = async (u, prior) => !!prior && (!(await holds(u, prior)) || (STAYS && "its code stays, freenet 0.2.177+"));
+// (There, the page's own lifecycle line, `RETIRED → UNREGISTERED`, once for each login so far: `times`.)
+const taken = prior => readdirSync(TRACE).filter(f => /^17693-.*\.trace$/.test(f)).flatMap(f => readFileSync(`${TRACE}/${f}`, "utf8").split("\n")).filter(l => l.includes(`lifecycle build: ${prior.slice(0, 12)}: RETIRED → UNREGISTERED`)).length;
+const unregistered = async (u, prior, times) => !!prior && (STAYS ? taken(prior) >= times : !(await holds(u, prior)));
 const holds = (u, prior) => u.ev(async p => !(await (await app.require("auth")).identity.accountsFrom(p))?.missing, prior);
 async function unlockAs(u, pin, did) {
   await logout(u);
@@ -111,7 +114,7 @@ const OLD = yPrior ? await U.ev(p => app.identityPrior.find(x => x.startsWith(p)
 // 3. X logs in: OLD retired, its accounts kept here, OLD unregistered.
 check("X logs in on NEW", (await unlockAs(U, PIN.x, X)) === X, X);
 // (Read on the NODE — the sweep ran on the page before the login reloaded it.)
-const gone = await unregistered(U, OLD);
+const gone = await unregistered(U, OLD, 1);
 check("OLD unregistered after X's login", gone, { gone, OLD: OLD?.slice(0, 12) });
 const parked = await U.ev(async () => (await (await app.require("auth")).identity.parkedAccounts())?.parked ?? null);
 check("OLD's accounts kept here (Y among them)", !!parked?.find(p => p.prior === OLD && p.accounts.includes(Y)), parked);
@@ -123,7 +126,7 @@ check("logged out, the login still lists Y with its build", after.find(a => a.di
 
 // 5. Y logs in: OLD registered again, Y's member moved; OLD unregistered again.
 check("Y logs in on NEW though its build was unregistered", (await unlockAs(U, PIN.y, Y)) === Y, Y);
-const goneAgain = await unregistered(U, OLD);
+const goneAgain = await unregistered(U, OLD, 2);
 check("OLD unregistered again after Y's login", goneAgain, { gone: goneAgain, OLD: OLD?.slice(0, 12) });
 const spray = await pinOnListing(TRACE, U.ev, 17693);
 check("no PIN to a build naming other accounts (FOUNDATION B1)", spray.length === 0, spray.slice(0, 6));

@@ -361,10 +361,23 @@ struct Round {
 }
 
 fn load<H: Host>(h: &H) -> Option<Round> {
-    h.get_secret(ROUND).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok())
+    LIVE.with(|l| crate::live::get(l, h, ROUND))
 }
 fn keep<H: Host>(h: &mut H, r: Option<&Round>) {
-    h.set_secret(ROUND, &r.map(|r| bincode::serialize(r).expect("a round encodes")).unwrap_or_default());
+    LIVE.with(|l| crate::live::keep(l, h, ROUND, r));
+}
+/// (The round held while one pump steps it: `live`.)
+pub fn live_begin() -> bool {
+    LIVE.with(crate::live::begin)
+}
+pub fn live_end<H: Host>(h: &mut H) {
+    LIVE.with(|l| crate::live::end(l, h, ROUND));
+}
+pub fn live_drop() {
+    LIVE.with(crate::live::drop);
+}
+thread_local! {
+    static LIVE: std::cell::RefCell<crate::live::Live<Round>> = const { crate::live::Live::new() };
 }
 fn issued<H: Host>(h: &H) -> Vec<[u8; 32]> {
     h.get_secret(ISSUED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
