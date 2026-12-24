@@ -26,6 +26,7 @@
 //                                                     // profile, those they follow and their friends'); sort "hot" | "new" | "top"
 //   await posts.get(ref)   await posts.thread(ref)    // one post; its comments as a tree (`replies`), best first
 //   await posts.comment(post, re, body, { files })   await posts.vote(ref, 1 | -1 | 0, post)   await posts.remove(ref)
+//   await posts.settleAll()       // this person's comments and marks read as widely as what they are about, no more
 //   await posts.syncPublic()      // this person's items on each board, public exactly while the board reads in public
 //   await posts.boards()                             // the spaces this person is in: their boards
 //   await posts.boardOf(ref | id)                    // the space a board post or board id is in (null: a profile's)
@@ -227,7 +228,8 @@ export async function start(ctx) {
       // (a comment, a vote, a subtitle) as that item is. Not bound to Board: a space's place holds every kind.
       const readsAnyone = domain => domainReads(r, domain);
       const rootsHere = new Map(); // item id → { kind, aud, in } (every author's, as listed)
-      const learnKinds = () => [...a.list(), ...b.list()].forEach(x => rootsHere.set(x.id, { kind: x.kind, aud: x.aud ?? null, in: x.in ?? null }));
+      // (The members' row last: a public copy not yet taken back never says what its item is now.)
+      const learnKinds = () => [...b.list(), ...a.list()].forEach(x => rootsHere.set(x.id, { kind: x.kind, aud: x.aud ?? null, in: x.in ?? null }));
       // WHAT ATTACHES TO AN ITEM FOLLOWS THAT ITEM (ARCHITECTURE §7): a comment, a vote, a section, a ballot is public
       // exactly when the ROOT item it is about, here, is — the root's own kind's domain AND the root's own audience (10-21:
       // the row's own `aud`, never set on a comment, made comments on a members-only item public). An item kept about
@@ -263,6 +265,14 @@ export async function start(ctx) {
           const inA = new Map(a.own().map(x => [x.key, x.value]));
           const inB = new Map(b.own().map(x => [x.key, x.value]));
           learnKinds();
+          // (What a row of theirs is about, not among what is read yet: read from its time on — a comment on an old post
+          // was taken for one about nothing, and its public copy dropped.)
+          const unread = [...inA.values()].map(v => rowAbout(v)).filter(x => x && !x.includes("/") && !rootsHere.has(x)).map(timeOf).filter(Boolean);
+          if (unread.length) {
+            const from = Math.min(...unread);
+            await Promise.all([a.since?.(from), b.since?.(from)]);
+            learnKinds();
+          }
           for (const [k, v0] of inA) {
             if (pubOfValue(v0)) {
               const v = await currentKeys(v0);
@@ -287,6 +297,24 @@ export async function start(ctx) {
             await listPublic(`space:${sp.id}/${about}`, x, where).catch(e => ctx.failed("posts", e, `listing ${k} in Discover: ${e?.message ?? e}`));
           }
         })().finally(() => (syncing = null)));
+      // SOMETHING HERE KEPT TO ITS MEMBERS SINCE (its author's change, as it arrives): this person's public rows about it
+      // taken back then, never left until they next write — and what they kept of their own about it, in their profile.
+      const wereOpen = new Set();
+      const narrowed = () => {
+        learnKinds();
+        const shut = [];
+        for (const [id, x] of rootsHere)
+          if (isPublic({ id, ...x })) wereOpen.add(id);
+          else if (wereOpen.delete(id)) shut.push(`space:${sp.id}/${id}`);
+        if (shut.length) ctx.background("items: this person's own about it", settleSaid(shut));
+        if (syncing) return;
+        const pubs = b.own();
+        if (!pubs.length) return;
+        const about = x => (x && !x.includes("/") ? rootsHere.has(x) : false);
+        if (pubs.some(x => about(rowAbout(x.value)) && !pubOfValue(x.value))) ctx.background("items: public copies taken back", sync());
+      };
+      a.onChange(narrowed);
+      b.onChange(narrowed);
       const dedupe = (list, key) => {
         const seen = new Set();
         return list.filter(x => !seen.has(key(x)) && seen.add(key(x)));
@@ -308,6 +336,8 @@ export async function start(ctx) {
           return ctx.least([a.state, b.state]);
         },
         sync,
+        // This person's rows here kept about something ELSEWHERE (`in` a full reference), each its own root.
+        elsewhere: async () => (await a.ownAll?.(), a.own().map(x => ({ id: x.key, about: rowAbout(x.value) })).filter(x => x.about?.includes("/")).map(x => ({ ...a.list().find(i => i.id === x.id), ...x })).filter(x => x.kind && x.kind !== "reaction" && x.aud !== "members")),
         post: async (kind, body, opts = {}) => {
           await Promise.all([a.settled, b.settled]);
           const id = await a.post(kind, body, opts);
@@ -342,6 +372,17 @@ export async function start(ctx) {
   // A PROFILE's room: their public tail. YOURS also holds your PRIVATE posts (per post: "only you"), sealed in your
   // account's table `journal` — with their comments and votes, so nothing of them reaches the public tail.
   const JOURNAL = "journal";
+  // WHAT A STORED ROW IS ABOUT (a comment's post, a caption's video, a vote's item), or null: it stands on its own.
+  const rowAbout = value => {
+    try {
+      const v = JSON.parse(value);
+      return TOP.has(v.kind) ? null : (v.in ?? v.item ?? null);
+    } catch {
+      return null;
+    }
+  };
+  // When an item was made, by its id (`t` ‖ time in ms, base 36); 0: not such an id.
+  const timeOf = id => parseInt(/^t([0-9a-z]{9})/.exec(id)?.[1] ?? "0", 36);
   const profileRoom = did =>
     opened(did, async () => {
       const pub = await content.in({ kind: "public", did, name: TAIL });
@@ -385,6 +426,25 @@ export async function start(ctx) {
           if (!it) throw new Error("that item is not yours here");
           await to.post(it.kind, it.body, { id, at: it.at, ...(it.title ? { title: it.title } : {}), ...(it.re ? { re: it.re } : {}), ...(it.in ? { in: it.in } : {}), files: it.files ?? [], meta: it.meta ?? null });
           await from.remove(id);
+        },
+        // THIS PERSON's ROWS ABOUT something (a comment, a caption, a vote), public and private: `{ key, about, private,
+        // files, kind }` — and those MOVED between the two as they stand, under their own keys.
+        said: async () => {
+          await Promise.all([privReady, pub.settled]);
+          await priv.settled;
+          await Promise.all([pub.ownAll?.(), priv.ownAll?.()]);
+          return [pub, priv].flatMap(r => r.own().map(x => ({ key: x.key, value: x.value, about: rowAbout(x.value), private: r === priv })).filter(x => x.about).map(({ value, ...x }) => ({ ...x, kind: JSON.parse(value).kind, files: JSON.parse(value).files ?? [] })));
+        },
+        moveSaid: async (keys, on) => {
+          await privReady;
+          const [from, to] = on ? [pub, priv] : [priv, pub];
+          const rows = new Map(from.own().map(x => [x.key, x.value]));
+          // (Put where it goes before it is taken from where it was: never in neither.)
+          for (const k of keys)
+            if (rows.has(k)) {
+              await to.putOwn(k, rows.get(k));
+              await from.dropOwn(k);
+            }
         },
       };
     });
@@ -960,11 +1020,81 @@ export async function start(ctx) {
     if (audience !== "public" && audience !== "private") return null;
     if (whereOf(ref) !== (await me())) throw new Error("only your own items");
     const kept = await carry.before?.();
+    const said = await refsAbout(ref);
     await (await profileRoom(await me())).setPrivate(idOf(ref), audience === "private");
     await placeFiles(it.files ?? [], null, audience === "public", dom);
+    await settleSaid(said);
     if (audience === "public" && !it.meta?.unlisted) await listPublic(ref, { kind: it.kind, at: it.at }, { did: await me() }).catch(e => ctx.failed("posts", e, `listing ${ref}: ${e.message}`));
     await carry.after?.(kept);
     return ref;
+  }
+
+  // An item and every comment on it, by reference: what this person's comments and marks about it are about.
+  const refsAbout = async ref => {
+    const deep = cs => cs.flatMap(c => [c.ref, ...deep(c.replies)]);
+    return [ref, ...deep(await ctx.optional("items: its thread", () => threadHere(ref, {}), () => []))];
+  };
+  // WHETHER ANYONE MAY READ what `ref` names NOW: true, false, or null — not known (never guessed). What attaches to
+  // something (a comment) as that is; one moved, as where it went. Another person's item not in their public tail, READ
+  // WHOLE, is one they no longer show (made private, or deleted).
+  async function openNow(ref, known = new Map(), hops = 0) {
+    if (hops > 8) return null;
+    return ctx.optional("items: whether it is public", () => ctx.cache(known, ref, () => openHere(String(ref), known, hops)), () => null);
+  }
+  async function openHere(ref, known, hops) {
+    const up = it => (it.meta?.movedTo ? openNow(it.meta.movedTo, known, hops + 1) : null);
+    if (ref.startsWith("space:")) {
+      const sp = await boardOf(ref);
+      if (!sp) return null;
+      const room = await boardRoom(sp);
+      await sinceItem(room, idOf(ref));
+      const it = room.list().find(x => x.id === idOf(ref));
+      return it ? (it.meta?.movedTo ? up(it) : !!it.pub) : null;
+    }
+    const room = await profileRoom(whereOf(ref));
+    await room.settled;
+    if (whereOf(ref) === (await me())) await room.said();
+    const it = room.list().find(x => x.id === idOf(ref));
+    if (it) return it.meta?.movedTo ? up(it) : TOP.has(it.kind) ? !it.private : openNow(it.in, known, hops + 1);
+    return whereOf(ref) !== (await me()) && ["present", "absent"].includes(room.state?.s) ? false : null;
+  }
+  // WHAT THIS PERSON SAID ABOUT SOMETHING IS READ AS THAT THING IS (12-24: a post made private left its author's comments
+  // and votes on it in their public tail): each of their comments, captions, votes and other marks kept in their own
+  // profile, moved to their private items while what it is about is not public, and back once it is. Only its writer can
+  // move a row — another's comment follows when THEIR page next looks (`upkeep`). `within`: only those about these refs.
+  async function settleSaid(within = null) {
+    const mine = await me();
+    if (!mine) return 0;
+    const room = await profileRoom(mine);
+    const only = within && new Set(within);
+    const rows = (await room.said()).filter(x => !only || only.has(x.about));
+    const known = new Map();
+    let moved = 0;
+    // (Private ones first: what is about them is decided by where they now are.)
+    for (const about of new Set(rows.map(x => x.about))) {
+      const open = await openNow(about, known);
+      if (open === null) continue;
+      const off = rows.filter(x => x.about === about && x.private === open);
+      if (!off.length) continue;
+      await room.moveSaid(off.map(x => x.key), !open);
+      for (const x of off) await placeFiles(x.files, null, open, kinds.policyDomain(x.kind)).catch(e => ctx.failed("posts", e, `a comment's files: ${e.message}`));
+      moved += off.length;
+    }
+    if (moved) ctx.log("posts", { what: `${moved} of this person's comments and marks moved with what they are about` });
+    return moved;
+  }
+  // …AND EVERYWHERE THEY WROTE (`upkeep`'s job: as a page opens, then hourly) — in each space with something public, the public
+  // copies of what is no longer public there taken back; what they keep there about something not public, its members'.
+  async function settleAll() {
+    await settleSaid();
+    const known = new Map();
+    for (const sp of await ctx.optional("items: boards", boards(), () => [])) {
+      const r = await roles.of(sp);
+      if (!r?.domains().some(d => domainReads(r, d))) continue;
+      const room = await boardRoom(sp);
+      for (const x of await room.elsewhere()) if ((await openNow(x.about, known)) === false) await room.editFull(x.id, x.body, { aud: "members" });
+      await room.sync();
+    }
   }
 
   // WHERE AN ITEM's FILES ARE UPLOADED, before it is made (the one rule — every picker, the publisher, Drive ask it,
@@ -1326,7 +1456,7 @@ export async function start(ctx) {
     return out.filter(x => !seen.has(x.ref) && seen.add(x.ref)).sort((a, b) => a.at - b.at);
   }
   // An item of this person's EDITED (a subtitle's text or label): its body, files and meta.
-  async function editItem(ref, body, { files = null, meta = null, title = undefined } = {}) {
+  async function editItem(ref, body, { files = null, meta = null, title = undefined, aud = undefined } = {}) {
     // Its files where it is, public exactly when it is (`placeOf`).
     if (files?.length) {
       const at = await placeOf(ref);
@@ -1334,7 +1464,7 @@ export async function start(ctx) {
     }
     if (ref.startsWith("space:")) {
       const sp = await boardOf(ref);
-      if (sp) return (await boardRoom(sp)).editFull(idOf(ref), body, { files, meta, title });
+      if (sp) return (await boardRoom(sp)).editFull(idOf(ref), body, { files, meta, title, aud });
       // NOT IN IT (public participation): what this person wrote there lives in their own profile (`~<did>~<id>`).
       const m = /^~(did:craftec:[^~]+)~(.+)$/.exec(idOf(ref));
       if (!m || m[1] !== (await me())) throw await notInBoard(ref);
@@ -1430,5 +1560,5 @@ export async function start(ctx) {
     },
     // THE RANKING (a feed's sort), the one: what `list` orders by — for a list made of several (`tag`'s).
     rank: (list, sort = "new", by = null) => [...list].sort(sorter(sort, by)),
-    room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere, mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), get: ctx.total("items.get", () => null, get), setFiles, attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], thread), vote, remove, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
+    room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere, mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), get: ctx.total("items.get", () => null, get), setFiles, attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], thread), vote, remove, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
 }

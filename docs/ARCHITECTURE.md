@@ -325,6 +325,12 @@ one about an item ELSEWHERE (a full reference) is its own root; a root not yet r
 engine (`roles`) is one; this is the one SUBJECT it is asked about. (Found 10-21: codoc, files, comment files,
 captions, Drive and the board's public copies each answered it themselves — comments on a members-only item went
 public, a doc made private kept its text public, files of narrower audiences stayed readable by the whole space.)
+WHAT IS SAID ABOUT AN ITEM STOPS BEING PUBLIC WITH IT (12-24: a post made private left the comments and votes on it in
+their writers' public tails). Only a row's writer can move it, so each person's page does it for their own
+(`items.settleSaid`): the author's at once, as the audience changes; another's as the change reaches their open page (a
+space's item), else when their page next opens (`items.settleAll`, from `upkeep`), which also finds what an earlier
+version left public. UNTIL THEN another person's comment stays readable by whoever holds its address. Another person's
+item gone from their public tail, read whole, counts as no longer public — made private and deleted look the same.
 
 **Answered or arriving (10-22).** A table read is the place's ANSWER only when every feed it is built on had the node's
 answer (rows, or "not there") — not silence (`storage`: a table's `answered()`, a room's, the feed's). A feed whose
