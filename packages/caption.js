@@ -1,6 +1,6 @@
 // CAPTION, a page (the Caption app): the lens on captions — subtitles, lyrics, transcripts (`caption-store`).
-//   `#/caption`                YOURS, by the video or audio each is for — whatever space they are kept in; one whose
-//                              video is gone can be put on another (`…/m/<ref>`)
+//   `#/caption`                YOURS: the titles of the videos and audio they are for, each with its captions at a glance,
+//                              opening its page below; one whose video is gone can be put on another (`…/m/<ref>`)
 //   `#/s/<space>/caption`, Discover   its videos and audio, each with its captions and a way to add one
 //   `…/for/<item>[~<file>]`    ONE video's or audio's: every caption on it, by anyone; add one — a file, or written here
 //   `…/e/<ref>`                THE EDITOR: the video playing beside the lines, each with its times and words
@@ -32,6 +32,15 @@ export async function mount(ctx, el) {
       .sb .of h1 { font-size: 1.375rem; }
       .sb .of a.t { color: inherit; text-decoration: none; }
       .sb .of a.t:hover { text-decoration: underline; }
+      .sb .titles { display: grid; }
+      .sb .of.title { grid-template-columns: 128px minmax(0, 1fr); padding: var(--cw-space-3) var(--cw-space-2); border-bottom: 1px solid var(--cw-line); color: inherit; text-decoration: none; }
+      .sb .of.title:hover { background: var(--cw-hover); }
+      .sb .of.title > div { display: grid; gap: 3px; min-width: 0; }
+      .sb .of.title .s b { color: var(--cw-fg); font-weight: 600; }
+      .sb .of.title .still { position: relative; }
+      .sb .of .long { position: absolute; right: 5px; bottom: 5px; padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, .72); color: #fff; font-size: var(--cw-text-xs); font-variant-numeric: tabular-nums; }
+      .sb .facts { display: flex; flex-wrap: wrap; gap: 0 var(--cw-space-4); }
+      .sb .waiting { color: var(--cw-accent); font-weight: 600; }
       .sb .group .cw-rows { margin-top: var(--cw-space-2); }
       .sb .more { position: relative; }
       .sb .more > summary { list-style: none; cursor: pointer; }
@@ -72,6 +81,7 @@ export async function mount(ctx, el) {
       .sb textarea.raw { font-family: var(--cw-font-mono); font-size: 13px; line-height: 1.6; min-height: 480px; padding: var(--cw-space-3); width: 100%; box-sizing: border-box; }
       @media (max-width: 760px) {
         .sb .of { grid-template-columns: 84px minmax(0, 1fr); }
+        .sb .of.title { grid-template-columns: 104px minmax(0, 1fr); align-items: start; padding: var(--cw-space-3) 0; }
         .sb .of > .end { grid-column: 1 / -1; justify-self: start; }
         .sb .desk { grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); }
         .sb .play { top: 0; padding: var(--cw-space-2) 0; border-bottom: 1px solid var(--cw-line); }
@@ -176,6 +186,32 @@ export async function mount(ctx, el) {
   const of = (it, { sub = null, end = null, title = "h2" } = {}) =>
     h("div", { className: "of" }, still(it), h("div", {}, h(title, {}, it ? h("a", { className: "t", href: pageOf(it), textContent: it.title || "Untitled" }) : "Its video is no longer here"), sub ? h("p", { className: "s" }, sub) : null), end ? h("span", { className: "end" }, end) : null);
 
+  // ONE TITLE of a list: a row that opens its page (`…/for/<item>`), and its captions at a glance — how many and in which
+  // languages, whose, when one last changed, who can see this person's.
+  const plural = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+  const seenBy = t => (t.open ? "everyone" : t.place ? `members of ${t.place.name ?? "its space"}` : "only you");
+  function titled({ ref, it, tracks, all }) {
+    const mine = all.filter(t => t.by === me);
+    const theirs = all.length - mine.length;
+    const names = [...new Set(all.map(t => subs.languageName(t.lang) || t.name))];
+    const seen = [...new Set((mine.length ? mine : tracks).map(seenBy))];
+    const last = Math.max(...all.map(t => t.edited || t.at));
+    const length = fileOf(it)?.duration;
+    const mark = still(it);
+    if (length) mark.append(h("span", { className: "long", textContent: subs.time(Math.round(length)).replace(/^0|\.0+$/g, "") }));
+    const facts = [
+      theirs ? (mine.length ? `${mine.length} yours, ${theirs} by others` : `${theirs} by others`) : all.length > 1 ? "All yours" : "Yours",
+      `Changed ${theme.when(last)}`,
+      seen.join() === "only you" ? "Only you see them" : `${mine.length && theirs ? "Yours seen by" : "Seen by"} ${seen.join(" or ")}`,
+    ];
+    const waiting = all.some(t => ["e", "c", "t"].some(mode => unsaved?.slot.startsWith(`${mode}|${t.ref}|`))) || unsaved?.slot.startsWith(`n|${ref}|`);
+    return h("a", { className: "of title", href: link("for", ref) }, mark, h("div", {},
+      h("h2", { textContent: it ? it.title || "Untitled" : "Its video is no longer here" }),
+      h("p", { className: "s" }, h("b", { textContent: plural(all.length, "caption") }), ` · ${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`),
+      h("p", { className: "s facts" }, ...facts.map(f => h("span", { textContent: f }))),
+      waiting ? h("p", { className: "s waiting", textContent: "Changes not saved yet" }) : null));
+  }
+
   // Each list is a VIEW (`ctx.view`: loading, empty, redrawn when what it read changes); its intro and the bar drawn once.
   let listView = null;
   async function list({ person = null, via = false }) {
@@ -186,15 +222,19 @@ export async function mount(ctx, el) {
         // BY WHAT THEY ARE FOR, in the order they came.
         const groups = new Map();
         for (const t of ts) (groups.get(t.in) ?? groups.set(t.in, []).get(t.in)).push(t);
-        const out = await Promise.all([...groups].map(async ([ref, tracks]) => ({ ref, it: await itemOf(ref), tracks })));
+        const out = await Promise.all([...groups].map(async ([ref, tracks]) => {
+          const it = await itemOf(ref);
+          // (Everyone's on it, not only those listed here; one of theirs on another file of a post is not among them.)
+          const on = it ? await subs.tracksFor(ref, undefined, { outside: await items.outsideOf(ref) }) : [];
+          return { ref, it, tracks, all: [...on, ...tracks.filter(t => !on.some(x => x.ref === t.ref))] };
+        }));
         return ctx.stated(out, ts.state);
       },
       draw: groups =>
-        h("div", {}, ...groups.map(({ ref, it, tracks }) =>
-          h("section", { className: "group" },
-            of(it, { sub: it ? null : "Move its captions to another video, or download them.", end: it && me ? h("a", { className: "cw-btn", href: link("for", ref) }, icon("plus"), "Add a language") : null }),
-            h("div", { className: "cw-rows" }, ...tracks.map(t => row(t, { it }))),
-          )), at.saved ? null : bar.older("Older", groups.length)),
+        // (Another person's, its video gone: there is no page of it to open, so it stands here itself.)
+        h("div", {}, h("div", { className: "titles" }, ...groups.map(g =>
+          g.it || g.tracks.every(t => t.by === me) ? titled(g) : h("section", { className: "group" }, of(null), h("div", { className: "cw-rows" }, ...g.tracks.map(t => row(t)))),
+        )), at.saved ? null : bar.older("Older", groups.length)),
       looks: { empty: () => h("div", {}, theme.state(at.saved ? "Nothing saved yet." : person || via ? `No captions ${bar.span()}.` : `You made no captions ${bar.span()}. Open a video or a track and choose Add captions.`), at.saved ? null : bar.older("Older", 0)) },
     });
     return h("div", {}, head(at.title, { sub: person || via ? null : "Subtitles, lyrics and transcripts you made, by what they are for." }), at.saved ? null : bar.el(), host);
@@ -251,11 +291,17 @@ export async function mount(ctx, el) {
   // ONE VIDEO's or AUDIO's captions, and adding one.
   async function forItem(ref, key) {
     const it = await itemOf(ref);
-    if (!it) return theme.state("That video or audio is not here any more.");
+    // THIS PERSON's on it, wherever each is kept and whichever file of a post it is for — its video here or gone.
+    const mine = me && !key ? (await subs.mine({ sort: "new", window: "all" })).filter(t => t.in === ref) : [];
+    if (!it)
+      return mine.length
+        ? h("div", {}, theme.back("#/caption", "Your captions"), h("div", { className: "group" }, of(null, { title: "h1", sub: "Move its captions to another video, or download them." })), h("div", { className: "cw-rows" }, ...mine.map(t => row(t))))
+        : theme.state("That video or audio is not here any more.");
     const file = key ? fileOf(it, key) : undefined;
     if (key && !file) return theme.state("That file is not in this post any more.");
     const outside = await items.outsideOf(it.ref);
-    const tracks = await subs.tracksFor(it.ref, file, { outside });
+    const on = await subs.tracksFor(it.ref, file, { outside });
+    const tracks = [...on, ...mine.filter(t => !on.some(x => x.ref === t.ref))];
     const NAME = nameFor(it);
     const said = h("p", { className: "said", role: "alert" });
     const lang = language();

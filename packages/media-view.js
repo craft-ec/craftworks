@@ -7,7 +7,7 @@
 // shows): read beside the media, never after it; those on the item shown as soon as they are read, others as they come;
 // only the one SHOWN is fetched. The reader's language first, as they last chose it (`caption-store.prefs`: on or off,
 // language, size — every video, every device). A video says them on its picture; and for either, THE WORDS under it:
-// every line in order, the one said now lit and kept in view, a click plays from it, any language.
+// every line in order, in that same language, the one said now lit and kept in view, a click plays from it.
 //
 //   const mv = await ctx.require("media-view");
 //   const v = mv.create({ file, item, kind, cover, outside, label, onNote, onLevel, onLevels })
@@ -148,9 +148,11 @@ export async function start(ctx) {
       bar.replaceChildren(
         ...[
           h("button", { type: "button", className: "open", ariaExpanded: String(opened), onclick: () => ((opened = !opened), draw(), opened && read()) }, icon("down"), kind === "video" ? "Transcript" : NAME),
-          tracks.length > 1
+          // (A video's language is chosen in ONE place, the menu on its picture, and the words follow it — 12-24. An audio
+          // has no such menu: its choice is here.)
+          kind === "audio" && tracks.length > 1
             ? h("select", { ariaLabel: `${NAME}: language`, onchange: e => chosen(e.target.value, true) }, ...tracks.map(t => h("option", { value: t.ref, textContent: nameOf(t), selected: t.ref === shown })))
-            : tracks.length ? h("span", { textContent: tracks[0].name }) : null,
+            : tracks.length ? h("span", { textContent: nameOf(tracks.find(t => t.ref === shown) ?? tracks[0]) }) : null,
           problem ? h("span", { role: "alert", textContent: problem }) : null,
           problem ? h("button", { type: "button", className: "cw-btn chip", textContent: "Try again", onclick: () => read(true) }) : null,
           add,
@@ -194,7 +196,7 @@ export async function start(ctx) {
       now(true);
       ctx.background("media-view: prefs", subs.setPrefs(change));
     };
-    // CHOSEN by the reader: a track, or none (`quiet`: from the words' own list — the picture's captions stay as they are).
+    // CHOSEN by the reader: a track, or none (`quiet`: from an audio's own list — whether videos say theirs stays as it is).
     function chosen(ref, quiet = false) {
       const t = tracks.find(x => x.ref === ref);
       if (t) (shown = t.ref), (byHand = true);
