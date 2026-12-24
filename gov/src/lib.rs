@@ -152,6 +152,20 @@ pub fn join_proof(code: &str, did: &str) -> String {
     h.finalize().to_hex().to_string()
 }
 
+/// A join VOUCHED FOR: `{ act, did, join, at }` — the space's owner saying that the `join` act `join`, `did`'s own,
+/// counted. A join by a code is judged by its invite, and an invite is never public: a reader outside a public space
+/// could not judge it (nor whose device wrote it), so nobody who came in by a code was on the list they read. It names
+/// neither the code nor the invite. Members judge the join itself, as before.
+pub const VOUCHED: &str = "vouched";
+/// The vouch for a counted `join` act: at the join's own time (what came before and after it stays so).
+pub fn vouch(join: &Value) -> Option<Value> {
+    if s(join, "act") != Some("join") {
+        return None;
+    }
+    let id = s(join, "id")?;
+    Some(serde_json::json!({ "act": VOUCHED, "did": s(join, "by")?, "join": id, "at": num(join.get("at")), "deps": [id] }))
+}
+
 pub fn list_of(who: &str) -> Option<&str> {
     who.strip_prefix("list:").filter(|id| !id.is_empty() && id.len() <= 40)
 }
@@ -438,13 +452,20 @@ impl Gov {
         }
     }
 
+    /// Whether this replay can judge `did`'s `join` act by itself: it counts by the acts here, or it names a code whose
+    /// invite is here (then the invite decides, whatever anyone vouches).
+    fn judges_join(&self, did: &str, join: &Value, now: f64) -> bool {
+        let known = s(join, "join") == Some("code") && some_s(join, "p").is_some_and(|p| self.invites.values().any(|i| join_proof(&i.code, did) == p));
+        known || (s(join, "by") == Some(did) && self.admits(did, join, at_or(join, now)).is_ok())
+    }
+
     /// The BASE ROLE `did` held at `at` (by the counted grants, transfers and removals before it): "owner", "admin", or
     /// "member" for one listed then with no grant — None: not listed then.
     pub fn role_at(&self, did: &str, at: f64) -> Option<&str> {
         let set = self.role_history.iter().filter(|(t, d, _)| *t <= at && d == did).last().map(|(_, _, r)| r.as_deref());
         match set {
             Some(r) => r,
-            None => self.counted.iter().any(|a| a.get("at").and_then(Value::as_f64).unwrap_or(0.0) <= at && matches!(s(a, "act"), Some("added" | "admitted" | "member")) && s(a, "did") == Some(did) || (s(a, "act") == Some("join") && s(a, "by") == Some(did))).then_some("member"),
+            None => self.counted.iter().any(|a| a.get("at").and_then(Value::as_f64).unwrap_or(0.0) <= at && matches!(s(a, "act"), Some("added" | "admitted" | "member" | VOUCHED)) && s(a, "did") == Some(did) || (s(a, "act") == Some("join") && s(a, "by") == Some(did))).then_some("member"),
         }
     }
 
@@ -494,6 +515,17 @@ impl Gov {
     /// THE REPLAY. `first`: the space's first owner (its id proves it). `writers`: node key → DID. `now`: the time an
     /// admission carrying none is judged at (the caller's clock).
     pub fn replay(rows: &[Row], writers: &BTreeMap<String, String>, first: Option<&str>, now: f64) -> Gov {
+        let g = Gov::replay_by(rows, writers, first, now, &BTreeSet::new());
+        // THE SPACE HANDED ON: its owner vouches for joins from before it was theirs too — who came to own it is known
+        // only once replayed (a vouch moves no ownership), so its vouches are judged in a second pass.
+        let later: BTreeSet<String> = g.role_history.iter().filter(|(_, d, r)| r.as_deref() == Some("owner") && Some(d.as_str()) != first).map(|(_, d, _)| d.clone()).collect();
+        if later.is_empty() || !rows.iter().any(|r| r.value.contains(VOUCHED)) {
+            return g;
+        }
+        Gov::replay_by(rows, writers, first, now, &later)
+    }
+    /// The replay, `later` the accounts known to own the space further on (`replay`).
+    fn replay_by(rows: &[Row], writers: &BTreeMap<String, String>, first: Option<&str>, now: f64, later: &BTreeSet<String>) -> Gov {
         let mut g = Gov { owner: first.map(str::to_string), ..Gov::default() };
         let parsed: Vec<(&Row, Value)> = rows.iter().filter_map(|r| Some((r, serde_json::from_str::<Value>(&r.value).ok().filter(Value::is_object)?))).collect();
         // Removed, banned and leaving members' nodes, as their act names them: theirs (what they wrote still counts as
@@ -527,6 +559,8 @@ impl Gov {
                 v
             })
             .collect();
+        // The `join` acts by id, for the vouches that name them.
+        let joins: BTreeMap<String, Value> = acts.iter().filter(|a| s(a, "act") == Some("join")).filter_map(|a| Some((s(a, "id")?.to_string(), a.clone()))).collect();
         acts.sort_by(|a, b| num(a.get("at")).total_cmp(&num(b.get("at"))).then_with(|| s(a, "id").cmp(&s(b, "id"))));
 
         if let Some(o) = first {
@@ -578,6 +612,17 @@ impl Gov {
                 "reject" => invite_ok && did.is_some(),
                 // ENTERED BY ITSELF (a code, the open door, a level): its own act, by the replay's own rule.
                 "join" => did.is_none_or(|d| d == by) && g.admits(&by, &a, at_or(&a, now)).is_ok(),
+                // VOUCHED (`vouch`): the owner's word that `did`'s own `join` counted — for a reader who cannot judge it. The
+                // owner's then, or a later owner's; never one's who has handed the space on. It lets back in nobody put
+                // out, and says nothing to a reader who judges the join itself: the join counts, or its code is known here.
+                VOUCHED => {
+                    let owned = g.role_history.iter().any(|(_, d, w)| *d == by && w.as_deref() == Some("owner"));
+                    let join = some_s(&a, "join");
+                    (g.owner.as_deref() == Some(by.as_str()) || (!owned && later.contains(&by)))
+                        && join.is_some()
+                        && !banned_did
+                        && did.is_some_and(|d| !removed.contains(d) && !join.and_then(|j| joins.get(j)).is_some_and(|j| g.judges_join(d, j, now)))
+                }
                 "hide" => g.may(&by, r, need),
                 "transfer" => g.may(&by, r, need) && did.is_some_and(|d| d != by && !removed.contains(d)),
                 "invite" => invite_ok && code.is_some() && !inv_exists,
@@ -735,7 +780,7 @@ impl Gov {
                     }
                 }
             }
-            if matches!(act, "added" | "admitted" | "member") {
+            if matches!(act, "added" | "admitted" | "member" | VOUCHED) {
                 removed.remove(did.unwrap());
                 g.roster.insert(did.unwrap().into());
                 g.ever_listed.insert(did.unwrap().into());

@@ -2278,9 +2278,10 @@ fn g2c4a_a_public_spaces_roster_and_listing_are_its_owners_nodes() {
     let Io::Put { state, .. } = &puts[0] else { unreachable!() };
     let want = format!("{{\"id\":\"{}\",\"name\":\"Makers\",\"kind\":\"server\",\"governance\":{{\"owner\":\"{}\",\"nonce\":null}}}}", hex(&SPACE), w.owner.id());
     assert!(state.windows(want.len()).any(|x| x == want.as_bytes()), "index.js listSpace's bytes");
+    w.net.answer(&puts[0]);
     let again = [w.run(), release(&mut w)].concat();
     assert_eq!(owner_public_acts(&w).len(), 2, "nothing more published");
-    assert!(discover_puts(&again).is_empty(), "listed once a day");
+    assert!(discover_puts(&again).is_empty(), "there: not sent again that day");
     assert!(!again.iter().any(|x| matches!(x, Io::Update { .. } | Io::Put { code: Code::Tail, .. })), "no write the next round: {again:?}");
 
     // CONTROLS.
@@ -2294,6 +2295,99 @@ fn g2c4a_a_public_spaces_roster_and_listing_are_its_owners_nodes() {
     let mut c = with_discover(bee_world(&[added], &b));
     let asked = [c.run(), release(&mut c)].concat();
     assert!(owner_public_acts(&c).is_empty() && discover_puts(&asked).is_empty(), "control: a space not public — neither");
+}
+
+/// ONE WHO JOINED BY A CODE, FOR A READER OUTSIDE (12-24, Blog's visitor saw the owner's articles alone): C's `join`
+/// counts here by its invite, which is never public. The owner's node vouches for it beside its copies; the replay of
+/// what a reader outside has — the public acts, their writers — lists C, and nothing public names the code. The next
+/// round: nothing more. A space from before the upgrade is this test's own: C joined, nothing vouched, nobody joins
+/// again. CONTROLS: `NO_VOUCH` — C not listed; a space NOT public — nothing written.
+#[test]
+fn a_joiner_by_code_is_vouched_for_by_its_owners_node() {
+    const CODE: &str = "abcd-efgh-1234-5678";
+    let run = |public: bool| {
+        let (b, c) = (person(0x71), person(0x76));
+        let mut acts = vec![json!({ "act": "added", "did": b.id(), "at": 10 }), json!({ "act": "invite", "code": CODE, "uses": 1, "at": 11 })];
+        if public {
+            acts.push(json!({ "act": "policy", "path": "text", "action": "read", "who": "anyone", "at": 5 }));
+        }
+        let mut w = bee_world(&acts, &b);
+        let dev = SigningKey::from_bytes(&[0xC5; 32]);
+        let cred = identity::credential(&c.did, &dev.verifying_key().to_bytes(), &c.mls_pub, &craftworks_account::owner_seed(&c.entropy).unwrap());
+        c.publish_member(&mut w.net, &[cred]);
+        let ep = [(0u64, S0)];
+        let cat = table::table_name(&SPACE, "tables");
+        let mut cc = Feed::new(&dev, &cat, &cat, &ep);
+        cc.put(&table::table_name(&SPACE, "acts"), r#"{"b":1}"#);
+        w.net.seed_tail(&cc.o);
+        let mut ca = Feed::new(&dev, &table::table_name(&SPACE, "acts"), &blinded("acts"), &ep);
+        ca.put("j0", &json!({ "act": "join", "join": "code", "p": craftworks_gov::join_proof(CODE, &c.id()), "at": 12 }).to_string());
+        w.net.seed_tail(&ca.o);
+        let address = table::sealed_bag_address(&SPACE, "writers");
+        let item = table::seal_open_item(&SPACE, &json!({ "w": hex(&dev.verifying_key().to_bytes()), "did": c.id() }), [3; 12]);
+        w.net.answer(&Io::Put { code: Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, &item)]) });
+        for _ in 0..3 {
+            w.run();
+        }
+        let first = owner_public_acts(&w);
+        w.run();
+        assert_eq!(owner_public_acts(&w), first, "vouched once");
+        (first, w.owner.id(), c.id(), w.said())
+    };
+    // (Outside: only the owner's device is known, as the space's id proves it.)
+    let outside = |got: &BTreeMap<String, serde_json::Value>, owner: &str| {
+        let rows: Vec<craftworks_gov::Row> = got.iter().map(|(k, v)| craftworks_gov::Row { id: k.clone(), value: v.to_string(), writer: Some("w0".into()) }).collect();
+        craftworks_gov::Gov::replay(&rows, &[("w0".to_string(), owner.to_string())].into_iter().collect(), Some(owner), NOW as f64).roster
+    };
+    let (got, owner, c, said) = run(true);
+    assert!(outside(&got, &owner).contains(&c), "C listed outside: {got:?} {said:?}");
+    assert!(!format!("{got:?}").contains(CODE) && !got.values().any(|a| a["act"] == "invite"), "no code, no invite: {got:?}");
+    let (got, owner, c, _) = with_flag(&crate::acts::NO_VOUCH, || run(true));
+    assert!(got.len() >= 2 && !outside(&got, &owner).contains(&c), "control (`NO_VOUCH`): {got:?}");
+    let (got, ..) = run(false);
+    assert!(got.is_empty(), "control: a space not public — nothing: {got:?}");
+}
+
+/// A DISCOVER ITEM THAT DID NOT LAND IS SENT AGAIN (12-24: marked listed when sent; the write was lost and the space was
+/// in no Discover till the next day). Its PUT lost: sent again within a few wake-ups, less and less often; landed: seen,
+/// and never again that day. The same with the bag NOT THERE at first (a new network — a page makes it). CONTROL
+/// (`LISTED_ONCE_SENT`): once, then nothing.
+#[test]
+fn a_discover_item_that_did_not_land_is_sent_again() {
+    let b = person(0x71);
+    let public = json!({ "act": "policy", "path": "", "action": "join", "who": "anyone", "at": 5 });
+    // (`lands`: the first of its PUTs that reaches the network; none before it.)
+    let sent = |bag_from: usize, lands: usize| {
+        let mut w = bee_world(&[public.clone()], &b);
+        let mut puts = Vec::new();
+        for i in 0..60 {
+            if i == bag_from {
+                w = with_discover(w);
+            }
+            // (`run` answers every PUT; one that is LOST leaves the bag on the network as it was.)
+            let bag = id(BAG, &crate::acts::pointers_address("discover:spaces"));
+            let before = w.net.st.get(&bag).cloned();
+            let asked = [w.run(), release(&mut w)].concat();
+            for x in discover_puts(&asked) {
+                puts.push(i);
+                match &before {
+                    Some(st) if puts.len() < lands => drop(w.net.st.insert(bag, st.clone())),
+                    _ => drop(w.net.answer(&x)),
+                }
+            }
+        }
+        puts
+    };
+    let lost = sent(0, 3);
+    assert_eq!(lost.len(), 3, "sent until it landed, then no more: {lost:?}");
+    assert!(lost[2] <= 10, "soon: {lost:?}");
+    // (Each `run` here is 10 wake-ups: 60 of them, 10 hours.)
+    let never = sent(0, usize::MAX);
+    assert!((8..=16).contains(&never.len()) && never.windows(2).skip(4).all(|w| w[1] - w[0] >= 6), "never landing: less and less often: {never:?}");
+    let late = sent(30, 1);
+    assert!(!late.is_empty() && late[0] >= 30, "the bag there late: {late:?}");
+    let once = with_flag(&crate::acts::LISTED_ONCE_SENT, || sent(0, 3));
+    assert_eq!(once.len(), 1, "control (`LISTED_ONCE_SENT`): {once:?}");
 }
 
 /// A LEVEL GROUP's LAPSED MEMBER PUT OUT BY A MEMBER's NODE (G2c 4a — conversation.js `lapse`, every upkeep pass of an

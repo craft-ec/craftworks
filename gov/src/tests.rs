@@ -556,3 +556,71 @@ fn a_role_held_then_passes_then_and_not_after_it_is_taken_back() {
     assert_eq!(ts(X), [false, false, false, false, true, false, false], "X: from its assign to the role's deletion");
     assert!(!g.passes_did("role:mods", M, Some("member")), "now: M no longer");
 }
+
+/// A JOIN BY A CODE, SEEN FROM OUTSIDE: the invite is never public, so the join alone lists nobody; the owner's vouch does.
+fn public_join() -> (Row, Row, Row) {
+    let invite = act("i", "no", 1, json!({ "act": "invite", "code": "c1", "expires": 100 }));
+    let join = act("j", "nx", 5, json!({ "act": "join", "join": "code", "p": join_proof("c1", X) }));
+    let inside = gov(&[invite.clone(), join.clone()]);
+    let v = vouch(inside.counted.last().unwrap()).expect("a join");
+    assert!(!v.to_string().contains("c1") && v.get("p").is_none(), "names no code: {v}");
+    (invite, join, Row { id: "v".into(), value: v.to_string(), writer: Some("no".into()) })
+}
+
+#[test]
+fn an_owners_vouch_lists_a_joiner_for_a_reader_without_the_invite() {
+    let (invite, join, vouched) = public_join();
+    assert!(!gov(&[join.clone()]).roster.contains(X), "control: the join alone");
+    let g = gov(&[join.clone(), vouched.clone()]);
+    assert!(g.roster.contains(X) && g.role_at(X, 5.0) == Some("member") && g.role_at(X, 4.0).is_none());
+    // The joiner's device is not known yet (a reader outside learns it from the list), or its feed is not read.
+    let unknown = Row { writer: Some("??".into()), ..join.clone() };
+    assert!(gov(&[unknown, vouched.clone()]).roster.contains(X) && gov(&[vouched.clone()]).roster.contains(X));
+    // The owner's copy of a join that was sealed: written by the owner's device.
+    assert!(gov(&[Row { writer: Some("no".into()), ..join.clone() }, vouched.clone()]).roster.contains(X));
+    // A member judges the join itself: the replay is the same with the vouch and without.
+    let (with, without) = (gov(&[invite.clone(), join.clone(), vouched]), gov(&[invite, join]));
+    assert_eq!((&with.counted, &with.roster, &with.ever_listed), (&without.counted, &without.roster, &without.ever_listed));
+}
+
+#[test]
+fn only_the_owner_vouches() {
+    let (_, join, vouched) = public_join();
+    for node in ["na", "nm", "nx", "??"] {
+        assert!(!gov(&[join.clone(), Row { writer: Some(node.into()), ..vouched.clone() }]).roster.contains(X), "{node}");
+    }
+    let admin = act("g", "no", 1, json!({ "act": "grant", "did": A, "role": "admin" }));
+    assert!(!gov(&[admin, join.clone(), Row { writer: Some("na".into()), ..vouched.clone() }]).roster.contains(X), "an admin's");
+    // A member's own join copied with a code it does not have: no vouch, not listed.
+    let forged = act("f", "nm", 6, json!({ "act": "join", "join": "code", "p": join_proof("c1", X) }));
+    assert!(!gov(&[join, vouched, forged]).roster.contains(M));
+}
+
+#[test]
+fn a_vouch_never_brings_back_who_was_put_out() {
+    let (invite, join, vouched) = public_join();
+    for out in [json!({ "act": "remove", "did": X }), json!({ "act": "ban", "did": X })] {
+        // Put out after, or before, the join: out either way, wherever the vouch is.
+        assert!(!gov(&[join.clone(), vouched.clone(), act("r", "no", 9, out.clone())]).roster.contains(X));
+        assert!(!gov(&[join.clone(), vouched.clone(), act("r", "no", 2, out)]).roster.contains(X));
+    }
+    let left = act("l", "nx", 9, json!({ "act": "leave" }));
+    assert!(!gov(&[join.clone(), vouched.clone(), left]).roster.contains(X));
+    // The invite known here and revoked before the join: it decides, not the vouch.
+    let revoked = act("k", "no", 3, json!({ "act": "revoke-invite", "code": "c1" }));
+    assert!(!gov(&[invite, revoked, join, vouched]).roster.contains(X));
+}
+
+#[test]
+fn a_space_handed_on_keeps_its_vouches_and_its_new_owner_vouches_for_older_joins() {
+    let (_, join, vouched) = public_join();
+    let handed = act("t", "no", 8, json!({ "act": "transfer", "did": A }));
+    assert!(gov(&[join.clone(), vouched.clone(), handed.clone()]).roster.contains(X), "the first owner's, made while theirs");
+    let by_a = Row { writer: Some("na".into()), ..vouched.clone() };
+    assert!(gov(&[join.clone(), by_a.clone(), handed.clone()]).roster.contains(X), "the new owner's, for a join before");
+    assert!(!gov(&[join.clone(), by_a]).roster.contains(X), "control: never handed on");
+    // One who handed it on vouches for nobody after.
+    let late = act("j2", "nm", 9, json!({ "act": "join", "join": "code", "p": join_proof("c2", M) }));
+    let v = act("v2", "no", 9, json!({ "act": "vouched", "did": M, "join": "j2" }));
+    assert!(!gov(&[handed, late, v]).roster.contains(M));
+}
