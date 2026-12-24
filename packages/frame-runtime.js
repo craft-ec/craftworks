@@ -90,7 +90,9 @@ export const SOURCE = `
       // A COPY to the clipboard: the host's (its gesture check and cap) — a frame is never given the clipboard itself.
       copy: text => call("copy", String(text)),
       // A SYSTEM PAGE (an app's settings in a space): drawn by the host in the app's place.
-      system: (page, opts) => call("system", page, opts) };
+      system: (page, opts) => call("system", page, opts),
+      // THE ADDRESS of what is open already (a new item saved: its own, for a reload or a link): changed, the app kept.
+      stay: href => call("stay", String(href)) };
     globalThis.app = ctx;
     // ITS NAVIGATION is the page's: a link to a place (#/…) or a hash set by the app goes to the host, which routes.
     addEventListener("click", e => {

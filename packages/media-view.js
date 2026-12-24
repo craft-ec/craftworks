@@ -39,7 +39,7 @@ export async function start(ctx) {
     .cw-mv .timed p.on { color: var(--cw-fg); font-weight: 600; }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const { h, icon } = await ctx.require("theme");
   const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 
   function create({ file, item = null, kind = null, cover = false, outside = null, label = null, itemKind = null, onNote = null, onLevel = null, onLevels = null, place = true } = {}) {
@@ -120,7 +120,7 @@ export async function start(ctx) {
       // A COVER until played: nothing loads before.
       const c = h("button", { type: "button", className: `cover${kind === "audio" ? " audio" : ""}`, title: `Play ${file?.name ?? kind}` });
       if (file?.preview) c.append(h("img", { src: file.preview, alt: file?.name ?? "" }));
-      else c.append(h("span", { className: "ic", textContent: kind === "audio" ? "🎵" : "🎬" }));
+      else c.append(h("span", { className: "ic" }, icon(kind === "audio" ? "audio" : "video")));
       c.append(h("span", { className: "play", textContent: "▶" }), h("span", { className: "cap", textContent: [file?.name, file?.duration ? clock(file.duration) : ""].filter(Boolean).join(" · ") }));
       c.onclick = e => (e.stopPropagation(), play());
       el.append(...[c, caption].filter(Boolean));
