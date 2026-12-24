@@ -714,8 +714,19 @@ impl Open {
     /// from the key and the id, so the bytes are the same as the first put's under that key); a PARITY block is coded
     /// again from its group's members, all held. `(sealed, state)`; `None`: neither can be made here.
     pub fn stored(&self, cid: &Cid, groups: &[AssetGroup]) -> Option<(bool, Vec<u8>)> {
-        let state = match self.blocks.0.get(cid) {
-            Some(body) => contract_keys::block::block_state(cid, body)?,
+        let state = self.state_of(cid, groups)?;
+        if !self.sealed_tree() {
+            return Some((false, state));
+        }
+        // Under the TREE's key — the one its address comes from — never another.
+        let (by, _) = self.tree_key_ref()?;
+        Some((true, seal_block(&self.address_key()?, by, cid, &state)))
+    }
+
+    /// A block of the asset in the clear (`kind ‖ body`): held, or a parity block coded again ([`Open::stored`]).
+    fn state_of(&self, cid: &Cid, groups: &[AssetGroup]) -> Option<Vec<u8>> {
+        match self.blocks.0.get(cid) {
+            Some(body) => contract_keys::block::block_state(cid, body),
             None => {
                 let g = groups.iter().find(|g| g.slots[g.k..].contains(cid))?;
                 let members: Option<Vec<Vec<u8>>> = g.slots[..g.k]
@@ -723,15 +734,9 @@ impl Open {
                     .map(|m| self.blocks.0.get(m).and_then(|b| contract_keys::block::block_state(m, b)))
                     .collect();
                 let p = freenet_prolly::parity::encode_group(&members?).ok()?.into_iter().find(|p| freenet_prolly::block_id(freenet_prolly::kind::PARITY, p) == *cid)?;
-                contract_keys::block::block_state(cid, &p)?
+                contract_keys::block::block_state(cid, &p)
             }
-        };
-        if !self.sealed_tree() {
-            return Some((false, state));
         }
-        // Under the TREE's key — the one its address comes from — never another.
-        let (by, _) = self.tree_key_ref()?;
-        Some((true, seal_block(&self.address_key()?, by, cid, &state)))
     }
 
     /// REPAIR: the group a missing tree block can be rebuilt from — the root's group of one, or the group a held
@@ -2179,175 +2184,9 @@ mod tests {
 // HISTORY (the page's only: `--features history`, which the identity delegate's build never names — its bytes, its
 // key, stay as they are).
 #[cfg(feature = "history")]
-impl Open {
-    /// THE ROOT of the table's tree now (none: never flushed).
-    pub fn root(&self) -> Option<Cid> {
-        self.writer.body().root
-    }
-
-    /// ITS HISTORY: the roots it had, each with when it was replaced, oldest first (`ROOT_LOG`).
-    pub fn root_log(&self) -> Vec<(u64, Cid)> {
-        let body = self.writer.body();
-        let Some(raw) = body.entries.get(ROOT_LOG).and_then(|e| e.value.clone()) else { return Vec::new() };
-        raw.chunks_exact(40)
-            .filter_map(|c| Some((u64::from_be_bytes(c[..8].try_into().ok()?), c[8..].try_into().ok()?)))
-            .collect()
-    }
-
-    /// The step LOGGING `root` (the one a flush just replaced) as replaced at `at_ms`, after `prior` — the log as it
-    /// was BEFORE that flush (a flush keeps only the tail's entries newer than itself: it drops the log, so it is read
-    /// first and written again here): entries before `keep_after_ms` dropped (the retention), and at most `max` kept
-    /// (the newest). `None`: nothing to log (already its last).
-    pub fn prepare_root_log(&mut self, prior: &[(u64, Cid)], root: Cid, at_ms: u64, keep_after_ms: u64, max: usize) -> Option<(u64, [u8; 32])> {
-        let mut log = prior.to_vec();
-        if log.last().map(|x| x.1) == Some(root) {
-            return None;
-        }
-        log.retain(|(t, _)| *t >= keep_after_ms);
-        log.push((at_ms, root));
-        let skip = log.len().saturating_sub(max);
-        let value: Vec<u8> = log[skip..].iter().flat_map(|(t, r)| [t.to_be_bytes().as_slice(), r.as_slice()].concat()).collect();
-        self.prepare(vec![Op::Set { key: ROOT_LOG.to_vec(), value }])
-    }
-
-    /// A row's VALUE in the tree at `root` (one the table had: its history) — `Need` names the blocks to fetch first
-    /// (the same as any read), `None`: no such row then.
-    pub fn value_at(&mut self, root: &Cid, key: &[u8]) -> Result<Step<Option<Vec<u8>>>, String> {
-        match freenet_prolly::read::get(&self.blocks, root, key) {
-            Ok(None) => Ok(Step::Ready(None)),
-            Ok(Some(v)) => match read_value(&self.blocks, v) {
-                Ok(b) => Ok(Step::Ready(Some(b.to_vec()))),
-                Err(ReadError::Need(ids)) => self.need(ids),
-                Err(e) => Err(format!("a value then does not read: {e:?}")),
-            },
-            Err(ReadError::Need(ids)) => self.need(ids),
-            Err(e) => Err(format!("the tree then does not read: {e:?}")),
-        }
-    }
-
-    /// Its HISTORY's asset: the blocks its LOGGED roots reach that its current tree does not — each old root a group
-    /// of one, each node's groups as [`Open::asset`] — so keeping the table keeps every version it can read back.
-    /// `Need` the current tree's nodes first, then the old trees' not held yet.
-    pub fn history_asset(&self) -> Result<Step<Vec<AssetGroup>>, String> {
-        let current = match self.asset()? {
-            Step::Ready(g) => g,
-            other => return Ok(other),
-        };
-        let mut seen: BTreeSet<Cid> = current.iter().flat_map(|g| g.slots.iter().copied()).collect();
-        let (mut groups, mut need) = (Vec::new(), Vec::new());
-        for (_, root) in self.root_log() {
-            if !seen.insert(root) {
-                continue;
-            }
-            groups.push(AssetGroup { slots: vec![root], k: 1 });
-            let mut stack = vec![root];
-            while let Some(cid) = stack.pop() {
-                let Some(bytes) = self.blocks.0.get(&cid) else {
-                    need.push(cid);
-                    continue;
-                };
-                let node = freenet_prolly::node::Node::parse(bytes).map_err(|e| format!("tree node {} does not parse: {e:?}", hex(&cid)))?;
-                let ids: Vec<Cid> = node.parity().collect();
-                let pn = freenet_prolly::parity::PARITY;
-                for (g, (_, members)) in freenet_prolly::parity::group_members(&node).into_iter().enumerate() {
-                    let new: Vec<Cid> = members.iter().copied().filter(|m| !seen.contains(m)).collect();
-                    if new.is_empty() {
-                        continue;
-                    }
-                    let par = ids.get(pn * g..pn * (g + 1)).unwrap_or(&[]);
-                    seen.extend(new.iter().copied());
-                    groups.push(AssetGroup { slots: [members.clone(), par.to_vec()].concat(), k: members.len() });
-                    if !node.is_leaf() {
-                        stack.extend(new);
-                    }
-                }
-            }
-        }
-        if !need.is_empty() {
-            return self.need(need);
-        }
-        Ok(Step::Ready(groups))
-    }
-}
-
-/// The tail's own row LOGGING the roots this table's tree had — its HISTORY (a flush replaces the root; the old one,
-/// with when it was replaced, is kept here so every row's earlier values can be read back: [`Open::value_at`]).
-/// Entries of 8 bytes (when, ms, big-endian) and 32 (the root), oldest first; pruned to the table's retention. Hidden
-/// from the rows; never written into the tree; never counted as a pending row (no flush is ever owed to it).
+mod history;
 #[cfg(feature = "history")]
-pub const ROOT_LOG: &[u8] = b"\0root-log";
-
-#[cfg(all(test, feature = "history"))]
-mod history_tests {
-    use super::*;
-    use craftec_register_contract::wire::Params;
-    use ed25519_dalek::{Signer, SigningKey};
-
-    const CODE: &[u8] = b"\0asm\x01\0\0\0";
-    fn sign(key: &SigningKey, o: &Open, seq: u64, hash: [u8; 32]) -> [u8; 64] {
-        key.sign(&Params::parse(&o.params).unwrap().signed_message(false, seq, &hash)).to_bytes()
-    }
-    fn write(key: &SigningKey, o: &mut Open, k: &str, v: &str) {
-        let (seq, h) = o.prepare_row(k.as_bytes(), v.as_bytes()).unwrap();
-        o.commit(sign(key, o, seq, h)).unwrap();
-    }
-    fn flush(key: &SigningKey, o: &mut Open) -> Vec<(Cid, Vec<u8>)> {
-        let Ok(Step::Ready(f)) = o.flush() else { panic!("a flush of held rows is ready") };
-        o.commit(sign(key, o, f.seq, f.hash)).unwrap();
-        f.blocks
-    }
-
-    /// HISTORY: a row changed across two flushes reads back at the root it had — the log written AFTER the flush that
-    /// replaced it (a flush drops the tail's older entries), from the log read BEFORE it; a reader with the state only
-    /// fetches the old tree's blocks as any read does.
-    #[test]
-    fn a_row_reads_back_as_it_was_at_a_logged_root() {
-        let key = SigningKey::from_bytes(&[5; 32]);
-        let member = key.verifying_key().to_bytes();
-        let mut o = Open::new(CODE, &member, "notes");
-        o.set_table_key([7; 32]);
-        let mut net: BTreeMap<Cid, Vec<u8>> = BTreeMap::new();
-        write(&key, &mut o, "a", "v1");
-        net.extend(flush(&key, &mut o));
-        let r1 = o.root().expect("a root after the first flush");
-        write(&key, &mut o, "a", "v2");
-        let prior = o.root_log();
-        net.extend(flush(&key, &mut o));
-        let r2 = o.root().unwrap();
-        assert_ne!(r1, r2);
-        assert!(o.root_log().is_empty(), "a flush keeps none of the tail's older entries");
-        let (seq, h) = o.prepare_root_log(&prior, r1, 1_000, 0, 20).expect("the replaced root is logged");
-        o.commit(sign(&key, &o, seq, h)).unwrap();
-        assert_eq!(o.root_log(), vec![(1_000, r1)]);
-        assert_eq!(o.pending_rows(), 0, "the log is no row: no flush is owed to it");
-        // A reader with the state only.
-        let mut r = Open::new(CODE, &member, "notes");
-        r.set_table_key([7; 32]);
-        assert!(r.absorb(&o.writer.state()));
-        let logged = r.root_log()[0].1;
-        let mut at = |root: Cid, k: &str| -> Option<Vec<u8>> {
-            for _ in 0..10 {
-                match r.value_at(&root, k.as_bytes()).unwrap() {
-                    Step::Ready(v) => return v,
-                    Step::Need(ids) => ids.iter().for_each(|id| assert!(r.absorb_block(id, &net[id]))),
-                    Step::Keys(k) => panic!("no epochs here: {k:?}"),
-                }
-            }
-            panic!("the read did not finish")
-        };
-        assert_eq!(at(logged, "a").as_deref(), Some(b"v1".as_slice()), "as it was then");
-        assert_eq!(at(r2, "a").as_deref(), Some(b"v2".as_slice()), "as it is now");
-        assert_eq!(at(logged, "zz"), None, "control: a row that never was");
-        // ITS HISTORY's asset: the old root and what only it reaches — none of the current tree's blocks.
-        let Ok(Step::Ready(now)) = o.asset() else { panic!("the writer holds its tree") };
-        let current: BTreeSet<Cid> = now.iter().flat_map(|g| g.slots.clone()).collect();
-        let Ok(Step::Ready(old)) = o.history_asset() else { panic!("the writer holds its old tree") };
-        let older: BTreeSet<Cid> = old.iter().flat_map(|g| g.slots[..g.k].to_vec()).collect();
-        assert!(older.contains(&r1), "the logged root is kept");
-        assert!(older.is_disjoint(&current), "nothing the current tree already keeps");
-        assert!(!current.contains(&r1), "control: the current tree does not reach the old root");
-    }
-}
+pub use history::{Found, HistoryAsset, Old, OldTree, ROOT_FOUND, ROOT_LOG};
 
 /// THE JOURNAL's WRITE COST (10-20, live: "putting journal's tree" ×2607, 4 h of waits): a 500-row rolling window
 /// (each move a row put and the oldest removed) against appends alone — flushes, blocks and bytes for 400 moves, each

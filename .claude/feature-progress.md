@@ -1335,8 +1335,9 @@ Today a tail row is replaced in place and a flush replaces the root: old version
 - [x] H4 items.history(ref): each member's feed walked root by root → [{ at, by (the feed's writer), value }],
       consecutive duplicates folded, newest 20; History view (item page, note) with Restore.
 - [x] H5 Retention a space setting (5d49af7) (≤ the plan's ceiling: baseline 7 d / 20 v); premium ceiling with payments.
-Known limit: a table RESEALED (an epoch moved after a removal) starts its history again — older trees sit under the
-old key's addresses.
+A table RESEALED (an epoch moved, a fork healed) keeps its history (12-24; before, its older trees were looked for at the
+new key's addresses, where they never were): every logged root carries its tree's key id and two of its root's parity ids
+(`\0root-found`, `data/src/history.rs`), and each old block is asked for, rebuilt and put back where ITS tree has it.
 
 ## 2026-10-05 session
 - [x] History H1–H4 live (2ca407d): flush logs replaced root (7 d), keep keeps logged roots' blocks, items.history, 🕘 History + Restore. H5 (retention as a space setting) open. Not yet tested live.
@@ -3521,3 +3522,16 @@ Rule (owner, repeated): one implementation; the node decides, the page asks and 
 - [ ] 3e re-key, departed writes, key status off the page
 - [ ] 4 lock: page wasm decision bindings removed; group-check bans them (mutant control)
 - [ ] 5 FOUNDATION/progress in place, release, owner-node log after login
+
+## 2026-12-24 history kept past a key change and a loss (branch only: not merged, not released)
+v467's health after login: the history of two spaces' `messages` not kept, a block of each "not on the network".
+- [x] Old trees found under their own key (`\0root-found`; `ROOT_LOG` unchanged: v467 pages read it, and drop the new row
+      when they flush — those roots are then taken to be under the current key, as before). Roots logged before this carry
+      no key: until they age out (7 days) one from before a key change is still looked for in the wrong place.
+- [x] An old root rebuilt from its logged parity; a leaf or node from its group in that tree.
+- [x] KEEP: a lost old block passed over and counted (`lost`, `unkeyed`, `expired` in its record), the rest kept; roots
+      past the retention not kept. A refused save's report carries the fault's own words (`said`).
+- [x] Tests: `cargo test -p craftworks-core --lib`, `cargo test -p craftworks-data --features history`,
+      `node --test tools/storage-history.test.mjs`. The identity delegate's build is byte-identical (no PIN).
+- [ ] Private nodes: a table written, its epoch moved, its history read and kept on another node.
+- Not shown: that a key change is what happened to the two live blocks. The refused save of `x0cce…-about`: cause unknown.

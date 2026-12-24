@@ -188,6 +188,12 @@ pub struct Core {
     /// A block REBUILT, by the contract it was lost at → its cid: what a read puts back (`tail_keep_put`) is named by
     /// that contract (owner 10-07: named so, the put found nothing and was never made — rebuilt blocks never went back).
     rebuilt: std::collections::HashMap<[u8; 32], freenet_prolly::Cid>,
+    /// HISTORY: the blocks of OLD trees asked for or listed, by (tail, the contract the block lives in) → the tree it is
+    /// of and its id: put back and rebuilt where THAT tree has it (`data::OldTree`), never at the current tree's key.
+    old: std::collections::HashMap<([u8; 32], [u8; 32]), (data::OldTree, freenet_prolly::Cid)>,
+    /// How each tree of a tail was found BEFORE its last flush (`data::Open::found`: the flush drops it), for the step
+    /// that logs the replaced root (`tail_log_root`).
+    found: std::collections::HashMap<[u8; 32], std::collections::BTreeMap<freenet_prolly::Cid, data::Found>>,
     /// THE PAGE READS FOR ITS DELEGATE (FOUNDATION §2 "THE PAGE READS FIRST"): the contracts asked for it
     /// (`first_read`), and the STATE the node answered for each — taken, as it was sent, when the page says it
     /// (`frames_first_reads`): the delegate's door holds it as if it had got it.
@@ -217,6 +223,8 @@ impl Core {
             held: Default::default(),
             repairs: Default::default(),
             rebuilt: Default::default(),
+            old: Default::default(),
+            found: Default::default(),
             assets: Default::default(),
             sent_at: Default::default(),
             held_send: Default::default(),
@@ -723,10 +731,8 @@ impl Core {
 
     /// A table's ASSET (phase 4, Lifecycle): its groups — each `k` members then parity — with every block's id and
     /// the contract it lives in (hex); or the blocks to GET first (as a read), or the epochs whose keys to get.
-    /// `history`: instead, the blocks only its LOGGED roots reach (its history, `data::Open::history_asset`) — asked
-    /// after the current asset, and added to what `tail_keep_put` makes from.
-    pub fn tail_asset(&mut self, id: &[u8; 32], history: bool) -> Result<AssetOut, String> {
-        match self.read(id, |o| if history { o.history_asset() } else { o.asset() })? {
+    pub fn tail_asset(&mut self, id: &[u8; 32]) -> Result<AssetOut, String> {
+        match self.read(id, |o| o.asset())? {
             Err(fetch) => Ok(AssetOut::Need(fetch)),
             Ok(data::Step::Need(_)) => unreachable!(),
             Ok(data::Step::Keys(e)) => Ok(AssetOut::Keys(e)),
@@ -736,31 +742,56 @@ impl Core {
                 for g in &groups {
                     let mut slots = Vec::new();
                     for c in &g.slots {
-                        let (sealed, params) = o
-                            .block_params(c)
-                            .ok_or("this table's key is not held here")?;
-                        slots.push((
-                            hex(c),
-                            hex(&wire::block::contract_for(
-                                if sealed {
-                                    &self.sealed_code
-                                } else {
-                                    &self.block_code
-                                },
-                                &params,
-                            )),
-                        ));
+                        let params = o.block_params(c).ok_or("this table's key is not held here")?;
+                        slots.push((hex(c), hex(&self.block_at(params))));
                     }
                     out.push((g.k, slots));
                 }
-                if history {
-                    self.assets.entry(*id).or_default().extend(groups);
-                } else {
-                    self.assets.insert(*id, groups);
-                }
+                self.assets.insert(*id, groups);
                 Ok(AssetOut::Ready(out))
             }
         }
+    }
+
+    /// Its HISTORY's asset (`data::Open::history_asset`), asked after the current one and added to what `tail_keep_put`
+    /// makes from: the blocks only its logged roots since `keep_after_ms` reach, each named by its contract alone (its
+    /// tree's key may not be the current one's). `lost`: contracts asked for and not there — passed over, and counted.
+    pub fn tail_history_asset(&mut self, id: &[u8; 32], keep_after_ms: u64, lost: &[[u8; 32]]) -> Result<HistoryOut, String> {
+        let lost = lost.iter().filter_map(|c| self.old.get(&(*id, *c))).map(|(tree, cid)| tree.at(cid)).collect();
+        let a = match self.read_old(id, |o| o.history_asset(keep_after_ms, &lost))? {
+            OldRead::Need(fetch) => return Ok(HistoryOut::Need(fetch)),
+            OldRead::Keys(e) => return Ok(HistoryOut::Keys(e)),
+            OldRead::Ready(a) => a,
+        };
+        let mut groups = Vec::new();
+        for (tree, g) in &a.groups {
+            let mut slots = Vec::new();
+            for cid in &g.slots {
+                let c = self.block_at(tree.params(cid));
+                self.old.insert((*id, c), (tree.clone(), *cid));
+                slots.push((hex(&c), hex(&c)));
+            }
+            groups.push((g.k, slots));
+        }
+        self.assets.entry(*id).or_default().extend(a.groups.into_iter().map(|(_, g)| g));
+        Ok(HistoryOut::Ready { groups, lost: a.lost, expired: a.expired, unkeyed: a.unkeyed })
+    }
+
+    /// A row's value in the tree at an earlier `root` (`data::Open::value_at`).
+    pub fn tail_value_at(&mut self, id: &[u8; 32], root: &freenet_prolly::Cid, key: &[u8]) -> Result<OldRead<Option<Vec<u8>>>, String> {
+        self.read_old(id, |o| o.value_at(root, key))
+    }
+
+    /// The step logging a root a flush just replaced (`data::Open::prepare_root_log`), with how each tree was found
+    /// before that flush.
+    pub fn tail_log_root(&mut self, id: &[u8; 32], prior: &[(u64, freenet_prolly::Cid)], root: freenet_prolly::Cid, at_ms: u64, keep_after_ms: u64, max: usize) -> Result<Option<(u64, [u8; 32])>, String> {
+        let found = self.found.get(id).cloned().unwrap_or_default();
+        Ok(self.tail(id)?.prepare_root_log(prior, &found, root, at_ms, keep_after_ms, max))
+    }
+
+    /// The contract a tree block lives in: a Sealed contract at its address, or a Block contract.
+    fn block_at(&self, (sealed, params): (bool, [u8; 32])) -> [u8; 32] {
+        wire::block::contract_for(if sealed { &self.sealed_code } else { &self.block_code }, &params)
     }
 
     /// Frames that PUT a block of a table's asset AGAIN (`data::Open::stored`: re-publishing it, or repairing it where
@@ -771,6 +802,13 @@ impl Core {
         cid: &[u8; 32],
     ) -> Result<Option<(String, Vec<Vec<u8>>)>, String> {
         let groups = self.assets.get(id).cloned().unwrap_or_default();
+        // An OLD tree's block, named by its contract: put where that tree has it, under its key.
+        if let Some((tree, old)) = self.old.get(&(*id, *cid)) {
+            let o = self.tails.get(id).ok_or("that tail is not open")?;
+            let Some((sealed, state)) = o.old_stored(tree, old, &groups) else { return Ok(None) };
+            let c = wire::block::block_contract(if sealed { &self.sealed_code } else { &self.block_code }, &tree.params(old).1);
+            return self.block_put(c, state).map(Some);
+        }
         // A rebuilt block is named by the contract it was lost at: its cid from the rebuild.
         let cid = &self.rebuilt.get(cid).copied().unwrap_or(*cid);
         let o = self.tails.get(id).ok_or("that tail is not open")?;
@@ -844,16 +882,25 @@ impl Core {
                 None => "its tree is sealed under no key this page reads".into(),
             });
         }
+        let at = at.into_iter().map(|(cid, params)| (cid, self.block_at(params))).collect();
+        Ok(self.want_at(id, at))
+    }
+
+    /// The same for blocks of OLD trees, each asked for where its own tree has it.
+    fn want_old(&mut self, id: &[u8; 32], blocks: Vec<(data::OldTree, freenet_prolly::Cid)>) -> Vec<String> {
+        let mut at = Vec::new();
+        for (tree, cid) in blocks {
+            let c = self.block_at(tree.params(&cid));
+            self.old.insert((*id, c), (tree, cid));
+            at.push((cid, c));
+        }
+        self.want_at(id, at)
+    }
+
+    /// Blocks and the contracts they live in: what is held already is taken in, the rest recorded as wanted.
+    fn want_at(&mut self, id: &[u8; 32], at: Vec<(freenet_prolly::Cid, [u8; 32])>) -> Vec<String> {
         let mut fetch = Vec::new();
-        for (cid, (sealed, params)) in at {
-            let c = wire::block::contract_for(
-                if sealed {
-                    &self.sealed_code
-                } else {
-                    &self.block_code
-                },
-                &params,
-            );
+        for (cid, c) in at {
             // Held already (another table's read, an older version's): taken from here, not asked again.
             if let Some(state) = self.held.get(&c) {
                 if let Some(o) = self.tails.get_mut(id) {
@@ -868,7 +915,23 @@ impl Core {
             }
             fetch.push(hex(&c));
         }
-        Ok(fetch)
+        fetch
+    }
+
+    /// [`Core::read`] of old trees.
+    fn read_old<T>(&mut self, id: &[u8; 32], mut step: impl FnMut(&mut data::Open) -> Result<data::Old<T>, String>) -> Result<OldRead<T>, String> {
+        loop {
+            match step(self.tails.get_mut(id).ok_or("that tail is not open")?)? {
+                data::Old::Need(blocks) => {
+                    let fetch = self.want_old(id, blocks);
+                    if !fetch.is_empty() {
+                        return Ok(OldRead::Need(fetch));
+                    }
+                }
+                data::Old::Keys(e) => return Ok(OldRead::Keys(e)),
+                data::Old::Ready(v) => return Ok(OldRead::Ready(v)),
+            }
+        }
     }
 
     /// A read step resolved against what is HELD: `Need` blocks already held are taken in and the read runs again —
@@ -909,9 +972,12 @@ impl Core {
             .or_else(|| self.repairs.get(lost_contract).map(|(_, g)| g.missing))
             .ok_or("that block was not asked for")?;
         let o = self.tails.get(id).ok_or("that tail is not open")?;
-        let group = o
-            .repair_group(&cid)
-            .ok_or("nothing held names a group for that block: it cannot be rebuilt")?;
+        let old = self.old.get(&(*id, *lost_contract)).map(|(tree, _)| tree.clone());
+        let group = match &old {
+            Some(tree) => o.old_repair_group(tree, &cid),
+            None => o.repair_group(&cid),
+        }
+        .ok_or("nothing held names a group for that block: it cannot be rebuilt")?;
         let missing: Vec<freenet_prolly::Cid> = group
             .slots
             .iter()
@@ -923,6 +989,9 @@ impl Core {
         // error: an empty ask taken for "no group" declared a rebuildable block lost (owner 10-07, `spacekeys`).
         if missing.is_empty() {
             return Ok(Vec::new());
+        }
+        if let Some(tree) = old {
+            return Ok(self.want_old(id, missing.into_iter().map(|c| (tree.clone(), c)).collect()));
         }
         self.want(id, &missing)
     }
@@ -936,7 +1005,7 @@ impl Core {
             .cloned()
             .ok_or("no race under way for that block")?;
         let o = self.tail(&id)?;
-        let held = o.blocks.0.contains_key(&group.missing) || o.rebuild(&group).is_ok();
+        let held = o.blocks.0.contains_key(&group.missing) || o.rebuild_from(&group).is_ok();
         if held {
             self.rebuilt.insert(*lost_contract, group.missing);
             self.repairs.remove(lost_contract);
@@ -957,6 +1026,9 @@ impl Core {
     }
 
     fn tail_flush_given(&mut self, id: &[u8; 32], given: Option<Vec<(Vec<u8>, Vec<u8>)>>) -> Result<FlushOut, String> {
+        // (Its history: how the tree this flush replaces is found, and those logged — read before it drops them.)
+        let found = self.tail(id)?.found();
+        self.found.insert(*id, found);
         let step = match self.read(id, |o| match &given {
             Some(rows) => o.replace(rows.clone()),
             None => o.flush(),
@@ -1065,6 +1137,21 @@ pub enum AssetOut {
     Ready(Vec<(usize, Vec<(String, String)>)>),
 }
 
+/// A read of a table's old trees, from the core: done, the contracts to GET first (hex), or the epochs whose keys to get.
+#[derive(Debug)]
+pub enum OldRead<T> {
+    Ready(T),
+    Need(Vec<String>),
+    Keys(Vec<u64>),
+}
+
+/// A table's history's asset, from the core: as [`AssetOut`], with what of it is not kept (`data::HistoryAsset`).
+pub enum HistoryOut {
+    Need(Vec<String>),
+    Keys(Vec<u64>),
+    Ready { groups: Vec<(usize, Vec<(String, String)>)>, lost: usize, expired: usize, unkeyed: usize },
+}
+
 /// A flush, from the core: the Block contract ids (hex) to GET first, or the block PUTs (by name, with their frames)
 /// and the step to sign.
 pub enum FlushOut {
@@ -1144,6 +1231,28 @@ mod js {
     }
     fn b32(v: &[u8]) -> Result<[u8; 32], JsValue> {
         v.try_into().map_err(|_| err("expected 32 bytes".into()))
+    }
+
+    fn set(o: &js_sys::Object, k: &str, v: impl AsRef<JsValue>) -> Result<(), JsValue> {
+        js_sys::Reflect::set(o, &k.into(), v.as_ref()).map(|_| ())
+    }
+    fn strings(v: Vec<String>) -> js_sys::Array {
+        v.into_iter().map(JsValue::from).collect()
+    }
+    fn epochs(v: Vec<u64>) -> js_sys::Array {
+        v.into_iter().map(|e| JsValue::from(e as f64)).collect()
+    }
+    /// An asset's groups: `[{ k, slots: [[block, contract]] }]`.
+    fn asset_groups(groups: Vec<(usize, Vec<(String, String)>)>) -> Result<js_sys::Array, JsValue> {
+        let out = js_sys::Array::new();
+        for (k, slots) in groups {
+            let g = js_sys::Object::new();
+            set(&g, "k", &JsValue::from(k as f64))?;
+            let slots: js_sys::Array = slots.into_iter().map(|(b, c)| -> JsValue { strings(vec![b, c]).into() }).collect();
+            set(&g, "slots", &slots)?;
+            out.push(&g);
+        }
+        Ok(out)
     }
 
     #[wasm_bindgen]
@@ -2404,14 +2513,15 @@ mod js {
                 })
                 .collect();
             let root = cid(root).ok_or_else(|| err("not a root".into()))?;
-            let o = self.0.tail(&b32(id)?).map_err(err)?;
-            match o.prepare_root_log(&prior, root, at as u64, keep_after as u64, max as usize) {
-                Some((seq, hash)) => Ok(prepared(&o.params, seq, hash)?.into()),
+            let id = b32(id)?;
+            match self.0.tail_log_root(&id, &prior, root, at as u64, keep_after as u64, max as usize).map_err(err)? {
+                Some((seq, hash)) => Ok(prepared(&self.0.tail(&id).map_err(err)?.params, seq, hash)?.into()),
                 None => Ok(JsValue::NULL),
             }
         }
         /// A row's value in the tree at an earlier `root` (hex; its history): `{ value }` (bytes, or null: no such row
-        /// then), or `{ fetch }` — Block contract ids to GET first (their answers through `take`), then ask again.
+        /// then), or `{ fetch }` — Block contract ids to GET first (their answers through `take`), or `{ keys }` — epochs
+        /// whose keys to get first (its tree is under an earlier one) — then ask again.
         pub fn tail_value_at(&mut self, id: &[u8], root: &str, key: &[u8]) -> Result<JsValue, JsValue> {
             let cid: [u8; 32] = (0..32)
                 .map(|i| u8::from_str_radix(root.get(2 * i..2 * i + 2).unwrap_or("zz"), 16).ok())
@@ -2419,16 +2529,10 @@ mod js {
                 .and_then(|v| v.try_into().ok())
                 .ok_or_else(|| err("not a root".into()))?;
             let out = js_sys::Object::new();
-            match self.0.read(&b32(id)?, |o| o.value_at(&cid, key)).map_err(err)? {
-                Err(fetch) => {
-                    let _ = js_sys::Reflect::set(&out, &"fetch".into(), &fetch.into_iter().map(JsValue::from).collect::<js_sys::Array>());
-                }
-                Ok(data::Step::Ready(v)) => {
-                    let _ = js_sys::Reflect::set(&out, &"value".into(), &v.map(|b| JsValue::from(js_sys::Uint8Array::from(&b[..]))).unwrap_or(JsValue::NULL));
-                }
-                Ok(_) => {
-                    let _ = js_sys::Reflect::set(&out, &"value".into(), &JsValue::NULL);
-                }
+            match self.0.tail_value_at(&b32(id)?, &cid, key).map_err(err)? {
+                OldRead::Need(fetch) => set(&out, "fetch", &strings(fetch))?,
+                OldRead::Keys(e) => set(&out, "keys", &epochs(e))?,
+                OldRead::Ready(v) => set(&out, "value", &v.map(|b| JsValue::from(js_sys::Uint8Array::from(&b[..]))).unwrap_or(JsValue::NULL))?,
             }
             Ok(out.into())
         }
@@ -2830,49 +2934,31 @@ mod js {
         }
 
         /// A table's ASSET: `{ need: [contract hex] }`, `{ keys: [epoch] }`, or `{ groups: [{ k, slots: [[block hex,
-        /// contract hex]] }] }`. `history`: the blocks only its logged roots reach.
-        pub fn tail_asset(&mut self, id: &[u8], history: bool) -> Result<js_sys::Object, JsValue> {
-            let id = b32(id)?;
+        /// contract hex]] }] }`.
+        pub fn tail_asset(&mut self, id: &[u8]) -> Result<js_sys::Object, JsValue> {
             let out = js_sys::Object::new();
-            match self.0.tail_asset(&id, history).map_err(err)? {
-                AssetOut::Need(c) => {
-                    js_sys::Reflect::set(
-                        &out,
-                        &"need".into(),
-                        &c.into_iter()
-                            .map(JsValue::from)
-                            .collect::<js_sys::Array>()
-                            .into(),
-                    )?;
-                }
-                AssetOut::Keys(e) => {
-                    js_sys::Reflect::set(
-                        &out,
-                        &"keys".into(),
-                        &e.into_iter()
-                            .map(|x| JsValue::from(x as f64))
-                            .collect::<js_sys::Array>()
-                            .into(),
-                    )?;
-                }
-                AssetOut::Ready(groups) => {
-                    let a = js_sys::Array::new();
-                    for (k, slots) in groups {
-                        let g = js_sys::Object::new();
-                        js_sys::Reflect::set(&g, &"k".into(), &JsValue::from(k as f64))?;
-                        let sl: js_sys::Array = slots
-                            .into_iter()
-                            .map(|(b, c)| -> JsValue {
-                                [JsValue::from(b), JsValue::from(c)]
-                                    .into_iter()
-                                    .collect::<js_sys::Array>()
-                                    .into()
-                            })
-                            .collect();
-                        js_sys::Reflect::set(&g, &"slots".into(), &sl.into())?;
-                        a.push(&g);
+            match self.0.tail_asset(&b32(id)?).map_err(err)? {
+                AssetOut::Need(c) => set(&out, "need", &strings(c))?,
+                AssetOut::Keys(e) => set(&out, "keys", &epochs(e))?,
+                AssetOut::Ready(groups) => set(&out, "groups", asset_groups(groups)?)?,
+            }
+            Ok(out)
+        }
+
+        /// Its HISTORY's asset (`Core::tail_history_asset`): as `tail_asset`, of the roots logged since `keep_after` (ms),
+        /// `lost` the contracts (hex) asked for and not there; with its groups, `lost`, `expired` and `unkeyed` — counts
+        /// of what is not kept. Its slots name each block by its contract: what `tail_keep_put` takes.
+        pub fn tail_history_asset(&mut self, id: &[u8], keep_after: f64, lost: Vec<String>) -> Result<js_sys::Object, JsValue> {
+            let lost = lost.iter().map(|c| bytes32("contract", c)).collect::<Result<Vec<_>, _>>().map_err(err)?;
+            let out = js_sys::Object::new();
+            match self.0.tail_history_asset(&b32(id)?, keep_after as u64, &lost).map_err(err)? {
+                HistoryOut::Need(c) => set(&out, "need", &strings(c))?,
+                HistoryOut::Keys(e) => set(&out, "keys", &epochs(e))?,
+                HistoryOut::Ready { groups, lost, expired, unkeyed } => {
+                    set(&out, "groups", asset_groups(groups)?)?;
+                    for (k, n) in [("lost", lost), ("expired", expired), ("unkeyed", unkeyed)] {
+                        set(&out, k, &JsValue::from(n as f64))?;
                     }
-                    js_sys::Reflect::set(&out, &"groups".into(), &a.into())?;
                 }
             }
             Ok(out)
@@ -5212,6 +5298,214 @@ mod tests {
         let put = c.tail_keep_put(&id, &lost_contract).expect("a put back is made");
         assert!(put.is_some(), "the rebuilt block is put back, under the address it was lost at");
         assert_eq!(put.unwrap().0, bs58::encode(lost_contract).into_string(), "at the very contract that was not there");
+    }
+
+    /// A table's HISTORY over a NETWORK (contract → state): a writer whose table goes through versions `v1`, `v2`, `v3`
+    /// under one epoch's key and `v4` under the next, each flush's blocks put where the flush places them and each
+    /// replaced root logged; a reader in the core that holds the tail's state alone.
+    struct Versions {
+        net: std::collections::HashMap<[u8; 32], Vec<u8>>,
+        w: data::Open,
+        /// Every tree block ever flushed, in the clear.
+        blocks: freenet_prolly::store::MemBlocks,
+        key: ed25519_dalek::SigningKey,
+        /// Each version's root, and the contract it was put at.
+        roots: Vec<(freenet_prolly::Cid, [u8; 32])>,
+        c: Core,
+    }
+    const OLD_CODE: &[u8] = b"\0asm\x01\0\0\0";
+    const OLD_ID: [u8; 32] = [0x22; 32];
+    impl Versions {
+        fn contract(p: (bool, [u8; 32])) -> [u8; 32] {
+            wire::block::contract_for(if p.0 { b"sealed" } else { b"block" }, &p.1)
+        }
+        fn commit(&mut self, (seq, h): (u64, [u8; 32])) {
+            use ed25519_dalek::Signer;
+            let p = craftec_register_contract::wire::Params::parse(&self.w.params).unwrap();
+            let s = self.key.sign(&p.signed_message(false, seq, &h)).to_bytes();
+            self.w.commit(s).unwrap();
+        }
+        fn version(&mut self, v: &str, at: u64) {
+            // (Every row each time: no version shares a leaf with another.)
+            for i in 0..40 {
+                let step = self.w.prepare_row(format!("r{i:02}").as_bytes(), format!("{v}{}", "x".repeat(200)).as_bytes()).unwrap();
+                self.commit(step);
+            }
+            let (was, prior, found) = (self.w.root(), self.w.root_log(), self.w.found());
+            let Ok(data::Step::Ready(f)) = self.w.flush() else { panic!("ready") };
+            for (sealed, params, state) in f.placed().unwrap() {
+                self.net.insert(Self::contract((sealed, params)), state.to_vec());
+            }
+            for (c, sealed) in &f.blocks {
+                let plain = [[11; 32], [22; 32]].iter().find_map(|k| data::open_block(k, c, sealed)).expect("one of its keys opens it");
+                self.blocks.insert(*c, &plain[1..]); // (`kind ‖ body`)
+            }
+            self.commit((f.seq, f.hash));
+            let root = self.w.root().unwrap();
+            self.roots.push((root, Self::contract(self.w.block_params(&root).unwrap())));
+            if let Some(was) = was {
+                let step = self.w.prepare_root_log(&prior, &found, was, at, 0, 200).unwrap();
+                self.commit(step);
+            }
+        }
+        fn new() -> Versions {
+            let key = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);
+            let member = key.verifying_key().to_bytes();
+            let open = || {
+                let mut o = data::Open::new(OLD_CODE, &member, "notes");
+                o.set_table_key([7; 32]);
+                o
+            };
+            let mut v = Versions { net: Default::default(), blocks: Default::default(), w: open(), key, roots: Vec::new(), c: Core::new(OLD_CODE) };
+            v.w.epoch_key(1, Some([11; 32]), true);
+            v.version("v1", 0);
+            v.version("v2", 1_000);
+            v.version("v3", 2_000);
+            v.w.epoch_key(2, Some([22; 32]), true);
+            v.version("v4", 3_000);
+            let mut r = open();
+            r.epoch_key(2, Some([22; 32]), true);
+            assert!(r.absorb(&v.w.writer.state()));
+            v.c.set_sealed_code(b"sealed");
+            v.c.set_block_code(b"block");
+            v.c.tails.insert(OLD_ID, r);
+            v
+        }
+        /// What the page's `blocks.fetch` does of one block: asked, its group beside it; whether it is held after.
+        fn fetch(&mut self, contract: &str) -> bool {
+            let lost = bytes32("contract", contract).unwrap();
+            let group = self.c.tail_group(&OLD_ID, &lost);
+            for c in std::iter::once(contract.to_string()).chain(group.clone().unwrap_or_default()) {
+                let c = bytes32("contract", &c).unwrap();
+                let Some(state) = self.net.get(&c) else { continue };
+                for (tail, cid) in self.c.wanted.get(&c).cloned().unwrap_or_default() {
+                    assert!(self.c.tails.get_mut(&tail).unwrap().absorb_block(&cid, state), "what the network has there is that block");
+                }
+            }
+            if group.is_ok() { self.c.tail_rebuild(&lost).unwrap() } else { self.net.contains_key(&lost) }
+        }
+        /// The page's keep of a history (`packages/storage.js` `historyOf`): its groups' contracts, and the counts.
+        fn keep(&mut self, since: u64) -> (Vec<[u8; 32]>, usize, usize) {
+            let mut gone = Vec::new();
+            for _ in 0..20 {
+                match self.c.tail_history_asset(&OLD_ID, since, &gone).unwrap() {
+                    HistoryOut::Need(cs) => {
+                        for c in cs {
+                            if !self.fetch(&c) {
+                                gone.push(bytes32("contract", &c).unwrap());
+                            }
+                        }
+                    }
+                    HistoryOut::Keys(e) => {
+                        assert_eq!(e, [1], "the epoch the old trees are under");
+                        self.c.tails.get_mut(&OLD_ID).unwrap().epoch_key(1, Some([11; 32]), false);
+                    }
+                    HistoryOut::Ready { groups, lost, expired, unkeyed } => {
+                        assert_eq!(unkeyed, 0);
+                        return (groups.iter().flat_map(|g| &g.1).map(|s| bytes32("contract", &s.1).unwrap()).collect(), lost, expired);
+                    }
+                }
+            }
+            panic!("the history did not finish loading")
+        }
+        fn value(&mut self, root: freenet_prolly::Cid) -> Option<String> {
+            for _ in 0..20 {
+                match self.c.tail_value_at(&OLD_ID, &root, b"r07").unwrap() {
+                    OldRead::Need(cs) => {
+                        for c in cs {
+                            if !self.fetch(&c) {
+                                return None;
+                            }
+                        }
+                    }
+                    OldRead::Keys(e) => {
+                        assert_eq!(e, [1]);
+                        self.c.tails.get_mut(&OLD_ID).unwrap().epoch_key(1, Some([11; 32]), false);
+                    }
+                    OldRead::Ready(v) => return v.map(|b| String::from_utf8(b[..2].to_vec()).unwrap()),
+                }
+            }
+            panic!("the read did not finish")
+        }
+        /// A version's root GONE from the network, and (`parity`) every recovery copy of it.
+        fn lose_root(&mut self, i: usize, parity: bool) {
+            let (root, at) = self.roots[i];
+            assert!(self.net.remove(&at).is_some(), "it was there");
+            if parity {
+                let body = self.blocks.0.get(&root).unwrap();
+                for (cid, _) in engine::repair::root_parity(body).unwrap() {
+                    assert!(self.net.remove(&Self::contract((true, data::block_address(&[11; 32], &cid)))).is_some());
+                }
+            }
+        }
+    }
+
+    /// AFTER A KEY CHANGE an old version is looked for WHERE IT WAS PUT, under the key it was put with (12-24, v467: two
+    /// spaces' old blocks asked for at addresses made from the new key, where nothing was ever put — "not on the
+    /// network"): every version reads back, and every block the history's keep lists is there.
+    #[test]
+    fn versions_from_before_a_key_change_are_found_where_they_were_put() {
+        let mut v = Versions::new();
+        let roots: Vec<_> = v.roots.iter().map(|r| r.0).collect();
+        assert_eq!(roots.iter().map(|r| v.value(*r)).collect::<Vec<_>>(), ["v1", "v2", "v3", "v4"].map(|s| Some(s.to_string())));
+        let (listed, lost, expired) = v.keep(0);
+        assert_eq!((lost, expired), (0, 0));
+        assert!(v.roots[..3].iter().all(|r| listed.contains(&r.1)), "each replaced root is kept");
+        assert!(listed.iter().all(|c| v.net.contains_key(c)), "each block kept is asked for where it is");
+        // CONTROL: at the current tree's key, nothing of them is there.
+        assert!(!v.net.contains_key(&Versions::contract(v.w.block_params(&roots[0]).unwrap())));
+    }
+
+    /// A LOST OLD PIECE costs its own version, never the rest of the history (12-24, v467: it stopped a table's whole
+    /// history being kept): `v2`'s root gone with every recovery copy — `v1` and `v3` are listed whole, the loss is
+    /// counted. And a version past the retention is not kept.
+    #[test]
+    fn a_lost_old_piece_leaves_the_rest_of_the_history_kept() {
+        let whole = Versions::new().keep(0).0;
+        let mut v = Versions::new();
+        v.lose_root(1, true);
+        let (listed, lost, expired) = v.keep(0);
+        assert_eq!((lost, expired), (1, 0));
+        assert!(listed.len() < whole.len(), "what only v2 reaches is not listed");
+        let there: std::collections::HashSet<_> = listed.iter().collect();
+        for i in [0, 2] {
+            let root = v.roots[i].0;
+            assert!(there.contains(&v.roots[i].1));
+            let node = freenet_prolly::store::load(&v.blocks, &root).unwrap();
+            assert!(!node.is_leaf(), "a version of several leaves (else this proves little)");
+            for n in 0..node.len() {
+                let at = Versions::contract((true, data::block_address(&[11; 32], &node.child(n).0)));
+                assert!(there.contains(&at), "every leaf of v{} is kept", i + 1);
+                assert!(v.c.tail_keep_put(&OLD_ID, &at).unwrap().is_some(), "and can be put again");
+            }
+        }
+        let (r1, r2, r3) = (v.roots[0].0, v.roots[1].0, v.roots[2].0);
+        assert_eq!((v.value(r1), v.value(r2), v.value(r3)), (Some("v1".into()), None, Some("v3".into())));
+        // Past the retention: v1 (replaced at 1 000) is not kept, the later ones are.
+        let mut v = Versions::new();
+        let (listed, lost, expired) = v.keep(1_500);
+        assert_eq!((lost, expired), (0, 1));
+        assert!(!listed.contains(&v.roots[0].1) && listed.contains(&v.roots[2].1));
+    }
+
+    /// A REPLACED VERSION IS REBUILT FROM ITS RECOVERY COPIES: its root gone, the parity logged with it brings it back —
+    /// verified against its id — and it is put back at the very contract it was lost at. So is a leaf, from its group.
+    #[test]
+    fn a_replaced_version_is_rebuilt_from_its_recovery_copies() {
+        let mut v = Versions::new();
+        v.lose_root(0, false);
+        let (root, at) = v.roots[0];
+        let leaf = freenet_prolly::store::load(&v.blocks, &root).unwrap().child(1).0;
+        let leaf_at = Versions::contract((true, data::block_address(&[11; 32], &leaf)));
+        v.net.remove(&leaf_at).expect("it was there");
+        assert_eq!(v.value(root).as_deref(), Some("v1"));
+        let (listed, lost, _) = v.keep(0);
+        assert_eq!(lost, 0, "nothing is lost: both were rebuilt");
+        for c in [at, leaf_at] {
+            assert!(listed.contains(&c));
+            let (name, _) = v.c.tail_keep_put(&OLD_ID, &c).unwrap().expect("a put back is made");
+            assert_eq!(name, bs58::encode(c).into_string(), "at the contract it was lost at");
+        }
     }
 
     /// A WRITE IS SPACED (G2c 3c/3d.5, FOUNDATION; live k92 12-02: B's card seq 2 and 3 sent 87 ms apart, seq 3 dropped by
