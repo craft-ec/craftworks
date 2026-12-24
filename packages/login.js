@@ -197,9 +197,8 @@ export async function start(ctx) {
       const why = r =>
         r.choose ? "Go back and choose your account first."
         : r.slow ? "Your node is still loading the new version of your login (a minute, after an update): try again shortly — this did not count as a wrong PIN here."
-        : r.wrongPin ? `Wrong PIN for this account.${r.wrongPin.triesLeft == null ? "" : ` ${r.wrongPin.triesLeft} ${r.wrongPin.triesLeft === 1 ? "try" : "tries"} left on this node.`}`
-        : r.locked ? "Too many wrong PINs: PINs are locked on this node. Press “Forgot the PIN?” and log in with your recovery words or passphrase: that opens it again."
-        : r.refused === "PinTaken" ? "That PIN is taken on this node: choose another."
+        : r.wrongPin ? `Wrong PIN for this account.${r.wrongPin.triesLeft == null ? "" : ` ${r.wrongPin.triesLeft} ${r.wrongPin.triesLeft === 1 ? "try" : "tries"} left for it on this node.`}`
+        : r.locked ? "Too many wrong PINs for this account: its PIN is locked on this node. Press “Forgot the PIN?” and log in with your recovery words or passphrase: that opens it again."
         : r.unreadable ? "That is not an account id. It starts with did:craftec: and is about 56 characters long."
         : r.missing && r.name ? "No account shown in Discover has that name. Enter the account's full id instead."
         : r.missing && r.asked ? "No account with that id was found on the network. Check the id, or try again in a minute."
@@ -399,12 +398,6 @@ export async function start(ctx) {
       on(once, async () => {
         const r = await auth.join(fresh, register.pin.value, { fresh: true, own });
         if (r.unlocked) once.querySelector(".shown").replaceChildren();
-        if (r.refused === "PinTaken") {
-          once.hidden = true;
-          register.hidden = false;
-          say(register, "That PIN is taken on this node: choose another.");
-          return null;
-        }
         return r;
       });
       box.querySelector(`[data-tab="${tab}"]`).click();

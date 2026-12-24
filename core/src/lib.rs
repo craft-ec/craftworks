@@ -265,7 +265,8 @@ impl Core {
         // left still wakes every minute, and would act on the mandate it last held).
         if !matches!(
             req,
-            Request::Handover { .. }
+            Request::ForAccount { .. }
+                | Request::Handover { .. }
                 | Request::HandoverKeys { .. }
                 | Request::HandoverSpaces { .. }
                 | Request::HandoverWitnessed { .. }
@@ -328,14 +329,6 @@ impl Core {
         }
         let s = self.stream();
         wire::frame_register_delegate(d, s)
-    }
-
-    pub fn frames_handover(
-        &mut self,
-        prior: &str,
-        pin: String,
-    ) -> Result<(u32, Vec<Vec<u8>>), String> {
-        self.frames_prior(prior, &Request::Handover { pin })
     }
 
     fn frames_identity_at(
@@ -1292,55 +1285,32 @@ mod js {
                 data: data.to_vec(),
             })
         }
-        /// `[id, frames]` of a Handover asked of an earlier build (`<key>:<code hash>`).
-        pub fn frames_handover_from(
-            &mut self,
-            prior: &str,
-            pin: String,
-        ) -> Result<js_sys::Array, JsValue> {
-            let (id, f) = self.0.frames_handover(prior, pin).map_err(err)?;
-            Ok([JsValue::from(id), JsValue::from(frames(f))]
-                .into_iter()
-                .collect())
-        }
-        /// `[id, frames]` of a HandoverSpaces asked of an earlier build: the member's spaces' groups and epoch secrets.
-        pub fn frames_handover_spaces_from(
-            &mut self,
-            prior: &str,
-            pin: String,
-        ) -> Result<js_sys::Array, JsValue> {
-            let (id, f) = self
-                .0
-                .frames_prior(prior, &Request::HandoverSpaces { pin })
-                .map_err(err)?;
-            Ok([JsValue::from(id), JsValue::from(frames(f))]
-                .into_iter()
-                .collect())
-        }
-        /// `[id, frames]` of an Unlock asked of an earlier build (before retiring its upkeep there).
-        pub fn frames_unlock_from(
-            &mut self,
-            prior: &str,
-            pin: String,
-        ) -> Result<js_sys::Array, JsValue> {
-            let (id, f) = self
-                .0
-                .frames_prior(prior, &Request::Unlock { pin })
-                .map_err(err)?;
-            Ok([JsValue::from(id), JsValue::from(frames(f))]
-                .into_iter()
-                .collect())
+        /// `[id, frames]` of a PIN ASK of an earlier build (`<key>:<code hash>`): `ask`, the request's name (`unlock`,
+        /// `handover`, `keys`, `spaces`, `names`, `witnessed`), for the account `did` (`ForAccount`) — or, `did` none,
+        /// naming no account: the form a build from before it reads.
+        pub fn frames_pin_from(&mut self, prior: &str, ask: &str, pin: String, did: Option<Vec<u8>>) -> Result<js_sys::Array, JsValue> {
+            use craftworks_identity::PinAsk::*;
+            let ask = match ask {
+                "unlock" => Unlock,
+                "handover" => Handover,
+                "keys" => HandoverKeys,
+                "spaces" => HandoverSpaces,
+                "names" => HandoverNames,
+                "witnessed" => HandoverWitnessed,
+                x => return Err(err(format!("not a PIN ask: {x}"))),
+            };
+            let req = match did {
+                Some(did) => Request::ForAccount { did: b32(&did)?, ask, pin },
+                None => ask.unnamed(pin),
+            };
+            let (id, f) = self.0.frames_prior(prior, &req).map_err(err)?;
+            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
         }
         /// `[id, frames]` asking an EARLIER build (unlocked there) for a space's epoch secrets below `below`
         /// (`EpochSecrets`): what a handover from it did not carry (10-18: its handover walked the numbers just below
         /// the latest — once epochs were BeeKEM generations, the MLS ones were left behind).
         pub fn frames_epoch_secrets_from(&mut self, prior: &str, space: &[u8], below: f64) -> Result<js_sys::Array, JsValue> {
             let (id, f) = self.0.frames_prior(prior, &Request::EpochSecrets { space: b32(space)?, below: below as u64 }).map_err(err)?;
-            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
-        }
-        /// `[id, frames]` asking an earlier build for the PLACES its member signed as a witness (`HandoverWitnessed`).
-        pub fn frames_handover_witnessed_from(&mut self, prior: &str, pin: String) -> Result<js_sys::Array, JsValue> {
-            let (id, f) = self.0.frames_prior(prior, &Request::HandoverWitnessed { pin }).map_err(err)?;
             Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
         }
         /// KEEP an earlier build's witnessed places in this one's guard (`[[chain hex, seq, entry hex]]`).
@@ -1395,26 +1365,9 @@ mod js {
                 .into_iter()
                 .collect())
         }
-        /// `[id, frames]` of a HandoverKeys asked of an earlier build: the member's group state and epoch secrets.
-        pub fn frames_handover_keys_from(
-            &mut self,
-            prior: &str,
-            pin: String,
-        ) -> Result<js_sys::Array, JsValue> {
-            let (id, f) = self
-                .0
-                .frames_prior(prior, &Request::HandoverKeys { pin })
-                .map_err(err)?;
-            Ok([JsValue::from(id), JsValue::from(frames(f))]
-                .into_iter()
-                .collect())
-        }
-        /// `did`: the account picked (its 32 bytes) — another's PIN is a wrong one; none: whichever the PIN opens.
-        pub fn frames_unlock(&mut self, pin: String, did: Option<Vec<u8>>) -> Result<js_sys::Array, JsValue> {
-            self.ask(match did {
-                Some(did) => Request::UnlockAccount { did: b32(&did)?, pin },
-                None => Request::Unlock { pin },
-            })
+        /// `did`: the account picked (its 32 bytes) — the PIN is that account's, or a wrong one.
+        pub fn frames_unlock(&mut self, pin: String, did: &[u8]) -> Result<js_sys::Array, JsValue> {
+            self.ask(Request::ForAccount { did: b32(did)?, ask: craftworks_identity::PinAsk::Unlock, pin })
         }
         pub fn frames_lock(&mut self) -> Result<js_sys::Array, JsValue> {
             self.ask(Request::Lock)
@@ -1604,12 +1557,6 @@ mod js {
             self.0.first_read(b32(id)?);
             Ok(())
         }
-        /// `[id, frames]` of a HandoverNames asked of an EARLIER build (K8.7): the account's names seed it keeps, if not the
-        /// data seed (a build from before answers nothing it can read: one seed).
-        pub fn frames_handover_names_from(&mut self, prior: &str, pin: String) -> Result<js_sys::Array, JsValue> {
-            let (id, f) = self.0.frames_prior(prior, &Request::HandoverNames { pin }).map_err(err)?;
-            Ok([JsValue::from(id), JsValue::from(frames(f))].into_iter().collect())
-        }
         /// `[id, frames]` of a DeviceMember asked of an EARLIER build (its session opened there by the PIN first): the
         /// member seed it keeps for this device (`fresh`: kept there only if it had none — a build from before K8.6).
         pub fn frames_device_member_from(&mut self, prior: &str, fresh: &[u8]) -> Result<js_sys::Array, JsValue> {
@@ -1760,11 +1707,6 @@ mod js {
                 .map_err(|e| err(format!("not a site id: {e}")))?;
             self.ask(Request::Revoke { app: *app, table })
         }
-        /// For the next version of the identity delegate: the member this PIN opens (to its home app).
-        pub fn frames_handover(&mut self, pin: String) -> Result<js_sys::Array, JsValue> {
-            self.ask(Request::Handover { pin })
-        }
-
         /// The account of these recovery words (their entropy), with `member` admitted to it: `{ did, didBytes,
         /// members: { id, frames } }`. The DID is the owner's public key, so the same words always name the same
         /// account; the member PUT merges into the account's Set. So this is both "register" and "log in with words".
@@ -5229,7 +5171,7 @@ mod tests {
     fn a_handover_is_addressed_to_the_earlier_build_it_names() {
         let mut c = Core::new(b"\0asm\x01\0\0\0");
         let prior = "AP3BuSjFrhJ45Fg7iTvsFb2ER8Hda3iXR3eXjTfrLvnQ:9gcqi8176H7WehFLSqsT1s6BZBxJD4DfX2X4g2Sma7r2";
-        let (_, to_prior) = c.frames_handover(prior, "123456".into()).unwrap();
+        let (_, to_prior) = c.frames_prior(prior, &Request::Handover { pin: "123456".into() }).unwrap();
         let has = |f: &[Vec<u8>], k: &[u8]| f.iter().any(|b| b.windows(k.len()).any(|w| w == k));
         let key = bs58::decode("AP3BuSjFrhJ45Fg7iTvsFb2ER8Hda3iXR3eXjTfrLvnQ")
             .into_vec()
@@ -5244,8 +5186,8 @@ mod tests {
             !has(&to_this, &key),
             "control: this build's own request does not carry it"
         );
-        assert!(c.frames_handover("no-colon", "1".into()).is_err());
-        assert!(c.frames_handover("abc:def", "1".into()).is_err());
+        assert!(c.frames_prior("no-colon", &Request::Handover { pin: "1".into() }).is_err());
+        assert!(c.frames_prior("abc:def", &Request::Handover { pin: "1".into() }).is_err());
     }
 
     /// A LOST block whose whole group is ALREADY HELD (owner 10-07: one block of `spacekeys` was not on the network; the

@@ -147,7 +147,7 @@ function routed(builds, { current = [] } = {}) {
     unlock: async () => ({ wrongPin: { triesLeft: 4 } }),
     handoverFrom: async p => (ev.push(["handover", p]), by.get(p).holds === "X" ? { handed: { seed: "00", did: "aa", data: null } } : { wrongPin: { triesLeft: 4 } }),
     provision: async () => ({ unlocked: { did: "aa", member: "m1", data: null } }),
-    moveKeysFrom: async (p, _pin, o) => (ev.push([o?.epochsOnly ? "gather" : "keys", p]), { moved: 0, spaces: 0 }),
+    moveKeysFrom: async (p, _pin, _did, o) => (ev.push([o?.epochsOnly ? "gather" : "keys", p]), { moved: 0, spaces: 0 }),
     retireFrom: async p => (ev.push(["retire", p]), by.get(p).refuse ? { said: "refused" } : by.get(p).holds === "X" ? { retired: true, witnessed: 0 } : { said: "not a member there" }),
     epochsFrom: async () => ({ kept: 0 }),
     park: async () => ({ parked: true }),
@@ -287,40 +287,57 @@ test("control: the chosen account THIS build lists, its PIN wrong — a wrong PI
   assert.deepEqual(tries, ["000000"], "the PIN went to this build (it holds the account)");
   assert.ok(r.wrongPin, `a wrong PIN (${JSON.stringify(r)})`);
 });
-// ANOTHER ACCOUNT's PIN (12-24): this build is told which account was picked (`UnlockAccount`: identity's own test says
-// what it does with it); an earlier build is not, and hands over whichever member the PIN is of — checked here.
+// ONE PIN, ONE ACCOUNT (12-24: two accounts here may have the same one). Every ask names the account it is for — this
+// build's (`identity.unlock`) and an earlier one's (`askPin`: tools/identity-pin.test.mjs says what it makes of a build
+// that reads no account).
 const node2 = n => {
   const node = { glue: { did_of: b => (b === "bb" ? OTHER : DID) }, hex: x => x, bytes: x => x };
   const require = n.ctx.require;
   n.ctx.require = async name => (name === "node" ? node : require(name));
 };
-test("the account picked goes to this build with its PIN; a login naming none names none", async () => {
+test("this build's PIN ask names the account picked; two here and none picked: no PIN asked, the person picks", async () => {
   const n = routed([{ lists: [] }], { current: [DID, OTHER] });
   const id = await n.ctx.require("identity");
   const asks = [];
-  id.unlock = async (pin, did = null) => (asks.push([pin, did]), { wrongPin: { triesLeft: 4 } });
+  id.unlock = async (pin, did) => (asks.push([pin, did]), { wrongPin: { triesLeft: 4 } });
   const auth = await authMod.start(n.ctx);
   await auth.unlock("1234", OTHER);
-  await auth.unlock("1234", null);
-  assert.deepEqual(asks, [["1234", OTHER], ["1234", null]]);
+  const r = await auth.unlock("1234", null);
+  assert.deepEqual(asks, [["1234", OTHER]]);
+  assert.ok(r.choose, JSON.stringify(r));
 });
-test("the PIN of another account the same EARLIER build holds: nothing moved here, a wrong PIN", async () => {
+test("every PIN ask of an earlier build names the account: its handover, names, keys and retirement", async () => {
   const n = routed([{ lists: [DID, OTHER], holds: "X" }]);
+  const id = await n.ctx.require("identity");
+  const asks = [];
+  const was = { ...id };
+  id.handoverFrom = async (p, pin, did) => (asks.push(["handover", did]), { handed: { seed: "00", did: "aa", data: "cc" } });
+  id.namesFrom = async (p, pin, did) => (asks.push(["names", did]), null);
+  id.moveKeysFrom = async (p, pin, did, o) => (asks.push(["keys", did]), was.moveKeysFrom(p, pin, did, o));
+  id.retireFrom = async (p, pin, did) => (asks.push(["retire", did]), was.retireFrom(p));
+  const r = await (await authMod.start(n.ctx)).unlock("1234", DID);
+  assert.ok(r.unlocked, JSON.stringify(r));
+  assert.deepEqual(asks, [["handover", DID], ["names", DID], ["keys", DID], ["retire", DID]]);
+});
+test("'another account', the PIN opening one the node LISTS (in a build that cannot say): not logged in, nothing said of it", async () => {
+  const n = routed([{ lists: [OTHER] }, { cannot: true }]);
   node2(n);
   const id = await n.ctx.require("identity");
   let moved = 0;
   id.handoverFrom = async () => ({ handed: { seed: "00", did: "bb", data: null } });
   id.provision = async () => ((moved += 1), { unlocked: { did: "bb", member: "m1", data: null } });
-  const r = await (await authMod.start(n.ctx)).unlock("1234", DID);
-  assert.ok(r.wrongPin && !r.unlocked, JSON.stringify(r));
+  const auth = await authMod.start(n.ctx);
+  const r = await auth.unlock("1234", null, { another: true });
+  id.handoverFrom = async () => ({ wrongPin: {} });
+  assert.deepEqual(r, await auth.unlock("0000", null, { another: true }), "the same as a PIN nobody has");
   assert.equal(moved, 0);
 });
-test("control: this build lists NOTHING (a node's first build): the PIN still goes to it (nothing held: no try spent there)", async () => {
+test("a chosen account no build lists, this build listing NOTHING: no PIN to this build", async () => {
   const n = routed([{ lists: [] }], { current: [] });
   const tries = await counting(n);
-  const auth = await authMod.start(n.ctx);
-  await auth.unlock("1234", DID);
-  assert.deepEqual(tries, ["1234"]);
+  const r = await (await authMod.start(n.ctx)).unlock("1234", DID);
+  assert.deepEqual(tries, []);
+  assert.ok(r.missing, JSON.stringify(r));
 });
 
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

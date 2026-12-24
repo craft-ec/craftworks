@@ -1,0 +1,83 @@
+// A PIN ASK OF AN EARLIER BUILD (packages/identity.js `askPin`; owner 12-24: "why different account can't use the same
+// PIN?"): for the account picked. A build that reads `ForAccount` is asked so, once. One from before (v467 and older)
+// answers id 0, unreadable, and is then asked by the PIN alone: what it hands of ANOTHER account is a wrong PIN, told
+// exactly as one nobody has — in the answer and in the trace.
+// Run with no node and no page:   node --test tools/identity-pin.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+
+globalThis.addEventListener = () => {};
+globalThis.dispatchEvent = () => true;
+globalThis.CustomEvent = class {};
+const IDENTITY = process.env.IDENTITY_JS ?? new URL("../packages/identity.js", import.meta.url).href;
+const FAULT = new URL("../packages/fault.js", import.meta.url).href;
+const KEY = "1d".repeat(16);
+const PRIOR = "earlier:code";
+
+// `said(ask, pin, did)`: the earlier build's answer, or null — it cannot read the ask (id 0).
+async function world(said) {
+  const asks = [];
+  const logs = [];
+  let n = 0;
+  const core = new Proxy({ identity_key: () => KEY }, { get: (t, k) => t[k] ?? ((...args) => ((n += 1), [n, [{ call: k, args, n }]])) });
+  const node = {
+    core,
+    glue: { did_of: b => `did:${b}` },
+    hex: b => b,
+    bytes: b => b,
+    didBytes: d => d.slice(4),
+    ask: async (frames, match) => {
+      const f = frames[0];
+      let s = { kind: "identity", answers: [{ id: f.n, answer: { refused: "NoSession" } }] };
+      if (f.call === "frames_pin_from") {
+        const [, ask, pin, did] = f.args;
+        asks.push([ask, did ?? null]);
+        const a = said(ask, pin, did);
+        s = { kind: "identity", delegate: "earlier", answers: [a === null ? { id: 0, answer: { refused: "Unreadable" } } : { id: f.n, answer: a }] };
+      }
+      if (!match(s)) throw new Error("no answer");
+      return s;
+    },
+    read: async () => true,
+    onContract: () => () => {},
+  };
+  const mods = { node, "identity-archive": new Uint8Array(0) };
+  const ctx = {
+    log: (k, d) => logs.push(`${k}: ${d?.what ?? ""}`),
+    failed: () => {},
+    background: (_w, p) => Promise.resolve(p).catch(() => {}),
+    optional: (_w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
+    require: async name => (name === "fault" ? (mods.fault ??= await (await import(FAULT)).start(ctx)) : mods[name]),
+  };
+  const id = await (await import(IDENTITY)).start(ctx);
+  logs.length = 0;
+  return { id, asks, logs };
+}
+// v467: every member by its PIN alone — A's "1111", B's "2222".
+const old = (ask, pin, did) => (did ? null : pin === "1111" ? (ask === "unlock" ? { unlocked: { did: "A" } } : { handed: { did: "A" } }) : pin === "2222" ? (ask === "unlock" ? { unlocked: { did: "B" } } : { handed: { did: "B" } }) : { wrongPin: { triesLeft: 3 } });
+
+test("a build that reads the account is asked for it, once; its count of tries passed on", async () => {
+  const w = await world((_a, _p, did) => (did ? { wrongPin: { triesLeft: 3 } } : assert.fail("asked by the PIN alone")));
+  assert.deepEqual(await w.id.handoverFrom(PRIOR, "1111", "did:A"), { wrongPin: { triesLeft: 3 } });
+  assert.deepEqual(w.asks, [["handover", "A"]]);
+});
+
+test("a build from before: asked again by the PIN alone, and only so from then on; the account's own PIN hands it over", async () => {
+  const w = await world(old);
+  assert.deepEqual(await w.id.handoverFrom(PRIOR, "1111", "did:A"), { handed: { did: "A" } });
+  await w.id.handoverFrom(PRIOR, "1111", "did:A");
+  assert.deepEqual(w.asks, [["handover", "A"], ["handover", null], ["handover", null]]);
+});
+
+test("a build from before: another account's PIN and one nobody has are told alike, in the answer and in the trace", async () => {
+  const told = async pin => {
+    const w = await world(old);
+    const r = [await w.id.handoverFrom(PRIOR, pin, "did:A"), await w.id.retireFrom(PRIOR, pin, "did:A")];
+    return { r, asks: w.asks, logs: w.logs };
+  };
+  const other = await told("2222");
+  assert.deepEqual(other, await told("9999"));
+  assert.deepEqual(other.r[0], { wrongPin: {} });
+  assert.ok(!other.r[1].retired, "the other account's member there is not retired");
+  assert.ok(other.logs.length >= 2 && !/handed|unlocked/.test(other.logs.join()), other.logs.join());
+});

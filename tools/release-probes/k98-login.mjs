@@ -2,14 +2,14 @@
 // opens NOTHING (the node's identity refuses it, counted as a wrong try: B was logged in before), a wrong PIN is said with
 // the tries left, A's own opens A. fy holds neither: an id nobody has is said to be nobody's; A's id shows whose account
 // it is, a wrong passphrase is refused, the right one logs in; B's id with A's words is refused, with B's own logs in;
-// and both are then on fy's list.
+// both are then on fy's list — with ONE PIN there (12-24): B took A's and was told nothing, and each opens its own.
 //   node k98-login.mjs <fresh>          (SHOTS=<dir>: each step's screenshot, desktop and phone)
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
 let pageN = 0;
 const [fresh] = process.argv.slice(2);
-const PIN = { a: `${fresh}1`, b: `${fresh}2`, a2: `${fresh}3`, b2: `${fresh}4`, none: `${fresh}9` };
+const PIN = { a: `${fresh}1`, b: `${fresh}2`, a2: `${fresh}3`, none: `${fresh}9` };
 const PASS = "seven quiet herons over the estuary";
 const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROME });
 const say = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -141,17 +141,21 @@ try {
   await dlg(Y).locator("form.words").waitFor({ timeout: 200000 });
   await shot(Y, "7-words");
   await dlg(Y).locator("form.words textarea").fill(A.words);
-  await newPin(Y, "words", PIN.b2);
+  await newPin(Y, "words", PIN.a2);
   const theirs = await bad(Y, "words").catch(e => e.message);
   check("another account's words are refused", /different account/.test(theirs) && (await who(Y).catch(() => "?")) === null, theirs);
   await dlg(Y).locator("form.words textarea").fill(B.words);
-  await newPin(Y, "words", PIN.b2);
-  check("B's own words log B in on fy", (await opened(Y)) === B.did, await dlg(Y).innerText().catch(e => e.message));
+  await newPin(Y, "words", PIN.a2);
+  check("B's own words log B in on fy, with the PIN A has there: nothing said of it", (await opened(Y)) === B.did, await dlg(Y).innerText().catch(e => e.message));
   await Y.p.waitForTimeout(20000);
   await logout(Y);
   await pick(Y, A.did);
   await pin(Y, PIN.a2);
   check("A, saved on fy now, by its PIN there", (await opened(Y)) === A.did, await dlg(Y).innerText().catch(e => e.message));
+  await logout(Y);
+  await pick(Y, B.did);
+  await pin(Y, PIN.a2);
+  check("B by the same PIN: B, not A", (await opened(Y)) === B.did, await dlg(Y).innerText().catch(e => e.message));
 } catch (e) {
   check(`the run: ${e.message}`, false, e.stack);
 }

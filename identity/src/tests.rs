@@ -76,8 +76,14 @@ fn provisioned(app: [u8; 32]) -> Map {
     m
 }
 
+/// A login as the page makes it: the account picked, then its PIN.
+fn pick(m: &mut Map, did: [u8; 32], pin: &str, app: [u8; 32]) -> Answer {
+    serve(m, Request::ForAccount { did, ask: PinAsk::Unlock, pin: pin.into() }, app)
+}
+
+/// `pick`, the account the one the PIN is of here (Bob's own PIN Bob; any other: Alice).
 fn unlock(m: &mut Map, pin: &str, app: [u8; 32]) -> Answer {
-    serve(m, Request::Unlock { pin: pin.into() }, app)
+    pick(m, if pin == BOB_PIN { BOB_DID } else { ALICE_DID }, pin, app)
 }
 
 fn who(m: &mut Map, app: [u8; 32]) -> Answer {
@@ -176,45 +182,90 @@ fn two_pins_on_one_node_can_be_two_members_of_one_did() {
     assert_eq!(unlock(&mut m, ALICE2_PIN, APP), opened(ALICE2, ALICE_DID));
 }
 
-/// THE ACCOUNT PICKED (12-24): Alice picked, Bob's PIN opens nothing and counts — Bob's session never opened, one that
-/// is open left as it was; Alice's own opens her, on any of her members here. CONTROL: `Unlock` names nobody, opens Bob.
+/// THE ACCOUNT PICKED (12-24): Alice picked, Bob's PIN opens nothing and counts against HER — Bob's session never opened,
+/// one that is open left as it was; Alice's own opens her, on any of her members here.
 #[test]
 fn a_pin_of_another_account_is_a_wrong_pin_for_the_one_picked() {
-    let pick = |m: &mut Map, did, pin: &str| serve(m, Request::UnlockAccount { did, pin: pin.into() }, APP);
     let mut m = provisioned(APP);
     assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, APP), bob());
     assert_eq!(provision(&mut m, ALICE2, ALICE_DID, ALICE2_PIN, APP), opened(ALICE2, ALICE_DID));
     assert_eq!(serve(&mut m, Request::Lock, APP), Answer::LoggedOut);
-    assert_eq!(pick(&mut m, ALICE_DID, BOB_PIN), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
-    assert_eq!(who(&mut m, APP), Answer::Refused(Why::NoSession), "nobody logged in");
-    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN), alice());
-    assert!(matches!(pick(&mut m, ALICE_DID, BOB_PIN), Answer::WrongPin { .. }));
-    assert_eq!(who(&mut m, APP), alice(), "the session there was stays");
-    assert_eq!(pick(&mut m, ALICE_DID, ALICE2_PIN), opened(ALICE2, ALICE_DID));
-    assert_eq!(pick(&mut m, BOB_DID, BOB_PIN), bob());
-    for _ in 0..MAX_TRIES {
-        pick(&mut m, ALICE_DID, BOB_PIN);
+    // THE SAME ANSWER as a PIN nobody has, at every try: nothing tells them apart.
+    let mut n = Map { s: m.s.clone(), refuse: false };
+    for _ in 0..=MAX_TRIES {
+        assert_eq!(pick(&mut m, ALICE_DID, BOB_PIN, APP), pick(&mut n, ALICE_DID, "000000", APP));
+        assert_eq!(m.s, n.s, "nor does anything the node keeps");
     }
-    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN), Answer::Locked, "guesses at Alice with Bob's PIN lock like any");
+    assert_eq!(who(&mut m, APP), Answer::Refused(Why::NoSession), "nobody logged in");
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), Answer::Locked, "guesses at Alice with Bob's PIN lock like any");
+    assert_eq!(pick(&mut m, BOB_DID, BOB_PIN, APP), bob(), "Bob is not locked out by them");
     let mut m = provisioned(APP);
-    provision(&mut m, BOB, BOB_DID, BOB_PIN, APP);
-    assert_eq!(unlock(&mut m, BOB_PIN, APP), bob());
+    provision(&mut m, ALICE2, ALICE_DID, ALICE2_PIN, APP);
+    assert!(matches!(pick(&mut m, ALICE_DID, BOB_PIN, APP), Answer::WrongPin { .. }));
+    assert_eq!(who(&mut m, APP), opened(ALICE2, ALICE_DID), "the session there was stays");
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), alice());
 }
 
+/// TWO ACCOUNTS, ONE PIN (owner 12-24): Bob takes the PIN Alice has and is told nothing; each opens its own, through the
+/// handover to the next build too. Naming no account, the PIN opens neither and says nothing.
 #[test]
-fn a_pin_already_used_is_refused_and_counted_as_a_guess() {
+fn two_accounts_here_may_have_one_pin_and_each_opens_its_own() {
     let mut m = provisioned(APP);
-    assert_eq!(provision(&mut m, BOB, BOB_DID, ALICE_PIN, APP), Answer::Refused(Why::PinTaken));
-    for _ in 0..3 {
-        assert!(matches!(unlock(&mut m, "000000", APP), Answer::WrongPin { .. }));
+    let mut free = provisioned(APP);
+    assert_eq!(provision(&mut m, BOB, BOB_DID, ALICE_PIN, APP), provision(&mut free, BOB, BOB_DID, BOB_PIN, APP), "answered as a PIN nobody has");
+    for _ in 0..2 {
+        assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), alice());
+        assert_eq!(pick(&mut m, BOB_DID, ALICE_PIN, APP), bob());
     }
-    assert_eq!(unlock(&mut m, "000000", APP), Answer::Locked);
-    assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, APP), Answer::Locked);
+    let ask = |m: &mut Map, did, ask| serve(m, Request::ForAccount { did, ask, pin: ALICE_PIN.into() }, APP);
+    assert_eq!(ask(&mut m, ALICE_DID, PinAsk::Handover), Answer::Handed { seed: ALICE, did: ALICE_DID, data: Some(ALICE_DATA) });
+    assert_eq!(ask(&mut m, BOB_DID, PinAsk::Handover), Answer::Handed { seed: BOB, did: BOB_DID, data: Some(BOB_DATA) });
+    assert!(matches!(ask(&mut m, BOB_DID, PinAsk::HandoverKeys), Answer::HandedKeys { .. }));
+    assert!(matches!(ask(&mut m, BOB_DID, PinAsk::HandoverSpaces), Answer::HandedSpaces { .. }));
+    assert!(matches!(ask(&mut m, BOB_DID, PinAsk::HandoverNames), Answer::HandedNames { .. }));
+    assert!(matches!(ask(&mut m, BOB_DID, PinAsk::HandoverWitnessed), Answer::HandedWitnessed { .. }));
+    // NAMING NOBODY: the same answer for a PIN both have and one nobody has; no try counted.
+    let before = m.s.clone();
+    for pin in [ALICE_PIN, "000000"] {
+        for a in [PinAsk::Unlock, PinAsk::Handover] {
+            assert_eq!(serve(&mut m, a.unnamed(pin.into()), APP), Answer::Refused(Why::NameTheAccount));
+        }
+    }
+    assert_eq!(m.s, before);
+    // Bob's PIN changed (his member's own key): Alice's, the same until then, still opens her; the old one not him.
+    assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, APP), bob());
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), alice());
+    assert!(matches!(pick(&mut m, BOB_DID, ALICE_PIN, APP), Answer::WrongPin { .. }));
+    // Bob forgotten: Alice still opens.
+    assert_eq!(provision(&mut m, BOB, BOB_DID, ALICE_PIN, APP), bob());
+    assert_eq!(serve(&mut m, Request::Forget, APP), Answer::LoggedOut);
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), alice());
     assert_eq!(provision(&mut Map::default(), BOB, BOB_DID, "1234", APP), Answer::Refused(Why::BadPin));
 }
 
+/// NO GUESSING ON (12-24: one count for the node, a right PIN taking a try back — an account of one's own bought a guess
+/// at another's with each login, for ever): Bob's logins between his guesses at Alice change nothing of her count, and he
+/// cannot make a member under her name to take her tries back. CONTROL: her own right PIN takes one back.
 #[test]
-fn five_wrong_pins_lock_the_node_until_the_account_s_words_reopen_it() {
+fn a_member_s_own_pin_buys_no_guess_at_another_account() {
+    let mut m = provisioned(APP);
+    assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, APP), bob());
+    for left in (1..MAX_TRIES).rev() {
+        assert_eq!(pick(&mut m, ALICE_DID, "000000", APP), Answer::WrongPin { tries_left: left });
+        assert_eq!(pick(&mut m, BOB_DID, BOB_PIN, APP), bob());
+        let fake = |data: Vec<u8>| Request::Provision { seed: [0x31; 32], did: ALICE_DID, pin: "555555".into(), data };
+        assert_eq!(serve(&mut m, fake([0xEE; 32].to_vec()), APP), Answer::Refused(Why::NotTheAccount));
+        assert_eq!(serve(&mut m, fake(vec![]), APP), Answer::Refused(Why::NotTheAccount));
+    }
+    assert_eq!(pick(&mut m, ALICE_DID, "000000", APP), Answer::Locked);
+    let mut m = provisioned(APP);
+    assert_eq!(pick(&mut m, ALICE_DID, "000000", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), alice());
+    assert_eq!(pick(&mut m, ALICE_DID, "000000", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
+}
+
+#[test]
+fn five_wrong_pins_lock_the_account_until_its_words_reopen_it() {
     let mut m = provisioned(APP);
     assert_eq!(provision(&mut m, BOB, BOB_DID, BOB_PIN, APP), bob());
     for left in (1..MAX_TRIES).rev() {
@@ -222,19 +273,29 @@ fn five_wrong_pins_lock_the_node_until_the_account_s_words_reopen_it() {
     }
     assert_eq!(unlock(&mut m, "000000", APP), Answer::Locked);
     assert_eq!(unlock(&mut m, ALICE_PIN, APP), Answer::Locked);
-    assert_eq!(unlock(&mut m, BOB_PIN, APP), Answer::Locked);
-    // Someone without Alice's words: a new member of her account without her data key, or of an account with no
-    // member here, is not even answered.
+    assert_eq!(unlock(&mut m, BOB_PIN, APP), bob(), "another account's PIN still opens it");
+    // Someone without Alice's words: no member of her account.
     let fresh = [0x31; 32];
-    assert_eq!(serve(&mut m, Request::Provision { seed: fresh, did: ALICE_DID, pin: "555555".into(), data: [0xEE; 32].to_vec() }, APP), Answer::Locked);
-    assert_eq!(serve(&mut m, Request::Provision { seed: fresh, did: [0xD9; 32], pin: "555555".into(), data: data_of([0xD9; 32]).to_vec() }, APP), Answer::Locked);
-    // Alice's WORDS (her account's data key): a new member of her account, and the lock is cleared for everyone.
+    assert_eq!(serve(&mut m, Request::Provision { seed: fresh, did: ALICE_DID, pin: "555555".into(), data: [0xEE; 32].to_vec() }, APP), Answer::Refused(Why::NotTheAccount));
+    assert_eq!(unlock(&mut m, ALICE_PIN, APP), Answer::Locked);
+    // Alice's WORDS (her account's data key): a new member of her account, all its tries back.
     assert_eq!(provision(&mut m, fresh, ALICE_DID, "555555", APP), opened(fresh, ALICE_DID));
-    assert_eq!(unlock(&mut m, BOB_PIN, APP), bob(), "the lock is cleared for everyone");
+    assert_eq!(unlock(&mut m, "000000", APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 });
     assert_eq!(unlock(&mut m, "555555", APP), opened(fresh, ALICE_DID));
     // A handover's own key again still sets a member's PIN anew.
     assert_eq!(provision(&mut m, ALICE, ALICE_DID, "777777", OTHER), alice());
     assert_eq!(provision(&mut m, ALICE, BOB_DID, "666666", APP), Answer::Refused(Why::OtherDid));
+}
+
+/// THE WORDS AGAIN WITH THE PIN THE ACCOUNT HAD: the new member's from then on; the older one, its own PIN changed later,
+/// takes nothing from it.
+#[test]
+fn the_words_with_the_same_pin_open_the_new_member() {
+    let mut m = provisioned(APP);
+    assert_eq!(provision(&mut m, ALICE2, ALICE_DID, ALICE_PIN, APP), opened(ALICE2, ALICE_DID));
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), opened(ALICE2, ALICE_DID));
+    assert_eq!(provision(&mut m, ALICE, ALICE_DID, "777777", APP), alice());
+    assert_eq!(pick(&mut m, ALICE_DID, ALICE_PIN, APP), opened(ALICE2, ALICE_DID));
 }
 
 #[test]
@@ -422,20 +483,20 @@ fn a_member_is_handed_to_the_next_version_on_its_pin_to_its_home_only() {
     assert!(matches!(r, Answer::Unlocked { .. }));
     assert_eq!(provision(&mut old, BOB, BOB_DID, BOB_PIN, APP), bob());
     // Another app, even with the right PIN, gets nothing: it never held this member.
-    let from_other = serve(&mut old, Request::Handover { pin: ALICE_PIN.into() }, OTHER);
+    let from_other = serve(&mut old, Request::ForAccount { did: ALICE_DID, ask: PinAsk::Handover, pin: ALICE_PIN.into() }, OTHER);
     assert_eq!(from_other, Answer::Refused(Why::NotHome));
     // A wrong PIN is a counted try, like an unlock.
-    let wrong = serve(&mut old, Request::Handover { pin: "000000".into() }, APP);
+    let wrong = serve(&mut old, Request::ForAccount { did: ALICE_DID, ask: PinAsk::Handover, pin: "000000".into() }, APP);
     assert_eq!(wrong, Answer::WrongPin { tries_left: MAX_TRIES - 1 });
     // The right PIN, from the home: exactly that member, and nobody else's.
-    let handed = serve(&mut old, Request::Handover { pin: ALICE_PIN.into() }, APP);
+    let handed = serve(&mut old, Request::ForAccount { did: ALICE_DID, ask: PinAsk::Handover, pin: ALICE_PIN.into() }, APP);
     assert_eq!(handed, Answer::Handed { seed: ALICE, did: ALICE_DID, data: Some(DATA) });
     // The next version takes it in with a Provision: the same member, the same PIN, the same data key.
     let Answer::Handed { seed, did, data } = handed else { unreachable!() };
     let mut new = Map::default();
     let r = serve(&mut new, Request::Provision { seed, did, pin: ALICE_PIN.into(), data: data.unwrap().to_vec() }, APP);
     assert_eq!(r, Answer::Unlocked { public: public(ALICE), did: ALICE_DID, data: Some(public(DATA)) });
-    assert_eq!(unlock(&mut new, BOB_PIN, APP), Answer::WrongPin { tries_left: MAX_TRIES - 1 }, "Bob was not carried");
+    assert_eq!(unlock(&mut new, BOB_PIN, APP), Answer::WrongPin { tries_left: MAX_TRIES }, "Bob was not carried: nothing here to guess");
     let _ = DATA;
 }
 
@@ -561,7 +622,7 @@ fn a_members_keys_go_to_the_next_build_on_its_pin_to_its_home_only() {
     let mut m = provisioned(APP);
     assert_eq!(serve(&mut m, Request::MlsSave { space: None, state: b"group".to_vec(), epoch: 3, secret: [3; 32] }, APP), Answer::MlsSaved);
     assert_eq!(serve(&mut m, Request::EpochKeep { space: None, epoch: 1, secret: [1; 32] }, APP), Answer::MlsSaved);
-    let keys = |m: &mut Map, pin: &str, app| serve(m, Request::HandoverKeys { pin: pin.into() }, app);
+    let keys = |m: &mut Map, pin: &str, app| serve(m, Request::ForAccount { did: if pin == BOB_PIN { BOB_DID } else { ALICE_DID }, ask: PinAsk::HandoverKeys, pin: pin.into() }, app);
     assert_eq!(
         keys(&mut m, ALICE_PIN, APP),
         Answer::HandedKeys { mls: Some(b"group".to_vec()), epochs: vec![(1, [1; 32]), (3, [3; 32])] }
@@ -1096,6 +1157,7 @@ fn the_requests_and_answers_an_earlier_build_speaks_keep_their_index() {
         (Request::UpkeepMandate { me: String::new(), spaces: vec![], spent: vec![] }, 23),
         (Request::EpochSecrets { space: [0; 32], below: 0 }, 25),
         (Request::HandoverWitnessed { pin: pin() }, 30),
+        (Request::ForAccount { did: [0; 32], ask: PinAsk::Unlock, pin: pin() }, 56),
     ];
     for (r, i) in reqs {
         assert_eq!(idx(bincode::serialize(&r).unwrap()), i, "{r:?}");

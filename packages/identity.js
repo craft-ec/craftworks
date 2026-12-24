@@ -33,7 +33,7 @@ export async function start(ctx) {
   };
   // Ask an EARLIER build (`<key>:<code hash>`) one of the handover questions: its answer, or null (a build from before
   // the question answers nothing readable; a node that never ran it answers nothing at all).
-  async function askPrior(prior, [id, frames], what) {
+  async function askPrior(prior, [id, frames], what, as = x => x) {
     const key = prior.split(":")[0];
     const said = await ctx.optional("identity: ask", laneAsk(key,
       frames,
@@ -51,7 +51,24 @@ export async function start(ctx) {
     if (said.kind === "silent") return told({ silent: true });
     // NOT ON THIS NODE (it never ran that build): said at once, and nothing to ask again.
     if (said.kind === "delegate-missing") return told({ missing: true });
-    return told(said.kind === "identity" ? said.answers.find(a => a.id === id)?.answer ?? null : null);
+    return told(as(said.kind === "identity" ? said.answers.find(a => a.id === id)?.answer ?? null : null));
+  }
+  // A PIN ASK OF AN EARLIER BUILD, FOR THE ACCOUNT PICKED (`did`): `ask` — `unlock`, `handover`, `keys`, `spaces`,
+  // `names`, `witnessed`. ONE PIN IS ONE ACCOUNT's (owner 12-24): asked by account where the build reads that
+  // (`ForAccount`). A build from before (v467 and older: null, unreadable, no try counted) finds a member by its PIN
+  // alone: asked so, and what it says of ANOTHER account is a wrong PIN here — the same answer as one nobody has, with no
+  // count (it counts one and not the other), in the trace too. `did` null: an account the login cannot name.
+  const byPinAlone = new Set(); // the builds that read no account in a PIN ask
+  async function askPin(prior, ask, pin, did, what) {
+    if (did && !byPinAlone.has(prior)) {
+      const a = await askPrior(prior, core.frames_pin_from(prior, ask, pin, node.didBytes(did)), what);
+      if (a !== null) return a;
+      byPinAlone.add(prior);
+    }
+    return askPrior(prior, core.frames_pin_from(prior, ask, pin, undefined), what, a => {
+      const whose = a?.handed?.did ?? a?.unlocked?.did;
+      return a?.wrongPin || (did && whose && glue.did_of(node.bytes(whose)) !== did) ? { wrongPin: {} } : a;
+    });
   }
   const node = await ctx.require("node");
   const { core, glue, ask } = node;
@@ -410,8 +427,8 @@ export async function start(ctx) {
     // A new member on this node: its key minted here and the account's data key, handed to the delegate once, never
     // kept by the page.
     provision: (seed, did, pin, data) => changing(null, call(() => core.frames_provision(seed, did, pin, data), "adding this node", undefined, { once: true })),
-    // (`did`: the account picked — the node opens no other's with the PIN; null: whichever it is of.)
-    unlock: (pin, did = null) => changing(null, call(() => core.frames_unlock(pin, did ? node.didBytes(did) : undefined), "unlocking with the PIN", undefined, { once: true })),
+    // (`did`: the account picked — the PIN is that account's, or a wrong one.)
+    unlock: (pin, did) => changing(null, call(() => core.frames_unlock(pin, node.didBytes(did)), "unlocking with the PIN", undefined, { once: true })),
     lock: () => changing(null, call(() => core.frames_lock(), "logging out")),
     // This node's member forgotten (key, PIN, grants, group state, every epoch's secret): for a removed node.
     forget: () => changing(null, call(() => core.frames_forget(), "forgetting this node's member")),
@@ -503,7 +520,7 @@ export async function start(ctx) {
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
     inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),
     publicOf: seed => glue.CraftworksCore.public_of(seed),
-    // HANDOVER: ask an earlier build (`<key>:<code hash>`) for the member `pin` opens there. `{ handed }` with its keys,
+    // HANDOVER: ask an earlier build (`<key>:<code hash>`) for the member `pin` opens there in the account `did` (`askPin`). `{ handed }` with its keys,
     // or its refusal, or `{ missing: true }` when this node never ran that build.
     // A member's KEYS from an earlier build (its group state, every epoch's secret), kept here: after `handoverFrom`,
     // so an update keeps its place in the account's group. A build from before this answers nothing it can read.
@@ -512,7 +529,7 @@ export async function start(ctx) {
     // can read: that part is simply not moved.
     // `{ epochsOnly }`: an OLDER build's keys GATHERED (the member came from another): only the epoch secrets this
     // build lacks — never its group state, which may be older than the one held here (a group rolled back).
-    moveKeysFrom: async (prior, pin, { epochsOnly = false } = {}) => {
+    moveKeysFrom: async (prior, pin, did, { epochsOnly = false } = {}) => {
       const bytes = node.bytes;
       // One group into this build: every epoch's secret, then its state with the newest one.
       // (Each KEPT — held for reading, `EpochKeep`: an earlier build's newest may be a generation reached while its tree
@@ -527,7 +544,7 @@ export async function start(ctx) {
         // only at the retirement walk's end, its space unreadable until a reload.)
         if (epochs.length) keysTold(space);
       };
-      const k = (await askPrior(prior, core.frames_handover_keys_from(prior, pin), "the member's keys"))?.handedKeys;
+      const k = (await askPin(prior, "keys", pin, did, "the member's keys"))?.handedKeys;
       if (k) await keepGroup(k.mls, k.epochs, NONE);
       // THIS DEVICE's MEMBER SEED (K8.6: the seed its credential names, kept by that build's delegate) — carried FIRST,
       // before this build mints one (10-27: an account made on v450 lost its seed at the upgrade and was never placed in
@@ -535,11 +552,11 @@ export async function start(ctx) {
       let seed = null;
       if (!epochsOnly) {
         // (Its session there first — `DeviceMember` answers the session's member; the PIN opens it, as a retirement does.)
-        await askPrior(prior, core.frames_unlock_from(prior, pin), "a session");
+        await askPin(prior, "unlock", pin, did, "a session");
         const d = (await askPrior(prior, core.frames_device_member_from(prior, crypto.getRandomValues(new Uint8Array(32))), "this device's member"))?.deviceMember;
         if (d?.seed) seed = (await call(() => core.frames_device_seed_keep(bytes(d.seed)), "keeping this device's member"))?.deviceMember ? "kept" : "refused";
       }
-      const sp = (await askPrior(prior, core.frames_handover_spaces_from(prior, pin), "the member's spaces"))?.handedSpaces ?? [];
+      const sp = (await askPin(prior, "spaces", pin, did, "the member's spaces"))?.handedSpaces ?? [];
       // (A space's epochs only — K8.6: no MLS space group is kept; its tree's generations are among its epochs.)
       for (const x of sp) await keepGroup(null, x.epochs, bytes(x.space));
       return { moved: k?.epochs.length ?? 0, group: !!k?.mls, spaces: sp.length, seed };
@@ -547,8 +564,8 @@ export async function start(ctx) {
     // RETIRE an earlier build's upkeep for this member: its PIN there, then an empty mandate — a build the member left
     // still wakes every minute and would act on the last mandate it held. `{ retired }`, or why not (`silent`: it
     // answered nothing, so no try was counted there).
-    retireFrom: async (prior, pin) => {
-      const u = await askPrior(prior, core.frames_unlock_from(prior, pin), "a session");
+    retireFrom: async (prior, pin, did) => {
+      const u = await askPin(prior, "unlock", pin, did, "a session");
       if (u?.missing) return { missing: true, said: "not on this node" };
       if (!u?.unlocked) return { silent: !!u?.silent || !u, said: u?.silent || !u ? "no answer" : u?.wrongPin ? "not a member there" : JSON.stringify(u) };
       const m = await askPrior(prior, core.frames_retire_upkeep_from(prior), "retiring its upkeep");
@@ -557,7 +574,7 @@ export async function start(ctx) {
       if (!m?.upkeep && m !== "unreadable") return { said: m?.silent ? "no answer" : JSON.stringify(m) };
       // Its WITNESSED PLACES carried here (after it is retired: it signs nothing more), so this build never signs another
       // entry where it did — one key, two builds (a build from before answers nothing it can read: none carried).
-      const w = (await askPrior(prior, core.frames_handover_witnessed_from(prior, pin), "the places it witnessed"))?.handedWitnessed ?? [];
+      const w = (await askPin(prior, "witnessed", pin, did, "the places it witnessed"))?.handedWitnessed ?? [];
       const kept = w.length ? (await call(() => core.frames_witnessed_keep(w), "keeping its witnessed places"))?.witnessedKept ?? 0 : 0;
       return { retired: true, witnessed: kept };
     },
@@ -589,13 +606,13 @@ export async function start(ctx) {
       ctx.log("identity: earlier build", { what: `${prior.slice(0, 12)}… unregistered: ${r.gone ? "yes" : `no (${r.said})`}` });
       return r;
     },
-    handoverFrom: async (prior, pin) => (await askPrior(prior, core.frames_handover_from(prior, pin), "the member")) ?? { missing: true },
+    handoverFrom: async (prior, pin, did) => (await askPin(prior, "handover", pin, did, "the member")) ?? { missing: true },
     archived,
     registerPrior,
     // The account's NAMES seed an earlier build keeps (K8.7: not the data seed after a rotation), or null — a build from
     // before answers nothing it can read, and holds one seed.
-    namesFrom: async (prior, pin) => {
-      const a = await askPrior(prior, core.frames_handover_names_from(prior, pin), "the account's names seed");
+    namesFrom: async (prior, pin, did) => {
+      const a = await askPin(prior, "names", pin, did, "the account's names seed");
       // (Not answered — a build still loading — is not "no names seed": said, so the login does not go on with the
       // wrong one; 10-28 review.)
       // (Refused by a build that KNOWS the request — the same PIN it just took: not "no names seed" either. A build from
