@@ -3,6 +3,7 @@
 #   tools/cloud/freenet-check.sh <freenet binary> [client pieces, default 90]     (OUT: where logs go)
 # 1. a DELEGATE's writes with no page carrying them (freenet #6409): read by its own node's client, by the other node,
 #    and by the other node alone with the maker stopped; 2. a CLIENT's writes, both ways between the two nodes.
+# (A mixed pair: FREENET_fy=<another binary>.)
 # Two nodes (fx, fy) in a network and mount namespace of their own (Linux, root), so versions run side by side.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; tree="$(cd "$here/../.." && pwd)"
@@ -22,11 +23,16 @@ s = socket.socket(); fcntl.ioctl(s, 0x8914, struct.pack("16sH14x", b"lo", 0x1 | 
   "$here/nodes.sh" start || exit 1
   sleep 15   # (joined)
   echo "== a delegate's writes, made on fy"; "$P" delegate "$D" "$(ws 2)" "$(ws 1)" "$OUT/delegate.ids"
+  echo "== a delegate's writes it then follows, made on fy"; "$P" follow "$D" "$(ws 2)" "$(ws 1)" "$OUT/follow.ids"
+  # (Followed ones nobody has asked fx for, read after fy started again: a subscription is freenet's to keep.)
+  echo "== a delegate's writes it follows, fy then restarted"
+  "$P" followed "$D" "$(ws 2)" "$OUT/followed.ids" 12; NODES=fy "$here/nodes.sh" stop; NODES="fx fy" "$here/nodes.sh" start; sleep 20
+  "$P" read "$(ws 1)" "$OUT/followed.ids"
   echo "== a client's writes, made on fx";   "$P" client "$COUNT" "$(ws 1)" "$(ws 2)" "$OUT/client-fx.ids"
   echo "== a client's writes, made on fy";   "$P" client "$COUNT" "$(ws 2)" "$(ws 1)" "$OUT/client-fy.ids"
   # (New ones nobody has asked fx for: what it holds with fy stopped was SENT to it.)
   echo "== a delegate's writes nobody asked for, fy then stopped"
-  "$P" unasked "$D" "$(ws 2)" "$OUT/unasked.ids"; sleep 30
+  "$P" unasked "$D" "$(ws 2)" "$OUT/unasked.ids" 12; sleep 30
   NODES=fy "$here/nodes.sh" stop; "$P" read "$(ws 1)" "$OUT/unasked.ids"
   NODES=fx "$here/nodes.sh" stop
 }

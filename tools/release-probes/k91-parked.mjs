@@ -75,6 +75,11 @@ async function register(u, pin) {
 }
 const accounts = u => u.ev(async () => (await (await app.require("auth")).accounts()).map(a => ({ did: a.did, prior: a.prior ? a.prior.slice(0, 12) : null })));
 // Whether this node holds a build (`<key>:<code hash>`): its answer to a question that needs no PIN.
+// (FROM freenet 0.2.177, #6821, UnregisterDelegate takes back this app's registration alone: the build's wake-ups end, its
+// code stays and answers — gone from fz is asked only of an earlier one. Its binary: `FREENET_fz`, else `FREENET`.)
+const version = execSync(`"${process.env.FREENET_fz || process.env.FREENET || "freenet"}" --version`, { encoding: "utf8" }).match(/(\d+)\.(\d+)\.(\d+)/).slice(1).map(Number);
+const STAYS = version[0] > 0 || version[1] > 2 || (version[1] === 2 && version[2] >= 177);
+const unregistered = async (u, prior) => !!prior && (!(await holds(u, prior)) || (STAYS && "its code stays, freenet 0.2.177+"));
 const holds = (u, prior) => u.ev(async p => !(await (await app.require("auth")).identity.accountsFrom(p))?.missing, prior);
 async function unlockAs(u, pin, did) {
   await logout(u);
@@ -106,7 +111,8 @@ const OLD = yPrior ? await U.ev(p => app.identityPrior.find(x => x.startsWith(p)
 // 3. X logs in: OLD retired, its accounts kept here, OLD unregistered.
 check("X logs in on NEW", (await unlockAs(U, PIN.x, X)) === X, X);
 // (Read on the NODE — the sweep ran on the page before the login reloaded it.)
-check("OLD unregistered after X's login", OLD && !(await holds(U, OLD)), { OLD: OLD?.slice(0, 12) });
+const gone = await unregistered(U, OLD);
+check("OLD unregistered after X's login", gone, { gone, OLD: OLD?.slice(0, 12) });
 const parked = await U.ev(async () => (await (await app.require("auth")).identity.parkedAccounts())?.parked ?? null);
 check("OLD's accounts kept here (Y among them)", !!parked?.find(p => p.prior === OLD && p.accounts.includes(Y)), parked);
 
@@ -117,7 +123,8 @@ check("logged out, the login still lists Y with its build", after.find(a => a.di
 
 // 5. Y logs in: OLD registered again, Y's member moved; OLD unregistered again.
 check("Y logs in on NEW though its build was unregistered", (await unlockAs(U, PIN.y, Y)) === Y, Y);
-check("OLD unregistered again after Y's login", OLD && !(await holds(U, OLD)), { OLD: OLD?.slice(0, 12) });
+const goneAgain = await unregistered(U, OLD);
+check("OLD unregistered again after Y's login", goneAgain, { gone: goneAgain, OLD: OLD?.slice(0, 12) });
 const spray = await pinOnListing(TRACE, U.ev, 17693);
 check("no PIN to a build naming other accounts (FOUNDATION B1)", spray.length === 0, spray.slice(0, 6));
 say("RESULT", fails.length ? `FAIL ${fails.join("; ")}` : "PASS");

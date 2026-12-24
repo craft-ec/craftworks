@@ -225,7 +225,7 @@ mod entry {
 
 
     /// Upkeep's asks, as the node's messages.
-    fn send(c: &Ctx, io: Vec<crate::upkeep::Io>) -> Vec<OutboundDelegateMsg> {
+    fn send(c: &mut Ctx, io: Vec<crate::upkeep::Io>) -> Vec<OutboundDelegateMsg> {
         use crate::upkeep::{Code, Io};
         let mut out = Vec::new();
         for x in io {
@@ -257,6 +257,10 @@ mod entry {
                     UpdateData::Delta(StateDelta::from(delta)),
                 ))),
             }
+        }
+        // (WHAT THIS NODE MADE, IT FOLLOWS: a node serves others what it uses — `door::to_follow`.)
+        for id in crate::door::to_follow(c) {
+            out.push(OutboundDelegateMsg::SubscribeContractRequest(SubscribeContractRequest::new(ContractInstanceId::new(id))));
         }
         out
     }
@@ -405,7 +409,7 @@ mod entry {
                                 }
                             }
                             let mut out = vec![reply(answer)];
-                            out.extend(send(&c, io));
+                            out.extend(send(&mut c, io));
                             Ok(out)
                         }
                         // A question only the person can answer: the NODE shows it (naming the asking app itself), and
@@ -428,7 +432,7 @@ mod entry {
                     let mut c = Ctx(ctx);
                     let (all, out) = crate::node::wakeup(&mut c);
                     traced(&mut c, "wake-up".into(), &all);
-                    Ok(send(&c, out))
+                    Ok(send(&mut c, out))
                 }
                 // The inbox as the node holds it; anything else, an answer upkeep waits for.
                 InboundDelegateMsg::GetContractResponse(r) => {
@@ -439,7 +443,7 @@ mod entry {
                     let Some((n, io, out)) = crate::node::got(&mut c, id, state) else { return Ok(Vec::new()) };
                     let h = id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
                     traced(&mut c, if n > 0 { format!("GOT {h} {got} — the last out: {n} answer(s) taken") } else { format!("GOT {h} {got}") }, &io);
-                    Ok(send(&c, out))
+                    Ok(send(&mut c, out))
                 }
                 InboundDelegateMsg::PutContractResponse(r) => {
                     let mut c = Ctx(ctx);
@@ -450,7 +454,7 @@ mod entry {
                     if !ok || !io.is_empty() || !out.is_empty() || moved(&c) {
                         traced(&mut c, format!("PUT {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), if ok { "ok" } else { "REFUSED" }), &io);
                     }
-                    Ok(send(&c, out))
+                    Ok(send(&mut c, out))
                 }
                 InboundDelegateMsg::UpdateContractResponse(r) => {
                     let mut c = Ctx(ctx);
@@ -459,7 +463,7 @@ mod entry {
                     if !ok || !io.is_empty() || !out.is_empty() || moved(&c) {
                         traced(&mut c, format!("UPDATED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), if ok { "ok" } else { "REFUSED" }), &io);
                     }
-                    Ok(send(&c, out))
+                    Ok(send(&mut c, out))
                 }
                 // A SUBSCRIPTION's answer (the door's copy current once taken) and a SUBSCRIBED contract's change (the
                 // door's copy replaced; the rounds that read it begun) — FOUNDATION §3 R7.
@@ -468,14 +472,14 @@ mod entry {
                     let id: [u8; 32] = *r.contract_id;
                     let out = crate::node::subscribed(&mut c, id, r.result.is_ok());
                     traced(&mut c, format!("SUBSCRIBED {} {}", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), match &r.result { Ok(()) => "ok".to_string(), Err(e) => format!("REFUSED {e}") }), &[]);
-                    Ok(send(&c, out))
+                    Ok(send(&mut c, out))
                 }
                 InboundDelegateMsg::ContractNotification(n) => {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *n.contract_id;
                     let (io, out) = crate::node::notified(&mut c, id, n.new_state.as_ref());
                     traced(&mut c, format!("NOTIFIED {} {}B", id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>(), n.new_state.as_ref().len()), &io);
-                    Ok(send(&c, out))
+                    Ok(send(&mut c, out))
                 }
                 InboundDelegateMsg::Lifecycle(_) => Ok(Vec::new()),
                 _ => Ok(Vec::new()),

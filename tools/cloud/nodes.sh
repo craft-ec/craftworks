@@ -35,6 +35,8 @@ gateway_key() {
 start_one() {
   local n=$1 N=$ROOT/$1 pid; shift
   if pid=$(alive "$n"); then echo "$n: already up, pid $pid"; return; fi
+  # (A MIXED NETWORK, as the real one is: FREENET_fy=<binary> for one node, FREENET for the rest.)
+  local own_bin=FREENET_$n; local bin=${!own_bin:-$FREENET}
   if answers "$n"; then echo "$n: something else already answers on $(ws "$n")" >&2; exit 1; fi
   mkdir -p "$N/home" "$N/data" "$N/config" "$N/log"
   if [ "$n" != fx ]; then
@@ -45,7 +47,7 @@ start_one() {
   # (Telemetry off: a private test node reports to nobody, and a cloud box's network refuses it on every batch.)
   # (setsid where there is one: the node in a session of its own, so the end of the shell that started it is not its end.)
   local own; own=$(command -v setsid || true)
-  HOME="$N/home" FREENET_TELEMETRY_ENABLED=false nohup $own "$FREENET" network --ws-api-address 127.0.0.1 --ws-api-port "$(ws "$n")" --network-address 127.0.0.1 --network-port "$(net "$n")" \
+  HOME="$N/home" FREENET_TELEMETRY_ENABLED=false nohup $own "$bin" network --ws-api-address 127.0.0.1 --ws-api-port "$(ws "$n")" --network-address 127.0.0.1 --network-port "$(net "$n")" \
     --public-network-address 127.0.0.1 --public-network-port "$(net "$n")" --skip-load-from-network \
     --data-dir "$N/data" --config-dir "$N/config" --log-dir "$N/log" --disable-auto-update \
     --hosting-mem-share 1.0 --max-hosting-storage 4294967296 "$@" > "$N/stdout.log" 2>&1 < /dev/null &
@@ -53,7 +55,7 @@ start_one() {
   for _ in $(seq 1 90); do
     sleep 1   # (first: just forked, the PID is still this shell's copy, not the node)
     alive "$n" > /dev/null || { echo "$n: exited as it started:" >&2; tail -5 "$N/stdout.log" >&2; exit 1; }
-    answers "$n" && { echo "$n: up, pid $(cat "$N/pid"), ws $(ws "$n"), network $(net "$n")"; return; }
+    answers "$n" && { echo "$n: up, $("$bin" --version | awk 'NR == 1 { print $3 }'), pid $(cat "$N/pid"), ws $(ws "$n"), network $(net "$n")"; return; }
   done
   echo "$n: not answering on $(ws "$n") after 90 s" >&2; exit 1
 }

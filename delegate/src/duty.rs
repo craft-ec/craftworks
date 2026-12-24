@@ -194,13 +194,16 @@ pub fn sent<H: Host>(h: &mut H, out: &[Io]) {
         return;
     }
     let Some(c) = crate::rekey_round::Held::of(h) else { return };
+    let owed: Vec<([u8; 32], _)> = out.iter().map(|x| (crate::rekey_round::id_of_io(&c, x), if matches!(x, Io::Get { subscribe: true, .. }) { 2 } else { 1 })).collect();
+    owes(h, owed);
+}
+/// A free run's operations, each `(contract, the answers it owes)`: their answers its legs, free.
+pub fn owes<H: Host>(h: &mut H, owed: impl IntoIterator<Item = ([u8; 32], u8)>) {
+    if !free() {
+        return;
+    }
     let mut l = legs(h);
-    for x in out {
-        let id = crate::rekey_round::id_of_io(&c, x);
-        let n = match x {
-            Io::Get { subscribe: true, .. } => 2,
-            _ => 1,
-        };
+    for (id, n) in owed {
         match l.iter_mut().find(|(y, _)| *y == id) {
             Some(e) => e.1 = e.1.saturating_add(n),
             None => l.push((id, n)),

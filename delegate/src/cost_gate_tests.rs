@@ -380,7 +380,14 @@ impl Gate {
                 Reply::Put { id, ok } => {
                     let o = node::put(&mut self.h, id, ok).1;
                     self.ran(&o);
-                    out.extend(o)
+                    out.extend(o);
+                    for id in crate::door::to_follow(&mut self.h) {
+                        self.subs.insert(id);
+                        self.h.end_run();
+                        let o = node::subscribed(&mut self.h, id, true);
+                        self.ran(&o);
+                        out.extend(o);
+                    }
                 }
                 Reply::Updated { id, ok } => {
                     let o = node::updated(&mut self.h, id, ok).1;

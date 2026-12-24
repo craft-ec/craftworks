@@ -969,6 +969,10 @@ fn world_of_shape(creates: bool, clean: bool, shape: Shape) -> World {
     n.net.0.insert(card.id_bytes(), card.state());
     World { h, n, content, hsh, old_key, root0, me_key, ep: ep.to_vec() }
 }
+thread_local! {
+    /// `round_in` follows what its round makes, as the delegate's entry does (`lib.rs`); off: its answers held back.
+    static FOLLOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
 /// THE ROUND: woken, every answer routed through upkeep (side by side with admissions).
 fn round_in(h: &mut Secrets, n: &mut Host2, strays: bool) {
     let now = 1_800_000_000_000;
@@ -1018,7 +1022,12 @@ fn round_in(h: &mut Secrets, n: &mut Host2, strays: bool) {
         if first.is_none() && matches!(reply, upkeep::Reply::Got { .. }) {
             first = Some(reply.clone());
         }
-        let next = upkeep::replied(h, reply, now);
+        let put = if let upkeep::Reply::Put { id, ok } = &reply { Some((*id, *ok)) } else { None };
+        let mut next = upkeep::replied(h, reply, now);
+        if let Some((id, ok)) = put.filter(|_| FOLLOWS.with(|f| f.get())) {
+            crate::door::made_put(h, &id, ok);
+            next.extend(crate::node::follow(h));
+        }
         batches.push(next.iter().filter_map(|x| if let Io::Get { id, .. } = x { Some(*id) } else { None }).collect());
         todo.extend(next);
     }
@@ -1034,26 +1043,66 @@ fn files_after(a: &AfterRound) -> BTreeMap<Vec<u8>, craftworks_feed::Row> {
     r.rows("files")
 }
 
-/// A SPACE's RE-KEY IS CARRIED BY ITS PAGE ONLY WITH NO OTHER HOLDER (interim — FOUNDATION §3 "A SOLE HOLDER's WRITES
-/// ARE CARRIED BY ITS PAGE"): its tree placing this one leaf (the owner alone after the removal), the new pieces are
-/// listed for the page and the burn of the old waits on them; its tree placing ANOTHER member's device (a shared space),
-/// today's path — nothing listed, the old burned at once (the other devices' reads host the new).
+/// A RE-KEY's OLD PIECES ARE BURNED ONCE THE NEW CAN BE READ (12-24: from freenet 0.2.161 to 0.2.180 a node serves nobody
+/// what its delegate PUT — `door::serve`). A SHARED space (its tree places another member's device): the new pieces are
+/// followed, none listed for a page — the burn waits, and goes with the last subscription answered, no page open. A SOLE
+/// HOLDER: listed for its page as before, and followed too; one REFUSED, the burn waits until a page carried that one.
+/// No place left (`NO_FOLLOW_MADE`): a shared space's file is left as it is (`rekey_round::left_for_places`).
 #[test]
-fn a_spaces_rekey_is_carried_by_its_page_only_with_no_other_holder() {
-    let go = |placed: u8| {
+fn a_spaces_rekey_burns_the_old_once_the_new_are_followed_or_carried() {
+    use crate::door::{to_follow, made_put, page_carried, page_carry_held_for_tests as waiting, page_carrying, subscribed, unserved};
+    let member = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
+    let burns = |io: &[Io]| io.iter().filter(|x| matches!(x, Io::Put { code: upkeep::Code::Piece, state, .. } if state.first() != Some(&2))).count();
+    let go = |placed: u8, off: bool| {
+        FOLLOWS.with(|f| f.set(false));
+        crate::door::NO_FOLLOW_MADE.with(|f| f.set(off));
         let World { mut h, mut n, .. } = world_of_shape(true, true, Shape::Removal);
-        let member = SigningKey::from_bytes(&SEED).verifying_key().to_bytes();
         identity::upkeep_set_tree_members(&mut h, &member, Some(SPACE), &(0..placed).map(|i| [i + 1; 32]).collect::<Vec<_>>());
         round_in(&mut h, &mut n, false);
         let said = crate::testhost::said(&h);
-        (crate::door::page_carrying(&h).len(), crate::door::page_carry_held_for_tests(&h), said)
+        assert_eq!(waiting(&h), 1, "{placed} placed: the burn waits — {said:?}");
+        assert!(said.iter().any(|l| l.contains("burned once the new can be read")), "{said:?}");
+        let new = unserved(&h);
+        assert!(new.len() > 1, "{placed} placed: the new pieces, not served yet");
+        (h, new)
     };
-    let (carried, held, said) = go(1);
-    assert!(carried > 0 && held == 1, "no other holder: {carried} write(s) listed for the page, {held} burn(s) waiting — {said:?}");
-    assert!(said.iter().any(|l| l.contains("burned once its page carries the new")), "{said:?}");
-    let (carried, held, said) = go(2);
-    assert!(carried == 0 && held == 0, "a shared space: nothing listed ({carried}), nothing waiting ({held}) — {said:?}");
-    assert!(said.iter().any(|l| l.starts_with("files-burned") && l.ends_with("old piece(s) burned")), "burned at once: {said:?}");
+    let says_carried = |h: &mut Secrets, ids: &[[u8; 32]]| {
+        identity::Host::set_secret(h, identity::UPKEEP_CARRIED, &bincode::serialize(ids).unwrap());
+        page_carried(h)
+    };
+    for placed in [1u8, 2] {
+        let (mut h, new) = go(placed, false);
+        assert!(new.iter().all(|id| page_carrying(&h).contains(id) == (placed == 1)), "listed for a page: a sole holder's alone");
+        let mut out = Vec::new();
+        for id in &new {
+            assert!(out.is_empty(), "burned before the last new piece was followed");
+            made_put(&mut h, id, true);
+            assert!(to_follow(&mut h) == [*id] && to_follow(&mut h).is_empty(), "followed, once");
+            out = subscribed(&mut h, id, true);
+        }
+        assert!(burns(&out) > 0 && waiting(&h) == 0, "{placed} placed: all followed, the old burned");
+    }
+    // One refused, a sole holder's.
+    let (mut h, new) = go(1, false);
+    let refused = *new.last().unwrap();   // (a piece: its bag item, first, no burn waits on)
+    for id in &new {
+        made_put(&mut h, id, true);
+        assert_eq!(to_follow(&mut h), [*id]);
+        assert!(subscribed(&mut h, id, *id != refused).is_empty(), "burned with a new piece nobody can read");
+    }
+    assert_eq!(crate::door::subscriptions(&h), new.len() - 1, "its place given back");
+    assert!(burns(&says_carried(&mut h, &[refused])) > 0, "carried by a page: the old burned");
+    // NO PLACE LEFT, no page open: a shared space's file is left whole for a node with places, or a page.
+    FOLLOWS.with(|f| f.set(false));
+    crate::door::NO_FOLLOW_MADE.with(|f| f.set(true));
+    let World { mut h, mut n, content, old_key, root0, .. } = world_of_shape(true, true, Shape::Removal);
+    identity::upkeep_set_tree_members(&mut h, &member, Some(SPACE), &[[1; 32], [2; 32]]);
+    round_in(&mut h, &mut n, false);
+    let said = crate::testhost::said(&h);
+    assert!(said.iter().any(|l| l.starts_with("files-left-to-page: ")) && !said.iter().any(|l| l.starts_with("files-rekeyed: ")), "{said:?}");
+    assert_eq!(waiting(&h), 0, "nothing to burn");
+    assert_eq!(read_file(&n.net, &old_key, &root0).as_deref(), Some(content.as_slice()), "the file still reads");
+    crate::door::NO_FOLLOW_MADE.with(|f| f.set(false));
 }
 
 #[test]
@@ -1661,6 +1710,11 @@ fn a_files_rekey_with_no_page_open_charges_its_runs_one_write_each() {
             };
             g.end();
             todo.extend(out);
+            for id in crate::door::to_follow(&mut g) {
+                let out = crate::node::subscribed(&mut g, id, true);
+                g.end();
+                todo.extend(out);
+            }
         }
         let said = crate::testhost::said(&g.m);
         if said.iter().any(|l| l.starts_with("files-burned")) {
@@ -1768,8 +1822,25 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
     let charged_runs = |by: &BTreeMap<&'static str, (usize, i64)>| by.iter().filter(|(k, _)| **k != "wake").map(|(_, x)| x.0).sum::<usize>();
     // (Each run: free — nothing charged — or charged as freenet charges it, by kind.)
     type By = BTreeMap<&'static str, (usize, i64)>;
+    // (What a run made, followed — `lib.rs` `send`: each answer a run of its own.)
+    fn follow(h: &mut Secrets, b: &mut Bucket, by: &mut By, free_runs: &mut usize) -> Vec<Io> {
+        let mut out = Vec::new();
+        for id in crate::door::to_follow(h) {
+            let more = crate::node::subscribed(h, id, true);
+            if crate::duty::free() {
+                *free_runs += 1;
+            } else {
+                let before = b.bal;
+                b.run("followed", &more);
+                let e = by.entry("followed").or_default();
+                *e = (e.0 + 1, e.1 + before - b.bal);
+            }
+            out.extend(more);
+        }
+        out
+    }
     fn answer(h: &mut Secrets, b: &mut Bucket, n: &mut Host2, io: &Io, by: &mut By, free_runs: &mut usize) -> Vec<Io> {
-        let (kind, out) = match n.answer(io) {
+        let (kind, mut out) = match n.answer(io) {
             upkeep::Reply::Got { id, state } => ("got", crate::node::got(h, id, state).map(|x| x.2).unwrap_or_default()),
             upkeep::Reply::Put { id, ok } => ("put", crate::node::put(h, id, ok).1),
             upkeep::Reply::Updated { id, ok } => ("updated", crate::node::updated(h, id, ok).1),
@@ -1782,6 +1853,7 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
             let e = by.entry(kind).or_default();
             *e = (e.0 + 1, e.1 + before - b.bal);
         }
+        out.extend(follow(h, b, by, free_runs));
         out
     }
     for w in 0..30u64 {
@@ -1797,6 +1869,7 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
         let e = by.entry("wake").or_default();
         *e = (e.0 + 1, e.1 + before - b.bal);
         let mut todo: Vec<Io> = out;
+        todo.extend(follow(&mut h, &mut b, &mut by, &mut free_runs));
         // (The page's requests this minute: at +5 s and +35 s.)
         for k in 0..2u64 {
             let mut steps = 0;
@@ -1812,6 +1885,7 @@ fn rekey_with_a_page_open(start: i64) -> Opened {
             b.to(t);
             free_runs += 1;
             todo.extend(crate::node::page_asked(&mut h));
+            todo.extend(follow(&mut h, &mut b, &mut by, &mut free_runs));
         }
         while let Some(io) = (!todo.is_empty()).then(|| todo.remove(0)) {
             t += 30;
@@ -1944,6 +2018,11 @@ fn rekey_pieces(n: u32, others: &[String]) -> (usize, usize, i64, Option<u64>, V
             b.run(kind, &out);
             posts(&h, &out);
             todo.extend(out);
+            for id in crate::door::to_follow(&mut h) {
+                let out = crate::node::subscribed(&mut h, id, true);
+                b.run("followed", &out);
+                todo.extend(out);
+            }
         }
         let done = crate::testhost::said(&h).iter().filter(|l| l.starts_with("files-rekeyed")).count();
         // (Before the first takeover — `rekey_round::TAKEOVER_MS` after the rows were first seen due, at wake-up 0.)

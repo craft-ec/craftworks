@@ -861,9 +861,14 @@ pub struct CarryPut {
     pub params: Vec<u8>,
     pub state: Vec<u8>,
 }
-/// What the door asks its pages to carry.
+/// What the door asks its pages to carry: the LIST — each `state` empty, its bytes under a key of their own
+/// (`upkeep_carry_state`), so that listing one more write, or asking what is listed, never moves every other's bytes.
 pub fn upkeep_carry<H: Host>(h: &H) -> Vec<CarryPut> {
     h.get_secret(UPKEEP_CARRY).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+/// The key a listed write's state is kept under, while it is listed.
+pub fn upkeep_carry_state(id: &[u8; 32]) -> Vec<u8> {
+    [UPKEEP_CARRY, b"/", &id[..]].concat()
 }
 /// What the page said it carried since the delegate last took it — and taken.
 pub fn upkeep_take_carried<H: Host>(h: &mut H) -> Vec<[u8; 32]> {
@@ -2039,7 +2044,9 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
             }
             let mut puts = Vec::new();
             let mut size = 0;
-            for c in carry.into_iter().filter(|c| !kept.contains(&c.id)) {
+            for mut c in carry.into_iter().filter(|c| !kept.contains(&c.id)) {
+                let Some(state) = h.get_secret(&upkeep_carry_state(&c.id)).filter(|s| !s.is_empty()) else { continue };
+                c.state = state;
                 if !puts.is_empty() && size + c.state.len() > CARRY_ANSWER_MAX {
                     break;
                 }

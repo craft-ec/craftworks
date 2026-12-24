@@ -831,7 +831,10 @@ fn deliver(w: &mut World, n: usize, io: Io, stale: bool, rng: &mut Rng) {
                 emit(&mut node.outbox, out);
             }
         }
-        Reply::Put { id, ok } => emit(&mut node.outbox, crate::node::put(&mut node.h, id, ok).1),
+        Reply::Put { id, ok } => {
+            emit(&mut node.outbox, crate::node::put(&mut node.h, id, ok).1);
+            emit(&mut node.outbox, crate::node::follow(&mut node.h));
+        }
         Reply::Updated { id, ok } => emit(&mut node.outbox, crate::node::updated(&mut node.h, id, ok).1),
     }
 }

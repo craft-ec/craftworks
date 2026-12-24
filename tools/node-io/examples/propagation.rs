@@ -2,10 +2,12 @@
 //!   propagation delegate <put-delegate.wasm> <maker ws> <other ws> <ids file>
 //!       pieces PUT by a DELEGATE on the maker: read by the maker's own client at once (freenet #6409), then by the
 //!       other node's; a bag the delegate PUTs again, followed on the other node.
+//!   propagation follow …
+//!       the same, the delegate subscribing to each contract it put.
 //!   propagation client <count> <maker ws> <other ws> <ids file>
 //!       the same by a CLIENT's PUT (`count` pieces, 8 at a time), and a followed bag changed on the maker.
-//!   propagation unasked <put-delegate.wasm> <maker ws> <ids file>
-//!       pieces PUT by a delegate, read by nobody.
+//!   propagation unasked | followed <put-delegate.wasm> <maker ws> <ids file> <count>
+//!       pieces PUT by a delegate (followed: it then subscribes to each), read by nobody.
 //!   propagation read <ws> <ids file>
 //!       every id in the file, on this node alone (the maker stopped: does anyone else HOLD them?).
 //! Piece sizes in turn 1 KiB, 40 KiB, 200 KiB (the last streamed). Run from the repo root (contracts/*.wasm).
@@ -52,6 +54,8 @@ async fn until(ws: &str, id: [u8; 32], secs: u64, want: impl Fn(&[u8]) -> bool) 
 struct Delegate {
     ws: String,
     wasm: Vec<u8>,
+    /// Asked to subscribe to what it put.
+    follow: bool,
 }
 
 impl Delegate {
@@ -60,7 +64,7 @@ impl Delegate {
         let (container, key) = wire::delegate_from_code(&self.wasm);
         let (mut tx, mut rx) = tokio_tungstenite::connect_async(&self.ws).await.context("connecting")?.0.split();
         let len = |b: &[u8]| (b.len() as u32).to_le_bytes();
-        let msg = [&len(code)[..], code, &len(params), params, state].concat();
+        let msg = [&[u8::from(self.follow)][..], &len(code), code, &len(params), params, state].concat();
         let frames = [
             wire::frame_register_delegate(container, 1),
             wire::frame_delegate_op(&key, &Parameters::from(vec![]), msg, 2),
@@ -77,7 +81,7 @@ impl Delegate {
             let Ok(Some(Ok(m))) = tokio::time::timeout_at(deadline, rx.next()).await else { bail!("the delegate did not answer in 60 s") };
             let Message::Binary(b) = m else { continue };
             match wire::unframe(&mut r, &b) {
-                wire::Incoming::EngineBytes(list) => {
+                wire::Incoming::EngineBytes { msgs: list, .. } => {
                     if let Some(said) = list.iter().find_map(|m| m.strip_prefix(&id[..])) {
                         return Ok(String::from_utf8_lossy(said).into());
                     }
@@ -194,23 +198,24 @@ async fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let a: Vec<&str> = a.iter().map(String::as_str).collect();
     let good = match a[..] {
-        ["delegate", wasm, maker, other, ids] => {
-            let d = Delegate { ws: maker.into(), wasm: std::fs::read(wasm)? };
+        [kind @ ("delegate" | "follow"), wasm, maker, other, ids] => {
+            let d = Delegate { ws: maker.into(), wasm: std::fs::read(wasm)?, follow: kind == "follow" };
             run(&Writer::Delegate(d), 12, maker, other, ids).await?
         }
         ["client", count, maker, other, ids] => run(&Writer::Client(maker.into()), count.parse()?, maker, other, ids).await?,
-        ["unasked", wasm, maker, ids] => {
-            let d = Delegate { ws: maker.into(), wasm: std::fs::read(wasm)? };
+        [kind @ ("unasked" | "followed"), wasm, maker, ids, count] => {
+            let d = Delegate { ws: maker.into(), wasm: std::fs::read(wasm)?, follow: kind == "followed" };
+            let count: usize = count.parse()?;
             let code = std::fs::read("contracts/piece.wasm")?;
             let (mut list, mut ok) = (String::new(), 0);
-            for n in 0..12 {
-                let (params, state) = piece(SIZES[n % 3]);
+            for n in 0..count {
+                let (params, state) = piece(SIZES[n % if count > 12 { 1 } else { 3 }]);
                 ok += usize::from(d.put(&code, &params, &state).await? == "ok");
                 list += &(hex::encode(id_of(&code, &params)) + "\n");
             }
             std::fs::write(ids, list)?;
-            println!("accepted {ok}/12");
-            ok == 12
+            println!("accepted {ok}/{count}");
+            ok == count
         }
         ["read", ws, ids] => {
             let list = std::fs::read_to_string(ids)?;
@@ -220,10 +225,10 @@ async fn main() -> Result<()> {
                 let b: [u8; 32] = hex::decode(id)?.try_into().map_err(|_| anyhow::anyhow!("32 bytes"))?;
                 found += usize::from(node_io::get(ws, b).await?.is_some());
             }
-            println!("held without the maker: {found}/{}", ids.len());
+            println!("read: {found}/{}", ids.len());
             found == ids.len()
         }
-        _ => bail!("propagation delegate | client | unasked | read (see the top of the file)"),
+        _ => bail!("propagation delegate | follow | client | unasked | followed | read (see the top of the file)"),
     };
     println!("RESULT {}", if good { "PASS" } else { "FAIL" });
     Ok(())

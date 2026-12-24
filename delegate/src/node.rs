@@ -382,6 +382,7 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     crate::duty::answer_for(c, &id);
     let now = clock_now(c);
     crate::door::written(c, &id);
+    crate::door::made_put(c, &id, ok);
     crate::account_round::block_put(c, &id, ok);
     crate::account_round::move_put(c, &id, ok);
     // (A history answer refused: its asker answered again at its next re-ask — `history_round::answer_refused`.)
@@ -397,6 +398,17 @@ pub fn put<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> (Vec<Io>, Vec<Io>) {
     io.extend(crate::rekey_round::run_now(c));
     let out = pump(c, io.clone());
     (io, unprompted(c, out))
+}
+
+/// (Tests: a run's last step as the delegate's entry takes it, `lib.rs` `send` — what it follows, each answered in a run
+/// of its own.) What goes out.
+#[cfg(test)]
+pub(crate) fn follow<H: Host>(c: &mut H) -> Vec<Io> {
+    let mut out = Vec::new();
+    for id in crate::door::to_follow(c) {
+        out.extend(subscribed(c, id, true));
+    }
+    out
 }
 
 /// An UPDATE's answer. `(what the rounds asked, what goes out)`.
@@ -469,8 +481,9 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
 /// run's. What goes out.
 pub fn subscribed<H: Host>(c: &mut H, id: [u8; 32], ok: bool) -> Vec<Io> {
     crate::duty::answer_for(c, &id);
-    crate::door::subscribed(c, &id, ok);
-    unprompted(c, Vec::new())
+    let released = crate::door::subscribed(c, &id, ok);
+    let out = if released.is_empty() { released } else { pump(c, released) };
+    unprompted(c, out)
 }
 
 /// Whether a page's request carries the wake-up's background (always, but in the tests' negative controls).

@@ -680,7 +680,10 @@ fn page_decides_account(w: &mut World, write: bool) -> identity::Answer {
 fn land(w: &mut World, mut io: Vec<Io>) {
     while let Some(x) = (!io.is_empty()).then(|| io.remove(0)) {
         match w.net.answer(&x) {
-            super::upkeep::Reply::Put { id, ok } => io.extend(crate::node::put(&mut w.h, id, ok).1),
+            super::upkeep::Reply::Put { id, ok } => {
+                io.extend(crate::node::put(&mut w.h, id, ok).1);
+                io.extend(crate::node::follow(&mut w.h));
+            }
             super::upkeep::Reply::Updated { id, ok } => io.extend(crate::node::updated(&mut w.h, id, ok).1),
             super::upkeep::Reply::Got { id, state } => {
                 if let Some((_, _, o)) = crate::node::got(&mut w.h, id, state) {
@@ -1445,7 +1448,12 @@ fn own_round(w: &mut World, first: Vec<Io>) -> Vec<Io> {
         assert!(sent.len() < 5000, "the round ends");
         let reply = w.net.answer(&io);
         sent.push(io);
+        let put = if let crate::upkeep::Reply::Put { id, ok } = &reply { Some((*id, *ok)) } else { None };
         todo.extend(crate::rekey_round::replied(&mut w.h, reply, now));
+        if let Some((id, ok)) = put {
+            crate::door::made_put(&mut w.h, &id, ok);
+            todo.extend(crate::node::follow(&mut w.h));
+        }
         todo.extend(crate::rekey_round::run_now(&mut w.h));
     }
     sent
@@ -1767,6 +1775,7 @@ fn own_remove_b(w: &mut World) {
 #[test]
 fn g2c4a_a_sole_devices_re_keyed_pieces_are_carried_by_its_page_and_burns_wait() {
     let go = |off: bool| {
+        crate::door::NO_FOLLOW_MADE.with(|f| f.set(false));
         let mut w = world(true);
         run(&mut w);
         own_catalog(&mut w);
@@ -1781,8 +1790,14 @@ fn g2c4a_a_sole_devices_re_keyed_pieces_are_carried_by_its_page_and_burns_wait()
         own_rest(&mut w);
         let k: serde_json::Value = serde_json::from_str(&own_files(&w)["k/f1"]).unwrap();
         let (old_key, old_root) = (identity::unhex32(k["key"].as_str().unwrap()).unwrap(), identity::unhex32(k["root"].as_str().unwrap()).unwrap());
-        // (Two devices placed — another holder: nothing carried before the removal.)
-        assert!(crate::door::page_carrying(&w.h).is_empty(), "nothing carried while another device holds");
+        // (The first re-key's new pieces: carried by its page before the removal.)
+        let listed = crate::door::page_carrying(&w.h);
+        w.h.set_secret(identity::UPKEEP_CARRIED, &bincode::serialize(&listed).unwrap());
+        let released = crate::door::page_carried(&mut w.h);
+        own_round(&mut w, released);
+        assert!(crate::door::page_carrying(&w.h).is_empty(), "nothing listed before the removal");
+        // (No place to follow them from here on: the page's carry alone — `door::MADE_MAX`.)
+        crate::door::NO_FOLLOW_MADE.with(|f| f.set(true));
         if off { with_switch(&crate::door::NO_PAGE_CARRY, || own_remove_b(&mut w)) } else { own_remove_b(&mut w) };
         assert_eq!(identity::upkeep_tree_members(&w.h, &w.member, None).len(), 1, "the account's tree places this device alone");
         // THE PAGE's VIEW: the network as it was — what the node PUTs from here on is not served to its page.

@@ -795,10 +795,24 @@ correlated request/response (an answer moves only the step that asked for it).
   the group check fails a carry that computes) — through the one put an upload's pieces take, and says done what its
   node acknowledged; what must not come first WAITS on it (`door::after_page_carried`: the burn of the old pieces, the
   file's only copy its pages read until then) and is let out by the page's request (`door::page_carried`). A shared
-  space keeps the path above. Gates: `g2c4a_a_sole_devices_re_keyed_pieces_are_carried_by_its_page_and_burns_wait`
+  space's pieces are followed (next paragraph). Gates: `g2c4a_a_sole_devices_re_keyed_pieces_are_carried_by_its_page_and_burns_wait`
   (control `NO_PAGE_CARRY`: nothing listed, the new file never on the page's view, the old burned at once),
   `g2c4a_a_sole_devices_new_feed_is_carried_by_its_page` (a sole device's new own `files` feed — a TAIL — listed and carried),
-  `a_spaces_rekey_is_carried_by_its_page_only_with_no_other_holder` (a tree of two: nothing listed, burned at once).
+  `a_spaces_rekey_burns_the_old_once_the_new_are_followed_or_carried`.
+  WHAT A NODE MADE, IT FOLLOWS (12-24; INTERIM, with the carry — both go once no supported freenet lacks #6409's fix,
+  a00fd75c, in no release at 0.2.180). From 0.2.161 (b7ba2671, #6285) a node serves OTHERS only a contract it hosts or
+  uses, and a delegate's PUT is neither: "the other devices' reads host what this node put" stopped being true, and a
+  shared space's re-keyed file, its old pieces burned at once, was readable nowhere. Measured on two private nodes
+  (`tools/cloud/freenet-check.sh`): the other node reads 12 of 12 of a delegate's writes on 0.2.146, 0 of 12 on 0.2.165
+  and 0.2.180; the delegate SUBSCRIBED to each right after its PUT, 12 of 12 on 0.2.146 and 0.2.180, its own client too.
+  So `door::serve` (a shared space's re-keyed pieces and blocks) and every write listed for a page to carry take a
+  subscription once their PUT is answered (`door::to_follow`, each run's last step, within the wake-up's cap). Never
+  given back (freenet keeps 256 a delegate, no unsubscribe), so at most `MADE_MAX` of them, and only places a LOW read
+  could have (300 followed at once on 0.2.180: the oldest 44 no longer served; 96, their node restarted: all read). Past
+  that a sole holder's writes go out by the page's carry, and a shared space's file is NOT re-keyed here
+  (`rekey_round::left_for_places`): left whole, its item on the space's list, for a node with places or once a page is
+  open. A burn waits until the new pieces are followed or carried;
+  an answer that never comes is waited on for 10 wake-ups.
   EVERY CONTRACT A NODE'S WRITE MAKES (`write::rows`: a new feed, the space's catalog, a writers-bag item, a flush's
   blocks — no other holder at the moment it is made, whatever the group) is listed too (`write::carried`), and a
   `Decide` answers `carry` while any is not said carried: the page carries in that request's wake, never only at the
@@ -814,7 +828,7 @@ correlated request/response (an answer moves only the step that asked for it).
   `g2c_a_step_copy_the_node_makes_is_carried_by_its_page` (control `NO_COPY_CARRY`: 1 copy stored, 0 carried).
   A RE-KEY's BURN WAITS ONLY ON ITS OWN NEW PIECES' CARRY (owner 12-21: the burn of the replaced pieces makes a removal
   effective, within 15 min): `door::after_page_carried` takes the burn's dependencies — the new pieces and blocks the
-  re-key listed (`rekey_round::carry_sole`, kept until carried) — and nothing else listed (a step's copy, another
+  re-key listed (`rekey_round::carry_new`, kept until carried) — and nothing else listed (a step's copy, another
   round's write) holds it. Gate `g2c4a_a_rekeys_burn_waits_only_on_its_own_new_pieces_carry` (26 new pieces carried,
   an unrelated copy still listed: burned; control `BURN_WAITS_ALL`, 1c0a35c's door: held behind the copy).
   THE COST GATE (`delegate/src/cost_gate_tests.rs`, in `cargo test`): the whole delegate — `node::*`, the functions

@@ -90,6 +90,12 @@ impl Recode {
         self.read.size()
     }
 
+    /// The pieces its re-key makes, at least: the smallest file's until its size is read (fragments, leaves, the root).
+    pub fn makes(&self) -> usize {
+        let plan = files::Plan::of(self.size());
+        (plan.chunks + plan.gens * files::EXTRA as u64 + plan.gens.div_ceil(files::GENS_PER_LEAF as u64) + 1) as usize
+    }
+
     /// Whether it waits on contract `id`.
     pub fn wants(&self, id: &[u8; 32]) -> bool {
         self.read.wants(id) || self.write.as_ref().is_some_and(|w| w.wants(id))

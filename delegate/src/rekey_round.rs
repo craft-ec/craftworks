@@ -49,7 +49,7 @@ fn burns_left<H: Host>(h: &mut H) -> Vec<Io> {
     }
     io
 }
-/// The new pieces and blocks the re-key in hand listed for its pages to carry — what its burn waits on (`carry_sole`).
+/// The new pieces and blocks the re-key in hand listed for its pages to carry — what its burn waits on (`carry_new`).
 const NEW_CARRIED: &[u8] = b"identity_upkeep/rekey/new-carried";
 const ISSUED_MAX: usize = 4096;
 /// The wake-up the next round is due at (`clean_now`: a removal's new key generation).
@@ -388,7 +388,7 @@ pub(crate) fn id_of_io(c: &Held, x: &Io) -> [u8; 32] {
 }
 fn issue<H: Host>(h: &mut H, c: &Held, io: Vec<Io>) -> Vec<Io> {
     note_issued(h, c, &io);
-    carry_sole(h, c, &io);
+    carry_new(h, c, &io);
     paced(h, io)
 }
 fn note_issued<H: Host>(h: &mut H, c: &Held, io: &[Io]) {
@@ -407,8 +407,8 @@ fn note_issued<H: Host>(h: &mut H, c: &Held, io: &[Io]) {
 /// NO OTHER HOLDER of what the round in hand writes (`door::page_carry`, interim — FOUNDATION §3 "A SOLE HOLDER's WRITES ARE
 /// CARRIED BY ITS PAGE"): no other device of its group will read — and so host — its new pieces and blocks. The account's
 /// own files: its tree places this device alone; a space: its tree places this one leaf, and the account's tree no other
-/// device. A tree not known here (no round of it left its members) is NOT judged sole: today's path. (A shared space
-/// keeps today's path: its other devices' reads host what this node put.)
+/// device. A tree not known here (no round of it left its members) is NOT judged sole: today's path. (A shared
+/// space's other devices read them from this node: followed here, `door::serve`.)
 fn sole<H: Host>(h: &H, r: &Round) -> bool {
     let devices = identity::upkeep_tree_members(h, &r.member, None).len();
     if own_account(h, &r.member) == Some(r.space) {
@@ -416,35 +416,47 @@ fn sole<H: Host>(h: &H, r: &Round) -> bool {
     }
     devices <= 1 && identity::upkeep_tree_members(h, &r.member, Some(r.space)).len() == 1
 }
-/// The round's NEW pieces and blocks, a sole holder's: listed for its pages to carry too (a burn is never carried — it
-/// waits on them, `door::after_page_carried`).
-fn carry_sole<H: Host>(h: &mut H, c: &Held, io: &[Io]) {
+/// The round's NEW pieces and blocks: a sole holder's listed for its pages to carry (and followed); a SHARED space's
+/// followed (`door::serve`, 12-24): its other devices read them from this node, and freenet 0.2.161 – 0.2.180 serve
+/// nobody a delegate's PUT its node does not use — the old pieces burned at once, the file was readable nowhere. A burn
+/// is never carried: it waits on them (`door::after_page_carried`).
+fn carry_new<H: Host>(h: &mut H, c: &Held, io: &[Io]) {
     let puts: Vec<([u8; 32], &Io)> = io
         .iter()
         .filter(|x| match x {
             Io::Put { code: crate::upkeep::Code::Piece, state, .. } => state.first() == Some(&2),
-            Io::Put { code, .. } => crate::door::carry_kind(*code).is_some(),
+            Io::Put { .. } => true,
             _ => false,
         })
         .map(|x| (id_of_io(c, x), x))
         .collect();
-    if puts.is_empty() || !load(h).is_some_and(|r| sole(h, &r)) {
+    // (What a burn waits on: the file's pieces and blocks — never a bag item or a feed, a contract others hold too, its
+    // write kept back while its bag is read, `door::hold_first`.)
+    let content: Vec<([u8; 32], &Io)> = puts.iter().filter(|(_, x)| !matches!(x, Io::Put { code: crate::upkeep::Code::Bag | crate::upkeep::Code::Tail, .. })).copied().collect();
+    if puts.is_empty() {
         return;
     }
-    crate::door::page_carry(h, &puts);
+    if load(h).is_some_and(|r| sole(h, &r)) {
+        crate::door::page_carry(h, &puts);
+    } else {
+        crate::door::serve(h, &content);
+    }
+    if content.is_empty() {
+        return;
+    }
     // (…and kept as what THIS re-key's burn waits on — its own new pieces and blocks, nothing else listed.)
     let mut mine: Vec<[u8; 32]> = h.get_secret(NEW_CARRIED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    mine.extend(puts.iter().map(|(id, _)| *id).filter(|id| !mine.contains(id)).collect::<Vec<_>>());
+    mine.extend(content.iter().map(|(id, _)| *id).filter(|id| !mine.contains(id)).collect::<Vec<_>>());
     let over = mine.len().saturating_sub(crate::door::PAGE_CARRY_MAX);
     mine.drain(..over);
     h.set_secret(NEW_CARRIED, &bincode::serialize(&mine).expect("ids encode"));
 }
-/// The new pieces and blocks re-keys listed for carrying (`carry_sole`) and not yet carried: what a burn waits on — those
+/// The new pieces and blocks re-keys listed for carrying (`carry_new`) and not yet carried: what a burn waits on — those
 /// carried let go here. (Never cleared at a burn: a round re-keys file after file, and a later file's pieces listed
 /// before an earlier file's burn must still hold that later file's own burn.)
 fn new_carried<H: Host>(h: &mut H) -> Vec<[u8; 32]> {
     let mine: Vec<[u8; 32]> = h.get_secret(NEW_CARRIED).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
-    let listed = crate::door::page_carrying(h);
+    let listed = crate::door::unserved(h);
     let still: Vec<[u8; 32]> = mine.iter().filter(|x| listed.contains(x)).copied().collect();
     if still.len() != mine.len() {
         h.set_secret(NEW_CARRIED, &if still.is_empty() { Vec::new() } else { bincode::serialize(&still).expect("ids encode") });
@@ -800,14 +812,14 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                         if !still {
                             if let Some(x) = unhex32(&secret) {
                                 let burns: Vec<Io> = old.iter().map(|a| burn_io(a, &x)).collect();
-                                // (A SOLE HOLDER's burn waits on its pages carrying the new pieces — `door::after_page_carried`:
-                                // until then the new are where no page of its own reads them, and the old the file's only
-                                // readable copy.)
+                                // (A burn waits until the new pieces can be read — followed here, or carried by a page:
+                                // `door::after_page_carried`. Until then the old are the file's only readable copy.)
                                 let n = burns.len();
-                                let out = if sole(h, &r) {
-                                    note_issued(h, &c, &burns);
-                                    let deps = new_carried(h);
-                                    crate::door::after_page_carried(h, burns, &deps)
+                                note_issued(h, &c, &burns);
+                                let deps = new_carried(h);
+                                let held = crate::door::after_page_carried(h, burns, &deps).is_empty();
+                                let out = if held {
+                                    Vec::new()
                                 } else {
                                     // (As many as the cap leaves room for; the rest's inputs kept, burned by later
                                     // wake-ups — `burns_left`.)
@@ -816,9 +828,8 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                                     h.set_secret(BURNS_LEFT, &bincode::serialize(&left).expect("encodes"));
                                     burns_left(h)
                                 };
-                                let held = out.is_empty();
                                 io.extend(out);
-                                crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_BURNED, &if held { format!("{}: {n} old piece(s) burned once its page carries the new (no other holder)", r.name) } else { format!("{}: {n} old piece(s) burned", r.name) });
+                                crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_BURNED, &if held { format!("{}: {n} old piece(s) burned once the new can be read (followed here, or carried by a page)", r.name) } else { format!("{}: {n} old piece(s) burned", r.name) });
                             }
                         }
                     }
@@ -828,6 +839,7 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
             }
         }
         (Step::Recoding { mut rec, due }, reply) => {
+            let sized = rec.size() > 0;
             let res = match reply {
                 Reply::Got { id, state } => rec.got(h, &c.piece, id, state),
                 Reply::Put { id, ok } => rec.put(h, &c.piece, id, ok),
@@ -838,6 +850,8 @@ fn replied_<H: Host>(h: &mut H, c: &Held, reply: Reply, now_ms: u64) -> Vec<Io> 
                     crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_NOT_REKEYED, &format!("{}: {}…: not re-keyed — {why}", r.name, due.short()));
                     next_due(h, &c, r, now_ms)
                 }
+                // (Its size just read, nothing of it written yet.)
+                Ok(_) if !sized && rec.size() > 0 && left_for_places(h, &r, &rec, &due) => next_due(h, &c, r, now_ms),
                 Ok(io) => match rec.end() {
                     Some(End::Done { row, old }) => {
                         // (Its new pieces are on this node: never read back here.)
@@ -1351,6 +1365,21 @@ fn mark_pieces<H: Host>(h: &mut H, io: Vec<Io>) -> Vec<Io> {
     io
 }
 
+/// The places a re-keyed row's own blocks may take, beside its file's pieces.
+const ROW_PLACES: usize = 8;
+/// A SHARED space's file whose new pieces this node could not serve (`door::made_places`: they are followed, and a
+/// subscription is never given back) is LEFT AS IT IS, said: its row moved to pieces nobody else can read, it would open
+/// nowhere but here until a page came. Its item stays on the space's list for a node with places, or a page. (A page open
+/// here now: re-keyed, its page carries what is not followed.)
+fn left_for_places<H: Host>(h: &mut H, r: &Round, rec: &Recode, due: &Task) -> bool {
+    let (makes, places) = (rec.makes() + ROW_PLACES, crate::door::made_places(h));
+    if makes <= places || sole(h, r) || crate::door::page_open(h) {
+        return false;
+    }
+    crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_LEFT, &format!("{}: {}…: {makes} new contract(s) to follow, {places} place(s) left — another node's, or a page's", r.name, due.short()));
+    true
+}
+
 /// The next due row re-keyed (or the next space).
 fn next_due<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> {
     while !r.queue.is_empty() {
@@ -1367,6 +1396,9 @@ fn next_due<H: Host>(h: &mut H, c: &Held, mut r: Round, now_ms: u64) -> Vec<Io> 
                 }
                 if !crate::upkeep::creates() {
                     crate::upkeep::followed(h, &r.member, &r.space, craftworks_rules::steps::FILES_LEFT, &format!("{}: {}…: its new pieces would stay on this node", r.name, due.short()));
+                    continue;
+                }
+                if left_for_places(h, &r, &rec, &due) {
                     continue;
                 }
                 r.step = Step::Recoding { rec, due };
