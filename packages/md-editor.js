@@ -30,7 +30,11 @@ export async function start(ctx) {
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); outline: none; }
     div.cw-mde div.rich:focus, div.cw-mde textarea:focus { border-color: var(--cw-accent); }
     div.cw-mde div.rich:empty::before { content: attr(data-placeholder); color: var(--cw-muted); }
-    div.cw-mde.compact textarea, div.cw-mde.compact div.rich { min-height: 38px; }
+    div.cw-mde.compact textarea, div.cw-mde.compact div.rich { min-height: 40px; padding: 9px var(--cw-space-2); border: 0; background: none; }
+    /* COMPACT (a chat line, a comment): one box — its tools and its text in it. */
+    .cw-mde.compact .line-in { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); padding: 2px 4px; }
+    .cw-mde.compact .line-in:focus-within { border-color: var(--cw-accent); }
+    div.cw-mde.compact .rich p { margin: 0; }
     .cw-mde .rich .media { display: inline-block; vertical-align: middle; margin: 4px 0; user-select: none; }
     .cw-mde .rich .media img { max-width: min(320px, 100%); max-height: 200px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); display: block; }
     .cw-mde .rich .media .tag { display: inline-block; padding: 6px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
@@ -40,6 +44,10 @@ export async function start(ctx) {
     .cw-mde .tools-in { display: flex; gap: 3px; align-items: center; padding-top: 5px; }
     .cw-mde .tools-in button:not(.cw-att-menu *) { font: inherit; font-size: 13px; min-width: 28px; line-height: 1.4; padding: 2px 6px; cursor: pointer; border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); }
+    .cw-mde.compact .tools-in { padding-top: 4px; gap: 0; }
+    .cw-mde.compact .tools-in button:not(.cw-att-menu *) { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0; background: none; color: var(--cw-muted); font-weight: 600; }
+    .cw-mde.compact .tools-in button:not(.cw-att-menu *):hover, .cw-mde.compact .tools-in .aa.on { background: var(--cw-hover); color: var(--cw-fg); }
+    @media (max-width: 640px) { .cw-mde.compact .line-in { grid-template-columns: minmax(0, 1fr); } .cw-mde.compact .tools-in { order: 2; } .cw-mde.compact .tools-in button:not(.cw-att-menu *) { width: 40px; height: 36px; } }
     .cw-mde .tools-in .cw-att-menu { bottom: 100%; top: auto; }
     .cw-mde .suggest { position: absolute; bottom: 100%; left: 0; z-index: 6; list-style: none; margin: 0; padding: 4px; min-width: 180px;
       background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); box-shadow: var(--cw-shadow-lg); }
@@ -48,7 +56,7 @@ export async function start(ctx) {
     .cw-mde .suggest li:hover { background: var(--cw-hover); }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const { h, icon } = await ctx.require("theme");
   // What is MEDIA (shown inline): what `kinds` declares a media domain.
   const isMedia = ref => !!kinds.mediaOf(ref);
   // The editor's mode for this PAGE: held in memory (the page has no browser store — measured 11-25: localStorage
@@ -507,7 +515,7 @@ export async function start(ctx) {
 
     // The compact line (a chat line): Aa, 🖼, 📎 and ＋ (Insert: any item — a note, a post, a file, a video… — or a new
     // one) beside the text: the same tools as every editor.
-    if (compact) insertGroup.firstChild.textContent = "＋";
+    if (compact) insertGroup.firstChild.replaceChildren(icon("plus"));
     const el = compact
       ? h("div", { className: "cw-mde compact" }, list, bar, h("div", { className: "line-in" }, h("span", { className: "tools-in" }, aa, ...mediaGroup, insertGroup), ta, rich))
       : h("div", { className: "cw-mde" }, list, bar, ta, rich);

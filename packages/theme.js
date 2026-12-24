@@ -59,6 +59,7 @@ const LINES = {
   check: "M5 12.5l4.5 4.5L19 7",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   send: "M20.5 3.5L3 10.5l7 3.5 3.5 7zM10 14L20.5 3.5",
+  comment: "M4 5h16v11h-9l-5 4v-4H4z",
   clip: "M19.5 11.5L12 19a4.6 4.6 0 0 1-6.5-6.5L13.3 4.7a3.1 3.1 0 0 1 4.4 4.4l-7.7 7.7a1.5 1.5 0 0 1-2.2-2.2L14.5 8",
   lock: "M6 11h12v9.5H6zM8.5 11V7.5a3.5 3.5 0 0 1 7 0V11",
   hash: "M9.5 4l-2 16M16.5 4l-2 16M5 9h15M4 15h15",
@@ -73,6 +74,10 @@ const LINES = {
   edit: "M4 20l1-4L16 5l3 3L8 19z",
   trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13",
   hide: "M4 4l16 16M9.5 9.7a3.5 3.5 0 0 0 4.8 4.8M6.5 7.3C4.2 9 3 12 3 12s3 6 9 6c1.5 0 2.8-.4 4-1M11 6.05C18 5.5 21 12 21 12s-.7 1.5-2 2.9",
+  list: "M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01",
+  numbers: "M10 6h10M10 12h10M10 18h10M4 4.5l1.5-1v5M3.8 14.5a1.3 1.3 0 0 1 2.4.8c0 1-2.4 2.2-2.4 3.2h2.6",
+  code: "M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5",
+  clear: "M6 5h12M12 5l-2 9M4 4l16 16M8 19h6",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
 };
 // A PERSON's (or a space's) MARK, by what names it: always the same one, of these.
@@ -145,7 +150,8 @@ export async function start(ctx) {
       }
     }
     /* WHAT IS AROUND AN APP takes a little of the app's colour; its SOFT accent marks what is chosen or on. */
-    :root { --cw-chrome: color-mix(in srgb, var(--cw-accent) 4%, var(--cw-chrome-base)); --cw-accent-soft: color-mix(in srgb, var(--cw-accent) 13%, var(--cw-bg)); }
+    :root { --cw-chrome: color-mix(in srgb, var(--cw-accent) 4%, var(--cw-chrome-base)); --cw-accent-soft: color-mix(in srgb, var(--cw-accent) 13%, var(--cw-bg)); --cw-bg-sunken: var(--cw-chrome); --cw-surface-2: var(--cw-surface); --cw-ok: #1d7544; }
+    @media (prefers-color-scheme: dark) { :root { --cw-ok: #77d39d; } }
     html, body { accent-color: var(--cw-accent); background: var(--cw-bg); color: var(--cw-fg); font-family: var(--cw-font); }
     body { font-size: .9375rem; line-height: 1.5; }
     a { color: var(--cw-accent); }
@@ -165,7 +171,7 @@ export async function start(ctx) {
       background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm);
       padding: var(--cw-space-1) var(--cw-space-2);
     }
-    dialog { background: var(--cw-surface); color: var(--cw-fg); }
+    dialog { background: var(--cw-surface); color: var(--cw-fg); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); box-shadow: var(--cw-shadow-lg); padding: var(--cw-space-4); }
     dialog::backdrop { background: var(--cw-scrim); }
     [hidden] { display: none !important; }
     /* THE SHARED PARTS — every app's, so a page looks the same wherever it is (an app adds only what is its own):
@@ -183,7 +189,7 @@ export async function start(ctx) {
     .cw-btn.danger { color: var(--cw-danger); }
     .cw-btn.chip { border-radius: var(--cw-radius-pill); padding: 2px 10px; font-size: var(--cw-text-xs); }
     .cw-btn:disabled { opacity: .5; cursor: default; }
-    a.cw-btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+    a.cw-btn { box-sizing: border-box; display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
     .cw-btn .cw-i { vertical-align: -.2em; }
     /* TOUCH: a control is as tall as a fingertip. */
     @media (pointer: coarse) { .cw-btn:not(.chip) { min-height: 40px; } }
@@ -220,6 +226,8 @@ export async function start(ctx) {
     /* (Two in a bar while a page of another layout takes over — the old one until the new is ready: in one place.) */
     #app > .slot-header, #app > .slot-footer { display: grid; grid-template-columns: minmax(0, 1fr); }
     #app > .slot-header > section, #app > .slot-footer > section { grid-area: 1 / 1; min-width: 0; }
+    /* An app with a rail of its own (Chat): its rail and lists are the chrome, what is open in it the sheet. */
+    #app > .slot-body:has(.cw-rail) { background: var(--cw-chrome); border-top: 0; }
     /* A side panel with nothing in it takes no room. */
     #app > .slot-side:has(.cw-side):not(:has(.cw-side > *)) { display: none; }
     #app > .slot-header > section, #app > .slot-footer > section { margin: 0; }
@@ -245,7 +253,7 @@ export async function start(ctx) {
     @media (prefers-reduced-motion: reduce) { #app > .slot-body > section[aria-busy="true"]::before { animation: none; background-size: 100% 100%; } }
     .cw-loading.cw-cover { position: absolute; inset: 0; z-index: 5; align-content: start; background: var(--cw-bg);
       padding: var(--cw-space-3) var(--cw-gutter); }
-    #app > .slot-body > section.cw-fill { overflow: hidden; padding: 0; display: flex; flex-direction: column; }
+    #app > .slot-body > section.cw-fill { overflow: hidden; scrollbar-gutter: auto; padding: 0; display: flex; flex-direction: column; }
     #app > .slot-body > section.cw-fill > * { flex: 1 1 auto; min-height: 0; }
     #status { position: fixed; left: 16px; bottom: 40px; margin: 0; }
     .cw-loading { display: grid; gap: var(--cw-space-2); padding: var(--cw-space-3) 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }

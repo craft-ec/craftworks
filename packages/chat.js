@@ -13,52 +13,55 @@ export async function mount(ctx, el) {
   el.classList.add("cw-fill");
   el.innerHTML = `
     <style>@layer apps {
-      .dc { display: grid; grid-template-columns: 240px 1fr 220px; min-height: 420px;
-        overflow: hidden; background: var(--cw-surface); }
+      .dc { display: grid; grid-template-columns: 230px minmax(0, 1fr) 240px; min-height: 420px; position: relative;
+        overflow: hidden; }
       .dc button { font: inherit; cursor: pointer; }
-      .dc .side, .dc .people { background: var(--cw-bg); display: flex; flex-direction: column; min-width: 0; }
-      .dc .side { border-right: 1px solid var(--cw-line); }
-      .dc .people { border-left: 1px solid var(--cw-line); padding: var(--cw-space-3); overflow-y: auto; }
-      .dc .side h2 { margin: 0; font-size: 1rem; padding: 12px var(--cw-space-4); border-bottom: 1px solid var(--cw-line);
+      .dc .side, .dc .people { display: flex; flex-direction: column; min-width: 0; }
+      .dc .people { background: var(--cw-bg); border-top: 1px solid var(--cw-line); border-left: 1px solid var(--cw-line); padding: var(--cw-space-3) var(--cw-space-2); overflow-y: auto; }
+      .dc .side h2 { margin: 0; font-size: 1.0625rem; line-height: 24px; padding: 13px var(--cw-space-3) 9px;
         overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dc .chans { flex: 1; overflow-y: auto; padding: var(--cw-space-2); display: grid; align-content: start; gap: 2px; }
-      .dc .chans button { text-align: left; border: 0; background: none; color: var(--cw-muted); padding: 6px var(--cw-space-2);
+      .dc .chans button { text-align: left; border: 0; background: none; color: var(--cw-muted); padding: 7px var(--cw-space-2); display: flex; align-items: center; gap: 9px;
         border-radius: var(--cw-radius-sm); }
       .dc .chans button:hover { background: var(--cw-hover); color: var(--cw-fg); }
-      .dc .chans button[aria-current="true"] { background: var(--cw-pressed); color: var(--cw-fg); }
-      .dc .chans .new { color: var(--cw-accent); }
-      .dc .room { min-width: 0; min-height: 0; }
-      .dc .people h3 { font-size: var(--cw-text-xs); letter-spacing: .08em; color: var(--cw-muted); margin: 0 0 var(--cw-space-2); }
+      .dc .chans button[aria-current="true"] { background: color-mix(in srgb, var(--cw-accent) 14%, transparent); color: var(--cw-accent); font-weight: 600; }
+      .dc .chans button.unread { color: var(--cw-fg); font-weight: 600; }
+      .dc .chans button .cw-badge { margin-left: auto; }
+      .dc .room { min-width: 0; min-height: 0; margin: 0; background: var(--cw-bg); border-top: 1px solid var(--cw-line); border-left: 1px solid var(--cw-line); border-top-left-radius: var(--cw-radius); overflow: hidden; }
+      .dc .people h3 { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); margin: 2px var(--cw-space-2) var(--cw-space-2); }
       .dc .people ul { margin: 0; padding: 0; }
-      .dc .people li { list-style: none; padding: var(--cw-space-1) 0; display: flex; align-items: center; gap: var(--cw-space-1); }
+      .dc .people li { list-style: none; padding: 5px var(--cw-space-2); display: flex; align-items: center; gap: var(--cw-space-2); }
       .dc .people li .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dc .people li .r { color: var(--cw-muted); font-size: var(--cw-text-xs); }
-      .dc .people li.who { cursor: pointer; border-radius: var(--cw-radius-sm); padding-left: var(--cw-space-1); }
+      .dc .people li.who { cursor: pointer; border-radius: var(--cw-radius-sm); }
       .dc .people li.who:hover { background: var(--cw-hover); }
       .dc .chans .ch { display: flex; align-items: center; }
       .dc .chans .ch > button:first-child { flex: 1; min-width: 0; }
-      .dc .empty { color: var(--cw-muted); text-align: center; margin: auto; padding: var(--cw-space-5); }
+      .dc .empty { color: var(--cw-muted); text-align: center; margin: 0; padding: var(--cw-space-5); }
+      .dc .room > .empty { box-sizing: border-box; height: 100%; display: grid; place-content: center; }
       .dc .said { color: var(--cw-danger); font-size: var(--cw-text-sm); padding: var(--cw-space-2) var(--cw-space-4); margin: 0; }
       .dc dialog.ask, .dc dialog.start { border: 0; border-radius: var(--cw-radius); padding: var(--cw-space-4); width: min(360px, calc(100vw - 32px));
         box-shadow: var(--cw-shadow-lg); }
       .dc dialog.ask form, .dc dialog.start form { display: grid; gap: var(--cw-space-3); }
       .dc dialog.ask .row, .dc dialog.start .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; }
-      @media (max-width: 800px) { .dc { grid-template-columns: 180px 1fr; } .dc .people { display: none; } }
+      @media (max-width: 940px) { .dc { grid-template-columns: 200px minmax(0, 1fr); } .dc .people { display: none; } }
       /* A PHONE: one pane — the list, or what is open (with a way back). */
-      .dc .back { display: none; justify-self: start; margin: var(--cw-space-1) var(--cw-space-2) 0; }
+      .dc .back { display: none; }
       @media (max-width: 640px) {
-        .dc { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+        .dc { grid-template-columns: minmax(0, 1fr); }
+        .dc .room { border-left: 0; border-top-left-radius: 0; }
         .dc.open .side { display: none; }
         .dc:not(.open) .room { display: none; }
-        .dc.open .back { display: block; }
+        /* (A room open has its own way back, in its head.) */
+        .dc.open:not(:has(.cw-room)) .back { display: grid; place-items: center; position: absolute; top: 3px; left: 2px; width: 44px; height: 44px; z-index: 2; }
       }
     }</style>
     <div class="dcw" style="display:flex;min-height:420px"><nav class="rail" aria-label="Spaces"></nav>
     <div class="dc" style="flex:1">
       <aside class="side"><h2>—</h2><div class="chans"></div><p class="said" hidden></p></aside>
-      <button type="button" class="back cw-flat">‹ Back</button>
+      <button type="button" class="back cw-flat" title="Back to the list" aria-label="Back to the list"></button>
       <section class="room"></section>
-      <aside class="people"><h3>MEMBERS</h3><ul></ul></aside>
+      <aside class="people"><h3>Members</h3><ul></ul></aside>
       <dialog class="start"><form method="dialog"><label>Who? One person, or several separated by commas for a group — name#abc123 or did:craftec:… <input name="who" autocomplete="off" required></label>
         <label>Group name (for several) <input name="group" autocomplete="off"></label>
         <div class="row"><button value="cancel" formnovalidate>Cancel</button><button value="ok">Start</button></div></form></dialog>
@@ -75,7 +78,9 @@ export async function mount(ctx, el) {
   // (A phone shows one pane: what is open, or the list — `open` on the layout.)
   const dc = $(".dc");
   const showOpen = on => dc.classList.toggle("open", !!on);
-  $(".back").onclick = () => (ctx.space ? showOpen(false) : (location.hash = "#/chat"));
+  $(".back").append(theme.icon("back"));
+  const back = () => (ctx.space ? showOpen(false) : (location.hash = "#/chat"));
+  $(".back").onclick = back;
   const say = m => ((said.textContent = m), (said.hidden = !m));
   // One question, in the page's own dialog: the answer, or null.
   const ask = (question, button = "Create") =>
@@ -189,15 +194,16 @@ export async function mount(ctx, el) {
     chans.replaceChildren(
       ...list().map(c => {
         const row = Object.assign(document.createElement("div"), { className: "ch" });
-        const b = Object.assign(document.createElement("button"), { type: "button", textContent: `${c.item?.meta?.group ? "🔒" : "#"} ${c.name}` });
+        const b = Object.assign(document.createElement("button"), { type: "button" });
+        b.append(theme.icon(c.item?.meta?.group ? "lock" : "hash"), c.name);
         b.setAttribute("aria-current", String(channel?.id === c.id));
         b.onclick = () => openChannel(c);
         const n = activity.unread(c.id);
-        if (n) b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(n) }));
+        if (n) b.classList.add("unread"), b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(n) }));
         row.append(b);
         return row;
       }),
-      ...(may("channels") ? [Object.assign(document.createElement("button"), { type: "button", className: "new", textContent: "+ Add a channel", onclick: addChannel })] : []),
+      ...(may("channels") ? [theme.h("button", { type: "button", className: "new", onclick: addChannel }, theme.icon("plus"), "Add a channel")] : []),
     );
   }
 
@@ -227,7 +233,8 @@ export async function mount(ctx, el) {
           const li = Object.assign(document.createElement("li"), { title: d, className: "who", onclick: e => person.open(e.currentTarget, d, { space: s }) });
           const role = rs?.role(d) ?? "member";
           li.append(
-            Object.assign(document.createElement("span"), { className: "n", textContent: `${directory.shown(d, names[i])}${d === account.id ? " (you)" : ""}` }),
+            theme.face(directory.shown(d, names[i]), d, { size: 28 }),
+            theme.h("span", { className: "n" }, ...theme.named(directory.shown(d, names[i])), d === account.id ? " (you)" : ""),
             Object.assign(document.createElement("span"), { className: "r", textContent: role === "member" ? "" : role }),
           );
           return li;
@@ -257,7 +264,7 @@ export async function mount(ctx, el) {
         shown = null;
         return roomEl.replaceChildren(Object.assign(document.createElement("p"), { className: "empty", textContent: `🔒 #${c.name} is read by ${whoName(c.item.meta.read)} only.` }));
       }
-      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `🔒 #${c.name}`);
+      shown = await roomUI.show(roomEl, space.channel(gsp, c.id.split("/").pop(), c.name), `🔒 #${c.name}`, { back });
       return;
     }
     // The address follows the channel open (a reload, a link: the same channel).
@@ -265,7 +272,7 @@ export async function mount(ctx, el) {
     if (location.hash !== to) history.replaceState(null, "", to), dispatchEvent(new CustomEvent("craftworks:address"));
     drawChannels();
     shown?.close();
-    shown = await roomUI.show(roomEl, c, `#${c.name}`);
+    shown = await roomUI.show(roomEl, c, `#${c.name}`, { back });
   }
 
   // Spaces this person was told of, entered, are `upkeep`'s (every page, every 30 s): asked once now.
@@ -294,20 +301,20 @@ export async function mount(ctx, el) {
       }),
       empty: () => false,
       draw: ({ list: l, open, inboxRead: read }) => {
-        const name = sp => (sp.kind === "group" ? `👥 ${sp.name}` : sp.with ? directory.nameEl(sp.with) : sp.name);
+        const name = sp => (sp.with && sp.kind !== "group" ? [directory.faceEl(sp.with, 28), directory.nameEl(sp.with)] : [theme.face(sp.name, sp.id, { size: 28, square: true }), sp.name]);
         const box = document.createElement("div");
         box.style.display = "contents";
         box.append(
           ...l.map(sp => {
             const b = Object.assign(document.createElement("button"), { type: "button", title: sp.with ?? "" });
-            b.append(name(sp));
-            if (sp.unread) b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(sp.unread) }));
+            b.append(...name(sp));
+            if (sp.unread) b.classList.add("unread"), b.append(Object.assign(document.createElement("span"), { className: "cw-badge", textContent: String(sp.unread) }));
             b.setAttribute("aria-current", String(open === sp.id));
             b.onclick = () => (location.hash = `#/chat/${sp.id}`);
             return b;
           }),
           ...(read ? [] : [theme.loading("Checking your inbox…", 1)]),
-          Object.assign(document.createElement("button"), { type: "button", className: "new", textContent: "+ New conversation", onclick: start }),
+          theme.h("button", { type: "button", className: "new", onclick: start }, theme.icon("plus"), "New conversation"),
         );
         return box;
       },
@@ -326,8 +333,8 @@ export async function mount(ctx, el) {
       drawMembers(sp);
       shown?.close();
       const title = sp.kind === "group" ? sp.name : document.createElement("span");
-      if (typeof title !== "string") title.append("@", directory.nameEl(sp.with));
-      shown = await roomUI.show(roomEl, sp, title);
+      if (typeof title !== "string") title.append(directory.nameEl(sp.with));
+      shown = await roomUI.show(roomEl, sp, title, { back });
     };
     personalDraw = draw;
     await openAt();
