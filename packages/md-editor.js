@@ -19,16 +19,20 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-mde { display: grid; gap: 4px; position: relative; }
-    .cw-mde .bar { display: flex; flex-wrap: wrap; height: auto; background: none; gap: 3px; align-items: center; }
+    .cw-mde:not(.compact) { gap: 0; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
+    .cw-mde:not(.compact):focus-within { border-color: var(--cw-accent); }
+    .cw-mde .bar { display: flex; flex-wrap: wrap; height: auto; background: none; gap: 1px; align-items: center; }
+    .cw-mde:not(.compact) .bar { padding: 4px 6px; border-bottom: 1px solid var(--cw-line); }
     .cw-mde .bar[hidden] { display: none; }
-    .cw-mde .bar button:not(.cw-att-menu *), .cw-mde .aa { font: inherit; font-size: 13px; font-weight: 700; min-width: 28px; line-height: 1.4; padding: 2px 7px; cursor: pointer;
-      border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); }
-    .cw-mde .bar button:not(.cw-att-menu *):hover, .cw-mde .bar button.on:not(.cw-att-menu *), .cw-mde .aa.on { border-color: var(--cw-accent); color: var(--cw-accent); }
+    .cw-mde .bar button:not(.cw-att-menu *), .cw-mde .aa { display: inline-flex; align-items: center; justify-content: center; font: inherit; font-size: 14px; font-weight: 700; min-width: 32px; height: 32px; line-height: 1; padding: 0 7px; cursor: pointer;
+      border: 0; border-radius: var(--cw-radius-sm); background: none; color: var(--cw-muted); }
+    .cw-mde .bar button:not(.cw-att-menu *):hover, .cw-mde .bar button.on:not(.cw-att-menu *), .cw-mde .aa.on { background: var(--cw-hover); color: var(--cw-fg); }
+    .cw-mde .bar button .cw-i { width: 18px; height: 18px; }
+    .cw-mde .bar .insert { gap: 4px; }
     .cw-mde .bar .sp { flex: 1; }
-    .cw-mde .bar .mode { font-weight: 400; }
-    div.cw-mde textarea, div.cw-mde div.rich { font: inherit; width: 100%; box-sizing: border-box; min-height: 110px; resize: none; overflow-y: hidden; padding: var(--cw-space-2);
-      border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); outline: none; }
-    div.cw-mde div.rich:focus, div.cw-mde textarea:focus { border-color: var(--cw-accent); }
+    .cw-mde .bar button.mode:not(.cw-att-menu *) { font-weight: 500; font-size: var(--cw-text-xs); }
+    div.cw-mde textarea, div.cw-mde div.rich { font: inherit; width: 100%; box-sizing: border-box; min-height: 110px; resize: none; overflow-y: hidden; padding: 10px 12px;
+      border: 0; border-radius: var(--cw-radius); background: none; color: var(--cw-fg); outline: none; }
     div.cw-mde div.rich:empty::before { content: attr(data-placeholder); color: var(--cw-muted); }
     div.cw-mde.compact textarea, div.cw-mde.compact div.rich { min-height: 40px; padding: 9px var(--cw-space-2); border: 0; background: none; }
     /* COMPACT (a chat line, a comment): one box — its tools and its text in it. */
@@ -309,11 +313,11 @@ export async function start(ctx) {
       ["i", "Italic", both(() => exec("italic"), () => surround("*"))],
       ["S", "Strikethrough", both(() => exec("strikeThrough"), () => surround("~~"))],
       ["x²", "Superscript", both(() => exec("superscript"), () => surround("^(", ")"))],
-      ["🙈", "Hidden (a spoiler: shown on a click)", both(() => wrapIn("span", "spoiler", "hidden"), () => surround(">!", "!<", "hidden"))],
-      ["`", "Inline code", both(() => wrapIn("code", "", "code"), () => surround("`", "`", "code"))],
-      ["```", "Code block", both(() => exec("formatBlock", blockIs("pre") ? "P" : "PRE"), () => surround("```\n", "\n```\n", "code"))],
+      ["hide", "Hidden (a spoiler: shown on a click)", both(() => wrapIn("span", "spoiler", "hidden"), () => surround(">!", "!<", "hidden"))],
+      ["code", "Inline code", both(() => wrapIn("code", "", "code"), () => surround("`", "`", "code"))],
+      ["codeblock", "Code block", both(() => exec("formatBlock", blockIs("pre") ? "P" : "PRE"), () => surround("```\n", "\n```\n", "code"))],
       [
-        "🔗",
+        "link",
         "Link",
         both(
           async () => {
@@ -327,11 +331,11 @@ export async function start(ctx) {
           () => surround("[", "](https://)", "text"),
         ),
       ],
-      ["❝", "Quote", both(() => exec("formatBlock", blockIs("blockquote") ? "P" : "BLOCKQUOTE"), () => linePrefix("> "))],
-      ["•", "List", both(() => exec("insertUnorderedList"), () => linePrefix("- "))],
-      ["1.", "Numbered list", both(() => exec("insertOrderedList"), () => linePrefix(i => `${i + 1}. `))],
+      ["quote", "Quote", both(() => exec("formatBlock", blockIs("blockquote") ? "P" : "BLOCKQUOTE"), () => linePrefix("> "))],
+      ["list", "List", both(() => exec("insertUnorderedList"), () => linePrefix("- "))],
+      ["numbers", "Numbered list", both(() => exec("insertOrderedList"), () => linePrefix(i => `${i + 1}. `))],
       [
-        "☑",
+        "tasks",
         "Task list",
         both(
           () => {
@@ -342,8 +346,8 @@ export async function start(ctx) {
           () => linePrefix("- [ ] "),
         ),
       ],
-      ["▦", "Table", both(() => exec("insertHTML", "<table><tr><th>Column</th><th>Column</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr></table><p><br></p>"), () => insertText("| Column | Column |\n| --- | --- |\n| | |"))],
-      ["—", "Divider", both(() => exec("insertHorizontalRule"), () => insertText("\n---\n"))],
+      ["table", "Table", both(() => exec("insertHTML", "<table><tr><th>Column</th><th>Column</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr></table><p><br></p>"), () => insertText("| Column | Column |\n| --- | --- |\n| | |"))],
+      ["rule", "Divider", both(() => exec("insertHorizontalRule"), () => insertText("\n---\n"))],
     ];
     const btn = (label, title, fn) => h("button", { type: "button", textContent: label, title, onmousedown: e => e.preventDefault(), onclick: e => (e.preventDefault(), fn()) });
 
@@ -436,7 +440,14 @@ export async function start(ctx) {
     const bar = h(
       "div",
       { className: "bar", hidden: compact },
-      ...tools.map(([l, t, f]) => btn(l, t, f)),
+      ...tools.map(([l, t, f]) => {
+        const b = btn(l, t, f);
+        b.ariaLabel = t;
+        if (l.length > 2) b.replaceChildren(icon(l));
+        else if (l === "i") b.style.fontStyle = "italic";
+        else if (l === "S") b.style.textDecoration = "line-through";
+        return b;
+      }),
       ...(compact ? [] : mediaGroup),
       ...(compact ? [] : [insertGroup]),
       h("span", { className: "sp" }),
@@ -515,7 +526,8 @@ export async function start(ctx) {
 
     // The compact line (a chat line): Aa, 🖼, 📎 and ＋ (Insert: any item — a note, a post, a file, a video… — or a new
     // one) beside the text: the same tools as every editor.
-    if (compact) insertGroup.firstChild.replaceChildren(icon("plus"));
+    insertGroup.firstChild.className = "insert";
+    insertGroup.firstChild.replaceChildren(icon("plus"), ...(compact ? [] : ["Insert"]));
     const el = compact
       ? h("div", { className: "cw-mde compact" }, list, bar, h("div", { className: "line-in" }, h("span", { className: "tools-in" }, aa, ...mediaGroup, insertGroup), ta, rich))
       : h("div", { className: "cw-mde" }, list, bar, ta, rich);

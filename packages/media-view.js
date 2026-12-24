@@ -23,7 +23,7 @@ export async function start(ctx) {
     .cw-mv .album { width: min(240px, 100%); aspect-ratio: 1; object-fit: cover; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); }
     .cw-mv .cover { position: relative; padding: 0; cursor: pointer; aspect-ratio: 16 / 9; width: min(560px, 100%); overflow: hidden; color: #fff; background: #111;
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); }
-    .cw-mv .cover.audio { aspect-ratio: 1; width: min(240px, 100%); }
+    .cw-mv .cover.audio { aspect-ratio: 1; width: min(320px, 100%); background: var(--cw-accent-soft); color: var(--cw-accent); border: 0; border-radius: var(--cw-radius); }
     .cw-mv .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .cw-mv .cover .ic { font-size: 2rem; position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.6; }
     .cw-mv .cover .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 40px; border-radius: 12px;
@@ -86,7 +86,7 @@ export async function start(ctx) {
       if (!ts.length && kind === "audio") for (const t of await ctx.optional("media-view: subs.forFile", subs.forFile(file), () => [])) media.append(h("track", { kind: "subtitles", label: t.label, srclang: "und", src: URL.createObjectURL(new Blob([t.text], { type: "text/vtt" })) }));
       const href = subsHref();
       line.replaceChildren(
-        `💬 ${NAME}: ${ts.length ? ts.map(t => `${t.label || t.lang}${t.lang ? ` (${t.lang})` : ""}`).join(", ") : "none yet"}`,
+        `${NAME}: ${ts.length ? ts.map(t => `${t.label || t.lang}${t.lang ? ` (${t.lang})` : ""}`).join(", ") : "none yet"}`,
         !outside && href && hasId() ? " · " : "",
         !outside && href && hasId() ? h("a", { href, textContent: ts.length ? "Add or edit" : `Add ${NAME.toLowerCase()}` }) : "",
       );

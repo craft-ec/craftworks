@@ -8,6 +8,7 @@
 //         // `by`: false hides who made it; `open`: what a click does where it is not a link (`href` null: a note edited
 //         // in place); `lead`: beside it, first (a post's votes); `body`: its content whole (its own page), instead of
 //         // the list's preview
+//   cards.track(item, { href })   // an audio as a library's row
 //   cards.embed(ref)          // ANY item embedded in text (`![title](item:REF)`: a post, a note, a file, a video…) —
 //                             // read with its own access; a video or an audio plays where it is, the rest is its card
 //   cards.ago(at)   cards.clock(seconds)   cards.counted(item)   // "3 hours ago", "1:02:03", " · 3 views · 1 save" — one wording everywhere
@@ -18,19 +19,28 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-card { text-decoration: none; color: inherit; display: grid; gap: 6px; min-width: 0; }
-    .cw-book .cover { position: relative; aspect-ratio: 2 / 3; border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-hover); display: grid; place-items: center; font-size: 2.5rem; box-shadow: 0 1px 4px rgba(0, 0, 0, .25); }
+    .cw-book .cover { position: relative; aspect-ratio: 2 / 3; border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-hover); display: grid; box-shadow: 0 1px 2px rgba(0, 0, 0, .2), 0 6px 14px rgba(0, 0, 0, .14); }
+    .cw-book .cover::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 7px; z-index: 1; background: linear-gradient(90deg, rgba(0,0,0,.22), rgba(255,255,255,.12) 60%, rgba(0,0,0,.12)); }
+    .cw-book .cloth { background: var(--of); color: #fff; padding: 18% 12% 12% 16%; display: grid; grid-template-rows: 1fr auto; line-height: 1.25; }
+    .cw-book .cloth b { font-family: var(--cw-font-read); font-size: 1.1rem; font-weight: 600; overflow-wrap: anywhere; }
+    .cw-book .cloth span { font-size: var(--cw-text-xs); opacity: .85; }
     .cw-book .cover img { width: 100%; height: 100%; object-fit: cover; }
     .cw-book .cover .kind { position: absolute; left: 6px; top: 6px; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: rgba(0, 0, 0, .7); color: #fff; }
-    .cw-pic { position: relative; display: block; border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-surface); color: var(--cw-fg); text-decoration: none; border: 1px solid var(--cw-line); }
-    .cw-pic img { display: block; width: 100%; height: auto; }
-    .cw-pic .none { aspect-ratio: 4 / 3; display: grid; place-items: center; font-size: 2.5rem; }
+    .cw-pic { position: relative; display: block; border-radius: var(--cw-radius-sm); color: var(--cw-fg); text-decoration: none; }
+    .cw-pic img { display: block; width: 100%; height: auto; border-radius: var(--cw-radius-sm); }
+    .cw-pic:hover img { filter: brightness(.94); }
+    .cw-pic .none { aspect-ratio: 4 / 3; border-radius: var(--cw-radius-sm); overflow: hidden; }
     /* Its title and who and when UNDER the picture (never over it: nothing hides until hover), then its row. */
-    .cw-pic .over { padding: 6px 8px 2px; }
+    .cw-pic .over { padding: 6px 2px 2px; }
     .cw-pic .over .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cw-pic .over .s { font-size: var(--cw-text-sm); color: var(--cw-muted); }
     .cw-pic .over .by { cursor: pointer; }
-    .cw-card .thumb { position: relative; aspect-ratio: 16 / 9; background: #000; border-radius: var(--cw-radius); overflow: hidden;
-      display: grid; place-items: center; font-size: 2rem; }
+    .cw-card .thumb { position: relative; aspect-ratio: 16 / 9; background: var(--cw-hover); border-radius: var(--cw-radius); overflow: hidden;
+      display: grid; place-items: center; }
+    .cw-card .info { display: flex; gap: 10px; align-items: flex-start; padding-top: 4px; }
+    .cw-card .info .t { line-height: 1.35; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+    .cw-song .len { font-variant-numeric: tabular-nums; min-width: 3.5em; text-align: right; }
+    @media (max-width: 640px) { .cw-song .when { display: none; } }
     .cw-card .thumb.sq { aspect-ratio: 1; }
     .cw-card .thumb img { width: 100%; height: 100%; object-fit: cover; }
     .cw-card .dur { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.8); color: #fff; font-size: var(--cw-text-xs);
@@ -68,12 +78,12 @@ export async function start(ctx) {
     .cw-file { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); overflow: hidden;
       grid-template-rows: 120px auto; cursor: pointer; position: relative; gap: 0; }
     .cw-file:hover { border-color: var(--cw-muted); }
-    .cw-file .pic { display: grid; place-items: center; background: var(--cw-hover); font-size: 2.4rem; overflow: hidden; }
+    .cw-file .pic { display: grid; place-items: center; overflow: hidden; }
     .cw-file .pic img { width: 100%; height: 100%; object-fit: cover; }
     .cw-file .cap { padding: 6px 8px; display: grid; gap: 2px; min-width: 0; }
     .cw-file .n { font-size: var(--cw-text-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cw-file .s { font-size: var(--cw-text-xs); }
-    .cw-file .more { position: absolute; top: 4px; right: 4px; padding: 0 6px; border-radius: 50%; background: var(--cw-surface);
+    .cw-file .more { position: absolute; top: 6px; right: 6px; padding: 4px; line-height: 0; border-radius: 50%; background: var(--cw-surface);
       border: 1px solid var(--cw-line); cursor: pointer; font: inherit; color: inherit; }
     .cw-file .menu { position: absolute; top: 28px; right: 4px; z-index: 5; display: grid; background: var(--cw-surface); border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius-sm); box-shadow: var(--cw-shadow-lg); padding: 4px; }
@@ -121,8 +131,13 @@ export async function start(ctx) {
     ctx.optional("cards: ctx.require", ctx.require(n).then(m => ph.replaceWith(f(m) ?? "")), () => ph.remove());
     return ph;
   };
-  const h = (await ctx.require("theme")).h;
-  const ago = (await ctx.require("theme")).when;
+  const theme = await ctx.require("theme");
+  const { h, icon, blank, face } = theme;
+  const ago = theme.when;
+  // What stands for a thing with no picture: its domain's app icon, or a sheet of paper.
+  const blankOf = d => blank(["video", "audio", "image", "book"].includes(d) ? d : "file");
+  // A COLOUR of its own for a thing (always the same: from its id).
+  const tint = seed => face("", seed).style.getPropertyValue("--of");
   // Its COUNTED SIGNALS (`signals`: views, saves, shares — over the list's window): " · 3 views · 1 save".
   // Its counts, and its LEVEL (rewards §5a): who may open it.
   // A LEVEL'S ITEM shows no body on a card (its page decides who opens it: `item-page`).
@@ -151,15 +166,39 @@ export async function start(ctx) {
       h(
         "div",
         { className: `thumb${audio ? " sq" : ""}` },
-        f?.preview ? h("img", { src: f.preview, alt: "" }) : audio ? "🎵" : "🎬",
+        f?.preview ? h("img", { src: f.preview, alt: "" }) : blankOf(domain),
         f?.duration ? h("span", { className: "dur", textContent: clock(f.duration) }) : null,
         it.kind !== domain ? h("span", { className: "kind", textContent: kinds.of(it.kind)?.label ?? it.kind }) : null,
       ),
-      audio && (it.meta?.artist || it.meta?.show || it.meta?.author) ? h("div", { className: "s", textContent: it.meta.artist ?? it.meta.show ?? it.meta.author }) : null,
-      h("div", { className: "t", textContent: it.title }),
-      h("div", { className: "s" }, by ? author(it.by, items.appOf(it.kind)) : null, `${by ? " · " : ""}${ago(it.at)}${counted(it)}${it.private ? " · only you" : ""}`),
+      h(
+        "div",
+        { className: "info" },
+        by && !audio ? directory.faceEl(it.by, 34) : null,
+        h(
+          "div",
+          { style: "min-width:0" },
+          h("div", { className: "t", textContent: it.title }),
+          audio && madeBy(it) ? h("div", { className: "s", textContent: madeBy(it) }) : null,
+          h("div", { className: "s" }, by ? author(it.by, items.appOf(it.kind)) : null, `${by ? " · " : ""}${ago(it.at)}${counted(it)}${it.private ? " · only you" : ""}`),
+        ),
+      ),
       actions.length ? h("div", { className: "acts", onclick: e => e.preventDefault() }, ...actions) : null,
     );
+  }
+
+  const madeBy = it => it.meta?.artist ?? it.meta?.show ?? it.meta?.author ?? null;
+  // A TRACK in a library: a row — its cover, its title over who made it, when it was added, how long it is.
+  function track(it, { href = items.pageOf(it.ref, it.kind) } = {}) {
+    const f = it.files?.find(x => x.type === MANIFEST || /^audio\//.test(x.type ?? "")) ?? it.files?.[0] ?? null;
+    const r = theme.row({
+      href,
+      pic: f?.preview ? h("img", { src: f.preview, alt: "" }) : icon("audio"),
+      name: it.title,
+      sub: [madeBy(it) ? `${madeBy(it)} · ` : null, author(it.by, "audio"), `${it.kind !== "audio" ? ` · ${kinds.of(it.kind)?.label ?? it.kind}` : ""}${counted(it)}${it.private ? " · only you" : ""}`].filter(Boolean),
+      end: [h("span", { className: "when", textContent: ago(it.at) }), f?.duration ? h("span", { className: "len", textContent: clock(f.duration) }) : null].filter(Boolean),
+    });
+    r.classList.add("cw-song");
+    return r;
   }
 
   // A NOTE: its colour, title and text (cut short), who wrote it (someone else's), its tools on hover.
@@ -191,9 +230,9 @@ export async function start(ctx) {
     return h(
       "div",
       { className: "cw-card cw-file", title: ref.name ?? it.title, onclick: e => !e.target.closest(".more, .menu, .by") && open?.() },
-      h("div", { className: "pic" }, src ? h("img", { src, alt: "" }) : (kinds.mediaOf(ref)?.icon ?? "📄")),
-      h("div", { className: "cap" }, h("span", { className: "n", textContent: ref.name ?? it.title }), h("span", { className: "s" }, by ? author(it.by, "drive") : null, `${by ? " · " : ""}${sizeOf(ref.size ?? 0)}${it.at ? ` · ${new Date(it.at).toLocaleDateString()}` : ""}`), below ?? null),
-      actions.length ? h("button", { type: "button", className: "more", title: "More", textContent: "⋯", onclick: () => (menu.hidden = !menu.hidden) }) : null,
+      h("div", { className: "pic" }, src ? h("img", { src, alt: "" }) : blankOf(kinds.mediaOf(ref)?.domain)),
+      h("div", { className: "cap" }, h("span", { className: "n", textContent: ref.name ?? it.title }), h("span", { className: "s" }, by ? author(it.by, "drive") : null, `${by ? " · " : ""}${sizeOf(ref.size ?? 0)}${it.at ? ` · ${ago(it.at)}` : ""}`), below ?? null),
+      actions.length ? h("button", { type: "button", className: "more", title: "More", ariaLabel: "More", onclick: () => (menu.hidden = !menu.hidden) }, icon("more")) : null,
       menu,
     );
   }
@@ -288,26 +327,32 @@ export async function start(ctx) {
     );
   }
 
-  // A PICTURE on a wall (Images): the picture itself (its preview), its title and who over it on hover.
+  // A PICTURE on a wall (Images): the picture itself (its preview), its title and who under it.
   function picture(it, { href = items.pageOf(it.ref, it.kind), by = true, actions = [] } = {}) {
     const ref = it.files?.find(x => kinds.mediaOf(x)?.domain === "image") ?? it.files?.[0] ?? {};
     const src = ref.preview ?? (ref.inline ? `data:${ref.type};base64,${ref.inline}` : null);
     return h(
       "a",
       { className: "cw-pic", href },
-      src ? h("img", { src, alt: it.title ?? "", loading: "lazy" }) : h("div", { className: "none", textContent: "🖼" }),
+      src ? h("img", { src, alt: it.title ?? "", loading: "lazy" }) : h("div", { className: "none" }, blankOf("image")),
       h("div", { className: "over" }, h("div", { className: "t", textContent: it.title }), h("div", { className: "s" }, by ? author(it.by, "image") : null, `${by ? " · " : ""}${ago(it.at)}${it.kind !== "image" ? ` · ${kinds.of(it.kind)?.label ?? it.kind}` : ""}${counted(it)}${it.private ? " · only you" : ""}`), marks(it)),
       actions.length ? h("div", { className: "acts", onclick: e => (e.preventDefault(), e.stopPropagation()) }, ...actions) : null,
     );
   }
 
+  // A BOOK with no cover: bound in a colour of its own, its title and author on it.
+  const cloth = it => {
+    const c = h("div", { className: "cloth" }, h("b", { textContent: it.title || "Untitled" }), h("span", { textContent: it.meta?.author ?? it.meta?.writer ?? "" }));
+    c.style.setProperty("--of", tint(it.ref));
+    return c;
+  };
   // A BOOK on a shelf: its cover (its preview), its title, its author (or a comic's writer), who and when.
   function book(it, { href, actions, by }) {
     const f = it.files?.find(x => kinds.mediaOf(x)?.domain === "book") ?? it.files?.[0] ?? null;
     return h(
       "a",
       { className: "cw-card cw-book", href },
-      h("div", { className: "cover" }, f?.preview ? h("img", { src: f.preview, alt: "" }) : it.kind === "comic" ? "💬" : "📚", it.kind !== "book" ? h("span", { className: "kind", textContent: kinds.of(it.kind)?.label ?? it.kind }) : null),
+      h("div", { className: "cover" }, f?.preview ? h("img", { src: f.preview, alt: "" }) : cloth(it), it.kind !== "book" ? h("span", { className: "kind", textContent: kinds.of(it.kind)?.label ?? it.kind }) : null),
       h("div", { className: "t", textContent: it.title }),
       it.meta?.author || it.meta?.writer ? h("div", { className: "s", textContent: it.meta.author ?? it.meta.writer }) : null,
       h("div", { className: "s" }, by ? author(it.by, "book") : null, `${by ? " · " : ""}${ago(it.at)}${f?.pages ? ` · ${f.pages} pages` : ""}${counted(it)}${it.private ? " · only you" : ""}`),
@@ -362,7 +407,9 @@ export async function start(ctx) {
     const m = marks(it, { labels: !below });
     if (look === note || look === file) return look(it, { href, actions, by, corner, below: below ? h("div", {}, below, m) : m, open, lead, body });
     const el = look(it, { href, actions, by, corner, below, open, lead, body });
-    (el.querySelector(".in") ?? el).append(m);
+    // (Above what can be done with it: its action row stays last.)
+    const box = el.querySelector(".in") ?? el;
+    box.insertBefore(m, [...box.children].find(x => x.classList.contains("acts")) ?? null);
     return el;
   }
   // AN ITEM EMBEDDED — in a post, a comment, a message, a note, a mail: by its reference, read as its reader may (what
@@ -397,5 +444,5 @@ export async function start(ctx) {
   }
   const MEDIA = new Set(["video", "audio"]);
 
-  return { card, picture, embed, ago, clock, counted, marks, author, sizeOf };
+  return { card, picture, track, embed, ago, clock, counted, marks, author, sizeOf };
 }

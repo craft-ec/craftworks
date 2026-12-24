@@ -11,23 +11,22 @@ export async function mount(ctx, el) {
   el.innerHTML = `
     <style>@layer apps {
       .sb { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
-      .sb h2 { margin: 0; font-size: 1.3rem; }
-      .sb .top { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
-      .sb .top a { color: var(--cw-muted); text-decoration: none; }
-      .sb ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-      .sb li { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); }
-      .sb li .n { font-weight: 600; }
-      .sb .s { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .sb form, .sb .ed { display: grid; gap: var(--cw-space-2); }
-      .sb input, .sb textarea { font: inherit; padding: 6px 8px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); }
-      .sb textarea { font-family: var(--cw-mono, monospace); font-size: 13px; min-height: 360px; }
+      .sb h2 { margin: var(--cw-space-3) 0 0; }
+      .sb .lang { font-size: var(--cw-text-sm); font-weight: 700; text-transform: uppercase; }
+      .sb .s { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
+      .sb .on { display: flex; align-items: center; gap: var(--cw-space-3); flex-wrap: wrap; }
+      .sb .on a:first-child { flex: 1; min-width: 0; color: inherit; font-weight: 600; text-decoration: none; }
+      .sb form, .sb .ed { display: grid; gap: var(--cw-space-3); max-width: 760px; }
+      .sb form { border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); margin-top: var(--cw-space-4); }
+      .sb textarea { font-family: var(--cw-font-mono); font-size: 13px; line-height: 1.6; min-height: 420px; padding: var(--cw-space-3); }
       .sb .row { display: flex; gap: var(--cw-space-2); flex-wrap: wrap; align-items: center; }
+      .sb .row input[name=label], .sb .row .grow { flex: 1; min-width: 10em; }
       .sb .said { color: var(--cw-danger); margin: 0; }
-      .sb .none { color: var(--cw-muted); }
+      @media (max-width: 640px) { .sb .cw-row > .end { grid-column: 2; justify-self: start; margin-left: -8px; } }
     }</style>
     <div class="sb"></div>`;
   const root = el.querySelector(".sb");
-  const h = (await ctx.require("theme")).h;
+  const { h, icon, head, row: line } = theme;
   // WHERE (`where`: yours, a space's, a person's — their tracks —, Discover — public videos and audio, each with
   // its tracks), read at each draw.
   const where = await ctx.require("where");
@@ -63,21 +62,17 @@ export async function mount(ctx, el) {
   // A TRACK: its look is the kind's (`cards`); the item it is for, and its tools, given.
   const row = async t => {
     const it = await itemOf(t.in);
-    return h(
-      "li",
-      {},
-      cards.card(
-        { ...t, kind: "caption" },
-        {
-          below: h("a", { href: watchHref(t.in, it?.kind), textContent: `▶ ${it?.title ?? "an item"}` }),
-          actions: [
-            t.by === me ? h("a", { href: `#/caption/e/${encodeURIComponent(t.ref)}`, textContent: "Edit" }) : actionsCap.save(t),
-            h("button", { type: "button", textContent: ".vtt", onclick: async () => download(await subs.text(t), `${t.label || "subtitles"}.vtt`, "text/vtt") }),
-            h("button", { type: "button", textContent: ".srt", onclick: async () => download(subs.toSrt(await subs.text(t)), `${t.label || "subtitles"}.srt`, "application/x-subrip") }),
-          ],
-        },
-      ),
-    );
+    const tool = (textContent, title, onclick) => h("button", { type: "button", className: "cw-flat", textContent, title, onclick });
+    return line({
+      pic: h("span", { className: "lang", textContent: (t.lang || "–").slice(0, 3) }),
+      name: t.label || t.lang || "Subtitles",
+      sub: [h("a", { href: watchHref(t.in, it?.kind), textContent: it?.title ?? "an item" }), ...(t.by === me ? [] : [" · by ", directory.nameEl(t.by)]), t.place ? ` · in ${t.place.name ?? "a space"}` : ""],
+      end: [
+        t.by === me ? h("a", { className: "cw-btn", href: `#/caption/e/${encodeURIComponent(t.ref)}`, textContent: "Edit" }) : actionsCap.save(t),
+        tool(".vtt", "Download as WebVTT", async () => download(await subs.text(t), `${t.label || "subtitles"}.vtt`, "text/vtt")),
+        tool(".srt", "Download as SRT", async () => download(subs.toSrt(await subs.text(t)), `${t.label || "subtitles"}.srt`, "application/x-subrip")),
+      ],
+    });
   };
 
   // Each list is a VIEW (`ctx.view`: loading, empty, redrawn when what it read changes); its intro and the bar drawn once.
@@ -87,10 +82,10 @@ export async function mount(ctx, el) {
     listView = ctx.view(host, {
       // SAVED: `where`'s (the tracks you saved).
       read: async () => (saved ? (await at.read()).map(subs.shape) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(by ? { person: by } : {}) }))),
-      draw: async list => h("div", {}, h("ul", {}, ...(await Promise.all(list.map(row)))), bar.older("Older", list.length)),
+      draw: async list => h("div", {}, h("div", { className: "cw-rows" }, ...(await Promise.all(list.map(row)))), bar.older("Older", list.length)),
       looks: { empty: () => h("div", {}, theme.state(`None ${bar.span()}.`), bar.older("Older", 0)) },
     });
-    return h("div", {}, h("p", { className: "s", textContent: by ? "Their subtitle, lyrics and transcript tracks, in their space." : "Every subtitle, lyrics or transcript track you made, on any video or audio. Add one from its page." }), bar.el(), host);
+    return h("div", {}, head(at.title, { sub: by ? "Their subtitle, lyrics and transcript tracks." : "Subtitles, lyrics and transcripts. Add one from a video's or a track's page." }), saved ? null : bar.el(), host);
   }
 
   // A SPACE's subtitle work — or DISCOVER's (the public network's): its videos and audio, each with its tracks (any
@@ -109,12 +104,12 @@ export async function mount(ctx, el) {
           "div",
           {},
           ...(await Promise.all(
-            list.map(async ({ v, tracks }) => h("div", {}, h("h3", {}, h("a", { href: watchHref(v.ref, v.kind), textContent: `▶ ${v.title}` }), " ", h("a", { className: "s", href: `#/caption/for/${encodeURIComponent(v.ref)}`, textContent: "Add a track" })), tracks.length ? h("ul", {}, ...(await Promise.all(tracks.map(row)))) : h("p", { className: "none", textContent: "No subtitles yet." }))),
+            list.map(async ({ v, tracks }) => h("section", {}, h("h2", { className: "on" }, h("a", { href: watchHref(v.ref, v.kind), textContent: v.title }), h("a", { className: "cw-btn", href: `#/caption/for/${encodeURIComponent(v.ref)}` }, icon("plus"), "Add a track")), tracks.length ? h("div", { className: "cw-rows" }, ...(await Promise.all(tracks.map(row)))) : h("p", { className: "s", textContent: "No subtitles yet." }))),
           )),
         ),
       looks: { empty: id ? "No videos or audio in this space yet: subtitles, lyrics and transcripts go with them." : "No public videos or audio yet." },
     });
-    return h("div", {}, h("p", { className: "s", textContent: id ? "This space's videos and their subtitles — any member adds a track or a translation; each edits their own." : "Public videos and audio, and their subtitles, lyrics and transcripts — anyone adds a track or a translation." }), ...(id ? [] : [bar.el()]), host);
+    return h("div", {}, head(at.title, { sub: id ? "This space's videos and their subtitles. Any member adds a track or a translation, and edits their own." : "Public videos and audio with their subtitles, lyrics and transcripts. Anyone adds a track or a translation." }), ...(id ? [] : [bar.el()]), host);
   }
 
   async function forItem(ref, fileKey = null) {
@@ -159,29 +154,29 @@ export async function mount(ctx, el) {
       await subs.add(ref, src, { label: f.elements.label.value.trim(), lang: f.elements.lang.value.trim(), ...(file ? { file } : {}), ...(place !== undefined ? { place } : {}) }).then(draw, err => ((said.textContent = ctx.say(err)), (said.hidden = false)));
     };
     const it = itemNow ?? (await itemOf(ref));
-    return h("div", {}, h("h3", {}, "For ", file ? `${file.name} in ` : "", h("a", { href: file ? postHref(ref) : watchHref(ref, it?.kind), textContent: `${file ? "" : "▶ "}${it?.title ?? "an item"}` })), list.length ? h("ul", {}, ...(await Promise.all(list.map(row)))) : h("p", { className: "none", textContent: "No subtitles yet." }), f);
+    return h("div", {}, head("Subtitles"), h("p", { className: "s" }, "For ", file ? `${file.name} in ` : "", h("a", { href: file ? postHref(ref) : watchHref(ref, it?.kind), textContent: it?.title ?? "an item" })), list.length ? h("div", { className: "cw-rows" }, ...(await Promise.all(list.map(row)))) : theme.state("No subtitles yet."), f);
   }
 
   async function editor(ref) {
     const t = (await subs.mine()).find(x => x.ref === ref);
     if (!t) return theme.state("Only its author edits a track.");
     const text = h("textarea", { value: await subs.text(t) });
-    const label = h("input", { value: t.label, placeholder: "Label" });
+    const label = h("input", { value: t.label, placeholder: "Label", className: "grow" });
     const lang = h("input", { value: t.lang, placeholder: "Language", style: "width:9em" });
     const said = h("p", { className: "s" });
     return h(
       "div",
       { className: "ed" },
-      await (async () => { const it = await itemOf(t.in); return h("div", { className: "row" }, "For ", h("a", { href: watchHref(t.in, it?.kind), textContent: `▶ ${it?.title ?? "an item"}` })); })(),
+      await (async () => { const it = await itemOf(t.in); return h("div", {}, head("Edit the track"), h("p", { className: "s" }, "For ", h("a", { href: watchHref(t.in, it?.kind), textContent: it?.title ?? "an item" }))); })(),
       h("div", { className: "row" }, label, lang),
       text,
       h(
         "div",
         { className: "row" },
-        h("button", { className: "go", type: "button", textContent: "Save", onclick: e => ((said.textContent = ""), theme.action(e.currentTarget, () => subs.update(ref, { label: label.value.trim(), lang: lang.value.trim(), text: text.value }), { busy: "Saving…", done: "Saved ✓" })().catch(err => (said.textContent = ctx.say(err)))) }),
-        h("button", { type: "button", textContent: "Export .vtt", onclick: () => download(subs.toVtt(text.value), `${label.value || "subtitles"}.vtt`, "text/vtt") }),
-        h("button", { type: "button", textContent: "Export .srt", onclick: () => download(subs.toSrt(text.value), `${label.value || "subtitles"}.srt`, "application/x-subrip") }),
-        h("button", { type: "button", textContent: "Delete", onclick: async () => (await subs.remove(ref), (location.hash = "#/caption")) }),
+        h("button", { className: "cw-btn primary", type: "button", textContent: "Save", onclick: e => ((said.textContent = ""), theme.action(e.currentTarget, () => subs.update(ref, { label: label.value.trim(), lang: lang.value.trim(), text: text.value }), { busy: "Saving…", done: "Saved ✓" })().catch(err => (said.textContent = ctx.say(err)))) }),
+        h("button", { type: "button", className: "cw-btn", textContent: "Download .vtt", onclick: () => download(subs.toVtt(text.value), `${label.value || "subtitles"}.vtt`, "text/vtt") }),
+        h("button", { type: "button", className: "cw-btn", textContent: "Download .srt", onclick: () => download(subs.toSrt(text.value), `${label.value || "subtitles"}.srt`, "application/x-subrip") }),
+        h("button", { type: "button", className: "cw-btn danger", textContent: "Delete", onclick: async () => (await subs.remove(ref), (location.hash = "#/caption")) }),
         said,
       ),
     );
@@ -194,12 +189,11 @@ export async function mount(ctx, el) {
     at = await where.of({ kind: "caption", app: "caption" });
     const w = route();
     drawn = where.key();
-    const top = h("div", { className: "top" }, w.person ? h("h2", { textContent: `🔤 ${directory.shown(w.person)}'s captions` }) : null);
-    // THE TABS (`where`'s, in every app's order): Your captions · Discover.
+        // THE TABS (`where`'s, in every app's order): Your captions · Discover.
     at.tabs([], { yoursOn: !!w.mine && !w.saved });
-    root.replaceChildren(top, theme.loading("Reading…"));
+    root.replaceChildren(theme.loading("Reading…"));
     const body = await (w.space ? inSpace(w.space) : w.discover ? inSpace(null) : w.for ? forItem(w.for, w.file) : w.edit ? editor(w.edit) : w.person ? mine(w.person) : w.saved ? mine(null, true) : mine()).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
-    if (drawn === where.key()) root.replaceChildren(top, body);
+    if (drawn === where.key()) root.replaceChildren(body);
   }
   await draw();
   where.onMove(el, () => where.key() !== drawn && draw());

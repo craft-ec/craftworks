@@ -10,7 +10,7 @@
 //   el.append(actions.votes(item, { outside, row, post, may }))   // post: where its votes are kept (a comment's post)
 //   el.append(actions.bar(item, { outside, open, edit, removed, changed, discover }))
 //     // open: its page (Comments); edit: fn (its editor); removed / changed: after a removal, a hide, a flag;
-//     // extra: the app's own buttons, first
+//     // extra: the app's own buttons, first; menu: its own entries in the ⋯
 //   actions.save(item)      // Save alone (☆/★: a card's tool)
 //   actions.saved()         // the refs this person saved, newest first (any kind) — every app's Saved (`where`)
 export async function start(ctx) {
@@ -24,18 +24,22 @@ export async function start(ctx) {
 
     .cw-votes { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 32px; }
     /* THE one spacing, wherever the row is (a post, a tile, a comment, a page): nothing else styles its parts. */
-    .cw-votes.row { flex-direction: row; gap: 4px; min-width: 0; }
-    .cw-votes button { border: 0; background: none; cursor: pointer; color: var(--cw-muted); font-size: 1rem; padding: 2px 6px; border-radius: var(--cw-radius-sm); }
+    .cw-votes.row { flex-direction: row; gap: 0; min-width: 0; background: var(--cw-hover); border-radius: var(--cw-radius-pill); margin-right: 6px; }
+    .cw-votes button { border: 0; background: none; cursor: pointer; color: var(--cw-muted); font-size: .95rem; line-height: 1; padding: 7px 9px; border-radius: var(--cw-radius-pill); }
+    .cw-votes button .cw-i { margin: 0; stroke-width: 2.1; }
     .cw-votes button:hover { background: var(--cw-hover); }
     .cw-votes button[aria-pressed="true"].up { color: var(--cw-accent); }
     .cw-votes button[aria-pressed="true"].down { color: var(--cw-danger); }
     .cw-votes button:disabled { opacity: .4; cursor: default; }
-    .cw-votes .n { font-weight: 700; font-size: var(--cw-text-sm); }
+    .cw-votes .n { font-weight: 700; font-size: var(--cw-text-sm); padding: 0; min-width: 1ch; text-align: center; color: var(--cw-fg); }
+    .cw-save[aria-pressed="true"] { color: var(--cw-accent); }
+    .cw-save[aria-pressed="true"] .cw-i { fill: currentColor; }
     .cw-acts { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
     .cw-acts button { border: 0; background: none; cursor: pointer; color: var(--cw-muted); font: inherit; font-size: var(--cw-text-sm); font-weight: 600;
       padding: 4px 8px; border-radius: var(--cw-radius-sm); }
     .cw-acts button:hover { background: var(--cw-hover); color: var(--cw-fg); }
     .cw-acts button.on { color: var(--cw-accent); }
+    .cw-acts button.on .cw-i { fill: currentColor; }
     .cw-acts button .cw-i { width: 1.15em; height: 1.15em; margin-right: 5px; }
     .cw-acts.tight { flex-wrap: nowrap; }
     .cw-acts.tight > button { background: var(--cw-accent-soft); color: var(--cw-accent); padding: 7px 14px; white-space: nowrap; }
@@ -47,6 +51,8 @@ export async function start(ctx) {
     .cw-acts .n { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 600; padding: 4px 8px; }
     .cw-reacts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; position: relative; }
     .cw-reacts .chip { border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill); padding: 1px 8px; background: none; cursor: pointer; font: inherit; font-size: var(--cw-text-sm); }
+    .cw-reacts .chip[title="React"] { border-color: transparent; padding: 4px 8px; }
+    .cw-reacts .chip[title="React"] .cw-i { margin: 0; }
     .cw-reacts .chip.mine { border-color: var(--cw-accent); background: var(--cw-hover); }
     .cw-reacts .pick { position: absolute; bottom: 100%; left: 0; z-index: 20; display: flex; gap: 2px; background: var(--cw-surface); border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius-pill); padding: 2px 6px; box-shadow: var(--cw-shadow-lg); }
@@ -67,8 +73,8 @@ export async function start(ctx) {
   // `post`: where its votes are kept (a comment's: its post's); `may`: already known (a thread's), else asked.
   function votes(it, { outside = null, row = false, post = it.ref, may = null } = {}) {
     const n = h("span", { className: "n", textContent: String(it.score ?? 0) });
-    const up = h("button", { type: "button", className: "up", textContent: "▲", title: "Upvote", ariaPressed: String(it.mine === 1) });
-    const down = h("button", { type: "button", className: "down", textContent: "▼", title: "Downvote", ariaPressed: String(it.mine === -1) });
+    const up = h("button", { type: "button", className: "up", title: "Upvote", ariaLabel: "Upvote", ariaPressed: String(it.mine === 1) }, icon("arrowup"));
+    const down = h("button", { type: "button", className: "down", title: "Downvote", ariaLabel: "Downvote", ariaPressed: String(it.mine === -1) }, icon("arrowdown"));
     ctx.background("actions: mayWriteOn", may != null ? Promise.resolve(may) : outsideOf(outside).then(o => items.mayWriteOn.strict(it, "vote", { outside: o })).then(ok => !ok && ((up.disabled = down.disabled = true), (up.title = down.title = "Not yours to vote on"))));
     const cast = v => async e => {
       e.stopPropagation();
@@ -106,7 +112,7 @@ export async function start(ctx) {
     const draw = () =>
       el.replaceChildren(
         ...Object.entries(counts()).map(([emoji, n]) => h("button", { type: "button", className: `chip${mine().has(emoji) ? " mine" : ""}`, textContent: `${emoji} ${short(n)}`, onclick: e => (e.preventDefault(), toggle(emoji)) })),
-        h("button", { type: "button", className: "chip", title: "React", textContent: "☺︎+", onclick: e => (e.preventDefault(), (pick.hidden = !pick.hidden), pick.hidden || fit(pick, e.currentTarget)) }),
+        h("button", { type: "button", className: "chip", title: "React", ariaLabel: "React", onclick: e => (e.preventDefault(), (pick.hidden = !pick.hidden), pick.hidden || fit(pick, e.currentTarget)) }, icon("smile")),
         pick,
       );
     draw();
@@ -205,15 +211,16 @@ export async function start(ctx) {
   // SAVE alone (a card's: a note, a file, a track): ☆ / ★ and how many saved it.
   function save(it) {
     let saved = false;
-    const draw = (on = saved) => `${on ? "★" : "☆"}${countOf(it, "save") ? ` ${short(countOf(it, "save"))}` : ""}`;
-    const b = h("button", { type: "button", title: "Save: kept in this app's Saved", textContent: draw() });
-    isSaved(it.ref).then(on => ((saved = on), (b.textContent = draw())));
+    const b = h("button", { type: "button", className: "cw-save", title: "Save: kept in this app's Saved", ariaLabel: "Save" });
+    const draw = (on = saved) => ((b.ariaPressed = String(on)), b.replaceChildren(icon("star"), ...(countOf(it, "save") ? [` ${short(countOf(it, "save"))}`] : [])));
+    draw();
+    isSaved(it.ref).then(on => ((saved = on), draw()));
     b.onclick = async e => {
       e.stopPropagation();
       e.preventDefault();
       const on = (saved = !saved);
       bump(it, "save", on);
-      b.textContent = draw(on);
+      draw(on);
       await ctx.background("actions: setSaved", setSaved(it.ref, on));
     };
     return b;
@@ -224,7 +231,7 @@ export async function start(ctx) {
   // `extra`: the app's own, first (a comment's Reply).
   // `vote`: its VOTES first in the row (true, or `votes`' options: a comment's `post` and `may`) — the ONE row, votes
   // included, on every page: a list, an item's page, a comment, a tile.
-  function bar(it, { outside = null, open = null, edit = null, removed = null, changed = null, discover = false, comments = true, extra = [], vote = false, link = null, tight = false } = {}) {
+  function bar(it, { outside = null, open = null, edit = null, removed = null, changed = null, discover = false, comments = true, extra = [], vote = false, link = null, tight = false, menu: own = [] } = {}) {
     const voteEl = vote ? votes(it, { outside, row: true, ...(vote === true ? {} : vote) }) : null;
     const said = h("span", { className: "said", hidden: true });
     const fail = e => ((said.textContent = ctx.say(e)), (said.hidden = false));
@@ -238,14 +245,15 @@ export async function start(ctx) {
       const mine = it.by === self;
       const n = id => (countOf(it, id) ? ` ${short(countOf(it, id))}` : "");
       let isOn = wasSaved;
-      const saveLabel = (on = isOn) => `${on ? "★ Saved" : "☆ Save"}${n("save")}`;
-      const save = btn(saveLabel(), async () => {
+      const saveLabel = (on = isOn) => [...(tight ? [] : [icon("star")]), `${on ? "Saved" : "Save"}${n("save")}`];
+      const save = btn("", async () => {
         const on = (isOn = !isOn);
         bump(it, "save", on);
-        save.textContent = saveLabel(on);
+        save.replaceChildren(...saveLabel(on));
         save.className = on ? "on" : "";
         await setSaved(it.ref, on).catch(fail);
       }, { className: isOn ? "on" : "" });
+      save.append(...saveLabel());
       // SHARE: its LINK copied (`items.linkOf`: opens it in a browser with a node; pasted in the app, opens it here, or
       // embeds it through Insert) — and the share signal, counted where it is.
       // (`link`: the lens it is read in shares ITS page — Blog an article, not the post's Board page; owner 10-11.)
@@ -269,6 +277,7 @@ export async function start(ctx) {
         given: [
           // (A toolbar's row, `tight`: only Share with… beside the ⋯, the rest in it.)
           ...(tight ? [linkBtn(), save] : [withPeople]),
+          ...own,
           // TAG: a public tag on it (the tag signal: counted, everyone sees it — its author's own are set in the composer).
           tagButton(it),
           // LABEL: this person's private tags on it (any kind, as Notes' — `label-menu`).
@@ -290,7 +299,7 @@ export async function start(ctx) {
           voteEl,
           ...extra,
           tight ? null : reacts(it, { outside }),
-          comments && open ? h("button", { type: "button", title: "Comments", onclick: e => (e.stopPropagation(), e.preventDefault(), open(e)) }, icon("comment"), `${it.comments ?? 0} Comment${it.comments === 1 ? "" : "s"}`) : null,
+          comments && open ? h("button", { type: "button", className: "count", title: "Comments", onclick: e => (e.stopPropagation(), e.preventDefault(), open(e)) }, icon("comment"), `${it.comments ?? 0} Comment${it.comments === 1 ? "" : "s"}`) : null,
           tight ? withPeople : linkBtn(),
           // VIEWS: how many people opened it (counted, never pressed).
           countOf(it, "view") ? h("span", { className: "n", title: "People who opened it", textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,

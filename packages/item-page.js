@@ -12,20 +12,35 @@ export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
-    .cw-page { display: grid; gap: var(--cw-space-3); }
-    .cw-page h1 { font-size: 1.25rem; margin: 0; overflow-wrap: anywhere; }
-    .cw-page .line { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
+    .cw-page { display: grid; gap: var(--cw-space-4); max-width: 760px; margin-inline: auto; width: 100%; box-sizing: border-box; padding-bottom: var(--cw-space-5); }
+    .cw-page > * { min-width: 0; }
+    /* A video, a picture, a book: as wide as it can be read or watched; what is said about it under it. */
+    .cw-page.wide { max-width: 1100px; }
+    /* A TRACK: its cover and controls beside what it is and what is said about it. */
+    @media (min-width: 800px) {
+      .cw-page.audio { grid-template-columns: 320px minmax(0, 1fr); column-gap: var(--cw-space-5); align-items: start; }
+      .cw-page.audio > * { grid-column: 2; }
+      .cw-page.audio > .cw-media { grid-column: 1; grid-row: 1 / span 30; }
+      .cw-page.audio .line { justify-content: flex-start; }
+    }
+    .cw-page h1 { font-size: 1.5rem; margin: 0; overflow-wrap: anywhere; }
+    .cw-page .line { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; justify-content: space-between; }
+    .cw-page .line .who { display: flex; align-items: center; gap: 10px; }
+    .cw-page .line .who > span:last-child { display: grid; }
+    .cw-page .line .who .by { font-weight: 600; color: var(--cw-fg); cursor: pointer; }
     .cw-page .s { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-page .fields { display: flex; gap: var(--cw-space-3); flex-wrap: wrap; font-size: var(--cw-text-sm); color: var(--cw-muted); }
-    .cw-page .about { background: var(--cw-hover); border-radius: var(--cw-radius); padding: var(--cw-space-3); overflow-wrap: anywhere; }
-    .cw-page .thread { background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); }
-    .cw-page .thread h3 { margin: 0 0 var(--cw-space-2); font-size: 1rem; }
+    .cw-page .fields { display: flex; gap: 4px var(--cw-space-4); flex-wrap: wrap; font-size: var(--cw-text-sm); color: var(--cw-muted); }
+    .cw-page .about { background: var(--cw-surface-2); border-radius: var(--cw-radius); padding: var(--cw-space-3) var(--cw-space-4); overflow-wrap: anywhere; line-height: 1.55; }
+    .cw-page .about p { margin: 0 0 var(--cw-space-2); } .cw-page .about p:last-child { margin: 0; }
+    .cw-page .thread { border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); max-width: 760px; }
+    .cw-page .thread > h3 { margin: 0 0 var(--cw-space-3); font-size: 1.125rem; }
     .cw-page .said { color: var(--cw-danger); margin: 0; }
     .cw-page .editing { display: grid; gap: var(--cw-space-2); }
     .cw-page .editing .row { display: flex; gap: var(--cw-space-2); justify-content: flex-end; align-items: center; }
 }`;
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const { h } = await ctx.require("theme");
+  const { faceEl } = await ctx.require("directory");
 
   // WHAT SOMEONE WROTE, whole (`markdown`): its media and embedded items where they were written, its other files below.
   const written = it =>
@@ -68,7 +83,7 @@ export async function start(ctx) {
         const gate = h(
           "div",
           { className: "cw-page" },
-          h("div", { className: "about" }, h("p", { textContent: "🔞 NSFW · hidden by your setting" }), h("button", { type: "button", textContent: "Show anyway", onclick: async () => gate.replaceWith(await show(ref, { outside, app, back, discover, item: it, shown: true })) })),
+          h("div", { className: "about" }, h("p", { textContent: "Adult content (NSFW), hidden by your setting." }), h("button", { type: "button", textContent: "Show anyway", onclick: async () => gate.replaceWith(await show(ref, { outside, app, back, discover, item: it, shown: true })) })),
         );
         return gate;
       }
@@ -113,7 +128,9 @@ export async function start(ctx) {
     const parts = kinds.parts(it.kind);
     // VIEWED: its page opened counts once for this reader (`items.view`; never one's own), where votes are kept.
     if (parts.votes) items.view(ref, { outside });
-    const page = h("div", { className: "cw-page" });
+    const page = h("div", { className: `cw-page${parts.look === "player" || parts.look === "picture" || parts.look === "reader" ? " wide" : ""}${kinds.domain(it.kind) === "audio" ? " audio" : ""}` });
+    // ADD TO A BUNDLE: its place in the ⋯ menu, filled once it is known what there is to add to (`offerBundles`).
+    const bundleAt = (page.bundleAt = h("span", { style: "display:contents" }));
     // OPENED: counted in this person's month (`usage`).
     // Its TIME: what played, for a video or an audio (`media-look`); else the time on this page.
     ctx.background("item-page: ctx.require", ctx.require("usage").then(u => {
@@ -126,7 +143,7 @@ export async function start(ctx) {
     let host = null; // where its text is, to edit in place
     // THE SAME ROW as in a list (Grid's): 💬 its count — here it goes down to the comments.
     let threadAt = null;
-    const bar = actions.bar(it, { outside, vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: parts.look === "card" && parts.votes ? () => editIn(host, it, redraw) : null });
+    const bar = actions.bar(it, { outside, menu: [bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: parts.look === "card" && parts.votes ? () => editIn(host, it, redraw) : null });
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
       const m = (await ctx.require("media-look")).full(it, { outside });
@@ -136,7 +153,7 @@ export async function start(ctx) {
         ...[
           m.el,
           h("h1", { textContent: it.title }),
-          h("div", { className: "line" }, h("span", { className: "s" }, cards.author(it.by, items.appOf(it.kind)), ` · ${cards.ago(it.at)}${k ? ` · ${k.label}` : ""}${cards.counted(it)}${it.private ? " · only you" : ""}`), bar),
+          h("div", { className: "line" }, h("span", { className: "who" }, faceEl(it.by, 36), h("span", {}, cards.author(it.by, items.appOf(it.kind)), h("span", { className: "s", textContent: `${cards.ago(it.at)}${k ? ` · ${k.label}` : ""}${cards.counted(it)}${it.private ? " · only you" : ""}` }))), bar),
           fields.length ? h("div", { className: "fields" }, ...fields) : null,
           cards.marks(it),
           parts.about && it.body ? h("div", { className: "about" }, written(it)) : null,
@@ -152,23 +169,27 @@ export async function start(ctx) {
     // (Shown where it has editions, and to its author — who makes them there — as the page's own section is.)
     const nEds = Array.isArray(it.meta?.editions) ? it.meta.editions.length : 0;
     const eds = ctx.system
-      ? nEds || it.by === (await (await ctx.require("space")).me())
-        ? h("p", {}, h("button", { type: "button", className: "cw-btn", textContent: nEds ? `🪙 Editions (${nEds})` : "🪙 Editions", onclick: () => ctx.system("editions", { ref: it.ref, outside }).then(redraw, e => ctx.failed("editions", e)) }))
-        : null
+      ? null
       : await (await ctx.require("editions")).section(it, { changed: redraw }).catch(e => (ctx.log("editions", { what: e.message ?? String(e) }), null));
     if (eds) page.append(eds);
+    if (ctx.system && (nEds || it.by === (await (await ctx.require("space")).me()))) {
+      const b = h("button", { type: "button", textContent: nEds ? `Editions (${nEds})` : "Editions…", onclick: () => ctx.system("editions", { ref: it.ref, outside }).then(redraw, e => ctx.failed("editions", e)) });
+      // (None yet: its author's to make, from the ⋯ menu. Once there are some, a button on the page.)
+      if (nEds) page.append(h("p", {}, Object.assign(b, { className: "cw-btn" })));
+      else bundleAt.after(b);
+    }
     // ITS COMMENTS: the one thread.
     if (parts.comments) {
       const thread = await (await ctx.require("comments")).create({ item: it, outside, app: app ?? items.appOf(it.kind) });
       // Its COUNT, from the very comments drawn (replies included) — the same rule as a list's count.
       const head = h("h3", { textContent: "Comments" });
-      const label = n => `💬 ${n} Comment${n === 1 ? "" : "s"}`;
+      const label = n => `${n} Comment${n === 1 ? "" : "s"}`;
       thread.onCount?.(n => {
         head.textContent = n ? label(n) : "Comments";
         // The row's count is the thread's: the very comments drawn.
         it.comments = n;
-        const b = [...bar.querySelectorAll("button")].find(x => x.textContent.startsWith("💬"));
-        if (b) b.textContent = label(n);
+        const b = bar.querySelector("button.count");
+        if (b) b.lastChild.textContent = label(n);
       });
       threadAt = h("div", { className: "thread" }, head, thread.el);
       page.append(threadAt);
@@ -180,7 +201,7 @@ export async function start(ctx) {
   // (when you are in it) — a bundle holds items of any kind. Not on a bundle's own page, not from outside.
   async function withBundles(ref, o = {}) {
     const page = await show(ref, o);
-    if (o.outside || o.discover || !page?.classList?.contains("cw-page")) return page;
+    if (o.outside || o.discover || !page?.bundleAt) return page;
     // The page returned AT ONCE; the picker put in when its reads answer (audit 10-13: a slow node held every item page
     // behind them).
     ctx.background("item page: bundles", offerBundles(ref, o, page));
@@ -194,23 +215,19 @@ export async function start(ctx) {
       if (!it || kinds.isBundle?.(it.kind)) return;
       const bundles = await ctx.require("bundles");
       // In an APP's FRAME: the host's picker lists your bundles — the app is given the one chosen, never the list.
+      const { ask } = await ctx.require("theme");
+      const put = (b, title, run) => run().then(() => (b.textContent = `In ${title} ✓`), e => ask(b, { text: ctx.say(e) }));
+      const say = (textContent, run) => h("button", { type: "button", textContent, onclick: e => (e.stopPropagation(), e.preventDefault(), run(e.currentTarget)) });
       if (ctx.system) {
-        const add = document.createElement("button");
-        Object.assign(add, { type: "button", className: "cw-btn", textContent: "Add to a bundle…" });
-        add.onclick = async () => {
-          const bref = await ctx.system("pick-bundle", { ref }).catch(async e => ((await ctx.require("theme")).ask(add, { text: ctx.say(e) }), null));
-          if (bref) await bundles.add(bref, ref).then(() => (add.textContent = "Added to a bundle ✓"), async e => (await ctx.require("theme")).ask(add, { text: ctx.say(e) }));
-        };
-        if (page.isConnected) page.prepend(add);
-        return;
+        return page.bundleAt.replaceChildren(say("Add to a bundle…", async b => {
+          const bref = await ctx.system("pick-bundle", { ref }).catch(e => (ask(b, { text: ctx.say(e) }), null));
+          if (bref) await put(b, "the bundle", () => bundles.add(bref, ref));
+        }));
       }
       const all = await bundles.mineFor(ref);
       if (!all.length) return;
-      const sel = document.createElement("select");
-      sel.ariaLabel = "Add to a bundle";
-      sel.append(Object.assign(document.createElement("option"), { value: "", textContent: "Add to a bundle…" }), ...all.map(b => Object.assign(document.createElement("option"), { value: b.ref, textContent: `${b.title}${b.has ? " ✓" : ""}` })));
-      sel.onchange = () => sel.value && bundles.add(sel.value, ref).then(() => (sel.selectedOptions[0].textContent += " ✓", (sel.value = "")), async e => (await ctx.require("theme")).ask(sel, { text: ctx.say(e) }));
-      if (page.isConnected) page.prepend(sel);
+      // (Chosen in the menu itself: its bundles in the entry's place.)
+      page.bundleAt.replaceChildren(say("Add to a bundle…", () => page.bundleAt.replaceChildren(...all.map(x => say(x.has ? `In ${x.title} ✓` : `Add to ${x.title}`, b => x.has || put(b, x.title, () => bundles.add(x.ref, ref)))))));
     } catch (e) {
       ctx.failed("item page", e, "add to a bundle not offered");
     }

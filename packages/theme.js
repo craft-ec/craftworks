@@ -78,6 +78,24 @@ const LINES = {
   numbers: "M10 6h10M10 12h10M10 18h10M4 4.5l1.5-1v5M3.8 14.5a1.3 1.3 0 0 1 2.4.8c0 1-2.4 2.2-2.4 3.2h2.6",
   code: "M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5",
   clear: "M6 5h12M12 5l-2 9M4 4l16 16M8 19h6",
+  play: "M7.5 4.5l12 7.5-12 7.5z",
+  folder: "M3.5 6h6l2 2.5h9V19h-17z",
+  file: "M6 3.5h8l4.5 4.5v12.5H6zM14 3.5V8h4.5",
+  star: "M12 3.8l2.5 5.3 5.7.8-4.1 4 1 5.8-5.1-2.8-5.1 2.8 1-5.8-4.1-4 5.7-.8z",
+  arrowup: "M12 19V5M6 11l6-6 6 6",
+  arrowdown: "M12 5v14M6 13l6 6 6-6",
+  upload: "M12 16V4M7 9l5-5 5 5M4 16v4h16v-4",
+  download: "M12 4v12M7 11l5 5 5-5M4 16v4h16v-4",
+  quote: "M5 17c2.5-1 4-3 4-6V7H4v5h4M15 17c2.5-1 4-3 4-6V7h-5v5h4",
+  tasks: "M4 6l1.5 1.5L8 5M4 13l1.5 1.5L8 12M11.5 6.5H20M11.5 13.5H20M11.5 19.5H20M5 19.5h1.5",
+  table: "M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14",
+  rule: "M4 12h16M7 6.5h10M7 17.5h10",
+  codeblock: "M4 5h16v14H4zM10 9.5L7.5 12l2.5 2.5M14 9.5l2.5 2.5-2.5 2.5",
+  grid: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  cog: "M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4",
+  archive: "M4 5h16v4H4zM5.5 9v10.5h13V9M10 13h4",
+  tag: "M4 4h8l8.5 8.5-8 8L4 12zM8 8h.01",
+  key: "M8 11a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM11 12l8.5-8.5M16 7l3 3",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1",
 };
 // A PERSON's (or a space's) MARK, by what names it: always the same one, of these.
@@ -287,6 +305,18 @@ export async function start(ctx) {
     .cw-head > div { flex: 1 1 12rem; min-width: 0; }
     .cw-head h1 { margin: 0; }
     .cw-head p { margin: 2px 0 0; color: var(--cw-muted); }
+    /* NO PICTURE of it (a track, a file, a book without a cover): its app's icon, on a soft ground. */
+    .cw-blank { display: grid; place-items: center; width: 100%; height: 100%; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 2.4rem; }
+    /* A LIST's ROW: what it is (an icon, a picture, a face), its name over a quiet line, what is done at its end. */
+    .cw-rows { list-style: none; margin: 0; padding: 0; display: grid; }
+    .cw-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--cw-space-3); padding: 10px var(--cw-space-2); border-bottom: 1px solid var(--cw-line); color: inherit; text-decoration: none; border-radius: 0; }
+    a.cw-row:hover, .cw-row.go:hover { background: var(--cw-hover); }
+    .cw-row > .pic { width: 44px; height: 44px; border-radius: var(--cw-radius-sm); overflow: hidden; display: grid; place-items: center; background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 1.15rem; }
+    .cw-row > .pic img { width: 100%; height: 100%; object-fit: cover; }
+    .cw-row > .n { min-width: 0; display: grid; gap: 1px; grid-column: 2; }
+    .cw-row > .n > b { font-weight: 600; overflow-wrap: anywhere; }
+    .cw-row > .n > span { color: var(--cw-muted); font-size: var(--cw-text-sm); overflow-wrap: anywhere; }
+    .cw-row > .end { grid-column: 3; display: flex; align-items: center; gap: var(--cw-space-1); color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-ask { position: fixed; z-index: 95; width: 300px; background: var(--cw-surface); color: var(--cw-fg); border: 1px solid var(--cw-line);
       border-radius: var(--cw-radius); box-shadow: var(--cw-shadow-lg); padding: var(--cw-space-3); display: grid; gap: var(--cw-space-2); }
     .cw-ask p { margin: 0; }
@@ -340,6 +370,12 @@ export async function start(ctx) {
     f.style.setProperty("--of", FACES[n % FACES.length]);
     return f;
   };
+  // NO PICTURE of it: its app's icon (`name`: a route, or one of LINES).
+  const blank = name => h("span", { className: "cw-blank", ariaHidden: "true" }, icon(name));
+  // A LIST's ROW (`cw-row`, in a `cw-rows` list): `pic` (an element), its name, a line under it, what is at its end;
+  // `href`: the whole row opens it.
+  const row = ({ pic = null, name, sub = null, end = [], href = null }) =>
+    h(href ? "a" : "div", { className: "cw-row", ...(href ? { href } : {}) }, pic ? h("span", { className: "pic" }, pic) : null, h("span", { className: "n" }, h("b", {}, name), sub ? h("span", {}, ...[sub].flat()) : null), end.length ? h("span", { className: "end" }, ...end) : null);
   // A PAGE's HEAD: its title, a line under it (`sub`), and its actions (`acts`: elements).
   const head = (title, { sub = null, acts = [] } = {}) => h("header", { className: "cw-head" }, h("div", {}, h("h1", { textContent: title }), sub ? h("p", { textContent: sub }) : null), ...acts);
   // LOADING: what stands in place of something still on its way — a label and three shimmering lines. The one
@@ -463,5 +499,5 @@ export async function start(ctx) {
   const state = (text, { failed = false, act = null } = {}) => h("div", { className: `cw-state${failed ? " failed" : ""}`, role: failed ? "alert" : "status" }, h("p", { textContent: text }), act);
   const size = n => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(2)} GB`);
   const cell = (t, cls) => Object.assign(document.createElement("td"), { textContent: t ?? "—", className: cls ?? "" });
-  return { h, icon, appIcon, face, head, when, at, time, named, state, size, cell, loading, action, ask };
+  return { h, icon, appIcon, face, blank, row, head, when, at, time, named, state, size, cell, loading, action, ask };
 }
