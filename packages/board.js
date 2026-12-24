@@ -165,7 +165,7 @@ export async function mount(ctx, el) {
       // Who may post: the TEXT domain's rule (`kinds.policyDomain`: what enforces a post — set in the Space app).
       const mayPost = await r.allowsIn("post", me, "text");
       const myRole = await r.role(me);
-      const pubRead = r.readsAnyone("text");
+      const pubRead = await r.readsAnyone("text");
       return [
         h(
           "div",
