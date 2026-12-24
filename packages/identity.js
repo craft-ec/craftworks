@@ -545,13 +545,16 @@ export async function start(ctx) {
     memberByWords: (did, data, prior = null) =>
       prior ? askPrior(prior, core.frames_member_by_words(prior, node.didBytes(did), data), "the account's member") : call(() => core.frames_member_by_words(undefined, node.didBytes(did), data), "the account's member here"),
     // …and that member's PIN in an earlier build REPLACED: by one nobody knows first — taken whatever the other accounts
-    // there have — then by the new one, so an account still opens there with the PIN its person knows; a build that
-    // refuses it because another account has it (v467 and older) keeps the first, and nothing says so. `{ pin }`: the one
-    // it has now; null: not replaced.
+    // there have — then, only where the build asks for the account, by the new one, so an account still opens there with
+    // the PIN its person knows. One that finds a member by its PIN ALONE (`byPinAlone`: v467 and older) keeps the first
+    // (FOUNDATION B11), and so does one that did not say which it is. `{ pin, alone }`: the PIN it has now; null: not
+    // replaced.
     replacePinFrom: async (prior, seed, did, pin, data) => {
       const unknown = await pinUnknownFrom(prior, seed, did, data);
       if (!unknown) return null;
-      return { pin: (await setPinFrom(prior, seed, did, pin, data)) ? pin : unknown };
+      const known = await askPin(prior, "unlock", unknown, did, "a session"); // (settles `byPinAlone`: nothing asked it a PIN yet)
+      const alone = byPinAlone.has(prior);
+      return { pin: !alone && known?.unlocked && (await setPinFrom(prior, seed, did, pin, data)) ? pin : unknown, alone };
     },
     // …BY ONE NOBODY KNOWS, for good (FOUNDATION B11): its member there keeps its seeds (no `data` brought: the ones held
     // stay). `{ replaced }`; else why not. Only a build that finds a member by its PIN ALONE (`byPinAlone`: v467 and older,

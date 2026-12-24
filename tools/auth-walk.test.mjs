@@ -350,8 +350,8 @@ test("a chosen account no build lists, this build listing NOTHING: no PIN to thi
 });
 
 // A PIN SET ANEW (12-24): the words login of an account saved here cancels its old PIN in the earlier builds too.
-function resetting(builds, { current, handed }) {
-  const n = routed(builds, { current });
+function resetting(builds, { current, handed, kept }) {
+  const n = routed(builds, { current, kept });
   const by = [];
   const cancelled = [];
   return n.ctx.require("identity").then(id => {
@@ -359,7 +359,7 @@ function resetting(builds, { current, handed }) {
       accountOf: async () => ({ did: DID, didBytes: "aa", data: new Uint8Array(32) }),
       publicOf: () => "p",
       memberByWords: async (did, _data, prior) => (by.push([did, prior]), handed ? { handed: { seed: "5eed", did: "aa" } } : null),
-      replacePinFrom: async (prior, _seed, did, pin) => (cancelled.push([prior, did, pin]), { pin }),
+      replacePinFrom: async (prior, _seed, did, pin) => (cancelled.push([prior, did, pin]), n.ev.push(["replacePin", prior]), builds[n.prior.indexOf(prior)].alone ? { pin: "unknown", alone: true } : { pin, alone: false }),
     });
     return { n, by, cancelled };
   });
@@ -388,6 +388,27 @@ test("a registration, and an account not on this node: no earlier build asked fo
   assert.deepEqual(by, []);
 });
 
+test("the PIN there is replaced BEFORE this build has the new one: a page closed between leaves no old PIN there", async () => {
+  const { n } = await resetting([{ lists: [DID], holds: "X" }], { current: [DID], handed: true });
+  const id = await n.ctx.require("identity");
+  const provision = id.provision;
+  id.provision = async (...a) => (n.ev.push(["provision"]), provision(...a));
+  assert.ok((await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777")).unlocked);
+  const [set, made, retired] = [firstOf(n.ev, "replacePin", n.prior[0]), n.ev.findIndex(e => e[0] === "provision"), firstOf(n.ev, "retire", n.prior[0])];
+  assert.ok(set >= 0 && set < made && made < retired, JSON.stringify(n.ev));
+});
+test("one that finds a member by its PIN alone, unregistered under a newer build naming the account: registered again, its PIN replaced, the account has left it — the next PIN set asks nothing there", async () => {
+  const { n, cancelled } = await resetting([{ lists: [DID], holds: "X" }, { gone: true, lists: [DID, OTHER], holds: "X", alone: true }], { current: [DID], handed: true, kept: [[1, [DID, OTHER]]] });
+  const auth = await authMod.start(n.ctx);
+  assert.ok((await auth.join(new Uint8Array(16), "777777")).unlocked);
+  assert.deepEqual(cancelled.map(c => c[0]), n.prior);
+  assert.ok(firstOf(n.ev, "register", n.prior[1]) >= 0);
+  assert.deepEqual(n.parks.filter(p => p[0] === n.prior[1]).at(-1), [n.prior[1], [OTHER]]);
+  cancelled.length = 0;
+  assert.ok((await auth.join(new Uint8Array(16), "888888")).unlocked);
+  assert.ok(!cancelled.some(c => c[0] === n.prior[1]), JSON.stringify(cancelled));
+});
+
 // WHAT A MOVE LEAVES IN THE EARLIER BUILDS (B10, 12-24).
 test("the session the walk opened in an earlier build is closed, after its last ask there and before the sweep", async () => {
   const n = routed([{ lists: [DID, OTHER], holds: "X" }]);
@@ -399,7 +420,8 @@ test("the session the walk opened in an earlier build is closed, after its last 
 test("a words login that cancels an old PIN there closes the session it opened there", async () => {
   const { n } = await resetting([{ lists: [DID], holds: "X" }], { current: [DID], handed: true });
   await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777");
-  assert.ok(firstOf(n.ev, "lock", n.prior[0]) > firstOf(n.ev, "retire", n.prior[0]), JSON.stringify(n.ev));
+  // (Closed after the PIN is set there, and again after the last ask.)
+  assert.deepEqual(n.ev.filter(e => e[1] === n.prior[0]).map(e => e[0]).slice(0, 4), ["replacePin", "lock", "retire", "lock"], JSON.stringify(n.ev));
 });
 test("this build opened the account, an earlier one has another PIN for it: one try there, then it is kept as left, the others there still listed", async () => {
   const n = routed([{ lists: [DID, OTHER], holds: "O" }], { current: [DID], ownPin: true });
