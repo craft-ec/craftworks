@@ -7,7 +7,7 @@
 // It moves by itself only while the reader lets it: scrolled by hand it stays, and a button goes back to where it plays.
 // The box scrolls, never the page. An hour of talk is thousands of lines: each is one element, found by halving.
 //
-//   const r = (await ctx.require("read-along")).create({ media, lyrics, small, words, from })
+//   const r = (await ctx.require("read-along")).create({ media, lyrics, small, player, words, from })
 //     // words(text): a line's text as nodes (its <i>, <b>); from(seconds): play from there
 //   host.append(r.el)   r.set({ cues, untimed })   r.now(seconds)
 export async function start(ctx) {
@@ -24,6 +24,10 @@ export async function start(ctx) {
     .cw-ra .text { position: relative; overflow-y: auto; max-height: 520px; padding: var(--cw-space-3); }
     .cw-ra .text button { font: inherit; text-align: inherit; background: none; border: 0; box-shadow: none; min-height: 0; padding: 0; margin: 0; color: inherit; cursor: pointer; border-radius: var(--cw-radius-sm); }
     .cw-ra .text button:focus-visible, .cw-ra .text [role=button]:focus-visible { outline: 2px solid var(--cw-accent); outline-offset: 2px; }
+    .cw-ra .top [hidden] + input { margin-left: 0; max-width: none; }
+    /* (A song's: over its words, so that nothing moves as it comes.) */
+    .cw-ra.lyrics .top { padding: 0 10px 0 0; border: 1px solid var(--cw-line); border-radius: 999px; background: var(--cw-surface); box-shadow: 0 2px 8px rgba(0, 0, 0, .12); }
+    .cw-ra.lyrics .top[hidden] { display: none; }
     /* LYRICS. (Room above and below, so the first line and the last can stand in the middle too.) */
     .cw-ra.lyrics .text { max-height: 440px; padding: var(--cw-space-4) var(--cw-space-5); font-size: 1.5rem; line-height: 1.35; font-weight: 650; }
     .cw-ra.lyrics .text > * { display: block; width: 100%; padding: 7px 0; white-space: pre-line; overflow-wrap: anywhere; }
@@ -49,8 +53,11 @@ export async function start(ctx) {
     .cw-ra.talk .text p span.on { background: var(--cw-accent-soft); box-shadow: 0 0 0 2px var(--cw-accent-soft); }
     .cw-ra.talk .text p span.hit { text-decoration: underline 2px var(--cw-accent); text-underline-offset: 3px; }
     .cw-ra.talk .text p span.hit.at-hit { background: var(--cw-accent); color: var(--cw-accent-fg); text-decoration: none; }
-    .cw-ra .back { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 1; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); white-space: nowrap; }
-    .cw-ra .back[hidden] { display: none; }
+    .cw-ra .foot { position: absolute; left: 8px; right: 8px; bottom: 12px; z-index: 1; display: flex; justify-content: center; align-items: center; gap: 8px; pointer-events: none; }
+    .cw-ra .foot > * { pointer-events: auto; }
+    .cw-ra .back { box-shadow: 0 4px 14px rgba(0, 0, 0, .18); white-space: nowrap; }
+    .cw-ra .back.back, .cw-ra .back.back:hover { background: var(--cw-surface); border-radius: 999px; }
+    .cw-ra .back.back[hidden] { display: none; }
     /* SMALL: inside a post or a comment. */
     .cw-ra.small .text { max-height: 300px; }
     .cw-ra.small.lyrics .text { font-size: 1.125rem; padding: var(--cw-space-3); }
@@ -94,7 +101,7 @@ export async function start(ctx) {
     return out;
   }
 
-  function create({ media, lyrics = false, small = false, words, from }) {
+  function create({ media, lyrics = false, small = false, player = null, words, from }) {
     let cues = [];
     let untimed = false;
     let ends = []; // when nothing before each line goes on any more: the last end so far
@@ -110,10 +117,14 @@ export async function start(ctx) {
     const found = h("span", { className: "found", role: "status" });
     const step = (name, title, by) => h("button", { type: "button", className: "cw-btn icon", title, ariaLabel: title, hidden: true, onclick: () => hop(by) }, icon(name));
     const [prev, next] = [step("up", "The one before", -1), step("down", "The next one", 1)];
-    const el = h("div", { className: `cw-ra ${lyrics ? "lyrics" : "talk"}${small ? " small" : ""}` }, h("div", { className: "top" }, go, at, ...(lyrics ? [] : [find, found, prev, next])), text, back);
+    const top = h("div", { className: "top" }, go, at, ...(lyrics ? [] : [find, found, prev, next]));
+    const el = h("div", { className: `cw-ra ${lyrics ? "lyrics" : "talk"}${small ? " small" : ""}` }, ...(lyrics ? [] : [top]), text, h("div", { className: "foot" }, lyrics ? top : null, back));
 
     // PLAY and PAUSE beside the words: the player itself is out of sight once one reads down the page.
     go.onclick = () => (media.paused ? from(media.currentTime) : media.pause());
+    // (Only while the player is out of sight: one play button at a time on the screen.)
+    const beside = seen => ((go.hidden = at.hidden = seen), lyrics && (top.hidden = seen));
+    if (player) beside(true), new IntersectionObserver(es => beside(es.at(-1).isIntersecting), { threshold: 0.5 }).observe(player);
     const state = () => {
       const on = !media.paused;
       go.title = go.ariaLabel = on ? "Pause" : "Play";

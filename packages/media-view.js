@@ -24,13 +24,16 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-mv { display: grid; gap: 4px; max-width: 100%; }
-    .cw-mv audio { width: min(560px, 100%); }
+    /* AN AUDIO's PLAYER: its cover, ONE SIZE wherever it plays, before and while (its controls on it, as a video's). A
+       cover of another shape stands whole over itself, blurred; none: its icon. */
+    .cw-mv .cw-pc.audio, .cw-mv .cover.audio { width: min(360px, 100%); max-width: none; max-height: none; aspect-ratio: 1; margin: 0; border: 0; border-radius: var(--cw-radius); background: var(--cw-accent-soft); color: var(--cw-accent); }
+    .cw-mv .face { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; font-size: 5rem; cursor: pointer; }
+    .cw-mv .face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    .cw-mv .face img.under { inset: -10%; width: 120%; height: 120%; object-fit: cover; filter: blur(18px) brightness(.7); }
+    .cw-mv .cw-pc.audio .cw-pc-menu { position: absolute; left: auto; right: 10px; bottom: 52px; max-width: calc(100% - 20px); box-sizing: border-box; max-height: calc(100% - 64px); }
     .cw-mv .tags { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-mv .album { width: min(240px, 100%); aspect-ratio: 1; object-fit: cover; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); }
     .cw-mv .cover { position: relative; padding: 0; cursor: pointer; aspect-ratio: 16 / 9; width: min(560px, 100%); overflow: hidden; color: #fff; background: #111;
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); }
-    .cw-mv .cover.audio { aspect-ratio: 1; width: min(320px, 100%); background: var(--cw-accent-soft); color: var(--cw-accent); border: 0; border-radius: var(--cw-radius); }
-    .cw-mv .cover.audio .ic { place-items: start; padding: var(--cw-space-4); opacity: 1; }
     .cw-mv .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .cw-mv .cover .ic { font-size: 2rem; position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.6; }
     .cw-mv .cover .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 40px; border-radius: 12px;
@@ -91,9 +94,14 @@ export async function start(ctx) {
     const t = file?.tags ?? {};
     const caption = [t.title, t.artist, t.album].filter(Boolean).length ? h("div", { className: "tags", textContent: [t.title, t.artist, t.album].filter(Boolean).join(" · ") }) : null;
     // (An inline video's controls are on its picture, as on its page: `player-chrome`.)
-    const media = h(kind, { controls: kind === "audio", playsInline: true, preload: "none" });
+    const media = h(kind, { playsInline: true, preload: "none" });
     if (kind === "video" && file?.preview) media.poster = file.preview;
     const stage = kind === "video" && place ? chrome.frame(h("div", {}, media), { width: file?.width, height: file?.height }) : null;
+    // AN AUDIO's: its cover, the controls on it.
+    const face = () => h("span", { className: "face" }, ...(file?.preview ? [h("img", { className: "under", src: file.preview, alt: "" }), h("img", { src: file.preview, alt: "" })] : [icon("audio")]));
+    const front = kind === "audio" ? face() : null;
+    const box = kind === "audio" ? chrome.frame(h("div", { className: "audio" }, front, media), { width: 1, height: 1 }) : stage;
+    const seat = h("div", { className: "seat" }); // where an audio's cover is, then its player
     // Where they are managed: the Caption app, for the item's own video, or THIS file in the item.
     const inside = cover && !["video", "audio"].includes(kindsCap.domain(itemKind));
     const manage = item ? `#/caption/for/${encodeURIComponent(item)}${inside ? `~${markdown.keyOf(file)}` : ""}` : null;
@@ -116,7 +124,7 @@ export async function start(ctx) {
     // AN AUDIO's words (`read-along`): loaded with the first there are.
     let along = null;
     const reader = () => (along ??= ctx.require("read-along").then(ra => {
-      const r = ra.create({ media, lyrics: NAME === "Lyrics", small: inside, words: wordsOf, from });
+      const r = ra.create({ media, lyrics: NAME === "Lyrics", small: inside, player: seat, words: wordsOf, from });
       all.replaceChildren(r.el);
       return (along.made = r);
     }));
@@ -235,8 +243,10 @@ export async function start(ctx) {
       if (started) return;
       started = true;
       if (place) {
-        el.replaceChildren(...[kind === "audio" && file?.preview ? h("img", { className: "album", src: file.preview, alt: file?.name ?? "" }) : null, caption, stage ?? media, note, said.parentNode ? null : said].filter(Boolean));
-        if (stage) on(chrome.attach(stage, media, { duration: file?.duration ?? 0, width: file?.width, height: file?.height }));
+        el.replaceChildren(...[kind === "audio" ? (seat.replaceChildren(box), seat) : box, caption, note, said.parentNode ? null : said].filter(Boolean));
+        const made = chrome.attach(box, media, front ? { duration: file?.duration ?? 0, cover: front } : { duration: file?.duration ?? 0, width: file?.width, height: file?.height });
+        // (An audio's words are read below it, never over its cover: `c` stays a picture's.)
+        if (stage) on(made);
       }
       media.autoplay = cover || autoplay; // a click on a cover (or the player's ▶) asked for it to play
       // (Beside the player, never after it: a long video's first half minute was buffered before its captions were asked.)
@@ -252,12 +262,14 @@ export async function start(ctx) {
     if (cover) {
       // A COVER until played: nothing loads before.
       const c = h("button", { type: "button", className: `cover${kind === "audio" ? " audio" : ""}`, title: `Play ${file?.name ?? kind}` });
-      if (file?.preview) c.append(h("img", { src: file.preview, alt: file?.name ?? "" }));
-      else c.append(h("span", { className: "ic" }, icon(kind === "audio" ? "audio" : "video")));
+      if (kind === "audio") c.append(face());
+      else if (file?.preview) c.append(h("img", { src: file.preview, alt: file?.name ?? "" }));
+      else c.append(h("span", { className: "ic" }, icon("video")));
       c.append(h("span", { className: "play", textContent: "▶" }), h("span", { className: "cap", textContent: [file?.name, file?.duration ? clock(file.duration) : ""].filter(Boolean).join(" · ") }));
       c.onclick = e => (e.stopPropagation(), play());
-      el.append(...[c, caption].filter(Boolean));
-    } else if (place) el.append(...[caption, stage ?? media, note, said].filter(Boolean));
+      if (kind === "audio") seat.append(c);
+      el.append(...[kind === "audio" ? seat : c, caption].filter(Boolean));
+    } else if (place) (kind === "audio" && seat.append(box)), el.append(...[caption, kind === "audio" ? seat : box, note, said].filter(Boolean));
     el.addEventListener("click", e => e.stopPropagation());
     return { el, media, said, note, play, prepare, on, show };
   }

@@ -298,6 +298,8 @@ decide what loads, and nothing else is asked. The post's own captions come first
   language this person chose last (`caption-store.prefs`, on every device), else their browser's.
 - DRAWN by the player (`media-view`, in `player-chrome`): over the picture and above its controls, with a menu for the
   language, the size and Off; the same lines as a transcript under it, where a click plays from a line.
+- AN AUDIO plays as a video does (12-25): the same controls (`player-chrome`), on its cover, in one square size wherever
+  it is — its page, a post, the editor — before and while it plays; no cover: its icon there. Its speed is on the bar.
 - AN AUDIO's are something to READ (`read-along`, 12-24), beside its cover on its page: LYRICS, each line large, the one
   sung now standing out; or a TRANSCRIPT, in paragraphs by who speaks and where they pause, each with its time, with a
   search. Both follow what plays until the reader scrolls, and a press on any words plays from there. WITH NO TIMES

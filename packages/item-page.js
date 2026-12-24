@@ -18,7 +18,7 @@ export async function start(ctx) {
     .cw-page.wide { max-width: 1100px; }
     /* A TRACK: its cover and controls beside what it is and what is said about it. */
     @media (min-width: 800px) {
-      .cw-page.audio { grid-template-columns: 320px minmax(0, 1fr); column-gap: var(--cw-space-5); align-items: start; }
+      .cw-page.audio { grid-template-columns: 360px minmax(0, 1fr); column-gap: var(--cw-space-5); align-items: start; }
       .cw-page.audio > * { grid-column: 2; }
       .cw-page.audio > .cw-media { grid-column: 1; grid-row: 1 / span 30; }
       .cw-page.audio .line { justify-content: flex-start; }
