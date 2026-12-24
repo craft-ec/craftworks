@@ -158,6 +158,97 @@ export async function start(ctx) {
     return blocks.join("\n\n");
   }
 
+  // A TOOL's button (the text's selection kept).
+  const btn = (label, title, fn) => h("button", { type: "button", textContent: label, title, onmousedown: e => e.preventDefault(), onclick: e => (e.preventDefault(), fn()) });
+  // ＋ INSERT, for any editor of this kind of text (this one, Blog's writer in `doc-editor`): its button and menu, in one
+  // element. `put(md, { file, alt } | { item, title })`: what was chosen, as Markdown (a file once it is sent: `pick`'s);
+  // `opening()`: the menu about to open (the editor keeps its cursor).
+  function inserter({ pick = null, put, opening = () => {} }) {
+    // MEDIA: a file picked here goes inline once sent (and one attached with 📎 that is media, too).
+    const inlineNext = new Set();
+    // A file picked here goes inline once sent.
+    const pickedInline = fs => {
+      for (const f of fs) inlineNext.add(f);
+      pick?.addFiles?.(fs);
+    };
+    // UPLOAD (Insert's first part): an image, a video, an audio or a book from this device — each kind its own line
+    // (`attachments.fileButton`: a label the browser opens the chooser from), published as its kind and placed where
+    // the caret is — or one from Drive.
+    const uploads = pick
+      ? [
+          h("div", { className: "s", style: "margin:4px 8px 0", textContent: "Upload — placed here" }),
+          ...kinds.media().map(m => attachments.fileButton(`${m.icon} ${m.label}`, { accept: m.accept, onFiles: pickedInline, after: () => (insertMenu.hidden = true) })),
+          h("button", { type: "button", textContent: "🗂️ From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
+        ]
+      : [];
+    pick?.onReady?.((ref, file) => {
+      if (!ref || !isMedia(ref)) return;
+      if (file && !inlineNext.has(file) && !kinds.mediaOf(file.type)) return;
+      inlineNext.delete(file);
+      const alt = String(ref.name ?? "").replace(/[\[\]\n]/g, " ");
+      const md = `![${alt}](file:${markdown.keyOf(ref)})`;
+      put(md, { file: markdown.keyOf(ref), alt });
+    });
+    // INSERT ANY ITEM (a post, a note, a file, a video…): one of this person's or one they SAVED — the newest, or
+    // found by its title — or any by its reference (what Share copies). It shows where it is written (`cards.embed`), read as its reader may.
+    const find = h("input", { type: "search", placeholder: "Find yours by title, or paste a reference", style: "width:18em;margin:4px 8px" });
+    const found = h("div", {});
+    // NEW: an item of any kind made in the one composer (`publisher.dialog`) where this text goes, then put here.
+    const makeNew = async domain => {
+      insertMenu.hidden = true;
+      const w = pick?.where?.() ?? { space: null, public: false };
+      const sp = w.space && w.space.kind !== "account" ? w.space : null;
+      const done = await (await ctx.require("publisher")).dialog(null, { domain, space: sp, initial: w.public ? "public" : sp ? "members" : "private" }).catch(e => (ctx.log("insert", { what: e.message }), null));
+      // Untitled (a note): named by its kind.
+      if (done?.item) putItem(done.item, done.title || (kinds.media().find(m => m.domain === domain)?.label ?? kinds.of(kinds.inDomain(domain)[0])?.label));
+    };
+    // NEW (what is written, not uploaded: a post, a note) — an upload is Upload's.
+    const newRow = h(
+      "div",
+      { style: "display:flex;flex-wrap:wrap;gap:4px;margin:4px 8px" },
+      h("span", { className: "s", textContent: "New:" }),
+      ...kinds.written().map(d => btn(kinds.of(kinds.inDomain(d)[0]).label, `A new ${kinds.of(kinds.inDomain(d)[0]).label.toLowerCase()}, put here`, () => makeNew(d))),
+    );
+    // INSERT, the one menu: Upload · New · Find (yours, saved, or by reference).
+    const insertMenu = h("span", { className: "cw-att-menu", hidden: true }, ...uploads, newRow, find, found);
+    const putItem = (ref, title) => {
+      insertMenu.hidden = true;
+      find.value = "";
+      put(`![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`, { item: ref, title });
+    };
+    // Only the NEWEST lookup draws (the list loading on opening must not draw over what was typed since).
+    let asked = 0;
+    const listFound = async () => {
+      const n = ++asked;
+      const items = await ctx.require("items");
+      const q = find.value.trim();
+      // A REFERENCE or a shared LINK (`items.refOf`): the item read first (as this person may), so it is named — or said
+      // not to be readable.
+      const named = items.refOf(q);
+      if (named) {
+        const it = await items.get(named);
+        if (n !== asked) return;
+        return found.replaceChildren(it ? btn(`🔗 ${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
+      }
+      // In an APP's FRAME: yours are found in the HOST's picker — the app gets the one chosen, never the list.
+      if (ctx.system) {
+        if (n !== asked) return;
+        return found.replaceChildren(btn("🔎 Find among yours…", "Pick one of your items or what you saved", async () => {
+          const picked = await ctx.system("pick-item", { q }).catch(e => (found.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) })), null));
+          if (picked?.ref) putItem(picked.ref, picked.title);
+        }));
+      }
+      const list = await findYours(q);
+      if (n !== asked) return;
+      found.replaceChildren(...(list.length ? list.map(it => btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title))) : [h("span", { className: "s", textContent: q ? "None found." : "Nothing of yours yet." })]));
+    };
+    find.oninput = () => listFound();
+    find.onkeydown = e => e.key === "Escape" && (insertMenu.hidden = true);
+    const insertGroup = h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert: upload an image, a video, an audio or a book; a new post or note; or any item — yours, or by its reference", () => (opening(), (insertMenu.hidden = !insertMenu.hidden), insertMenu.hidden || (attachments.fitMenu(insertMenu), listFound(), find.focus()))), insertMenu);
+    // (It closes on a click anywhere outside it and its button.)
+    document.addEventListener("pointerdown", e => insertGroup.isConnected && !insertMenu.hidden && !insertGroup.contains(e.target) && (insertMenu.hidden = true));
+    return insertGroup;
+  }
   function create({ name = "body", value = "", placeholder = "", pick = null, label = "", compact = false, onSubmit = null, suggest = null } = {}) {
     let mode = savedMode();
     const ta = h("textarea", { name, value, placeholder, ariaLabel: label || placeholder || "Text", hidden: true });
@@ -337,91 +428,9 @@ export async function start(ctx) {
       ["▦", "Table", both(() => exec("insertHTML", "<table><tr><th>Column</th><th>Column</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr></table><p><br></p>"), () => insertText("| Column | Column |\n| --- | --- |\n| | |"))],
       ["—", "Divider", both(() => exec("insertHorizontalRule"), () => insertText("\n---\n"))],
     ];
-    const btn = (label, title, fn) => h("button", { type: "button", textContent: label, title, onmousedown: e => e.preventDefault(), onclick: e => (e.preventDefault(), fn()) });
 
-    // MEDIA: a file picked here goes inline once sent (and one attached with 📎 that is media, too).
-    const inlineNext = new Set();
-    // A file picked here goes inline once sent.
-    const pickedInline = fs => {
-      for (const f of fs) inlineNext.add(f);
-      pick?.addFiles?.(fs);
-    };
-    // UPLOAD (Insert's first part): an image, a video, an audio or a book from this device — each kind its own line
-    // (`attachments.fileButton`: a label the browser opens the chooser from), published as its kind and placed where
-    // the caret is — or one from Drive.
-    const uploads = pick
-      ? [
-          h("div", { className: "s", style: "margin:4px 8px 0", textContent: "Upload — placed here" }),
-          ...kinds.media().map(m => attachments.fileButton(`${m.icon} ${m.label}`, { accept: m.accept, onFiles: pickedInline, after: () => (insertMenu.hidden = true) })),
-          h("button", { type: "button", textContent: "🗂️ From Drive", onclick: e => (e.preventDefault(), (insertMenu.hidden = true), pick?.fromDrive?.({ media: true })) }),
-        ]
-      : [];
-    pick?.onReady?.((ref, file) => {
-      if (!ref || !isMedia(ref)) return;
-      if (file && !inlineNext.has(file) && !kinds.mediaOf(file.type)) return;
-      inlineNext.delete(file);
-      const alt = String(ref.name ?? "").replace(/[\[\]\n]/g, " ");
-      const md = `![${alt}](file:${markdown.keyOf(ref)})`;
-      if (mode === "rich") insertRich(mediaChip(md, markdown.keyOf(ref), alt));
-      else insertText(md);
-    });
-    // INSERT ANY ITEM (a post, a note, a file, a video…): one of this person's or one they SAVED — the newest, or
-    // found by its title — or any by its reference (what Share copies). It shows where it is written (`cards.embed`), read as its reader may.
-    const find = h("input", { type: "search", placeholder: "Find yours by title, or paste a reference", style: "width:18em;margin:4px 8px" });
-    const found = h("div", {});
-    // NEW: an item of any kind made in the one composer (`publisher.dialog`) where this text goes, then put here.
-    const makeNew = async domain => {
-      insertMenu.hidden = true;
-      const w = pick?.where?.() ?? { space: null, public: false };
-      const sp = w.space && w.space.kind !== "account" ? w.space : null;
-      const done = await (await ctx.require("publisher")).dialog(null, { domain, space: sp, initial: w.public ? "public" : sp ? "members" : "private" }).catch(e => (ctx.log("insert", { what: e.message }), null));
-      // Untitled (a note): named by its kind.
-      if (done?.item) putItem(done.item, done.title || (kinds.media().find(m => m.domain === domain)?.label ?? kinds.of(kinds.inDomain(domain)[0])?.label));
-    };
-    // NEW (what is written, not uploaded: a post, a note) — an upload is Upload's.
-    const newRow = h(
-      "div",
-      { style: "display:flex;flex-wrap:wrap;gap:4px;margin:4px 8px" },
-      h("span", { className: "s", textContent: "New:" }),
-      ...kinds.written().map(d => btn(kinds.of(kinds.inDomain(d)[0]).label, `A new ${kinds.of(kinds.inDomain(d)[0]).label.toLowerCase()}, put here`, () => makeNew(d))),
-    );
-    // INSERT, the one menu: Upload · New · Find (yours, saved, or by reference).
-    const insertMenu = h("span", { className: "cw-att-menu", hidden: true }, ...uploads, newRow, find, found);
-    const putItem = (ref, title) => {
-      insertMenu.hidden = true;
-      find.value = "";
-      if (mode === "rich") insertRich(itemChip(ref, title));
-      else insertText(`![${String(title ?? "").replace(/[\[\]\n]/g, " ")}](item:${ref})`);
-    };
-    // Only the NEWEST lookup draws (the list loading on opening must not draw over what was typed since).
-    let asked = 0;
-    const listFound = async () => {
-      const n = ++asked;
-      const items = await ctx.require("items");
-      const q = find.value.trim();
-      // A REFERENCE or a shared LINK (`items.refOf`): the item read first (as this person may), so it is named — or said
-      // not to be readable.
-      const named = items.refOf(q);
-      if (named) {
-        const it = await items.get(named);
-        if (n !== asked) return;
-        return found.replaceChildren(it ? btn(`🔗 ${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title)) : h("span", { className: "s", textContent: "That item is not there, or not yours to read." }));
-      }
-      // In an APP's FRAME: yours are found in the HOST's picker — the app gets the one chosen, never the list.
-      if (ctx.system) {
-        if (n !== asked) return;
-        return found.replaceChildren(btn("🔎 Find among yours…", "Pick one of your items or what you saved", async () => {
-          const picked = await ctx.system("pick-item", { q }).catch(e => (found.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) })), null));
-          if (picked?.ref) putItem(picked.ref, picked.title);
-        }));
-      }
-      const list = await findYours(q);
-      if (n !== asked) return;
-      found.replaceChildren(...(list.length ? list.map(it => btn(`${kinds.of(it.kind)?.label ?? it.kind}: ${it.title || (it.body ?? "").slice(0, 40) || "untitled"}`, "Insert it", () => putItem(it.ref, it.title))) : [h("span", { className: "s", textContent: q ? "None found." : "Nothing of yours yet." })]));
-    };
-    find.oninput = () => listFound();
-    find.onkeydown = e => e.key === "Escape" && (insertMenu.hidden = true);
-    const insertGroup = h("span", { className: "cw-att-pick" }, btn("＋ Insert", "Insert: upload an image, a video, an audio or a book; a new post or note; or any item — yours, or by its reference", () => (mode === "rich" && keep(), (insertMenu.hidden = !insertMenu.hidden), insertMenu.hidden || (attachments.fitMenu(insertMenu), listFound(), find.focus()))), insertMenu);
+    // ＋ INSERT: the one menu (`inserter`, below), its choice put where the cursor was.
+    const insertGroup = inserter({ pick, opening: () => mode === "rich" && keep(), put: (md, x) => (mode !== "rich" ? insertText(md) : insertRich(x.item ? itemChip(x.item, x.title) : mediaChip(md, x.file, x.alt))) });
     const modeBtn = h("button", { type: "button", className: "mode", onclick: e => (e.preventDefault(), setMode(mode === "rich" ? "markdown" : "rich")) });
     // FILES attached below (📎: any file, listed under what is written — not placed in it; on a chat line beside Aa).
     const mediaGroup = pick ? [pick.el] : [];
@@ -511,11 +520,6 @@ export async function start(ctx) {
     const el = compact
       ? h("div", { className: "cw-mde compact" }, list, bar, h("div", { className: "line-in" }, h("span", { className: "tools-in" }, aa, ...mediaGroup, insertGroup), ta, rich))
       : h("div", { className: "cw-mde" }, list, bar, ta, rich);
-    document.addEventListener("pointerdown", e => {
-      if (!el.isConnected) return;
-      // Insert's menu closes on a click anywhere outside it (and its button).
-      if (!insertMenu.hidden && !insertMenu.parentElement.contains(e.target)) insertMenu.hidden = true;
-    });
     setMode(mode);
     if (mode === "rich") toRich(value);
     else ((ta.value = value), requestAnimationFrame(grow));
@@ -558,5 +562,5 @@ export async function start(ctx) {
     q = String(q ?? "").trim().toLowerCase();
     return (await mine).filter(it => !q || (it.title ?? "").toLowerCase().includes(q)).slice(0, n);
   }
-  return { create, toMd, findYours };
+  return { create, inserter, toMd, findYours };
 }

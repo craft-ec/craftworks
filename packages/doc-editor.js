@@ -11,7 +11,17 @@
 //   ed.canvas  ed.tools  ed.menus  ed.undo()  ed.redo()   // its parts, for the office shell (`office-shell`)
 //   ed.set({ text, marks })   ed.busy()   // typing now (another's change waits)   ed.readOnly(on)
 // UNDO: each edit kept with its inverse (a burst of typing one step); a mark's undo restores the marks it replaced.
-const INLINE = ["bold", "italic", "underline", "strike", "code", "link"];
+// KEPT AS MARKDOWN (Blog: an article is a post, its text what `markdown` shows): `toDoc(body)` opens one here,
+// `toMarkdown({ text, marks })` writes it back. What this editor has no style for is KEPT AS WRITTEN, never dropped: a
+// picture, an embedded item, a mention, a spoiler carry the inline mark `md` (their text goes back exactly); a table,
+// fenced code, a nested list are lines of the style `raw`; a line of the paragraph above it (Markdown's single newline)
+// is `soft`. Everything else is plain text: a `*` typed shows as a star. `create`'s options for it:
+//   without: ["underline"]     // marks the text it is kept as cannot hold: no button, no key
+//   embed: text => Element     // a line that is one embed (`![…](file:…)`): what it shows, drawn under its text (it
+//                              // holds no text of its own: positions are the text's)
+//   placeholder                // shown while it is empty
+//   ed.value()   ed.insert(md) // its text and marks now; Markdown put on a line of its own after the caret
+const INLINE = ["bold", "italic", "underline", "strike", "code", "link", "md"];
 const BLOCKS = [
   ["", "Normal text"],
   ["h1", "Heading 1"],
@@ -61,12 +71,211 @@ export function shifted(marks, pos, del, ins) {
   return marks
     .map(m => {
       let { start, end: e } = m;
+      // (Kept as written: what is typed after it is text, never more of it.)
+      if (m.name === "md" && e === pos && del === 0) return m;
       const f = x => (x <= pos ? x : x >= end ? x + d : pos);
       start = start < pos ? start : start >= end ? start + d : pos;
       e = e < pos ? e : e === pos && del === 0 ? e + ins : f(e);
       return { ...m, start, end: e };
     })
     .filter(m => m.end > m.start);
+}
+
+// ── MARKDOWN AND BACK ── (what `markdown` reads: its rules, its order; tested: tools/doc-markdown.test.mjs)
+const ESCAPED = /^\\([\\`*_{}[\]()#+\-.!|~^<>])/;
+const PIECES = [
+  [/^`([^`]+)`/, "code"],
+  [/^!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))*\)/, "md"],
+  [/^\[([^\]]+)\]\(((?:https?:\/\/|mailto:)(?:[^()\s]|\([^()\s]*\))*)\)/, "link"],
+  [/^\[[^\]]+\]\((?:[^()\s]|\([^()\s]*\))*\)/, "md"],
+  [/^https?:\/\/[^\s<)]+/, "plain"],
+  [/^\*\*\*([^*]+)\*\*\*/, "bold", "italic"],
+  [/^\*\*([^*]+)\*\*/, "bold"],
+  [/^__([^_]+)__(?!\w)/, "bold", "", true],
+  [/^\*([^*\s][^*]*)\*/, "italic"],
+  [/^_([^_\s][^_]*)_(?!\w)/, "italic", "", true],
+  [/^~~([^~]+)~~/, "strike"],
+  [/^>!.+?!</, "md"],
+  [/^\|\|[^|]+\|\|/, "md"],
+  [/^\^\([^)]+\)/, "md"],
+  [/^\^[^\s^]+/, "md"],
+];
+const MENTION = /^@[^\s@#<>]*#[1-9A-HJ-NP-Za-km-z]{6}(?![1-9A-HJ-NP-Za-km-z])/;
+// A line's Markdown → its text and marks (positions from `at`).
+function inlineDoc(src, at, marks) {
+  let out = "";
+  let i = 0;
+  const add = (name, from, value = null) => at + out.length > from && marks.push({ start: from, end: at + out.length, name, value });
+  while (i < src.length) {
+    const rest = src.slice(i);
+    const from = at + out.length;
+    const esc = ESCAPED.exec(rest);
+    if (esc) {
+      out += esc[1];
+      i += 2;
+      continue;
+    }
+    const mention = /^$|[\s(]$/.test(src.slice(0, i)) ? MENTION.exec(rest) : null;
+    if (mention) {
+      out += mention[0];
+      add("md", from);
+      i += mention[0].length;
+      continue;
+    }
+    let hit = null;
+    for (const p of PIECES) {
+      // (`_` inside a word is not a mark.)
+      if (p[3] && /\w$/.test(src.slice(0, i))) continue;
+      const m = p[0].exec(rest);
+      if (m) {
+        hit = [m, p];
+        break;
+      }
+    }
+    if (!hit) {
+      out += src[i++];
+      continue;
+    }
+    const [m, [, name, also]] = hit;
+    if (name === "md") (out += m[0]), add("md", from);
+    else if (name === "plain") out += m[0];
+    else if (name === "code") (out += m[1]), add("code", from);
+    else {
+      out += inlineDoc(m[1], from, marks);
+      add(name, from, name === "link" ? m[2] : null);
+      if (also) add(also, from);
+    }
+    i += m[0].length;
+  }
+  return out;
+}
+const LIST = /^(\s*)([-*+]|\d+\.)\s+(.*)$/;
+const RULE = /^\s*(---+|\*\*\*+|___+)\s*$/;
+const tableAt = (ls, i) => /\|/.test(ls[i]) && i + 1 < ls.length && /-/.test(ls[i + 1]) && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(ls[i + 1]);
+export function toDoc(body) {
+  const ls = String(body ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const lines = []; // [{ md, block, whole }] — `whole`: kept as written, no marks read in it
+  const raw = xs => {
+    if (lines.at(-1)?.block === "raw") lines.push({ md: "", block: "raw", whole: true });
+    for (const x of xs) lines.push({ md: x, block: "raw", whole: true });
+  };
+  let para = false; // the line before is a paragraph's
+  let i = 0;
+  while (i < ls.length) {
+    const ln = ls[i];
+    if (!ln.trim()) ((para = false), i++);
+    else if (/^```/.test(ln)) {
+      let j = i + 1;
+      while (j < ls.length && !/^```/.test(ls[j])) j++;
+      raw(ls.slice(i, j + 1));
+      ((para = false), (i = j + 1));
+    } else if (/^#{1,3}\s+\S/.test(ln)) {
+      const m = /^(#{1,3})\s+(.*)$/.exec(ln);
+      lines.push({ md: m[2], block: `h${m[1].length}` });
+      ((para = false), i++);
+    } else if (/^>!/.test(ln) && !/!</.test(ln.slice(2))) {
+      // (A hidden paragraph: to its closing mark or its end.)
+      let j = i + 1;
+      while (j < ls.length && ls[j].trim() && !/!<\s*$/.test(ls[j - 1])) j++;
+      raw(ls.slice(i, j));
+      ((para = false), (i = j));
+    } else if (/^>(?!!)\s?/.test(ln)) {
+      while (i < ls.length && /^>(?!!)\s?/.test(ls[i])) lines.push({ md: ls[i++].replace(/^>\s?/, ""), block: "quote" });
+      para = false;
+    } else if (RULE.test(ln) || /^#{4,6}\s+/.test(ln)) {
+      lines.push({ md: ln, block: "", whole: true });
+      ((para = false), i++);
+    } else if (tableAt(ls, i)) {
+      let j = i + 2;
+      while (j < ls.length && ls[j].trim() && /\|/.test(ls[j])) j++;
+      raw(ls.slice(i, j));
+      ((para = false), (i = j));
+    } else if (LIST.test(ln)) {
+      let j = i;
+      while (j < ls.length && LIST.test(ls[j])) j++;
+      const run = ls.slice(i, j).map(x => LIST.exec(x));
+      // (A nested list, a list of both sorts, a task list: kept as written.)
+      const sort = m => (/\d/.test(m[2]) ? "ol" : "ul");
+      if (run.some(m => m[1] || sort(m) !== sort(run[0]) || /^\[( |x|X)\]\s/.test(m[3]))) raw(ls.slice(i, j));
+      else for (const m of run) lines.push({ md: m[3], block: sort(m) });
+      ((para = false), (i = j));
+    } else {
+      lines.push({ md: ln, block: para ? "soft" : "" });
+      ((para = true), i++);
+    }
+  }
+  let text = "";
+  const marks = [];
+  lines.forEach((l, k) => {
+    const from = text.length;
+    if (l.whole) {
+      text += l.md;
+      if (l.block !== "raw" && l.md) marks.push({ start: from, end: text.length, name: "md", value: null });
+    } else text += inlineDoc(l.md, from, marks);
+    if (k < lines.length - 1) text += "\n";
+    if (l.block && text.length > from) marks.push({ start: from, end: text.length, name: "block", value: l.block });
+  });
+  return { text, marks };
+}
+const escaped = t => t.replace(/([\\`*_~[\]|^])/g, "\\$1").replace(/>!/g, "\\>!").replace(/\u00a0/g, " ");
+// Marks around text keep its edge spaces outside (`** bold **` is not bold in Markdown).
+const around = (m, s) => {
+  const t = s.trim();
+  return t ? s.slice(0, s.indexOf(t)) + m + t + m + s.slice(s.indexOf(t) + t.length) : s;
+};
+function inlineMarkdown(text, marks, line) {
+  const parts = []; // [{ s, link }] — runs of one link written as one
+  for (const { text: t, marks: on } of runsOf(text, marks, line)) {
+    // (An address in the text: as it is, its `_` no mark.)
+    let s = on.md ? t : on.code ? around("`", t.replace(/`/g, "'")) : t.split(/(https?:\/\/[^\s<)]+)/).map((x, i) => (i % 2 ? x : escaped(x))).join("");
+    if (!on.md) {
+      if (on.strike) s = around("~~", s);
+      if (on.bold && on.italic) s = around("***", s);
+      else if (on.bold) s = around("**", s);
+      else if (on.italic) s = around("*", s);
+    }
+    const link = !on.md && on.link ? String(on.link) : null;
+    if (link && parts.at(-1)?.link === link) parts.at(-1).s += s;
+    else parts.push({ s, link });
+  }
+  return parts.map(p => (p.link && p.s.trim() ? `[${p.s}](${p.link})` : p.s)).join("");
+}
+export function toMarkdown({ text, marks }) {
+  const out = []; // [{ s, block }]
+  let n = 0;
+  for (const line of linesOf(text)) {
+    const block = blockOf(marks, line, text);
+    const bare = text.slice(line.start, line.end);
+    if (block === "raw") {
+      out.push({ s: bare, block });
+      continue;
+    }
+    const s = inlineMarkdown(text, marks, line).trim();
+    n = block === "ol" ? n + 1 : 0;
+    if (block === "quote") {
+      out.push({ s: s ? `> ${s}` : ">", block });
+      continue;
+    }
+    if (!s) continue; // (an empty paragraph is only space: Markdown has none)
+    if (/^h[1-3]$/.test(block)) out.push({ s: `${"#".repeat(Number(block[1]))} ${s}`, block });
+    else if (block === "ul") out.push({ s: `- ${s}`, block });
+    else if (block === "ol") out.push({ s: `${n}. ${s}`, block });
+    else {
+      // A paragraph that would READ as something else (typed "# ", "- ", "1. ", "> ", "---"): its first mark escaped.
+      const asIs = marks.some(m => m.name === "md" && m.start <= line.start && m.end > line.start);
+      const plain = asIs ? s : s.replace(/^(#{1,6}\s|>|[-+]\s|---)/, "\\$1").replace(/^(\d+)\.(\s)/, "$1\\.$2");
+      out.push({ s: plain, block: block === "soft" ? "soft" : "" });
+    }
+  }
+  while (out.at(-1)?.s === ">") out.pop();
+  return out
+    .map((l, k) => {
+      if (!k) return l.s;
+      const before = out[k - 1].block;
+      const together = (["ul", "ol", "quote", "raw"].includes(l.block) && before === l.block) || (l.block === "soft" && ["", "soft"].includes(before));
+      return (together ? "\n" : "\n\n") + l.s;
+    })
+    .join("");
 }
 
 export async function start(ctx) {
@@ -86,11 +295,18 @@ export async function start(ctx) {
       .de .page ul, .de .page ol { padding-left: 1.6em; }
       .de .page li { margin: 0 0 .15em; }
       .de .page code { font-family: var(--cw-font-mono); font-size: .9em; background: var(--cw-hover); padding: 0 .25em; border-radius: 3px; }
+      .de .page .raw { font-family: var(--cw-font-mono); font-size: .85em; background: var(--cw-hover); margin: 0; padding: 0 .5em; }
+      .de .page .soft { margin-top: -.35em; }
+      .de .page .kept { color: var(--cw-muted); }
+      .de .page .embed .kept { font-size: var(--cw-text-xs); }
+      .de .page .embed .shown { display: block; user-select: none; }
+      .de .page .embed .shown > * { max-width: 100%; }
+      .de .page.empty > :first-child::before { content: attr(data-placeholder); color: var(--cw-muted); position: absolute; pointer-events: none; }
       .de .page a { color: var(--cw-accent, #0b57d0); text-decoration: underline; }
   }`;
   document.head.append(css);
 
-  function create({ text = "", marks = [], readOnly = false, onSplice = () => {}, onMark = () => {} } = {}) {
+  function create({ text = "", marks = [], readOnly = false, onSplice = () => {}, onMark = () => {}, without = [], embed = null, placeholder = "" } = {}) {
     let doc = { text, marks: marks.map(m => ({ ...m })) };
     let typing = 0;
     const page = h("div", { className: "page", contentEditable: readOnly ? "false" : "true", spellcheck: true, role: "textbox", ariaMultiLine: "true" });
@@ -105,9 +321,10 @@ export async function start(ctx) {
     const toggles = {};
     const tog = (name, label, title, style) => (toggles[name] = btn(label, title, () => toggle(name), style));
     // ITS TOOLBAR GROUPS and MENUS (the office shell draws them).
+    const has = name => !without.includes(name);
     const tools = [
       [styleSel],
-      [tog("bold", "B", "Bold (Ctrl+B)", "font-weight:700"), tog("italic", "I", "Italic (Ctrl+I)", "font-style:italic"), tog("underline", "U", "Underline (Ctrl+U)", "text-decoration:underline"), tog("strike", "S", "Strikethrough", "text-decoration:line-through"), tog("code", "</>", "Code"), btn("🔗", "Link (Ctrl+K)", () => link())],
+      [tog("bold", "B", "Bold (Ctrl+B)", "font-weight:700"), tog("italic", "I", "Italic (Ctrl+I)", "font-style:italic"), tog("underline", "U", "Underline (Ctrl+U)", "text-decoration:underline"), tog("strike", "S", "Strikethrough", "text-decoration:line-through"), tog("code", "</>", "Code"), btn("🔗", "Link (Ctrl+K)", () => link())].filter(b => !without.some(n => toggles[n] === b)),
       [btn("•≡", "Bulleted list", () => block("ul")), btn("1≡", "Numbered list", () => block("ol"))],
       [btn("T̸", "Clear formatting", () => clear())],
     ];
@@ -116,7 +333,7 @@ export async function start(ctx) {
       Format: [
         { label: "Bold", run: () => toggle("bold"), keys: "Ctrl+B" },
         { label: "Italic", run: () => toggle("italic"), keys: "Ctrl+I" },
-        { label: "Underline", run: () => toggle("underline"), keys: "Ctrl+U" },
+        ...(has("underline") ? [{ label: "Underline", run: () => toggle("underline"), keys: "Ctrl+U" }] : []),
         { label: "Strikethrough", run: () => toggle("strike") },
         { label: "Code", run: () => toggle("code") },
         "-",
@@ -136,16 +353,21 @@ export async function start(ctx) {
       for (const line of linesOf(doc.text)) {
         const b = blockOf(doc.marks, line, doc.text);
         const tag = { h1: "h1", h2: "h2", h3: "h3", quote: "blockquote", ul: "li", ol: "li" }[b] ?? "p";
-        const node = h(tag, {});
+        const node = h(tag, b === "raw" || b === "soft" ? { className: b } : {});
         node.dataset.start = String(line.start);
+        if (placeholder && !out.length) node.dataset.placeholder = placeholder;
         const runs = runsOf(doc.text, doc.marks, line);
         for (const r of runs) {
           let x = document.createTextNode(r.text);
           for (const [m, w] of [["code", "code"], ["strike", "s"], ["underline", "u"], ["italic", "em"], ["bold", "strong"]]) if (r.marks[m]) x = h(w, {}, x);
+          if (r.marks.md) x = h("span", { className: "kept" }, x);
           if (r.marks.link) x = h("a", { href: String(r.marks.link), target: "_blank", rel: "noopener" }, x);
           node.append(x);
         }
         if (line.start === line.end) node.append(h("br", {}));
+        // (One embed, alone on its line: what it shows under its text — an element with no text in it, never edited.)
+        const what = embed && runs.length === 1 && runs[0].marks.md ? embed(runs[0].text) : null;
+        if (what) (node.classList.add("embed"), node.append(h("span", { className: "shown", contentEditable: "false" }, what)));
         if (b === "ul" || b === "ol") {
           if (!list || list.tagName.toLowerCase() !== b) out.push((list = h(b, {})));
           list.append(node);
@@ -155,6 +377,7 @@ export async function start(ctx) {
         }
       }
       page.replaceChildren(...out);
+      page.classList.toggle("empty", !!placeholder && !doc.text);
     }
 
     // THE CARET as a position in the text (and back): a line element's start, plus what precedes the point inside it.
@@ -273,7 +496,7 @@ export async function start(ctx) {
     const covered = (start, end, name) => end > start && doc.marks.some(m => m.name === name && m.start <= start && m.end >= end);
     function toggle(name) {
       const s = selection();
-      if (!s || s.start === s.end) return;
+      if (!has(name) || !s || s.start === s.end) return;
       mark(s.start, s.end, name, null, !covered(s.start, s.end, name));
       draw();
       restore(s);
@@ -329,10 +552,27 @@ export async function start(ctx) {
         sel.addRange(a);
       }
     }
+    // MARKDOWN PUT IN (a picture sent, an item embedded): on a line of its own after the caret's — or in it, when empty.
+    let caret = null; // (where it last was: a menu or a file dialog takes the focus)
+    function insert(md) {
+      const at = Math.min((selection() ?? caret ?? { end: doc.text.length }).end, doc.text.length);
+      const line = linesOf(doc.text).find(l => l.start <= at && at <= l.end);
+      const empty = line.start === line.end;
+      const from = empty ? line.start : line.end + 1;
+      if (!empty) splice(line.end, 0, "\n");
+      const l = linesOf(doc.text).find(x => x.start === from);
+      if (l && blockOf(doc.marks, l, doc.text)) setBlock(l, "", false);
+      splice(from, 0, md);
+      mark(from, from + md.length, "md", null, true);
+      if (from + md.length === doc.text.length) splice(from + md.length, 0, "\n");
+      draw();
+      place(Math.min(from + md.length + 1, doc.text.length));
+    }
     // THE TOOLBAR follows the caret: the line's style, each mark on where it is.
     function sync() {
       const s = selection();
       if (!s) return;
+      caret = s;
       const line = linesOf(doc.text).find(l => l.start <= s.start && s.start <= l.end);
       const b = line ? blockOf(doc.marks, line, doc.text) : "";
       styleSel.value = BLOCKS.some(([v]) => v === b) ? b : "";
@@ -415,9 +655,12 @@ export async function start(ctx) {
         const d = doc.text.length - before.length;
         restore({ start: s.start > i ? s.start + d : s.start, end: s.end > i ? s.end + d : s.end });
       },
+      value: () => ({ text: doc.text, marks: doc.marks.map(m => ({ ...m })) }),
+      insert,
+      focus: () => page.focus(),
       busy: () => Date.now() - typing < 1500 || !!composing,
       readOnly: on => ((readOnly = on), (page.contentEditable = on ? "false" : "true")),
     };
   }
-  return { create };
+  return { create, toDoc, toMarkdown };
 }

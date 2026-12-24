@@ -1,18 +1,19 @@
 // BLOG, an app (`#/blog`): a LENS over Board's posts — the same posts, read as ARTICLES; no store of its own (§1, §7).
-// Its states (a draft, a schedule, a review) are `blog-press`'s, kept on the posts themselves.
-//   YOURS        `#/blog`                your articles (your public profile posts), newest first; `…/t/<tag>` by tag
-//   A PERSON's   `#/blog/u/<did>`        theirs — Follow is the one follow (`person`'s menu): new posts reach your feed
-//   FOLLOWING    `#/blog/feed`           articles from your spaces, the people you follow and your friends
-//   A SPACE's    `#/s/<space>/blog`      a PUBLICATION: its members' articles; where its editors approve (its setting,
-//                                        `app-settings`), a member's goes to them first (`…/review`, the editors')
-//   DISCOVER     `#/discover/blog`       public articles
-//   AN ARTICLE   `…/blog/p/<ref>`        cover, a wide reading column, reading time, contents, byline, tags, comments
-//   WRITE        `…/blog/write[/<draft>]`   save a draft, schedule it, publish (or send to the editors)
-//   DRAFTS       `#/blog/drafts`         your drafts, scheduled and in review, every place's
-//   EDIT         `…/blog/edit/<ref>`     a published article changed (a new version: its history kept)
+// Its states (a draft, a schedule, a review) are `blog-press`'s, kept on the posts themselves; how a blog looks (its
+// front: title, tagline, header picture, theme, categories, About) is `blog-press`'s too.
+//   A BLOG     yours `#/blog`, a person's `#/blog/u/<did>`, a space's `#/s/<space>/blog` (several writers; where its
+//              editors approve — its setting, `app-settings` — a member's article goes to them first)
+//     …                       its FRONT PAGE, in its theme: classic, magazine, minimal
+//     …/c/<tag>  …/t/<tag>    a category (a name for a tag)   a tag
+//     …/about  …/search/<q>   its About page   its articles found
+//     …/by/<did>              a writer's articles there
+//     …/p/<ref>               AN ARTICLE: cover, reading column, contents, byline, tags, the ones before and after it,
+//                             comments
+//     …/write[/<draft>]  …/edit/<ref>     the writer (`blog-write`: the Docs editor)
+//     …/manage/<posts|writers|comments|look|stats>   the one place it is run (`blog-manage`)
+//   LISTS      `#/discover/blog` public articles, and Following, Friends, Saved, Shared (`where`'s): one row each
 // UI only. Its look is `theme`'s tokens; what an item is, `items`'; who may, `roles`'.
 export async function mount(ctx, el) {
-  // WHERE it is — its spaces — shown as this app chooses (`places`: a subtle group line).
   const [items, press, theme, space, cards, markdown, attachments, directory, person] = await Promise.all(
     ["items", "blog-press", "theme", "space", "cards", "markdown", "attachments", "directory", "person"].map(n => ctx.require(n)),
   );
@@ -21,154 +22,288 @@ export async function mount(ctx, el) {
   const h = (await ctx.require("theme")).h;
   el.innerHTML = `
     <style>@layer apps {
-      .bl { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
+      .bl { display: grid; gap: var(--cw-space-4); padding: var(--cw-space-4) var(--cw-gutter) var(--cw-space-5); min-width: 0; }
+      .bl.writing { padding: 0; min-height: 100vh; }
       .bl h2 { margin: 0; }
       .bl a { color: inherit; }
-      .bl .s { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+      .bl .s { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
       .bl .said { color: var(--cw-danger); margin: 0; }
       .bl .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); margin: 0; }
       .bl .head { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
       .bl .head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
       .bl .chips { display: flex; gap: 6px; flex-wrap: wrap; }
       .bl .chips a { text-decoration: none; font-size: var(--cw-text-sm); padding: 2px 10px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-pill); }
-      .bl .chips a.on { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
-      /* THE LIST: one article a row — its cover, its title, its first lines, who, when, how long, its tags. */
-      .bl .list { display: grid; gap: var(--cw-space-3); max-width: 960px; width: 100%; margin: 0 auto; }
-      .bl .row { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: var(--cw-space-3); padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); text-decoration: none; }
-      .bl .row:not(:has(.thumb)) { grid-template-columns: minmax(0, 1fr); }
-      .bl .row h3 { margin: 0 0 4px; font-size: 1.15rem; overflow-wrap: anywhere; }
-      .bl .row p.ex { margin: 0 0 6px; color: var(--cw-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-      .bl .row .thumb { aspect-ratio: 4 / 3; border-radius: var(--cw-radius-sm); overflow: hidden; background: var(--cw-hover); }
-      .bl .row .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-      @media (max-width: 600px) { .bl .row { grid-template-columns: minmax(0, 1fr); } .bl .row .thumb { order: -1; aspect-ratio: 16 / 9; } }
+      .bl .page { max-width: 1080px; width: 100%; margin: 0 auto; display: grid; gap: var(--cw-space-5); min-width: 0; }
+      .bl .more { justify-self: center; }
+      .bl .pic { display: block; overflow: hidden; border-radius: var(--cw-radius); background: var(--cw-hover); aspect-ratio: 16 / 9; }
+      .bl .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+      .bl .post { min-width: 0; }
+      .bl .post h3 { margin: 0; overflow-wrap: anywhere; line-height: 1.25; }
+      .bl .post h3 a, .bl .post .in { text-decoration: none; }
+      .bl .post h3 a:hover { text-decoration: underline; }
+      .bl .post .ex { margin: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+      .bl .post .in { font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-accent); }
+
+      /* THE BLOG's OWN TOP: its picture, its name, its menu. */
+      .bl .mast { display: grid; gap: var(--cw-space-3); }
+      .bl .mast .banner { width: 100%; aspect-ratio: 4 / 1; min-height: 120px; object-fit: cover; border-radius: var(--cw-radius); display: block; }
+      .bl .mast .name { display: flex; gap: var(--cw-space-2) var(--cw-space-3); align-items: center; flex-wrap: wrap; }
+      .bl .mast .name > div { flex: 1; min-width: min(16em, 100%); }
+      .bl .mast h1 { margin: 0; font-size: clamp(1.75rem, 5vw, 2.75rem); line-height: 1.1; overflow-wrap: anywhere; }
+      .bl .mast h1 a { text-decoration: none; }
+      .bl .mast .tagline { margin: var(--cw-space-1) 0 0; color: var(--cw-muted); }
+      .bl .mast.slim h1 { font-size: 1.15rem; }
+      .bl .menu { display: flex; gap: var(--cw-space-2) var(--cw-space-4); align-items: center; flex-wrap: wrap; border-block: 1px solid var(--cw-line); padding: var(--cw-space-2) 0; }
+      .bl .menu nav { flex: 1; display: flex; gap: var(--cw-space-4); overflow-x: auto; min-width: 0; }
+      .bl .menu nav a { text-decoration: none; white-space: nowrap; color: var(--cw-muted); padding: var(--cw-space-1) 0; }
+      .bl .menu nav a:hover, .bl .menu nav a.on { color: var(--cw-fg); }
+      .bl .menu nav a.on { font-weight: 600; }
+      .bl .find input { width: 11em; box-sizing: border-box; }
+      @media (max-width: 600px) { .bl .menu nav { flex-basis: 100%; } .bl .find, .bl .find input { width: 100%; } }
+
+      /* CLASSIC: one column of articles, the blog's own things beside it. */
+      .bl .classic { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: var(--cw-space-5) calc(2 * var(--cw-space-5)); }
+      .bl .classic .posts { display: grid; gap: calc(2 * var(--cw-space-5)); align-content: start; min-width: 0; }
+      .bl .classic .post { display: grid; gap: var(--cw-space-2); }
+      .bl .classic .post h3 { font-size: 1.6rem; }
+      .bl .classic aside { display: grid; gap: var(--cw-space-5); align-content: start; font-size: var(--cw-text-sm); min-width: 0; }
+      .bl .classic aside h4 { margin: 0 0 var(--cw-space-2); font-size: 1rem; }
+      .bl .classic aside p { margin: 0; }
+      .bl .classic aside ul { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--cw-space-2); }
+      .bl .classic aside li { display: flex; gap: var(--cw-space-2); justify-content: space-between; }
+      .bl .classic aside a { text-decoration: none; } .bl .classic aside a:hover { text-decoration: underline; }
+      @media (max-width: 860px) { .bl .classic { grid-template-columns: minmax(0, 1fr); } }
+
+      /* MAGAZINE: the first large, the others in a grid. */
+      .bl .mag { display: grid; gap: calc(1.5 * var(--cw-space-5)); }
+      .bl .mag .lead { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--cw-space-5); align-items: center; }
+      .bl .mag .lead:not(:has(.pic)) { grid-template-columns: minmax(0, 1fr); }
+      .bl .mag .lead h3 { font-size: clamp(1.6rem, 4vw, 2.4rem); line-height: 1.12; }
+      .bl .mag .txt { display: grid; gap: var(--cw-space-2); align-content: start; min-width: 0; }
+      .bl .mag .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: calc(1.5 * var(--cw-space-5)) var(--cw-space-5); }
+      .bl .mag .grid .post { display: grid; gap: var(--cw-space-3); align-content: start; }
+      .bl .mag .grid h3 { font-size: 1.2rem; }
+      @media (max-width: 700px) { .bl .mag .lead { grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-3); } }
+
+      /* MINIMAL: titles and dates, by year. */
+      .bl .min { display: grid; gap: var(--cw-space-5); max-width: 40rem; width: 100%; margin: 0 auto; }
+      .bl .min h4 { margin: 0 0 var(--cw-space-1); color: var(--cw-muted); font-weight: 400; font-size: 1rem; }
+      .bl .min .post { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--cw-space-3); align-items: baseline; padding: var(--cw-space-2) 0; }
+      .bl .min .post h3 { font-size: 1.1rem; }
+      .bl .page:has(.min) .mast { max-width: 40rem; width: 100%; margin: 0 auto; }
+
+      /* A LIST across blogs (Discover, Following, Saved): one article a row. */
+      .bl .list { display: grid; gap: var(--cw-space-5); max-width: 860px; width: 100%; margin: 0 auto; }
+      .bl .list .post { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: var(--cw-space-4); }
+      .bl .list .post:not(:has(.pic)) { grid-template-columns: minmax(0, 1fr); }
+      .bl .list .txt { display: grid; gap: var(--cw-space-1); align-content: start; min-width: 0; }
+      .bl .list .post h3 { font-size: 1.25rem; }
+      .bl .list .pic { aspect-ratio: 4 / 3; align-self: start; }
+      @media (max-width: 600px) { .bl .list .post { grid-template-columns: minmax(0, 1fr) 96px; gap: var(--cw-space-3); } .bl .list .pic { aspect-ratio: 1; } }
+
       /* THE ARTICLE: a wide reading column, its contents beside it where there is room. */
-      .bl .art { display: grid; grid-template-columns: minmax(0, 46rem) 14rem; gap: var(--cw-space-5); justify-content: center; }
-      .bl .art > .col { display: grid; gap: var(--cw-space-3); min-width: 0; }
+      .bl .art { display: grid; grid-template-columns: minmax(0, 44rem) 14rem; gap: var(--cw-space-5); justify-content: center; }
+      .bl .art:not(:has(.toc)) { grid-template-columns: minmax(0, 44rem); }
+      .bl .art > .col { display: grid; gap: var(--cw-space-3); min-width: 0; align-content: start; }
       .bl .art .cover { border-radius: var(--cw-radius); overflow: hidden; }
       .bl .art .cover > * { display: block; width: 100%; max-width: none; max-height: 60vh; margin: 0; }
       .bl .art .cover img { object-fit: cover; }
-      .bl .art h1 { margin: 0; font-size: clamp(1.6rem, 4vw, 2.3rem); line-height: 1.2; overflow-wrap: anywhere; }
+      .bl .art h1 { margin: 0; font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }
+      .bl .art .in { text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-accent); }
       .bl .art .by { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .bl .art .body { font-size: 1.0625rem; }
+      .bl .art .body { font-size: 1.0938rem; line-height: 1.65; }
       .bl .art .body .cw-md h1, .bl .art .body .cw-md h2, .bl .art .body .cw-md h3 { scroll-margin-top: var(--cw-space-4); }
       .bl .art .flag { padding: var(--cw-space-2) var(--cw-space-3); border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
+      .bl .art .beside { display: grid; grid-template-columns: 1fr 1fr; gap: var(--cw-space-4); border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); }
+      .bl .art .beside:empty { display: none; }
+      .bl .art .beside a { display: grid; gap: 2px; text-decoration: none; font-weight: 600; overflow-wrap: anywhere; align-content: start; }
+      .bl .art .beside a:hover b { text-decoration: underline; }
+      .bl .art .beside .newer { grid-column: 2; text-align: right; }
       .bl .art .thread { border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-3); }
       .bl .art .thread h3 { margin: 0 0 var(--cw-space-2); }
-      .bl .toc { position: sticky; top: var(--cw-space-3); align-self: start; font-size: var(--cw-text-sm); }
-      .bl .toc h4 { margin: 0 0 var(--cw-space-2); font-size: var(--cw-text-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--cw-muted); }
+      .bl .toc { position: sticky; top: var(--cw-space-4); align-self: start; font-size: var(--cw-text-sm); }
+      .bl .toc h4 { margin: 0 0 var(--cw-space-2); font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .bl .toc ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
       .bl .toc button { font: inherit; text-align: left; background: none; border: 0; padding: 2px 0; color: var(--cw-fg); cursor: pointer; }
       .bl .toc button:hover { color: var(--cw-accent); }
-      @media (max-width: 1000px) { .bl .art { grid-template-columns: minmax(0, 46rem); } .bl .toc { position: static; order: -1; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); } }
-      /* WRITE */
-      .bl form.write { display: grid; gap: var(--cw-space-2); max-width: 46rem; width: 100%; margin: 0 auto; }
-      .bl form.write input:not([type=checkbox]), .bl form.write select { font: inherit; padding: 6px 8px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); background: var(--cw-surface); color: var(--cw-fg); }
-      .bl form.write input[name=title] { font-size: 1.4rem; font-weight: 600; }
-      .bl form.write .line { display: flex; gap: var(--cw-space-2); align-items: center; flex-wrap: wrap; }
-      .bl .tools { display: flex; gap: var(--cw-space-2); flex-wrap: wrap; align-items: center; }
+      @media (max-width: 1000px) { .bl .art, .bl .art:has(.toc) { grid-template-columns: minmax(0, 44rem); } .bl .toc { position: static; order: -1; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); } }
     }</style>
     <div class="bl"></div>`;
   const outer = el.querySelector(".bl");
-  // Where a page draws: the view's box being built (`ctx.view` render), or the page itself for one drawn once.
-  let root = outer;
   const ago = cards.ago;
   const day = at => new Date(at).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
-  const fail = (host, e) => host.replaceChildren(h("p", { className: "said", textContent: ctx.say(e) }));
   const blogOf = it => (it?.meta?.blog && typeof it.meta.blog === "object" ? it.meta.blog : {});
-  const minutes = it => press.readingTime(it.body).minutes;
-  const thumbOf = it => {
+  const minutes = it => press.readingTime(it.body).minutes || 1;
+  const picOf = it => {
     const f = press.coverOf(it, { kindOf: markdown.kindOf, keyOf: markdown.keyOf, inlined: markdown.inlined(it.body) }) ?? it.files?.find(x => markdown.kindOf(x) === "image");
-    const src = f?.preview ?? (f?.inline ? `data:${f.type};base64,${f.inline}` : null);
-    return src ? h("div", { className: "thumb" }, h("img", { src, alt: "", loading: "lazy" })) : null;
+    return f?.preview ?? (f?.inline ? `data:${f.type};base64,${f.inline}` : null);
   };
+  const none = text => h("p", { className: "none", textContent: text });
+  const link = (textContent, href, cls = "") => h("a", { className: `cw-btn${cls}`, href, textContent });
 
   let at = null;
-  // WHAT A LIST READS AND HOW IT IS ORDERED: the one feed bar (Board's, Videos' — New paged by Older, the ranked feeds
-  // with their period, a sort), never a window of its own.
+  let view = null;
+  // WHAT A LIST ACROSS BLOGS READS AND HOW IT IS ORDERED: the one feed bar (Board's, Videos'). A blog itself is in the
+  // order it was written.
   const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw() });
-  const base = () => at.base;
-
-  // AN ARTICLE in a list.
-  function row(it, { href }) {
-    const tags = items.tagsOf(it).filter(t => t !== "nsfw");
-    return h(
-      "a",
-      { className: "row", href },
-      h(
-        "div",
-        {},
-        h("h3", { textContent: it.title || "Untitled" }),
-        it.body ? h("p", { className: "ex", textContent: markdown.plain(it.body).slice(0, 320) }) : null,
-        h("div", { className: "s" }, cards.author(it.by, "blog"), ` · ${day(it.at)} · ${minutes(it) || 1} min read`, it.board ? ` · ${space.shown(it.board)}` : "", it.aud === "members" ? " · 👥 members" : "", tags.length ? ` · ${tags.map(t => `#${t}`).join(" ")}` : ""),
-      ),
-      thumbOf(it),
-    );
-  }
-
-  // A PLACE's ARTICLES: as the feed bar picks and orders them, by tag where one is chosen.
-  async function home(tag = null) {
-    const list = h("div", { className: "list" }, theme.loading("Reading the articles…"));
-    const sp = at.space;
-    const r = sp ? await (await ctx.require("roles")).of(sp) : null;
-    // (Yours, Following, Friends, Saved, Shared: `where`'s, each read by the one feed.)
-    const feed = at.who === "mine" && !at.person;
-    const title = feed ? "Following" : at.who === "discover" ? "🧭 Public articles" : sp ? `📰 ${space.shown(sp)}` : at.who === "person" ? null : "✍️ Your blog";
-    const head = h("div", { className: "head" }, title ? h("h2", { textContent: title }) : h("h2", {}, directory.nameEl(at.person, "span")));
-    // FOLLOW: the one follow — a person's menu (Follow, message …), as Board's; a space's is the side panel's (Join, Follow).
-    if (at.who === "person") head.append(h("button", { type: "button", className: "cw-btn primary", textContent: "Follow, message…", onclick: e => person.open(e.currentTarget, at.person) }));
-    if (sp) {
-      // (Each awaited: in its frame a space's roles answer through the host — `can` unawaited reads as true for all.)
-      const ms = await r.members();
-      const may = await Promise.all(ms.map(m => r.can(m.did, "moderate")));
-      const editors = ms.filter((_, i) => may[i] === true);
-      const approval = await r.config("blog", "approval", "");
-      head.append(h("span", { className: "s", textContent: `${editors.length} editor${editors.length === 1 ? "" : "s"} · ${approval === "editors" ? "editors approve members' articles" : "members publish directly"}` }));
-    }
-    const chips = h("div", { className: "chips" });
-    root.replaceChildren(head, h("div", { className: "sorts" }, bar.el()), chips, list);
-    const where = feed ? { feed: true } : at.who === "discover" ? { discover: true } : sp ? { board: sp.id } : { by: at.person ?? me };
-    const all = bar.reorder((await (feed ? at.read({ kinds: ["post"], sort: bar.sort(), ...bar.options() }) : items.list(where, bar.sort(), "post", bar.options()))).filter(it => press.isArticle(it) && !it.private));
-    // Its TAGS (what the read articles carry): a filter, newest first within it.
-    const counts = new Map();
-    for (const it of all) for (const t of items.tagsOf(it)) if (t !== "nsfw") counts.set(t, (counts.get(t) ?? 0) + 1);
-    const shown = tag ? all.filter(it => items.tagsOf(it).includes(tag)) : all;
-    chips.replaceChildren(
-      ...(counts.size ? [h("a", { href: base(), className: tag ? "" : "on", textContent: "All" }), ...[...counts].sort((a, b) => b[1] - a[1]).slice(0, 30).map(([t, n]) => h("a", { href: at.href(`t/${encodeURIComponent(t)}`), className: t === tag ? "on" : "", textContent: `#${t} ${n}` }))] : []),
-    );
-    const older = bar.older("Older articles", shown.length);
-    const span = bar.span();
-    const none = feed ? `Nothing ${span}: your spaces, the people you follow and your friends write here.` : at.who === "discover" ? `No public articles ${span}.` : sp ? `No articles ${span}.` : at.who === "person" ? `No articles ${span}.` : `Nothing published ${span}: ＋ Write.`;
-    list.replaceChildren(...(shown.length ? shown.map(it => row(it, { href: at.who === "discover" ? at.href(`p/${it.ref}`) : `${placeBase(it)}/p/${it.ref}` })) : [h("p", { className: "none", textContent: tag ? `Nothing tagged #${tag} ${span}.` : none })]), older);
-  }
   // Where an article opens: its space's blog, else its author's (yours: yours).
   const placeBase = it => (it.board?.id ? `#/s/${it.board.id}/blog` : it.by === me ? "#/blog" : `#/blog/u/${it.by}`);
+  const pageOf = it => `${placeBase(it)}/p/${it.ref}`;
+
+  // A BLOG's ARTICLES, whole, newest first — read once for what a page draws, again when data changed.
+  let held = null; // { key, list }
+  addEventListener("craftworks:data", () => (held = null));
+  const articlesOf = ({ sp = null, did = null }) => {
+    const key = sp?.id ?? did;
+    if (held?.key !== key) {
+      const list = items.list.strict(sp ? { board: sp.id } : { by: did }, "new", "post", { window: "all" }).then(all => all.filter(it => press.isArticle(it) && !it.private));
+      held = { key, list };
+      list.catch(() => held?.list === list && (held = null));
+    }
+    return held.list;
+  };
+  const here = () => articlesOf({ sp: at.space, did: at.person ?? me });
+  const frontHere = () => press.front(at.space ? { space: at.space } : { person: at.person ?? me });
+
+  // THE BLOG's TOP: its picture (its own pages), its name, its tagline, its menu and search. `on`: the entry open.
+  function mast(front, on, { slim = false } = {}) {
+    const entries = [["", "Home"], ...front.categories.map(c => [`c/${encodeURIComponent(c.tag)}`, c.name]), ...(front.about.trim() ? [["about", "About"]] : [])];
+    const q = h("input", { type: "search", placeholder: "Search this blog", ariaLabel: "Search this blog", value: on === "search" ? decodeURIComponent(at.sub.slice(7)) : "" });
+    const name = h("a", { href: at.base });
+    if (front.title) name.textContent = front.title;
+    else if (at.space) name.textContent = space.shown(at.space);
+    else name.append(directory.nameEl(at.person ?? me, "span"));
+    return h("header", { className: `mast${slim ? " slim" : ""}` },
+      front.cover && !slim ? h("img", { className: "banner", src: front.cover, alt: "" }) : null,
+      h("div", { className: "name" },
+        h("div", {}, h(slim ? "div" : "h1", slim ? { className: "s" } : {}, name), front.tagline && !slim ? h("p", { className: "tagline", textContent: front.tagline }) : null),
+        // FOLLOW: the one follow — a person's menu, as Board's; a space's is the side panel's (Join, Follow).
+        at.who === "person" ? h("button", { type: "button", className: "cw-btn primary", textContent: "Follow…", onclick: e => person.open(e.currentTarget, at.person) }) : null,
+        front.mayChange && !slim ? link("Change the look", at.href("manage/look")) : null),
+      h("div", { className: "menu" },
+        h("nav", { ariaLabel: "Blog" }, ...entries.map(([sub, text]) => h("a", { href: sub ? at.href(sub) : at.base, className: sub === on ? "on" : "", textContent: text, ...(sub === on ? { ariaCurrent: "page" } : {}) }))),
+        h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), q.blur(), q.value.trim() && (location.hash = at.href(`search/${encodeURIComponent(q.value.trim())}`))) }, q)));
+  }
+
+  // AN ARTICLE in a list: its parts, laid out by the list it is in.
+  const picture = (it, href) => {
+    const src = picOf(it);
+    return src ? h("a", { className: "pic", href, tabIndex: -1, ariaHidden: "true" }, h("img", { src, alt: "", loading: "lazy" })) : null;
+  };
+  const heading = (it, href) => h("h3", {}, h("a", { href, textContent: it.title || "Untitled" }));
+  const excerpt = it => (it.body ? h("p", { className: "ex", textContent: markdown.plain(it.body).slice(0, 320) }) : null);
+  const line = (it, { by = true, where = false } = {}) =>
+    h("p", { className: "s" }, ...(by ? [cards.author(it.by, "blog"), " · "] : []), day(it.at), ` · ${minutes(it)} min read`, where && it.board ? ` · ${space.shown(it.board)}` : "", it.aud === "members" ? " · members only" : "");
+  const catOf = (it, front) => front.categories.find(c => items.tagsOf(it).includes(c.tag)) ?? null;
+  const inCat = (it, front) => {
+    const c = catOf(it, front);
+    return c ? h("a", { className: "in", href: `${placeBase(it)}/c/${encodeURIComponent(c.tag)}`, textContent: c.name }) : null;
+  };
+
+  // THE ARTICLES in the blog's THEME (its front page, a category, a tag, a search, a writer: all alike).
+  const STEP = 12;
+  let showing = { key: "", n: STEP };
+  function themed(list, all, front, { home = false } = {}) {
+    if (showing.key !== whereCap.key()) showing = { key: whereCap.key(), n: STEP };
+    const by = !!at.space;
+    const some = list.slice(0, front.theme === "minimal" ? showing.n * 5 : showing.n);
+    const more = some.length < list.length ? h("button", { type: "button", className: "cw-btn more", textContent: "Older articles", onclick: () => ((showing.n += STEP), draw()) }) : null;
+    const post = (it, ...kids) => h("article", { className: "post" }, ...kids);
+    if (front.theme === "minimal") {
+      const years = new Map();
+      for (const it of some) {
+        const y = new Date(it.at).getFullYear();
+        (years.get(y) ?? years.set(y, []).get(y)).push(it);
+      }
+      return [h("div", { className: "min" }, ...[...years].map(([y, xs]) => h("section", {}, h("h4", { textContent: String(y) }), ...xs.map(it => post(it, heading(it, pageOf(it)), h("span", { className: "s", textContent: new Date(it.at).toLocaleDateString(undefined, { month: "short", day: "numeric" }) }))))), more)];
+    }
+    if (front.theme === "magazine") {
+      // (The first one large on the front page only: a category or a search is a plain grid.)
+      const [lead, ...others] = home ? some : [null, ...some];
+      const text = it => h("div", { className: "txt" }, inCat(it, front), heading(it, pageOf(it)), excerpt(it), line(it, { by }));
+      const large = lead ? post(lead, picture(lead, pageOf(lead)), text(lead)) : null;
+      large?.classList.add("lead");
+      return [h("div", { className: "mag" }, large, others.length ? h("div", { className: "grid" }, ...others.map(it => post(it, picture(it, pageOf(it)), text(it)))) : null, more)];
+    }
+    // CLASSIC, its side: About's first words, the categories, what is read most.
+    const counts = tag => all.filter(it => items.tagsOf(it).includes(tag)).length;
+    const read = all.filter(it => it.counts?.view).sort((a, b) => b.counts.view - a.counts.view).slice(0, 5);
+    const aside = [
+      front.about.trim() ? h("section", {}, h("h4", { textContent: "About" }), h("p", {}, `${markdown.plain(front.about).slice(0, 180)}${markdown.plain(front.about).length > 180 ? "… " : " "}`, h("a", { href: at.href("about"), textContent: "More" }))) : null,
+      front.categories.length ? h("section", {}, h("h4", { textContent: "Categories" }), h("ul", {}, ...front.categories.map(c => h("li", {}, h("a", { href: at.href(`c/${encodeURIComponent(c.tag)}`), textContent: c.name }), h("span", { className: "s", textContent: String(counts(c.tag)) }))))) : null,
+      read.length >= 3 ? h("section", {}, h("h4", { textContent: "Most read" }), h("ul", {}, ...read.map(it => h("li", {}, h("a", { href: pageOf(it), textContent: it.title || "Untitled" }))))) : null,
+    ].filter(Boolean);
+    const box = h("div", { className: "classic" }, h("div", { className: "posts" }, ...some.map(it => post(it, picture(it, pageOf(it)), inCat(it, front), heading(it, pageOf(it)), line(it, { by }), excerpt(it))), more), aside.length ? h("aside", {}, ...aside) : null);
+    if (!aside.length) box.style.gridTemplateColumns = "minmax(0, 46rem)", (box.style.justifyContent = "center");
+    return [box];
+  }
+
+  // A BLOG's PAGES that list: its front, a category, a tag, a search, a writer's.
+  async function blog(sub) {
+    const [front, all] = await Promise.all([frontHere(), here()]);
+    const [kind, raw = ""] = [sub.split("/")[0], sub.slice(sub.indexOf("/") + 1)];
+    const arg = sub.includes("/") ? decodeURIComponent(raw) : "";
+    const page = (on, head, list, empty, opts) => h("div", { className: "page" }, mast(front, on), head, ...(list.length ? themed(list, all, front, opts) : [none(empty)]));
+    if (kind === "c" || kind === "t") {
+      const cat = front.categories.find(c => c.tag === arg);
+      return page(cat ? `c/${encodeURIComponent(arg)}` : null, h("h2", { textContent: cat?.name ?? `#${arg}` }), all.filter(it => items.tagsOf(it).includes(arg)), `Nothing in ${cat?.name ?? `#${arg}`} yet.`);
+    }
+    if (kind === "search") {
+      const names = new Map(await Promise.all([...new Set(all.map(it => it.by))].map(async did => [did, await ctx.optional("blog: directory.name", directory.name(did), () => "")])));
+      const found = press.find(all, arg, { nameOf: did => names.get(did) ?? "" });
+      return page("search", h("h2", { textContent: `${found.length} ${found.length === 1 ? "article" : "articles"} for “${arg}”` }), found, "Nothing here has all of those words. Try fewer, or another spelling.");
+    }
+    if (kind === "by") return page(null, h("h2", {}, "Articles by ", cards.author(arg, "blog")), all.filter(it => it.by === arg), "Nothing published here by this writer.");
+    if (kind === "about") return h("div", { className: "page" }, mast(front, "about"), h("div", { className: "art" }, h("div", { className: "col" }, h("h1", { textContent: "About" }), front.about.trim() ? h("div", { className: "body" }, markdown.render(front.about)) : none("This blog has not said anything about itself."))));
+    const mine = at.who === "mine" || (at.space && !at.others && !at.space.outside);
+    return page("", null, all, mine ? "Nothing published yet. Write your first article and it shows here." : "Nothing published yet.", { home: true });
+  }
+
+  // A LIST ACROSS BLOGS: what the feed bar picks; Discover and Following searched too.
+  async function stream(sub) {
+    const q = sub.startsWith("search/") ? decodeURIComponent(sub.slice(7)) : "";
+    const title = at.saved ? "Saved articles" : at.shared ? "Shared with you" : at.who === "discover" ? (q ? `“${q}”` : "Public articles") : /^friends/.test(sub) ? "Your friends' articles" : "Following";
+    const read = at.saved || at.shared ? at.read.strict({ kinds: ["post"] }) : at.read.strict({ kinds: ["post"], ...(q ? { sort: "new", window: 365 } : { sort: bar.sort(), ...bar.options() }) });
+    const got = (await read).filter(it => press.isArticle(it) && (at.saved || at.shared || !it.private));
+    const list = q ? press.find(got, q) : at.saved || at.shared ? got : bar.reorder(got);
+    const find = h("input", { type: "search", placeholder: "Search public articles", ariaLabel: "Search public articles", value: q });
+    const href = it => (at.who === "discover" ? at.href(`p/${it.ref}`) : pageOf(it));
+    const say = at.saved ? "Nothing saved yet. Save on an article keeps it here." : at.shared ? "Nothing shared with you." : q ? "No public article of the last year has all of those words." : at.who === "discover" ? `No public articles ${bar.span()}.` : `Nothing ${bar.span()}. What the people and spaces you follow publish shows here.`;
+    return h("div", { className: "list" },
+      h("div", { className: "head" }, h("h2", { textContent: title }), at.who === "discover" ? h("form", { className: "find", role: "search", onsubmit: e => (e.preventDefault(), find.blur(), (location.hash = find.value.trim() ? at.href(`search/${encodeURIComponent(find.value.trim())}`) : at.base)) }, find) : null),
+      at.saved || at.shared || q ? null : bar.el(),
+      ...(list.length ? list.map(it => h("article", { className: "post" }, h("div", { className: "txt" }, heading(it, href(it)), excerpt(it), line(it, { where: true })), picture(it, href(it)))) : [none(say)]),
+      at.saved || at.shared || q ? null : bar.older("Older articles", list.length));
+  }
 
   // AN ARTICLE whole.
   async function article(ref) {
-    root.replaceChildren(theme.loading("Opening the article…"));
+    outer.replaceChildren(theme.loading("Opening the article…"));
     const outside = await items.outsideOf(ref);
     const it = await items.get(ref, { outside });
-    if (!it) return root.replaceChildren(h("p", { className: "none", textContent: "This article is not there (removed, or not found yet)." }));
+    if (!it) return outer.replaceChildren(none("This article is not there (removed, or not found yet)."));
     // GATED (adult content not chosen, a level's item): the one item page decides what shows.
     if (it.meta?.gate || it.meta?.level || (items.isNsfw(it) && it.by !== me && !(await items.nsfwShown())))
-      return root.replaceChildren(await (await ctx.require("item-page")).show(ref, { outside, app: "blog", back: base(), discover: at.who === "discover" }));
+      return outer.replaceChildren(await (await ctx.require("item-page")).show(ref, { outside, app: "blog", back: at.base, discover: at.who === "discover" }));
     const b = blogOf(it);
+    const home = placeBase(it);
+    const front = await press.front(it.board ? { space: at.space?.id === it.board.id ? at.space : outside ? { ...outside, outside: true } : it.board } : { person: it.by });
     const inlined = markdown.inlined(it.body);
     const cover = press.coverOf(it, { kindOf: markdown.kindOf, keyOf: markdown.keyOf, inlined });
     const toc = press.headingsOf(it.body);
-    const { minutes: min, words } = press.readingTime(it.body);
     items.view(ref, { outside });
     const col = h("div", { className: "col" });
     // REVIEW COPY: said, and — an editor's — approved or declined here.
     if (b.review === "pending") {
       const sp = it.board?.id ? await items.boardOf(it.board.id) : null;
       const editor = sp ? await press.mayEdit(sp) : false;
-      col.append(h("div", { className: "flag" }, h("b", { textContent: "In review · " }), "members only until an editor approves it.", editor && it.by !== me ? verdict(ref, () => draw()) : null));
+      col.append(h("div", { className: "flag" }, h("b", { textContent: "In review. " }), "Only members see it until an editor approves it.", editor && it.by !== me ? (await ctx.require("blog-manage")).verdict(ref, () => draw()) : null));
     }
-    if (it.private) col.append(h("div", { className: "flag", textContent: b.draft ? "📝 A draft · only you" : "🔒 Only you" }));
+    if (it.private) col.append(h("div", { className: "flag", textContent: b.draft ? "A draft: only you see it." : "Only you see this." }));
     if (cover) col.append(h("div", { className: "cover" }, markdown.fileView(cover, { item: it.ref, alt: it.title })));
+    const cat = inCat(it, front);
+    if (cat) col.append(cat);
     col.append(h("h1", { textContent: it.title || "Untitled" }));
-    const subscribe = it.by !== me ? h("button", { type: "button", className: "cw-btn", textContent: "Subscribe…", onclick: e => person.open(e.currentTarget, it.by) }) : null;
     col.append(
       h(
         "div",
@@ -176,25 +311,22 @@ export async function mount(ctx, el) {
         cards.author(it.by, "blog"),
         h("span", { textContent: `· ${day(it.at)}` }),
         it.edited ? h("span", { textContent: `· updated ${ago(it.edited)}` }) : null,
-        h("span", { textContent: `· ${min || 1} min read (${words} words)` }),
-        it.board ? h("span", {}, "· in ", h("a", { href: `#/s/${it.board.id}/blog`, textContent: space.shown(it.board) })) : null,
-        subscribe,
+        h("span", { textContent: `· ${minutes(it)} min read` }),
+        it.board ? h("a", { href: `${home}/by/${it.by}`, textContent: "All by this writer" }) : null,
       ),
     );
-    const tags = items.tagsOf(it).filter(t => t !== "nsfw");
-    if (tags.length) col.append(h("div", { className: "chips" }, ...tags.map(t => h("a", { href: `${placeBase(it)}/t/${encodeURIComponent(t)}`, textContent: `#${t}` }))));
     // ITS TEXT whole (`markdown`), its other files below (its cover shown above).
     const md = markdown.render(it.body, it.files ?? [], { item: it.ref });
     const rest = (it.files ?? []).filter(f => !inlined.has(markdown.keyOf(f)) && f !== cover);
     col.append(h("div", { className: "body" }, md, rest.length ? attachments.show(rest, { item: it.ref }) : null));
     // ITS CONTENTS: each heading drawn (top level, in order) given its slug; a click scrolls there (the address is the app's).
-    const drawn = [...md.querySelectorAll(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6")];
+    const drawnHeads = [...md.querySelectorAll(":scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6")];
     toc.forEach((x, i) => {
-      const hd = drawn[i]?.textContent.trim() === x.text ? drawn[i] : drawn.find(d => d.textContent.trim() === x.text && !d.id);
+      const hd = drawnHeads[i]?.textContent.trim() === x.text ? drawnHeads[i] : drawnHeads.find(d => d.textContent.trim() === x.text && !d.id);
       if (hd) hd.id = `h-${x.slug}`;
     });
     const nav =
-      toc.length >= 2
+      toc.length >= 3
         ? h(
             "nav",
             { className: "toc", ariaLabel: "Contents" },
@@ -202,245 +334,107 @@ export async function mount(ctx, el) {
             h("ol", {}, ...toc.map(x => h("li", { style: `padding-left:${(x.level - Math.min(...toc.map(y => y.level))) * 12}px` }, h("button", { type: "button", textContent: x.text, onclick: () => md.querySelector(`#h-${CSS.escape(x.slug)}`)?.scrollIntoView({ behavior: "smooth", block: "start" }) })))),
           )
         : null;
+    const tags = items.tagsOf(it).filter(t => t !== "nsfw" && !front.categories.some(c => c.tag === t));
+    if (tags.length) col.append(h("div", { className: "chips" }, ...tags.map(t => h("a", { href: `${home}/t/${encodeURIComponent(t)}`, textContent: `#${t}` }))));
     // ITS ACTIONS (`actions`: votes, share, save … edit, delete) and ITS COMMENTS (`comments`: the one thread).
     let threadAt = null;
     const actionsCap = await ctx.require("actions");
-    const bar = actionsCap.bar(it, {
+    col.append(actionsCap.bar(it, {
       outside,
       vote: true,
       open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }),
       discover: at.who === "discover",
-      removed: () => (location.hash = base()),
+      removed: () => (location.hash = at.base),
       changed: () => draw(),
-      edit: it.by === me && !it.private ? () => (location.hash = `${placeBase(it)}/edit/${it.ref}`) : null,
+      edit: it.by === me && !it.private ? () => (location.hash = `${home}/edit/${it.ref}`) : null,
       // Shared as the ARTICLE it is read as here (this page's own address), not its Board page.
-      link: () => `${location.origin}${location.pathname}${location.hash}`,
-    });
-    col.append(bar);
+      link: () => `${ctx.site ?? `${location.origin}${location.pathname}`}${pageOf(it)}`,
+    }));
+    // THE ONES BEFORE AND AFTER IT in its blog: put in once its blog is read (the article never waits for them).
+    const beside = h("nav", { className: "beside", ariaLabel: "More from this blog" });
+    if (press.isArticle(it) && !it.private)
+      ctx.background("blog: beside", articlesOf({ sp: it.board ?? null, did: it.by }).then(all => {
+        const { older, newer } = press.around(all, it.ref);
+        const to = (x, cls, label) => (x ? h("a", { className: cls, href: pageOf(x) }, h("span", { className: "s", textContent: label }), h("b", { textContent: x.title || "Untitled" })) : null);
+        beside.replaceChildren(...[to(older, "older", "Previous"), to(newer, "newer", "Next")].filter(Boolean));
+      }));
     const thread = await (await ctx.require("comments")).create({ item: it, outside, app: "blog" });
     const head = h("h3", { textContent: "Comments" });
-    thread.onCount?.(n => (head.textContent = n ? `💬 ${n} Comment${n === 1 ? "" : "s"}` : "Comments"));
+    thread.onCount?.(n => (head.textContent = n ? `${n} Comment${n === 1 ? "" : "s"}` : "Comments"));
     threadAt = h("div", { className: "thread" }, head, thread.el);
-    col.append(threadAt);
+    col.append(beside, threadAt);
+    // (Its blog's top, small: read from Discover too, it says whose it is and leads there.)
+    const was = at;
+    const top = at.who === "discover" ? h("div", { className: "head" }, link("Back to public articles", at.base), link("Open this blog", home)) : (at = was, mast(front, null, { slim: true }));
     const page = h("div", { className: "art" }, col, nav);
-    root.replaceChildren(page);
+    outer.replaceChildren(h("div", { className: "page" }, top, page));
     // ITS TIME read (`usage`), as every item page counts it.
     ctx.background("blog: ctx.require", ctx.require("usage").then(u => (u.opened(it.ref, { kind: it.kind, title: it.title ?? null }), u.reading(page, it.ref, { kind: it.kind, title: it.title ?? null }))));
   }
 
-  // AN EDITOR's WORD on a review copy: approve, or decline with a note.
-  function verdict(ref, done) {
-    const note = h("input", { type: "text", placeholder: "Note (optional)", maxLength: 280 });
-    const said = h("span", { className: "said" });
-    const go = yes => press.approve(ref, yes, note.value.trim()).then(done, e => (said.textContent = ctx.say(e)));
-    return h("div", { className: "tools", style: "margin-top:6px" }, note, h("button", { type: "button", className: "cw-btn primary", textContent: "✅ Approve", onclick: () => go(true) }), h("button", { type: "button", className: "cw-btn", textContent: "❌ Decline", onclick: () => go(false) }), said);
-  }
-
-  // A PUBLICATION's REVIEW QUEUE (its editors).
-  async function reviewPage() {
-    const sp = at.space;
-    root.replaceChildren(h("h2", { textContent: `📰 ${space.shown(sp)} · review` }), theme.loading("Reading what waits…"));
-    if (!(await press.mayEdit(sp))) return root.replaceChildren(h("p", { className: "none", textContent: "Only this publication's editors (who may moderate here) review." }));
-    const list = await press.review(sp);
-    root.replaceChildren(
-      h("h2", { textContent: `📰 ${space.shown(sp)} · review` }),
-      h("p", { className: "s", textContent: "Members' articles waiting for an editor (the last 90 days). Approved: their author's page publishes it." }),
-      ...(list.length
-        ? list.map(it =>
-            h(
-              "div",
-              { className: "row", style: "grid-template-columns:minmax(0,1fr)" },
-              h("h3", {}, h("a", { href: at.href(`p/${it.ref}`), textContent: it.title || "Untitled" })),
-              h("div", { className: "s" }, cards.author(it.by, "blog"), ` · sent ${ago(it.at)} · ${minutes(it) || 1} min read`, it.word ? ` · ${it.word.word === "approved" ? "✅ approved" : "❌ declined"} by ` : "", it.word ? directory.nameEl(it.word.by, "span") : null),
-              it.by !== me ? verdict(it.ref, () => draw()) : h("p", { className: "s", textContent: "Yours: another editor approves it." }),
-            ),
-          )
-        : [h("p", { className: "none", textContent: "Nothing waits for review." })]),
-    );
-  }
-
-  // YOUR DRAFTS (every place's): scheduled, in review, declined — edit, publish now, delete.
-  async function draftsPage() {
-    root.replaceChildren(h("h2", { textContent: "📝 Drafts" }), theme.loading("Reading your drafts…"));
-    const list = await press.drafts();
-    const spaces = new Map((await space.mine()).map(s => [s.id, s]));
-    const line = d => {
-      const b = blogOf(d);
-      const said = h("span", { className: "said" });
-      const publish = h("button", { type: "button", className: "cw-btn primary", textContent: b.review ? "Send again" : "Publish now" });
-      const go = theme.action(publish, () => press.publish(d).then(x => (x.review ? draw() : (location.hash = `${b.place ? `#/s/${b.place}/blog` : "#/blog"}/p/${x.ref}`)), e => ((said.textContent = ctx.say(e)), Promise.reject(e))), { busy: "Publishing…", done: "Done ✓" });
-      publish.onclick = () => ctx.background("blog: go", go());
-      const del = h("button", { type: "button", className: "cw-btn", textContent: "Delete" });
-      del.onclick = () => (del.dataset.armed === "1" ? items.remove(d.ref).then(() => draw(), e => (said.textContent = ctx.say(e))) : ((del.dataset.armed = "1"), (del.textContent = "Confirm: delete")));
-      const where = b.place ? `for ${spaces.get(b.place) ? space.shown(spaces.get(b.place)) : "a space you left"}` : "for your blog";
-      const state = b.review ? (b.declined ? "❌ declined — change it and send again" : `in review since ${ago(b.review.at)}`) : Number.isFinite(b.due) ? `⏰ publishes ${new Date(b.due).toLocaleString()}${b.due <= Date.now() ? " (due: the next page open publishes it)" : ""}` : "not scheduled";
-      return h("div", { className: "row", style: "grid-template-columns:minmax(0,1fr)" }, h("h3", {}, h("a", { href: `#/blog/write/${d.ref}`, textContent: d.title || "Untitled draft" })), h("div", { className: "s", textContent: `${where} · ${state} · saved ${ago(d.edited || d.at)}` }), h("div", { className: "tools" }, h("a", { className: "cw-btn", href: `#/blog/write/${d.ref}`, textContent: "Edit" }), publish, del, said));
-    };
-    root.replaceChildren(
-      h("h2", { textContent: "📝 Drafts" }),
-      h("p", { className: "s", textContent: "Only you read these (your account's private posts). A scheduled one publishes when it is due while any Craftworks page of yours is open; with none open then, it publishes the next time one opens." }),
-      h("div", { className: "list" }, ...(list.length ? list.map(line) : [h("p", { className: "none", textContent: "No drafts." })])),
-    );
-  }
-
-  // WRITE: a new draft (here: your blog, or the space open), an existing draft (`write/<ref>`), or a published article
-  // changed (`edit/<ref>`).
-  async function writePage({ draftRef = null, editRef = null } = {}) {
-    root.replaceChildren(theme.loading("Opening the editor…"));
+  // WRITE: a new article (here: your blog, or the space open), a draft (`write/<ref>`), or a published one changed
+  // (`edit/<ref>`).
+  async function write({ draftRef = null, editRef = null } = {}) {
+    outer.replaceChildren(theme.loading("Opening the editor…"));
     const it = draftRef || editRef ? await items.get(draftRef ?? editRef) : null;
-    if ((draftRef || editRef) && (!it || it.by !== me)) return root.replaceChildren(h("p", { className: "none", textContent: "Not yours to change, or not there." }));
-    const b = blogOf(it);
-    const placeId = editRef ? (it.board?.id ?? null) : draftRef ? (b.place ?? null) : (at.space?.id ?? null);
+    if ((draftRef || editRef) && (!it || it.by !== me)) return outer.replaceChildren(none("Not yours to change, or not there."));
+    const placeId = editRef ? (it.board?.id ?? null) : draftRef ? (blogOf(it).place ?? null) : (at.space?.id ?? null);
     const sp = placeId ? await items.boardOf(placeId) : null;
-    if (placeId && !sp) return root.replaceChildren(h("p", { className: "none", textContent: "You are not in the space this is for." }));
-    const [mdEditor, publisher, audience] = await Promise.all(["md-editor", "publisher", "audience"].map(n => ctx.require(n)));
-    // Its FILES: kept as private as a draft is (its space's, or yours); made public with what is published public.
-    // (A published article's: where it is, `items.placeOf`; a draft's: where it will be, never public before it is —
-    // `items.uploadPlace` by its audience, "Anyone" read as its members' or yours until published.)
-    const placed = editRef && it ? await ctx.optional("blog: placeOf", items.placeOf(it), () => null) : null;
-    let who = null;
-    const draftAudience = () => { const a = who?.value?.() ?? (sp ? "members" : "private"); return a === "public" ? (sp ? "members" : "private") : a; };
-    const pick = placed
-      ? attachments.picker({ space: placed.place, from: { app: "blog" }, media: true, publish: true, public: () => placed.public })
-      : attachments.picker({ space: sp, from: { app: "blog" }, media: true, publish: true, audience: draftAudience });
-    if (it) pick.preset(it.files ?? []);
-    const ed = mdEditor.create({ value: it?.body ?? "", pick, label: "Article" });
-    const title = h("input", { name: "title", placeholder: "Title", maxLength: 300, value: it && it.title !== "Untitled draft" ? (it.title ?? "") : "", autocomplete: "off" });
-    const tg = publisher.tagFields(it ? items.tagsOf(it) : []);
-    // ITS COVER: one of its images (none chosen: its first image not in its text).
-    const coverSel = h("select", { name: "cover" });
-    const covers = () => {
-      const now = coverSel.value || it?.meta?.cover || "";
-      const imgs = ed.files().filter(f => markdown.kindOf(f) === "image");
-      coverSel.replaceChildren(h("option", { value: "", textContent: "Cover: its first image" }), ...imgs.map(f => h("option", { value: markdown.keyOf(f), textContent: `Cover: ${f.name ?? markdown.keyOf(f)}`, selected: markdown.keyOf(f) === now })));
-    };
-    covers();
-    coverSel.onfocus = covers;
-    pick.onChange?.(covers);
-    // WHOM IT IS FOR (`audience`, the one choice), once published — a published article keeps its own.
-    who = editRef ? null : await audience.picker({ space: sp, kind: "post", initial: b.audience ?? null });
-    const when = h("input", { type: "datetime-local", name: "due" });
-    if (Number.isFinite(b.due)) when.value = new Date(b.due - new Date(b.due).getTimezoneOffset() * 60e3).toISOString().slice(0, 16);
-    const review = sp && !editRef ? await press.needsReview(sp) : false;
-    const said = h("p", { className: "said" });
-    const save = h("button", { type: "button", className: "cw-btn", textContent: "Save draft" });
-    const schedule = h("button", { type: "button", className: "cw-btn", textContent: "Schedule" });
-    const publish = h("button", { type: "button", className: "cw-btn primary", textContent: editRef ? "Save" : review ? "Send to the editors" : "Publish" });
-    const fields = () => ({ title: title.value.trim(), body: ed.value().trim(), files: ed.files(), tags: tg.value(), cover: coverSel.value || null });
-    const draftOf = async due => {
-      return press.saveDraft({ ref: draftRef, ...fields(), place: sp?.id ?? null, audience: who?.value() ?? "public", write: who?.write() ?? null, level: who?.level() ?? "", due });
-    };
-    const guard = () => {
-      if (ed.busy()) throw new Error("Still sending the files: a moment…");
-      if (!title.value.trim()) throw new Error("An article needs a title.");
-    };
-    // Each button RUNS ONCE at a time (`theme.action`: locked and saying so), its error said under the form.
-    const run = (btn, fn, words) => {
-      const act = theme.action(btn, async () => {
-        said.textContent = "";
-        try {
-          guard();
-          await fn();
-        } catch (e) {
-          said.textContent = ctx.say(e);
-          throw e;
-        }
-      }, words);
-      btn.onclick = () => ctx.background("blog: act", act());
-    };
-    if (editRef) {
-      run(publish, async () => {
-        const f = fields();
-        await items.editItem(it.ref, f.body, { files: f.files, title: f.title, meta: { ...(it.meta ?? {}), tags: f.tags, ...(f.cover ? { cover: f.cover } : { cover: undefined }) } });
-        location.hash = `${placeBase(it)}/p/${it.ref}`;
-      }, { busy: "Saving…", done: "Saved ✓" });
-    } else {
-      run(save, async () => {
-        const ref = await draftOf(null);
-        if (!draftRef) location.hash = `#/blog/write/${ref}`;
-      }, { busy: "Saving…", done: "Saved ✓" });
-      run(schedule, async () => {
-        const due = when.value ? new Date(when.value).getTime() : NaN;
-        if (!Number.isFinite(due) || due <= Date.now()) throw new Error("Choose a time in the future to schedule it.");
-        await draftOf(due);
-        location.hash = "#/blog/drafts";
-      }, { busy: "Scheduling…", done: "Scheduled ✓" });
-      run(publish, async () => {
-        const ref = await draftOf(null);
-        const d = await items.get(ref);
-        if (!d) throw new Error("the draft was saved but is not read back yet: publish it from Drafts");
-        const x = await press.publish(d);
-        location.hash = x.review ? "#/blog/drafts" : `${sp ? `#/s/${sp.id}/blog` : "#/blog"}/p/${x.ref}`;
-      }, { busy: review ? "Sending…" : "Publishing…", done: "Done ✓" });
-    }
-    const where = sp ? `In ${space.shown(sp)}${review ? " — its editors approve before it is public" : ""}.` : "On your blog.";
-    root.replaceChildren(
-      h(
-        "form",
-        { className: "write", onsubmit: e => e.preventDefault() },
-        h("h2", { textContent: editRef ? "✍️ Edit article" : draftRef ? "✍️ Draft" : "✍️ Write" }),
-        h("p", { className: "s", textContent: where }),
-        title,
-        ed.el,
-        h("div", { className: "line" }, coverSel),
-        tg.el,
-        who?.el ?? null,
-        editRef ? null : h("label", { className: "s" }, "Publish at ", when, " (Schedule: published by your page when due — or, with none open then, the next time one opens)"),
-        h("div", { className: "line" }, editRef ? null : save, editRef ? null : schedule, publish, h("a", { className: "cw-btn", href: editRef ? `${placeBase(it)}/p/${it.ref}` : draftRef ? "#/blog/drafts" : base(), textContent: "Cancel" })),
-        said,
-      ),
-    );
-    ed.focus?.();
+    if (placeId && !sp) return outer.replaceChildren(none("You are not in the space this is for."));
+    const front = await press.front(sp ? { space: sp } : { person: me });
+    outer.classList.add("writing");
+    await (await ctx.require("blog-write")).open({ root: outer, sp, it, draftRef, editRef, front, home: sp ? `#/s/${sp.id}/blog` : "#/blog", pageOf, go: hash => (location.hash = hash), stay: hash => ((staying = hash), (location.hash = hash)) });
   }
 
   let drawn = null;
+  let staying = null; // an address this page moves to without being drawn again (a draft saved: its own)
+  let holding = false; // something typed in Manage, not saved yet
   async function draw() {
     at = await whereCap.of({ kind: "post", app: "blog" });
     drawn = whereCap.key();
-    // ITS OWN SETTINGS (a space's, for who may manage its apps): drawn here, in the app.
-    if (at.sub === "settings") return void (view?.stop(), (view = null), (root = outer), at.tabs([]), await at.settings(outer));
-    const s = at.sub;
-    const mine = at.who === "mine";
-    const editor = at.space ? await ctx.optional("blog: press.mayEdit", press.mayEdit(at.space), () => false) : false;
-    at.tabs(
-      [
-        ...(at.who === "space" && editor ? [{ label: "Review", href: at.href("review"), on: s === "review" }] : []),
-        // (Always there, whichever page is open: your drafts — owner 10-22, no nav that comes and goes.)
-        { label: "Drafts", href: "#/blog/drafts", on: mine && s === "drafts" },
-      ],
-      { yoursOn: mine && (!s || s.startsWith("t/")), create: { label: "Write", href: at.space ? at.href("write") : "#/blog/write", on: s === "write" || s.startsWith("write/") } },
-    );
+    holding = false;
     view?.stop();
     view = null;
+    outer.classList.remove("writing");
+    // ITS OWN SETTINGS (a space's, for who may manage its apps): drawn here, in the app.
+    if (at.sub === "settings") return void (at.tabs([]), await at.settings(outer));
+    const s = at.sub;
+    const mine = at.who === "mine";
+    const inside = !!at.space && !at.others && !at.space.outside;
+    const manage = s === "manage" || s.startsWith("manage/") || s === "drafts" || s === "review";
+    at.tabs(
+      // (Always there, whichever page is open — owner 10-22, no nav that comes and goes: the blog open, else yours.)
+      [{ label: "Manage", href: inside ? at.href("manage") : "#/blog/manage", on: manage }],
+      { yoursOn: mine && !manage && !/^(write|edit|p)(\/|$)/.test(s), create: { label: "Write", href: inside ? at.href("write") : "#/blog/write", on: s === "write" || s.startsWith("write/") } },
+    );
     // WRITING (a new article, a draft, an edit) and an ARTICLE's page: drawn once — never again under its writer.
     const once = s.startsWith("p/")
       ? () => article(decodeURIComponent(s.slice(2)))
       : s === "write" && !at.others
-        ? () => writePage()
+        ? () => write()
         : s.startsWith("write/") && mine
-          ? () => writePage({ draftRef: decodeURIComponent(s.slice(6)) })
+          ? () => write({ draftRef: decodeURIComponent(s.slice(6)) })
           : s.startsWith("edit/") && !at.others
-            ? () => writePage({ editRef: decodeURIComponent(s.slice(5)) })
+            ? () => write({ editRef: decodeURIComponent(s.slice(5)) })
             : null;
-    if (once) return void ((root = outer), await once().catch(e => fail(outer, e)));
-    // THE BLOG, its DRAFTS, REVIEW and SAVED: a VIEW (`ctx.view`, render form) — built again when what it reads changes
-    // (your private posts arrive after the public ones), put in place only when it differs.
+    if (once) return void (await once().catch(async e => outer.replaceChildren(h("p", { className: "said", textContent: (await ctx.say(e)) ?? "" }))));
+    // EVERY OTHER PAGE: a VIEW (`ctx.view`, render form) — built again when what it reads changes, put in place only
+    // when it differs, never over what is being typed.
+    // (`…/drafts` and `…/review`, as they were linked before Manage: its Posts.)
+    const sub = s === "drafts" ? "posts/drafts" : s === "review" ? "posts/review" : s.replace(/^manage\/?/, "");
     view = ctx.view(outer, {
       render: async () => {
-        const box = h("div", { style: "display:contents" });
-        root = box;
-        if (at.saved) {
-          const list = (await at.read()).filter(press.isArticle);
-          box.replaceChildren(h("h2", { textContent: "★ Saved articles" }), h("div", { className: "list" }, ...(list.length ? list.map(it => row(it, { href: `${placeBase(it)}/p/${it.ref}` })) : [h("p", { className: "none", textContent: "Nothing saved: “Save” on an article keeps it here." })])));
-        } else if (s.startsWith("t/")) await home(decodeURIComponent(s.slice(2)));
-        else if (s === "drafts" && mine) await draftsPage();
-        else if (s === "review" && at.space) await reviewPage();
-        else await home();
-        return box;
+        if (at.who === "discover" || at.saved || at.shared || at.following || at.friends) return stream(s);
+        if (manage && (mine || inside)) return (await ctx.require("blog-manage")).page({ at: { ...at, me }, sub: sub || "posts", articles: here, front: await frontHere(), pageOf, touched: () => (holding = true), draw: () => draw() });
+        return blog(s);
       },
+      hold: () => holding,
     });
   }
-  let view = null;
   await draw();
-  whereCap.onMove(el, () => whereCap.key() !== drawn && draw());
+  whereCap.onMove(el, () => {
+    if (whereCap.key() === drawn) return;
+    if (staying && staying.endsWith(`/${ctx.sub}`)) return void ((drawn = whereCap.key()), (staying = null));
+    draw();
+  });
 }

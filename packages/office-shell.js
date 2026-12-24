@@ -11,6 +11,7 @@
 //     menus: { Insert: [...], Format: [...] },  // each entry { label, run, keys?, on?() } or "-" (a divider)
 //     tools: [[el, el], [el]],     // the app's toolbar groups
 //     edit: { undo, redo },        // the app's own (the toolbar's and Edit menu's Undo, Redo, and Ctrl+Z / Ctrl+Y)
+//     file,                        // its own first File entries, in place of New and Open…
 //     canvas,                      // the app's body (zoomed by View → Zoom)
 //   })
 //   el.append(shell.el)   shell.status("saving" | "saved" | "offline" | text)   shell.readOnly(on)
@@ -49,7 +50,7 @@ export async function start(ctx) {
   }`;
   document.head.append(css);
 
-  function create({ app = { name: "", icon: "", home: "#/" }, title = "", readOnly = false, onRename = null, actions = null, menus = {}, tools = [], edit = {}, canvas }) {
+  function create({ app = { name: "", icon: "", home: "#/" }, title = "", readOnly = false, onRename = null, actions = null, menus = {}, tools = [], edit = {}, file = null, canvas }) {
     const state = h("span", { className: "state" });
     const name = h("input", { className: "name", value: title, readOnly: readOnly || !onRename, ariaLabel: "Document name", spellcheck: false });
     let named = title;
@@ -73,8 +74,10 @@ export async function start(ctx) {
     // THE MENU BAR: the shell's common entries, the app's added — one drop open at a time, closed on a click outside.
     const common = {
       File: [
-        { label: "New", run: () => (location.hash = `${app.home}/new`) },
-        { label: "Open…", run: () => (location.hash = app.home) },
+        ...(file ?? [
+          { label: "New", run: () => (location.hash = `${app.home}/new`) },
+          { label: "Open…", run: () => (location.hash = app.home) },
+        ]),
         "-",
         { label: "Print", run: () => print(), keys: "Ctrl+P" },
       ],
@@ -158,6 +161,7 @@ export async function start(ctx) {
       status: s => (state.textContent = { saving: "Saving…", saved: "All changes saved", offline: "Not saved: offline" }[s] ?? String(s ?? "")),
       readOnly: on => ((readOnly = on), el.classList.toggle("ro", on), (name.readOnly = on || !onRename)),
       tools: setTools,
+      name: () => name.value.trim(),
       title: t => ((named = t), (name.value = t)),
     };
   }
