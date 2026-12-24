@@ -33,7 +33,7 @@ const nameElOf =
   (ctx, { name, levelOf, known = () => null }) =>
   (did, tag = "span", props = {}) => {
     const e = Object.assign(document.createElement(tag), props, { textContent: shown(did, known(did)) });
-    ctx.background("directory: Promise.all", Promise.all([name(did), ctx.optional("directory: levelOf", levelOf(did), () => null)]).then(([t, lv]) => (e.textContent = t + (BADGE[lv?.id] ?? ""))));
+    ctx.background("directory: Promise.all", Promise.all([name(did), ctx.optional("directory: levelOf", levelOf(did), () => null), ctx.require("theme")]).then(([t, lv, theme]) => e.replaceChildren(...theme.named(t), BADGE[lv?.id] ?? "")));
     return e;
   };
 // IN AN APP's FRAME (FOUNDATION §3, "THE FRAME RUNTIME"): the same helpers over the host's proxy (`cap`) — a name

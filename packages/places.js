@@ -32,14 +32,16 @@ export async function start(ctx) {
     return out;
   }
 
-  const h = (await ctx.require("theme")).h;
-  const initials = s =>
-    String(s)
-      .split(/\s+/)
-      .map(w => [...w][0] ?? "")
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || "?";
+  const { h, named, icon, face } = await ctx.require("theme");
+  document.head.append(h("style", { textContent: `@layer components {
+    .cw-rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: var(--cw-space-2) 0; width: 64px; box-sizing: border-box; flex: none; overflow-y: auto; scrollbar-width: none; background: var(--cw-chrome); }
+    .cw-rail a { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 28%; color: var(--cw-muted); text-decoration: none; font-size: 1.1rem; }
+    .cw-rail a:hover { background: var(--cw-hover); color: var(--cw-fg); }
+    .cw-rail a.on { color: var(--cw-accent); background: var(--cw-accent-soft); }
+    /* The one open: a bar in the app's colour at the rail's edge. */
+    .cw-rail a.on::before { content: ""; position: absolute; left: -10px; width: 4px; height: 26px; border-radius: 0 3px 3px 0; background: var(--cw-accent); }
+    .cw-rail a .cw-badge { position: absolute; top: -3px; right: -5px; margin: 0; box-shadow: 0 0 0 2px var(--cw-chrome); }
+  }` }));
   // Kept current: drawn again on every route, and when a space's apps change or someone logs in.
   // (ONE pair of listeners for every host drawn; a host no longer on the page is dropped.)
   const hosts = new Map(); // host → draw
@@ -57,17 +59,15 @@ export async function start(ctx) {
   // A RAIL (Discord's): a column of the places, each a round mark; the one open lit.
   function rail(host) {
     host.classList.add("cw-rail");
-    host.style.cssText = "display:flex;flex-direction:column;gap:8px;padding:8px 6px;width:56px;align-items:center;background:var(--cw-surface-2,#8881);";
     keep(host, async () => {
       const ps = await list();
       host.replaceChildren(
         ...ps.map(p => {
-          const a = h("a", { href: p.href, title: p.label, textContent: p.id === "" ? "Me" : p.id === "discover" ? "🌐" : initials(p.label) });
-          a.style.cssText = `display:grid;place-items:center;width:42px;height:42px;border-radius:${p.on ? "14px" : "50%"};background:${p.on ? "var(--cw-accent,#5865f2)" : "var(--cw-surface,#8882)"};color:${p.on ? "#fff" : "inherit"};text-decoration:none;font-weight:600;font-size:.85rem;position:relative`;
+          const a = h("a", { href: p.href, title: p.label, ariaLabel: p.label, className: p.on ? "on" : "" }, p.id === "" ? icon("chat") : p.id === "discover" ? icon("globe") : face(p.label, p.id, { size: 40, square: true }));
           if (p.count) a.append(h("span", { className: "cw-badge", textContent: String(p.count) }));
           return a;
         }),
-        h("a", { href: "#/spaces", title: "Spaces: make or join one", textContent: "+", style: "display:grid;place-items:center;width:42px;height:42px;border-radius:50%;border:1px dashed #8886;text-decoration:none" }),
+        h("a", { href: "#/spaces", title: "Make or join a space", ariaLabel: "Make or join a space" }, icon("plus")),
       );
     });
     return host;
@@ -141,7 +141,7 @@ export async function start(ctx) {
         const main = [...app.filter(a => a.role === "home"), ...app.filter(a => a.role === "discover")];
         // YOU: yours, saved, the app's own; its create last.
         const you = [...app.filter(a => a.role === "you"), ...app.filter(a => a.role === "create")];
-        const spaces = ps.filter(p => p.id && p.id !== "discover").map(p => ({ label: p.label, href: p.href, on: p.on, count: p.count ?? 0 }));
+        const spaces = ps.filter(p => p.id && p.id !== "discover").map(p => ({ label: p.label, code: true, href: p.href, on: p.on, count: p.count ?? 0 }));
         // A SPACE SEEN FROM OUTSIDE (in it nowhere: Discover's, a link): Join / Follow there.
         const here = ctx.space && ctx.space !== "discover" && !spaces.some(p => p.on) ? ctx.space : null;
         return app.length + spaces.length + (here ? 1 : 0) < 2 && !here ? [] : { main, you, spaces, here };
@@ -149,7 +149,7 @@ export async function start(ctx) {
       empty: d => Array.isArray(d) && !d.length,
       draw: async ({ main, you, spaces, here }) => {
         const link = (x, cls = "") => {
-          const a = x.href ? h("a", { href: x.href, className: `${cls}${x.on ? " on" : ""}`.trim(), textContent: x.label }) : h("button", { type: "button", className: `cw-flat ${cls}`.trim(), textContent: x.label, onclick: () => runs.get(x.label)?.() });
+          const a = x.href ? h("a", { href: x.href, className: `${cls}${x.on ? " on" : ""}`.trim(), }, ...(x.code ? named(x.label) : [x.label])) : h("button", { type: "button", className: `cw-flat ${cls}`.trim(), textContent: x.label, onclick: () => runs.get(x.label)?.() });
           if (x.on) a.setAttribute("aria-current", "page");
           if (x.count) a.append(h("span", { className: "cw-badge", textContent: String(x.count) }));
           return a;

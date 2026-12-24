@@ -18,36 +18,43 @@ export function mount(ctx, el) {
 
 async function mountDock(ctx, el) {
   el.innerHTML = `<style>@layer components {
-    .cw-dock-pad { height: 76px; }
-    .cw-dock { position: fixed; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 2147482000; display: flex; align-items: flex-end; gap: 4px;
-      padding: 6px 10px; border-radius: 18px; background: color-mix(in srgb, var(--cw-surface) 82%, transparent); backdrop-filter: blur(14px);
-      border: 1px solid var(--cw-line); box-shadow: var(--cw-shadow-lg); max-width: calc(100vw - 24px); overflow-x: auto; }
-    .cw-dock a, .cw-dock button { position: relative; display: grid; place-items: center; width: 46px; height: 46px; font-size: 30px; line-height: 1;
-      text-decoration: none; border: 0; background: none; cursor: pointer; border-radius: 12px; transition: transform .12s; color: inherit; }
-    .cw-dock a:hover, .cw-dock button:hover { transform: translateY(-4px) scale(1.12); }
-    .cw-dock .open::after { content: ""; position: absolute; bottom: -3px; width: 4px; height: 4px; border-radius: 50%; background: var(--cw-fg); }
-    .cw-dock .here { background: var(--cw-hover); }
-    .cw-dock .sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--cw-line); }
+    /* THE DOCK's BAR: the page ends at its line — nothing of the page behind the dock, no empty strip above it. */
+    .cw-dock-bar { display: flex; justify-content: center; align-items: center; height: var(--cw-dock-h); box-sizing: border-box; background: var(--cw-chrome); }
+    .cw-dock { position: relative; z-index: 45; display: flex; align-items: center; gap: 4px; max-width: 100%; }
+    .cw-dock a, .cw-dock button { position: relative; flex: none; display: grid; place-items: center; padding: 0; width: 44px; height: 48px; font-size: 34px; line-height: 1;
+      text-decoration: none; border: 0; background: none; cursor: pointer; border-radius: 12px; color: inherit; }
+    .cw-dock .up { transition: transform .12s; }
+    .cw-dock a:hover .up, .cw-dock button:hover .up { transform: translateY(-3px); }
+    .cw-dock .up { display: grid; place-items: center; width: 1em; height: 1em; }
+    .cw-dock .up > .cw-i { width: 24px; height: 24px; }
+    /* Open: a dot under it; the one on screen: a bar in its colour. */
+    .cw-dock .open::after, .cw-dock .here::after { content: ""; position: absolute; bottom: 0; width: 4px; height: 4px; border-radius: 2px; background: var(--cw-muted); }
+    .cw-dock .here::after { width: 18px; background: var(--cw-accent); }
+    @media (prefers-reduced-motion: reduce) { .cw-dock .up { transition: none; } }
+    .cw-dock .sep { width: 1px; align-self: stretch; margin: 10px 6px; background: var(--cw-line); }
     .cw-dock .tip { position: absolute; bottom: 54px; padding: 2px 8px; border-radius: 6px; background: var(--cw-surface); border: 1px solid var(--cw-line);
       font-size: 12px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .1s; }
     .cw-dock a:hover .tip, .cw-dock button:hover .tip, .cw-dock a:focus-visible .tip { opacity: 1; }
+    /* A PHONE: the ☰ of the side panel has the bar's left end (places-side), the dock the rest — it scrolls, never covers. */
+    @media (max-width: 760px) { .cw-dock-bar { padding: 0 8px 0 56px; } .cw-dock { overflow-x: auto; scrollbar-width: none; gap: 2px; } .cw-dock .sep { margin-inline: 2px; } .cw-dock .tip { display: none; } }
+    /* The page's TRACE is opened from the app viewer while there is a dock (its own button: only while it is open). */
+    #cw-trace:not(.on) { display: none; }
     .cw-viewer { position: fixed; inset: 0; z-index: 2147482500; background: color-mix(in srgb, var(--cw-bg) 70%, transparent); backdrop-filter: blur(18px);
       overflow: auto; padding: 48px 24px 120px; }
-    .cw-viewer h3 { max-width: 1000px; margin: 0 auto 12px; color: var(--cw-muted); font-size: var(--cw-text-sm); letter-spacing: .06em; }
+    .cw-viewer h3 { max-width: 1000px; margin: 0 auto 12px; font-size: 1.25rem; }
     .cw-viewer .open { max-width: 1000px; margin: 0 auto 32px; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; }
     .cw-viewer .card { display: grid; gap: 6px; padding: 16px; border-radius: 14px; background: var(--cw-surface); border: 1px solid var(--cw-line);
       box-shadow: var(--cw-shadow); text-decoration: none; color: inherit; }
-    .cw-viewer .card .ic { font-size: 36px; }
     .cw-viewer .card small { color: var(--cw-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .cw-viewer .card.here { outline: 2px solid var(--cw-accent); }
     .cw-viewer .cats h4 { max-width: 1000px; margin: 18px auto 10px; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-viewer .all { max-width: 1000px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 18px 8px; }
     .cw-viewer .all a { display: grid; justify-items: center; gap: 6px; text-decoration: none; color: inherit; font-size: 13px; }
-    .cw-viewer .all a span:first-child { font-size: 44px; }
+    .cw-viewer .foot { max-width: 1000px; margin: 32px auto 0; }
     .cw-viewer .none { max-width: 1000px; margin: 0 auto 32px; color: var(--cw-muted); }
-  }</style><div class="cw-dock-pad"></div><nav class="cw-dock" aria-label="Dock"></nav>`;
+  }</style><div class="cw-dock-bar"><nav class="cw-dock" aria-label="Dock"></nav></div>`;
   const dock = el.querySelector(".cw-dock");
-  const h = (await ctx.require("theme")).h;
+  const { h, icon: line, appIcon } = await ctx.require("theme");
   const appOf = route => (ctx.apps ?? []).find(a => a.route === route);
 
   // THE APPS OPEN this session: each app's last place (its address), newest first.
@@ -67,7 +74,7 @@ async function mountDock(ctx, el) {
   let pinned = new Set();
   let installed = null;
   const icon = (a, { href, here, isOpen, label }) =>
-    h("a", { href, className: `${isOpen ? "open" : ""} ${here ? "here" : ""}`.trim(), ariaLabel: label ?? a.name, textContent: a.icon ?? "▫️" }, h("span", { className: "tip", textContent: label ?? a.name }));
+    h("a", { href, className: `${isOpen ? "open" : ""} ${here ? "here" : ""}`.trim(), ariaLabel: label ?? a.name }, h("span", { className: "up" }, a.line ? line(a.line) : appIcon(a)), h("span", { className: "tip", textContent: label ?? a.name }));
 
   function draw() {
     const here = ctx.route;
@@ -75,13 +82,13 @@ async function mountDock(ctx, el) {
     // THE DOCK (owner 10-21): Home | the pinned apps | the LAST FOUR opened (not pinned) | the browser (every app).
     const recent = [...open.keys()].reverse().map(appOf).filter(a => a && !pinned.has(a.route)).slice(0, 4);
     dock.replaceChildren(
-      icon({ icon: "🏠", name: "Home" }, { href: "#/", here: here === "/", label: "Home" }),
+      icon({ line: "home", name: "Home" }, { href: "#/", here: here === "/", label: "Home" }),
       ...(pins.length ? [h("span", { className: "sep" })] : []),
       ...pins.map(a => icon(a, { href: open.get(a.route)?.hash ?? ctx.entryOf(a), here: here === a.route, isOpen: open.has(a.route) })),
       ...(recent.length ? [h("span", { className: "sep" })] : []),
       ...recent.map(a => icon(a, { href: open.get(a.route).hash, here: here === a.route, isOpen: true })),
       h("span", { className: "sep" }),
-      h("button", { type: "button", ariaLabel: "Browser: open apps and all apps", textContent: "▦", onclick: () => viewer() }, h("span", { className: "tip", textContent: "Browser" })),
+      h("button", { type: "button", ariaLabel: "Browser: open apps and all apps", onclick: () => viewer() }, h("span", { className: "up" }, line("apps")), h("span", { className: "tip", textContent: "Browser" })),
     );
   }
 
@@ -104,16 +111,18 @@ async function mountDock(ctx, el) {
     const openList = [...open.entries()].reverse().map(([route, o]) => [appOf(route), o]).filter(([a]) => a);
     // ALL APPS, BY CATEGORY (`app-icons.byCategory`: the one grouping — Home's and the App Store's too).
     const grid = h("div", { className: "cats" });
-    const tileOf = a => h("a", { href: open.get(a.route)?.hash ?? ctx.entryOf(a) }, h("span", { textContent: a.icon ?? "▫️" }), h("span", { textContent: a.name }));
+    const tileOf = a => h("a", { href: open.get(a.route)?.hash ?? ctx.entryOf(a) }, appIcon(a, 52), h("span", { textContent: a.name }));
     const fill = all => grid.replaceChildren(...(byCategory ? byCategory([...all]) : [["", [...all].sort((x, y) => x.name.localeCompare(y.name))]]).flatMap(([c, apps]) => [c ? h("h4", { textContent: c }) : null, h("div", { className: "all" }, ...apps.map(tileOf))]));
     fill(ctx.apps ?? []);
     v.append(
-      h("h3", { textContent: "OPEN" }),
+      h("h3", { textContent: "Open" }),
       openList.length
-        ? h("div", { className: "open" }, ...openList.map(([a, o]) => h("a", { href: o.hash, className: `card ${a.route === ctx.route ? "here" : ""}` }, h("span", { className: "ic", textContent: a.icon ?? "▫️" }), h("b", { textContent: a.name }), h("small", { textContent: placeOf(o.hash) }))))
+        ? h("div", { className: "open" }, ...openList.map(([a, o]) => h("a", { href: o.hash, className: `card ${a.route === ctx.route ? "here" : ""}` }, appIcon(a, 40), h("b", { textContent: a.name }), h("small", { textContent: placeOf(o.hash) }))))
         : h("p", { className: "none", textContent: "No app open yet." }),
-      h("h3", { textContent: "ALL APPS" }),
+      h("h3", { textContent: "All apps" }),
       grid,
+      // (For finding out what went wrong: what this page loaded, in order — the loader's.)
+      h("div", { className: "foot" }, h("button", { type: "button", className: "cw-btn", textContent: "Show this page's trace", onclick: () => (close(), document.getElementById("cw-trace")?.click()) })),
     );
     document.body.append(v);
     if (installed) ctx.optional("footer: installed.list", installed.list(), () => null).then(all => all?.length && v.isConnected && fill(all));

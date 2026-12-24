@@ -6,31 +6,29 @@
 //   with them (the one `person` menu), and their apps that show someone's space (the manifest's `person` view).
 // It asks auth quietly (`check`, never a dialog) which view to show, and switches when someone logs in or out.
 export async function mount(ctx, el) {
-  const [auth, login] = await Promise.all([ctx.require("auth"), ctx.require("login")]);
+  const [auth, login, theme] = await Promise.all([ctx.require("auth"), ctx.require("login"), ctx.require("theme")]);
 
   // The WELCOME: what Craftworks is, for someone who has not logged in (or never has).
   const publicView = () => {
     el.innerHTML = `
       <style>@layer apps {
-        .welcome { display: grid; gap: var(--cw-space-5); padding: var(--cw-space-5) 0; }
+        .welcome { display: grid; gap: calc(var(--cw-space-5) * 1.5); padding: calc(var(--cw-space-5) * 2) var(--cw-gutter); max-width: 1040px; margin-inline: auto; box-sizing: border-box; }
         .welcome .hero { display: grid; gap: var(--cw-space-2); }
-        .welcome .tag { margin: 0; color: var(--cw-accent); font-size: var(--cw-text-sm); letter-spacing: .12em; text-transform: uppercase; font-weight: 600; }
-        .welcome h2 { margin: 0; font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.1; }
-        .welcome .lead { margin: 0; font-size: 1.1rem; color: var(--cw-muted); max-width: 60ch; }
-        .welcome .go { display: flex; gap: var(--cw-space-2); flex-wrap: wrap; }
-        .welcome .apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--cw-space-3); }
-        .welcome .app { border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-3); background: var(--cw-surface); }
-        .welcome .app b { display: block; margin-bottom: var(--cw-space-1); }
+        .welcome h1 { margin: 0; font-size: clamp(2.2rem, 7vw, 3.6rem); line-height: 1.02; letter-spacing: -.035em; max-width: 14ch; }
+        .welcome .lead { margin: 0; font-size: 1.125rem; color: var(--cw-muted); max-width: 56ch; }
+        .welcome .go { display: flex; gap: var(--cw-space-2); flex-wrap: wrap; margin-top: var(--cw-space-2); }
+        .welcome .go button { padding: 10px 18px; font-weight: 600; }
+        .welcome .apps { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--cw-space-4) var(--cw-space-5); }
+        .welcome .app { display: grid; grid-template-columns: auto 1fr; gap: 0 var(--cw-space-3); align-items: start; }
+        .welcome .app > span { grid-row: span 2; }
         .welcome .app p, .welcome li { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
         .welcome h3 { margin: 0 0 var(--cw-space-2); font-size: 1rem; }
         .welcome ul { margin: 0; padding-left: 1.2em; display: grid; gap: var(--cw-space-1); }
       }</style>
       <div class="welcome">
         <div class="hero">
-          <p class="tag">Craftec · Craft The Future</p>
-          <h2>Craftworks</h2>
-          <p class="lead">One stop centre for everything Freenet. Notes, messages, chat and mail that live on the Freenet network
-            itself: no server in between, no company holding your data.</p>
+          <h1>Your apps, on nobody's server.</h1>
+          <p class="lead">Craftworks is chat, mail, documents, files and more on the Freenet network itself: no server in between, no company holding your data.</p>
           <div class="go"><button type="button" class="main" data-tab="register">Create an account</button>
             <button type="button" data-tab="login">Log in</button></div>
         </div>
@@ -54,7 +52,8 @@ export async function mount(ctx, el) {
         const card = document.createElement("div");
         card.className = "app";
         card.innerHTML = "<b></b><p></p>";
-        card.querySelector("b").textContent = `${a.icon ?? ""} ${a.name}`;
+        card.prepend(theme.appIcon(a, 40));
+        card.querySelector("b").textContent = a.name;
         card.querySelector("p").textContent = a.about ?? "";
         return card;
       }),
@@ -65,17 +64,8 @@ export async function mount(ctx, el) {
   const desktop = async () => {
     el.innerHTML = `
       <style>@layer apps {
-        .desk h3 { margin: 1.2em 0 .5em; font-size: 1rem; color: var(--cw-muted); text-align: center; }
-        .desk .grid { display: grid; grid-template-columns: repeat(auto-fit, 96px); justify-content: center; gap: var(--cw-space-3); }
-        .desk .tile { position: relative; }
-        .desk .app { display: grid; justify-items: center; gap: 6px; padding: var(--cw-space-3) 6px;
-          border-radius: var(--cw-radius); text-decoration: none; color: inherit; }
-        .desk .app:hover { background: var(--cw-hover); }
-        .desk .icon { font-size: 40px; line-height: 1; }
-        .desk .cw-pin { position: absolute; top: 2px; right: 2px; }
-        .desk .app { position: relative; }
-        .desk .app .new { position: absolute; top: 2px; left: calc(50% + 10px); margin: 0; }
-        .desk .empty { grid-column: 1 / -1; color: var(--cw-muted); font-size: var(--cw-text-sm); text-align: center; }
+        .space-pins { max-width: 1040px; margin-inline: auto; padding: 0 var(--cw-gutter) var(--cw-space-5); }
+        .space-pins h3 { font-size: var(--cw-text-sm); color: var(--cw-muted); }
       }</style>
       <div class="desk"></div><section class="space-pins" hidden></section>`;
     // THE DESK (`app-icons`: the same layout as a space's Home): the PERSONAL space's apps (those with a personal view;
@@ -109,7 +99,7 @@ export async function mount(ctx, el) {
         return list.map(([, id, route]) => {
           const app = ctx.apps.find(x => x.route === route);
           const sp = mine.find(x => x.id === id);
-          return { href: `#/s/${id}${route}`, text: `${app?.icon ?? "📌"} ${app?.name ?? route.slice(1)} · ${sp ? space.shown(sp) : `a space #${id.slice(0, 6)}`}` };
+          return { href: `#/s/${id}${route}`, text: `${app?.name ?? route.slice(1)} · ${sp ? space.shown(sp) : `a space #${id.slice(0, 6)}`}` };
         });
       },
       draw: list => {
@@ -135,15 +125,12 @@ export async function mount(ctx, el) {
     const [directory, person, icons] = await Promise.all(["directory", "person", "app-icons"].map(n => ctx.require(n)));
     el.innerHTML = `
       <style>@layer apps {
-        .them { display: grid; gap: var(--cw-space-3); justify-items: center; padding: var(--cw-space-5) 0; }
+        .them { display: grid; gap: var(--cw-space-3); justify-items: center; padding: var(--cw-space-5) var(--cw-gutter); }
         .them h2 { margin: 0; font-size: 1.6rem; overflow-wrap: anywhere; text-align: center; }
         .them .did { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-xs); overflow-wrap: anywhere; text-align: center; }
         .them .act { font: inherit; border: 1px solid var(--cw-line); background: var(--cw-surface); color: inherit; border-radius: var(--cw-radius-pill);
           padding: 6px var(--cw-space-4); cursor: pointer; }
-        .them .grid { display: grid; grid-template-columns: repeat(auto-fit, 96px); justify-content: center; gap: var(--cw-space-3); width: 100%; }
-        .them .app { display: grid; justify-items: center; gap: 6px; padding: var(--cw-space-3) 6px; border-radius: var(--cw-radius); text-decoration: none; color: inherit; }
-        .them .app:hover { background: var(--cw-hover); }
-        .them .icon { font-size: 40px; line-height: 1; }
+        .them .grid { width: min(1040px, 100%); }
       }</style>
       <div class="them"><h2></h2><p class="did"></p><button type="button" class="act">Follow, friend, message…</button><div class="grid"></div></div>`;
     const name = el.querySelector("h2");

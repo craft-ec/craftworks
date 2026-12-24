@@ -577,15 +577,16 @@ export async function run(boot) {
 
   function traceToggle() {
     const b = document.createElement("button");
+    b.id = "cw-trace"; // (hidden by the dock once it is up: the app viewer opens it)
     b.textContent = "trace";
     b.title = "Show what this page loaded, in order";
-    b.style.cssText = "position:fixed;right:16px;bottom:6px;font-size:12px;padding:4px 8px;opacity:.7;z-index:2147483001";
+    b.style.cssText = "position:fixed;right:12px;bottom:66px;font-size:12px;padding:4px 8px;opacity:.7;z-index:2147483001";
     const panel = document.createElement("section");
     panel.id = "trace";
     panel.hidden = true;
     // An OVERLAY over the app, never in its layout: the page underneath stays as it is.
     panel.style.cssText =
-      "position:fixed;right:12px;bottom:44px;width:min(760px,calc(100vw - 24px));max-height:70vh;overflow:auto;" +
+      "position:fixed;right:12px;bottom:100px;width:min(760px,calc(100vw - 24px));max-height:70vh;overflow:auto;" +
       "background:Canvas;color:CanvasText;border:1px solid #8886;border-radius:8px;box-shadow:0 8px 28px #0005;" +
       "padding:10px 12px;font-size:.85rem;z-index:2147483000";
     document.body.append(panel, b);
@@ -593,6 +594,7 @@ export async function run(boot) {
     b.onclick = async () => {
       panel.hidden = !panel.hidden;
       b.textContent = panel.hidden ? "trace" : "hide trace";
+      b.classList.toggle("on", !panel.hidden);
       if (!panel.hidden && !mounted) {
         mounted = true;
         const { bytes, ms } = await boot.get(new URL("trace.js", boot.loaderBase), "trace");
