@@ -606,7 +606,15 @@ export async function start(ctx) {
   const sorter = (sort, by) => (sort === "new" ? (a, b) => b.at - a.at : (a, b) => RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](b) - RANK[sort === "top" && by === "comments" ? "comments" : sort in RANK ? sort : "hot"](a) || b.at - a.at);
 
   // ONE public space's description (as Discover lists it), or null.
-  const publicSpace = async id => (await ctx.optional("items: publicSpaces", publicSpaces(), () => [])).find(d => d.id === id) ?? null;
+  // (`wait`, ms: a page about to say "not in that space" waits that long for a list still ARRIVING — a visitor opening a
+  // shared link first thing was told so while the space's public acts were still being read, and never shown it after.)
+  const publicSpace = async (id, { wait = 0 } = {}) => {
+    for (const end = performance.now() + wait; ; await new Promise(r => setTimeout(r, 400))) {
+      const list = await ctx.optional("items: publicSpaces", publicSpaces(), () => []);
+      const found = list.find(d => d.id === id);
+      if (found || ["present", "absent"].includes(list.state?.s) || performance.now() >= end) return found ?? null;
+    }
+  };
   // An item SEEN FROM OUTSIDE: its space's public description when this person is not in it (listed, else followed),
   // null when they are (or it is a person's) — what `get`, `list`, votes and comments are given as `outside`.
   async function outsideOf(ref) {

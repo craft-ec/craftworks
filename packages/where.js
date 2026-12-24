@@ -39,7 +39,7 @@ export async function start(ctx) {
     // app — its public description, its public acts' rules (the app on, its kind's `read` policy "anyone"); else said.
     let sp = mineSp;
     if (ctx.space && !discover && !sp) {
-      const desc = await items.publicSpace(ctx.space);
+      const desc = await items.publicSpace(ctx.space, { wait: 30000 });
       const pr = desc ? await roles.ofPublic.strict(desc) : null;
       if (pr) await pr.settled;
       const domain = (await ctx.require("kinds")).policyDomain(kind);
