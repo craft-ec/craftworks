@@ -499,6 +499,9 @@ export async function start(ctx) {
     upkeepAck: groups => call(() => core.frames_upkeep_ack(JSON.stringify(groups)), "telling upkeep what was loaded"),
     // The node's writes this page carries (interim — `carryForNode`).
     carryForNode,
+    // WHAT THIS NODE KEEPS BY READING IT, a day apart, with no page open (`keep.js`): list `name` whole, `ids` (hex) —
+    // none: kept no longer. `{ kept, all, most }`.
+    keepOnNode: (name, ids) => call(() => core.frames_keep(name, new Uint8Array(ids.flatMap(i => [...node.bytes(i)]))), "what this node keeps"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
     inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),

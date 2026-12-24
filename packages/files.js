@@ -476,12 +476,13 @@ export async function start(ctx) {
     const t0 = performance.now();
     const ref = { key: row.key, root: row.root, name: `${row.id.slice(0, 8)}…`, ...(row.b ? { b: row.b } : {}) };
     const f = await open(ref);
-    const out = { id: row.id, at: Date.now(), pieces: 0, missing: 0, gens: f.plan.gens, whole: 0, degraded: 0, damaged: 0, put: 0 };
+    const out = { id: row.id, at: Date.now(), pieces: 0, missing: 0, gens: f.plan.gens, whole: 0, degraded: 0, damaged: 0, put: 0, ids: [] };
     // READ, not re-put: a piece that answers is left as it is (re-putting every piece read flooded the node until its
     // own reads failed — measured 2026-10-06: 256 of 433 unanswered while re-putting, 5 when only reading). Only what
     // does not answer is made again (a fragment, through its generation's rebuild).
     const one = async (what, a, b, idHex) => {
       out.pieces += 1;
+      out.ids.push(idHex);
       const st = await fetchState(idHex, `keeping ${ref.name}`, { raw: true });
       if (!st || st[0] !== 2) return (out.missing += 1), false;
       return true;

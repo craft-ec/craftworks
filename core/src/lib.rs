@@ -68,6 +68,7 @@ pub fn answer_json(a: &Answer) -> Value {
         Answer::ChannelCleaned { rows, why } => json!({ "channelCleaned": { "rows": rows, "why": why } }),
         // THE NODE's WRITES THIS PAGE CARRIES (interim, `Carried`): each as the node put it — PUT here as it is
         // (`frames_carry`), said done once the node acknowledged it.
+        Answer::Kept { kept, all, most } => json!({ "kept": kept, "all": all, "most": most }),
         Answer::Carry { puts } => json!({ "carry": puts.iter().map(|c| json!({ "id": hex(&c.id), "kind": c.kind, "params": hex(&c.params), "state": hex(&c.state) })).collect::<Vec<_>>() }),
         Answer::HandedNames { names, old } => json!({ "handedNames": { "names": names.map(|n| hex(&n)), "old": old.iter().map(|o| hex(o)).collect::<Vec<_>>() } }),
         Answer::Upkeep {
@@ -1591,6 +1592,11 @@ mod js {
             let v: Vec<String> = serde_json::from_str(done).map_err(|e| err(e.to_string()))?;
             let done = v.iter().filter_map(|s| unhex(s)?.try_into().ok()).collect();
             self.ask(Request::Carried { done })
+        }
+        /// WHAT THIS NODE KEEPS BY READING IT (`Request::Keep`): `name`'s list whole, `ids` the contracts (32 bytes each,
+        /// joined; none: kept no longer). Answered `{ kept, all, most }`.
+        pub fn frames_keep(&mut self, name: &str, ids: &[u8]) -> Result<js_sys::Array, JsValue> {
+            self.ask(Request::Keep { name: name.to_string(), ids: ids.chunks_exact(32).map(|b| b.try_into().expect("32")).collect() })
         }
         /// One carried write (`frames_carry`): `[id, frames]`. `params`, `state`: hex, as the answer said them.
         pub fn frames_carry(&mut self, kind: u8, params: &str, state: &str) -> Result<js_sys::Array, JsValue> {

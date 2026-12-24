@@ -1124,6 +1124,8 @@ export async function start(ctx) {
       const older = old.groups;
       if (old.lost || old.unkeyed) ctx.failed("history", new Error(`${app}: ${old.lost} old block(s) not there, ${old.unkeyed} version(s) under a key not held here; the rest of its history kept`));
       const out = { name: app, at: Date.now(), groups: current.length + older.length, history: older.length, lost: old.lost, unkeyed: old.unkeyed, expired: old.expired, blocks: 0, whole: 0, degraded: 0, damaged: 0, missing: 0, put: 0, unmade: 0 };
+      // (What the node keeps of it with no page open, `keep.js`: every block, and the tail itself.)
+      out.ids = [idHex, ...[...current, ...older].flatMap(g => g.slots.map(([, c]) => c))];
       for (const g of [...current, ...older]) {
         const there = await Promise.all(g.slots.map(([, c]) => blocks.probe(c, `keeping ${app}`)));
         const present = there.filter(Boolean).length;

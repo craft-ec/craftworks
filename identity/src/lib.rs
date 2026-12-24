@@ -411,6 +411,11 @@ pub enum Request {
     /// counted, no session opened, nothing said of whose it is. (`Unlock` opens whichever account the PIN is of: what an
     /// earlier build answers, and a login that names no account.) Answered as `Unlock`. (Appended LAST.)
     UnlockAccount { did: [u8; 32], pin: String },
+    /// KEEP THESE ON THIS NODE (`keep.js`; 12-24): `ids`, the content-addressed contracts of one thing this person keeps
+    /// (`name`: a table, a file, the app itself), the whole list each time — none: kept no longer. The delegate reads each
+    /// once a day with no page open (`delegate::kept`): freenet lets go first what was read least (since 0.2.175 at most
+    /// 8,192 contracts nobody subscribes to are kept). Answered `Kept`. Home only. (Appended LAST.)
+    Keep { name: String, ids: Vec<[u8; 32]> },
 }
 
 /// `Request::Decide`'s `why`: entering, a change seen, showing.
@@ -598,6 +603,9 @@ pub enum Answer {
     /// `Carried`: the writes the node asks this page to PUT (`Carry`: each its contract's kind, parameters and state —
     /// the node's bytes, as it put them). A bounded batch (`CARRY_ANSWER_MAX`): asked again until none. (Appended LAST.)
     Carry { puts: Vec<CarryPut> },
+    /// `Keep`: how many ids this node keeps in all, and the most it does (`KEPT_MAX`); `kept`: whether this list is among
+    /// them (past the most it is not). (Appended LAST.)
+    Kept { kept: bool, all: u32, most: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1280,6 +1288,27 @@ pub fn upkeep_now<H: Host>(h: &H) -> Option<u64> {
     let (then, at) = (u64_of(Some(c.get(..8)?.to_vec()))?, u64_of(Some(c.get(8..16)?.to_vec()))?);
     let wakeups = u64_of(h.get_secret(UPKEEP_WAKEUPS)).unwrap_or(0);
     Some(then.saturating_add(wakeups.saturating_sub(at).saturating_mul(UPKEEP_EVERY)))
+}
+
+/// WHAT THIS NODE KEEPS BY READING IT (`Request::Keep`): the lists, `(member, name, ids)` — each list's ids under keys of
+/// their own, `KEPT_CHUNK` a key (`upkeep_kept_chunk`), so a wake-up reads only the few it asks.
+pub const UPKEEP_KEPT: &[u8] = b"identity_upkeep/kept";
+pub const KEPT_CHUNK: usize = 256;
+/// The ids kept at most, every list together: half of what freenet keeps unsubscribed (8,192 since 0.2.175), and within
+/// what a day's idle wake-ups read.
+pub const KEPT_MAX: usize = 4096;
+/// A list's name at most.
+const KEPT_NAME: usize = 100;
+pub type KeptLists = Vec<([u8; KEY_LEN], String, u32)>;
+pub fn upkeep_kept<H: Host>(h: &H) -> KeptLists {
+    h.get_secret(UPKEEP_KEPT).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn kept_key(m: &[u8; KEY_LEN], name: &str, chunk: usize) -> Vec<u8> {
+    [UPKEEP_KEPT, b"/", hex(m).as_bytes(), b"/", chunk.to_string().as_bytes(), b"/", name.as_bytes()].concat()
+}
+/// One key's ids of a list: its `chunk`th `KEPT_CHUNK`.
+pub fn upkeep_kept_chunk<H: Host>(h: &H, m: &[u8; KEY_LEN], name: &str, chunk: usize) -> Vec<[u8; 32]> {
+    h.get_secret(&kept_key(m, name, chunk)).unwrap_or_default().chunks_exact(32).map(|b| b.try_into().expect("32")).collect()
 }
 
 /// The node's time in MS (0 before its clock is known) — the one form every round's `moved_ms`, `at` and `stuck` read.
@@ -2360,6 +2389,44 @@ pub fn serve<H: Host>(h: &mut H, req: Request, app: [u8; 32]) -> Answer {
                 upkeep_set_moved(h, &m, s, false);
             }
             upkeep_status(h, Some(&m))
+        }
+        Request::Keep { name, ids } => {
+            let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
+            if a.home != app {
+                return Refused(Why::NotHome);
+            }
+            if name.is_empty() || name.len() > KEPT_NAME {
+                return Refused(Why::BadTable);
+            }
+            let m = a.public();
+            let mut lists = upkeep_kept(h);
+            let was = lists.iter().position(|(x, n, _)| *x == m && *n == name);
+            let had = was.map_or(0, |i| lists[i].2 as usize);
+            let others = lists.iter().map(|l| l.2 as usize).sum::<usize>() - had;
+            // (A list is kept whole or not at all: half a file kept is a file lost. One that no longer fits is let go.)
+            let kept = !ids.is_empty() && others + ids.len() <= KEPT_MAX;
+            let ids = if kept { ids } else { Vec::new() };
+            match was {
+                Some(i) if !kept => drop(lists.remove(i)),
+                Some(i) => lists[i].2 = ids.len() as u32,
+                None if kept => lists.push((m, name.clone(), ids.len() as u32)),
+                None => {}
+            }
+            // (The ids first, the list naming them last. Written only where they changed: a table kept again a day later
+            // is mostly the same.)
+            let n = ids.len().div_ceil(KEPT_CHUNK);
+            for i in 0..n.max(had.div_ceil(KEPT_CHUNK)) {
+                let part = ids[(i * KEPT_CHUNK).min(ids.len())..((i + 1) * KEPT_CHUNK).min(ids.len())].concat();
+                let k = kept_key(&m, &name, i);
+                if h.get_secret(&k).unwrap_or_default() != part && !h.set_secret(&k, &part) {
+                    return Refused(Why::NotSaved);
+                }
+            }
+            let b = bincode::serialize(&lists).expect("lists encode");
+            if h.get_secret(UPKEEP_KEPT).as_deref() != Some(&b[..]) && !h.set_secret(UPKEEP_KEPT, &b) {
+                return Refused(Why::NotSaved);
+            }
+            Kept { kept, all: (others + ids.len()) as u32, most: KEPT_MAX as u32 }
         }
         Request::FollowNow { now } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
