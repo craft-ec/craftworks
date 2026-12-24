@@ -452,9 +452,16 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   one naming the account (`LISTS`, `UNREGISTERED{accounts}`) (no try
   spent where it opens nothing; 10-30 and 10-31: builds locked by a walk's PIN). THE ACCOUNT is the one the person
   chose, and it is chosen BEFORE a PIN is asked (owner 12-24; until then the form preselected the one named from the
-  lists): the dialog preselects none. The identity is told which (`UnlockAccount`): another account's PIN is a wrong
-  PIN there, counted, no session opened. An EARLIER build hands over whichever member a PIN is of, so what it hands is
-  checked by the page and another's never taken (`auth.unlock`, `isChosen`).
+  lists): the dialog preselects none. **A PIN IS ONE ACCOUNT's** (owner 12-24: "why different account can't
+  use the same PIN?"): two accounts here may have the same one, and nothing — an answer, a count, a log — says that a
+  PIN is another's. The identity keeps each by account and PIN together, counts wrong tries by account (five lock that
+  account alone; only its own right PIN takes one back, its words all), and
+  keeps ONE PIN an account: its words set a new one, which cancels the old and ends every site's session it opened —
+  in the earlier builds' data too, where one gives the account's member on its words (`auth.cancelOldPins`; v467 and
+  older do on the PIN alone: a member only they hold keeps its old PIN there, where no page asks it), and takes a new member of an account already
+  here only with that account's data key. Every PIN ask names the account (`Request::ForAccount`), an earlier build's
+  too (`identity.askPin`). A build from before it (v467 and older) reads only the PIN: what it hands of another account
+  is told as a wrong PIN, with no count (`tools/identity-pin.test.mjs`).
   A login by code that names no account goes to the one NAMED FROM THE LISTS (B7). Its PIN goes to the newest build naming it; a wrong PIN there is a wrong PIN
   (no find walk follows). None nameable while some build lists an account: the person picks. Only for an account NO
   build lists ("another account", one chosen that none lists, or none listed at all): the find walk, over builds that
@@ -485,8 +492,8 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   last — both written to localStorage, both refused and swallowed: never kept in production; likely why the owner's
   login named no account and fell into the find walk.)
 - **B8** the member is TAKEN (moved here) only from the NEWEST build naming its account (`take`): a build that handed it
-  over while a newer one names that account — the account named by the handover's own answer — is passed over, and the
-  newer one asked with the account now named (B1 holds: it names it). A member is in every build from the one that made
+  over while a newer one names that account is passed over: the account is listed, so it is logged in to by picking it
+  (and a PIN given for an unlisted account that opens a listed one is said to open nothing — 12-24). A member is in every build from the one that made
   it to the newest it moved to; an older copy is stale — its epochs end where it was left (11-06, v458: the member taken
   from a build the v457 login had retired, while the v457 build listed the owner).
 - **B9** the sweep never unregisters a build naming the account the login opened that the login did not retire (a member

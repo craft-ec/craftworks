@@ -114,7 +114,7 @@ export async function start(ctx) {
             <form class="words" data-screen="words" hidden>
               <h2>Enter your recovery words</h2>
               <div class="whom" hidden></div>
-              <p class="note">They prove the account is yours. The PIN is new, and opens your account on this node only.</p>
+              <p class="note">They prove the account is yours. The PIN opens it on this node only, and replaces any PIN it had here.</p>
               <label>Your 12 or 24 words <textarea name="words" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" required></textarea></label>
               <label>Choose a PIN for this node (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
               <label>Confirm the PIN <input name="again" type="password" minlength="6" autocomplete="off" required></label>
@@ -126,7 +126,7 @@ export async function start(ctx) {
             <form class="pass" data-screen="pass" hidden>
               <h2>Enter your passphrase</h2>
               <div class="whom"></div>
-              <p class="note">The recovery passphrase you set for this account. The PIN is new, and opens your account on this node only.</p>
+              <p class="note">The recovery passphrase you set for this account. The PIN opens it on this node only, and replaces any PIN it had here.</p>
               <label>Passphrase <input name="passphrase" type="password" autocomplete="off" required></label>
               <label>Choose a PIN for this node (6 or more) <input name="pin" type="password" minlength="6" autocomplete="off" required></label>
               <label>Confirm the PIN <input name="again" type="password" minlength="6" autocomplete="off" required></label>
@@ -197,9 +197,8 @@ export async function start(ctx) {
       const why = r =>
         r.choose ? "Go back and choose your account first."
         : r.slow ? "Your node is still loading the new version of your login (a minute, after an update): try again shortly — this did not count as a wrong PIN here."
-        : r.wrongPin ? `Wrong PIN for this account.${r.wrongPin.triesLeft == null ? "" : ` ${r.wrongPin.triesLeft} ${r.wrongPin.triesLeft === 1 ? "try" : "tries"} left on this node.`}`
-        : r.locked ? "Too many wrong PINs: PINs are locked on this node. Press “Forgot the PIN?” and log in with your recovery words or passphrase: that opens it again."
-        : r.refused === "PinTaken" ? "That PIN is taken on this node: choose another."
+        : r.wrongPin ? `Wrong PIN for this account.${r.wrongPin.triesLeft == null ? "" : ` ${r.wrongPin.triesLeft} ${r.wrongPin.triesLeft === 1 ? "try" : "tries"} left for it on this node.`}`
+        : r.locked ? "Too many wrong PINs for this account: its PIN is locked on this node. Press “Forgot the PIN?” and log in with your recovery words or passphrase: that opens it again."
         : r.unreadable ? "That is not an account id. It starts with did:craftec: and is about 56 characters long."
         : r.missing && r.name ? "No account shown in Discover has that name. Enter the account's full id instead."
         : r.missing && r.asked ? "No account with that id was found on the network. Check the id, or try again in a minute."
@@ -399,12 +398,6 @@ export async function start(ctx) {
       on(once, async () => {
         const r = await auth.join(fresh, register.pin.value, { fresh: true, own });
         if (r.unlocked) once.querySelector(".shown").replaceChildren();
-        if (r.refused === "PinTaken") {
-          once.hidden = true;
-          register.hidden = false;
-          say(register, "That PIN is taken on this node: choose another.");
-          return null;
-        }
         return r;
       });
       box.querySelector(`[data-tab="${tab}"]`).click();
