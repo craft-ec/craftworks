@@ -98,25 +98,64 @@ export async function start(ctx) {
   // compiled a delegate it already held): asked first; a node that answers it holds it, and nothing is sent.
   // EACH STEP SAID, with its time (owner 10-25: identity took 110 s and nothing said where): the question, its answer
   // (or none), the registration and how long the node took to answer it.
-  const t0 = performance.now();
-  const secs = () => `${((performance.now() - t0) / 1000).toFixed(1)} s`;
-  ctx.log("identity", { what: `asking the node whether it holds this build (${core.identity_key().slice(0, 16)}…)` });
+  // SILENCE AND A REFUSAL ARE A BUSY BUILD, never a missing one (12-24, v468, the owner's reload after a login: "Could
+  // not load"). A build waiting on the network runs nothing for up to 75 s, wait after wait (four took over 6 minutes);
+  // the node keeps 8 requests for it and refuses the rest, naming nobody. A build it lacks, it says so at once. So the
+  // question WAITS longer than one such wait — asked again sooner it takes a second of the 8 places — a refusal is asked
+  // again on a pause, for as long as it takes, and the page says so (`busy`) and opens by itself.
+  const fault = await ctx.require("fault");
+  const thisKey = core.identity_key();
+  const BUSY = { wait: 80000, said: 8000, again: n => Math.min(2000 * 2 ** n, 10000) };
+  let waiting = 0;
+  // (The page's pill: `lifecycle`'s, the one way a running process shows — never waited for.)
+  const busy = on => ctx.background("identity: said busy", ctx.require("lifecycle").then(l => (on ? waiting > 0 : waiting === 0) && l.state("login-build", "this").s !== (on ? "BUSY" : "READY") && l.transition("login-build", "this", on ? "busy" : "ready", {})));
+  // One question, `ask1` tried until it answers; `busy` once it has lasted `BUSY.said`.
+  async function patiently(what, ask1) {
+    waiting += 1;
+    let told = false;
+    const t = setTimeout(() => ((told = true), busy(true)), BUSY.said);
+    const again = { tries: Infinity, wait: BUSY.again };
+    try {
+      return await fault.attempt("identity", what, ask1, { policy: { transient: again, "not-yet": again } });
+    } finally {
+      clearTimeout(t);
+      waiting -= 1;
+      if (told && !waiting) busy(false);
+    }
+  }
+  // WHO IS LOGGED IN, asked of this build: `{ answer }`, or `{ missing: true }` where the node lacks it.
   // THE QUESTION AS FRAMES (`frames_who` is `[id, frames]`, as every identity ask): sent whole it was an id and an array
   // — nothing the node reads — and every load waited its 10 s, then registered (12-18/12-19, v466: "asking whether the
   // node holds this identity build" never answered 7 of 7; the owner's node logged only the Register after it). Its
   // answer is THIS ask's (any answer of this build — a session or "none" — says the node holds it), or the node's
-  // "no such delegate" naming this build.
-  const [whoId, whoFrames] = core.frames_who();
-  const thisKey = core.identity_key();
-  const held = await ctx.optional("identity: does the node hold this build", laneAsk("this", whoFrames, s => (s.kind === "identity" && s.answers.some(a => a.id === whoId)) || (s.kind === "delegate-missing" && String(s.delegate) === thisKey), "asking whether the node holds this identity build", 10000), () => null);
-  ctx.log("identity", { what: held ? `the node answered "${held.kind}" after ${secs()}` : `no answer in 10 s (${secs()}): registering` });
-  if (held?.kind !== "identity") {
+  // "no such delegate" naming this build. (A refusal names nobody: another ask's costs this one a pause.)
+  async function askWho(what) {
+    const [id, frames] = core.frames_who();
+    const said = await laneAsk("this", frames, s => (s.kind === "identity" && s.answers.some(a => a.id === id)) || (s.kind === "delegate-missing" && String(s.delegate) === thisKey) || s.kind === "refused", what, BUSY.wait);
+    if (said.kind === "refused") throw new fault.Fault("not-yet", what, { message: `${what}: the node is too busy to take it (${said.said})` });
+    return said.kind === "identity" ? { answer: said.answers.find(a => a.id === id).answer } : { missing: true };
+  }
+  const t0 = performance.now();
+  const secs = () => `${((performance.now() - t0) / 1000).toFixed(1)} s`;
+  ctx.log("identity", { what: `asking the node whether it holds this build (${thisKey.slice(0, 16)}…)` });
+  let silent = 0;
+  let refused = 0;
+  await patiently("opening the login build", async () => {
+    // (Silent through two whole waits: registered all the same — a node that answers nothing to a build it lacks.)
+    const held = await askWho("asking whether the node holds this identity build").catch(e => {
+      if (fault.classify(e).kind !== "transient" || (silent += 1) < 2) throw e;
+      return null;
+    });
+    ctx.log("identity", { what: held?.answer ? `the node answered "identity" after ${secs()}` : held ? `the node answered "delegate-missing" after ${secs()}` : `no answer (${secs()}): registering` });
+    if (held?.answer) return;
+    silent = 0;
     const r0 = performance.now();
     const reg = await laneAsk("this", core.frames_register_identity(), s => s.kind === "registered" || s.kind === "refused", "registering the identity delegate", 180000);
     ctx.log("identity", { what: `registering answered "${reg.kind}" after ${((performance.now() - r0) / 1000).toFixed(1)} s` });
-    if (reg.kind !== "registered") throw new Error(`the node refused the identity delegate: ${reg.said}`);
-  }
-  ctx.log("identity ready", { what: core.identity_key().slice(0, 16) + "…" });
+    // (Refused again and again by a node that says it lacks the build: not busy, and said as it is.)
+    if (reg.kind !== "registered") throw new fault.Fault(held && (refused += 1) >= 8 ? "refused" : "not-yet", "registering the identity delegate", { message: `the node refused the identity delegate: ${reg.said}` });
+  });
+  ctx.log("identity ready", { what: thisKey.slice(0, 16) + "…" });
 
   // Put one of the account's contracts (its key log, a whoami); read one by its 32-byte id (true: the core holds it).
   async function put(p, what) {
@@ -249,7 +288,6 @@ export async function start(ctx) {
   // delegate parked on the network refuses what comes while its queue is full, and the page hears nothing (10-31,
   // k87-three: "keeping the rotation begun" refused on fy). `once`: a request that must never run twice — a PIN counted
   // (unlock, provision), a prompt to the person (grant).
-  const fault = await ctx.require("fault");
   const ONCE = { transient: { tries: 1 } };
   const AGAIN = { transient: { tries: 3, wait: n => 2000 * 2 ** n } };
   // HOW MUCH THIS PAGE ASKS of its identity, by kind (names left out: "the key of “…”"), carried by the heartbeat
@@ -432,7 +470,16 @@ export async function start(ctx) {
     lock: () => changing(null, call(() => core.frames_lock(), "logging out")),
     // This node's member forgotten (key, PIN, grants, group state, every epoch's secret): for a removed node.
     forget: () => changing(null, call(() => core.frames_forget(), "forgetting this node's member")),
-    who: () => call(() => core.frames_who(), "asking who is logged in"),
+    // (Every page waits on it: as patient as the start's, the build may be busy again — `askWho`.)
+    who: () => {
+      const what = "asking who is logged in";
+      counted(what);
+      return patiently(what, async () => {
+        const said = await askWho(what);
+        if (said.missing) throw new fault.Fault("absent", what, { message: `${what}: the node no longer has this login build` });
+        return said.answer;
+      });
+    },
     sign: (params, seq, valueHash, space = NONE, table = "") => call(() => core.frames_sign(params, BigInt(seq), valueHash, space ?? NONE, table), "signing"),
     // A TOKEN ENTRY signed by this node's member (`TokenSign`: the home site only; a message under the token's entry
     // domain) — the account's device on its token chains (`editions`).

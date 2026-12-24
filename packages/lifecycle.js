@@ -38,6 +38,14 @@ const MACHINES = {
         removed: { from: "*", to: "REMOVED" },
       },
     },
+    // THIS RELEASE's LOGIN BUILD on this node, as the page waits for it (`identity`): BUSY — it has not answered for a few
+    // seconds (waiting on the network, or being compiled); the page waits, and opens by itself.
+    "login-build": {
+      initial: "READY",
+      progress: { BUSY: "Your node is still busy with your login. This page will open by itself, so there is no need to reload it." },
+      events: { busy: { from: ["READY"], to: "BUSY" }, ready: { from: ["BUSY"], to: "READY" } },
+      quiet: ["busy", "ready"],
+    },
     // THE ACCOUNT'S KEY GROUP, on this device. Only a REGISTRATION makes a group, and only where the node answered the
     // account's channel is not there; a words login walks the channel's history and joins.
     account: {

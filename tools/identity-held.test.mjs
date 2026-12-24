@@ -41,7 +41,7 @@ function world(answer) {
       }
       for (const f of frames) sent.push({ call: f.call });
       const said = answer(frames[0]);
-      if (!match(said)) throw new Error(`${what}: no answer matched (${JSON.stringify(said)})`);
+      if (!match(said)) throw Object.assign(new Error(`${what}: no answer from the node (${JSON.stringify(said)})`), { kind: "transient" });
       return said;
     },
     read: async () => true,
@@ -78,12 +78,32 @@ test("a node without this build says so naming it, and is sent the Register at o
 
 test("another ask's answer, or another build missing, is not this question's answer", async () => {
   // (The node's frames meet every waiter: an answer to another id, or "no such delegate" for an earlier build, says
-  // nothing about this one — the page registers, as when no answer came.)
+  // nothing about this one — silence: asked again, and only then registered.)
   for (const other of [{ kind: "identity", answers: [{ id: 999, answer: {} }] }, { kind: "delegate-missing", delegate: "an-earlier-build" }]) {
     const w = world(f => (f.call === "frames_who" ? other : f.call === "frames_register_identity" ? registered : { kind: "other" }));
     await (await load(IDENTITY)).start(w.ctx);
-    assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_register_identity"], JSON.stringify(other));
+    assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_who", "frames_register_identity"], JSON.stringify(other));
   }
+});
+
+// A BUSY BUILD (12-24, v468, the owner's reload after a login: "Could not load"): waiting on the network it runs nothing
+// for up to 75 s, and the node refuses what comes past 8 requests, naming nobody. (NEGATIVE CONTROL: 363a2a31's
+// identity.js — the refusal unheard, a Register sent into the same full queue, its refusal the page's failure.)
+const busy = { kind: "refused", said: "the node refused the request" };
+const here = f => ({ kind: "identity", answers: [{ id: f.n, answer: { refused: "NoSession" } }] });
+test("a refusal is a busy build: asked again until it answers, nothing registered; who is logged in the same", async () => {
+  let left = 2;
+  const w = world(f => (f.call === "frames_who" ? (left-- > 0 ? busy : here(f)) : busy));
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_who", "frames_who"]);
+  left = 1;
+  assert.deepEqual(await id.who(), { refused: "NoSession" });
+});
+test("a build the node lacks, its Register refused: asked and registered again, no failure", async () => {
+  let left = 1;
+  const w = world(f => (f.call === "frames_who" ? { kind: "delegate-missing", delegate: KEY } : left-- > 0 ? busy : registered));
+  await (await load(IDENTITY)).start(w.ctx);
+  assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_register_identity", "frames_who", "frames_register_identity"]);
 });
 
 // TWO EARLIER BUILDS ASKED AT ONCE (the login form's list): every frame meets every waiter, and the older build, which
