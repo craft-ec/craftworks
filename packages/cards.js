@@ -347,7 +347,7 @@ export async function start(ctx) {
       href ? "a" : "div",
       { className: "cw-card cw-paste", ...(href ? { href } : { tabIndex: 0 }) },
       h("div", { className: "t", textContent: it.title || "Untitled paste" }),
-      h("div", { className: "s" }, `${lang}`, it.meta?.expires ? ` · ${expired ? "expired" : `expires ${new Date(it.meta.expires).toLocaleString()}`}` : "", it.meta?.unlisted ? " · unlisted" : "", by ? h("span", {}, " · ", author(it.by, "paste")) : null),
+      h("div", { className: "s" }, `${lang}`, it.meta?.expires ? ` · ${expired ? "expired" : `expires ${ago(it.meta.expires)}`}` : "", it.meta?.unlisted ? " · unlisted" : "", by ? h("span", {}, " · ", author(it.by, "paste")) : null),
       expired ? h("p", { className: "s", textContent: "This paste has expired." }) : pre,
       actions.length ? h("div", { className: "acts" }, ...actions) : null,
     );

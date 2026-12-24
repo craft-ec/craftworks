@@ -48,7 +48,7 @@ export async function start(ctx) {
       card: (it, { href } = {}) => h("a", { className: "cw-app-card cw-box", href: href ?? "#" },
         h("b", { textContent: it.title || String(it.body ?? "").split("\\n")[0].slice(0, 80) || "untitled" }),
         h("pre", { className: "cw-excerpt", textContent: String(it.body ?? "").slice(0, 240) }),
-        h("small", { textContent: new Date(it.at ?? Date.now()).toLocaleString() })),
+        h("small", { textContent: new Date(it.at ?? Date.now()).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) })),
       action: (btn, fn, { busy = "Working…", done = "Done ✓" } = {}) => async () => {
         if (btn.disabled) return; const was = btn.textContent; btn.disabled = true; btn.textContent = busy;
         try { const r = await fn(); btn.textContent = done; return r; } catch (e) { btn.textContent = was; btn.disabled = false; throw e; }
@@ -242,9 +242,11 @@ export async function start(ctx) {
     const showSystem = async () => {
       const { plain: w } = await where();
       const m = /(?:^|\/)p\/(.+)$/.exec(w.sub);
+      // Its margins are the app area's own (the frame above it brings the app's).
+      system.style.padding = m ? "0 var(--cw-gutter) var(--cw-space-3)" : "";
       if (!m) return system.replaceChildren();
       const ref = decodeURIComponent(m[1]);
-      system.replaceChildren(await (await ctx.require("item-page")).show(ref, { app, back: w.base }).catch(err => Object.assign(document.createElement("p"), { textContent: ctx.say(err) })));
+      system.replaceChildren(await (await ctx.require("item-page")).show(ref, { app, back: w.base }).catch(async err => (await ctx.require("theme")).state(ctx.say(err), { failed: true })));
     };
     const onRoute = async () => {
       if (!frame.isConnected || ctx.route !== `/${app}`) return;

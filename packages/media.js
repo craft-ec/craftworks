@@ -24,7 +24,7 @@ export async function mount(ctx, el) {
   const me = await space.me();
   el.innerHTML = `
     <style>@layer apps {
-      .vd { display: grid; gap: var(--cw-space-3); }
+      .vd { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
       .vd .top { display: flex; align-items: center; gap: var(--cw-space-2); flex-wrap: wrap; }
       .vd .top h2 { margin: 0; }
       .vd .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--cw-space-4) var(--cw-space-3); }
@@ -106,7 +106,7 @@ export async function mount(ctx, el) {
         return bar.kind() ? vs.filter(v => v.kind === bar.kind()) : vs;
       },
       draw: shown => h("div", {}, h("div", { className: C.picture ? "wall" : `grid${C.audio ? " sq" : C.shelf ? " shelf" : ""}` }, ...shown.map(card)), w.saved ? null : bar.older("Older", shown.length)),
-      looks: { empty: () => h("div", {}, h("p", { className: "none", textContent: none() }), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
+      looks: { empty: () => h("div", {}, theme.state(none()), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
     });
     return host;
   }

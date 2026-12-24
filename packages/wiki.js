@@ -164,7 +164,7 @@ export async function mount(ctx, el) {
       );
     const fill = () => {
       const q = find.value.trim().toLowerCase();
-      if (!pages.length) return list.replaceChildren(h("p", { className: "none", textContent: wiki.may.edit ? "No pages yet: ＋ New page above, or link one as [[Its title]] and follow the link." : "No pages yet." }));
+      if (!pages.length) return list.replaceChildren(theme.state(wiki.may.edit ? "No pages yet: ＋ New page above, or link one as [[Its title]] and follow the link." : "No pages yet."));
       if (!q) return list.replaceChildren(branch(W.tree(pages)));
       const hits = pages.filter(p => p.title.toLowerCase().includes(q) || p.text.toLowerCase().includes(q));
       list.replaceChildren(
@@ -173,7 +173,7 @@ export async function mount(ctx, el) {
               const i = p.text.toLowerCase().indexOf(q);
               return h("div", { className: "hit" }, h("a", { href: titleHref(at, p.title), textContent: p.title }), i >= 0 ? h("p", { textContent: `…${markdown.plain(p.text.slice(Math.max(0, i - 60), i + 100))}…` }) : null);
             })
-          : [h("p", { className: "none", textContent: `No page has “${find.value.trim()}”.` })]),
+          : [theme.state(`No page has “${find.value.trim()}”.`)]),
       );
     };
     find.oninput = fill;
@@ -186,7 +186,7 @@ export async function mount(ctx, el) {
     const list = (await at.read()).filter(p => p.kind === "wiki");
     root.replaceChildren(
       h("h2", { textContent: title }),
-      list.length ? h("ul", {}, ...list.map(p => h("li", {}, h("a", { href: items.pageOf(p.ref, p.kind), textContent: p.title || "Untitled" }), at.discover ? h("span", { className: "s" }, " · ", directory.nameEl(p.by)) : null))) : h("p", { className: "none", textContent: none }),
+      list.length ? h("ul", {}, ...list.map(p => h("li", {}, h("a", { href: items.pageOf(p.ref, p.kind), textContent: p.title || "Untitled" }), at.discover ? h("span", { className: "s" }, " · ", directory.nameEl(p.by)) : null))) : theme.state(none),
     );
   }
 
@@ -250,7 +250,7 @@ export async function mount(ctx, el) {
         ...[
           h("div", { className: "tools" }, back),
           h("h1", { textContent: title || "Not here" }),
-          h("p", { className: "none", textContent: title ? "There is no page with this title in this wiki yet." : "This page is not here, or not yours to read." }),
+          theme.state(title ? "There is no page with this title in this wiki yet." : "This page is not here, or not yours to read."),
           title && wiki.may.edit ? h("a", { className: "cw-btn primary", href: at.href(`new/${encodeURIComponent(title)}`), textContent: "Create it" }) : null,
         ].filter(Boolean),
       );
@@ -265,7 +265,7 @@ export async function mount(ctx, el) {
     // ITS SECTIONS: each as it reads, ✎ to edit it (an editor) or suggest a change (anyone else who may write).
     const drawSections = () => {
       const live = p.sections.filter(s => !s.gone || s.conflict);
-      if (!live.length) return sectionsEl.replaceChildren(h("p", { className: "none", textContent: "This page is empty." }));
+      if (!live.length) return sectionsEl.replaceChildren(theme.state("This page is empty."));
       sectionsEl.replaceChildren(...live.map(s => (s.conflict ? conflictBox(s) : sectionEl(s))));
     };
     const sectionEl = s => {
@@ -471,7 +471,7 @@ export async function mount(ctx, el) {
       note.textContent = `Its history did not read: ${errText(e)}`;
     }
     const current = new Set(p.sections.flatMap(s => s.heads.map(x => x.h)));
-    if (!vs.length) return list.replaceChildren(h("p", { className: "none", textContent: "No versions read." }));
+    if (!vs.length) return list.replaceChildren(theme.state("No versions read."));
     list.replaceChildren(
       ...vs.map(v => {
         const kind = v.gone ? "deleted a section" : !v.editor ? "suggested" : "wrote";

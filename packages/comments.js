@@ -168,7 +168,7 @@ export async function start(ctx) {
     let lastCount = null;
     async function refresh() {
       const cs = await items.thread(ref, { outside });
-      tree.replaceChildren(...(cs.length ? cs.map(commentTree) : [h("p", { className: "none", textContent: "No comments yet." })]));
+      tree.replaceChildren(...(cs.length ? cs.map(commentTree) : [theme.state("No comments yet.")]));
       lastCount = all_(cs).length;
       counted.forEach(f => f(lastCount));
     }

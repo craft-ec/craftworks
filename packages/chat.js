@@ -174,7 +174,7 @@ export async function mount(ctx, el) {
       if (first) openChannel(first);
       else roomEl.replaceChildren();
     } catch (e) {
-      say(`Could not open the server: ${ctx.say(e)}`);
+      say(`Could not open the space: ${ctx.say(e)}`);
     }
   }
 

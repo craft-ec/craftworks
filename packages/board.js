@@ -215,7 +215,7 @@ export async function mount(ctx, el) {
       // SAVED: `where`'s (what you saved, of Board's kinds).
       read: async () => (w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", bar.options()))),
       draw: list => h("div", { style: "display:contents" }, ...list.map(p => postCard(p)), bar.older("Older posts", list.length)),
-      looks: { empty: () => h("div", { style: "display:contents" }, h("p", { className: "none", textContent: empty() }), bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
+      looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty()), bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
     });
     return [head, sortBar(), host];
   }
@@ -227,7 +227,7 @@ export async function mount(ctx, el) {
     const w = route();
     const outside = w.pub ? await descOf(w.pub) : null;
     const p = (shownPost = await posts.get(ref, { outside }));
-    if (!p) return [h("p", { className: "none", textContent: "This post is not there (removed, or not found yet)." })];
+    if (!p) return [theme.state("This post is not there (removed, or not found yet).")];
     // ITS PAGE: the one item page (`item-page`) — the post whole, its votes, its comments — framed here.
     return [await (await ctx.require("item-page")).show(ref, { item: p, outside, app: "board", back: base(), discover: discovering() })];
   }

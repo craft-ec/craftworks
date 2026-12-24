@@ -11,7 +11,7 @@ export async function mount(ctx, el) {
   if (at.space) return spacePeople(ctx, el, at.space);
   el.innerHTML = `
     <style>@layer apps {
-      .ct { display: grid; gap: var(--cw-space-3); }
+      .ct { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) 0; }
       .ct form { display: flex; gap: var(--cw-space-2); padding: 0 var(--cw-space-3); }
       .ct form input { flex: 1; min-width: 0; padding: 8px var(--cw-space-3); border-radius: var(--cw-radius); }
       .ct form button { font: inherit; border: 0; border-radius: var(--cw-radius); padding: 0 var(--cw-space-4); background: var(--cw-accent); color: var(--cw-accent-fg); cursor: pointer; }
@@ -83,7 +83,7 @@ async function spacePeople(ctx, el, sp) {
   const [r, me] = await Promise.all([roles.of(sp), space.account()]);
   el.innerHTML = `
     <style>@layer apps {
-      .ct { display: grid; gap: var(--cw-space-3); }
+      .ct { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
       .ct .top { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
       .ct .top h2 { margin: 0; font-size: 1.3rem; }
       .ct .top button { font: inherit; border: 0; border-radius: var(--cw-radius); padding: 6px var(--cw-space-4); background: var(--cw-accent); color: var(--cw-accent-fg); cursor: pointer; }

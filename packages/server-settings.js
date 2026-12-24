@@ -46,8 +46,8 @@ export async function start(ctx) {
     .cw-set ol.log time { color: var(--cw-muted); margin-right: var(--cw-space-2); font-size: var(--cw-text-xs); }
     .cw-set.page { display: grid; grid-template-columns: 200px 1fr; width: auto; height: 100%; min-height: 0; background: var(--cw-surface); }
     .cw-set.page > nav { overflow-y: auto; min-height: 0; }
-    @media (max-width: 640px) { .cw-set.page { grid-template-columns: 1fr; } }
-    @media (max-width: 640px) { .cw-set[open] { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } .cw-set nav { display: flex; overflow-x: auto; } }
+    @media (max-width: 640px) { .cw-set.page { grid-template-columns: minmax(0, 1fr); } }
+    @media (max-width: 640px) { .cw-set[open] { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; } .cw-set nav { display: flex; overflow-x: auto; } .cw-set nav button { flex: none; white-space: nowrap; } }
 }`;
   document.head.append(style);
   const el = (tag, props = {}, ...kids) => {
@@ -55,7 +55,7 @@ export async function start(ctx) {
     e.append(...kids.filter(k => k != null && k !== false));
     return e;
   };
-  const when = t => (t ? new Date(t).toLocaleString() : "never");
+  const when = t => (t ? theme.at(t) : "never");
 
   // What a composed role may carry, in words.
   const PERM_NAMES = { post: "Post", invite: "Invite people", channels: "Make and change channels", moderate: "Moderate (hide anything)", remove: "Remove and ban people", apps: "Manage apps and rules", roles: "Manage roles" };
@@ -135,7 +135,7 @@ export async function start(ctx) {
           el(
             "dl",
             {},
-            el("dt", { textContent: "Server" }),
+            el("dt", { textContent: "Space" }),
             el("dd", { textContent: server.name }),
             el("dt", { textContent: "Owner" }),
             el("dd", { textContent: r.owner ? nameOf(r.owner) : "nobody provable (made before owners were proven)" }),
@@ -163,7 +163,7 @@ export async function start(ctx) {
         else
           main.append(
             el("p", { className: "note", textContent: "Off your list, on every device." }),
-            el("div", { className: "row" }, act("Leave server", async () => {
+            el("div", { className: "row" }, act("Leave space", async () => {
               await (await ctx.require("space")).leave(server);
               close();
               left(server);
