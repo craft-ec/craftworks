@@ -451,8 +451,10 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
 - **B1** a PIN goes only to a build that cannot say whom it holds (`CANNOT_SAY`, `SILENT`, `UNREGISTERED{cannot say}`), or
   one naming the account (`LISTS`, `UNREGISTERED{accounts}`) (no try
   spent where it opens nothing; 10-30 and 10-31: builds locked by a walk's PIN). THE ACCOUNT is the one the person
-  chose — the login form preselects the one NAMED FROM THE LISTS (B7), and a PIN given before the list was drawn, not
-  "another account", goes to that same one. Its PIN goes to the newest build naming it; a wrong PIN there is a wrong PIN
+  chose, and it is chosen BEFORE a PIN is asked (owner 12-24; until then the form preselected the one named from the
+  lists): the dialog preselects none. A build opens whichever of its accounts a PIN is of, never told which was chosen,
+  so what it opened is checked: another account's is closed again and said as a wrong PIN (`auth.unlock`, `isChosen`).
+  A login by code that names no account goes to the one NAMED FROM THE LISTS (B7). Its PIN goes to the newest build naming it; a wrong PIN there is a wrong PIN
   (no find walk follows). None nameable while some build lists an account: the person picks. Only for an account NO
   build lists ("another account", one chosen that none lists, or none listed at all): the find walk, over builds that
   cannot say — never a PIN to a build that lists (11-06, v458, the owner's first login: the PIN came before the list,

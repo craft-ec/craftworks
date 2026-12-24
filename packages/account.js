@@ -32,6 +32,13 @@ export async function mount(ctx, el) {
         box.append(row);
       };
       line("Account (DID)", s.did);
+      // (What a first login on another node asks for.)
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "cw-btn chip";
+      copy.textContent = "Copy";
+      copy.onclick = () => navigator.clipboard.writeText(s.did).then(() => (copy.textContent = "Copied"), e => (copy.textContent = `Not copied: ${ctx.say(e)}`));
+      box.lastChild.append(" ", copy);
       line("This node's member key", s.member);
 
       // YOUR CARD: the public face others find you by (your id, and a handle — not unique: people tell you apart by your
@@ -418,8 +425,8 @@ export async function mount(ctx, el) {
       const pass = document.createElement("section");
       pass.innerHTML = `<h3>2 · Recovery passphrase (optional)</h3>
         <p>A shortcut for your words: they are sealed with a passphrase you choose, and the sealed copy is kept on your
-        card. On a new device you then log in with your account's id and this passphrase (Log in → Use a passphrase
-        instead) — no words to type. It does not replace the words; changing the words removes it (set it again).</p>
+        card. On a new device you then log in with your account's id and this passphrase (Log in → Log in to another
+        account) — no words to type. It does not replace the words; changing the words removes it (set it again).</p>
         <p class="note">Anyone can fetch the sealed copy and try guesses, so make it long: a sentence of 4 or more words.</p>
         <p class="line state">Reading…</p>
         <form class="rec-form"><label>Your recovery words (once, to seal them) <textarea name="words" rows="2" autocomplete="off" spellcheck="false" required></textarea></label>
@@ -444,7 +451,7 @@ export async function mount(ctx, el) {
         try {
           await recovery.set(recForm.words.value, recForm.passphrase.value);
           recForm.reset();
-          recSaid.textContent = "Set. On a new device: Log in → Use a passphrase instead.";
+          recSaid.textContent = "Set. On a new device: Log in → Log in to another account, with your account's id.";
           recState();
         } catch (err) {
           recSaid.textContent = `Not set: ${ctx.say(err)}`;

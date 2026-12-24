@@ -148,21 +148,52 @@ export async function register(u, pin, { ms = 300000, say = console.log } = {}) 
   }
 }
 
-// LOG IN on a page showing the login dialog (logged out), as a person does (FOUNDATION B1, B7): the accounts the form
-// lists, the one it PRESELECTS (none: nothing checked), then `choose(preset, listed)` — the account to pick on the list
-// ("" for "Another account"), or undefined to keep the form's own choice — the PIN, "Log in"; then the account on the
-// page. { did, preset, listed, picked, said } (`said`: the form's words when no account opened within `ms`).
+// THE WORDS FORM of a login dialog, reached as a person reaches it (12-24: an account is picked first, so the words are a
+// step or two on — past the list of saved accounts, where there is one, then "I only have my recovery words"; a release
+// before has them one press from its PIN). `dlg`: the dialog's locator.
+export async function wordsForm(dlg, ms = 120000) {
+  await dlg.locator("[data-tab=login]").click();
+  await until("the login dialog's words form", async () => {
+    if (await dlg.locator("form.words").isVisible()) return true;
+    for (const way of ["form.find [data-to=words]", "form.device [data-to=words]", ".pick [data-to=find]"])
+      if (await dlg.locator(way).isVisible()) {
+        await dlg.locator(way).click({ timeout: 2000 }).catch(() => null);
+        break;
+      }
+    return dlg.locator("form.words").isVisible();
+  }, ms, { every: 500 });
+}
+
+// LOG IN on a page showing the login dialog (logged out), as a person does (FOUNDATION B1, B7): the accounts the dialog
+// lists, then `choose(preset, listed)` — the account to pick ("" for one from an earlier version), or undefined: the
+// form's own choice — the PIN, "Log in"; then the account on the page. A release before 12-24 lists them beside the PIN
+// and PRESELECTS one (`preset`); since, none is: the person picks, and undefined picks only where there is nothing to.
+// { did, preset, listed, picked, said } (`said`: the form's words when no account opened within `ms`).
 export async function loginForm(u, pin, choose = () => undefined, { ms = 600000, say = console.log } = {}) {
-  const form = u.f.locator(".auth-dialog form.device");
-  await form.waitFor({ state: "visible", timeout: 180000 });
+  const dlg = u.f.locator(".auth-dialog");
+  const form = dlg.locator("form.device");
+  await dlg.waitFor({ state: "visible", timeout: 180000 });
   const listed = await u.ev(async () => (await (await app.require("auth")).accounts()).map(a => a.did));
-  const radios = form.locator("input[name=acct]");
-  if (listed.length) await until("the form's account list drawn", async () => (await radios.count()) === listed.length + 1, 180000);
-  const checked = () => form.locator("input[name=acct]:checked").getAttribute("value", { timeout: 2000 }).catch(() => null);
-  const preset = listed.length ? await checked() : null;
-  const want = choose(preset, listed);
-  if (want !== undefined) await form.locator(`input[name=acct][value="${want}"]`).check();
-  const picked = listed.length ? await checked() : null;
+  let preset = null;
+  let picked = null;
+  if (await dlg.locator(".pick").count()) {
+    await until("the dialog's accounts read", () => dlg.locator('.pick[data-read="1"]').count(), 180000);
+    const want = choose(null, listed);
+    if (want) await dlg.locator(`.accounts button[data-did="${want}"]`).click();
+    else {
+      if (listed.length) await dlg.locator(".pick [data-to=find]").click();
+      await dlg.locator("form.find .old").click();
+    }
+    picked = want ?? null;
+  } else {
+    const radios = form.locator("input[name=acct]");
+    if (listed.length) await until("the form's account list drawn", async () => (await radios.count()) === listed.length + 1, 180000);
+    const checked = () => form.locator("input[name=acct]:checked").getAttribute("value", { timeout: 2000 }).catch(() => null);
+    preset = listed.length ? await checked() : null;
+    const want = choose(preset, listed);
+    if (want !== undefined) await form.locator(`input[name=acct][value="${want}"]`).check();
+    picked = listed.length ? await checked() : null;
+  }
   say("login form:", JSON.stringify({ listed: listed.length, preset: preset?.slice(12, 20) ?? null, picked: picked === "" ? "another" : (picked?.slice(12, 20) ?? null) }));
   await form.locator("input[name=pin]").fill(pin);
   await form.locator('button:has-text("Log in")').click();

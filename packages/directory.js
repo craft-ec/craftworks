@@ -381,5 +381,15 @@ export async function start(ctx) {
     return dids.filter((_, i) => ok[i]);
   }
 
-  return { credTable, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  // THE PEOPLE a shown name (`pat#8r4orC`) may be of, among those shown in Discover — names are not looked up anywhere
+  // else: [did]. The code picks them; their card's handle must be the name.
+  async function named(text) {
+    const [, handle, code] = /^\s*(.*?)\s*#([1-9A-HJ-NP-Za-km-z]{6})\s*$/.exec(String(text)) ?? [];
+    if (!code) return [];
+    const near = (await (await ctx.require("index")).pointers(PEOPLE, { show: true })).map(p => p.did).filter(d => typeof d === "string" && d.startsWith(`did:craftec:${code}`));
+    const cards = await Promise.all([...new Set(near)].map(d => card(d)));
+    return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
+  }
+
+  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }
