@@ -1330,7 +1330,7 @@ impl PageIo {
             // reported, and the op stays waiting -- re-sent on its RTO (sdk#431's pin) -- until the read-back decides.
             Incoming::PutFailed { key, said } if key == self.register_key => self.say(page::unusable::Site::of("page-io::said::register-put-refused"), format!("the node refused: {said}")),
             answer @ Incoming::PutFailed { .. } => self.others.push(answer),
-            Incoming::EngineBytes(msgs) => {
+            Incoming::EngineBytes { msgs, .. } => {
                 for m in msgs {
                     let answer = wire::signer::read_answer(&m);
                     // A READER (with a HeldSigner) takes only the Held answers it asked for; the rest is another page's.
@@ -1501,10 +1501,10 @@ impl PageIo {
             Incoming::DelegateMissing { key } => *key == self.art.signer.to_string() || !self.read_only(),
             // A reader takes a signer message only if it answers a `Held` it asked (its HeldSigner, sdk#493): the
             // person's own page on the same socket asks the same signer, and its answers are its own.
-            Incoming::EngineBytes(msgs) if self.read_only() => {
+            Incoming::EngineBytes { msgs, .. } if self.read_only() => {
                 self.held_signer.is_some() && msgs.iter().any(|m| matches!(wire::signer::read_answer(m), Some((id, signer_proto::Answer::Held { .. })) if self.held.contains_key(&id)))
             }
-            Incoming::EngineBytes(_) | Incoming::Ack(_) | Incoming::DelegateThrottled { .. } | Incoming::Refused(_) | Incoming::Unusable(_) => {
+            Incoming::EngineBytes { .. } | Incoming::Ack(_) | Incoming::DelegateThrottled { .. } | Incoming::Refused(_) | Incoming::Unusable(_) => {
                 !self.read_only()
             }
         }

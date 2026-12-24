@@ -582,12 +582,14 @@ export async function start(ctx) {
             const going = progress();
             for (let round = 0; ; round++) {
               const r = core.tail_value_at(id, root, k);
-              if (!r.fetch) {
+              if (!r.fetch && !r.keys) {
                 out.push({ at, root, value: r.value });
                 break;
               }
-              if (!going({ kind: "tail-need", blocks: r.fetch })) throw new Error("its blocks did not arrive");
-              await blocks.fetch(idHex, r.fetch, app);
+              if (!going(r.keys ? { kind: "tail-keys", epochs: r.keys } : { kind: "tail-need", blocks: r.fetch })) throw new Error(`its ${r.keys ? "key" : "blocks"} did not arrive`);
+              // (Its tree may be under an EARLIER key than the table's now: that one asked for, as any read's.)
+              if (r.keys) await epochKeys(idHex, r.keys, app);
+              else await blocks.fetch(idHex, r.fetch, app);
             }
           } catch (e) {
             ctx.failed("history", e, `${app}: a version not read: ${e.message}`);
@@ -717,13 +719,16 @@ export async function start(ctx) {
     const allowed = () => (catalogKey || spaceId ? Promise.resolve(true) : access.allowed(app));
     // EVERY WRITE IS A SAVE (FOUNDATION §3 `save`): OWED, then HELD or REFUSED with its fault's words — the lifecycle
     // says it in ONE place (the pill) and reports a refusal; an update waits for nothing to be owed.
+    // (`said`: the fault's OWN words, for the report — `why` is what a person reads, one wording a kind. 12-24, v467: a
+    // save refused ×12 was reported as "Your node did not answer in time", and nothing said which step or why.)
+    const saidOf = e => [e?.message ?? e, e?.cause?.message ?? e?.cause].filter(Boolean).map(String).join(" ← ").slice(0, 200);
     const saving = (p, user) => {
       const key = `${app}#${++saves}`;
       const lc = ctx.require("lifecycle");
       ctx.background("storage: save owed", lc.then(l => l.transition("save", key, "owe", { user, what: app })));
       return p.then(
         v => (ctx.background("storage: save held", lc.then(l => l.transition("save", key, "held"))), v),
-        e => (ctx.background("storage: save refused", lc.then(l => l.transition("save", key, "refuse", { user, what: app, kind: e?.kind ?? "bug", why: ctx.say(e) }))), Promise.reject(e)),
+        e => (ctx.background("storage: save refused", lc.then(l => l.transition("save", key, "refuse", { user, what: app, kind: e?.kind ?? "bug", why: ctx.say(e), said: saidOf(e) }))), Promise.reject(e)),
       );
     };
 
@@ -1086,22 +1091,39 @@ export async function start(ctx) {
       if (t.absent) return null;
       const t0 = performance.now();
       if (t.lazy) await t.whole();
-      // Its groups: the current tree's, or (`history`) those only its logged roots reach.
-      const assetOf = async history => {
+      // Its groups: the current tree's.
+      const assetOf = async () => {
         let a = null;
         for (let round = 0; round < 64; round++) {
-          a = core.tail_asset(id, history);
+          a = core.tail_asset(id);
           if (a.need) await settle({ kind: "tail-need", id: idHex, blocks: a.need }, app);
           else if (a.keys) await settle({ kind: "tail-keys", id: idHex, epochs: a.keys }, app);
           else break;
         }
-        if (!a?.groups) throw new Error(`${app}: its ${history ? "history" : "tree"} did not finish loading`);
+        if (!a?.groups) throw new Error(`${app}: its tree did not finish loading`);
         return a.groups;
       };
-      const current = await assetOf(false);
+      // ITS HISTORY's: those only its logged roots reach, within the retention. A block LOST (neither it nor enough of its
+      // group is there) is passed over and counted: it costs what only it reaches, never the rest of the history (12-24,
+      // v467: one lost block of an old tree stopped a table's whole history being kept).
+      const historyOf = async () => {
+        const since = Date.now() - daysFor(inSpace) * 86400e3;
+        const lost = new Set();
+        const going = progress();
+        for (;;) {
+          const a = core.tail_history_asset(id, since, [...lost]);
+          if (a.groups) return a;
+          if (!going(a.keys ? { kind: "tail-keys", epochs: a.keys } : { kind: "tail-need", blocks: a.need })) throw new Error("it did not finish loading");
+          if (a.keys) await epochKeys(idHex, a.keys, app);
+          else await Promise.all(a.need.map(b => ctx.optional("storage: an old block", blocks.fetch(idHex, [b], app), () => lost.add(b))));
+        }
+      };
+      const current = await assetOf();
       // ITS HISTORY kept too (every version it can read back) — never holding up the current tree's keeping.
-      const older = await assetOf(true).catch(e => (ctx.failed("history", e, `${app}: its history not kept: ${e.message}`), []));
-      const out = { name: app, at: Date.now(), groups: current.length + older.length, history: older.length, blocks: 0, whole: 0, degraded: 0, damaged: 0, missing: 0, put: 0, unmade: 0 };
+      const old = await historyOf().catch(e => (ctx.failed("history", e, `${app}: its history not kept: ${e.message}`), { groups: [], lost: 0, expired: 0, unkeyed: 0 }));
+      const older = old.groups;
+      if (old.lost || old.unkeyed) ctx.failed("history", new Error(`${app}: ${old.lost} old block(s) not there, ${old.unkeyed} version(s) under a key not held here; the rest of its history kept`));
+      const out = { name: app, at: Date.now(), groups: current.length + older.length, history: older.length, lost: old.lost, unkeyed: old.unkeyed, expired: old.expired, blocks: 0, whole: 0, degraded: 0, damaged: 0, missing: 0, put: 0, unmade: 0 };
       for (const g of [...current, ...older]) {
         const there = await Promise.all(g.slots.map(([, c]) => blocks.probe(c, `keeping ${app}`)));
         const present = there.filter(Boolean).length;
@@ -1124,7 +1146,7 @@ export async function start(ctx) {
       const said = await ask(core.tail_keep_state(id), x => (x.kind === "put" && x.key === name) || x.kind === "refused", `keeping ${app}`, 60000);
       if (said.kind === "refused") throw new Error(`${app}: its state was refused: ${said.said}`);
       out.ms = Math.round(performance.now() - t0);
-      ctx.log("kept", { what: `${app}: ${out.blocks} block(s) in ${out.groups} group(s) — ${out.whole} whole, ${out.degraded} degraded, ${out.damaged} damaged; ${out.put} put again (not answering)${out.unmade ? `, ${out.unmade} not made here` : ""}`, ms: out.ms });
+      ctx.log("kept", { what: `${app}: ${out.blocks} block(s) in ${out.groups} group(s) — ${out.whole} whole, ${out.degraded} degraded, ${out.damaged} damaged; ${out.put} put again (not answering)${out.unmade ? `, ${out.unmade} not made here` : ""}${out.lost ? `; ${out.lost} old block(s) lost` : ""}`, ms: out.ms });
       return out;
     }
 

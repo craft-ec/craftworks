@@ -86,7 +86,7 @@ export async function mount(ctx, el) {
     const host = h("div");
     listView = ctx.view(host, {
       // SAVED: `where`'s (the tracks you saved).
-      read: async () => (saved ? (await at.read()).map(subs.shape) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(by ? { by } : {}) }))),
+      read: async () => (saved ? (await at.read()).map(subs.shape) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(by ? { person: by } : {}) }))),
       draw: async list => h("div", {}, h("ul", {}, ...(await Promise.all(list.map(row)))), bar.older("Older", list.length)),
       looks: { empty: () => h("div", {}, h("p", { className: "none", textContent: `None ${bar.span()}.` }), bar.older("Older", 0)) },
     });

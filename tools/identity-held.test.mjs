@@ -85,3 +85,28 @@ test("another ask's answer, or another build missing, is not this question's ans
     assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_register_identity"], JSON.stringify(other));
   }
 });
+
+// TWO EARLIER BUILDS ASKED AT ONCE (the login form's list): every frame meets every waiter, and the older build, which
+// cannot read the question, answers id 0 — its own answer, never the other's. 12-24, k93-newest-member: OLDEST's "0" was
+// taken for MID's, the form listed no account and waited 30 s on OLDEST. (NEGATIVE CONTROL: ffa9696e's identity.js.)
+test("a build that cannot read the question answers for itself alone", async () => {
+  const [OLD, NEW] = ["01d".repeat(10), "2e3".repeat(10)];
+  const w = world(() => {});
+  const asked = [];
+  const waiting = [];
+  // (Every waiter hears every frame, as the page's `ask`; this build says at once that the node holds it.)
+  const heard = said => waiting.filter(x => x.match(said)).forEach(x => x.yes(said));
+  (await w.ctx.require("node")).ask = ([f], match) =>
+    new Promise((yes, no) => {
+      asked.push(f);
+      waiting.push({ match, yes });
+      setTimeout(() => no(new Error("no answer in time")), 200);
+      if (f.call === "frames_who") heard({ kind: "identity", delegate: KEY, answers: [{ id: f.n, answer: { refused: "NoSession" } }] });
+    });
+  const { accountsFrom } = await (await load(IDENTITY)).start(w.ctx);
+  const both = Promise.all([accountsFrom(`${NEW}:code`), accountsFrom(`${OLD}:code`)]);
+  await new Promise(r => setTimeout(r, 20));
+  heard({ kind: "identity", delegate: OLD, answers: [{ id: 0, answer: "unreadable" }] });
+  heard({ kind: "identity", delegate: NEW, answers: [{ id: asked.find(f => f.args?.[0] === `${NEW}:code`).n, answer: { accounts: ["X"] } }] });
+  assert.deepEqual(await both, [{ accounts: ["X"] }, null]);
+});
