@@ -2265,7 +2265,8 @@ export async function start(ctx) {
                   all.push(typeof cap === "number" ? { owner: t.owner, get absent() { return t.absent; }, get state() { return t.state; }, raw: () => (t.raw() ?? []).filter(([, v]) => withinCap(v, cap)) } : t);
                   t.onChange(remerge);
                   remerge();
-                }).finally(() => opening.delete(o)));
+                  // (FAILED: not kept as taken in — R4: given again, asked again.)
+                }).catch(e => (seen.delete(o), Promise.reject(e))).finally(() => opening.delete(o)));
             }),
         ),
         name,

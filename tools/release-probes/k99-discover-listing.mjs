@@ -1,8 +1,10 @@
 // A PUBLIC SPACE REACHES DISCOVER, AND STAYS OWED UNTIL IT DOES (12-24: the owner's node marked it listed when it was
 // SENT; the write waited on a list nobody had made and was let go — in no Discover till the next day). A (fx) makes a
 // space and makes it public; a visitor on fz, logged in to nothing, finds it in Discover's list. A PRIVATE space of A's
-// is never there. Run it on nodes where no space was ever listed: there the list itself is still to be made.
+// is never there. And IDLE COSTS NOTHING: a visitor's Discover left open, a space listed, does not read its list over and
+// over (12-24: about 6 times a second, for as long as it was open). Run it on nodes where no space was ever listed: there the list itself is still to be made.
 //   node k99-discover-listing.mjs <fresh>
+import { readFileSync } from "node:fs";
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register, nodeTraceRaw } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
@@ -53,6 +55,14 @@ for (const end = t0 + 900000; Date.now() < end; ) {
 }
 check("a visitor on another node finds the space in Discover's list", Array.isArray(got) && got.includes(id), { got, after: `${Math.round((Date.now() - t0) / 1000)} s` });
 check("the private space is not there", Array.isArray(got) && !got.includes(shut), got);
+const idle = await open(17693, "#/discover/board");
+await until("the visitor's list read", async () => (await spaces(idle)).length > 0, 60000).catch(() => null);
+await new Promise(r => setTimeout(r, 15000)); // (what is still arriving, arrived)
+const reads = () => (readFileSync(`${TRACE}/17693-${pageN}.trace`, "utf8").match(/posts: Discover: /g) ?? []).length;
+const before = reads();
+await new Promise(r => setTimeout(r, 30000));
+check("a visitor's Discover left open does not read itself over and over", before > 0 && reads() - before <= 10, { before, in30s: reads() - before });
+await idle.ctx.close();
 say("the node on it:", JSON.stringify(nodeTraceRaw(17691).filter(l => /Discover|held back|let go/.test(l)).slice(-12)).slice(0, 2500));
 say("RESULT", fails.length ? "FAIL " + fails.join("; ") : "PASS");
 await b.close();
