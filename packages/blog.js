@@ -25,7 +25,7 @@ export async function mount(ctx, el) {
       .bl { display: grid; gap: var(--cw-space-4); padding: var(--cw-space-4) var(--cw-gutter) var(--cw-space-5); min-width: 0; }
       .bl.writing { padding: 0; min-height: 100vh; }
       .bl h2 { margin: 0; }
-      .bl a { color: inherit; }
+      .bl a:not(.cw-btn) { color: inherit; }
       .bl .s { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
       .bl .head { display: flex; gap: var(--cw-space-3); align-items: center; flex-wrap: wrap; }
       .bl .head h2 { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -170,7 +170,7 @@ export async function mount(ctx, el) {
     const q = h("input", { type: "search", placeholder: "Search this blog", ariaLabel: "Search this blog", value: on === "search" ? decodeURIComponent(at.sub.slice(7)) : "" });
     const name = h("a", { href: at.base });
     if (front.title) name.textContent = front.title;
-    else if (at.space) name.textContent = space.shown(at.space);
+    else if (at.space) name.append(...theme.named(space.shown(at.space)));
     else name.append(directory.nameEl(at.person ?? me, "span"));
     return h("header", { className: `mast${slim ? " slim" : ""}` },
       front.cover && !slim ? h("img", { className: "banner", src: front.cover, alt: "" }) : null,

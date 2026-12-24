@@ -308,7 +308,7 @@ export async function start(ctx) {
     const editor = at.space ? await ctx.optional("blog: press.mayEdit", press.mayEdit(at.space), () => false) : true;
     const inside = await make({ ...v, which, editor });
     return h("div", { className: "blm" },
-      h("div", { className: "head" }, h("h2", { textContent: `Manage ${front.title || (at.space ? space.shown(at.space) : "your blog")}` }), link("See the blog", at.base), h("a", { className: "cw-btn primary", href: `${at.base}/write`, textContent: "Write" })),
+      h("div", { className: "head" }, h("h2", {}, "Manage ", ...(front.title ? [front.title] : at.space ? theme.named(space.shown(at.space)) : ["your blog"])), link("See the blog", at.base), h("a", { className: "cw-btn primary", href: `${at.base}/write`, textContent: "Write" })),
       h("nav", { className: "tabs", ariaLabel: "Manage" }, ...TABS.map(([k, t]) => h("a", { href: `${at.base}/manage/${k}`, className: k === key ? "on" : "", textContent: t, ...(k === key ? { ariaCurrent: "page" } : {}) }))),
       ...inside);
   }
