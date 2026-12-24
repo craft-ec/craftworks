@@ -1,148 +1,117 @@
-# Moving the two live Freenet nodes from 0.2.146 to 0.2.180
+# Getting the two live Freenet nodes back on the network with 0.2.160
 
-For the thread that works from the Mac. Every command runs on the Hetzner server unless it says "Mac". Do the two
-nodes back to back: 0.2.146 and 0.2.180 refuse to connect to each other, so between step 4 and step 5 they are apart.
+STATUS: GO, 24 December 12:12 UTC. All steps can run.
 
-Live Craftworks (v467) stays as it is. Nothing is published in these steps.
+This replaces `server-steps.md`, whose target, 0.2.180, is wrong for these nodes: since 0.2.175 a node keeps at most 8,192
+items nobody subscribes to, with no setting for it. 0.2.160 is the newest release that has all of these:
 
-**May this run before the new build is ready? Yes.** The person approved the move without waiting for it. All steps
-can run: the last test, going back with only v467 on the nodes, passed at 11:25 UTC. Before step 4, step 1 must have been done
-again with the official download, and the two files of step 3 must have the `StartLimit` lines.
+- the network accepts it (current nodes refuse anything older than 0.2.157), and it still connects to 0.2.146 too;
+- it has the same storage rules and the same defaults as 0.2.146;
+- it serves what the login writes with no app open (0.2.161 to 0.2.180 don't).
 
-What was tested on private nodes, 24 December:
+Every command runs on the Hetzner server. Live Craftworks (v467) stays as it is. Nothing is published in these steps.
 
-- v467 on 0.2.146, moved to 0.2.180: both old accounts logged in and read their old data, two newcomers read the old
-  space, and the moved node published v467 again. No failed delegate runs.
-- The same accounts on the official download: moved to 0.2.180, they logged in and read their old data, and two newcomers
-  joined. Then back on 0.2.146 with the moved data and only `config.toml` from the copy: both accounts logged in, read
-  everything, wrote, and two more newcomers joined (one waited 2 minutes to read, on a busy test machine).
-- The two units' own flags, on the official download too, with the added ones below: both nodes started, `allowed-host` and `allowed-source-cidrs`
-  were kept, and a full publish took between 82 and 128 s, about the same as on 0.2.146. Going back to the
-  copies worked.
-- Not tested: folders of 8 GB, months-old accounts, the real network, or how much memory 0.2.180 needs there.
+## What was tested
 
-## 1. Put the new program beside the old one (RUN NOW, again: the program changed)
+PASSED, on private nodes with the official 0.2.160, 24 December:
 
-Use the official download, not my build. It is the static build everyone else runs, and the 0.2.146 there now is one too.
+- **Large store.** A node with 101,640 stored items ran 0.2.160 for 16 minutes with two 0.2.180 nodes among its peers. Not
+  one item was deleted, counted in its database before and after. The same store on 0.2.180, at the same time, began
+  deleting after 8 minutes and lost 12,130 items in 11 minutes, 88 of the 1,640 real ones among them. So the test shows
+  the fault, and 0.2.160 doesn't have it.
+- **A folder 0.2.180 had already opened** also runs on 0.2.160, without losing more.
+- **Live Craftworks (v467).** Accounts made on 0.2.146 logged in, read their old data and wrote. Two newcomers joined and
+  read. v467 was published again from a 0.2.160 node, and all four nodes, two on 0.2.180, then served that version.
+- **The two units' own flags.** Both nodes started, kept `allowed-host` and `allowed-source-cidrs`, published and served
+  the site next to a 0.2.180 gateway.
+- **The real network** accepted an empty 0.2.160 node on the server: 27 peers, and the live site's manifest read from it.
 
-    cd /root/freenet-0.2.146-copy
-    curl -fLO https://github.com/freenet/freenet-core/releases/download/v0.2.180/freenet-x86_64-unknown-linux-musl.tar.gz
-    sha256sum freenet-x86_64-unknown-linux-musl.tar.gz    # 1f92bd583957976c3ae598aa08d4d039bf413c366c1d55bbd9566b10ba504820
-    mkdir new && tar -xzf freenet-x86_64-unknown-linux-musl.tar.gz -C new
-    sha256sum new/freenet                                 # e570ba9e8cd5c8199d01d5a64da838c1295453f4c7167aa11f4d9bdcc16edbba
-    install -m 755 new/freenet /usr/local/bin/freenet-0.2.180
-    /usr/local/bin/freenet-0.2.180 --version              # 0.2.180 (78fe524639dd)
+Not tested: items of the real size (about 90 KB each; mine were 2 KB) and the memory that takes, and longer than 16 minutes.
 
-The first hash is the one in the release's own SHA256SUMS.txt. This replaces the file installed earlier under the same
-name; no service uses it yet. Leave `/usr/local/bin/freenet` alone: it is the way back.
+## 1. The program
 
-## 2. First copies, with both nodes running (RUN NOW)
+    mkdir -p /root/freenet-0.2.160 && cd /root/freenet-0.2.160
+    curl -fLO https://github.com/freenet/freenet-core/releases/download/v0.2.160/freenet-x86_64-unknown-linux-musl.tar.gz
+    sha256sum freenet-x86_64-unknown-linux-musl.tar.gz    # 086502b40ee8722a036d4bc02fd1512fc475bf7c5bd12d54d1ff9f786c6506bf
+    tar -xzf freenet-x86_64-unknown-linux-musl.tar.gz
+    sha256sum freenet                                     # 373fab53cbf4788400c1357200f2e53ec1ef9918bd487ecf58ff89c3af28f48b
+    install -m 755 freenet /usr/local/bin/freenet-0.2.160
+    /usr/local/bin/freenet-0.2.160 --version              # 0.2.160 (a63921d9b9df)
 
-The copies hold the nodes' secret keys, so they stay on the server, readable by root only.
+## 2. Does the real network accept it? An empty node first
 
-    install -d -m 700 /root/freenet-0.2.146-copy
-    rsync -a /var/lib/freenet-blob/  /root/freenet-0.2.146-copy/freenet-blob/
-    rsync -a /var/lib/freenet-owner/ /root/freenet-0.2.146-copy/freenet-owner/
-    mkdir -p /root/freenet-0.2.146-copy/units
-    systemctl cat freenet-blob  > /root/freenet-0.2.146-copy/units/freenet-blob.txt
-    systemctl cat freenet-owner > /root/freenet-0.2.146-copy/units/freenet-owner.txt
+My tests can't reach the real network. This takes three minutes and touches neither live node: a new, empty node with its
+own folder and ports.
 
-About 17 GB of the 89 GB free. These first copies only shorten the stop. A copy made while a node runs is not one to
-go back to. The one that counts is finished in steps 4 and 5, with the node stopped.
+    mkdir -p /root/f160-try/{home,data,config,log}
+    HOME=/root/f160-try/home timeout 180 /usr/local/bin/freenet-0.2.160 network --disable-auto-update \
+      --data-dir /root/f160-try/data --config-dir /root/f160-try/config --log-dir /root/f160-try/log \
+      --ws-api-address 127.0.0.1 --ws-api-port 7599 --network-port 31399 > /root/f160-try/out.log 2>&1 &
+    sleep 120; curl -s http://127.0.0.1:7599/ | sed 's/<[^>]*>/ /g' | tr -s ' \n' ' ' | grep -oE 'Connected to [0-9]+ peers?|[0-9,]+ Ring peers'
 
-Write down, for comparing afterwards: the number of connected peers of each node, and the version that
-`/v1/contract/web/<site>/manifest.json` answers on 7509 and on 7510 (`shasum -a 256` of it).
+Go on only if it has at least one peer. If it has none, stop here and send me `/root/f160-try/log`.
 
-## 3. Write the new settings, not yet in use (RUN NOW: nothing under /etc changes)
+## 3. The data: start from a duplicate of the copies
 
-For each node, a drop-in that sorts last. Take the ExecStart line from `systemctl cat`, change the program to
-`/usr/local/bin/freenet-0.2.180`, keep every argument, and add the ones below. Write the files as
-`/root/freenet-0.2.146-copy/units/blob-0.2.180.conf` and `owner-0.2.180.conf` first.
+Start both nodes from the checked copies made before the move. They hold every item, 0.2.146 wrote them last, and
+0.2.160 stores data in the same way. The folders in `/var/lib` lack about 5,600 and 200 items. What the live folders got
+after the copies were made (background work of a few minutes) stays in them, set aside, and is not used.
 
+The copies themselves stay untouched. For each node, `<unit>` being freenet-blob or freenet-owner:
+
+    cp -a /root/freenet-0.2.146-copy/<unit> /var/lib/<unit>.new      # both units can stay as they are while this runs
+
+Check the space first (`df -h /var/lib`): the two duplicates need about 18 GB.
+
+## 4. The settings
+
+Take the ExecStart line from `systemctl cat <unit>` as it is today, change only the program to
+`/usr/local/bin/freenet-0.2.160`, and keep every argument. Don't take over the arguments that were added for 0.2.180.
+
+    # /etc/systemd/system/<unit>.service.d/zzz-freenet-0.2.160.conf
     [Unit]
     StartLimitIntervalSec=900
     StartLimitBurst=3
 
     [Service]
     ExecStart=
-    ExecStart=/usr/local/bin/freenet-0.2.180 <the same arguments as now> <the added ones>
-    Environment=FREENET_MODULE_CACHE_BUDGET_BYTES=2147483648
+    ExecStart=/usr/local/bin/freenet-0.2.160 <the same arguments as now>
+    MemoryMax=6G          # freenet-blob only
 
-| Added argument | blob | owner | Why |
-| --- | --- | --- | --- |
-| `--total-bandwidth-limit 0` | yes | yes | 0.2.180 otherwise limits all sending to 1 MB/s |
-| `--max-hosting-disk 34359738368` | yes | yes | The default fell from 32 GB to 5 GB. Each node holds more than 8 GB, and 0.2.180 drops what is over |
-| `--max-number-of-connections 200` | yes | no, its 20 stays | The saved 200 is ignored since 0.2.168, and 64 used |
-| `MemoryMax=6G` (a line of its own) | yes | no | It is at its 4 GB limit today |
+MemoryMax: freenet-blob was at its 4 GB limit on 0.2.146 already, and a node that catches up with the network after being
+cut off does more work than usual. The server has 31 GB. My node with 101,640 small items peaked under 1 GB, but its items
+were 2 KB each and it had 3 peers, so that doesn't show what yours needs.
 
-The `FREENET_MODULE_CACHE_BUDGET_BYTES` line matters: 0.2.180 ignores the saved value and keeps 64 MB of compiled code,
-which would make it compile the login code over and over.
+`--disable-auto-update` must be in both lines, or the node asks to be updated to a release with the limit. Make sure no
+`zzz-freenet-0.2.180.conf` is left.
 
-`StartLimitBurst` makes systemd give up after three failed starts in 15 minutes, instead of restarting for ever.
+## 5. Switch, one node after the other
 
-## 4. The publishing node, freenet-blob
-
-Just before stopping, with the node still running, bring the copy up to date. This shortens the stop:
-
-    rsync -a --delete /var/lib/freenet-blob/ /root/freenet-0.2.146-copy/freenet-blob/
-
-Then:
-
-    systemctl stop freenet-blob
-    systemctl is-active freenet-blob; pgrep -af freenet-blob      # stopped, and no process left on this folder
-    rsync -a --delete /var/lib/freenet-blob/ /root/freenet-0.2.146-copy/freenet-blob/
-    rsync -a --delete --checksum --dry-run --itemize-changes /var/lib/freenet-blob/ /root/freenet-0.2.146-copy/freenet-blob/
-
-The last command must print nothing: the copy is then the same, byte for byte. If it prints a line, run it
-without `--dry-run`, then again with it. It reads both folders whole and takes several minutes with the node offline. Accept that: a check by size and
-time alone can miss a change in the database file, and this copy is what protects the person's account.
-
-Only then:
-
-    cp /root/freenet-0.2.146-copy/units/blob-0.2.180.conf /etc/systemd/system/freenet-blob.service.d/zzz-freenet-0.2.180.conf
-    systemctl daemon-reload && systemctl start freenet-blob
-
-Check, within 10 minutes:
-
-- it stays up, with no restart by systemd and no out-of-memory kill;
-- the log says 0.2.180, and `systemctl show -p NRestarts` stays at 0. Stop the unit if it restarts;
-- the live site's manifest on 7509 is the same as in step 2, and a package from it loads.
-
-## 5. The person's node, freenet-owner, straight after
-
-The same with `freenet-owner`, its drop-in folder `/etc/systemd/system/freenet-owner.service.d/` (make it if it is
-missing) and the whole of `/var/lib/freenet-owner`: its settings in use are in `home/.config/freenet/config.toml`.
-
-Check the same things on 7510, and also:
-
-- port 7510 answers (`node.craft.ec` already gave 404 before the move, so it tells nothing). 0.2.180
-  rewrites `config.toml` when it starts: compare `allowed-host` and `allowed-source-cidrs` with the copy;
-- peers, judged only now that both have moved: each node counts the other, and within 30 minutes each has at least as
-  many as before (5 and 4);
-- the person opens Craftworks and logs in with their PIN. Their spaces and messages are there.
-
-## 6. Going back (only if a check fails)
-
-Go back if a node doesn't stay up, has no peers other than its neighbour 30 minutes after both moved, doesn't serve the live site, or the person can't log
-in or misses data that was there before.
-
-    systemctl stop <unit>
-    rm /etc/systemd/system/<unit>.service.d/zzz-freenet-0.2.180.conf
-    # the settings from before the move; the data stays as it is
-    # blob:  config/config.toml      owner: home/.config/freenet/config.toml
-    cp -p /root/freenet-0.2.146-copy/<unit>/<that file> /var/lib/<unit>/<that file>
+    systemctl stop <unit>; systemctl is-active <unit>; pgrep -af <unit>     # stopped, nothing left on the folder
+    mv /var/lib/<unit> /var/lib/<unit>.after-0.2.180
+    mv /var/lib/<unit>.new /var/lib/<unit>
     systemctl daemon-reload && systemctl start <unit>
 
-This keeps what was written after the move. Only if it fails, stop the node, rename its folder in `/var/lib`, put the
-copy in its place and start it. What was written after the move is then lost, unless another node has it.
+freenet-blob first, then freenet-owner straight after.
 
-Going back cuts the node off from up-to-date nodes again. If one node goes back, the two no longer connect, so take both
-back unless the cause is found quickly.
+## 6. Checks
 
-Keep the copies until the new Craftworks has been live for a week.
+The number of stored items, every minute for 20 minutes on both (7509 and 7510):
 
-## 7. Old login builds on the publishing node
+    curl -s http://127.0.0.1:<port>/ | sed 's/<[^>]*>/ /g' | tr -s ' \n' ' ' | grep -oE '[0-9,]+ Hosted contracts|Connected to [0-9]+ peers?'
 
-Leave them for the move. Freenet gives each build its own 10 ms a second, and all builds together 100 ms a second. Two
-old builds that use all of theirs leave the current one its full share. Their wake-ups stop when their accounts log in on
-a newer Craftworks.
+- It starts at about 56,407 (7509) and 96,414 (7510) and must not keep falling. Stop the node if it has lost more than 200.
+- Each node has peers other than its neighbour within 30 minutes.
+- `NRestarts` stays 0, and no out-of-memory kill.
+- The live site's manifest on both is the one from before, and all its pieces load on both nodes.
+- `allowed-host` and `allowed-source-cidrs` in the owner's `config.toml` are still the two values from before.
+- Then the person can be told it's back: they log in with their PIN and look at their spaces.
+
+## 7. If it fails
+
+- **0.2.160 itself fails (crashes, or no peers although step 2 had some):** the same steps with 0.2.157, the oldest
+  release the network accepts. Archive `439ee24b0b448f9e1aef91133c87f6f4500a9f4d90a32bd4acda170c1ed6f8ee`, program
+  `5274a26a2a894dce57f51d7f58b455d737eccd468d10f32e2e259c711a34912c`. It has the same storage rules, and most of my
+  mixed-version checks ran on it.
+- **0.2.146 is no longer a way back to service:** it starts, but the network refuses it.
+- The untouched copies in `/root/freenet-0.2.146-copy` stay until this has run well for a week.
