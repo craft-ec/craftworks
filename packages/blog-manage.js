@@ -11,6 +11,7 @@
 export async function start(ctx) {
   const [items, press, theme, space, cards, markdown, directory, roles] = await Promise.all(["items", "blog-press", "theme", "space", "cards", "markdown", "directory", "roles"].map(n => ctx.require(n)));
   const mdEditor = await ctx.require("md-editor");
+  const attachments = await ctx.require("attachments");
   const h = theme.h;
   const css = document.createElement("style");
   css.textContent = `@layer components {
@@ -48,8 +49,9 @@ export async function start(ctx) {
       .blm form h3 { margin: 0; }
       .blm form label.f { display: grid; gap: 4px; font-size: var(--cw-text-sm); font-weight: 600; }
       .blm form label.f input { font-weight: 400; }
+      .blm .tools > label { display: inline-flex; align-items: center; }
       .blm .looks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cw-space-3); border: 0; margin: 0; padding: 0; }
-      .blm .looks label { display: grid; gap: var(--cw-space-1); cursor: pointer; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-2); position: relative; }
+      .blm .looks label { display: grid; align-content: start; gap: var(--cw-space-1); cursor: pointer; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); padding: var(--cw-space-2); position: relative; }
       .blm .looks label:has(:checked) { border-color: var(--cw-accent); box-shadow: 0 0 0 1px var(--cw-accent); }
       .blm .looks label:focus-within { outline: 2px solid var(--cw-accent); outline-offset: 2px; }
       .blm .looks input { position: absolute; opacity: 0; }
@@ -237,10 +239,7 @@ export async function start(ctx) {
     const drawCover = () => coverBox.replaceChildren(...[
       cover ? h("img", { className: "banner", src: cover, alt: "The header picture" }) : h("p", { className: "s", textContent: "None. A wide picture works best." }),
       h("div", { className: "tools" }, pickCover, cover ? h("button", { type: "button", className: "cw-btn", textContent: "Remove", onclick: () => ((cover = null), touched(), drawCover()) }) : null)]);
-    const input = h("input", { type: "file", accept: "image/*", ariaLabel: "Choose a header picture" });
-    input.onchange = async () => {
-      const f = input.files[0];
-      if (!f) return;
+    const pickCover = attachments.fileButton("Choose a picture", { accept: "image/*", onFiles: async ([f]) => {
       said.textContent = "";
       try {
         cover = await banner(f);
@@ -248,10 +247,9 @@ export async function start(ctx) {
       } catch (e) {
         said.textContent = (await ctx.say(e)) ?? "";
       }
-      input.value = "";
       drawCover();
-    };
-    const pickCover = h("label", { className: "s" }, input);
+    } });
+    pickCover.classList.add("cw-btn");
     drawCover();
     // CATEGORIES: in the order the menu shows them; each a tag, so what already carries it is in it.
     const cats = front.categories.map(c => ({ ...c }));

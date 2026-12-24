@@ -39,7 +39,7 @@ export async function start(ctx) {
       .blw .side .add { display: grid; justify-items: center; align-content: center; gap: var(--cw-space-1); min-height: 104px; border: 1px dashed var(--cw-line); border-radius: var(--cw-radius); color: var(--cw-muted); font-size: var(--cw-text-sm); cursor: pointer; }
       .blw .side .add:hover, .blw .side .add:focus-within { background: var(--cw-hover); color: var(--cw-fg); }
       .blw .side .two { display: flex; gap: var(--cw-space-2); }
-      .blw .side .two > * { flex: 1; text-align: center; }
+      .blw .side .two > * { flex: 1; display: inline-flex; align-items: center; justify-content: center; }
       .blw .side .cw-att-pick > button.clip { display: inline-flex; align-items: center; gap: var(--cw-space-2); border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); padding: 6px var(--cw-space-3); font-size: var(--cw-text-sm); color: var(--cw-fg); }
       .blw .side .cw-att-pick > button.clip:hover { background: var(--cw-hover); }
       .blw .side [hidden], .blw .bar [hidden] { display: none; }

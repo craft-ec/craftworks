@@ -110,8 +110,8 @@ export async function mount(ctx, el) {
       .bl .art h1 { margin: 0; font-family: var(--cw-font-read); font-size: clamp(1.8rem, 5vw, 2.6rem); line-height: 1.15; overflow-wrap: anywhere; text-wrap: balance; }
       .bl .art .in { text-decoration: none; font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-accent); }
       .bl .art .by { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .bl .art .body { font-family: var(--cw-font-read); font-size: 1.1875rem; line-height: 1.65; }
-      .bl .art .body .cw-md h1, .bl .art .body .cw-md h2, .bl .art .body .cw-md h3 { scroll-margin-top: var(--cw-space-4); }
+      .bl .art .col > .body { font-family: var(--cw-font-read); font-size: 1.1875rem; line-height: 1.65; }
+      .bl .art .col > .body .cw-md h1, .bl .art .col > .body .cw-md h2, .bl .art .col > .body .cw-md h3 { scroll-margin-top: var(--cw-space-4); }
       .bl .art .flag { padding: var(--cw-space-2) var(--cw-space-3); border-radius: var(--cw-radius-sm); background: var(--cw-hover); }
       .bl .art .beside { display: grid; grid-template-columns: 1fr 1fr; gap: var(--cw-space-4); border-top: 1px solid var(--cw-line); padding-top: var(--cw-space-4); }
       .bl .art .beside:empty { display: none; }
@@ -166,7 +166,12 @@ export async function mount(ctx, el) {
     return held.list;
   };
   const here = () => articlesOf({ sp: at.space, did: at.person ?? me });
-  const frontHere = () => press.front(at.space ? { space: at.space } : { person: at.person ?? me });
+  let whole = true; // the front this page was last drawn with, read whole
+  const frontHere = async () => {
+    const f = await press.front(at.space ? { space: at.space } : { person: at.person ?? me });
+    whole = f.whole;
+    return f;
+  };
 
   // THE BLOG's TOP: its picture (its own pages), its name, its tagline, its menu and search. `on`: the entry open.
   function mast(front, on, { slim = false } = {}) {
@@ -429,11 +434,18 @@ export async function mount(ctx, el) {
     // when it differs, never over what is being typed.
     // (`…/drafts` and `…/review`, as they were linked before Manage: its Posts.)
     const sub = s === "drafts" ? "posts/drafts" : s === "review" ? "posts/review" : s.replace(/^manage\/?/, "");
+    const pageNow = async s => {
+      if (at.who === "discover" || at.saved || at.shared || at.following || at.friends) return stream(s);
+      if (manage && (mine || inside)) return (await ctx.require("blog-manage")).page({ at: { ...at, me }, sub: sub || "posts", articles: here, front: await frontHere(), pageOf, touched: () => (holding = true), draw: () => draw() });
+      return blog(s);
+    };
     view = ctx.view(outer, {
       render: async () => {
-        if (at.who === "discover" || at.saved || at.shared || at.following || at.friends) return stream(s);
-        if (manage && (mine || inside)) return (await ctx.require("blog-manage")).page({ at: { ...at, me }, sub: sub || "posts", articles: here, front: await frontHere(), pageOf, touched: () => (holding = true), draw: () => draw() });
-        return blog(s);
+        whole = true;
+        const page = await pageNow(s);
+        // (Its look or settings STILL ARRIVING: the page says so to its view, which reads it again by itself — a page
+        // drawn before they came stayed on "still arriving" when nothing else changed after.)
+        return whole ? page : ctx.stated(page, { s: "unknown" });
       },
       hold: () => holding,
     });
