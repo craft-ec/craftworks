@@ -31,6 +31,11 @@
 // pointer and public like a view count (owner 10-06: confidential later): it shows who keeps what; the proofs (step 4)
 // are what will make a claim count for pay. Its OWN files' and its spaces' files' holders claim too, once a pass finds
 // them whole (the uploader's node holds the original: the first keeper of anything).
+//
+// WITH NO PAGE OPEN (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
+// least let go first. So what a pass read here is handed to this node's identity (`identity.keepOnNode`: the ids, as a
+// list per table, file, and the app itself), which reads each again once a day while no page is open. Bounded there
+// (`KEPT_MAX`): a list that does not fit is not kept (`onNode: false` in its record).
 export async function start(ctx) {
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
   const EVERY = 7 * 86400000; // a FILE kept longer ago than this is due
@@ -66,6 +71,23 @@ export async function start(ctx) {
   // Its record, by the table's contract id (a space's feed and the account's table may share a name).
   const hexOf = (await ctx.require("node")).hex;
   const idOf = t => hexOf(t.id);
+  // Handed to this node (WITH NO PAGE OPEN, above): the record says whether it took the list. An identity that does not
+  // know the request, or no session: not kept so, said once by its record.
+  const identity = await ctx.require("identity");
+  async function onNode(name, { ids, ...rec }) {
+    if (rec.error) return rec;
+    const a = ids && await ctx.optional("keep: on this node", identity.keepOnNode(name, ids), () => null);
+    return { ...rec, onNode: a?.kept === true };
+  }
+  // THE APP ITSELF, once a version a page: every node that uses it keeps it.
+  let appKept = false;
+  async function keepApp() {
+    if (appKept || !ctx.sitePieces) return;
+    const { CraftworksCore } = (await ctx.require("node")).glue;
+    const ids = (await ctx.sitePieces()).map(a => hexOf(CraftworksCore.id_bytes(a)));
+    await onNode("app", { ids });
+    appKept = true;
+  }
   // ONE table kept — within LIMIT: a table whose blocks the network lost can take any time to load or ask; past it, it
   // is said so and left due (tried again later), never holding up the tables after it.
   const LIMIT = 120000;
@@ -81,8 +103,10 @@ export async function start(ctx) {
         throw e;
       })
       .finally(() => clearTimeout(timer));
-    if (out) await (await records()).put(idOf(t), JSON.stringify(out));
-    return out;
+    if (!out) return out;
+    const rec = await onNode(`t/${idOf(t)}`, out);
+    await (await records()).put(idOf(t), JSON.stringify(rec));
+    return rec;
   }
   // CATALOGS first: what every other reader needs to find the rest (a space's `x…-tables`, the account's directory).
   const catalogFirst = ts => [...ts].sort((a, b) => Number(/(^|-)tables$|^catalog$/.test(b.app)) - Number(/(^|-)tables$|^catalog$/.test(a.app)));
@@ -97,7 +121,7 @@ export async function start(ctx) {
     const out = await Promise.race([files.keep(sp, row), new Promise((_, no) => (timer = setTimeout(() => no(new Error(`not kept in ${LIMIT / 60000} min: tried again later`)), LIMIT)))])
       .catch(e => ({ id: row.id, at: Date.now(), error: e?.message ?? String(e) }))
       .finally(() => clearTimeout(timer));
-    let rec = { ...out, file: row.id, space: sp?.id ?? null };
+    let rec = { ...(await onNode(key, out)), file: row.id, space: sp?.id ?? null };
     delete rec.id;
     if (rec.error) rec = await failed(key, rec);
     // ITS KEEPER too (owner 10-07): the uploader's node holds the original — said in the keepers bag, as a viewer who
@@ -108,14 +132,16 @@ export async function start(ctx) {
   }
   async function due() {
     const held = new Map((await records()).rows().map(r => [r.key, read(r)]));
+    const all = await allKey();
     const stale = (k, every) => {
       const r = held.get(k);
       // A FAILED attempt is not a keep. "Not found" can be a search that missed (asked again within the hour) or a
       // loss (no node holds it — this one neither): after TRIES failures it is LOST, said so, and never asked again.
       if (r?.lost) return false;
-      return !r || Date.now() - r.at > (r.error ? RETRY : every);
+      // (Kept before this node's identity took lists: due now, its list handed over with it.)
+      return !r || (!r.error && r.onNode === undefined && k !== all) || Date.now() - r.at > (r.error ? RETRY : every);
     };
-    return { tables: catalogFirst((await storage.own()).filter(t => stale(idOf(t), TABLE_EVERY))), files: (await allFiles()).filter(f => stale(f.key, EVERY)) };
+    return { tables: catalogFirst((await storage.own()).filter(t => stale(idOf(t), TABLE_EVERY))), files: (await allFiles()).filter(f => stale(f.key, EVERY)), all: stale(all, EVERY) };
   }
 
   // WATCHED: a file this person played, in their table `kept` (`w/<root>`): its ref (to read it again), the item it
@@ -162,6 +188,7 @@ export async function start(ctx) {
     for (const w of all) {
       if (total + (w.file.size ?? 0) > limit) {
         await ctx.background("keep: t.remove", t.remove(w.key));
+        await ctx.optional("keep: on this node", identity.keepOnNode(w.key, []), () => null);
         continue;
       }
       total += w.file.size ?? 0;
@@ -175,7 +202,7 @@ export async function start(ctx) {
     const out = await Promise.race([files.keep(null, row, { repair: false }), new Promise((_, no) => (timer = setTimeout(() => no(new Error(`not kept in ${WATCH_LIMIT / 60000} min: tried again later`)), WATCH_LIMIT)))])
       .catch(e => ({ error: e?.message ?? String(e) }))
       .finally(() => clearTimeout(timer));
-    const { id: _id, ...rec } = out;
+    const { id: _id, ...rec } = await onNode(w.key, out);
     if (!rec.error && rec.gens && rec.whole === rec.gens) await claim(w.root).catch(e => ctx.failed("keep", e, `not said in the keepers bag: ${e?.message ?? e}`));
     // A failure is retried within the hour, as a table's; a keep is good for a DAY.
     await (await keptTable()).put(w.key, JSON.stringify({ ...w.w, ...rec, at: rec.error ? Date.now() - DAY + RETRY : Date.now() }));
@@ -298,17 +325,28 @@ export async function start(ctx) {
   }
   const watchedDue = async () => (await kept()).files.filter(w => Date.now() - w.at > DAY);
 
+  // A TABLE NOBODY OPENED (a space not visited for months): keeping keeps what this page opened (`storage.own`), so once
+  // a WEEK, with nothing else due, every table this node writes is opened — the account's and each space's, as the
+  // Storage page reads them — and is due from then on. Noted per NODE (`all/<its key>`): each writes its own feeds.
+  const allKey = async () => `all/${(await space.account.strict()).self}`;
+  async function openAll() {
+    await storage.describe();
+    await storage.describeSpaces();
+    await (await records()).put(await allKey(), JSON.stringify({ at: Date.now() }));
+  }
+
   let running = false;
   let said = false;
   async function tick() {
     if (running || !(await space.account.strict())) return;
     running = true;
     try {
+      await keepApp().catch(e => ctx.failed("keep", e, `the app not kept on this node: ${e?.message ?? e}`));
       // Its records unreadable here (no grant for them on this site yet, say): said once, and tried next time.
       const d = await due().catch(e => {
         if (!said) ctx.failed("keep", e, `not keeping yet: ${e?.message ?? e}`);
         said = true;
-        return { tables: [], files: [] };
+        return { tables: [], files: [], all: false };
       });
       if (d.tables[0]) await keepOne(d.tables[0]).catch(e => ctx.failed("keep", e, `${d.tables[0].app}: ${e?.message ?? e}`));
       else if (d.files[0]) await keepFile(d.files[0]);
@@ -318,6 +356,7 @@ export async function start(ctx) {
         const w = a ? null : (await ctx.optional("keep: watchedDue", watchedDue(), () => []))[0];
         if (a) await keepAssigned(a);
         else if (w) await keepWatched(w);
+        else if (d.all) await openAll().catch(e => ctx.failed("keep", e, `not every table opened: ${e?.message ?? e}`));
         else await claimOwn().catch(e => ctx.failed("keep", e, `own files not said in the keepers bag: ${e?.message ?? e}`));
       }
     } finally {
@@ -327,6 +366,9 @@ export async function start(ctx) {
   // EVERY table and file kept now, saying how far it is (`onProgress({ done, of, name })`).
   async function now({ onProgress = () => {} } = {}) {
     const out = [];
+    // (Every table opened first: pressed on a page just up, `storage.own` knew of none, and "0 of 0 kept" said nothing.)
+    await storage.describe();
+    await storage.describeSpaces();
     const ts = catalogFirst(await storage.own());
     const fs = await allFiles();
     const of = ts.length + fs.length;

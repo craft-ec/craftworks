@@ -13,7 +13,10 @@ macro_rules! sec {
     }};
 }
 
+pub mod bytes;
 pub mod commit;
+pub mod live;
+pub mod kept;
 pub mod file_io;
 pub mod recode;
 pub mod rekey;
@@ -319,6 +322,8 @@ mod entry {
             #[cfg(feature = "spend")]
             let l0 = clock_us();
             *journal() = crate::commit::load(&Raw(ctx));
+            crate::upkeep::live_drop();
+            crate::rekey_round::live_drop();
             #[cfg(feature = "spend")]
             let (load_us, load_kb, segs) = ((clock_us() - l0).max(0) as u64, (journal().bytes() / 1024) as u64, journal().segments());
             // (A PAGE's REQUEST is free — and an answer to what a free run sent: `node::got`, `put`, … say so, `duty`.)
@@ -432,12 +437,22 @@ mod entry {
                     let mut c = Ctx(ctx);
                     let (all, out) = crate::node::wakeup(&mut c);
                     traced(&mut c, "wake-up".into(), &all);
-                    Ok(send(&mut c, out))
+                    // (NOTHING ELSE TO SEND: what this node keeps, read — `kept`.)
+                    let idle = out.is_empty();
+                    let mut out = send(&mut c, out);
+                    if idle && out.is_empty() {
+                        let now = crate::door::now_ms();
+                        out.extend(crate::kept::woke(&mut c, now).into_iter().map(|id| OutboundDelegateMsg::GetContractRequest(GetContractRequest::new(ContractInstanceId::new(id)))));
+                    }
+                    Ok(out)
                 }
                 // The inbox as the node holds it; anything else, an answer upkeep waits for.
                 InboundDelegateMsg::GetContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *r.contract_id;
+                    if crate::kept::mine(&c, &id) {
+                        return Ok(Vec::new());
+                    }
                     let state = r.state.map(|s| s.as_ref().to_vec());
                     let got = state.as_ref().map_or("NOT FOUND".to_string(), |st| format!("{}B", st.len()));
                     let Some((n, io, out)) = crate::node::got(&mut c, id, state) else { return Ok(Vec::new()) };

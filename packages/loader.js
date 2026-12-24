@@ -281,8 +281,10 @@ export async function run(boot) {
       },
     });
     const { files } = openPieces(dec, { k: p.k, m: p.m, payload: p.payload, bundle_len: p.bundle_len }, raced.pieces);
-    const bytes = files.get(p.file);
+    let bytes = files.get(p.file);
     if (!bytes) throw new Error(`${name}: its pieces decode to no file "${p.file}"`);
+    // (An archived build is published gzipped: its hash is of the bytes unpacked.)
+    if (p.pack === "gzip") bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
     const got = hex(await crypto.subtle.digest("SHA-256", bytes));
     if (got !== p.sha256) {
       if (!fresh) return fetchPackage(p, name, true);
@@ -306,6 +308,13 @@ export async function run(boot) {
   }
 
 
+  // THE APP's OWN PIECES (every package's, and its two sites): `[address]` — what a node that uses the app keeps of it
+  // (`keep.js`), so any of them can serve it to the next one. Never the archive of earlier identity builds
+  // (`identity-wasm@…`: ~44 pieces each, 7,874 with them on 12-24 against ~1,450): no page loads those to run.
+  ctx.sitePieces = async () => {
+    const all = await Promise.all(Object.keys(manifest.packages).filter(n => !n.includes("@")).map(entry));
+    return [...new Set([stack.appSite(), stack.loaderSite(), ...all.flatMap(e => e.pieces.map(p => p.address))].filter(Boolean))];
+  };
   // A PACKAGE's BYTES for an app's FRAME (FOUNDATION §3, "THE FRAME RUNTIME"): the same verified bytes this page
   // runs — `{ kind, bytes, sha256 }` — and the RUNTIME's own file. (A piece is the browser's once fetched: no second GET.)
   const bytesOf = new Map();

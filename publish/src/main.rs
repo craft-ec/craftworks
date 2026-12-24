@@ -45,6 +45,10 @@ fn sha256_hex(b: &[u8]) -> String {
 const M: usize = 8;
 /// The builder's own piece size.
 const PAYLOAD: usize = 96 * 1024;
+/// AN ARCHIVED BUILD's pieces (`identity-wasm@…`; 12-24): fewer and larger, of its GZIPPED bytes (`"pack": "gzip"` in its
+/// entry, the page unpacks it) — 7 + 8 against 33 + 8. A freenet node since 0.2.175 keeps at most 8,192 contracts nobody
+/// subscribes to, whatever their size, and 157 archived builds were 6,358 of the live site's 7,724.
+const PACKED_PAYLOAD: usize = 192 * 1024;
 
 /// One piece: its bytes, its SALT, and — from them — its container, its state and the address the node names it by.
 struct Piece {
@@ -82,18 +86,28 @@ struct Cut {
     m: usize,
     payload: usize,
     bundle_len: usize,
+    /// Its bytes gzipped in the bundle (`PACKED_PAYLOAD`); `sha` is of the bytes unpacked.
+    packed: bool,
     pieces: Vec<Piece>,
 }
-fn cut_package(webapp_code: &[u8], file: &str, bytes: &[u8]) -> Result<Cut> {
-    let bundle = pieces::bundle(&[(file, bytes)]).map_err(|e| anyhow::anyhow!("{e:?}"))?;
-    let cut = pieces::cut(&bundle, PAYLOAD, M).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+/// The same bytes give the same pieces on every machine: one implementation (`flate2`'s Rust one), no name, no time.
+fn gzip(bytes: &[u8]) -> Result<Vec<u8>> {
+    use std::io::Write;
+    let mut z = flate2::GzBuilder::new().mtime(0).operating_system(255).write(Vec::new(), flate2::Compression::best());
+    z.write_all(bytes)?;
+    Ok(z.finish()?)
+}
+fn cut_package(webapp_code: &[u8], file: &str, bytes: &[u8], packed: bool) -> Result<Cut> {
+    let small = if packed { Some(gzip(bytes)?) } else { None };
+    let bundle = pieces::bundle(&[(file, small.as_deref().unwrap_or(bytes))]).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    let cut = pieces::cut(&bundle, if packed { PACKED_PAYLOAD } else { PAYLOAD }, M).map_err(|e| anyhow::anyhow!("{e:?}"))?;
     let pieces = cut.pieces.iter().map(|p| placed(webapp_code, p, 0)).collect::<Result<Vec<_>>>()?;
-    Ok(Cut { file: file.to_string(), sha: sha256_hex(bytes), k: cut.k, m: cut.m, payload: cut.payload, bundle_len: cut.bundle_len, pieces })
+    Ok(Cut { file: file.to_string(), sha: sha256_hex(bytes), k: cut.k, m: cut.m, payload: cut.payload, bundle_len: cut.bundle_len, packed, pieces })
 }
 /// The manifest entry's fields after `kind`: the pieces at the addresses they were PLACED at.
 fn entry_fields(c: &Cut) -> String {
     let lines: Vec<String> = c.pieces.iter().map(|p| format!(r#"{{ "address": "{}", "sha256": "{}" }}"#, p.address, sha256_hex(&p.bytes))).collect();
-    format!(r#""file": "{}", "sha256": "{}", "k": {}, "m": {}, "payload": {}, "bundle_len": {}, "pieces": [{}]"#, c.file, c.sha, c.k, c.m, c.payload, c.bundle_len, lines.join(", "))
+    format!(r#""file": "{}", "sha256": "{}", "k": {}, "m": {}, "payload": {}, "bundle_len": {}, {}"pieces": [{}]"#, c.file, c.sha, c.k, c.m, c.payload, c.bundle_len, if c.packed { r#""pack": "gzip", "# } else { "" }, lines.join(", "))
 }
 
 /// The pieces the node does NOT serve: each asked for (a GET, all at once on one connection), and those not answered
@@ -771,14 +785,18 @@ async fn main() -> Result<()> {
     // needs. The manifest names each by kind and hash alone. Written once every piece is PLACED (its final address).
     let mut entry_files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut sources: Vec<(String, String)> = Vec::new();
+    let this_build = sha256_hex(&read(&built.join("identity.wasm"))?);
     for (name, kind, path) in &packages {
         let bytes = read(path)?;
         // (An ARCHIVED build is bundled as `identity.wasm`, the name it was published under as `identity-wasm`: a
         // package's pieces are its bundle's, NAME included, and one "already published" is matched by its bytes' hash —
         // 10-31, k91: the archive's copy of the build before, its own file name, was skipped as up while none of its
         // pieces were, and a page waited on 0 of 35.)
-        let file = if name.starts_with("identity-wasm@") { "identity.wasm" } else { path.file_name().and_then(|n| n.to_str()).context("a package file name")? };
-        let cut = cut_package(&webapp_code, file, &bytes)?;
+        // (Packed — but not THIS build, `identity-wasm` too: one hash, one entry, one set of pieces.)
+        let archived = name.starts_with("identity-wasm@");
+        let packed = archived && sha256_hex(&bytes) != this_build;
+        let file = if archived { "identity.wasm" } else { path.file_name().and_then(|n| n.to_str()).context("a package file name")? };
+        let cut = cut_package(&webapp_code, file, &bytes, packed)?;
         let up = !cut.pieces.is_empty() && cut.pieces.iter().all(|p| published.contains(&p.address));
         println!("package {name}: {} B as {} pieces{}", bytes.len(), cut.pieces.len(), if up { " (already published)" } else { "" });
         entries.push(format!(r#"    "{name}": {{ "kind": "{kind}", "sha256": "{}" }}"#, cut.sha));

@@ -202,7 +202,8 @@ const MACHINES = {
         // THE SWEEP: B5 archived, B3 not in use, B4 not silent (its `from`), B2 its accounts (or "cannot say") kept
         // here first; B9 never one naming the account this login opened that it did not retire (`did`: the retirement
         // walk's sweep — the member there is the account's, its keys not gathered); `unregistered` once the node answered.
-        sweep: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], guard: (d, at) => (!d.archived ? "its code is not archived" : d.inUse ? "a login on this node is using it" : at.s !== "RETIRED" && names(at, d.did) ? "it holds the account logged in here and this login did not retire it" : !d.kept ? "its accounts were not kept here" : true) },
+        // B12: nor one whose list was never read (`unread`, of a RETIRED one), or that did not say what it kept for others.
+        sweep: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], guard: (d, at) => (d.unread ? "whom it holds, or what it kept, was not read" : !d.archived ? "its code is not archived" : d.inUse ? "a login on this node is using it" : at.s !== "RETIRED" && names(at, d.did) ? "it holds the account logged in here and this login did not retire it" : !d.kept ? "its accounts were not kept here" : true) },
         unregistered: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], to: "UNREGISTERED" },
         // B10: AN ACCOUNT LEFT it (its PIN there is not its PIN here): its list without that account, kept first.
         left: { from: ["LISTS"], to: "LISTS" },

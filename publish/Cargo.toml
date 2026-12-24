@@ -22,6 +22,8 @@ pieces = { workspace = true }
 anyhow = "1"
 blake3 = "1"
 sha2 = "0.10"
+# An archived build's bytes, gzipped (the Rust implementation: the same bytes on every machine).
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 serde_json = "1"
 futures = "0.3"
 bincode = "1"
