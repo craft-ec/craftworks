@@ -40,13 +40,18 @@ export async function start(ctx) {
   const css = document.createElement("style");
   css.textContent = `@layer components {
     .sd { display: grid; grid-template-columns: 180px 1fr; gap: 0; min-height: 70vh; background: var(--cw-bg-sunken, #f1f3f4); }
-    @media (max-width: 700px) { .sd { grid-template-columns: 1fr; } .sd .strip { display: flex; overflow-x: auto; } }
     .sd .strip { padding: 10px; display: grid; gap: 10px; align-content: start; overflow-y: auto; max-height: 80vh; border-right: 1px solid var(--cw-line); }
     .sd .thumb { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; cursor: pointer; }
     .sd .thumb .n { color: var(--cw-muted); font-size: var(--cw-text-xs); text-align: right; padding-top: 4px; }
     .sd .thumb .mini { aspect-ratio: 16 / 9; border: 2px solid transparent; border-radius: 4px; overflow: hidden; box-shadow: 0 1px 2px rgba(0,0,0,.2); min-width: 120px; }
     .sd .thumb.on .mini { border-color: var(--cw-accent, #1a73e8); }
     .sd .mini .sl { transform: scale(.14); transform-origin: top left; width: 960px; height: 540px; pointer-events: none; }
+    @media (max-width: 700px) {
+      /* (No wider than the screen, in its page's padding: the shell's bars are wider there, and cut the slide.) */
+      .sd { grid-template-columns: minmax(0, 1fr); align-content: start; box-sizing: border-box; max-width: calc(100vw - 2 * var(--cw-space-4) - 2px); }
+      .sd .strip { display: flex; overflow: auto hidden; border-right: 0; border-bottom: 1px solid var(--cw-line); }
+      .sd .thumb { flex: none; grid-template-columns: 18px 138px; }
+    }
     .sd .main { padding: 20px; display: grid; gap: 12px; align-content: start; justify-items: center; overflow: auto; }
     .sd .stage { width: min(960px, 100%); aspect-ratio: 16 / 9; position: relative; box-shadow: 0 2px 8px rgba(0,0,0,.18); overflow: hidden; container-type: inline-size; }
     .sd .sl { position: relative; width: 100%; height: 100%; box-sizing: border-box; padding: 6% 8%; display: grid; align-content: center; gap: 4%; font-family: inherit; }

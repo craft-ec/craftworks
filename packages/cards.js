@@ -122,11 +122,7 @@ export async function start(ctx) {
     return ph;
   };
   const h = (await ctx.require("theme")).h;
-  const ago = at => {
-    const s = Math.max(0, (Date.now() - at) / 1000);
-    if (s < 60) return "just now";
-    for (const [n, u] of [[31536000, "year"], [2592000, "month"], [86400, "day"], [3600, "hour"], [60, "minute"]]) if (s >= n) return `${Math.floor(s / n)} ${u}${Math.floor(s / n) > 1 ? "s" : ""} ago`;
-  };
+  const ago = (await ctx.require("theme")).when;
   // Its COUNTED SIGNALS (`signals`: views, saves, shares — over the list's window): " · 3 views · 1 save".
   // Its counts, and its LEVEL (rewards §5a): who may open it.
   // A LEVEL'S ITEM shows no body on a card (its page decides who opens it: `item-page`).

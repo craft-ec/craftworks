@@ -1,4 +1,4 @@
-// PIN BUTTON, a component: the one 📌 for every page — pressed when the thing is pinned, kept in step with the
+// PIN BUTTON, a component: the one pin for every page — pressed when the thing is pinned, kept in step with the
 // account's pins (the `edge` capability) by itself. A page only places it (position, size).
 //
 //   const pin = await ctx.require("pin-button");
@@ -9,13 +9,15 @@ export async function start(ctx) {
   const { has, set } = pins;
   const t = { onChange: pins.onChange };
 
-  // One look for a pin everywhere: unpinned grey and faint, pinned in colour. A page places it (position, size).
+  // One look for a pin everywhere: unpinned grey and faint, pinned filled in the accent. A page places it (position, size).
+  const { icon } = await ctx.require("theme");
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
-    .cw-pin { border: 0; background: none; cursor: pointer; line-height: 1; padding: var(--cw-space-1); border-radius: 50%; }
-    .cw-pin[aria-pressed="false"] { filter: grayscale(1); opacity: .45; }
-    .cw-pin[aria-pressed="true"] { opacity: 1; }
+    .cw-pin { border: 0; background: none; cursor: pointer; line-height: 1; padding: var(--cw-space-1); border-radius: 50%; display: inline-grid; place-items: center; color: var(--cw-muted); }
+    .cw-pin[aria-pressed="false"]:not(:hover, :focus-visible) { opacity: .55; }
+    .cw-pin[aria-pressed="true"] { color: var(--cw-accent); }
+    .cw-pin[aria-pressed="true"] .cw-i { fill: currentColor; }
     .cw-pin:hover { background: var(--cw-hover); }
     .cw-pin.small { font-size: 14px; }
 }`;
@@ -36,7 +38,8 @@ export async function start(ctx) {
   });
 
   function button(ref, { onSet, className = "" } = {}) {
-    const b = Object.assign(document.createElement("button"), { type: "button", className: `cw-pin ${className}`.trim(), textContent: "📌" });
+    const b = Object.assign(document.createElement("button"), { type: "button", className: `cw-pin ${className}`.trim() });
+    b.append(icon("pin"));
     b.dataset.ref = ref;
     paint(b, false);
     (async () => paint(b, await has(ref)))();

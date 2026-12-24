@@ -4,33 +4,33 @@
 // Chat's page has no side panel: its rail is its own (Discord's).
 export async function mount(ctx, el) {
   const places = await ctx.require("places");
-  const h = (await ctx.require("theme")).h;
+  const { h, icon } = await ctx.require("theme");
   const style = h("style", {
     textContent: `@layer components {
-      .cw-side { width: 220px; box-sizing: border-box; padding: var(--cw-space-3) var(--cw-space-2); border-right: 1px solid var(--cw-line); overflow-y: auto; }
+      .cw-side { width: 220px; box-sizing: border-box; padding: var(--cw-space-3) var(--cw-space-2); overflow-y: auto; background: var(--cw-chrome); }
       .cw-side:empty { display: none; }
       .cw-side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
       .cw-side a { display: flex; align-items: center; gap: 8px; padding: 6px var(--cw-space-2); border-radius: var(--cw-radius-sm); color: inherit; text-decoration: none; }
       .cw-side a:hover { background: var(--cw-hover); }
-      .cw-side a.on { background: var(--cw-hover); font-weight: 600; }
+      .cw-side a.on { background: color-mix(in srgb, var(--cw-accent) 14%, transparent); color: var(--cw-accent); font-weight: 600; }
       .cw-side a .cw-badge { margin-left: auto; }
       .cw-side .more { margin-top: var(--cw-space-2); color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .cw-side section + section { margin-top: var(--cw-space-3); padding-top: var(--cw-space-3); border-top: 1px solid var(--cw-line); }
-      .cw-side h4 { margin: 0 0 4px; padding: 0 var(--cw-space-2); font-size: var(--cw-text-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--cw-muted); }
+      .cw-side section + section { margin-top: var(--cw-space-5); }
+      .cw-side h4 { margin: 0 0 4px; padding: 0 var(--cw-space-2); font-size: var(--cw-text-xs); color: var(--cw-muted); font-weight: 600; }
       .cw-side li.group { padding: 6px var(--cw-space-2) 2px; font-size: var(--cw-text-sm); color: var(--cw-muted); }
       .cw-side a.sub { padding-left: var(--cw-space-4); }
       .cw-side .make { font-weight: 600; }
       .cw-side button.cw-flat { display: block; width: 100%; text-align: left; padding: 6px var(--cw-space-2); }
       .cw-side-open { display: none; }
       @media (max-width: 760px) {
-        .cw-side-open { display: inline-flex; position: fixed; left: 8px; bottom: 56px; z-index: 41; border-radius: 999px; padding: 8px 12px; box-shadow: var(--cw-shadow-lg); }
+        .cw-side-open { display: inline-grid; place-items: center; position: fixed; left: 8px; bottom: calc((var(--cw-dock-h) - 44px) / 2); z-index: 46; width: 44px; height: 44px; padding: 0; border: 0; font-size: 20px; border-radius: var(--cw-radius-sm); }
         .cw-side-open[hidden] { display: none; }
       }
     }`,
   });
   const panel = h("div");
   const slot = () => el.closest(".slot-side");
-  const open = h("button", { type: "button", className: "cw-side-open cw-btn", textContent: "☰ Places", hidden: true, onclick: () => slot()?.classList.toggle("open") });
+  const open = h("button", { type: "button", className: "cw-side-open cw-flat", title: "Places", ariaLabel: "Places", hidden: true, onclick: () => slot()?.classList.toggle("open") }, icon("menu"));
   el.replaceChildren(style, panel);
   document.body.append(open);
   // A choice made, or a tap outside: the drawer closes (on a phone).

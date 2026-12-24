@@ -10,7 +10,7 @@
 //   const subs = await ctx.require("caption-store");
 //   await subs.of(mediaRef, { outside })          // [{ ref, lang, label, by, at, file, place, mayRemove }], oldest first
 //   await subs.add(mediaRef, fileOrText, { lang, label, place })   // its ref (SRT made WebVTT); `place`: a space, null
-//   await subs.mine({ sort, by, window })        // a person's tracks (`by`: theirs; none: yours) — their space's
+//   await subs.mine({ sort, person, window })    // a person's tracks (`person`: theirs; none: yours) — their space's
 //                                                  // (your own), or none: with the video
 //   await subs.videoId(mediaRef)                   // the id tracks are matched by
 //   await subs.update(ref, { lang, label, text })  await subs.remove(ref)
@@ -77,10 +77,11 @@ export async function start(ctx) {
     const idOf = f => f?.id ?? f?.root ?? null;
     const isMain = !!file && !!main && idOf(file) === idOf(main);
     const m = await ctx.optional("caption-store: manifestOf", manifestOf(file), () => null);
-    const vid = m?.vid ?? (isMain ? item?.meta?.vid ?? null : null);
+    // (A video kept as it was uploaded has no manifest: its id is its item's, the one `add` made its tracks for.)
+    const vid = m?.vid ?? (isMain || !main ? item?.meta?.vid ?? null : null);
     // (Attached to the item: made for its video id — or, a video kept as it was uploaded (no manifest, no id: fx 10-16, a
     // plain mp4), made for no id.)
-    const withIt = (await items.attached(itemRef, KIND, { outside })).map(shape).filter(t => (vid ? t.for === vid : !t.for));
+    const withIt = (await items.attached(itemRef, KIND, { outside })).map(shape).filter(t => (vid ? t.for === vid || (!m && !t.for) : !t.for));
     let elsewhere = [];
     if (!outside && vid) {
       const roles = await ctx.require("roles");
@@ -144,8 +145,9 @@ export async function start(ctx) {
   const remove = ref => items.remove(ref);
   const text = async sub => toVtt(await (await files.get(sub.file)).text());
   // THIS PERSON's tracks — within a list's window (`items.list` options: a feed bar's), newest first by default.
-  async function mine({ sort = "new", by = null, ...options } = { window: "all" }) {
-    const me = by ?? (await space.me.strict());
+  // (`person`, never `by`: a feed bar's options carry a `by` of their own — what Top counts.)
+  async function mine({ sort = "new", person = null, ...options } = { window: "all" }) {
+    const me = person ?? (await space.me.strict());
     return (await items.list.strict({ by: me }, sort, KIND, options)).map(shape);
   }
   return { of, ofFile, tracksFor, forFile: ctx.total("caption-store.forFile", () => [], forFile), add, update, remove, text: ctx.total("caption-store.text", () => null, text), toSrt, toVtt, mine, videoId, KIND, shape };
