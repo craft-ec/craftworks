@@ -16,7 +16,11 @@
 //   lib.unsorted                 // the items no artist, show, author, genre or category places
 //   M.pathOf("artist", "Nina Simone")          // "artist/Nina%20Simone": after a place's address (`where`)
 //   M.placesOf(item)             // [{ by, name, path, field }]: the pages this item is on (its artist's, its album's …)
-export const norm = s => String(s ?? "").normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[’‘`´]/g, "'").replace(/\s+/g, " ").trim();
+// (It is part of the catalogs' ADDRESSES, `catalog`: what changes it is a new version of theirs. Case by way of the capital,
+// ß as ss and one sigma; the accents of Latin, Greek and Cyrillic gone, the marks of every other script kept: there they
+// are the vowels and the sounds, and two names without them are one; dashes, quotes and what cannot be seen made alike.)
+export const norm = s =>
+  String(s ?? "").normalize("NFKD").replace(/[\u0300-\u036f\u00ad\u200b-\u200f\u2060\ufeff]/g, "").toLowerCase().toUpperCase().toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/ς/g, "σ").replace(/[’‘‛′`´]/g, "'").replace(/[“”„″]/g, '"').replace(/[‐‑‒–—−]/g, "-").normalize("NFC").replace(/\s+/g, " ").trim();
 const clean = s => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, 200);
 const several = (s, re) => {
   const seen = new Set();
@@ -182,6 +186,7 @@ export function make(kinds) {
           sub: D.sub?.(names) ?? "",
           path: pathOf(by, ...names),
           items: xs.map(x => x.it),
+          all: g.xs.map(x => x.it), // (every copy of a song uploaded twice)
           cover: [...xs].sort((a, b) => (b.it.counts?.view ?? 0) - (a.it.counts?.view ?? 0)).map(x => x.it.files?.find(f => f?.preview)?.preview).find(Boolean) ?? null,
           // (Every copy counts here: an album somebody else had uploaded already is new again, and holds the new copy's songs.)
           refs: new Set(g.xs.map(x => x.it.ref)),

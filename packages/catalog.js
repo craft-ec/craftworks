@@ -17,7 +17,8 @@
 // private, renamed or listed falsely is not shown.
 // WHO WRITES: each item's author's page, for their public items alone (never one that is private, a space's members' or
 // unlisted): after a publish or an edit (`due`), and as a page opens — what was made before there were catalogs, too.
-// What was written is kept in the account's table `catalogued`, so nothing is written twice.
+// What was written, and in which bag, is kept in the account's table `catalogued`: nothing is written twice, and once a day
+// what is no longer there is written again (`write`). Any page also lists a few of others' public items that no list has.
 //
 //   const catalog = await ctx.require("catalog");
 //   await catalog.names("artist", "audio", { part })      // { names: [[name]], parts, part }: one part's (none: the first)
@@ -70,32 +71,45 @@ export async function start(ctx) {
       if ((k = got.before) === null) return out;
     }
   }
+  // CHECKED ONCE A DAY (`CHECKED` in the table: when): each list this person's items were written to is read where they are, and
+  // one not there any more is written again, its name and its part with it. Nobody owns a bag: a node keeps what is read and
+  // lets the rest go (freenet since 0.2.175: 8,192 that nobody follows), and an old page can push an entry out of a full
+  // one. What was read is handed to this node, to read again with no page open (`keep`'s way).
+  const DAY = 86400000;
+  const CHECKED = "~checked";
   async function write() {
     const self = await space.me();
     if (!self) return 0;
     const table = await storage.table(TABLE);
     const st = await table.decided();
     if (st?.s !== "present" && st?.s !== "absent") return 0;
-    const had = new Map(table.rows().filter(r => r.value).map(r => [r.key, new Set(JSON.parse(r.value))]));
+    // (Its rows: an item's `ref` → { <a list, short>: the bag it is in }.)
+    const rows = new Map(table.rows().filter(r => r.value).map(r => [r.key, JSON.parse(r.value)]));
+    const checking = Date.now() - (rows.get(CHECKED) ?? 0) > DAY;
+    rows.delete(CHECKED);
+    const had = new Map([...rows].map(([ref, m]) => [ref, new Map(Object.entries(m))])); // ref → (a list's mark → its bag)
     // (This person's items, from their own list; not whole yet: at the job's next turn.)
     const all = await (await ctx.require("items")).yoursWhole(ALL);
     if (!all) return 0;
-    const its = all.filter(open);
+    const own = new Set(all.map(it => it.ref));
+    const its = [...all.filter(open), ...(await others(self))];
     const lib = M.of(its);
-    // Each list (or its part), with this person's items that are not in it yet.
+    // Each list (or its part), with these items that are not in it yet.
     const lists = new Map();
+    const there = new Map(); // a list → its bags with these items in them
     for (const by of Object.keys(SPECS))
       for (const g of lib.groups(by))
-        for (const it of g.items) {
+        for (const it of g.all) {
           const whole = listOf(by, g.key);
           const list = SPECS[by].split ? inPart(whole, it.kind) : whole;
           const mark = await markOf(list);
-          if (had.get(it.ref)?.has(mark)) continue;
+          const k = own.has(it.ref) ? had.get(it.ref)?.get(mark) : undefined;
+          if (k !== undefined && !checking) continue;
           const l = lists.get(list) ?? lists.set(list, { by, mark, whole, part: SPECS[by].split ? it.kind : null, items: [], names: new Map() }).get(list);
-          l.items.push(it);
           l.names.set(kinds.domain(it.kind), g.names);
+          if (k === undefined || !(await inBag(there, list, k)).has(it.ref)) l.items.push(it);
         }
-    if (!lists.size) return 0;
+    if (!lists.size && !checking) return 0;
     const t0 = Date.now();
     const listed = new Map(); // a part of the names → the names in it
     const parts = new Map(); // a list in parts → its parts
@@ -117,19 +131,20 @@ export async function start(ctx) {
         for (let next; (next = now.shift()); ) {
           const [list, l] = next;
           // (A list nobody named is new: written without being looked for.)
-          let known = false;
-          const there = await ctx.cache(parts, namesOf(l.by), () => partsOf(namesOf(l.by)));
+          // (Written before, and checked now: what is missing was lost, and what is left of it is looked for.)
+          let known = checking && had.size > 0;
+          const nameParts = await ctx.cache(parts, namesOf(l.by), () => partsOf(namesOf(l.by)));
           for (const [domain, names] of l.names) {
             const part = `${domain}/${partOf(names)}`;
             const at = `${l.by} ${part}`;
-            const has = await ctx.cache(listed, at, () => (there.has(part) ? namesIn(l.by, part) : Promise.resolve(new Set())));
+            const has = await ctx.cache(listed, at, () => (nameParts.has(part) ? namesIn(l.by, part) : Promise.resolve(new Set())));
             const key = M.keyOf(names);
             known ||= [...has].some(n => M.keyOf(n.split("\n")) === key);
-            if (!has.has(names.join("\n"))) (newNames.get(at) ?? newNames.set(at, { by: l.by, part, has, names: new Map(), first: !there.has(part) }).get(at)).names.set(names.join("\n"), names);
+            if (!has.has(names.join("\n"))) (newNames.get(at) ?? newNames.set(at, { by: l.by, part, has, names: new Map(), first: !nameParts.has(part) }).get(at)).names.set(names.join("\n"), names);
           }
           let begun = known;
           if (l.part) begun = await partOpen(l.whole, l.part, !known);
-          await long.add(list, l.items.map(it => ({ ref: it.ref, kind: it.kind, at: it.at })), { fresh: !begun });
+          l.at = l.items.length ? await long.add(list, l.items.map(it => ({ ref: it.ref, kind: it.kind, at: it.at })), { fresh: !begun }) : [];
         }
       };
       const these = now.slice();
@@ -140,11 +155,66 @@ export async function start(ctx) {
         for (const n of p.names.keys()) p.has.add(n);
       }
       const refs = new Set();
-      for (const [, l] of these) for (const it of l.items) refs.add(it.ref), (had.get(it.ref) ?? had.set(it.ref, new Set()).get(it.ref)).add(l.mark);
-      await table.putRows([...refs].map(ref => [ref, JSON.stringify([...had.get(ref)])]), false);
+      for (const [, l] of these) l.items.forEach((it, i) => own.has(it.ref) && (refs.add(it.ref), (had.get(it.ref) ?? had.set(it.ref, new Map()).get(it.ref)).set(l.mark, l.at[i])));
+      if (refs.size) await table.putRows([...refs].map(ref => [ref, JSON.stringify(Object.fromEntries(had.get(ref)))]), false);
     }
-    ctx.log("catalog", { what: `${lists.size} list(s) added to, for ${its.length} public item(s)`, ms: Date.now() - t0 });
-    return lists.size;
+    if (checking) {
+      await ctx.optional("catalog: kept here", keepHere(lists, had), () => null);
+      await table.putRows([[CHECKED, JSON.stringify(Date.now())]], false);
+    }
+    const to = [...lists.values()].filter(l => l.items.length);
+    ctx.log("catalog", { what: `${to.length} list(s) added to, for ${its.length} public item(s)${checking ? `; ${lists.size} checked` : ""}`, ms: Date.now() - t0 });
+    return to.length;
+  }
+  const inBag = (there, list, k) => ctx.cache(there, `${list}\n${k}`, () => long.bag(list, k).then(xs => new Set(xs.map(x => x?.ref))));
+  // THIS NODE KEEPS THEM: the lists of names and those with most of this person's items first. No more than a quarter of what
+  // it keeps, and fewer where that is nearly full: tables and files come first.
+  async function keepHere(lists, had) {
+    const bags = new Map([...lists].map(([list, l]) => [list, { l, ks: new Set([0]), n: l.items.length }]));
+    const byMark = new Map([...bags.values()].map(b => [b.l.mark, b]));
+    for (const ms of had.values()) for (const [mark, k] of ms) byMark.has(mark) && (byMark.get(mark).ks.add(k), (byMark.get(mark).n += 1));
+    const names = new Set([...lists.values()].flatMap(l => [namesOf(l.by), ...[...l.names].map(([domain, ns]) => inPart(namesOf(l.by), `${domain}/${partOf(ns)}`))]));
+    const ids = new Set();
+    for (const list of names) for (const id of await long.ids(list, 0)) ids.add(id);
+    for (const [list, b] of [...bags].sort((x, y) => y[1].n - x[1].n)) {
+      if (ids.size >= 1024) break;
+      if (b.l.part) for (const id of await long.ids(b.l.whole, 0)) ids.add(id);
+      for (const k of b.ks) for (const id of await long.ids(list, k)) ids.add(id);
+    }
+    const identity = await ctx.require("identity");
+    const a = await identity.keepOnNode("catalog", [...ids].slice(0, 1024));
+    if (a && (!a.kept || a.all > a.most * 0.75)) await identity.keepOnNode("catalog", [...ids].slice(0, 256));
+  }
+  // OTHERS' PUBLIC ITEMS, a few at a time (nobody's app is waited for: any page may list any public item, and the item says
+  // whether it belongs): some of a month's, drawn by lot, that are not in a list they belong in. So what was made before
+  // there were catalogs, by a person who has not come back, is found as everything else is.
+  const [SOME, BACK] = [20, 24];
+  const looked = new Set(); // seen to be listed, or not there, since this page opened
+  async function others(self) {
+    const items = await ctx.require("items");
+    const months = [0, 1, Math.floor(Math.random() * BACK)].map(n => index.monthBefore(index.monthOf(), n));
+    const domains = [...new Set(ALL.map(k => kinds.policyDomain(k)))];
+    const listed = (await Promise.all(domains.map(d => index.discoverPointers(d, [...new Set(months)])))).flat().filter(p => typeof p?.ref === "string" && ALL.includes(p.kind) && !p.ref.startsWith(`${self}/`) && !looked.has(p.ref));
+    const some = [];
+    while (listed.length && some.length < SOME) some.push(...listed.splice(Math.floor(Math.random() * listed.length), 1));
+    some.forEach(p => looked.add(p.ref));
+    if (!some.length) return [];
+    const its = (await items.feed.strict({ refs: some.map(p => p.ref) }, { kinds: ALL, sort: "new", window: "all" })).filter(it => it.by !== self && open(it));
+    // (Listed by its author already: then in all of them. Looked for in the smallest of its lists that is read to its end:
+    // an album's before its artist's; in none of them, it is left to a page that has it at the newest end.)
+    const small = by => (SPECS[by].split ? 2 : SPECS[by].parts.length > 1 ? 0 : 1);
+    const away = await Promise.all(its.map(async it => {
+      for (const { by, key } of M.placesOf(it).sort((a, b) => small(a.by) - small(b.by))) {
+        const list = SPECS[by].split ? inPart(listOf(by, key), it.kind) : listOf(by, key);
+        for (let k = null, i = 0; i < 8; i++) {
+          const got = await long.read(list, k, { strict: true });
+          if (got.items.some(x => x?.ref === it.ref)) return false;
+          if ((k = got.before) === null) return true;
+        }
+      }
+      return false;
+    }));
+    return its.filter((_, i) => away[i]);
   }
   // One at a time; asked for while one runs, once more after it.
   let running = null;

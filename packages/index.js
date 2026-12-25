@@ -32,7 +32,7 @@ export async function start(ctx) {
   const Core = glue.CraftworksCore;
   const enc = new TextEncoder();
   const dec = new TextDecoder();
-  const bytes = (await ctx.require("node")).bytes;
+  const { bytes, hex: hexOf } = await ctx.require("node");
   const didBytes = (await ctx.require("node")).didBytes;
 
   // Drop an item (bytes) into the bag at `address`: a PUT the hosts merge.
@@ -410,10 +410,14 @@ export async function start(ctx) {
     return { at, last, below };
   };
   // ADDED: `items` (JSON), each once in the bag it lands in. `fresh`: nobody made this list yet, as far as is known — it
-  // is written without being looked for first (a bag that is not there costs the network a whole search).
+  // is written without being looked for first (a bag that is not there costs the network a whole search). Answers with the
+  // bag each is in.
   async function longAdd(name, items, { fresh = false } = {}) {
     const { at, last } = bagsOf(name);
-    let left = items.map(x => enc.encode(JSON.stringify(x)));
+    const texts = items.map(x => enc.encode(JSON.stringify(x)));
+    const where = new Map(); // an item's bytes → its bag
+    const settle = (is, k) => (left = left.filter(i => !(is.has(i.join(",")) && where.set(i.join(","), k))));
+    let left = [...texts];
     let k = fresh ? 0 : await last({ strict: true });
     let blind = fresh;
     for (let tries = 0; left.length; tries++) {
@@ -423,22 +427,25 @@ export async function start(ctx) {
         k += 1;
         continue;
       }
-      const has = new Set(there.map(i => i.join(",")));
-      left = left.filter(i => !has.has(i.join(",")));
+      settle(new Set(there.map(i => i.join(","))), k);
       // (Some at a time: none goes into a bag that was filled by the ones before it.)
       const now = left.slice(0, blind ? 1 : 32);
       blind = false;
       const address = await longAt(name, k);
       await Promise.all(now.map(i => drop(address, i, name)));
       const kept = await at(k, { strict: true });
-      const is = new Set(kept.map(i => i.join(",")));
-      left = left.filter(i => !is.has(i.join(",")));
+      settle(new Set(kept.map(i => i.join(","))), k);
       if (now.length && full(kept)) {
         await drop(await longAt(name, k + 1), new Uint8Array(0), name);
         await drop(await longAt(name, "last"), enc.encode(JSON.stringify({ k: k + 1 })), name);
       }
     }
+    return texts.map(i => where.get(i.join(",")) ?? 0);
   }
+  // ONE BAG as it is, for whoever put something there (`k`: what `add` answered), and the ids of the bags it is found by
+  // (hex: what a node is told to keep).
+  const longBag = async (name, k) => parse(await bagsOf(name).at(k, { strict: true }));
+  const longIds = async (name, k) => (await Promise.all((k ? [0, "last", k - 1, k] : [0]).map(x => longAt(name, x)))).map(a => hexOf(bytes(Core.bag_id(bagCode, a))));
   // READ: its newest bag (`k` null), or bag `k`: `{ items, k, before }` — `before`: the bag older than it, or null.
   async function longRead(name, k = null, { strict = false } = {}) {
     const { at, last, below } = bagsOf(name);
@@ -449,6 +456,6 @@ export async function start(ctx) {
     if (!items.length && k > 0) items = parse(await at(--k, o));
     return { items, k, before: k > 0 ? k - 1 : null };
   }
-  const bag = { long: { add: longAdd, read: longRead }, add: (address, payload, what = "adding to a bag") => drop(address, payload, what), read: (address, what = "reading a bag", opts = {}) => read(address, what, opts), chained, chain };
+  const bag = { long: { add: longAdd, read: longRead, bag: longBag, ids: longIds }, add: (address, payload, what = "adding to a bag") => drop(address, payload, what), read: (address, what = "reading a bag", opts = {}) => read(address, what, opts), chained, chain };
   return { bag, addressOf: refAddress, onChange: f => changed.push(f), send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }
