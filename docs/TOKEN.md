@@ -717,6 +717,80 @@ What it does NOT stop — so NOTHING is decided by how much $CRAFT someone holds
 - **Free WREN** would be free $CRAFT: so nothing gives any away (the daily allowance of §7d was removed 12-25). How WREN
   reaches people is OPEN: only its treasury holds any.
 
+## 7h. A payment that does not say whose work its payer used (DESIGN 12-25; only its proof is tried)
+
+Today a contribution shows, under its payer's name (`Params::by`: a level is public), each person paid and how much. So
+paying tells everyone what one watches and reads. What must stay public: that an account paid (its level), and what each
+creator is paid in all. What must not: which of them belongs to whom.
+
+**Taking the name off the split is not enough.** Likes, comments and shares are public. Simulated (128 payers, 15
+creators each of 2,000, popularity by rank): from ONE public like the right payer of a whole split was picked in 40% of
+cases, from two 83%, from three 97%. So no two parts of one payment may be seen to belong together.
+
+**The design: rounds, deposits, notes.**
+
+1. **DEPOSIT, public, at once.** One contract per ROUND. A payer escrows a FIXED amount (the unit: the price of PRO; more is
+   several deposits) to it. The escrow's terms carry the account it is for (`by`) and a fresh key K = kG. The level is
+   there as soon as the escrow is accepted; nobody waits for it.
+2. **A round takes only ACCEPTED escrows**: a deposit comes with its entry and the 11 votes' signatures, checked against the
+   clock's tables and dated as `witness::fresh` says. Otherwise one made-up deposit would block everyone's money:
+   witnesses pay out no program that lists an escrow that is not there (`wallet::program_backed`).
+3. **THE RING.** A round closes once 32 different accounts have paid, or 28 days after its first deposit; it holds 128
+   deposits at most, the next goes to the next round. 11 votes sign its list of keys, as they sign an epoch statement's root.
+4. **NOTES.** Each deposit may write 9 notes, each worth a tenth of it to ONE receiver: 90, as now. Note j goes into the
+   round's list j: the receiver, a tag T = k⁻¹·U(round, j), and a proof that one key of the ring made it, over the note's own
+   bytes. Twice under one key in one list gives the same tag, so it counts once (the lower hash stands). Tags of
+   different lists or rounds match nothing. Each list's contract is named by the ring it is for, so it checks everything
+   by itself, takes at most a note per deposit, and needs no work or clock.
+5. **WHO GETS THE NOTES**: the page lays the receivers' shares end to end and takes nine points a ninth apart from one random
+   start. Someone owed 3% of the 90 gets a note about one time in four: right on average, not each month.
+6. **WHEN**: at random moments over the 30 days after the ring is signed, never right after a use, so that neither the
+   order nor the hour ties notes together. Notes never written are Craftworks' (as unused days are).
+7. **THE TALLY.** After the 30 days 11 votes sign what each receiver is owed in all; anybody can add it up from the nine
+   lists. That is the round's verdict: ONE payout a receiver a round, matched in $CRAFT as now, the rest Craftworks'. The token's
+   section already holds many escrows and pays totals, so nobody's money is paired with anybody's notes.
+   Copies that differ at the edge: notes go on being taken until a tally is signed; if no 11 sign the same one, they sign
+   again 32 heights later, over what is there then. A signature counts only for the try its `at` falls in.
+
+**Tried 12-25** (Tari's `triptych` 0.1.1, unchanged, Ristretto; built as the contracts are, run in Node on the Linux box):
+
+| ring | a note's proof and tag | to make | to check one | to check one list, full |
+|---|---|---|---|---|
+| 32 | 744 bytes | 13 ms | 2 ms | 20 ms (32) |
+| 64 | 840 bytes | 28 ms | 3 ms | 43 ms (64) |
+| 128 | 936 bytes | 54 ms | 5 ms | 88 ms (128) |
+| 256 | 1,032 bytes | 117 ms | 8 ms | 214 ms (256) |
+
+Refused, as they must be: another receiver, another tag, another ring, a key outside the ring. One list each, not all nine in one
+contract: every update checks the whole state again, and 1,152 updates of 0.8 s are 15 minutes for every node that keeps it;
+nine lists of 120 KB at most take 11 s each over the whole round. NOT tried: any of it on a node; a phone (several times slower).
+
+**Fairness, simulated** (300 months): every group of creators is paid what it is owed on average (0.998 to 1.001). In one month,
+128 payers of 100: someone owed over 100 is off by 10%, someone owed 10 to 100 by 26%; someone owed under 10 gets nothing in 59%
+of months and more in others.
+
+**What it does NOT hide:**
+- **More than the ring.** "One of these 32" is all there is. A round that closes with few says so: below 8 accounts the page asks
+  its payer before writing any note.
+- **From someone who fills the ring.** Payers who are all one person get 90 back: hiding a victim among 31 of one's own costs
+  about 3 units (less what the $CRAFT is worth). No rule without a test of persons closes that.
+- **Over many months.** A creator with a single paying fan, paid in every round that fan is in, gives them away once the other
+  payers change. Larger rings slow this down.
+- **From the network's neighbours.** The first node a note is seen from is likely its writer's. Not solved here.
+- **From the payer's own node and pages**, which hold the uses.
+
+**What changes with it:** "never to the payer" can no longer be checked, as the note does not say whose it is. Nothing is lost by it: a
+second account always did the same (§7g). Creators wait longer: up to 28 days for the ring, 30 for the notes. The per-payment
+contract (`contracts-src/contribution`) goes; `token::contribution::Params` (what a match is checked by) becomes the round's, which is
+only possible while token.wasm is not live. The level guard (§8 item 0) gets what it lacks: the deposit with its 11 signatures.
+
+**Before real money:** the library calls itself experimental and unfit for production, and has had no release since July 2024.
+Someone who knows this field must review it and our use of it first. The view score (REWARDS §3a) can use the same proof: a set of keys, a tag, a
+message; its key V = vG serves as it is, its tag becomes v⁻¹·U(item).
+
+**Build order**, one at a time: the note's proof in a crate of its own (`contracts-src/note`); the list's contract; the round's
+contract with accepted deposits; ring and tally in the witness round (page, then delegate); the page; the per-payment contract out.
+
 (SUPERSEDED by §7g, its code being removed: the issuance below. What it says of reputation and of the statement stands.)
 
 ## 7d. $CRAFT keeper issuance, paired with reputation
@@ -1109,7 +1183,10 @@ DID; only the sender and the recipient know who was paid.
    - PROOF OF STORAGE does not tell a storer from a cheat (REWARDS §4, tried on nodes): storers are not paid
      (`usage.STORERS_PAID`), and the VOTES' "three accounts that each proved storage for a month" (§5b) guards nothing.
      What a group must show instead is open; that a direct vouch of Wren starts it still holds.
-   - A contribution's SPLIT shows, under its payer's name, whose work they used: it must not.
+   - A contribution's SPLIT shows, under its payer's name, whose work they used: it must not. Designed in §7h, not built.
+   - One made-up order blocks a POOL's whole batch: the pool takes an order without checking its escrow is accepted
+     (`pool::merge`), and witnesses pay out no program that lists one that is not there (`wallet::program_backed`, its test).
+     Its orders come back only from their `until`. An order must come with its escrow's accepted entry, as §7h's deposits do.
    - The identity delegate's level guard (`rules::guards`) trusts the card without checking the payment.
    - Later vote tables are not signed by anyone yet; a one-way move to a corrected token version is not built.
    - How WREN reaches people, and what PRO and VIP cost.
