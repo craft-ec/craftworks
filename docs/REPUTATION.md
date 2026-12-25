@@ -81,7 +81,8 @@ Two parts, one path from bootstrap to the token:
   a lineage — diversity is the system's strength); every root vouch logged with its reason. The owner, a layer-1 member,
   grows a branch of their own below at full speed.
 - **THE ROOT HANDS OVER** (owner 12-25: "Wren as the seed is fine. But it should move to distributed system"): trust's
-  source moves from Wren to the groups by the same steps as the 16 votes (TOKEN §5b). To be built.
+  source moves from Wren to the groups by the same steps as the 16 votes. BUILT 12-25: `reputation/src/source.rs`,
+  TOKEN §5b (with what is left).
 - **ROOTS: a short public list** (now Wren alone). Anyone may vouch, but
   a vouch passes on only the voucher's own reputation — an unvouched account passes nothing until someone reputable
   vouches for it (then its earlier vouches count, from that moment). A self-declared root is just an unvouched account.

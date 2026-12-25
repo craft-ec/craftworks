@@ -41,19 +41,23 @@ pub struct Line {
     /// The last standing epoch it was ACTIVE (kept, witnessed or vouched) — carried from statement to statement: what
     /// its vouches' absence DECAY is read from (`reputation_active`). 0: not seen yet.
     pub active: u64,
+    /// Its share of where TRUST STARTS from the next statement on (`source::Sources`, fixed point): a group's head, or the
+    /// seed. 0: neither.
+    pub source: u128,
 }
 
 impl Line {
     pub fn encode(&self) -> Vec<u8> {
-        [&self.rep.to_le_bytes()[..], &self.keeper.to_le_bytes(), &self.allowance.to_le_bytes(), &self.witness.to_le_bytes(), &self.active.to_le_bytes()].concat()
+        [&self.rep.to_le_bytes()[..], &self.keeper.to_le_bytes(), &self.allowance.to_le_bytes(), &self.witness.to_le_bytes(), &self.active.to_le_bytes(), &self.source.to_le_bytes()].concat()
     }
     pub fn decode(b: &[u8]) -> Option<Line> {
-        (b.len() == 72).then(|| Line {
+        (b.len() == 88).then(|| Line {
             rep: u128::from_le_bytes(b[..16].try_into().unwrap()),
             keeper: u128::from_le_bytes(b[16..32].try_into().unwrap()),
             allowance: u128::from_le_bytes(b[32..48].try_into().unwrap()),
             witness: u128::from_le_bytes(b[48..64].try_into().unwrap()),
-            active: u64::from_le_bytes(b[64..].try_into().unwrap()),
+            active: u64::from_le_bytes(b[64..72].try_into().unwrap()),
+            source: u128::from_le_bytes(b[72..].try_into().unwrap()),
         })
     }
 }
@@ -89,6 +93,8 @@ pub struct Inputs<'a> {
     pub active: &'a BTreeMap<Did, u64>,
     /// Accounts that never earn (the roots).
     pub never: &'a [Did],
+    /// Where trust starts from the next statement on.
+    pub sources: &'a crate::source::Sources,
 }
 
 /// THE STATEMENT of an epoch: keepers split the keeper pot by reputation among those past the gate who kept (while few
@@ -118,7 +124,8 @@ pub fn compute(x: &Inputs) -> Statement {
         .chain(k.keys())
         .chain(w.keys())
         .chain(x.active.keys())
-        .map(|d| (*d, Line { rep: x.rep.get(d).copied().unwrap_or(0), keeper: k.get(d).copied().unwrap_or(0), allowance: a.get(d).copied().unwrap_or(0), witness: w.get(d).copied().unwrap_or(0), active: x.active.get(d).copied().unwrap_or(0) }))
+        .chain(x.sources.shares.keys())
+        .map(|d| (*d, Line { rep: x.rep.get(d).copied().unwrap_or(0), keeper: k.get(d).copied().unwrap_or(0), allowance: a.get(d).copied().unwrap_or(0), witness: w.get(d).copied().unwrap_or(0), active: x.active.get(d).copied().unwrap_or(0), source: x.sources.shares.get(d).copied().unwrap_or(0) }))
         .collect();
     Statement { epoch: x.epoch, lines }
 }
@@ -233,27 +240,49 @@ pub struct Pots {
 
 /// THE STATEMENT of standing epoch `epoch` — the ONE computation (pages publish it, witnesses recompute it): reputation
 /// as of the epoch's START from the signed vouch items standing then (each verified by its voucher's key log,
-/// `log_of`), from the [`crate::ROOTS`], split by `pots` (`kept`: the accounts that proved keeping; `signed`: the
+/// `log_of`), from where the previous statement
+/// says trust starts ([`crate::source`]: at first the [`crate::SEED`] alone), split by `pots` (`kept`: the accounts that proved keeping; `signed`: the
 /// witness signatures each gave) — and MISDEEDS (`proven`: each account whose misdeed the registry proves, and the
 /// earliest registry epoch proving it — `crate::misdeed`): a cheat's reputation 0, its vouches passing nothing, never
 /// earning; its direct vouchers charged by their vouch's weight.
 #[allow(clippy::too_many_arguments)]
-pub fn build(epoch: u64, items: &[crate::item::Item], log_of: &dyn Fn(&Did) -> Option<craftworks_idlog_contract::Log>, kept: &[Did], signed: &BTreeMap<Did, u64>, prev: &BTreeMap<Did, Line>, pots: Pots, proven: &BTreeMap<Did, u64>) -> Statement {
-    build_rooted(crate::ROOTS, epoch, items, log_of, kept, signed, prev, pots, proven)
+pub fn build(epoch: u64, items: &[crate::item::Item], log_of: &dyn Fn(&Did) -> Option<craftworks_idlog_contract::Log>, kept: &[Did], signed: &BTreeMap<Did, u64>, prev: &BTreeMap<Did, Line>, pots: Pots, proven: &BTreeMap<Did, u64>, stakes: Stakes) -> Statement {
+    build_from(crate::SEED, epoch, items, log_of, kept, signed, prev, pots, proven, stakes)
 }
 
-/// [`build`] from the roots `roots` (tests: roots whose keys they hold; the network's are [`crate::ROOTS`]).
+/// [`build`] from the seed `seed` (tests: one whose keys they hold; the network's is [`crate::SEED`]).
 #[allow(clippy::too_many_arguments)]
-pub fn build_rooted(roots: &[Did], epoch: u64, items: &[crate::item::Item], log_of: &dyn Fn(&Did) -> Option<craftworks_idlog_contract::Log>, kept: &[Did], signed: &BTreeMap<Did, u64>, prev: &BTreeMap<Did, Line>, pots: Pots, proven: &BTreeMap<Did, u64>) -> Statement {
+pub fn build_from(seed: Did, epoch: u64, items: &[crate::item::Item], log_of: &dyn Fn(&Did) -> Option<craftworks_idlog_contract::Log>, kept: &[Did], signed: &BTreeMap<Did, u64>, prev: &BTreeMap<Did, Line>, pots: Pots, proven: &BTreeMap<Did, u64>, stakes: Stakes) -> Statement {
     let start = epoch * crate::EPOCH;
     let cheats = crate::misdeed::cheats(epoch, proven);
     let vs: Vec<crate::Vouch> = crate::item::standing(items, start, log_of).into_iter().filter(|v| !cheats.contains_key(&v.from)).collect();
     let active = active_of(epoch, prev, kept, signed, items);
-    let mut rep = crate::reputation_active(roots, &vs, start, &|d| active.get(d).copied());
+    let sources = sources_of(seed, prev);
+    let mut rep = crate::reputation_active(&sources.shares, &vs, start, &|d| active.get(d).copied());
     let charges = crate::misdeed::charges(epoch, &cheats, &|h| crate::item::standing(items, h, log_of));
     crate::misdeed::apply(&mut rep, &cheats, &charges);
-    let never: Vec<Did> = roots.iter().copied().chain(cheats.keys().copied()).collect();
-    compute(&Inputs { epoch, rep: &rep, kept, keeper_pot: pots.keeper.0, keeper_cap: pots.keeper.1, gate: crate::GATE >> pots.halvings.min(127), allowance_pot: pots.allowance.0, allowance_cap: pots.allowance.1, signed, witness_pot: pots.witness.0, witness_cap: pots.witness.1, active: &active, never: &never })
+    let never: Vec<Did> = std::iter::once(seed).chain(cheats.keys().copied()).collect();
+    let counted = crate::counted(&vs);
+    let tree = crate::tree(&sources.shares.keys().copied().collect::<Vec<_>>(), &counted);
+    let next = sources.next(&crate::source::Now { vouches: &counted, tree: &tree, rep: &rep, stake: stakes.of, least: stakes.least, epoch, active: &active, cheats: &|d| cheats.contains_key(d) });
+    compute(&Inputs { epoch, rep: &rep, kept, keeper_pot: pots.keeper.0, keeper_cap: pots.keeper.1, gate: crate::GATE >> pots.halvings.min(127), allowance_pot: pots.allowance.0, allowance_cap: pots.allowance.1, signed, witness_pot: pots.witness.0, witness_cap: pots.witness.1, active: &active, never: &never, sources: &next })
+}
+
+/// The VALID STAKE as of the epoch's start (`wallet::valid_stakers`) and what makes a group a source: what its accounts
+/// stake together.
+#[derive(Clone, Copy)]
+pub struct Stakes<'a> {
+    pub of: &'a BTreeMap<Did, u128>,
+    pub least: u128,
+}
+
+/// Where trust starts, as statement lines `prev` carry it (none: the seed alone, as at the network's start).
+pub fn sources_of(seed: Did, prev: &BTreeMap<Did, Line>) -> crate::source::Sources {
+    let shares: BTreeMap<Did, u128> = prev.iter().filter(|(_, l)| l.source > 0).map(|(d, l)| (*d, l.source)).collect();
+    if shares.is_empty() {
+        return crate::source::Sources::start(seed);
+    }
+    crate::source::Sources { seed, shares }
 }
 
 /// Each account's last ACTIVE epoch as of statement `epoch`: the previous statement's (`prev`, its lines), refreshed to
@@ -346,7 +375,7 @@ mod tests {
         let fill: Vec<Did> = (0..crate::KEEPERS_GATED_FROM as u32).map(|i| *blake3::hash(&i.to_le_bytes()).as_bytes()).collect();
         let kept: Vec<Did> = [d(0), d(1), d(3)].into_iter().chain(fill.iter().copied()).take(crate::KEEPERS_GATED_FROM).collect();
         let none = BTreeMap::new();
-        let x = Inputs { epoch: 5, rep: &rep, kept: &kept, keeper_pot: 1_000, keeper_cap: 1_000, gate: ONE / 100_000, allowance_pot: 100, allowance_cap: 100, signed: &none, witness_pot: 0, witness_cap: 0, active: &BTreeMap::new(), never: &[d(0)] };
+        let x = Inputs { epoch: 5, rep: &rep, kept: &kept, keeper_pot: 1_000, keeper_cap: 1_000, gate: ONE / 100_000, allowance_pot: 100, allowance_cap: 100, signed: &none, witness_pot: 0, witness_cap: 0, active: &BTreeMap::new(), never: &[d(0)], sources: &crate::source::Sources::start(d(9)) };
         let s = compute(&x);
         // The root kept but never earns; 3 kept but is below the gate; 2 did not keep; no reputation, no line: only 1
         // earns the keeper pot.
@@ -400,7 +429,7 @@ mod tests {
         let fakes: Vec<Did> = (0..900u32).map(|i| *blake3::hash(&i.to_le_bytes()).as_bytes()).collect();
         let rep: BTreeMap<Did, u128> = [(d(1), ONE * 85 / 100)].into_iter().collect();
         let none = BTreeMap::new();
-        let run = |kept: &[Did]| compute(&Inputs { epoch: 5, rep: &rep, kept, keeper_pot: pot, keeper_cap: cap, gate: crate::GATE, allowance_pot: 0, allowance_cap: 0, signed: &none, witness_pot: 0, witness_cap: 0, active: &BTreeMap::new(), never: &[] });
+        let run = |kept: &[Did]| compute(&Inputs { epoch: 5, rep: &rep, kept, keeper_pot: pot, keeper_cap: cap, gate: crate::GATE, allowance_pot: 0, allowance_cap: 0, signed: &none, witness_pot: 0, witness_cap: 0, active: &BTreeMap::new(), never: &[], sources: &crate::source::Sources::start(d(9)) });
         let paid = |s: &Statement| fakes.iter().map(|f| s.lines.get(f).map_or(0, |l| l.keeper)).sum::<u128>();
         let alone = paid(&run(&fakes));
         let with: Vec<Did> = fakes.iter().copied().chain([d(1)]).collect();
@@ -418,13 +447,13 @@ mod tests {
         let signed: BTreeMap<Did, u64> = [(d(3), 2)].into_iter().collect();
         let a = active_of(9, &prev, &[d(2)], &signed, &[]);
         assert_eq!((a[&d(1)], a[&d(2)], a[&d(3)]), (3, 8, 8), "carried; refreshed to the epoch before by keeping or witnessing");
-        let l = Line { rep: 1, keeper: 2, allowance: 3, witness: 4, active: 5 };
+        let l = Line { rep: 1, keeper: 2, allowance: 3, witness: 4, active: 5, source: 6 };
         assert_eq!(Line::decode(&l.encode()), Some(l));
     }
 
     #[test]
     fn a_statements_lines_read_back_from_its_blocks() {
-        let lines: BTreeMap<Did, Line> = (0..300u32).map(|i| (*blake3::hash(&i.to_le_bytes()).as_bytes(), Line { rep: i as u128, keeper: 1, allowance: 0, witness: 2, active: i as u64 })).collect();
+        let lines: BTreeMap<Did, Line> = (0..300u32).map(|i| (*blake3::hash(&i.to_le_bytes()).as_bytes(), Line { rep: i as u128, keeper: 1, allowance: 0, witness: 2, active: i as u64, source: 0 })).collect();
         let st = Statement { epoch: 4, lines: lines.clone() };
         let mut blocks = BTreeMap::new();
         let (root, parity) = st.tree(&mut blocks).unwrap();
@@ -437,6 +466,26 @@ mod tests {
         no_parity.retain(|c, _| !parity.contains(c));
         assert_eq!(lines_of(&root, &no_parity).map(|l| l.len()), Ok(300));
     }
+    /// THE HAND-OVER, statement to statement (TOKEN §5b): the seed 1 vouches for 2 and 3; 2's group stakes enough.
+    #[test]
+    fn where_trust_starts_is_carried_by_the_statements() {
+        use crate::item::tests::{did, item, logs};
+        let items = vec![item(1, 2, 10, true), item(1, 3, 10, true), item(2, 4, 20, true)];
+        let none = BTreeMap::new();
+        let stake: BTreeMap<Did, u128> = [(did(4), 60), (did(2), 40), (did(3), 99)].into();
+        let at = |epoch: u64, prev: &BTreeMap<Did, Line>| build_from(did(1), epoch, &items, &logs, &[did(1), did(2)], &none, prev, Pots { keeper: (1_000, 1_000), ..Default::default() }, &none, Stakes { of: &stake, least: 100 });
+        let a = at(9, &BTreeMap::new());
+        let source = |s: &Statement| s.lines.iter().filter(|(_, l)| l.source > 0).map(|(d, l)| (*d, l.source)).collect::<BTreeMap<_, _>>();
+        let eighth = crate::source::STEP;
+        assert_eq!(source(&a), [(did(1), 7 * eighth), (did(2), eighth)].into(), "2's group: 100 together; 3's: 99");
+        // The next one starts trust there, and goes on: 2 stands on its own share, not on the seed's vouch.
+        let b = at(10, &a.lines);
+        assert_eq!(source(&b), source(&a));
+        assert!(b.lines[&did(1)].rep < a.lines[&did(1)].rep);
+        assert_eq!((b.lines[&did(1)].keeper, b.lines[&did(2)].keeper > 0), (0, true), "the seed never earns; a group's head does");
+        assert_eq!(sources_of(did(1), &b.lines).given(), 1);
+    }
+
     /// MISDEEDS (TOKEN §7d decision 3): root 1 vouches 2 and 4; 2 vouches 3 and 6; 4 vouches 3; 3 vouches 7. 3's misdeed
     /// is proven in the registry of epoch 8: from the statement of epoch 9 its reputation is 0, 7 (reached only through
     /// it) gets nothing, it earns nothing though it kept; its direct vouchers 2 and 4 lose exactly their vouch's share
@@ -447,7 +496,7 @@ mod tests {
         let items = vec![item(1, 2, 10, true), item(1, 4, 10, true), item(2, 3, 20, true), item(2, 6, 20, true), item(4, 3, 20, true), item(3, 7, 30, true)];
         let pots = Pots { keeper: (1_000_000, 1_000_000), ..Default::default() };
         let none = BTreeMap::new();
-        let at = |epoch: u64, items: &[crate::item::Item], proven: &BTreeMap<Did, u64>| build_rooted(&[did(1)], epoch, items, &logs, &[did(3)], &none, &BTreeMap::new(), pots, proven);
+        let at = |epoch: u64, items: &[crate::item::Item], proven: &BTreeMap<Did, u64>| build_from(did(1), epoch, items, &logs, &[did(3)], &none, &BTreeMap::new(), pots, proven, Stakes { of: &BTreeMap::new(), least: 1 });
         let proven: BTreeMap<Did, u64> = [(did(3), 8)].into_iter().collect();
         let rep = |s: &Statement, n: u8| s.lines.get(&did(n)).map_or(0, |l| l.rep);
         for e in [9, 20, 8 + crate::misdeed::CHARGE_EPOCHS] {

@@ -116,6 +116,12 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
         }
     };
     let got: Got = &fresh_got;
+    // THE VALID STAKE at the epoch's start: what makes a group a source of trust (`reputation::source`).
+    let stake: BTreeMap<R::Did, u128> = match crate::tokens::valid_of(i.ctx, i.lot, got, craftworks_token_contract::supply::epoch(epoch * R::EPOCH)) {
+        Step::Done(v) => v.into_iter().map(|c| (c.owner, c.amount)).collect(),
+        Step::Want(w) => return Ok(Step::Want(w)),
+        Step::Sign(_) => return Err("a read never signs".into()),
+    };
     let mut prev = BTreeMap::new();
     let signed = match epoch.checked_sub(1) {
         None => Default::default(),
@@ -180,7 +186,7 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
     let pots = R::statement::Pots { keeper: craftworks_wallet::craft::keeper_pot(epoch), allowance: (craftworks_allowance_contract::POT, craftworks_allowance_contract::CAP), witness: craftworks_wallet::craft::witness_pot(epoch), halvings: craftworks_wallet::craft::halvings(epoch) };
     // MISDEEDS proven in the registries before this epoch (each proof checked against its account's key log).
     let proven = crate::misdeed::proven(i.misdeeds, &log_of);
-    Ok(Step::Done((R::statement::build(epoch, i.items, &log_of, &kept, &signed, &prev, pots, &proven), kept.len())))
+    Ok(Step::Done((R::statement::build(epoch, i.items, &log_of, &kept, &signed, &prev, pots, &proven, R::statement::Stakes { of: &stake, least: craftworks_token_contract::witness::GROUP_STAKE }), kept.len())))
 }
 
 #[cfg(test)]
@@ -203,7 +209,16 @@ mod tests {
         let Ok(Step::Want(w)) = build(&i, &|x| g.get(x).cloned()) else { panic!("asks first") };
         assert_eq!(w, vec![craftworks_token_contract::id(&ctx.idlog, &[11; 32])], "the voucher's key log");
         got.insert(w[0], vec![]);
-        let Ok(Step::Done((st, kept))) = build(&i, &|x| got.get(x).cloned()) else { panic!("built") };
+        // Then for the stake (what makes a group a source of trust), read fresh: none there.
+        let i = Inputs { fresh: &|_| true, ..i };
+        let (st, kept) = (0..9).find_map(|_| match build(&i, &|x| got.get(x).cloned()).unwrap() {
+            Step::Done(x) => Some(x),
+            Step::Want(w) => {
+                got.extend(w.into_iter().map(|w| (w, vec![])));
+                None
+            }
+            Step::Sign(_) => None,
+        }).expect("built");
         assert_eq!((st.epoch, kept), (0, 0));
     }
 

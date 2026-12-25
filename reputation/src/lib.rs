@@ -1,4 +1,4 @@
-//! REPUTATION (docs/REPUTATION.md): a pure function of the public VOUCHES and the ROOTS — recomputed by anyone, the same
+//! REPUTATION (docs/REPUTATION.md): a pure function of the public VOUCHES and where trust STARTS ([`source`]) — recomputed by anyone, the same
 //! numbers on every machine (integers only).
 //!
 //! - **Vouches.** "`from` vouches for `to`", written at beacon height `at`. Each account's earliest [`BUDGET`] count.
@@ -17,14 +17,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Did = [u8; 32];
 
-/// The STARTING ROOT (owner 10-10: "wren hold the key and root reputation. i'll be the first layer member as anyone
-/// else"): WREN — the account Claude keeps, its recovery words also held offline by the owner (to rotate it back). The
+/// The SEED, where trust starts at first (it hands its share over: [`source`]; owner 10-10: "wren hold the key and root reputation. i'll be the first layer member as anyone
+/// else"; 12-25: "Wren as the seed is fine. But it
+/// should move to distributed system"): WREN — the account Claude keeps, its recovery words also held offline by the owner (to rotate it back). The
 /// root vouches by its published policy (docs/REPUTATION.md §6), never earns or witnesses; every other account starts
 /// the same, relationships build the rest.
 /// (As bytes — the one form every computer uses; the text is `did:craftec:BZ6QnLTT3pnaWtUvfWr9bjtc8nCeRnC2Q7q44XMNUt5h`.)
-pub const ROOTS: &[Did] = &[[
+pub const SEED: Did = [
     0x9c, 0xcd, 0x92, 0x81, 0xc3, 0x09, 0x05, 0x6b, 0x75, 0x8e, 0x67, 0x56, 0xbc, 0x76, 0x78, 0x81, 0x76, 0x07, 0x86, 0x2f, 0x59, 0xa4, 0x3e, 0x5b, 0x3c, 0x56, 0x10, 0x3e, 0x4c, 0xf2, 0x42, 0x44,
-]];
+];
 
 /// One vouch: `from` for `to`, at beacon height `at`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +38,7 @@ pub struct Vouch {
 pub mod item;
 pub mod keepers;
 pub mod misdeed;
+pub mod source;
 pub mod statement;
 
 /// The most vouches of one account that count (its earliest).
@@ -170,8 +172,8 @@ pub const RAMP: u64 = 4;
 /// REPUTATION AS OF beacon height `now` (TOKEN §7d: the epoch-start SNAPSHOT every witness computes alike): only vouches
 /// made by then, each RAMPED in — `(epochs it has stood + 1) / RAMP` of its weight, full after RAMP epochs — so nobody
 /// is vouched in, paid an epoch and dropped, and a voucher has time to notice before a vouch carries all of its weight.
-pub fn reputation_at(roots: &[Did], vouches: &[Vouch], now: u64) -> BTreeMap<Did, u128> {
-    reputation_active(roots, vouches, now, &|_| Some(now / EPOCH))
+pub fn reputation_at(sources: &BTreeMap<Did, u128>, vouches: &[Vouch], now: u64) -> BTreeMap<Did, u128> {
+    reputation_active(sources, vouches, now, &|_| Some(now / EPOCH))
 }
 
 /// Epochs an account may be ABSENT (no signed activity: a chain entry it kept or witnessed, a vouch) before what it
@@ -193,10 +195,10 @@ pub fn decay(now_epoch: u64, last: u64) -> u128 {
 
 /// [`reputation_at`] with ABSENCE DECAY: each vouch weighs its ramp × its voucher's [`decay`], the voucher last active
 /// at `last_active` (a standing epoch; `None`: never seen active — counted from its vouch).
-pub fn reputation_active(roots: &[Did], vouches: &[Vouch], now: u64, last_active: &dyn Fn(&Did) -> Option<u64>) -> BTreeMap<Did, u128> {
+pub fn reputation_active(sources: &BTreeMap<Did, u128>, vouches: &[Vouch], now: u64, last_active: &dyn Fn(&Did) -> Option<u64>) -> BTreeMap<Did, u128> {
     let then: Vec<Vouch> = vouches.iter().copied().filter(|v| v.at <= now).collect();
     let ne = now / EPOCH;
-    reputation_ramped(roots, &then, &|v: &Vouch| {
+    reputation_from(sources, &then, &|v: &Vouch| {
         let stood = ne.saturating_sub(v.at / EPOCH) + 1;
         let ramp = ONE * stood.min(RAMP) as u128 / RAMP as u128;
         let last = last_active(&v.from).unwrap_or(0).max(v.at / EPOCH);
@@ -213,19 +215,21 @@ pub const PROMOTE_LINEAGES: usize = 3;
 /// FAMILY of its own (kinship stops at it), never a source of trust. Computed once without families, the promoted
 /// found from that, then again with them.
 pub fn reputation(roots: &[Did], vouches: &[Vouch]) -> BTreeMap<Did, u128> {
-    reputation_ramped(roots, vouches, &|_| ONE)
+    reputation_from(&roots.iter().map(|r| (*r, ONE)).collect(), vouches, &|_| ONE)
 }
 
-/// [`reputation`] with each vouch's weight scaled by `ramp` (fixed point).
-fn reputation_ramped(roots: &[Did], vouches: &[Vouch], ramp: &dyn Fn(&Vouch) -> u128) -> BTreeMap<Did, u128> {
+/// [`reputation`] with trust starting at each of `sources` by its share (`source::Sources`),
+/// and each vouch's weight scaled by `ramp` (fixed point).
+pub fn reputation_from(sources: &BTreeMap<Did, u128>, vouches: &[Vouch], ramp: &dyn Fn(&Vouch) -> u128) -> BTreeMap<Did, u128> {
     let vs = counted(vouches);
-    let t = tree(roots, &vs);
-    let first = flow(roots, &vs, &t, &BTreeSet::new(), ramp);
-    let promoted = promoted(roots, &vs, &t, &first);
+    let roots: Vec<Did> = sources.keys().copied().collect();
+    let t = tree(&roots, &vs);
+    let first = flow(sources, &vs, &t, &BTreeSet::new(), ramp);
+    let promoted = promoted(&roots, &vs, &t, &first);
     if promoted.is_empty() {
         return first;
     }
-    flow(roots, &vs, &t, &promoted, ramp)
+    flow(sources, &vs, &t, &promoted, ramp)
 }
 
 /// The PROMOTED: not a starting root, holding at least the median reputation of the admitted non-root accounts,
@@ -247,7 +251,7 @@ pub fn promoted(roots: &[Did], vouches: &[Vouch], t: &Tree, rep: &BTreeMap<Did, 
         .collect()
 }
 
-fn flow(roots: &[Did], vs: &[Vouch], t: &Tree, families: &BTreeSet<Did>, ramp: &dyn Fn(&Vouch) -> u128) -> BTreeMap<Did, u128> {
+fn flow(sources: &BTreeMap<Did, u128>, vs: &[Vouch], t: &Tree, families: &BTreeSet<Did>, ramp: &dyn Fn(&Vouch) -> u128) -> BTreeMap<Did, u128> {
     let vs = vs.to_vec();
     let vs: Vec<Vouch> = vs.into_iter().filter(|x| t.parent.contains_key(&x.from) && t.parent.contains_key(&x.to)).collect();
     // Each vouch's DIVERSITY at its vouchee: its vouchers in admission order, each by Π(1 − closeness) to those before.
@@ -271,11 +275,10 @@ fn flow(roots: &[Did], vs: &[Vouch], t: &Tree, families: &BTreeSet<Did>, ramp: &
         *m.entry(x.from).or_insert(0) += 1;
         m
     });
-    let root_set: BTreeSet<Did> = roots.iter().copied().collect();
-    let seed = |d: &Did| if root_set.contains(d) { ONE * (DAMP_DEN - DAMP_NUM) / DAMP_DEN } else { 0 };
-    let mut r: BTreeMap<Did, u128> = t.parent.keys().map(|d| (*d, if root_set.contains(d) { ONE } else { 0 })).collect();
+    let share = |d: &Did| sources.get(d).copied().unwrap_or(0);
+    let mut r: BTreeMap<Did, u128> = t.parent.keys().map(|d| (*d, share(d))).collect();
     for _ in 0..ROUNDS {
-        let mut next: BTreeMap<Did, u128> = t.parent.keys().map(|d| (*d, seed(d))).collect();
+        let mut next: BTreeMap<Did, u128> = t.parent.keys().map(|d| (*d, share(d) * (DAMP_DEN - DAMP_NUM) / DAMP_DEN)).collect();
         for x in &vs {
             let share = r[&x.from] * DAMP_NUM / DAMP_DEN / outdeg[&x.from];
             *next.get_mut(&x.to).unwrap() += share * diversity[&(x.from, x.to)] / ONE * ramp(x) / ONE;
@@ -415,7 +418,7 @@ mod tests {
         vs.extend([v(7, 600, 3), v(12, 600, 3), v(17, 600, 3), v(600, 601, 4), v(600, 602, 4), v(601, 603, 5), v(602, 603, 5)]);
         let c = counted(&vs);
         let t = tree(&[d(0)], &c);
-        let first = flow(&[d(0)], &c, &t, &BTreeSet::new(), &|_| ONE);
+        let first = flow(&[(d(0), ONE)].into(), &c, &t, &BTreeSet::new(), &|_| ONE);
         let p = promoted(&[d(0)], &c, &t, &first);
         println!("600's reputation {}; promoted {}", first[&d(600)], p.len());
         assert!(p.contains(&d(600)));
@@ -449,7 +452,7 @@ mod tests {
         // 0 vouches 1 at height 10 (epoch 0); 1 vouches 2 at height 3 × EPOCH (epoch 3).
         let vs = vec![v(0, 1, 10), v(1, 2, 3 * EPOCH)];
         // Read at each epoch's LAST height (the vouch at height 10 exists from then on in epoch 0).
-        let at = |e: u64| reputation_at(&[d(0)], &vs, e * EPOCH + EPOCH - 1);
+        let at = |e: u64| reputation_at(&[(d(0), ONE)].into(), &vs, e * EPOCH + EPOCH - 1);
         let one = |e: u64| at(e).get(&d(1)).copied().unwrap_or(0);
         println!("1's reputation by epoch: {} {} {} {} {}", one(0), one(1), one(2), one(3), one(4));
         // A quarter in its first epoch, rising each epoch, full (the unramped value) from the fourth on.
@@ -461,7 +464,7 @@ mod tests {
         assert_eq!(at(2).get(&d(2)), None);
         assert!(at(3).get(&d(2)).is_some());
         // And at height 9, before 0's own vouch: nobody but the root.
-        assert_eq!(reputation_at(&[d(0)], &vs, 9).get(&d(1)), None);
+        assert_eq!(reputation_at(&[(d(0), ONE)].into(), &vs, 9).get(&d(1)), None);
     }
 
     /// The control: the same flow with every vouch counted in full (no diversity).
@@ -495,8 +498,8 @@ mod tests {
         assert_eq!(decay(200, 200 - DECAY_AFTER - DECAY_HALF - 1), ONE / 4);
         let vs = vec![Vouch { from: d(0), to: d(1), at: 0 }, Vouch { from: d(1), to: d(2), at: 0 }];
         let now = 100 * EPOCH;
-        let present = reputation_active(&[d(0)], &vs, now, &|_| Some(100));
-        let absent = reputation_active(&[d(0)], &vs, now, &|x| if *x == d(1) { Some(10) } else { Some(100) });
+        let present = reputation_active(&[(d(0), ONE)].into(), &vs, now, &|_| Some(100));
+        let absent = reputation_active(&[(d(0), ONE)].into(), &vs, now, &|x| if *x == d(1) { Some(10) } else { Some(100) });
         assert!(absent[&d(2)] < present[&d(2)], "1 absent 90 epochs: 2 gets less ({} < {})", absent[&d(2)], present[&d(2)]);
         assert_eq!(absent[&d(1)], present[&d(1)], "1's own reputation is not what decays");
     }

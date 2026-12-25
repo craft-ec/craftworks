@@ -3616,7 +3616,7 @@ mod js {
         }
         /// The reputation's STARTING ROOTS (DID texts).
         pub fn reputation_roots() -> js_sys::Array {
-            craftworks_reputation::ROOTS.iter().map(|d| JsValue::from(account::did(d))).collect()
+            [craftworks_reputation::SEED].iter().map(|d| JsValue::from(account::did(d))).collect()
         }
         /// A VOUCH's message to sign (`TokenSign`, the vouch domain): `from` vouches for (`on`) or withdraws from `to`, at
         /// beacon height `at`.
@@ -3741,8 +3741,8 @@ mod js {
                 self.0.got(&id).filter(|b| !b.is_empty()).and_then(|b| craftworks_idlog_contract::read(d, b))
             };
             let vs = R::item::standing(&items, now as u64, &log_of);
-            let roots = R::ROOTS.to_vec();
-            let rep = R::reputation_at(&roots, &vs, now as u64);
+            let roots = [R::SEED];
+            let rep = R::reputation_at(&R::source::Sources::start(R::SEED).shares, &vs, now as u64);
             let c = R::counted(&vs);
             let t = R::tree(&roots, &c);
             let promoted = R::promoted(&roots, &c, &t, &rep);

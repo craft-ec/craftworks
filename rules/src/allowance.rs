@@ -188,7 +188,7 @@ mod tests {
         let (u1, u2) = ([21u8; 32], [22u8; 32]);
         let mut blocks = BTreeMap::new();
         let lines = [(u1, A::CAP), (u2, A::CAP / 3)];
-        let (root, _) = engine::repair::build_tree(lines.iter().map(|(d, a)| (d.to_vec(), craftworks_reputation::statement::Line { rep: 1, keeper: 0, allowance: *a, witness: 0, active: 0 }.encode())), &mut blocks).unwrap();
+        let (root, _) = engine::repair::build_tree(lines.iter().map(|(d, a)| (d.to_vec(), craftworks_reputation::statement::Line { rep: 1, keeper: 0, allowance: *a, witness: 0, active: 0, source: 0 }.encode())), &mut blocks).unwrap();
         let proofs: Vec<([u8; 32], Vec<u8>)> = lines.iter().map(|(d, _)| (*d, freenet_prolly::proof::prove(&blocks, &root, d).unwrap().encode())).collect();
         let mut got: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
         for (k, v) in [(tok, d.encode()), (tp.id(), h.state.encode()), (tp.keys_id(), log.encode()), (pid, vec![])] {
@@ -235,7 +235,7 @@ mod tests {
         // own tree paying itself.
         let u3 = [24u8; 32];
         let mut bb = BTreeMap::new();
-        let (bad, _) = engine::repair::build_tree([(u3.to_vec(), craftworks_reputation::statement::Line { rep: 1, keeper: 0, allowance: A::CAP, witness: 0, active: 0 }.encode())], &mut bb).unwrap();
+        let (bad, _) = engine::repair::build_tree([(u3.to_vec(), craftworks_reputation::statement::Line { rep: 1, keeper: 0, allowance: A::CAP, witness: 0, active: 0, source: 0 }.encode())], &mut bb).unwrap();
         let bad_proofs = vec![(u3, freenet_prolly::proof::prove(&bb, &bad, &u3).unwrap().encode())];
         let escrows: Vec<(t::escrow::EscrowRef, u128)> = ps.section.escrows.iter().map(|(r, a, _)| (*r, *a)).collect();
         let forged = A::verdict(&A::Params::decode(&params).unwrap(), &escrows, &bad, &bad_proofs).unwrap();

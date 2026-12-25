@@ -65,6 +65,10 @@ pub const BASELINE_STAKE: u128 = 3_750_000 * crate::UNIT;
 #[cfg(any(test, feature = "testlot"))]
 pub const BASELINE_STAKE: u128 = 600;
 
+/// What a GROUP stakes together to take its two votes and its share of where trust starts (TOKEN §5b): one account at the
+/// issuance's cap for about a month.
+pub const GROUP_STAKE: u128 = BASELINE_STAKE / BASELINE_UNTIL;
+
 /// Is the network still BOOTSTRAPPING over these valid claims (`draw::valid`)? Never judged by HEADS (review 12-25: six
 /// accounts with dust ended it): the stake must be [`BASELINE_STAKE`] in all, and spread over [`BASELINE_UNTIL`] EFFECTIVE
 /// stakers — (Σs)² / Σs², what n equal stakes give as n and a big stake beside any amount of dust as about 1.
