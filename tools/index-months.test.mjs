@@ -166,3 +166,35 @@ test("a node that does not answer: nothing dropped, and said", async () => {
   assert.equal(puts, n);
   assert.deepEqual(await p.index.discoverPointers("audio", ["2026-11", MONTH]), []);
 });
+
+// A LONG LIST (`index.bag.long`): the same bags, read from their end.
+const LIST = "catalog/1/genre/music/jazz";
+const song = i => ({ ref: `did:craftec:${"a".repeat(44)}/t${String(i).padStart(12, "0")}`, kind: "music", at: AT + i });
+const whole = async p => {
+  const out = [];
+  for (let k = null, n = 0; n < 99; n++) {
+    const got = await p.index.bag.long.read(LIST, k);
+    out.push(...got.items);
+    if ((k = got.before) === null) return out;
+  }
+};
+test("a long list: its newest read in a few reads, all of it kept, each item once", async () => {
+  bags.clear();
+  const w = await page(mod);
+  await w.index.bag.long.add(LIST, Array.from({ length: 500 }, (_, i) => song(i)), { fresh: true });
+  for (let at = 500; at < 5000; at += 500) await w.index.bag.long.add(LIST, Array.from({ length: 500 }, (_, i) => song(at + i)));
+  const r = await page(mod);
+  const got = await r.index.bag.long.read(LIST);
+  assert.ok(got.items.some(x => x.at === AT + 4999), "the last one added is in what is read first");
+  assert.ok(r.reads() <= 5, `${r.reads()} bags read for the newest`);
+  assert.equal(new Set((await whole(r)).map(x => x.ref)).size, 5000);
+});
+test("a long list: marks and bags put there by somebody else hide nothing", async () => {
+  const w = await page(mod);
+  for (const k of [4000, 77]) await w.index.bag.add(await w.index.addressOf(`${LIST}/last`), enc.encode(JSON.stringify({ k })));
+  for (const k of [4000, 3999]) await w.index.bag.add(await w.index.addressOf(`${LIST}/${k}`), enc.encode(JSON.stringify({ ref: "x", kind: "music", at: 1 })));
+  const r = await page(mod);
+  assert.equal(new Set((await whole(r)).map(x => x.ref).filter(x => x !== "x")).size, 5000);
+  await w.index.bag.long.add(LIST, [song(9999)]);
+  assert.ok((await whole(await page(mod))).some(x => x.at === AT + 9999));
+});

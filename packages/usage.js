@@ -52,21 +52,26 @@ export async function start(ctx) {
   const storage = await ctx.require("storage");
   // A month's key: the one (`index.monthOf`).
   const { monthOf, monthBefore } = await ctx.require("index");
-  // In memory until written (every 30 s, and when the page goes away): `m:<month>:<ref>` → { kind, title, s, b, n }.
-  const pending = new Map();
+  // WHAT THIS PAGE COUNTED, a row per DAY and item (`d:<day>:<ref>#<page>`) and per day and file (`r:<day>:<root>#<page>`):
+  // each its running total, written whole again as it grows (every 30 s, and when the page goes away). EACH PAGE WRITES
+  // ITS OWN ROWS (`#<page>`, named as it opens) and a reader adds them up: two devices, or two tabs, counting the same
+  // item never replace each other's count, and a write that failed is only written again. (12-25, private nodes: one row
+  // for all of them, read, added to and written back — 40 s and 30 s on two devices at once kept 30; a refused write
+  // kept nothing.) A MONTH is the sum of its days; before 12-25 it had rows of its own (`m:<month>:<ref>`), still added in.
+  const PAGE = `#${Array.from(crypto.getRandomValues(new Uint8Array(4)), x => x.toString(16).padStart(2, "0")).join("")}`;
+  const PAGED = /#[0-9a-f]{8}$/;
+  const mine = new Map(); // key → this page's running total
+  const dirty = new Set(); // …the ones grown since they were written
   const owners = new Map(); // a file's root → { ref, kind, title, file }
   const dayOf = (t = Date.now()) => new Date(t).toISOString().slice(0, 10);
-  // Per MONTH (`m:`, the Usage table) and per DAY (`d:`, what a day's share of a contribution is split by).
-  const add = (ref, info, d) => {
-    for (const k of [`m:${monthOf()}:${ref}`, `d:${dayOf()}:${ref}`]) {
-      const a = pending.get(k) ?? { kind: info?.kind ?? null, title: info?.title ?? null, s: 0, b: 0, n: 0 };
-      a.s += d.s ?? 0;
-      a.b += d.b ?? 0;
-      a.n += d.n ?? 0;
-      if (info?.title && !a.title) a.title = info.title;
-      pending.set(k, a);
-    }
+  const count = (key, first, d) => {
+    const a = mine.get(key) ?? { ...first, s: 0, b: 0, n: 0 };
+    for (const k of ["s", "b", "n"]) a[k] += d[k] ?? 0;
+    for (const k of Object.keys(first)) a[k] ??= first[k];
+    mine.set(key, a);
+    dirty.add(key);
   };
+  const add = (ref, info, d) => count(`d:${dayOf()}:${ref}${PAGE}`, { kind: info?.kind ?? null, title: info?.title ?? null }, d);
   // DATA: every piece `files` received over the network, by its file's root — to the item that file is (else the file).
   addEventListener("craftworks:bytes", e => {
     const { root, bytes } = e.detail ?? {};
@@ -74,10 +79,7 @@ export async function start(ctx) {
     const o = owners.get(root);
     o ? add(o.ref, o, { b: bytes }) : add(`file:${root}`, { kind: "file" }, { b: bytes });
     // PER FILE and DAY too (`r:<day>:<root>`): what pays its keepers (rewards §2: carriers by the data each file brought).
-    const rk = `r:${dayOf()}:${root}`;
-    const r = pending.get(rk) ?? { item: o?.ref ?? null, s: 0, b: 0, n: 0 };
-    r.b += bytes;
-    pending.set(rk, r);
+    count(`r:${dayOf()}:${root}${PAGE}`, { item: o?.ref ?? null }, { b: bytes });
     // WHAT IT PLAYED, kept for others (rewards step 2): a file of an item that brought bytes here, never one's own.
     if (o?.file && !o.mine) ctx.background("usage: ctx.require", ctx.require("keep").then(k => k.watched(o.file, o.ref, { title: o.title, kind: o.kind })));
   });
@@ -126,41 +128,56 @@ export async function start(ctx) {
       return null;
     }
   };
+  // THE ROWS under a prefix, ADDED UP by what they are about: every page's, and those from before pages had their own.
+  function summed(rows, prefix, keep = () => true) {
+    const out = new Map();
+    for (const r of rows) {
+      if (!r.key.startsWith(prefix) || !r.value || !keep(r.key)) continue;
+      const v = parse(r.value);
+      if (!v) continue;
+      const key = r.key.slice(r.key.indexOf(":", 2) + 1).replace(PAGED, "");
+      const a = out.get(key) ?? { key, kind: null, title: null, item: null, s: 0, b: 0, n: 0 };
+      for (const k of ["s", "b", "n"]) a[k] += Number(v[k]) || 0;
+      for (const k of ["kind", "title", "item"]) a[k] ??= v[k] ?? null;
+      out.set(key, a);
+    }
+    for (const a of out.values()) a.s = Math.round(a.s * 10) / 10;
+    return [...out.values()];
+  }
   // THE PUBLIC COUNTS (`items.used`: an item's time and data, as its views — owner 10-06, a confidential roll-up
-  // later): this person's running total per item (`t:<ref>`, all months), given again once it grew by a minute or
-  // 5 MB since it was last given, or when the page goes.
+  // later): this person's running total per item — every day's rows, and what `t:<ref>` held before days were all of it
+  // — given again once it grew by a minute or 5 MB, and by a TENTH, since it was last given (`gs`, `gb`: a long play
+  // is told a few times, not once a minute), or when the page goes.
   const STEP = { s: 60, b: 5e6 };
+  const grown = (now, was, step) => now - was >= Math.max(step, was / 10);
   let writing = Promise.resolve();
   const flush = (leaving = false) =>
     (writing = writing.then(async () => {
-      const now = [...pending];
-      pending.clear();
       const t = await storage.table("usage");
       await t.settled;
-      const totals = new Map();
-      for (const [k, a] of now) {
-        const was = parse(t.rows().find(r => r.key === k)?.value) ?? {};
-        const s = Math.round(((was.s ?? 0) + a.s) * 10) / 10;
-        await t.put(k, JSON.stringify({ kind: a.kind ?? was.kind ?? null, title: a.title ?? was.title ?? null, ...(a.item ?? was.item ? { item: a.item ?? was.item } : {}), s, b: (was.b ?? 0) + a.b, n: (was.n ?? 0) + a.n, at: Date.now() }));
-        const ref = k.slice(k.indexOf(":", 2) + 1);
-        if (k.startsWith("m:") && !ref.startsWith("file:") && (a.s || a.b)) totals.set(ref, { s: (totals.get(ref)?.s ?? 0) + a.s, b: (totals.get(ref)?.b ?? 0) + a.b });
+      let failed = null;
+      for (const k of [...dirty]) {
+        dirty.delete(k);
+        const a = mine.get(k);
+        // (Refused, or no answer: still this page's to write — its whole count, at the next flush.)
+        await t.put(k, JSON.stringify({ ...a, s: Math.round(a.s * 10) / 10, at: Date.now() })).catch(e => (dirty.add(k), (failed = e)));
       }
-      // Every item's running total; given when it grew enough (or on leaving), in the background.
+      const here = new Set([...mine.keys()].filter(k => k.startsWith("d:")).map(k => k.slice(k.indexOf(":", 2) + 1).replace(PAGED, "")).filter(ref => !ref.startsWith("file:")));
+      const all = new Map(summed(t.rows(), "d:", k => PAGED.test(k)).map(a => [a.key, a]));
       const items = await ctx.require("items");
-      for (const ref of new Set([...totals.keys(), ...(leaving ? [...given.keys()] : [])])) {
+      for (const ref of here) {
         const k = `t:${ref}`;
-        const was = parse(t.rows().find(r => r.key === k)?.value) ?? { s: 0, b: 0, gs: 0, gb: 0 };
-        const add = totals.get(ref) ?? { s: 0, b: 0 };
-        const cur = { s: Math.round(was.s + add.s), b: was.b + add.b };
-        const due = cur.s - was.gs >= STEP.s || cur.b - was.gb >= STEP.b || (leaving && (cur.s > was.gs || cur.b > was.gb));
-        await t.put(k, JSON.stringify({ ...cur, gs: due ? cur.s : was.gs, gb: due ? cur.b : was.gb }));
-        given.set(ref, true);
-        if (due) items.used(ref, cur);
+        const was = { s: 0, b: 0, gs: 0, gb: 0, ...parse(t.rows().find(r => r.key === k)?.value) };
+        const cur = { s: Math.round(was.s + (all.get(ref)?.s ?? 0)), b: was.b + (all.get(ref)?.b ?? 0) };
+        const due = grown(cur.s, was.gs, STEP.s) || grown(cur.b, was.gb, STEP.b) || (leaving && (cur.s > was.gs || cur.b > was.gb));
+        if (!due) continue;
+        await t.put(k, JSON.stringify({ ...was, gs: cur.s, gb: cur.b }));
+        items.used(ref, cur);
       }
+      if (failed) throw failed;
     }).catch(e => ctx.failed("usage", e, `not written: ${e?.message ?? e}`)));
-  const given = new Map(); // the items this page counted (given on leaving)
   const life = await ctx.require("lifecycle");
-  life.job("usage-flush", { every: 30000, delay: 30000, run: () => pending.size && flush() });
+  life.job("usage-flush", { every: 30000, delay: 30000, run: () => dirty.size && flush() });
   addEventListener("pagehide", () => flush(true));
   addEventListener("visibilitychange", () => document.visibilityState === "hidden" && flush(true));
   // A MONTH: what was used, most first (watch time, then data), what is still in memory counted too.
@@ -168,12 +185,13 @@ export async function start(ctx) {
     await flush();
     const t = await storage.table("usage");
     await t.settled;
-    const p = `m:${m}:`;
-    return t
-      .rows()
-      .filter(r => r.key.startsWith(p) && r.value)
-      .map(r => ({ ref: r.key.slice(p.length), ...parse(r.value) }))
-      .sort((a, b) => b.s - a.s || b.b - a.b);
+    const out = new Map();
+    for (const a of [...summed(t.rows(), `m:${m}:`), ...summed(t.rows(), `d:${m}-`, k => PAGED.test(k))]) {
+      const x = out.get(a.key);
+      if (!x) out.set(a.key, { ref: a.key, kind: a.kind, title: a.title, s: a.s, b: a.b, n: a.n });
+      else (x.s += a.s), (x.b += a.b), (x.n += a.n), (x.kind ??= a.kind), (x.title ??= a.title);
+    }
+    return [...out.values()].sort((a, b) => b.s - a.s || b.b - a.b);
   }
   // CONTRIBUTIONS (owner 10-07: contribution, not subscription — any amount, whenever): each SPREAD over its days
   // (default 30) and SPLIT PER DAY by that day's use; contributions that overlap add up on the days they share.
@@ -266,7 +284,7 @@ export async function start(ctx) {
     cs ??= await contributions();
     const t = await storage.table("usage");
     await t.settled;
-    const rows = p => t.rows().filter(r => r.key.startsWith(p) && r.value).map(r => ({ key: r.key.slice(p.length), ...parse(r.value) }));
+    const rows = p => summed(t.rows(), p);
     const out = { day, amount: 0, creators: {}, carriers: {}, unclaimed: {}, network: 0 };
     const give = (to, who, n) => (to[who] = (to[who] ?? 0) + n);
     const fee = shareOn(cs, day);
@@ -352,8 +370,8 @@ export async function start(ctx) {
   }
   // STATEMENTS, THE LEDGER, EARNINGS (rewards §5, build step 4 — SHADOW MODE: computed, never paid). No treasury, no
   // central party: each contributor's own page publishes its DAILY statements — its split of its own contribution, one
-  // row per day (`YYYY-MM-DD`) in its account's PUBLIC tail `statements` (only its account signs it): today's RUNNING,
-  // every earlier day's FINAL (written once, never again) — and lists itself in the month's bag `statements <month>`, so
+  // row per day (`YYYY-MM-DD`) in its account's PUBLIC tail `statements` (only its account signs it): RUNNING until its
+  // grace day is over (another device's use of that day may still arrive), then FINAL by the date — and lists itself in the month's bag `statements <month>`, so
   // anyone finds them. The LEDGER is anyone's sum of the days they ask for (the same result for everyone); a creator's
   // or keeper's EARNINGS are their line of it.
   const STATEMENTS = "statements";
@@ -369,8 +387,10 @@ export async function start(ctx) {
     if (!me?.shared) return 0;
     const l = await lookups();
     if (!l.cs.length) return 0;
+    // (From the WHOLE record: read before another device's rows arrived, a day would be split by a part of its use.)
+    const st = await (await storage.table("usage")).decided();
+    if (st.s !== "present" && st.s !== "absent") return 0;
     const first = dayOf(Math.min(...l.cs.map(c => c.at)));
-    const today = dayOf();
     const t = await storage.publicTail(STATEMENTS, me.shared);
     await t.answer?.();
     const index = await ctx.require("index");
@@ -386,7 +406,7 @@ export async function start(ctx) {
         const d = await dayStatement(day, l);
         if (!d.amount) continue;
         any = true;
-        const body = { ...d, final: day < today, at: Date.now() };
+        const body = { ...d, final: false, at: Date.now() };
         if (was && JSON.stringify({ ...was, at: 0 }) === JSON.stringify({ ...body, at: 0 })) continue;
         await t.put(day, JSON.stringify(body));
         wrote += 1;
@@ -481,7 +501,7 @@ export async function start(ctx) {
     const mine = l.by[me] ?? { creator: 0, carrier: 0 };
     return { month: m, creator: mine.creator, carrier: mine.carrier, total: (units(mine.creator) + units(mine.carrier)) / UNIT, from: l.contributors, ledger: l };
   }
-  // Kept current while any page is open: a minute after it is up, then hourly (a finished day final once written).
+  // Kept current while any page is open: a minute after it is up, then hourly.
   const publishing = () => publishStatements().catch(e => ctx.failed("usage", e, `statements not published: ${e?.message ?? e}`));
   life.job("usage-statements", { every: 3600000, delay: 60000, run: publishing });
   // THE LEVEL AHEAD: each level and its LAST day, from today, as the contributions run out — [{ id, name, until }].

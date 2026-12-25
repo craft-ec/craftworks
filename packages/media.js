@@ -60,8 +60,10 @@ export async function mount(ctx, el) {
   };
   // THE LIBRARY (`media-browse`): Audio's and Video's own pages — home, artists, albums, shows, genres … — in the place
   // open; every item in one list is its `…/all`. (Who you follow, your friends, Saved and Shared stay lists.)
-  const browse = C.picture || C.shelf ? null : await ctx.require("media-browse");
-  const browsing = () => !!browse && !at.saved && !at.shared && !at.following && !at.friends && browse.reads(at.sub);
+  const browse = C.picture ? null : await ctx.require("media-browse");
+  // (Book's first page is its shelf: the list, under the library's chips.)
+  const inLibrary = () => !!browse && !at.saved && !at.shared && !at.following && !at.friends;
+  const browsing = () => inLibrary() && !(C.shelf && !at.sub) && browse.reads(at.sub);
   // A public space's video seen from OUTSIDE (Discover, a followed space): `items.outsideOf`.
   const outsideOf = items.outsideOf;
   function top(w) {
@@ -84,7 +86,7 @@ export async function mount(ctx, el) {
           mayUp ? h("a", { className: "cw-btn primary", href: at.space ? `${base()}/up` : `#/${C.app}/up` }, icon("upload"), "Upload") : null,
         ].filter(Boolean),
       }),
-      browse && at.sub === "all" ? browse.nav(at, C.domain, "all") : null,
+      inLibrary() && at.sub === (C.shelf ? "" : "all") ? browse.nav(at, C.domain, at.sub) : null,
       w.saved || browsing() ? null : bar.el(),
     ].filter(Boolean);
   }
@@ -121,7 +123,7 @@ export async function mount(ctx, el) {
       // SAVED: `where`'s (what you saved, of this app's kinds).
       read: async () => {
         const ks = bar.kind() ? [bar.kind()] : VIDEO;
-        return w.saved ? at.read() : bar.reorder(await (w.via ? at.read({ kinds: ks, sort: bar.sort(), ...bar.options() }) : w.discover && browse ? items.feed({ open: true }, { kinds: ks, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), ks, bar.options())));
+        return w.saved ? at.read() : bar.reorder(await (w.via ? at.read({ kinds: ks, sort: bar.sort(), ...bar.options() }) : w.discover && LISTS ? items.feed({ open: true }, { kinds: ks, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), ks, bar.options())));
       },
       draw: shown => ((around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...cardsOf(shown, card)), w.saved ? null : bar.older("Older", shown.length))),
       looks: { empty: () => h("div", {}, theme.state(none()), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },

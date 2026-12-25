@@ -17,6 +17,8 @@
 //   await index.pointers(ref)                        // the pointers in it (claims: the reader resolves each)
 //   await index.bag.chained(addressOf, epoch, item, what) // an item into an epoch's CHAINED list (`wallet::chained`)
 //   await index.bag.chain(addressOf, epoch, what)         // every item of an epoch's chained list
+//   await index.bag.long.add(name, items)   // a LONG LIST, by its name: added to at its end …
+//   await index.bag.long.read(name, k)      // … and read from it: { items, before } — its newest bag, then `before`
 //   await index.watch(ref, fn)                       // fn() whenever its bag changes (the node pushes it)
 //   await index.openSpaces()   // that list made, if nobody has (by the page of a public space's owner)
 //   await index.spaces()   // DISCOVER's list of public spaces: a space's description ({ id, name, kind, governance })
@@ -32,7 +34,7 @@ export async function start(ctx) {
   const Core = glue.CraftworksCore;
   const enc = new TextEncoder();
   const dec = new TextDecoder();
-  const bytes = (await ctx.require("node")).bytes;
+  const { bytes, hex: hexOf } = await ctx.require("node");
   const didBytes = (await ctx.require("node")).didBytes;
 
   // This account's own inbox, made (empty) — before anyone is told where it is.
@@ -238,10 +240,89 @@ export async function start(ctx) {
       spacesMade = null;
       throw e;
     }));
-  const bag = { add: (address, payload, what = "adding to a bag") => drop(address, payload, what), read: (address, what = "reading a bag", opts = {}) => read(address, what, opts), chained, chain };
+  // FULL by count or by bytes (`Core.chained_full`: the contract's one rule — a few big items fill a bag by bytes).
+  const full = items => Core.chained_full(items);
+  // A LONG LIST (`long(name)`): a chained one READ FROM ITS END — the newest shown without reading what came before, and
+  // added to without reading it either (a genre's songs: 100 bags). Its bags are `<name>/0`, `<name>/1`, …; which is the
+  // last is in a small bag beside them (`<name>/last`: a mark `{ k }` for each bag begun after the first), read only
+  // where the first is full. A mark is a claim, as every item is (`below`).
+  // Whoever fills a bag makes the next, empty, and marks it: nobody waits on a bag that is not there.
+  const longAt = (name, k) => refAddress(`${name}/${k}`);
+  const LAST = 4096; // (a chain as long as its marks name: 4 million items)
+  const bagsOf = name => {
+    const at = async (k, o) => read(await longAt(name, k), name, o);
+    // (A bag is begun when the one before it is full: marked falsely, it is not — the chain's end is then looked for below.)
+    const begun = async (k, o) => k === 0 || full(await at(k - 1, o));
+    async function below(k, o) {
+      if (await begun(k, o)) return k;
+      let [lo, hi] = [0, k];
+      while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (await begun(mid, o)) lo = mid;
+        else hi = mid;
+      }
+      return lo;
+    }
+    async function last(o) {
+      if (!full(await at(0, o))) return 0;
+      const marks = parse(await at("last", o)).map(m => m?.k).filter(k => Number.isInteger(k) && k > 0 && k < LAST);
+      let k = await below(Math.max(1, ...marks), o);
+      while (k < LAST && full(await at(k, o))) k += 1;
+      return k;
+    }
+    return { at, last, below };
+  };
+  // ADDED: `items` (JSON), each once in the bag it lands in. `fresh`: nobody made this list yet, as far as is known — it
+  // is written without being looked for first (a bag that is not there costs the network a whole search). Answers with the
+  // bag each is in.
+  async function longAdd(name, items, { fresh = false } = {}) {
+    const { at, last } = bagsOf(name);
+    const texts = items.map(x => enc.encode(JSON.stringify(x)));
+    const where = new Map(); // an item's bytes → its bag
+    const settle = (is, k) => (left = left.filter(i => !(is.has(i.join(",")) && where.set(i.join(","), k))));
+    let left = [...texts];
+    let k = fresh ? 0 : await last({ strict: true });
+    let blind = fresh;
+    for (let tries = 0; left.length; tries++) {
+      if (tries > 64 + items.length) throw new Error(`${name}: not kept`);
+      const there = blind ? [] : await at(k, { strict: true });
+      if (!blind && full(there)) {
+        k += 1;
+        continue;
+      }
+      settle(new Set(there.map(i => i.join(","))), k);
+      // (Some at a time: none goes into a bag that was filled by the ones before it.)
+      const now = left.slice(0, blind ? 1 : 32);
+      blind = false;
+      const address = await longAt(name, k);
+      await Promise.all(now.map(i => drop(address, i, name)));
+      const kept = await at(k, { strict: true });
+      settle(new Set(kept.map(i => i.join(","))), k);
+      if (now.length && full(kept)) {
+        await drop(await longAt(name, k + 1), new Uint8Array(0), name);
+        await drop(await longAt(name, "last"), enc.encode(JSON.stringify({ k: k + 1 })), name);
+      }
+    }
+    return texts.map(i => where.get(i.join(",")) ?? 0);
+  }
+  // ONE BAG as it is, for whoever put something there (`k`: what `add` answered), and the ids of the bags it is found by
+  // (hex: what a node is told to keep).
+  const longBag = async (name, k) => parse(await bagsOf(name).at(k, { strict: true }));
+  const longIds = async (name, k) => (await Promise.all((k ? [0, "last", k - 1, k] : [0]).map(x => longAt(name, x)))).map(a => hexOf(bytes(Core.bag_id(bagCode, a))));
+  // READ: its newest bag (`k` null), or bag `k`: `{ items, k, before }` — `before`: the bag older than it, or null.
+  async function longRead(name, k = null, { strict = false } = {}) {
+    const { at, last, below } = bagsOf(name);
+    const o = { strict };
+    k = k === null ? await last(o) : full(await at(k, o)) ? k : await below(k, o);
+    let items = parse(await at(k, o));
+    // (Just begun: the one before it is the newest with anything in it.)
+    if (!items.length && k > 0) items = parse(await at(--k, o));
+    return { items, k, before: k > 0 ? k - 1 : null };
+  }
+  const bag = { long: { add: longAdd, read: longRead, bag: longBag, ids: longIds }, add: (address, payload, what = "adding to a bag") => drop(address, payload, what), read: (address, what = "reading a bag", opts = {}) => read(address, what, opts), chained, chain };
   // REPORTS (`health`): sent by their own service, which needs no login — told here whose they are, once this page knows.
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, addressOf: refAddress, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }
