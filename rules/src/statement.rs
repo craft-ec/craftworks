@@ -249,7 +249,7 @@ mod tests {
             let p = signing(&|s| open_epoch(&keep, &|x| g.get(x).cloned(), &public, 3, &hosted, s)).expect("opened");
             got.insert(rid, p.state);
             let peer = craftworks_standing::keeper_peer(&public);
-            let heights: Vec<u64> = (3 * EPOCH..4 * EPOCH).filter(|h| craftworks_standing::sampled(&out(*h), &peer)).take(record::KEEP_MIN).collect();
+            let heights: Vec<u64> = (3 * EPOCH..4 * EPOCH).filter(|h| craftworks_standing::sampled(*h, &out(*h), &peer)).take(record::KEEP_MIN).collect();
             assert_eq!(heights.len(), record::KEEP_MIN);
             for h in heights {
                 let g = got.clone();

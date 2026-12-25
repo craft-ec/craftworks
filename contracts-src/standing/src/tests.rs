@@ -13,12 +13,12 @@ fn id(n: u32) -> [u8; 32] {
     *blake3::hash(&n.to_le_bytes()).as_bytes()
 }
 
-/// A REAL clock run to `top` by its seed (keeping 30 steps), and its outputs logs as anyone fills them.
+/// A REAL clock run to `top` by its seed (keeping 40 steps), and its outputs logs as anyone fills them.
 fn clock(top: u64) -> (C::State, Vec<C::log::Log>) {
     let k = key(3);
     let vk = k.verifying_key().to_bytes();
     let seed = C::Seat { group: [1; 32], key: vk, by: [2; 32], votes: 16, tip: C::link(&[4; 32], 0) };
-    let p = C::Params { start_ms: 0, slot_ms: 5_000, beat: 16, term: 16_384, keep: 30, seed, reserve: [5; 32] };
+    let p = C::Params { start_ms: 0, slot_ms: 5_000, beat: 16, term: 16_384, keep: 40, seed, reserve: [5; 32] };
     let mut s = C::State::default();
     let mut logs = vec![C::log::Log::default(); (top / C::log::SPAN + 1) as usize];
     for h in (16..=top).step_by(16) {
@@ -26,6 +26,9 @@ fn clock(top: u64) -> (C::State, Vec<C::log::Log>) {
         x.sigs = vec![C::Sig { key: vk, sig: k.sign(&x.message()).to_bytes() }];
         s = C::merge(&p, &s, &C::State { open: vec![x], ..Default::default() });
         assert_eq!(s.height(), h);
+        if h % 512 != 0 && h != top {
+            continue;
+        }
         for (i, l) in logs.iter_mut().enumerate() {
             let lp = C::log::Params { clock: [9; 32], index: i as u64 };
             *l = C::log::merge(&lp, l, &C::log::record(&lp, &s), &s);
@@ -49,7 +52,7 @@ fn record(out: &dyn Fn(u64) -> [u8; 32], upto: u64) -> State {
     let (h, ids) = Holdings::new(&k, P, e, &hosted, arc_);
     let kb = k.verifying_key().to_bytes();
     let replica = |i: &[u8; 32]| Some(seal(&kb, i, i));
-    let answers: Vec<Answer> = (e * EPOCH..=upto).filter(|x| sampled(&out(*x), P)).filter_map(|x| Answer::new(&k, &h, &ids, x, &out(x), &replica)).collect();
+    let answers: Vec<Answer> = (e * EPOCH..=upto).filter(|x| sampled(*x, &out(*x), P)).filter_map(|x| Answer::new(&k, &h, &ids, x, &out(x), &replica)).collect();
     State { epochs: vec![Epoch { epoch: e, attests, binds, holdings: vec![h], answers }] }
 }
 

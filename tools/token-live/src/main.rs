@@ -1202,7 +1202,7 @@ async fn standing_mode(w: &W, bcode: &[u8], scode: &[u8]) -> Result<()> {
     let kb = k.verifying_key().to_bytes();
     let replica = |i: &[u8; 32]| Some(S::seal(&kb, i, i));
     let final_top = b.height().saturating_sub(2);
-    let answers: Vec<S::Answer> = (e * S::EPOCH..=final_top).filter_map(|x| out(x).filter(|o| S::sampled(o, peer)).and_then(|o| S::Answer::new(&k, &h, &ids, x, &o, &replica))).collect();
+    let answers: Vec<S::Answer> = (e * S::EPOCH..=final_top).filter_map(|x| out(x).filter(|o| S::sampled(x, o, peer)).and_then(|o| S::Answer::new(&k, &h, &ids, x, &o, &replica))).collect();
     let oldest = b.steps.first().map_or(0, |s| s.height);
     let past = answers.iter().filter(|a| a.height < oldest).count();
     let rec = S::record::State { epochs: vec![S::record::Epoch { epoch: e, attests, binds, holdings: vec![h], answers }] };

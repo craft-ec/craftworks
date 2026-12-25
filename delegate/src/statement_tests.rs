@@ -100,7 +100,7 @@ fn world() -> World {
         let p = signing(&|s| open_epoch(&keep, &|x| g.get(x).cloned(), &public, E - 1, &hosted, s)).expect("opened");
         got.insert(rid, p.state);
         let peer = craftworks_standing::keeper_peer(&public);
-        let heights: Vec<u64> = ((E - 1) * EPOCH..E * EPOCH).filter(|h| craftworks_standing::sampled(&out(*h), &peer)).take(record::KEEP_MIN).collect();
+        let heights: Vec<u64> = ((E - 1) * EPOCH..E * EPOCH).filter(|h| craftworks_standing::sampled(*h, &out(*h), &peer)).take(record::KEEP_MIN).collect();
         for h in heights {
             let g = got.clone();
             let Step::Done(Some(ids)) = asked(&keep, &|x| g.get(x).cloned(), &public, h, &out(h), &hosted).unwrap() else { panic!("asked") };

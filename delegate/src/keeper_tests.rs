@@ -43,7 +43,7 @@ fn an_away_page_s_node_answers_its_sampled_height_one_seal_a_wake_up() {
     };
     got.insert(rid, opened.state);
     // The clock past the first sampled height of epoch 3.
-    let first = (e3..e3 + craftworks_standing::EPOCH).find(|h| craftworks_standing::sampled(&out(*h), &peer)).expect("a sampled height");
+    let first = (e3..e3 + craftworks_standing::EPOCH).find(|h| craftworks_standing::sampled(*h, &out(*h), &peer)).expect("a sampled height");
     testlot::run(&testlot::Votes { keys: vec![] }, &mut got, &k.beacon_code, k.beacon, e3, first + 1);
     for (id, _) in &hosted {
         got.insert(*id, piece(id));

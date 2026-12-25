@@ -9,7 +9,7 @@ pub const QUORUM: usize = 3;
 pub const ATTESTS_MAX: usize = 32;
 pub const BINDS_MAX: usize = 4;
 pub const HOLDINGS_MAX: usize = 4;
-/// Answers kept per epoch (each holdings' sampled heights: ~EPOCH / SAMPLE of them).
+/// Answers kept per epoch (each holdings' sampled heights: ~EPOCH / BEAT / SAMPLE of them).
 pub const ANSWERS_MAX: usize = 4 * 16;
 /// Epochs kept (the clock keeps at most 4096 steps: 4 epochs, and the one running).
 pub const EPOCHS_MAX: usize = 5;
@@ -64,7 +64,7 @@ pub fn holds(peer: &str, s: &State, out: &dyn Fn(u64) -> Option<[u8; 32]>) -> Re
         for a in &e.answers {
             let h = e.holdings.iter().find(|h| h.key == a.key).ok_or("an answer for no holdings")?;
             let o = out(a.height).ok_or("an answer outside the clock's window")?;
-            if !sampled(&o, peer) {
+            if !sampled(a.height, &o, peer) {
                 return Err("an answer at a height not sampled for this peer");
             }
             check(h, a, &o, arc, None)?;
@@ -121,7 +121,7 @@ pub fn prune(s: &State, oldest_height: u64) -> State {
     State { epochs: s.epochs.iter().filter(|e| (e.epoch + 1) * EPOCH > oldest_height).cloned().collect() }
 }
 
-/// Distinct sampled heights a keeper must have ANSWERED in an epoch to have KEPT in it (of ~EPOCH / SAMPLE = 8 sampled:
+/// Distinct sampled heights a keeper must have ANSWERED in an epoch to have KEPT in it (of ~EPOCH / BEAT / SAMPLE = 8 sampled:
 /// half — a page open part of the epoch).
 pub const KEEP_MIN: usize = 4;
 
@@ -238,7 +238,7 @@ pub fn weight(peer: &str, s: &State, out: &dyn Fn(u64) -> Option<[u8; 32]>, now:
     let mut w = 0u128;
     for e in &s.epochs {
         let (from, to) = (e.epoch * EPOCH, ((e.epoch + 1) * EPOCH).min(now + 1));
-        let due = (from..to).filter(|h| out(*h).is_some_and(|o| sampled(&o, peer))).count() as u128;
+        let due = (from..to).filter(|h| out(*h).is_some_and(|o| sampled(*h, &o, peer))).count() as u128;
         if due == 0 {
             continue;
         }

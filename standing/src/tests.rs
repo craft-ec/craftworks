@@ -163,7 +163,7 @@ mod record_tests {
         assert!(h.count > 0, "THE SETUP: something held in the arc");
         let kb = k.verifying_key().to_bytes();
         let replica_of = |i: &[u8; 32]| Some(seal(&kb, i, &i.to_vec()));
-        let answers: Vec<Answer> = (e * EPOCH..=upto).filter(|x| sampled(&out(*x), P)).filter_map(|x| Answer::new(&k, &h, &ids, x, &out(x), &replica_of)).collect();
+        let answers: Vec<Answer> = (e * EPOCH..=upto).filter(|x| sampled(*x, &out(*x), P)).filter_map(|x| Answer::new(&k, &h, &ids, x, &out(x), &replica_of)).collect();
         (State { epochs: vec![Epoch { epoch: e, attests, binds, holdings: vec![h], answers }] }, ids)
     }
     fn clock(upto: u64) -> impl Fn(u64) -> Option<[u8; 32]> {
@@ -192,7 +192,7 @@ mod record_tests {
         let mut bad = s.clone();
         let a = bad.epochs[0].answers[0].clone();
         let h = bad.epochs[0].holdings[0].clone();
-        let unsampled = (2 * EPOCH..top).find(|x| !sampled(&out(*x), P)).unwrap();
+        let unsampled = (2 * EPOCH..top).find(|x| !sampled(*x, &out(*x), P)).unwrap();
         let mut moved = Answer { height: unsampled, ..a.clone() };
         moved.sig = key(7).sign(&moved.message()).to_bytes();
         bad.epochs[0].answers = vec![moved];
@@ -229,7 +229,7 @@ mod record_tests {
         let top = 2 * EPOCH + 600;
         let (s, _) = world(top);
         let h = &s.epochs[0].holdings[0];
-        let due = (2 * EPOCH..=top).filter(|x| sampled(&out(*x), P)).count() as u128;
+        let due = (2 * EPOCH..=top).filter(|x| sampled(*x, &out(*x), P)).count() as u128;
         assert_eq!(weight(P, &s, &clock(top), top), h.bytes as u128 * s.epochs[0].answers.len() as u128 / due);
         assert_eq!(s.epochs[0].answers.len() as u128, due, "every sampled height answered: all of its bytes");
         // Half the answers: about half the standing.

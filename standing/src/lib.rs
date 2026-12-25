@@ -209,10 +209,16 @@ pub fn place(peer: &str, epoch: u64, attests: &[Attest], own_keys: &[[u8; 32]], 
     Some((ring, arc(ring, &neighbours)?))
 }
 
-/// One height in [`SAMPLE`] is a peer's to answer (picked by the clock's output there and the peer): the answers kept
+/// Heights between two that may be asked: the clock's own beat. One step's output covers every height since the step
+/// before it, so asking each of them would be one challenge counted many times.
+pub const BEAT: u64 = 16;
+/// One beat in [`SAMPLE`] is a peer's to answer (picked by the clock's output there and the peer): the answers kept
 /// (an answer is [`PICKS`] proofs — ~9 KB — so ~8 an epoch).
-pub const SAMPLE: u64 = 128;
-pub fn sampled(out: &[u8; 32], peer: &str) -> bool {
+pub const SAMPLE: u64 = 8;
+pub fn sampled(height: u64, out: &[u8; 32], peer: &str) -> bool {
+    if !height.is_multiple_of(BEAT) {
+        return false;
+    }
     let mut h = blake3::Hasher::new_derive_key("craftworks 2026-10-09 standing sample");
     h.update(out);
     h.update(peer.as_bytes());

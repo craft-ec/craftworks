@@ -88,7 +88,7 @@ fn holdings(held: &record::State, public: &[u8; 32], peer: &str, epoch: u64, hos
 /// not open, or answered already.
 pub fn asked(k: &Keep, got: Got, public: &[u8; 32], height: u64, out: &[u8; 32], hosted: &[([u8; 32], u64)]) -> Result<Step<Option<Vec<[u8; 32]>>>, String> {
     let peer = &craftworks_standing::keeper_peer(public);
-    if !craftworks_standing::sampled(out, peer) {
+    if !craftworks_standing::sampled(height, out, peer) {
         return Ok(Step::Done(None));
     }
     let held = match record_of(k, got, peer)? {
@@ -162,12 +162,12 @@ mod tests {
         assert_eq!(run(&key, &mut |s| open_epoch(&k, &|x| g.get(x).cloned(), &public, 3, &hosted, s)), None, "opened once");
         // A SAMPLED height of epoch 3: the asked pieces, their sealed hashes, the answer.
         let out = |h: u64| *blake3::hash(&h.to_le_bytes()).as_bytes();
-        let h = (3 * craftworks_standing::EPOCH..4 * craftworks_standing::EPOCH).find(|h| craftworks_standing::sampled(&out(*h), peer)).expect("a sampled height");
+        let h = (3 * craftworks_standing::EPOCH..4 * craftworks_standing::EPOCH).find(|h| craftworks_standing::sampled(*h, &out(*h), peer)).expect("a sampled height");
         let ask = |got: &HashMap<[u8; 32], Vec<u8>>, h: u64| match asked(&k, &|x| got.get(x).cloned(), &public, h, &out(h), &hosted).unwrap() {
             Step::Done(x) => x,
             _ => panic!("a step"),
         };
-        let unsampled = (h + 1..).find(|x| !craftworks_standing::sampled(&out(*x), peer)).unwrap();
+        let unsampled = (h + 1..).find(|x| !craftworks_standing::sampled(*x, &out(*x), peer)).unwrap();
         assert_eq!(ask(&got, unsampled), None, "not sampled: nothing asked");
         let pieces = ask(&got, h).expect("asked");
         assert_eq!(pieces.len(), craftworks_standing::PICKS.min(40));
@@ -208,7 +208,7 @@ mod tests {
         assert_eq!(kept_of(&got, 3), Vec::<[u8; 32]>::new());
         let mut x = h;
         for _ in 1..record::KEEP_MIN {
-            x = (x + 1..4 * craftworks_standing::EPOCH).find(|y| craftworks_standing::sampled(&out(*y), peer)).expect("another sampled height in the epoch");
+            x = (x + 1..4 * craftworks_standing::EPOCH).find(|y| craftworks_standing::sampled(*y, &out(*y), peer)).expect("another sampled height in the epoch");
             let ps = ask(&got, x).expect("asked");
             let hs: Vec<([u8; 32], [u8; 32])> = ps.iter().map(|id| (*id, craftworks_standing::sealed_hash(&public, id, &piece(id), &out(x), peer))).collect();
             let g = got.clone();
