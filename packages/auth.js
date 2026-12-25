@@ -57,6 +57,9 @@ export async function start(ctx) {
     } finally {
       if (asking === p) asking = null;
     }
+    // (Another caller of the same ask opened it: ONE login, announced once — 12-25, every page load announced it 5-6
+    // times, each writing the account's devices contract and its copies again, unchanged.)
+    if (current) return current;
     startedOut ??= !w.unlocked;
     if (!w.unlocked) nobody = true;
     return w.unlocked ? opened(w) : null;
