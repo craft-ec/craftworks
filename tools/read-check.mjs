@@ -92,7 +92,7 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
 const rust = dir => readdirSync(join(root, dir)).filter(f => f.endsWith(".rs") && !f.endsWith("tests.rs")).map(f => `${dir}/${f}`);
 const rcode = src => src.split("\n").map(l => (/^\s*\/\//.test(l) ? "" : l.replace(/\/\/.*$/, ""))).join("\n").replace(/#\[cfg\(test\)\]\s*mod \w+\s*\{[\s\S]*$/, "");
 const UNSUBSCRIBED = /subscribe:\s*false/g;
-const UNSUB_HOMES = { "delegate/src/file_io.rs": 2, "delegate/src/table.rs": 2, "delegate/src/versioned.rs": 1, "delegate/src/kept.rs": 1 }; // file pieces, tree blocks, a versioned copy (FOUNDATION "VERSIONED COPIES"): content-addressed, never change; what the node keeps: read to be kept, its answer used by nothing
+const UNSUB_HOMES = { "delegate/src/file_io.rs": 2, "delegate/src/table.rs": 2, "delegate/src/versioned.rs": 1, "delegate/src/kept.rs": 1, "delegate/src/first.rs": 1 }; // (first.rs: a contract the node lacks, followed once its answer is here;) file pieces, tree blocks, a versioned copy (FOUNDATION "VERSIONED COPIES"): content-addressed, never change; what the node keeps: read to be kept, its answer used by nothing
 const UNSUB_NOT_YET = {};
 const RCLOCK = /saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*[\w:]*(?:EVERY|_MS|STUCK|AGAIN|KEEP)\b|saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*(?:crate::)?\w*::EVERY/g;
 const RCLOCK_HOMES = {

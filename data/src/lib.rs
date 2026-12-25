@@ -662,6 +662,13 @@ impl Open {
         self.writer.seq()
     }
 
+    /// Whether `state`, a copy of this tail, holds a step this table was not built on: a later one, or another body at
+    /// its own seq.
+    pub fn behind(&self, state: &[u8]) -> bool {
+        let mine = tail_step(&self.params, &self.state()).unwrap_or_default();
+        tail_step(&self.params, state).is_some_and(|x| x.0 > mine.0 || x.0 == mine.0 && x != mine)
+    }
+
     /// Pending rows in the tail (its own rows are not ones).
     pub fn pending_rows(&self) -> usize {
         self.writer.body().entries.keys().filter(|k| k.first() != Some(&0)).count()
@@ -1197,6 +1204,12 @@ pub fn tail_landed(params: &[u8], mine: &[u8], state: Option<&[u8]>) -> Option<b
         return mine.get(..8).map(|_| false);
     }
     tail::landed(mine, &summary)
+}
+/// THE STEP a tail's state holds (`seq`, its body's hash); `None`: no step, or not a state of the tail `params` names.
+pub fn tail_step(params: &[u8], state: &[u8]) -> Option<(u64, [u8; 32])> {
+    let summary = Writer::resume(params, state)?.summary();
+    let (seq, hash) = summary.split_at_checked(8)?;
+    Some((u64::from_le_bytes(seq.try_into().ok()?), hash.try_into().ok()?))
 }
 /// A tail's version: its seq.
 pub fn tail_version(seq: u64) -> [u8; 8] {

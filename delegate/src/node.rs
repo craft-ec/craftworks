@@ -138,6 +138,8 @@ fn wakeup_held<H: Host>(c: &mut H) -> (Vec<Io>, Vec<Io>) {
         all.extend(crate::account_round::notified(c, &id));
         all.extend(crate::upkeep::notified_by(c, &id));
     }
+    // (…and a step signed here that no read has shown yet, waited for: its tail read once more, `write::woke`.)
+    crate::write::woke(c);
     let now = clock_now(c);
     #[cfg(feature = "spend")]
     let mut steps: Vec<String> = vec![format!("taken+door {}", all.len())];

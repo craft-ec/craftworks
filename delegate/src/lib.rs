@@ -225,6 +225,9 @@ mod entry {
         fn run_writes(&self) -> usize {
             pending().len()
         }
+        fn node_holds(&self, id: &[u8; 32]) -> Option<Option<Vec<u8>>> {
+            Some(self.0.get_contract_state(id))
+        }
     }
 
 
@@ -235,15 +238,20 @@ mod entry {
         OutboundDelegateMsg::SubscribeContractRequest(SubscribeContractRequest::new(ContractInstanceId::new(id)))
     }
 
+    /// A read of a contract the node holds, followed (`follow`) from before its answer: no change falls between the two.
+    fn read(id: [u8; 32], follow: bool) -> Vec<OutboundDelegateMsg> {
+        follow.then(|| subscribe(id)).into_iter().chain([get(id)]).collect()
+    }
+
     /// Upkeep's asks, as the node's messages: what the node lacks is asked of the network by the page while one is open,
-    /// and followed only once it is here (`first`).
+    /// and followed only while it is here (`first`).
     fn send(c: &mut Ctx, io: Vec<crate::upkeep::Io>) -> Vec<OutboundDelegateMsg> {
         use crate::upkeep::{Code, Io};
-        let io = crate::first::sends(c, io, |c, id| c.0.get_contract_state(id).is_some());
+        let io = crate::first::sends(c, io, |c, id| identity::Host::node_holds(c, id).flatten().is_some());
         let mut out = Vec::new();
         for x in io {
             match x {
-                Io::Get { id, .. } => out.push(get(id)),
+                Io::Get { id, subscribe } => out.extend(read(id, subscribe)),
                 Io::Put { code, params, state } => {
                     let key = match code {
                         Code::Bag => identity::UPKEEP_BAG,
@@ -283,12 +291,7 @@ mod entry {
         let mut msgs = Vec::new();
         match crate::first::got(c, &id, state.as_deref()) {
             Next::Nothing | Next::Again { moved: false } => {}
-            Next::Follow { again } => {
-                msgs.push(subscribe(id));
-                if again {
-                    msgs.push(get(id));
-                }
-            }
+            Next::Follow => msgs.extend(read(id, true)),
             Next::Unfollow => {
                 let out = crate::node::subscribed(c, id, false);
                 msgs.extend(send(c, out));
@@ -456,7 +459,7 @@ mod entry {
                             let mut sent = send(&mut c, io);
                             // (WHAT THE PAGE GOT FOR IT, `first`: there — the node's copy read; not there — answered so.)
                             for (id, there) in identity::upkeep_take_first_said(&mut c) {
-                                sent.extend(if there { vec![get(id)] } else { got(&mut c, id, None) });
+                                sent.extend(if there { read(id, crate::door::to_subscribe(&c, &id)) } else { got(&mut c, id, None) });
                             }
                             // A `Decide` ANSWERED AFTER ITS ROUND (G2c 3b, `node::decided_answer`): what this request
                             // decided, and what it waits for the page to get.

@@ -189,14 +189,24 @@ t.onState(fn)
     node's own copy (§3 ONE READ PATH: no byte taken from a page). NOT THERE: answered to the round as the network's
     "none". One not answered in time is not said, and got again: silence is never NOT THERE. A `Decide` whose round waits
     on such reads names them (`wanted`) and is asked again once they are here.
-  - NOTHING IS SUBSCRIBED WITH ITS GET: a contract to follow is subscribed once its GET found it, so held; not there, its
-    place is given back. One that came from the network is read once more after its subscription, and a difference is
-    taken as a notification: nothing is missed in between.
+  - NOTHING IS SUBSCRIBED THAT THE NODE DOES NOT HOLD. Held, a contract to follow is subscribed just BEFORE its GET, so
+    no change falls between its answer and its subscription (the other way round, on d90aad2f, the node kept a card's
+    step 1 as current while its page wrote step 2). Not held: once its GET found it, then read once more, and a
+    difference is taken as a notification; not there, its place is given back.
   - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by
     the next runs. The daily reading of what the node keeps (`kept.rs`) goes on either way: with a page open it reads
     what is held, and the page gets back what was let go; with none
     nothing is asked of the network: what was let go waits for a page's own pass (`keep.js`: tables and files) or a day's
     reading that finds a page open.
+  NOTHING IS WRITTEN FROM AN OLD COPY (12-25, `write::signed_with`, the one place the node signs a tail: the card, the
+  account's channel and tables, its feeds in spaces). A step built on a copy without the last one, sent as a whole state,
+  takes that one's rows away. So, before a step is signed: (1) the node's own store is looked at in that very run
+  (`Host::node_holds`, no request): a later step there, or another at the same place, and the write waits for a fresh
+  read; (2) the identity signed further than the copy reads (a page's step on its way, or one that never landed): NOT YET
+  SEEN IS NOT NEVER LANDED, as the page's own rule (`FORK_WAIT`): nothing is written for 2 wake-ups, the tail is read
+  once more, and only still without that step is it written past; (3) a tail the node no longer holds says nothing, and
+  is waited for afresh. The rounds that wanted the write run again after the read. Measured on d90aad2f (0.2.181): a new
+  account's page listed `posts` on its card, the node wrote its own row over it from the step before, 10 accounts of 15.
   WHAT ELSE PARKS: a PUT or UPDATE whose contract asks a RELATED contract the store lacks. Tails, bags, sealed blocks and
   pieces ask none; the keeper's and the witness's token-family UPDATEs ask what their round read first. An UPDATE of a
   contract the node does not hold is answered with an error at once.
