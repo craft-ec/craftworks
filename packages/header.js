@@ -1,5 +1,5 @@
 // HEADER: a top bar like a Mac's menu bar. On the left: ⌂ (home) and the CURRENT APP's name; the search across every
-// app; on the right: notifications, mentions, background work. The app's MENU — its sub-pages and actions, what it put
+// app; on the right: notifications, mentions, tasks (what is being saved or sent). The app's MENU — its sub-pages and actions, what it put
 // under its route in `ctx.actions` — is the side panel's (`places-side`), never drawn here (owner 10-15: "remove the top
 // navigation and maintain only side navigation"; until 10-18 the header still drew it until the panel took it over —
 // the menu shown on top first, then moved to the side). The app's own component (the layout names it), so editing it is
@@ -38,6 +38,8 @@ export function mount(ctx, el) {
         .bar .find:focus-within > .cw-i, .bar .find:has(.results:not([hidden])) > .cw-i { left: 18px; }
         .bar .find:focus-within > input::placeholder { color: var(--cw-muted); }
         .bar .inbox > button { min-width: 40px; height: 40px; }
+        .bar .tasks > button.failed { min-width: 40px; height: 32px; }
+        .bar .tasks > button.failed .w { display: none; }
         .bar .find:focus-within > input, .bar .find:has(.results:not([hidden])) > input { position: absolute; inset: 6px 8px; z-index: 61; width: auto; height: auto; padding: 0 12px 0 36px; background: var(--cw-surface); border-color: var(--cw-line); font-size: 1rem; }
         .bar .find .results { left: 8px; right: 8px; width: auto; }
       }
@@ -52,7 +54,33 @@ export function mount(ctx, el) {
       .bar .inbox .results button:hover { background: var(--cw-hover); }
       .bar .inbox .results .where { color: var(--cw-muted); font-size: var(--cw-text-xs); }
       .bar .inbox .results .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .bar .tasks > button { position: relative; }
+      .bar .tasks > button.doing::after { content: ""; position: absolute; left: 50%; top: 50%; width: 28px; height: 28px; margin: -14px 0 0 -14px; box-sizing: border-box; border-radius: 50%;
+        border: 2px solid var(--cw-line); border-top-color: var(--cw-accent); animation: bar-turn 1s linear infinite; }
+      .bar .tasks > button.failed::after { content: none; }
+      .bar .tasks > button.failed { gap: 5px; padding: 0 10px; background: var(--cw-danger); color: var(--cw-surface); font-size: var(--cw-text-sm); font-weight: 650; }
+      .bar .tasks > button.failed .w { margin-left: -2px; }
+      @keyframes bar-turn { to { rotate: 1turn; } }
+      .bar .tasks .live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .bar .inbox .results .task { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 2px 10px; align-items: center; box-sizing: border-box; width: 100%; padding: 8px var(--cw-space-2); min-width: 0; }
+      .bar .tasks .task > * { grid-column: 2; }
+      .bar .tasks .task > .pic { grid-column: 1; grid-row: 1; display: grid; place-items: center; color: var(--cw-muted); }
+      .bar .tasks .task > .pic .cw-i { width: 18px; height: 18px; }
+      .bar .tasks .task .ring { width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--cw-line); border-top-color: var(--cw-accent); animation: bar-turn 1s linear infinite; }
+      .bar .inbox .results .task .what { white-space: normal; overflow-wrap: anywhere; }
+      .bar .tasks .task.failed .what, .bar .tasks .task.failed > .pic { color: var(--cw-danger); font-weight: 600; }
+      .bar .tasks .task .why { font-size: var(--cw-text-sm); }
+      .bar .tasks .failed-row { display: flex; align-items: flex-start; }
+      .bar .inbox .results .failed-row > .task { flex: 1; }
+      .bar .inbox .results .again { flex: none; width: auto; margin-top: 4px; padding: 4px 10px; }
+      .bar .inbox .results .put { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; }
+      @media (prefers-reduced-motion: reduce) { .bar .tasks > button.doing::after, .bar .tasks .task .ring { animation: none; } }
       .bar .inbox .results .none { color: var(--cw-muted); padding: 6px var(--cw-space-2); margin: 0; }
+      /* On a phone a list goes by the SCREEN's edges: its button is not at the bar's end. */
+      @media (max-width: 640px) {
+        .bar .inbox { position: static; }
+        .bar .inbox .results { left: 8px; right: 8px; width: auto; }
+      }
 
     }</style>
     <nav class="bar">
@@ -60,12 +88,12 @@ export function mount(ctx, el) {
       <span class="end"></span>
       <span class="inbox" data-of="recent"><button type="button" class="cw-flat" title="Notifications" aria-label="Notifications"></button><div class="results" hidden></div></span>
       <span class="inbox" data-of="mentions"><button type="button" class="cw-flat" title="Mentions" aria-label="Mentions"></button><div class="results" hidden></div></span>
-      <span class="inbox tasks" hidden><button type="button" class="cw-flat" title="Background work: uploads and videos still being made" aria-label="Background work"></button><div class="results" hidden></div></span>
+      <span class="inbox tasks"><button type="button" class="cw-flat" title="Tasks" aria-label="Tasks"></button><span class="live" role="status"></span><div class="results" hidden></div></span>
       <span class="find"><input type="search" placeholder="Search or paste a link" aria-label="Search everything" autocomplete="off"><div class="results" hidden></div></span>
     </nav>`;
   // Its icons, as soon as the theme is here (it is what every page starts with).
   ctx.background("header: icons", theme.then(t => {
-    for (const [at, name] of [[".inbox[data-of=recent] > button", "bell"], [".inbox[data-of=mentions] > button", "at"], [".tasks > button", "clock"]]) {
+    for (const [at, name] of [[".inbox[data-of=recent] > button", "bell"], [".inbox[data-of=mentions] > button", "at"], [".tasks > button", "tasks"]]) {
       const b = el.querySelector(at);
       if (b && !b.querySelector(".cw-i")) b.prepend(t.icon(name));
     }
@@ -110,53 +138,49 @@ export function mount(ctx, el) {
       }), () => box.hidden = true);
     addEventListener("mousedown", e => !out.hidden && !box.contains(e.target) && (out.hidden = true), true);
   }
-  // BACKGROUND WORK (the clock, shown only while there is some): this person's uploads not finished and videos with renditions
-  // still to make — the stage, how far, on this page or another, and what went quiet (its page gone: an open page of
-  // theirs takes it over within a minute). Read every 30 s; every 3 s while open. A video opens its page.
+  // TASKS (`tasks`: what is being saved, sent, uploaded or deleted for this person, in words) — always there, beside the
+  // other two: a ring round it while something is under way, and what FAILED said on it in red until it is put away or
+  // saved (owner 12-24: the floating bubble is gone, so a failure is never only inside a closed list).
   {
     const box = el.querySelector(".tasks");
     const btn = box.querySelector("button");
     const out = box.querySelector(".results");
-    const pct = p => `${Math.round((p || 0) * 100)}%`;
-    let list = [];
-    const read = async () => {
-      if (!(await ctx.require("auth")).current()) return (list = []);
-      const [files, studio] = await Promise.all([ctx.require("files"), ctx.require("video-studio")]);
-      const [ups, vids] = await Promise.all([ctx.optional("header: files.uploads", files.uploads(), () => []), ctx.optional("header: studio.queue", studio.queue(), () => [])]);
-      list = [
-        ...ups.map(u => ({ what: `Uploading ${u.name}`, where: `${pct(u.done)} stored · ${(u.size / 1e6).toFixed(0)} MB · resumes when the file is picked again` })),
-        ...vids.map(v => ({
-          what: v.title,
-          where: `${v.done} of ${v.of} versions · ${v.stage}${v.p ? ` ${pct(v.p)}` : ""}${v.here ? " · on this page" : v.stalled ? " · an open page of yours takes it over within a minute" : ""} · next: ${v.next.join(", ")}`,
-          open: () => (location.hash = `#/video/p/${v.ref}`),
-        })),
-      ];
-    };
-    const draw = async () => {
-      const { h, icon } = await theme;
-      box.hidden = !list.length;
-      btn.replaceChildren(icon("clock"), ...(list.length ? [h("span", { className: "cw-badge", textContent: String(list.length) })] : []));
-      if (out.hidden) return;
-      out.replaceChildren(
-        ...(list.length
-          ? list.map(x => h("button", { type: "button", onclick: () => x.open && ((out.hidden = true), x.open()) }, h("span", { className: "what", textContent: x.what }), h("span", { className: "where", textContent: x.where })))
-          : [h("p", { className: "none", textContent: "Nothing in the background." })]),
-      );
-    };
-    const tick = () => ctx.background("header: read", read().then(draw));
-    // Drawn when what it lists CHANGES (an upload's progress, a lease, a video) — never polled (10-15: it read both
-    // every 3 s while open, every 30 s closed). Its one clock: "stalled" ages while the panel is open.
-    setTimeout(() => {
+    const live = box.querySelector(".live");
+    const told = new Set(); // failures already spoken
+    ctx.optional("header: tasks", (async () => {
+      const [tasks, { h, icon, time }] = await Promise.all([ctx.require("tasks"), theme]);
+      const LOOK = { failed: "alert", done: "check" };
+      const row = x => {
+        const go = x.href && x.href !== location.hash;
+        const line = h(go ? "button" : "div", { className: `task ${x.s}` },
+          h("span", { className: "pic" }, LOOK[x.s] ? icon(LOOK[x.s]) : h("span", { className: "ring" })),
+          h("span", { className: "what", textContent: x.what }),
+          x.why ? h("span", { className: "why", textContent: x.why }) : null,
+          h("span", { className: "where" }, [x.where, x.s === "doing" ? "in progress" : ""].filter(Boolean).join(" · "), x.s !== "doing" && x.at ? [x.where ? " · " : "", time(x.at)] : null));
+        if (go) (line.type = "button"), (line.title = "Open the page it was started on"), (line.onclick = () => ((out.hidden = true), (location.hash = x.href)));
+        return x.s === "failed" ? h("div", { className: "failed-row" }, line, x.retry ? h("button", { type: "button", className: "again", textContent: "Try again", onclick: () => x.retry() }) : null, h("button", { type: "button", className: "cw-flat put", title: "Put away", ariaLabel: `Put away: ${x.what}`, onclick: () => ctx.background("header: put away", tasks.putAway(x.id)) }, icon("close"))) : line;
+      };
+      let asked = 0;
+      const draw = async () => {
+        const n = ++asked;
+        const list = await tasks.list();
+        if (n !== asked) return;
+        const failed = list.filter(x => x.s === "failed");
+        const doing = list.some(x => x.s === "doing");
+        btn.classList.toggle("doing", doing);
+        btn.classList.toggle("failed", !!failed.length);
+        btn.title = btn.ariaLabel = failed.length ? `Tasks: ${failed.length} failed` : doing ? "Tasks: in progress" : "Tasks";
+        btn.replaceChildren(icon(failed.length ? "alert" : "tasks"), ...(failed.length ? [h("span", { className: "n", textContent: String(failed.length) }), h("span", { className: "w", textContent: " failed" })] : []));
+        const fresh = failed.filter(x => !x.ids?.every(i => told.has(i)));
+        for (const x of failed) x.ids?.forEach(i => told.add(i));
+        if (fresh.length) live.textContent = fresh.map(x => `${x.what}. ${x.why ?? ""}`).join(" ");
+        if (!out.hidden) out.replaceChildren(...(list.length ? list.map(row) : [h("p", { className: "none", textContent: "Nothing is being saved or sent." })]));
+      };
+      const tick = () => ctx.background("header: tasks", draw());
+      tasks.onChange(tick);
       tick();
-      ctx.background("header: follow", (async () => {
-        if (!(await ctx.require("auth")).current()) return; // a guest has no queue (logging in starts the page again)
-        const [files, studio] = await Promise.all([ctx.require("files"), ctx.require("video-studio")]);
-        await files.onUploads(tick);
-        await studio.onQueue(tick);
-      })());
-    }, 20000);
-    ctx.every(out, 30000, () => !out.hidden && tick());
-    btn.onclick = () => ((out.hidden = !out.hidden), draw(), tick());
+      btn.onclick = () => ((out.hidden = !out.hidden), tick());
+    })(), () => (box.hidden = true));
     addEventListener("mousedown", e => !out.hidden && !box.contains(e.target) && (out.hidden = true), true);
   }
   // SEARCH, across every app: a shared item's LINK (`items.linkOf`, from any address — a node's, a server's own domain)

@@ -826,22 +826,6 @@ export async function run(boot) {
   // Tables opened before their key was held (a words login: its keys arrived after the page opened) — every capability
   // built on them (roles, spaces, names) RESUMED: the page saved (drafts) and loaded again where the person is. An
   // unreadable table that opens now changes in place (no resume).
-  // PROGRESS (`craftworks:progress` { lines }: the lifecycle's, one line per process in progress — FOUNDATION.md §1):
-  // drawn in one pill at the top; no lines, no pill.
-  let pill = null;
-  addEventListener("craftworks:progress", ({ detail }) => {
-    const lines = detail?.lines ?? [];
-    if (!lines.length) return void pill?.remove();
-    if (!pill) {
-      pill = document.createElement("div");
-      pill.setAttribute("role", "status");
-      pill.style.cssText =
-        "position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483002;background:Canvas;color:CanvasText;max-width:min(90vw,640px);" +
-        "border:1px solid #8886;border-radius:12px;box-shadow:0 4px 18px #0004;padding:8px 14px;font-size:.9rem;text-align:center";
-    }
-    pill.replaceChildren(...lines.map(t => Object.assign(document.createElement("div"), { textContent: `⏳ ${t}` })));
-    if (!pill.isConnected) document.body.append(pill);
-  });
   // THE HEADER's PLACE, WATCHED (owner 10-15: "the header is still cut off" — never reproduced on a test node, so the
   // page that meets it says how): whenever anything scrolls, the page resizes, or the browser's visual viewport moves,
   // a header whose top is off the screen is said in the trace and reported — with what moved: the document or an
@@ -862,7 +846,7 @@ export async function run(boot) {
     if (why === headerSaid) return;
     headerSaid = why;
     ctx.log("layout", { what: `header cut off — ${why}` });
-    report("header-cut", ctx.route, why, { innerH: innerHeight, docH: document.documentElement.scrollHeight, pill: !!pill?.isConnected, bar: Math.round(h.getBoundingClientRect().height) });
+    report("header-cut", ctx.route, why, { innerH: innerHeight, docH: document.documentElement.scrollHeight, bar: Math.round(h.getBoundingClientRect().height) });
   };
   addEventListener("scroll", headerWatch, true);
   addEventListener("resize", headerWatch);
