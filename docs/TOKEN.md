@@ -650,9 +650,10 @@ RULES ITS USERS MUST KEEP (none is the contract's to check; each to be built):
   `source`): a LEDGER of shares the statements carry. A group takes 1/8 of the seed's; after the eighth, a new one's
   share comes out of the six or more groups vouching for it, by each voucher's weight in its group; a quiet group's
   halves every 30 epochs, to the others. Shares only move: 60 groups made by six acting together took nothing from the
-  other two, a ring vouching in circles nothing in 500 epochs (its tests). LEFT: a statement that finds none accepted
-  within `CARRY_BACK` (8 epochs) starts from the seed again — votes' worth of trust handed back; the clock's table must
-  name the statement its groups come from, and the build read that one. The page's own view (`packages/reputation.js`)
+  other two, a ring vouching in circles nothing in 500 epochs (its tests). NEVER THE SEED AGAIN (built 12-25): each table names
+  the newest accepted statement (`Table::trust`, only ever newer, unchanged under a loan); a statement that finds none
+  accepted within `CARRY_BACK` (8 epochs) goes on from the one named by the table in force as its epoch began. LEFT: its
+  signers check that statement and keep its blocks on the network. The page's own view (`packages/reputation.js`)
   still starts from the seed alone.
 - NO ISSUANCE UNDER A LOAN: a statement accepted by a table with `loan ≠ 0` mints nothing; it is claimed once signed
   again by a table without one.

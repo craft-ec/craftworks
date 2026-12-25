@@ -317,7 +317,7 @@ fn a_wallet_starts_its_token_and_credits_a_payment_only_once_witnessed() {
     let send = a.state.entries.last().unwrap().clone();
     let holder = |n: u8| SigningKey::from_bytes(&[60 + n; 32]);
     let seats = (0..16).map(|n| clock::Seat { group: [n; 32], key: [n; 32], by: holder(n).verifying_key().to_bytes(), votes: 1, tip: [0; 32] }).collect();
-    let table = clock::Table { n: 0, from: 0, prev: [0; 32], given: 0, loan: 0, reserve: [0; 32], seats };
+    let table = clock::Table { n: 0, from: 0, prev: [0; 32], given: 0, loan: 0, reserve: [0; 32], trust: (0, [0; 32]), seats };
     let msg = t::witness::WitnessSig::message(&a.params.id(), send.seq, &send.hash(), 0);
     let check_with = |votes: u8, nonce: &[u8; 16]| {
         let sigs: Vec<_> = (0..votes).map(|n| t::witness::WitnessSig { chain: a.params.id(), seq: send.seq, entry: send.hash(), at: 0, sig: holder(n).sign(&msg).to_bytes() }).collect();

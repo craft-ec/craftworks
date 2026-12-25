@@ -22,7 +22,7 @@ fn table(p: &Params, before: &Table, given: u8, seats: &[(u8, u8)]) -> Table {
     let n = before.n + 1;
     let mut seats: Vec<Seat> = seats.iter().map(|(g, v)| seat(*g, n, *v)).collect();
     seats.sort_by_key(|s| s.key);
-    Table { n, from: before.from + p.term as u64, prev: before.hash(), given, loan: 0, reserve: before.reserve, seats }
+    Table { n, from: before.from + p.term as u64, prev: before.hash(), given, loan: 0, reserve: before.reserve, trust: before.trust, seats }
 }
 fn sign(gs: &[u8], n: u64, msg: &[u8]) -> Vec<Sig> {
     let mut v: Vec<Sig> = gs.iter().map(|g| sk(*g, n)).map(|k| Sig { key: k.verifying_key().to_bytes(), sig: k.sign(msg).to_bytes() }).collect();
@@ -409,4 +409,21 @@ fn the_log_keeps_every_step_and_takes_none_that_was_not_signed() {
     let one = Log { beat: 16, steps: vec![all[4].clone()] };
     assert_eq!(log::merge(&lp, &one, &two, &c), log::merge(&lp, &two, &one, &c));
     assert!(log::news(&one, &two) != log::news(&two, &one) && !log::news(&l, &one));
+}
+
+/// THE STATEMENT a table goes by only gets newer, and stays while votes are lent.
+#[test]
+fn a_table_never_goes_back_to_an_older_statement() {
+    let p = params();
+    let a = Table { trust: (7, [1; 32]), ..table(&p, &p.first(), 1, &[(1, 2), (SEED, 14)]) };
+    let ok = |t: &Table, before: &Table, how: How| t.follows(&p, before, how).is_ok();
+    assert!(ok(&a, &p.first(), How::Usual));
+    let b = table(&p, &a, 2, &[(1, 2), (2, 2), (SEED, 12)]);
+    for (trust, may) in [((7, [1; 32]), true), ((8, [2; 32]), true), ((7, [2; 32]), false), ((6, [2; 32]), false), ((0, [0; 32]), false)] {
+        assert_eq!(ok(&Table { trust, ..b.clone() }, &a, How::Usual), may, "{trust:?}");
+    }
+    let (_, _, lent) = lent(&p, 30);
+    let still = still(&p, &lent, &[(1, 2), (2, 2), (SEED, 10)]);
+    assert!(ok(&still, &lent, How::Usual));
+    assert!(!ok(&Table { trust: (9, [3; 32]), ..still }, &lent, How::Usual));
 }

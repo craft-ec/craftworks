@@ -22,6 +22,10 @@
 //!   step in between, signed as usual, voids it, whenever it is seen: while [`NEED`] votes live, no key, stolen or not,
 //!   steps in.
 //!
+//! - **WHERE TRUST STARTS IS KEPT HERE** ([`Table::trust`]): a table names the newest reputation statement its signers saw
+//!   accepted. However long nobody makes statements, the next one goes on from there, never from the seed again: the
+//!   named one only gets newer, and stays as it is while votes are lent.
+//!
 //! What it trusts: that fewer than [`NEED`] votes lie together. A key is used for one table and deleted by its holder
 //! after it, so keys stolen later cannot write another past.
 
@@ -97,7 +101,7 @@ impl Params {
     }
     /// The first table: every vote the seed's.
     pub fn first(&self) -> Table {
-        Table { n: 0, from: 0, prev: hash("clock seed", &[&self.encode()]), given: 0, loan: 0, reserve: self.reserve, seats: vec![self.seed] }
+        Table { n: 0, from: 0, prev: hash("clock seed", &[&self.encode()]), given: 0, loan: 0, reserve: self.reserve, trust: (0, [0; 32]), seats: vec![self.seed] }
     }
 }
 
@@ -161,9 +165,14 @@ pub struct Table {
     pub loan: u64,
     /// The seed's reserve key (its holders follow the account's key log: a lost one is replaced by a usual table).
     pub reserve: Key,
+    /// The reputation STATEMENT it goes by: its epoch and root (none yet: zeros).
+    pub trust: Trust,
     /// By key, each once.
     pub seats: Vec<Seat>,
 }
+
+/// A statement's epoch and root.
+pub type Trust = (u64, [u8; 32]);
 
 impl Table {
     fn put(&self, v: &mut Vec<u8>) {
@@ -173,18 +182,20 @@ impl Table {
         v.push(self.given);
         v.extend_from_slice(&self.loan.to_le_bytes());
         v.extend_from_slice(&self.reserve);
+        v.extend_from_slice(&self.trust.0.to_le_bytes());
+        v.extend_from_slice(&self.trust.1);
         v.push(self.seats.len() as u8);
         for s in &self.seats {
             s.put(v);
         }
     }
     fn read(r: &mut R) -> Option<Self> {
-        let (n, from, prev, given, loan, reserve) = (r.u64()?, r.u64()?, r.arr()?, r.arr::<1>()?[0], r.u64()?, r.arr()?);
+        let (n, from, prev, given, loan, reserve, trust) = (r.u64()?, r.u64()?, r.arr()?, r.arr::<1>()?[0], r.u64()?, r.arr()?, (r.u64()?, r.arr()?));
         let k = r.arr::<1>()?[0];
         if k as u32 > VOTES {
             return None;
         }
-        Some(Self { n, from, prev, given, loan, reserve, seats: (0..k).map(|_| Seat::read(r)).collect::<Option<_>>()? })
+        Some(Self { n, from, prev, given, loan, reserve, trust, seats: (0..k).map(|_| Seat::read(r)).collect::<Option<_>>()? })
     }
     pub fn hash(&self) -> [u8; 32] {
         let mut v = Vec::new();
@@ -228,6 +239,10 @@ impl Table {
         if self.seats.iter().any(|s| s.group != p.seed.group && self.of(&s.group) > PER_GROUP) {
             return Err("a group with more votes than a group may hold");
         }
+        // (Never an older statement, nor another of the same epoch.)
+        if self.trust != before.trust && self.trust.0 <= before.trust.0 {
+            return Err("a table going by an older statement than the one before it");
+        }
         let all: u32 = self.seats.iter().map(|s| s.votes as u32).sum();
         if !(NEED..=VOTES).contains(&all) {
             return Err("a table that could never act, or with too many votes");
@@ -243,8 +258,8 @@ impl Table {
             if self.loan != from || seed > most || others >= BACK || self.given != before.given {
                 return Err("a loan nobody may give, grown, or no longer needed");
             }
-            if self.reserve != before.reserve {
-                return Err("a reserve key changed while votes are lent");
+            if self.reserve != before.reserve || self.trust != before.trust {
+                return Err("a reserve key or a statement changed while votes are lent");
             }
             return Ok(());
         }

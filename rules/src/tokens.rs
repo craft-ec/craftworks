@@ -208,7 +208,7 @@ pub mod testlot {
     /// The clock's state: `votes`' table (`lent`: made under a loan), the heights `steps` its steps, one each.
     pub fn state(votes: &Votes, lent: bool, steps: impl Iterator<Item = u64>) -> C::State {
         let seats = votes.keys.iter().enumerate().map(|(n, k)| C::Seat { group: [n as u8; 32], key: [n as u8; 32], by: k.verifying_key().to_bytes(), votes: 1, tip: [0; 32] }).collect();
-        let first = C::Table { n: 0, from: 0, prev: [0; 32], given: 0, loan: lent as u64, reserve: [0; 32], seats };
+        let first = C::Table { n: 0, from: 0, prev: [0; 32], given: 0, loan: lent as u64, reserve: [0; 32], trust: (0, [0; 32]), seats };
         C::State { beat: 1, first: Some(first), steps: steps.map(|h| C::Step { h, n: 0, by: [0; 32], reveal: [0; 32], sigs: vec![] }).collect(), ..Default::default() }
     }
 

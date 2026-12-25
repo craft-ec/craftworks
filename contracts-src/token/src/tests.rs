@@ -1662,7 +1662,7 @@ const NEED: usize = clock::NEED as usize;
 /// Table `n`, in force from `from`: (witness key, votes) each.
 fn table(n: u64, from: u64, seats: &[(u8, u8)]) -> clock::Table {
     let seats = seats.iter().map(|(k, votes)| clock::Seat { group: [*k; 32], key: [*k; 32], by: pk(*k), votes: *votes, tip: [0; 32] }).collect();
-    clock::Table { n, from, prev: [0; 32], given: 8, loan: 0, reserve: [0; 32], seats }
+    clock::Table { n, from, prev: [0; 32], given: 8, loan: 0, reserve: [0; 32], trust: (0, [0; 32]), seats }
 }
 /// A clock at height `now`, its tables these.
 fn clock_at(now: u64, tables: &[clock::Table]) -> clock::State {

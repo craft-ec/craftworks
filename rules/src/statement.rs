@@ -1,7 +1,7 @@
 //! THE EPOCH STATEMENT's build, pure over what is read (TOKEN §7d) — the page's (core `statement_build`) and, so a
 //! seated node signs a statement with no page open, the identity delegate's (audit 10-11): one implementation. From
 //! the signed vouch items, the keepers registry of the epoch before (each listed keeper's standing record read FRESH),
-//! and the newest ACCEPTED statement within `CARRY_BACK` epochs (each account's last active epoch and epochs kept, and
+//! and the newest ACCEPTED statement within `CARRY_BACK` epochs, or else the one the clock's table goes by (each account's last active epoch and epochs kept, and
 //! where trust starts): the statement and how many accounts KEPT.
 
 use crate::keeper::{self, Keep};
@@ -113,6 +113,7 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
     };
     let got: Got = &fresh_got;
     let mut prev = BTreeMap::new();
+    let mut found = false;
     for b in 1..=R::statement::CARRY_BACK {
         let Some(e) = epoch.checked_sub(b) else { break };
         let roots: Vec<[u8; 32]> = if b == 1 { i.posted.to_vec() } else { i.earlier.iter().filter(|x| x.0 == e).map(|x| x.1).collect() };
@@ -123,10 +124,26 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
                     Ok(l) => l,
                     Err(w) => return Ok(Step::Want(w)),
                 };
+                found = true;
                 break;
             }
             Step::Want(w) => return Ok(Step::Want(w)),
             Step::Sign(_) => return Err("a read never signs".into()),
+        }
+    }
+    // NONE THAT RECENT: the statement the clock's table went by as this epoch began (`Table::trust`), however old — never
+    // the seed again once trust has moved on from it.
+    if !found && epoch > 0 && refused.borrow().is_empty() {
+        let clock = match crate::tokens::clock_of(got, &i.ctx.beacon) {
+            Ok(c) => c.unwrap_or_default(),
+            Err(w) => return Ok(Step::Want(vec![w])),
+        };
+        if let Some((e, root)) = clock.table_at(epoch * R::EPOCH).map(|t| t.trust).filter(|t| t.1 != [0; 32] && t.0 < epoch) {
+            prev = match (i.lines)(&root) {
+                Ok(l) => l,
+                Err(w) if w.is_empty() => return Err(format!("the statement of epoch {e}, which the clock's table goes by, does not read")),
+                Err(w) => return Ok(Step::Want(w)),
+            };
         }
     }
     {
@@ -198,6 +215,40 @@ mod tests {
             Step::Sign(_) => None,
         }).expect("built");
         assert_eq!((st.epoch, kept), (0, 0));
+    }
+
+    /// NO STATEMENT FOR LONG (TOKEN §5b): trust goes on from the statement the clock's table went by, whoever posts what.
+    #[test]
+    fn after_a_long_pause_trust_starts_where_it_was_never_from_the_seed_again() {
+        use craftworks_clock_contract as C;
+        let ctx = Ctx { code_hash: [9; 32], beacon: [7; 32], idlog: [6; 32] };
+        let keep = Keep { standing: [4; 32], beacon_code: [3; 32], beacon: ctx.beacon };
+        let old: BTreeMap<R::Did, R::statement::Line> = [([8; 32], R::statement::Line { source: R::ONE, active: 5, kept: 700, ..Default::default() })].into();
+        let mut got: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
+        crate::tokens::testlot::votes(&ctx, &mut got);
+        let epoch = 5 + 10 * R::statement::CARRY_BACK;
+        let built = |trust: C::Trust, from: u64| {
+            let mut c = C::wire::decode(&got[&ctx.beacon]).unwrap();
+            let next = C::Table { n: 1, from, trust, ..c.first.clone().unwrap() };
+            c.tables = vec![C::Signed { table: next, how: C::How::Usual, sigs: vec![] }];
+            let g: HashMap<[u8; 32], Vec<u8>> = [(ctx.beacon, C::wire::encode(&c))].into();
+            let lines = |r: &[u8; 32]| if *r == [5; 32] { Ok(old.clone()) } else { Err(vec![*r]) };
+            // (A root posted since, that nobody signed.)
+            let i = Inputs { epoch, items: &[], misdeeds: &[], keepers: &[], posted: &[[66; 32]], earlier: &[], ctx: &ctx, keep: &keep, fresh: &|_| true, lines: &lines, audit: None };
+            build(&i, &|x| Some(g.get(x).cloned().unwrap_or_default())).unwrap()
+        };
+        let sources = |s: Step<(R::statement::Statement, usize)>| {
+            let Step::Done((st, _)) = s else { panic!("built") };
+            st.lines.iter().filter(|(_, l)| l.source > 0).map(|(d, _)| *d).collect::<Vec<_>>()
+        };
+        let start = epoch * R::EPOCH;
+        let after = sources(built((5, [5; 32]), start));
+        assert!(after.contains(&[8; 32]) && !after.contains(&R::SEED), "{after:?}");
+        // The controls: a table naming none, and one that came after the epoch began, are not gone by.
+        assert_eq!(sources(built((0, [0; 32]), start)), vec![R::SEED]);
+        assert_eq!(sources(built((5, [5; 32]), start + 1)), vec![R::SEED]);
+        // One whose blocks are not read yet: asked for.
+        assert_eq!(built((5, [4; 32]), start), Step::Want(vec![[4; 32]]));
     }
 
     /// AUDITS BY LOT (TOKEN §8 item 6): two listed keepers each answer KEEP_MIN sampled heights of epoch 3 — one with its
