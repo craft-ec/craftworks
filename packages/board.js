@@ -13,7 +13,8 @@ export async function mount(ctx, el) {
   const [posts, directory, person, theme, space, roles, cards] = await Promise.all(["items", "directory", "person", "theme", "space", "roles", "cards"].map(n => ctx.require(n)));
   const me = await space.me();
   // The FEED BAR (shared by every content app, as Grid's): the feed, its window, and a sort of what is shown.
-  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw() });
+  const feedBar = await ctx.require("feed-bar");
+  const bar = feedBar.create({ onChange: () => draw(), onMore: () => listView?.refresh() });
   // WHERE Board is (`where`: the one reading of an address — yours, a space's, a person's, Discover), read at each draw.
   const whereCap = await ctx.require("where");
   let at = await whereCap.of({ kind: "post", app: "board" });
@@ -143,8 +144,7 @@ export async function mount(ctx, el) {
   const spans = new ResizeObserver(es => {
     for (const { target } of es) target.style.gridRowEnd = `span ${Math.ceil((target.offsetHeight + 16) / 8)}`;
   });
-  const wallOf = list => {
-    const tiles = list.map(postCard);
+  const wallOf = tiles => {
     spans.disconnect(); // (those of the list drawn before)
     for (const t of tiles) spans.observe(t);
     return h("div", { className: "wall" }, ...tiles);
@@ -174,6 +174,7 @@ export async function mount(ctx, el) {
       return pub ? `No public posts ${span}.` : w.board ? `No posts ${span}.` : w.by === me ? `You have not posted ${span}.` : `No posts ${span}.`;
     };
     const host = h("div", {});
+    const cardsOf = feedBar.keeper();
     listView = ctx.view(host, {
       // SAVED: `where`'s (what you saved, of Board's kinds).
       read: async () => {
@@ -182,9 +183,9 @@ export async function mount(ctx, el) {
           if (await descOf(w.pub)) return ctx.background("board: a space found", draw()), ctx.stated([], { s: "unknown" });
           return ctx.stated([], { s: "unknown" });
         }
-        return w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : { by: w.by }, bar.sort(), "post", bar.options()));
+        return w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", bar.options()));
       },
-      draw: list => h("div", {}, wallOf(list), w.saved ? null : bar.older("Older posts", list.length)),
+      draw: list => h("div", {}, wallOf(cardsOf(list, p => postCard(p))), w.saved ? null : bar.older("Older posts", list.length)),
       looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty()), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
     });
     return [head, w.saved ? null : sortBar(), host].filter(Boolean);

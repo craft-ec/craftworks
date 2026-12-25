@@ -6,7 +6,7 @@ export async function mount(ctx, el) {
   const where = await ctx.require("where");
   // A FEED as every content app's (owner 10-16: "Bundles should be feed still"): the one feed bar picks and orders
   // what is listed — New paged by Older, the ranked feeds with their period — yours, Following, Discover, a space's.
-  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw() });
+  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw(), onMore: () => views.forEach(v => v.refresh()) });
   const { h, back, head } = theme;
   el.innerHTML = `<style>@layer apps {
     .bd { padding: var(--cw-space-3) var(--cw-gutter); display: grid; gap: var(--cw-space-4); }

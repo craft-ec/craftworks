@@ -148,7 +148,7 @@ export async function mount(ctx, el) {
   let view = null;
   // WHAT A LIST ACROSS BLOGS READS AND HOW IT IS ORDERED: the one feed bar (Board's, Videos'). A blog itself is in the
   // order it was written.
-  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw() });
+  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw(), onMore: () => view?.refresh() });
   // Where an article opens: its space's blog, else its author's (yours: yours).
   const placeBase = it => (it.board?.id ? `#/s/${it.board.id}/blog` : it.by === me ? "#/blog" : `#/blog/u/${it.by}`);
   const pageOf = it => `${placeBase(it)}/p/${it.ref}`;
@@ -284,8 +284,9 @@ export async function mount(ctx, el) {
     const q = sub.startsWith("search/") ? decodeURIComponent(sub.slice(7)) : "";
     const title = at.saved ? "Saved articles" : at.shared ? "Shared with you" : at.who === "discover" ? (q ? `“${q}”` : "Public articles") : /^friends/.test(sub) ? "Your friends' articles" : "Following";
     const read = at.saved || at.shared ? at.read.strict({ kinds: ["post"] }) : at.read.strict({ kinds: ["post"], ...(q ? { sort: "new", window: 365 } : { sort: bar.sort(), ...bar.options() }) });
-    const got = (await read).filter(it => press.isArticle(it) && (at.saved || at.shared || !it.private));
-    const list = q ? press.find(got, q) : at.saved || at.shared ? got : bar.reorder(got);
+    const all = q || at.saved || at.shared ? await read : bar.reorder(await read);
+    const got = all.filter(it => press.isArticle(it) && (at.saved || at.shared || !it.private));
+    const list = q ? press.find(got, q) : got;
     const find = h("input", { type: "search", placeholder: "Search public articles", ariaLabel: "Search public articles", value: q });
     const href = it => (at.who === "discover" ? at.href(`p/${it.ref}`) : pageOf(it));
     const say = at.saved ? "Nothing saved yet. Save on an article keeps it here." : at.shared ? "Nothing shared with you." : q ? "No public article of the last year has all of those words." : at.who === "discover" ? `No public articles ${bar.span()}.` : `Nothing ${bar.span()}. What the people and spaces you follow publish shows here.`;

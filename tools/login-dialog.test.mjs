@@ -256,3 +256,20 @@ test("the PIN forgotten or locked: the proof of the account picked, its passphra
   assert.deepEqual((await old.p.evaluate(() => window.said.unlock))[0].slice(0, 2), ["246810", null]);
   await old.close();
 });
+
+test("the page left while the dialog was open: once logged in it starts again; not left, it is not", async () => {
+  for (const [left, loads] of [[true, 2], [false, 1]]) {
+    const p = await (await browser.newContext()).newPage();
+    let n = 0;
+    p.on("load", () => (n += 1));
+    await p.goto(`${base}?n=1`);
+    await p.waitForFunction(() => window.drawn === true, null, { timeout: 10000 });
+    if (left) await p.evaluate(() => (location.hash = "#/elsewhere"));
+    await p.locator(".auth-dialog .accounts button").first().click();
+    await p.locator("form.device input[name=pin]").fill("246810");
+    await p.locator("form.device button:has-text('Log in')").click();
+    await p.waitForTimeout(700);
+    assert.equal(n, loads, left ? "left: loaded again" : "not left: the asker goes on");
+    await p.context().close();
+  }
+});

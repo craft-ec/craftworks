@@ -344,7 +344,7 @@ export async function start(ctx) {
     const drop = () => keysHeld.get(k)?.p === p && keysHeld.delete(k);
     // (Kept only an ANSWER — a key, or the delegate's refusal; no answer, or its space moved meanwhile: asked again.)
     const p = ask().then(
-      r => ((eraOf(sp) !== at || !(r?.tableKey || r?.refused)) && drop(), r),
+      r => ((eraOf(sp) !== at || !(r?.tableKey || r?.refused)) ? drop() : (keysHeld.get(k).r = r), r),
       e => (drop(), Promise.reject(e)),
     );
     keysHeld.set(k, { era: at, p });
@@ -370,6 +370,24 @@ export async function start(ctx) {
   };
   // A call that changes keys: `sp` the space it moves (null: every key), before it is sent and once it is answered.
   const changing = (sp, p) => (moved(sp), p.finally(() => moved(sp)));
+  // THE ACCOUNT's NODE ASKED TO LOOK (`decide`, once a page load, while its first tables open): most often it changes
+  // nothing, and every key just asked was asked again, twice a table. What its answer SHOWS unchanged stays held: a
+  // key of a named generation (its secret never changes), and the newest one's where it is the one the node marks to
+  // write with. The rest, and all of it when it did not answer, is dropped as before. (A data key taken: `adoptData`.)
+  const looking = p =>
+    p.then(
+      r => {
+        const was = eraOf("");
+        const still = [...keysHeld].filter(([k, h]) => {
+          const [sp, , epoch] = k.split("|");
+          return sp === "" && h.era === was && h.r?.tableKey && (epoch !== "-1" || (r?.decided?.writing != null && String(h.r.epoch) === String(r.decided.writing)));
+        });
+        moved("");
+        for (const [, h] of still) h.era = eraOf("");
+        return r;
+      },
+      e => (moved(""), Promise.reject(e)),
+    );
   // ONE READ PATH (FOUNDATION §3 R7): the node reads for itself — this page reads nothing for it, follows nothing for
   // it, and says it no state (the page's word was a second answer to "what is X now", stale on its own clock).
   // THE PAGE CARRIES ITS NODE's WRITES — the one interim relay, freenet #6409 (FOUNDATION §3 "A SOLE HOLDER's WRITES
@@ -408,7 +426,7 @@ export async function start(ctx) {
   const UNMANDATED = "unmandated";
   async function decide(space, why) {
     const sp = spaceOf(space);
-    const ask = () => changing(sp, call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding")).then(r => r?.decided ?? null);
+    const ask = () => (sp === "" && why === "look" ? looking : p => changing(sp, p))(call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding")).then(r => r?.decided ?? null);
     // (THE NODE's WRITES CARRIED NOW: a round in this request made a contract only this node holds — `Decided.carry`;
     // carried in the request's wake, never only at the carry tick 30 s away — live k93 on bccc310: the node made the
     // space's catalog, the page logged out 1.2 s later, NEW on the same node read it "not there".)

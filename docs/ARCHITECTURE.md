@@ -66,6 +66,23 @@ person is no longer in that space. A kind is answered from the list only from th
 whole; an item over 8 KB is listed cut (no cover, then a short text), and is not edited from there. What OTHERS wrote in one's spaces has no such
 list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k109-yours`.
 
+**A feed is read by NUMBER** (12-25, `items.feed` `{ count }`; the feed bar asks 20 at a time, more as the end is scrolled
+to): New is the newest so many whenever they were made, never a span of days. Each place says down to what time it holds
+every item; only the one that holds least far is read further (a space's next page, the public lists' month before), until
+that many are known to be the newest — then only what holds them is opened, their comments and votes read. While a place
+has not answered yet, nothing older is read in its stead. An item that arrives late goes where its time puts it; one removed
+leaves its place to the next. Hot, Best, Rising, Top and Popular need every item of their period to rank it: they keep the
+period and show 20 of it at a time. Pages that sort a whole library (albums, artists) read it all. Check: `k113-by-number`.
+
+**What shows first waits for nothing it does not show** (12-25): a person's posts are drawn from the newest page of their
+profile (`items.profilePosts` `soon`; `content.in` pages a public tail as it does a space's), said as still arriving; the
+rest of the profile, whom one follows and who answered are read behind it, once, and then the feed is given whole, with
+its counts. A ranked feed waits for them. Whatever looks something up in a profile, or changes it, asks for it read whole
+(`profileRoom`). What a feed needs is asked for together, by the page's address, while the app is still being drawn (whom
+one hides, one's own list, Home's list of this month): the feed joins those reads. A table's keys are asked for beside the
+reads that say who writes it, and stay held when the account's node looked and changed nothing. Checks: `k113-by-number`,
+`tools/identity-held.test.mjs`.
+
 A capability that applies to things applies to **every** kind of thing: moderation moderates a post, a comment, a vote or
 a label alike; governance decides who controls one note or a whole company.
 

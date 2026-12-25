@@ -19,14 +19,23 @@ export async function start(ctx) {
   const theme = await ctx.require("theme");
   const life = await ctx.require("lifecycle");
 
+  const again = () => location.reload();
   async function session({ tab = "login" } = {}) {
-    return (await auth.check.strict()) ?? dialog(tab);
+    const already = await auth.check.strict();
+    if (already) return already;
+    const at = location.hash;
+    const s = await dialog(tab);
+    // THE PAGE LEFT WHILE THE DIALOG WAS OPEN (the browser's Back, a link): what is on screen was drawn for a guest, and
+    // whoever asked no longer shows anything — the page starts again, as after a guest's login-needed (below). (12-25,
+    // k105: it only ever did by chance, when some read of the guest page asked for a login just then.)
+    if (s && location.hash !== at) again();
+    return s;
   }
   // A GUEST tried what needs someone logged in (`space.loginNeeded`): the dialog, once at a time; logged in, the page
   // starts again (as at Log out: nothing made for the guest reaches the session).
   let asking = null;
   addEventListener("craftworks:login-needed", () => {
-    asking ??= ctx.background("login: async", (async () => (await auth.check.strict()) ?? dialog("login"))().then(s => s && location.reload())).finally(() => (asking = null));
+    asking ??= ctx.background("login: async", (async () => (await auth.check.strict()) ?? dialog("login"))().then(s => s && again())).finally(() => (asking = null));
   });
 
   // ONE DIALOG at a time, whichever path asks (`session`, a guest's login-needed): a second asker is given the one open
