@@ -667,6 +667,10 @@ async fn main() -> Result<()> {
         ("moderation", "service", app.join("packages/moderation.js")),
         ("server-settings", "service", app.join("packages/server-settings.js")),
         ("person", "service", app.join("packages/person.js")),
+        ("confirm", "service", app.join("packages/confirm.js")),
+        // CHECKED ADDRESSES: the accounts whose lists every page uses (`{ lists: [did] }`; CONFIRM_CONFIG names the file).
+        // None: nothing is shown until a person chooses a list.
+        ("confirm-config", "bytes", std::env::var("CONFIRM_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/confirm-config.json"))),
         ("people-list", "service", app.join("packages/people-list.js")),
         ("activity", "service", app.join("packages/activity.js")),
         // TASKS: what this page is saving, sending and uploading, in words (the header lists it).

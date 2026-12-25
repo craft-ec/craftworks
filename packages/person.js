@@ -11,7 +11,7 @@
 //                                            // account's conversations, friends and followed, and `extra` (a room's)
 //   person.openMention(anchor, { did, typed })  // a MENTION clicked: their card (`typed`: an old `name#abc123`)
 export async function start(ctx) {
-  const [edge, conversation, directory, roles, moderation, space, vouch, reputation, theme] = await Promise.all(["edge", "conversation", "directory", "roles", "moderation", "space", "vouch", "reputation", "theme"].map(n => ctx.require(n)));
+  const [edge, conversation, directory, roles, moderation, space, vouch, reputation, theme, confirm] = await Promise.all(["edge", "conversation", "directory", "roles", "moderation", "space", "vouch", "reputation", "theme", "confirm"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -97,6 +97,13 @@ export async function start(ctx) {
         close();
         location.hash = self ? "#/" : `#/u/${did}`;
       }, "main");
+      // Their LIST OF CHECKED ADDRESSES, where they keep one: used, or not (filled in when it is read).
+      const checks = el("span", { hidden: true });
+      if (!self)
+        ctx.background(
+          "person: their checked addresses",
+          Promise.all([confirm.hasList(did), confirm.lists()]).then(([has, lists]) => has && checks.replaceWith(act(lists.on(did) ? "Their checks are used ✓" : "Use their address checks", () => lists.set(did, !lists.on(did)), lists.on(did) ? "on" : ""))),
+        );
       const personal = self
         ? [el("p", { className: "id", textContent: "This is you." }), el("div", { className: "grid" }, posts)]
         : [
@@ -124,6 +131,7 @@ export async function start(ctx) {
               act("Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(did)}`))),
               posts,
               toggle("modlist", "Use their moderation list", "Their list applies ✓"),
+              checks,
             ),
             el(
               "div",
@@ -165,6 +173,8 @@ export async function start(ctx) {
         el("h3", { textContent: directory.shown(did, handle) }),
         el("div", { className: "id", textContent: did, title: "Copy the id", onclick: () => theme.copy(did) }),
         rep,
+        // THEIR ADDRESSES ELSEWHERE, as a list this person uses checked them (`confirm`): beside the vouching, no part of it.
+        confirm.lines(did),
         ...personal,
         ...server,
         said,

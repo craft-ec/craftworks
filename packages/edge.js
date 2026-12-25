@@ -146,7 +146,7 @@ export async function start(ctx) {
   // `follower`: someone who follows this person (from their notice: `circles`).
   // `cred-friends` / `cred-followers`: a write credential this person issued (its token in `about`); `credin-…`: one
   // they hold from someone (`circles`).
-  const RELATIONS = new Set(["follow", "follower", "friend", "asked", "answered", "hide", "block", "modlist", "cred-friends", "cred-followers", "credin-friends", "credin-followers"]);
+  const RELATIONS = new Set(["follow", "follower", "friend", "asked", "answered", "hide", "block", "modlist", "confirmlist", "cred-friends", "cred-followers", "credin-friends", "credin-followers"]);
   const people = opened("people", t => {
     // `at`: when the link holds from (default now; what it answers may be older). `about`: what is needed to read
     // the thing it points at — a followed SHARED space's public description (a person needs none: their DID is their
