@@ -46,7 +46,7 @@ export async function run(boot) {
       clearTimeout(timer);
       timer = setTimeout(() => {
         // (A dialog open is the person's turn, not the node's.)
-        if (document.querySelector("dialog[open]") || el.classList.contains("failed")) return watch();
+        if (document.querySelector("dialog[open], .auth-dialog") || el.classList.contains("failed")) return watch();
         el.classList.add("long");
         words();
         boot.log("waiting", { what: `the first page is not drawn after ${LONG_MS / 60000} min: ${now}` });
