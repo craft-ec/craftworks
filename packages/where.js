@@ -5,7 +5,7 @@
 //   A PERSON's `#/<app>/u/<did>`         someone's personal space, from outside (read only: what they let you read)
 //   DISCOVER   `#/discover/<app>`        the public network — your space's Discover tab (read only)
 // Its read is the ONE items read for that place (`items`: access control and privacy decide what loads); its tabs are
-// the same in every app (yours: "Your …" and Discover), the app's own after them.
+// the same in every app (Home, yours, Find spaces), the app's own after them.
 //
 //   const where = await ctx.require("where");
 //   const at = await where.of({ kind: "note", app: "note", yours: "Your notes" })
@@ -21,7 +21,7 @@
 //   at.tabs(extra, { yoursOn, before, create })   // the header's tabs, in every app's ONE order: `before` (views
 //                                 // ahead of yours), Yours, the extras, Saved, Discover — then `create` ("＋ …"),
 //                                 // always last and shown wherever the tabs are (Saved, Discover too): it makes yours
-//   where.spacesPage(host, app)   // DISCOVER: the public spaces that have the app (the loader draws it)
+//   where.spacesPage(host, app)   // FIND SPACES: the public spaces that have the app (the loader draws it)
 //   where.personOf()  // the person whose space is open, else null
 //   where.key()       // the address as a key (an app redraws when it changes)
 //   where.onMove(el, draw)   // the app drawn again for each new address of its own, while `el` is on the page
@@ -97,17 +97,19 @@ export async function start(ctx) {
     // then Discover (an app with a public side); elsewhere the extras alone.
     // THE APP's PLACES (You, each space with the app, Discover) are the SIDE PANEL's (`places.side`, owner 10-15) —
     // never listed in the menu as well.
-    // Each entry's ROLE, where the side panel puts it (owner 10-15, YouTube's: Home · Subscriptions, then You): `discover`,
+    // Each entry's ROLE, where the side panel puts it (owner 10-15, YouTube's: Home · Subscriptions, then You): `home`, `find`,
     // `feed` (what you follow — `feed: true` where the app's own page IS its feed, as Videos'), `you` (yours, saved,
     // the app's extras unless they say otherwise), `create`.
     const tabs = (extra = [], { yoursOn = true, before = [], create = null, feed = false } = {}) => {
       const draw = () => {
       const home = who === "mine" || who === "discover";
-      // THE SIDE PANEL, the same in every app (owner 10-21): HOME (the public items), DISCOVER (the public spaces with
-      // this app), YOU (yours, following, friends, saved, shared, the app's own), then the spaces (`places.side`).
+      // THE SIDE PANEL, the same in every app (owner 10-21): HOME (the public items), YOU (yours, following,
+      // friends, saved, shared, the app's own), then SPACES: this person's, and FIND SPACES — the public ones with this app
+      // (onlyabrak 12-25: it was "Discover", beside a Home that shows every public item already).
       const top = [
         { label: "Home", href: `#/discover/${app}`, on: who === "discover" && !/^spaces(\/|$)/.test(sub), role: "home" },
-        { label: "Discover", href: `#/discover/${app}/spaces`, on: who === "discover" && /^spaces(\/|$)/.test(sub), role: "discover" },
+        // (Only an app a space can have: a paste is a person's own.)
+        ...((app_?.views ?? []).includes("shared") ? [{ label: "Find spaces", href: `#/discover/${app}/spaces`, on: who === "discover" && /^spaces(\/|$)/.test(sub), role: "find" }] : []),
       ];
       // A GUEST: nothing of theirs (Yours, Saved) and nothing to make — Log in instead; once in, the page starts again
       // (as at Log out: nothing made for the guest reaches the session).
@@ -168,6 +170,8 @@ export async function start(ctx) {
   // (Held per app — `ctx.held`, as `items.publicSpaces` is: given at once, made again behind it when what it reads changed.)
   const spacesHeld = new Map(); // app → ask
   const spacesFor = app => (spacesHeld.has(app) || spacesHeld.set(app, ctx.held(() => spacesNow(app))), spacesHeld.get(app)());
+  // (CHAT is never read from outside — what is said is its members': found are the spaces with it that one can join.)
+  const joinsFor = async (pr, app) => (await pr.settled, (await pr.apps()).includes(app) && ["anyone", "ask"].includes(await pr.policy("", "join")));
   // EACH SPACE's ANSWER HELD (`{ ok, pr }` per app and space): asked again only when THAT space's public roles change
   // (`pr.onChange`) — never on every data signal for every space (11-03, measured: a guest's Board asked `ofPublic`,
   // `apps` and `policyIn` of ~23 spaces twice a second, 5,520 calls in two minutes). A failure is not held (R4).
@@ -178,7 +182,7 @@ export async function start(ctx) {
     return ctx.cache(spaceHeld, k, async () => {
       const pr = await roles.ofPublic.strict(d);
       if (!followed.has(k)) followed.add(k), pr.onChange(() => spaceHeld.delete(k));
-      return { ok: await opensFromOutside(d, app), pr };
+      return { ok: app === "chat" ? await joinsFor(pr, app) : await opensFromOutside(d, app), pr };
     });
   };
   async function spacesNow(app) {
@@ -189,40 +193,18 @@ export async function start(ctx) {
     ctx.stated(out, all.state);
     return out;
   }
-  // AN APP's DISCOVER PAGE (`#/discover/<app>/spaces`): the public spaces that have this app on — each opened, joined
+  // AN APP's FIND SPACES (`#/discover/<app>/spaces`): the public spaces that have this app on — each opened, joined
   // or followed there (`join-button`). The same page for every app (the loader draws it in the app's place).
   async function spacesPage(host, app) {
-    const h = (await ctx.require("theme")).h;
     const shown = ctx.apps.find(a => a.route === `/${app}`);
-    // ITS SIDE PANEL, as on every page of the app (`tabs`: Home · Discover · You · Spaces).
-    (await of({ kind: (await ctx.require("kinds")).inDomain?.(shown?.needs?.[0] ?? "")?.[0] ?? "post", app })).tabs([]);
-    host.classList.add("cw-discover-spaces");
-    const css = h("style", { textContent: `@layer components {
-      .cw-discover-spaces .ds { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
-      .cw-discover-spaces .ds h2 { margin: 0; }
-      .cw-discover-spaces .ds .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--cw-space-3); }
-      .cw-discover-spaces .ds .card { display: grid; gap: 8px; padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
-      .cw-discover-spaces .ds .card a.name { font-weight: 600; color: var(--cw-fg); text-decoration: none; }
-      .cw-discover-spaces .ds .about { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
-    }` });
-    const box = h("div", { className: "ds" });
-    host.replaceChildren(css, box);
-    ctx.view(box, {
-      read: async () => {
-        // (The one list: `spacesFor`.)
-        return spacesFor(app);
-      },
-      empty: list => !list.length,
-      draw: async list => {
-        const join = await ctx.require("join-button");
-        const cards = await Promise.all(list.map(async ({ d, pr }) => h("div", { className: "card" },
-          h("a", { className: "name", href: `#/s/${d.id}/${app}`, textContent: d.name || `A space #${d.id.slice(0, 6)}` }),
-          d.about ? h("p", { className: "about", textContent: String(d.about).slice(0, 200) }) : null,
-          await ctx.optional("where: join", join.control(d, { open: `#/s/${d.id}/${app}`, policy: pr.policy("", "join") }), () => null))));
-        return h("div", { style: "display:contents" }, h("h2", { textContent: `Spaces with ${shown?.name ?? app}` }), h("div", { className: "grid" }, ...cards));
-      },
-      looks: { empty: () => h("p", { textContent: `No public space has ${shown?.name ?? app} yet.` }) },
-    });
+    // (Chat's own address draws it with Chat's menu: its Home is your messages.)
+    if (shown?.entry === "personal") return void location.replace(`#/discover/${app}`);
+    // ITS SIDE PANEL, as on every page of the app (`tabs`).
+    // (As the app left it, its own lines too — Audio's Playlists — and none of a space's; opened first, the standard ones.)
+    const had = (ctx.actions[ctx.route] ?? []).filter(e => e.role !== "here");
+    if (had.some(e => e.role === "find")) menu(had.map(e => ({ ...e, on: e.role === "find" })));
+    else (await of({ kind: (await ctx.require("kinds")).inDomain?.(shown?.needs?.[0] ?? "")?.[0] ?? "post", app })).tabs([]);
+    (await ctx.require("find-spaces")).page(host, app);
   }
   // A MENU of an OS page's own (Settings' sections, Mail's folders, the token pages): the ONE door for an app's entries
   // besides `tabs` — each its ROLE (`you`, or `create` for an ending action), told to the header and the side panel.

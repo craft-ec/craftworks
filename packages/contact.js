@@ -1,6 +1,6 @@
 // CONTACTS, a page: the people this person knows — friend requests, friends, following, hidden, blocked (the one
 // `people-list`) — and FIND someone by `name#abc123` or their id, opening what can be done with them (the one `person`
-// menu: message, friend, follow, hide, block); and "Show me in Discover". In DISCOVER (`#/discover/contacts`, its
+// menu: message, friend, follow, hide, block); and "Let people find me". Its HOME (`#/discover/contact`, its
 // public view): the people who chose to be shown, each opening the same menu. UI only: people are `directory`'s.
 export async function mount(ctx, el) {
   const [conversation, person, list, directory, theme] = await Promise.all(["conversation", "person", "people-list", "directory", "theme"].map(n => ctx.require(n)));
@@ -32,7 +32,7 @@ export async function mount(ctx, el) {
       <p class="said" hidden></p>
       <div class="list"></div>
       <div class="spaces"></div>
-      <label class="listed"><input type="checkbox"><b>Show me in Discover</b><span>Anyone can find your name, your id and your public posts.</span></label>
+      <label class="listed"><input type="checkbox"><b>Let people find me</b><span>Shows you on Contact's Home. Anyone can find your name, your id and your public posts.</span></label>
     </div>`;
   el.querySelector(".ct").prepend(theme.head("Your people"));
   const said = el.querySelector(".said");
@@ -48,7 +48,7 @@ export async function mount(ctx, el) {
       said.hidden = false;
     }
   };
-  // SHOW ME IN DISCOVER: this person's own choice (their card says it).
+  // LET PEOPLE FIND ME: this person's own choice (their card says it).
   const box = el.querySelector(".listed input");
   ctx.background("contact: directory.isListed", directory.isListed().then(on => (box.checked = on)));
   box.onchange = () =>
@@ -104,7 +104,7 @@ async function spacePeople(ctx, el, sp) {
   root.append(await ml.show(sp, { manage: true }));
 }
 
-// DISCOVER → Contacts: the people who chose to be shown (and not flagged by a moderation list you apply).
+// Contact's HOME: the people who chose to be shown (and not flagged by a moderation list you apply).
 async function people(ctx, el, { directory, person }) {
   const [moderation, posts, theme] = await Promise.all(["moderation", "items", "theme"].map(n => ctx.require(n)));
   el.innerHTML = `

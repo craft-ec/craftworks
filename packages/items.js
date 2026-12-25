@@ -1403,16 +1403,21 @@ export async function start(ctx) {
 
   // REMOVE: this person's own, or — on a board, as its moderator — anyone's (hidden, as the server's moderation does).
   // (Through the DELETE machine: asked, then hidden — or refused, with why.)
-  const remove = async ref => (await ctx.require("lifecycle")).deleting("item", ref, () => removeNow(ref), "hidden");
-  async function removeNow(ref) {
+  const remove = async ref => (await ctx.require("lifecycle")).deleting("item", ref, tell => removeNow(ref, tell), "hidden");
+  async function removeNow(ref, tell) {
+    const removeIn = (room, space) => {
+      const it = room.list().find(x => x.id === idOf(ref));
+      if (it) tell({ kind: it.kind, title: it.title, text: it.body, space, pub: !it.private });
+      return room.remove(idOf(ref));
+    };
     if (ref.startsWith("space:")) {
       const sp = await boardOf(ref);
       if (!sp) throw await notInBoard(ref);
-      return (await boardRoom(sp)).remove(idOf(ref));
+      return removeIn(await boardRoom(sp), sp.id);
     }
     const self = await me();
     if (!ref.startsWith(`${self}/`)) throw new Error("only its author removes it");
-    await (await profileRoom(self)).remove(idOf(ref));
+    await removeIn(await profileRoom(self), null);
   }
 
   // Every board this person is in: their items' public copies as the board reads NOW (`upkeep`, every tick) — a board

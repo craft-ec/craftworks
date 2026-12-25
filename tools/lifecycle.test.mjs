@@ -158,9 +158,23 @@ test("progress is the lifecycle's: one process each, how it ended kept, a failur
     assert.match(of("delete|x").text, /Deleting a post/);
     L.transition("delete", "x", "gone", {});
     assert.equal(of("delete|x").s, "done");
+    // DELETING: what it is told of stays off the move's detail (reported, journaled); two of one place at once are two.
+    const did = "did:craftec:HqTG4rvUb9kXbD2emuW5cZfUeWL7FPQc3QTC8TGkfMbZ";
+    let release;
+    const first = L.deleting("item", `${did}/t0aaaaaaaa1`, tell => (tell({ title: "Boat" }), new Promise(r => (release = r))), "hidden");
+    await L.deleting("item", `${did}/t0aaaaaaaa2`, async tell => tell({ title: "Sail" }), "hidden");
+    release();
+    await first;
+    const dels = L.procs().filter(p => p.machine === "delete" && p.about);
+    assert.deepEqual(dels.map(p => [p.s, p.about.title, p.detail.title]).sort(), [["done", "Boat", undefined], ["done", "Sail", undefined]]);
+    await assert.rejects(L.deleting("item", `${did}/t0aaaaaaaa3`, async () => { throw new Error("only its author removes it"); }, "hidden"), /only its author/);
+    assert.deepEqual(L.procs().filter(p => p.s === "failed").map(p => p.why), ["only its author removes it"]);
+    L.putAway(L.procs().filter(p => p.s === "failed").map(p => p.id));
     L.transition("account", "p", "join", {});
     L.transition("account", "p", "joined", { epoch: 1 });
     assert.match(of("account|p").text, /4 of 4/);
+    L.transition("account", "p", "loaded", {});
+    assert.equal(of("account|p").s, "doing", "loaded again within its last stage: still under way, never done in those words");
     assert.equal(of("account|p").s, "doing", "its last stage is still under way");
     // A SAVE of the person's: its rows kept for the words, through its end; a background one is no process shown.
     L.transition("save", "t#1", "owe", { user: true, what: "t", rows: [{ key: "k", title: "Boat" }] });

@@ -1,7 +1,7 @@
 // TASKS IN WORDS (`packages/tasks.js`): a save named by what it is, plumbing not named, a failure kept until mended.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { nounOf, start } from "../packages/tasks.js";
+import { deleteOf, nounOf, start } from "../packages/tasks.js";
 import { rowFacts } from "../packages/storage.js";
 
 const S = "x0123456789ab-";
@@ -18,6 +18,14 @@ test("a save is named by what it is", () => {
 });
 test("what a person never asked for is not named", () => {
   for (const [t, k, v] of [["reads", "a", { at: 1 }], ["drafts", "a", { v: "x" }], ["keypacks", "a", "1"], ["posts", "r-t1-1f441-me", { kind: "reaction", emoji: "👁" }], ["journal", "t1", null]]) assert.equal(noun(t, [k, v]), null, t);
+});
+test("a delete names what it is of, and changes its words as it ends", () => {
+  const of = (s, what, about) => deleteOf(s, what, about, names);
+  assert.deepEqual(["doing", "done", "failed"].map(s => of(s, "item", { kind: "post", title: "Old sails" })), ["Deleting the post “Old sails”", "Deleted the post “Old sails”", "Not deleted: the post “Old sails”"]);
+  assert.equal(of("done", "item", { kind: "comment", text: "See you" }), "Deleted the comment “See you”");
+  assert.equal(of("done", "item", undefined), "Deleted an item");
+  assert.equal(of("done", "space", { title: "Harbour Club" }), "Removed the space “Harbour Club” from your list");
+  assert.equal(of("failed", "device", undefined), "Not removed: a device from your account");
 });
 test("a failure stays until the same thing is saved; a document's change is each its own", async () => {
   globalThis.addEventListener ??= () => {};
@@ -41,6 +49,10 @@ test("a failure stays until the same thing is saved; a document's change is each
   assert.deepEqual(await T.list(), [], "a quick save never flickers");
   procs = [save(5, "doing", "posts", post, Date.now() - 700)];
   assert.equal((await T.list())[0].what, "Saving your post “Hello”");
+  // DELETES: done in words for it, never the ones it was under way with; refused, with why.
+  procs = [{ id: "delete|a", machine: "delete", s: "done", at: 1, after: 0, text: "Deleting item…", why: "", detail: { what: "item" }, about: { kind: "post", title: "Old sails", pub: true } }, { id: "delete|b", machine: "delete", s: "failed", at: 1, after: 0, text: "Not deleted: item", why: "raw", detail: { what: "item" }, about: { kind: "note", title: "Rope", why: "Only its author removes it" } }];
+  assert.deepEqual((await T.list()).map(x => [x.what, x.where, x.why]), [["Not deleted: the note “Rope”", "In your account", "Only its author removes it"], ["Deleted the post “Old sails”", "On your public page", null]]);
+  procs = [];
   // A PAGE'S OWN: one row, standing for the saves of its item; a call from a replaced one moves nothing.
   const a = T.add({ id: "p", what: "Uploading “Hello”", where: "In Club", title: "Hello" });
   a.update({ p: 0.42 });

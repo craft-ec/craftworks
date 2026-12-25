@@ -52,7 +52,7 @@ no space dropdown and no app dropdown.
   is the one renderer of those schemas, not a page holding every app's fields.
 
 **An app's three views.** An app declares (in its manifest) up to three views, each optional — PERSONAL (the account's
-space), SHARED (a given shared space) and PUBLIC (DISCOVER: the ownerless public network). Capabilities never know the
+space), SHARED (a given shared space) and PUBLIC (HOME, at `#/discover/…`: the ownerless public network). Capabilities never know the
 view: they take a SCOPE (the account, a shared space, or the public index — bags that public spaces and posts list
 themselves in), so one lens points at three scopes and no view gets a store of its own. Discover has no owner and no log:
 what shows there is filtered by the reader's own blocks and the signed moderation lists they follow.
@@ -368,7 +368,7 @@ keep their own views); reopening a place draws what its room holds at once.
 A room is ANSWERED only once every writer's feed was TRIED (a feed still opening is not yet in it: 10-22, a space's
 page read its room as answered and empty, its post seconds away). THE PUBLIC SPACES are one held list a page
 (`items.publicSpaces`, `where.spacesFor`): given at once once decided, read again behind it — never a second read
-for Discover beside the side panel's.
+for Find spaces beside the side panel's.
 
 **Video — the pipeline (built).** At upload, in the uploader's browser (no server encodes here): Mediabunny (WebCodecs)
 reads any common file and writes each RENDITION as a FRAGMENTED MP4 (CMAF: ~4 s fragments, a key frame every 2 s),
