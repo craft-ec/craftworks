@@ -37,6 +37,9 @@ impl Check for List {
     fn creator(&self) -> Option<String> {
         self.creator.clone()
     }
+    fn root_maker(&self) -> Option<String> {
+        self.creator.clone()
+    }
     fn leaf_of(&self, member: &[u8; 32]) -> Option<[u8; 32]> {
         self.leaves.get(member).copied()
     }
@@ -1131,13 +1134,46 @@ fn a_waiting_operation_says_its_predecessor_was_refused() {
     let on_stray = gm.add_member(&id(&reader), &reader.leaf_key(), &act_in(&reader)).unwrap().unwrap();
     let mut gr = Group::empty(&SPACE, reader.clone());
     let said = gr.merge_all(&[owners_root.clone(), members_root.clone(), on_stray.clone()], &l);
-    assert_eq!((said.applied, said.waiting, said.refused.len()), (1, 1, 1), "{said:?}");
-    assert!(said.waits[0].contains("built on a REFUSED operation"), "{said:?}");
+    // (Refused for good, so SET ASIDE — 12-25: counted as waiting, it kept the space's writes refused for good.)
+    assert_eq!((said.applied, said.waiting, said.refused.len(), said.aside.len()), (1, 0, 1, 1), "{said:?}");
+    assert!(said.aside[0].contains("refused for good"), "{said:?}");
+    // …and what is built on THAT, given before it.
+    let on_that = gm.rotate_seeded([9; 32]).unwrap();
+    let said = Group::empty(&SPACE, reader.clone()).merge_all(&[on_that.clone(), owners_root.clone(), on_stray.clone(), members_root.clone()], &l);
+    assert_eq!((said.applied, said.waiting, said.refused.len(), said.aside.len()), (1, 0, 1, 2), "{said:?}");
+    // The stray root's author named by no card: a tree has one root, the owner's, taken — set aside all the same. CONTROL:
+    // the owner's root not read yet — the reader's own change on it waits.
+    let unknown = list(&[(&owner, "did:owner"), (&reader, "did:reader")]);
+    let mut on_it = Group::empty(&SPACE, reader.clone());
+    on_it.merge_all(&[members_root.clone(), on_stray.clone()], &list(&[(&member, "did:member"), (&reader, "did:reader")]));
+    let readers = on_it.rotate_seeded([8; 32]).unwrap();
+    let said = Group::empty(&SPACE, reader.clone()).merge_all(&[owners_root.clone(), members_root.clone(), readers.clone()], &unknown);
+    assert_eq!((said.waiting, said.aside.len()), (1, 0), "on an add not read here: {said:?}");
+    let owner_card = |ops: &[Vec<u8>]| Group::empty(&SPACE, reader.clone()).merge_all(ops, &unknown);
+    let direct = on_root(&members_root, &member, &reader);
+    let said = owner_card(&[owners_root.clone(), members_root.clone(), direct.clone()]);
+    assert_eq!((said.waiting, said.aside.len()), (0, 1), "{said:?}");
+    let said = owner_card(&[members_root.clone(), direct]);
+    assert_eq!((said.waiting, said.aside.len()), (1, 0), "{said:?}");
+    // …and an add refused for want of an act (one a read may still bring): what is built on it waits.
+    let (mut go, owners_root) = Group::create(&SPACE, owner.clone()).unwrap();
+    let no_act = go.add_member(&id(&reader), &reader.leaf_key(), &[0xEE; 32]).unwrap().unwrap();
+    let after = go.rotate_seeded([7; 32]).unwrap();
+    let said = Group::empty(&SPACE, reader.clone()).merge_all(&[owners_root.clone(), no_act, after], &l);
+    assert_eq!((said.refused.len(), said.waiting, said.aside.len()), (1, 1, 0), "{said:?}");
     // CONTROL: the stray root never given — the same add waits on a predecessor on no feed read here.
     let mut gc = Group::empty(&SPACE, reader.clone());
     let said = gc.merge_all(&[owners_root, on_stray], &l);
     assert_eq!(said.waiting, 1, "{said:?}");
     assert!(said.waits[0].contains("on no feed read here"), "{said:?}");
+}
+
+/// `by`'s own entry (its add of itself) directly on `root`.
+fn on_root(root: &[u8], maker: &Account, by: &Account) -> Vec<u8> {
+    let mut g = Group::empty(&SPACE, by.clone());
+    let l = list(&[(maker, "did:maker"), (by, "did:by")]);
+    assert_eq!(g.merge(root, &l), Merged::Applied);
+    g.add_member(&id(by), &by.leaf_key(), &act_in(by)).unwrap().unwrap()
 }
 
 /// An add waiting on its member's CARD names the act that let them in (`waiting_cards`): the node reads that account's
