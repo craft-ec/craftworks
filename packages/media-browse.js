@@ -344,7 +344,9 @@ export async function start(ctx) {
       if (seen.has(key)) return set(seen.get(key));
       const tile = draw(g0);
       tile.look = (tries = 0) => ctx.background("media browse: a name", (async () => {
-        const page = await catalog.read.strict(by, names, { kinds: kinds.inDomain(domain), n: 12 });
+        // (Not answered in time: looked for again, like one still arriving.)
+        const page = await catalog.read.strict(by, names, { kinds: kinds.inDomain(domain), n: 12 }).catch(e => ({ items: [], next: null, arriving: true, e }));
+        if (page.e && tries >= 6) throw page.e;
         const g = M.of(page.items).find(by, names);
         if (!g && page.arriving && tries < 6) return void setTimeout(() => tile.isConnected && tile.look(tries + 1), 1500 * (tries + 1));
         seen.set(key, g ? { ...g, some: !!page.next } : null);
