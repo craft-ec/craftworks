@@ -31,7 +31,6 @@ const SLEEP_HOMES = {
   "storage.js": 1, // A WRITE IS SPACED: a step held to freenet's 100 ms gap (a deadline, never a retry — FOUNDATION)
 };
 const SLEEP_NOT_YET = {
-  "auth.js": 1, // the login's wait for its journal moves — restored 11-01
   "storage.js": 2, // a forked write's step polled; a jittered retry — restored 11-01 (its rework broke k87-three)
   "statement.js": 2, // the statement's publish loop: a lifecycle job (§7.4)
 };
