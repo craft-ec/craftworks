@@ -1,13 +1,13 @@
-// APP ICONS, a component: an app as every Home shows it — its icon and name, a pill with what is new in it, and
-// (where the Home keeps them) its pin; or DIMMED, with an Add, for an app a space does not use yet. One look for the
-// personal Home, a space's Home and Discover's. UI only: counts are the caller's (`activity`), pins `pin-button`'s.
+// APP ICONS, a component: an app as every Home shows it — its icon and name, a pill with what is new in it; or DIMMED,
+// with an Add, for an app a space does not use yet. One look for the personal Home, a space's Home and Discover's.
+// UI only: counts are the caller's (`activity`), pinning is `pin-drag`'s.
 //
 //   const icons = await ctx.require("app-icons");
-//   icons.grid(host, [{ app, href, count, pin, add, note }])   // pin: beside the link; add: fn (dimmed, "+ Add");
+//   icons.grid(host, [{ app, href, count, add, note, pin }])   // add: fn (dimmed, "+ Add"); pin(tile): made draggable;
 //                                                              // no href: dimmed, `note` saying why
 //   icons.drawer(host, items, { empty })   // ALL APPS, grouped by category (`byCategory`)
 //   const desk = icons.desk(host, { items, pinKey, empty })   // THE HOME LAYOUT, the same for every Home (yours and a
-//                                          // space's): PINNED, then ALL APPS (the drawer). `items()`: the tiles now;
+//                                          // space's): ALL APPS (the drawer), each dragged to the dock to pin it. `items()`: the tiles now;
 //                                          // `pinKey(app)`: its pin's key (a space's own pins are its own). desk.redraw()
 // APPS BY CATEGORY (pure): [[category, items]], categories by name and "Other" last, each by name within.
 export function byCategory(items, appOf = x => x) {
@@ -28,7 +28,6 @@ export async function start(ctx) {
     .cw-icons .icon { font-size: 52px; line-height: 1; display: grid; }
     .cw-icons .name { font-size: var(--cw-text-sm); font-weight: 500; line-height: 1.25; }
     .cw-icons .app .new { position: absolute; top: 4px; left: calc(50% + 12px); margin: 0; box-shadow: 0 0 0 2px var(--cw-bg); }
-    .cw-icons .cw-pin { position: absolute; top: 4px; right: 4px; }
     .cw-icons .off .icon, .cw-icons .off .name { opacity: .45; }
     .cw-icons .off button { font: inherit; font-size: var(--cw-text-xs); border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-accent);
       border-radius: var(--cw-radius-pill); padding: 1px 8px; cursor: pointer; }
@@ -47,9 +46,9 @@ export async function start(ctx) {
     }
 }`;
   document.head.append(style);
-  const { h: el, appIcon, icon } = await ctx.require("theme");
+  const { h: el, appIcon } = await ctx.require("theme");
   // A tile: the app's link (or, not used yet, the dimmed app and its Add) and, beside it — never inside: the loader
-  // takes every click on a `#` link — its pin.
+  // takes every click on a `#` link — its Pin button (`pin-drag`'s, unseen until it has the focus).
   function tile({ app, href, count = 0, pin = null, add = null, note = null }) {
     const face = [el("span", { className: "icon" }, appIcon(app)), el("span", { className: "name", textContent: app.name })];
     // No link (`note`: why — "members", from outside): the app shown, dimmed, not opened.
@@ -58,7 +57,9 @@ export async function start(ctx) {
       : !href
         ? el("div", { className: "app off", title: note ?? "" }, ...face, note ? el("small", { textContent: note }) : null)
         : el("a", { className: "app", href }, ...face, count ? el("span", { className: "cw-badge new", textContent: String(count) }) : null);
-    return el("div", { className: "tile" }, body, pin);
+    const t = el("div", { className: "tile" }, body);
+    if (pin) t.append(pin(t));
+    return t;
   }
   function grid(host, items, empty = null) {
     host.classList.add("cw-icons");
@@ -75,31 +76,32 @@ export async function start(ctx) {
     if (!items.length) return grid(host, [], empty);
     host.replaceChildren(el("div", { className: "cw-drawer" }, ...byCategory(items, i => i.app).map(([c, xs]) => row(c, xs))));
   }
-  // THE DESK: Pinned (this person's pins of these apps) and All apps — pins and their buttons once they are read.
+  // THE DESK: every app. What is pinned is in the dock and only there (owner 12-25: "no need to show pinned section on the
+  // home page. because the pin is on the bar"): an app is pinned by dragging it to the dock (`pin-drag`; the dock's side
+  // of it is `footer`'s). With none pinned, one line under the apps says how.
   function desk(host, { items, pinKey, empty = null }) {
-    // (Nothing pinned: no empty place for it — one line under the apps saying how.)
-    const pinned = el("div", { className: "cw-drawer", hidden: true });
     const all = el("div", {});
-    const how = el("p", { className: "cw-code", hidden: true }, "Press ", icon("pin"), " on an app to keep it at the top and in the dock.");
-    host.replaceChildren(el("div", { className: "cw-desk" }, pinned, all, how));
+    const how = el("p", { className: "cw-code", hidden: true });
+    host.replaceChildren(el("div", { className: "cw-desk" }, all, how));
     let pins = null;
-    let pinUI = null;
+    let drag = null;
     const redraw = () => {
-      if (!host.isConnected) return;
-      const on = new Set(pins?.refs("app:") ?? []);
-      const tiles = items().map(t => ({ ...t, pin: pins && pinUI && t.href ? pinUI.button(pinKey(t.app), { className: "small" }) : null }));
-      const kept = tiles.filter(t => on.has(pinKey(t.app)));
-      pinned.hidden = !kept.length;
-      pinned.replaceChildren(...(kept.length ? [row("Pinned", kept)] : []));
-      how.hidden = !!kept.length || !pins || !tiles.length;
-      drawer(all, tiles, { empty });
+      if (!host.isConnected || drag?.busy(redraw)) return;
+      const draw = () => {
+        const on = new Set(drag ? drag.now(pins.refs("app:")) : []);
+        const tiles = items().map(t => ({ ...t, pin: drag && t.href ? box => drag.item(box, { ref: pinKey(t.app), name: t.app.name, on: on.has(pinKey(t.app)), ghost: () => appIcon(t.app, 60) }) : null }));
+        how.hidden = !drag || !tiles.length || items().some(t => on.has(pinKey(t.app)));
+        drawer(all, tiles, { empty });
+      };
+      drag ? drag.keepFocus(host, draw) : draw();
     };
     redraw();
-    Promise.all([ctx.require("edge").then(e => e.pins()), ctx.require("pin-button")]).then(
-      ([t, ui]) => {
+    Promise.all([ctx.require("edge").then(e => e.pins()), ctx.require("pin-drag")]).then(
+      ([t, d]) => {
         pins = t;
-        pinUI = ui;
-        pins.onChange(redraw);
+        drag = d;
+        how.append(...drag.how("an app", "to the bar below to keep it there"));
+        drag.onChange(redraw);
         redraw();
       },
       e => ctx.log("desk without pins", { what: e?.message ?? String(e) }),

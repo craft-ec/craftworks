@@ -648,7 +648,7 @@ async fn main() -> Result<()> {
         ("storage", "service", app.join("packages/storage.js")),
         // EDGE (pins, labels) and its two components.
         ("edge", "service", app.join("packages/edge.js")),
-        ("pin-button", "service", app.join("packages/pin-button.js")),
+        ("pin-drag", "service", app.join("packages/pin-drag.js")),
         ("label-menu", "service", app.join("packages/label-menu.js")),
         ("history", "service", app.join("packages/history.js")),
         ("note", "module", app.join("packages/note.js")),

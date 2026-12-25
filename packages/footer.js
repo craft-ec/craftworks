@@ -1,4 +1,5 @@
-// THE DOCK (the layout's footer), as macOS's: Home, the apps PINNED (your Home's pins, `app:<route>`), then the apps
+// THE DOCK (the layout's footer), as macOS's: Home, the apps PINNED (your Home's pins, `app:<route>`; dropped here to
+// pin, dragged out to unpin: `pin-drag`), then the apps
 // OPEN this session — each a dot under it, and going back to it where you left it — and the APP VIEWER: the apps open,
 // each where it was, and every app installed (Mission Control and Launchpad in one overlay; Esc or a click outside
 // closes it). Switching apps is here; the header names the app.
@@ -31,6 +32,10 @@ async function mountDock(ctx, el) {
     .cw-dock .open::after, .cw-dock .here::after { content: ""; position: absolute; bottom: 0; width: 4px; height: 4px; border-radius: 2px; background: var(--cw-muted); }
     .cw-dock .here::after { width: 18px; background: var(--cw-accent); }
     @media (prefers-reduced-motion: reduce) { .cw-dock .up { transition: none; } }
+    /* The PINNED apps; with none, an empty place: where the first one goes. */
+    .cw-dock .pins { display: flex; gap: 4px; }
+    .cw-dock .pins.none { box-sizing: border-box; width: 36px; height: 36px; margin: 0 4px; border: 1.5px dashed var(--cw-muted); border-radius: 10px; opacity: .6; }
+    .cw-pinning .cw-dock .pins.none { border-color: var(--cw-accent); opacity: 1; }
     .cw-dock .sep { width: 1px; align-self: stretch; margin: 10px 6px; background: var(--cw-line); }
     .cw-dock .tip { position: absolute; bottom: 54px; padding: 2px 8px; border-radius: 6px; background: var(--cw-surface); border: 1px solid var(--cw-line);
       font-size: 12px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .1s; }
@@ -77,17 +82,25 @@ async function mountDock(ctx, el) {
   const icon = (a, { href, here, isOpen, label }) =>
     h("a", { href, className: `${isOpen ? "open" : ""} ${here ? "here" : ""}`.trim(), ariaLabel: label ?? a.name }, h("span", { className: "up" }, a.line ? line(a.line) : appIcon(a)), h("span", { className: "tip", textContent: label ?? a.name }));
 
+  // PINNING (`pin-drag`), once it is loaded and someone is logged in. (No Pin button in the dock: Home's tiles have it.)
+  let drag = null;
+  const held = (a, el, kept) => (drag?.item(el, { ref: `app:${a.route}`, name: a.name, on: kept, kept, ghost: () => appIcon(a, 52) }), el);
+  const pinsEl = h("span", { className: "pins" });
+
   function draw() {
+    if (drag?.busy(draw)) return;
     const here = ctx.route;
     const pins = (ctx.apps ?? []).filter(a => pinned.has(a.route));
     // THE DOCK (owner 10-21): Home | the pinned apps | the LAST FOUR opened (not pinned) | the browser (every app).
     const recent = [...open.keys()].reverse().map(appOf).filter(a => a && !pinned.has(a.route)).slice(0, 4);
+    pinsEl.classList.toggle("none", !pins.length);
+    pinsEl.title = pins.length ? "" : "Drag an app here to pin it";
+    pinsEl.replaceChildren(...pins.map(a => held(a, icon(a, { href: open.get(a.route)?.hash ?? ctx.entryOf(a), here: here === a.route, isOpen: open.has(a.route) }), true)));
     dock.replaceChildren(
       icon({ line: "home", name: "Home" }, { href: "#/", here: here === "/", label: "Home" }),
-      ...(pins.length ? [h("span", { className: "sep" })] : []),
-      ...pins.map(a => icon(a, { href: open.get(a.route)?.hash ?? ctx.entryOf(a), here: here === a.route, isOpen: open.has(a.route) })),
+      ...(pins.length || drag ? [h("span", { className: "sep" }), pinsEl] : []),
       ...(recent.length ? [h("span", { className: "sep" })] : []),
-      ...recent.map(a => icon(a, { href: open.get(a.route).hash, here: here === a.route, isOpen: true })),
+      ...recent.map(a => held(a, icon(a, { href: open.get(a.route).hash, here: here === a.route, isOpen: true }), false)),
       h("span", { className: "sep" }),
       h("button", { type: "button", ariaLabel: "Browser: open apps and all apps", onclick: () => viewer() }, h("span", { className: "up" }, line("apps")), h("span", { className: "tip", textContent: "Browser" })),
     );
@@ -135,13 +148,25 @@ async function mountDock(ctx, el) {
   note();
   draw();
   // Your Home's pins (the account's: the same on every device).
-  ctx.background("footer: edge", ctx
-    .require("edge")
-    .then(async edge => {
-      const p = await edge.pins();
-      const read = () => ((pinned = new Set((ctx.apps ?? []).map(a => a.route).filter(r => p.has(`app:${r}`)))), draw());
-      p.onChange(read);
-      read();
-    }));
+  const readPins = async () => {
+    const p = await (await ctx.require("edge")).pins();
+    if (p.guest || drag) return;
+    drag = await ctx.require("pin-drag");
+    drag.area(pinsEl, { over: el.querySelector(".cw-dock-bar") });
+    const start = pinned;
+    const read = () => {
+      const on = new Set(drag.now(p.refs("app:")));
+      const had = pinned;
+      pinned = new Set((ctx.apps ?? []).map(a => a.route).filter(r => on.has(`app:${r}`)));
+      draw();
+      // (On a phone the dock scrolls: one just pinned is brought into sight.)
+      const i = [...pinned].findIndex(r => !had.has(r));
+      if (had !== start && i >= 0) pinsEl.children[i]?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    };
+    drag.onChange(read);
+    read();
+  };
+  ctx.background("footer: edge", readPins());
+  addEventListener("craftworks:auth", () => ctx.background("footer: edge", readPins()));
   ctx.background("footer: installed", ctx.require("installed").then(i => (installed = i)));
 }
