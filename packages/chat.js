@@ -8,8 +8,8 @@ export async function mount(ctx, el) {
     ["space", "keys", "directory", "room", "conversation", "theme", "roles", "moderation", "person", "activity"].map(n => ctx.require(n)),
   );
   const account = await space.account();
-  // DISCOVER (Chat's public view): the directory of open spaces with Chat — to join (chat itself stays its members').
-  if (ctx.space === "discover") return openSpaces(ctx, el, { space, roles, conversation, theme });
+  // FIND SPACES (Chat's public view): the spaces with Chat to join (chat itself stays its members').
+  if (ctx.space === "discover") return openSpaces(ctx, el, { conversation });
   el.classList.add("cw-fill");
   el.innerHTML = `
     <style>@layer apps {
@@ -86,14 +86,14 @@ export async function mount(ctx, el) {
       field.focus();
     });
 
-  // THE SIDE PANEL's lines (`where.menu`): Home, Discover (the open spaces), YOU — your conversations, wherever you are —, and beneath
+  // THE SIDE PANEL's lines (`where.menu`): Home, Find spaces (the open ones), YOU — your conversations, wherever you are —, and beneath
   // the open space its channels.
   const where = await ctx.require("where");
   let talks = [];
   const menu = () =>
     where.menu([
       { label: "Home", href: "#/chat", role: "home", on: !ctx.space && !ctx.sub },
-      { label: "Discover", href: "#/discover/chat", role: "discover" },
+      { label: "Find spaces", href: "#/discover/chat", role: "find" },
       ...talks.map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}`, on: !ctx.space && ctx.sub === c.id, count: c.unread })),
       { label: "New conversation", run: start, role: "add" },
       ...(server && ctx.space ? list().map(c => ({ label: c.name, icon: c.item?.meta?.group ? "lock" : "hash", href: `#/s/${server.id}/chat/${c.id.split("/").pop()}`, on: channel?.id === c.id, count: activity.unread(c.id), role: "here" })) : []),
@@ -395,37 +395,8 @@ export async function mount(ctx, el) {
   await at();
 }
 
-// THE DIRECTORY (Discover → Chat): every space listed in Discover that is open to join and uses Chat — its name, how
-// many are in it, and Join (or Open, when you are in). What is said in them is their members' only: nothing of it here.
-async function openSpaces(ctx, el, { space, roles, conversation, theme }) {
-  const posts = await ctx.require("items");
-  el.innerHTML = `
-    <style>@layer apps {
-      .dir { display: grid; gap: var(--cw-space-3); }
-      .dir h2 { margin: 0; font-size: 1.4rem; }
-      .dir .note { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .dir .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--cw-space-3); }
-      .dir .card { display: grid; gap: var(--cw-space-2); padding: var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); }
-      .dir .card b { font-size: 1.05rem; overflow-wrap: anywhere; }
-      .dir .card span { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .dir .card button, .dir .card a { justify-self: start; font: inherit; border: 0; border-radius: var(--cw-radius-pill); padding: 6px var(--cw-space-4);
-        background: var(--cw-accent); color: var(--cw-accent-fg); cursor: pointer; text-decoration: none; font-weight: 600; }
-      .dir .card .said { color: var(--cw-muted); font-size: var(--cw-text-sm); margin: 0; }
-    }</style>
-    <div class="dir"><h2>Open spaces</h2><p class="note">Spaces anyone may join. What is said in them is for their members.</p><div class="grid"></div></div>`;
-  const grid = el.querySelector(".grid");
-  const h = (await ctx.require("theme")).h;
-  (await ctx.require("where")).menu([{ label: "Home", href: "#/chat", role: "home" }, { label: "Discover", href: "#/discover/chat", role: "discover", on: true }, ...(await conversation.list()).map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` }))], "/chat");
-  grid.replaceChildren(theme.loading("Finding open spaces…"));
-  const joins = await ctx.require("join-button");
-  const cards = [];
-  for (const d of await posts.publicSpaces()) {
-    const r = await roles.ofPublic(d);
-    if (!r || r.policy("", "join") !== "anyone" || !r.apps().includes("chat")) continue;
-    const n = r.members().length;
-    // Join, Requested (while a member lets you in), Open: the one join control.
-    const act = await joins.control(d, { open: `#/s/${d.id}/chat` });
-    cards.push(h("div", { className: "card" }, h("b", { textContent: space.shown(d) }), h("span", { textContent: `${n} member${n === 1 ? "" : "s"} · ${r.apps().join(", ")}` }), act));
-  }
-  grid.replaceChildren(...(cards.length ? cards : [h("p", { className: "note", textContent: "No open spaces" })]));
+// CHAT's FIND SPACES: the page every app has (`find-spaces`), with Chat's own menu.
+async function openSpaces(ctx, el, { conversation }) {
+  (await ctx.require("where")).menu([{ label: "Home", href: "#/chat", role: "home" }, { label: "Find spaces", href: "#/discover/chat", role: "find", on: true }, ...(await conversation.list()).map(c => ({ label: c.name, who: c.with && c.kind !== "group" ? c.with : undefined, face: c.id, href: `#/chat/${c.id}` }))], "/chat");
+  (await ctx.require("find-spaces")).page(el, "chat");
 }

@@ -73,7 +73,7 @@ export async function mount(api, el) {
     const lang = select(LANGUAGES, "plain");
     const who = select(
       [
-        ["public", "Public (listed in Discover)"],
+        ["public", "Public (anyone can find it)"],
         ["unlisted", "Unlisted (anyone with the link)"],
         ["private", "Private (only you)"],
       ],

@@ -63,7 +63,7 @@ export async function start(ctx) {
       : action === "join"
         ? ["anyone", "ask", "members"]
         : [...["anyone", "members", "admins", "owner", "nobody"].filter(w => w !== "anyone" || ["read", "join", "post", ...S.interactions().map(a => a.action)].includes(action)), ...composed.map(ro => `role:${ro.id}`)];
-    const named = w => (visibility ? { members: "Private — members only", anyone: "Public — anyone can see it (listed in Discover)" }[w] : null) ?? NAMES[w] ?? (w?.startsWith("role:") ? `Role: ${(r.roles?.() ?? []).find(ro => `role:${ro.id}` === w)?.name ?? "deleted role"}` : w);
+    const named = w => (visibility ? { members: "Private — members only", anyone: "Public — anyone can see it (shown in Find spaces)" }[w] : null) ?? NAMES[w] ?? (w?.startsWith("role:") ? `Role: ${(r.roles?.() ?? []).find(ro => `role:${ro.id}` === w)?.name ?? "deleted role"}` : w);
     const sel = h(
       "select",
       { ariaLabel: `${action} at ${path || "the space"}` },
@@ -173,7 +173,7 @@ export async function start(ctx) {
         ...(["anyone", "ask"].includes(r.policy("", "join")) ? [r.policy("", "join") === "anyone" ? "anyone may join" : "anyone may ask to join"] : []),
         ...domains.filter(d => r.readsAnyone(d)).map(d => `${d} read by anyone`),
       ];
-      return parts.length && r.policy("", "read") !== "anyone" ? h("p", { className: "said", style: "color:var(--cw-fg)" }, `Public in part: ${parts.join(" · ")} — so it is listed in Discover. Set each to Members to keep it private.`) : null;
+      return parts.length && r.policy("", "read") !== "anyone" ? h("p", { className: "said", style: "color:var(--cw-fg)" }, `Public in part: ${parts.join(" · ")} — so it is shown in Find spaces. Set each to Members to keep it private.`) : null;
     })() : null;
     const more = S.extra ? h("div", {}) : null;
     const form = h("form", { className: "cw-appset", id: `settings-${(key || "space").replace("me:", "") || "everything"}` }, h("h3", { textContent: S.title, hidden: !!sp && !!key && !key.startsWith("cap:") }), publicParts, ...inputs.map(({ f, input }) => ((input.id ||= `set-${key || "space"}-${f.action ?? f.key}-${f.path ?? ""}`), theme.setting(f.label, f.note ?? null, input))), more, S.fields.length ? h("div", { className: "row" }, said, btn) : said);
@@ -272,7 +272,7 @@ export async function start(ctx) {
         return section(null, `me:${key}`, r, me);
       }),
     ]);
-    // SHOW ME IN DISCOVER (your profile public): the same control as Contact's (`directory.listedBox`) — 10-17, the
+    // LET PEOPLE FIND ME (your profile public): the same control as Contact's (`directory.listedBox`) — 10-17, the
     // owner looked for it here.
     // (The choice is the card's — `directory.isListed` / `listMe`, Contact's checkbox the same.)
     const directory = await ctx.require("directory");
@@ -285,7 +285,7 @@ export async function start(ctx) {
         said.textContent = ctx.say(e);
         said.hidden = false;
       });
-    const profile = h("section", { className: "cw-appset" }, h("h3", { textContent: "Your profile" }), theme.setting("Show me in Discover", "Anyone can find your name, your id and your public posts.", box), said);
+    const profile = h("section", { className: "cw-appset" }, h("h3", { textContent: "Your profile" }), theme.setting("Let people find me", "Shows you on Contact's Home. Anyone can find your name, your id and your public posts.", box), said);
     return h("div", { className: "cw-settings", style: "display:grid;gap:calc(var(--cw-space-5) * 1.5);max-width:760px" }, profile, ...forms);
   }
 

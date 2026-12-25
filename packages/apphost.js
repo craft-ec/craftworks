@@ -560,7 +560,7 @@ export async function start(ctx) {
           href: /^#\//.test(e?.href) ? e.href : undefined,
           on: !!e?.on,
           end: !!e?.end,
-          role: ["home", "discover", "you", "here", "add", "foot", "create"].includes(e?.role) ? e.role : undefined,
+          role: ["home", "find", "you", "here", "add", "foot", "create"].includes(e?.role) ? e.role : undefined,
           icon: word(e?.icon, /^[a-z]{1,20}$/),
           who: word(e?.who, /^did:[\w:]{1,120}$/),
           face: word(e?.face, /^[\w:-]{1,120}$/),
