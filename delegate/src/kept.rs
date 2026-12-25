@@ -2,8 +2,9 @@
 //! contracts nobody subscribes to and lets go first those read least (`ring/hosting/cache.rs`, `estimators.rs`: a client's or
 //! a delegate's reads, halved every four days). A delegate cannot subscribe to more than 256 contracts, ever; it can READ:
 //! the lists its pages hand it (`identity::Request::Keep` — a table's blocks, a file's pieces, the app's own), each id
-//! asked once a day, `A_WAKEUP` at a wake-up that has nothing else to send. An id not here any more is fetched back: by
-//! the read itself, or by the page while one is open (`first`: a read of what is held waits on nothing).
+//! asked once a day, `A_WAKEUP` at a wake-up that has nothing else to send. An id not here any more is
+//! never asked of the network here: an open page gets it (`first`); with none it waits for a page's own pass (`keep.js`:
+//! tables and files) or a day's reading that finds a page open.
 //!
 //! Its answers drive no round: nothing kept, nothing written (`mine`).
 

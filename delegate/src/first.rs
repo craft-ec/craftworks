@@ -11,6 +11,7 @@
 //!   came from the network may have moved since: read again after its subscription.
 //!
 //! No page reading for it (closed, or logged out): the list is let out by the runs that follow, a run's most at a time.
+//! What the node keeps (`kept`) alone is never asked of the network here: one let go is left to the next page.
 
 use crate::door::MAX_OPS_PER_RUN;
 use crate::upkeep::Io;
@@ -41,6 +42,11 @@ pub fn sends<H: Host>(h: &mut H, io: Vec<Io>, local: impl Fn(&H, &[u8; 32]) -> b
                     if !first.contains(id) {
                         first.push(*id);
                     }
+                    continue;
+                }
+                // (WHAT THE NODE KEEPS, no page: left to the next one — asked of the network here, a page opening meanwhile
+                // waited 60 s for its account, every peer silent: 12-25, 0.2.181.)
+                if crate::kept::mine(h, id) {
                     continue;
                 }
                 first.retain(|f| f != id);
@@ -147,9 +153,9 @@ mod tests {
         assert!(identity::upkeep_first(&h).is_empty());
     }
 
-    /// What the node keeps, a page open: read where it is held; one let go is got back by the page.
+    /// What the node keeps: read where it is held; one let go is got back by the page, an open one or the next.
     #[test]
-    fn what_the_node_keeps_waits_on_no_network_with_a_page_open() {
+    fn what_the_node_keeps_waits_on_no_network() {
         let mut h = Map::default();
         assert!(matches!(identity::serve(&mut h, identity::Request::Provision { seed: [5; 32], did: [0x44; 32], pin: "246810".into(), data: vec![] }, [9; 32]), identity::Answer::Unlocked { .. }));
         identity::serve(&mut h, identity::Request::Keep { name: "app".into(), ids: vec![A, B] }, [9; 32]);
@@ -158,6 +164,15 @@ mod tests {
         let io = crate::kept::woke(&mut h, 1_000_000_000_000);
         assert_eq!(sends(&mut h, io, |_, id| *id == A), vec![Io::Get { id: A, subscribe: false }]);
         assert_eq!(identity::upkeep_first(&h), vec![B]);
+        // No page: the same, and nothing asked of the network.
+        let mut h = Map::default();
+        assert!(matches!(identity::serve(&mut h, identity::Request::Provision { seed: [5; 32], did: [0x44; 32], pin: "246810".into(), data: vec![] }, [9; 32]), identity::Answer::Unlocked { .. }));
+        identity::serve(&mut h, identity::Request::Keep { name: "app".into(), ids: vec![A, B] }, [9; 32]);
+        crate::duty::set_free(false);
+        let io = crate::kept::woke(&mut h, 1_000_000_000_000);
+        assert_eq!(io.len(), 2);
+        assert_eq!(sends(&mut h, io, |_, id| *id == A), vec![Io::Get { id: A, subscribe: false }]);
+        assert!(identity::upkeep_first(&h).is_empty());
     }
 
     /// A contract to follow: subscribed only once found; found on the network, read once more; not there, given up.
