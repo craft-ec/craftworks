@@ -310,6 +310,44 @@ async fn follow(ws: &str, sites: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Waits until the node at `ws` answers a GET of `site` with a state that carries `web`, the version just published:
+/// asked every 5 s, for 5 minutes. Only GETs are sent.
+async fn holds(ws: &str, site: &str, web: &[u8]) -> Result<()> {
+    use futures::{SinkExt, StreamExt};
+    const LIMIT: Duration = Duration::from_secs(300);
+    let id: [u8; 32] = *ContractInstanceId::from_base58(site).map_err(|e| anyhow::anyhow!("{site}: not a site id: {e}"))?;
+    let (mut tx, mut rx) = tokio_tungstenite::connect_async(ws).await.with_context(|| format!("connecting to {ws}"))?.0.split();
+    let mut r = wire::Reassembler::new();
+    let t = Instant::now();
+    for stream in 2u32.. {
+        for f in wire::frame_get(wire::contract_id(id), false, stream).map_err(|e| anyhow::anyhow!(e))? {
+            tx.send(Message::Binary(f.into())).await?;
+        }
+        let said = loop {
+            match tokio::time::timeout(Duration::from_secs(60), rx.next()).await {
+                Err(_) => break "no answer in 60 s".to_string(),
+                Ok(None) => bail!("{ws} closed the connection"),
+                Ok(Some(Err(e))) => bail!("{ws}: {e}"),
+                Ok(Some(Ok(Message::Binary(b)))) => match wire::unframe(&mut r, &b) {
+                    wire::Incoming::Got { state, .. } if state.windows(web.len()).any(|w| w == web) => {
+                        println!("site {site}: {ws} has this version ({} ms)", t.elapsed().as_millis());
+                        return Ok(());
+                    }
+                    wire::Incoming::Got { .. } => break "another version".to_string(),
+                    wire::Incoming::GetFailed { why, .. } => break format!("get failed: {why:?}"),
+                    _ => {}
+                },
+                Ok(Some(Ok(_))) => {}
+            }
+        };
+        if t.elapsed() > LIMIT {
+            bail!("site {site}: {ws} does not have this version after {} s: {said}", t.elapsed().as_secs());
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    }
+    unreachable!("the asks never run out")
+}
+
 async fn relay(from: &str, to: &str, sites: &[String]) -> Result<()> {
     use freenet_stdlib::client_api::{ClientRequest, ContractRequest, ContractResponse, HostResponse};
     use futures::{SinkExt, StreamExt};
@@ -1052,7 +1090,7 @@ async fn main() -> Result<()> {
         }
         manifest = serde_json::to_string(&m)?;
     }
-    // THE RUNTIME these packages are built against (`runtime.js`, on the loader's site — its sha256): the loader runs no
+    // THE RUNTIME these packages are built against (`runtime.js`, in the app's own site, step 3 — its sha256): the loader runs no
     // other, a different one being "not yet" (11-03, v454: a page ran this release's packages on the runtime before it).
     {
         let mut m: serde_json::Value = serde_json::from_str(&manifest).context("the manifest is not JSON")?;
@@ -1073,20 +1111,37 @@ async fn main() -> Result<()> {
 
     // 3. The loader's site, then the app's (whose wrapper names the loader's site).
     let sdk = app.join("loader/sdk");
-    let loader_web = wire::webapp::app_web(&[
-        ("loader.js", &read(&app.join("packages/loader.js"))?),
+    // The runtimes an app's site before 12-25 asks the loader's site for, by hash (packages/loader.js, "THE RUNTIME"):
+    // the releases before this, and this one's. An app's site since then has its own: nothing is added there any more.
+    let runtime = read(&app.join("packages/runtime.js"))?;
+    let runtime_path = format!("runtime/{}.js", sha256_hex(&runtime));
+    let mut runtimes = vec![(runtime_path.clone(), runtime.clone())];
+    for f in std::fs::read_dir(app.join("loader/runtime"))? {
+        let bytes = read(&f?.path())?;
+        runtimes.push((format!("runtime/{}.js", sha256_hex(&bytes)), bytes));
+    }
+    runtimes.sort();
+    runtimes.dedup();
+    let (loader_js, trace_js) = (read(&app.join("packages/loader.js"))?, read(&app.join("packages/trace.js"))?);
+    let racing: Vec<(&str, Vec<u8>)> = ["served.js", "rto.js", "instrument-vocab.js", "pieces.js", "decoder.wasm"].into_iter().map(|f| Ok((f, read(&sdk.join(f))?))).collect::<Result<_>>()?;
+    let mut loader_files: Vec<(&str, &[u8])> = vec![
+        ("loader.js", &loader_js),
         // THE RUNTIME's helpers: the page's loader installs them, and an app's frame the same file (FOUNDATION §3).
-        ("runtime.js", &read(&app.join("packages/runtime.js"))?),
-        ("trace.js", &read(&app.join("packages/trace.js"))?),
-        // The racing parts, the SDK's own (tools/sdk-racing-parts.sh).
-        ("served.js", &read(&sdk.join("served.js"))?),
-        ("rto.js", &read(&sdk.join("rto.js"))?),
-        ("instrument-vocab.js", &read(&sdk.join("instrument-vocab.js"))?),
-        ("pieces.js", &read(&sdk.join("pieces.js"))?),
-        ("decoder.wasm", &read(&sdk.join("decoder.wasm"))?),
-    ])
-    .map_err(|e| anyhow::anyhow!(e))?;
-    d.publish("loader", &site_code, loader_web).await?;
+        ("runtime.js", &runtime),
+        ("trace.js", &trace_js),
+    ];
+    // The racing parts, the SDK's own (tools/sdk-racing-parts.sh).
+    loader_files.extend(racing.iter().map(|(p, b)| (*p, b.as_slice())));
+    loader_files.extend(runtimes.iter().map(|(p, b)| (p.as_str(), b.as_slice())));
+    let loader_web = wire::webapp::app_web(&loader_files).map_err(|e| anyhow::anyhow!(e))?;
+    d.publish("loader", &site_code, loader_web.clone()).await?;
+    // THE APP IS SWITCHED ONLY ONCE THE LOADER's SITE IS THERE: on the node published through, and on every node named in
+    // CHECK_NODES (their WebSocket addresses, comma-separated; only read). (12-25, v470: the loader's site never reached
+    // the owner's node, the app's did, and nothing opened there.)
+    let named = std::env::var("CHECK_NODES").unwrap_or_default();
+    for node in std::iter::once(ws.as_str()).chain(named.split(',').map(str::trim).filter(|n| !n.is_empty())) {
+        holds(node, &loader_site, &loader_web).await.context("the app's site was NOT switched")?;
+    }
     let boot = String::from_utf8(read(&app.join("wrapper/boot.js"))?)?;
     if !boot.contains("__LOADER_SITE__") {
         bail!("wrapper/boot.js has no __LOADER_SITE__ to fill in");
@@ -1094,6 +1149,8 @@ async fn main() -> Result<()> {
     let boot = boot.replace("__LOADER_SITE__", &loader_site);
     let index_html = read(&app.join("wrapper/index.html"))?;
     let mut files: Vec<(&str, &[u8])> = vec![("index.html", &index_html), ("boot.js", boot.as_bytes()), ("manifest.json", manifest.as_bytes())];
+    // THE RUNTIME the manifest names, in the same site as the manifest (wrapper/boot.js `get`): the two arrive together.
+    files.push((&runtime_path, &runtime));
     files.extend(entry_files.iter().map(|(p, b)| (p.as_str(), b.as_slice())));
     let app_web = wire::webapp::app_web(&files).map_err(|e| anyhow::anyhow!(e))?;
     println!("manifest: {} B ({} package entries in their own files)", manifest.len(), entry_files.len());
