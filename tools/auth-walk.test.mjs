@@ -86,7 +86,8 @@ function node(holder) {
     unlock: async () => ({ wrongPin: true }),
     handoverFrom: async p => (asked.other.add(p), p === holds ? { handed: { seed: "00", did: "aa", data: null } } : { refused: "not here" }),
     provision: async () => ({ unlocked: { did: "aa", member: "m1", data: null } }),
-    moveKeysFrom: async p => (asked.other.add(p), { moved: 0, spaces: 0 }),
+    moveKeysFrom: async p => (asked.other.add(p), { moved: 0, spaces: 0, whole: true }),
+    closePinFrom: async () => ({ kept: true }),
     retireFrom: async p => (asked.other.add(p), { retired: true, witnessed: 0 }),
     epochsFrom: async () => ({ kept: 0 }),
     park: async () => ({ parked: true }),
@@ -146,6 +147,8 @@ function routed(builds, { current = [], kept = [], ownPin = false } = {}) {
     parkedAccounts: async () => ({ parked: kept.map(([i, accounts]) => ({ prior: prior[i], accounts })) }),
     parkedFrom: async p => (by.get(p).keptLate > 0 ? ((by.get(p).keptLate -= 1), { silent: true }) : { parked: (by.get(p).kept ?? []).map(([i, accounts]) => ({ prior: prior[i], accounts })) }),
     lockFrom: async p => (ev.push(["lock", p]), { loggedOut: true }),
+    // (`alone`: a build that finds a member by its PIN alone, v467 and older.)
+    closePinFrom: async p => (by.get(p).alone ? (ev.push(["closePin", p]), { replaced: true }) : { kept: true }),
     using: async () => ({}),
     inUse: async () => ({ inUse: [] }),
     archived: async () => new Set(prior),
@@ -153,7 +156,7 @@ function routed(builds, { current = [], kept = [], ownPin = false } = {}) {
     unlock: async (_pin, did) => (current.includes(did) && ownPin ? { unlocked: { did: "aa" } } : { wrongPin: { triesLeft: 4 } }),
     handoverFrom: async p => (ev.push(["handover", p]), by.get(p).holds === "X" ? { handed: { seed: "00", did: "aa", data: null } } : { wrongPin: { triesLeft: 4 } }),
     provision: async () => ({ unlocked: { did: "aa", member: "m1", data: null } }),
-    moveKeysFrom: async (p, _pin, _did, o) => (ev.push([o?.epochsOnly ? "gather" : "keys", p]), { moved: 0, spaces: 0 }),
+    moveKeysFrom: async (p, _pin, _did, o) => (ev.push([o?.epochsOnly ? "gather" : "keys", p]), { moved: 0, spaces: 0, whole: !by.get(p).partly }),
     retireFrom: async p => (ev.push(["retire", p]), by.get(p).refuse ? { said: "refused" } : by.get(p).holds === "X" ? { retired: true, witnessed: 0 } : { wrong: true, said: "not a member there" }),
     epochsFrom: async () => ({ kept: 0 }),
     park: async (p, accounts) => (parks.push([p, accounts]), { parked: true }),
@@ -347,8 +350,8 @@ test("a chosen account no build lists, this build listing NOTHING: no PIN to thi
 });
 
 // A PIN SET ANEW (12-24): the words login of an account saved here cancels its old PIN in the earlier builds too.
-function resetting(builds, { current, handed }) {
-  const n = routed(builds, { current });
+function resetting(builds, { current, handed, kept }) {
+  const n = routed(builds, { current, kept });
   const by = [];
   const cancelled = [];
   return n.ctx.require("identity").then(id => {
@@ -356,7 +359,7 @@ function resetting(builds, { current, handed }) {
       accountOf: async () => ({ did: DID, didBytes: "aa", data: new Uint8Array(32) }),
       publicOf: () => "p",
       memberByWords: async (did, _data, prior) => (by.push([did, prior]), handed ? { handed: { seed: "5eed", did: "aa" } } : null),
-      replacePinFrom: async (prior, _seed, did, pin) => (cancelled.push([prior, did, pin]), { pin }),
+      replacePinFrom: async (prior, _seed, did, pin) => (cancelled.push([prior, did, pin]), n.ev.push(["replacePin", prior]), builds[n.prior.indexOf(prior)].alone ? { pin: "unknown", alone: true } : { pin, alone: false }),
     });
     return { n, by, cancelled };
   });
@@ -377,12 +380,43 @@ test("only an earlier build has it: its member asked there; one from before the 
   assert.deepEqual(by, [[DID, n.prior[0]]]);
   assert.deepEqual(cancelled, []);
 });
+test("this build's own list not answered as a PIN is set anew: this build is asked for the member, and the old PIN there is still replaced", async () => {
+  const { n, by, cancelled } = await resetting([{ lists: [DID], holds: "X" }], { current: [DID], handed: true });
+  const id = await n.ctx.require("identity");
+  id.accounts = async () => {
+    throw new Error("held");
+  };
+  assert.ok((await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777")).unlocked);
+  assert.deepEqual(by, [[DID, null]]);
+  assert.deepEqual(cancelled.map(c => c[0]), [n.prior[0]]);
+});
 test("a registration, and an account not on this node: no earlier build asked for a member", async () => {
   const { n, by } = await resetting([{ lists: [OTHER], holds: "O" }], { current: [], handed: true });
   const auth = await authMod.start(n.ctx);
   await auth.join(new Uint8Array(16), "777777", { fresh: true });
   await auth.join(new Uint8Array(16), "777777");
   assert.deepEqual(by, []);
+});
+
+test("the PIN there is replaced BEFORE this build has the new one: a page closed between leaves no old PIN there", async () => {
+  const { n } = await resetting([{ lists: [DID], holds: "X" }], { current: [DID], handed: true });
+  const id = await n.ctx.require("identity");
+  const provision = id.provision;
+  id.provision = async (...a) => (n.ev.push(["provision"]), provision(...a));
+  assert.ok((await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777")).unlocked);
+  const [set, made, retired] = [firstOf(n.ev, "replacePin", n.prior[0]), n.ev.findIndex(e => e[0] === "provision"), firstOf(n.ev, "retire", n.prior[0])];
+  assert.ok(set >= 0 && set < made && made < retired, JSON.stringify(n.ev));
+});
+test("one that finds a member by its PIN alone, unregistered under a newer build naming the account: registered again, its PIN replaced, the account has left it — the next PIN set asks nothing there", async () => {
+  const { n, cancelled } = await resetting([{ lists: [DID], holds: "X" }, { gone: true, lists: [DID, OTHER], holds: "X", alone: true }], { current: [DID], handed: true, kept: [[1, [DID, OTHER]]] });
+  const auth = await authMod.start(n.ctx);
+  assert.ok((await auth.join(new Uint8Array(16), "777777")).unlocked);
+  assert.deepEqual(cancelled.map(c => c[0]), n.prior);
+  assert.ok(firstOf(n.ev, "register", n.prior[1]) >= 0);
+  assert.deepEqual(n.parks.filter(p => p[0] === n.prior[1]).at(-1), [n.prior[1], [OTHER]]);
+  cancelled.length = 0;
+  assert.ok((await auth.join(new Uint8Array(16), "888888")).unlocked);
+  assert.ok(!cancelled.some(c => c[0] === n.prior[1]), JSON.stringify(cancelled));
 });
 
 // WHAT A MOVE LEAVES IN THE EARLIER BUILDS (B10, 12-24).
@@ -396,7 +430,8 @@ test("the session the walk opened in an earlier build is closed, after its last 
 test("a words login that cancels an old PIN there closes the session it opened there", async () => {
   const { n } = await resetting([{ lists: [DID], holds: "X" }], { current: [DID], handed: true });
   await (await authMod.start(n.ctx)).join(new Uint8Array(16), "777777");
-  assert.ok(firstOf(n.ev, "lock", n.prior[0]) > firstOf(n.ev, "retire", n.prior[0]), JSON.stringify(n.ev));
+  // (Closed after the PIN is set there, and again after the last ask.)
+  assert.deepEqual(n.ev.filter(e => e[1] === n.prior[0]).map(e => e[0]).slice(0, 4), ["replacePin", "lock", "retire", "lock"], JSON.stringify(n.ev));
 });
 test("this build opened the account, an earlier one has another PIN for it: one try there, then it is kept as left, the others there still listed", async () => {
   const n = routed([{ lists: [DID, OTHER], holds: "O" }], { current: [DID], ownPin: true });
@@ -497,6 +532,36 @@ test("this build's own list not answered: the old PIN, picked or not, is asked o
     assert.equal(provisioned, 0);
     if (did) assert.equal(firstOf(n.ev, "handover", n.prior[0]), -1);
   }
+});
+
+// THE OLD PIN REPLACED BY ONE NOBODY KNOWS (B11).
+test("v467's PIN of a moved account is replaced once its keys were read, before its session is closed; it is kept as left, the others there listed", async () => {
+  const n = routed([{ lists: [DID, OTHER], holds: "X", alone: true }]);
+  assert.ok((await (await authMod.start(n.ctx)).unlock("1234", DID)).unlocked);
+  const p = n.prior[0];
+  const order = ["keys", "retire", "closePin", "lock", "unregister"].map(w => firstOf(n.ev, w, p));
+  assert.ok(order.every((x, i) => x >= 0 && (!i || x > order[i - 1])), JSON.stringify(n.ev));
+  assert.ok(n.parks.length && n.parks.every(([b, a]) => b === p && a.length === 1 && a[0] === OTHER), JSON.stringify(n.parks));
+});
+test("a key there not read (no answer): its PIN stays, and the account is still that build's", async () => {
+  for (const at of [0, 1]) {
+    const n = routed([{ lists: [DID], holds: "X", alone: true, partly: at === 0 }, { lists: [DID], holds: "X", alone: true, partly: at === 1 }]);
+    await (await authMod.start(n.ctx)).unlock("1234", DID);
+    assert.equal(firstOf(n.ev, "closePin", n.prior[at]), -1);
+    assert.ok(firstOf(n.ev, "closePin", n.prior[1 - at]) >= 0, "control: the other's is replaced");
+    assert.deepEqual(n.parks.filter(([b]) => b === n.prior[at]).map(([, a]) => a), [[DID]]);
+  }
+});
+test("an account moved before this release, its old build switched off: registered again at its next login, its PIN there replaced, switched off again — and never registered for it after", async () => {
+  const builds = () => [{ gone: true, lists: [DID, OTHER], holds: "X", alone: true }];
+  const a = routed(builds(), { current: [DID], ownPin: true, kept: [[0, [DID, OTHER]]] });
+  await (await authMod.start(a.ctx)).unlock("1234", DID);
+  const order = ["register", "retire", "closePin", "lock", "unregister"].map(w => firstOf(a.ev, w, a.prior[0]));
+  assert.ok(order.every((x, i) => x >= 0 && (!i || x > order[i - 1])), JSON.stringify(a.ev));
+  assert.deepEqual(a.parks.at(-1), [a.prior[0], [OTHER]]);
+  const b = routed(builds(), { current: [DID], ownPin: true, kept: [[0, [OTHER]]] });
+  await (await authMod.start(b.ctx)).unlock("1234", DID);
+  assert.deepEqual(b.ev, []);
 });
 
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

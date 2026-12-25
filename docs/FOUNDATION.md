@@ -467,8 +467,8 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   PIN is another's. The identity keeps each by account and PIN together, counts wrong tries by account (five lock that
   account alone; only its own right PIN takes one back, its words all), and
   keeps ONE PIN an account: its words set a new one, which cancels the old and ends every site's session it opened —
-  in the earlier builds' data too, where one gives the account's member on its words (`auth.cancelOldPins`; v467 and
-  older do on the PIN alone: a member only they hold keeps its old PIN there, where no page asks it), and takes a new member of an account already
+  in the earlier builds' data too, BEFORE this build has the new one (`auth.cancelOldPins`, B11; v467 and
+  older give a member on the PIN alone: one only they hold keeps its old PIN there, where no page asks it), and takes a new member of an account already
   here only with that account's data key. Every PIN ask names the account (`Request::ForAccount`), an earlier build's
   too (`identity.askPin`). A build from before it (v467 and older) reads only the PIN: what it hands of another account
   is told as a wrong PIN, with no count (`tools/identity-pin.test.mjs`).
@@ -518,6 +518,19 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   build's. **The kept lists go with an update**: each build keeps its own (`Park`), so a login reads those of the earlier
   builds too, the newest first, and keeps them here (before, an account only in an unregistered build was on no list
   after the NEXT update: only its words opened it). Nothing in an earlier build is ever erased.
+- **B11** an account's PIN in a build that finds a member by the PIN ALONE (v467 and older: five tries for the whole node,
+  one taken back by any right PIN) is REPLACED by one nobody knows, once every key it holds there was read by this login
+  (`whole`: a build silent at any part keeps its PIN until a login reads it all); then the account has left it (B10). A
+  build that asks for the account (`ForAccount`) keeps its PIN: a node going back one release opens with it. What it
+  costs: back on v467 a moved account needs its recovery words. Its keys are still there, and its member's key — which
+  the newer build hands on the account's PIN — sets a PIN there again. **A PIN set with the words puts no usable one
+  there** (12-24; measured: a second change left the first changed PIN opening v467, a page closed within 2 s of a change
+  the old one): the member this build holds has its PIN there replaced by one nobody knows FIRST, in every build naming
+  the account, an unregistered one registered again for it; then this build gets the new PIN; then what was not read
+  there yet is read on the unknown one (known to that page alone), and the account has left it. A page closed between
+  leaves the old PIN opening the account in this build alone. Not reached: an account whose words were used here before
+  any PIN login moved it (this build's member is another than v467's), and a build silent throughout; the trace says
+  "NOT replaced" of the second.
 - **B12** SILENT is not "nothing" (12-24, k91 on freenet 0.2.160: v467's queue was held 44 s, the page gave up after 30; its
   accounts were on no list, and the first login there kept it as one that "cannot say"). The login's LIST asks a silent
   build again as the PIN walks do (10 s apart, 7 times), its accounts shown as they come, and says when one never

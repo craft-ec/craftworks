@@ -215,6 +215,8 @@ const MACHINES = {
         unregistered: { from: ["LISTS", "CANNOT_SAY", "RETIRED"], to: "UNREGISTERED" },
         // B10: AN ACCOUNT LEFT it (its PIN there is not its PIN here): its list without that account, kept first.
         left: { from: ["LISTS"], to: "LISTS" },
+        // (…B11: the same of one RETIRED, its PIN there replaced after its keys were read.)
+        closed: { from: ["RETIRED"], to: "RETIRED" },
         // Steps of a retirement (nothing moves).
         stopped: { from: "*" },
         "keys-gathered": { from: "*" },
