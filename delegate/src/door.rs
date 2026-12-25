@@ -236,12 +236,10 @@ pub(crate) fn again_after(misses: u32) -> u64 {
 }
 
 /// Whether a read of content-addressed `id` would be answered NOT THERE here now (its last answer so, its backoff not
-/// due): asked now, it never reaches the network. Never of a contract the node HOLDS BY NOW (`Host::node_holds`): its page
-/// made it since. (12-25: a new account's node asked for its card a moment before its page PUT it; the page's `Decide`s
-/// were answered "the account's card is not there" from this record, 62 s, to the next wake-up.)
+/// due): asked now, it never reaches the network.
 pub fn not_there_yet<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     let w = identity::upkeep_wakeups(h);
-    entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { at } if w < at + again_after(e.misses))) && h.node_holds(id).flatten().is_none()
+    entry(h, id).is_some_and(|e| matches!(e.s, S::Gone { at } if w < at + again_after(e.misses)))
 }
 
 /// What listed `id` MOVED: its not-there backoff ended — read at its next ask.
@@ -919,7 +917,7 @@ pub fn issue<H: Host>(h: &mut H, io: Vec<Io>) -> (Vec<Io>, Vec<Reply>) {
             Some(S::Asked(_)) if asked.contains(&id) || waits_unlisted() => continue,
             // NOT THERE (content-addressed), not due again yet: answered here.
             // (…and a contract that can change, not there: the same backoff, subscribed or not — `got`.)
-            Some(S::Gone { .. }) if (!subscribe || e.is_some_and(|e| e.changes())) && not_there_yet(h, &id) => {
+            Some(S::Gone { at }) if (!subscribe || e.is_some_and(|e| e.changes())) && w < at + again_after(e.map_or(1, |e| e.misses)) => {
                 here.push(Reply::Got { id, state: None });
                 continue;
             }
@@ -1035,11 +1033,6 @@ pub fn wanted_count<H: Host>(h: &H) -> usize {
 /// Whether an ask of this contract is out.
 pub fn waits<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     matches!(entry(h, id).map(|e| e.s), Some(S::Asked(_)))
-}
-/// Whether it is to be SUBSCRIBED now that its read is answered (`first`): followed, its place taken (`issue`), its
-/// subscription not answered yet.
-pub fn to_subscribe<H: Host>(h: &H, id: &[u8; 32]) -> bool {
-    entry(h, id).is_some_and(|e| e.follows && !e.subscribed) && list::<H, [u8; 32]>(h, SUBS).contains(id)
 }
 /// AN ASK STILL OUT (sent, not answered): the rounds are driven when none is — the answers taken together.
 pub fn outstanding<H: Host>(h: &H) -> bool {

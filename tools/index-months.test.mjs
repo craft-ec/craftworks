@@ -211,31 +211,3 @@ test("a long list: its very last bags filled by somebody else: what is added aft
   assert.ok(all.some(x => x.at === AT + 20000));
   assert.equal(new Set(all.map(x => x.ref).filter(x => x !== "x")).size, 5002);
 });
-
-// THE PUBLIC SPACES' LIST (`openSpaces`, `spaces`): its items are the owners' NODES' (`acts::listing`), its bags pages make.
-test("the public spaces' list: the next bag made before the one before is full, and read past it", async () => {
-  bags.clear();
-  const spaceBag = async k => hex(await (await bagsMod.start({ require: async () => ({ glue: { CraftworksCore: { inbox_address: b => b } } }) })).refAddress(`discover:spaces${k ? ` #${k}` : ""}`));
-  const [first, second, third] = await Promise.all([0, 1, 2].map(spaceBag));
-  const put = (address, from, n) => { for (let i = from; i < from + n; i++) add(address, JSON.stringify({ id: `s${i}` })); };
-  await (await page(mod)).index.openSpaces();
-  assert.deepEqual([...bags.keys()], [first], "made when nobody has");
-  put(first, 0, 511);
-  await (await page(mod)).index.openSpaces();
-  assert.equal(bags.size, 1, "not yet");
-  put(first, 511, 1);
-  await (await page(mod)).index.openSpaces();
-  assert.deepEqual([...bags.keys()], [first, second], "from half of one");
-  put(first, 512, 448);
-  put(second, 960, 700);
-  const p = await page(mod);
-  assert.equal((await p.index.spaces()).length, 1660);
-  await p.index.openSpaces();
-  assert.ok(bags.has(third));
-  // A full list whose next bag nobody made is not "no answer"; a silent node is, never a short list.
-  bags.delete(second);
-  assert.equal((await (await page(mod)).index.spaces()).length, 960);
-  silent = true;
-  await assert.rejects((await page(mod)).index.spaces.strict(), e => e.kind === "not-yet");
-  silent = false;
-});

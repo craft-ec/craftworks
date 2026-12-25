@@ -53,7 +53,6 @@ function world(script) {
     get: async id => (reads.push(id), { kind: "got", id }),
     read: async () => true,
     onContract: () => () => {},
-    listen: () => {},
     within: (p, ms, dflt) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]),
     WAIT: { hint: 1500, show: 5000, ask: 30000, answer: 120000 },
   };

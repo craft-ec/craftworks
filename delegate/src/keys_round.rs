@@ -1154,10 +1154,6 @@ fn owe_acts<H: Host>(h: &mut H, r: &mut Round, m: &Mandate, gov: &craftworks_gov
 /// only once it is there. Before, done when sent — and a PUT into a bag this node does not hold waits on its read
 /// (`door::hold_first`) and is let go when the bag is not there, so the space stayed out of Discover till the next day.
 /// Not there: sent again, 6 wake-ups later, then 12, 24, … at most `LIST_AGAIN_MAX`.
-/// WHICH BAG: the first that holds it, else the first with room (`acts::lists`; 12-25: past 1,024 spaces the one bag kept
-/// the most-worked items, whoever's, and the rest were in no Discover). Each is READ before it is written: a full one
-/// takes nothing more from here — an item more puts another's out. One not there yet is waited for (the door's backoff):
-/// a page makes it (`index.openSpaces`).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Listed {
     /// The item (its hash's first 8) and the day it is for.
@@ -1173,47 +1169,34 @@ pub(crate) const LIST_AGAIN_MAX: u64 = 60;
 fn list_space<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32], name: &str, item: &[u8], now_ms: u64) -> Vec<Io> {
     use sha2::Digest;
     let of = (sha2::Sha256::digest(item)[..8].try_into().expect("8"), now_ms / 86_400_000);
-    let key = [LISTED, &member[..], &space[..]].concat();
-    let was = h.get_secret(&key).and_then(|b| bincode::deserialize::<Listed>(&b).ok()).filter(|l| l.of == of);
+    let k = [LISTED, &member[..], &space[..]].concat();
+    let was = h.get_secret(&k).and_then(|b| bincode::deserialize::<Listed>(&b).ok()).filter(|l| l.of == of);
     if was.as_ref().is_some_and(|l| l.seen) {
         return Vec::new();
     }
-    let mut at = None;
-    for k in 0..crate::acts::LISTING_BAGS {
-        let Some((bag, copy)) = crate::door::bag_copy(h, &crate::acts::listing_address(k)) else { return Vec::new() };
-        let says = copy.map(|st| crate::acts::lists(k, &st, item));
-        if says != Some(crate::acts::Lists::Full) {
-            at = Some((k, bag, says));
-            break;
-        }
-    }
-    let Some((k, bag, says)) = at else { return Vec::new() };
+    let Some((bag, copy)) = crate::door::bag_copy(h, &crate::acts::pointers_address("discover:spaces")) else { return Vec::new() };
     let w = identity::upkeep_wakeups(h);
     let sent = was.as_ref().map_or(0, |l| l.sent);
-    let said = |h: &mut H, what: &str| identity::upkeep_trace(h, &[format!("keys [{}]: {name} {what} (a public space this account owns{})", hex(&space[..6]), if k > 0 { format!("; bag {k} of the list") } else { String::new() })]);
+    let said = |h: &mut H, what: &str| identity::upkeep_trace(h, &[format!("keys [{}]: {name} {what} (a public space this account owns)", hex(&space[..6]))]);
     // (Seen only after this day's PUT: each day's keeps the item alive.)
-    if sent > 0 && (crate::acts::listed_once_sent() || says == Some(crate::acts::Lists::Holds)) {
-        h.set_secret(&key, &bincode::serialize(&Listed { of, seen: true, sent, looked: true, next: 0 }).expect("encodes"));
+    if sent > 0 && (crate::acts::listed_once_sent() || copy.is_some_and(|st| crate::acts::lists(&st, item))) {
+        h.set_secret(&k, &bincode::serialize(&Listed { of, seen: true, sent, looked: true, next: 0 }).expect("encodes"));
         said(h, "listed in Discover");
         return Vec::new();
     }
     crate::upkeep::stand(h, member, space);
     // THE LOOK: the bag read again after the send, judged on the next round — never sent again unlooked.
     if let Some(l) = was.as_ref().filter(|l| !l.looked) {
-        h.set_secret(&key, &bincode::serialize(&Listed { of, seen: false, sent, looked: true, next: l.next }).expect("encodes"));
-        return vec![Io::Get { id: bag, subscribe: true }];
-    }
-    // (Not read here yet, or let go: read — whether it has room is not known.)
-    if says.is_none() {
+        h.set_secret(&k, &bincode::serialize(&Listed { of, seen: false, sent, looked: true, next: l.next }).expect("encodes"));
         return vec![Io::Get { id: bag, subscribe: true }];
     }
     if was.is_some_and(|l| w < l.next) {
         return Vec::new();
     }
     let again = (crate::versioned::STAND_EVERY << (sent + 1).min(10)).min(LIST_AGAIN_MAX);
-    h.set_secret(&key, &bincode::serialize(&Listed { of, seen: false, sent: sent + 1, looked: false, next: w + again }).expect("encodes"));
+    h.set_secret(&k, &bincode::serialize(&Listed { of, seen: false, sent: sent + 1, looked: false, next: w + again }).expect("encodes"));
     said(h, if sent == 0 { "sent to Discover" } else { "not in Discover yet: sent again" });
-    vec![crate::acts::listing_put(k, item)]
+    vec![crate::acts::listing_put(item)]
 }
 
 /// A SPACE's VIEW FOR ITS GROUPS (`acts::GroupView`, `member ‖ parent`): kept from the parent's WHOLE picture only (a

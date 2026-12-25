@@ -437,20 +437,14 @@ fn upkeep_writes_its_own_feed_listing_it_first_when_new_and_flushes_when_due() {
     let (_, got) = read_files(&net, writers.clone(), &epochs);
     assert_eq!(got.keys().filter(|k| k.starts_with("k/m")).count(), 40, "every row read back (tree and tail)");
 
-    // A STEP SIGNED AND LOST (its write never landed): waited for (`write::UNREAD_WAIT` wake-ups), then the next write
-    // goes past it as a whole state, not wedged.
+    // A STEP SIGNED AND LOST (its write never landed): the next write goes past it as a whole state, not wedged.
     let (mut r, _) = read_files(&net, writers.clone(), &epochs);
     let lost = write::rows(&mut h, &member, &codes(), &mut r, "files", &[(b"k/lost".to_vec(), Some(b"never landed".to_vec()))], [40; 12], false, true).unwrap();
     assert!(matches!(lost, Next::Done(_)), "signed (and then lost: not applied to the network)");
-    let after = [(b"k/after".to_vec(), Some(b"written past it".to_vec()))];
-    for _ in 0..write::UNREAD_WAIT {
-        let (mut r, _) = read_files(&net, writers.clone(), &epochs);
-        assert!(write::rows(&mut h, &member, &codes(), &mut r, "files", &after, [41; 12], false, true).is_err(), "it may still be on its way");
-        identity::upkeep_woke(&mut h);
-        write::woke(&mut h);
-    }
     let (mut r, _) = read_files(&net, writers.clone(), &epochs);
-    let Next::Done(past) = write::rows(&mut h, &member, &codes(), &mut r, "files", &after, [41; 12], false, true).unwrap() else { panic!("written") };
+    let Next::Done(past) = write::rows(&mut h, &member, &codes(), &mut r, "files", &[(b"k/after".to_vec(), Some(b"written past it".to_vec()))], [41; 12], false, true).unwrap() else {
+        panic!("written")
+    };
     assert!(matches!(past.io[0], Io::Put { code: upkeep::Code::Tail, .. }), "past the lost step: the whole state");
     apply(&mut net, &r, &past, &me, "files");
     let (_, got) = read_files(&net, writers.clone(), &epochs);

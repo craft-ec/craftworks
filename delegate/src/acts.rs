@@ -38,8 +38,6 @@ thread_local! {
     pub(crate) static NO_VOUCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL: Discover's item taken as listed once sent (never looked for, never sent again that day).
     pub(crate) static LISTED_ONCE_SENT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// THE NEGATIVE CONTROL: Discover's list one bag, full or not (past its cap it keeps the most-worked items).
-    pub(crate) static ONE_LISTING_BAG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// A MUTANT: each act keyed by a fresh draw (a page's `newId`), not by what it is about — two nodes, two rows.
     pub(crate) static DRAWN_KEYS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
@@ -58,7 +56,6 @@ control!(no_lapse, NO_LAPSE);
 control!(no_listing, NO_LISTING);
 control!(no_vouch, NO_VOUCH);
 control!(listed_once_sent_, LISTED_ONCE_SENT);
-control!(one_listing_bag, ONE_LISTING_BAG);
 pub(crate) fn listed_once_sent() -> bool {
     listed_once_sent_()
 }
@@ -201,8 +198,7 @@ fn listing_act(g: &Gov, did: &str) -> Option<String> {
 
 /// DISCOVER's LIST of public spaces (roles.js `keepListed` hourly and its act hook, before): a PUBLIC server this
 /// account OWNS is listed — its description `{ id, name, kind, governance: { owner, nonce } }` (index.js `listSpace`'s
-/// bytes, so a page's earlier item and this one are one) dropped into the pointer list `discover:spaces`
-/// (`listing_address`). WHO: the
+/// bytes, so a page's earlier item and this one are one) dropped into the pointer bag `discover:spaces`. WHO: the
 /// owner's nodes; the same bytes from each. `None`: not owed.
 pub fn listing(gov: &Gov, me: &str, m: &Mandate) -> Option<Vec<u8>> {
     if no_listing() || gov.owner.as_deref() != Some(me) || m.kind != "server" || !gov.is_public() {
@@ -217,33 +213,13 @@ pub fn pointers_address(r: &str) -> [u8; 32] {
     let d: [u8; 32] = sha2::Sha256::digest(format!("craftworks pointers {r}").as_bytes()).into();
     identity::inbox_address(&d)
 }
-/// Bag `k` of Discover's list: CONTINUED past a full one (`bag::chained`; index.js `spacesAddress`, the same names): the
-/// first where it always was, so what a page or a node from before reads and adds to; the next `… #1`, `… #2`.
-pub fn listing_address(k: u32) -> [u8; 32] {
-    if k == 0 { pointers_address("discover:spaces") } else { pointers_address(&format!("discover:spaces #{k}")) }
+/// Whether the bag `state` (Discover's list) holds `item`.
+pub fn lists(state: &[u8], item: &[u8]) -> bool {
+    craftworks_bag_contract::read(&pointers_address("discover:spaces"), state).is_some_and(|its| its.iter().any(|x| craftworks_bag_contract::payload(x) == item))
 }
-/// How many of its bags are looked in (index.js `chain`'s).
-pub const LISTING_BAGS: u32 = 64;
-/// What bag `k`'s copy `state` says of `item`: in it; not, and FULL (the next bag is the one to look in); or not, with room.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Lists {
-    Holds,
-    Full,
-    Room,
-}
-pub fn lists(k: u32, state: &[u8], item: &[u8]) -> Lists {
-    let its = craftworks_bag_contract::read(&listing_address(k), state).unwrap_or_default();
-    if its.iter().any(|x| craftworks_bag_contract::payload(x) == item) {
-        Lists::Holds
-    } else if !one_listing_bag() && craftworks_bag_contract::chained::full(its.iter().map(|x| craftworks_bag_contract::payload(x).len())) {
-        Lists::Full
-    } else {
-        Lists::Room
-    }
-}
-/// Its PUT into bag `k`: the item in the bag (a host merges it into what it holds).
-pub fn listing_put(k: u32, item: &[u8]) -> crate::upkeep::Io {
-    let address = listing_address(k);
+/// Its PUT: the item in the bag (a host merges it into what it holds).
+pub fn listing_put(item: &[u8]) -> crate::upkeep::Io {
+    let address = pointers_address("discover:spaces");
     crate::upkeep::Io::Put { code: crate::upkeep::Code::Bag, params: address.to_vec(), state: craftworks_bag_contract::encode(&address, &[craftworks_bag_contract::grind(&address, item)]) }
 }
 
