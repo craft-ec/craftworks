@@ -27,7 +27,8 @@
 const shown = (did, handle) => `${handle ?? ""}#${String(did).replace(/^did:craftec:/, "").slice(0, 6)}`;
 // A person's NAME ON A PAGE — the one way one is drawn: an element showing what is known now (never waited on),
 // its text replaced when their card is read.
-// With their BADGE (rewards §5a): ⭐ PRO, 💎 VIP — their level now, from their public contributions.
+// With their BADGE (rewards §5a): ⭐ PRO, 💎 VIP — their level now, from their public contributions (none while levels
+// are not offered: `levelOf`).
 const BADGE = { pro: " ⭐ PRO", vip: " 💎 VIP" };
 const nameElOf =
   (ctx, { name, levelOf, known = () => null }) =>
@@ -176,9 +177,11 @@ export async function start(ctx) {
     await t.put("contrib", JSON.stringify(list.map(c => ({ at: c.at, amount: c.amount, days: c.days }))));
     levels.delete(sp.id);
   }
-  // A person's LEVEL now, from their card's contributions (once per page per person).
+  // A person's LEVEL now, from their card's contributions (once per page per person): what is SHOWN of them, so none
+  // while levels are not offered. (Who may open what is `usage`'s and the identity's, unchanged by it.)
   const levels = new Map();
-  function levelOf(did) {
+  async function levelOf(did) {
+    if (!(await ctx.require("kinds")).LEVELS_OPEN) return { id: "free", name: "Free" };
     return ctx.cache(levels, did, () => Promise.all([card(did), ctx.require("usage")]).then(([c, u]) => u.levelFrom(c?.contrib ?? [])), () => ({ id: "free", name: "Free" }));
   }
 

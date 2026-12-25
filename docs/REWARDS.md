@@ -172,6 +172,11 @@ A contributor's claims only steer their own contribution (§1): misreporting can
 
 ## 5a. Levels, gated items, paying for one item (owner, 2026-10-07)
 
+- **NOT OFFERED YET (owner, 2026-12-25): "pro and vip roles comes with paid which we don't have the method released yet.
+  we should gate them together."** One switch, `LEVELS_OPEN` in `packages/kinds.js`, off until a contribution is a real
+  payment: no composer offers PRO or VIP, no name shows a badge, the Wallet has no Contribute or Earnings, and a preview
+  contribution is refused. What was already made for a level stays sealed to it, its members stay in.
+
 - **Levels: FREE, PRO, VIP**, by what a person is giving NOW — the sum of their active contributions' daily shares
   (§ Split per day), as a month: PRO from 5 tokens a month, VIP from 20 (placeholders, one place to change). A level
   lasts while its contributions run (a week or a month each), and ends with them: nothing to renew or cancel. Public,

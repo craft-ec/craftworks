@@ -11,8 +11,8 @@
 //   a.value()      // "public" | "private" (yours) | "members" (a space's)
 //   await audience.initialFor(kind, space)   // the ONE default (the picker starts on it; code making an item uses it)
 //   a.isPublic()   // read by everyone (its files are put public)
-//   a.level()      // "" (anyone who sees it) | "pro" | "vip": the LEVEL who may open it (rewards §5a) — enforced in
-//                  // Craftworks' pages only until gated keys are built (said beside the choice)
+//   a.level()      // "" (anyone who sees it) | "pro" | "vip": the LEVEL who may open it (rewards §5a) — offered only while
+//                  // levels are (`kinds.LEVELS_OPEN`), or for what has one already (`picker({ level })`: a draft's), kept
 // THE WRITE RULE an item stores from this control's choices (pure; tested: tools/write-rules.test.mjs): each
 // action's own choice ("" = as the one choice), else the one choice — EVERY choice kept, "anyone" too (10-11, measured
 // on fx: "anyone" left unwritten as "the default" made the item follow its author's own policy — `author` there —
@@ -47,7 +47,7 @@ export async function start(ctx) {
     if (sp && sp.kind !== "account") return (await ctx.optional("audience: publicIn", items.publicIn(sp, kind), () => false)) ? "public" : "members";
     return (await ctx.require("kinds")).yoursStartsAs(kind);
   }
-  async function picker({ space: sp = null, kind = "post", initial = null } = {}) {
+  async function picker({ space: sp = null, kind = "post", initial = null, level = "" } = {}) {
     initial ??= await initialFor(kind, sp);
     // The choices here: yours, or what the space's policy allows for this kind.
     // A space's: everyone (where it may), its members — or fewer: a role's holders, the admins, the owner (sealed to
@@ -120,17 +120,21 @@ export async function start(ctx) {
     }
     const custom = h("details", {}, h("summary", { textContent: "Set each one apart" }), h("div", { className: "in" }, ...ACTS.map(([a, label]) => h("label", {}, label, each[a]))));
     // WHO CAN OPEN IT: a contribution LEVEL (rewards §5a), on top of who sees it.
-    const lsel = h("select", { className: "field", name: "level" }, ...[["", "Anyone who sees it"], ["pro", "PRO and VIP"], ["vip", "VIP only"]].map(([value, textContent]) => h("option", { value, textContent })));
+    // (While levels are not offered: only the one it has already, or none — never dropped unseen, never a new one.)
+    const { LEVELS_OPEN } = await ctx.require("kinds");
+    const levels = [["", "Anyone who sees it"], ["pro", "PRO and VIP"], ["vip", "VIP only"]].filter(([v]) => LEVELS_OPEN || !v || v === level);
+    const lsel = h("select", { className: "field", name: "level" }, ...levels.map(([value, textContent]) => h("option", { value, textContent, defaultSelected: value === level })));
+    const leveled = levels.length > 1;
     const lnote = h("small", { textContent: "Everyone else sees a public teaser." });
     // WHO SEES IT is always shown; the rarer two are folded away, the line saying what they are set to.
     const words = h("summary", {});
     const said = x => x.selectedOptions[0].textContent;
     const say = () => {
       const plain = !lsel.value && !wsel.selectedIndex && !Object.values(each).some(x => x.value);
-      words.textContent = plain ? "More choices" : `Opened by: ${said(lsel)} · Comments and votes: ${said(wsel)}${Object.values(each).some(x => x.value) ? ", some set apart" : ""}`;
+      words.textContent = plain ? "More choices" : `${leveled ? `Opened by: ${said(lsel)} · ` : ""}Comments and votes: ${said(wsel)}${Object.values(each).some(x => x.value) ? ", some set apart" : ""}`;
       lnote.hidden = !lsel.value;
     };
-    const more = h("details", {}, words, h("div", { className: "in" }, h("label", {}, "Who can open it", lsel), lnote, h("label", {}, "Who may comment, vote and share", wsel), custom));
+    const more = h("details", {}, words, h("div", { className: "in" }, ...(leveled ? [h("label", {}, "Who can open it", lsel), lnote] : []), h("label", {}, "Who may comment, vote and share", wsel), custom));
     more.addEventListener("change", say);
     more.addEventListener("toggle", say); // (a form reset sets them back and says nothing)
     say();

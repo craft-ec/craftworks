@@ -136,7 +136,7 @@ export async function start(ctx) {
     coverPick.onReady(ref => ((chosen = markdown.keyOf(ref)), covers(), touch()));
 
     // WHOM IT IS FOR (`audience`, the one choice), once published — a published article keeps its own.
-    who = editRef ? null : await audience.picker({ space: sp, kind: "post", initial: b.audience ?? null });
+    who = editRef ? null : await audience.picker({ space: sp, kind: "post", initial: b.audience ?? null, level: b.level ?? "" });
     const when = h("input", { type: "datetime-local", ariaLabel: "Publish at", value: Number.isFinite(b.due) ? local(b.due) : "" });
     // WHEN: now, or at a time chosen — the one button then schedules it.
     const whenSel = h("select", { name: "when" }, h("option", { value: "", textContent: "Now" }), h("option", { value: "later", textContent: "At a time you choose", selected: !!when.value }));

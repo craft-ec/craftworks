@@ -12,7 +12,8 @@
 //   usage.reading(pageElement, itemRef, { kind, title })     // its time on the page counted (an item that does not play)
 //   await usage.month("2026-10")                             // [{ ref, kind, title, s, b, n }], most used first
 //   await usage.flush()
-//   await usage.contribute(amount, days = 30)                // a contribution (SHADOW: a preview, nothing given)
+//   await usage.contribute(amount, days = 30)                // a contribution (SHADOW: a preview, nothing given;
+//                                                          // refused while `kinds.LEVELS_OPEN` is off)
 //   await usage.contributions()                              // [{ at, amount, days }]
 //   await usage.level()                                      // { id: "free"|"pro"|"vip", name, perMonth, next }
 //   await usage.levelPlan()                                  // [{ id, name, until: "YYYY-MM-DD" }] — the level ahead
@@ -182,6 +183,8 @@ export async function start(ctx) {
   const DECIMALS = 8;
   const SPLIT = { creators: 0.6, carriers: 0.3, network: 0.1 };
   async function contribute(amount, days = DAYS) {
+    // (Refused while levels are not offered: a preview gives its maker PRO or VIP for nothing.)
+    if (!(await ctx.require("kinds")).LEVELS_OPEN) throw Object.assign(new Error("PRO and VIP are not available yet"), { kind: "refused" });
     const t = await storage.table("contrib");
     await t.settled;
     const at = Date.now();

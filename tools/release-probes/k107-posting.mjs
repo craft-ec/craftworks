@@ -67,7 +67,7 @@ const note = (own, level = "") => async title => {
   if (own) {
     await (await inAny(".keep .composer .cw-aud > details > summary")).click();
     await (await inAny(".keep .composer .cw-aud select[name=write]")).selectOption(own);
-    await (await inAny(".keep .composer .cw-aud select[name=level]")).selectOption(level);
+    if (level) await (await inAny(".keep .composer .cw-aud select[name=level]")).selectOption(level);
   }
   await (await inAny(".keep .composer .close")).click();
 };
@@ -108,7 +108,20 @@ const n1 = await made("note", "Note after", note());
 want(n1, "followers", "a note: what everything is set to");
 const n2 = await made("note", "Note its own", note("friends"));
 n2 && check("a note: what was chosen on it", n2.write?.vote === "friends", n2);
-const n3 = await made("note", "Note for PRO", note("author", "pro"));
+// (PRO and VIP are offered only while the site's switch is on, `kinds.LEVELS_OPEN`: off, no form names them.)
+const levels = await A.ev(async () => (await app.require("kinds")).LEVELS_OPEN);
+const n3 = levels ? await made("note", "Note for PRO", note("author", "pro")) : null;
+if (!levels) {
+  const n4 = await made("note", "Note for its author", note("author"));
+  n4 && check("a note: only its author may comment and vote, for no level", n4.write?.vote === "author" && !n4.level, n4);
+  const named = await A.ev(async () => {
+    const audience = await app.require("audience");
+    const out = [];
+    for (const k of ["post", "note", "music", "movie", "photo", "file", "book"]) if (/\b(PRO|VIP)\b/.test((await audience.picker({ kind: k })).el.textContent)) out.push(k);
+    return out;
+  });
+  check("no form offers PRO or VIP while they are closed", named.length === 0, named);
+}
 n3 && check("a note for PRO only: kept so, with what was chosen on it", n3.level === "pro" && n3.write?.vote === "author", n3);
 const poll = await made("poll", "Poll after", async t => {
   await go("#/vote/new-poll");

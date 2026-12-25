@@ -23,6 +23,11 @@
 //   kinds.action("ballot")   // the policy action a kind is written under when not the default ("vote"), else null
 //   kinds.policyDomain("movie") // the DOMAIN whose settings govern it in a space ("video"; a post: "text"; a subtitle:
 //                             // "subtitle") — content decides, not the app showing it (one app may show every domain)
+// PRO, VIP AND GIVING, ONE SWITCH (owner 12-25: "pro and vip roles comes with paid which we don't have the method
+// released yet. we should gate them together"): off, no page offers a level, a badge or the Wallet's Contribute and
+// Earnings. What was made for a level STAYS sealed to it and its members stay in: this hides the offer, never opens an
+// item. Set true when a contribution is a real payment (REWARDS §5a "LIVE, THE LEVELS ARE PAID").
+const LEVELS_OPEN = false;
 // The domains kept private at first in their maker's own space (`yoursStartsAs`).
 const KEPT_PRIVATE = new Set(["file", "note", "doc", "sheet", "slides", "wiki", "bundle", "chat"]);
 export async function start() {
@@ -157,6 +162,7 @@ export async function start() {
     vote: { look: "card", votes: false, comments: true, about: false },
   };
   return {
+    LEVELS_OPEN,
     // (A BUNDLE's page is a card — its members listed by its app — with votes, comments and its about.)
     parts: kind => (kind === "bundle" ? { look: "list", votes: true, comments: true, about: true } : PARTS[byKind.get(kind)?.domain] ?? { look: "card", votes: false, comments: false, about: false }),
     of: kind => byKind.get(kind) ?? onTo.get(kind) ?? null,
