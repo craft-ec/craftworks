@@ -41,7 +41,9 @@ no space dropdown and no app dropdown.
   Contact every space's people in one list. A space's Home is the Spaces app's page for it (capabilities and their
   rules, people, settings), never a way into its apps. SETS are BUNDLES: an item of its own (kind `bundle`, its own
   capability) naming members of ANY kind in order — an album, a course, a collection; not tags — kept per group by the
-  Bundle app and added to from any item's page. One list of where an app can be (`places`) feeds
+  Bundle app and added to from any item's page. A PLAYLIST is a bundle made to be played (`meta.playlist`, 12-25), not a
+  second kind of set: songs, podcasts and videos together, listed in Audio and Video too; `bundle-view` is how any
+  bundle looks and plays, on its one page (`item-page`). One list of where an app can be (`places`) feeds
   them all; the loader draws none. A SHARED view never crosses spaces; the PERSONAL view may gather across every space
   the person is in (Board's Feed, unread across spaces). Messages is personal only: conversations between equals — who
   needs governance makes a space.
@@ -304,6 +306,14 @@ decide what loads, and nothing else is asked. The post's own captions come first
   language, the size and Off; the same lines as a transcript under it, where a click plays from a line.
 - AN AUDIO plays as a video does (12-25): the same controls (`player-chrome`), on its cover, in one square size wherever
   it is — its page, a post, the editor — before and while it plays; no cover: its icon there. Its speed is on the bar.
+- WHAT PLAYS goes on whatever app is open (`now-playing`, the page's; 12-25). An app's frame ends when it is left, so an
+  audio always plays in the PAGE, and a cover in a frame shows and drives it; a video plays on its page and goes on in a
+  small window once that page is left while it plays (`lend`, `takeBack`). One thing plays at a time. `player-bar` shows it
+  over the dock: ONE SET OF CONTROLS, so no bar where the cover of what plays is on the screen with its own. Its QUEUE is
+  the list it was opened from (`list`), changed by hand (play next, add, move, take out, shuffle, repeat); an item one may
+  not open is passed over. A playlist plays whole (`playAll`), in order or shuffled, and the queue can be kept as one: what
+  it holds stays under each item's own audience, so another person sees “Not available to you” in the place of one they
+  may not open, never its name. Where one stopped in a long one is a preference of the account (`playing`, the last 40).
 - AN AUDIO's are something to READ (`read-along`, 12-24), beside its cover on its page: LYRICS, each line large, the one
   sung now standing out; or a TRANSCRIPT, in paragraphs by who speaks and where they pause, each with its time, with a
   search. Both follow what plays until the reader scrolls, and a press on any words plays from there. WITH NO TIMES

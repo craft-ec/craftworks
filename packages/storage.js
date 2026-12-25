@@ -946,11 +946,27 @@ export async function start(ctx) {
       const valueOf = value => (typeof value === "function" ? value() : typeof value === "string" ? enc.encode(value) : value);
       for (let i = 0; i < rows.length; ) {
         // (The rows this step takes: up to the tail's flush — at least one.)
-        const these = rows.slice(i, i + Math.max(1, Core.flush_at() - core.tail_pending(id)));
-        await signed(() => {
-          const kv = these.map(([key, value]) => [enc.encode(key), valueOf(value)]);
-          return kv.length === 1 ? core.tail_prepare(id, kv[0][0], kv[0][1]) : core.tail_prepare_rows(id, kv);
-        }, "saving to");
+        let these = rows.slice(i, i + Math.max(1, Core.flush_at() - core.tail_pending(id)));
+        const save = () =>
+          signed(() => {
+            const kv = these.map(([key, value]) => [enc.encode(key), valueOf(value)]);
+            return kv.length === 1 ? core.tail_prepare(id, kv[0][0], kv[0][1]) : core.tail_prepare_rows(id, kv);
+          }, "saving to");
+        // FULL BY BYTES before its rows are due (12-25: songs with their covers, 9 KB a row — the 28th was refused, and so
+        // was every one after it, on every page opened later): flushed, and this step made again; one of several rows still
+        // over the limit on an empty tail goes in halves. (Said two ways: the second where the rows alone fit and their
+        // framing does not — 36 songs picked at once met it.)
+        for (let flushed = false; ; ) {
+          try {
+            await save();
+            break;
+          } catch (e) {
+            if (!/flushed into its tree first|not a step the tail takes/.test(String(e?.message ?? e))) throw e;
+            if (!flushed && core.tail_pending(id)) (flushed = true), await flush();
+            else if (these.length > 1) these = these.slice(0, Math.ceil(these.length / 2));
+            else throw e;
+          }
+        }
         if (i === 0 && afterCreate && (making || !listedHere))
           await Promise.resolve()
             .then(afterCreate)

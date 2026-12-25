@@ -127,9 +127,10 @@ export async function start(ctx) {
   // file shows the same wherever it is (Videos, Audio, inline in a post). Lyrics, being long, stay with the caller.
   async function make(file, opts = {}) {
     const t = await ctx.optional("video-studio: probe", probe(file), () => null);
-    const tags = t ? Object.fromEntries(["title", "artist", "album", "year", "genre"].map(k => [k, t[k]]).filter(([, v]) => v)) : {};
+    const tags = t ? Object.fromEntries(["title", ...DETAILS].map(k => [k, t[k]]).filter(([, v]) => v)) : {};
     const ref = await made(file, opts);
-    return Object.keys(tags).length ? { ...ref, tags } : ref;
+    // (Sent as it is, it has only what was read here: its cover and its length.)
+    return { ...(t?.cover ? { preview: t.cover } : {}), ...(t?.duration ? { duration: t.duration } : {}), ...ref, ...(Object.keys(tags).length ? { tags } : {}) };
   }
   async function made(file, opts) {
     try {
@@ -236,7 +237,7 @@ export async function start(ctx) {
       vid,
       renditions: [made],
       pending: [],
-      tags: { title: tags.title ?? null, artist: tags.artist ?? null, album: tags.album ?? null, genre: tags.genre ?? null, year: tags.date ? new Date(tags.date).getFullYear() : null, lyrics: tags.lyrics ?? null },
+      tags: { title: tags.title ?? null, ...detailsOf(tags), lyrics: tags.lyrics ?? null },
       pub: !!pub,
       keepOriginal: !!keepOriginal,
       ...(source ? { source } : {}),
@@ -261,12 +262,16 @@ export async function start(ctx) {
       fr.readAsDataURL(b);
     });
   }
+  // WHAT A FILE's TAGS SAY IT IS (`media-catalog` browses by them): its numbers in the album, and who the album is by where
+  // that is not the song's artist.
+  const DETAILS = ["artist", "album", "albumArtist", "track", "disc", "year", "genre"];
+  const detailsOf = t => ({ artist: t.artist ?? null, album: t.album ?? null, albumArtist: t.albumArtist && t.albumArtist !== t.artist ? t.albumArtist : null, track: t.trackNumber || null, disc: t.discNumber && (t.discsTotal ?? 2) > 1 ? t.discNumber : null, genre: t.genre ?? null, year: t.date && !Number.isNaN(+new Date(t.date)) ? new Date(t.date).getFullYear() : null });
   // The TAGS a file carries (title, artist, album, genre, year; embedded lyrics; its cover), to fill the upload form.
   async function probe(file) {
     const M = await mb();
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const t = await ctx.optional("video-studio: input.getMetadataTags", input.getMetadataTags(), () => ({}));
-    return { title: t.title ?? null, artist: t.artist ?? null, album: t.album ?? null, genre: t.genre ?? null, year: t.date ? new Date(t.date).getFullYear() : null, lyrics: t.lyrics ?? null, cover: await coverOf(t), video: !!(await ctx.optional("video-studio: input.getPrimaryVideoTrack", input.getPrimaryVideoTrack(), () => null)) };
+    return { title: t.title ?? null, ...detailsOf(t), lyrics: t.lyrics ?? null, cover: await coverOf(t), duration: await ctx.optional("video-studio: input.computeDuration", input.computeDuration(), () => null), video: !!(await ctx.optional("video-studio: input.getPrimaryVideoTrack", input.getPrimaryVideoTrack(), () => null)) };
   }
   const widthFor = (w, h, hh) => Math.max(2, Math.round((hh * w) / h / 2) * 2);
   // ONE RENDITION made and stored: its manifest entry (null: this browser's encoder refused it).

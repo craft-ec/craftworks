@@ -357,8 +357,14 @@ export async function start(ctx) {
         else await t.remove(key);
       },
       // `aud`: who sees it changed in place (`"members"`, or null: as its place reads) — its id kept.
-      async edit(id, body, { files = null, meta = null, title = undefined, aud = undefined } = {}) {
+      async edit(id, body, { files = null, meta = null, title = undefined, aud = undefined, kind = undefined } = {}) {
         const it = mine(id);
+        // WHAT IT IS, corrected by its author (an "Audio" that is a song): another kind of the SAME domain — governed,
+        // listed and counted as before.
+        if (kind !== undefined && kind !== it.kind) {
+          if (it.by !== me || !K.domain(kind) || K.domain(kind) !== K.domain(it.kind)) throw new Error(`a ${it.kind} cannot become a ${kind}`);
+          it.kind = kind;
+        }
         if (aud !== undefined) it.aud = aud;
         // The version it replaces written out first (`storage.flushOwn`): kept in its history, however soon the edit.
         await (t.flushOwn ?? t.flushNow)?.().catch(e => ctx.failed("history", e, `before an edit: ${e?.message ?? e}`));

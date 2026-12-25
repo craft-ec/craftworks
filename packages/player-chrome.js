@@ -68,6 +68,7 @@ export async function start(ctx) {
     }
     .cw-pc.cw-pc .cw-pc-row button.cc[aria-pressed="true"] { box-shadow: inset 0 -3px #f03; border-radius: 0; }
     .cw-pc .cw-pc-row [hidden] { display: none; }
+    .cw-pc.cw-pc .cw-pc-row button:disabled { opacity: 0.4; cursor: default; }
     .cw-pc .cw-pc-row .time { font-variant-numeric: tabular-nums; white-space: nowrap; }
     .cw-pc .cw-pc-row .fill { flex: 1; }
     .cw-pc.cw-pc .cw-pc-row button { display: inline-grid; place-items: center; width: 34px; height: 30px; padding: 0; }
@@ -87,6 +88,8 @@ export async function start(ctx) {
     sound: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4zM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6z"/></svg>',
     muted: '<svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.6 3 2.7-2.7-1.4-1.4-2.7 2.7-2.7-2.7-1.4 1.4 2.7 2.7-2.7 2.7 1.4 1.4 2.7-2.7 2.7 2.7 1.4-1.4z"/></svg>',
     gear: '<svg viewBox="0 0 24 24"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L14.9 3h-4l-.4 2.9c-.6.3-1.2.6-1.7 1l-2.5-1-2 3.5L6.4 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.9h4l.4-2.9c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM12.9 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z"/></svg>',
+    prev: '<svg viewBox="0 0 24 24"><path d="M6 5h2.4v14H6zM19 5v14L9 12z"/></svg>',
+    next: '<svg viewBox="0 0 24 24"><path d="M15.6 5H18v14h-2.4zM5 5v14l10-7z"/></svg>',
     full: '<svg viewBox="0 0 24 24"><path d="M5 5h5v2H7v3H5zm9 0h5v5h-2V7h-3zM5 14h2v3h3v2H5zm12 0h2v5h-5v-2h3z"/></svg>',
   };
   document.head.append(style);
@@ -133,7 +136,17 @@ export async function start(ctx) {
       video.addEventListener("ratechange", rate);
       rate();
     }
-    const bar = h("div", { className: "cw-pc-bar" }, line, h("div", { className: "cw-pc-row" }, play, h("span", { className: "sound" }, mute, vol), time, h("span", { className: "fill" }), cc, gear, full));
+    // THE ONES BEFORE AND AFTER, for a media that has them (`now-playing`: `steps`, `step`).
+    const [prev, next] = [["Previous", "prev", -1], ["Next", "next", 1]].map(([title, k, by]) => h("button", { type: "button", title, innerHTML: ICON[k], hidden: true, onclick: () => video.step(by) }));
+    const steps = () => {
+      const s = video.steps ?? {};
+      prev.hidden = next.hidden = !(s.prev || s.next);
+      prev.disabled = !s.prev;
+      next.disabled = !s.next;
+    };
+    video.addEventListener("steps", steps);
+    steps();
+    const bar = h("div", { className: "cw-pc-bar" }, line, h("div", { className: "cw-pc-row" }, prev, play, next, h("span", { className: "sound" }, mute, vol), time, h("span", { className: "fill" }), cc, gear, full));
     // SETTINGS: quality (Auto, and what Auto plays now; or one rendition) and playback speed.
     const menu = h("div", { className: "cw-pc-menu", hidden: true, role: "menu" });
     // CAPTIONS: the languages there are, their size, and where they are managed — the CC button's own menu.
@@ -293,5 +306,5 @@ export async function start(ctx) {
     };
   }
 
-  return { attach, frame, clock };
+  return { attach, frame, clock, ICON };
 }

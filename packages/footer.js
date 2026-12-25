@@ -52,8 +52,10 @@ async function mountDock(ctx, el) {
     .cw-viewer .all a { display: grid; justify-items: center; gap: 6px; text-decoration: none; color: inherit; font-size: 13px; }
     .cw-viewer .foot { max-width: 1000px; margin: 32px auto 0; }
     .cw-viewer .none { max-width: 1000px; margin: 0 auto 32px; color: var(--cw-muted); }
-  }</style><div class="cw-dock-bar"><nav class="cw-dock" aria-label="Dock"></nav></div>`;
+  }</style><div class="cw-np-at"></div><div class="cw-dock-bar"><nav class="cw-dock" aria-label="Dock"></nav></div>`;
   const dock = el.querySelector(".cw-dock");
+  // WHAT IS PLAYING, over the dock (`player-bar`).
+  ctx.background("footer: player-bar", ctx.require("player-bar").then(b => b.mount(el.querySelector(".cw-np-at"))));
   const { h, icon: line, appIcon } = await ctx.require("theme");
   const appOf = route => (ctx.apps ?? []).find(a => a.route === route);
 

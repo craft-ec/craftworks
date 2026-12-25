@@ -69,7 +69,7 @@ export async function start(ctx) {
     return { el, start, media: null };
   }
 
-  function full(v, { outside = null } = {}) {
+  function full(v, { outside = null, list = null } = {}) {
     if (kinds.domain(v.kind) === "image") return picture(v, { outside });
     if (kinds.domain(v.kind) === "book") return reader(v);
     const audio = kinds.domain(v.kind) === "audio";
@@ -82,7 +82,7 @@ export async function start(ctx) {
     let strip = null;
     const onLevels = (labels, pick) => ((levels = [labels, pick]), c?.levels(labels, pick));
     const onLevel = l => ((label = l), c?.level(l));
-    const view = mediaView.create({ file: f, item: v.ref, kind: audio ? "audio" : "video", outside, itemKind: v.kind, onLevel, onLevels, cover: audio, place: audio, begin: audio ? null : () => start.click() });
+    const view = mediaView.create({ file: f, item: v.ref, kind: audio ? "audio" : "video", outside, list, itemKind: v.kind, onLevel, onLevels, cover: audio, place: audio, begin: audio ? null : () => start.click() });
     const video = view.media;
     if (!audio && f?.preview) video.poster = f.preview;
     // The whole poster is the ▶ (a click anywhere on it starts the player).
@@ -114,7 +114,7 @@ export async function start(ctx) {
       // rendition's (whichever plays).
       ctx.background("media-look: ctx.require", ctx.require("usage").then(async u => {
         const info = { kind: v.kind, title: v.title ?? f?.name ?? null };
-        u.watch(video, v.ref, info);
+        if (!audio) u.watch(video, v.ref, info); // (an audio's time is counted where it plays: `now-playing`)
         if (!f) return;
         // File REFS (not only roots): what brings bytes here is also kept for others (`keep.watched`) — not one's own.
         const mine = v.by === await space.me.strict();
@@ -141,6 +141,17 @@ export async function start(ctx) {
           view.on(c);
           view.play({ autoplay: true }).catch(e => (view.note.textContent = ctx.say(e)));
         };
+      // IN THE SMALL WINDOW until now (`now-playing`): it goes on here, from where it is.
+      if (f && !audio)
+        ctx.background("media-look: taken back", (async () => {
+          const now = await ctx.require("now-playing");
+          const was = await now.takeBack(now.keyOf(f), { file: f, item: v.ref, outside });
+          if (!was) return;
+          // (Left before now, half seen: from there once it is played.)
+          if (was.from) return void video.addEventListener("loadedmetadata", () => (video.currentTime = was.at), { once: true });
+          video.addEventListener("loadedmetadata", () => ((video.currentTime = was.at), was.paused && video.pause()), { once: true });
+          start.click();
+        })());
       ctx.background("media-look: scrubStrip", scrubStrip());
     };
     // (`said`: an audio's lyrics or transcript, for the page to place beside its cover.)

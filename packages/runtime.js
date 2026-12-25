@@ -69,6 +69,7 @@ export function install(ctx, { handled, stateOf, theme }) {
     let running = null;
     let again = false;
     let stopped = false;
+    let placed = false; // it was on the page once (or never came within the wait below)
     let retryIn = 0; // (a read still arriving: read again after this long, doubling)
     let retryT = null;
     const look = async (k, text, act = null) => {
@@ -81,7 +82,7 @@ export function install(ctx, { handled, stateOf, theme }) {
     const attached = () =>
       new Promise(done => {
         const t0 = performance.now();
-        const tick = () => (stopped ? done(false) : el.isConnected ? done(true) : performance.now() - t0 > 15000 ? done(false) : setTimeout(tick, 30));
+        const tick = () => (stopped ? done(false) : el.isConnected ? done(true) : performance.now() - t0 > 15000 ? ((placed = true), done(false)) : setTimeout(tick, 30));
         tick();
       });
     const typing = () => {
@@ -127,6 +128,7 @@ export function install(ctx, { handled, stateOf, theme }) {
       // drew it until some later data change (measured on fx: a space's Board shown 11–41 s after coming back to it).
       if (!stopped && !el.isConnected && !(await attached())) return;
       if (stopped || !el.isConnected) return;
+      placed = true;
       // (Still arriving and holding FEWER entries than the list on screen: what is shown stays until it answers.)
       if (arriving && seen && Array.isArray(data) && drawnN != null && data.length < drawnN) return;
       const st = data?.state?.s;
@@ -156,7 +158,9 @@ export function install(ctx, { handled, stateOf, theme }) {
         .finally(() => ((running = null), again && !stopped && ((again = false), refresh())));
       return running;
     };
-    const onData = () => (el.isConnected ? refresh() : stop());
+    // (Off the page it has closed — not while it is still being built: data that came then ended it, and it stayed blank;
+    // 12-25, a playlist opened by its link.)
+    const onData = () => ((placed ||= el.isConnected), el.isConnected || !placed ? refresh() : stop());
     const onLeave = () => again && setTimeout(refresh, 0); // (after focus has moved)
     addEventListener("craftworks:data", onData);
     el.addEventListener("focusout", onLeave);

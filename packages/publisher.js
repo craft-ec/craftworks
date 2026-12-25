@@ -165,7 +165,7 @@ export async function start(ctx) {
   // each one is, and a way to it. The work itself is the page's (`publishing`): it goes on when this app is left.
   // `many`: several at once, each with its title, the other details shared (its app's page).
   async function upload({ spec, file, space, initial, app, onPublished, onCancel, many, page }) {
-    const [publishing, audience] = await Promise.all(["publishing", "audience"].map(n => ctx.require(n)));
+    const [publishing, audience, catalog, detailsUI] = await Promise.all(["publishing", "audience", "media-catalog", "media-details"].map(n => ctx.require(n)));
     const { icon, blank, setting, size } = theme;
     const av = spec.maker === "video-studio";
     const own = { video: "video", audio: "audio file", image: "image", book: "book" }[spec.domain] ?? "file";
@@ -222,6 +222,9 @@ export async function start(ctx) {
       } else x.thumb = await (await ctx.require("image-studio")).thumbnail(f);
       if (t?.title && !x.typed) x.title.value = t.title;
       x.tags = t;
+      // WHAT ITS TAGS SAY IT IS (a song names its artist and album), until this person says.
+      const said = chosen.map(c => (c.tags ? catalog.kindOf(c.tags) : null));
+      if (spec.domain === "audio" && !kindSaid && said.every(k => k && k === said[0])) (kindBox.querySelector(`[value="${said[0]}"]`).checked = true), drawFields(), wordsLabel();
       x.facts.textContent = [...facts, size(f.size)].filter(Boolean).join(" · ");
       if (chosen.length === 1) fill(t);
       pictured(x);
@@ -255,10 +258,14 @@ export async function start(ctx) {
     const kindNow = () => kindBox.querySelector("input:checked").value;
     const held = new Map(); // a field's input, kept from one kind to the next
     const fieldsBox = h("div", { className: "two" });
-    const inputOf = f => held.get(f) ?? (held.set(f, h("input", { name: `meta.${f}`, autocomplete: "off", ...(["year", "season", "episode", "chapter", "issue"].includes(f) ? { inputMode: "numeric" } : {}) })), held.get(f));
-    const drawFields = () => fieldsBox.replaceChildren(...kinds.of(kindNow()).fields.map(f => field(kinds.fieldLabel(f), inputOf(f))));
-    kindBox.onchange = () => (drawFields(), wordsLabel());
-    const fill = t => Object.entries({ artist: t?.artist, album: t?.album, year: t?.year, genre: t?.genre, author: t?.author }).forEach(([f, v]) => v && !inputOf(f).value && (inputOf(f).value = v));
+    const inputOf = f => held.get(f) ?? (held.set(f, h("input", { name: `meta.${f}`, autocomplete: "off", ...(kinds.numeric(f) ? { inputMode: "numeric" } : {}), oninput: e => delete e.target.dataset.filled })), held.get(f));
+    let kindSaid = false;
+    // (Several at once: what differs from one to the next — a song's number — is each file's own, never asked for all.)
+    const fieldsNow = () => kinds.of(kindNow()).fields.filter(f => chosen.length < 2 || !kinds.oneEach(f));
+    // (What a file's tags filled goes with that file: another chosen beside it keeps its own.)
+    const drawFields = () => (held.forEach(i => i.dataset.filled && ((i.value = ""), delete i.dataset.filled)), fieldsBox.replaceChildren(...fieldsNow().map(f => field(kinds.fieldLabel(f), detailsUI.offered(inputOf(f), f, spec.domain)))), chosen.length === 1 && fill(chosen[0].tags));
+    kindBox.onchange = () => ((kindSaid = true), drawFields(), wordsLabel());
+    const fill = t => t && fieldsNow().forEach(f => { const v = t[catalog.tagFor(kindNow(), f)]; if (v && !inputOf(f).value) (inputOf(f).value = v), (inputOf(f).dataset.filled = "1"); });
     const body = h("textarea", { name: "body", rows: 4 });
     const tg = tagFields();
     tg.tags.placeholder = "cooking, travel";
@@ -312,6 +319,7 @@ export async function start(ctx) {
       const one = chosen.length === 1 ? chosen[0] : null;
       go.textContent = one ? "Publish" : `Publish ${chosen.length} ${own}s`;
       if (one) one.title.name = "title";
+      drawFields();
       el.replaceChildren(
         h("div", { className: `cols${one ? "" : " wide"}` },
           h("div", { className: "main" },
@@ -399,7 +407,7 @@ export async function start(ctx) {
       const kind = kindNow();
       const tags = tg.value();
       const one = chosen.length === 1;
-      const meta = { ...Object.fromEntries(kinds.of(kind).fields.map(f => [f, inputOf(f).value.trim()]).filter(([, v]) => v)), ...(tags.length ? { tags } : {}), ...(who.level() ? { level: who.level() } : {}) };
+      const meta = { ...Object.fromEntries(fieldsNow().map(f => [f, inputOf(f).value.trim()]).filter(([, v]) => v)), ...(tags.length ? { tags } : {}), ...(who.level() ? { level: who.level() } : {}) };
       const jobs = chosen.map(x => ({
         file: x.file,
         domain: spec.domain,

@@ -120,7 +120,7 @@ export async function start(ctx) {
       .sort((a, b) => b[1].total - a[1].total)
       .slice(0, top)
       .map(([what, x]) => ({ what, ...x, total: Math.round(x.total), max: Math.round(x.max) }));
-  const ask = (frames, match, what, ms = WAIT.ask, signal = null) =>
+  const asked = (frames, match, what, ms, signal) =>
     new Promise((resolve, reject) => {
       const w = { match, what, frames, at: performance.now(), resolve: v => (clearTimeout(t), note(what, performance.now() - w.at), resolve(v)) };
       // Timed out: no longer waited for — taken off the list (left on it, it would match a late answer meant for
@@ -148,33 +148,48 @@ export async function start(ctx) {
   // ~144 gets in flight left 294 of 433 pieces unanswered; capped at 32, 68). `slot(f, { urgent })`: f run when a place
   // is free. URGENT (what a page needs NOW: the fragment playback reaches next) goes first and may use every place;
   // the rest (prefetch, keeping) at most half — so what is needed never waits behind a queue of what is merely wanted.
-  const MAX_GETS = 32;
-  const MAX_BACKGROUND = 16;
-  let running = 0;
-  let background = 0;
-  const urgentQ = [];
-  const backgroundQ = [];
-  const can = urgent => running < MAX_GETS && (urgent || background < MAX_BACKGROUND);
-  const take = urgent => (running++, urgent || background++);
-  const grant = () => {
-    while (urgentQ.length && can(true)) (take(true), urgentQ.shift()());
-    while (backgroundQ.length && can(false)) (take(false), backgroundQ.shift()());
+  const places = (kind, max, maxBackground) => {
+    let running = 0;
+    let background = 0;
+    const urgentQ = [];
+    const backgroundQ = [];
+    const can = urgent => running < max && (urgent || background < maxBackground);
+    const take = urgent => (running++, urgent || background++);
+    const grant = () => {
+      while (urgentQ.length && can(true)) (take(true), urgentQ.shift()());
+      while (backgroundQ.length && can(false)) (take(false), backgroundQ.shift()());
+    };
+    return async (f, { urgent = false } = {}) => {
+      if (can(urgent) && !(urgent ? urgentQ : backgroundQ).length) take(urgent);
+      else {
+        // QUEUED behind the cap: how long, recorded as its own wait (what blocks, not what the node is slow at).
+        const q0 = performance.now();
+        await new Promise(r => (urgent ? urgentQ : backgroundQ).push(r)); // `grant` took the place for it
+        note(`queued for a ${kind} (${urgent ? "urgent" : "background"})`, performance.now() - q0);
+      }
+      try {
+        return await f();
+      } finally {
+        running--;
+        if (!urgent) background--;
+        grant();
+      }
+    };
   };
-  const slot = async (f, { urgent = false } = {}) => {
-    if (can(urgent) && !(urgent ? urgentQ : backgroundQ).length) take(urgent);
-    else {
-      // QUEUED behind the cap: how long, recorded as its own wait (what blocks, not what the node is slow at).
-      const q0 = performance.now();
-      await new Promise(r => (urgent ? urgentQ : backgroundQ).push(r)); // `grant` took the place for it
-      note(urgent ? "queued for a get (urgent)" : "queued for a get (background)", performance.now() - q0);
-    }
-    try {
-      return await f();
-    } finally {
-      running--;
-      if (!urgent) background--;
-      grant();
-    }
+  const slot = places("get", 32, 16);
+
+  // LARGE WRITES AT ONCE, capped (12-25): since 0.2.180 freenet runs 4 of one connection's PUTs over 64 KiB at a time
+  // (state, contract code and params together: every file piece and every table's first PUT), queues 64 and refuses the
+  // rest — a refusal that names nobody (`client_put_admission.rs`). It went to the first question waiting, so a write
+  // that landed read as refused and the one refused was waited on for its whole 60 s (k104-saved; a 12 MB
+  // upload, 72 pieces at once: 62 s, a post saved meanwhile 60 s). So never more than the node queues, and the page's own queue has no
+  // clock: a question's wait starts when it is sent. `bulk` (a file's pieces) leaves places for a save made meanwhile,
+  // which goes first.
+  const LARGE = 64 * 1024;
+  const largeSlot = places("large write", 32, 24);
+  const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false } = {}) => {
+    const send = () => asked(frames, match, what, ms, signal);
+    return frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) > LARGE ? largeSlot(send, { urgent: !bulk }) : send();
   };
 
   // IDLE: nothing asked of the node for WAIT.hint (the one wait policy's) — what BACKGROUND work waits for before each

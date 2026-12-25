@@ -101,7 +101,7 @@ export async function start(ctx) {
     return out;
   }
 
-  function create({ media, lyrics = false, small = false, player = null, words, from }) {
+  function create({ media, lyrics = false, small = false, player = null, alone = true, words, from }) {
     let cues = [];
     let untimed = false;
     let ends = []; // when nothing before each line goes on any more: the last end so far
@@ -124,7 +124,9 @@ export async function start(ctx) {
     go.onclick = () => (media.paused ? from(media.currentTime) : media.pause());
     // (Only while the player is out of sight: one play button at a time on the screen.)
     const beside = seen => ((go.hidden = at.hidden = seen), lyrics && (top.hidden = seen));
-    if (player) beside(true), new IntersectionObserver(es => beside(es.at(-1).isIntersecting), { threshold: 0.5 }).observe(player);
+    // (…and none where the page's player bar comes then: `alone` false.)
+    if (!alone) beside(true);
+    else if (player) beside(true), new IntersectionObserver(es => beside(es.at(-1).isIntersecting), { threshold: 0.5 }).observe(player);
     const state = () => {
       const on = !media.paused;
       go.title = go.ariaLabel = on ? "Pause" : "Play";

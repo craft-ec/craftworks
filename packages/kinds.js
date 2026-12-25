@@ -28,16 +28,16 @@ const KEPT_PRIVATE = new Set(["file", "note", "doc", "sheet", "slides", "wiki", 
 export async function start() {
   const CATALOG = [
     // Video
-    ["video", "video", "Video", []],
+    ["video", "video", "Video", ["category"]],
     ["movie", "video", "Movie", ["year", "director", "cast", "genre"]],
-    ["episode", "video", "TV episode", ["show", "season", "episode", "year"]],
-    ["music-video", "video", "Music video", ["artist", "album", "year"]],
-    ["short", "video", "Short", []],
+    ["episode", "video", "TV episode", ["show", "season", "episode", "year", "genre"]],
+    ["music-video", "video", "Music video", ["artist", "album", "year", "genre"]],
+    ["short", "video", "Short", ["category"]],
     // Audio
-    ["audio", "audio", "Audio", []],
-    ["music", "audio", "Music", ["artist", "album", "year", "genre"]],
-    ["podcast", "audio", "Podcast", ["show", "episode", "host"]],
-    ["audiobook", "audio", "Audiobook", ["author", "narrator", "chapter"]],
+    ["audio", "audio", "Audio", ["category"]],
+    ["music", "audio", "Music", ["artist", "album", "track", "year", "genre", "albumArtist", "disc"]],
+    ["podcast", "audio", "Podcast", ["show", "season", "episode", "host", "category"]],
+    ["audiobook", "audio", "Audiobook", ["author", "book", "chapter", "narrator", "year", "genre"]],
     // Image
     ["image", "image", "Image", []],
     ["photo", "image", "Photo", ["location", "taken", "camera"]],
@@ -121,7 +121,21 @@ export async function start() {
   const ACTION = { ballot: "vote", delegation: "vote", tally: "vote" };
   const byKind = new Map(CATALOG.map(([kind, domain, label, fields]) => [kind, Object.freeze({ kind, domain, label, fields: Object.freeze(fields) })]));
   const onTo = new Map(ATTACHING.map(([kind, domain, label, fields, to]) => [kind, Object.freeze({ kind, domain, label, fields: Object.freeze(fields), to: Object.freeze(to), attaches: true })]));
-  const LABELS = { lang: "Language", label: "Label",  year: "Year", director: "Director", cast: "Cast", genre: "Genre", show: "Show", season: "Season", episode: "Episode", artist: "Artist", album: "Album", host: "Host", author: "Author", narrator: "Narrator", chapter: "Chapter", location: "Location", taken: "Taken", camera: "Camera", medium: "Medium", publisher: "Publisher", isbn: "ISBN", writer: "Writer", issue: "Issue", format: "Format", software: "Software", platform: "Platform", version: "Version", license: "License", schema: "Schema" };
+  // A FIELD's USUAL ANSWERS, offered as it is typed (never the only ones), by the item's domain; and the fields that
+  // differ from one item to the next (several uploaded or corrected at once share the others).
+  const CHOICES = {
+    genre: {
+      audio: ["Pop", "Rock", "Hip-hop", "R&B", "Electronic", "Dance", "Jazz", "Blues", "Classical", "Country", "Folk", "Indie", "Metal", "Punk", "Reggae", "Latin", "K-pop", "Soul", "Funk", "Gospel", "Ambient", "Soundtrack", "World", "Fiction", "Non-fiction", "Biography"],
+      video: ["Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "History", "Horror", "Musical", "Mystery", "Romance", "Science fiction", "Thriller", "War", "Western", "Pop", "Rock", "Hip-hop", "Electronic"],
+    },
+    category: {
+      audio: ["Arts", "Business", "Comedy", "Education", "Fiction", "Health", "History", "Kids and family", "News", "Science", "Society and culture", "Sport", "Technology", "True crime", "Nature sounds", "Recordings"],
+      video: ["Animals", "Cars", "Comedy", "Education", "Food", "Gaming", "How-to", "Kids and family", "Music", "News", "People", "Science", "Sport", "Technology", "Travel"],
+    },
+  };
+  const ONE_EACH = new Set(["track", "disc", "episode", "chapter"]);
+  const NUMBERS = new Set(["year", "season", "episode", "chapter", "issue", "track", "disc"]);
+  const LABELS = { track: "Track number", disc: "Disc number", albumArtist: "Album artist", book: "Book", category: "Category", lang: "Language", label: "Label",  year: "Year", director: "Director", cast: "Cast", genre: "Genre", show: "Show", season: "Season", episode: "Episode", artist: "Artist", album: "Album", host: "Host", author: "Author", narrator: "Narrator", chapter: "Chapter", location: "Location", taken: "Taken", camera: "Camera", medium: "Medium", publisher: "Publisher", isbn: "ISBN", writer: "Writer", issue: "Issue", format: "Format", software: "Software", platform: "Platform", version: "Version", license: "License", schema: "Schema" };
   // A PAGE's PARTS by domain (`item-page`): its look whole — the PLAYER (video, audio), the PICTURE (an image), the
   // READER (a book) or its card's look — and what
   // shows around it. Composed here, never an app's own page.
@@ -144,7 +158,7 @@ export async function start() {
   };
   return {
     // (A BUNDLE's page is a card — its members listed by its app — with votes, comments and its about.)
-    parts: kind => (kind === "bundle" ? { look: "card", votes: true, comments: true, about: true } : PARTS[byKind.get(kind)?.domain] ?? { look: "card", votes: false, comments: false, about: false }),
+    parts: kind => (kind === "bundle" ? { look: "list", votes: true, comments: true, about: true } : PARTS[byKind.get(kind)?.domain] ?? { look: "card", votes: false, comments: false, about: false }),
     of: kind => byKind.get(kind) ?? onTo.get(kind) ?? null,
     attaching: () => [...onTo.keys()],
     attachesTo: kind => [...(onTo.get(kind)?.to ?? [])],
@@ -153,6 +167,9 @@ export async function start() {
     isBundle: kind => kind === "bundle",
     all: () => [...byKind.keys()],
     fieldLabel: f => LABELS[f] ?? f,
+    choices: (f, domain) => CHOICES[f]?.[domain] ?? [],
+    oneEach: f => ONE_EACH.has(f),
+    numeric: f => NUMBERS.has(f),
     collaborative: kind => COLLABORATIVE.has(kind),
     coedited: kind => COEDITED.has(kind),
     action: kind => ACTION[kind] ?? null,

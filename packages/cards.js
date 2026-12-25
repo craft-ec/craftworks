@@ -9,6 +9,7 @@
 //         // in place); `lead`: beside it, first (a post's votes); `body`: its content whole (its own page), instead of
 //         // the list's preview
 //   cards.track(item, { href })   // an audio as a library's row
+//   cards.maker(item, href, name)   // who made a song (its show, its author): opens their page, beside `href`
 //   cards.embed(ref)          // ANY item embedded in text (`![title](item:REF)`: a post, a note, a file, a video…) —
 //                             // read with its own access; a video or an audio plays where it is, the rest is its card
 //   cards.ago(at)   cards.clock(seconds)   cards.counted(item)   // "3 hours ago", "1:02:03", " · 3 views · 1 save" — one wording everywhere
@@ -49,8 +50,8 @@ export async function start(ctx) {
       padding: 1px 6px; border-radius: 4px; }
     .cw-card .t { font-weight: 600; overflow-wrap: anywhere; }
     .cw-card .s { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-card .by { cursor: pointer; }
-    .cw-card .by:hover { text-decoration: underline; }
+    .cw-card .by, .cw-song .by { cursor: pointer; }
+    .cw-card .by:hover, .cw-song .by:hover { text-decoration: underline; }
     .cw-card .acts { display: flex; gap: 6px; flex-wrap: wrap; }
     .cw-note { break-inside: avoid; margin: 0 0 var(--cw-space-3); border: 1px solid var(--cw-line); border-radius: var(--cw-radius);
       background: var(--cw-surface); padding: 12px 14px 6px; cursor: default; position: relative; display: block; gap: 0; }
@@ -181,7 +182,7 @@ export async function start(ctx) {
           "div",
           { style: "min-width:0" },
           h("div", { className: "t", textContent: it.title }),
-          audio && madeBy(it) ? h("div", { className: "s", textContent: madeBy(it) }) : null,
+          audio && madeBy(it) ? h("div", { className: "s" }, maker(it, href)) : null,
           h("div", { className: "s" }, by ? author(it.by, items.appOf(it.kind)) : null, `${by ? " · " : ""}${ago(it.at)}${counted(it)}${it.private ? " · only you" : ""}`),
         ),
       ),
@@ -190,6 +191,17 @@ export async function start(ctx) {
   }
 
   const madeBy = it => it.meta?.artist ?? it.meta?.show ?? it.meta?.author ?? null;
+  // WHO MADE A SONG (or its show), within a card that is itself a link: opens THEIR page (`media-catalog`), beside the
+  // item's own, in the place that link is in.
+  const maker = (it, href, name = madeBy(it)) => {
+    const [, base] = /^(#.+?)\/p\/./.exec(href ?? "") ?? [];
+    if (!base) return h("span", { textContent: name });
+    const open = async () => {
+      const at = (await ctx.require("media-catalog")).placesOf(it).find(x => ["artist", "show", "book", "author"].includes(x.by));
+      location.hash = at ? `${base}/${at.path}` : href;
+    };
+    return h("span", { className: "by", textContent: name, onclick: e => (e.preventDefault(), e.stopPropagation(), ctx.background("cards: maker", open())) });
+  };
   // A TRACK in a library: a row — its cover, its title over who made it, when it was added, how long it is.
   function track(it, { href = items.pageOf(it.ref, it.kind) } = {}) {
     const f = it.files?.find(x => x.type === MANIFEST || /^audio\//.test(x.type ?? "")) ?? it.files?.[0] ?? null;
@@ -197,7 +209,7 @@ export async function start(ctx) {
       href,
       pic: f?.preview ? h("img", { src: f.preview, alt: "" }) : icon("audio"),
       name: it.title,
-      sub: [madeBy(it) ? `${madeBy(it)} · ` : null, author(it.by, "audio"), `${it.kind !== "audio" ? ` · ${kinds.of(it.kind)?.label ?? it.kind}` : ""}${counted(it)}${it.private ? " · only you" : ""}`].filter(Boolean),
+      sub: [...(madeBy(it) ? [maker(it, href), " · "] : []), author(it.by, "audio"), `${it.kind !== "audio" ? ` · ${kinds.of(it.kind)?.label ?? it.kind}` : ""}${counted(it)}${it.private ? " · only you" : ""}`].filter(Boolean),
       end: [h("span", { className: "when", textContent: ago(it.at) }), f?.duration ? h("span", { className: "len", textContent: clock(f.duration) }) : null].filter(Boolean),
     });
     r.classList.add("cw-song");
@@ -448,5 +460,5 @@ export async function start(ctx) {
   }
   const MEDIA = new Set(["video", "audio"]);
 
-  return { card, picture, track, embed, ago, clock, counted, marks, author, sizeOf };
+  return { card, picture, track, embed, ago, clock, counted, marks, author, maker, sizeOf };
 }

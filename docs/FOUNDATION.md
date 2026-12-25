@@ -443,6 +443,26 @@ sooner, the question takes another of the 8 places), asks again on a pause after
 said it lacks (or after two whole waits of silence), says so on the page after 8 s (`lifecycle` machine `login-build`),
 and opens by itself (`identity.js` `askWho`). Before: a Register after 10 s of silence, refused too — "Could not load".
 
+### Large writes at once (12-25)
+
+Since 0.2.180 freenet runs 4 PUTs over 64 KiB of one connection at a time (state, contract code and params counted: every
+file piece, a table's first PUT), queues 64 and refuses the rest, naming nobody (`client_put_admission.rs`, their #6679;
+0.2.160 has no such bound). A page sent 72 pieces for a 12 MB file, up to 144 for a larger one. A nameless refusal goes to
+the first question waiting that takes one: a write that landed read as refused, and the one refused was waited on for its
+60 s. Measured on v468, two private nodes: 12 MB in 62 s, a post saved meanwhile 60 s (0.2.160: 2 s and 1 s); k104-saved stopped the same way
+after a sign-up. So `node.ask` sends **at most 32 large writes at once** (24 of them a file's pieces, so a save made
+during an upload goes ahead), the rest in the page's own queue, whose wait counts against no deadline. Small writes are
+never held. Gate `tools/node-large-writes.test.mjs`.
+
+### A table's waiting rows, full by bytes (12-25)
+
+A table's writes wait in its tail and go into its tree at 32 rows (`data::FLUSH_AT`), or once it is quiet for one to two
+minutes. The tail also holds at most 262,144 bytes. Rows with a small picture (a song's cover, a photo's preview) reach
+that first: 40 photos picked at once stopped after 20, and every later save of that table was refused. A public table stayed
+so on every page opened later, since its quiet flush waits for a write there. So a write the tail refuses as full
+**flushes and is made again, once**; several rows over the limit on an empty tail go in halves. Nothing that waited is
+dropped, and a table a page left full takes its next save. Gate `tools/storage-full.test.mjs`.
+
 ### A page's first load (12-25)
 
 Measured with every answer 310 ms away, as the owner's node (his v468 trace), two private nodes, freenet 0.2.160, logged
@@ -2075,9 +2095,10 @@ The app machine makes each app what a separately published site already is, and 
   would protect nothing. GRANTS ARE CALL BY CALL (10-16): `capability.method`, every call its code makes (app-check;
   the bridge refuses any other, said in the trace). WHAT IT MAY LIST is its own kinds: `items.list` / `items.inPlaces`
   of its apps' `needs` domains (by policy domain) and what the manifest declares it `reads` (Drive "*", Captions video and
-  audio, Video and Audio captions) — an item by its REFERENCE is any kind's (holding it is the permission). Choosing among
+  audio, Video and Audio captions and bundles, their playlists) — an item by its REFERENCE is any kind's (holding it is the permission). Choosing among
   the person's own (the editor's "Find among yours", "Add to a bundle") is a SYSTEM PICKER (`apphost.pickSheet`): the
-  app is given the one chosen, never the list. Phase 8 complete.
+  app is given the one chosen, never the list (a bundle or a playlist: the host adds to it itself, or makes a new one, and
+  the app is told its name). Phase 8 complete.
 - **System controls are SYSTEM PICKERS.** A frame cannot draw the host's elements, and a copy of a control inside the
   frame would be a second implementation. So an app ASKS (`api.pick("audience", { space, kind })`, `api.pick("files",
   …)`, `api.pick("sort")`): the system shows its own control above the frame, the person chooses, the value comes

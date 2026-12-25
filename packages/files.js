@@ -173,7 +173,7 @@ export async function start(ctx) {
 
   // One PUT: whether the node stored it (a refusal or no answer in 60 s: not).
   const putOne = ([, id, frames], what) =>
-    ctx.optional("files: ask", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", what, 60000).then(x => x.kind === "put"), () => false);
+    ctx.optional("files: ask", ask(frames, x => (x.kind === "put" && x.key === id) || x.kind === "refused", what, 60000, null, { bulk: true }).then(x => x.kind === "put"), () => false);
 
   // `bare`: its PIECES only — no row in the files table, no upload progress (a key operation stored as a file, from
   // inside its group's own queue: those tables are sealed by that group, and the write would wait on the queue making
