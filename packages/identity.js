@@ -441,7 +441,7 @@ export async function start(ctx) {
   const stillHere = () =>
     (beating ??= (async () => {
       while (getting.size) {
-        await node.within(Promise.all(getting.values()), 1500, null);
+        await node.within(Promise.all(getting.values()), 700, null);
         if (getting.size) await readsHere();
       }
     })().finally(() => (beating = null)));
@@ -450,7 +450,7 @@ export async function start(ctx) {
     getNow((await call(() => core.frames_first_reads(JSON.stringify(said)), "what the node waits for"))?.firstReads);
   };
   // Before what makes the delegate read much (a mandate, a decision): it knows a page gets for it.
-  const readsHere = async () => void (performance.now() - askedAt > 1000 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
+  const readsHere = async () => void (performance.now() - askedAt > 600 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
   toldFirst = said => getNow(said.answers?.find(a => a.id === FIRST_ID)?.answer?.firstReads);
   node.listen(s => s.kind === "identity" && s.delegate === thisKey && toldFirst(s));
   // THE NODE DECIDES, IN THIS REQUEST (`Decide`): its round run on what the node reads itself (the space's keys may

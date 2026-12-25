@@ -21,15 +21,15 @@ use craftworks_identity::{self as identity, Host};
 /// Read from the network, to be followed: its GET sent, not answered (`false`); sent again after its SUBSCRIBE (`true`).
 const AWAY: &[u8] = b"first/away";
 /// A PAGE IS READING FOR THE DELEGATE WHILE IT WAS JUST HEARD (its last request's time, ms, kept to `HEARD_EVERY`): an
-/// open page asks every 10 s, and every 1.5 while it gets something (`identity.js` `stillHere`), so `HERE` after its last word it is
+/// open page asks every 10 s, and every 0.7 while it gets something (`identity.js` `stillHere`), so `HERE` after its last word it is
 /// gone. A CHANGE FROM THE NETWORK (`notified`) finds one or does not wait for it: silent for `QUIET`, it is taken as
 /// gone at once, until it asks again — peers are there, the read is short. (12-25: judged by wake-ups, a page was "here"
 /// up to 2 minutes after it closed. An owner's node left what a newcomer's ask needed to its closed page: the newcomer
 /// read the space after 82 to 144 s, v472 6 to 36.)
 const PAGE: &[u8] = b"first/page";
 const HERE: u64 = 15_000;
-const QUIET: u64 = 4_000;
-const HEARD_EVERY: u64 = 1_000;
+const QUIET: u64 = 1_500;
+const HEARD_EVERY: u64 = 300;
 fn silent_for<H: Host>(h: &H) -> Option<u64> {
     let at = h.get_secret(PAGE).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)?;
     Some(crate::door::now_ms().saturating_sub(at))
