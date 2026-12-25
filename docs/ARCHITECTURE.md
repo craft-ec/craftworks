@@ -63,7 +63,7 @@ instead of after every space the person is in has been opened. It is an INDEX, n
 Making, editing, moving or removing one updates it; the places themselves are still read behind it, once a page, and
 their answer replaces the list's and corrects it. An item is dropped only when its place was read without it, or the
 person is no longer in that space. A kind is answered from the list only from the time its `~<kind>` mark says it is
-whole; an item over 8 KB is not listed, and shows once its place is read. What OTHERS wrote in one's spaces has no such
+whole; an item over 8 KB is listed cut (no cover, then a short text), and is not edited from there. What OTHERS wrote in one's spaces has no such
 list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k109-yours`.
 
 A capability that applies to things applies to **every** kind of thing: moderation moderates a post, a comment, a vote or
