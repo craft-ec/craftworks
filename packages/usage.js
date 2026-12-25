@@ -12,19 +12,8 @@
 //   usage.reading(pageElement, itemRef, { kind, title })     // its time on the page counted (an item that does not play)
 //   await usage.month("2026-10")                             // [{ ref, kind, title, s, b, n }], most used first
 //   await usage.flush()
-//   await usage.contribute(amount, days = 30)                // a contribution (SHADOW: a preview, nothing given;
-//                                                          // refused while `kinds.LEVELS_OPEN` is off)
 //   await usage.lines({ amount, days, first }, n)            // one contribution's receivers through its day n: [[account,
 //                                                            // units]] (amount: whole units, a BigInt; first: its day)
-//   await usage.contributions()                              // [{ at, amount, days }]
-//   await usage.level()                                      // { id: "free"|"pro"|"vip", name, perMonth, next }
-//   await usage.levelPlan()                                  // [{ id, name, until: "YYYY-MM-DD" }] — the level ahead
-//   await usage.mayOpen(level, by)                           // this person may open an item of that level
-//   await usage.publishStatements()  /  usage.ledger("2026-10")  /  usage.earnings()   // statements (public), anyone's
-//                                                            // sum of them, this person's line (rewards §5; shadow)
-//   await usage.statement("2026-10")                         // the month so far, each day's share of the
-//                                                            // contributions split by that day's use: { month, amount,
-//                                                            // days, creators, carriers, unclaimed, network } ({did: n})
 // WATCH TIME: while it plays, the time it moved (a seek or a stall is not watching: at most 2 s a tick, at its speed)
 // — told to `count(ref, info, seconds)`. ONE watcher: the page's (`watch`), and an app frame's (`frame`), where the player
 // is.
@@ -90,7 +79,7 @@ export function contributionLines({ amount, days }, uses, { me = null, most = 40
 export async function start(ctx) {
   const storage = await ctx.require("storage");
   // A month's key: the one (`index.monthOf`).
-  const { monthOf, monthBefore } = await ctx.require("index");
+  const { monthOf } = await ctx.require("index");
   // WHAT THIS PAGE COUNTED, a row per DAY and item (`d:<day>:<ref>#<page>`) and per day and file (`r:<day>:<root>#<page>`):
   // each its running total, written whole again as it grows (every 30 s, and when the page goes away). EACH PAGE WRITES
   // ITS OWN ROWS (`#<page>`, named as it opens) and a reader adds them up: two devices, or two tabs, counting the same
@@ -118,7 +107,7 @@ export async function start(ctx) {
     const o = owners.get(root);
     o ? add(o.ref, o, { b: bytes }) : add(`file:${root}`, { kind: "file" }, { b: bytes });
     // PER FILE and DAY too (`r:<day>:<root>`): what pays its keepers (rewards §2: carriers by the data each file brought).
-    count(`r:${dayOf()}:${root}${PAGE}`, { item: o?.ref ?? null }, { b: bytes });
+    count(`r:${dayOf()}:${root}${PAGE}`, { item: o?.ref ?? null, key: o?.file?.key ?? null }, { b: bytes }); // (`key`: the file's, by which its keepers are assigned)
     // WHAT IT PLAYED, kept for others (rewards step 2): a file of an item that brought bytes here, never one's own.
     if (o?.file && !o.mine) ctx.background("usage: ctx.require", ctx.require("keep").then(k => k.watched(o.file, o.ref, { title: o.title, kind: o.kind })));
   });
@@ -175,9 +164,10 @@ export async function start(ctx) {
       const v = parse(r.value);
       if (!v) continue;
       const key = r.key.slice(r.key.indexOf(":", 2) + 1).replace(PAGED, "");
-      const a = out.get(key) ?? { key, kind: null, title: null, item: null, s: 0, b: 0, n: 0 };
+      const a = out.get(key) ?? { key, kind: null, title: null, item: null, file: null, s: 0, b: 0, n: 0 };
       for (const k of ["s", "b", "n"]) a[k] += Number(v[k]) || 0;
       for (const k of ["kind", "title", "item"]) a[k] ??= v[k] ?? null;
+      a.file ??= v.key ?? null;
       out.set(key, a);
     }
     for (const a of out.values()) a.s = Math.round(a.s * 10) / 10;
@@ -232,92 +222,6 @@ export async function start(ctx) {
     }
     return [...out.values()].sort((a, b) => b.s - a.s || b.b - a.b);
   }
-  // CONTRIBUTIONS (owner 10-07: contribution, not subscription — any amount, whenever): each SPREAD over its days
-  // (default 30) and SPLIT PER DAY by that day's use; contributions that overlap add up on the days they share.
-  // SHADOW MODE: a contribution here is a preview (table `contrib`), nothing is given or paid.
-  const DAYS = 30;
-  // THE TOKEN has 8 DECIMALS (owner 10-07): 0.00000001 is its smallest amount; every share is rounded to it.
-  const DECIMALS = 8;
-  async function contribute(amount, days = DAYS) {
-    // (Refused while levels are not offered: a preview gives its maker PRO or VIP for nothing.)
-    if (!(await ctx.require("kinds")).LEVELS_OPEN) throw Object.assign(new Error("PRO and VIP are not available yet"), { kind: "refused" });
-    const t = await storage.table("contrib");
-    await t.settled;
-    const at = Date.now();
-    await t.put(`c:${at}`, JSON.stringify({ at, amount: Math.max(0, Number(amount) || 0), days: Math.max(1, Math.round(Number(days) || DAYS)) }));
-    // PUBLIC (owner 10-07): on this person's card — anyone computes their level (a badge) and settles their days.
-    await (await ctx.require("directory")).setContributions(onCard(await contributions()));
-    await listIn(onCard(await contributions()));
-  }
-  // ON THE CARD: every contribution not yet settled — running, or ended since the start of last month (anyone settles
-  // a day from the card; a level counts only what runs that day, so the ended ones never raise it).
-  const onCard = cs => cs.filter(c => c.at + c.days * 86400000 > Date.parse(`${monthBefore()}-01T00:00:00Z`));
-  // LISTED in the statements bag of every month a contribution spans — WHEN IT IS MADE, so the ledger finds its
-  // contributor whether or not their page ever runs again (settled by anyone: `ledger`).
-  async function listIn(cs) {
-    const me = (await (await ctx.require("space")).account())?.id;
-    if (!me) return;
-    const index = await ctx.require("index");
-    const months = new Set(cs.flatMap(c => [monthOf(c.at), monthOf(c.at + (c.days - 1) * 86400000)]));
-    for (const m of months) if (!(await index.pointers(bagOf(m))).some(x => x?.did === me)) await index.point(bagOf(m), { did: me });
-  }
-  async function contributions() {
-    const t = await storage.table("contrib");
-    await t.settled;
-    return t.rows().filter(r => r.key.startsWith("c:") && r.value).map(r => parse(r.value)).filter(c => c?.amount > 0).sort((a, b) => a.at - b.at);
-  }
-  // ON THE CARD, kept in step (contributions made before they were public, or on another device): the running ones
-  // written there when they differ — once, a little after the page is up.
-  setTimeout(async () => {
-    try {
-      const space = await ctx.require("space");
-      const me = await space.me.strict();
-      if (!me) return;
-      const directory = await ctx.require("directory");
-      const kept = onCard(await contributions());
-      const on = (await directory.card.strict(me))?.contrib ?? [];
-      const key = l => JSON.stringify(l.map(c => [c.at, c.amount, c.days]).sort());
-      if (kept.length && key(kept) !== key(on)) await directory.setContributions(kept);
-      if (kept.length) await listIn(kept);
-    } catch (e) {
-      ctx.failed("usage", e, `contributions not on the card: ${e?.message ?? e}`);
-    }
-  }, 15000);
-  // THE LEVEL (rewards §5a): FREE, PRO or VIP by what this person gives NOW — today's share of their active
-  // contributions, as a month. Thresholds in one place (placeholders, owner 10-07).
-  // ONE RULE (`craftworks_gov::level_from`, through the core): the identity delegate admits into a level group by the
-  // same. Its thresholds too; only the names shown are here.
-  const { glue } = await ctx.require("node");
-  const NAMES = { vip: "VIP", pro: "PRO", free: "Free" };
-  const LEVELS = JSON.parse(glue.levels()).map(([id, min]) => [id, NAMES[id] ?? id, min]);
-  const noon = day => Date.parse(`${day}T12:00:00Z`);
-  async function level(day = dayOf()) {
-    return levelFrom(await contributions(), day);
-  }
-  // ANYONE's level from their (public) contributions — what a name's badge shows (`directory.levelOf`).
-  function levelFrom(cs, day = dayOf()) {
-    const { id, perMonth } = JSON.parse(glue.level_from(JSON.stringify(cs ?? []), noon(day)));
-    return { id, name: NAMES[id] ?? id, perMonth, next: LEVELS.slice().reverse().find(([, , min]) => perMonth < min) ?? null };
-  }
-  // A DAY's share of every contribution active on it (from its day, for its days).
-  const shareOn = (cs, day) =>
-    cs.reduce((n, c) => {
-      const from = dayOf(c.at);
-      const until = dayOf(c.at + (c.days - 1) * 86400000);
-      return day >= from && day <= until ? n + c.amount / c.days : n;
-    }, 0);
-  // THE STATEMENT (rewards §2-§3): the month so far, day by day — each day's share split by that day's use: creators by
-  // time on others' items, carriers by the data each file brought (among its keepers, never this person), the network
-  // 10%. A file with no keeper but this person: its share to its item's CREATOR (owner 10-07), else the day's creators
-  // by time; a day with no use at all: its share to the network.
-  // ONE DAY's statement (the CUTOFF is the day, owner 10-07: each contribution starts and ends on its own day, so a
-  // day's split is final once the day is over — never a month that means nothing to a contribution): that day's share
-  // of every running contribution, split by that day's use — creators by time on others' items, carriers by the data
-  // each file brought (among its keepers, never this person), the network 10%. A file with no keeper but this person:
-  // its share to its item's CREATOR (owner 10-07), else the day's creators by time; a day with no use: to the network.
-  // Added up EXACTLY, each share rounded once to the token's 8 decimals, the network taking what is left — so a day's
-  // rows always add up to its amount, to the last 0.00000001.
-  const UNIT = 10 ** DECIMALS;
   // A day's USE as the split takes it: every page's rows, one's own items left out.
   async function dayUse(day, { me, byOf, keepers }) {
     const t = await storage.table("usage");
@@ -325,7 +229,7 @@ export async function start(ctx) {
     const rows = p => summed(t.rows(), p);
     const [owned, files] = await Promise.all([
       Promise.all(rows(`d:${day}:`).filter(r => !r.key.startsWith("file:") && r.s > 0).map(async r => ({ s: r.s, by: await byOf(r.key) }))),
-      Promise.all(rows(`r:${day}:`).filter(r => r.b > 0).map(async r => ({ b: r.b, by: r.item ? await byOf(r.item) : null, keepers: await keepers(r.key) }))),
+      Promise.all(rows(`r:${day}:`).filter(r => r.b > 0).map(async r => ({ b: r.b, by: r.item ? await byOf(r.item) : null, keepers: await keepers(day, r.key, r.file) }))),
     ]);
     return { owned: owned.filter(r => r.by && r.by !== me), files };
   }
@@ -335,223 +239,27 @@ export async function start(ctx) {
     const uses = await Promise.all(Array.from({ length: through }, (_, i) => dayUse(dayOf(day0 + i * 86400000), l)));
     return contributionLines({ amount, days }, uses, { me: l.me });
   }
-  async function dayStatement(day, { cs = null, me = null, byOf, keepers } = {}) {
-    cs ??= await contributions();
-    const out = { day, amount: 0, creators: {}, carriers: {}, unclaimed: {}, network: 0 };
-    const fee = shareOn(cs, day);
-    if (!fee) return out;
-    out.amount = fee;
-    splitDay(await dayUse(day, { me, byOf, keepers }), me, (to, who, num, den) => (out[to][who] = (out[to][who] ?? 0) + fee * (Number(num) / Number(den))));
-    const units = n => Math.round(n * UNIT);
-    const total = units(out.amount);
-    let given = 0;
-    for (const to of [out.creators, out.carriers, out.unclaimed])
-      for (const k of Object.keys(to)) {
-        const u = units(to[k]);
-        given += u;
-        to[k] = u / UNIT;
-      }
-    out.amount = total / UNIT;
-    out.network = (total - given) / UNIT;
-    return out;
-  }
   // Who made an item, and who keeps a file — asked once per pass.
   async function lookups() {
-    const [items, space, keep] = await Promise.all(["items", "space", "keep"].map(n => ctx.require(n)));
+    const [items, space] = await Promise.all(["items", "space"].map(n => ctx.require(n)));
     const bys = new Map();
     const byOf = ref => {
       return ctx.cache(bys, ref, () => (String(ref).startsWith("did:") ? String(ref).slice(0, String(ref).lastIndexOf("/")) : items.get(ref).then(it => it?.by ?? null)), null);
     };
-    const keepersOf = new Map();
-    const keepers = root => (keepersOf.has(root) || keepersOf.set(root, keep.keepers(root)), keepersOf.get(root));
-    return { me: (await space.me.strict()) ?? null, byOf, keepers, cs: await contributions() };
-  }
-  const daysOfMonth = m => {
-    const [y, mo] = m.split("-").map(Number);
-    const out = [];
-    for (let d = 1; d <= 31; d++) {
-      const day = `${m}-${String(d).padStart(2, "0")}`;
-      if (new Date(Date.UTC(y, mo - 1, d)).getUTCMonth() !== mo - 1 || day > dayOf()) break;
-      out.push(day);
+    // WHO CARRIED a file on a day: the keepers it is ASSIGNED to that proved their keeping (`keeper.of`) — never who says
+    // so (`keepers:<root>`: anyone may add a claim there). Kept once the day is over (`k:<day>:<root>`): an assignment
+    // moves, and a day already used stays whose it was.
+    const t = await storage.table("usage");
+    const held = new Map();
+    async function keepers(day, root, key) {
+      const k = `k:${day}:${root}`;
+      const was = parse(t.rows().find(r => r.key === k)?.value);
+      if (was) return was;
+      const now = await ctx.cache(held, root, async () => (key ? ((await (await ctx.require("keeper")).of?.(key)) ?? []) : []), null);
+      if (day < dayOf()) await t.put(k, JSON.stringify(now));
+      return now;
     }
-    return out;
-  };
-  // A MONTH, for showing: the sum of its days' statements so far (each exact, so their sum is too).
-  async function statement(m = monthOf()) {
-    await flush();
-    const l = await lookups();
-    const out = { month: m, amount: 0, days: 0, creators: {}, carriers: {}, unclaimed: {}, network: 0, at: Date.now() };
-    const add = (to, from) => {
-      for (const [k, n] of Object.entries(from)) to[k] = (Math.round((to[k] ?? 0) * UNIT) + Math.round(n * UNIT)) / UNIT;
-    };
-    for (const day of daysOfMonth(m)) {
-      const d = await dayStatement(day, l);
-      if (!d.amount) continue;
-      out.days += 1;
-      out.amount = (Math.round(out.amount * UNIT) + Math.round(d.amount * UNIT)) / UNIT;
-      out.network = (Math.round(out.network * UNIT) + Math.round(d.network * UNIT)) / UNIT;
-      add(out.creators, d.creators);
-      add(out.carriers, d.carriers);
-      add(out.unclaimed, d.unclaimed);
-    }
-    return out;
+    return { me: (await space.me.strict()) ?? null, byOf, keepers };
   }
-  // STATEMENTS, THE LEDGER, EARNINGS (rewards §5, build step 4 — SHADOW MODE: computed, never paid). No treasury, no
-  // central party: each contributor's own page publishes its DAILY statements — its split of its own contribution, one
-  // row per day (`YYYY-MM-DD`) in its account's PUBLIC tail `statements` (only its account signs it): RUNNING until its
-  // grace day is over (another device's use of that day may still arrive), then FINAL by the date — and lists itself in the month's bag `statements <month>`, so
-  // anyone finds them. The LEDGER is anyone's sum of the days they ask for (the same result for everyone); a creator's
-  // or keeper's EARNINGS are their line of it.
-  const STATEMENTS = "statements";
-  // SETTLED BY THE DATE, by anyone (owner 10-08: "everyone must be able to finalize"): a day is FINAL once it has been
-  // over for a GRACE day — its contributor's last row stands as written (their page closed: nothing they used after it
-  // exists to count), and a day with a running contribution and no row went to the network (no use). Within the grace,
-  // only the contributor's own page may finalize it, from its whole record.
-  const settledDay = (day, now = Date.now()) => day < dayOf(now - 86400000);
-  const bagOf = m => `statements ${m}`;
-  async function publishStatements(months = [monthBefore(), monthOf()]) {
-    const space = await ctx.require("space");
-    const me = await space.account.strict();
-    if (!me?.shared) return 0;
-    const l = await lookups();
-    if (!l.cs.length) return 0;
-    // (From the WHOLE record: read before another device's rows arrived, a day would be split by a part of its use.)
-    const st = await (await storage.table("usage")).decided();
-    if (st.s !== "present" && st.s !== "absent") return 0;
-    const first = dayOf(Math.min(...l.cs.map(c => c.at)));
-    const t = await storage.publicTail(STATEMENTS, me.shared);
-    await t.answer?.();
-    const index = await ctx.require("index");
-    let wrote = 0;
-    for (const m of months) {
-      let any = false;
-      for (const day of daysOfMonth(m).filter(d => d >= first)) {
-        const was = parse(t.rows().find(r => r.key === day)?.value ?? "null");
-        if (was?.final || settledDay(day)) {
-          any ||= !!was;
-          continue; // final (by its contributor, or by the date for everyone): never written again
-        }
-        const d = await dayStatement(day, l);
-        if (!d.amount) continue;
-        any = true;
-        const body = { ...d, final: false, at: Date.now() };
-        if (was && JSON.stringify({ ...was, at: 0 }) === JSON.stringify({ ...body, at: 0 })) continue;
-        await t.put(day, JSON.stringify(body));
-        wrote += 1;
-      }
-      if (any && !(await index.pointers(bagOf(m))).some(x => x?.did === me.id)) await index.point(bagOf(m), { did: me.id });
-    }
-    return wrote;
-  }
-  // A day that does not add up — its shares over its amount, or a share below zero — is left out (what the token
-  // contract will refuse to pay).
-  const units = n => Math.round(Number(n) * UNIT);
-  function addsUp(v) {
-    const parts = [...Object.values(v.creators ?? {}), ...Object.values(v.carriers ?? {}), ...Object.values(v.unclaimed ?? {}), v.network ?? 0].map(units);
-    return Number.isFinite(units(v.amount)) && units(v.amount) > 0 && parts.every(n => Number.isFinite(n) && n >= 0) && parts.reduce((a, b) => a + b, 0) === units(v.amount);
-  }
-  // THE LEDGER of a month (or any days of it: `days`, a test): every contributor's daily statements, summed.
-  async function ledger(m = monthOf(), { days = () => true } = {}) {
-    const [index, directory] = await Promise.all(["index", "directory"].map(n => ctx.require(n)));
-    const dids = [...new Set((await index.pointers(bagOf(m))).map(x => x?.did).filter(d => typeof d === "string" && d.startsWith("did:")))];
-    const by = {};
-    // PER DAY too (the cutoff): { day: { final, statements, total, creators, carriers, network, by: { did: {creator, carrier} } } }
-    const perDay = {};
-    const out = { month: m, contributors: 0, days: 0, final: 0, refused: 0, total: 0, network: 0, by, perDay };
-    const add = (did, k, n, day) => {
-      (by[did] ??= { creator: 0, carrier: 0 })[k] += units(n);
-      const d = perDay[day];
-      (d.by[did] ??= { creator: 0, carrier: 0 })[k] += units(n);
-      d[k === "creator" ? "creators" : "carriers"] += units(n);
-    };
-    await Promise.all(
-      dids.map(async did => {
-        const [t, card] = await Promise.all([directory.publicOf(did, STATEMENTS), directory.card(did)]);
-        await t?.answer?.();
-        const rows = new Map((t?.rows() ?? []).filter(r => r.key.startsWith(`${m}-`) && days(r.key)).map(r => [r.key, parse(r.value)]));
-        // Every day of this month their card's contributions give a share — with a row of theirs or without.
-        const cs = card?.contrib ?? [];
-        const all = new Set([...rows.keys(), ...daysOfMonth(m).filter(d => days(d) && shareOn(cs, d) > 0)]);
-        let counted = false;
-        for (const key of [...all].sort()) {
-          const v0 = rows.get(key);
-          const v = v0 && v0.day === key ? v0 : null;
-          const final = !!v?.final || settledDay(key);
-          // NO ROW: no use that day, and none can come once it is settled — its share to the network (§2). Not yet
-          // settled: still theirs to write.
-          if (!v) {
-            if (!settledDay(key)) continue;
-            const share = units(shareOn(cs, key));
-            counted = true;
-            out.days += 1;
-            out.final += 1;
-            out.total += share;
-            out.network += share;
-            const day = (perDay[key] ??= { final: true, statements: 0, total: 0, creators: 0, carriers: 0, network: 0, by: {} });
-            day.total += share;
-            day.network += share;
-            continue;
-          }
-          if (!addsUp(v)) {
-            out.refused += 1;
-            continue;
-          }
-          counted = true;
-          out.days += 1;
-          if (final) out.final += 1;
-          out.total += units(v.amount);
-          out.network += units(v.network);
-          const day = (perDay[key] ??= { final: true, statements: 0, total: 0, creators: 0, carriers: 0, network: 0, by: {} });
-          day.statements += 1;
-          day.final &&= final;
-          day.total += units(v.amount);
-          day.network += units(v.network);
-          for (const [d, n] of Object.entries(v.creators ?? {})) add(d, "creator", n, key);
-          for (const [d, n] of Object.entries(v.unclaimed ?? {})) add(d, "creator", n, key);
-          for (const [d, n] of Object.entries(v.carriers ?? {})) add(d, "carrier", n, key);
-        }
-        if (counted) out.contributors += 1;
-      }),
-    );
-    out.total /= UNIT;
-    out.network /= UNIT;
-    for (const d of Object.keys(by)) (by[d].creator /= UNIT), (by[d].carrier /= UNIT);
-    for (const day of Object.values(perDay)) {
-      for (const k of ["total", "creators", "carriers", "network"]) day[k] /= UNIT;
-      for (const v of Object.values(day.by)) (v.creator /= UNIT), (v.carrier /= UNIT);
-    }
-    return out;
-  }
-  // THIS person's earnings for the month: their line of the ledger (finished days final, today running).
-  async function earnings(m = monthOf()) {
-    const me = (await (await ctx.require("space")).account())?.id;
-    const l = await ledger(m);
-    const mine = l.by[me] ?? { creator: 0, carrier: 0 };
-    return { month: m, creator: mine.creator, carrier: mine.carrier, total: (units(mine.creator) + units(mine.carrier)) / UNIT, from: l.contributors, ledger: l };
-  }
-  // Kept current while any page is open: a minute after it is up, then hourly.
-  const publishing = () => publishStatements().catch(e => ctx.failed("usage", e, `statements not published: ${e?.message ?? e}`));
-  life.job("usage-statements", { every: 3600000, delay: 60000, run: publishing });
-  // THE LEVEL AHEAD: each level and its LAST day, from today, as the contributions run out — [{ id, name, until }].
-  async function levelPlan() {
-    const cs = await contributions();
-    const out = [];
-    for (let i = 0; i < 400; i++) {
-      const day = dayOf(Date.now() + i * 86400000);
-      const { id, name } = levelFrom(cs, day);
-      if (out.length && out.at(-1).id === id) out.at(-1).until = day;
-      else if (id === "free" && out.length) break;
-      else if (id !== "free") out.push({ id, name, until: day });
-      else break;
-    }
-    return out;
-  }
-  // May this person open an item of LEVEL `lv` ("" / "pro" / "vip")? Its author always may.
-  const reaches = (have, need) => glue.level_reaches(have, need);
-  async function mayOpen(lv, by = null) {
-    if (!lv || !LEVELS.some(([id]) => id === lv)) return true;
-    if (by && by === (await (await ctx.require("space")).account())?.id) return true;
-    return reaches((await level()).id, lv);
-  }
-  return { track, trackItem, watch, played, opened, reading, month, flush, monthOf, dayOf, statement, contribute, contributions: ctx.total("usage.contributions", () => [], contributions), level, levelFrom, levelPlan: ctx.total("usage.levelPlan", () => [], levelPlan), mayOpen, reaches, LEVELS, publishStatements, lines, ledger, earnings };
+  return { track, trackItem, watch, played, opened, reading, month, flush, monthOf, dayOf, lines };
 }

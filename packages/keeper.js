@@ -6,11 +6,12 @@
 // what is read least), sealed in the page's worker (`beacon.sealed`), signed. Every record is signed by the member key
 // through its identity delegate (`tokenSign`, the standing domain). (Answering with the page CLOSED is the delegate's.)
 //
-// THE FILES REGISTRY (`wallet::registry`): each epoch it also LISTS every file it keeps whole — its own, watched,
+// THE FILES REGISTRY (`wallet::registry`): each epoch it also LISTS every file it keeps whole — its own and those it is
 // assigned (address key and size: what lets other keepers find their pieces) — so a file stays listed while anyone
 // keeps it. And it lists ITSELF in the keepers registry each epoch it is open (holding anything yet or not; not when
 // its owner keeps nothing: limit 0), so a new account is assigned files.
 //
+//   await keeper.of(fileKey)                 // [did]: who keeps this file for the network, proven
 //   (await ctx.require("keeper")).status()   // { key, epoch, files, pieces, listed, opened, answered, last } — what this page did
 //   await keeper.network(epoch)              // { files, bytes, keepers }: the registries at standing epoch `epoch`
 export async function start(ctx) {
@@ -46,14 +47,14 @@ export async function start(ctx) {
     state.assigned = (await keep.assigned()).length;
   }
 
-  // The epoch's HOLDINGS: every piece of what `keep` keeps — its own and watched files whole, its assigned ones' pieces
+  // The epoch's HOLDINGS: every piece of what `keep` keeps — its own files whole, its assigned ones' pieces
   // found — fixed for the epoch.
   async function holdingsOf(epoch) {
     // (Like the token service, `keep` and `files` need an account: asked for once one is logged in.)
     const [keep, files, { bytes }] = await Promise.all(["keep", "files", "tokens"].map(n => ctx.require(n)));
     await assignment(epoch, keep).catch(e => ctx.failed("keeper", e, `no assignment this epoch (${e?.message ?? e})`));
     const fs = await keep.holdings(epoch);
-    // EVERY file it holds whole listed again in this epoch's registry — its own, those it watched, those it is assigned
+    // EVERY file it holds whole listed again in this epoch's registry — its own, those it is assigned
     // (none missing): a file stays listed while anyone keeps it, its uploader online or not.
     const index = await ctx.require("index");
     let listed = 0;
@@ -177,5 +178,21 @@ export async function start(ctx) {
     const keepers = await tokens.run(() => core.keepers_listed(tokens.idlogCode, ks));
     return { files: live.length, bytes: live.reduce((n, l) => n + l.size, 0), keepers: keepers.length };
   }
-  return { status: () => ({ ...state }), network };
+  // WHO KEEPS a file (its key, hex) for the network: the keepers it is assigned to (every page computes the same, nobody
+  // chooses), those that PROVED their keeping (`statement.proven`): whom a contribution's carriers' part goes to.
+  const listed = new Map(); // epoch → the keepers its assignment is made of (one read a page)
+  async function of(fileKey) {
+    const epoch = Core.keeper_epoch(beaconSvc.status().height ?? 0);
+    if (epoch < 1) return [];
+    const [index, tokens, statement] = await Promise.all(["index", "tokens", "statement"].map(n => ctx.require(n)));
+    const ks = await ctx.cache(listed, epoch, async () => {
+      const items = await index.bag.chain(Core.keepers_address, epoch - 1, "reading the keepers registry", { strict: true });
+      return tokens.run(() => core.keepers_listed(tokens.idlogCode, items));
+    }, null);
+    const mine = new Set(Core.keepers_of(tokens.bytes(fileKey), ks.map(k => k.key)));
+    const out = [];
+    for (const k of ks.filter(k => mine.has(k.key))) if ((await statement.proven(epoch, tokens.hexOf(node.didBytes(k.did)))) > 0) out.push(k.did);
+    return [...new Set(out)];
+  }
+  return { status: () => ({ ...state }), network, of };
 }

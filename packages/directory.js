@@ -88,7 +88,8 @@ export async function start(ctx) {
           return null;
         }
       })(),
-      // Their CONTRIBUTIONS (rewards §5a, PUBLIC — owner 10-07): [{ at, amount, days }], what their level is made of.
+      // Their CONTRIBUTIONS (rewards §5a, PUBLIC — owner 10-07): [{ at, amount, days, p }] (`p`: its contract's params), what
+      // their level is made of once each is seen to be real (`contributions`).
       contrib: (() => {
         try {
           const list = JSON.parse(rows.find(r => r.key === "contrib")?.value ?? "[]");
@@ -162,7 +163,7 @@ export async function start(ctx) {
     return { did: sp.id, ...read(t) };
   }
 
-  // THIS person's CONTRIBUTIONS on their card (PUBLIC: anyone computes their level from them — `usage.levelFrom`).
+  // THIS person's CONTRIBUTIONS on their card (PUBLIC: anyone computes their level from them — `contributions.levelOf`).
   // This person's wallet PAY KEYS on their card (TOKEN §7f: the only wallet fact tied to the DID).
   async function setPay(keys) {
     const sp = await space.account.strict();
@@ -174,15 +175,15 @@ export async function start(ctx) {
     const sp = await space.account.strict();
     if (!sp?.shared) throw new Error("this node does not hold the account's data key");
     const t = await storage.publicTail(CARD, sp.shared);
-    await t.put("contrib", JSON.stringify(list.map(c => ({ at: c.at, amount: c.amount, days: c.days }))));
+    await t.put("contrib", JSON.stringify(list.map(c => ({ at: c.at, amount: c.amount, days: c.days, p: c.p }))));
     levels.delete(sp.id);
   }
   // A person's LEVEL now, from their card's contributions (once per page per person): what is SHOWN of them, so none
-  // while levels are not offered. (Who may open what is `usage`'s and the identity's, unchanged by it.)
+  // while levels are not offered. (Who may open what is `contributions`' and the identity's, unchanged by it.)
   const levels = new Map();
   async function levelOf(did) {
     if (!(await ctx.require("kinds")).LEVELS_OPEN) return { id: "free", name: "Free" };
-    return ctx.cache(levels, did, () => Promise.all([card(did), ctx.require("usage")]).then(([c, u]) => u.levelFrom(c?.contrib ?? [])), () => ({ id: "free", name: "Free" }));
+    return ctx.cache(levels, did, () => Promise.all([card(did), ctx.require("contributions")]).then(([c, k]) => k.levelOf(did, c?.contrib ?? [])), () => ({ id: "free", name: "Free" }));
   }
 
   // The account's DEVICES on the card: the credentials its key group holds now (rewritten when they change: a device

@@ -1204,7 +1204,7 @@ pub fn bytes32(what: &str, h: &str) -> Result<[u8; 32], String> {
 
 
 // THE RULES (crate `craftworks-rules`: the identity delegate runs them too) — re-exported, one implementation.
-pub use craftworks_rules::{editions, keeper, tokens, wallet, witness};
+pub use craftworks_rules::{contribution, editions, keeper, tokens, wallet, witness};
 
 #[cfg(all(target_arch = "wasm32", feature = "page"))]
 mod js {
@@ -3256,6 +3256,12 @@ mod js {
         ))
     }
 
+    /// …and a DID's text from its 32 bytes.
+    #[wasm_bindgen]
+    pub fn did_text(bytes: &[u8]) -> Result<String, JsValue> {
+        Ok(account::did(&b32(bytes)?))
+    }
+
     /// The names of an account space's own tables — the identity's constants (the delegate's rules name them), given to
     /// the `space` capability: `{ catalog, members, channel }`.
     #[wasm_bindgen]
@@ -3670,6 +3676,12 @@ mod js {
             let keepers: Vec<[u8; 32]> = keepers.iter().map(|k| bytes32("keeper", &k.as_string().unwrap_or_default()).map_err(err)).collect::<Result<_, _>>()?;
             Ok(key_sizes_js(&craftworks_standing::assign::candidates(&b32(me)?, &files, &keepers, craftworks_standing::assign::COPIES)))
         }
+        /// WHICH of the listed keepers (`keepers`: record keys, hex) a file (its own key) is assigned to (`assign::keepers_of`): hex.
+        pub fn keepers_of(file_key: &[u8], keepers: js_sys::Array) -> Result<js_sys::Array, JsValue> {
+            let keepers: Vec<[u8; 32]> = keepers.iter().map(|k| bytes32("keeper", &k.as_string().unwrap_or_default()).map_err(err)).collect::<Result<_, _>>()?;
+            let of = craftworks_standing::assign::keepers_of(&craftworks_files::address_key(&b32(file_key)?), &keepers, craftworks_standing::assign::COPIES);
+            Ok(of.iter().map(|k| JsValue::from(hex(k))).collect())
+        }
         /// The files a keeper KEEPS of its ranked `candidates` (`[{ key, size }]`) within `limit` bytes
         /// (`craftworks_standing::assign::fill`), by what its own reads found (`reads`: `[{ key, found }]`, one per file
         /// read; a file not in it is not read yet): found first, then unread, never absent — `[{ key, size }]`.
@@ -4041,6 +4053,10 @@ mod js {
         pub fn beacon_state_height(state: &[u8]) -> JsValue {
             craftworks_clock_contract::wire::height(state).map_or(JsValue::NULL, |h| JsValue::from(h as f64))
         }
+        /// The length of one height, in ms, of the clock with these params (hex-decoded): how far ahead a day is.
+        pub fn clock_slot(params: &[u8]) -> Result<f64, JsValue> {
+            Ok(craftworks_clock_contract::Params::decode(params).ok_or_else(|| err("not a clock's params".into()))?.slot_ms as f64)
+        }
         /// The beacon's height, from its state as read (null: not read).
         pub fn beacon_height(&self, beacon: &[u8]) -> Result<JsValue, JsValue> {
             Ok(self.0.got(&b32(beacon)?).and_then(craftworks_clock_contract::wire::height).map_or(JsValue::NULL, |h| JsValue::from(h as f64)))
@@ -4258,6 +4274,92 @@ mod js {
             }
             Ok(v)
         }
+        /// CONTRIBUTE (`contribution::give`): `amount` of the token `id` from this wallet's stealth chains (`seed`, `mine`,
+        /// `rand`: as `wallet_send_private`), given by the account `by` over `days` from the day `first` (since 1970), closing
+        /// at height `close`; `share`: Craftworks' account; `secret`: this contribution's own. `{ done: { made: [{ params, id,
+        /// amount, put }], rest: [bytes], puts } }` — each `made` put first.
+        #[allow(clippy::too_many_arguments)]
+        pub fn contribution_give(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], code: &[u8], id: &[u8], by: &[u8], share: &[u8], seed: &[u8], mine: js_sys::Array, amount: &str, first: u32, days: u16, close: f64, secret: &[u8], rand: &[u8], now: f64) -> Result<JsValue, JsValue> {
+            let ctx = token_ctx(token_code, beacon, idlog_code)?;
+            let amount: u128 = amount.trim().parse().map_err(|_| err("an amount is a whole number".into()))?;
+            let mine: Vec<([u8; 32], [u8; 32])> = mine.iter().filter_map(|m| craftworks_wallet::stealth::Announce::decode(&js_sys::Uint8Array::new(&m).to_vec())).map(|a| (a.r, a.to)).collect();
+            let terms = contribution::Terms { code: *blake3::hash(code).as_bytes(), by: b32(by)?, share: b32(share)?, first, days, close: close as u64, secret: b32(secret)? };
+            let step = {
+                let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+                contribution::give(&ctx, &got, &terms, &b32(id)?, &b32(seed)?, &mine, amount, &b32(rand)?, now as u64)
+            };
+            let mut given = None;
+            let v = token_step(step, |g| {
+                given = Some(g);
+                Ok(json!({}))
+            })?;
+            let Some(g) = given else { return Ok(v) };
+            let v = self.attach_puts(v, token_code, &g.puts)?;
+            let done = js_sys::Reflect::get(&v, &"done".into())?;
+            let made = js_sys::Array::new();
+            for m in &g.made {
+                let put = self.program_put(code, &m.put)?;
+                made.push(&js_obj(&[("params", JsValue::from(hex(&m.put.params))), ("id", JsValue::from(hex(&m.id))), ("amount", JsValue::from(m.amount.to_string())), ("put", put)]));
+            }
+            js_sys::Reflect::set(&done, &"made".into(), &made)?;
+            js_sys::Reflect::set(&done, &"rest".into(), &g.rest.iter().map(|a| JsValue::from(js_sys::Uint8Array::from(&a.encode()[..]))).collect::<js_sys::Array>())?;
+            Ok(v)
+        }
+        /// A contribution REALLY GIVEN (`contribution::given`; `params`: its contract's): `{ done: { by, amount, first, days,
+        /// close, day, lines: [[account, amount]], share } }` (accounts as DIDs; `day`: the last its split covers; `share`:
+        /// what is Craftworks' of it, as split so far) or `{ done: { why } }`: not (yet).
+        #[allow(clippy::too_many_arguments)]
+        pub fn contribution_given(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], code: &[u8], id: &[u8], share: &[u8], params: &[u8]) -> Result<JsValue, JsValue> {
+            let ctx = token_ctx(token_code, beacon, idlog_code)?;
+            let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+            token_step(contribution::given(&ctx, &got, blake3::hash(code).as_bytes(), &b32(id)?, &b32(share)?, params), |r| {
+                Ok(match r {
+                    Err(why) => json!({ "why": why }),
+                    Ok((p, s)) => json!({
+                        "by": account::did(&p.by), "amount": s.amount.to_string(), "first": p.first, "days": p.days, "close": p.close, "day": s.day,
+                        "lines": s.lines.iter().map(|(d, a)| json!([account::did(d), a.to_string()])).collect::<Vec<_>>(),
+                        "share": (s.amount - s.lines.iter().map(|x| x.1).sum::<u128>()).to_string(),
+                    }),
+                })
+            })
+        }
+        /// SIGN a contribution's split through day `day` (`contribution::split`; `totals`: `[[account DID, units]]`, `secret`: the one it was
+        /// given with): `{ done: { put: { … } | null } }` (null: as it stands, or closed).
+        pub fn contribution_split(&mut self, code: &[u8], params: &[u8], day: u16, totals: &str, secret: &[u8], now: f64) -> Result<JsValue, JsValue> {
+            let totals: Vec<(String, String)> = serde_json::from_str(totals).map_err(|e| err(e.to_string()))?;
+            let totals: Vec<([u8; 32], u128)> = totals.iter().map(|(d, n)| Ok((account::did_bytes(d).ok_or("not a DID")?, n.parse().map_err(|_| "an amount is a whole number")?))).collect::<Result<_, &str>>().map_err(|w| err(w.into()))?;
+            let step = {
+                let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+                contribution::split(&got, blake3::hash(code).as_bytes(), params, day, &totals, &b32(secret)?, now as u64)
+            };
+            let mut put = None;
+            let v = token_step(step, |p| {
+                put = p;
+                Ok(json!({ "put": null }))
+            })?;
+            if let Some(p) = put {
+                let o = self.program_put(code, &p)?;
+                js_sys::Reflect::set(&js_sys::Reflect::get(&v, &"done".into())?, &"put".into(), &o)?;
+            }
+            Ok(v)
+        }
+        /// SETTLE a contribution, by anyone (`contribution::settle`): `who`: the receivers to pay now (DIDs); `craft`: $CRAFT's id. `{ done:
+        /// { puts, left: [why] } }`: run again until nothing is left.
+        #[allow(clippy::too_many_arguments)]
+        pub fn contribution_settle(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], code: &[u8], params: &[u8], who: Vec<String>, craft: &[u8], now: f64) -> Result<JsValue, JsValue> {
+            let ctx = token_ctx(token_code, beacon, idlog_code)?;
+            let who: Vec<[u8; 32]> = who.iter().map(|d| account::did_bytes(d).ok_or_else(|| err("not a DID".into()))).collect::<Result<_, _>>()?;
+            let step = {
+                let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+                contribution::settle(&ctx, &got, blake3::hash(code).as_bytes(), params, &who, Some(&b32(craft)?), now as u64)
+            };
+            let mut puts = Vec::new();
+            let v = token_step(step, |s| {
+                puts = s.puts;
+                Ok(json!({ "left": s.left }))
+            })?;
+            self.attach_puts(v, token_code, &puts)
+        }
         /// A PAYMENT's STATUS (`wallet::status`; `announce`: its bytes): `{ done: null }` (its
         /// debit not there) or `{ done: { amount, stamp, stage: "settling" | "witnessing" | "accepted", why, signed } }`.
         #[allow(clippy::too_many_arguments)]
@@ -4440,6 +4542,12 @@ mod js {
                 js_sys::Reflect::set(&js_sys::Reflect::get(&v, &"done".into())?, &"puts".into(), &list)?;
             }
             Ok(v)
+        }
+        /// A PROGRAM's put (a contribution's contract: `code`, not the token's), its state as built.
+        fn program_put(&mut self, code: &[u8], p: &tokens::Put) -> Result<JsValue, JsValue> {
+            let (id, contract, state) = wire::puts::contract(code, &p.params, &p.state);
+            let id_bytes: [u8; 32] = contract.key().id().as_bytes().try_into().map_err(|_| err("a contract id".into()))?;
+            self.put_obj(&account::Put { id, id_bytes, contract, state })
         }
         fn attach_puts(&mut self, v: JsValue, token_code: &[u8], puts: &[tokens::Put]) -> Result<JsValue, JsValue> {
             if puts.is_empty() {

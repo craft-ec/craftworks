@@ -5,7 +5,8 @@
 //! - **A SPLIT says who the payment went to SO FAR**: each receiver's total to date, through day `day` of `days`. The
 //!   payer's pages sign it again as things are used (`n` counts them: the highest stands), so days are never added up and
 //!   nothing rounds to more than was paid. The first, empty, is signed as the payment is made: there is always one.
-//! - **AT MOST [`PAID_PCT`]% of the days covered** goes to receivers, never to the payer. ALL THE REST — the network's share,
+//! - **AT MOST [`PAID_PCT`]% of the days covered** goes to receivers, never to the payer
+//!   (the chain, or the account it gives for: `Params::by`). ALL THE REST — the network's share,
 //!   and every day nothing was used — is CRAFTWORKS' (owner 12-25: "10 is for craftworks"): the account `share`, by a payout
 //!   anyone appends to its public chain, so its income is anyone's to add up, and no payment ever waits for it.
 //! - **MATCHED** (`Definition::matched`): everyone paid here, Craftworks too, gets as much of the matching token, new. So as
@@ -71,7 +72,7 @@ impl Split {
         if self.lines.len() > LINES_MAX || self.lines.windows(2).any(|w| w[0].0 >= w[1].0) || self.lines.iter().any(|x| x.1 == 0) {
             return Err("receivers out of order, twice, too many, or of nothing");
         }
-        if self.lines.iter().any(|x| x.0 == p.payer) {
+        if self.lines.iter().any(|x| x.0 == p.payer || x.0 == p.by) {
             return Err("a payer paying itself");
         }
         let paid = self.lines.iter().try_fold(0u128, |s, x| s.checked_add(x.1)).ok_or("an overflow")?;

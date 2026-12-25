@@ -3493,7 +3493,7 @@ fn kdef() -> Definition {
 /// 1's contribution of 300 A: 180 to 2, 90 to 3, 30 the house's. Its params, its program's id, the chains (1 escrowed at
 /// stamp 3, closing at `close`), its verdict.
 fn contributed(close: u64) -> (Vec<u8>, [u8; 32], Two, escrow::Section) {
-    let c = contribution::Params { token: id_a().into(), payer: did(1), key: [5; 32], share: did(HOUSE), clock: [8; 32], first: 20_000, days: 30, close };
+    let c = contribution::Params { token: id_a().into(), payer: did(1), by: did(1), key: [5; 32], share: did(HOUSE), clock: [8; 32], first: 20_000, days: 30, close };
     let params = c.encode();
     let prog = id(&CONTRIB, &params);
     let mut w = Two(HashMap::new());

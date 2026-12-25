@@ -621,6 +621,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "craftworks-contribution-contract"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "craftworks-clock-contract",
+ "craftworks-token-contract",
+ "ed25519-dalek",
+]
+
+[[package]]
 name = "craftworks-core"
 version = "0.1.0"
 dependencies = [
@@ -848,6 +858,7 @@ dependencies = [
  "craftworks-account",
  "craftworks-bag-contract",
  "craftworks-clock-contract",
+ "craftworks-contribution-contract",
  "craftworks-gov",
  "craftworks-identity",
  "craftworks-idlog-contract",

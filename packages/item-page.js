@@ -125,11 +125,11 @@ export async function start(ctx) {
     if (gate?.space && gate?.ref && (it.meta.level === "pro" || it.meta.level === "vip")) {
       const space = await ctx.require("space");
       if ((await space.mine.strict()).some(s => s.id === gate.space)) return show(gate.ref, { app, back, discover });
-      const usage = await ctx.require("usage");
-      const mine = await ctx.optional("item-page: usage.level", usage.level(), () => ({ id: "free", name: "Free" }));
+      const contributions = await ctx.require("contributions");
+      const mine = await ctx.optional("item-page: contributions.level", contributions.level(), () => ({ id: "free", name: "Free" }));
       const name = it.meta.level === "vip" ? "VIP" : "PRO and VIP";
       const about = h("div", { className: "about" });
-      if (await usage.reaches(mine.id, it.meta.level)) {
+      if (await contributions.reaches(mine.id, it.meta.level)) {
         // AT THE LEVEL: in by itself (its level the proof — `conversation.joinLevel`), then the item opens.
         const conversation = await ctx.require("conversation");
         if (gate.owner && gate.nonce) {
@@ -144,9 +144,9 @@ export async function start(ctx) {
     // author always opens it. Enforced here, in Craftworks' pages only.
     const lv = it.meta?.level;
     if (lv === "pro" || lv === "vip") {
-      const usage = await ctx.require("usage");
-      if (!(await usage.mayOpen(lv, it.by))) {
-        const mine = await ctx.optional("item-page: usage.level", usage.level(), () => ({ name: "Free" }));
+      const contributions = await ctx.require("contributions");
+      if (!(await contributions.mayOpen(lv, it.by))) {
+        const mine = await ctx.optional("item-page: contributions.level", contributions.level(), () => ({ name: "Free" }));
         return h(
           "div",
           { className: "cw-page" },

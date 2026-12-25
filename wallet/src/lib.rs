@@ -317,6 +317,49 @@ pub struct Sources<'a> {
     pub shards: &'a [t::supply::Shard],
 }
 
+/// The next entry of `s` (chain `p`), by its WORK — one anyone may append — put there: `plus` what it adds.
+fn worked(p: &ChainParams, s: &mut State, body: Body, plus: u128, stamp: u64) -> Entry {
+    let seq = s.entries.last().map_or(0, |e| e.seq + 1);
+    let mut e = Entry { seq, prev: s.head(), nonce: nonce_of(p, seq), stamp, body, balance: s.balance() + plus, auth: t::Auth::Work(0) };
+    let msg = e.message();
+    e.auth = t::Auth::Work((0u64..).find(|w| t::work_ok(&msg, *w)).unwrap());
+    s.entries.push(e.clone());
+    e
+}
+
+/// The MATCHES (TOKEN §7g) of what the contribution `program` (its `params`, its `state`) pays the owner of `h`, a chain of
+/// the token that matches: each payout not matched yet, locked as stake. (Good once the release is accepted: `may_witness`.)
+pub fn matches(h: &Held, keys: &craftworks_idlog_contract::Log, program: &[u8; 32], params: &[u8], state: &[u8], now: u64) -> Result<Vec<Entry>, Why> {
+    let (p, d) = (&h.params, &h.definition);
+    let c = t::contribution::Params::decode(params).ok_or("a match of what is no contribution")?;
+    let (sec, _) = t::escrow::Section::decode_prefix(state).ok_or("a program with no escrow section")?;
+    let mut s = h.state.clone();
+    if s.fork.is_some() {
+        return Err("a forked chain");
+    }
+    let stamp = now.max(s.entries.last().map_or(0, |e| e.stamp));
+    let done = t::cut::received_keys(&h.whole()?.entries);
+    let received = s.entries.first().and_then(|e| match &e.body {
+        Body::Cut { received, .. } if e.seq > 0 => Some(*received),
+        _ => None,
+    });
+    let mut out = Vec::new();
+    for (key, tok, to, amount) in &sec.pays {
+        if *tok != c.token || *to != p.owner || *amount == 0 || done.contains(&t::received_key(t::PAYOUT, program, key)) {
+            continue;
+        }
+        let ev = match received {
+            Some(root) => t::Evidence { mine: t::cut::proof(&h.blocks, &root, &t::received_key(t::PAYOUT, program, key))?, theirs: vec![] },
+            None => t::Evidence::default(),
+        };
+        out.push(worked(p, &mut s, Body::Match { program: *program, params: params.to_vec(), key: *key, amount: *amount, verdict: sec.hash(), ev }, 0, stamp));
+    }
+    if !out.is_empty() {
+        t::walk(p, d, &s, &|_, _| None, &|_| None, Some(keys), 0, usize::MAX, &t::Extra::NONE).map_err(|(_, w)| w)?;
+    }
+    Ok(out)
+}
+
 impl Wallet<'_> {
     /// Every CREDIT `h` is owed and can take now (`now`: the beacon's height) — each only once FINAL (the margin past
     /// what it cites, its step's or delay's time come), never twice (what the chain already took, or this list). Each
@@ -344,14 +387,7 @@ impl Wallet<'_> {
         };
         let mut out: Vec<Entry> = Vec::new();
         let stamp = now.max(s.entries.last().map_or(0, |e| e.stamp));
-        let push = |s: &mut State, body: Body, plus: u128, out: &mut Vec<Entry>| {
-            let seq = s.entries.last().map_or(0, |e| e.seq + 1);
-            let mut e = Entry { seq, prev: s.head(), nonce: nonce_of(p, seq), stamp, body, balance: s.balance() + plus, auth: t::Auth::Work(0) };
-            let msg = e.message();
-            e.auth = t::Auth::Work((0u64..).find(|w| t::work_ok(&msg, *w)).unwrap());
-            s.entries.push(e.clone());
-            out.push(e);
-        };
+        let push = |s: &mut State, body: Body, plus: u128, out: &mut Vec<Entry>| out.push(worked(p, s, body, plus, stamp));
 
         // RECEIVES and VESTING STEPS from others' chains; FEES if this account is the collector.
         let collector = d.transfer_fee.is_some_and(|(_, _, c)| c == p.owner);

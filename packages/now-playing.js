@@ -434,7 +434,7 @@ export async function start(ctx) {
     const it = await ctx.optional("now-playing: next", items.get(e.item, { outside }), () => null);
     const file = e.file ?? fileIn(it);
     if (mine !== turn) return true; // (something else was chosen meanwhile)
-    if (!it || !file || it.meta?.gate || (it.meta?.level && !(await usage.mayOpen(it.meta.level, it.by))) || (items.isNsfw(it) && it.by !== (await space.me()) && !(await items.nsfwShown()))) return false;
+    if (!it || !file || it.meta?.gate || (it.meta?.level && !(await (await ctx.require("contributions")).mayOpen(it.meta.level, it.by))) || (items.isNsfw(it) && it.by !== (await space.me()) && !(await items.nsfwShown()))) return false;
     await play({ file, item: e.item, outside }, { entry: e });
     return true;
   }

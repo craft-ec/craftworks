@@ -14,7 +14,11 @@ pub const DAYS_MAX: u16 = 366;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Params {
     pub token: Tok,
+    /// The chain that pays: an account's, or a one-time owner of a private wallet's (§7f).
     pub payer: [u8; 32],
+    /// The ACCOUNT it is given by: the one whose level it counts for — public, though its money was private. Nothing goes
+    /// back to it.
+    pub by: [u8; 32],
     /// Signs the splits: made for this payment alone.
     pub key: [u8; 32],
     /// CRAFTWORKS' account: an account, not a key — its keys change by its key log. (The matching token's definition names
@@ -31,12 +35,12 @@ pub struct Params {
 
 impl Params {
     pub fn encode(&self) -> Vec<u8> {
-        [&[PARAMS][..], &self.token.definition, &self.token.item, &self.payer, &self.key, &self.share, &self.clock, &self.first.to_le_bytes(), &self.days.to_le_bytes(), &self.close.to_le_bytes()].concat()
+        [&[PARAMS][..], &self.token.definition, &self.token.item, &self.payer, &self.by, &self.key, &self.share, &self.clock, &self.first.to_le_bytes(), &self.days.to_le_bytes(), &self.close.to_le_bytes()].concat()
     }
     pub fn decode(b: &[u8]) -> Option<Params> {
         let mut r = crate::R(b.strip_prefix(&[PARAMS])?);
-        let p = Params { token: Tok::read(&mut r)?, payer: r.arr()?, key: r.arr()?, share: r.arr()?, clock: r.arr()?, first: r.u32()?, days: u16::from_le_bytes(r.arr()?), close: r.u64()? };
-        (r.done() && (1..=DAYS_MAX).contains(&p.days) && p.close > 0 && p.share != p.payer).then_some(p)
+        let p = Params { token: Tok::read(&mut r)?, payer: r.arr()?, by: r.arr()?, key: r.arr()?, share: r.arr()?, clock: r.arr()?, first: r.u32()?, days: u16::from_le_bytes(r.arr()?), close: r.u64()? };
+        (r.done() && (1..=DAYS_MAX).contains(&p.days) && p.close > 0 && p.share != p.payer && p.share != p.by).then_some(p)
     }
     /// The terms its escrow carries.
     pub fn terms(&self) -> Vec<u8> {

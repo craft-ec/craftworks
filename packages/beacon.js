@@ -3,7 +3,7 @@
 // for a keeper's sealed answer hashes (`seal`: slow by design, off this page's thread).
 //
 // SET UP by `beacon-config` (`{ params }`: the clock's params, hex); empty: nothing runs.
-//   (await ctx.require("beacon")).status()   // { id, height }
+//   (await ctx.require("beacon")).status()   // { id, height, slot }   (slot: ms per height)
 //   beacon.onHeight(fn)                         // fn(height) each time this page sees it advance (returns: stop)
 //   await beacon.sealed(key, id, piece, out)         // a keeper's sealed answer hash, in the page's worker
 export async function start(ctx) {
@@ -17,7 +17,7 @@ export async function start(ctx) {
   const id = glue.CraftworksCore.beacon_id(code, bytes(cfg.params));
   const idBytes = bytes(id);
   const TICK = 5000; // how often this page looks (ms)
-  const state = { id, height: null };
+  const state = { id, height: null, slot: glue.CraftworksCore.clock_slot(bytes(cfg.params)) };
 
   // The WORKER: classic (the frame's opaque origin refuses a module worker from a blob), its glue inlined; each request
   // with its id.

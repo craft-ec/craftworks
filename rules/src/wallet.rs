@@ -123,7 +123,7 @@ pub struct SentPrivately {
 
 use craftworks_wallet::stealth;
 
-fn definition_of(got: Got, id: &[u8; 32]) -> Result<Result<Definition, [u8; 32]>, String> {
+pub(crate) fn definition_of(got: Got, id: &[u8; 32]) -> Result<Result<Definition, [u8; 32]>, String> {
     match got(id) {
         None => Ok(Err(*id)),
         Some(b) if b.is_empty() => Err("the token is not there".into()),
@@ -159,12 +159,19 @@ pub fn private(ctx: &Ctx, got: Got, id: &[u8; 32], owners: &[[u8; 32]]) -> Resul
     })
 }
 
-/// SEND `amount` of the token `id` PRIVATELY to the wallet whose card keys are `to`, from this wallet's stealth chains
-/// (`mine`: each found chain's announcement — its R and owner), stamped `now`: from as FEW chains as can pay it (the
-/// largest first), each debit to a fresh one-time owner of the recipient's (`rand`: fresh randomness, 32 bytes a
-/// debit) and announced. Signed by the one-time keys (`seed`: this wallet's) — no delegate, no DID.
+/// What was taken OUT OF this wallet's stealth chains (`out_of_private`): the chains to put, each chain's debit (its owner,
+/// the entry's name, the amount), and each REST's announcement.
+pub(crate) struct Out {
+    pub puts: Vec<Put>,
+    pub debits: Vec<([u8; 32], [u8; 16], u128)>,
+    pub rest: Vec<stealth::Announce>,
+}
+
+/// `amount` of the token `id` DEBITED from this wallet's stealth chains, the largest first, as many as it takes: `body(i,
+/// chain, part)` the i-th chain's entry for its part. Each chain's REST moves on to a fresh address of this wallet's own.
+/// Signed by the one-time keys (`seed`: this wallet's; `mine`: each chain's announced R and owner) — no delegate, no DID.
 #[allow(clippy::too_many_arguments)]
-pub fn send_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &[([u8; 32], [u8; 32])], to: &stealth::Public, amount: u128, rand: &[u8; 32], now: u64) -> Result<Step<SentPrivately>, String> {
+pub(crate) fn out_of_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &[([u8; 32], [u8; 32])], amount: u128, rand: &[u8; 32], now: u64, body: &mut dyn FnMut(usize, &t::ChainParams, u128) -> Result<Body, String>) -> Result<Step<Out>, String> {
     let d = match definition_of(got, id)? {
         Err(w) => return Ok(Step::Want(vec![w])),
         Ok(d) => d,
@@ -179,7 +186,7 @@ pub fn send_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &
     let keys = stealth::Keys::from_seed(seed);
     let none = craftworks_idlog_contract::Log { events: vec![] };
     let mut left = amount;
-    let mut out = SentPrivately { puts: vec![], announces: vec![], rest: vec![] };
+    let mut out = Out { puts: vec![], debits: vec![], rest: vec![] };
     for (i, (p, st)) in chains.into_iter().enumerate() {
         if left == 0 {
             break;
@@ -196,14 +203,11 @@ pub fn send_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &
         }
         let r = mine.iter().find(|m| m.1 == p.owner).map(|m| m.0).ok_or("a chain this wallet did not find")?;
         let one = keys.find(&r, &p.owner).ok_or("a chain that is not this wallet's")?;
-        let paid = stealth::pay(to, blake3::Hasher::new_derive_key("craftworks wallet private send").update(rand).update(&(i as u32).to_le_bytes()).finalize().as_bytes()).ok_or("the recipient's card keys are not keys")?;
-        let held = craftworks_wallet::Held { params: p, definition: d.clone(), state: st, blocks: Default::default() };
+        let mut held = craftworks_wallet::Held { params: p, definition: d.clone(), state: st, blocks: Default::default() };
         let w = Wallet { device: &one, keys: &none };
-        let entries = w.debit(&held, Body::Send { to: paid.to, amount: part }, now).map_err(String::from)?;
-        let nonce = entries.last().expect("a debit").nonce;
-        let mut held = held;
+        let entries = w.debit(&held, body(i, &held.params, part)?, now).map_err(String::from)?;
+        out.debits.push((held.params.owner, entries.last().expect("a debit").nonce, part));
         held.state.entries.extend(entries);
-        out.announces.push(stealth::Announce { token: *id, from: held.params.owner, nonce, to: paid.to, r: paid.r });
         // THE REST to a fresh address of this wallet's own (owner 10-10: a chain pays once — whoever it paid learns an
         // address that pays nobody else): the most that leaves its fee room, if at least the token's smallest send.
         let left_here = held.state.balance();
@@ -225,6 +229,24 @@ pub fn send_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &
         return Err(format!("not enough: {} short", left));
     }
     Ok(Step::Done(out))
+}
+
+/// SEND PRIVATELY (TOKEN §7f): `amount` of the token `id` from this wallet's stealth chains to the card keys `to` — each
+/// paying chain to a fresh one-time owner of theirs (`rand`: 32 fresh bytes), named (the debit) and announced.
+#[allow(clippy::too_many_arguments)]
+pub fn send_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &[([u8; 32], [u8; 32])], to: &stealth::Public, amount: u128, rand: &[u8; 32], now: u64) -> Result<Step<SentPrivately>, String> {
+    let mut paid = Vec::new();
+    let step = out_of_private(ctx, got, id, seed, mine, amount, rand, now, &mut |i, _, part| {
+        let p = stealth::pay(to, blake3::Hasher::new_derive_key("craftworks wallet private send").update(rand).update(&(i as u32).to_le_bytes()).finalize().as_bytes()).ok_or("the recipient's card keys are not keys")?;
+        let b = Body::Send { to: p.to, amount: part };
+        paid.push(p);
+        Ok(b)
+    })?;
+    Ok(step.map(|o| SentPrivately {
+        announces: o.debits.iter().zip(&paid).map(|((from, nonce, _), p)| stealth::Announce { token: *id, from: *from, nonce: *nonce, to: p.to, r: p.r }).collect(),
+        puts: o.puts,
+        rest: o.rest,
+    }))
 }
 
 /// RECEIVE a payment this wallet found (`a`, its announcement) into its one-time chain: the credit from the paying

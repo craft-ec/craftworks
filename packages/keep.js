@@ -21,7 +21,7 @@
 //   await keep.setLimit(bytes)   // how much THIS NODE keeps (0: none) — each node its own
 //   await keep.limits(keys)      // { key: bytes } for the account's nodes
 //   await keep.keepers(root) // [did, …]: who keeps a file (this month or last) — the KEEPERS BAG (rewards step 3)
-//   await keep.holdings(epoch) // [{ sp, row, watched } | { assigned: { key, size, missing } }]: what it keeps, fixed for
+//   await keep.holdings(epoch) // [{ sp, row } | { assigned: { key, size, missing } }]: what it keeps, fixed for
 //                            // standing epoch `epoch` (the keeper's)
 //   await keep.assign(epoch, candidates) // the registry files this keeper ranks among the keepers of ([{ key, size }], ranked)
 //   await keep.assigned()    // what it keeps of them ([{ key, size }]): found first, then unread, within its limit — never absent
@@ -235,7 +235,9 @@ export async function start(ctx) {
     await t.put(r.key, JSON.stringify({ ...v, claimed: m }));
   }
   // ITS HOLDINGS in standing epoch `epoch` (TOKEN §7a: what its keeper proves): the files it keeps WHOLE — its own and
-  // its spaces' (a pass found every generation), and those it watched — as `{ sp, row }`, by file id. Fixed for the
+  // its spaces' (a pass found every generation), and those it is assigned — as `{ sp, row }`, by file id. NOT what it
+  // watched, kept too: this record is public, and would say what someone watched (owner 12-25: "can we keep out the who
+  // view because of privacy?"). Fixed for the
   // epoch on first ask (`h/<epoch>` in the table `keep`: the record commits to this list, and a page opened later in
   // the epoch must answer from the same one); earlier epochs' lists dropped.
   async function holdings(epoch) {
@@ -250,7 +252,6 @@ export async function start(ctx) {
         if (!v || v.error || !v.gens || v.whole !== v.gens) continue;
         out.push({ space: v.space ?? null, file: v.file });
       }
-      for (const w of (await kept()).files) if (w.gens && w.whole === w.gens) out.push({ space: null, file: w.root, watched: true });
       // ASSIGNED files a pass has read and FOUND (`registry_found`: there at their listed size).
       for (const a of await assignedNow()) {
         const r = read(t.rows().find(x => x.key === `a/${a.key}`) ?? { value: "null" });
@@ -264,8 +265,7 @@ export async function start(ctx) {
       await t.put(k, JSON.stringify(list));
       for (const r of t.rows().filter(x => x.key.startsWith("h/") && x.key !== k)) await ctx.background("keep: t.remove", t.remove(r.key));
     }
-    // Each one's row (its key and root): its space's, or the watched record's own ref.
-    const watched = new Map((await kept()).files.map(w => [w.root, w.w.file]));
+    // Each one's row (its key and root).
     const rowsOf = new Map();
     const out = [];
     for (const h of list) {
@@ -273,11 +273,7 @@ export async function start(ctx) {
         out.push({ assigned: { key: h.file, size: h.size, missing: h.missing } });
         continue;
       }
-      if (h.watched) {
-        const f = watched.get(h.file);
-        if (f) out.push({ sp: null, row: { id: f.root, key: f.key, root: f.root, ...(f.b ? { b: f.b } : {}) }, watched: true });
-        continue;
-      }
+      if (h.watched) continue; // (a list fixed by a page from before)
       const sp = h.space ? (spaces.get(h.space) ?? null) : null;
       if (h.space && !sp) continue;
       if (!rowsOf.has(h.space)) rowsOf.set(h.space, await files.rows(sp));

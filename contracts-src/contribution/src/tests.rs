@@ -8,7 +8,7 @@ fn key(n: u8) -> SigningKey {
     SigningKey::from_bytes(&[n; 32])
 }
 fn p() -> Params {
-    Params { token: Tok { definition: [7; 32], item: [0; 32] }, payer: d(1), key: key(5).verifying_key().to_bytes(), share: d(9), clock: [8; 32], first: 20_000, days: 30, close: 900 }
+    Params { token: Tok { definition: [7; 32], item: [0; 32] }, payer: d(1), by: d(11), key: key(5).verifying_key().to_bytes(), share: d(9), clock: [8; 32], first: 20_000, days: 30, close: 900 }
 }
 const E: [u8; 16] = [3; 16];
 
