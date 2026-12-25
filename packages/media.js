@@ -27,6 +27,11 @@ export async function mount(ctx, el) {
       .vd { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
       .vd h1 { overflow-wrap: anywhere; }
       .vd .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
+      .vd .song { position: relative; }
+      .vd .song .go { position: absolute; left: var(--cw-space-2); top: calc(50% - 22px); display: grid; place-items: center; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: var(--cw-radius-sm); background: rgba(0, 0, 0, .45); color: #fff; font-size: 1.15rem; cursor: pointer; opacity: 0; }
+      .vd .song:hover .go, .vd .song .go:focus-visible, .vd .song.on .go { opacity: 1; }
+      @media (hover: none) { .vd .song .go { opacity: 1; } }
+      .vd .song.on .n > b { color: var(--cw-accent); }
       .vd .said { color: var(--cw-danger); margin: 0; }
       .vd .up { display: grid; gap: var(--cw-space-4); max-width: 1080px; width: 100%; margin-inline: auto; padding-top: var(--cw-space-2); }
       /* BOOKS stand on their shelf: covers of one height, the board under them. */
@@ -83,15 +88,42 @@ export async function mount(ctx, el) {
   // A tile: the item, linked to its page — the action row (votes, comments, share, …) is on the page, not here
   // (owner 10-06: feeds show items; their page acts on one).
   const card = v => {
-    const c = (C.picture ? cards.picture : C.audio ? cards.track : cards.card)(v, { href: `${base()}/p/${v.ref}`, actions: [] });
+    if (C.audio) return song(v);
+    const c = (C.picture ? cards.picture : cards.card)(v, { href: `${base()}/p/${v.ref}`, actions: [] });
     // (A picture's shape is known once it is here: its line is filled by it.)
     const img = C.picture && c.querySelector("img");
     if (img) img.onload = () => c.style.setProperty("--r", (img.naturalWidth / Math.max(1, img.naturalHeight)).toFixed(3));
     return c;
   };
 
+  // A TRACK: its row, and a ▶ on its cover that plays it here (the row itself opens its page).
+  const now = await ctx.require("now-playing");
+  let playing = null; // what plays now, as told
+  if (C.audio) ctx.background("media: playing", now.onChange(s => ((playing = s), songs.forEach((f, k) => f(s?.key === k ? s : null)))));
+  function song(v) {
+    const f = v.files?.find(x => kinds.mediaOf(x)?.domain === "audio");
+    const row = cards.track(v, { href: `${base()}/p/${v.ref}` });
+    if (!f) return row;
+    const go = h("button", { type: "button", className: "go" });
+    const wrap = h("div", { className: "song" }, row, go);
+    let m = null;
+    const draw = () => {
+      const on = !!m && !m.paused;
+      go.title = go.ariaLabel = `${on ? "Pause" : "Play"} ${v.title}`;
+      go.replaceChildren(icon(on ? "pause" : "play"));
+      wrap.classList.toggle("on", !!m);
+    };
+    draw();
+    if (playing && playing.key === (f.root ?? f.inline?.slice(0, 64))) (m = playing), draw();
+    songs.set(f.root ?? f.inline?.slice(0, 64), s => ((m = s), draw()));
+    go.onclick = () => ctx.background("media: play", (m ? now.toggle() : now.play({ file: f, item: v.ref, outside: null }, { list: around })).catch(e => ctx.failed("media", e)));
+    return wrap;
+  }
+
   // THE LIST: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes); its own grid and cards.
   let listView = null;
+  const songs = new Map(); // a track's file → how its row is told it plays
+  let around = []; // the list last shown, in order: what plays after a track opened from it
   function list(w) {
     const host = h("div");
     const none = () => {
@@ -104,7 +136,7 @@ export async function mount(ctx, el) {
         const vs = w.saved ? await at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await items.list(w, bar.sort(), VIDEO, bar.options()));
         return bar.kind() && !w.saved ? vs.filter(v => v.kind === bar.kind()) : vs;
       },
-      draw: shown => h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...shown.map(card)), w.saved ? null : bar.older("Older", shown.length)),
+      draw: shown => (songs.clear(), (around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...shown.map(card)), w.saved ? null : bar.older("Older", shown.length))),
       looks: { empty: () => h("div", {}, theme.state(none()), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
     });
     return host;
@@ -112,7 +144,7 @@ export async function mount(ctx, el) {
 
   // ITS PAGE: the one item page (`item-page`) — its player, likes, comments — framed here.
   async function watch(ref) {
-    return (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover" });
+    return (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover", list: around });
   }
 
   // UPLOAD: the one form (`publisher`), several files at once; it stays, saying how far each is.

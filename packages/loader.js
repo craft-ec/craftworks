@@ -896,6 +896,8 @@ export async function run(boot) {
       const busy = () =>
         !!document.querySelector("dialog[open]") ||
         (lifeNow?.count("save", "OWED") ?? 0) > 0 ||
+        // (…nor while something plays in the page: an update is no reason for a song to stop.)
+        [...document.querySelectorAll("audio")].some(a => !a.paused) ||
         (!drafted &&
           (editable(document.activeElement) ||
             [...document.querySelectorAll("textarea, input[type=text], input:not([type])")].some(x => x.value && !x.closest("header, [role=search]") && x.type !== "search")));

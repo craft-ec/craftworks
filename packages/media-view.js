@@ -20,6 +20,7 @@
 export async function start(ctx) {
   const [player, subs, kindsCap, chrome, space] = await Promise.all(["video-player", "caption-store", "kinds", "player-chrome", "space"].map(n => ctx.require(n)));
   const markdown = await ctx.require("markdown");
+  const now_ = await ctx.require("now-playing");
   const style = document.createElement("style");
   style.textContent = `@layer components {
 
@@ -44,7 +45,7 @@ export async function start(ctx) {
     .cw-mv .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-said { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-2); min-width: 0; }
     .cw-said:empty { display: none; }
-    .cw-said .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--cw-space-2); font-size: var(--cw-text-sm); color: var(--cw-muted); }
+    .cw-said .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--cw-space-2); font-size: var(--cw-text-sm); color: var(--cw-muted); background: none; height: auto; padding: 0; border: 0; }
     .cw-said .bar > .end { margin-left: auto; }
     .cw-said .bar select { font: inherit; width: auto; max-width: 16em; padding: 5px 8px; }
     .cw-said .bar button.open { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; margin-left: -8px; border: 0; border-radius: var(--cw-radius-sm); background: none; color: var(--cw-fg); font: inherit; font-weight: 600; cursor: pointer; }
@@ -83,7 +84,20 @@ export async function start(ctx) {
     return root;
   }
 
-  function create({ file, item = null, kind = null, cover = false, outside = null, label = null, itemKind = null, onNote = null, onLevel = null, onLevels = null, place = true, begin = null } = {}) {
+  // ONE THING PLAYS at a time: a video or an audio here pauses the page's, and is paused when that one starts again.
+  function alone(media) {
+    let n = null;
+    let following = false;
+    media.addEventListener("play", () => ctx.background("media-view: one at a time", (async () => {
+      n = null;
+      n = await now_.hush();
+      if (following) return;
+      following = true;
+      await now_.onChange(s => void (s && !s.paused && n != null && s.n > n && !media.paused && media.pause()));
+    })()));
+  }
+
+  function create({ file, item = null, kind = null, cover = false, outside = null, label = null, itemKind = null, onNote = null, onLevel = null, onLevels = null, place = true, begin = null, list = null, own = false } = {}) {
     kind ??= markdown.kindOf(file) === "audio" ? "audio" : "video";
     // What its captions are called: Captions, Lyrics (a song), Transcript (a podcast, an audiobook).
     const NAME = label ?? kindsCap.attachLabel("caption", itemKind ?? (kind === "audio" ? "music" : "video"));
@@ -94,13 +108,22 @@ export async function start(ctx) {
     const t = file?.tags ?? {};
     const caption = [t.title, t.artist, t.album].filter(Boolean).length ? h("div", { className: "tags", textContent: [t.title, t.artist, t.album].filter(Boolean).join(" · ") }) : null;
     // (An inline video's controls are on its picture, as on its page: `player-chrome`.)
-    const media = h(kind, { playsInline: true, preload: "none" });
+    // AN AUDIO plays in the PAGE (`now-playing`), so it goes on when its app is left: what is here shows and drives it. (Not
+    // one with no cover first: the Caption editor's, whose lines are timed against it.)
+    const shared = kind === "audio" && cover && place;
+    const media = shared ? now_.media({ file, item, outside, list }) : h(kind, { playsInline: true, preload: "none" });
+    if (shared) media.at = el;
+    else if (!own) {
+      alone(media);
+      // (A video on a page goes on when the page is left; the Caption editor's, timed against its lines, does not.)
+      if (kind === "video" && (cover || !place)) now_.lend(media, { file, item, outside, list });
+    }
     if (kind === "video" && file?.preview) media.poster = file.preview;
     const stage = kind === "video" && place ? chrome.frame(h("div", {}, media), { width: file?.width, height: file?.height }) : null;
     // AN AUDIO's: its cover, the controls on it.
     const face = () => h("span", { className: "face" }, ...(file?.preview ? [h("img", { className: "under", src: file.preview, alt: "" }), h("img", { src: file.preview, alt: "" })] : [icon("audio")]));
     const front = kind === "audio" ? face() : null;
-    const box = kind === "audio" ? chrome.frame(h("div", { className: "audio" }, front, media), { width: 1, height: 1 }) : stage;
+    const box = kind === "audio" ? chrome.frame(h("div", { className: "audio" }, front, shared ? null : media), { width: 1, height: 1 }) : stage;
     const seat = h("div", { className: "seat" }); // where an audio's cover is, then its player
     // Where they are managed: the Caption app, for the item's own video, or THIS file in the item.
     const inside = cover && !["video", "audio"].includes(kindsCap.domain(itemKind));
@@ -124,7 +147,7 @@ export async function start(ctx) {
     // AN AUDIO's words (`read-along`): loaded with the first there are.
     let along = null;
     const reader = () => (along ??= ctx.require("read-along").then(ra => {
-      const r = ra.create({ media, lyrics: NAME === "Lyrics", small: inside, player: seat, words: wordsOf, from });
+      const r = ra.create({ media, lyrics: NAME === "Lyrics", small: inside, player: shared ? null : seat, alone: !shared, words: wordsOf, from });
       all.replaceChildren(r.el);
       return (along.made = r);
     }));
@@ -186,6 +209,7 @@ export async function start(ctx) {
     };
     // PLAYED FROM a line: one not started yet is started there (by its page's ▶, `begin`, where it has one).
     const from = at => {
+      if (shared) return (media.currentTime = at), ctx.background("media-view: play", media.play());
       if (started) return (media.currentTime = at), ctx.background("media-view: play", media.play());
       media.addEventListener("loadedmetadata", () => (media.currentTime = at), { once: true });
       begin ? begin() : ctx.background("media-view: play", play({ autoplay: true }));
@@ -248,6 +272,14 @@ export async function start(ctx) {
         // (An audio's words are read below it, never over its cover: `c` stays a picture's.)
         if (stage) on(made);
       }
+      if (shared) {
+        now_.watchSight(media, box, file);
+        media.addEventListener("note", () => (note.textContent = media.note));
+        note.textContent = media.note;
+        ctx.background("media-view: captions", prepare());
+        if (!media.mine) await media.play().catch(e => (note.textContent = `${file?.name ?? "it"}: ${ctx.say(e)}`));
+        return;
+      }
       media.autoplay = cover || autoplay; // a click on a cover (or the player's ▶) asked for it to play
       // (Beside the player, never after it: a long video's first half minute was buffered before its captions were asked.)
       if (!fixed) ctx.background("media-view: captions", prepare());
@@ -270,6 +302,8 @@ export async function start(ctx) {
       if (kind === "audio") seat.append(c);
       el.append(...[kind === "audio" ? seat : c, caption].filter(Boolean));
     } else if (place) (kind === "audio" && seat.append(box)), el.append(...[caption, kind === "audio" ? seat : box, note, said].filter(Boolean));
+    // (What plays already — its page opened again, a line of it pressed — shows its controls, not a cover to press.)
+    if (shared) media.addEventListener("mine", () => media.mine && ctx.background("media-view: playing", play()));
     el.addEventListener("click", e => e.stopPropagation());
     return { el, media, said, note, play, prepare, on, show };
   }

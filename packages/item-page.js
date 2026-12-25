@@ -6,7 +6,8 @@
 //   const page = await ctx.require("item-page");
 //   host.append(await page.show(ref, { outside, app, back, discover, item }))
 //     // outside: the space's public description when this person is not in it; app: whose page (comments' files);
-//     // back: where to go once it is removed; discover: shown from Discover (Flag, not Edit); item: read already
+//     // back: where to go once it is removed; discover: shown from Discover (Flag, not Edit); item: read already;
+//     // list: the references it was opened from, in order (an audio's next one)
 export async function start(ctx) {
   const [items, kinds, cards, actions, markdown, attachments, mdEditor] = await Promise.all(["items", "kinds", "cards", "actions", "markdown", "attachments", "md-editor"].map(n => ctx.require(n)));
   const style = document.createElement("style");
@@ -74,7 +75,19 @@ export async function start(ctx) {
     ed.focus();
   }
 
-  async function show(ref, { outside = null, app = null, back = null, discover = false, item = null, shown = false } = {}) {
+  // PLAYED LATER: an audio or a video put in the queue (`now-playing`), from its ⋯ menu.
+  function queueing(it, outside) {
+    if (!["audio", "video"].includes(kinds.domain(it.kind))) return [];
+    const put = (textContent, done, next) =>
+      h("button", { type: "button", textContent, onclick: e => {
+        e.stopPropagation();
+        const b = e.currentTarget;
+        ctx.require("now-playing").then(n => n.enqueue({ item: it.ref, outside }, { next })).then(() => (b.textContent = done), err => (b.textContent = ctx.say(err)));
+      } });
+    return [put("Play next", "Plays next ✓", true), put("Add to queue", "In the queue ✓", false)];
+  }
+
+  async function show(ref, { outside = null, app = null, back = null, discover = false, item = null, shown = false, list = null } = {}) {
     const it = item ?? (await items.get.strict(ref, { outside }));
     if (!it) return (await ctx.require("theme")).state("This is not here: removed, or not found yet.");
     // ADULT CONTENT (tagged NSFW) for someone who did not choose to see it: said, and shown only on asking.
@@ -84,7 +97,7 @@ export async function start(ctx) {
         const gate = h(
           "div",
           { className: "cw-page" },
-          h("div", { className: "about" }, h("p", { textContent: "Adult content (NSFW), hidden by your setting." }), h("button", { type: "button", textContent: "Show anyway", onclick: async () => gate.replaceWith(await show(ref, { outside, app, back, discover, item: it, shown: true })) })),
+          h("div", { className: "about" }, h("p", { textContent: "Adult content (NSFW), hidden by your setting." }), h("button", { type: "button", textContent: "Show anyway", onclick: async () => gate.replaceWith(await show(ref, { outside, app, back, discover, item: it, shown: true, list })) })),
         );
         return gate;
       }
@@ -139,15 +152,15 @@ export async function start(ctx) {
       u.opened(it.ref ?? ref, info);
       if (kinds.parts(it.kind).look !== "player") u.reading(page, it.ref ?? ref, info);
     }));
-    const redraw = async () => page.replaceWith(await show(ref, { outside, app, back, discover }));
+    const redraw = async () => page.replaceWith(await show(ref, { outside, app, back, discover, list }));
     const removed = () => (location.hash = back ?? items.pageOf(ref, it.kind).replace(/\/(p|w)\/.*$/, ""));
     let host = null; // where its text is, to edit in place
     // THE SAME ROW as in a list (Grid's): 💬 its count — here it goes down to the comments.
     let threadAt = null;
-    const bar = actions.bar(it, { outside, menu: [bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: parts.look === "card" && parts.votes ? () => editIn(host, it, redraw) : null });
+    const bar = actions.bar(it, { outside, menu: [...queueing(it, outside), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: parts.look === "card" && parts.votes ? () => editIn(host, it, redraw) : null });
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
-      const m = (await ctx.require("media-look")).full(it, { outside });
+      const m = (await ctx.require("media-look")).full(it, { outside, list });
       const k = kinds.of(it.kind);
       const fields = (k?.fields ?? []).filter(x => it.meta?.[x]).map(x => h("span", { textContent: `${kinds.fieldLabel(x)}: ${it.meta[x]}` }));
       page.append(
