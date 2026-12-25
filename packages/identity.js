@@ -14,6 +14,9 @@ export async function start(ctx) {
   // 72 were refused, the page did not load. Waiting here, nothing is refused.
   const LANE_LIMIT = 4;
   const lanes = new Map(); // delegate key → { n, q }
+  // (What this build tells unasked — the reads it waits on, `FIRST_ID` — may come in the message of an answer, and a
+  // message a question took reaches no listener: heard here, `toldFirst`.)
+  let toldFirst = () => {};
   const laneAsk = (key, ...args) => {
     const l = lanes.get(key) ?? (lanes.set(key, { n: 0, q: [] }), lanes.get(key));
     return new Promise((res, rej) => {
@@ -21,6 +24,7 @@ export async function start(ctx) {
         l.n += 1;
         Promise.resolve()
           .then(() => ask(...args))
+          .then(said => (key === "this" && toldFirst(said), said))
           .then(res, rej)
           .finally(() => {
             l.n -= 1;
@@ -421,19 +425,64 @@ export async function start(ctx) {
         if (!done.length) return;
       }
     })().finally(() => (carrying = null)));
+  // THE PAGE ASKS THE NETWORK FOR ITS DELEGATE (FOUNDATION §2; 12-25, the owner's first login on v472: 7 minutes): a
+  // delegate's own network read stops every request to it until it ends. So what it needs and its node lacks is told here
+  // (with an answer, or asked: `firstReads`), GOT once by this page — its node holds it then — and only THERE or NOT THERE
+  // said back: the delegate reads the node's copy itself. One not answered in time is not said: got again when told again.
+  const FIRST_ID = 0xffffffff; // the id it is told under unasked (`craftworks_identity::FIRST_ID`)
+  const getting = new Map(); // id hex → resolved once said
+  let gotten = []; // [id, there]: said one question at a time, all that came meanwhile in the next
+  let saying = null;
+  const sayGot = got => {
+    gotten.push(got);
+    return (saying ??= (async () => {
+      while (gotten.length) await firstReads(gotten.splice(0));
+    })().finally(() => (saying = null)));
+  };
+  const getFor = ids =>
+    Promise.all(ids.map(id => {
+      if (!getting.has(id)) {
+        // (A tree block a table here waits on too is answered as that table's view, naming the block: matched by either.)
+        const got = node.get(id, "a read for the node", { match: x => (x.id === id || x.block === id) && (x.kind === "got" || x.kind === "get-failed" || String(x.kind).startsWith("tail")) });
+        const said = got.then(a => (a.waited ? ctx.log("read for the node", { what: `${id.slice(0, 8)}: not answered in time` }) : sayGot([id, a.kind !== "get-failed"])));
+        getting.set(id, ctx.background("identity: a read for the node", said.finally(() => {
+          getting.delete(id);
+          node.letGo(id);
+        })));
+      }
+      return getting.get(id);
+    }));
+  const getNow = ids => void (ids?.length && ctx.background("identity: reads for the node", getFor(ids)));
+  let askedAt = -Infinity;
+  const firstReads = async (said = []) => {
+    askedAt = performance.now();
+    getNow((await call(() => core.frames_first_reads(JSON.stringify(said)), "what the node waits for"))?.firstReads);
+  };
+  // Before what makes the delegate read much (a mandate, a decision): it knows a page gets for it.
+  const readsHere = async () => void (performance.now() - askedAt > 30000 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
+  toldFirst = said => getNow(said.answers?.find(a => a.id === FIRST_ID)?.answer?.firstReads);
+  node.listen(s => s.kind === "identity" && s.delegate === thisKey && toldFirst(s));
   // THE NODE DECIDES, IN THIS REQUEST (`Decide`): its round run on what the node reads itself (the space's keys may
   // move in it: `changing`, as any call that moves them).
   // (A space the node is NOT HANDED — its mandate does not name it yet, a space made a moment ago: said by the identity
   // (`unmandated`), the mandate handed again by upkeep at once, `craftworks:mandate`.)
   const UNMANDATED = "unmandated";
+  const DECIDE_ROUNDS = 8;
   async function decide(space, why) {
     const sp = spaceOf(space);
+    await readsHere();
     const ask = () => (sp === "" && why === "look" ? looking : p => changing(sp, p))(call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding")).then(r => r?.decided ?? null);
     // (THE NODE's WRITES CARRIED NOW: a round in this request made a contract only this node holds — `Decided.carry`;
     // carried in the request's wake, never only at the carry tick 30 s away — live k93 on bccc310: the node made the
     // space's catalog, the page logged out 1.2 s later, NEW on the same node read it "not there".)
     const carry = d => (d?.carry && ctx.background("identity: carry now", carryForNode()), d);
-    const d = carry(await ask());
+    // (Its round runs on as this page gets what it waits for: asked again then, `DECIDE_ROUNDS` at most, each waited
+    // for no longer than a page waits to show something — what it still lacks goes on being got.)
+    let d = carry(await ask());
+    for (let n = 0; d?.wanted?.length && n < DECIDE_ROUNDS; n++) {
+      if ((await node.within(getFor(d.wanted), node.WAIT.show, null)) === null) break;
+      d = carry(await ask());
+    }
     if (String(d?.why ?? "").startsWith(UNMANDATED)) dispatchEvent(new CustomEvent("craftworks:mandate", { detail: { space: sp } }));
     return d;
   }
@@ -610,13 +659,15 @@ export async function start(ctx) {
     lockFrom: prior => askPrior(prior, core.frames_lock_from(prior), "closing its session"),
     parkedAccounts: () => call(() => core.frames_parked_accounts(), "the earlier builds' accounts kept here"),
     upkeepCodes: (bag, tail, idlog, sealed, piece, block, devices) => call(() => core.frames_upkeep_codes(bag, tail, idlog, sealed, piece, block, devices), "handing upkeep the contracts"),
-    upkeepMandate: (me, spaces) => call(() => core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
+    upkeepMandate: (me, spaces) => readsHere().then(() => call(() => core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate")),
     // The groups this page loaded (space ids, hex): no longer reported as moved.
     upkeepAck: groups => call(() => core.frames_upkeep_ack(JSON.stringify(groups)), "telling upkeep what was loaded"),
     // The node's writes this page carries (interim — `carryForNode`).
     carryForNode,
-    // WHAT THIS NODE KEEPS BY READING IT, a day apart, with no page open (`keep.js`): list `name` whole, `ids` (hex) —
-    // none: kept no longer. `{ kept, all, most }`.
+    // What the delegate waits for this page to get (THE PAGE ASKS THE NETWORK, above): asked while a page is open.
+    firstReads: () => firstReads(),
+    // WHAT THIS NODE KEEPS BY READING IT, a day apart (`keep.js`): list `name` whole, `ids` (hex) — none: kept no longer.
+    // `{ kept, all, most }`. One the node lacks waits on no network while a page is open: this page gets it (above).
     keepOnNode: (name, ids) => call(() => core.frames_keep(name, new Uint8Array(ids.flatMap(i => [...node.bytes(i)]))), "what this node keeps"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),

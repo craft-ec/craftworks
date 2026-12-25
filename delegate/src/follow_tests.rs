@@ -2303,9 +2303,10 @@ fn g2c4a_a_public_spaces_roster_and_listing_are_its_owners_nodes() {
     let mut w = with_discover(bee_world(&[public.clone(), added.clone()], &b));
     let mut asked = w.run();
     let got = owner_public_acts(&w);
-    // (A write into a bag this node does not hold yet is read first — `door::hold_first` — and sent by the door's next
-    // pump, as `lib.rs` runs it; once read, the bag stays held: a later listing goes at once.)
-    asked.extend(release(&mut w));
+    // (A list this node has not read yet is read first — which of its bags has room — and written on the next round; once
+    // read, the bag stays held: a later listing goes at once.)
+    assert!(discover_puts(&asked).is_empty(), "read before it is written");
+    asked.extend([w.run(), release(&mut w)].concat());
     assert_eq!(got.get("a0"), Some(&public), "the policy act copied with its key and bytes: {got:?} {:?}", w.said());
     assert_eq!(got.get("a1"), Some(&added), "B's add copied: {got:?}");
     let puts = discover_puts(&asked);
@@ -2321,14 +2322,14 @@ fn g2c4a_a_public_spaces_roster_and_listing_are_its_owners_nodes() {
 
     // CONTROLS.
     let mut c = with_discover(bee_world(&[public.clone(), added.clone()], &b));
-    let asked = with_flag(&crate::acts::NO_PUBLISH, || [c.run(), release(&mut c)].concat());
+    let asked = with_flag(&crate::acts::NO_PUBLISH, || [c.run(), c.run(), release(&mut c)].concat());
     assert!(owner_public_acts(&c).is_empty(), "control (`NO_PUBLISH`): nothing public");
     assert_eq!(discover_puts(&asked).len(), 1);
     let mut c = with_discover(bee_world(&[public, added.clone()], &b));
-    let asked = with_flag(&crate::acts::NO_LISTING, || [c.run(), release(&mut c)].concat());
+    let asked = with_flag(&crate::acts::NO_LISTING, || [c.run(), c.run(), release(&mut c)].concat());
     assert!(discover_puts(&asked).is_empty(), "control (`NO_LISTING`): not listed");
     let mut c = with_discover(bee_world(&[added], &b));
-    let asked = [c.run(), release(&mut c)].concat();
+    let asked = [c.run(), c.run(), release(&mut c)].concat();
     assert!(owner_public_acts(&c).is_empty() && discover_puts(&asked).is_empty(), "control: a space not public — neither");
 }
 
@@ -2423,6 +2424,56 @@ fn a_discover_item_that_did_not_land_is_sent_again() {
     assert!(!late.is_empty() && late[0] >= 30, "the bag there late: {late:?}");
     let once = with_flag(&crate::acts::LISTED_ONCE_SENT, || sent(0, 3));
     assert_eq!(once.len(), 1, "control (`LISTED_ONCE_SENT`): {once:?}");
+}
+
+/// DISCOVER's LIST PAST ONE BAG (12-25: a bag keeps 1,024 items, the most-worked, whoever's: past that a space's item was
+/// taken in and dropped again, or put another's out). Its first bag FULL: this space's item goes to the next — once that
+/// is there (a page makes it) — and nothing of the first is put out; in it, it is seen and not sent again that day. In a
+/// FULL first bag already: found there, never sent to the next. CONTROL (`ONE_LISTING_BAG`): sent into the full one.
+#[test]
+fn a_space_is_listed_past_a_full_discover_bag() {
+    let b = person(0x71);
+    let public = json!({ "act": "policy", "path": "", "action": "join", "who": "anyone", "at": 5 });
+    let addr = crate::acts::listing_address;
+    let bag_puts = |asked: &[Io], k: u32| asked.iter().filter(|x| matches!(x, Io::Put { code: Code::Bag, params, .. } if params[..] == addr(k)[..])).count();
+    let others = |n: usize| -> Vec<Vec<u8>> { (0..n).map(|i| craftworks_bag_contract::grind(&addr(0), format!("other space {i}").as_bytes())).collect() };
+    let full = others(craftworks_bag_contract::ITEMS_MAX);
+    // → the PUTs into the first bag and the second, and the first bag after.
+    let run = |first: &[Vec<u8>], second_from: usize| {
+        let mut w = bee_world(&[public.clone()], &b);
+        w.net.st.insert(id(BAG, &addr(0)), craftworks_bag_contract::encode(&addr(0), first));
+        let (mut zero, mut one) = (Vec::new(), Vec::new());
+        for i in 0..20 {
+            if i == second_from {
+                w.net.st.insert(id(BAG, &addr(1)), craftworks_bag_contract::encode(&addr(1), &[]));
+            }
+            let asked = [w.run(), release(&mut w)].concat();
+            zero.extend(vec![i; bag_puts(&asked, 0)]);
+            one.extend(vec![i; bag_puts(&asked, 1)]);
+            for x in asked.iter().filter(|x| matches!(x, Io::Put { code: Code::Bag, .. })) {
+                w.net.answer(x);
+            }
+        }
+        (zero, one, w.net.st[&id(BAG, &addr(0))].clone())
+    };
+    let kept = |st: &[u8]| craftworks_bag_contract::read(&addr(0), st).unwrap().iter().filter(|x| full.contains(x)).count();
+    let (zero, one, st) = run(&full, 0);
+    assert!(zero.is_empty() && one.len() == 1, "in the second bag, once: {zero:?} {one:?}");
+    assert_eq!(kept(&st), full.len(), "nobody put out of the first");
+    let (zero, one, _) = run(&full, 8);
+    assert!(zero.is_empty() && one.len() == 1 && one[0] >= 8, "the second made late: {zero:?} {one:?}");
+    // (Its own item, as its node writes it, among a full bag's: sent once there, as each day's is.)
+    let mine = {
+        let mut w = with_discover(bee_world(&[public.clone()], &b));
+        let asked = [w.run(), w.run(), release(&mut w)].concat();
+        let Io::Put { state, .. } = &discover_puts(&asked)[0] else { unreachable!() };
+        craftworks_bag_contract::read(&addr(0), state).unwrap().remove(0)
+    };
+    let with_mine: Vec<_> = others(craftworks_bag_contract::ITEMS_MAX - 1).into_iter().chain([mine]).collect();
+    let (zero, one, _) = run(&with_mine, 0);
+    assert!(zero.len() == 1 && one.is_empty(), "listed there already: {zero:?} {one:?}");
+    let (zero, one, _) = with_flag(&crate::acts::ONE_LISTING_BAG, || run(&full, 0));
+    assert!(!zero.is_empty() && one.is_empty(), "control (`ONE_LISTING_BAG`): {zero:?} {one:?}");
 }
 
 /// A LEVEL GROUP's LAPSED MEMBER PUT OUT BY A MEMBER's NODE (G2c 4a — conversation.js `lapse`, every upkeep pass of an

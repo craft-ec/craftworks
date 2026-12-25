@@ -1,12 +1,14 @@
-//! WHAT THIS NODE KEEPS, READ ONCE A DAY WITH NO PAGE OPEN (12-24). Since 0.2.175 a freenet node keeps at most 8,192
+//! WHAT THIS NODE KEEPS, READ ONCE A DAY (12-24), a page open or not. Since 0.2.175 a freenet node keeps at most 8,192
 //! contracts nobody subscribes to and lets go first those read least (`ring/hosting/cache.rs`, `estimators.rs`: a client's or
 //! a delegate's reads, halved every four days). A delegate cannot subscribe to more than 256 contracts, ever; it can READ:
 //! the lists its pages hand it (`identity::Request::Keep` — a table's blocks, a file's pieces, the app's own), each id
-//! asked once a day, `A_WAKEUP` at a wake-up that has nothing else to send. An id not here any more is fetched back by
-//! the read itself.
+//! asked once a day, `A_WAKEUP` at a wake-up that has nothing else to send. An id not here any more is
+//! never asked of the network here: an open page gets it (`first`); with none it waits for a page's own pass (`keep.js`:
+//! tables and files) or a day's reading that finds a page open.
 //!
 //! Its answers drive no round: nothing kept, nothing written (`mine`).
 
+use crate::upkeep::Io;
 use craftworks_identity::{self as identity, Host};
 use serde::{Deserialize, Serialize};
 
@@ -30,7 +32,7 @@ fn put<H: Host>(h: &mut H, p: &Pass) {
 
 /// A WAKE-UP WITH NOTHING ELSE TO SEND: the next ids of the day's pass, to be asked (never subscribed), counted against
 /// the cap. `now`: ms — none known, no pass.
-pub fn woke<H: Host>(h: &mut H, now: u64) -> Vec<[u8; 32]> {
+pub fn woke<H: Host>(h: &mut H, now: u64) -> Vec<Io> {
     let lists = identity::upkeep_kept(h);
     let all: usize = lists.iter().map(|l| l.2 as usize).sum();
     if all == 0 || now == 0 {
@@ -69,7 +71,7 @@ pub fn woke<H: Host>(h: &mut H, now: u64) -> Vec<[u8; 32]> {
     p.out = ids.clone();
     put(h, &p);
     crate::duty::took(h, ids.len());
-    ids
+    ids.into_iter().map(|id| Io::Get { id, subscribe: false }).collect()
 }
 
 /// An ANSWER that is only this pass's (no round waits on the contract): nothing to do for it.
@@ -95,7 +97,7 @@ mod tests {
             *t += 60_000;
             crate::duty::set_free(false);
             crate::duty::CLOCK_MS.with(|c| c.set(*t));
-            out.extend(woke(h, *t));
+            out.extend(woke(h, *t).into_iter().map(|io| match io { Io::Get { id, subscribe: false } => id, _ => panic!("read, never followed") }));
         }
         out
     }

@@ -17,6 +17,7 @@ pub mod bytes;
 pub mod commit;
 pub mod live;
 pub mod kept;
+pub mod first;
 pub mod file_io;
 pub mod recode;
 pub mod rekey;
@@ -224,22 +225,33 @@ mod entry {
         fn run_writes(&self) -> usize {
             pending().len()
         }
+        fn node_holds(&self, id: &[u8; 32]) -> Option<Option<Vec<u8>>> {
+            Some(self.0.get_contract_state(id))
+        }
     }
 
 
-    /// Upkeep's asks, as the node's messages.
+    fn get(id: [u8; 32]) -> OutboundDelegateMsg {
+        OutboundDelegateMsg::GetContractRequest(GetContractRequest::new(ContractInstanceId::new(id)))
+    }
+    fn subscribe(id: [u8; 32]) -> OutboundDelegateMsg {
+        OutboundDelegateMsg::SubscribeContractRequest(SubscribeContractRequest::new(ContractInstanceId::new(id)))
+    }
+
+    /// A read of a contract the node holds, followed (`follow`) from before its answer: no change falls between the two.
+    fn read(id: [u8; 32], follow: bool) -> Vec<OutboundDelegateMsg> {
+        follow.then(|| subscribe(id)).into_iter().chain([get(id)]).collect()
+    }
+
+    /// Upkeep's asks, as the node's messages: what the node lacks is asked of the network by the page while one is open,
+    /// and followed only while it is here (`first`).
     fn send(c: &mut Ctx, io: Vec<crate::upkeep::Io>) -> Vec<OutboundDelegateMsg> {
         use crate::upkeep::{Code, Io};
+        let io = crate::first::sends(c, io, |c, id| identity::Host::node_holds(c, id).flatten().is_some());
         let mut out = Vec::new();
         for x in io {
             match x {
-                Io::Get { id, subscribe } => {
-                    let id = ContractInstanceId::new(id);
-                    if subscribe {
-                        out.push(OutboundDelegateMsg::SubscribeContractRequest(SubscribeContractRequest::new(id)));
-                    }
-                    out.push(OutboundDelegateMsg::GetContractRequest(GetContractRequest::new(id)));
-                }
+                Io::Get { id, subscribe } => out.extend(read(id, subscribe)),
                 Io::Put { code, params, state } => {
                     let key = match code {
                         Code::Bag => identity::UPKEEP_BAG,
@@ -263,9 +275,39 @@ mod entry {
         }
         // (WHAT THIS NODE MADE, IT FOLLOWS: a node serves others what it uses — `door::to_follow`.)
         for id in crate::door::to_follow(c) {
-            out.push(OutboundDelegateMsg::SubscribeContractRequest(SubscribeContractRequest::new(ContractInstanceId::new(id))));
+            out.push(subscribe(id));
         }
         out
+    }
+
+    /// A GET ANSWERED — by the node, or NOT THERE by the page that asked the network (`first`).
+    fn got(c: &mut Ctx, id: [u8; 32], state: Option<Vec<u8>>) -> Vec<OutboundDelegateMsg> {
+        use crate::first::Next;
+        // (What this node keeps, read: no round's.)
+        if crate::kept::mine(c, &id) {
+            return Vec::new();
+        }
+        let h = id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
+        let mut msgs = Vec::new();
+        match crate::first::got(c, &id, state.as_deref()) {
+            Next::Nothing | Next::Again { moved: false } => {}
+            Next::Follow => msgs.extend(read(id, true)),
+            Next::Unfollow => {
+                let out = crate::node::subscribed(c, id, false);
+                msgs.extend(send(c, out));
+            }
+            Next::Again { moved: true } => {
+                let state = state.unwrap_or_default();
+                let (io, out) = crate::node::notified(c, id, &state);
+                traced(c, format!("MOVED {h} {}B (before it was followed)", state.len()), &io);
+                return send(c, out);
+            }
+        }
+        let got = state.as_ref().map_or("NOT FOUND".to_string(), |st| format!("{}B", st.len()));
+        let Some((n, io, out)) = crate::node::got(c, id, state) else { return msgs };
+        traced(c, if n > 0 { format!("GOT {h} {got} — the last out: {n} answer(s) taken") } else { format!("GOT {h} {got}") }, &io);
+        msgs.extend(send(c, out));
+        msgs
     }
 
     /// THE NODE's DEBUG TRACE at the one door: what came in, and every request this call sends out (`identity::upkeep_trace`).
@@ -341,7 +383,15 @@ mod entry {
                 unsafe { STORE = crate::spend::Store { load_us, load_kb, segs, ..Default::default() } };
                 (crate::spend::kind(&inbound), clock_us())
             };
-            let out = run(ctx, origin, inbound);
+            let was = identity::upkeep_first(&Ctx(ctx));
+            let mut out = run(ctx, origin, inbound);
+            // (NEW READS FOR THE PAGE, said in the run that wants them: its page has them with the answer, `first`.)
+            let wanted = identity::upkeep_first(&Ctx(ctx));
+            if let Ok(o) = &mut out {
+                if wanted.iter().any(|id| !was.contains(id)) {
+                    o.push(reply(identity::encode_answer(identity::FIRST_ID, &identity::Answer::FirstReads { wanted })));
+                }
+            }
             #[cfg(feature = "spend")]
             let (f0, run_get_us, run_gets) = (clock_us(), unsafe { STORE.get_us }, unsafe { STORE.gets });
             flush(ctx);
@@ -406,15 +456,25 @@ mod entry {
                             // the node reads for itself (ONE READ PATH).
                             let (io, decided) = crate::node::page_asked_deciding(&mut c);
                             traced(&mut c, "a page asked".into(), &io);
+                            let mut sent = send(&mut c, io);
+                            // (WHAT THE PAGE GOT FOR IT, `first`: there — the node's copy read; not there — answered so.)
+                            for (id, there) in identity::upkeep_take_first_said(&mut c) {
+                                sent.extend(if there { read(id, crate::door::to_subscribe(&c, &id)) } else { got(&mut c, id, None) });
+                            }
                             // A `Decide` ANSWERED AFTER ITS ROUND (G2c 3b, `node::decided_answer`): what this request
-                            // decided.
+                            // decided, and what it waits for the page to get.
                             if let Some((member, space)) = decided {
                                 if let Some((id, identity::Answer::Decided { .. })) = identity::decode_answer(&answer) {
-                                    answer = identity::encode_answer(id, &crate::node::decided_answer(&c, &member, space));
+                                    let mut d = crate::node::decided_answer(&c, &member, space);
+                                    if let identity::Answer::Decided { wanted, .. } = &mut d {
+                                        // (What the node keeps, `kept`, is no round's: a decision never waits on it.)
+                                        *wanted = identity::upkeep_first(&c).into_iter().filter(|id| crate::door::waits(&c, id)).collect();
+                                    }
+                                    answer = identity::encode_answer(id, &d);
                                 }
                             }
                             let mut out = vec![reply(answer)];
-                            out.extend(send(&mut c, io));
+                            out.extend(sent);
                             Ok(out)
                         }
                         // A question only the person can answer: the NODE shows it (naming the asking app itself), and
@@ -442,7 +502,8 @@ mod entry {
                     let mut out = send(&mut c, out);
                     if idle && out.is_empty() {
                         let now = crate::door::now_ms();
-                        out.extend(crate::kept::woke(&mut c, now).into_iter().map(|id| OutboundDelegateMsg::GetContractRequest(GetContractRequest::new(ContractInstanceId::new(id)))));
+                        let io = crate::kept::woke(&mut c, now);
+                        out.extend(send(&mut c, io));
                     }
                     Ok(out)
                 }
@@ -450,15 +511,7 @@ mod entry {
                 InboundDelegateMsg::GetContractResponse(r) => {
                     let mut c = Ctx(ctx);
                     let id: [u8; 32] = *r.contract_id;
-                    if crate::kept::mine(&c, &id) {
-                        return Ok(Vec::new());
-                    }
-                    let state = r.state.map(|s| s.as_ref().to_vec());
-                    let got = state.as_ref().map_or("NOT FOUND".to_string(), |st| format!("{}B", st.len()));
-                    let Some((n, io, out)) = crate::node::got(&mut c, id, state) else { return Ok(Vec::new()) };
-                    let h = id[..4].iter().map(|x| format!("{x:02x}")).collect::<String>();
-                    traced(&mut c, if n > 0 { format!("GOT {h} {got} — the last out: {n} answer(s) taken") } else { format!("GOT {h} {got}") }, &io);
-                    Ok(send(&mut c, out))
+                    Ok(got(&mut c, id, r.state.map(|s| s.as_ref().to_vec())))
                 }
                 InboundDelegateMsg::PutContractResponse(r) => {
                     let mut c = Ctx(ctx);

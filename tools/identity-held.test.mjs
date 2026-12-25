@@ -34,6 +34,7 @@ function world(answer) {
     core,
     glue: {},
     hex: b => b,
+    listen: () => {},
     ask: async (frames, match, what) => {
       if (!Array.isArray(frames) || !frames.every(f => f && typeof f === "object" && "call" in f)) {
         sent.push({ call: "UNREADABLE", what });
@@ -45,6 +46,8 @@ function world(answer) {
       return said;
     },
     read: async () => true,
+    get: async id => (sent.push({ call: "GET", id }), { kind: "got", id }),
+    letGo: () => {},
     onContract: () => () => {},
   };
   const mods = { node, "identity-archive": new Uint8Array(0), "identity-wasm": new Uint8Array(8) };
@@ -107,6 +110,23 @@ test("a build the node lacks, its Register refused: asked and registered again, 
   const w = world(f => (f.call === "frames_who" ? { kind: "delegate-missing", delegate: KEY } : left-- > 0 ? busy : registered));
   await (await load(IDENTITY)).start(w.ctx);
   assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_register_identity", "frames_who", "frames_register_identity"]);
+});
+
+// THE READS ITS DELEGATE WAITS ON, told in the same message as an answer this page waits for (`FIRST_ID`): a message a
+// question took reaches no listener, so they were got only when asked for again, up to 10 s later (12-25, 0.2.160: a
+// newcomer's old messages after 26 s, 11 s on v472). Got at once, and said THERE.
+test("the reads told with an answer are got at once", async () => {
+  let told = false;
+  const w = world(f => {
+    const answers = [{ id: f.n, answer: { refused: "NoSession" } }];
+    if (told && f.call === "frames_who") answers.push({ id: 0xffffffff, answer: { firstReads: ["aa".repeat(32)] } });
+    return { kind: "identity", answers };
+  });
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  told = true;
+  await id.who();
+  await new Promise(r => setTimeout(r, 50));
+  assert.deepEqual(w.sent.map(x => x.call), ["frames_who", "frames_who", "GET", "frames_first_reads"]);
 });
 
 // TWO EARLIER BUILDS ASKED AT ONCE (the login form's list): every frame meets every waiter, and the older build, which

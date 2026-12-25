@@ -60,20 +60,32 @@ pub(crate) fn feed_open(c: &Codes, r: &Reading, owner: &[u8; 32], name: &str, la
     o
 }
 
-/// A prepared step signed by the identity and committed: what to send. A step the identity refuses as a FORK (it signed
-/// this tail further — a step of upkeep's or a page's that never landed): the network ANSWERED with what it holds (the
-/// state read), so this step goes PAST those, as a whole state (as a page does: `tail_skip`).
+/// A prepared step signed by the identity and committed: what to send. NEVER FROM AN OLD COPY (FOUNDATION §2 "NOTHING IS
+/// WRITTEN FROM AN OLD COPY"): the node's own copy is looked at in this very run, and a step the identity signed that the
+/// copy lacks is waited for (`UNREAD`).
 fn signed<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::Open, step: (u64, [u8; 32])) -> Result<Io, String> {
     signed_with(h, member, o, step, identity::upkeep_sign_space)
 }
 /// The one step signed by `sign` (a space feed's member key, or the account's channel's data key — K8.5).
 pub(crate) type Signer<H> = fn(&mut H, &[u8; 32], &[u8], u64, &[u8; 32]) -> Result<[u8; 64], String>;
 pub(crate) fn signed_with<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::Open, (seq, hash): (u64, [u8; 32]), sign: Signer<H>) -> Result<Io, String> {
+    let id = o.id_bytes();
+    let here = h.node_holds(&id);
+    if here.iter().flatten().any(|st| o.behind(st) && data::tail_step(&o.params, st) != Some((seq, hash))) {
+        read_again(h, &id);
+        return Err(format!("read at step {}, this node holds a later one: read again first", o.seq()));
+    }
     let sig = match sign(h, member, &o.params, seq, &hash) {
-        Ok(sig) => sig,
+        Ok(sig) => {
+            unread_done(h, &id);
+            sig
+        }
         Err(why) => {
             let last: Option<u64> = why.strip_prefix("WouldFork { last_seq: ").and_then(|r| r.trim_end_matches(" }").parse().ok());
             let (Some(last), true) = (last, o.on_network) else { return Err(why) };
+            if !never_landed(h, &id, last, here != Some(None)) {
+                return Err(format!("read at step {}, its identity signed step {last}: not written before that step is read, or was waited for", o.seq()));
+            }
             let (seq, hash) = o.skip_to(last).ok_or("the step could not go past the identity's")?;
             sign(h, member, &o.params, seq, &hash)?
         }
@@ -87,6 +99,80 @@ pub(crate) fn signed_with<H: Host>(h: &mut H, member: &[u8; 32], o: &mut data::O
         data::Send::Put(state) => Io::Put { code: Code::Tail, params: o.params.clone(), state },
         data::Send::Update(delta) => Io::Update { id: o.id_bytes(), delta },
     })
+}
+
+/// STEPS SIGNED HERE AND NOT READ (`(tail, step, the wake-up it was first missed at, its copy let go since)`): a step the
+/// identity signed — a page's, sent by the page and still on its way, or this node's own — above the copy a write was
+/// built on. NOT YET SEEN IS NOT NEVER LANDED (the page's rule too: storage.js `FORK_WAIT`): a write past it is a WHOLE
+/// state without its rows, which the contract takes over them. So nothing is written until that step is read, or it was
+/// waited for (`UNREAD_WAIT` wake-ups), the copy let go and read ONCE MORE, still without it. (12-25, usage counts' probe,
+/// 0.2.181, d90aad2f: a new account's page listed `posts` on its card, step 2; 2 s later the node, its copy at step 1,
+/// wrote step 3 over it: 10 of 15 accounts lost their first public post.)
+const UNREAD: &[u8] = b"write/unread";
+type Unread = Vec<([u8; 32], u64, u64, bool)>;
+/// Whole wake-up periods waited: 2 — the first may be about to end.
+pub const UNREAD_WAIT: u64 = 2;
+/// A step missed longer ago than this and asked about no more: let go.
+const UNREAD_KEPT: u64 = 60;
+fn unread<H: Host>(h: &H) -> Unread {
+    h.get_secret(UNREAD).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+fn put_unread<H: Host>(h: &mut H, u: &Unread) {
+    h.set_secret(UNREAD, &if u.is_empty() { Vec::new() } else { bincode::serialize(u).expect("a list encodes") });
+}
+fn unread_done<H: Host>(h: &mut H, id: &[u8; 32]) {
+    let mut u = unread(h);
+    if u.iter().any(|x| x.0 == *id) {
+        u.retain(|x| x.0 != *id);
+        put_unread(h, &u);
+    }
+}
+/// Whether the step `last` of the tail `id`, not in the copy read, may be written past. `held`: whether the node holds
+/// the tail at all — a copy it no longer holds says nothing of what is newest: waited for afresh.
+fn never_landed<H: Host>(h: &mut H, id: &[u8; 32], last: u64, held: bool) -> bool {
+    let w = identity::upkeep_wakeups(h);
+    let mut u = unread(h);
+    let at = u.iter().position(|x| x.0 == *id);
+    if let Some(i) = at {
+        if u[i].1 == last && (!u[i].3 || held) {
+            let past = u[i].3;
+            if past {
+                u.remove(i);
+                put_unread(h, &u);
+            }
+            return past;
+        }
+        u.remove(i);
+    }
+    u.push((*id, last, w, false));
+    put_unread(h, &u);
+    crate::door::written(h, id);
+    false
+}
+/// The rounds that read `id` begun again on a fresh copy.
+fn read_again<H: Host>(h: &mut H, id: &[u8; 32]) {
+    crate::door::written(h, id);
+    crate::account_round::notified(h, id);
+    crate::upkeep::notified_by(h, id);
+    crate::rekey_round::notified_by(h, id);
+}
+/// A WAKE-UP: the steps waited for long enough — their tails read once more, the rounds that write them begun again.
+pub fn woke<H: Host>(h: &mut H) {
+    let w = identity::upkeep_wakeups(h);
+    let mut u = unread(h);
+    let n = u.len();
+    u.retain(|x| w < x.2 + UNREAD_KEPT);
+    let mut due = Vec::new();
+    for x in u.iter_mut().filter(|x| !x.3 && w >= x.2 + UNREAD_WAIT) {
+        x.3 = true;
+        due.push(x.0);
+    }
+    if !due.is_empty() || u.len() != n {
+        put_unread(h, &u);
+    }
+    for id in due {
+        read_again(h, &id);
+    }
 }
 
 /// The blocks a flush made, as PUTs where the one placing puts them (`data::Flush::placed`, the page's too): a sealed
@@ -243,4 +329,139 @@ thread_local! {
     pub(crate) static NO_PUBLIC_FLUSH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// THE NEGATIVE CONTROL (bccc310): a node's write makes contracts its pages never carry.
     pub(crate) static NO_WRITE_CARRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testhost::Map;
+    const TAIL: &[u8] = crate::testnet::TAIL;
+
+    /// A node: its identity's store, and what it holds of the one tail written here (`None`: it cannot say).
+    struct Node(Map, Option<Option<Vec<u8>>>);
+    impl Host for Node {
+        fn get_secret(&self, key: &[u8]) -> Option<Vec<u8>> {
+            self.0.get_secret(key)
+        }
+        fn set_secret(&mut self, key: &[u8], value: &[u8]) -> bool {
+            self.0.set_secret(key, value)
+        }
+        fn node_holds(&self, _: &[u8; 32]) -> Option<Option<Vec<u8>>> {
+            self.1.clone()
+        }
+    }
+    /// EVERY KIND OF TAIL a node writes for an account: its card, its channel, its feed in a space — each its table's
+    /// name, key and signer.
+    fn kinds() -> Vec<(&'static str, Node, [u8; 32], [u8; 32], Signer<Node>)> {
+        ["card", "channel", "space feed"]
+            .into_iter()
+            .map(|k| {
+                let w = crate::account_tests::world(true);
+                let data = ed25519_dalek::SigningKey::from_bytes(&w.data).verifying_key().to_bytes();
+                let (key, sign): (_, Signer<Node>) = if k == "space feed" { (identity::upkeep_space_writer(&w.h, &w.member).unwrap(), identity::upkeep_sign_space) } else { (data, identity::upkeep_sign_channel) };
+                (k, Node(w.h, None), w.member, key, sign)
+            })
+            .collect()
+    }
+    fn open(key: &[u8; 32], state: Option<&[u8]>) -> data::Open {
+        let mut o = data::Open::new(TAIL, key, "a-table-of-this-test");
+        o.public = true;
+        if let Some(st) = state {
+            assert!(o.absorb(st));
+        }
+        o
+    }
+    fn put(h: &mut Node, m: &[u8; 32], key: &[u8; 32], on: Option<&[u8]>, row: &str, sign: Signer<Node>) -> Result<(Io, Vec<u8>), String> {
+        let mut o = open(key, on);
+        let step = o.prepare_rows(&[(row.as_bytes().to_vec(), b"1".to_vec())]).unwrap();
+        signed_with(h, m, &mut o, step, sign).map(|io| (io, o.state()))
+    }
+    fn rows(key: &[u8; 32], state: &[u8]) -> Vec<String> {
+        let Ok(data::Step::Ready(r)) = open(key, Some(state)).opened() else { panic!("opens") };
+        r.into_iter().map(|(k, _)| String::from_utf8(k).unwrap()).collect()
+    }
+    fn wake(h: &mut Node) {
+        identity::upkeep_woke(h);
+        woke(h);
+    }
+
+    /// NOTHING IS WRITTEN FROM AN OLD COPY: a page's step (`posts`) signed here, the node's write (`beekem`) built on the
+    /// step before it. The page's step held by the node: refused, at any wake-up, its row there once it is read. Still on
+    /// its way: refused, and read when it lands. (On d90aad2f the first write went out as a whole state without `posts`.)
+    #[test]
+    fn a_step_not_read_is_never_written_over() {
+        for (kind, mut h, m, key, sign) in kinds() {
+            let one = put(&mut h, &m, &key, None, "devices", sign).unwrap().1;
+            let two = put(&mut h, &m, &key, Some(&one), "posts", sign).unwrap().1;
+            // On its way.
+            h.1 = Some(Some(one.clone()));
+            for _ in 0..UNREAD_WAIT {
+                assert!(put(&mut h, &m, &key, Some(&one), "beekem", sign).is_err(), "{kind}: still on its way");
+                wake(&mut h);
+            }
+            // Landed, the round's copy still the old one: whatever was waited.
+            h.1 = Some(Some(two.clone()));
+            for _ in 0..5 {
+                assert!(put(&mut h, &m, &key, Some(&one), "beekem", sign).is_err(), "{kind}: the node holds a later step");
+                wake(&mut h);
+            }
+            let (io, three) = put(&mut h, &m, &key, Some(&two), "beekem", sign).unwrap();
+            assert!(matches!(io, Io::Update { .. }), "{kind}: a step on what the node holds");
+            assert_eq!(rows(&key, &three), ["beekem", "devices", "posts"], "{kind}");
+            assert!(unread(&h).is_empty(), "{kind}");
+        }
+    }
+
+    /// A step signed that never landed (a page closed between signing and sending): written past once it was waited for
+    /// and the copy read again still lacks it. A tail the node no longer holds: waited for afresh, never written over.
+    #[test]
+    fn a_step_that_never_landed_is_written_past() {
+        for (kind, mut h, m, key, sign) in kinds() {
+            let one = put(&mut h, &m, &key, None, "devices", sign).unwrap().1;
+            put(&mut h, &m, &key, Some(&one), "lost", sign).unwrap();
+            h.1 = Some(None);
+            for _ in 0..9 {
+                assert!(put(&mut h, &m, &key, Some(&one), "beekem", sign).is_err(), "{kind}: not held here");
+                wake(&mut h);
+            }
+            h.1 = Some(Some(one.clone()));
+            let mut waited = 0;
+            let state = loop {
+                match put(&mut h, &m, &key, Some(&one), "beekem", sign) {
+                    Ok((io, st)) => {
+                        assert!(matches!(io, Io::Put { .. }), "{kind}: a whole state");
+                        break st;
+                    }
+                    Err(_) => wake(&mut h),
+                }
+                waited += 1;
+                assert!(waited < 6, "{kind}: written in the end");
+            };
+            assert_eq!(rows(&key, &state), ["beekem", "devices"], "{kind}");
+        }
+    }
+
+    /// A contract read NOT THERE is not asked again at once, until the node holds it: its page made it since.
+    #[test]
+    fn what_the_node_holds_by_now_is_read_again_at_once() {
+        let (_, mut h, ..) = kinds().remove(0);
+        let get = || vec![Io::Get { id: [7; 32], subscribe: true }];
+        assert_eq!(crate::door::issue(&mut h, get()).0.len(), 1);
+        crate::door::got(&mut h, &[7; 32], None);
+        crate::door::take_answered(&mut h);
+        h.1 = Some(None);
+        assert!(crate::door::issue(&mut h, get()).0.is_empty(), "read not there");
+        h.1 = Some(Some(vec![1]));
+        assert_eq!(crate::door::issue(&mut h, get()).0.len(), 1, "made meanwhile");
+    }
+
+    /// A tail read NOT THERE that the node holds by now (its page made it meanwhile): read first.
+    #[test]
+    fn a_tail_made_meanwhile_is_read_first() {
+        for (kind, mut h, m, key, sign) in kinds() {
+            let one = put(&mut h, &m, &key, None, "devices", sign).unwrap().1;
+            h.1 = Some(Some(one));
+            assert!(put(&mut h, &m, &key, None, "beekem", sign).is_err(), "{kind}");
+        }
+    }
 }

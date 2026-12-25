@@ -376,9 +376,10 @@ pub enum Request {
     DeviceCredKeep { cred: Vec<u8> },
     /// This device's credential kept here (`DeviceCredKeep`), if any. Home only. Answered `DeviceCred`. (Appended LAST.)
     DeviceCred,
-    /// RETIRED (FOUNDATION §3 ONE READ PATH): a page's word on what it read is not taken — the node reads for itself
-    /// (`door::issue`). Kept on the wire for pages of earlier builds; answered `FirstReads` with nothing wanted. Home
-    /// only. (Appended LAST.)
+    /// THE PAGE ASKS THE NETWORK (12-25, `delegate::first`): what this page got for its delegate, each only THERE (some
+    /// bytes, not taken: the node's own copy is read — FOUNDATION §3 ONE READ PATH) or NOT THERE (none); answered
+    /// `FirstReads`. Asked every few seconds by an open page: what says that one reads for the delegate. Home only.
+    /// (Appended LAST.)
     FirstReads { said: Vec<([u8; 32], Option<Vec<u8>>)> },
     /// THE NODE DECIDES, IN THIS REQUEST (G2c, FOUNDATION "ONE PICTURE, ONE DECIDER"): the round of `space` (`None`:
     /// the account's tree) run at once by the delegate after it answers (`upkeep_take_decide`) — its picture, its
@@ -612,13 +613,14 @@ pub enum Answer {
     InUse { priors: Vec<String> },
     /// This device's own credential kept here (`DeviceCredKeep`, `DeviceCred`). (Appended LAST.)
     DeviceCred { cred: Option<Vec<u8>> },
-    /// RETIRED with `Request::FirstReads` (ONE READ PATH): always empty. (Appended LAST.)
+    /// The contracts this node lacks that its delegate waits for the page to get (`Request::FirstReads`); also sent
+    /// unasked, under `FIRST_ID`, with the answer of the run that wanted them. (Appended LAST.)
     FirstReads { wanted: Vec<[u8; 32]> },
     /// What the node decided for a space (`Decide`; the account's: `space` none), as of its last round: `seq`, that
     /// decision's place in its order (0: none yet); `placed`, whether its last WHOLE picture placed this device; `writing`,
     /// the generation the identity writes with (none: nothing written now); `why`, the last step said (`<step>: <why>`);
-    /// `wanted`, `follow`: RETIRED (ONE READ PATH — the node reads for itself; no copy is held from a page's word):
-    /// always empty, kept on the wire. (Appended LAST.)
+    /// `wanted`: what the delegate waits for the page to get (`FirstReads`): asked again once it has. `follow`: RETIRED
+    /// (no copy is held from a page's word), always empty, kept on the wire. (Appended LAST.)
     /// `accounts`: the ACCOUNTS (DIDs) the tree places, as the node's last whole picture named each placed member's
     /// account (G2c 3e — the page shows whose keys are current from this, never from a card it reads itself).
     /// `carry`: the node holds writes for its pages to carry (`UPKEEP_CARRY`, not all said carried) — the page carries
@@ -728,6 +730,11 @@ pub trait Host {
     fn run_writes(&self) -> usize {
         0
     }
+    /// WHAT THE NODE HOLDS of a contract AT THIS MOMENT (`Some(None)`: nothing) — read from its own store, no request, no
+    /// wait. `None`: this host cannot say (a test's).
+    fn node_holds(&self, _id: &[u8; 32]) -> Option<Option<Vec<u8>>> {
+        None
+    }
 }
 
 /// UPKEEP's own record (no page open: the node wakes this delegate): the inbox contract to watch, how many wake-ups
@@ -761,6 +768,37 @@ pub fn decided_for<H: Host>(h: &H, m: &[u8; KEY_LEN], space: Option<[u8; 32]>) -
         Answer::Decided { seq, placed, writing, wanted, follow, members, generations, accounts, carry, .. } if !handed => Answer::Decided { seq, placed, writing, why: DECIDE_UNMANDATED.into(), wanted, follow, members, generations, accounts, carry },
         a => a,
     }
+}
+/// THE CONTRACTS THE PAGE GETS FOR ITS DELEGATE (`delegate::first`): the ids waited for; what a page said of some,
+/// taken by the run that answers it; and the wake-up a page last asked at — one reads for the delegate while it asked
+/// within `FIRST_AWAY` wake-ups.
+const UPKEEP_FIRST: &[u8] = b"identity_upkeep/first";
+const UPKEEP_FIRST_SAID: &[u8] = b"identity_upkeep/first-said";
+const UPKEEP_FIRST_PAGE: &[u8] = b"identity_upkeep/first-page";
+const FIRST_AWAY: u64 = 2;
+/// The id an unasked `FirstReads` is answered under: no question's (they count up from 1; 0 is an unreadable one's).
+pub const FIRST_ID: u32 = u32::MAX;
+pub fn upkeep_first<H: Host>(h: &H) -> Vec<[u8; 32]> {
+    h.get_secret(UPKEEP_FIRST).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
+}
+pub fn upkeep_set_first<H: Host>(h: &mut H, ids: &[[u8; 32]]) {
+    h.set_secret(UPKEEP_FIRST, &if ids.is_empty() { Vec::new() } else { bincode::serialize(ids).expect("a list encodes") });
+}
+pub fn upkeep_take_first_said<H: Host>(h: &mut H) -> Vec<([u8; 32], bool)> {
+    let said = h.get_secret(UPKEEP_FIRST_SAID).filter(|b| !b.is_empty()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default();
+    if !Vec::is_empty(&said) {
+        h.set_secret(UPKEEP_FIRST_SAID, &[]);
+    }
+    said
+}
+pub fn upkeep_first_page<H: Host>(h: &mut H) {
+    let w = upkeep_wakeups(h).to_le_bytes();
+    if h.get_secret(UPKEEP_FIRST_PAGE).as_deref() != Some(&w[..]) {
+        h.set_secret(UPKEEP_FIRST_PAGE, &w);
+    }
+}
+pub fn upkeep_first_here<H: Host>(h: &H) -> bool {
+    u64_of(h.get_secret(UPKEEP_FIRST_PAGE)).is_some_and(|at| upkeep_wakeups(h).saturating_sub(at) < FIRST_AWAY)
 }
 /// A SPACE's EPOCH A PAGE's READ FOUND NO KEY FOR (G2c 3c — `Request::TableKeyAt` of that epoch answered `NoEpoch`): kept
 /// per member, `(space, the highest such epoch)`, until the node's history step asks the space's members for it
@@ -2511,10 +2549,15 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            // (ONE READ PATH: the node reads for itself — what a page says it read is not taken. Kept on the wire for
-            // pages of earlier builds, answered: nothing wanted.)
-            let _ = said;
-            FirstReads { wanted: Vec::new() }
+            upkeep_first_page(h);
+            let mut wanted = upkeep_first(h);
+            let said: Vec<([u8; 32], bool)> = said.into_iter().map(|(id, there)| (id, there.is_some())).filter(|(id, _)| wanted.contains(id)).collect();
+            if !said.is_empty() {
+                wanted.retain(|id| !said.iter().any(|(s, _)| s == id));
+                upkeep_set_first(h, &wanted);
+                h.set_secret(UPKEEP_FIRST_SAID, &bincode::serialize(&said).expect("a list encodes"));
+            }
+            FirstReads { wanted }
         }
         Request::Decide { space, stir, why } => {
             let Some(a) = session(h, &app) else { return Refused(Why::NoSession) };
