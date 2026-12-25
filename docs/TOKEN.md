@@ -682,15 +682,38 @@ until money moves): they move ahead of payouts if this rule is chosen.
 
 The standard's first instance. What it changes in REWARDS:
 
-- A CONTRIBUTION becomes real: an `escrow` to the contribution's program in the contributor's chain, named on their
-  card in place of today's self-stated number — a level computed from escrows anyone verifies.
-- PAYOUT: each FINAL day's statement (final by the date, REWARDS §3) is that program's verdict for the day — `payout`
-  entries to its creators and keepers, appended by anyone; the network share burned or kept for upkeep (the owner's
-  choice, below).
+- A CONTRIBUTION becomes real: an `escrow` to a contract of its own (`contracts-src/contribution`) in the contributor's
+  chain, never reclaimable, named on their card in place of today's self-stated number.
+- PAYOUT: that contract holds the payer's latest signed SPLIT (each receiver's total so far; the first, empty, signed as
+  the payment is made) until it closes, then pays each receiver once; anyone appends the entries.
 - Paying for one item: a `send` to its creator, its key sealed to the payer on seeing the receive.
-- ITS OWN ISSUANCE, still to choose (the Craftworks token's, not the standard's): its supply rule and size (e.g.
-  `fixed` + `burnable`, with or without a `keepers` launch phase), who holds its genesis (a sale, early contributors,
-  keepers only), and the network share (burned, or kept for upkeep).
+
+## 7g. $CRAFT matches what is paid (owner 12-25)
+
+"perhaps the best is that reward only issued 1-to-1 for paid account so sybil attack is impossible?" (11:50) … "the reward
+is not given to the paid actor. it is distributed to the receiver match the value." (11:54) … "10 is for craftworks."
+(11:56) … "we run craftworks. so it goes to us" (11:58) … "why no 10 craft ?" (11:59).
+
+- **For 100 WREN paid**: creators 60, storers 30, Craftworks 10 — and each as much new $CRAFT, locked as stake: 100 paid
+  makes exactly 100. What nobody was said to be owed (days nothing was used) is Craftworks' too, matched alike.
+  Nothing else makes $CRAFT: §7d's issuance to keepers and witnesses goes.
+- **In code**: `Definition::matched` names the token paid, the contribution contract's code and Craftworks' account;
+  `Body::Match` mints a payout's match once, checked as the payout is. The contract holds receivers to 90% of the days
+  covered; 60 and 30 within it are the payer's page's (REWARDS §2).
+- **Craftworks' account** is one the owner controls, not Wren's; a setting until the token goes live, fixed in the
+  definition after. An account, not a key: its devices change by its key log; its words lost, its income is out of
+  reach. Its payouts are entries anyone appends to its public chain: its income is public, and no payment waits for it.
+
+What it does NOT stop — so NOTHING is decided by how much $CRAFT someone holds (votes: §5b, by proven storage):
+
+- **Paying oneself**: 100 paid to one's own second accounts comes back but for Craftworks' 10, with up to 90 $CRAFT: 0.111
+  WREN each. Worth doing whenever $CRAFT sells above that. A larger share only moves the price (20%: 0.25). No rule
+  closes it while the payer says who is paid.
+- **Whoever holds Craftworks' account** pays themselves for nothing: 100 back, 100 $CRAFT.
+- **No most**: as much $CRAFT as was ever paid; the same WREN may be paid again and again.
+- **Free WREN** would be free $CRAFT: the allowance (§7d) ends before the match begins.
+
+(SUPERSEDED by §7g, its code being removed: the issuance below. What it says of reputation and of the statement stands.)
 
 ## 7d. $CRAFT keeper issuance, paired with reputation
 

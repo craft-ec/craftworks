@@ -55,7 +55,7 @@ pub fn accept(src: &Source, chain: &ChainParams, e: &Entry) -> Result<Accepted, 
 }
 
 /// Is standing epoch `epoch`'s STATEMENT root `root` ACCEPTED — signed at its `statement::witness_place` (seq 0) by the
-/// votes of a table that lent none ([`payable`])? What a payout by a statement rests on (a keeper mint's line): a root
+/// votes of a table that lent none ([`payable`])? What a payout by a statement rests on: a root
 /// anyone may post, value only once witnessed.
 pub fn statement_accept(src: &Source, epoch: u64, root: &[u8; 32]) -> Result<Accepted, Why> {
     let place = craftworks_reputation::statement::witness_place(epoch);
@@ -316,10 +316,9 @@ pub fn may_witness(src: &Source, p: &ChainParams, d: &Definition, s: &State, seq
             return Err("a stake claim whose writer answered nothing this epoch");
         }
     }
-    // A KEEPER MINT: its line under the statement root ACCEPTED for its epoch (the contract checked the line holds
-    // under the root it names; any root may be posted).
-    if let Body::KeeperMint { epoch, root, .. } = &e.body {
-        statement_accept(src, *epoch, root)?;
+    // NOTHING NEW UNDER A LOAN (TOKEN §5b).
+    if matches!(e.body, Body::Match { .. }) && (src.votes)(now).is_none_or(|t| t.loan != 0) {
+        return Err("a match while votes are lent to the seed");
     }
     match (&e.body, i.checked_sub(1)) {
         // A SUPERSEDE stands on the entry before what it voids, not on its (void) predecessor (TOKEN §3d).
@@ -406,15 +405,26 @@ pub(crate) fn program_entry(src: &Source, p: &ChainParams, s: &State, i: usize, 
     let e = &s.entries[i];
     match &e.body {
         Body::Unescrow { escrow, refund, verdict } => {
-            let prog = s.entries[..i]
+            let (prog, closes) = s.entries[..i]
                 .iter()
                 .find_map(|x| match &x.body {
-                    Body::Escrow { program, .. } if &x.nonce == escrow => Some(*program),
+                    Body::Escrow { program, terms, .. } if &x.nonce == escrow => Some((*program, crate::escrow::closes_at(terms))),
                     _ => None,
                 })
                 .ok_or("a release of no escrow held")?;
+            // (Past the close and SETTLE heights more: every copy holds the split that stands.)
+            if closes.is_some_and(|h| h.checked_add(SETTLE).is_none_or(|h| e.stamp < h)) {
+                return Err("a release before its program closes");
+            }
             let sec = program_backed(src, p, &prog, chain)?;
             (sec.refund_of(&(p.tok(), p.owner, *escrow)) == Some(*refund) && sec.hash() == *verdict).then_some(()).ok_or("a release that is not its program's verdict")
+        }
+        // (A match rests on the very payout it matches.)
+        Body::Match { program, params, key, amount, verdict, .. } => {
+            let c = crate::contribution::Params::decode(params).ok_or("a match of what is no contribution")?;
+            let sec = program_backed(src, p, program, chain)?;
+            (sec.pay(key) == Some((c.token, p.owner, *amount)) && sec.hash() == *verdict).then_some(()).ok_or("a match that is not its contribution's verdict")?;
+            released_under(src, p, &sec, chain)
         }
         Body::Payout { program, key, amount, verdict, .. } => {
             let sec = program_backed(src, p, program, chain)?;

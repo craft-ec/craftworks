@@ -127,38 +127,19 @@ pub struct Definition {
     /// payee) — anyone pays the price to the payee and mints a copy, the owner offline. Its records are small
     /// ([`supply::PAID_RECORD`]): each paid mint's payment is read when its record is checked.
     pub sale: Option<(Tok, u128, [u8; 32])>,
-    /// KEEPER ISSUANCE (TOKEN §7d, the `keepers` supply rule): each standing epoch's POT ([`Keepers::amount`]) is split
-    /// by its STATEMENT among the accounts that proved keeping; each mints its line, locked as stake
-    /// ([`Body::KeeperMint`]). `None`: no keeper issuance.
-    pub keepers: Option<Keepers>,
+    /// MATCHING (TOKEN §7d, the `matched` supply rule; owner 12-25: "the reward … is distributed to the receiver match the
+    /// value"): whoever a contribution PAYS gets as much of this token, new, locked as stake ([`Body::Match`]). `None`: none.
+    pub matched: Option<Matched>,
 }
 
-/// The `keepers` supply rule (TOKEN §6, §7d): a POT of `rate` per standing epoch from epoch `start`, halving every
-/// `half_life` epochs — split by each epoch's statement (who kept: the statement's `kept`, its one rule).
+/// The `matched` supply rule (TOKEN §7d): one unit for each unit of token `paid` that a CONTRIBUTION ([`contribution`]) of code
+/// `program`, the rest of it `share`'s, pays someone (the house too: what is
+/// paid is what is minted).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Keepers {
-    pub rate: u128,
-    pub half_life: u64,
-    pub start: u64,
-}
-
-impl Keepers {
-    /// The POT of standing epoch `epoch` (0: before the start, or halved away).
-    pub fn amount(&self, epoch: u64) -> u128 {
-        if epoch < self.start {
-            return 0;
-        }
-        let halvings = (epoch - self.start) / self.half_life;
-        if halvings >= 128 { 0 } else { self.rate >> halvings }
-    }
-}
-
-/// A keeper mint's NAME: one per token and standing epoch (an account's chain takes each once).
-pub fn keeper_nonce(definition: &[u8; 32], epoch: u64) -> [u8; 16] {
-    let mut h = blake3::Hasher::new_derive_key("craftworks 2026-10-10 keeper mint");
-    h.update(definition);
-    h.update(&epoch.to_le_bytes());
-    h.finalize().as_bytes()[..16].try_into().unwrap()
+pub struct Matched {
+    pub paid: [u8; 32],
+    pub program: [u8; 32],
+    pub share: [u8; 32],
 }
 
 /// The transfer fee `from` pays for moving `amount` of a token (TOKEN §1e): its share rounded up, at most its most.
@@ -246,13 +227,13 @@ impl Definition {
                 v.extend_from_slice(payee);
             }
         }
-        match &self.keepers {
+        match &self.matched {
             None => v.push(0),
-            Some(k) => {
+            Some(m) => {
                 v.push(1);
-                v.extend_from_slice(&k.rate.to_le_bytes());
-                v.extend_from_slice(&k.half_life.to_le_bytes());
-                v.extend_from_slice(&k.start.to_le_bytes());
+                v.extend_from_slice(&m.paid);
+                v.extend_from_slice(&m.program);
+                v.extend_from_slice(&m.share);
             }
         }
         v
@@ -301,9 +282,9 @@ impl Definition {
             1 => Some((Tok::read(&mut r)?, r.u128()?, r.arr()?)),
             _ => return None,
         };
-        let keepers = match r.u8()? {
+        let matched = match r.u8()? {
             0 => None,
-            1 => Some(Keepers { rate: r.u128()?, half_life: r.u64()?, start: r.u64()? }),
+            1 => Some(Matched { paid: r.arr()?, program: r.arr()?, share: r.arr()? }),
             _ => return None,
         };
         let ok = r.done() && decimals <= DECIMALS && min_send > 0 && name.len() <= NAME_MAX && margin >= 1 && royalty.is_none_or(|(b, _)| b > 0 && b <= 10_000) && (cap == 0 || genesis_amount <= cap) && (cap == 0 || matches!(ids, Ids::None | Ids::Numbered))
@@ -313,9 +294,9 @@ impl Definition {
             && (ids != Ids::Numbered || (decimals == 0 && min_send == 1 && genesis_amount == 0))
             // A sale: of a capped (or numbered) token, at a price, to someone.
             && sale.is_none_or(|(_, price, payee)| price > 0 && payee != HOLDERS && (cap > 0 || ids == Ids::Numbered))
-            // Keeper issuance: of a plain uncapped token, at a rate, halving at all.
-            && keepers.is_none_or(|k| k.rate > 0 && k.half_life > 0 && cap == 0 && ids == Ids::None);
-        ok.then_some(Self { code_hash, decimals, min_send, genesis_owner, genesis_amount, name, nonce, beacon, margin, idlog, mint, freeze, ids, royalty, cap, item, version, soulbound, transfer_fee, sale, keepers })
+            // Matching: of a plain uncapped token.
+            && matched.is_none_or(|_| cap == 0 && ids == Ids::None);
+        ok.then_some(Self { code_hash, decimals, min_send, genesis_owner, genesis_amount, name, nonce, beacon, margin, idlog, mint, freeze, ids, royalty, cap, item, version, soulbound, transfer_fee, sale, matched })
     }
     /// A TOKEN'S CONTRACTS, as made with it — `(params, first state)` of its DEFINITION, its AUTHORITY CHAIN and its
     /// FREEZE LIST (a debit's update reads the freeze list): the one list every tool and page puts.
@@ -525,12 +506,10 @@ pub enum Body {
     /// before the freeze) and by its witnesses (`wallet::may_witness`: the writer's standing record shows it ANSWERED
     /// in the epoch it is stamped in — a sleeping node is not seated). One epoch's seat: written again each epoch.
     Claim { from_epoch: u64, amount: u128 },
-    /// ISSUANCE (TOKEN §7d): this account's LINE of standing epoch `epoch`'s STATEMENT (`root`; `proof`, its line's
-    /// prolly proof under it) minted — its KEEPER share `amount` LOCKED as stake, its WITNESS fees `fee` SPENDABLE —
-    /// each exactly the line's. Appended by ANYONE with its work (the proof fixes both: nobody need be online); its
-    /// witnesses accept it only under the statement root accepted for that epoch. Named by [`keeper_nonce`] (once per
-    /// epoch).
-    KeeperMint { epoch: u64, root: [u8; 32], proof: Vec<u8>, amount: u128, fee: u128 },
+    /// A MATCH (TOKEN §7d, [`Matched`]): payout `key` of the contribution `program` (its `params`) to this account, `amount`
+    /// of the token paid, matched here — LOCKED as stake. Appended by ANYONE with its work, once; its witnesses accept it
+    /// as they do the payout itself: the contribution real, closed and released under this verdict.
+    Match { program: [u8; 32], params: Vec<u8>, key: [u8; 16], amount: u128, verdict: [u8; 32], ev: Evidence },
     /// An EQUIVOCATION by this chain's witness key (`key`, its writer's node key): two witness signatures at one place
     /// naming different entries — every stake and unbonding amount BURNED. Appended by anyone.
     Slash { key: [u8; 32], a: witness::WitnessSig, b: witness::WitnessSig },
@@ -813,14 +792,15 @@ impl Entry {
                 v.push(15);
                 v.extend_from_slice(&amount.to_le_bytes());
             }
-            Body::KeeperMint { epoch, root, proof, amount, fee } => {
+            Body::Match { program, params, key, amount, verdict, ev } => {
                 v.push(34);
-                v.extend_from_slice(&epoch.to_le_bytes());
-                v.extend_from_slice(root);
-                v.extend_from_slice(&(proof.len() as u32).to_le_bytes());
-                v.extend_from_slice(proof);
+                v.extend_from_slice(program);
+                v.extend_from_slice(&(params.len() as u32).to_le_bytes());
+                v.extend_from_slice(params);
+                v.extend_from_slice(key);
                 v.extend_from_slice(&amount.to_le_bytes());
-                v.extend_from_slice(&fee.to_le_bytes());
+                v.extend_from_slice(verdict);
+                put_ev(&mut v, ev);
             }
             Body::Unstake { amount } => {
                 v.push(16);
@@ -999,16 +979,10 @@ impl Entry {
             }
             15 => Body::Stake { amount: r.u128()? },
             34 => {
-                let (epoch, root) = (r.u64()?, r.arr()?);
-                let n = u32::from_le_bytes(r.arr()?) as usize;
-                if n > PROOF_MAX {
-                    return None;
-                }
-                let proof = r.take(n)?.to_vec();
-                Body::KeeperMint { epoch, root, proof, amount: r.u128()?, fee: r.u128()? }
+                let program = r.arr()?;
+                let n = r.u32()? as usize;
+                Body::Match { program, params: r.take(n)?.to_vec(), key: r.arr()?, amount: r.u128()?, verdict: r.arr()?, ev: read_ev(r)? }
             }
-            16 => Body::Unstake { amount: r.u128()? },
-            17 => Body::Release { unstake: r.arr()? },
             36 => Body::Claim { from_epoch: r.u64()?, amount: r.u128()? },
             18 => Body::Slash { key: r.arr()?, a: witness::WitnessSig::read(r)?, b: witness::WitnessSig::read(r)? },
             14 => Body::Members { set: authority::KeySet::read(r)?, set_seq: r.u32()? },
@@ -1426,8 +1400,6 @@ pub fn walk(p: &ChainParams, d: &Definition, s: &State, chain: &dyn Fn(&Tok, &[u
         let mut allowed: Vec<([u8; 32], u128)> = Vec::new();
         // STAKE (TOKEN §7a): locked as witness stake, and what is on its way back (nonce, amount, release height).
         let mut staked: u128 = 0;
-        // Standing epochs this chain minted keeper issuance for (each once).
-        let mut kept: Vec<u64> = Vec::new();
         let mut unbonding: Vec<([u8; 16], u128, u64)> = Vec::new();
         let mut retired: Vec<[u8; 32]> = Vec::new();
         // The last cut: its stamp (what is stamped at or before it may be in its received set) and that set's root.
@@ -1440,7 +1412,7 @@ pub fn walk(p: &ChainParams, d: &Definition, s: &State, chain: &dyn Fn(&Tok, &[u
             _ => None,
         }).collect();
         #[allow(clippy::type_complexity)]
-        let mut snaps: Vec<(usize, (u128, bool, Vec<([u8; 32], [u8; 16])>, Vec<([u8; 32], [u8; 16], u32)>, Vec<[u8; 16]>, Vec<([u8; 16], u128, [u8; 32], u64)>, Vec<([u8; 32], [u8; 16])>, Vec<([u8; 32], [u8; 16])>, Vec<([u8; 32], [u8; 16])>, Vec<([u8; 32], u128)>, u128, Vec<u64>, Vec<([u8; 16], u128, u64)>, Vec<[u8; 32]>))> = Vec::new();
+        let mut snaps: Vec<(usize, (u128, bool, Vec<([u8; 32], [u8; 16])>, Vec<([u8; 32], [u8; 16], u32)>, Vec<[u8; 16]>, Vec<([u8; 16], u128, [u8; 32], u64)>, Vec<([u8; 32], [u8; 16])>, Vec<([u8; 32], [u8; 16])>, Vec<([u8; 32], [u8; 16])>, Vec<([u8; 32], u128)>, u128, Vec<([u8; 16], u128, u64)>, Vec<[u8; 32]>))> = Vec::new();
         let recent_from = s.entries.len().saturating_sub(window);
         let owner_signed = |e: &Entry, w: &Option<Signer>| if w.as_ref().is_some_and(|w| w.signs(e)) { Ok(()) } else { Err("an entry not signed by the chain's writer") };
         // A credential making a node key a DEVICE of this chain's owner (identity's one rule, `credential_node`), at entry
@@ -1477,7 +1449,7 @@ pub fn walk(p: &ChainParams, d: &Definition, s: &State, chain: &dyn Fn(&Tok, &[u
                 return Err("a seq out of place");
             }
             if restore_at.contains(&i) && !snaps.iter().any(|(j, _)| *j == i) {
-                snaps.push((i, (balance, begun, received.clone(), vested.clone(), minted.clone(), open_escrows.clone(), paid.clone(), shared.clone(), fees.clone(), allowed.clone(), staked, kept.clone(), unbonding.clone(), retired.clone())));
+                snaps.push((i, (balance, begun, received.clone(), vested.clone(), minted.clone(), open_escrows.clone(), paid.clone(), shared.clone(), fees.clone(), allowed.clone(), staked, unbonding.clone(), retired.clone())));
             }
             // A chain starts at seq 0 — or at its CUT (what came before pruned).
             let starts_at_cut = i == 0 && first > 0;
@@ -1886,34 +1858,32 @@ pub fn walk(p: &ChainParams, d: &Definition, s: &State, chain: &dyn Fn(&Tok, &[u
                     writer = Some(Signer::Set(set.clone(), *set_seq));
                     balance
                 }
-                Body::KeeperMint { epoch, root, proof, amount, fee } => {
-                    // Anyone's, with its work: its LINE fixes what it mints (the witnesses check the root was the one
-                    // accepted for the epoch).
+                Body::Match { program: prog, params, key, amount, verdict, ev } => {
                     if !e.worked() {
-                        return Err("a keeper mint without its work");
+                        return Err("a match without its work");
                     }
-                    d.keepers.ok_or("a keeper mint of a token without keeper issuance")?;
-                    if e.nonce != keeper_nonce(&p.definition, *epoch) || kept.contains(epoch) {
-                        return Err("a keeper mint named for another epoch, or twice");
+                    let m = d.matched.ok_or("a match by a token that matches none")?;
+                    // A contribution of the token matched, its share the house's.
+                    let c = contribution::Params::decode(params).filter(|_| id(&m.program, params) == *prog).ok_or("a match of what is no contribution")?;
+                    let paid_tok = Tok { definition: m.paid, item: [0; 32] };
+                    if c.token != paid_tok || c.share != m.share {
+                        return Err("a match of a contribution of another token, or without the house's share");
                     }
-                    kept.push(*epoch);
-                    let line = craftworks_reputation::statement::line_proven(root, &p.owner, proof).ok_or("a keeper mint whose line does not hold under its root")?;
-                    if *amount != line.keeper || *fee != line.witness || amount.saturating_add(*fee) == 0 {
-                        return Err("a keeper mint of another amount than its line's");
+                    if *amount == 0 {
+                        return Err("a match of nothing");
                     }
-                    // Its statement exists once its epoch has begun (past the margin).
-                    let begun = epoch.checked_mul(craftworks_standing::EPOCH).and_then(|x| x.checked_add(d.margin as u64));
-                    if begun.is_none_or(|b| e.stamp < b) {
-                        return Err("a keeper mint before its epoch's statement");
+                    if paid.contains(&(*prog, *key)) || !fresh(&cut, 0, received_key(PAYOUT, prog, key), ev) {
+                        return Err("a payout matched twice");
                     }
-                    // NOT AGAIN PAST A CUT (audit 10-11): a cut forgets the mints before it (`kept` is this replay's), so
-                    // an epoch whose statement had begun by the last cut's stamp may have been minted behind it — refused
-                    // (mint before cutting: what was not minted by then is forfeit).
-                    if cut.is_some_and(|(at, _)| begun.is_some_and(|b| b <= at)) {
-                        return Err("a keeper mint for an epoch a cut may hide a mint of");
+                    paid.push((*prog, *key));
+                    if recent {
+                        let sec = section(prog)?;
+                        if sec.pay(key) != Some((paid_tok, p.owner, *amount)) || sec.hash() != *verdict {
+                            return Err("a match that is not its contribution's verdict");
+                        }
                     }
                     staked = staked.checked_add(*amount).ok_or("a balance overflow")?;
-                    balance.checked_add(*fee).ok_or("a balance overflow")?
+                    balance
                 }
                 Body::Stake { amount } => {
                     owner_signed(e, &writer)?;
@@ -2056,6 +2026,10 @@ pub fn walk(p: &ChainParams, d: &Definition, s: &State, chain: &dyn Fn(&Tok, &[u
                     let sec = escrow::Section::decode_prefix(section).map(|x| x.0).ok_or("a false verdict that is no section")?;
                     let pays = match &entry.body {
                         Body::Payout { key: k, amount, verdict, .. } if sec.hash() == *verdict => sec.pay(k) == Some((*tok, *owner, *amount)),
+                        // (A match: of a contribution whose params it carries — the token paid, read from them.)
+                        Body::Match { params, key: k, amount, verdict, .. } if sec.hash() == *verdict => {
+                            contribution::Params::decode(params).is_some_and(|c| sec.pay(k) == Some((c.token, *owner, *amount)))
+                        }
                         Body::HolderPayout { sold, verdict, .. } if sec.hash() == *verdict => {
                             sec.escrows.iter().any(|(r, ..)| r == sold) && sec.pay(&escrow::fee_key(sold)).is_some_and(|(t, to, _)| t == *tok && to == HOLDERS)
                         }
@@ -2085,8 +2059,8 @@ pub fn walk(p: &ChainParams, d: &Definition, s: &State, chain: &dyn Fn(&Tok, &[u
                     if !may_supersede(s.entries[j].stamp, e.stamp) {
                         return Err("a supersede of entries its witnesses may still sign");
                     }
-                    let (b, bg, rc, vs, mn, oe, pd, sh, fs, al, st, kp, ub, rt) = snaps.iter().find(|(k, _)| *k == j).map(|(_, x)| x.clone()).ok_or("a supersede of nothing held")?;
-                    (begun, received, vested, minted, open_escrows, paid, shared, fees, allowed, staked, kept, unbonding) = (bg, rc, vs, mn, oe, pd, sh, fs, al, st, kp, ub);
+                    let (b, bg, rc, vs, mn, oe, pd, sh, fs, al, st, ub, rt) = snaps.iter().find(|(k, _)| *k == j).map(|(_, x)| x.clone()).ok_or("a supersede of nothing held")?;
+                    (begun, received, vested, minted, open_escrows, paid, shared, fees, allowed, staked, unbonding) = (bg, rc, vs, mn, oe, pd, sh, fs, al, st, ub);
                     // (The writer stays the one that wrote last; a key retired while staked stays burnable.)
                     for k in rt {
                         if !retired.contains(&k) {
@@ -2331,7 +2305,7 @@ pub fn programs_from(p: &ChainParams, s: &State, from: usize) -> Vec<[u8; 32]> {
     let mut out: Vec<[u8; 32]> = Vec::new();
     for (i, e) in s.entries.iter().enumerate().skip(from) {
         let prog = match &e.body {
-            Body::Payout { program, .. } => Some(*program),
+            Body::Payout { program, .. } | Body::Match { program, .. } => Some(*program),
             Body::FalseMint { tok, entry, .. } => {
                 // The minted token's definition and authority chain (read by id, as a program's state is) — and a paid
                 // mint's payer chain.
@@ -3064,6 +3038,7 @@ mod contract {
 }
 
 pub mod authority;
+pub mod contribution;
 pub mod cut;
 pub mod pointers;
 pub mod escrow;

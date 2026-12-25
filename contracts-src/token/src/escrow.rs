@@ -36,6 +36,20 @@ pub fn statement_epoch(terms: &[u8]) -> Option<u64> {
     terms.strip_prefix(STATEMENT_TERMS).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)
 }
 
+/// The payout key of a contribution's HOUSE share (Craftworks').
+pub const SHARE_KEY: [u8; 16] = *b"craftworks share";
+
+/// CLOSING TERMS: an escrow to a program that is not decided before a height of the clock (a contribution) carries
+/// these. Its witnesses sign no release of it stamped before then.
+pub const CLOSING_TERMS: &[u8] = b"craftworks closes at ";
+pub fn closing_terms(height: u64) -> Vec<u8> {
+    [CLOSING_TERMS, &height.to_le_bytes()].concat()
+}
+/// The height of closing terms (`None`: other terms).
+pub fn closes_at(terms: &[u8]) -> Option<u64> {
+    terms.strip_prefix(CLOSING_TERMS).and_then(|b| b.try_into().ok()).map(u64::from_le_bytes)
+}
+
 /// A token's ROYALTY, as its definition says: (basis points, creator).
 pub type Royalty = Option<(u16, [u8; 32])>;
 

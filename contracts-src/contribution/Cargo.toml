@@ -1,0 +1,33 @@
+[package]
+name = "craftworks-contribution-contract"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "A CONTRIBUTION (TOKEN §7): one contract per payment — the payer escrows it, signs who it went to so far, and it pays each once after it closes; what is not split, the network's share with it, is paid to nobody."
+
+# Own workspace: own lockfile, so the wasm hash (= part of every allowance program's id) is stable.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+freenet-stdlib = { version = "0.10.0", features = ["contract"], optional = true }
+craftworks-token-contract = { path = "../token", default-features = false }
+craftworks-clock-contract = { path = "../clock", default-features = false }
+blake3 = { version = "1", default-features = false }
+ed25519-dalek = { version = "2", default-features = false }
+
+
+[features]
+default = ["freenet-main-contract"]
+freenet-main-contract = ["dep:freenet-stdlib"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

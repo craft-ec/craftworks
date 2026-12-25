@@ -49,7 +49,7 @@ fn ensure_writer(s: &mut State, by: u8) {
     }
 }
 fn def() -> Definition {
-    Definition { code_hash: CODE, decimals: 8, min_send: 10, genesis_owner: did(1), genesis_amount: 1000, name: b"T".to_vec(), nonce: [0; 16], beacon: BEACON, margin: 2, idlog: IDLOG, mint: None, freeze: None, ids: Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, keepers: None }
+    Definition { code_hash: CODE, decimals: 8, min_send: 10, genesis_owner: did(1), genesis_amount: 1000, name: b"T".to_vec(), nonce: [0; 16], beacon: BEACON, margin: 2, idlog: IDLOG, mint: None, freeze: None, ids: Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, matched: None }
 }
 fn params(owner: u8) -> ChainParams {
     ChainParams { code_hash: CODE, definition: id(&CODE, &def().encode()), owner: did(owner), beacon: BEACON, idlog: IDLOG, item: [0; 32] }
@@ -75,7 +75,7 @@ fn after(s: &State, body: &Body) -> u128 {
         Body::Payout { amount, .. } | Body::HolderPayout { amount, .. } => b + amount,
         Body::Stake { amount } => b.wrapping_sub(*amount),
         Body::Unstake { .. } | Body::Claim { .. } | Body::Slash { .. } | Body::Misdeed { .. } | Body::FalseVerdict { .. } | Body::FalseMint { .. } => b,
-        Body::KeeperMint { fee, .. } => b + fee,
+        Body::Match { .. } => b,
         Body::Release { unstake } => b + unbonding_of(s).into_iter().find(|u| &u.0 == unstake).map_or(0, |u| u.1),
         Body::Allow { .. } | Body::Cut { .. } | Body::Writer { .. } | Body::Members { .. } => b,
         Body::Spend { amount, .. } => b.wrapping_sub(*amount),
@@ -3589,159 +3589,122 @@ fn an_entry_is_signed_under_the_token_entry_domain_only() {
     assert!(w.check(1).is_err(), "a signature over the bare content (no domain) proves nothing");
 }
 
-// ---- KEEPER ISSUANCE (TOKEN §7d, owner 10-10: "$craft issuance to keeper", paired with reputation) ----
+// ---- MATCHING (TOKEN §7d, owner 12-25: "distributed to the receiver match the value") ----
 
-/// K: a keeper-issued token — a pot of 100 an epoch from epoch 2, halving every 3 epochs.
+const CONTRIB: [u8; 32] = [0x51; 32];
+const HOUSE: u8 = 9;
+
+/// K: the token that matches what contributions of A pay.
 fn kdef() -> Definition {
-    Definition { genesis_amount: 0, name: b"CRAFT".to_vec(), keepers: Some(Keepers { rate: 100, half_life: 3, start: 2 }), ..def() }
+    Definition { genesis_amount: 0, name: b"CRAFT".to_vec(), matched: Some(Matched { paid: id_a(), program: CONTRIB, share: did(HOUSE) }), ..def() }
 }
-/// A statement whose lines give T a keeper line of `amount` (and account 5 one of 7): its root and T's proof.
-fn statement_for_t(amount: u128) -> ([u8; 32], Vec<u8>, Vec<u8>) {
-    use craftworks_reputation::statement::{Line, Statement};
-    let lines = [(did(T), Line { rep: 1, keeper: amount, allowance: 0, witness: 0, active: 0, source: 0 }), (did(5), Line { rep: 1, keeper: 7, allowance: 0, witness: 0, active: 0, source: 0 })].into_iter().collect();
-    let st = Statement { epoch: 3, lines };
-    let mut blocks = std::collections::BTreeMap::new();
-    let (root, _) = st.tree(&mut blocks).unwrap();
-    let proof = |d: &[u8; 32]| freenet_prolly::proof::prove(&blocks, &root, d).unwrap().encode();
-    (root, proof(&did(T)), proof(&did(5)))
+/// 1's contribution of 300 A: 180 to 2, 90 to 3, 30 the house's. Its params, its program's id, the chains (1 escrowed at
+/// stamp 3, closing at `close`), its verdict.
+fn contributed(close: u64) -> (Vec<u8>, [u8; 32], Two, escrow::Section) {
+    let c = contribution::Params { token: id_a().into(), payer: did(1), key: [5; 32], share: did(HOUSE), clock: [8; 32], first: 20_000, days: 30, close };
+    let params = c.encode();
+    let prog = id(&CONTRIB, &params);
+    let mut w = Two(HashMap::new());
+    put_at(w.chain(id_a(), 1), 1, Body::Genesis { amount: 1000 }, Some(1), 0);
+    put_at(w.chain(id_a(), 1), 7, Body::Escrow { program: prog, terms: c.terms(), amount: 300, until: 0 }, Some(1), 3);
+    let r = eref(id_a(), 1, 7);
+    let mut pays = vec![([2; 16], id_a().into(), did(2), 180), ([3; 16], id_a().into(), did(3), 90), (escrow::SHARE_KEY, id_a().into(), did(HOUSE), 30)];
+    pays.sort();
+    (params, prog, w, escrow::Section { escrows: vec![(r, 300, escrow::terms_hash(&c.terms()))], refunds: vec![(r, 0)], pays })
 }
 
 #[test]
-fn a_keeper_mints_its_statement_line_once_locked_as_stake_by_anyone() {
+fn whoever_a_contribution_pays_mints_as_much_once_locked_as_stake() {
     let d = kdef();
     let k = id(&CODE, &d.encode());
-    let kp = at(k, T);
-    let (root, proof, other) = statement_for_t(40);
-    let begun = 3 * craftworks_standing::EPOCH + d.margin as u64;
-    // Appended with WORK (anyone's: nobody need be online), or signed (`by`).
-    let claim = |epoch: u64, amount: u128, stamp: u64, root: [u8; 32], proof: Vec<u8>, by: Option<u8>| {
+    let (params, prog, _, sec) = contributed(4);
+    let matching = |who: u8, params: &[u8], prog: [u8; 32], key: [u8; 16], amount: u128, verdict: [u8; 32], by: Option<u8>| {
         let mut s = State::default();
-        ensure_writer(&mut s, T);
-        let mut e = entry(&s, keeper_nonce(&k, epoch), Body::KeeperMint { epoch, root, proof, amount, fee: 0 });
-        e.stamp = stamp;
-        e.balance = 0;
-        s.entries.push(match by {
-            Some(b) => sign(e, b),
-            None => work(e),
-        });
+        ensure_writer(&mut s, who);
+        put_at(&mut s, 30, Body::Match { program: prog, params: params.to_vec(), key, amount, verdict, ev: Evidence::default() }, by, 9);
         s
     };
-    let run = |s: &State| check(&kp, &d, s, &|_, _| None, &|_| None, Some(&log(T)), &Extra::NONE);
-    assert_eq!(d.keepers.unwrap().amount(3), 100, "the epoch's pot");
-    assert_eq!(d.keepers.unwrap().amount(5), 50, "halved after 3 epochs");
-    assert_eq!(d.keepers.unwrap().amount(1), 0, "before the start");
-    let ok = claim(3, 40, begun, root, proof.clone(), None);
-    assert_eq!(run(&ok), Ok(()));
-    let w = walk(&kp, &d, &ok, &|_, _| None, &|_| None, Some(&log(T)), RECENT, usize::MAX, &Extra::NONE).unwrap();
-    assert_eq!((w.staked, ok.balance()), (40, 0), "locked as stake, nothing spendable");
-    assert!(programs_from(&kp, &ok, 0).is_empty(), "no contract read: the proof is the evidence");
-    // Refused, each:
-    assert_eq!(run(&claim(3, 40, begun, root, proof.clone(), Some(T))), Err("a keeper mint without its work"));
-    assert_eq!(run(&claim(3, 41, begun, root, proof.clone(), None)), Err("a keeper mint of another amount than its line's"));
-    assert_eq!(run(&claim(3, 40, begun - 1, root, proof.clone(), None)), Err("a keeper mint before its epoch's statement"));
-    // Another account's amount (5's 7) on T's chain: the line read is always the CHAIN OWNER's — refused. (A proof
-    // made for 5 proves T's line too where they share a block; what it proves is T's 40, never 5's.)
-    assert_eq!(run(&claim(3, 7, begun, root, other.clone(), None)), Err("a keeper mint of another amount than its line's"), "another account's amount");
-    assert_eq!(run(&claim(3, 40, begun, root, other.clone(), None)), Ok(()), "the owner's line, by any proof that holds it");
-    let (root2, _, _) = statement_for_t(41);
-    assert_eq!(run(&claim(3, 40, begun, root2, proof.clone(), None)), Err("a keeper mint whose line does not hold under its root"), "another root");
-    let (root0, proof0, _) = statement_for_t(0);
-    assert_eq!(run(&claim(3, 0, begun, root0, proof0, None)), Err("a keeper mint of another amount than its line's"), "a line of nothing mints nothing");
-    // Twice for one epoch, or named for another: refused.
-    let mut twice = ok.clone();
-    let mut e = entry(&twice, keeper_nonce(&k, 3), Body::KeeperMint { epoch: 3, root, proof: proof.clone(), amount: 40, fee: 0 });
-    e.stamp = begun;
-    twice.entries.push(work(e));
-    assert_eq!(run(&twice), Err("a keeper mint named for another epoch, or twice"));
-    let mut misnamed = State::default();
-    ensure_writer(&mut misnamed, T);
-    let mut e = entry(&misnamed, keeper_nonce(&k, 4), Body::KeeperMint { epoch: 3, root, proof: proof.clone(), amount: 40, fee: 0 });
-    e.stamp = begun;
-    misnamed.entries.push(work(e));
-    assert_eq!(run(&misnamed), Err("a keeper mint named for another epoch, or twice"));
-    // A token without keeper issuance: refused.
-    assert_eq!(check(&at(id(&CODE, &def().encode()), T), &def(), &ok, &|_, _| None, &|_| None, Some(&log(T)), &Extra::NONE), Err("a keeper mint of a token without keeper issuance"));
-    // AGAIN PAST A CUT (audit 10-11): the chain cut after its mint, the same mint appended again — refused (a cut
-    // forgets the mints before it). A later epoch's mint still lands after the cut.
+    let b = sec.encode();
+    let f = |x: &[u8; 32]| (*x == prog).then(|| b.clone());
+    let run_as = |d: &Definition, who: u8, s: &State| check(&at(id(&CODE, &d.encode()), who), d, s, &|_, _| None, &|_| None, Some(&log(who)), &Extra { program: Some(&f), ..Extra::NONE });
+    let run = |who: u8, s: &State| run_as(&d, who, s);
+    // The creator, the storer and Craftworks each their own: 300 paid, 300 made, all of it locked.
+    let mut made = 0;
+    for (who, key, amount) in [(2, [2; 16], 180), (3, [3; 16], 90), (HOUSE, escrow::SHARE_KEY, 30)] {
+        let s = matching(who, &params, prog, key, amount, sec.hash(), None);
+        assert_eq!(run(who, &s), Ok(()));
+        let w = walk(&at(k, who), &d, &s, &|_, _| None, &|_| None, Some(&log(who)), RECENT, usize::MAX, &Extra { program: Some(&f), ..Extra::NONE }).unwrap();
+        assert_eq!((w.staked, s.balance()), (amount, 0), "locked as stake, nothing spendable");
+        assert_eq!(Entry::decode(&s.entries[1].encode()).as_ref(), Some(&s.entries[1]));
+        assert_eq!(programs_from(&at(k, who), &s, 0), vec![prog]);
+        made += amount;
+    }
+    assert_eq!(made, 300);
+    // Refused, each: more than was paid; the payer; another's payout; signed instead of worked; another verdict named.
+    assert_eq!(run(2, &matching(2, &params, prog, [2; 16], 181, sec.hash(), None)), Err("a match that is not its contribution's verdict"));
+    assert_eq!(run(1, &matching(1, &params, prog, [2; 16], 180, sec.hash(), None)), Err("a match that is not its contribution's verdict"));
+    assert_eq!(run(3, &matching(3, &params, prog, [2; 16], 180, sec.hash(), None)), Err("a match that is not its contribution's verdict"));
+    assert_eq!(run(2, &matching(2, &params, prog, [2; 16], 180, sec.hash(), Some(2))), Err("a match without its work"));
+    assert_eq!(run(2, &matching(2, &params, prog, [2; 16], 180, [1; 32], None)), Err("a match that is not its contribution's verdict"));
+    assert_eq!(run(2, &matching(2, &params, prog, [2; 16], 0, sec.hash(), None)), Err("a match of nothing"));
+    // A program that is not a contribution of the code matched; one of another token, or whose share is the payer's friend's.
+    assert_eq!(run(2, &matching(2, &params, PROG, [2; 16], 180, sec.hash(), None)), Err("a match of what is no contribution"));
+    let c = contribution::Params::decode(&params).unwrap();
+    for bad in [contribution::Params { token: Tok { definition: k, item: [0; 32] }, ..c }, contribution::Params { share: did(4), ..c }] {
+        let b = bad.encode();
+        assert_eq!(run(2, &matching(2, &b, id(&CONTRIB, &b), [2; 16], 180, sec.hash(), None)), Err("a match of a contribution of another token, or without the house's share"));
+    }
+    // Twice — in one chain, and again past a cut.
+    let ok = matching(2, &params, prog, [2; 16], 180, sec.hash(), None);
+    let again = |s: &State| {
+        let mut s = s.clone();
+        put_at(&mut s, 31, Body::Match { program: prog, params: params.clone(), key: [2; 16], amount: 180, verdict: sec.hash(), ev: Evidence::default() }, None, 12);
+        s
+    };
+    assert_eq!(run(2, &again(&ok)), Err("a payout matched twice"));
     let mut whole = ok.clone();
-    let (body, _) = cut::make(&kp, &d, &whole, Some(&log(T))).unwrap();
-    put_at(&mut whole, 99, body, Some(T), begun + 10);
-    let again = |w: &State, epoch: u64, stamp: u64, root: [u8; 32], proof: Vec<u8>| {
-        let mut live = prune(w);
-        let mut e = entry(&live, keeper_nonce(&k, epoch), Body::KeeperMint { epoch, root, proof, amount: 40, fee: 0 });
-        e.stamp = stamp;
-        e.balance = live.balance();
-        live.entries.push(work(e));
-        live
-    };
-    let replay = again(&whole, 3, begun + 20, root, proof.clone());
-    assert_eq!(run(&replay), Err("a keeper mint for an epoch a cut may hide a mint of"), "the epoch minted behind the cut");
-    // (The contract checks the line under its root, not the root's epoch: the witnesses check that.)
-    let begun4 = 4 * craftworks_standing::EPOCH + d.margin as u64;
-    assert_eq!(run(&again(&whole, 4, begun4, root, proof.clone())), Ok(()), "an epoch begun after the cut");
-    // WITNESS FEES in the same mint: a line of keeper 40 and witness 30 mints 40 locked and 30 SPENDABLE; another fee
-    // is refused; a witness-only line (keeper 0) mints its fee alone.
-    let fee_line = |keeper: u128, witness: u128| {
-        use craftworks_reputation::statement::{Line, Statement};
-        let lines = [(did(T), Line { rep: 1, keeper, allowance: 0, witness, active: 0, source: 0 })].into_iter().collect();
-        let mut blocks = std::collections::BTreeMap::new();
-        let (r, _) = Statement { epoch: 3, lines }.tree(&mut blocks).unwrap();
-        (r, freenet_prolly::proof::prove(&blocks, &r, &did(T)).unwrap().encode())
-    };
-    let feed = |amount: u128, fee: u128, line: ([u8; 32], Vec<u8>)| {
-        let mut s = State::default();
-        ensure_writer(&mut s, T);
-        let mut e = entry(&s, keeper_nonce(&k, 3), Body::KeeperMint { epoch: 3, root: line.0, proof: line.1, amount, fee });
-        e.stamp = begun;
-        e.balance = fee;
-        s.entries.push(work(e));
-        s
-    };
-    let both = feed(40, 30, fee_line(40, 30));
-    assert_eq!(run(&both), Ok(()));
-    let w = walk(&kp, &d, &both, &|_, _| None, &|_| None, Some(&log(T)), RECENT, usize::MAX, &Extra::NONE).unwrap();
-    assert_eq!((w.staked, both.balance()), (40, 30), "keeping locked, witnessing spendable");
-    assert_eq!(run(&feed(40, 31, fee_line(40, 30))), Err("a keeper mint of another amount than its line's"));
-    assert_eq!(run(&feed(0, 30, fee_line(0, 30))), Ok(()), "a witness-only line");
-    assert_eq!(run(&feed(0, 0, fee_line(0, 0))), Err("a keeper mint of another amount than its line's"), "nothing: refused");
-    // Round-trips; the definition's rule too; a rule of a capped token refused.
-    assert_eq!(Entry::decode(&ok.entries[1].encode()).as_ref(), Some(&ok.entries[1]));
+    let (body, _) = cut::make(&at(k, 2), &d, &whole, Some(&log(2))).unwrap();
+    put_at(&mut whole, 99, body, Some(2), 10);
+    assert_eq!(run(2, &again(&prune(&whole))), Err("a payout matched twice"));
+    // A token that matches none; the rule round-trips, and a capped token cannot have it.
+    assert_eq!(run_as(&def(), 2, &ok), Err("a match by a token that matches none"));
     assert_eq!(Definition::decode(&d.encode()), Some(d.clone()));
     assert_eq!(Definition::decode(&Definition { cap: 10, ..d.clone() }.encode()), None);
 }
 
-/// K3 THE WITNESS GATE: a keeper mint is witnessed only under the statement root ACCEPTED for its epoch — any root
-/// may be posted, and the contract checks only that the line holds under the root the mint names.
+/// A MATCH IS WITNESSED as the payout is: its escrow real, its contribution closed and released under this verdict — and
+/// nothing new is made while votes are lent to the seed.
 #[test]
-fn a_keeper_mint_is_witnessed_only_under_its_epochs_accepted_statement() {
-    let mut lot = Lot::new();
-    let d = Definition { keepers: Some(Keepers { rate: 100, half_life: 3, start: 0 }), ..def() };
+fn a_match_is_witnessed_only_once_its_contribution_is_closed_and_released() {
+    let d = kdef();
     let k = id(&CODE, &d.encode());
-    let p = at(k, T);
-    let (root, proof, _) = statement_for_t(40);
+    let (params, prog, w, sec) = contributed(20);
     let mut s = State::default();
-    let mut e = entry(&s, keeper_nonce(&k, 0), Body::KeeperMint { epoch: 0, root, proof, amount: 40, fee: 0 });
-    e.stamp = 90;
-    e.balance = 0;
-    s.entries.push(work(e));
+    put_at(&mut s, 30, Body::Match { program: prog, params, key: [2; 16], amount: 180, verdict: sec.hash(), ev: Evidence::default() }, None, 30);
     let ok = |_: &State| Ok(());
-    let may = |lot: &Lot| wallet::may_witness(&lot.src(), &p, &d, &s, 0, lot.now, &ok, &|_, _| None);
-    assert_eq!(may(&lot), Err("an entry its committee has not witnessed"), "its statement not witnessed");
-    // Another root signed at the epoch's place: still refused.
-    let place = craftworks_reputation::statement::witness_place(0);
-    lot.sign_at(place, 0, NEED, [9; 32]);
-    assert_eq!(may(&lot), Err("an entry its committee has not witnessed"), "another root accepted");
-    // Its root accepted: witnessed.
-    lot.sigs.clear();
-    lot.sign_at(place, 0, NEED, root);
-    assert_eq!(may(&lot), Ok(s.entries[0].hash()));
-    // NOTHING NEW UNDER A LOAN (TOKEN §5b): the same votes, some lent to the seed — what there is still moves (an entry is
-    // accepted), and the statement mints nothing.
+    let may = |lot: &Lot, w: &Two| wallet::may_witness(&lot.src(), &at(k, 2), &d, &s, 0, lot.now, &ok, &|t, o| w.0.get(&(t.definition, *o)).cloned());
+    let release = |stamp: u64| {
+        let mut w = Two(w.0.clone());
+        put_at(w.chain(id_a(), 1), 8, Body::Unescrow { escrow: nonce(7), refund: 0, verdict: sec.hash() }, None, stamp);
+        w
+    };
+    let mut lot = Lot::new();
+    lot.now = 40;
+    lot.progs.push((prog, sec.encode()));
+    assert_eq!(may(&lot, &w), Err("an entry its committee has not witnessed"), "the escrow not accepted");
+    // Released before it closed (its last splits still on their way): no witness signs that release.
+    let early = release(20 + wallet::SETTLE - 1);
+    lot.witness(&early, 1).unwrap_err();
+    // Closed, and released under this verdict: matched.
+    let mut lot = Lot::new();
+    lot.now = 40;
+    lot.progs.push((prog, sec.encode()));
+    let done = release(20 + wallet::SETTLE);
+    lot.witness(&done, 1).unwrap();
+    assert_eq!(may(&lot, &w), Err("a payout before every escrow of its verdict is released"));
+    assert_eq!(may(&lot, &done), Ok(s.entries[0].hash()));
     lot.table.loan = 1;
-    assert_eq!(may(&lot), Err("a statement accepted while votes are lent to the seed"));
-    let w = three_hops();
-    lot.witness(&w, 1).unwrap();
-    assert_eq!(lot.accept(&w, 1, 0), Ok(NEED));
+    assert_eq!(may(&lot, &done), Err("a match while votes are lent to the seed"));
 }
 
 /// A TABLE CHANGES (TOKEN §5b): the new holders let the last signatures of the old arrive before they sign, so no place
