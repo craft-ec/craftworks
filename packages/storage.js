@@ -1301,6 +1301,11 @@ export async function start(ctx) {
       return p;
     },
     whole: () => f.whole?.(),
+    // (Not read whole yet: a table wanted whole reads this one whole as it joins — `take`. Unsaid, a departed writer's
+    // posts, found after a board was read whole, never showed: 12-25, k122.)
+    get lazy() {
+      return f.lazy;
+    },
     answer: () => f.answer?.() ?? Promise.resolve(),
     decided: () => f.decided?.() ?? Promise.resolve(f.state ?? { s: "unknown" }),
     onChange: fn => f.onChange(fn),

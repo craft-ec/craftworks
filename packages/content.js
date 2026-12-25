@@ -203,13 +203,15 @@ export async function start(ctx) {
     const every = () => {
       const hidden = m ? m.hidden(container.messages) : new Set();
       const sid = inSpace ? container.scope?.id : null;
-      return [...rowsNow().filter(row => !hidden.has(row.key)).map(item), ...(extra?.items() ?? []).filter(it => !hidden.has(it.id) && !r?.banned?.(it.by))]
+      // (THE SPACE's OWN ROWS, not an outsider's of their own profile: what one put out since wrote while in stays.)
+      const written = new Set(rowsNow().filter(row => !hidden.has(row.key)).map(item));
+      return [...written, ...(extra?.items() ?? []).filter(it => !hidden.has(it.id) && !r?.banned?.(it.by))]
         .filter(it => it && !lists.flagged({ by: it.by, id: it.id, space: sid }))
         // A post or message by someone the setting did not allow when it was made: not counted. A REACTION by its
         // signal's policy action (`signals`: a view, a save, a share by who may read; a vote by who may vote).
         .filter((it, _, all) => {
           const action = it.kind === "reaction" ? (S.byMark(it.emoji)?.action ?? ACTION.reaction) : ACTION[it.kind];
-          return !(governed && app && action && !allowed(action, it.by, it, all, it.at));
+          return !(governed && app && action && !allowed(action, it.by, it, all, it.at, written.has(it)));
         });
     };
     // WHICH RULE: a channel's (its path); on a board, THE ONE CHECK (`roles.mayWrite`, the same for a personal item):
@@ -272,12 +274,12 @@ export async function start(ctx) {
       r.onChange?.(() => t.admit(admitted));
       r.onWriters?.(() => t.admit(admitted));
     }
-    const allowed = (action, did, it, all, at) => {
+    const allowed = (action, did, it, all, at, stood = false) => {
       // A CHANNEL with its item: by that item's rule (its own, else the space's Chat policy — `roles.mayWrite`).
-      if (container.kind === "channel" && container.item) return R.mayWrite({ action, item: container.item, writer: did, r, at }) === true;
-      if (app !== "board") return r.allows(action, did, app, at);
+      if (container.kind === "channel" && container.item) return R.mayWrite({ action, item: container.item, writer: did, r, at, stood }) === true;
+      if (app !== "board") return r.allows(action, did, app, at, stood);
       const root = action === "post" ? { kind: it.kind, by: null, meta: {} } : rootOf(it, all) ?? { kind: "post", by: null, meta: {} };
-      return R.mayWrite({ action, item: root, writer: did, cred: it.meta?.cred ?? it.cred ?? null, r, at }) === true;
+      return R.mayWrite({ action, item: root, writer: did, cred: it.meta?.cred ?? it.cred ?? null, r, at, stood }) === true;
     };
     const reactionsOf = all => all.filter(x => x.kind === "reaction" && x.item && x.emoji && x.by).map(({ item, emoji, by, at, meta }) => ({ item, emoji, by, at, ...(meta?.cred ? { cred: meta.cred } : {}) }));
     const list = () => {
