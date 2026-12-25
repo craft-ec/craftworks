@@ -57,7 +57,7 @@ fn definition(got: Got, token: &[u8; 32]) -> Result<Result<Definition, [u8; 32]>
 #[allow(clippy::too_many_arguments)]
 /// Built only under a statement root its witnesses ACCEPTED (`tokens::statement_accepted`: anyone may post a root).
 #[allow(clippy::too_many_arguments)]
-pub fn verdict(ctx: &Ctx, lot: &crate::tokens::Lot, got: Got, code_hash: &[u8; 32], token: &[u8; 32], epoch: u64, root: &[u8; 32], lines: &[([u8; 32], Vec<u8>)], now: u64) -> Result<Step<Option<Built>>, String> {
+pub fn verdict(ctx: &Ctx, got: Got, code_hash: &[u8; 32], token: &[u8; 32], epoch: u64, root: &[u8; 32], lines: &[([u8; 32], Vec<u8>)], now: u64) -> Result<Step<Option<Built>>, String> {
     let d = match definition(got, token)? {
         Err(w) => return Ok(Step::Want(vec![w])),
         Ok(d) => d,
@@ -77,7 +77,7 @@ pub fn verdict(ctx: &Ctx, lot: &crate::tokens::Lot, got: Got, code_hash: &[u8; 3
     let (state, made) = if prog.decided() {
         (prog, false)
     } else {
-        match crate::tokens::statement_accepted(lot, got, ctx.code_hash, d.beacon, epoch, root)? {
+        match crate::tokens::statement_accepted(got, ctx.code_hash, d.beacon, epoch, root)? {
             Step::Want(w) => return Ok(Step::Want(w)),
             Step::Sign(m) => return Ok(Step::Sign(m)),
             Step::Done(Err(_)) => return Ok(Step::Done(None)),
@@ -109,7 +109,7 @@ pub fn verdict(ctx: &Ctx, lot: &crate::tokens::Lot, got: Got, code_hash: &[u8; 3
 /// (`None`: nothing owed it, not decided yet, or taken already).
 /// Only under a program whose statement root was ACCEPTED.
 #[allow(clippy::too_many_arguments)]
-pub fn payout(ctx: &Ctx, lot: &crate::tokens::Lot, got: Got, code_hash: &[u8; 32], token: &[u8; 32], epoch: u64, did: &[u8; 32], now: u64) -> Result<Step<Option<(Put, u128)>>, String> {
+pub fn payout(ctx: &Ctx, got: Got, code_hash: &[u8; 32], token: &[u8; 32], epoch: u64, did: &[u8; 32], now: u64) -> Result<Step<Option<(Put, u128)>>, String> {
     let d = match definition(got, token)? {
         Err(w) => return Ok(Step::Want(vec![w])),
         Ok(d) => d,
@@ -123,7 +123,7 @@ pub fn payout(ctx: &Ctx, lot: &crate::tokens::Lot, got: Got, code_hash: &[u8; 32
     if !prog.section.pays.iter().any(|p| p.2 == *did) {
         return Ok(Step::Done(None));
     }
-    match crate::tokens::statement_accepted(lot, got, ctx.code_hash, d.beacon, epoch, &prog.root)? {
+    match crate::tokens::statement_accepted(got, ctx.code_hash, d.beacon, epoch, &prog.root)? {
         Step::Want(w) => return Ok(Step::Want(w)),
         Step::Sign(m) => return Ok(Step::Sign(m)),
         Step::Done(Err(_)) => return Ok(Step::Done(None)),
@@ -164,7 +164,7 @@ mod tests {
         let wren = log.events[0].id();
         let node = SigningKey::from_bytes(&[12; 32]);
         let mut dev = device(node.verifying_key().to_bytes(), &[craftworks_identity::credential(&wren, &node.verifying_key().to_bytes(), &[7; 32], &[101; 32])], &log, vec![]).unwrap();
-        let d = Definition { code_hash: ctx.code_hash, decimals: t::DECIMALS, min_send: 1, genesis_owner: wren, genesis_amount: 1_000 * t::UNIT, name: b"WREN".to_vec(), nonce: [0; 16], beacon: ctx.beacon, margin: 2, idlog: ctx.idlog, mint: None, freeze: None, ids: t::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, keepers: None };
+        let d = Definition { code_hash: ctx.code_hash, decimals: t::DECIMALS, min_send: 1, genesis_owner: wren, genesis_amount: 1_000 * t::UNIT, name: b"WREN".to_vec(), nonce: [0; 16], beacon: ctx.beacon, margin: 2, idlog: ctx.idlog, mint: None, freeze: None, ids: t::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, matched: None };
         let tok = t::id(&ctx.code_hash, &d.encode());
         let tp = chain(&ctx, &d, &tok, &wren, [0; 32]);
         let (_, pid) = program(&CODE, &tok, 5);
@@ -188,19 +188,19 @@ mod tests {
         let (u1, u2) = ([21u8; 32], [22u8; 32]);
         let mut blocks = BTreeMap::new();
         let lines = [(u1, A::CAP), (u2, A::CAP / 3)];
-        let (root, _) = engine::repair::build_tree(lines.iter().map(|(d, a)| (d.to_vec(), craftworks_reputation::statement::Line { rep: 1, keeper: 0, allowance: *a, witness: 0, active: 0, source: 0 }.encode())), &mut blocks).unwrap();
+        let (root, _) = engine::repair::build_tree(lines.iter().map(|(d, a)| (d.to_vec(), craftworks_reputation::statement::Line { rep: 1, allowance: *a, ..Default::default() }.encode())), &mut blocks).unwrap();
         let proofs: Vec<([u8; 32], Vec<u8>)> = lines.iter().map(|(d, _)| (*d, freenet_prolly::proof::prove(&blocks, &root, d).unwrap().encode())).collect();
         let mut got: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
         for (k, v) in [(tok, d.encode()), (tp.id(), h.state.encode()), (tp.keys_id(), log.encode()), (pid, vec![])] {
             got.insert(k, v);
         }
         // THE STATEMENT's root not witnessed: no verdict; signed by its committee (the test's six stakers): built.
-        let tl = crate::tokens::testlot::stakers(&ctx, &mut got);
-        let v = |got: &HashMap<[u8; 32], Vec<u8>>, epoch: u64| crate::tokens::testlot::done(&|g| verdict(&ctx, &tl.lot, g, &CODE, &tok, epoch, &root, &proofs, 10), got);
+        let tl = crate::tokens::testlot::votes(&ctx, &mut got);
+        let v = |got: &HashMap<[u8; 32], Vec<u8>>, epoch: u64| crate::tokens::testlot::done(&|g| verdict(&ctx, g, &CODE, &tok, epoch, &root, &proofs, 10), got);
         assert_eq!(v(&got, 5), Ok(None), "a root its witnesses have not signed pays nothing");
-        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, crate::tokens::testlot::SHORT);
+        crate::tokens::testlot::witness_statement(&tl, &mut got, &ctx, 5, &root, crate::tokens::testlot::SHORT);
         assert_eq!(v(&got, 5), Ok(None), "ten of sixteen seats: short");
-        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, crate::tokens::testlot::ENOUGH);
+        crate::tokens::testlot::witness_statement(&tl, &mut got, &ctx, 5, &root, crate::tokens::testlot::ENOUGH);
         let Ok(Some(b)) = v(&got, 5) else { panic!("a verdict") };
         let (params, st) = b.program.clone().expect("the program's state");
         let ps = A::State::decode(&st).unwrap();
@@ -216,7 +216,7 @@ mod tests {
         let p1 = chain(&ctx, &d, &tok, &u1, [0; 32]);
         got.insert(p1.id(), vec![]);
         got.insert(p1.keys_id(), vec![]);
-        let pay = |got: &HashMap<[u8; 32], Vec<u8>>, who: &[u8; 32], now: u64| crate::tokens::testlot::done(&|g| payout(&ctx, &tl.lot, g, &CODE, &tok, 5, who, now), got);
+        let pay = |got: &HashMap<[u8; 32], Vec<u8>>, who: &[u8; 32], now: u64| crate::tokens::testlot::done(&|g| payout(&ctx, g, &CODE, &tok, 5, who, now), got);
         let Ok(Some((put, amount))) = pay(&got, &u1, 10) else { panic!("a payout") };
         assert_eq!(amount, A::CAP);
         let c1 = State::decode(&put.state).unwrap();
@@ -229,13 +229,13 @@ mod tests {
         g2.insert(tp.id(), rel.encode());
         assert_eq!(v(&g2, 5), Ok(Some(Built { program: None, release: None })));
         // An epoch nothing was escrowed to (its root witnessed): no verdict.
-        crate::tokens::testlot::witness_statement(&tl, &mut g2, ctx.code_hash, ctx.beacon, 6, &root, crate::tokens::testlot::ALL);
+        crate::tokens::testlot::witness_statement(&tl, &mut g2, &ctx, 6, &root, crate::tokens::testlot::ALL);
         assert_eq!(v(&g2, 6), Ok(None));
         // A VERDICT UNDER ANOTHER ROOT (audit 10-11): anyone may put one first (a verdict held is never replaced) — its
         // own tree paying itself.
         let u3 = [24u8; 32];
         let mut bb = BTreeMap::new();
-        let (bad, _) = engine::repair::build_tree([(u3.to_vec(), craftworks_reputation::statement::Line { rep: 1, keeper: 0, allowance: A::CAP, witness: 0, active: 0, source: 0 }.encode())], &mut bb).unwrap();
+        let (bad, _) = engine::repair::build_tree([(u3.to_vec(), craftworks_reputation::statement::Line { rep: 1, allowance: A::CAP, ..Default::default() }.encode())], &mut bb).unwrap();
         let bad_proofs = vec![(u3, freenet_prolly::proof::prove(&bb, &bad, &u3).unwrap().encode())];
         let escrows: Vec<(t::escrow::EscrowRef, u128)> = ps.section.escrows.iter().map(|(r, a, _)| (*r, *a)).collect();
         let forged = A::verdict(&A::Params::decode(&params).unwrap(), &escrows, &bad, &bad_proofs).unwrap();

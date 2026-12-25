@@ -1,10 +1,10 @@
 //! A BATCH-AUCTION POOL (TOKEN §5) — an APP over the token's escrow, not part of the token. One contract per batch
-//! (params [`Batch`]: the pool's two tokens, its epoch length and grace, the beacon, the batch's epoch). A trader
+//! (params [`Batch`]: the pool's two tokens, its epoch length and grace, the clock, the batch's epoch). A trader
 //! escrows what it gives with THIS contract (an `Escrow` in its own chain, its terms [`terms`]: the side and the limit
 //! price), and the order goes into the batch's state. The state is the token's standard escrow SECTION — the orders as
 //! escrows, then the verdict — followed by the orders themselves:
 //!
-//! - until the batch SETTLES (its close plus grace, read from the beacon) it takes orders and holds no verdict;
+//! - until the batch SETTLES (its close plus grace, read from the clock) it takes orders and holds no verdict;
 //! - from then on it takes nothing new, and its verdict is EXACTLY the batch's uniform-price clearing (`clear`): each
 //!   order's unspent part back (a refund), what it bought paid out in the other token — less, when the token it SOLD
 //!   carries a royalty (its definition's), the creator's fee, paid out beside it.
@@ -32,7 +32,7 @@ pub struct Batch {
     pub b: Tok,
     pub epoch_len: u64,
     pub grace: u64,
-    pub beacon: [u8; 32],
+    pub clock: [u8; 32],
     pub epoch: u64,
 }
 
@@ -74,14 +74,14 @@ impl Batch {
         put_tok(&mut v, &self.b);
         v.extend_from_slice(&self.epoch_len.to_le_bytes());
         v.extend_from_slice(&self.grace.to_le_bytes());
-        v.extend_from_slice(&self.beacon);
+        v.extend_from_slice(&self.clock);
         v.extend_from_slice(&self.epoch.to_le_bytes());
         v
     }
     pub fn decode(b: &[u8]) -> Option<Batch> {
         let mut r = R(b);
         (r.u8()? == BATCH).then_some(())?;
-        let p = Batch { a: r.tok()?, b: r.tok()?, epoch_len: r.u64()?, grace: r.u64()?, beacon: r.arr()?, epoch: r.u64()? };
+        let p = Batch { a: r.tok()?, b: r.tok()?, epoch_len: r.u64()?, grace: r.u64()?, clock: r.arr()?, epoch: r.u64()? };
         (r.0.is_empty() && p.a != p.b && p.epoch_len > 0).then_some(p)
     }
     /// Its close (orders stamped before it) and its settle height (close plus grace).
@@ -204,7 +204,7 @@ pub fn verdict(p: &Batch, roy: (Royalty, Royalty), orders: &[Order]) -> Section 
 pub type Why = &'static str;
 
 /// A batch's state HOLDS: its orders sorted, each in the chain of the token its side gives; its section exactly its
-/// orders — with no verdict before the batch settles (`now`: the beacon's height), and exactly the clearing after.
+/// orders — with no verdict before the batch settles (`now`: the clock's height), and exactly the clearing after.
 pub fn check(p: &Batch, roy: (Royalty, Royalty), s: &State, now: u64) -> Result<(), Why> {
     if !s.orders.windows(2).all(|w| w[0].escrow < w[1].escrow) {
         return Err("orders not in their order");
@@ -224,7 +224,7 @@ pub fn check(p: &Batch, roy: (Royalty, Royalty), s: &State, now: u64) -> Result<
     s.section.holds()
 }
 
-/// THE MERGE (an update, the beacon at `now`): before the batch settles, the orders' union (no verdict); from then on,
+/// THE MERGE (an update, the clock at `now`): before the batch settles, the orders' union (no verdict); from then on,
 /// nothing new — a settled copy taken over an unsettled one; a settled one held, kept.
 pub fn merge(p: &Batch, held: &State, given: &State, now: u64) -> State {
     let settles = p.window().1;
@@ -254,7 +254,7 @@ mod contract {
     pub struct Pool;
 
     fn height(b: &[u8]) -> Option<u64> {
-        craftworks_beacon_contract::wire::decode(b).map(|s| s.height())
+        craftworks_clock_contract::wire::height(b)
     }
     /// The two tokens' definition ids (what a verdict reads its royalties from).
     fn defs(p: &Batch) -> Vec<ContractInstanceId> {
@@ -274,17 +274,17 @@ mod contract {
     impl ContractInterface for Pool {
         fn validate_state(parameters: Parameters<'static>, state: State<'static>, related: RelatedContracts<'static>) -> Result<ValidateResult, ContractError> {
             let (Some(p), Some(s)) = (Batch::decode(parameters.as_ref()), S::decode(state.as_ref())) else { return Ok(ValidateResult::Invalid) };
-            // A verdict needs the beacon past the settle height (it only grows: valid then, valid after), and both
+            // A verdict needs the clock past the settle height (it only grows: valid then, valid after), and both
             // tokens' definitions (its royalty legs).
             if !s.settled() {
                 return Ok(if check(&p, (None, None), &s, 0).is_ok() { ValidateResult::Valid } else { ValidateResult::Invalid });
             }
-            let want: Vec<ContractInstanceId> = std::iter::once(ContractInstanceId::new(p.beacon)).chain(defs(&p)).filter(|c| !related.states().any(|(x, _)| x == c)).collect();
+            let want: Vec<ContractInstanceId> = std::iter::once(ContractInstanceId::new(p.clock)).chain(defs(&p)).filter(|c| !related.states().any(|(x, _)| x == c)).collect();
             if !want.is_empty() {
                 return Ok(ValidateResult::RequestRelated(want));
             }
             let got = |id: &[u8; 32]| related.states().find(|(x, _)| x.as_bytes() == id).and_then(|(_, b)| b.as_ref().map(|b| b.as_ref().to_vec()));
-            let now = got(&p.beacon).and_then(|b| height(&b)).unwrap_or(0);
+            let now = got(&p.clock).and_then(|b| height(&b)).unwrap_or(0);
             let Some(roy) = royalties(&p, &got) else { return Ok(ValidateResult::Invalid) };
             Ok(if check(&p, roy, &s, now).is_ok() { ValidateResult::Valid } else { ValidateResult::Invalid })
         }
@@ -293,7 +293,7 @@ mod contract {
             let p = Batch::decode(parameters.as_ref()).ok_or(ContractError::InvalidState)?;
             let held = S::decode(state.as_ref()).ok_or(ContractError::InvalidState)?;
             let mut given: Vec<S> = Vec::new();
-            let mut beacon: Option<u64> = None;
+            let mut clock: Option<u64> = None;
             let mut rel: Vec<([u8; 32], Vec<u8>)> = Vec::new();
             for d in data {
                 let b: &[u8] = match &d {
@@ -301,8 +301,8 @@ mod contract {
                     UpdateData::Delta(x) => x.as_ref(),
                     UpdateData::StateAndDelta { state, .. } => state.as_ref(),
                     UpdateData::RelatedState { related_to, state } => {
-                        if related_to.as_bytes() == p.beacon {
-                            beacon = height(state.as_ref());
+                        if related_to.as_bytes() == p.clock {
+                            clock = height(state.as_ref());
                         } else if let Ok(id) = <[u8; 32]>::try_from(related_to.as_bytes()) {
                             rel.push((id, state.as_ref().to_vec()));
                         }
@@ -313,8 +313,8 @@ mod contract {
                 given.push(S::decode(b).ok_or(ContractError::InvalidUpdate)?);
             }
             let roy = royalties(&p, &|id| rel.iter().find(|x| x.0 == *id).map(|x| x.1.clone()));
-            let (Some(now), Some(roy)) = (beacon, roy) else {
-                let all = std::iter::once(ContractInstanceId::new(p.beacon)).chain(defs(&p));
+            let (Some(now), Some(roy)) = (clock, roy) else {
+                let all = std::iter::once(ContractInstanceId::new(p.clock)).chain(defs(&p));
                 return UpdateModification::requires(all.map(|c| RelatedContract { contract_instance_id: c, mode: RelatedMode::StateOnce }).collect());
             };
             let mut out = held;

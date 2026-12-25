@@ -7,7 +7,7 @@ fn tok(n: u8) -> Tok {
     Tok { definition: [n; 32], item: [0; 32] }
 }
 fn batch() -> Batch {
-    Batch { a: tok(1), b: tok(2), epoch_len: 10, grace: 4, beacon: [9; 32], epoch: 0 }
+    Batch { a: tok(1), b: tok(2), epoch_len: 10, grace: 4, clock: [9; 32], epoch: 0 }
 }
 fn order(t: u8, owner: u8, n: u8, amount: u128, side: Side, limit: u128) -> Order {
     Order { escrow: (tok(t), [owner; 32], [n; 16]), amount, side, limit }

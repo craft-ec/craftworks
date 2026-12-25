@@ -216,7 +216,9 @@ pub fn build_from(seed: Did, epoch: u64, items: &[crate::item::Item], log_of: &d
     let cheats = crate::misdeed::cheats(epoch, proven);
     let vs: Vec<crate::Vouch> = crate::item::standing(items, start, log_of).into_iter().filter(|v| !cheats.contains_key(&v.from)).collect();
     let active = active_of(epoch, prev, kept, items);
-    let months = kept_of(epoch, prev, kept);
+    // (A proven cheat's epochs count nothing.)
+    let mut months = kept_of(epoch, prev, kept);
+    months.retain(|d, _| !cheats.contains_key(d));
     let sources = sources_of(seed, prev);
     let mut rep = crate::reputation_active(&sources.shares, &vs, start, &|d| active.get(d).copied());
     let charges = crate::misdeed::charges(epoch, &cheats, &|h| crate::item::standing(items, h, log_of));

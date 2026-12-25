@@ -9,7 +9,7 @@
 //!   to the midpoint with its nearest one above. Only contracts in that arc count — data a node keeps far from its
 //!   place earns nothing.
 //! - **Holdings, answered.** Each epoch a node commits to the contracts it holds in its arc ([`Holdings`]: a merkle
-//!   root over their sorted ids); at each beacon height the beacon's output picks one ([`challenge`]) and the node
+//!   root over their sorted ids); at each clock height the clock's output picks one ([`challenge`]) and the node
 //!   answers `blake3(state ‖ output ‖ peer)` ([`Answer`]) — which anyone holding that contract checks.
 
 use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
@@ -17,7 +17,7 @@ use std::net::{IpAddr, SocketAddr};
 
 pub type Why = &'static str;
 
-/// Beacon heights per epoch: a node's location, binding and holdings are each said once per epoch.
+/// Clock heights per epoch: a node's location, binding and holdings are each said once per epoch.
 pub const EPOCH: u64 = 1024;
 /// The longest KEEPER id a record names: a page's keeper is its member key in hex (64 characters) — a page cannot ask
 /// its node for its peer id (the node refuses node queries from web apps); a node's own peer id is 16–17.
@@ -209,7 +209,7 @@ pub fn place(peer: &str, epoch: u64, attests: &[Attest], own_keys: &[[u8; 32]], 
     Some((ring, arc(ring, &neighbours)?))
 }
 
-/// One height in [`SAMPLE`] is a peer's to answer (picked by the beacon's output there and the peer): the answers kept
+/// One height in [`SAMPLE`] is a peer's to answer (picked by the clock's output there and the peer): the answers kept
 /// (an answer is [`PICKS`] proofs — ~9 KB — so ~8 an epoch).
 pub const SAMPLE: u64 = 128;
 pub fn sampled(out: &[u8; 32], peer: &str) -> bool {
@@ -295,16 +295,16 @@ pub fn seal(key: &[u8; 32], id: &[u8; 32], piece: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A pick's ANSWER HASH from its piece: sealed for `key` ([`seal`]: the slow part), then hashed with the beacon's
+/// A pick's ANSWER HASH from its piece: sealed for `key` ([`seal`]: the slow part), then hashed with the clock's
 /// output and the peer ([`answer_hash`]).
 pub fn sealed_hash(key: &[u8; 32], id: &[u8; 32], piece: &[u8], out: &[u8; 32], peer: &str) -> [u8; 32] {
     answer_hash(&seal(key, id, piece), out, peer)
 }
 
-/// Pieces a sampled height challenges at once: re-sealing them all takes far longer than the beacon step.
+/// Pieces a sampled height challenges at once: re-sealing them all takes far longer than the clock step.
 pub const PICKS: usize = 16;
 
-/// The `PICKS` entries of `count` holdings the beacon's output `out` asks `peer` for (with repeats on a small set).
+/// The `PICKS` entries of `count` holdings the clock's output `out` asks `peer` for (with repeats on a small set).
 pub fn challenge(out: &[u8; 32], peer: &str, count: u32) -> Option<Vec<usize>> {
     if count == 0 {
         return None;
@@ -320,7 +320,7 @@ pub fn challenge(out: &[u8; 32], peer: &str, count: u32) -> Option<Vec<usize>> {
     }).collect())
 }
 
-/// The answer for one pick: the SEALED REPLICA, bound to that beacon output and this peer.
+/// The answer for one pick: the SEALED REPLICA, bound to that clock output and this peer.
 pub fn answer_hash(replica: &[u8], out: &[u8; 32], peer: &str) -> [u8; 32] {
     let mut h = blake3::Hasher::new_derive_key("craftworks 2026-10-09 standing answer");
     h.update(out);
@@ -338,7 +338,7 @@ pub struct Pick {
     pub hash: [u8; 32],
 }
 
-/// A node's ANSWER at beacon height `height`: each challenged entry of its holdings, answered from its replicas.
+/// A node's ANSWER at clock height `height`: each challenged entry of its holdings, answered from its replicas.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answer {
     pub key: [u8; 32],
@@ -371,7 +371,7 @@ impl Answer {
         }
         v
     }
-    /// The answer to the beacon's `out` at `height`, from the node's REPLICAS (`replica`: a sealed copy by id): `None` if
+    /// The answer to the clock's `out` at `height`, from the node's REPLICAS (`replica`: a sealed copy by id): `None` if
     /// nothing is held, or a challenged replica is not here.
     pub fn new(key: &SigningKey, h: &Holdings, ids: &[[u8; 32]], height: u64, out: &[u8; 32], replica: &dyn Fn(&[u8; 32]) -> Option<Vec<u8>>) -> Option<Answer> {
         let mut a = Self::draft(h, ids, height, out, replica)?;
@@ -400,8 +400,8 @@ impl Answer {
     }
 }
 
-/// CHECK an answer against the holdings it answers for and the beacon's output at its height: signed, every pick the
-/// one the beacon asked for and under the committed root, in the node's arc if one is given (location: a soft rule) —
+/// CHECK an answer against the holdings it answers for and the clock's output at its height: signed, every pick the
+/// one the clock asked for and under the committed root, in the node's arc if one is given (location: a soft rule) —
 /// and, given one pick's PIECE (`piece`: the pick and the contract's state, fetched from the network by whoever
 /// checks), its replica's hash: the verifier seals it itself. `piece: None` checks everything but that hash.
 pub fn check(h: &Holdings, a: &Answer, out: &[u8; 32], arc_: Option<(u64, u64)>, piece: Option<(usize, &[u8])>) -> Result<(), Why> {

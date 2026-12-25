@@ -1,6 +1,6 @@
 //! A peer's STANDING RECORD (TOKEN §7a): per epoch, its attestations, bindings, holdings and answers — the state of its
-//! standing contract. Everything is checked FROM SCRATCH against the beacon's outputs ([`holds`]): a node makes its
-//! own contract first, so nothing in it is taken on trust. What falls out of the beacon's window is pruned.
+//! standing contract. Everything is checked FROM SCRATCH against the clock's outputs ([`holds`]): a node makes its
+//! own contract first, so nothing in it is taken on trust. What falls out of the clock's window is pruned.
 
 use crate::{check, place, sampled, Answer, Attest, Bind, Holdings, Why, EPOCH};
 
@@ -11,7 +11,7 @@ pub const BINDS_MAX: usize = 4;
 pub const HOLDINGS_MAX: usize = 4;
 /// Answers kept per epoch (each holdings' sampled heights: ~EPOCH / SAMPLE of them).
 pub const ANSWERS_MAX: usize = 4 * 16;
-/// Epochs kept (the beacon keeps at most 4096 steps: 4 epochs, and the one running).
+/// Epochs kept (the clock keeps at most 4096 steps: 4 epochs, and the one running).
 pub const EPOCHS_MAX: usize = 5;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -29,8 +29,8 @@ pub struct State {
 }
 
 /// Every record of peer `peer`'s state holds: its own peer and epoch; signed; holdings only by a key bound in that
-/// epoch; every answer by those holdings' key, at a height the beacon still keeps (`out`) and sampled for this peer,
-/// the entry the beacon asked for, under the committed root, in the arc its attesters give it.
+/// epoch; every answer by those holdings' key, at a height the clock still keeps (`out`) and sampled for this peer,
+/// the entry the clock asked for, under the committed root, in the arc its attesters give it.
 pub fn holds(peer: &str, s: &State, out: &dyn Fn(u64) -> Option<[u8; 32]>) -> Result<(), Why> {
     let mut last = None;
     for e in &s.epochs {
@@ -63,7 +63,7 @@ pub fn holds(peer: &str, s: &State, out: &dyn Fn(u64) -> Option<[u8; 32]>) -> Re
         let arc = place(peer, e.epoch, &e.attests, &bound, QUORUM).map(|(_, arc)| arc);
         for a in &e.answers {
             let h = e.holdings.iter().find(|h| h.key == a.key).ok_or("an answer for no holdings")?;
-            let o = out(a.height).ok_or("an answer outside the beacon's window")?;
+            let o = out(a.height).ok_or("an answer outside the clock's window")?;
             if !sampled(&o, peer) {
                 return Err("an answer at a height not sampled for this peer");
             }
@@ -116,7 +116,7 @@ pub fn merge(a: &State, b: &State) -> State {
     State { epochs }
 }
 
-/// What falls out of the beacon's window: epochs ending below its oldest kept height.
+/// What falls out of the clock's window: epochs ending below its oldest kept height.
 pub fn prune(s: &State, oldest_height: u64) -> State {
     State { epochs: s.epochs.iter().filter(|e| (e.epoch + 1) * EPOCH > oldest_height).cloned().collect() }
 }
@@ -134,10 +134,10 @@ pub fn kept(s: &State, key: &[u8; 32], epoch: u64) -> bool {
     })
 }
 
-/// AUDITS BY LOT (TOKEN §8 item 6, "STORAGE ANSWERS UNCHECKED"): a record's answers are checked against the beacon
+/// AUDITS BY LOT (TOKEN §8 item 6, "STORAGE ANSWERS UNCHECKED"): a record's answers are checked against the clock
 /// ([`holds`]) but their pick HASHES are taken on trust — re-sealing every pick is impossible by design (a seal takes
 /// seconds). So the epoch's statement draws, per keeper whose record would count as [`kept`], [`AUDITS`] of its answers
-/// in the epoch and one pick of each, from the beacon output at the statement's LOT (`lot_out`: drawn after the epoch
+/// in the epoch and one pick of each, from the clock output at the statement's LOT (`lot_out`: drawn after the epoch
 /// it audits ends, so nobody knows it while answering) and the keeper's key; whoever builds the statement fetches each
 /// drawn pick's PIECE (its contract's state) and re-seals it ([`check`] with the piece). A keeper whose drawn pick
 /// fails — a wrong hash, or a piece that cannot be read — did NOT keep that epoch.
@@ -179,7 +179,7 @@ pub fn audits(s: &State, key: &[u8; 32], epoch: u64, lot_out: &[u8; 32]) -> Vec<
         .collect()
 }
 
-/// What an audit of `key` in `epoch` must READ: the beacon output at each drawn answer's height, and each drawn pick's
+/// What an audit of `key` in `epoch` must READ: the clock output at each drawn answer's height, and each drawn pick's
 /// piece (contract id). Empty unless the record would count as [`kept`] (only those are audited).
 pub fn audit_reads(s: &State, key: &[u8; 32], epoch: u64, lot_out: &[u8; 32]) -> (Vec<u64>, Vec<[u8; 32]>) {
     if !kept(s, key, epoch) {
@@ -190,7 +190,7 @@ pub fn audit_reads(s: &State, key: &[u8; 32], epoch: u64, lot_out: &[u8; 32]) ->
 }
 
 /// Whether `key`'s record passes its audits in `epoch`: every drawn pick re-sealed from its piece matches its hash.
-/// `out`: the beacon's output at a height; `piece_of`: a piece's contract state — `None` when it cannot be read (not on
+/// `out`: the clock's output at a height; `piece_of`: a piece's contract state — `None` when it cannot be read (not on
 /// the network): FAILED, since the keeper claimed to hold it (an honest keeper's node hosts what it committed, so the
 /// network has it; the liveness risk — a piece the network loses after the epoch fails its keeper's audit — is
 /// accepted: one epoch's pay, never a burn).
@@ -232,8 +232,8 @@ pub fn kept_audited_by(listed: &[([u8; 32], [u8; 32])], record_of: &dyn Fn(&[u8;
     v
 }
 
-/// STANDING: the bytes proved held — each holdings' bytes × the share of its peer's sampled heights (the beacon's, up
-/// to `now`) it answered. `out`: the beacon's outputs. Assumes [`holds`].
+/// STANDING: the bytes proved held — each holdings' bytes × the share of its peer's sampled heights (the clock's, up
+/// to `now`) it answered. `out`: the clock's outputs. Assumes [`holds`].
 pub fn weight(peer: &str, s: &State, out: &dyn Fn(u64) -> Option<[u8; 32]>, now: u64) -> u128 {
     let mut w = 0u128;
     for e in &s.epochs {

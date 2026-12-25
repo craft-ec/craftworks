@@ -1,4 +1,5 @@
 use super::*;
+use craftworks_clock_contract as clock;
 use ed25519_dalek::{Signer as _, SigningKey};
 
 const CODE: [u8; 32] = [9; 32];
@@ -44,7 +45,7 @@ impl Device for Dev {
     }
 }
 fn def() -> Definition {
-    Definition { code_hash: CODE, decimals: 0, min_send: 1, genesis_owner: did(1), genesis_amount: 1000, name: b"W".to_vec(), nonce: [0; 16], beacon: BEACON, margin: 2, idlog: IDLOG, mint: None, freeze: None, ids: t::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, keepers: None }
+    Definition { code_hash: CODE, decimals: 0, min_send: 1, genesis_owner: did(1), genesis_amount: 1000, name: b"W".to_vec(), nonce: [0; 16], beacon: BEACON, margin: 2, idlog: IDLOG, mint: None, freeze: None, ids: t::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, matched: None }
 }
 fn held(n: u8, d: &Definition) -> Held {
     Held { params: ChainParams { code_hash: CODE, definition: t::id(&CODE, &d.encode()), owner: did(n), beacon: BEACON, idlog: IDLOG, item: [0; 32] }, definition: d.clone(), state: State::default(), blocks: Default::default() }
@@ -311,59 +312,22 @@ fn a_wallet_starts_its_token_and_credits_a_payment_only_once_witnessed() {
     assert_eq!(t::check(&a.params, &def(), &a.state, &|_, _| None, &|_| None, Some(&l1), &t::Extra::NONE), Ok(()));
     assert_eq!(w1.genesis(&a, 0).err(), Some("a genesis of a chain begun"));
     assert_eq!(Wallet { device: &Dev::new(2, 22), keys: &log(2) }.genesis(&held(2, &def()), 0).err(), Some("a genesis that is not the definition's"), "not the definition's owner");
-    // 1 pays 2 300: VALUE only once its committee (drawn by lot from 20 stakers, 100 each) signed it.
+    // 1 pays 2 300: VALUE only once 11 of the clock's 16 votes (here 16 holders of one each) signed it.
     let a = with(&a, w1.debit(&a, Body::Send { to: did(2), amount: 300 }, 1).unwrap());
     let send = a.state.entries.last().unwrap().clone();
-    let pool = [40; 32];
-    let stakers: Vec<t::draw::StakeClaim> = (60..80u8)
-        .map(|n| {
-            let k = SigningKey::from_bytes(&[n; 32]);
-            let kb = k.verifying_key().to_bytes();
-            t::draw::StakeClaim { owner: [n; 32], amount: 100, epoch: 0, key: kb }
-        })
-        .collect();
-    let out = |h: u64| *blake3::hash(&h.to_le_bytes()).as_bytes();
-    let pred = &a.state.entries[a.state.entries.len() - 2];
-    let (epoch, h) = t::wallet::lot_of(&send, Some(pred), def().margin).unwrap();
-    let members = t::draw::committee(&pool, &out(h), &a.params.id(), send.seq, epoch, &stakers, t::wallet::COMMITTEE);
-    // Members (each once) holding `n` of its seats.
-    let sign = |n: usize| {
-        let mut left = n;
-        let mut who: Vec<usize> = vec![];
-        for m in &members {
-            let seats = members.iter().filter(|x| *x == m).count();
-            if seats <= left && !who.contains(m) {
-                who.push(*m);
-                left -= seats;
-            }
-        }
-        assert_eq!(left, 0);
-        who.iter().map(|m| {
-            let k = SigningKey::from_bytes(&[stakers[*m].owner[0]; 32]);
-            t::witness::WitnessSig { chain: a.params.id(), seq: send.seq, entry: send.hash(), at: 0, sig: k.sign(&t::witness::WitnessSig::message(&a.params.id(), send.seq, &send.hash(), 0)).to_bytes() }
-        }).collect::<Vec<_>>()
+    let holder = |n: u8| SigningKey::from_bytes(&[60 + n; 32]);
+    let seats = (0..16).map(|n| clock::Seat { group: [n; 32], key: [n; 32], by: holder(n).verifying_key().to_bytes(), votes: 1, tip: [0; 32] }).collect();
+    let table = clock::Table { n: 0, from: 0, prev: [0; 32], given: 0, loan: 0, reserve: [0; 32], seats };
+    let msg = t::witness::WitnessSig::message(&a.params.id(), send.seq, &send.hash(), 0);
+    let check_with = |votes: u8, nonce: &[u8; 16]| {
+        let sigs: Vec<_> = (0..votes).map(|n| t::witness::WitnessSig { chain: a.params.id(), seq: send.seq, entry: send.hash(), at: 0, sig: holder(n).sign(&msg).to_bytes() }).collect();
+        let src = t::wallet::Source { votes: &|_| Some(table.clone()), sigs: &|_, _| sigs.clone(), program: &|_| None, freeze: &|_| None, keys: &|_| None, history: &|_, _| None };
+        is_value(&src, &a.params, &a.state, nonce)
     };
-    let check_with = |sigs: Vec<t::witness::WitnessSig>| {
-        let d = def();
-        let src = t::wallet::Source {
-            pool,
-            claims: &|e| if e == 0 { stakers.clone() } else { vec![] },
-            sigs: &|_, _, _| sigs.clone(),
-            out: &|x| Some(out(x)),
-            stake_of: &|o, at| (at == 0).then(|| (100, vec![SigningKey::from_bytes(&[o[0]; 32]).verifying_key().to_bytes()])),
-            definition: &|_| Some(d.clone()),
-            program: &|_| None,
-            freeze: &|_| None,
-            keys: &|_| None,
-            history: &|_, _| None,
-            standing: &|_| None,
-        };
-        is_value(&src, &a.params, &a.state, &send.nonce)
-    };
-    assert_eq!(check_with(vec![]), Err("an entry its committee has not witnessed"));
-    assert_eq!(check_with(sign(t::wallet::NEED - 1)), Err("an entry its committee has not witnessed"), "one short");
-    assert_eq!(check_with(sign(t::wallet::NEED)), Ok(t::wallet::NEED));
-    assert_eq!(is_value(&t::wallet::Source { pool, claims: &|_| vec![], sigs: &|_, _, _| vec![], out: &|_| None, stake_of: &|_, _| None, definition: &|_| None, program: &|_| None, freeze: &|_| None, keys: &|_| None, history: &|_, _| None, standing: &|_| None }, &a.params, &a.state, &[0; 16]), Err("a payment whose debit is not there"));
+    assert_eq!(check_with(0, &send.nonce), Err("an entry its committee has not witnessed"));
+    assert_eq!(check_with(10, &send.nonce), Err("an entry its committee has not witnessed"), "one short");
+    assert_eq!(check_with(11, &send.nonce), Ok(11));
+    assert_eq!(check_with(11, &[0; 16]), Err("a payment whose debit is not there"));
 }
 
 #[test]
@@ -462,8 +426,8 @@ fn a_superseded_send_is_back_with_its_sender_and_collected_by_no_one() {
     let a = with(&a0, w1.debit(&a0, Body::Send { to: did(2), amount: 300 }, 1).unwrap());
     let sent = a.state.entries.last().unwrap().seq;
     // Too early (its witnesses may still sign it): refused, as the contract refuses.
-    assert_eq!(w1.supersede(&a, sent, 7679).err(), Some("a supersede of entries its witnesses may still sign"));
-    let out = w1.supersede(&a, sent, 7680).unwrap();
+    assert_eq!(w1.supersede(&a, sent, 8191).err(), Some("a supersede of entries its witnesses may still sign"));
+    let out = w1.supersede(&a, sent, 8192).unwrap();
     assert_eq!(out.len(), 1, "this device writes the chain already");
     assert!(matches!(out[0].body, Body::Supersede { from } if from == sent));
     let a2 = with(&a, out);
@@ -479,7 +443,7 @@ fn a_superseded_send_is_back_with_its_sender_and_collected_by_no_one() {
     let after = [(did(1), a2.state.clone())];
     assert_eq!(w2.collect(&b, &Sources { blocks: &Default::default(), chains: &after, programs: &[], shards: &[] }, 7700).unwrap(), vec![]);
     // The money moves once: 1 spends the 1000 it holds again.
-    assert!(w1.debit(&a2, Body::Send { to: did(3), amount: 1000 }, 7680).is_ok());
+    assert!(w1.debit(&a2, Body::Send { to: did(3), amount: 1000 }, 8192).is_ok());
 }
 
 /// A voided RECEIVE's name is free again: 2 collects the same send after superseding the receive no witness signed.
@@ -496,13 +460,13 @@ fn a_superseded_receive_is_collected_again() {
     let l2 = log(2);
     let w2 = Wallet { device: &d2, keys: &l2 };
     let b = with(&held(2, &def()), w2.collect(&held(2, &def()), &src, 10).unwrap());
-    assert_eq!(w2.collect(&b, &src, 7700).unwrap(), vec![], "taken: never twice");
+    assert_eq!(w2.collect(&b, &src, 8200).unwrap(), vec![], "taken: never twice");
     // Its receive (seq 0, stamped 10) wedged: 2's device takes the chain (its writer entry) and supersedes from 0.
-    let sup = w2.supersede(&b, 0, 7700).unwrap();
+    let sup = w2.supersede(&b, 0, 8200).unwrap();
     assert_eq!(sup.len(), 2, "its writer entry first, then the supersede");
     let b2 = with(&b, sup);
     assert_eq!(b2.state.balance(), 0);
-    let again = w2.collect(&b2, &src, 7700).unwrap();
+    let again = w2.collect(&b2, &src, 8200).unwrap();
     assert!(matches!(again.as_slice(), [Entry { body: Body::Receive { amount: 300, .. }, .. }]));
     let b3 = with(&b2, again);
     assert_eq!(b3.state.balance(), 300);

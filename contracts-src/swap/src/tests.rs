@@ -7,7 +7,7 @@ fn tok(n: u8) -> Tok {
 }
 /// X (1) gives 300 of token 1; Y (2) gives 500 of token 2; by 20 (cutoff 24).
 fn deal() -> Deal {
-    Deal { x: tok(1), party_x: [1; 32], amount_x: 300, y: tok(2), party_y: [2; 32], amount_y: 500, deadline: 20, beacon: [9; 32] }
+    Deal { x: tok(1), party_x: [1; 32], amount_x: 300, y: tok(2), party_y: [2; 32], amount_y: 500, deadline: 20, clock: [9; 32] }
 }
 fn ex() -> EscrowRef {
     (tok(1), [1; 32], [7; 16])

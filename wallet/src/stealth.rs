@@ -225,7 +225,7 @@ mod tests {
         let (alice, bob) = (Keys::from_seed(&[1; 32]), Keys::from_seed(&[2; 32]));
         let a_paid = pay(&alice.public(), &[4; 32]).unwrap();
         let a = alice.find(&a_paid.r, &a_paid.to).unwrap();
-        let d = Definition { code_hash: [9; 32], decimals: 0, min_send: 1, genesis_owner: a_paid.to, genesis_amount: 100, name: b"W".to_vec(), nonce: [0; 16], beacon: [7; 32], margin: 2, idlog: [6; 32], mint: None, freeze: None, ids: t::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, keepers: None };
+        let d = Definition { code_hash: [9; 32], decimals: 0, min_send: 1, genesis_owner: a_paid.to, genesis_amount: 100, name: b"W".to_vec(), nonce: [0; 16], beacon: [7; 32], margin: 2, idlog: [6; 32], mint: None, freeze: None, ids: t::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, matched: None };
         let tok = t::id(&d.code_hash, &d.encode());
         let ap = ChainParams { code_hash: d.code_hash, definition: tok, owner: a_paid.to, beacon: d.beacon, idlog: d.idlog, item: [0; 32] };
         let push = |s: &mut State, body: Body, balance: u128, stamp: u64, by: Option<&OneTime>| {

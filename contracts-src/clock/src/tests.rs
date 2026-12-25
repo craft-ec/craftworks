@@ -16,7 +16,7 @@ fn reserve() -> Key {
     sk(RESERVE, 0).verifying_key().to_bytes()
 }
 fn params() -> Params {
-    Params { start_ms: 1_000_000, slot_ms: 5_000, beat: 12, term: 16_384 / 12 * 12, keep: 8, seed: seat(SEED, 0, 16), reserve: reserve() }
+    Params { start_ms: 1_000_000, slot_ms: 5_000, beat: 16, term: 16_384, keep: 8, seed: seat(SEED, 0, 16), reserve: reserve() }
 }
 fn table(p: &Params, before: &Table, given: u8, seats: &[(u8, u8)]) -> Table {
     let n = before.n + 1;
@@ -70,14 +70,14 @@ fn handed(p: &Params, g: u8) -> State {
 fn the_seed_starts_alone_and_the_clock_is_wall_time() {
     let p = params();
     assert_eq!(Params::decode(&p.encode()), Some(p));
-    let s = merge(&p, &State::default(), &open(step(&p, &p.first(), 12, SEED, &[SEED])));
-    assert_eq!((s.height(), s.open.len()), (12, 0));
+    let s = merge(&p, &State::default(), &open(step(&p, &p.first(), 16, SEED, &[SEED])));
+    assert_eq!((s.height(), s.open.len()), (16, 0));
     assert_eq!(check(&p, &s), Ok(()));
-    assert!(s.out(&p, 7).is_some() && s.out(&p, 7) != s.out(&p, 8) && s.out(&p, 13).is_none());
+    assert!(s.out(7).is_some() && s.out(7) != s.out(8) && s.out(17).is_none());
     // After a pause it goes on at the time it is: no steps to catch up.
-    let s = merge(&p, &s, &open(step(&p, &p.first(), 12_000, SEED, &[SEED])));
-    assert_eq!((s.height(), p.height_at(1_000_000 + 12_000 * 5_000)), (12_000, 12_000));
-    assert_eq!(wire::height(&wire::encode(&s)), Some(12_000));
+    let s = merge(&p, &s, &open(step(&p, &p.first(), 16_000, SEED, &[SEED])));
+    assert_eq!((s.height(), p.height_at(1_000_000 + 16_000 * 5_000)), (16_000, 16_000));
+    assert_eq!(wire::height(&wire::encode(&s)), Some(16_000));
     assert_eq!((s.table_at(0), State::default().table_at(0)), (Some(&p.first()), None));
     assert_eq!(wire::decode(&wire::encode(&s)), Some(s));
 }
@@ -88,7 +88,7 @@ fn the_seed_loses_the_say_the_veto_and_the_votes_and_none_come_back() {
     for g in 0..=8u8 {
         let s = handed(&p, g);
         let t = s.last(&p);
-        let h = t.from + 12;
+        let h = t.from + 16;
         let others: Vec<u8> = (1..=g).collect();
         let alone = merge(&p, &s, &open(step(&p, &t, h, SEED, &[SEED]))).height() == h;
         let without = g > 0 && merge(&p, &s, &open(step(&p, &t, h, 1, &others))).height() == h;
@@ -129,22 +129,22 @@ fn a_faster_machine_gains_nothing_and_few_cannot_move_the_time() {
     let p = params();
     let s = handed(&p, 8);
     let t = s.last(&p);
-    let far = t.from + 1_000_000 * 12;
+    let far = t.from + 1_000_000 * 16;
     let got = merge(&p, &s, &open(step(&p, &t, far, 1, &[1, 2, 3, 4, 5])));
     assert_eq!((got.height(), got.open.len()), (0, 1), "ten votes do not move it");
     // The honest go on beside it, and it can still be finished by nobody honest.
-    let got = merge(&p, &got, &open(step(&p, &t, t.from + 12, 6, &[3, 4, 5, 6, 7, 8])));
-    assert_eq!(got.height(), t.from + 12);
+    let got = merge(&p, &got, &open(step(&p, &t, t.from + 16, 6, &[3, 4, 5, 6, 7, 8])));
+    assert_eq!(got.height(), t.from + 16);
     // Signed by strangers, a wrong reveal, off the beat, one signature twice: nothing.
-    let strangers = step(&p, &t, t.from + 24, 1, &[20, 21, 22, 23, 24, 25]);
-    let mut reveal = step(&p, &t, t.from + 24, 1, &[1, 2, 3, 4, 5, 6]);
+    let strangers = step(&p, &t, t.from + 32, 1, &[20, 21, 22, 23, 24, 25]);
+    let mut reveal = step(&p, &t, t.from + 32, 1, &[1, 2, 3, 4, 5, 6]);
     reveal.reveal = [7; 32];
     reveal.sigs = sign(&[1, 2, 3, 4, 5, 6], t.n, &reveal.message());
     let off = step(&p, &t, t.from + 25, 1, &[1, 2, 3, 4, 5, 6]);
-    let mut twice = step(&p, &t, t.from + 24, 1, &[1]);
+    let mut twice = step(&p, &t, t.from + 32, 1, &[1]);
     twice.sigs = vec![twice.sigs[0]; 11];
     for bad in [strangers, reveal, off, twice] {
-        assert_eq!(merge(&p, &got, &open(bad.clone())).height(), t.from + 12);
+        assert_eq!(merge(&p, &got, &open(bad.clone())).height(), t.from + 16);
         let mut forged = got.clone();
         forged.steps.push(bad);
         assert!(check(&p, &forged).is_err());
@@ -156,13 +156,13 @@ fn proposals_gather_signatures_in_any_order() {
     let p = params();
     let s = handed(&p, 8);
     let t = s.last(&p);
-    let parts: Vec<State> = [1u8, 2, 3, 4, 5, 6].iter().map(|g| open(step(&p, &t, t.from + 12, 1, if *g == 1 { &[1] } else { std::slice::from_ref(g) }))).collect();
+    let parts: Vec<State> = [1u8, 2, 3, 4, 5, 6].iter().map(|g| open(step(&p, &t, t.from + 16, 1, if *g == 1 { &[1] } else { std::slice::from_ref(g) }))).collect();
     // (A signature that arrives before its proposer's is not lost with it: it is sent beside it.)
     let with = |g: usize| merge(&p, &merge(&p, &s, &parts[0]), &parts[g]);
     let a = (1..6).fold(s.clone(), |a, g| merge(&p, &a, &with(g)));
     let b = (1..6).rev().fold(s.clone(), |a, g| merge(&p, &a, &with(g)));
     assert_eq!(a, b);
-    assert_eq!((a.height(), a.open.len()), (t.from + 12, 0));
+    assert_eq!((a.height(), a.open.len()), (t.from + 16, 0));
     assert_eq!(merge(&p, &a, &a), a);
     // What another copy lacks is enough, and small.
     let d = delta::of(&a, &delta::summary(&s));
@@ -180,12 +180,12 @@ fn days(p: &Params, d: u64) -> u64 {
 fn silent(p: &Params, g: u8, d: u64, given: u8, seats: &[(u8, u8)]) -> (State, u64, Table) {
     let s = handed(p, g);
     let last = s.last(p);
-    let h = last.from + 12;
+    let h = last.from + 16;
     let who: Vec<u8> = after(g).iter().map(|x| x.0).collect();
     let s = merge(p, &s, &open(step(p, &last, h, who[0], &who)));
     assert_eq!(s.height(), h);
     let mut t = table(p, &last, given, seats);
-    t.from = (h + days(p, d)).next_multiple_of(12);
+    t.from = (h + days(p, d)).next_multiple_of(16);
     (s, h, t)
 }
 fn here(last: &Table, g: u8, n: u64) -> State {
@@ -218,7 +218,7 @@ fn nine_votes_pass_the_absent_ones_on_after_fourteen_days_but_never_a_holder_who
     assert_eq!(done.last(&p), t);
     assert_eq!(check(&p, &done), Ok(()));
     assert_eq!(wire::decode(&wire::encode(&done)), Some(done.clone()));
-    assert_eq!(merge(&p, &done, &open(step(&p, &t, t.from + 12, 9, &[1, 2, 3, 9, 10, 11]))).height(), t.from + 12);
+    assert_eq!(merge(&p, &done, &open(step(&p, &t, t.from + 16, 9, &[1, 2, 3, 9, 10, 11]))).height(), t.from + 16);
 }
 
 #[test]
@@ -260,7 +260,7 @@ fn the_seed_steps_in_only_after_thirty_days_of_silence_with_two_groups_and_never
         ("two strangers", stepped(&t, &[30, 31], h)),
         ("the groups without it", next(signed(&t, &[1, 2], How::StepIn(h)))),
         ("twenty-nine days", stepped(&lent(&p, 29).2, &[1, 2], h)),
-        ("a last step that was not the last", stepped(&t, &[1, 2], h - 12)),
+        ("a last step that was not the last", stepped(&t, &[1, 2], h - 16)),
         ("without a word that votes are lent", stepped(&Table { loan: 0, ..t.clone() }, &[1, 2], h)),
         ("eleven votes for the seed", stepped(&still(&p, &Table { from: t.from - p.term as u64, loan: t.loan, ..s.last(&p) }, &[(1, 2), (2, 2), (SEED, 11)]), &[1, 2], h)),
     ] {
@@ -270,8 +270,8 @@ fn the_seed_steps_in_only_after_thirty_days_of_silence_with_two_groups_and_never
     assert_eq!(s.last(&p), t);
     assert_eq!(check(&p, &s), Ok(()));
     let at = |gs: &[u8], h: u64| merge(&p, &s, &open(step(&p, &t, h, gs[0], gs))).height();
-    assert_eq!(at(&[SEED], t.from + 12), h, "never alone");
-    assert_eq!(at(&[SEED, 1], t.from + 12), t.from + 12);
+    assert_eq!(at(&[SEED], t.from + 16), h, "never alone");
+    assert_eq!(at(&[SEED, 1], t.from + 16), t.from + 16);
     assert_eq!(at(&[SEED, 1], t.from + 2 * p.term as u64), h, "two terms at most");
 }
 
@@ -281,14 +281,14 @@ fn a_stolen_reserve_key_does_nothing_while_the_network_lives() {
     let (s, h, t) = lent(&p, 30);
     // The thief has two dishonest groups too, and writes the whole step-in at once — steps under it and a table after.
     let mut forged = merge(&p, &s, &stepped(&t, &[1, 2], h));
-    forged = merge(&p, &forged, &open(step(&p, &t, t.from + 12, SEED, &[SEED, 1])));
+    forged = merge(&p, &forged, &open(step(&p, &t, t.from + 16, SEED, &[SEED, 1])));
     let after = still(&p, &t, &[(1, 2), (2, 2), (SEED, 10)]);
     forged = merge(&p, &forged, &next(signed(&after, &[SEED, 1], How::Usual)));
-    assert_eq!((forged.tables.len(), forged.height()), (10, t.from + 12));
+    assert_eq!((forged.tables.len(), forged.height()), (10, t.from + 16));
     // One minute of the living network: whoever meets both, in either order, is back with it.
-    let living = merge(&p, &s, &open(step(&p, &s.last(&p), h + 12, 3, &[3, 4, 5, 6, 7, 8])));
+    let living = merge(&p, &s, &open(step(&p, &s.last(&p), h + 16, 3, &[3, 4, 5, 6, 7, 8])));
     for got in [merge(&p, &living, &forged), merge(&p, &forged, &living)] {
-        assert_eq!((got.tables.len(), got.height()), (8, h + 12));
+        assert_eq!((got.tables.len(), got.height()), (8, h + 16));
         assert_eq!(check(&p, &got), Ok(()));
     }
 }
@@ -341,9 +341,9 @@ fn a_flood_of_proposals_takes_no_room() {
     let mut held = merge(&p, &s, &next(good.clone()));
     for i in 0..40u64 {
         let mut t = table(&p, &last, 8, &after(8));
-        t.from += 12 * (i + 1);
+        t.from += 16 * (i + 1);
         held = merge(&p, &held, &next(signed(&t, &[1], How::Usual)));
-        held = merge(&p, &held, &open(step(&p, &last, last.from + 12 * (i + 1), 1, &[1])));
+        held = merge(&p, &held, &open(step(&p, &last, last.from + 16 * (i + 1), 1, &[1])));
         held = merge(&p, &held, &next(signed(&t, &[40], How::Usual)));
     }
     assert!(held.next.len() <= 2 && held.open.len() == 1, "{} {}", held.next.len(), held.open.len());
@@ -364,4 +364,49 @@ fn a_year() {
     let at = std::time::Instant::now();
     assert_eq!(check(&p, &s), Ok(()));
     println!("365 tables: {} bytes, checked in {:?}", wire::encode(&s).len(), at.elapsed());
+}
+
+/// THE OUTPUTS LOG: what the clock let go of is still there, taken only as its votes signed it, at any time, by anyone.
+#[test]
+fn the_log_keeps_every_step_and_takes_none_that_was_not_signed() {
+    use log::{Log, Params as LP};
+    let p = params();
+    let (mut c, mut l) = (State::default(), Log::default());
+    let lp = LP { clock: [9; 32], index: 0 };
+    let first = p.first();
+    let all: Vec<Step> = (1..=70).map(|i| step(&p, &first, 16 * i, SEED, &[SEED])).collect();
+    for x in &all {
+        c = merge(&p, &c, &open(x.clone()));
+        l = log::merge(&lp, &l, &log::record(&lp, &c), &c);
+    }
+    assert_eq!((c.steps.len(), l.steps.len()), (8, 64), "the clock keeps 8; the log its whole span");
+    assert_eq!(log::check(&lp, &l, &c), Ok(()));
+    assert_eq!(Log::decode(&l.encode()), Some(l.clone()));
+    // The same outputs as the clock's, for any height; none where no step was.
+    assert_eq!((l.out(1024), l.out(1025), c.out(1025).is_some()), (c.out(1024), None, true));
+    assert!(l.out(1).is_some() && l.out(1) != l.out(2) && c.out(1).is_none());
+    assert_eq!((LP::of([9; 32], 1024).index, LP::of([9; 32], 1025).index, LP::of([9; 32], 0).index), (0, 1, 0));
+    // Filled late, in any order: the same.
+    let late = log::merge(&lp, &Log::default(), &Log { beat: 16, steps: all.iter().rev().cloned().collect() }, &c);
+    assert_eq!(late, l);
+    // Signed by a stranger, of another span, off the beat, under a table not there: not taken, and no first copy holds it.
+    let bad = |f: &dyn Fn(&mut Step)| {
+        let mut x = all[4].clone();
+        f(&mut x);
+        x.sigs = sign(&[SEED], 0, &x.message());
+        x
+    };
+    let mut stranger = all[4].clone();
+    stranger.sigs = sign(&[7], 0, &stranger.message());
+    for x in [stranger, bad(&|x| x.h = 1040), bad(&|x| x.h = 81), bad(&|x| x.n = 1)] {
+        let g = Log { beat: 16, steps: vec![x] };
+        assert!(log::check(&lp, &g, &c).is_err());
+        assert_eq!(log::merge(&lp, &Log::default(), &g, &c).steps, vec![]);
+    }
+    assert!(log::check(&lp, &Log { beat: 8, ..l.clone() }, &c).is_err(), "another beat");
+    // Two its votes signed at one height: the same one stands wherever they meet.
+    let two = Log { beat: 16, steps: vec![bad(&|x| x.reveal = [1; 32])] };
+    let one = Log { beat: 16, steps: vec![all[4].clone()] };
+    assert_eq!(log::merge(&lp, &one, &two, &c), log::merge(&lp, &two, &one, &c));
+    assert!(log::news(&one, &two) != log::news(&two, &one) && !log::news(&l, &one));
 }

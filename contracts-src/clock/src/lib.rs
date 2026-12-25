@@ -85,7 +85,7 @@ impl Params {
     pub fn decode(b: &[u8]) -> Option<Self> {
         let mut r = R(b.strip_prefix(&[CLOCK])?);
         let p = Self { start_ms: r.u64()?, slot_ms: r.u32()?, beat: r.u32()?, term: r.u32()?, keep: r.u32()?, seed: Seat::read(&mut r)?, reserve: r.arr()? };
-        let sane = p.slot_ms > 0 && p.beat > 0 && p.term >= p.beat && p.term % p.beat == 0 && (1..=1024).contains(&p.keep) && p.seed.votes as u32 == VOTES;
+        let sane = p.slot_ms > 0 && p.beat > 0 && p.term >= p.beat && p.term % p.beat == 0 && log::SPAN % p.beat as u64 == 0 && (1..=1024).contains(&p.keep) && p.seed.votes as u32 == VOTES;
         (r.0.is_empty() && sane).then_some(p)
     }
     /// The height at `ms` of Unix time.
@@ -363,6 +363,8 @@ impl Step {
 /// The clock's STATE. Shapes every copy agrees on: [`merge`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
+    /// Heights between two steps (`Params::beat`; 0 before anything is signed).
+    pub beat: u32,
     /// The first table (`Params::first`; none before anything is signed): a reader then needs the state alone.
     pub first: Option<Table>,
     /// Every table after the first, in order.
@@ -382,10 +384,8 @@ impl State {
         self.steps.last().map_or(0, |s| s.h)
     }
     /// The output at `h`: the step's that covers it (`h` rounded up to its beat). `None`: skipped, or not held.
-    pub fn out(&self, p: &Params, h: u64) -> Option<[u8; 32]> {
-        let b = h.div_ceil(p.beat as u64) * p.beat as u64;
-        let s = &self.steps[self.steps.binary_search_by_key(&b, |s| s.h).ok()?];
-        Some(hash("clock out at", &[&s.out(), &h.to_le_bytes()]))
+    pub fn out(&self, h: u64) -> Option<[u8; 32]> {
+        out_of(&self.steps, self.beat, h)
     }
     /// The table in force at `h`.
     pub fn table_at(&self, h: u64) -> Option<&Table> {
@@ -400,6 +400,14 @@ impl State {
         }
         self.tables.get(n as usize - 1).map(|t| t.table.clone())
     }
+}
+
+/// The output at `h` by `steps` (sorted), one a `beat`.
+fn out_of(steps: &[Step], beat: u32, h: u64) -> Option<[u8; 32]> {
+    let beat = (beat as u64).max(1);
+    let b = h.div_ceil(beat) * beat;
+    let s = &steps[steps.binary_search_by_key(&b, |s| s.h).ok()?];
+    Some(hash("clock out at", &[&s.out(), &h.to_le_bytes()]))
 }
 
 /// Is `s` well made — on a beat, under the table in force (or the one before it, for [`GRACE`] beats), its reveal its
@@ -524,7 +532,7 @@ pub fn merge(p: &Params, held: &State, given: &State) -> State {
             None => steps.push(Step { sigs: { let mut v = Vec::new(); union(&mut v, &x.sigs); v }, ..x.clone() }),
         }
     }
-    let mut s = State { first: Some(p.first()), ..State::default() };
+    let mut s = State { beat: p.beat, first: Some(p.first()), ..State::default() };
     for t in &held.tables {
         if voided(p, &s, t, &steps) {
             break;
@@ -622,55 +630,61 @@ impl R<'_> {
     }
 }
 
+fn many<T>(v: &mut Vec<u8>, xs: &[T], one: impl Fn(&T, &mut Vec<u8>)) {
+    v.extend_from_slice(&(xs.len() as u32).to_le_bytes());
+    for x in xs {
+        one(x, v);
+    }
+}
+impl Sig {
+    fn put(&self, v: &mut Vec<u8>) {
+        v.extend_from_slice(&self.key);
+        v.extend_from_slice(&self.sig);
+    }
+    fn read(r: &mut R) -> Option<Sig> {
+        Some(Sig { key: r.arr()?, sig: r.arr()? })
+    }
+}
+impl Step {
+    fn put(&self, v: &mut Vec<u8>) {
+        v.extend_from_slice(&self.h.to_le_bytes());
+        v.extend_from_slice(&self.n.to_le_bytes());
+        v.extend_from_slice(&self.by);
+        v.extend_from_slice(&self.reveal);
+        many(v, &self.sigs, Sig::put);
+    }
+    fn read(r: &mut R) -> Option<Step> {
+        Some(Step { h: r.u64()?, n: r.u64()?, by: r.arr()?, reveal: r.arr()?, sigs: r.many(VOTES as usize, Sig::read)? })
+    }
+}
+
 /// The state's bytes.
 pub mod wire {
     use super::*;
 
-    fn many<T>(v: &mut Vec<u8>, xs: &[T], one: impl Fn(&T, &mut Vec<u8>)) {
-        v.extend_from_slice(&(xs.len() as u32).to_le_bytes());
-        for x in xs {
-            one(x, v);
-        }
-    }
-    fn sig(s: &Sig, v: &mut Vec<u8>) {
-        v.extend_from_slice(&s.key);
-        v.extend_from_slice(&s.sig);
-    }
     fn signed(x: &Signed, v: &mut Vec<u8>) {
         x.table.put(v);
         v.extend_from_slice(&x.how.bytes());
-        many(v, &x.sigs, sig);
-    }
-    fn step(x: &Step, v: &mut Vec<u8>) {
-        v.extend_from_slice(&x.h.to_le_bytes());
-        v.extend_from_slice(&x.n.to_le_bytes());
-        v.extend_from_slice(&x.by);
-        v.extend_from_slice(&x.reveal);
-        many(v, &x.sigs, sig);
+        many(v, &x.sigs, Sig::put);
     }
     pub fn encode(s: &State) -> Vec<u8> {
         let mut v = b"CWCL".to_vec();
-        many(&mut v, &s.steps, step);
+        many(&mut v, &s.steps, Step::put);
+        v.extend_from_slice(&s.beat.to_le_bytes());
         many(&mut v, s.first.as_slice(), Table::put);
         many(&mut v, &s.tables, signed);
         many(&mut v, &s.next, signed);
         many(&mut v, &s.here, |h, v| {
             v.extend_from_slice(&h.table);
-            sig(&h.sig, v);
+            h.sig.put(v);
         });
-        many(&mut v, &s.open, step);
+        many(&mut v, &s.open, Step::put);
         v
-    }
-    fn r_sig(r: &mut R) -> Option<Sig> {
-        Some(Sig { key: r.arr()?, sig: r.arr()? })
     }
     fn r_signed(r: &mut R) -> Option<Signed> {
         let table = Table::read(r)?;
         let how = How::read(r)?;
-        Some(Signed { table, how, sigs: r.many(VOTES as usize, r_sig)? })
-    }
-    fn r_step(r: &mut R) -> Option<Step> {
-        Some(Step { h: r.u64()?, n: r.u64()?, by: r.arr()?, reveal: r.arr()?, sigs: r.many(VOTES as usize, r_sig)? })
+        Some(Signed { table, how, sigs: r.many(VOTES as usize, Sig::read)? })
     }
     /// (Nothing: the clock before its first step.)
     pub fn decode(b: &[u8]) -> Option<State> {
@@ -679,12 +693,13 @@ pub mod wire {
         }
         let mut r = R(b.strip_prefix(b"CWCL")?);
         let s = State {
-            steps: r.many(1024, r_step)?,
+            steps: r.many(1024, Step::read)?,
+            beat: r.u32()?,
             first: r.many(1, Table::read)?.pop(),
             tables: r.many(TABLES_MAX, r_signed)?,
             next: r.many(3 * (VOTES as usize + 1), r_signed)?,
-            here: r.many(4 * VOTES as usize, |r| Some(Here { table: r.arr()?, sig: r_sig(r)? }))?,
-            open: r.many(VOTES as usize * 2, r_step)?,
+            here: r.many(4 * VOTES as usize, |r| Some(Here { table: r.arr()?, sig: Sig::read(r)? }))?,
+            open: r.many(VOTES as usize * 2, Step::read)?,
         };
         r.0.is_empty().then_some(s)
     }
@@ -693,25 +708,73 @@ pub mod wire {
         if b.is_empty() {
             return Some(0);
         }
-        Some(R(b.strip_prefix(b"CWCL")?).many(1024, r_step)?.last().map_or(0, |s| s.h))
+        Some(R(b.strip_prefix(b"CWCL")?).many(1024, Step::read)?.last().map_or(0, |s| s.h))
     }
 }
 
+pub mod log;
+
 #[cfg(feature = "freenet-main-contract")]
 mod contract {
-    use super::{check, merge, wire, Params};
+    use super::{check, log, merge, wire, Params};
     use freenet_stdlib::prelude::*;
 
     pub struct Clock;
 
+    /// An OUTPUTS LOG's update: the steps it lacks, by the clock's tables (read in the same round).
+    fn log_update(params: &[u8], state: &[u8], data: Vec<UpdateData<'static>>) -> Result<UpdateModification<'static>, ContractError> {
+        let p = log::Params::decode(params).ok_or(ContractError::InvalidState)?;
+        let mut held = log::Log::decode(state).ok_or(ContractError::InvalidState)?;
+        let mut given: Vec<log::Log> = Vec::new();
+        let mut clock = None;
+        for d in data {
+            let b: &[u8] = match &d {
+                UpdateData::State(s) => s.as_ref(),
+                UpdateData::Delta(x) => x.as_ref(),
+                UpdateData::StateAndDelta { state, .. } => state.as_ref(),
+                UpdateData::RelatedState { related_to, state } => {
+                    if related_to.as_bytes() == p.clock {
+                        clock = Some(wire::decode(state.as_ref()).ok_or(ContractError::InvalidUpdate)?);
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
+            given.push(log::Log::decode(b).ok_or(ContractError::InvalidUpdate)?);
+        }
+        if given.iter().any(|g| log::news(&held, g)) {
+            let Some(c) = clock else {
+                return UpdateModification::requires(vec![RelatedContract { contract_instance_id: ContractInstanceId::new(p.clock), mode: RelatedMode::StateOnce }]);
+            };
+            for g in &given {
+                held = log::merge(&p, &held, g, &c);
+            }
+        }
+        Ok(UpdateModification::valid(State::from(held.encode())))
+    }
+
     #[contract]
     impl ContractInterface for Clock {
-        fn validate_state(parameters: Parameters<'static>, state: State<'static>, _related: RelatedContracts<'static>) -> Result<ValidateResult, ContractError> {
+        fn validate_state(parameters: Parameters<'static>, state: State<'static>, related: RelatedContracts<'static>) -> Result<ValidateResult, ContractError> {
+            if parameters.as_ref().first() == Some(&log::LOG) {
+                let (Some(p), Some(l)) = (log::Params::decode(parameters.as_ref()), log::Log::decode(state.as_ref())) else { return Ok(ValidateResult::Invalid) };
+                if l.steps.is_empty() {
+                    return Ok(ValidateResult::Valid);
+                }
+                let Some((_, c)) = related.states().find(|(id, _)| id.as_bytes() == p.clock) else {
+                    return Ok(ValidateResult::RequestRelated(vec![ContractInstanceId::new(p.clock)]));
+                };
+                let c = c.as_ref().and_then(|c| wire::decode(c.as_ref()));
+                return Ok(if c.is_some_and(|c| log::check(&p, &l, &c).is_ok()) { ValidateResult::Valid } else { ValidateResult::Invalid });
+            }
             let (Some(p), Some(s)) = (Params::decode(parameters.as_ref()), wire::decode(state.as_ref())) else { return Ok(ValidateResult::Invalid) };
             Ok(if check(&p, &s).is_ok() { ValidateResult::Valid } else { ValidateResult::Invalid })
         }
 
         fn update_state(parameters: Parameters<'static>, state: State<'static>, data: Vec<UpdateData<'static>>) -> Result<UpdateModification<'static>, ContractError> {
+            if parameters.as_ref().first() == Some(&log::LOG) {
+                return log_update(parameters.as_ref(), state.as_ref(), data);
+            }
             let p = Params::decode(parameters.as_ref()).ok_or(ContractError::InvalidState)?;
             let mut held = wire::decode(state.as_ref()).ok_or(ContractError::InvalidState)?;
             for d in data {
@@ -726,11 +789,17 @@ mod contract {
             Ok(UpdateModification::valid(State::from(wire::encode(&held))))
         }
 
-        fn summarize_state(_parameters: Parameters<'static>, state: State<'static>) -> Result<StateSummary<'static>, ContractError> {
+        fn summarize_state(parameters: Parameters<'static>, state: State<'static>) -> Result<StateSummary<'static>, ContractError> {
+            if parameters.as_ref().first() == Some(&log::LOG) {
+                return Ok(StateSummary::from(blake3::hash(state.as_ref()).as_bytes().to_vec()));
+            }
             Ok(StateSummary::from(super::delta::summary(&wire::decode(state.as_ref()).ok_or(ContractError::InvalidState)?)))
         }
 
-        fn get_state_delta(_parameters: Parameters<'static>, state: State<'static>, summary: StateSummary<'static>) -> Result<StateDelta<'static>, ContractError> {
+        fn get_state_delta(parameters: Parameters<'static>, state: State<'static>, summary: StateSummary<'static>) -> Result<StateDelta<'static>, ContractError> {
+            if parameters.as_ref().first() == Some(&log::LOG) {
+                return Ok(StateDelta::from(if summary.as_ref() == blake3::hash(state.as_ref()).as_bytes() { Vec::new() } else { state.as_ref().to_vec() }));
+            }
             let s = wire::decode(state.as_ref()).ok_or(ContractError::InvalidState)?;
             Ok(StateDelta::from(super::delta::of(&s, summary.as_ref())))
         }

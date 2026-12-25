@@ -14,7 +14,6 @@
 
 pub mod chained;
 pub mod craft;
-pub mod fees;
 pub mod queue;
 pub mod registry;
 pub mod stealth;
@@ -75,7 +74,7 @@ fn taken(d: &Definition, owner: &[u8; 32], body: &Body) -> Option<u128> {
         Body::Send { amount, .. } | Body::Escrow { amount, .. } => gross(*amount),
         Body::Vest { schedule, .. } => gross(schedule.iter().try_fold(0u128, |a, s| a.checked_add(s.1))?),
         Body::Burn { amount } | Body::Stake { amount } => Some(*amount),
-        Body::Allow { .. } | Body::Unstake { .. } | Body::Claim { .. } => Some(0),
+        Body::Allow { .. } | Body::Unstake { .. } => Some(0),
         _ => None,
     }
 }
@@ -295,13 +294,12 @@ impl Wallet<'_> {
     }
 }
 
-/// IS IT VALUE (W4, TOKEN §7a): the debit `nonce` in the sender's chain (`sender`, as read) — what a payment to this
-/// account cites — ACCEPTED by its witnesses (`src`: the lot's claims, the bags' signatures, the beacon's outputs, the
-/// stakers' chains). `Ok`: the signatures counted. A wallet credits a payment only on this: a chain's contract alone
-/// proves its shape, never that its money is real.
+/// IS IT VALUE (W4, TOKEN §5b): the debit `nonce` in the sender's chain (`sender`, as read) — what a payment to this
+/// account cites — ACCEPTED by the votes of the clock's table (`src`). `Ok`: the votes counted. A wallet credits a payment
+/// only on this: a chain's contract alone proves its shape, never that its money is real.
 pub fn is_value(src: &t::wallet::Source, sender: &ChainParams, chain: &State, nonce: &[u8; 16]) -> Result<usize, Why> {
-    let i = chain.entries.iter().position(|e| &e.nonce == nonce).ok_or("a payment whose debit is not there")?;
-    t::wallet::accept(src, sender, &chain.entries[i], i.checked_sub(1).map(|j| &chain.entries[j]))
+    let e = chain.entries.iter().find(|e| &e.nonce == nonce).ok_or("a payment whose debit is not there")?;
+    t::wallet::accept(src, sender, e).map(|a| a.votes)
 }
 
 /// What a wallet READ for collecting (W2): the chains of this token it looked in (its counterparties', from the

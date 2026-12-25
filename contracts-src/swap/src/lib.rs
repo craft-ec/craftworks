@@ -1,9 +1,9 @@
 //! A DIRECT SWAP (TOKEN §5) — an APP over the token's escrow, not part of the token. One contract per DEAL ([`Deal`]):
-//! party X gives `amount_x` of token `x`, party Y gives `amount_y` of token `y`, by beacon `deadline`. Each escrows
+//! party X gives `amount_x` of token `x`, party Y gives `amount_y` of token `y`, by clock `deadline`. Each escrows
 //! what it gives with THIS contract (its `Escrow` entry, terms [`TERMS`]), and its escrow is listed in the deal's
 //! state — the token's standard escrow SECTION, then nothing more. The verdict:
 //!
-//! - both listed, while the beacon is before `deadline + GRACE`: CROSSED — each paid the other's amount, nothing back;
+//! - both listed, while the clock is before `deadline + GRACE`: CROSSED — each paid the other's amount, nothing back;
 //!   a side whose token carries a ROYALTY (its definition's) has its creator's fee taken out of what it is paid, so the
 //!   token's royalty rule takes every payout (else the item would never come out while the payment did);
 //! - from `deadline + GRACE` on, one side alone: that side refunded whole.
@@ -32,7 +32,7 @@ pub struct Deal {
     pub party_y: [u8; 32],
     pub amount_y: u128,
     pub deadline: u64,
-    pub beacon: [u8; 32],
+    pub clock: [u8; 32],
 }
 
 fn put_tok(v: &mut Vec<u8>, t: &Tok) {
@@ -50,7 +50,7 @@ impl Deal {
         v.extend_from_slice(&self.party_y);
         v.extend_from_slice(&self.amount_y.to_le_bytes());
         v.extend_from_slice(&self.deadline.to_le_bytes());
-        v.extend_from_slice(&self.beacon);
+        v.extend_from_slice(&self.clock);
         v
     }
     pub fn decode(b: &[u8]) -> Option<Deal> {
@@ -67,7 +67,7 @@ impl Deal {
             party_y: a32(177),
             amount_y: u(209),
             deadline: u64::from_le_bytes(b[225..233].try_into().unwrap()),
-            beacon: a32(233),
+            clock: a32(233),
         };
         ((d.x, d.party_x) != (d.y, d.party_y) && d.amount_x > 0 && d.amount_y > 0).then_some(d)
     }
@@ -136,7 +136,7 @@ fn listed(d: &Deal, e: &[(EscrowRef, bool)]) -> Section {
     Section { escrows: sorted(e.iter().map(|(r, x)| (*r, if *x { d.amount_x } else { d.amount_y }, h)).collect()), ..Default::default() }
 }
 
-/// A deal's state HOLDS (the beacon at `now`): at most one escrow a side, each the deal's party, token and amount on
+/// A deal's state HOLDS (the clock at `now`): at most one escrow a side, each the deal's party, token and amount on
 /// its terms; no verdict, or CROSSED with both, or — from `deadline + GRACE` — REFUNDED with one alone.
 pub fn check(d: &Deal, roy: (Royalty, Royalty), s: &Section, now: u64) -> Result<(), Why> {
     let sides: Vec<(EscrowRef, bool)> = s.escrows.iter().map(|(r, a, h)| (*h == escrow::terms_hash(TERMS)).then(|| d.side(r, *a).map(|x| (*r, x))).flatten()).collect::<Option<Vec<_>>>().ok_or("an escrow that is not this deal's")?;
@@ -163,7 +163,7 @@ pub fn check(d: &Deal, roy: (Royalty, Royalty), s: &Section, now: u64) -> Result
     if *s == refunded(d, &e, x) { Ok(()) } else { Err("a verdict that is not the refund") }
 }
 
-/// THE MERGE (an update, the beacon at `now`): a verdict held is KEPT, whatever is given. None held: a given verdict
+/// THE MERGE (an update, the clock at `now`): a verdict held is KEPT, whatever is given. None held: a given verdict
 /// taken as its kind allows now (crossing before `deadline + GRACE`, a refund from then on); else the escrows' union
 /// (one a side) — crossed at once when both are there, before the cutoff.
 pub fn merge(d: &Deal, roy: (Royalty, Royalty), held: &Section, given: &Section, now: u64) -> Section {
@@ -205,7 +205,7 @@ mod contract {
     pub struct Swap;
 
     fn height(b: &[u8]) -> Option<u64> {
-        craftworks_beacon_contract::wire::decode(b).map(|s| s.height())
+        craftworks_clock_contract::wire::height(b)
     }
     fn decode(b: &[u8]) -> Option<Section> {
         Section::decode_prefix(b).filter(|(_, rest)| rest.is_empty()).map(|(s, _)| s)
@@ -228,13 +228,13 @@ mod contract {
     impl ContractInterface for Swap {
         fn validate_state(parameters: Parameters<'static>, state: State<'static>, related: RelatedContracts<'static>) -> Result<ValidateResult, ContractError> {
             let (Some(d), Some(s)) = (Deal::decode(parameters.as_ref()), decode(state.as_ref())) else { return Ok(ValidateResult::Invalid) };
-            // A REFUND needs the beacon past the deadline (it only grows: valid then, valid after).
+            // A REFUND needs the clock past the deadline (it only grows: valid then, valid after).
             // A CROSSING needs both tokens' definitions (its royalty legs).
             let refund = !s.refunds.is_empty() && s.pays.is_empty();
             let got = |id: &[u8; 32]| related.states().find(|(x, _)| x.as_bytes() == id).and_then(|(_, b)| b.as_ref().map(|b| b.as_ref().to_vec()));
             let now = if refund {
-                match related.states().find(|(id, _)| id.as_bytes() == d.beacon) {
-                    None => return Ok(ValidateResult::RequestRelated(vec![ContractInstanceId::new(d.beacon)])),
+                match related.states().find(|(id, _)| id.as_bytes() == d.clock) {
+                    None => return Ok(ValidateResult::RequestRelated(vec![ContractInstanceId::new(d.clock)])),
                     Some((_, b)) => b.as_ref().and_then(|b| height(b.as_ref())).unwrap_or(0),
                 }
             } else {
@@ -259,7 +259,7 @@ mod contract {
             let d = Deal::decode(parameters.as_ref()).ok_or(ContractError::InvalidState)?;
             let held = decode(state.as_ref()).ok_or(ContractError::InvalidState)?;
             let mut given: Vec<Section> = Vec::new();
-            let mut beacon: Option<u64> = None;
+            let mut clock: Option<u64> = None;
             let mut rel: Vec<([u8; 32], Vec<u8>)> = Vec::new();
             for x in data {
                 let b: &[u8] = match &x {
@@ -267,8 +267,8 @@ mod contract {
                     UpdateData::Delta(x) => x.as_ref(),
                     UpdateData::StateAndDelta { state, .. } => state.as_ref(),
                     UpdateData::RelatedState { related_to, state } => {
-                        if related_to.as_bytes() == d.beacon {
-                            beacon = height(state.as_ref());
+                        if related_to.as_bytes() == d.clock {
+                            clock = height(state.as_ref());
                         } else if let Ok(id) = <[u8; 32]>::try_from(related_to.as_bytes()) {
                             rel.push((id, state.as_ref().to_vec()));
                         }
@@ -279,8 +279,8 @@ mod contract {
                 given.push(decode(b).ok_or(ContractError::InvalidUpdate)?);
             }
             let roy = royalties(&d, &|id| rel.iter().find(|x| x.0 == *id).map(|x| x.1.clone()));
-            let (Some(now), Some(roy)) = (beacon, roy) else {
-                let all = std::iter::once(ContractInstanceId::new(d.beacon)).chain(defs(&d));
+            let (Some(now), Some(roy)) = (clock, roy) else {
+                let all = std::iter::once(ContractInstanceId::new(d.clock)).chain(defs(&d));
                 return UpdateModification::requires(all.map(|c| RelatedContract { contract_instance_id: c, mode: RelatedMode::StateOnce }).collect());
             };
             let mut out = held;

@@ -78,7 +78,7 @@ fn an_answer_holds_only_from_the_replicas_of_the_challenged_contracts() {
     }
     assert_eq!(check(&h, &a, &out, None, None), Ok(()), "everything but the hash, without the piece");
     assert_eq!(check(&h, &a, &out, None, Some((0, b"another state"))), Err("an answer that is not the piece's replica"));
-    assert!(check(&h, &a, &[43; 32], None, None).is_err(), "another beacon output");
+    assert!(check(&h, &a, &[43; 32], None, None).is_err(), "another clock output");
     // From the PLAIN pieces, not the replicas: refused (holding Freenet's copy alone answers nothing).
     let plain = Answer::new(&k, &h, &ids, 5000, &out, &|i| Some(state(i))).unwrap();
     assert_eq!(check(&h, &plain, &out, None, Some((0, &state(&plain.picks[0].id)))), Err("an answer that is not the piece's replica"));
@@ -133,14 +133,14 @@ fn the_edges_of_an_arc_a_path_and_an_answer() {
     assert_ne!(answer_hash(b"s", &[1; 32], "5cCFQqQwLPNKX4zwK"), answer_hash(b"s", &[1; 32], "55qLzrXAazYagArUE"));
 }
 
-// ---- the record: everything from scratch against the beacon ----
+// ---- the record: everything from scratch against the clock ----
 
 mod record_tests {
     use super::*;
     use crate::record::{holds, merge, prune, weight, Epoch, State, EPOCHS_MAX};
 
     const P: &str = "5cCFQqQwLPNKX4zwK";
-    /// The beacon's output at a height (a fixed stand-in: unpredictable enough for sampling).
+    /// The clock's output at a height (a fixed stand-in: unpredictable enough for sampling).
     fn out(h: u64) -> [u8; 32] {
         *blake3::hash(&h.to_le_bytes()).as_bytes()
     }
@@ -166,7 +166,7 @@ mod record_tests {
         let answers: Vec<Answer> = (e * EPOCH..=upto).filter(|x| sampled(&out(*x), P)).filter_map(|x| Answer::new(&k, &h, &ids, x, &out(x), &replica_of)).collect();
         (State { epochs: vec![Epoch { epoch: e, attests, binds, holdings: vec![h], answers }] }, ids)
     }
-    fn beacon(upto: u64) -> impl Fn(u64) -> Option<[u8; 32]> {
+    fn clock(upto: u64) -> impl Fn(u64) -> Option<[u8; 32]> {
         move |h| (h <= upto).then(|| out(h))
     }
 
@@ -175,19 +175,19 @@ mod record_tests {
         let top = 2 * EPOCH + 600;
         let (s, _) = world(top);
         assert!(!s.epochs[0].answers.is_empty(), "THE SETUP: some heights sampled");
-        assert_eq!(holds(P, &s, &beacon(top)), Ok(()));
+        assert_eq!(holds(P, &s, &clock(top)), Ok(()));
         assert_eq!(crate::codec::decode(&crate::codec::encode(&s)), Some(s.clone()));
         assert_eq!(crate::codec::decode(&[crate::codec::encode(&s), vec![0]].concat()), None, "a trailing byte");
-        assert_eq!(holds("another", &s, &beacon(top)), Err("an attestation that does not hold here"));
+        assert_eq!(holds("another", &s, &clock(top)), Err("an attestation that does not hold here"));
     }
 
     #[test]
     fn what_does_not_hold_is_refused() {
         let top = 2 * EPOCH + 600;
         let (s, _) = world(top);
-        // An answer at a height the beacon no longer keeps.
+        // An answer at a height the clock no longer keeps.
         let first = s.epochs[0].answers.iter().map(|a| a.height).min().unwrap();
-        assert_eq!(holds(P, &s, &|h| (h > first).then(|| out(h))), Err("an answer outside the beacon's window"));
+        assert_eq!(holds(P, &s, &|h| (h > first).then(|| out(h))), Err("an answer outside the clock's window"));
         // An answer at a height not sampled for this peer.
         let mut bad = s.clone();
         let a = bad.epochs[0].answers[0].clone();
@@ -196,18 +196,18 @@ mod record_tests {
         let mut moved = Answer { height: unsampled, ..a.clone() };
         moved.sig = key(7).sign(&moved.message()).to_bytes();
         bad.epochs[0].answers = vec![moved];
-        assert_eq!(holds(P, &bad, &beacon(top)), Err("an answer at a height not sampled for this peer"));
+        assert_eq!(holds(P, &bad, &clock(top)), Err("an answer at a height not sampled for this peer"));
         // Holdings by a key not bound to the peer.
         let mut unbound = s.clone();
         unbound.epochs[0].binds.clear();
-        assert_eq!(holds(P, &unbound, &beacon(top)), Err("holdings not by a key bound to the peer"));
+        assert_eq!(holds(P, &unbound, &clock(top)), Err("holdings not by a key bound to the peer"));
         // Short of a quorum of attesters: no place, so no arc — location is a soft rule; the answers still hold.
         let mut alone = s.clone();
         alone.epochs[0].attests.truncate(2);
-        assert_eq!(holds(P, &alone, &beacon(top)), Ok(()));
+        assert_eq!(holds(P, &alone, &clock(top)), Ok(()));
         let addr: SocketAddr = "86.38.75.1:1".parse().unwrap();
         let _ = h;
-        // An answer for another entry than the one the beacon asked for, re-signed by the bound key: refused by its check.
+        // An answer for another entry than the one the clock asked for, re-signed by the bound key: refused by its check.
         let mut wrong = s.clone();
         let ids = world(top).1;
         let mut other = wrong.epochs[0].answers[0].clone();
@@ -215,13 +215,13 @@ mod record_tests {
         other.picks[0] = Pick { index: j as u32, id: ids[j], path: path(&ids, j), hash: other.picks[0].hash };
         other.sig = key(7).sign(&other.message()).to_bytes();
         wrong.epochs[0].answers[0] = other;
-        assert_eq!(holds(P, &wrong, &beacon(top)), Err("an answer to another challenge"));
+        assert_eq!(holds(P, &wrong, &clock(top)), Err("an answer to another challenge"));
         // Epochs out of order; an attestation of another epoch inside one.
         let two = State { epochs: vec![Epoch { epoch: 3, ..Default::default() }, Epoch { epoch: 2, ..Default::default() }] };
-        assert_eq!(holds(P, &two, &beacon(top)), Err("epochs out of order"));
+        assert_eq!(holds(P, &two, &clock(top)), Err("epochs out of order"));
         let mut stray = s.clone();
         stray.epochs[0].attests.push(Attest::new(&key(9), P, &addr, 1, 3));
-        assert_eq!(holds(P, &stray, &beacon(top)), Err("an attestation that does not hold here"));
+        assert_eq!(holds(P, &stray, &clock(top)), Err("an attestation that does not hold here"));
     }
 
     #[test]
@@ -230,14 +230,14 @@ mod record_tests {
         let (s, _) = world(top);
         let h = &s.epochs[0].holdings[0];
         let due = (2 * EPOCH..=top).filter(|x| sampled(&out(*x), P)).count() as u128;
-        assert_eq!(weight(P, &s, &beacon(top), top), h.bytes as u128 * s.epochs[0].answers.len() as u128 / due);
+        assert_eq!(weight(P, &s, &clock(top), top), h.bytes as u128 * s.epochs[0].answers.len() as u128 / due);
         assert_eq!(s.epochs[0].answers.len() as u128, due, "every sampled height answered: all of its bytes");
         // Half the answers: about half the standing.
         let mut half = s.clone();
         let n = half.epochs[0].answers.len() / 2;
         half.epochs[0].answers.truncate(n);
-        assert_eq!(weight(P, &half, &beacon(top), top), h.bytes as u128 * n as u128 / due);
-        assert_eq!(weight(P, &State::default(), &beacon(top), top), 0);
+        assert_eq!(weight(P, &half, &clock(top), top), h.bytes as u128 * n as u128 / due);
+        assert_eq!(weight(P, &State::default(), &clock(top), top), 0);
     }
 
     #[test]

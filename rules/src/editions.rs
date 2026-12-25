@@ -210,7 +210,7 @@ pub fn new_edition(ctx: &Ctx, item_ref: &str, payee: &[u8; 32], name: &str, cap:
         soulbound: false,
         transfer_fee: None,
         sale: Some((t::Tok { definition: *pay_token, item: [0; 32] }, price, *payee)),
-        keepers: None,
+        matched: None,
     };
     if Definition::decode(&d.encode()).as_ref() != Some(&d) {
         return Err("not an edition the token takes (a price, and a cap or numbered copies)");
@@ -264,7 +264,7 @@ mod tests {
         // The buyer's money: a pay token P whose genesis is the buyer's one-time owner (a creator's stealth chain).
         let bp = stealth::pay(&buyer.public(), &[1; 32]).unwrap();
         let bk = buyer.find(&bp.r, &bp.to).unwrap();
-        let base = Definition { code_hash: ctx.code_hash, decimals: 0, min_send: 1, genesis_owner: bp.to, genesis_amount: 1000, name: b"P".to_vec(), nonce: [0; 16], beacon: ctx.beacon, margin: 2, idlog: ctx.idlog, mint: None, freeze: None, ids: t::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, keepers: None };
+        let base = Definition { code_hash: ctx.code_hash, decimals: 0, min_send: 1, genesis_owner: bp.to, genesis_amount: 1000, name: b"P".to_vec(), nonce: [0; 16], beacon: ctx.beacon, margin: 2, idlog: ctx.idlog, mint: None, freeze: None, ids: t::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, matched: None };
         let pid = t::id(&ctx.code_hash, &base.encode());
         let pp = chain(&ctx, &base, &pid, &bp.to, [0; 32]);
         let none = craftworks_idlog_contract::Log { events: vec![] };
@@ -318,10 +318,10 @@ mod tests {
         assert_eq!((sold[0].from, sold[0].to, sold[0].token), (bp.to, ap.to, pid));
         let payee = chain(&ctx, &base, &pid, &ap.to, [0; 32]);
         got.insert(payee.id(), vec![]);
-        let tl = crate::tokens::testlot::stakers(&ctx, &mut got);
-        let take = |got: &HashMap<[u8; 32], Vec<u8>>| crate::tokens::testlot::done(&|g| crate::wallet::receive_private(&ctx, &tl.lot, g, &sold[0], e1 + 8), got);
+        let tl = crate::tokens::testlot::votes(&ctx, &mut got);
+        let take = |got: &HashMap<[u8; 32], Vec<u8>>| crate::tokens::testlot::done(&|g| crate::wallet::receive_private(&ctx, g, &sold[0], e1 + 8), got);
         assert_eq!(take(&got).map(|r| (r.amount, r.unwitnessed)), Ok((0, 1)), "the sale is not value before its payment is witnessed");
-        crate::tokens::testlot::witness(&tl, &mut got, &pp, &base, &paid, paid.entries.last().unwrap().seq, crate::tokens::testlot::ALL);
+        crate::tokens::testlot::witness(&tl, &mut got, &pp, &paid, paid.entries.last().unwrap().seq, crate::tokens::testlot::ALL);
         let r = take(&got).unwrap();
         assert_eq!(r.amount, 10);
         let ps2 = State::decode(&r.put.unwrap().state).unwrap();

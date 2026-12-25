@@ -15,7 +15,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 freenet-stdlib = { version = "0.10.0", features = ["contract"], optional = true }
 craftworks-token-contract = { path = "../token", default-features = false }
-craftworks-beacon-contract = { path = "../beacon", default-features = false }
+craftworks-clock-contract = { path = "../clock", default-features = false }
 blake3 = { version = "1", default-features = false }
 
 [features]

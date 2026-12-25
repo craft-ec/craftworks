@@ -18,4 +18,5 @@ sha2 = { version = "0.10", default-features = false }
 craftworks-bag-contract = { path = "../contracts-src/bag", default-features = false }
 
 [dev-dependencies]
+craftworks-clock-contract = { path = "../contracts-src/clock", default-features = false }
 craftworks-identity = { path = "../identity" }

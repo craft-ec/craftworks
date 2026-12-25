@@ -1,11 +1,11 @@
 //! THE EPOCH STATEMENT's build, pure over what is read (TOKEN §7d) — the page's (core `statement_build`) and, so a
 //! seated node signs a statement with no page open, the identity delegate's (audit 10-11): one implementation. From
 //! the signed vouch items, the keepers registry of the epoch before (each listed keeper's standing record read FRESH),
-//! the witness queue and statement roots of the epoch before (witness fees), and the newest ACCEPTED statement within
-//! `CARRY_BACK` epochs (each account's last active epoch): the statement and how many accounts KEPT.
+//! and the newest ACCEPTED statement within `CARRY_BACK` epochs (each account's last active epoch and epochs kept, and
+//! where trust starts): the statement and how many accounts KEPT.
 
 use crate::keeper::{self, Keep};
-use crate::tokens::{Ctx, Got, Lot, Step};
+use crate::tokens::{Ctx, Got, Step};
 use crate::witness;
 use craftworks_reputation as R;
 use std::collections::BTreeMap;
@@ -20,14 +20,11 @@ pub struct Inputs<'a> {
     pub misdeeds: &'a [(u64, Vec<u8>)],
     /// The keepers registry's items of the epoch before.
     pub keepers: &'a [Vec<u8>],
-    /// The witness queue of the epoch before (its seated signatures earn fees).
-    pub queued: &'a [craftworks_wallet::queue::Queued],
     /// The roots posted for the epoch before's statement, and for earlier epochs within `CARRY_BACK` ((epoch, root)).
     pub posted: &'a [[u8; 32]],
     pub earlier: &'a [(u64, [u8; 32])],
-    /// The token, its lot (the $CRAFT pool, the bag's and beacon's codes) and where keepers' records are.
+    /// The token's code and clock, and where keepers' records are.
     pub ctx: &'a Ctx,
-    pub lot: &'a Lot,
     pub keep: &'a Keep,
     /// A keeper's record READ FRESH for this build (`false`: ask for it again, whatever is held).
     pub fresh: &'a dyn Fn(&[u8; 32]) -> bool,
@@ -64,14 +61,14 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
         return Ok(Step::Want(want));
     }
     let record_of = |key: &[u8; 32]| got(&keeper::record_id(i.keep, key)).filter(|b| !b.is_empty()).and_then(|b| craftworks_standing::codec::decode(&b));
-    // THE AUDITS (`standing::record::kept_audited`, TOKEN §8 item 6): the beacon's output at this statement's LOT draws,
+    // THE AUDITS (`standing::record::kept_audited`, TOKEN §8 item 6): the clock's output at this statement's LOT draws,
     // per keeper whose record would count as kept, which answers' picks are re-sealed from their pieces. Read first: the
-    // lot's output (the beacon read FRESH: a held copy may predate it), each drawn answer's height's output, each drawn
+    // lot's output (the clock read FRESH: a held copy may predate it), each drawn answer's height's output, each drawn
     // pick's piece (a piece is fixed by its id: any copy will do).
-    let beacon_out = |h: u64| witness::beacon_out(&i.keep.beacon_code, got, &i.keep.beacon, h);
+    let clock_out = |h: u64| witness::clock_out(&i.keep.beacon_code, got, &i.keep.beacon, h);
     let audit = match epoch.checked_sub(1) {
         Some(e) if !listed.is_empty() => {
-            let lot_out = match beacon_out(R::statement::lot_height(epoch)) {
+            let lot_out = match witness::lot_out(&i.keep.beacon_code, got, &i.keep.beacon, R::statement::lot_height(epoch)) {
                 Err(w) => return Ok(Step::Want(vec![w])),
                 Ok(Ok(o)) => o,
                 Ok(Err(_)) if !(i.fresh)(&i.keep.beacon) => return Ok(Step::Want(vec![i.keep.beacon])),
@@ -82,7 +79,7 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
                 let Some(s) = record_of(key) else { continue };
                 let (heights, pieces) = craftworks_standing::record::audit_reads(&s, key, e, &lot_out);
                 for h in heights {
-                    if let Err(w) = beacon_out(h) {
+                    if let Err(w) = clock_out(h) {
                         want.push(w);
                     }
                 }
@@ -97,8 +94,7 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
         }
         _ => None,
     };
-    // SIGNED (the epoch before's witness fees) and THE PREVIOUS STATEMENT (the newest accepted within CARRY_BACK).
-    // Their SIGNATURES read FRESH for this build, as keepers' records are (10-11, measured on fx: a page that read epoch
+    // THE PREVIOUS STATEMENT (the newest accepted within CARRY_BACK): its SIGNATURES read FRESH for this build, as keepers' records are (10-11, measured on fx: a page that read epoch
     // 24's signatures before its witness signed kept that copy, found it not accepted, carried nothing, and posted a root
     // Wren's tool — reading fresh — did not build, for epochs 25 and 26). Statement blocks are content-addressed: any
     // copy is the copy.
@@ -116,38 +112,23 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
         }
     };
     let got: Got = &fresh_got;
-    // THE VALID STAKE at the epoch's start: what makes a group a source of trust (`reputation::source`).
-    let stake: BTreeMap<R::Did, u128> = match crate::tokens::valid_of(i.ctx, i.lot, got, craftworks_token_contract::supply::epoch(epoch * R::EPOCH)) {
-        Step::Done(v) => v.into_iter().map(|c| (c.owner, c.amount)).collect(),
-        Step::Want(w) => return Ok(Step::Want(w)),
-        Step::Sign(_) => return Err("a read never signs".into()),
-    };
     let mut prev = BTreeMap::new();
-    let signed = match epoch.checked_sub(1) {
-        None => Default::default(),
-        Some(before) => {
-            let place = |e: u64, root: [u8; 32]| craftworks_wallet::fees::Statement { place: R::statement::witness_place(e), root, h: R::statement::lot_height(e) };
-            let statements: Vec<craftworks_wallet::fees::Statement> = i.posted.iter().map(|r| place(before, *r)).collect();
-            match witness::signed(i.ctx, i.lot, got, i.queued, &statements) {
-                Step::Want(w) => return Ok(Step::Want(w)),
-                Step::Sign(_) => return Err("a count never signs".into()),
-                Step::Done(s) => {
-                    let mut epochs: Vec<Vec<craftworks_wallet::fees::Statement>> = vec![statements];
-                    for b in 2..=R::statement::CARRY_BACK {
-                        let Some(e) = epoch.checked_sub(b) else { break };
-                        epochs.push(i.earlier.iter().filter(|x| x.0 == e).map(|x| place(e, x.1)).collect());
-                    }
-                    if let Some(st) = epochs.iter().find_map(|sts| witness::accepted_statement(i.ctx, i.lot, got, sts)) {
-                        match (i.lines)(&st.root) {
-                            Ok(l) => prev = l,
-                            Err(w) => return Ok(Step::Want(w)),
-                        }
-                    }
-                    s
-                }
+    for b in 1..=R::statement::CARRY_BACK {
+        let Some(e) = epoch.checked_sub(b) else { break };
+        let roots: Vec<[u8; 32]> = if b == 1 { i.posted.to_vec() } else { i.earlier.iter().filter(|x| x.0 == e).map(|x| x.1).collect() };
+        match witness::accepted_statement(i.ctx, got, e, &roots)? {
+            Step::Done(None) => {}
+            Step::Done(Some(root)) => {
+                prev = match (i.lines)(&root) {
+                    Ok(l) => l,
+                    Err(w) => return Ok(Step::Want(w)),
+                };
+                break;
             }
+            Step::Want(w) => return Ok(Step::Want(w)),
+            Step::Sign(_) => return Err("a read never signs".into()),
         }
-    };
+    }
     {
         let mut asked = refused.borrow().clone();
         if !asked.is_empty() {
@@ -159,7 +140,7 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
     // KEPT, audited — last, once every read is in (the seals take seconds each: never redone for a later want).
     let kept = match audit {
         Some((e, lot_out)) => {
-            let out = |h: u64| beacon_out(h).ok().and_then(|r| r.ok());
+            let out = |h: u64| clock_out(h).ok().and_then(|r| r.ok());
             // A PIECE is content-addressed: any copy held is the piece (never "not fresh": a page that held it from an
             // earlier pass found every keeper's audit failing, 10-12).
             let piece_of = |id: &[u8; 32]| held(id).filter(|b| !b.is_empty());
@@ -183,10 +164,10 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
         }
         None => Vec::new(),
     };
-    let pots = R::statement::Pots { keeper: craftworks_wallet::craft::keeper_pot(epoch), allowance: (craftworks_allowance_contract::POT, craftworks_allowance_contract::CAP), witness: craftworks_wallet::craft::witness_pot(epoch), halvings: craftworks_wallet::craft::halvings(epoch) };
+    let pots = R::statement::Pots { allowance: (craftworks_allowance_contract::POT, craftworks_allowance_contract::CAP) };
     // MISDEEDS proven in the registries before this epoch (each proof checked against its account's key log).
     let proven = crate::misdeed::proven(i.misdeeds, &log_of);
-    Ok(Step::Done((R::statement::build(epoch, i.items, &log_of, &kept, &signed, &prev, pots, &proven, R::statement::Stakes { of: &stake, least: craftworks_token_contract::witness::GROUP_STAKE }), kept.len())))
+    Ok(Step::Done((R::statement::build(epoch, i.items, &log_of, &kept, &prev, pots, &proven), kept.len())))
 }
 
 #[cfg(test)]
@@ -198,18 +179,16 @@ mod tests {
     #[test]
     fn a_statement_asks_for_its_vouchers_key_logs_then_builds() {
         let ctx = Ctx { code_hash: [9; 32], beacon: [7; 32], idlog: [6; 32] };
-        let lot = Lot { pool: [1; 32], bag: [2; 32], beacon_code: [3; 32], idlog: [6; 32] };
         let keep = Keep { standing: [4; 32], beacon_code: [3; 32], beacon: [7; 32] };
         let items = vec![R::item::Item { from: [11; 32], to: [12; 32], at: 5, on: true, cred: vec![], key_seq: 0, sig: [0; 64] }];
         let none = |_: &[u8; 32]| false;
         let lines = |_: &[u8; 32]| Ok(BTreeMap::new());
-        let i = Inputs { epoch: 0, items: &items, misdeeds: &[], keepers: &[], queued: &[], posted: &[], earlier: &[], ctx: &ctx, lot: &lot, keep: &keep, fresh: &none, lines: &lines, audit: None };
+        let i = Inputs { epoch: 0, items: &items, misdeeds: &[], keepers: &[], posted: &[], earlier: &[], ctx: &ctx, keep: &keep, fresh: &none, lines: &lines, audit: None };
         let mut got: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
         let g = got.clone();
         let Ok(Step::Want(w)) = build(&i, &|x| g.get(x).cloned()) else { panic!("asks first") };
         assert_eq!(w, vec![craftworks_token_contract::id(&ctx.idlog, &[11; 32])], "the voucher's key log");
         got.insert(w[0], vec![]);
-        // Then for the stake (what makes a group a source of trust), read fresh: none there.
         let i = Inputs { fresh: &|_| true, ..i };
         let (st, kept) = (0..9).find_map(|_| match build(&i, &|x| got.get(x).cloned()).unwrap() {
             Step::Done(x) => Some(x),
@@ -232,13 +211,18 @@ mod tests {
         use craftworks_standing::{record, EPOCH};
         use ed25519_dalek::{Signer as _, SigningKey};
         let ctx = Ctx { code_hash: [9; 32], beacon: [7; 32], idlog: [6; 32] };
-        let lot = Lot { pool: [1; 32], bag: [2; 32], beacon_code: [3; 32], idlog: [6; 32] };
         let keep = Keep { standing: [4; 32], beacon_code: [3; 32], beacon: [7; 32] };
-        let out = |h: u64| *blake3::hash(&h.to_le_bytes()).as_bytes();
         let mut got: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
-        // THE BEACON: every height of epoch 3, and the statement of epoch 4's lot.
-        let steps = (3 * EPOCH..=R::statement::lot_height(4)).map(|h| craftworks_beacon_contract::Step { height: h, prev: [0; 32], mix: [0; 32], out: out(h), root: [0; 32], points: None }).collect();
-        got.insert(keep.beacon, craftworks_beacon_contract::wire::encode(&craftworks_beacon_contract::State { steps, alts: vec![], frauds: vec![] }));
+        // THE CLOCK: a step at every height of epoch 3, and to the statement of epoch 4's lot.
+        let clock = crate::tokens::testlot::state(&crate::tokens::testlot::Votes { keys: vec![] }, false, 3 * EPOCH..=R::statement::lot_height(4));
+        let out = |h: u64| clock.out(h).unwrap();
+        use craftworks_clock_contract as C;
+        got.insert(keep.beacon, C::wire::encode(&C::State { steps: clock.steps[1000..].to_vec(), ..clock.clone() }));
+        for index in 2..=4 {
+            let lp = C::log::Params { clock: keep.beacon, index };
+            let steps = clock.steps.iter().filter(|s| C::log::Params::of(keep.beacon, s.h) == lp).cloned().collect();
+            got.insert(craftworks_token_contract::id(&keep.beacon_code, &lp.encode()), C::log::Log { beat: 1, steps }.encode());
+        }
         let piece = |id: &[u8; 32]| [id.to_vec(), vec![7u8; 100]].concat();
         let hosted: Vec<([u8; 32], u64)> = (0..40u32).map(|i| (*blake3::hash(&i.to_le_bytes()).as_bytes(), 132)).collect();
         // Each keeper: an account (its key log), its node key bound by a credential, listed in the keepers registry —
@@ -288,8 +272,8 @@ mod tests {
         }
         let fresh = |_: &[u8; 32]| true;
         let lines = |_: &[u8; 32]| Ok(BTreeMap::new());
-        let i = Inputs { epoch: 4, items: &[], misdeeds: &[], keepers: &keepers, queued: &[], posted: &[], earlier: &[], ctx: &ctx, lot: &lot, keep: &keep, fresh: &fresh, lines: &lines, audit: None };
-        // The build ASKS for the drawn pieces (2 audits × 2 keepers), then for what the fees count reads (none here).
+        let i = Inputs { epoch: 4, items: &[], misdeeds: &[], keepers: &keepers, posted: &[], earlier: &[], ctx: &ctx, keep: &keep, fresh: &fresh, lines: &lines, audit: None };
+        // The build ASKS for the drawn pieces (2 audits × 2 keepers).
         let g = got.clone();
         let Ok(Step::Want(w)) = build(&i, &|x| g.get(x).cloned()) else { panic!("asks for the drawn pieces") };
         assert!(!w.is_empty() && w.len() <= 2 * record::AUDITS && w.iter().all(|id| hosted.iter().any(|x| x.0 == *id)), "{w:?}");
@@ -340,7 +324,7 @@ mod tests {
         assert_eq!((&later_st, later_kept), (&honest, 1), "a later pass holding the pieces builds the same root");
         // THE MISDEED REGISTRY (TOKEN §7d decision 3) through the one Inputs path: the honest keeper's device key — the
         // credential its owner gave it — signed two entries at one place, proven in epoch 3's registry. Epoch 4's
-        // statement then pays it nothing (bootstrap would: it kept) and lists it at reputation 0; a proof that does not
+        // statement then counts nothing of it and lists it at reputation 0; a proof that does not
         // hold (another's signature as the second) and junk are ignored; the items' order does not matter.
         let (k0, pk0) = (SigningKey::from_bytes(&[100; 32]), SigningKey::from_bytes(&[100; 32]).verifying_key().to_bytes());
         let wsig = |k: &SigningKey, entry: u8| {
@@ -349,20 +333,20 @@ mod tests {
         };
         let proof = crate::misdeed::Equivocation { did: dids[0], cred: craftworks_identity::credential(&dids[0], &pk0, &[7; 32], &[60; 32]), key_seq: 0, key: pk0, a: wsig(&k0, 1), b: wsig(&k0, 2) };
         let forged = crate::misdeed::Equivocation { b: wsig(&SigningKey::from_bytes(&[101; 32]), 2), ..proof.clone() };
-        assert!(honest.lines[&dids[0]].keeper > 0, "the control: paid without its misdeed");
+        assert_eq!(honest.lines[&dids[0]].kept, 1, "an epoch kept is carried");
         let with = |misdeeds: &[(u64, Vec<u8>)]| run_with(&Inputs { misdeeds, ..i }, &got, true).0;
         let ignored = with(&[(3, forged.encode()), (2, b"junk".to_vec())]);
         assert_eq!(ignored, honest, "an item that does not prove is ignored");
         let cheat = with(&[(3, forged.encode()), (3, proof.encode()), (2, b"junk".to_vec())]);
-        println!("keeper share: {} without its misdeed, {} with it", honest.lines[&dids[0]].keeper, cheat.lines[&dids[0]].keeper);
-        assert_eq!((cheat.lines[&dids[0]].keeper, cheat.lines[&dids[0]].rep), (0, 0), "a proven cheat earns nothing");
+        assert_ne!(cheat, honest);
+        assert_eq!((cheat.lines[&dids[0]].kept, cheat.lines[&dids[0]].rep), (0, 0), "its epochs count nothing");
         assert_eq!(with(&[(2, b"junk".to_vec()), (3, proof.encode()), (3, forged.encode())]), cheat, "order-independent");
         assert_eq!(with(&[(4, proof.encode())]), honest, "a proof in this epoch's own registry counts from the next");
         // The same through the tools' rule: which account.
         let log_of = |d: &R::Did| got.get(&craftworks_token_contract::id(&ctx.idlog, d)).and_then(|b| craftworks_idlog_contract::read(d, b));
         let listed = R::keepers::listed(&keepers, &log_of);
         let record_of = |key: &[u8; 32]| got.get(&record_id(&keep, key)).and_then(|b| craftworks_standing::codec::decode(b));
-        let lot_out = out(R::statement::lot_height(4));
+        let lot_out = clock.steps.last().unwrap().out();
         assert_eq!(record::kept_audited(&listed, &record_of, 3, &lot_out, &|h| Some(out(h)), &|id| Some(piece(id))), vec![dids[0]]);
         // A drawn piece the network cannot give: FAILED (the keeper claimed it).
         let (_, kept) = run(&got, false);
