@@ -112,11 +112,14 @@ fn hash(what: &str, parts: &[&[u8]]) -> [u8; 32] {
     *h.finalize().as_bytes()
 }
 
-/// A SEAT: `votes` of `group`, signed for with `key`; `tip`, the end of its reveal chain.
+/// A SEAT: `votes` of `group`. The clock and its tables are signed for with `key`, made for this table alone and deleted
+/// after it; what the votes say of anything else (a payment, a statement) with `by`, its holder's own witness key — the
+/// one its stake burns for. `tip`: the end of its reveal chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seat {
     pub group: Key,
     pub key: Key,
+    pub by: Key,
     pub votes: u8,
     pub tip: [u8; 32],
 }
@@ -125,11 +128,12 @@ impl Seat {
     fn put(&self, v: &mut Vec<u8>) {
         v.extend_from_slice(&self.group);
         v.extend_from_slice(&self.key);
+        v.extend_from_slice(&self.by);
         v.push(self.votes);
         v.extend_from_slice(&self.tip);
     }
     fn read(r: &mut R) -> Option<Self> {
-        Some(Self { group: r.arr()?, key: r.arr()?, votes: r.arr::<1>()?[0], tip: r.arr()? })
+        Some(Self { group: r.arr()?, key: r.arr()?, by: r.arr()?, votes: r.arr::<1>()?[0], tip: r.arr()? })
     }
 }
 
@@ -217,6 +221,9 @@ impl Table {
         }
         if self.seats.windows(2).any(|w| w[0].key >= w[1].key) || self.seats.iter().any(|s| s.votes == 0) {
             return Err("seats out of order, twice, or without a vote");
+        }
+        if self.seats.iter().enumerate().any(|(i, s)| self.seats[..i].iter().any(|x| x.by == s.by)) {
+            return Err("one witness key in two seats");
         }
         if self.seats.iter().any(|s| s.group != p.seed.group && self.of(&s.group) > PER_GROUP) {
             return Err("a group with more votes than a group may hold");
@@ -356,6 +363,8 @@ impl Step {
 /// The clock's STATE. Shapes every copy agrees on: [`merge`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
+    /// The first table (`Params::first`; none before anything is signed): a reader then needs the state alone.
+    pub first: Option<Table>,
     /// Every table after the first, in order.
     pub tables: Vec<Signed>,
     /// The newest steps, by height.
@@ -379,8 +388,8 @@ impl State {
         Some(hash("clock out at", &[&s.out(), &h.to_le_bytes()]))
     }
     /// The table in force at `h`.
-    pub fn table_at(&self, p: &Params, h: u64) -> Table {
-        self.tables.iter().rev().find(|t| t.table.from <= h).map_or_else(|| p.first(), |t| t.table.clone())
+    pub fn table_at(&self, h: u64) -> Option<&Table> {
+        self.tables.iter().rev().map(|t| &t.table).chain(&self.first).find(|t| t.from <= h)
     }
     pub fn last(&self, p: &Params) -> Table {
         self.tables.last().map_or_else(|| p.first(), |t| t.table.clone())
@@ -469,6 +478,9 @@ fn voided(p: &Params, st: &State, x: &Signed, steps: &[Step]) -> bool {
 
 /// THE RULES of a state: every table from the first on, every step, and nothing in it that [`merge`] would not keep.
 pub fn check(p: &Params, s: &State) -> Result<(), Why> {
+    if *s == State::default() {
+        return Ok(());
+    }
     if s.tables.len() > TABLES_MAX || s.steps.len() > p.keep as usize {
         return Err("more than a clock keeps");
     }
@@ -512,7 +524,7 @@ pub fn merge(p: &Params, held: &State, given: &State) -> State {
             None => steps.push(Step { sigs: { let mut v = Vec::new(); union(&mut v, &x.sigs); v }, ..x.clone() }),
         }
     }
-    let mut s = State::default();
+    let mut s = State { first: Some(p.first()), ..State::default() };
     for t in &held.tables {
         if voided(p, &s, t, &steps) {
             break;
@@ -638,8 +650,9 @@ pub mod wire {
     }
     pub fn encode(s: &State) -> Vec<u8> {
         let mut v = b"CWCL".to_vec();
-        many(&mut v, &s.tables, signed);
         many(&mut v, &s.steps, step);
+        many(&mut v, s.first.as_slice(), Table::put);
+        many(&mut v, &s.tables, signed);
         many(&mut v, &s.next, signed);
         many(&mut v, &s.here, |h, v| {
             v.extend_from_slice(&h.table);
@@ -666,13 +679,21 @@ pub mod wire {
         }
         let mut r = R(b.strip_prefix(b"CWCL")?);
         let s = State {
-            tables: r.many(TABLES_MAX, r_signed)?,
             steps: r.many(1024, r_step)?,
+            first: r.many(1, Table::read)?.pop(),
+            tables: r.many(TABLES_MAX, r_signed)?,
             next: r.many(3 * (VOTES as usize + 1), r_signed)?,
             here: r.many(4 * VOTES as usize, |r| Some(Here { table: r.arr()?, sig: r_sig(r)? }))?,
             open: r.many(VOTES as usize * 2, r_step)?,
         };
         r.0.is_empty().then_some(s)
+    }
+    /// The clock's time alone, from a state's bytes: its steps come first, its tables are not read.
+    pub fn height(b: &[u8]) -> Option<u64> {
+        if b.is_empty() {
+            return Some(0);
+        }
+        Some(R(b.strip_prefix(b"CWCL")?).many(1024, r_step)?.last().map_or(0, |s| s.h))
     }
 }
 

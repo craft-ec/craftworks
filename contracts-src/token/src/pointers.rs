@@ -6,8 +6,8 @@
 //! Readers FIND the claims through POINTERS: per (pool, epoch) a chain of POINTER BAGS (a kind of the token contract,
 //! [`Params`]: the bag contract's items and work, the chained rule — a writer drops into the first bag with room, a
 //! reader reads on to it) of [`Pointer`]s — a staker's DID, its claim's place and hash, the WITNESS SIGNATURES that
-//! accepted it, and the beacon height it was posted at. Anyone may post or re-post one. A flood costs readers only: a
-//! pointer is checked on CPU first ([`Pointer::accepted`]: its own signatures, by the committee drawn over `V(E−1)`,
+//! accepted it, and the height it was posted at. Anyone may post or re-post one. A flood costs readers only: a
+//! pointer is checked on CPU first ([`Pointer::accepted`]: its own signatures
 //! accept its claim before the freeze) and only one that passes has its chain read.
 //!
 //! THE BAGS FREEZE as the claims registry did (review 10-12: a pointer posted late grew `V(E)` for the readers that saw
@@ -22,9 +22,9 @@ use crate::witness::{self, WitnessSig};
 
 /// Steps before its epoch starts that an epoch's stake FREEZES.
 pub const LEAD: u64 = supply::EPOCH / 8;
-/// The most signatures a pointer carries: a full committee and the baseline's.
-pub const SIGS_MAX: usize = crate::wallet::COMMITTEE + 1;
-const MAGIC: &[u8; 4] = b"CWP2";
+/// The most signatures a pointer carries: every vote's.
+pub const SIGS_MAX: usize = craftworks_clock_contract::VOTES as usize;
+const MAGIC: &[u8; 4] = b"CWP3";
 
 /// THE FREEZE of claims epoch `epoch`: the beacon height from which nothing grows its VALID STAKE
 /// (`wallet::valid_stakers`: only acceptance by signatures made below it counts) and after which no claim for it is
@@ -104,15 +104,13 @@ pub fn take(p: &Params, held: &[Vec<u8>], given: &[Vec<u8>], now: u64) -> Vec<Ve
     craftworks_bag_contract::merge(&p.address(), held, &fresh)
 }
 
-/// A POINTER to staker `owner`'s claim: its pool chain's entry `seq` (hash `entry`), drawn at beacon height `height` (its
-/// lot), the witness signatures on it — each (key, signed at, signature) — and `at`, the beacon height it was posted at
+/// A POINTER to staker `owner`'s claim: its pool chain's entry `seq` (hash `entry`), the witness signatures on it — each (key, signed at, signature) — and `at`, the beacon height it was posted at
 /// (checked against the beacon when a bag takes it: [`take`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Pointer {
     pub owner: [u8; 32],
     pub seq: u64,
     pub entry: [u8; 32],
-    pub height: u64,
     pub at: u64,
     pub sigs: Vec<([u8; 32], u64, [u8; 64])>,
 }
@@ -123,7 +121,6 @@ impl Pointer {
         v.extend_from_slice(&self.owner);
         v.extend_from_slice(&self.seq.to_le_bytes());
         v.extend_from_slice(&self.entry);
-        v.extend_from_slice(&self.height.to_le_bytes());
         v.extend_from_slice(&self.at.to_le_bytes());
         v.push(self.sigs.len() as u8);
         for (k, at, s) in &self.sigs {
@@ -135,27 +132,23 @@ impl Pointer {
     }
     pub fn decode(b: &[u8]) -> Option<Pointer> {
         let mut r = crate::R(b.strip_prefix(MAGIC)?);
-        let (owner, seq, entry, height, at) = (r.arr()?, r.u64()?, r.arr()?, r.u64()?, r.u64()?);
+        let (owner, seq, entry, at) = (r.arr()?, r.u64()?, r.arr()?, r.u64()?);
         let n = r.u8()? as usize;
         (n <= SIGS_MAX).then_some(())?;
         let sigs = (0..n).map(|_| Some((r.arr()?, r.u64()?, r.arr()?))).collect::<Option<Vec<_>>>()?;
-        r.done().then_some(Pointer { owner, seq, entry, height, at, sigs })
+        r.done().then_some(Pointer { owner, seq, entry, at, sigs })
     }
     /// The witness signatures it carries, at its place (`chain`: the staker's pool chain id).
     pub fn witness_sigs(&self, chain: &[u8; 32]) -> Vec<WitnessSig> {
         self.sigs.iter().map(|(_, at, sig)| WitnessSig { chain: *chain, seq: self.seq, entry: self.entry, at: *at, sig: *sig }).collect()
     }
-    /// THE PREFILTER — on CPU, no read but the lot's beacon output (`out`): is this pointer's claim ACCEPTED for epoch
-    /// `epoch` by the signatures it carries — its lot in epoch `epoch − 1` and below `epoch`'s freeze, signed by enough
-    /// of the committee drawn there over `prior` (`V(epoch − 1)`), each signature made before the freeze? `chain`: the
-    /// staker's pool chain id (its params are the pool's and the owner's). A forged pointer — a made-up owner, junk or
-    /// borrowed signatures — fails here, and its chain is never read.
-    pub fn accepted(&self, pool: &[u8; 32], chain: &[u8; 32], epoch: u64, out: &dyn Fn(u64) -> Option<[u8; 32]>, prior: &[crate::draw::StakeClaim]) -> bool {
-        let freeze = frozen_at(epoch);
-        if epoch == 0 || supply::epoch(self.height) != epoch - 1 || self.height >= freeze {
-            return false;
-        }
-        let Some(o) = out(self.height) else { return false };
-        witness::accepted_before(pool, chain, self.seq, &self.entry, &o, epoch - 1, prior, &self.witness_sigs(chain), crate::wallet::COMMITTEE, &|w| crate::wallet::stake_from(prior, w), freeze).is_ok()
+    /// THE PREFILTER — on CPU, no read but the clock's (`votes`): is this pointer's claim ACCEPTED for epoch `epoch` by the
+    /// signatures it carries, made in the epoch before it and before the freeze? `chain`: the staker's pool chain id (its
+    /// params are the pool's and the owner's). A forged pointer — a made-up owner, junk or borrowed signatures — fails
+    /// here, and its chain is never read.
+    pub fn accepted(&self, chain: &[u8; 32], epoch: u64, votes: witness::Votes) -> bool {
+        let Some(start) = epoch.checked_sub(1).map(|e| e * supply::EPOCH) else { return false };
+        let sigs: Vec<WitnessSig> = self.witness_sigs(chain).into_iter().filter(|s| s.at >= start).collect();
+        witness::accepted_before(votes, chain, self.seq, &self.entry, &sigs, frozen_at(epoch)).is_ok()
     }
 }

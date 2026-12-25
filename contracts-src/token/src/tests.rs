@@ -1654,123 +1654,67 @@ fn a_cut_carries_the_stake_and_the_unbonding() {
     assert_eq!(ck(&lie), Err("a cut that is not what came before it"));
 }
 
-// ---- FOUNDATION 6c: an entry accepted once enough of its committee witnessed it ----
+// ---- FOUNDATION 6c: an entry accepted once enough votes witnessed it (TOKEN §5b) ----
 
-#[test]
-fn an_entry_counts_once_enough_of_its_committee_signed_it_with_real_stake() {
-    use draw::StakeClaim;
-    let def_id = params(1).definition;
-    // Ten stakers (keys 60..70), stake 100 each, epoch 3.
-    let claim = |n: u8, amount: u128| {
-        let k = key(n);
-        let kb = k.verifying_key().to_bytes();
-        StakeClaim { owner: [n; 32], amount, epoch: 3, key: kb }
-    };
-    let claims: Vec<StakeClaim> = (60..70).map(|n| claim(n, 100)).collect();
-    let (chain, seq, entry, out) = ([7u8; 32], 12u64, [1u8; 32], [9u8; 32]);
-    // Ten equal stakers: sixteen drawn seats, eleven must sign, none the baseline's. A signer counts for every seat it won.
-    let k = wallet::COMMITTEE;
-    assert_eq!(witness::seats(&draw::valid(&def_id, 3, &claims), k), (16, 0, wallet::NEED));
-    let members = draw::committee(&def_id, &out, &chain, seq, 3, &claims, k);
-    let sig_by = |n: u8, e: [u8; 32]| witness::WitnessSig { chain, seq, entry: e, at: 0, sig: key(n).sign(&witness::WitnessSig::message(&chain, seq, &e, 0)).to_bytes() };
-    let seated = |n: u8| members.iter().filter(|m| claims[**m].owner[0] == n).count();
-    let mut member_keys: Vec<u8> = members.iter().map(|m| claims[*m].owner[0]).collect();
-    member_keys.sort();
-    member_keys.dedup();
-    // The fewest signers, in this order, whose seats reach eleven: the last of them is needed.
-    let mut enough = 0;
-    let n = 1 + member_keys.iter().position(|k| { enough += seated(*k); enough >= wallet::NEED }).unwrap();
-    assert!(n < wallet::NEED && n < member_keys.len(), "some won several seats, and one more could have signed (here)");
-    let outsiders: Vec<u8> = (60..70).filter(|n| !member_keys.contains(n)).collect();
-    // Each staker's chain: 100 staked, its writer key the claim's.
-    let real = |o: &[u8; 32]| Some((100u128, vec![pk(o[0])]));
-    let acc = |sigs: &[witness::WitnessSig], stake: &dyn Fn(&[u8; 32]) -> Option<witness::Stake>| witness::accepted(&def_id, &chain, seq, &entry, &out, 3, &claims, sigs, k, stake);
-    let just: Vec<_> = member_keys[..n].iter().map(|n| sig_by(*n, entry)).collect();
-    assert_eq!(acc(&just, &real), Ok(enough));
-    assert_eq!(acc(&just[..n - 1], &real), Err("an entry its committee has not witnessed"), "one signer short of eleven seats");
-    // Outsiders' signatures, the same member twice, signatures for another entry: count for nothing.
-    let mut padded = just[..n - 1].to_vec();
-    padded.extend(outsiders.iter().map(|n| sig_by(*n, entry)));
-    padded.push(sig_by(member_keys[0], entry));
-    padded.push(sig_by(member_keys[n - 1], [2; 32]));
-    assert_eq!(acc(&padded, &real), Err("an entry its committee has not witnessed"));
-    // A member whose chain holds less stake than it claimed: not counted, for any of its seats.
-    let last = member_keys[n - 1];
-    let short = |o: &[u8; 32]| Some((if o[0] == last { 99 } else { 100 }, vec![pk(o[0])]));
-    assert_eq!(acc(&just, &short), Err("an entry its committee has not witnessed"));
-    let unknown = |o: &[u8; 32]| (o[0] != last).then(|| (100, vec![pk(o[0])]));
-    assert_eq!(acc(&just, &unknown), Err("an entry its committee has not witnessed"), "a chain not readable: not counted");
-    // A member whose claim's key is not one its chain's stake burns for (another writer): not counted.
-    let other_key = |o: &[u8; 32]| Some((100, vec![if o[0] == last { pk(1) } else { pk(o[0]) }]));
-    assert_eq!(acc(&just, &other_key), Err("an entry its committee has not witnessed"));
+use craftworks_clock_contract as clock;
+const NEED: usize = clock::NEED as usize;
+
+/// Table `n`, in force from `from`: (witness key, votes) each.
+fn table(n: u64, from: u64, seats: &[(u8, u8)]) -> clock::Table {
+    let seats = seats.iter().map(|(k, votes)| clock::Seat { group: [*k; 32], key: [*k; 32], by: pk(*k), votes: *votes, tip: [0; 32] }).collect();
+    clock::Table { n, from, prev: [0; 32], given: 8, loan: 0, reserve: [0; 32], seats }
+}
+/// A clock at height `now`, its tables these.
+fn clock_at(now: u64, tables: &[clock::Table]) -> clock::State {
+    let signed = |t: &clock::Table| clock::Signed { table: t.clone(), how: clock::How::Usual, sigs: vec![] };
+    clock::State {
+        first: tables.first().cloned(),
+        tables: tables[1..].iter().map(signed).collect(),
+        steps: vec![clock::Step { h: now, n: 0, by: [0; 32], reveal: [0; 32], sigs: vec![] }],
+        ..Default::default()
+    }
 }
 
-/// A SMALL NETWORK (TOKEN §7d; review 12-25): WREN's baseline key is needed for every entry while the stake is little or
-/// held by few — never judged by how many accounts hold it — and beside anyone's stake never enough alone.
 #[test]
-fn the_baseline_is_needed_until_the_stake_is_enough_and_spread_whatever_the_head_count() {
-    let def_id = params(1).definition;
-    let claims_of = |stakes: &[u128]| -> Vec<draw::StakeClaim> { stakes.iter().enumerate().map(|(i, a)| draw::StakeClaim { owner: [60 + i as u8; 32], amount: *a, epoch: 3, key: pk(60 + i as u8) }).collect() };
-    let seats = |stakes: &[u128]| witness::seats(&draw::valid(&def_id, 3, &claims_of(stakes)), 16);
-    let (alone, boot, open) = ((0, 16, wallet::NEED), (10, 6, wallet::NEED), (16, 0, wallet::NEED));
-    assert_eq!(seats(&[]), alone);
-    assert_eq!(seats(&[1_000_000]), boot, "one staker, however much");
-    assert_eq!(seats(&[1_000; 5]), boot, "five");
-    assert_eq!(seats(&[99; 6]), boot, "six, under the least stake in all");
-    assert_eq!(seats(&[100; 6]), open, "six equal stakers with enough");
-    assert_eq!(seats(&[1; 100]), boot, "a hundred accounts of dust");
-    assert_eq!(seats(&[vec![1_000_000], vec![1; 100]].concat()), boot, "one real staker and a hundred of dust: still one");
-    assert_eq!(seats(&[vec![1_000_000; 6], vec![1; 100]].concat()), open, "dust does not hold it back either");
-    #[cfg(feature = "testlot")]
-    {
-        let wren = ed25519_dalek::SigningKey::from_bytes(&witness::BASELINE_SEED);
-        let (chain, seq, entry, out) = ([7u8; 32], 12u64, [1u8; 32], [9u8; 32]);
-        let sig = |k: &ed25519_dalek::SigningKey| witness::WitnessSig { chain, seq, entry, at: 0, sig: k.sign(&witness::WitnessSig::message(&chain, seq, &entry, 0)).to_bytes() };
-        let acc = |stakes: &[u128], sigs: &[witness::WitnessSig]| {
-            let claims = claims_of(stakes);
-            witness::accepted(&def_id, &chain, seq, &entry, &out, 3, &claims, sigs, wallet::COMMITTEE, &|o| Some((stakes[o[0] as usize - 60], vec![pk(o[0])])))
-        };
-        let not = Err("an entry its committee has not witnessed");
-        let every = |n: u8| (60..60 + n).map(|k| sig(&key(k))).collect::<Vec<_>>();
-        // NOBODY staked: the baseline alone accepts; nothing signed, nothing accepted.
-        assert_eq!((acc(&[], &[sig(&wren)]), acc(&[], &[])), (Ok(16), not));
-        // THREE staked: all three without Wren — short; Wren alone — short; all with Wren: every seat.
-        assert_eq!((acc(&[100; 3], &every(3)), acc(&[100; 3], &[sig(&wren)])), (not, not));
-        assert_eq!(acc(&[100; 3], &[every(3), vec![sig(&wren)]].concat()), Ok(16));
-        // SIX with enough: Wren's signature counts for nothing.
-        assert_eq!((acc(&[100; 6], &[sig(&wren)]), acc(&[100; 6], &every(6))), (not, Ok(16)));
-    }
+fn an_entry_counts_once_eleven_votes_of_one_table_signed_it() {
+    let (chain, seq, entry) = ([7u8; 32], 12u64, [1u8; 32]);
+    // Table 0: eight groups of two votes. Table 1, from height 100: others, with one vote or two; votes lent.
+    let mut after = table(1, 100, &[(70, 2), (71, 2), (72, 2), (73, 1), (74, 1), (75, 1), (60, 2)]);
+    after.loan = 1;
+    let c = clock_at(200, &[table(0, 0, &(60..68).map(|k| (k, 2)).collect::<Vec<_>>()), after]);
+    let votes = |h: u64| c.table_at(h).cloned();
+    let sig = |n: u8, e: [u8; 32], at: u64| witness::WitnessSig { chain, seq, entry: e, at, sig: key(n).sign(&witness::WitnessSig::message(&chain, seq, &e, at)).to_bytes() };
+    let acc = |sigs: &[witness::WitnessSig]| witness::accepted(&votes, &chain, seq, &entry, sigs).map(|a| (a.votes, a.table, a.lent));
+    let not = Err("an entry its committee has not witnessed");
+    let five: Vec<_> = (60..65).map(|n| sig(n, entry, 5)).collect();
+    let with = |x: Vec<witness::WitnessSig>| [five.clone(), x].concat();
+    assert_eq!(acc(&five), not, "ten votes");
+    assert_eq!(acc(&with(vec![sig(65, entry, 5)])), Ok((12, 0, false)));
+    assert_eq!(acc(&with(vec![sig(65, entry, 99)])), Ok((12, 0, false)), "signed later, under the same table");
+    // The same key twice, a key not seated, one for another entry, one that does not verify: nothing.
+    let mut bad = sig(65, entry, 5);
+    bad.at = 6;
+    assert_eq!(acc(&with(vec![sig(60, entry, 6), sig(90, entry, 5), sig(65, [2; 32], 5), bad])), not);
+    // The next table's votes never add to these — though 60 sits in both — and it accepts by its own, whatever the first did.
+    let next = |ks: &[u8]| ks.iter().map(|k| sig(*k, entry, 100)).collect::<Vec<_>>();
+    assert_eq!(acc(&with(next(&[70, 71, 60]))), not);
+    assert_eq!(acc(&with(next(&[70, 71, 72, 73, 74, 75, 60]))), Ok((11, 1, true)));
+    // Its holders' signatures dated before it began: they were not seated then.
+    assert_eq!(acc(&[70, 71, 72, 73, 74, 75, 60].map(|k| sig(k, entry, 99))), not);
+    // Made before a height, or not in time; a clock not read.
+    let six = with(vec![sig(65, entry, 40)]);
+    assert!(witness::accepted_before(&votes, &chain, seq, &entry, &six, 41).is_ok() && witness::accepted_before(&votes, &chain, seq, &entry, &six, 40).is_err());
+    assert!(witness::accepted(&|_| None, &chain, seq, &entry, &six).is_err());
 }
 
 // ---- FOUNDATION 6d: a wallet takes an entry its committee accepted; a witness signs only on an accepted past ----
 
-/// Members (each once) whose seats among `members` make exactly `n`.
-fn holding(members: &[usize], n: usize) -> Vec<usize> {
-    let mut out: Vec<usize> = Vec::new();
-    let mut left = n;
-    let of = |m: usize| members.iter().filter(|x| **x == m).count();
-    // (The most seats first: the single ones fill what is left.)
-    let mut by: Vec<usize> = members.to_vec();
-    by.sort_by_key(|m| (std::cmp::Reverse(of(*m)), *m));
-    by.dedup();
-    for m in by {
-        let seats = of(m);
-        if seats <= left {
-            out.push(m);
-            left -= seats;
-        }
-    }
-    assert_eq!(left, 0, "no members hold exactly {n} seats");
-    out
-}
-
-/// The lot for the wallet tests: 20 stakers (keys 60..80), 100 each, in the pool `id_a()`, epoch 0; the beacon drawn up
-/// to height `drawn`; the witness signatures as `sigs` holds them.
+/// The votes for the wallet tests: 16 holders (keys 60..76), one vote each, in one table from the start; the witness
+/// signatures as `sigs` holds them.
 struct Lot {
-    claims: Vec<draw::StakeClaim>,
+    table: clock::Table,
     sigs: HashMap<([u8; 32], u64), Vec<witness::WitnessSig>>,
-    drawn: u64,
-    /// The beacon's height as the witnesses read it.
+    /// The clock's height as the witnesses read it.
     now: u64,
     /// Programs' states, by their contract ids (TOKEN §5: escrow).
     progs: Vec<([u8; 32], Vec<u8>)>,
@@ -1781,42 +1725,16 @@ struct Lot {
     rotated: Vec<u8>,
     /// Chains read back WHOLE (from their cut's history), by (token, owner).
     histories: Vec<((Tok, [u8; 32]), State)>,
-    /// The same 20 stakers claim in EVERY epoch (not only epoch 0), their stake held throughout (TOKEN §3d: a tail
-    /// stamped epochs later is witnessed by later epochs' lots).
-    every: bool,
 }
 impl Lot {
-    /// The 20 stakers' claims of claims epoch `e`.
-    fn claims_of(&self, e: u64) -> Vec<draw::StakeClaim> {
-        if e == 0 {
-            return self.claims.clone();
-        }
-        if !self.every {
-            return vec![];
-        }
-        (60..80u8).map(|n| draw::StakeClaim { owner: [n; 32], amount: 100, epoch: e, key: pk(n) }).collect()
-    }
     fn new() -> Lot {
-        let claims = (60..80u8)
-            .map(|n| {
-                let kb = pk(n);
-                draw::StakeClaim { owner: [n; 32], amount: 100, epoch: 0, key: kb }
-            })
-            .collect();
-        Lot { claims, sigs: HashMap::new(), drawn: 100, now: 100, progs: vec![], def_a: def(), freeze: None, rotated: vec![], histories: vec![], every: false }
-    }
-    fn out(h: u64) -> [u8; 32] {
-        *blake3::hash(&h.to_le_bytes()).as_bytes()
+        let table = table(0, 0, &(60..76).map(|k| (k, 1)).collect::<Vec<_>>());
+        Lot { table, sigs: HashMap::new(), now: 100, progs: vec![], def_a: def(), freeze: None, rotated: vec![], histories: vec![] }
     }
     fn src(&self) -> wallet::Source<'_> {
         wallet::Source {
-            pool: id_a(),
-            claims: Box::leak(Box::new(|e: u64| self.claims_of(e))),
-            sigs: Box::leak(Box::new(|c: &[u8; 32], seq: u64, _epoch: u64| self.sigs.get(&(*c, seq)).cloned().unwrap_or_default())),
-            out: Box::leak(Box::new(|h: u64| (h <= self.drawn).then(|| Lot::out(h)))),
-            // Every staker's stake as held at epoch 0's start (height 0) — its claims' epoch.
-            stake_of: Box::leak(Box::new(|o: &[u8; 32], h: u64| (h == 0 || self.every).then(|| (100, vec![pk(o[0])])))),
-            definition: &|t| [(id_a(), def()), (id_b(), def_b())].into_iter().find(|x| x.0 == *t).map(|x| x.1),
+            votes: Box::leak(Box::new(|_: u64| Some(self.table.clone()))),
+            sigs: Box::leak(Box::new(|c: &[u8; 32], seq: u64| self.sigs.get(&(*c, seq)).cloned().unwrap_or_default())),
             program: Box::leak(Box::new(|id: &[u8; 32]| self.progs.iter().find(|x| x.0 == *id).map(|x| x.1.clone()))),
             freeze: Box::leak(Box::new(|_: &[u8; 32]| self.freeze.clone())),
             history: Box::leak(Box::new(|t: &Tok, o: &[u8; 32]| self.histories.iter().find(|x| x.0 == (*t, *o)).map(|x| x.1.clone()))),
@@ -1824,17 +1742,13 @@ impl Lot {
             standing: &|_| None,
         }
     }
-    /// Members of the entry's committee holding `n` of its seats sign it (`entry`: what they sign).
-    fn sign(&mut self, chain: &ChainParams, e: &Entry, pred: Option<&Entry>, n: usize, entry: [u8; 32]) {
-        let (epoch, h) = wallet::lot_of(e, pred, def().margin).unwrap();
-        let id = chain.id();
-        let claims = self.claims_of(epoch);
-        let members = draw::committee(&id_a(), &Lot::out(h), &id, e.seq, epoch, &claims, wallet::COMMITTEE);
-        let v = self.sigs.entry((id, e.seq)).or_default();
-        for m in holding(&members, n) {
-            let k = claims[m].owner[0];
-            v.push(witness::WitnessSig { chain: id, seq: e.seq, entry, at: 0, sig: key(k).sign(&witness::WitnessSig::message(&id, e.seq, &entry, 0)).to_bytes() });
-        }
+    /// `n` votes sign the entry at `e`'s place (`entry`: what they sign).
+    fn sign(&mut self, chain: &ChainParams, e: &Entry, n: usize, entry: [u8; 32]) {
+        self.sign_at(chain.id(), e.seq, n, entry)
+    }
+    fn sign_at(&mut self, chain: [u8; 32], seq: u64, n: usize, entry: [u8; 32]) {
+        let v = self.sigs.entry((chain, seq)).or_default();
+        v.extend((60..60 + n as u8).map(|k| witness::WitnessSig { chain, seq, entry, at: 0, sig: key(k).sign(&witness::WitnessSig::message(&chain, seq, &entry, 0)).to_bytes() }));
     }
     /// The committee witnesses every entry of `owner`'s chain of token A, in order — each only if the rule lets it.
     fn witness(&mut self, w: &Two, owner: u8) -> Result<(), Why> {
@@ -1847,9 +1761,9 @@ impl Lot {
     fn witness_t(&mut self, w: &Two, t: [u8; 32], owner: u8) -> Result<(), Why> {
         let p = at(t, owner);
         let s = w.get(t, owner).clone();
-        for (i, e) in s.entries.iter().enumerate() {
+        for e in &s.entries {
             let h = self.may_t(w, t, owner, e.seq)?;
-            self.sign(&p, e, i.checked_sub(1).map(|j| &s.entries[j]), wallet::NEED, h);
+            self.sign(&p, e, NEED, h);
         }
         Ok(())
     }
@@ -1862,8 +1776,8 @@ impl Lot {
     }
     fn accept(&self, w: &Two, owner: u8, seq: u64) -> Result<usize, Why> {
         let s = w.get(id_a(), owner);
-        let i = s.entries.iter().position(|e| e.seq == seq).unwrap();
-        wallet::accept(&self.src(), &at(id_a(), owner), &s.entries[i], i.checked_sub(1).map(|j| &s.entries[j]))
+        let e = s.entries.iter().find(|e| e.seq == seq).unwrap();
+        wallet::accept(&self.src(), &at(id_a(), owner), e).map(|a| a.votes)
     }
 }
 
@@ -1875,18 +1789,15 @@ fn a_payment_is_value_once_enough_of_its_committee_signed_it() {
     lot.witness(&w, 2).unwrap();
     let (p, e) = (at(id_a(), 3), w.get(id_a(), 3).entries[0].clone());
     assert_eq!(lot.accept(&w, 3, 0), Err("an entry its committee has not witnessed"), "nobody signed it yet");
-    lot.sign(&p, &e, None, 10, e.hash());
+    lot.sign(&p, &e, 10, e.hash());
     assert_eq!(lot.accept(&w, 3, 0), Err("an entry its committee has not witnessed"), "10 of 16: one short of 11");
-    lot.sign(&p, &e, None, wallet::NEED, [9; 32]);
+    lot.sign(&p, &e, NEED, [9; 32]);
     assert_eq!(lot.accept(&w, 3, 0), Err("an entry its committee has not witnessed"), "signatures for another entry");
     lot.sigs.clear();
     lot.witness(&w, 1).unwrap();
     lot.witness(&w, 2).unwrap();
     lot.witness(&w, 3).unwrap();
     assert_eq!(lot.accept(&w, 3, 0), Ok(11));
-    // Before the beacon output after its stamp exists, nobody knows its committee.
-    lot.drawn = 0;
-    assert_eq!(lot.accept(&w, 3, 0), Err("an entry whose lot is not drawn yet"));
 }
 
 #[test]
@@ -1901,7 +1812,7 @@ fn a_witness_signs_only_on_an_accepted_past() {
     // 2's next entry (its send to 3): not until the receive before it is accepted.
     assert_eq!(lot.may(&w, 2, 1), Err("an entry its committee has not witnessed"), "the predecessor not accepted");
     let e = w.get(id_a(), 2).entries[0].clone();
-    lot.sign(&at(id_a(), 2), &e, None, wallet::NEED, h);
+    lot.sign(&at(id_a(), 2), &e, NEED, h);
     assert!(lot.may(&w, 2, 1).is_ok());
 }
 
@@ -1945,7 +1856,7 @@ fn a_witness_refuses_a_forked_chain_and_what_it_does_not_hold() {
 fn the_shared_lot_records_round_trip_exactly() {
     // A POINTER (TOKEN §7a, C2b): read back exactly; trailing bytes, a byte short, or too many signatures: refused.
     let s = wsig(60, 7, 3, 1);
-    let ptr = pointers::Pointer { owner: did(60), seq: 3, entry: s.entry, height: 4097, at: 4100, sigs: vec![(pk(60), 0, s.sig)] };
+    let ptr = pointers::Pointer { owner: did(60), seq: 3, entry: s.entry, at: 4100, sigs: vec![(pk(60), 0, s.sig)] };
     let b = ptr.encode();
     assert_eq!(pointers::Pointer::decode(&b), Some(ptr.clone()));
     assert!(pointers::Pointer::decode(&[&b[..], &[0]].concat()).is_none());
@@ -1954,8 +1865,8 @@ fn the_shared_lot_records_round_trip_exactly() {
     assert!(pointers::Pointer::decode(&many.encode()).is_none());
     assert_eq!(ptr.witness_sigs(&s.chain), vec![s.clone()]);
     // A place's signatures, as its container holds them: read back exactly; trailing bytes, or out of order, refused.
-    let wp = witness::Params { code_hash: CODE, pool: id_a(), beacon: [7; 32], idlog: IDLOG, epoch: 0, chain: s.chain, seq: s.seq };
-    let b = wp.state(&[(pk(60), [60; 32], s.clone())]);
+    let wp = witness::Params { code_hash: CODE, clock: [7; 32], chain: s.chain, seq: s.seq };
+    let b = wp.state(&[(pk(60), s.clone())]);
     assert_eq!(wp.sigs(&b), vec![s.clone()]);
     assert_eq!(witness::Params::decode(&wp.encode()), Some(wp));
     assert!(witness::Signatures::decode(&[&b[..], &[0]].concat()).is_none());
@@ -1963,94 +1874,75 @@ fn the_shared_lot_records_round_trip_exactly() {
     assert!(witness::Signatures::decode(&witness::Signatures { items: two }.encode()).is_none(), "one per (key, entry)");
 }
 
-/// Staker n's POOL CHAIN as a place's container reads it (`witness::may_sign`): its device n the writer, a CLAIM for
-/// `epoch` (stamped 0: before every freeze).
-fn claimed(n: u8, epoch: u64) -> State {
-    let mut s = State::default();
-    signed(&mut s, n, 1, Body::Claim { from_epoch: epoch, amount: 100 });
-    s
-}
-
-/// A PLACE'S WITNESS SIGNATURES (audit 10-11; C2b 10-12): in a generic bag, ~16 junk items with more work than a
-/// signature's evicted every genuine one. Their own container takes only signatures that VERIFY over the place, by the
-/// baseline or by a key that WROTE A CLAIM for the place's epoch in the pool chain of the staker each signature names
-/// (read in the same round), each key's two lowest entries — so no flood of junk under fresh keys, however large or
-/// however it ranks, displaces one.
+/// A PLACE'S WITNESS SIGNATURES (audit 10-11): in a generic bag, ~16 junk items with more work than a signature's evicted
+/// every genuine one. Their own container takes only signatures that VERIFY over the place by a key SEATED in the clock's
+/// table when it signed, each key's two lowest entries — so no flood under fresh keys displaces one, and a first copy
+/// made of junk (taken without the clock) is cleaned.
 #[test]
 fn junk_never_evicts_a_places_genuine_witness_signatures() {
-    use witness::{merge, needs, Params, Signatures, Signed};
-    let p = Params { code_hash: CODE, pool: id_a(), beacon: [7; 32], idlog: IDLOG, epoch: 3, chain: [5; 32], seq: 9 };
+    use witness::{holds, merge, news, Params, Signatures, Signed};
+    let p = Params { code_hash: CODE, clock: [7; 32], chain: [5; 32], seq: 9 };
+    let c = clock_at(1000, &[table(0, 0, &(60..76).map(|k| (k, 1)).collect::<Vec<_>>())]);
     let entry = [0x80u8; 32];
-    let signed = |k: &SigningKey, owner: [u8; 32], chain: [u8; 32], e: [u8; 32]| Signed { key: k.verifying_key().to_bytes(), owner, entry: e, at: 0, sig: k.sign(&witness::WitnessSig::message(&chain, p.seq, &e, 0)).to_bytes() };
-    // The epoch's stakers: 16 (keys 60..76), each with a claim for epoch 3 in its pool chain.
-    let chains: HashMap<[u8; 32], State> = (60..76u8).map(|n| ([n; 32], claimed(n, 3))).collect();
-    let chain = |o: &[u8; 32]| chains.get(o).cloned();
-    // Eleven of the committee signed the entry.
-    let genuine: Vec<Signed> = (60..71u8).map(|n| signed(&key(n), [n; 32], p.chain, entry)).collect();
-    let held = merge(&p, &Signatures::default(), &Signatures { items: genuine.clone() }, &chain, Some(0));
+    let signed = |k: &SigningKey, chain: [u8; 32], e: [u8; 32], at: u64| Signed { key: k.verifying_key().to_bytes(), entry: e, at, sig: k.sign(&witness::WitnessSig::message(&chain, p.seq, &e, at)).to_bytes() };
+    let genuine: Vec<Signed> = (60..71u8).map(|n| signed(&key(n), p.chain, entry, 900)).collect();
+    let set = |items: &[Signed]| Signatures { items: items.to_vec() };
+    let held = merge(&p, &Signatures::default(), &set(&genuine), Some(&c));
     assert_eq!(held.items.len(), 11);
-    // THE FLOOD: more well-formed signatures over this very place than the container could ever hold, each under a
-    // fresh key (free to make: no rule over items alone tells them from a witness's), naming no staker or a real one ...
-    let mut junk: Vec<Signed> = (0..witness::SIGNED_MAX as u32 + 64)
-        .map(|i| signed(&SigningKey::from_bytes(blake3::hash(&i.to_le_bytes()).as_bytes()), [(60 + i % 20) as u8; 32], p.chain, [(i % 251) as u8; 32]))
-        .collect();
-    // ... signatures under CLAIMING keys that do not verify, or verify over another place (replayed), or name another
-    // staker than the one whose claim the key wrote ...
-    junk.push(Signed { key: pk(61), owner: [61; 32], entry: [1; 32], at: 0, sig: [7; 64] });
-    junk.push(signed(&key(62), [62; 32], [6; 32], [2; 32]));
-    junk.push(signed(&key(63), [64; 32], p.chain, [3; 32]));
-    // ... a key whose chain's claim is for ANOTHER epoch ...
-    let other_epoch: HashMap<[u8; 32], State> = [([90u8; 32], claimed(90, 4))].into_iter().collect();
-    junk.push(signed(&key(90), [90; 32], p.chain, [4; 32]));
-    // ... and one claiming key (60) signing three more entries, all ranking below its genuine one.
-    junk.extend([[0u8; 32], [1; 32], [2; 32]].map(|e| signed(&key(60), [60; 32], p.chain, e)));
-    let junk = Signatures { items: junk };
-    let (b, owners) = needs(&held, &junk, MAX_RELATED - 1);
-    assert!(b && owners.len() == MAX_RELATED - 1, "the beacon and at most {} stakers' chains a round: {owners:?}", MAX_RELATED - 1);
-    assert_eq!(needs(&held, &held, MAX_RELATED - 1), (false, vec![]));
-    let both = |o: &[u8; 32]| chain(o).or_else(|| other_epoch.get(o).cloned());
-    let after = merge(&p, &held, &junk, &both, Some(0));
-    // Every genuine signature but the equivocator's stays; the equivocator keeps the proof (two entries) against it.
+    // THE FLOOD: well-formed signatures over this very place, each under a fresh key; signatures of a seated key that do
+    // not verify, or verify over another place; one seated key signing three more entries.
+    let fresh_key = |i: u32| SigningKey::from_bytes(blake3::hash(&i.to_le_bytes()).as_bytes());
+    let mut junk: Vec<Signed> = (0..2000u32).map(|i| signed(&fresh_key(i), p.chain, [(i % 251) as u8; 32], 900)).collect();
+    junk.push(Signed { key: pk(61), entry: [1; 32], at: 900, sig: [7; 64] });
+    junk.push(signed(&key(62), [6; 32], [2; 32], 900));
+    junk.extend([[0u8; 32], [1; 32], [2; 32]].map(|e| signed(&key(60), p.chain, e, 900)));
+    assert!(news(&held, &set(&junk)) && !news(&held, &held));
+    let after = merge(&p, &held, &set(&junk), Some(&c));
     for g in &genuine[1..] {
         assert!(after.items.contains(g), "a genuine signature evicted");
     }
     assert_eq!(after.items.len(), 10 + witness::PER_KEY, "nothing else taken");
-    assert!(witness::holds(&p, &after).is_ok());
+    assert!(holds(&p, &after).is_ok());
+    // The equivocator keeps the proof (two entries) against it.
     let read = p.sigs(&after.encode());
     let mine: Vec<&witness::WitnessSig> = read.iter().filter(|s| s.signed_by(&pk(60))).collect();
     assert!(witness::equivocation(&pk(60), mine[0], mine[1]), "the equivocation's proof kept");
-    // The same in any order; and with no chain read, nothing new but the baseline's is taken.
-    let all = Signatures { items: [junk.items.clone(), genuine.clone()].concat() };
-    assert_eq!(merge(&p, &Signatures::default(), &all, &both, Some(0)), after);
-    assert_eq!(merge(&p, &held, &junk, &|_| None, Some(0)), held);
-    // A node that has not read the signers' chains never drops what another node took.
-    assert_eq!(merge(&p, &held, &Signatures::default(), &|_| None, None), held, "a lagging read dropped a held signature");
-    // A copy taken without the reads still holds only signatures that verify, at most two per key.
+    // The same in any order; and with no clock read, nothing new is taken nor held dropped.
+    assert_eq!(merge(&p, &Signatures::default(), &set(&[junk.clone(), genuine.clone()].concat()), Some(&c)), after);
+    assert_eq!(merge(&p, &held, &set(&junk), None), held);
+    // A FIRST COPY full of junk (put before anyone signed): the genuine ones still come in, and it goes with time.
+    let mut full = set(&junk[..witness::SIGNED_MAX]);
+    full.items.sort();
+    assert!(holds(&p, &full).is_ok());
+    let cleaned = merge(&p, &full, &set(&genuine), Some(&c));
+    assert!(genuine.iter().all(|g| cleaned.items.contains(g)) && holds(&p, &cleaned).is_ok(), "junk put first kept a witness out");
+    let later = clock_at(900 + pointers::LEAD + 1, &[c.first.clone().unwrap()]);
+    assert_eq!(merge(&p, &full, &set(&genuine), Some(&later)), held);
+    // A copy taken without the clock still holds only signatures that verify, at most two per key.
     let mut bad = held.clone();
     bad.items[0].sig[0] ^= 1;
-    assert!(witness::holds(&p, &bad).is_err());
-    let mut three = Signatures { items: [[0u8; 32], [1; 32], [2; 32]].map(|e| signed(&key(60), [60; 32], p.chain, e)).to_vec() };
+    assert!(holds(&p, &bad).is_err());
+    let mut three = set(&[[0u8; 32], [1; 32], [2; 32]].map(|e| signed(&key(60), p.chain, e, 900)));
     three.items.sort();
-    assert!(witness::holds(&p, &three).is_err());
+    assert!(holds(&p, &three).is_err());
 }
 
-/// WHEN A SIGNATURE WAS MADE (10-11): its `at` is signed, and the container takes a new one only near the beacon's
-/// height — never dated ahead of it, never back across a freeze by more than `AT_SLACK` (what valid stake counts,
-/// `accepted_before` at a freeze, cannot be reached by dating a late signature early) — and keeps per (key, entry) the
-/// earliest `at` it took: a replay dated otherwise never moves it earlier.
+/// WHEN A SIGNATURE WAS MADE: its `at` is signed, and the container takes a new one only near the clock's height — never
+/// dated ahead of it, never back across a freeze by more than `AT_SLACK` — by a key seated THEN; per (key, entry) the
+/// earliest `at` it took is kept: a replay dated otherwise never moves it earlier.
 #[test]
-fn a_witness_signatures_date_is_checked_against_the_beacon_and_never_moved_earlier() {
-    use witness::{fresh, holds, merge, needs, Params, Signatures, Signed, AT_SLACK};
-    let p = Params { code_hash: CODE, pool: id_a(), beacon: [7; 32], idlog: IDLOG, epoch: 1, chain: [5; 32], seq: 9 };
+fn a_witness_signatures_date_is_checked_against_the_clock_and_never_moved_earlier() {
+    use witness::{fresh, holds, merge, news, Params, Signatures, Signed, AT_SLACK};
+    let p = Params { code_hash: CODE, clock: [7; 32], chain: [5; 32], seq: 9 };
     let entry = [0x80u8; 32];
-    let signed = |at: u64| Signed { key: pk(60), owner: [60; 32], entry, at, sig: key(60).sign(&witness::WitnessSig::message(&p.chain, p.seq, &entry, at)).to_bytes() };
-    let c60 = claimed(60, 1);
-    let chain = |o: &[u8; 32]| (*o == [60; 32]).then(|| c60.clone());
+    let signed = |at: u64| Signed { key: pk(60), entry, at, sig: key(60).sign(&witness::WitnessSig::message(&p.chain, p.seq, &entry, at)).to_bytes() };
+    let one = |x: Signed| Signatures { items: vec![x] };
     let none = Signatures::default();
-    let take = |held: &Signatures, x: Signed, now: u64| merge(&p, held, &Signatures { items: vec![x] }, &chain, Some(now));
+    let seats = [(60u8, 2u8), (61, 2)];
+    let take = |held: &Signatures, x: Signed, now: u64| merge(&p, held, &one(x), Some(&clock_at(now, &[table(0, 0, &seats)])));
     let freeze = pointers::frozen_at(2);
-    // Ahead of the beacon: refused. At it, and AT_SLACK below it: taken.
-    assert!(take(&none, signed(1001), 1000).items.is_empty(), "a signature dated ahead of the beacon taken");
+    // Ahead of the clock: refused. At it, and AT_SLACK below it: taken.
+    assert!(take(&none, signed(1001), 1000).items.is_empty(), "a signature dated ahead of the clock taken");
     assert_eq!(take(&none, signed(1000), 1000).items, vec![signed(1000)]);
     assert_eq!(take(&none, signed(1000 - AT_SLACK), 1000).items, vec![signed(1000 - AT_SLACK)]);
     // Dated back ACROSS A FREEZE by more than the slack: refused; within it: taken.
@@ -2061,18 +1953,18 @@ fn a_witness_signatures_date_is_checked_against_the_beacon_and_never_moved_earli
     // Older but within one freeze period (a lagging copy synced late, a delegate's round signing at the height it
     // read): taken — no verdict at a freeze differs from had it arrived when made.
     assert_eq!(take(&none, signed(freeze), freeze + 3000).items.len(), 1);
-    // No beacon read: nothing new taken.
-    assert!(merge(&p, &none, &Signatures { items: vec![signed(1000)] }, &chain, None).items.is_empty());
+    // Its seat gone from height 500 on: what it signed before counts, what it signs after does not.
+    let left = clock_at(1000, &[table(0, 0, &seats), table(1, 500, &[(61, 2)])]);
+    assert_eq!(merge(&p, &none, &one(signed(499)), Some(&left)).items.len(), 1);
+    assert!(merge(&p, &none, &one(signed(500)), Some(&left)).items.is_empty(), "a key no longer seated signed");
     // A REPLAY cannot move a held signature earlier: made after the freeze, re-sent dated before it — refused, kept as is.
     let held = take(&none, signed(late), late);
     assert_eq!(take(&held, signed(freeze - 1), late), held, "a replay moved a signature back across the freeze");
     // A replay dated LATER changes nothing (the earliest kept), and needs nothing read.
     assert_eq!(take(&held, signed(late + 5), late + 5), held);
-    assert_eq!(needs(&held, &Signatures { items: vec![signed(late + 5)] }, 9), (false, vec![]));
-    assert_eq!(needs(&held, &Signatures { items: vec![signed(late - 1)] }, 9), (true, vec![[60; 32]]));
+    assert!(!news(&held, &one(signed(late + 5))) && news(&held, &one(signed(late - 1))));
     // One dated earlier but still fresh: the earliest kept, in either order.
-    let both = Signatures { items: vec![signed(late - 2), signed(late)] };
-    assert_eq!(merge(&p, &none, &both, &chain, Some(late)).items, vec![signed(late - 2)]);
+    assert_eq!(take(&take(&none, signed(late - 2), late), signed(late), late).items, vec![signed(late - 2)]);
     assert_eq!(take(&held, signed(late - 2), late).items, vec![signed(late - 2)]);
     // `at` is under the signature: changed, the item no longer verifies.
     let mut moved = held.clone();
@@ -2440,33 +2332,6 @@ fn an_operators_list_only_extends_its_past_on_the_owners_current_key() {
     assert_eq!(operators::fresh(&x, &y, 51, m, 0), Err("an operator record that is not newer"));
 }
 
-#[test]
-fn an_entrys_lot_is_fixed_by_its_place_not_by_what_is_written_there() {
-    let m = def().margin;
-    let mut s = base(0);
-    put_at(&mut s, 2, Body::Burn { amount: 10 }, Some(M), 5);
-    let pred = s.entries.last().unwrap().clone();
-    let mut a = s.clone();
-    put_at(&mut a, 3, Body::Burn { amount: 20 }, Some(M), 9);
-    let mut b = s.clone();
-    put_at(&mut b, 4, Body::Send { to: did(9), amount: 30 }, Some(M), 12);
-    let (ea, eb) = (a.entries.last().unwrap(), b.entries.last().unwrap());
-    // Two entries at one place, written at other stamps: one lot — its predecessor's stamp + margin + 2.
-    assert_eq!(wallet::lot_of(ea, Some(&pred), m), Ok((0, 5 + m + 2)));
-    assert_eq!(wallet::lot_of(ea, Some(&pred), m), wallet::lot_of(eb, Some(&pred), m));
-    // An entry written in a later epoch: drawn at that epoch's start (its stakers), not from the old base.
-    let late = Entry { stamp: 3 * supply::EPOCH + 7, ..ea.clone() };
-    assert_eq!(wallet::lot_of(&late, Some(&pred), m), Ok((3, 3 * supply::EPOCH + 1)));
-    // A chain's first entry: its epoch's start; a later one with no predecessor held: no lot.
-    let first = &s.entries[0];
-    assert_eq!(wallet::lot_of(first, None, m), Ok((0, 1)));
-    assert_eq!(wallet::lot_of(ea, None, m), Err("an entry whose predecessor is not held"));
-    // A base near an epoch's end draws in the next epoch, from that epoch's claims.
-    let edge = Entry { stamp: supply::EPOCH - 1, ..pred.clone() };
-    let next = Entry { stamp: supply::EPOCH + 1, ..ea.clone() };
-    assert_eq!(wallet::lot_of(&next, Some(&edge), m), Ok((1, supply::EPOCH - 1 + m + 2)));
-}
-
 /// THE POINTER BAGS FREEZE (review 10-12, as the claims registry did): a bag takes a pointer only while the beacon is
 /// below its epoch's freeze and only one dated at or below the beacon and below the freeze; from the freeze on it keeps
 /// what it holds. NEGATIVE CONTROL: the same merge with no freeze (the bag contract's own rule) takes the late pointer.
@@ -2475,7 +2340,7 @@ fn a_pointer_bag_takes_nothing_from_its_epochs_freeze() {
     let p = pointers::Params { code_hash: CODE, pool: id_a(), beacon: BEACON, epoch: 2, k: 0 };
     assert_eq!(pointers::Params::decode(&p.encode()), Some(p));
     let freeze = pointers::frozen_at(2);
-    let ptr = |n: u8, at: u64| pointers::Pointer { owner: did(n), seq: 1, entry: [n; 32], height: 4100, at, sigs: vec![] };
+    let ptr = |n: u8, at: u64| pointers::Pointer { owner: did(n), seq: 1, entry: [n; 32], at, sigs: vec![] };
     let items = |ps: &[pointers::Pointer]| pointers::read(&p, &p.state(ps)).unwrap();
     let held = items(&[ptr(1, 100)]);
     assert_eq!(pointers::read(&p, &craftworks_bag_contract::encode(&p.address(), &held)).map(|i| i.len()), Some(1));
@@ -2634,7 +2499,7 @@ fn a_witness_signs_no_entry_stamped_more_than_an_epoch_ago() {
 
 #[test]
 fn the_watch_finds_who_signed_two_entries_at_one_place() {
-    let lot = Lot::new();
+    let claims: Vec<draw::StakeClaim> = (60..76).map(|n| draw::StakeClaim { owner: [n; 32], amount: 100, epoch: 0, key: pk(n) }).collect();
     let (chain, seq) = ([7u8; 32], 3u64);
     let sig = |n: u8, e: u8| {
         let h = [e; 32];
@@ -2642,12 +2507,12 @@ fn the_watch_finds_who_signed_two_entries_at_one_place() {
     };
     // 60 signed two entries; 61 signed one entry twice; 62 one; 99 (no claim) two.
     let bag = vec![sig(60, 1), sig(61, 1), sig(61, 1), sig(62, 2), sig(60, 2), sig(99, 1), sig(99, 2)];
-    let found = wallet::equivocations(&bag, &lot.claims);
+    let found = wallet::equivocations(&bag, &claims);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].0, [60; 32]);
     let Body::Slash { key: k, a, b } = &found[0].1 else { panic!("a burn") };
     assert!(witness::equivocation(k, a, b), "the burn it builds is one the chain takes");
-    assert!(wallet::equivocations(&bag[1..4], &lot.claims).is_empty(), "control: no one signed two");
+    assert!(wallet::equivocations(&bag[1..4], &claims).is_empty(), "control: no one signed two");
 }
 
 // ---- POOLS (TOKEN §5): orders locked to a batch, settled once, a cut only after ----
@@ -3862,23 +3727,39 @@ fn a_keeper_mint_is_witnessed_only_under_its_epochs_accepted_statement() {
     let ok = |_: &State| Ok(());
     let may = |lot: &Lot| wallet::may_witness(&lot.src(), &p, &d, &s, 0, lot.now, &ok, &|_, _| None);
     assert_eq!(may(&lot), Err("an entry its committee has not witnessed"), "its statement not witnessed");
-    // The epoch's statement committee signs ANOTHER root: still refused.
+    // Another root signed at the epoch's place: still refused.
     let place = craftworks_reputation::statement::witness_place(0);
-    let h = craftworks_reputation::statement::lot_height(0);
-    let members = draw::committee(&id_a(), &Lot::out(h), &place, 0, 0, &lot.claims, wallet::COMMITTEE);
-    let signs = |lot: &mut Lot, r: [u8; 32]| {
-        let v: Vec<witness::WitnessSig> = members.iter().map(|m| {
-            let kk = lot.claims[*m].owner[0];
-            witness::WitnessSig { chain: place, seq: 0, entry: r, at: 0, sig: key(kk).sign(&witness::WitnessSig::message(&place, 0, &r, 0)).to_bytes() }
-        }).collect();
-        lot.sigs.insert((place, 0), v);
-    };
-    signs(&mut lot, [9; 32]);
+    lot.sign_at(place, 0, NEED, [9; 32]);
     assert_eq!(may(&lot), Err("an entry its committee has not witnessed"), "another root accepted");
     // Its root accepted: witnessed.
-    signs(&mut lot, root);
+    lot.sigs.clear();
+    lot.sign_at(place, 0, NEED, root);
     assert_eq!(may(&lot), Ok(s.entries[0].hash()));
-    assert!(wallet::statement_accept(&lot.src(), 0, &root).is_ok());
+    // NOTHING NEW UNDER A LOAN (TOKEN §5b): the same votes, some lent to the seed — what there is still moves (an entry is
+    // accepted), and the statement mints nothing.
+    lot.table.loan = 1;
+    assert_eq!(may(&lot), Err("a statement accepted while votes are lent to the seed"));
+    let w = three_hops();
+    lot.witness(&w, 1).unwrap();
+    assert_eq!(lot.accept(&w, 1, 0), Ok(NEED));
+}
+
+/// A TABLE CHANGES (TOKEN §5b): the new holders let the last signatures of the old arrive before they sign, so no place
+/// is ever accepted twice — and once one entry is accepted there, no other is signed, whichever table accepted it.
+#[test]
+fn a_new_tables_holders_wait_and_never_sign_a_second_entry_at_a_taken_place() {
+    let w = three_hops();
+    let mut lot = Lot::new();
+    lot.table = table(3, 100, &(60..76).map(|k| (k, 1)).collect::<Vec<_>>());
+    lot.now = 100 + wallet::SETTLE - 1;
+    assert_eq!(lot.may(&w, 1, 0), Err("a table that only just began"));
+    lot.now += 1;
+    assert!(lot.may(&w, 1, 0).is_ok());
+    let id = at(id_a(), 1).id();
+    lot.sign_at(id, 0, NEED - 1, [9; 32]);
+    assert!(lot.may(&w, 1, 0).is_ok(), "ten votes for another: not taken yet");
+    lot.sign_at(id, 0, NEED, [9; 32]);
+    assert_eq!(lot.may(&w, 1, 0), Err("a place another entry was accepted at"));
 }
 
 /// DECIMALS at most 9 (owner 10-10: 18 does not fit u128 splits): a definition with 10 does not decode; 9 and 0 do.
@@ -3903,17 +3784,9 @@ fn a_statement_rooted_program_is_released_only_under_its_epochs_accepted_root() 
     let (accepted, other) = ([5u8; 32], [6u8; 32]);
     let release = |root: [u8; 32]| {
         let mut lot = Lot::new();
-        lot.drawn = 3_000;
         lot.now = 100;
         // The epoch's statement root `accepted`: signed at its place by its committee.
-        let h = craftworks_reputation::statement::lot_height(2);
-        let place = craftworks_reputation::statement::witness_place(2);
-        let members = draw::committee(&id_a(), &Lot::out(h), &place, 0, 0, &lot.claims, wallet::COMMITTEE);
-        let v = lot.sigs.entry((place, 0)).or_default();
-        for m in holding(&members, wallet::NEED) {
-            let k = lot.claims[m].owner[0];
-            v.push(witness::WitnessSig { chain: place, seq: 0, entry: accepted, at: 0, sig: key(k).sign(&witness::WitnessSig::message(&place, 0, &accepted, 0)).to_bytes() });
-        }
+        lot.sign_at(craftworks_reputation::statement::witness_place(2), 0, NEED, accepted);
         let prog = [sec.encode(), root.to_vec()].concat();
         lot.progs.push((PROG, prog.clone()));
         lot.witness(&w, 1).unwrap(); // the escrow accepted
@@ -3931,19 +3804,17 @@ fn a_statement_rooted_program_is_released_only_under_its_epochs_accepted_root() 
 /// `owner`'s entry `seq` of token A witnessed — only if the rule lets it (as `Lot::witness`, one entry).
 fn witness_one(lot: &mut Lot, w: &Two, owner: u8, seq: u64) -> Result<(), Why> {
     let s = w.get(id_a(), owner).clone();
-    let i = s.entries.iter().position(|e| e.seq == seq).unwrap();
+    let e = s.entries.iter().find(|e| e.seq == seq).unwrap();
     let h = lot.may(w, owner, seq)?;
-    lot.sign(&at(id_a(), owner), &s.entries[i], i.checked_sub(1).map(|j| &s.entries[j]), wallet::NEED, h);
+    lot.sign(&at(id_a(), owner), e, NEED, h);
     Ok(())
 }
 
-/// three_hops, every lot drawn: 1's chain witnessed whole; 2's receive and writer (seq 0, 1) witnessed — its send to 3
+/// three_hops: 1's chain witnessed whole; 2's receive and writer (seq 0, 1) witnessed — its send to 3
 /// (seq 2, stamped 2) NOT: its witnesses away. 2 then burns 5 (seq 3, stamped 4099).
 fn stranded() -> (Two, Lot) {
     let mut w = three_hops();
     let mut lot = Lot::new();
-    lot.every = true;
-    lot.drawn = 1_000_000;
     lot.witness(&w, 1).unwrap();
     witness_one(&mut lot, &w, 2, 0).unwrap();
     witness_one(&mut lot, &w, 2, 1).unwrap();
@@ -3985,11 +3856,11 @@ fn the_owner_supersedes_a_tail_no_witness_signed_and_the_chain_lives_again() {
     // Its witnesses sign it (it stands on seq 1, accepted), and the chain is witnessed on from there.
     lot.now = SUPERSEDE_AT;
     witness_one(&mut lot, &w, 2, 4).unwrap();
-    assert_eq!(lot.accept(&w, 2, 4), Ok(wallet::NEED));
+    assert_eq!(lot.accept(&w, 2, 4), Ok(NEED));
     put_at(w.chain(id_a(), 2), 52, Body::Send { to: did(4), amount: 50 }, Some(2), SUPERSEDE_AT);
     assert_eq!(w.check(id_a(), 2), Ok(()));
     witness_one(&mut lot, &w, 2, 5).unwrap();
-    assert_eq!(lot.accept(&w, 2, 5), Ok(wallet::NEED));
+    assert_eq!(lot.accept(&w, 2, 5), Ok(NEED));
     // A voided entry is never signed, whatever its stamp.
     assert_eq!(lot.may(&w, 2, 3), Err("an entry its owner superseded"));
 }
@@ -3999,7 +3870,7 @@ fn a_supersede_is_refused_where_any_witness_signed_the_tail() {
     let (mut w, mut lot) = stranded();
     // ONE committee member signed the send (not enough to accept it) before the witnesses went away.
     let s = w.get(id_a(), 2).clone();
-    lot.sign(&at(id_a(), 2), &s.entries[2], Some(&s.entries[1]), 1, s.entries[2].hash());
+    lot.sign(&at(id_a(), 2), &s.entries[2], 1, s.entries[2].hash());
     assert_eq!(lot.accept(&w, 2, 2), Err("an entry its committee has not witnessed"));
     put_at(w.chain(id_a(), 2), 51, Body::Supersede { from: 2 }, Some(2), SUPERSEDE_AT);
     assert_eq!(w.check(id_a(), 2), Ok(()), "the chain takes it (shape)…");
@@ -4041,8 +3912,6 @@ fn a_superseded_credit_can_be_taken_again() {
     // 2's receive of 1's send (seq 0) never witnessed — superseded from 0, taken again.
     let mut w = three_hops();
     let mut lot = Lot::new();
-    lot.every = true;
-    lot.drawn = 1_000_000;
     lot.witness(&w, 1).unwrap();
     let mut again = Two(w.0.clone());
     put_at(again.chain(id_a(), 2), 60, Body::Receive { from: did(1), nonce: nonce(2), amount: 300, cited: 0, ev: Evidence::default() }, None, 3);
@@ -4057,7 +3926,7 @@ fn a_superseded_credit_can_be_taken_again() {
     let last = w.get(id_a(), 2).entries.last().unwrap().seq;
     witness_one(&mut lot, &w, 2, last - 1).unwrap();
     witness_one(&mut lot, &w, 2, last).unwrap();
-    assert_eq!(lot.accept(&w, 2, last), Ok(wallet::NEED));
+    assert_eq!(lot.accept(&w, 2, last), Ok(NEED));
 }
 
 #[test]
@@ -4092,33 +3961,11 @@ fn a_supersede_is_the_owners_alone_and_never_splits_another() {
 #[test]
 fn a_key_signing_one_entry_twice_is_kept_once() {
     let (c, seq, e) = ([7u8; 32], 3u64, [9u8; 32]);
-    let p = witness::Params { code_hash: [1; 32], pool: [2; 32], beacon: [3; 32], idlog: [4; 32], epoch: 0, chain: c, seq };
+    let p = witness::Params { code_hash: [1; 32], clock: [3; 32], chain: c, seq };
     let at = |by: u8, h: u64| witness::WitnessSig { chain: c, seq, entry: e, at: h, sig: key(by).sign(&witness::WitnessSig::message(&c, seq, &e, h)).to_bytes() };
     let k = |by: u8| key(by).verifying_key().to_bytes();
-    let one = p.state(&[(k(1), [0; 32], at(1, 10)), (k(1), [0; 32], at(1, 11))]);
+    let one = p.state(&[(k(1), at(1, 10)), (k(1), at(1, 11))]);
     assert_eq!(p.sigs(&one).len(), 1, "page and node, one key: once");
-    let two = p.state(&[(k(1), [0; 32], at(1, 10)), (k(2), [0; 32], at(2, 10))]);
+    let two = p.state(&[(k(1), at(1, 10)), (k(2), at(2, 10))]);
     assert_eq!(p.sigs(&two).len(), 2, "control: two keys, both");
-}
-
-// ---- THE LOT IS WEIGHED BY STAKE, NEVER BY HEADS (review 12-25) ----
-
-/// FAKES WITH DUST NEVER ACCEPT AN ENTRY: a few real stakers and as many fakes as fill the sixteen seats by head count.
-/// Every fake signs, no real staker does: over 5 places, none accepted.
-#[test]
-fn a_crowd_of_dust_stakers_never_outvotes_the_real_stake() {
-    let def_id = params(1).definition;
-    let real = 1_000_000u128;
-    for (honest, fakes) in [(1u8, 5u8), (5, 11), (6, 40)] {
-        let claims: Vec<draw::StakeClaim> = (0..honest + fakes).map(|n| draw::StakeClaim { owner: [n; 32], amount: if n < honest { real } else { 1 }, epoch: 3, key: pk(n) }).collect();
-        let stake = |o: &[u8; 32]| Some((claims[o[0] as usize].amount, vec![pk(o[0])]));
-        let mut taken = 0;
-        for seq in 0..5u64 {
-            let (chain, entry, out) = ([7u8; 32], [1u8; 32], *blake3::hash(&seq.to_le_bytes()).as_bytes());
-            let sigs: Vec<witness::WitnessSig> = (honest..honest + fakes).map(|n| witness::WitnessSig { chain, seq, entry, at: 0, sig: key(n).sign(&witness::WitnessSig::message(&chain, seq, &entry, 0)).to_bytes() }).collect();
-            taken += witness::accepted(&def_id, &chain, seq, &entry, &out, 3, &claims, &sigs, wallet::COMMITTEE, &stake).is_ok() as u32;
-        }
-        println!("{honest} real stakers of {real}, {fakes} fakes of 1: {taken} of 5 entries accepted by the fakes alone");
-        //CTRL assert_eq!(taken, 0, "{honest} real, {fakes} fakes");
-    }
 }

@@ -16,8 +16,8 @@ crate-type = ["cdylib", "rlib"]
 freenet-stdlib = { version = "0.10.0", features = ["contract"], optional = true }
 blake3 = { version = "1", default-features = false }
 ed25519-dalek = { version = "=2.2.0", default-features = false }
-# The beacon's state format (its height is every append rule's "now").
-craftworks-beacon-contract = { path = "../beacon", default-features = false }
+# The clock's state format (TOKEN §5b): its height is every append rule's "now", its tables say who may witness.
+craftworks-clock-contract = { path = "../clock", default-features = false }
 # The prolly tree (the same as every table's): a cut's history and received set, and the proofs entries carry about them.
 freenet-prolly = { path = "../../sdk/freenet-prolly" }
 # The account's KEY LOG (a chain's owner is a DID: its keys) and the one CREDENTIAL format naming a device's node key
@@ -37,7 +37,7 @@ contract-keys = { path = "../../sdk/craftworks-sdk/contract-keys" }
 [features]
 default = ["freenet-main-contract"]
 freenet-main-contract = ["dep:freenet-stdlib"]
-# Tests only: the baseline's key is one whose seed tests know (`witness::BASELINE_SEED`). Never in a build.
+# Tests only: a group's stake as tests hold it (`witness::GROUP_STAKE`), and switches that turn one check off. Never in a build.
 testlot = []
 
 [profile.release]

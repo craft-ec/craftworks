@@ -1,37 +1,25 @@
-//! WALLET VERIFICATION (docs/TOKEN.md §7a, foundation 6): what makes a balance VALUE. An entry is value once it is
-//! ACCEPTED — enough of its COMMITTEE (drawn by lot from the stake claims, [`crate::draw`]) signed it. A witness signs
-//! only by INDUCTION ([`may_witness`]): the chain holds as written, the entry before it is accepted, and every entry it
-//! cites (the send a receive credits, the lock a fill names, the lock and fill a claim names) is accepted. So an
-//! accepted entry stands on an accepted past, and a wallet checks ONE entry — the one paying it — and walks nothing.
+//! WALLET VERIFICATION (docs/TOKEN.md §5b, §7a, foundation 6): what makes a balance VALUE. An entry is value once it is
+//! ACCEPTED — 11 of the clock's 16 votes signed it ([`crate::witness::accepted`]). A witness signs only by INDUCTION
+//! ([`may_witness`]): the chain holds as written, the entry before it is accepted, and every entry it cites (the send a
+//! receive credits, the lock a fill names, the lock and fill a claim names) is accepted. So an accepted entry stands on
+//! an accepted past, and a wallet checks ONE entry — the one paying it — and walks nothing.
 
 use crate::draw::StakeClaim;
-use crate::witness::{self, WitnessSig};
+use crate::witness::{self, Accepted, WitnessSig};
 use crate::{supply, timed, walk, Body, ChainParams, Definition, Entry, Signer, State, Tok, Why};
 
-/// A committee's SEATS, each drawn by stake (`witness::seats`: 11 must sign; some are the baseline's while the network
-/// bootstraps).
-pub const COMMITTEE: usize = 16;
-/// How far behind the beacon a witness still signs an entry's stamp: one epoch. Further back, a writer could pick, among
-/// past epochs whose outputs are known, one whose committee for its place suits it (a first copy is taken without the
-/// append rules); within it, a lot is one try an epoch. A witness has a whole epoch to reach an entry. (One it never
-/// reached — its witnesses away — is not stuck: its owner SUPERSEDES it, TOKEN §3d, `crate::may_supersede`.)
+/// How far behind the clock a witness still signs an entry's stamp: one epoch. (One it never reached — its witnesses away
+/// — is not stuck: its owner SUPERSEDES it, TOKEN §3d, `crate::may_supersede`.)
 pub const FRESH: u64 = supply::EPOCH;
-/// The signatures a FULL committee needs (16 drawn seats, no baseline).
-pub const NEED: usize = 11;
+/// The heights at a table's start in which its holders witness nothing: the last signatures of the table before are on
+/// their way, and must not meet another entry accepted at the same place.
+pub const SETTLE: u64 = 3;
 
-/// Where a wallet (or a witness) reads the lot from: the STAKE POOL's token (`pool`: whose stake weighs the draw — one
-/// open pool for every token), its stake claims by epoch, the witness signatures held for (chain id, seq), the beacon's
-/// OUTPUT at a height, and a claimer's REAL stake at a height ([`stake_at`] over its chain in the pool — read only for
-/// those who signed). A place's signatures — (chain id, seq) — are read for a CLAIMS EPOCH (the third argument: its
-/// lot's), from that epoch's container of the place (`witness::Params`: its registry says who may sign there).
+/// Where a wallet (or a witness) reads from: the clock's VOTES (whose signature counts when), the witness signatures held
+/// for a place (chain id, seq), and what the entries name.
 pub struct Source<'a> {
-    pub pool: [u8; 32],
-    pub claims: &'a dyn Fn(u64) -> Vec<StakeClaim>,
+    pub votes: witness::Votes<'a>,
     pub sigs: Sigs<'a>,
-    pub out: &'a dyn Fn(u64) -> Option<[u8; 32]>,
-    pub stake_of: &'a dyn Fn(&[u8; 32], u64) -> Option<witness::Stake>,
-    /// A token's definition (its MARGIN sets when an entry's lot is drawn).
-    pub definition: &'a dyn Fn(&[u8; 32]) -> Option<Definition>,
     /// A PROGRAM's state by its contract id (an escrow's release and payouts are checked against it).
     pub program: &'a dyn Fn(&[u8; 32]) -> Option<Vec<u8>>,
     /// A token's FREEZE LIST, by its definition (a debit of a frozen — or paused — account is never signed).
@@ -47,8 +35,8 @@ pub struct Source<'a> {
     pub standing: &'a dyn Fn(&[u8; 32]) -> Option<craftworks_standing::record::State>,
 }
 
-/// A place's SIGNATURES as read: (chain id, seq, the claims epoch of its lot) → those its container holds.
-pub type Sigs<'a> = &'a dyn Fn(&[u8; 32], u64, u64) -> Vec<WitnessSig>;
+/// A place's SIGNATURES as read: (chain id, seq) → those its container holds.
+pub type Sigs<'a> = &'a dyn Fn(&[u8; 32], u64) -> Vec<WitnessSig>;
 
 /// A chain to find an entry `nonce` in: its live copy, or — the entry not there and the copy starting at a cut — its
 /// whole history.
@@ -60,55 +48,37 @@ fn holding(src: &Source, chain: &dyn Fn(&Tok, &[u8; 32]) -> Option<State>, t: &T
     (src.history)(t, o).filter(|h| has(h)).or(Some(live))
 }
 
-/// The LOT of an entry: (the claims' epoch, the beacon height its output is drawn at). Fixed by the entry's PLACE —
-/// never by what is written there: its base is its PREDECESSOR's stamp (two entries at one place share it, so they
-/// share one committee, and anyone signing both is burned); drawn `margin + 2` steps past the base, and never before
-/// the entry's own epoch's first step (an account idle for long is witnessed by the epoch's stakers, the claims frozen
-/// before any of its outputs existed: [`crate::claims`]). A chain's first entry, with no predecessor, at its epoch's
-/// first step. What stays choosable: writing in a LATER epoch draws again — one try an epoch.
-pub fn lot_of(e: &Entry, pred: Option<&Entry>, margin: u64) -> Result<(u64, u64), Why> {
-    // (The epoch's first STEP: its start + 1 — there is no step at height 0.)
-    let start = supply::epoch(e.stamp) * supply::EPOCH + 1;
-    let h = match pred {
-        Some(p) => (p.stamp + margin + 2).max(start),
-        None if e.seq == 0 => start,
-        None => return Err("an entry whose predecessor is not held"),
-    };
-    Ok((supply::epoch(h), h))
-}
-
-/// Is `e` of `chain` ACCEPTED (`pred`: the entry before it in its chain — its lot's base)? `Ok`: how many of its
-/// committee signed it.
-pub fn accept(src: &Source, chain: &ChainParams, e: &Entry, pred: Option<&Entry>) -> Result<usize, Why> {
-    let margin = (src.definition)(&chain.definition).ok_or("an entry of a token not known")?.margin;
-    let (epoch, height) = lot_of(e, pred, margin)?;
-    let out = (src.out)(height).ok_or("an entry whose lot is not drawn yet")?;
+/// Is `e` of `chain` ACCEPTED? `Ok`: the votes behind it.
+pub fn accept(src: &Source, chain: &ChainParams, e: &Entry) -> Result<Accepted, Why> {
     let id = chain.id();
-    let at = epoch * supply::EPOCH;
-    witness::accepted(&src.pool, &id, e.seq, &e.hash(), &out, epoch, &(src.claims)(epoch), &(src.sigs)(&id, e.seq, epoch), COMMITTEE, &|o| (src.stake_of)(o, at))
+    witness::accepted(src.votes, &id, e.seq, &e.hash(), &(src.sigs)(&id, e.seq))
 }
 
-/// Is standing epoch `epoch`'s STATEMENT root `root` ACCEPTED — its committee (drawn at `statement::lot_height`)
-/// signed that root at its `statement::witness_place` (seq 0)? What a payout by a statement rests on (a keeper mint's
-/// line): a root anyone may post, value only once witnessed.
-pub fn statement_accept(src: &Source, epoch: u64, root: &[u8; 32]) -> Result<usize, Why> {
-    use craftworks_reputation::statement::{lot_height, witness_place};
-    let h = lot_height(epoch);
-    let out = (src.out)(h).ok_or("a statement whose lot is not drawn yet")?;
-    let ce = h / supply::EPOCH;
-    let place = witness_place(epoch);
-    witness::accepted(&src.pool, &place, 0, root, &out, ce, &(src.claims)(ce), &(src.sigs)(&place, 0, ce), COMMITTEE, &|o| (src.stake_of)(o, ce * supply::EPOCH))
+/// Is standing epoch `epoch`'s STATEMENT root `root` ACCEPTED — signed at its `statement::witness_place` (seq 0) by the
+/// votes of a table that lent none ([`payable`])? What a payout by a statement rests on (a keeper mint's line): a root
+/// anyone may post, value only once witnessed.
+pub fn statement_accept(src: &Source, epoch: u64, root: &[u8; 32]) -> Result<Accepted, Why> {
+    let place = craftworks_reputation::statement::witness_place(epoch);
+    payable(witness::accepted(src.votes, &place, 0, root, &(src.sigs)(&place, 0))?)
+}
+
+/// NOTHING NEW UNDER A LOAN (TOKEN §5b): while votes are lent to the seed, what there is moves, and nothing is issued.
+pub fn payable(a: Accepted) -> Result<Accepted, Why> {
+    if a.lent {
+        return Err("a statement accepted while votes are lent to the seed");
+    }
+    Ok(a)
 }
 
 /// What VALID STAKE (TOKEN §7a) is read from: the POINTERS posted for an epoch (every bag of its chain, decoded), a
-/// staker's POOL CHAIN (its params and state, whole from seq 0), the beacon's outputs, a place's witness signatures. A
+/// staker's POOL CHAIN (its params and state, whole from seq 0), the clock's votes, a place's witness signatures. A
 /// read not there: `None` / empty.
 pub struct StakeReads<'a> {
     pub pool: [u8; 32],
     pub pool_def: &'a Definition,
     pub pointers: &'a dyn Fn(u64) -> Vec<crate::pointers::Pointer>,
     pub chain: &'a dyn Fn(&[u8; 32]) -> Option<(ChainParams, State)>,
-    pub out: &'a dyn Fn(u64) -> Option<[u8; 32]>,
+    pub votes: witness::Votes<'a>,
     pub sigs: Sigs<'a>,
 }
 
@@ -169,13 +139,13 @@ pub fn seat_of(cp: &ChainParams, d: &Definition, st: &State, epoch: u64) -> Opti
     Some((StakeClaim { owner: cp.owner, amount, epoch, key }, j))
 }
 
-/// The VALID STAKERS of claims epoch `epoch`, `V(E)` (TOKEN §7a; audit C2b, 10-12): who stands in E's lots. The
+/// The VALID STAKERS of claims epoch `epoch`, `V(E)` (TOKEN §7a; audit C2b, 10-12): whose stake counts in E. The
 /// CANDIDATES are `V(E−1)` and the stakers POINTED to for E before its freeze ([`crate::pointers`]: anyone posts one,
 /// the bags freeze, and a pointer dated at or past the freeze is ignored here too; so a pointer is
 /// first checked on CPU — its own signatures accept its claim before the freeze, `Pointer::accepted` — and only one that
 /// passes has its chain read: a flood of forged pointers costs readers CPU, never a read, and never a seat). A candidate
 /// counts if its pool chain gives it a SEAT ([`seat_of`]: a claim for E, its stake behind it, at E's start) and its LAST
-/// entry before E's start is ACCEPTED — by its committee drawn from `V` of that entry's own lot epoch, counting only
+/// entry before E's start is ACCEPTED, counting only
 /// signatures made BEFORE E's FREEZE (`witness::accepted_before` at `pointers::frozen_at(E)`). A witness signs an entry
 /// only once its predecessor is accepted (`may_witness`), so that one acceptance vouches for the whole history — the
 /// claim among it, which its witnesses signed only on its writer's LIVENESS ([`live`]: its standing record answered in
@@ -202,7 +172,7 @@ pub fn valid_stakers(r: &StakeReads, epoch: u64, memo: &std::cell::RefCell<std::
         if owners.contains(&p.owner) || (p.at >= freeze && on!(LATE)) {
             continue;
         }
-        if !on!(PREFILTER) || p.accepted(&r.pool, &pool_chain(&p.owner).id(), epoch, r.out, &before) {
+        if !on!(PREFILTER) || p.accepted(&pool_chain(&p.owner).id(), epoch, r.votes) {
             owners.push(p.owner);
         }
     }
@@ -213,18 +183,9 @@ pub fn valid_stakers(r: &StakeReads, epoch: u64, memo: &std::cell::RefCell<std::
         let Some((cp, st)) = (r.chain)(&owner) else { continue };
         let Some((seat, j)) = seat_of(&cp, r.pool_def, &st, epoch) else { continue };
         let e = &st.entries[j];
-        let Ok((lot_epoch, h)) = lot_of(e, j.checked_sub(1).map(|k| &st.entries[k]), r.pool_def.margin) else { continue };
-        if lot_epoch >= epoch {
+        let id = cp.id();
+        if on!(ACCEPTANCE) && witness::accepted_before(r.votes, &id, e.seq, &e.hash(), &(r.sigs)(&id, e.seq), freeze).is_err() {
             continue;
-        }
-        if on!(ACCEPTANCE) {
-            let Some(o) = (r.out)(h) else { continue };
-            let prior = valid_stakers(r, lot_epoch, memo);
-            let id = cp.id();
-            let sigs = (r.sigs)(&id, e.seq, lot_epoch);
-            if witness::accepted_before(&r.pool, &id, e.seq, &e.hash(), &o, lot_epoch, &prior, &sigs, COMMITTEE, &|w| stake_from(&prior, w), freeze).is_err() {
-                continue;
-            }
         }
         out.push(seat);
     }
@@ -242,16 +203,11 @@ pub fn live(record: Option<&craftworks_standing::record::State>, key: &[u8; 32],
     record.is_some_and(|r| r.epochs.iter().any(|e| e.answers.iter().any(|a| a.key == *key && a.height >= from && a.height <= stamp)))
 }
 
-/// A staker's stake as its VALID claim stands (`valid_stakers`: its stake already proved — what a signature counts for).
-pub fn stake_from(valid: &[StakeClaim], owner: &[u8; 32]) -> Option<witness::Stake> {
-    valid.iter().find(|c| c.owner == *owner).map(|c| (c.amount, vec![c.key]))
-}
-
 /// A staker's STAKE at beacon height `at` — what its chain (`p`, in the pool `d`) held staked after its entries stamped
 /// before `at` — and the keys that stake burns for: its device writer's then, and those it had retired while staked.
 /// (Unbonding amounts stay burnable but are not counted.) `Err`: the chain as given starts after `at` (a cut) — read it
 /// whole first (`cut::whole`).
-pub fn stake_at(p: &ChainParams, d: &Definition, s: &State, at: u64) -> Result<witness::Stake, Why> {
+pub fn stake_at(p: &ChainParams, d: &Definition, s: &State, at: u64) -> Result<(u128, Vec<[u8; 32]>), Why> {
     let n = s.entries.iter().take_while(|e| e.stamp < at).count();
     if s.entries.first().is_some_and(|e| e.seq != 0 && e.stamp >= at) {
         return Err("a stake before what is held");
@@ -273,10 +229,8 @@ pub fn stake_at(p: &ChainParams, d: &Definition, s: &State, at: u64) -> Result<w
 /// The entries `e` (of `p`'s chain) CITES in other chains, found in them as `chain` reads them: a receive's send; a
 /// vesting step's vest. A mint cites its supply shard (signed by the mint authority, not witnessed); an escrow's
 /// release and payouts, its program (checked by `program_entry`). `Err`: a cited entry not found.
-/// Each with the entry before it in its chain (its lot's base; `None` if that chain is held from it).
-#[allow(clippy::type_complexity)]
-pub fn cited(p: &ChainParams, e: &Entry, chain: &dyn Fn(&Tok, &[u8; 32]) -> Option<State>) -> Result<Vec<(ChainParams, Entry, Option<Entry>)>, Why> {
-    let find = |t: Tok, owner: [u8; 32], pick: &dyn Fn(&Entry) -> bool| -> Result<(ChainParams, Entry, Option<Entry>), Why> {
+pub fn cited(p: &ChainParams, e: &Entry, chain: &dyn Fn(&Tok, &[u8; 32]) -> Option<State>) -> Result<Vec<(ChainParams, Entry)>, Why> {
+    let find = |t: Tok, owner: [u8; 32], pick: &dyn Fn(&Entry) -> bool| -> Result<(ChainParams, Entry), Why> {
         let c = p.at(t, owner);
         let held = chain(&t, &owner).ok_or("a cited chain not held")?;
         let i = held.entries.iter().position(pick).ok_or("a cited entry not held")?;
@@ -284,7 +238,7 @@ pub fn cited(p: &ChainParams, e: &Entry, chain: &dyn Fn(&Tok, &[u8; 32]) -> Opti
         if crate::is_superseded(&held, held.entries[i].seq) {
             return Err("a cited entry its owner superseded");
         }
-        Ok((c, held.entries[i].clone(), i.checked_sub(1).map(|j| held.entries[j].clone())))
+        Ok((c, held.entries[i].clone()))
     };
     Ok(match &e.body {
         Body::Receive { from, .. } | Body::Vested { from, .. } | Body::FeeClaim { from, .. } => vec![find(p.tok(), *from, &|x| crate::debit_for(x, &p.owner, e))?],
@@ -294,13 +248,13 @@ pub fn cited(p: &ChainParams, e: &Entry, chain: &dyn Fn(&Tok, &[u8; 32]) -> Opti
             let t = Tok { definition: sold.0.definition, item: crate::numbered_item(&sold.0.definition, *copy) };
             let held = chain(&t, &p.owner).ok_or("a cited chain not held")?;
             let i = held.entries.iter().rposition(|x| x.stamp <= *at).ok_or("a cited entry not held")?;
-            vec![(p.at(t, p.owner), held.entries[i].clone(), i.checked_sub(1).map(|j| held.entries[j].clone()))]
+            vec![(p.at(t, p.owner), held.entries[i].clone())]
         }
         _ => vec![],
     })
 }
 
-/// THE WITNESS RULE: may a drawn witness sign `p`'s entry at `seq` (of token `d`)? The chain UP TO that entry holds — `holds`, the
+/// THE WITNESS RULE: may a holder of votes sign `p`'s entry at `seq` (of token `d`)? The chain UP TO that entry holds — `holds`, the
 /// contract's check from scratch, run on that prefix so the entry is among the last the contract checks in full (its
 /// citations against what they cite, not only their names); for a CUT, also the history it summarises read whole and audited (`cut::whole`,
 /// `cut::audit` — a holder that never had the prefix takes a cut as given) — and is not forked; the entry before it is
@@ -313,6 +267,10 @@ pub fn cited(p: &ChainParams, e: &Entry, chain: &dyn Fn(&Tok, &[u8; 32]) -> Opti
 /// at one seq: that is the equivocation that burns the witness's stake — the witness's own memory.)
 #[allow(clippy::too_many_arguments)]
 pub fn may_witness(src: &Source, p: &ChainParams, d: &Definition, s: &State, seq: u64, now: u64, holds: &dyn Fn(&State) -> Result<(), Why>, chain: &dyn Fn(&Tok, &[u8; 32]) -> Option<State>) -> Result<[u8; 32], Why> {
+    // A table's holders let the one before it finish first ([`SETTLE`]).
+    if (src.votes)(now).is_some_and(|t| t.n > 0 && now < t.from + SETTLE) {
+        return Err("a table that only just began");
+    }
     if s.fork.is_some() {
         return Err("a forked chain");
     }
@@ -348,7 +306,7 @@ pub fn may_witness(src: &Source, p: &ChainParams, d: &Definition, s: &State, seq
     }
     // A place already TAKEN: another entry at this seq accepted (an owner's later outranking entry, or a fork shown to
     // another committee) — never a second one (audit 10-10).
-    taken(src, p, d.margin, s, i)?;
+    taken(src, p, e)?;
     // A RELEASE or PAYOUT of a program: the program BACKED by real, accepted escrows to it.
     program_entry(src, p, s, i, chain)?;
     // A STAKE CLAIM: its writer LIVE — its standing record answered in the epoch it is stamped in ([`live`]).
@@ -365,9 +323,9 @@ pub fn may_witness(src: &Source, p: &ChainParams, d: &Definition, s: &State, seq
     }
     match (&e.body, i.checked_sub(1)) {
         // A SUPERSEDE stands on the entry before what it voids, not on its (void) predecessor (TOKEN §3d).
-        (Body::Supersede { from }, _) => supersede_rests(src, p, d.margin, s, i, *from)?,
+        (Body::Supersede { from }, _) => supersede_rests(src, p, s, i, *from)?,
         (_, Some(j)) => {
-            accept(src, p, &s.entries[j], j.checked_sub(1).map(|k| &s.entries[k]))?;
+            accept(src, p, &s.entries[j])?;
         }
         (_, None) if seq != 0 => return Err("an entry whose predecessor is not held"),
         (_, None) => {}
@@ -375,31 +333,28 @@ pub fn may_witness(src: &Source, p: &ChainParams, d: &Definition, s: &State, seq
     // On the account's CURRENT key (the append rule a first copy skips): a device stolen before a rotation signs
     // nothing a witness takes.
     crate::on_current_key(s, i, (src.keys)(&p.owner).as_ref())?;
-    for (c, x, before) in cited(p, e, chain)? {
-        accept(src, &c, &x, before.as_ref())?;
+    for (c, x) in cited(p, e, chain)? {
+        accept(src, &c, &x)?;
     }
     Ok(e.hash())
 }
 
 /// What a SUPERSEDE (entry `i` of `s`, voiding seqs `from` on) stands on (TOKEN §3d): the entry before `from` ACCEPTED
-/// (so it voids only an unaccepted tail), and NO witness signature at any place it voids — under each place's own lot
-/// (where its committee signs). What the contract already holds it to (`walk`): a tail stamped so long ago that no
+/// (so it voids only an unaccepted tail), and NO witness signature at any place it voids. What the contract already holds it to (`walk`): a tail stamped so long ago that no
 /// witness signs it, nor any container takes a signature of it, again (`may_supersede`). So nothing anyone was credited
 /// by — nor anything a committee began to sign — is ever voided; and a voided entry can never become value after.
-pub fn supersede_rests(src: &Source, p: &ChainParams, margin: u64, s: &State, i: usize, from: u64) -> Result<(), Why> {
+pub fn supersede_rests(src: &Source, p: &ChainParams, s: &State, i: usize, from: u64) -> Result<(), Why> {
     let id = p.id();
     let j = s.entries[..i].iter().position(|x| x.seq == from).ok_or("a supersede of nothing held")?;
     match j.checked_sub(1) {
         Some(k) => {
-            accept(src, p, &s.entries[k], k.checked_sub(1).map(|m| &s.entries[m]))?;
+            accept(src, p, &s.entries[k])?;
         }
         None if from != 0 => return Err("an entry whose predecessor is not held"),
         None => {}
     }
-    for k in j..i {
-        let x = &s.entries[k];
-        let (lot_epoch, _) = lot_of(x, k.checked_sub(1).map(|m| &s.entries[m]), margin)?;
-        if (src.sigs)(&id, x.seq, lot_epoch).iter().any(|w| w.chain == id && w.seq == x.seq) {
+    for x in &s.entries[j..i] {
+        if (src.sigs)(&id, x.seq).iter().any(|w| w.chain == id && w.seq == x.seq) {
             return Err("a supersede of an entry a witness signed");
         }
     }
@@ -433,7 +388,7 @@ pub fn program_backed(src: &Source, base: &ChainParams, prog: &[u8; 32], chain: 
         if c.entries[i..].iter().any(|y| matches!(&y.body, Body::Reclaim { escrow } if escrow == nonce)) {
             return Err("a program listing an escrow reclaimed");
         }
-        accept(src, &base.at(*tok, *owner), x, i.checked_sub(1).map(|j| &c.entries[j]))?;
+        accept(src, &base.at(*tok, *owner), x)?;
     }
     // Its verdict's ROOT (right after its section) the one ACCEPTED for the epoch — a verdict under any other root backs
     // nothing (and its escrows are reclaimable).
@@ -501,32 +456,15 @@ pub(crate) fn program_entry(src: &Source, p: &ChainParams, s: &State, i: usize, 
     }
 }
 
-/// Is the place of entry `i` already TAKEN by a DIFFERENT entry its committee accepted? The lot is drawn from the
-/// predecessor's stamp (and the entry's epoch), so the committees of every epoch from the predecessor's to this
-/// entry's are asked (`margin`: its token's).
-fn taken(src: &Source, p: &ChainParams, margin: u64, s: &State, i: usize) -> Result<(), Why> {
-    let e = &s.entries[i];
+/// Is `e`'s place already TAKEN by a DIFFERENT entry accepted there — under whichever table?
+fn taken(src: &Source, p: &ChainParams, e: &Entry) -> Result<(), Why> {
     let id = p.id();
-    let pred = i.checked_sub(1).map(|j| &s.entries[j]);
-    let from = pred.map_or(supply::epoch(e.stamp), |x| supply::epoch(x.stamp));
-    for epoch in from..=supply::epoch(e.stamp) {
-        let start = epoch * supply::EPOCH + 1;
-        let h = pred.map_or(start, |x| (x.stamp + margin + 2).max(start));
-        // (Each lot's signatures are kept under its own claims epoch: `witness::Params`.)
-        let sigs = (src.sigs)(&id, e.seq, supply::epoch(h));
-        let mut others: Vec<[u8; 32]> = sigs.iter().filter(|x| x.chain == id && x.seq == e.seq && x.entry != e.hash()).map(|x| x.entry).collect();
-        others.sort();
-        others.dedup();
-        if others.is_empty() {
-            continue;
-        }
-        let Some(out) = (src.out)(h) else { continue };
-        let at = supply::epoch(h) * supply::EPOCH;
-        for other in &others {
-            if witness::accepted(&src.pool, &id, e.seq, other, &out, supply::epoch(h), &(src.claims)(supply::epoch(h)), &sigs, COMMITTEE, &|o| (src.stake_of)(o, at)).is_ok() {
-                return Err("a place another entry was accepted at");
-            }
-        }
+    let sigs = (src.sigs)(&id, e.seq);
+    let mut others: Vec<[u8; 32]> = sigs.iter().map(|x| x.entry).filter(|x| *x != e.hash()).collect();
+    others.sort();
+    others.dedup();
+    if others.iter().any(|o| witness::accepted(src.votes, &id, e.seq, o, &sigs).is_ok()) {
+        return Err("a place another entry was accepted at");
     }
     Ok(())
 }
@@ -540,7 +478,7 @@ fn released_under(src: &Source, p: &ChainParams, sec: &crate::escrow::Section, c
         let released = |c: &State| c.entries.iter().any(|x| matches!(&x.body, Body::Unescrow { escrow, verdict, .. } if escrow == nonce && *verdict == h));
         let c = holding(src, chain, tok, owner, &released).ok_or("an escrow's chain not read")?;
         let i = c.entries.iter().position(|x| matches!(&x.body, Body::Unescrow { escrow, verdict, .. } if escrow == nonce && *verdict == h)).ok_or("a payout before every escrow of its verdict is released")?;
-        accept(src, &p.at(*tok, *owner), &c.entries[i], i.checked_sub(1).map(|j| &c.entries[j]))?;
+        accept(src, &p.at(*tok, *owner), &c.entries[i])?;
     }
     Ok(())
 }

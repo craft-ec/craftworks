@@ -8,7 +8,7 @@ fn sk(g: u8, n: u64) -> SigningKey {
 /// Group `g`'s seat in table `n` (a key for that table alone).
 fn seat(g: u8, n: u64, votes: u8) -> Seat {
     let k = sk(g, n);
-    Seat { group: [g; 32], key: k.verifying_key().to_bytes(), votes, tip: link(&k.to_bytes(), 0) }
+    Seat { group: [g; 32], key: k.verifying_key().to_bytes(), by: hash("test witness", &[&[g]]), votes, tip: link(&k.to_bytes(), 0) }
 }
 /// The seed's reserve key.
 const RESERVE: u8 = 201;
@@ -77,6 +77,8 @@ fn the_seed_starts_alone_and_the_clock_is_wall_time() {
     // After a pause it goes on at the time it is: no steps to catch up.
     let s = merge(&p, &s, &open(step(&p, &p.first(), 12_000, SEED, &[SEED])));
     assert_eq!((s.height(), p.height_at(1_000_000 + 12_000 * 5_000)), (12_000, 12_000));
+    assert_eq!(wire::height(&wire::encode(&s)), Some(12_000));
+    assert_eq!((s.table_at(0), State::default().table_at(0)), (Some(&p.first()), None));
     assert_eq!(wire::decode(&wire::encode(&s)), Some(s));
 }
 

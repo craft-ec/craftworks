@@ -2564,14 +2564,15 @@ fn merge_aligned(pre: &[Entry], a: &State, b: &State) -> State {
     }
 }
 
-/// The beacon's height in its state's bytes (`None`: not a beacon state).
-pub fn beacon_height(b: &[u8]) -> Option<u64> {
-    craftworks_beacon_contract::wire::decode(b).map(|s| s.height())
+/// The CLOCK's height in its state's bytes (TOKEN §5b; `None`: not a clock's state). The clock is what every param and
+/// definition here names `beacon`.
+pub fn clock_height(b: &[u8]) -> Option<u64> {
+    craftworks_clock_contract::wire::height(b)
 }
 
 #[cfg(feature = "freenet-main-contract")]
 mod contract {
-    use super::{accept, authority, beacon_height, freeze, pointers, operators, supply, witness, check, cited_chains, cited_chains_from, id, merge, new_from, prune, ChainParams, Definition, DEFINITION};
+    use super::{accept, authority, clock_height, freeze, pointers, operators, supply, witness, check, cited_chains, cited_chains_from, id, merge, new_from, prune, ChainParams, Definition, DEFINITION};
     use freenet_stdlib::prelude::*;
 
     pub struct Token;
@@ -2629,7 +2630,7 @@ mod contract {
             return UpdateModification::requires([p.definition, p.beacon].iter().map(|w| RelatedContract { contract_instance_id: ContractInstanceId::new(*w), mode: RelatedMode::StateOnce }).collect());
         };
         let d = authority_definition(&p, &db).ok_or(ContractError::InvalidUpdate)?;
-        let now = beacon_height(&bb).ok_or(ContractError::InvalidUpdate)?;
+        let now = clock_height(&bb).ok_or(ContractError::InvalidUpdate)?;
         authority::sets_at(&p.definition, (&d.mint, &d.freeze), &merged, u64::MAX).map_err(why)?;
         authority::fresh(&held, &merged, now, d.margin).map_err(why)?;
         Ok(UpdateModification::valid(State::from(merged.encode())))
@@ -2678,7 +2679,7 @@ mod contract {
         }
         let d = got(&a.definition).and_then(|db| authority_definition(&a, &db)).ok_or(ContractError::InvalidUpdate)?;
         let chain = got(&a.id()).and_then(|b| authority::Chain::decode(&b)).ok_or(ContractError::InvalidUpdate)?;
-        let now = got(&a.beacon).and_then(|b| beacon_height(&b)).ok_or(ContractError::InvalidUpdate)?;
+        let now = got(&a.beacon).and_then(|b| clock_height(&b)).ok_or(ContractError::InvalidUpdate)?;
         check(&d, &chain, &held, &merged, now).map_err(why)?;
         Ok(UpdateModification::valid(State::from(encode(&merged))))
     }
@@ -2816,7 +2817,7 @@ mod contract {
             return UpdateModification::requires(want.iter().map(|w| RelatedContract { contract_instance_id: ContractInstanceId::new(*w), mode: RelatedMode::StateOnce }).collect());
         }
         let d = got(&p.definition).filter(|db| id(&p.code_hash, db) == p.definition).and_then(|db| Definition::decode(&db)).ok_or(ContractError::InvalidUpdate)?;
-        let now = got(&p.beacon).and_then(|b| beacon_height(&b)).ok_or(ContractError::InvalidUpdate)?;
+        let now = got(&p.beacon).and_then(|b| clock_height(&b)).ok_or(ContractError::InvalidUpdate)?;
         let log = got(&p.keys_id()).and_then(|b| craftworks_idlog_contract::read(&p.owner, &b)).ok_or(ContractError::InvalidUpdate)?;
         operators::holds(&p, &log, &merged).map_err(why)?;
         operators::fresh(&held, &merged, now, d.margin, log.head().seq).map_err(why)?;
@@ -2860,7 +2861,7 @@ mod contract {
         let Some(bb) = beacon else {
             return UpdateModification::requires(vec![RelatedContract { contract_instance_id: ContractInstanceId::new(p.beacon), mode: RelatedMode::StateOnce }]);
         };
-        let now = beacon_height(&bb).ok_or(ContractError::InvalidUpdate)?;
+        let now = clock_height(&bb).ok_or(ContractError::InvalidUpdate)?;
         Ok(UpdateModification::valid(encode(&pointers::take(&p, &held, &given, now))))
     }
 
@@ -2871,24 +2872,22 @@ mod contract {
     }
 
     /// Their UPDATE (`witness::merge`): what is given that does not read is ignored, never fatal; a NEW signature is
-    /// taken only with the BEACON read in the same round (its signed `at` checked against the beacon's height:
-    /// `witness::fresh`), and — by a key other than the baseline — the POOL CHAIN of the staker it names too (its
-    /// claim for the place's epoch written by that key: `witness::may_sign`). At most `MAX_RELATED − 1` stakers' chains a
-    /// round (the lowest named): signatures naming others wait for a later update.
+    /// taken only with the CLOCK read in the same round — its key seated in the table in force at its signed `at`, which
+    /// is checked against the clock's height (`witness::fresh`).
     fn witnesses_update(params: &[u8], state: &[u8], data: Vec<UpdateData<'static>>) -> Result<UpdateModification<'static>, ContractError> {
         let p = witness::Params::decode(params).ok_or(ContractError::InvalidState)?;
         let held = witness::Signatures::decode(state).ok_or(ContractError::InvalidState)?;
         let mut given = witness::Signatures::default();
-        let mut related: Vec<([u8; 32], Vec<u8>)> = Vec::new();
+        let mut clock = None;
         for d in data {
             let b: &[u8] = match &d {
                 UpdateData::State(s) => s.as_ref(),
                 UpdateData::Delta(x) => x.as_ref(),
                 UpdateData::StateAndDelta { delta, .. } => delta.as_ref(),
                 UpdateData::RelatedState { related_to, state } => {
-                    let mut k = [0u8; 32];
-                    k.copy_from_slice(related_to.as_bytes());
-                    related.push((k, state.as_ref().to_vec()));
+                    if related_to.as_bytes() == p.clock {
+                        clock = Some(craftworks_clock_contract::wire::decode(state.as_ref()).ok_or(ContractError::InvalidUpdate)?);
+                    }
                     continue;
                 }
                 _ => continue,
@@ -2897,20 +2896,10 @@ mod contract {
                 given.items.extend(g.items);
             }
         }
-        let got = |w: &[u8; 32]| related.iter().find(|(k, _)| k == w).map(|(_, b)| b.clone());
-        // What must be read first: each one a new signature needs and this round did not bring.
-        let (need_beacon, owners) = witness::needs(&held, &given, super::MAX_RELATED - 1);
-        let mut want: Vec<[u8; 32]> = owners.iter().map(|o| p.pool_chain(o).id()).collect();
-        if need_beacon {
-            want.push(p.beacon);
+        if clock.is_none() && witness::news(&held, &given) {
+            return UpdateModification::requires(vec![RelatedContract { contract_instance_id: ContractInstanceId::new(p.clock), mode: RelatedMode::StateOnce }]);
         }
-        let missing: Vec<RelatedContract> = want.iter().filter(|w| got(w).is_none()).map(|w| RelatedContract { contract_instance_id: ContractInstanceId::new(*w), mode: RelatedMode::StateOnce }).collect();
-        if !missing.is_empty() {
-            return UpdateModification::requires(missing);
-        }
-        let chain = |o: &[u8; 32]| owners.contains(o).then(|| got(&p.pool_chain(o).id())).flatten().and_then(|b| super::State::decode(&b));
-        let now = got(&p.beacon).as_deref().and_then(beacon_height);
-        Ok(UpdateModification::valid(State::from(witness::merge(&p, &held, &given, &chain, now).encode())))
+        Ok(UpdateModification::valid(State::from(witness::merge(&p, &held, &given, clock.as_ref()).encode())))
     }
 
     #[contract]
@@ -3050,7 +3039,7 @@ mod contract {
                     return Err(ContractError::InvalidUpdate);
                 }
                 let d = Definition::decode(&db).ok_or(ContractError::InvalidUpdate)?;
-                let now = beacon_height(&bb).ok_or(ContractError::InvalidUpdate)?;
+                let now = clock_height(&bb).ok_or(ContractError::InvalidUpdate)?;
                 let chain = |t: &super::Tok, owner: &[u8; 32]| got(&p.at(*t, *owner).id()).and_then(|b| super::State::decode(&b));
                 let keys = got(&p.keys_id()).and_then(|b| craftworks_idlog_contract::read(&p.owner, &b));
                 if let Some(fl) = freeze_id {

@@ -284,10 +284,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "craftworks-beacon-contract"
+name = "craftworks-clock-contract"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "ed25519-dalek",
 ]
 
 [[package]]
@@ -345,7 +346,7 @@ dependencies = [
  "blake3",
  "contract-keys",
  "craftworks-bag-contract",
- "craftworks-beacon-contract",
+ "craftworks-clock-contract",
  "craftworks-identity",
  "craftworks-idlog-contract",
  "craftworks-reputation",
