@@ -7,7 +7,8 @@
 //         // domain) — `actions`: its tools; `corner`: one element in its corner (a pin); `below`: under it (labels);
 //         // `by`: false hides who made it; `open`: what a click does where it is not a link (`href` null: a note edited
 //         // in place); `lead`: beside it, first (a post's votes); `body`: its content whole (its own page), instead of
-//         // the list's preview
+//         // the list's preview; `tile`: a post as a tile on a wall (its picture first); `where`: false leaves out the
+//         // space it is in (a list that is that space's)
 //   cards.track(item, { href })   // an audio as a library's row
 //   cards.maker(item, href, name)   // who made a song (its show, its author): opens their page, beside `href`
 //   cards.embed(ref)          // ANY item embedded in text (`![title](item:REF)`: a post, a note, a file, a video…) —
@@ -122,6 +123,18 @@ export async function start(ctx) {
     .cw-stack .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cw-line); cursor: pointer; }
     .cw-stack .dot.on { background: var(--cw-accent); }
     .cw-post.link .text .preview { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
+    /* A TILE on a wall (Board): its picture first, edge to edge; its words; what can be done at its foot, level with its neighbours'. */
+    .cw-post.tile { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); border-radius: 18px; background: var(--cw-chrome); overflow: clip; cursor: pointer; box-shadow: inset 0 0 0 1px var(--cw-line); }
+    .cw-post.tile:hover { box-shadow: 0 0 0 2px var(--cw-line); }
+    .cw-post.tile .cw-stack { margin: 0; --stack-h: 210px; }
+    .cw-post.tile .cw-stack .vp { border: 0; border-radius: 0; }
+    .cw-post.tile .cw-stack .dots { position: absolute; left: 0; right: 0; bottom: 8px; margin: 0; }
+    .cw-post.tile .in { grid-row: 2; padding: var(--cw-space-4) var(--cw-space-4) var(--cw-space-3); display: flex; flex-direction: column; gap: 8px; }
+    .cw-post.tile h3 { font-size: 1.3rem; line-height: 1.25; font-weight: 650; letter-spacing: -.01em; }
+    .cw-post.tile .text { color: var(--cw-muted); flex: 1 0 auto; }
+    .cw-post.tile .text .preview { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; margin: 0; }
+    .cw-post.tile.pic .text .preview { -webkit-line-clamp: 2; }
+    .cw-post.tile .acts { margin: 4px 0 0 -4px; }
     .cw-track { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--cw-line); }
     .cw-track .n { font-weight: 600; }
     .cw-track .acts { display: flex; gap: 6px; margin-left: auto; }`;
@@ -287,15 +300,18 @@ export async function start(ctx) {
 
   // A POST (any text item: a post, a link, a question…): where it is, who and when, its title; in a list its text cut
   // short and its files' thumbnails (a list never plays anything) — on its own page (`body`) its content whole.
-  function text(it, { href, actions, by, open, lead, body }) {
+  function text(it, { href, actions, by, open, lead, body, tile, where: placed = true }) {
     const list = !body;
-    const where = it.board ? h("span", { className: "b", textContent: `b/${it.board.name ?? it.board.id?.slice(0, 8)}` }) : null;
-    if (it.board) when("space", s => void (where.textContent = `b/${s.shown(it.board)}`));
+    const where = it.board && placed ? h("span", { className: "b", textContent: it.board.name ?? it.board.id?.slice(0, 8) }) : null;
+    if (where) when("space", s => void (where.textContent = s.shown(it.board)));
+    const stack = m => carousel(it.files.filter(f => VISUAL.has(m.kindOf(f))).map(f => m.fileView(f, { item: it.ref, alt: it.title })));
+    const pictured = tile && it.files?.some(f => /^(image|video)\//.test(f.type ?? "") || f.type === MANIFEST);
     // WHO posted it, where and when; the title; the text (cut short in a list; whole on its page); then ONE row of what
     // can be done — its votes (`lead`) first — the same in a list and on its page.
     const c = h(
       list && href ? "a" : "article",
-      { className: `cw-post${list ? " link" : " full"}`, ...(list && href ? { href } : {}) },
+      { className: `cw-post${tile ? ` tile${pictured ? " pic" : ""}` : list ? " link" : " full"}`, ...(list && href ? { href } : {}) },
+      pictured ? when("markdown", stack) : null,
       h(
         "div",
         { className: "in" },
@@ -318,7 +334,7 @@ export async function start(ctx) {
           h(
             "div",
             { className: "text" },
-            it.files?.length ? when("markdown", m => carousel(it.files.filter(f => VISUAL.has(m.kindOf(f))).map(f => m.fileView(f, { item: it.ref, alt: it.title })))) : null,
+            it.files?.length && !pictured ? when("markdown", stack) : null,
             it.body && !gated(it) ? when("markdown", m => h("p", { className: "preview", textContent: m.plain(it.body) })) : null,
             it.files?.length ? when("markdown", m => when("attachments", a => (it.files.some(f => !VISUAL.has(m.kindOf(f))) ? a.show(it.files.filter(f => !VISUAL.has(m.kindOf(f))), { item: it.ref ?? null }) : null))) : null,
           ),
@@ -416,13 +432,13 @@ export async function start(ctx) {
     return c;
   }
   const LOOKS = { video: media, audio: media, book, note, file, image: file, document: file, text, caption, paste, wiki: text, vote: text, bundle: text };
-  function card(it, { href = items.pageOf(it.ref, it.kind), actions = [], by = true, corner = null, below = null, open = null, lead = null, body = null } = {}) {
+  function card(it, { href = items.pageOf(it.ref, it.kind), actions = [], by = true, corner = null, below = null, open = null, lead = null, body = null, tile = false, where = true } = {}) {
     const look = LOOKS[it.kind] ?? LOOKS[kinds.domain(it.kind)];
     if (!look) throw new Error(`no look for ${it.kind} yet`);
     // Its marks: in the look's own place below it (a note, a file), else after it.
     const m = marks(it, { labels: !below });
     if (look === note || look === file) return look(it, { href, actions, by, corner, below: below ? h("div", {}, below, m) : m, open, lead, body });
-    const el = look(it, { href, actions, by, corner, below, open, lead, body });
+    const el = look(it, { href, actions, by, corner, below, open, lead, body, tile, where });
     // (Above what can be done with it: its action row stays last.)
     const box = el.querySelector(".in") ?? el;
     box.insertBefore(m, [...box.children].find(x => x.classList.contains("acts")) ?? null);

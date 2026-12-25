@@ -50,48 +50,34 @@ export async function mount(ctx, el) {
       { yoursOn: page && w.by === me, create: { label: "Post", href: at.space ? `${base()}/submit` : "#/board/submit", on: !!w.submit } },
     );
   };
-  el.classList.add("cw-fill");
   el.innerHTML = `
     <style>@layer apps {
-      /* The whole area (.cw-fill, as Chat and Mail): its posts and its side, each a pane scrolling itself. */
-      .bd { display: grid; grid-template-columns: minmax(0, 1fr) 300px; height: 100%; min-height: 0; }
-      .bd:has(> .side:empty) { grid-template-columns: minmax(0, 1fr); }
-      .bd > .side:empty { display: none; }
-      .bd > .main { overflow-y: auto; min-height: 0; padding: var(--cw-space-3) var(--cw-gutter); align-content: start; justify-items: center; }
-      .bd > .main > * { width: 100%; max-width: 760px; box-sizing: border-box; }
-      .bd > .side { overflow-y: auto; min-height: 0; padding: var(--cw-space-4) var(--cw-gutter); align-content: start; }
-      @media (max-width: 900px) { .bd { display: block; overflow-y: auto; } .bd > .side { border-top: 1px solid var(--cw-line); } .bd > .main, .bd > .side { overflow: visible; } }
-      .bd button { font: inherit; cursor: pointer; }
-      .bd a:not([class]) { color: inherit; }
-      .bd a { text-decoration: none; }
-      .bd .main { display: grid; gap: var(--cw-space-2); min-width: 0; }
-      .bd .panel { background: var(--cw-chrome); border-radius: var(--cw-radius); padding: var(--cw-space-4); display: grid; gap: var(--cw-space-2); }
-      .bd .side { display: grid; gap: var(--cw-space-3); }
-      .bd .side .who { display: flex; align-items: center; gap: var(--cw-space-2); }
-      .bd .posts { display: grid; min-width: 0; }
-      .bd .side h3 { margin: 0; }
-      .bd .side p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
-      .bd .side ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
-      .bd .side li button.link { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 4px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
-      .bd .side li button.link:hover { background: var(--cw-hover); }
-      .bd .side li a { display: block; padding: 4px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
-      .bd .side li a:hover { background: var(--cw-hover); }
-      .bd .side form { display: flex; gap: var(--cw-space-2); }
-      .bd .side input { flex: 1; min-width: 0; padding: 6px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
-      .bd .go { border: 0; border-radius: var(--cw-radius-sm); padding: 8px var(--cw-space-4); background: var(--cw-accent); color: var(--cw-accent-fg); font-weight: 600; text-align: center; }
-      .bd .ghost { border: 1px solid var(--cw-accent); border-radius: var(--cw-radius-sm); padding: 7px var(--cw-space-4); background: none; color: var(--cw-accent); font-weight: 600; text-align: center; }
-      .bd .acts .votes { display: flex; align-items: center; gap: 2px; }
-      .bd .none { color: var(--cw-muted); text-align: center; padding: var(--cw-space-5); margin: 0; }
+      /* ONE COLUMN, edge to edge: whose board it is, then its posts as a wall of tiles. */
+      .bd { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--cw-space-4); padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); }
+      .bd .wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); column-gap: var(--cw-space-4); grid-auto-rows: 8px; }
+      /* (Each tile as tall as what it holds, the next one close under it: its rows counted as it is drawn: wallOf.) */
+      .bd .wall > * { align-self: start; }
+      .bd > .read { width: 100%; max-width: 760px; margin-inline: auto; box-sizing: border-box; }
+      /* A SPACE's board: its colour, its face, who is in it. */
+      .bd .top { border-radius: 18px; background: var(--cw-chrome); overflow: clip; display: grid; grid-template-columns: minmax(0, 1fr); }
+      .bd .top .band { height: 92px; background: linear-gradient(120deg, var(--of), color-mix(in srgb, var(--of) 55%, #000)); }
+      .bd .top .who { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cw-space-3) var(--cw-space-4); padding: 0 var(--cw-space-5) var(--cw-space-4); }
+      .bd .top .pic { margin-top: -30px; border: 4px solid var(--cw-chrome); border-radius: 20px; background: var(--cw-chrome); align-self: start; line-height: 0; }
+      .bd .top .words { flex: 1 1 200px; min-width: 0; padding-top: var(--cw-space-3); }
+      .bd .top h1 { margin: 0; font-size: 1.7rem; line-height: 1.2; letter-spacing: -.02em; overflow-wrap: anywhere; }
+      .bd .top p { margin: 4px 0 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+      .bd .rules { margin: 0; padding: var(--cw-space-3) var(--cw-space-5); border-top: 1px solid var(--cw-line); }
+      .bd .rules summary { cursor: pointer; font-weight: 600; }
+      .bd .rules p { margin: var(--cw-space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 70ch; }
+      .bd .read .rules { margin-top: var(--cw-space-3); border: 0; border-radius: var(--cw-radius); background: var(--cw-chrome); padding: var(--cw-space-3) var(--cw-space-4); margin-bottom: var(--cw-space-4); }
+      .bd a.in { display: inline-flex; align-items: center; gap: var(--cw-space-2); color: var(--cw-fg); font-weight: 600; text-decoration: none; }
+      .bd a.in:hover span { text-decoration: underline; }
+      .bd .place { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cw-space-2); margin-bottom: var(--cw-space-4); }
+      @media (max-width: 640px) { .bd .top .band { height: 64px; } .bd .top .who { padding-inline: var(--cw-space-4); } .bd .rules { padding-inline: var(--cw-space-4); } }
     }</style>
-    <div class="bd"><div class="main"></div><aside class="side"></aside></div>`;
-  const main = el.querySelector(".main");
-  const side = el.querySelector(".side");
+    <div class="bd"></div>`;
+  const main = el.querySelector(".bd");
   const h = (await ctx.require("theme")).h;
-  const ago = at => {
-    const s = Math.max(0, (Date.now() - at) / 1000);
-    if (s < 60) return "just now";
-    for (const [n, u] of [[31536000, "y"], [2592000, "mo"], [86400, "d"], [3600, "h"], [60, "m"]]) if (s >= n) return `${Math.floor(s / n)}${u} ago`;
-  };
   let here = null; // the server of the board shown (a name clicked there offers its role and removal)
   const who = did => {
     const n = directory.nameEl(did, "span", { className: "by", onclick: e => (e.stopPropagation(), person.open(e.currentTarget, did, here ? { space: here } : {})) });
@@ -107,84 +93,62 @@ export async function mount(ctx, el) {
   function postCard(p) {
     // A post opens where it lives: in Discover (read from outside), in its space, or in the personal space.
     const open = () => (location.hash = discovering() ? `#/discover/board/p/${p.ref}` : posts.pageOf(p.ref, p.kind ?? "post"));
-    const acts = actionsCap.bar(p, { outside: outsideFor(p), vote: true, open, discover: discovering(), removed: () => listView?.refresh(), changed: () => listView?.refresh() });
-    return cards.card(p, { href: null, open, actions: [acts] });
+    const acts = actionsCap.bar(p, { short: true, outside: outsideFor(p), vote: true, open, discover: discovering(), removed: () => listView?.refresh(), changed: () => listView?.refresh() });
+    return cards.card(p, { href: null, open, actions: [acts], tile: true, where: !at.space && !route().pub });
   }
 
-  // THE SIDE PANEL: the space's board (its name, members, Create post), or a profile.
-  // A PUBLIC space seen from Discover: what it is, and Join when it is open (or you are in: open it).
-  async function publicPanel(d) {
-    const pr = await roles.ofPublic(d);
-    const mine = (await space.mine()).some(s => s.id === d.id);
-    // Join, Requested (while a member lets you in), Open: the one join control.
-    // Follow always (its public board in your feed); Join too when joining is open.
-    const join = !mine ? await (await ctx.require("join-button")).control(d, { open: `#/s/${d.id}/board`, policy: await pr.policy("", "join") }) : null;
-    // (Its rules read with `await`: the same here and in an app's frame, where they cross the bridge.)
-    const pol = {};
-    for (const a of ["post", "comment", "vote"]) pol[a] = await pr.policyIn("text", a);
-    return h(
-      "div",
-      { className: "panel" },
-      h("h3", { className: "who" }, theme.face(space.shown(d), d.id, { size: 32, square: true }), space.shown(d)),
-      // Who takes part, as its policy says (`roles`: each of post, comment, vote — anyone, or its members).
-      h("p", { textContent: `Public · ${["post", "comment", "vote"].map(a => `${a[0].toUpperCase()}${a.slice(1)}: ${pol[a] === "anyone" ? "anyone" : "its members"}`).join(" · ")}` }),
-      !mine && pol.post === "anyone" ? h("a", { className: "go", href: `#/discover/board/b/${d.id}/submit`, textContent: "Create post" }) : null,
-      mine ? h("a", { className: "go", href: `#/s/${d.id}/board`, textContent: "Open in your space" }) : join ?? h("p", { textContent: "Joining is by invite." }),
-    );
+  // A SPACE's BOARD, its top: its colour and face, its name, who is in it and what may be done there; its rules folded.
+  // (`d`: a public space seen from outside — how to join it, or Open where this person is in.)
+  // (A view: who is in it, read again as it arrives.)
+  let topView = null;
+  function spaceTop({ sp = null, d = null }, acts) {
+    const x = sp ?? d;
+    const box = h("div", {});
+    let open = false; // (its rules, as this person left them)
+    topView = ctx.view(box, {
+      read: async () => {
+        const r = sp ? await roles.of(sp) : await roles.ofPublic(d);
+        // (Read with await: the same here and in an app's frame, where they cross the bridge.)
+        if (sp) {
+          const n = (await r.members()).length;
+          const said = [`${n} member${n === 1 ? "" : "s"}`, `you: ${(await r.role(me)) ?? "member"}`];
+          if (await r.readsAnyone("text")) said.push("public");
+          if (!(await r.allowsIn("post", me, "text"))) said.push("only its admins post, anyone in it comments and votes");
+          return { said, rules: await r.config("board", "rules", "") };
+        }
+        // Who takes part, as its policy says (`roles`: each of post, comment, vote — anyone, or its members).
+        const said = ["public"];
+        for (const a of ["post", "comment", "vote"]) said.push(`${a}: ${(await r.policyIn("text", a)) === "anyone" ? "anyone" : "members"}`);
+        return { said, mine: (await space.mine()).some(s => s.id === d.id), join: await r.policy("", "join"), posts: (await r.policyIn("text", "post")) === "anyone" };
+      },
+      empty: () => false,
+      looks: { loading: () => theme.head(space.shown(x)) },
+      draw: async ({ said, rules, mine, join, posts }) => {
+        const to = sp ? acts : mine ? [h("a", { className: "cw-btn primary", href: `#/s/${d.id}/board`, textContent: "Open in your space" })]
+          : [posts ? h("a", { className: "cw-btn", href: `#/discover/board/b/${d.id}/submit`, textContent: "Create post" }) : null, await (await ctx.require("join-button")).control(d, { open: `#/s/${d.id}/board`, policy: join })];
+        const face = theme.face(space.shown(x), x.id, { size: 64, square: true });
+        const folded = rulesOf(rules, open);
+        if (folded) folded.ontoggle = () => (open = folded.open);
+        const top = h("section", { className: "top" }, h("div", { className: "band" }), h("div", { className: "who" }, h("span", { className: "pic" }, face), h("div", { className: "words" }, h("h1", {}, ...theme.named(space.shown(x))), h("p", { textContent: said.join(" · ") })), ...to), folded);
+        top.style.setProperty("--of", face.style.getPropertyValue("--of"));
+        return top;
+      },
+    });
+    return box;
   }
-  async function sidePanel(w) {
-    // ONE PUBLIC SPACE open from Discover: its name and how to join (the list of public spaces is the side panel's
-    // Discover — `where.spacesPage`, the one list; 10-22: Board kept a second one, by a rule of its own).
-    if (discovering()) {
-      // THE LIST: `where.spacesFor` — Discover's own, drawn through the one view (drawn again as it arrives: 10-22, drawn
-      // once from a list not read yet, it stayed empty beside Discover's two).
-      const W = await ctx.require("where");
-      const d = w.pub ? (await W.spacesFor("board")).map(x => x.d).find(x => x.id === w.pub) ?? null : null;
-      const box = h("div", {});
-      ctx.view(box, {
-        read: async () => (await W.spacesFor("board")).map(x => x.d),
-        draw: spaces => h("ul", {}, ...spaces.map(x => h("li", {}, h("a", { href: `#/s/${x.id}/board`, textContent: space.shown(x) })))),
-        looks: { empty: () => h("p", { textContent: "No public space has Board yet." }) },
-      });
-      return [d ? await publicPanel(d) : null, h("div", { className: "panel" }, h("h3", { textContent: "Spaces with Board" }), box)].filter(Boolean);
-    }
-    const create = h("a", { className: "go", href: `${base()}/submit`, textContent: "Create post" });
-    if (w.feed) return [h("div", { className: "panel" }, h("h3", { textContent: "Feed" }), h("p", { textContent: "Your spaces · following · friends" }), create)];
-    if (w.board) {
-      const sp = await posts.boardOf(w.board);
-      if (!sp) return [];
-      const r = await roles.of(sp);
-      const n = (await r.members()).length;
-      // BOARD'S OWN SETTINGS (its owner and admins): who may post, and its rules (shown here).
-      const rules = await r.config("board", "rules", "");
-      // Who may post: the TEXT domain's rule (`kinds.policyDomain`: what enforces a post — set in the Space app).
-      const mayPost = await r.allowsIn("post", me, "text");
-      const myRole = await r.role(me);
-      const pubRead = await r.readsAnyone("text");
-      return [
-        h(
-          "div",
-          { className: "panel" },
-          h("h3", { className: "who" }, theme.face(space.shown(sp), sp.id, { size: 32, square: true }), space.shown(sp)),
-          h("p", { textContent: `${n} member${n === 1 ? "" : "s"} · you: ${myRole ?? "member"}` }),
-          pubRead ? h("p", { textContent: "Public: anyone reads its posts." }) : null,
-          mayPost ? null : h("p", { textContent: "Only admins post here; comment and vote on any post." }),
-        ),
-        rules ? h("div", { className: "panel" }, h("h3", { textContent: "Rules" }), h("p", { className: "text", style: "white-space: pre-wrap", textContent: rules })) : null,
-      ].filter(Boolean);
-    }
-    const by = w.by ?? me;
-    // (Your own page has nothing to say about you: its posts take the whole width.)
-    if (by === me) return [];
-    return [
-      h(
-        "div",
-        { className: "panel" },
-        h("h3", { className: "who" }, directory.faceEl(by, 32), who(by)),
-        h("button", { type: "button", className: "ghost", textContent: "Follow, message…", onclick: e => person.open(e.currentTarget, by) }),
-      ),
-    ];
-  }
+  // BOARD'S OWN RULES in a space (its owner and admins write them), folded.
+  const rulesOf = (rules, open = false) => (rules ? h("details", { className: "rules", open }, h("summary", { textContent: "Rules" }), h("p", { textContent: rules })) : null);
+
+  // THE WALL: tiles in the order they are read, each spanning the rows its own height takes.
+  const spans = new ResizeObserver(es => {
+    for (const { target } of es) target.style.gridRowEnd = `span ${Math.ceil((target.offsetHeight + 16) / 8)}`;
+  });
+  const wallOf = list => {
+    const tiles = list.map(postCard);
+    spans.disconnect(); // (those of the list drawn before)
+    for (const t of tiles) spans.observe(t);
+    return h("div", { className: "wall" }, ...tiles);
+  };
 
   const sortBar = () => bar.el();
 
@@ -197,19 +161,30 @@ export async function mount(ctx, el) {
     const sp = !pub && w.board ? await posts.boardOf(w.board) : null;
     // ITS HEAD: whose posts these are, and Create post where this person may.
     const mayPost = !sp || (await (await roles.of(sp)).allowsIn("post", me, "text"));
-    const create = !pub && mayPost && (!w.by || w.by === me) && !w.via ? [h("a", { className: "cw-btn primary", href: at.space ? `${base()}/submit` : "#/board/submit" }, theme.icon("plus"), "Create post")] : [];
-    const head = theme.head(w.pub ? (outside ? space.shown(outside) : "A public board") : w.discover ? "Public boards" : w.board ? (sp ? space.shown(sp) : "A space") : w.by === me ? "Your posts" : (at.title ?? "Posts"), { sub: w.pub ? "Public" : null, acts: create });
-    if (w.by && w.by !== me) head.querySelector("h1").replaceChildren(who(w.by));
+    const create = !w.pub && mayPost && (!w.by || w.by === me) && !w.via && me ? [h("a", { className: "cw-btn primary", href: at.space ? `${base()}/submit` : "#/board/submit" }, theme.icon("plus"), "Create post")] : [];
+    const head = sp || outside ? spaceTop({ sp, d: outside }, create) : theme.head(w.pub ? "A public board" : w.discover ? "Public posts" : w.board ? "A space" : w.by === me ? "Your posts" : (at.title ?? "Posts"), { acts: create });
+    if (w.by && w.by !== me) {
+      head.querySelector("h1").replaceChildren(who(w.by));
+      head.prepend(directory.faceEl(w.by, 44));
+      head.append(h("button", { type: "button", className: "cw-btn", textContent: "Follow, message…", onclick: e => person.open(e.currentTarget, w.by) }));
+    }
     const empty = () => {
       const span = bar.span();
       if (w.saved) return "Nothing saved: “Save” on a post keeps it here.";
-      return pub ? `No public posts ${span}.` : w.board ? `No posts ${span}.` : w.feed ? `Nothing ${span}: your spaces' boards, the people you follow and your friends post here.` : w.by === me ? `You have not posted ${span}.` : `No posts ${span}.`;
+      return pub ? `No public posts ${span}.` : w.board ? `No posts ${span}.` : w.by === me ? `You have not posted ${span}.` : `No posts ${span}.`;
     };
-    const host = h("div", { className: "posts" });
+    const host = h("div", {});
     listView = ctx.view(host, {
       // SAVED: `where`'s (what you saved, of Board's kinds).
-      read: async () => (w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", bar.options()))),
-      draw: list => h("div", { style: "display:contents" }, ...list.map(p => postCard(p)), w.saved ? null : bar.older("Older posts", list.length)),
+      read: async () => {
+        // (A public space not found YET — a page just opened: still arriving, and the page drawn whole once it is.)
+        if (w.pub && !outside) {
+          if (await descOf(w.pub)) return ctx.background("board: a space found", draw()), ctx.stated([], { s: "unknown" });
+          return ctx.stated([], { s: "unknown" });
+        }
+        return w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : { by: w.by }, bar.sort(), "post", bar.options()));
+      },
+      draw: list => h("div", {}, wallOf(list), w.saved ? null : bar.older("Older posts", list.length)),
       looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty()), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
     });
     return [head, w.saved ? null : sortBar(), host].filter(Boolean);
@@ -217,21 +192,26 @@ export async function mount(ctx, el) {
 
   // A public space's description (Discover): `items.publicSpace`.
   const descOf = posts.publicSpace;
-  let shownPost = null;
   async function postPage(ref) {
     const w = route();
     const outside = w.pub ? await descOf(w.pub) : null;
-    const p = (shownPost = await posts.get(ref, { outside }));
+    const p = await posts.get(ref, { outside });
     if (!p) return [theme.state("This post is not there (removed, or not found yet).")];
-    // ITS PAGE: the one item page (`item-page`) — the post whole, its votes, its comments — framed here.
-    return [await (await ctx.require("item-page")).show(ref, { item: p, outside, app: "board", back: base(), discover: discovering() })];
+    // ITS PAGE: the one item page (`item-page`) — the post whole, its votes, its comments — framed here, the board it is
+    // on over it (from outside, how to join it).
+    const on = p.board ?? outside;
+    const mine = on && (await space.mine()).some(s => s.id === on.id);
+    const place = on ? h("div", { className: "place" }, h("a", { className: "in", href: mine || !outside ? `#/s/${on.id}/board` : `#/discover/board/b/${on.id}` }, theme.face(space.shown(on), on.id, { size: 28, square: true }), h("span", { textContent: space.shown(on) })),
+      outside && !mine ? await (await ctx.require("join-button")).control(outside, { open: `#/s/${on.id}/board`, policy: await (await roles.ofPublic(outside)).policy("", "join") }) : null) : null;
+    return [h("div", { className: "read" }, place, await (await ctx.require("item-page")).show(ref, { item: p, outside, app: "board", back: base(), discover: discovering() }))];
   }
 
   // CREATE: the one composer (`publisher.form`, the text domain's) — in this space, or from outside a public board.
   async function submitPage(board) {
     const sp = board ? (await posts.boardOf(board)) ?? (await descOf(board)) : null;
     const f = await (await ctx.require("publisher")).form({ domain: "text", space: sp, app: "board", onPublished: ({ item }) => (location.hash = `${base()}/p/${item}`) });
-    return [theme.back(base(), sp ? space.shown(sp) : "Your posts"), theme.head("Create a post"), f];
+    const own = board ? await posts.boardOf(board) : null;
+    return [h("div", { className: "read" }, theme.back(base(), sp ? space.shown(sp) : "Your posts"), theme.head("Create a post"), own ? rulesOf(await (await roles.of(own)).config("board", "rules", ""), true) : null, f)];
   }
 
   // What is drawn (its route): the loader's route event right after mounting names the same page — drawing it again
@@ -240,7 +220,8 @@ export async function mount(ctx, el) {
   const routeKey = whereCap.key;
   async function draw() {
     listView?.stop();
-    listView = null;
+    topView?.stop();
+    listView = topView = null;
     drawnFor = routeKey();
     at = await whereCap.of({ kind: "post", app: "board" });
     // ITS OWN SETTINGS (a space's, for who may manage its apps): drawn here, in the app.
@@ -252,10 +233,7 @@ export async function mount(ctx, el) {
     await setActions(w);
     here = discovering() ? null : w.board ? await posts.boardOf(w.board) : w.post?.startsWith("space:") ? await posts.boardOf(w.post) : null;
     const parts = await (w.post ? postPage(w.post) : w.submit ? submitPage(w.board) : listPage(w));
-    // A post's page: its board's panel (or its author's profile).
-    const sidebar = await sidePanel(discovering() ? w : w.post ? (shownPost?.board ? { board: shownPost.board.id } : { by: shownPost?.by }) : w);
     main.replaceChildren(...parts.filter(Boolean));
-    side.replaceChildren(...sidebar);
   }
   main.replaceChildren(theme.loading("Reading the posts…"));
   await draw();
