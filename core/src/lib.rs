@@ -159,9 +159,9 @@ pub fn describe(incoming: Incoming) -> Value {
 /// One page's connection state: the reassembler for chunked answers and the identity delegate it asks.
 pub struct Core {
     r: Reassembler,
-    identity: Vec<u8>,
-    /// The key those bytes name, derived ONCE: every question to the identity is addressed by it, and deriving it hashes
-    /// the whole build (3.2 MB; 12-25, a list of 1,000 posts: over 40% of the page's processor time was hashing code).
+    /// This release's build of the identity delegate: every question to the identity is addressed to it. Only its NAME (12-25:
+    /// deriving it from the 3.2 MB of code, a question, was over 40% of a long list's processor time; and a first load
+    /// fetched the code for nodes that hold it already).
     identity_named: freenet_stdlib::prelude::DelegateKey,
     next_id: u32,
     next_stream: u32,
@@ -209,12 +209,25 @@ pub struct Core {
     held_send: std::collections::HashMap<[u8; 32], data::Send>,
 }
 
+/// A BUILD of the identity delegate by its name, `<key>:<code hash>` (base58: `identity-build`, the manifest's
+/// `identity_prior`), and the name of one.
+pub fn build_named(name: &str) -> Result<freenet_stdlib::prelude::DelegateKey, String> {
+    let b32 = |s: &str| -> Result<[u8; 32], String> {
+        bs58::decode(s).into_vec().ok().and_then(|v| v.try_into().ok()).ok_or_else(|| format!("not a 32-byte base58 id: {s}"))
+    };
+    let (k, c) = name.split_once(':').ok_or("a build is <key>:<code hash>")?;
+    Ok(freenet_stdlib::prelude::DelegateKey::new(b32(k)?, freenet_stdlib::prelude::CodeHash::new(b32(c)?)))
+}
+fn build_name(key: &freenet_stdlib::prelude::DelegateKey) -> String {
+    format!("{}:{}", key.encode(), key.code_hash().encode())
+}
+
 impl Core {
-    pub fn new(identity_wasm: &[u8]) -> Core {
+    /// `identity`: this release's build, which the core talks to (its code is needed only to register it).
+    pub fn new(identity: freenet_stdlib::prelude::DelegateKey) -> Core {
         Core {
             r: Reassembler::new(),
-            identity: identity_wasm.to_vec(),
-            identity_named: wire::delegate_from_code(identity_wasm).1,
+            identity_named: identity,
             next_id: 1,
             next_stream: 1,
             got: Default::default(),
@@ -247,10 +260,10 @@ impl Core {
         self.next_stream
     }
 
-    pub fn frames_register_identity(&mut self) -> Result<Vec<Vec<u8>>, String> {
-        let (d, _) = wire::delegate_from_code(&self.identity);
-        let s = self.stream();
-        wire::frame_register_delegate(d, s)
+    /// REGISTER this release's build, on a node that lacks it, from its code (`identity-wasm`).
+    pub fn frames_register_identity(&mut self, code: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+        let this = build_name(&self.identity_named);
+        self.frames_register_prior(&this, code)
     }
 
     /// Ask the identity delegate. Returns the id its answer will carry, and the frames.
@@ -297,21 +310,7 @@ impl Core {
         {
             return Err("an earlier build is asked only to hand a member over, to give a space's earlier keys, or to retire its upkeep".into());
         }
-        let b32 = |s: &str| -> Result<[u8; 32], String> {
-            bs58::decode(s)
-                .into_vec()
-                .ok()
-                .and_then(|v| v.try_into().ok())
-                .ok_or_else(|| format!("not a 32-byte base58 id: {s}"))
-        };
-        let (k, c) = prior
-            .split_once(':')
-            .ok_or("an earlier build is <key>:<code hash>")?;
-        let key = freenet_stdlib::prelude::DelegateKey::new(
-            b32(k)?,
-            freenet_stdlib::prelude::CodeHash::new(b32(c)?),
-        );
-        self.frames_identity_at(key, req)
+        self.frames_identity_at(build_named(prior)?, req)
     }
 
     /// UNREGISTER an earlier build from the node (its key and code hash, as `frames_prior` names one): a build every
@@ -320,11 +319,7 @@ impl Core {
     /// every build, the current one woken 2 times in 10 minutes. Sent from the page (the app's own connection), so
     /// the node also drops the build's background record (64 per app). Its secrets stay on the node's disk.
     pub fn frames_unregister_prior(&mut self, prior: &str) -> Result<Vec<Vec<u8>>, String> {
-        let b32 = |s: &str| -> Result<[u8; 32], String> {
-            bs58::decode(s).into_vec().ok().and_then(|v| v.try_into().ok()).ok_or_else(|| format!("not a 32-byte base58 id: {s}"))
-        };
-        let (k, c) = prior.split_once(':').ok_or("an earlier build is <key>:<code hash>")?;
-        let key = freenet_stdlib::prelude::DelegateKey::new(b32(k)?, freenet_stdlib::prelude::CodeHash::new(b32(c)?));
+        let key = build_named(prior)?;
         if key == self.identity_named {
             return Err("this build is never unregistered by itself".into());
         }
@@ -336,8 +331,8 @@ impl Core {
     /// logging in. Refused unless the code IS that build (its `<key>:<code hash>` recomputed from the bytes).
     pub fn frames_register_prior(&mut self, prior: &str, code: &[u8]) -> Result<Vec<Vec<u8>>, String> {
         let (d, key) = wire::delegate_from_code(code);
-        if format!("{}:{}", key.encode(), key.code_hash().encode()) != prior {
-            return Err(format!("the archived code is not the build {prior}"));
+        if build_name(&key) != prior {
+            return Err(format!("the code is not the build {prior}"));
         }
         let s = self.stream();
         wire::frame_register_delegate(d, s)
@@ -1266,14 +1261,15 @@ mod js {
     #[wasm_bindgen]
     impl CraftworksCore {
         #[wasm_bindgen(constructor)]
-        pub fn new(identity_wasm: &[u8]) -> CraftworksCore {
-            CraftworksCore(Core::new(identity_wasm))
+        /// `identity`: this release's build of the identity delegate, by its name (the package `identity-build`).
+        pub fn new(identity: &str) -> Result<CraftworksCore, JsValue> {
+            Ok(CraftworksCore(Core::new(crate::build_named(identity).map_err(err)?)))
         }
         pub fn identity_key(&self) -> String {
             self.0.identity_key()
         }
-        pub fn frames_register_identity(&mut self) -> Result<js_sys::Array, JsValue> {
-            self.0.frames_register_identity().map(frames).map_err(err)
+        pub fn frames_register_identity(&mut self, code: &[u8]) -> Result<js_sys::Array, JsValue> {
+            self.0.frames_register_identity(code).map(frames).map_err(err)
         }
         fn ask(&mut self, r: Request) -> Result<js_sys::Array, JsValue> {
             let (id, f) = self.0.frames_identity(&r).map_err(err)?;
@@ -5148,6 +5144,12 @@ thread_local! {
 mod tests {
     use super::*;
 
+    /// A build of the identity delegate (its code nothing real), as the page names one.
+    const A_BUILD: &[u8] = b"\0asm\x01\0\0\0";
+    fn a_build() -> freenet_stdlib::prelude::DelegateKey {
+        wire::delegate_from_code(A_BUILD).1
+    }
+
     /// ONE COPY PER CONTRACT (live upgrade gate on 82a575a, 12-06): a contract read first as a PLAIN read (its answer in
     /// `got`) and then opened as a tail reads its rows — never "present at seq 0, no rows". Negative control: the core
     /// before (`NO_GOT_INTO_TAIL`) — the tail opens empty. Control: a tail with nothing held opens empty.
@@ -5169,7 +5171,7 @@ mod tests {
         let id = w.id_bytes();
         let open = |no: bool| {
             NO_GOT_INTO_TAIL.with(|f| f.set(no));
-            let mut c = Core::new(code);
+            let mut c = Core::new(a_build());
             c.got.insert(id, state.clone());
             let got = c.tail_open(code, &member, "card");
             assert_eq!(got, id, "the same contract");
@@ -5179,26 +5181,29 @@ mod tests {
         };
         assert_eq!(open(false), 2, "the held state taken into the tail as it opens");
         assert_eq!(open(true), 0, "NEGATIVE CONTROL (82a575a): the tail opens empty");
-        let mut c = Core::new(code);
+        let mut c = Core::new(a_build());
         c.tail_open(code, &member, "card");
         assert_eq!(c.tail(&id).unwrap().writer.seq(), 0, "control: nothing held, nothing taken");
     }
 
     #[test]
     fn identity_requests_frame_and_ids_advance() {
-        let mut c = Core::new(b"\0asm\x01\0\0\0");
+        let mut c = Core::new(a_build());
         let (a, fa) = c.frames_identity(&Request::Lock).unwrap();
         let (b, _) = c.frames_identity(&Request::Who).unwrap();
         assert_eq!((a, b), (1, 2));
         assert!(!fa.is_empty());
-        assert!(!c.frames_register_identity().unwrap().is_empty());
+        assert!(!c.frames_register_identity(A_BUILD).unwrap().is_empty());
+        // Named as the release names it, the same build; another build's code is never registered as this one.
+        assert_eq!(build_named(&build_name(&a_build())).unwrap(), a_build());
+        assert!(c.frames_register_identity(b"\0asm\x01\0\0\0another").is_err());
     }
 
     /// An earlier build is asked for a space's EPOCH SECRETS (10-18: what its handover left behind) — framed to it;
     /// and to close its session (12-24); control: anything else (a grant, a forget) still refused there.
     #[test]
     fn an_earlier_build_is_asked_for_a_spaces_keys_and_nothing_else() {
-        let mut c = Core::new(b"\0asm\x01\0\0\0");
+        let mut c = Core::new(a_build());
         let prior = "AP3BuSjFrhJ45Fg7iTvsFb2ER8Hda3iXR3eXjTfrLvnQ:9gcqi8176H7WehFLSqsT1s6BZBxJD4DfX2X4g2Sma7r2";
         let (_, f) = c.frames_prior(prior, &Request::EpochSecrets { space: [5; 32], below: 1 << 24 }).expect("a space's keys may be asked of an earlier build");
         assert!(!f.is_empty());
@@ -5209,7 +5214,7 @@ mod tests {
 
     #[test]
     fn a_handover_is_addressed_to_the_earlier_build_it_names() {
-        let mut c = Core::new(b"\0asm\x01\0\0\0");
+        let mut c = Core::new(a_build());
         let prior = "AP3BuSjFrhJ45Fg7iTvsFb2ER8Hda3iXR3eXjTfrLvnQ:9gcqi8176H7WehFLSqsT1s6BZBxJD4DfX2X4g2Sma7r2";
         let (_, to_prior) = c.frames_prior(prior, &Request::Handover { pin: "123456".into() }).unwrap();
         let has = |f: &[Vec<u8>], k: &[u8]| f.iter().any(|b| b.windows(k.len()).any(|w| w == k));
@@ -5262,7 +5267,7 @@ mod tests {
         let by = w.writes.unwrap();
         let net = |c: &freenet_prolly::Cid| data::seal_block(&[7; 32], by, c, &contract_keys::block::block_state(c, w.blocks.0.get(c).unwrap()).unwrap());
         // A READER in the core: every block of the tree held but the lost one — its whole group with it.
-        let mut c = Core::new(code);
+        let mut c = Core::new(a_build());
         let mut r = data::Open::new(code, &member, "notes");
         r.set_table_key([7; 32]);
         assert!(r.absorb(&w.writer.state()));
@@ -5342,7 +5347,7 @@ mod tests {
                 o.set_table_key([7; 32]);
                 o
             };
-            let mut v = Versions { net: Default::default(), blocks: Default::default(), w: open(), key, roots: Vec::new(), c: Core::new(OLD_CODE) };
+            let mut v = Versions { net: Default::default(), blocks: Default::default(), w: open(), key, roots: Vec::new(), c: Core::new(a_build()) };
             v.w.epoch_key(1, Some([11; 32]), true);
             v.version("v1", 0);
             v.version("v2", 1_000);
@@ -5509,7 +5514,7 @@ mod tests {
             let p = craftec_register_contract::wire::Params::parse(&o.params).unwrap();
             key.sign(&p.signed_message(false, seq, &h)).to_bytes()
         };
-        let mut c = Core::new(code);
+        let mut c = Core::new(a_build());
         let id = c.tail_open(code, &member, "card");
         c.tail(&id).unwrap().set_table_key([7; 32]);
         let step = |c: &mut Core, k: &str, now: u64| {
@@ -5553,7 +5558,7 @@ mod tests {
         let code: &[u8] = b"\0asm\x01\0\0\0";
         let key = SigningKey::from_bytes(&[5; 32]);
         let member = key.verifying_key().to_bytes();
-        let mut w = Core::new(code);
+        let mut w = Core::new(a_build());
         w.set_sealed_code(b"sealed code");
         let id = w.tail_open(code, &member, "card");
         w.tail(&id).unwrap().set_table_key([7; 32]);
@@ -5568,7 +5573,7 @@ mod tests {
             states.push(w.tail(&id).unwrap().state());
         }
         // THE READER: held at seq 1.
-        let mut r = Core::new(code);
+        let mut r = Core::new(a_build());
         let rid = r.tail_open(code, &member, "card");
         assert!(r.tail(&rid).unwrap().absorb(&states[0]));
         assert_eq!(r.versioned_wanted(&rid, 3), None, "control: no Sealed code — nothing read");
@@ -5590,7 +5595,6 @@ mod tests {
     #[test]
     fn a_bag_write_puts_a_copy_per_item_and_a_reader_lacking_one_takes_it() {
         use account::versioned::Kind;
-        let code: &[u8] = b"\0asm\x01\0\0\0";
         let bag_code: &[u8] = b"the bag's code";
         let a = [3u8; 32];
         let (x, y) = (craftworks_bag_contract::grind(&a, &[1; 48]), craftworks_bag_contract::grind(&a, &[2; 48]));
@@ -5598,12 +5602,12 @@ mod tests {
         let only_y = craftworks_bag_contract::encode(&a, &[y.clone()]);
         let (_, c, _) = wire::puts::contract(bag_code, &a, &[]);
         let id: [u8; 32] = c.key().id().as_bytes().try_into().unwrap();
-        let mut w = Core::new(code);
+        let mut w = Core::new(a_build());
         assert!(w.frames_set_versioned(&id, Kind::Bag, &a, &both).is_err(), "control: no Sealed code");
         w.set_sealed_code(b"sealed code");
         assert_eq!(w.frames_set_versioned(&id, Kind::Bag, &a, &both).unwrap().len(), 2, "a copy per item");
         let hx = craftworks_bag_contract::hash(&a, &x);
-        let mut r = Core::new(code);
+        let mut r = Core::new(a_build());
         r.set_sealed_code(b"sealed code");
         r.got.insert(id, only_y.clone());
         assert_eq!(r.versioned_wanted_element(&id, Kind::Bag, &a, &craftworks_bag_contract::hash(&a, &y)), None, "control: held");

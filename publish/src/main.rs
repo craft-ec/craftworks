@@ -34,6 +34,18 @@ fn read(p: &Path) -> Result<Vec<u8>> {
     std::fs::read(p).with_context(|| format!("reading {}", p.display()))
 }
 
+/// THE PACKAGES' OWN CODE without its comments (tools/strip-comments.mjs; 12-25: 350 KB of a first load's gzipped code
+/// were comments), written beside the built files: where each file of `packages/` is read from when it is cut. Each keeps
+/// its lines, so a fault a page reports still names the line in this repo. What others wrote (vendor/) goes as it is.
+fn without_comments(app: &Path, files: &[PathBuf]) -> Result<std::collections::HashMap<PathBuf, PathBuf>> {
+    let out = app.join("packages/build/stripped");
+    let done = std::process::Command::new("node").arg(app.join("tools/strip-comments.mjs")).arg(&out).args(files).status().context("node tools/strip-comments.mjs")?;
+    if !done.success() {
+        bail!("the packages' comments could not be taken out (tools/strip-comments.mjs, above)");
+    }
+    files.iter().map(|f| Ok((f.clone(), out.join(f.file_name().context("a package file name")?)))).collect()
+}
+
 fn sha256_hex(b: &[u8]) -> String {
     use sha2::Digest;
     core_types::hex::encode(&sha2::Sha256::digest(b))
@@ -45,7 +57,7 @@ fn sha256_hex(b: &[u8]) -> String {
 const M: usize = 8;
 /// The builder's own piece size.
 const PAYLOAD: usize = 96 * 1024;
-/// AN ARCHIVED BUILD's pieces (`identity-wasm@…`; 12-24): fewer and larger, of its GZIPPED bytes (`"pack": "gzip"` in its
+/// A LOGIN BUILD's pieces (`identity-wasm`, and an archived one's, `identity-wasm@…`; 12-24): fewer and larger, of its GZIPPED bytes (`"pack": "gzip"` in its
 /// entry, the page unpacks it) — 7 + 8 against 33 + 8. A freenet node since 0.2.175 keeps at most 8,192 contracts nobody
 /// subscribes to, whatever their size, and 157 archived builds were 6,358 of the live site's 7,724.
 const PACKED_PAYLOAD: usize = 192 * 1024;
@@ -833,6 +845,14 @@ async fn main() -> Result<()> {
     } else {
         println!("identity archive: none (IDENTITY_ARCHIVE unset, ~/dev/craftworks-assets/identity-archive absent) — no earlier build can be unregistered by this release's pages");
     }
+    // WHICH BUILD THIS RELEASE RUNS, as a package of its own (`<key>:<code hash>`): all the page's core needs to talk to
+    // it. The 3.2 MB of code are fetched only for a node that lacks the build (packages/identity.js, `start`).
+    let named = built.join("identity-build");
+    std::fs::write(&named, delegate_id(&read(&built.join("identity.wasm"))?)).context("writing identity-build")?;
+    packages.push(("identity-build".to_string(), "bytes", named));
+    let ours: Vec<PathBuf> = packages.iter().map(|(_, _, p)| p.clone()).filter(|p| p.extension().is_some_and(|e| e == "js") && !p.starts_with(app.join("vendor"))).collect();
+    let stripped = without_comments(&app, &ours)?;
+    let code_of = |p: &Path| read(stripped.get(p).map(PathBuf::as_path).unwrap_or(p));
     let mut entries = Vec::new();
     // WHAT IS ALREADY UP: the piece addresses the live manifest names (PUBLISHED_MANIFEST, the app site's own
     // manifest.json as the node serves it). A package whose pieces are all there is not sent again.
@@ -863,16 +883,15 @@ async fn main() -> Result<()> {
     // needs. The manifest names each by kind and hash alone. Written once every piece is PLACED (its final address).
     let mut entry_files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut sources: Vec<(String, String)> = Vec::new();
-    let this_build = sha256_hex(&read(&built.join("identity.wasm"))?);
     for (name, kind, path) in &packages {
-        let bytes = read(path)?;
+        let bytes = code_of(path)?;
         // (An ARCHIVED build is bundled as `identity.wasm`, the name it was published under as `identity-wasm`: a
         // package's pieces are its bundle's, NAME included, and one "already published" is matched by its bytes' hash —
         // 10-31, k91: the archive's copy of the build before, its own file name, was skipped as up while none of its
         // pieces were, and a page waited on 0 of 35.)
-        // (Packed — but not THIS build, `identity-wasm` too: one hash, one entry, one set of pieces.)
+        // (Both packed, this build's `identity-wasm` and its copy in the archive: one hash, one entry, one set of pieces.)
         let archived = name.starts_with("identity-wasm@");
-        let packed = archived && sha256_hex(&bytes) != this_build;
+        let packed = archived || name == "identity-wasm";
         let file = if archived { "identity.wasm" } else { path.file_name().and_then(|n| n.to_str()).context("a package file name")? };
         let cut = cut_package(&webapp_code, file, &bytes, packed)?;
         let up = !cut.pieces.is_empty() && cut.pieces.iter().all(|p| published.contains(&p.address));
@@ -886,17 +905,18 @@ async fn main() -> Result<()> {
     // THE PACKS (12-25): the code every page runs, a second time as TWO piece sets, gzipped — a page asks for ~21 pieces
     // at once instead of ~880 in a chain of ~20 waits. `pack-code`: every package of our own JavaScript (each app's too:
     // 5 pieces for all of them) and the small set-ups; new with nearly every release. `pack-wasm`: the compiled code a
-    // logged-in page needs before it shows anything; the same pieces release after release while none of it changes.
+    // logged-in page needs before it shows anything; the same pieces release after release while none of it changes. (Not
+    // the login build's, a third of a first load: a node that holds the build needs no page to bring its code.)
     // Each package stays published by itself: what a page falls back to, and what `packages` names by hash.
     let mut packs: Vec<(String, Vec<(String, usize)>)> = Vec::new();
-    const PACK_WASM: [&str; 13] = ["core-wasm", "identity-wasm", "groups-wasm", "feed-wasm", "tail-wasm", "block-wasm", "sealed-wasm", "bag-wasm", "idlog-wasm", "register-wasm", "devices-wasm", "piece-wasm", "standing-wasm"];
+    const PACK_WASM: [&str; 12] = ["core-wasm", "groups-wasm", "feed-wasm", "tail-wasm", "block-wasm", "sealed-wasm", "bag-wasm", "idlog-wasm", "register-wasm", "devices-wasm", "piece-wasm", "standing-wasm"];
     for pack in ["pack-code", "pack-wasm"] {
         let mut bytes = Vec::new();
         let mut holds = Vec::new();
         for (name, kind, path) in &packages {
-            let mine = if pack == "pack-code" { *kind != "bytes" || name.ends_with("-config") } else { PACK_WASM.contains(&name.as_str()) };
+            let mine = if pack == "pack-code" { *kind != "bytes" || name.ends_with("-config") || name == "identity-build" } else { PACK_WASM.contains(&name.as_str()) };
             if mine {
-                let b = read(path)?;
+                let b = code_of(path)?;
                 holds.push((name.clone(), b.len()));
                 bytes.extend(b);
             }

@@ -47,7 +47,8 @@ function world(answer) {
     read: async () => true,
     onContract: () => () => {},
   };
-  const mods = { node, "identity-archive": new Uint8Array(0) };
+  const mods = { node, "identity-archive": new Uint8Array(0), "identity-wasm": new Uint8Array(8) };
+  const asked = [];
   const ctx = {
     log: () => {},
     failed: () => {},
@@ -55,10 +56,11 @@ function world(answer) {
     optional: (_w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
     require: async name => {
       if (name === "fault") return (mods.fault ??= await (await load(FAULT)).start(ctx));
+      asked.push(name);
       return mods[name];
     },
   };
-  return { ctx, sent };
+  return { ctx, sent, asked };
 }
 const registered = { kind: "registered", delegate: KEY };
 
@@ -68,6 +70,7 @@ test("a node that holds this build answers the question, and is sent no Register
   );
   await (await load(IDENTITY)).start(w.ctx);
   assert.deepEqual(w.sent.map(x => x.call), ["frames_who"], "the question read by the node, nothing else sent");
+  assert.ok(!w.asked.includes("identity-wasm"), "its 3.2 MB of code never fetched");
 });
 
 test("a node without this build says so naming it, and is sent the Register at once", async () => {

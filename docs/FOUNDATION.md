@@ -494,10 +494,15 @@ loses pieces, whatever this tree does. Check `tools/cloud/publish-empty.sh`.
 Measured with every answer 310 ms away, as the owner's node (his v468 trace), two private nodes, freenet 0.2.160, logged
 in, Home: a first load 34.8 s and 820 requests, a repeat 11.9 s and 207; after the below 4.2 s and 3.1 s.
 
-- **THE PACKS**: `pack-code` (every package of our own JavaScript, 4 + 8 pieces) and `pack-wasm` (the compiled code a
-  logged-in page needs, 16 + 8), gzipped, named by `manifest.packs` with their entries (`publish/src/main.rs`). Both are
+- **THE PACKS**: `pack-code` (every package of our own JavaScript, 3 + 8 pieces) and `pack-wasm` (the compiled code a
+  logged-in page needs, 9 + 8), gzipped, named by `manifest.packs` with their entries (`publish/src/main.rs`). Both are
   asked for as the manifest is read; a package comes out of its pack, checked against its own sha256. Every package is
   still published by itself: a pack 10 s late or wrong, its packages are raced one by one as before (`loader.js` `fromPack`).
+- **Nothing is sent that no page uses** (the two packs 3.9 MB to 2.2). Our own JavaScript goes without its comments
+  (`tools/strip-comments.mjs`, where a parser finds them; every line keeps its number, so a reported fault names the line
+  in this repo). The login build's code, 1.35 MB, is in no pack: the core is made from the build's NAME (the package
+  `identity-build`), and `identity.js` fetches `identity-wasm` only when the node says it lacks the build. That one load,
+  the first on a node after a new build, takes about 0.8 s longer than with the code in the pack; every other is shorter.
 - **The bars and the page fill at the same time**: a side panel waiting on the login no longer keeps the page's body from
   starting; a bar that fails is filled again by itself and never fails the page.
 - **The first screen** (`wrapper/index.html` `#boot`, moved by the loader's `first`): the page's shape at once, a bar that
