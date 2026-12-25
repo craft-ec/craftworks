@@ -780,6 +780,10 @@ fn departed_converge<H: Host>(h: &mut H, r: &Round, pic: &crate::picture::SpaceP
         return;
     }
     let wrote = wrote_of(h, &r.member, &r.space);
+    // (…and while the merged `departed` SAYS ANOTHER: a remover's short record, not here yet when this node wrote the
+    // whole one, stood beside it for good, its writer away — 12-25, sim kick-remover-leaves seed 45. Written again
+    // over it, the one version named. `pub-departed` is not read each round, so there it can still stand: seed 16.)
+    let reads = r.reading.rows("departed");
     let mut due: Vec<(Vec<u8>, Option<Vec<u8>>)> = Vec::new();
     for (k, row) in r.reading.rows("pub-keyops") {
         let Some(dev) = std::str::from_utf8(&k).ok().and_then(craftworks_rules::members::departed_device) else { continue };
@@ -788,7 +792,7 @@ fn departed_converge<H: Host>(h: &mut H, r: &Round, pic: &crate::picture::SpaceP
             continue;
         }
         let key = hex(&dev).into_bytes();
-        if !wrote.iter().any(|(x, v)| *x == key && *v == row.value) {
+        if !wrote.iter().any(|(x, v)| *x == key && *v == row.value) || reads.get(&key).is_some_and(|x| x.value != row.value) {
             due.push((key, Some(row.value.clone())));
         }
     }
