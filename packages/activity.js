@@ -355,6 +355,11 @@ export async function start(ctx) {
     }
     const mine = await ctx.optional("activity: spaces", space.mine.strict(), () => null);
     if (mine && e.scope && !mine.some(s => s.id === e.scope)) return e.route.startsWith("#/chat/") ? "You are no longer in this conversation." : "You are no longer in this space.";
+    // (Its channel gone from its space's list, once every member's was read: Chat would open another one instead.)
+    const cid = /^#\/s\/[^/]+\/chat\/([^/?]+)/.exec(e.route)?.[1];
+    const sp = cid && mine?.find(s => s.id === e.scope);
+    const chs = sp ? await ctx.optional("activity: conversation.channels", conversation.channels(sp), () => null) : null;
+    if (chs?.done && !chs.list().some(c => c.id.endsWith(`/${cid}`))) return "This channel was removed, or is no longer open to you.";
     if (scanned && !looking && !(e.marks ?? []).some(c => watched.has(c))) return "This channel was removed, or is no longer open to you.";
     (await ctx.require("room")).focus(id, e.marks[0]);
     go(e.route);
