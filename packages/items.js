@@ -150,9 +150,11 @@ export async function start(ctx) {
 
   // ROOMS, opened once per page: a board's, a person's profile tail.
   const rooms = new Map();
+  const roomsHere = new Map(); // those open now
+  const roomNow = key => roomsHere.get(key);
   const opened = (key, make) => {
     if (!rooms.has(key)) {
-      const p = make().then(r => (r.onChange(fire), r));
+      const p = make().then(r => (r.onChange(fire), roomsHere.set(key, r), r));
       ctx.optional("items: p", p, () => rooms.delete(key));
       rooms.set(key, p);
     }
@@ -324,6 +326,10 @@ export async function start(ctx) {
         list: () => (learnKinds(), dedupe([...a.list(), ...b.list()], x => x.id).map(x => ({ ...x, pub: pubOfItem(x) }))),
         // A vote in both tables is one vote.
         reactions: () => dedupe([...a.reactions(), ...b.reactions()], x => `${x.item}|${x.emoji}|${x.by}`),
+        // (By its members' table: a public copy is also taken back when its item stops being public.)
+        removedBy: id => a.removedBy(id),
+        hides: id => a.hides(id),
+        states: () => [a.state, b.state],
         mayRemove: it => a.mayRemove(it),
         mayEdit: it => a.mayEdit(it),
         mayAbout: (id, action) => a.mayAbout(id, action),
@@ -414,6 +420,8 @@ export async function start(ctx) {
       return {
         list: () => [...pub.list(), ...(priv?.list() ?? []).map(x => ({ ...x, private: true }))],
         reactions: () => [...pub.reactions(), ...(priv?.reactions() ?? [])],
+        // (By the table it was in: an item made private leaves the public one, and is not gone.)
+        removedBy: (id, { private: p = false } = {}) => (p ? priv?.removedBy(id) : pub.removedBy(id)) ?? null,
         mayRemove: it => it.by === acc.id,
         mayEdit: it => it.by === acc.id,
         onChange: f => (pub.onChange(f), changedHere.push(f)),
@@ -941,6 +949,7 @@ export async function start(ctx) {
       dids.length ? profilePosts(dids, [], kinds, since, { soon }) : [],
     ]);
     const all = [...listed, ...inProfiles, ...inRooms];
+    if (src.yours) all.push(...(await ctx.optional("items: your list", yoursUnread(kinds, since, all), () => [])));
     const out = ctx.stated(by ? all.filter(p => p.by === by) : all, sps.length ? inRooms.state : soon && !all.length ? inProfiles.state : null);
     // (Any of them not answered yet: what is missing may still come, so nothing older is read in its place.)
     out.arriving = [inRooms, listed, inProfiles].some(x => x.state?.s === "unknown");
@@ -1043,14 +1052,27 @@ export async function start(ctx) {
     if (it.asked > since) {
       const before = it.asked;
       it.asked = since;
-      it.read = ctx.background("items: your places read", readYours(list, ks, since).then(() => ((it.done = Math.min(it.done, since)), held && nodeDoor.dataChanged()), e => ((it.asked = before), Promise.reject(e))));
+      it.read = ctx.background("items: your places read", readYours(list, ks, since).then(rooms => ((it.rooms = rooms), (it.done = Math.min(it.done, since)), held && nodeDoor.dataChanged()), e => ((it.asked = before), Promise.reject(e))));
     }
     if (!held) return null;
     const self = await me();
     return ctx.stated(
-      held.map(e => ({ ...shape({ ...e, id: idOf(e.ref), by: self }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: !e.cut })),
+      held.map(e => listedAs(e, self)),
       { s: "unknown", why: "from your list: the places they are in are being read" },
     );
+  }
+  const listedAs = (e, self, by = self) => ({ ...shape({ ...e, id: idOf(e.ref), by }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: !e.cut });
+  // …and, once the places answer for themselves, those of a place that has NOT answered: listed still, never "none".
+  const answered = r => r.states().every(st => ["present", "absent"].includes(st?.s));
+  async function yoursUnread(ks, since, got) {
+    const rooms = placesRead.get(ks.join())?.rooms;
+    if (!rooms || ![...rooms.values()].some(r => !answered(r))) return [];
+    const [self, held] = [await me(), await (await ctx.require("yours")).held(ks, since)];
+    const here = new Set(got.map(p => p.ref));
+    return (held ?? []).filter(e => {
+      const r = rooms.get(e.board?.id ?? null);
+      return !here.has(e.ref) && r && !answered(r) && r.removedBy(idOf(e.ref), e) !== self;
+    }).map(e => listedAs(e, self));
   }
   // ALL OF YOURS of these kinds, once the list is whole (what decides, never a part of them): null where it is not yet.
   async function yoursWhole(ks) {
@@ -1067,24 +1089,31 @@ export async function start(ctx) {
     const self = await me();
     const mine = await profileRoom(self);
     await Promise.all([mine.settled, mine.whenPrivate()]);
-    const inside = new Set((await space.mine.strict()).map(s => s.id));
-    const read = new Set();
+    const left = await space.left();
+    const read = new Map();
     const sps = await boards();
     const there = await Promise.all(
       sps.map(async sp => {
         const r = await boardRoom(sp);
         await r.settled;
         await (since ? r.since(since) : r.loadAll());
-        if (!["present", "absent"].includes(r.state?.s)) return [];
-        read.add(sp.id);
+        read.set(sp.id, r);
+        if (!answered(r)) return [];
         return r.list().map(it => yoursOf(it, `space:${sp.id}/${it.id}`, { id: sp.id, name: sp.name }, self));
       }),
     );
-    const own = mine.states().every(st => ["present", "absent"].includes(st?.s));
+    const own = answered(mine);
     const all = [...mine.list().map(it => yoursOf(it, itemRef(it.by, it.id), null, self)), ...there.flat()].filter(it => it && ks.includes(it.kind) && it.at >= since);
-    // (Dropped only on evidence: its place was read and does not hold it, or this person is not in that space any more.)
-    const gone = e => (e.board ? read.has(e.board.id) || !inside.has(e.board.id) : own);
-    await list.keep(all, { kinds: ks, since, whole: own && read.size === sps.length, gone });
+    // DROPPED ONLY WHERE IT WAS REMOVED: its place holds this person's deletion of it, or a pointer to where it moved, or
+    // they left that space. Not found is not removed (12-25, live v472: every node had lost someone's posts, and the list,
+    // the one record left of them, emptied itself).
+    const gone = e => {
+      const r = e.board ? read.get(e.board.id) : mine;
+      const id = idOf(e.ref);
+      return (e.board && left.has(e.board.id)) || r?.removedBy(id, e) === self || !!r?.list().find(it => it.id === id)?.meta?.movedTo;
+    };
+    await list.keep(all, { kinds: ks, since, whole: own && [...read.values()].every(answered), gone });
+    return new Map([[null, mine], ...read]);
   }
   // ONE MADE OR CHANGED HERE, listed as its place now holds it (behind the write, never waited on); `gone`: removed.
   // (…and what it is browsed by, where it is public: `catalog`, written from that list.)
@@ -1104,11 +1133,67 @@ export async function start(ctx) {
       (await ctx.require("catalog")).due();
     })());
 
+  // ALL ONE MAY OPEN, FROM THE LIST KEPT OF IT (`yours.home`): what it held when last read, given at once and still arriving,
+  // while the places are read behind it (12-25, 20 spaces, 310 ms an answer: 16.7 s before anything was shown). Then what
+  // they hold is given — with it, while some have not answered, the kept ones nothing says are gone — and once they all
+  // have, the feed is read as any other. Null: none kept, or read already.
+  const homes = new Map(); // kinds → { read, last, whole, next, savedAt, saving }
+  addEventListener("craftworks:auth", () => (homes.forEach(st => clearTimeout(st.saving)), homes.clear()));
+  const homeOf = ks => homes.get(ks.join()) ?? homes.set(ks.join(), { read: null, last: null, whole: false, next: null, savedAt: -Infinity, saving: null }).get(ks.join());
+  async function homeKept(ks, count, readNow) {
+    const st = homeOf(ks);
+    const self = await me();
+    if (st.whole || !self) return null;
+    const list = (await ctx.require("yours")).home;
+    const [kept, lists] = await Promise.all([ctx.optional("items: the feed last shown", list.last(ks), () => []), ctx.require("moderation").then(m => m.lists())]);
+    if (!kept.length) return null;
+    const refs = x => x?.map(p => `${p.ref} ${p.edited ?? ""}`).join();
+    st.read ??= readNow().then(
+      out => {
+        const moved = refs(st.last) !== refs(out);
+        (st.read = null), (st.last = out), (st.whole = !out.state?.arriving);
+        if (moved || st.whole) nodeDoor.dataChanged();
+      },
+      e => ((st.read = null), e?.kind === "not-yet" || Promise.reject(e)),
+    );
+    ctx.background("items: the feed's places", st.read);
+    const now = st.last ?? [];
+    const here = new Set(now.map(p => p.ref));
+    const gone = homeGone(st.last ? await space.left() : new Set());
+    const still = kept.filter(e => !here.has(e.ref) && !gone(e) && !lists.flagged({ by: e.by, id: idOf(e.ref), ref: e.ref, space: e.board?.id }));
+    const old = still.map(e => ({ ...listedAs(e, self, e.by), mayRemove: e.by === self, mayEdit: e.by === self && !e.cut }));
+    const all = [...now, ...(await shownOf(old, {}))].sort(sorter("new"));
+    return ctx.stated(all.slice(0, count), { s: "unknown", why: "as it was last read: its places are being read", more: true, arriving: true });
+  }
+  // WHETHER A KEPT ONE IS GONE, by what its place, as far as it is read here, says of it: its maker's deletion, a moderator's
+  // hide, a pointer to where it moved, or the space left. (Not found says nothing, as in `readYours`.)
+  const homeGone = left => e => {
+    if (e.board && left.has(e.board.id)) return true;
+    const [r, id] = [e.board ? (roomNow(`space:${e.board.id}`) ?? roomNow(`outside:${e.board.id}`)) : roomNow(whereOf(e.ref)), idOf(e.ref)];
+    return !!r && (r.removedBy?.(id, e) === e.by || !!r.hides?.(id) || !!r.list().find(it => it.id === id)?.meta?.movedTo);
+  };
+  // KEPT as it was read, a minute apart at most.
+  const homeSaw = (ks, list) => {
+    const st = homeOf(ks);
+    st.next = [...list];
+    const save = async () => {
+      (st.saving = null), (st.savedAt = performance.now());
+      const [y, left] = await Promise.all([ctx.require("yours"), space.left()]);
+      if (homes.get(ks.join()) === st) await y.home.saw(st.next, { kinds: ks, gone: homeGone(left) });
+    };
+    st.saving ??= setTimeout(() => ctx.background("items: the feed kept", save()), Math.max(2000, st.savedAt + 60000 - performance.now()));
+  };
+
   // `count`: BY NUMBER (onlyabrak, 12-25: "would it be better if we paginated by number of post / item instead?"): the
   // newest `count` whenever they were made, only what holds them read (`spanOf`); a ranked feed is still its period's, the
   // first `count` of it. The list's `state.more`: there are more (the feed bar asks for them as the end comes into view).
-  async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null, count = null } = {}) {
+  async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null, count = null, behind = false } = {}) {
     const kinds = kindsFor(kind);
+    const home = !!src.open && !tag && !!count && sort === "new" && !!(await me());
+    if (home && !behind) {
+      const kept = await homeKept(kinds, count, () => feed(src, { kinds: kind, sort, window, by, count, behind: true }));
+      if (kept) return kept;
+    }
     const t0 = performance.now();
     // ONE PIPELINE: each item once, in its window, as the moderation lists this person applies leave it, NSFW and a tag.
     const listsP = ctx.require("moderation").then(m => m.lists());
@@ -1132,6 +1217,7 @@ export async function start(ctx) {
         if (shown.length < count && more && !arriving && i < 4) continue;
         slow();
         const list = shown.sort(sorter("new"));
+        if (home) homeSaw(kinds, list);
         return ctx.stated(list.slice(0, count), { ...((src.yours && state) || { s: list.length ? "present" : "absent" }), more: more || list.length > count, arriving });
       }
     }
@@ -1847,7 +1933,7 @@ export async function start(ctx) {
     else await Promise.all(aheadOf());
     function aheadOf() {
       if (!of.length) return [];
-      if (ctx.space === "discover") return ctx.sub ? [] : [feed({ home: true }, { kinds: of, sort: "new", count: 20 })];
+      if (ctx.space === "discover") return ctx.sub ? [] : [feed({ home: true }, { kinds: of, sort: "new", count: 20 }), ...(self ? [ctx.require("yours").then(y => y.home.last(of))] : [])];
       return ctx.space || person || !self ? [] : [ctx.require("yours").then(y => y.newest(of, 20))];
     }
   })());

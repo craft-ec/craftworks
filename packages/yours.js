@@ -11,18 +11,25 @@
 //   await yours.newest(kinds, n)       // how far back the newest n go: { since, more }, or null: not held that far
 //   await yours.note(ref, item)        // one made or changed here (null: gone)
 //   await yours.keep(items, { kinds, since, whole, gone })   // the places read: the list made to match them
-//                                      // (`gone(entry)`: its place was read, so an entry not in `items` is dropped)
+//                                      // (`gone(entry)`: it was removed; one merely not found stays listed)
+// …and THE FEED LAST SHOWN (`yours.home`, table `home`): the newest of everything this person may open — their spaces', whom
+// they follow, the public's (`items.feed` { open }: Audio's and Video's Home) — as it stood when it was last read. With
+// 20 spaces and 310 ms an answer that feed took 16 s, every space opened first (12-25). The same rows and rules; others'
+// items too, so each with who made it (`by`); only the newest `HOME` of a set of kinds.
+//   await yours.home.last(kinds)       // the entries, newest first ([]: none kept)
+//   await yours.home.saw(items, { kinds, gone })   // the feed as read: these the newest; an older entry stays unless `gone(entry)`
 const MOST = 8192; // a row at most this long: a bigger item is listed CUT (`cut`: no cover, then a short text), whole once its place is read
 const MARK = "~";
+const HOME = 40;
 const FIELDS = ["kind", "title", "body", "at", "edited", "aud", "private", "pub", "board", "files", "meta"];
 export async function start(ctx) {
   const [space, storage] = await Promise.all([ctx.require("space"), ctx.require("storage")]);
-  let table = null;
-  const tableOf = async () => (table ??= (await space.account()) ? storage.table("yours") : null);
-  addEventListener("craftworks:auth", () => ((table = null), fresh.clear()));
+  const LISTS = { yours: null, home: null };
+  const tableOf = async name => (LISTS[name] ??= (await space.account()) ? storage.table(name) : null);
+  addEventListener("craftworks:auth", () => ((LISTS.yours = LISTS.home = null), fresh.clear()));
 
-  const rowOf = it => {
-    const kept = Object.fromEntries(FIELDS.filter(k => it[k] !== undefined && it[k] !== null && it[k] !== false && it[k] !== "").map(k => [k, it[k]]));
+  const rowOf = (it, fields = FIELDS) => {
+    const kept = Object.fromEntries(fields.filter(k => it[k] !== undefined && it[k] !== null && it[k] !== false && it[k] !== "").map(k => [k, it[k]]));
     const v = JSON.stringify(kept);
     if (v.length <= MOST) return v;
     // (Its covers go first — most of what is long: a preview is 10 to 20 KB — then its text.)
@@ -53,14 +60,14 @@ export async function start(ctx) {
   };
 
   async function held(kinds, since = 0) {
-    const t = await tableOf();
+    const t = await tableOf("yours");
     if (!t || !kinds.every(k => markOf(t, k) <= since)) return null;
     return entries(t).filter(e => kinds.includes(e.kind) && e.at >= since);
   }
 
   // How far back the newest `n` of these kinds go, as far as the list holds them all: { since, more }, or null.
   async function newest(kinds, n) {
-    const t = await tableOf();
+    const t = await tableOf("yours");
     if (!t) return null;
     const mark = Math.max(...kinds.map(k => markOf(t, k)));
     const ats = entries(t).filter(e => kinds.includes(e.kind) && e.at >= mark).map(e => e.at).sort((a, b) => b - a);
@@ -76,8 +83,8 @@ export async function start(ctx) {
     return p;
   };
   // (Only what differs is written; a table not read yet writes nothing — null: what differs is not known.)
-  async function write(want) {
-    const t = await tableOf();
+  async function write(want, name = "yours") {
+    const t = await tableOf(name);
     if (!t) return null;
     const st = await t.decided();
     if (st?.s !== "present" && st?.s !== "absent") return null;
@@ -103,5 +110,22 @@ export async function start(ctx) {
         ];
       }),
     );
-  return { held, newest, note, keep };
+
+  // THE FEED LAST SHOWN.
+  const listed = (t, kinds) => t.rows().filter(r => r.value).map(itemOf).filter(e => e && kinds.includes(e.kind)).sort((a, b) => b.at - a.at);
+  async function last(kinds) {
+    const t = await tableOf("home");
+    return t ? listed(t, kinds) : [];
+  }
+  const saw = (items, { kinds, gone = () => false }) =>
+    inTurn(() =>
+      write(t => {
+        const here = new Set(items.map(it => it.ref));
+        const kept = listed(t, kinds);
+        const all = [...items, ...kept.filter(e => !here.has(e.ref) && !gone(e))].sort((a, b) => b.at - a.at).slice(0, HOME);
+        const stay = new Set(all.map(e => e.ref));
+        return [...all.filter(e => here.has(e.ref)).map(it => [it.ref, rowOf(it, ["by", ...FIELDS])]), ...kept.filter(e => !stay.has(e.ref)).map(e => [e.ref, null])];
+      }, "home"),
+    );
+  return { held, newest, note, keep, home: { last, saw } };
 }

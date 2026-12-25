@@ -1,5 +1,5 @@
 // YOUR ITEMS, ONE PRIVATE LIST (`packages/yours.js`): an answer only once it holds every item of the kinds asked; made to
-// match the places read, dropping only what a place read shows gone; a write only where something differs.
+// match the places read, dropping only what was removed (not found is not removed); a write only where something differs.
 //   node --test tools/yours-list.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -37,7 +37,7 @@ test("no answer until every item of the kinds asked is listed, from then on", as
   await yours.keep([song("a", 50)], { kinds: ["music"], since: 0, whole: true });
   assert.equal((await yours.held(["music"], 0)).length, 1);
 });
-test("dropped only where its place was read; nothing written when nothing differs", async () => {
+test("dropped only where it was removed; nothing written when nothing differs", async () => {
   const { yours, writes } = await made();
   const all = [song("a", 50), there("b", 60, "S1"), there("c", 70, "S2")];
   await yours.keep(all, { kinds: ["music"], whole: true });
@@ -45,7 +45,7 @@ test("dropped only where its place was read; nothing written when nothing differ
   await yours.keep(all, { kinds: ["music"], whole: true });
   assert.equal(writes.length, n, "the same again writes nothing");
   await yours.keep([song("a", 50)], { kinds: ["music"], gone: e => e.board?.id === "S1" });
-  assert.deepEqual((await yours.held(["music"])).map(x => x.title).sort(), ["a", "c"], "S2 was not read: its item stays");
+  assert.deepEqual((await yours.held(["music"])).map(x => x.title).sort(), ["a", "c"], "not found in S2: its item stays");
 });
 test("made, changed and removed here", async () => {
   const { yours } = await made();
@@ -79,4 +79,20 @@ test("a table not read yet writes nothing; an item too big for a row is listed c
   await yours.note("did:me/covered", null);
   await yours.keep([song("a", 50, { body: "x".repeat(9000) }), song("b", 51)], { kinds: ["music"], whole: true });
   assert.deepEqual((await yours.held(["music"])).map(x => [x.title, !!x.cut, x.body?.length ?? 0]), [["a", true, 500], ["b", false, 0]]);
+});
+
+test("the feed last shown: the newest kept, others' too; one not found stays, one gone leaves; the oldest go past the most kept", async () => {
+  const { yours, rows, writes } = await made();
+  const post = (id, at, by = "did:x") => ({ ref: `${by}/${id}`, kind: "music", title: id, body: "", at, by, files: [], meta: {} });
+  await yours.home.saw([post("b", 60), post("a", 50, "did:y")], { kinds: ["music"] });
+  assert.deepEqual((await yours.home.last(["music"])).map(e => [e.title, e.by]), [["b", "did:x"], ["a", "did:y"]]);
+  assert.deepEqual(await yours.home.last(["video"]), []);
+  const n = writes.length;
+  await yours.home.saw([post("b", 60)], { kinds: ["music"] });
+  assert.equal(writes.length, n, "a not found: it stays, nothing written");
+  await yours.home.saw([post("c", 70)], { kinds: ["music"], gone: e => e.title === "b" });
+  assert.deepEqual((await yours.home.last(["music"])).map(e => e.title), ["c", "a"]);
+  await yours.home.saw(Array.from({ length: 50 }, (_, i) => post(`n${i}`, 100 + i)), { kinds: ["music"] });
+  const kept = await yours.home.last(["music"]);
+  assert.deepEqual([kept.length, kept[0].title, kept.at(-1).title, rows.size], [40, "n49", "n10", 40]);
 });

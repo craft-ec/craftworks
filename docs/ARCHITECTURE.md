@@ -61,10 +61,18 @@ what shows there is filtered by the reader's own blocks and the signed moderatio
 `{ yours: true }`, a library) is drawn at once from the account table `yours`, sealed and the same on every device,
 instead of after every space the person is in has been opened. It is an INDEX, never a store: items stay where they are.
 Making, editing, moving or removing one updates it; the places themselves are still read behind it, once a page, and
-their answer replaces the list's and corrects it. An item is dropped only when its place was read without it, or the
-person is no longer in that space. A kind is answered from the list only from the time its `~<kind>` mark says it is
+their answer replaces the list's and corrects it. An item is dropped only when it was REMOVED: its place
+holds the person's own deletion of it (`content`'s `removedBy`), it moved, or they left the space. One not found, or a place
+that does not answer, drops nothing: nodes can lose an item, and the list is then the one record left of it. While a place has not answered, what
+the list has there stays shown. A kind is answered from the list only from the time its `~<kind>` mark says it is
 whole; an item over 8 KB is listed cut (no cover, then a short text), and is not edited from there. What OTHERS wrote in one's spaces has no such
-list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k109-yours`.
+list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k109-yours`, `k115-lost-items`.
+
+**The feed last shown** (12-25, `yours.home`, account table `home`): Audio's and Video's Home (`items.feed` `{ open: true }`)
+hold everything one may open, so every space is read before they are whole: with 20 spaces and 310 ms an answer, 16.7 s
+before anything showed. Its newest 40 items are kept as they were last read, others' too, private to the account: shown at
+once (6.7 s there: the account's own tables are read first), still arriving, then corrected as each place answers. An entry
+leaves by the same rule as above, or hidden by a moderator there; never because it was not found. Check: `k116-home-list`.
 
 **A feed is read by NUMBER** (12-25, `items.feed` `{ count }`; the feed bar asks 20 at a time, more as the end is scrolled
 to): New is the newest so many whenever they were made, never a span of days. Each place says down to what time it holds

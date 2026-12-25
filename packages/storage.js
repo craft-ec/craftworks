@@ -1335,8 +1335,9 @@ export async function start(ctx) {
   // the first version it admits, best first (`feed::ranked`: the same order), so a version it refuses never displaces
   // the one it names (10-20: a viewer's edit replaced a shared note). A DELETE is judged against the version it removes
   // (`removes`: the next one this reader admits) — refused, the row stands.
-  const mergedRows = (feeds, admit = null) => {
-    if (!admit) return decoded(Array.from(feed.merge_feeds(feeds)));
+  // (`gone`, a list: filled with the rows TAKEN OUT, `{ key, id }` — a deletion that stands, its version's id.)
+  const mergedRows = (feeds, admit = null, gone = null) => {
+    if (!admit && !gone) return decoded(Array.from(feed.merge_feeds(feeds)));
     const out = [];
     for (const k of Array.from(feed.ranked_feeds(feeds))) {
       const key = dec.decode(k.key);
@@ -1345,12 +1346,15 @@ export async function start(ctx) {
       for (let i = 0; i < vs.length; i++) {
         const v = vs[i];
         if (v.value != null) {
-          if (admit(v, vs)) out.push(v);
+          if (!admit || admit(v, vs)) out.push(v);
           else continue;
           break;
         }
-        const removes = vs.slice(i + 1).find(x => x.value != null && admit(x, vs));
-        if (!removes || admit({ ...v, removes }, vs)) break;
+        const removes = vs.slice(i + 1).find(x => x.value != null && (!admit || admit(x, vs)));
+        if (!removes || !admit || admit({ ...v, removes }, vs)) {
+          gone?.push({ key, id: v.id });
+          break;
+        }
       }
     }
     return out;
@@ -1724,7 +1728,12 @@ export async function start(ctx) {
       // `identity.heldKey`) — never one round trip after another.
       const keyOf = { catalog: !!scope.opts(name).catalogKey, space: scope.opts(name).space?.idBytes ?? null };
       if (!scope.opts(name).public) for (const ask of [() => access.key(name, keyOf), ...(UNGROUPED.has(name) || keyOf.catalog ? [] : [() => access.keyAt(name, -1, keyOf)])]) ctx.optional("storage: a table's key", Promise.resolve().then(ask), () => null);
-      const [mine, nowWriters] = await Promise.all([scope.catalogOf(scope.self).then(async c => (await c.answer(), c)), scope.writers(name)]);
+      // ITS OWN FEED ASKED FOR as soon as its catalog places it, never after the other writers are known (the ACCOUNT's
+      // tables: that is another table read first — 12-25, 310 ms an answer: 0.9 s before each of them). The open below joins it.
+      const openOwn = c => (ownKeys.add(scope.self), tail(scope.self, name, { ...scope.opts(name), lazy, catalog: c }));
+      const catalogAnswered = scope.catalogOf(scope.self).then(async c => (await c.answer(), c));
+      if (sp.kind === "account") ctx.optional("storage: its own feed", catalogAnswered.then(openOwn), () => null);
+      const [mine, nowWriters] = await Promise.all([catalogAnswered, scope.writers(name)]);
       // A space: its WRITERS BAG says whose catalogs exist — only those are read (the account: its directory's nodes).
       const bag = scope.bag ? await ctx.optional("storage: scope.bag", scope.bag(), () => null) : null;
       // THIS DEVICE's catalog made but not in the bag (its listing, written after the make, failed): listed now.
@@ -1778,8 +1787,7 @@ export async function start(ctx) {
         if (wantWhole && f.lazy) ctx.background("storage: f.whole", f.whole?.().then(remerge));
       };
       // This node's: listed in its catalog once it is MADE (`tail`, by its catalog). The table opens once it is open.
-      ownKeys.add(scope.self);
-      const me = await tail(scope.self, name, { ...opts, lazy, catalog: mine });
+      const me = await openOwn(mine);
       take(me);
       // The OTHER writers' feeds, in the background: each merged in as it arrives, never holding the table up. A writer
       // whose catalog is not there yet (a node that has not written here), or does not list this table yet, is asked
@@ -1998,10 +2006,11 @@ export async function start(ctx) {
         });
         const got = await Promise.all(pages);
         const ok = got.filter(Boolean);
-        const merged_ = mergedRows(ok.map(({ f, p }) => [bytes(f.owner), p.rows]), admitRule).sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
+        const gone = [];
+        const merged_ = mergedRows(ok.map(({ f, p }) => [bytes(f.owner), p.rows]), admitRule, gone).sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
         const out = merged_.slice(0, limit);
         const more = merged_.length > limit || ok.some(({ p }) => p.next);
-        return { rows: out, next: more && out.length ? out.at(-1).key : null };
+        return { rows: out, next: more && out.length ? out.at(-1).key : null, gone };
       };
       // A row's current version (to write the next one over it): held, or — a lazy table — read by its one key.
       const currentId = async key => {

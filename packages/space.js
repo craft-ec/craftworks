@@ -29,6 +29,7 @@
 //   space.board(sp)                         // its BOARD: posts beside its messages (same members and roles)
 //   await space.owner(sp)                   // its owner's DID, if its id proves it (else null)
 //   await space.leave(sp)                   // out of this person's list (on every device of the account)
+//   await space.left()                      // the ids taken off that list (a Set)
 //   space.shown(sp)                         // how it is shown: `name#abc123` (names are not unique)
 //
 // A CHANNEL is a SUB-SPACE: it has a `parent` and inherits what it does not set itself. A channel that inherits the
@@ -234,7 +235,10 @@ export async function start(ctx) {
   }
 
 
+  // THE SPACES TAKEN OFF THIS PERSON's LIST (left, forgotten), by its own rows: a space merely not listed is not one.
+  const left = async () => new Set(((await (await ctx.require("storage")).table(SPACES)).removed?.() ?? []).map(x => x.key));
+
   // A GROUP (a person's circle, a channel's readers — `groups`): a space of its own, never listed as one.
   // SHARED: a space others are in (every kind but the account's own).
-  return { shared, isGroup, account: ctx.total("space.account", () => null, account), me: ctx.total("space.me", () => null, me), loginNeeded, tables, mine: ctx.total("space.mine", () => [], mine), find: ctx.total("space.find", () => null, find), create, record, describe, idOf, madeBy, tableOf, channel, board, owner: ctx.total("space.owner", () => null, owner), leave, forget, shown };
+  return { shared, isGroup, account: ctx.total("space.account", () => null, account), me: ctx.total("space.me", () => null, me), loginNeeded, tables, mine: ctx.total("space.mine", () => [], mine), find: ctx.total("space.find", () => null, find), create, record, describe, idOf, madeBy, tableOf, channel, board, owner: ctx.total("space.owner", () => null, owner), leave, forget, left, shown };
 }
