@@ -114,6 +114,9 @@ export async function start(ctx) {
       const start = (s, v) => { for (const o of s.options) o.defaultSelected = o.value === v; s.value = v; };
       start(wsel, mine[0]);
       ACTS.forEach(([a], i) => start(each[a], mine[i] === mine[0] ? "" : mine[i]));
+      // (The one choice made here is for every action: one still as the Settings set it apart follows it — "Only you"
+      // chosen, and votes left at the Settings' "Anyone" in a fold, would not be what was asked.)
+      wsel.addEventListener("change", () => { for (const s of Object.values(each)) if (s.selectedOptions[0]?.defaultSelected) s.value = ""; });
     }
     const custom = h("details", {}, h("summary", { textContent: "Set each one apart" }), h("div", { className: "in" }, ...ACTS.map(([a, label]) => h("label", {}, label, each[a]))));
     // WHO CAN OPEN IT: a contribution LEVEL (rewards §5a), on top of who sees it.

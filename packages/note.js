@@ -163,7 +163,7 @@ export async function mount(ctx, el) {
     try {
       const was = key && held.find(x => x.ref === key);
       if (was) await items.editItem(key, body, { title, meta: { ...(was.meta ?? {}), color, archived }, ...(files ? { files } : {}) });
-      else key = await items.submit({ board: sp?.id ?? null, title, body, kind: "note", meta: { color, archived, ...(who.level() ? { level: who.level() } : {}) }, files: files ?? [], audience: n.audience ?? who.value(), write: who.write() });
+      else key = await items.submit({ board: sp?.id ?? null, title, body, kind: "note", meta: { color, archived, ...(n.level ? { level: n.level } : {}) }, files: files ?? [], audience: n.audience, write: n.write });
       render();
       return key;
     } catch (e) {
@@ -240,7 +240,9 @@ export async function mount(ctx, el) {
     const title = cTitle.value.trim();
     const body = cEd.value().trim();
     const files = cEd.files();
-    const audience = who.value(); // read before the form resets
+    // (Every choice of the picker, read before the form resets it: 12-25, who may comment and who may open it were read
+    // after, so a note never kept them.)
+    const chosen = { audience: who.value(), write: who.write(), level: who.level() };
     composer.reset();
     cTitle.hidden = true;
     cRow.hidden = true;
@@ -252,7 +254,7 @@ export async function mount(ctx, el) {
     tint(composer, "");
     if (!(title || body || files.length)) return;
     // Made while one label is shown: it has that label, as in Keep.
-    const key = await save(null, { title, body, color, archived: false, audience, files });
+    const key = await save(null, { title, body, color, archived: false, ...chosen, files });
     if (key && label) await labels.set(ref(key), label, true).catch(e => said(`Could not label: ${ctx.say(e)}`));
   };
   cHost.addEventListener("focusin", open);
