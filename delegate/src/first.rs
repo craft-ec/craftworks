@@ -7,8 +7,9 @@
 //! - A GET of a contract not on the node, a page reading for this delegate (`identity::upkeep_first_here`): NOT SENT,
 //!   kept on the list the page is told (`Answer::FirstReads`). The page GETs it (its node holds it then) and says only
 //!   THERE or NOT THERE: the bytes are the node's, read here as any other (FOUNDATION §3 R7, ONE READ PATH).
-//! - A contract to follow is SUBSCRIBED once its GET found it, never with it: held then, so it never waits. One that
-//!   came from the network may have moved since: read again after its subscription.
+//! - A contract to follow is SUBSCRIBED only while it is held, so it never waits: held already, just before its GET — a
+//!   change after the answer is told, none falls between the two; got from the network, once its GET found it, and read
+//!   again after the subscription: it may have moved since.
 //!
 //! No page reading for it (closed, or logged out): the list is let out by the runs that follow, a run's most at a time.
 //! What the node keeps (`kept`) alone is never asked of the network here: one let go is left to the next page.
@@ -28,16 +29,18 @@ fn put_away<H: Host>(h: &mut H, a: &Away) {
 }
 
 /// What this run sends of `io`: a read of a contract the node lacks kept for the page while one reads for it, let out
-/// (with what waited) when none does. `local`: whether the node holds a contract.
+/// (with what waited) when none does. `local`: whether the node holds a contract. `subscribe` of a GET sent: its
+/// SUBSCRIBE goes with it, before it (held: neither waits).
 pub fn sends<H: Host>(h: &mut H, io: Vec<Io>, local: impl Fn(&H, &[u8; 32]) -> bool) -> Vec<Io> {
     let page = identity::upkeep_first_here(h);
     let was = identity::upkeep_first(h);
     let mut first = was.clone();
     let mut out = Vec::new();
     let mut far: Vec<[u8; 32]> = Vec::new();
-    for x in io {
-        if let Io::Get { id, .. } = &x {
+    for mut x in io {
+        if let Io::Get { id, subscribe } = &mut x {
             if !local(h, id) {
+                *subscribe = false;
                 if page {
                     if !first.contains(id) {
                         first.push(*id);
@@ -63,8 +66,7 @@ pub fn sends<H: Host>(h: &mut H, io: Vec<Io>, local: impl Fn(&H, &[u8; 32]) -> b
             let id = first.remove(0);
             if crate::door::waits(h, &id) {
                 far.push(id);
-                let subscribe = crate::door::to_subscribe(h, &id);
-                out.push(Io::Get { id, subscribe });
+                out.push(Io::Get { id, subscribe: false });
             }
         }
     }
@@ -85,8 +87,8 @@ pub fn sends<H: Host>(h: &mut H, io: Vec<Io>, local: impl Fn(&H, &[u8; 32]) -> b
 #[derive(Debug, PartialEq, Eq)]
 pub enum Next {
     Nothing,
-    /// To be followed: SUBSCRIBE; `again`: and GET it once more.
-    Follow { again: bool },
+    /// Got from the network, to be followed: SUBSCRIBE, and GET it once more.
+    Follow,
     /// To be followed, and not there: its place given back (`door::subscribed`, refused).
     Unfollow,
     /// The second GET's answer: a CHANGE of the contract, or nothing (`moved`).
@@ -112,7 +114,8 @@ pub fn got<H: Host>(h: &mut H, id: &[u8; 32], state: Option<&[u8]>) -> Next {
     }
     match (follow, state) {
         (false, _) => Next::Nothing,
-        (true, Some(_)) => Next::Follow { again: at.is_some() },
+        (true, Some(_)) if at.is_some() => Next::Follow,
+        (true, Some(_)) => Next::Nothing,
         (true, None) => Next::Unfollow,
     }
 }
@@ -141,7 +144,7 @@ mod tests {
         let io = asked(&mut h, &[A, B]);
         identity::upkeep_first_page(&mut h);
         let out = sends(&mut h, io.clone(), |_, id| *id == B);
-        assert_eq!(out, vec![get(B)], "only what the node holds");
+        assert_eq!(out, vec![get(B)], "only what the node holds, its subscription with it");
         assert_eq!(identity::upkeep_first(&h), vec![A]);
         assert!(sends(&mut h, vec![get(A)], none).is_empty());
         assert_eq!(identity::upkeep_first(&h), vec![A], "once");
@@ -149,7 +152,7 @@ mod tests {
         for _ in 0..2 {
             identity::upkeep_woke(&mut h);
         }
-        assert_eq!(sends(&mut h, Vec::new(), none), vec![get(A)]);
+        assert_eq!(sends(&mut h, Vec::new(), none), vec![Io::Get { id: A, subscribe: false }], "never subscribed before it is found");
         assert!(identity::upkeep_first(&h).is_empty());
     }
 
@@ -175,14 +178,15 @@ mod tests {
         assert!(identity::upkeep_first(&h).is_empty());
     }
 
-    /// A contract to follow: subscribed only once found; found on the network, read once more; not there, given up.
+    /// A contract to follow: held, subscribed with its GET; found on the network, then, and read once more; not there,
+    /// given up.
     #[test]
     fn followed_once_it_is_here() {
         let mut h = Map::default();
         let io = asked(&mut h, &[A, B]);
-        sends(&mut h, io, |_, id| *id == B);
-        assert_eq!(got(&mut h, &B, Some(b"b")), Next::Follow { again: false });
-        assert_eq!(got(&mut h, &A, Some(b"a")), Next::Follow { again: true });
+        assert_eq!(sends(&mut h, io, |_, id| *id == B), vec![Io::Get { id: A, subscribe: false }, get(B)]);
+        assert_eq!(got(&mut h, &B, Some(b"b")), Next::Nothing);
+        assert_eq!(got(&mut h, &A, Some(b"a")), Next::Follow);
         crate::door::got(&mut h, &A, Some(b"a"));
         crate::door::subscribed(&mut h, &A, true);
         assert_eq!(got(&mut h, &A, Some(b"a2")), Next::Again { moved: true });

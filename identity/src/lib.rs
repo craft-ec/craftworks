@@ -730,6 +730,11 @@ pub trait Host {
     fn run_writes(&self) -> usize {
         0
     }
+    /// WHAT THE NODE HOLDS of a contract AT THIS MOMENT (`Some(None)`: nothing) — read from its own store, no request, no
+    /// wait. `None`: this host cannot say (a test's).
+    fn node_holds(&self, _id: &[u8; 32]) -> Option<Option<Vec<u8>>> {
+        None
+    }
 }
 
 /// UPKEEP's own record (no page open: the node wakes this delegate): the inbox contract to watch, how many wake-ups
