@@ -641,17 +641,9 @@ export async function start(ctx) {
     carryForNode,
     // What the delegate waits for this page to get (THE PAGE ASKS THE NETWORK, above): asked while a page is open.
     firstReads: () => firstReads(),
-    // WHAT THIS NODE KEEPS BY READING IT, a day apart (`keep.js`): list `name` whole, `ids` (hex) —
-    // none: kept no longer. `{ kept, all, most, here }`. ONLY WHAT THE NODE HOLDS NOW (`here`: how many) is handed: the
-    // login build reading one it lacks waits on the network, and answers nobody meanwhile, up to 75 s (live 12-25,
-    // v472: 7 minutes). The page fetches the others itself. The node not saying what it holds: refused, the list
-    // handed before stays.
-    keepOnNode: async (name, ids) => {
-      const held = ids.length ? await node.holds() : new Set();
-      if (!held) throw new Error("the node did not say what it holds");
-      const here = ids.filter(i => held.has(i));
-      return { ...(await call(() => core.frames_keep(name, new Uint8Array(here.flatMap(i => [...node.bytes(i)]))), "what this node keeps")), here: here.length };
-    },
+    // WHAT THIS NODE KEEPS BY READING IT, a day apart (`keep.js`): list `name` whole, `ids` (hex) — none: kept no longer.
+    // `{ kept, all, most }`. One the node lacks waits on no network while a page is open: this page gets it (above).
+    keepOnNode: (name, ids) => call(() => core.frames_keep(name, new Uint8Array(ids.flatMap(i => [...node.bytes(i)]))), "what this node keeps"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
     inboxOpen: items => call(() => core.frames_inbox_open(items), "opening the inbox"),
