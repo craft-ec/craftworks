@@ -18,7 +18,7 @@ export async function start(ctx) {
     .cw-lib-nav a:hover { background: var(--cw-pressed); }
     .cw-lib-nav a[aria-current] { background: var(--cw-fg); color: var(--cw-bg); }
     .cw-lib h2 { margin: 0; font-size: 1.3rem; letter-spacing: -.01em; }
-    .cw-lib .bar { display: flex; align-items: center; gap: var(--cw-space-3); min-width: 0; }
+    .cw-lib .bar { display: flex; align-items: center; min-height: 34px; gap: var(--cw-space-3); min-width: 0; }
     .cw-lib .bar > h2 { flex: 1; min-width: 0; }
     .cw-lib .bar > a { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 600; text-decoration: none; }
     .cw-lib .bar > a:hover { color: var(--cw-fg); text-decoration: underline; }
@@ -114,8 +114,8 @@ export async function start(ctx) {
   // WHAT EACH APP IS BROWSED BY, in its order: a page of ONE KIND (`kind/movie`), or of a dimension (`media-catalog`).
   const LISTS = { artists: "artist", albums: "album", shows: "show", podcasts: "show", books: "book", genres: "genre", categories: "category", years: "year", people: "person" };
   const NAV = {
-    audio: [["", "Home"], ["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["podcasts", "Podcasts"], ["books", "Audiobooks"], ["genres", "Genres"], ["categories", "Categories"], ["years", "Years"], ["all", "Everything"]],
-    video: [["", "Home"], ["movies", "Movies"], ["shows", "Shows"], ["music", "Music videos"], ["shorts", "Shorts"], ["artists", "Artists"], ["people", "Cast and directors"], ["genres", "Genres"], ["categories", "Categories"], ["years", "Years"], ["all", "Everything"]],
+    audio: [["", "Overview"], ["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["podcasts", "Podcasts"], ["books", "Audiobooks"], ["genres", "Genres"], ["categories", "Categories"], ["years", "Years"], ["all", "Everything"]],
+    video: [["", "Overview"], ["movies", "Movies"], ["shows", "Shows"], ["music", "Music videos"], ["shorts", "Shorts"], ["artists", "Artists"], ["people", "Cast and directors"], ["genres", "Genres"], ["categories", "Categories"], ["years", "Years"], ["all", "Everything"]],
   };
   const OF_KIND = { songs: "music", movies: "movie", music: "music-video", shorts: "short" };
   const PAGES = new Set([...Object.keys(LISTS), ...Object.keys(OF_KIND), "unsorted"]);
@@ -245,12 +245,8 @@ export async function start(ctx) {
     const LATELY = 60;
     const readAll = async window => {
       const items = await ctx.require("items");
-      if (at.who !== "discover") return at.read({ window });
-      // HOME: what is public, and — logged in — what your spaces, whom you follow and you have.
-      const ks = kinds.inDomain(domain);
-      const [pub, own] = await Promise.all([at.read({ window }), at.guest ? [] : items.feed({ feed: true }, { kinds: ks, sort: "new", window })]);
-      const seen = new Set();
-      return ctx.stated([...pub, ...own].filter(i => !seen.has(i.ref) && seen.add(i.ref)), ctx.least([pub.state, own.state].filter(Boolean)));
+      // (HOME: what is public, and — logged in — what your spaces, whom you follow and you have.)
+      return at.who === "discover" ? items.feed({ open: true }, { kinds: kinds.inDomain(domain), sort: "new", window }) : at.read({ window });
     };
 
     // ---- THE HOME
@@ -475,7 +471,7 @@ export async function start(ctx) {
       },
       looks: {
         loading: () => theme.loading("Reading the library…"),
-        empty: () => theme.state(at.others ? "Nothing here yet." : `Nothing in ${yours.toLowerCase()} yet.`, { act: at.guest || at.others ? null : h("a", { className: "cw-btn primary", href: at.href("up") }, icon("upload"), " Upload") }),
+        empty: () => theme.state(at.who === "mine" ? `Nothing in ${yours.toLowerCase()} yet.` : "Nothing here yet.", { act: at.guest || (at.others && at.who !== "discover") ? null : h("a", { className: "cw-btn primary", href: at.who === "discover" ? `#/${app}/up` : at.href("up") }, icon("upload"), " Upload") }),
       },
     });
     return { el, stop: () => (view.stop(), told.then(off => typeof off === "function" && off())) };

@@ -81,6 +81,18 @@ for (const [sub, yes] of [["genres", "Folk"], ["genre/Folk", "Middle Song"], ["y
   t = await shows(A, `#/audio/${sub}`, [yes]);
   check(`its page ${sub}`, t.includes(yes), t);
 }
+// HOME is the library's twin: the same tabs and pages, with all A may open — the private song and the space's too.
+const tabsOf = async u => (await Promise.all(u.p.frames().map(f => f.evaluate(() => [...document.querySelectorAll(".cw-lib-nav a")].map(a => a.innerText)).catch(() => [])))).flat().join("|");
+await shows(A, "#/audio", ["Night Garden"]);
+const tabs = await tabsOf(A);
+t = await shows(A, "#/discover/audio", ["Night Garden", "Demos"]);
+const homeTabs = await tabsOf(A);
+check("Home has the library's tabs", !!tabs && homeTabs === tabs, [tabs, homeTabs]);
+check("Home holds the private song's album and the space's", has(t, ["Night Garden", "Kept Album", "Demos"]), t);
+await A.ev(h => { location.hash = h; }, "#/discover/audio/all");
+const listed = async () => (await Promise.all(A.p.frames().map(f => f.evaluate(() => [...document.querySelectorAll(".cw-song")].map(x => x.innerText).join("\n")).catch(() => "")))).join("\n");
+await until("Home's whole list", async () => has(await listed(), ["Secret Song", "Rehearsal Take", "Middle Song"]), 20000).catch(() => null);
+check("... and so does its list of everything", has(await listed(), ["Secret Song", "Rehearsal Take", "Middle Song"]), await listed());
 // A NAME, in a list, opens its page: not the song's.
 for (const [where, inn] of [["#/audio/songs", ".cw-lib"], ["#/audio/all", ".cw-song"]]) {
   await A.ev(h => { location.hash = h; }, where);
