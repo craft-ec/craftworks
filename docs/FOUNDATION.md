@@ -454,6 +454,15 @@ after a sign-up. So `node.ask` sends **at most 32 large writes at once** (24 of 
 during an upload goes ahead), the rest in the page's own queue, whose wait counts against no deadline. Small writes are
 never held. Gate `tools/node-large-writes.test.mjs`.
 
+**The publisher** (`put_all`, publish/src/main.rs) holds itself to 64, under the 68 the node takes. That was not enough
+when the node's peers went silent: a large PUT holds its place for the 60 s the node waits for a peer, the publisher gave
+up after the same 60 s and sent 64 again on top of what was still queued. Four empty 0.2.180 nodes, three of them stopped
+for 75 s: 5 minutes, 5 of 1,527 pieces lost. So each try is **a connection of its own** (the earlier queue goes with
+its connection), it waits 90 s, longer than the node does, and a refusal that names no piece takes its place out of the
+window. The same fault then: every piece in, and no faster (the node's own 60 s waits, 4 at a time, are the time).
+Releases before 10-31 (v446) send everything at once: publishing one of THOSE trees to an empty 0.2.180 node
+loses pieces, whatever this tree does. Check `tools/cloud/publish-empty.sh`.
+
 ### A page's first load (12-25)
 
 Measured with every answer 310 ms away, as the owner's node (his v468 trace), two private nodes, freenet 0.2.160, logged
