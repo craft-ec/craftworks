@@ -407,10 +407,11 @@ const MACHINES = {
 
   // ONE health report per move (never content: a short key, the states, the event's details). (A SAVE by its table: one
   // report for each reason, the rest counted — `health`; each had its own number, so 34 refused were 34 reports. 12-25.)
-  const report = (machine, key, from, to, event, detail) =>
+  // (`name` and `rows` — who asks to join, what a save holds — are the page's and the journal's alone. 12-25.)
+  const report = (machine, key, from, to, event, { name: _name, rows: _rows, ...d } = {}) =>
     ctx.background("lifecycle: health", ctx
       .require("health")
-      .then(h => h.report({ k: `lifecycle-${machine}`, s: (machine === "save" ? String(key).replace(/#\d+$/, "") : String(key)).slice(0, 12), to: `${from}>${to}`, why: `${event}: ${from} → ${to}${detail?.why ? ` — ${String(detail.why).slice(0, 160)}` : ""}`, d: detail })));
+      .then(h => h.report({ k: `lifecycle-${machine}`, s: (machine === "save" ? String(key).replace(/#\d+$/, "") : String(key)).slice(0, 12), to: `${from}>${to}`, why: `${event}: ${from} → ${to}${d.why ? ` — ${String(d.why).slice(0, 160)}` : ""}`, d })));
 
   // THE PROCESSES SHOWN: one per process in progress, and how the last ones ended (`machine|key` → { id, machine, s:
   // "doing" | "done" | "failed", text, why, at, after, detail, about, href }). `craftworks:progress` on every change; the `tasks`

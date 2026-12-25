@@ -197,6 +197,15 @@ test("progress is the lifecycle's: one process each, how it ended kept, a failur
   }
 });
 
+test("a report never names a space asked to join", async () => {
+  healths.length = 0;
+  L.transition("join", "s-named", "ask", { s: "5a5a5a", name: "Private Club" });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(healths.length, 1);
+  assert.equal(healths[0].d.s, "5a5a5a");
+  assert.doesNotMatch(JSON.stringify(healths), /Private Club/);
+});
+
 // A REQUEST TO JOIN never hangs (owner 10-17): asked; then CANCELLED by the asker, REJECTED by one who may invite, or
 // MEMBER (let in — or in by a code, the open door, a level — entered by itself). Every move reported, keyed by the space.
 test("a request ends: asked, then cancelled, rejected or in — every move reported", async () => {
