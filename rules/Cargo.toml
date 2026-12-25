@@ -14,6 +14,9 @@ craftworks-wallet = { path = "../wallet" }
 craftworks-standing = { path = "../standing" }
 craftworks-standing-contract = { path = "../contracts-src/standing", default-features = false }
 craftworks-contribution-contract = { path = "../contracts-src/contribution", default-features = false }
+# A ROUND of contributions, and its lists of notes (TOKEN §7h).
+craftworks-round-contract = { path = "../contracts-src/round", default-features = false }
+craftworks-note-contract = { path = "../contracts-src/note", default-features = false }
 craftworks-clock-contract = { path = "../contracts-src/clock", default-features = false }
 craftworks-bag-contract = { path = "../contracts-src/bag", default-features = false }
 craftworks-idlog-contract = { path = "../contracts-src/idlog", default-features = false }

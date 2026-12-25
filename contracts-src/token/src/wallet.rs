@@ -214,25 +214,34 @@ pub(crate) fn program_entry(src: &Source, p: &ChainParams, s: &State, i: usize, 
     let e = &s.entries[i];
     match &e.body {
         Body::Unescrow { escrow, refund, verdict } => {
-            let (prog, closes) = s.entries[..i]
+            let (prog, terms) = s.entries[..i]
                 .iter()
                 .find_map(|x| match &x.body {
-                    Body::Escrow { program, terms, .. } if &x.nonce == escrow => Some((*program, crate::escrow::closes_at(terms))),
+                    Body::Escrow { program, terms, .. } if &x.nonce == escrow => Some((*program, terms)),
                     _ => None,
                 })
                 .ok_or("a release of no escrow held")?;
             // (Past the close and SETTLE heights more: every copy holds the split that stands.)
-            if closes.is_some_and(|h| h.checked_add(SETTLE).is_none_or(|h| e.stamp < h)) {
+            if crate::escrow::closes_at(terms).is_some_and(|h| h.checked_add(SETTLE).is_none_or(|h| e.stamp < h)) {
                 return Err("a release before its program closes");
+            }
+            // A ROUND's (TOKEN §7h): only under the verdict the votes signed for it, as THEIR container holds it — the round's
+            // own copy could be one first put with signatures of who held votes long ago.
+            if crate::round::of_terms(terms).is_some() {
+                let place = crate::round::verdict_place(&prog);
+                let signed = (0..crate::round::TRIES).map(|t| (t, (src.sigs)(&place, t))).take_while(|x| !x.1.is_empty()).any(|(t, x)| witness::accepted(src.votes, &place, t, verdict, &x).is_ok());
+                if !signed {
+                    return Err("a round's release under a verdict the votes did not sign");
+                }
             }
             let sec = program_backed(src, p, &prog, chain)?;
             (sec.refund_of(&(p.tok(), p.owner, *escrow)) == Some(*refund) && sec.hash() == *verdict).then_some(()).ok_or("a release that is not its program's verdict")
         }
         // (A match rests on the very payout it matches.)
         Body::Match { program, params, key, amount, verdict, .. } => {
-            let c = crate::contribution::Params::decode(params).ok_or("a match of what is no contribution")?;
+            let (tok, ..) = crate::round::rewarded(params).ok_or("a match of what is no contribution")?;
             let sec = program_backed(src, p, program, chain)?;
-            (sec.pay(key) == Some((c.token, p.owner, *amount)) && sec.hash() == *verdict).then_some(()).ok_or("a match that is not its contribution's verdict")?;
+            (sec.pay(key) == Some((tok, p.owner, *amount)) && sec.hash() == *verdict).then_some(()).ok_or("a match that is not its contribution's verdict")?;
             released_under(src, p, &sec, chain)
         }
         Body::Payout { program, key, amount, verdict, .. } => {

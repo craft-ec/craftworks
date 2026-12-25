@@ -149,14 +149,14 @@ fn push_as(s: &mut T::State, body: T::Body, n: [u8; 16], who: Signer_, stamp: u6
     let balance = match &body {
         T::Body::Genesis { amount } => *amount,
         T::Body::Send { amount, .. } | T::Body::Burn { amount } | T::Body::Spend { amount, .. } => bal - amount,
-        T::Body::Match { amount, .. } | T::Body::Receive { amount, .. } | T::Body::Mint { amount, .. } | T::Body::CappedMint { amount, .. } | T::Body::FeeClaim { amount, .. } | T::Body::Vested { amount, .. } => bal + amount,
+        T::Body::Receive { amount, .. } | T::Body::Mint { amount, .. } | T::Body::CappedMint { amount, .. } | T::Body::FeeClaim { amount, .. } | T::Body::Vested { amount, .. } => bal + amount,
         T::Body::Vest { schedule, .. } => bal - schedule.iter().map(|x| x.1).sum::<u128>(),
         T::Body::Escrow { amount, .. } => bal - amount,
         T::Body::Unescrow { refund, .. } => bal + refund,
         T::Body::Reclaim { escrow } => bal + s.entries.iter().find_map(|x| match &x.body { T::Body::Escrow { amount, .. } if &x.nonce == escrow => Some(*amount), _ => None }).unwrap_or(0),
         T::Body::Payout { amount, .. } | T::Body::HolderPayout { amount, .. } => bal + amount,
         T::Body::Stake { amount } => bal - amount,
-        T::Body::Unstake { .. } | T::Body::Slash { .. } | T::Body::Misdeed { .. } | T::Body::FalseVerdict { .. } | T::Body::FalseMint { .. } => bal,
+        T::Body::Match { .. } | T::Body::Unstake { .. } | T::Body::Slash { .. } | T::Body::Misdeed { .. } | T::Body::FalseVerdict { .. } | T::Body::FalseMint { .. } => bal,
         T::Body::Release { unstake } => bal + s.entries.iter().find_map(|x| match &x.body { T::Body::Unstake { amount } if &x.nonce == unstake => Some(*amount), _ => None }).unwrap_or(0),
         T::Body::Allow { .. } | T::Body::Cut { .. } | T::Body::Writer { .. } | T::Body::Members { .. } => bal,
         // The balance before `from` (TOKEN §3d).

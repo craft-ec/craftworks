@@ -1854,10 +1854,10 @@ pub fn walk(p: &ChainParams, d: &Definition, s: &State, chain: &dyn Fn(&Tok, &[u
                     }
                     let m = d.matched.ok_or("a match by a token that matches none")?;
                     // A contribution of the token matched, its share the house's.
-                    let c = contribution::Params::decode(params).filter(|_| id(&m.program, params) == *prog).ok_or("a match of what is no contribution")?;
+                    let (c_tok, c_share, c_clock) = round::rewarded(params).filter(|_| id(&m.program, params) == *prog).ok_or("a match of what is no contribution")?;
                     let paid_tok = Tok { definition: m.paid, item: [0; 32] };
-                    if c.token != paid_tok || c.share != m.share {
-                        return Err("a match of a contribution of another token, or without the house's share");
+                    if c_tok != paid_tok || c_share != m.share || c_clock != p.beacon {
+                        return Err("a match of a contribution of another token or clock, or without the house's share");
                     }
                     if *amount == 0 {
                         return Err("a match of nothing");
@@ -2005,7 +2005,7 @@ pub fn walk(p: &ChainParams, d: &Definition, s: &State, chain: &dyn Fn(&Tok, &[u
                         Body::Payout { key: k, amount, verdict, .. } if sec.hash() == *verdict => sec.pay(k) == Some((*tok, *owner, *amount)),
                         // (A match: of a contribution whose params it carries — the token paid, read from them.)
                         Body::Match { params, key: k, amount, verdict, .. } if sec.hash() == *verdict => {
-                            contribution::Params::decode(params).is_some_and(|c| sec.pay(k) == Some((c.token, *owner, *amount)))
+                            round::rewarded(params).is_some_and(|c| sec.pay(k) == Some((c.0, *owner, *amount)))
                         }
                         Body::HolderPayout { sold, verdict, .. } if sec.hash() == *verdict => {
                             sec.escrows.iter().any(|(r, ..)| r == sold) && sec.pay(&escrow::fee_key(sold)).is_some_and(|(t, to, _)| t == *tok && to == HOLDERS)

@@ -133,7 +133,7 @@ pub(crate) fn definition_of(got: Got, id: &[u8; 32]) -> Result<Result<Definition
 
 /// The chains `owners` (one-time owners this wallet found) of the token `id`, as read: (params, state — empty when
 /// not there yet).
-fn stealth_chains(ctx: &Ctx, got: Got, d: &Definition, id: &[u8; 32], owners: &[[u8; 32]]) -> Result<Result<Vec<(t::ChainParams, State)>, Vec<[u8; 32]>>, String> {
+pub(crate) fn stealth_chains(ctx: &Ctx, got: Got, d: &Definition, id: &[u8; 32], owners: &[[u8; 32]]) -> Result<Result<Vec<(t::ChainParams, State)>, Vec<[u8; 32]>>, String> {
     let mut want = Vec::new();
     let mut out = Vec::new();
     for o in owners {
@@ -168,10 +168,10 @@ pub(crate) struct Out {
 }
 
 /// `amount` of the token `id` DEBITED from this wallet's stealth chains, the largest first, as many as it takes: `body(i,
-/// chain, part)` the i-th chain's entry for its part. Each chain's REST moves on to a fresh address of this wallet's own.
+/// chain, part)` the i-th chain's entries for its part (each named in what is returned, with its share of it). Each chain's REST moves on to a fresh address of this wallet's own.
 /// Signed by the one-time keys (`seed`: this wallet's; `mine`: each chain's announced R and owner) — no delegate, no DID.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn out_of_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &[([u8; 32], [u8; 32])], amount: u128, rand: &[u8; 32], now: u64, body: &mut dyn FnMut(usize, &t::ChainParams, u128) -> Result<Body, String>) -> Result<Step<Out>, String> {
+pub(crate) fn out_of_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &[([u8; 32], [u8; 32])], amount: u128, rand: &[u8; 32], now: u64, body: &mut dyn FnMut(usize, &t::ChainParams, u128) -> Result<Vec<(Body, u128)>, String>) -> Result<Step<Out>, String> {
     let d = match definition_of(got, id)? {
         Err(w) => return Ok(Step::Want(vec![w])),
         Ok(d) => d,
@@ -205,9 +205,11 @@ pub(crate) fn out_of_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32]
         let one = keys.find(&r, &p.owner).ok_or("a chain that is not this wallet's")?;
         let mut held = craftworks_wallet::Held { params: p, definition: d.clone(), state: st, blocks: Default::default() };
         let w = Wallet { device: &one, keys: &none };
-        let entries = w.debit(&held, body(i, &held.params, part)?, now).map_err(String::from)?;
-        out.debits.push((held.params.owner, entries.last().expect("a debit").nonce, part));
-        held.state.entries.extend(entries);
+        for (b, n) in body(i, &held.params, part)? {
+            let entries = w.debit(&held, b, now).map_err(String::from)?;
+            out.debits.push((held.params.owner, entries.last().expect("a debit").nonce, n));
+            held.state.entries.extend(entries);
+        }
         // THE REST to a fresh address of this wallet's own (owner 10-10: a chain pays once — whoever it paid learns an
         // address that pays nobody else): the most that leaves its fee room, if at least the token's smallest send.
         let left_here = held.state.balance();
@@ -240,7 +242,7 @@ pub fn send_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &
         let p = stealth::pay(to, blake3::Hasher::new_derive_key("craftworks wallet private send").update(rand).update(&(i as u32).to_le_bytes()).finalize().as_bytes()).ok_or("the recipient's card keys are not keys")?;
         let b = Body::Send { to: p.to, amount: part };
         paid.push(p);
-        Ok(b)
+        Ok(vec![(b, part)])
     })?;
     Ok(step.map(|o| SentPrivately {
         announces: o.debits.iter().zip(&paid).map(|((from, nonce, _), p)| stealth::Announce { token: *id, from: *from, nonce: *nonce, to: p.to, r: p.r }).collect(),

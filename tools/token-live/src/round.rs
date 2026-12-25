@@ -49,7 +49,7 @@ pub async fn run(w: &W, code: &[u8], note_code: &[u8]) -> Result<()> {
     let h0 = w.now().await?;
     let d = T::Definition { genesis_amount: 100_000, margin: T::MARGIN, ..w.def(1, b"Round", 40) };
     let token = w.put_def(&d).await?;
-    let p = K::Params { code: hash(code), token: token.into(), token_code: w.ch, clock: w.beacon, idlog: w.idlog, notes: hash(note_code), share: did(5), unit: 1000, period: (h0 / R::PERIOD) as u32, n: 0 };
+    let p = K::Params { code: hash(code), token: token.into(), token_code: w.ch, clock: w.beacon, idlog: w.idlog, notes: hash(note_code), share: did(5), unit: 1000, len: R::PERIOD, noted: R::NOTED, people: R::PEOPLE, period: (h0 / R::PERIOD as u64) as u32, n: 0 };
     let c = || container(code, p.encode());
     if p.id() != *c().key().id().as_bytes() {
         bail!("the round's id as computed is not the node's");
@@ -137,6 +137,29 @@ pub async fn run(w: &W, code: &[u8], note_code: &[u8]) -> Result<()> {
         paid += amount;
     }
     println!("   {paid} paid of 8,000; the payer's chain holds {} of 100,000", w.get_chain(&w.y, token, 1).await?.map_or(0, |s| s.balance()));
+
+    // Each payout MATCHED in $CRAFT, once; never another amount, nor for who was not paid.
+    let craft = w.put_def(&craftworks_wallet::craft::definition(w.ch, w.beacon, w.idlog, T::Matched { paid: token, program: p.code, share: p.share })).await?;
+    let matched = |key: [u8; 16], amount: u128| T::Body::Match { program: p.id(), params: p.encode(), key, amount, verdict: sec.hash(), ev: T::Evidence::default() };
+    let mut made = 0;
+    for (key, _, to, amount) in &sec.pays {
+        let who = (1..=9).find(|n| did(*n) == *to).context("a receiver nobody knows")?;
+        let at = w.now().await?;
+        let one = |amount: u128, times: u8| {
+            let mut s = T::State::default();
+            for i in 0..times {
+                push(&mut s, matched(*key, amount), w.n(150 + i), None, at);
+            }
+            s
+        };
+        let over = w.put_chain(&w.x, craft, who, &one(amount + 1, 1)).await?.0;
+        let other = w.put_chain(&w.x, craft, 1, &one(*amount, 1)).await?.0;
+        let twice = w.put_chain(&w.x, craft, who, &one(*amount, 2)).await?.0;
+        let said = w.put_chain(&w.x, craft, who, &one(*amount, 1)).await?.0;
+        println!("   {amount} $CRAFT to {who}: {said} (one more: {over}; to the payer: {other}; twice: {twice})");
+        made += if said == "ACCEPTED" { *amount } else { 0 };
+    }
+    println!("   {made} $CRAFT made for 8,000 paid");
 
     // 4. A FULL round's cost (entries made up, signed by the votes: the contract checks the same).
     let p = K::Params { n: 1, ..p };

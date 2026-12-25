@@ -8,11 +8,12 @@ pub const PARAMS: u8 = 0x53;
 /// written).
 pub const NOTES: u8 = 9;
 pub const PARTS: u128 = 10;
-/// The heights rounds are counted in: 28 days at 5 s. A deposit goes to a round of the period it is stamped in.
-pub const PERIOD: u64 = 483_840;
-/// How long a deposit's money waits for its round before its owner may take it back (a round has closed, been noted and
-/// paid long before): 120 days.
-pub const HOLD: u64 = 2_073_600;
+/// THE NETWORK's numbers (a round's params carry them: a test's are shorter). The heights rounds are counted in — a deposit
+/// goes to a round of the period it is stamped in: 28 days at 5 s. The heights its notes are written in: 30 days. The
+/// different accounts that make it ready before its period ends.
+pub const PERIOD: u32 = 483_840;
+pub const NOTED: u32 = 518_400;
+pub const PEOPLE: u8 = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Params {
@@ -29,6 +30,10 @@ pub struct Params {
     pub share: [u8; 32],
     /// What every deposit is.
     pub unit: u128,
+    /// [`PERIOD`], [`NOTED`], [`PEOPLE`].
+    pub len: u32,
+    pub noted: u32,
+    pub people: u8,
     /// Which round: its period, and its number in it.
     pub period: u32,
     pub n: u32,
@@ -36,13 +41,13 @@ pub struct Params {
 
 impl Params {
     pub fn encode(&self) -> Vec<u8> {
-        [&[PARAMS][..], &self.code, &self.token.definition, &self.token.item, &self.token_code, &self.clock, &self.idlog, &self.notes, &self.share, &self.unit.to_le_bytes(), &self.period.to_le_bytes(), &self.n.to_le_bytes()].concat()
+        [&[PARAMS][..], &self.code, &self.token.definition, &self.token.item, &self.token_code, &self.clock, &self.idlog, &self.notes, &self.share, &self.unit.to_le_bytes(), &self.len.to_le_bytes(), &self.noted.to_le_bytes(), &[self.people], &self.period.to_le_bytes(), &self.n.to_le_bytes()].concat()
     }
     pub fn decode(b: &[u8]) -> Option<Params> {
         let mut r = crate::R(b.strip_prefix(&[PARAMS])?);
-        let p = Params { code: r.arr()?, token: Tok::read(&mut r)?, token_code: r.arr()?, clock: r.arr()?, idlog: r.arr()?, notes: r.arr()?, share: r.arr()?, unit: r.u128()?, period: r.u32()?, n: r.u32()? };
+        let p = Params { code: r.arr()?, token: Tok::read(&mut r)?, token_code: r.arr()?, clock: r.arr()?, idlog: r.arr()?, notes: r.arr()?, share: r.arr()?, unit: r.u128()?, len: r.u32()?, noted: r.u32()?, people: r.arr::<1>()?[0], period: r.u32()?, n: r.u32()? };
         // (In whole parts, and never so much that a full round overflows.)
-        (r.done() && p.unit > 0 && p.unit % PARTS == 0 && p.unit <= u128::MAX >> 16).then_some(p)
+        (r.done() && p.len > 0 && p.people > 1 && p.unit > 0 && p.unit % PARTS == 0 && p.unit <= u128::MAX >> 16).then_some(p)
     }
     pub fn id(&self) -> [u8; 32] {
         crate::id(&self.code, &self.encode())
@@ -53,7 +58,12 @@ impl Params {
     }
     /// The heights its deposits are stamped in.
     pub fn window(&self) -> (u64, u64) {
-        (self.period as u64 * PERIOD, (self.period as u64 + 1) * PERIOD)
+        (self.period as u64 * self.len as u64, (self.period as u64 + 1) * self.len as u64)
+    }
+    /// How long a deposit's money waits for its round before its owner may take it back: a round has closed, been noted
+    /// and paid long before.
+    pub fn hold(&self) -> u64 {
+        2 * (self.len as u64 + self.noted as u64)
     }
 }
 
@@ -66,6 +76,15 @@ pub fn of_terms(b: &[u8]) -> Option<([u8; 32], [u8; 32])> {
     let b: &[u8; 64] = b.strip_prefix(TERMS)?.try_into().ok()?;
     Some((b[..32].try_into().unwrap(), b[32..].try_into().unwrap()))
 }
+
+/// What a MATCH rests on, by the params of the program that paid: (the token paid, the house's account, the clock its votes are
+/// read from) — a round's, or a contribution's of its own (going: TOKEN §7h).
+pub fn rewarded(params: &[u8]) -> Option<(Tok, [u8; 32], [u8; 32])> {
+    Params::decode(params).map(|p| (p.token, p.share, p.clock)).or_else(|| crate::contribution::Params::decode(params).map(|c| (c.token, c.share, c.clock)))
+}
+
+/// The most TRIES the votes are read at for one round's ring or verdict.
+pub const TRIES: u64 = 16;
 
 /// Where the votes sign for a round: its RING (which deposits it is of), then its VERDICT (the hash of the section that pays
 /// it). A place a try: a holder signs one thing at a place, ever.

@@ -3493,7 +3493,7 @@ fn kdef() -> Definition {
 /// 1's contribution of 300 A: 180 to 2, 90 to 3, 30 the house's. Its params, its program's id, the chains (1 escrowed at
 /// stamp 3, closing at `close`), its verdict.
 fn contributed(close: u64) -> (Vec<u8>, [u8; 32], Two, escrow::Section) {
-    let c = contribution::Params { token: id_a().into(), payer: did(1), by: did(1), key: [5; 32], share: did(HOUSE), clock: [8; 32], first: 20_000, days: 30, close };
+    let c = contribution::Params { token: id_a().into(), payer: did(1), by: did(1), key: [5; 32], share: did(HOUSE), clock: BEACON, first: 20_000, days: 30, close };
     let params = c.encode();
     let prog = id(&CONTRIB, &params);
     let mut w = Two(HashMap::new());
@@ -3544,7 +3544,7 @@ fn whoever_a_contribution_pays_mints_as_much_once_locked_as_stake() {
     let c = contribution::Params::decode(&params).unwrap();
     for bad in [contribution::Params { token: Tok { definition: k, item: [0; 32] }, ..c }, contribution::Params { share: did(4), ..c }] {
         let b = bad.encode();
-        assert_eq!(run(2, &matching(2, &b, id(&CONTRIB, &b), [2; 16], 180, sec.hash(), None)), Err("a match of a contribution of another token, or without the house's share"));
+        assert_eq!(run(2, &matching(2, &b, id(&CONTRIB, &b), [2; 16], 180, sec.hash(), None)), Err("a match of a contribution of another token or clock, or without the house's share"));
     }
     // Twice — in one chain, and again past a cut.
     let ok = matching(2, &params, prog, [2; 16], 180, sec.hash(), None);

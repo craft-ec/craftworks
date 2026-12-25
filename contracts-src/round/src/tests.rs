@@ -3,7 +3,8 @@ use craftworks_clock_contract::{Seat, Table};
 use craftworks_token_contract::{Auth, Tok};
 use ed25519_dalek::{Signer, SigningKey};
 
-const START: u64 = 3 * round::PERIOD;
+const PERIOD: u64 = round::PERIOD as u64;
+const START: u64 = 3 * PERIOD;
 
 fn holder(i: u8) -> SigningKey {
     SigningKey::from_bytes(&[200 + i; 32])
@@ -16,7 +17,7 @@ fn clock() -> Clock {
     Clock { beat: 16, first: Some(t(0, 0, vec![seat(20, 16)])), tables: vec![later], ..Default::default() }
 }
 fn params() -> Params {
-    Params { code: [1; 32], token: Tok { definition: [2; 32], item: [0; 32] }, token_code: [3; 32], clock: [4; 32], idlog: [5; 32], notes: [6; 32], share: [7; 32], unit: 1000, period: 3, n: 0 }
+    Params { code: [1; 32], token: Tok { definition: [2; 32], item: [0; 32] }, token_code: [3; 32], clock: [4; 32], idlog: [5; 32], notes: [6; 32], share: [7; 32], unit: 1000, len: round::PERIOD, noted: round::NOTED, people: round::PEOPLE, period: 3, n: 0 }
 }
 fn sign(who: std::ops::Range<u8>, chain: &[u8; 32], seq: u64, entry: &[u8; 32], at: u64) -> Vec<Sig> {
     who.map(|i| {
@@ -65,7 +66,7 @@ fn a_round_takes_only_accepted_deposits_of_its_own() {
     assert_eq!(bad(Deposit { sigs: sign(20..21, &chain, 4, &h, START + 2), ..good.clone() }), "signed by who holds no vote");
     // Another amount, another period, another round, one to be taken back at once.
     assert_eq!(bad(deposit_as(&p, 1, START + 1, 999, 0)), "an escrow to another round, or not of its amount");
-    assert_eq!(bad(deposit_as(&p, 1, START + round::PERIOD, 1000, 0)), "a deposit of another period");
+    assert_eq!(bad(deposit_as(&p, 1, START + PERIOD, 1000, 0)), "a deposit of another period");
     assert_eq!(bad(deposit(&Params { n: 1, ..p }, 1)), "an escrow to another round, or not of its amount");
     assert_eq!(bad(deposit_as(&p, 1, START + 1, 1000, START + 100)), "a deposit its owner may take back too soon");
 }
@@ -108,7 +109,7 @@ fn copies_agree_in_every_order_and_what_is_signed_stands() {
 fn the_votes_close_and_pay_it_and_no_more_than_was_put_in() {
     let (p, c) = (params(), clock());
     let s = State { deposits: (1..=4).map(|i| deposit(&p, i)).collect(), ..Default::default() };
-    assert!(!ready(&p, &s.deposits, START + 100) && ready(&p, &s.deposits, START + round::PERIOD) && !ready(&p, &s.deposits[..1], u64::MAX));
+    assert!(!ready(&p, &s.deposits, START + 100) && ready(&p, &s.deposits, START + PERIOD) && !ready(&p, &s.deposits[..1], u64::MAX));
     let r = ringed(&p, &s, 0, START + 50);
     let bad = |g: &State| merge(&p, &s, g, &c).unwrap_err();
     // A ring signed over others, or before its last deposit; a tally before a ring, of too much, or not the one signed.

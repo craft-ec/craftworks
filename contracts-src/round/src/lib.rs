@@ -6,7 +6,7 @@
 //!
 //! 1. **DEPOSITS**, while it is open: escrows of one fixed amount to this round, each with its entry and the signatures
 //!    that ACCEPTED it (so a made-up one cannot be listed: witnesses pay out no program that lists one). Past
-//!    [`note::RING_MAX`] the earliest stand; the rest go to their owners again ([`round::HOLD`]).
+//!    [`note::RING_MAX`] the earliest stand; the rest go to their owners again ([`Params::hold`]).
 //! 2. **THE RING**: which deposits the round is of, signed by the votes once [`ready`]. From then on it holds these alone, and
 //!    their notes are written.
 //! 3. **THE TALLY**: how many notes each receiver was given, added up from the lists by the votes' holders, who sign the very
@@ -28,8 +28,6 @@ pub use round::Params;
 pub type Why = &'static str;
 pub type Did = [u8; 32];
 
-/// Different accounts that make a round ready before its period ends.
-pub const PEOPLE: usize = 32;
 /// The longest entry a deposit carries, and the most signatures.
 const ENTRY_MAX: usize = 4096;
 const SIGS_MAX: usize = craftworks_clock_contract::VOTES as usize;
@@ -96,7 +94,7 @@ impl Deposit {
             return Err("a deposit of another period");
         }
         // (Taken back sooner, it could be shown here after, and nobody of the round be paid.)
-        if *until != 0 && *until < self.entry.stamp.saturating_add(round::HOLD) {
+        if *until != 0 && *until < self.entry.stamp.saturating_add(p.hold()) {
             return Err("a deposit its owner may take back too soon");
         }
         voted(clock, &p.chain(&self.owner).id(), self.entry.seq, &self.entry.hash(), &self.sigs, self.entry.stamp)
@@ -134,7 +132,7 @@ pub fn ready(p: &Params, deposits: &[Deposit], now: u64) -> bool {
     let mut by: Vec<Did> = deposits.iter().filter_map(|d| d.terms().map(|x| x.0)).collect();
     by.sort();
     by.dedup();
-    by.len() >= PEOPLE || (now >= p.window().1 && deposits.len() >= note::RING_MIN)
+    by.len() >= p.people as usize || (now >= p.window().1 && deposits.len() >= note::RING_MIN)
 }
 
 /// The notes' keys of a ring, in its order, and the lists they are written into.

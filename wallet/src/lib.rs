@@ -331,7 +331,7 @@ fn worked(p: &ChainParams, s: &mut State, body: Body, plus: u128, stamp: u64) ->
 /// the token that matches: each payout not matched yet, locked as stake. (Good once the release is accepted: `may_witness`.)
 pub fn matches(h: &Held, keys: &craftworks_idlog_contract::Log, program: &[u8; 32], params: &[u8], state: &[u8], now: u64) -> Result<Vec<Entry>, Why> {
     let (p, d) = (&h.params, &h.definition);
-    let c = t::contribution::Params::decode(params).ok_or("a match of what is no contribution")?;
+    let (paid_in, ..) = t::round::rewarded(params).ok_or("a match of what is no contribution")?;
     let (sec, _) = t::escrow::Section::decode_prefix(state).ok_or("a program with no escrow section")?;
     let mut s = h.state.clone();
     if s.fork.is_some() {
@@ -345,7 +345,7 @@ pub fn matches(h: &Held, keys: &craftworks_idlog_contract::Log, program: &[u8; 3
     });
     let mut out = Vec::new();
     for (key, tok, to, amount) in &sec.pays {
-        if *tok != c.token || *to != p.owner || *amount == 0 || done.contains(&t::received_key(t::PAYOUT, program, key)) {
+        if *tok != paid_in || *to != p.owner || *amount == 0 || done.contains(&t::received_key(t::PAYOUT, program, key)) {
             continue;
         }
         let ev = match received {

@@ -68,7 +68,7 @@ pub fn give(ctx: &Ctx, got: Got, terms: &Terms, id: &[u8; 32], seed: &[u8; 32], 
         Params::decode(&p.encode()).ok_or("not a contribution: its days, or Craftworks giving to itself")?;
         let program = t::id(&terms.code, &p.encode());
         to.push((p, k));
-        Ok(Body::Escrow { program, terms: p.terms(), amount: part, until: 0 })
+        Ok(vec![(Body::Escrow { program, terms: p.terms(), amount: part, until: 0 }, part)])
     })?;
     let out = match step {
         Step::Want(w) => return Ok(Step::Want(w)),
@@ -118,7 +118,7 @@ fn none() -> craftworks_idlog_contract::Log {
 }
 
 /// `owner`'s chain of the token `id` with its key log: empty where there is none (anyone's first credit begins it).
-fn held(ctx: &Ctx, got: Got, id: &[u8; 32], owner: &[u8; 32]) -> Result<Step<(Held, craftworks_idlog_contract::Log)>, String> {
+pub(crate) fn held(ctx: &Ctx, got: Got, id: &[u8; 32], owner: &[u8; 32]) -> Result<Step<(Held, craftworks_idlog_contract::Log)>, String> {
     let d = match definition_of(got, id)? {
         Err(w) => return Ok(Step::Want(vec![w])),
         Ok(d) => d,
@@ -169,6 +169,18 @@ pub struct Settled {
     pub left: Vec<String>,
 }
 
+/// What the program `id` (its `state`) gives this chain, by anyone's work: its escrows released, its payouts taken.
+pub(crate) fn collect(id: &[u8; 32], state: &[u8], h: &Held, keys: &craftworks_idlog_contract::Log, at: u64) -> Result<Vec<t::Entry>, String> {
+    let anyone = Asking::new([0; 32], vec![], 0, vec![]);
+    Wallet { device: &anyone, keys }.collect(h, &Sources { chains: &[], blocks: &Default::default(), programs: &[(*id, state.to_vec())], shards: &[] }, at).map_err(String::from)
+}
+/// A chain with `more` entries, to put.
+pub(crate) fn put(h: &Held, more: Vec<t::Entry>) -> Put {
+    let mut st = h.state.clone();
+    st.entries.extend(more);
+    Put { params: h.params.encode(), state: st.encode() }
+}
+
 /// SETTLE it, by anyone, for the receivers `who` (`craft`: $CRAFT's id, its matches with it): its escrow RELEASED once it closed
 /// for good (`wallet::SETTLE` heights past), then — that release accepted — each one's PAYOUT and MATCH, on their
 /// own public chains. Run again until nothing is `left`.
@@ -197,21 +209,13 @@ pub fn settle(ctx: &Ctx, got: Got, code: &[u8; 32], params: &[u8], who: &[[u8; 3
     };
     let state = K::State(Some(s.clone())).encode(&p);
     let sec = s.section(&p);
-    let anyone = Asking::new([0; 32], vec![], 0, vec![]);
-    let programs = [(id, state.clone())];
-    let collect = |h: &Held, keys: &craftworks_idlog_contract::Log| Wallet { device: &anyone, keys }.collect(h, &Sources { chains: &[], blocks: &Default::default(), programs: &programs, shards: &[] }, at).map_err(String::from);
-    let put = |h: &Held, more: Vec<t::Entry>| {
-        let mut st = h.state.clone();
-        st.entries.extend(more);
-        Put { params: h.params.encode(), state: st.encode() }
-    };
     let release = |h: &Held| h.state.entries.iter().find_map(|e| match &e.body {
         Body::Unescrow { escrow, verdict, .. } if *escrow == s.escrow && !t::is_superseded(&h.state, e.seq) => Some((e.seq, *verdict)),
         _ => None,
     });
     match release(&h) {
         None => {
-            let more = collect(&h, &keys)?;
+            let more = collect(&id, &state, &h, &keys, at)?;
             out.puts.push(put(&h, more));
             out.left.push("its release, just made".into());
             return Ok(Step::Done(out));
@@ -227,6 +231,15 @@ pub fn settle(ctx: &Ctx, got: Got, code: &[u8; 32], params: &[u8], who: &[[u8; 3
             Step::Sign(m) => return Ok(Step::Sign(m)),
         },
     }
+    pay_out(ctx, got, &id, params, &state, who, craft, now, out)
+}
+
+/// The PAYOUTS and MATCHES of a program (`id`, its `params` and `state`) whose release is accepted, to `who`, each on its own
+/// public chain: added to `out`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pay_out(ctx: &Ctx, got: Got, id: &[u8; 32], params: &[u8], state: &[u8], who: &[[u8; 32]], craft: Option<&[u8; 32]>, at: u64, mut out: Settled) -> Result<Step<Settled>, String> {
+    let (sec, _) = t::escrow::Section::decode_prefix(state).ok_or("a program with no escrow section")?;
+    let paid_in = t::round::rewarded(params).ok_or("not a contribution")?.0.definition;
     let mut want = Vec::new();
     let mut names: Vec<[u8; 32]> = who.to_vec();
     names.sort();
@@ -234,7 +247,7 @@ pub fn settle(ctx: &Ctx, got: Got, code: &[u8; 32], params: &[u8], who: &[[u8; 3
     for o in names.iter().filter(|o| sec.pays.iter().any(|x| x.2 == **o && x.3 > 0)) {
         for matched in [false, true] {
             let tok = match (matched, craft) {
-                (false, _) => &p.token.definition,
+                (false, _) => &paid_in,
                 (true, Some(c)) => c,
                 (true, None) => continue,
             };
@@ -246,7 +259,7 @@ pub fn settle(ctx: &Ctx, got: Got, code: &[u8; 32], params: &[u8], who: &[[u8; 3
                 }
                 Step::Sign(m) => return Ok(Step::Sign(m)),
             };
-            let mine = h.state.entries.iter().filter(|e| matches!(&e.body, Body::Payout { program, .. } | Body::Match { program, .. } if *program == id) && !t::is_superseded(&h.state, e.seq)).map(|e| e.seq).max();
+            let mine = h.state.entries.iter().filter(|e| matches!(&e.body, Body::Payout { program, .. } | Body::Match { program, .. } if *program == *id) && !t::is_superseded(&h.state, e.seq)).map(|e| e.seq).max();
             if let Some(seq) = mine {
                 match accepted(got, &h.params, &h.state, seq)? {
                     Step::Want(w) => want.extend(w),
@@ -255,7 +268,7 @@ pub fn settle(ctx: &Ctx, got: Got, code: &[u8; 32], params: &[u8], who: &[[u8; 3
                 }
                 continue;
             }
-            let more = if matched { craftworks_wallet::matches(&h, &keys, &id, params, &state, at)? } else { collect(&h, &keys)? };
+            let more = if matched { craftworks_wallet::matches(&h, &keys, id, params, state, at)? } else { collect(id, state, &h, &keys, at)? };
             if !more.is_empty() {
                 out.puts.push(put(&h, more));
                 out.left.push("a payout, just made".into());
