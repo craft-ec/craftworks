@@ -224,6 +224,8 @@ const MACHINES = {
         closed: { from: ["RETIRED"], to: "RETIRED" },
         // Steps of a retirement (nothing moves).
         stopped: { from: "*" },
+        // (Found after a login, by the housekeeping: it still names the account and was not asked — the next login's.)
+        owed: { from: "*" },
         "keys-gathered": { from: "*" },
         "keys-not-read": { from: "*" },
         "epochs-kept": { from: "*" },
@@ -270,15 +272,39 @@ const MACHINES = {
   // `pending` at 21:51:07.31; the unlock's `keepNow` at 21:51:07.99 flushed only the 3 moves after it, saw `pending`
   // empty and said kept; the login reloaded the page at 21:51:09.05 with the backlog never written.)
   let writing = Promise.resolve();
-  // (No store across a reload: the page runs sandboxed with none — measured 11-25, sessionStorage throws. Moves owed
-  // when the page goes are not carried; what they recorded is done again by the next login — its walks read every
-  // build. `adopt` only names the session's account.)
+  // ACROSS THE LOGIN's RELOAD the moves owed are CARRIED, never waited for (12-25, the owner's login: 60 s of its 181
+  // were spent asking again whether they were kept). The page has no store (sandboxed: sessionStorage throws, 11-25), but
+  // its frame keeps its NAME through a reload: read and emptied as this page starts, and taken only by the session of the
+  // account they are of. No secret is ever in it. A page closed before they are written loses the record alone: what
+  // they recorded is done, or is done again by the next login.
+  const CARRY = "craftworks:carried:";
+  let inFlight = [];
+  let carried = null;
+  if (String(globalThis.name ?? "").startsWith(CARRY)) {
+    try {
+      carried = JSON.parse(globalThis.name.slice(CARRY.length));
+    } catch {}
+    globalThis.name = "";
+  }
+  const cameFromLogin = !!carried;
   let owner = null; // the DID of the session open now (`session` machine, its "open" move)
-  const adopt = did => void (owner = did ?? null);
+  function adopt(did) {
+    owner = did ?? null;
+    const c = carried;
+    carried = null;
+    if (!owner || c?.did !== owner || !c.moves?.length) return;
+    pending.unshift(...c.moves);
+    ctx.log("lifecycle", { what: `${c.moves.length} move(s) carried over the login's reload` });
+    flushing ??= setTimeout(flush, 3000);
+  }
+  // …named just before that reload (`login`).
+  function carry() {
+    if (owner) globalThis.name = CARRY + JSON.stringify({ did: owner, moves: [...inFlight, ...pending] });
+  }
   function flush() {
     flushing = null;
     const run = writing.then(async () => {
-      const batch = pending.splice(0);
+      const batch = (inFlight = pending.splice(0));
       if (!batch.length) return;
       try {
         await keep(batch);
@@ -291,6 +317,8 @@ const MACHINES = {
         ctx.log("lifecycle", { what: `${batch.length} move(s) not kept in the journal yet (tried again in ${retryMs / 1000} s): ${e?.message ?? e}` });
         flushing ??= setTimeout(flush, retryMs);
         retryMs = Math.min(retryMs * 2, 30000);
+      } finally {
+        inFlight = [];
       }
     });
     writing = run;
@@ -351,11 +379,11 @@ const MACHINES = {
     for (const r of old) await t.remove(r.key, false);
     return old.length;
   }
-  // THE JOURNAL WRITTEN NOW (not 3 s later): before what reloads the page — a login loads it again as soon as the
-  // unlock returns, and the moves of its last 3 s were lost (10-18, fx: a login's `build` moves never in the journal).
+  // THE JOURNAL WRITTEN NOW (not 3 s later): before what starts the session again (`auth.restart`). (A login carries what
+  // is owed over its reload instead: `carry`.)
   // `true` once nothing is owed (the moves kept), else false — the caller decides whether to wait on it.
   // (After every batch before it — `writing`: one in flight is waited for, never counted as kept. Bounded, `KEEP_WAIT_MS`:
-  // a write that does not settle says "not kept yet" and the caller asks again — the login's own bound, `auth.unlock`.)
+  // a write that does not settle says "not kept yet" and the caller decides.)
   const KEEP_WAIT_MS = 20000;
   async function keepNow() {
     clearTimeout(flushing);
@@ -644,5 +672,5 @@ const MACHINES = {
   job("journal: old moves cleared", { every: 600e3, delay: 90e3, needs: async () => !!(await (await ctx.require("space")).account()) || "nobody is logged in", run: () => clearOldMoves() });
 
   // (`accountsOf`: whom a build's state says it holds — the one reading, its guards' too; `names`: whether it names one.)
-  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, procs: () => [...procs.values()], putAway, step, tellAbout, job, jobs, deleting, journal, keepNow };
+  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, procs: () => [...procs.values()], putAway, step, tellAbout, job, jobs, deleting, journal, keepNow, carry, cameFromLogin };
 }

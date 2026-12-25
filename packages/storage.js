@@ -264,34 +264,40 @@ export async function start(ctx) {
     resealing = sealTables(live).finally(() => ((resealing = null), resealAgain && ((resealAgain = false), sealNewest())));
     return resealing;
   };
-  const sealTables = tables =>
-    (async () => {
-      for (const [idHex, t] of tables) {
-        if (!t) continue;
-        const w = t.sealing;
-        if (!w) continue;
-        const e = await ctx.optional("storage: access.keyAt", access.keyAt(w.app, -1, { catalog: w.catalog, space: w.space }), () => ({}));
-        // NO GENERATION TO WRITE WITH (the mark cleared: the tree places one the list puts out): nothing written until
-        // the node marks one (asked by the next write: `identity.writing`).
-        if (!e.key) {
-          // (WHY none, kept: a write still unmarked names it — `identity.writing`'s wait never said what refused it.)
-          w.why = String(e.why ?? "no key");
-          if (w.epoch !== -1) (core.tail_no_writing(bytes(idHex)), (w.epoch = -1), (w.key = null));
-          continue;
-        }
-        w.why = null;
-        // ANOTHER generation to write with — the mark moves either way (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE
-        // WHO SEALS": a clean tree's current one may be below one held to read) — or the SAME epoch with another key (a
-        // fork healed: the winner's key for that epoch).
-        if (e.epoch === w.epoch && e.key === w.key) continue;
-        core.tail_epoch_key(bytes(idHex), e.epoch, bytes(e.key), true);
-        const healed = e.epoch === w.epoch;
-        if (healed && w.sp) await ctx.background("storage: alternates", alternates(bytes(idHex), w.app, w.sp));
-        w.epoch = e.epoch;
-        w.key = e.key;
-        ctx.log("table sealing", { what: `${w.app}: writes now with epoch ${e.epoch}${healed ? " (its winning key: a fork healed)" : ""}` });
-      }
-    })();
+  // (THREE TABLES AT ONCE, each sealed as its own answer comes — never the identity's four places, so what a person does
+  // is asked beside it. 12-25, 20 spaces open and each answer 310 ms away: one after another, a keys event kept the node
+  // busy for 25 s, and what waits for an idle node — every other space's unread — with it.)
+  const sealTables = tables => {
+    const left = [...tables];
+    const three = async () => {
+      for (let x; (x = left.shift()); ) await sealTable(x);
+    };
+    return Promise.all([three(), three(), three()]);
+  };
+  const sealTable = async ([idHex, t]) => {
+    const w = t?.sealing;
+    if (!w) return;
+    const e = await ctx.optional("storage: access.keyAt", access.keyAt(w.app, -1, { catalog: w.catalog, space: w.space }), () => ({}));
+    // NO GENERATION TO WRITE WITH (the mark cleared: the tree places one the list puts out): nothing written until
+    // the node marks one (asked by the next write: `identity.writing`).
+    if (!e.key) {
+      // (WHY none, kept: a write still unmarked names it — `identity.writing`'s wait never said what refused it.)
+      w.why = String(e.why ?? "no key");
+      if (w.epoch !== -1) (core.tail_no_writing(bytes(idHex)), (w.epoch = -1), (w.key = null));
+      return;
+    }
+    w.why = null;
+    // ANOTHER generation to write with — the mark moves either way (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE
+    // WHO SEALS": a clean tree's current one may be below one held to read) — or the SAME epoch with another key (a
+    // fork healed: the winner's key for that epoch).
+    if (e.epoch === w.epoch && e.key === w.key) return;
+    core.tail_epoch_key(bytes(idHex), e.epoch, bytes(e.key), true);
+    const healed = e.epoch === w.epoch;
+    if (healed && w.sp) await ctx.background("storage: alternates", alternates(bytes(idHex), w.app, w.sp));
+    w.epoch = e.epoch;
+    w.key = e.key;
+    ctx.log("table sealing", { what: `${w.app}: writes now with epoch ${e.epoch}${healed ? " (its winning key: a fork healed)" : ""}` });
+  };
   addEventListener("craftworks:keys", () => sealNewest());
   // THE TABLES WAITING FOR AN EPOCH's KEY given it when keys arrive (R3) — ONE pass at a time, and keys arriving DURING
   // a pass run another after it (`rekeyAgain`): never dropped (11-06, v458, the owner's first page after login: a
@@ -580,7 +586,15 @@ export async function start(ctx) {
       whole: () => {
         if (!t.lazy && wholeRead) return wholeRead;
         t.lazy = false;
-        return (wholeRead = t.absent ? Promise.resolve() : view().catch(e => ((wholeRead = null), Promise.reject(e))));
+        return (wholeRead = t.absent
+          ? Promise.resolve()
+          : view().catch(e => {
+              // (As a first read whose tree did not open: never "present" with nothing in it — asked again until it opens.)
+              wholeRead = null;
+              if (e?.kind === "sealed") (st = { s: "unreadable", why: e.message }), waiting.add(idHex);
+              else (st = { s: "unknown" }), openAgain(e);
+              throw e;
+            }));
       },
       // KEEP it (phase 4, Lifecycle): see `keep` below.
       keep: () => (queue = ctx.background("storage: queue", queue).then(keep)),
@@ -1321,8 +1335,9 @@ export async function start(ctx) {
   // the first version it admits, best first (`feed::ranked`: the same order), so a version it refuses never displaces
   // the one it names (10-20: a viewer's edit replaced a shared note). A DELETE is judged against the version it removes
   // (`removes`: the next one this reader admits) — refused, the row stands.
-  const mergedRows = (feeds, admit = null) => {
-    if (!admit) return decoded(Array.from(feed.merge_feeds(feeds)));
+  // (`gone`, a list: filled with the rows TAKEN OUT, `{ key, id }` — a deletion that stands, its version's id.)
+  const mergedRows = (feeds, admit = null, gone = null) => {
+    if (!admit && !gone) return decoded(Array.from(feed.merge_feeds(feeds)));
     const out = [];
     for (const k of Array.from(feed.ranked_feeds(feeds))) {
       const key = dec.decode(k.key);
@@ -1331,12 +1346,15 @@ export async function start(ctx) {
       for (let i = 0; i < vs.length; i++) {
         const v = vs[i];
         if (v.value != null) {
-          if (admit(v, vs)) out.push(v);
+          if (!admit || admit(v, vs)) out.push(v);
           else continue;
           break;
         }
-        const removes = vs.slice(i + 1).find(x => x.value != null && admit(x, vs));
-        if (!removes || admit({ ...v, removes }, vs)) break;
+        const removes = vs.slice(i + 1).find(x => x.value != null && (!admit || admit(x, vs)));
+        if (!removes || !admit || admit({ ...v, removes }, vs)) {
+          gone?.push({ key, id: v.id });
+          break;
+        }
       }
     }
     return out;
@@ -1345,6 +1363,15 @@ export async function start(ctx) {
   // opens the space, so a catalog that is not there means a member never there (never asked for it in vain).
   const HERE = "~here";
   const listedIn = cat => own(cat).filter(r => r.key !== HERE);
+  // HAS the account a table of this name? What its catalogs say, the table never opened nor its key asked for. A catalog
+  // not read (R2) may list it: yes.
+  async function has(name) {
+    const sp = await space.account.strict();
+    if (!sp) return false;
+    const cats = await Promise.all([sp.self, ...(await writers(sp.self))].map(catalogOf));
+    await Promise.all(cats.map(c => c.answer?.()));
+    return cats.some(c => placeOf(c, name) !== "unlisted");
+  }
   // ONE CATALOG MODEL. A catalog is a writer's list of its tables, COMPLETE: a table it does not list it has none of
   // (never looked for). A node's holds versions; the account's DIRECTORY (its channels and nodes) and a person's CARD
   // (their public tables) hold plain rows.
@@ -1697,7 +1724,16 @@ export async function start(ctx) {
     if (tables.has(at)) return lazy ? tables.get(at) : tables.get(at).then(t => (t.lazy ? t.whole().then(() => t) : t));
     const ready = (async () => {
       if (sp.kind === "account" && !sp.shared) throw new Error("this node does not hold the account's data key: log in once with the recovery words");
-      const [mine, nowWriters] = await Promise.all([scope.catalogOf(scope.self).then(async c => (await c.answer(), c)), scope.writers(name)]);
+      // ITS KEYS ASKED FOR NOW, with the reads that say who writes it (its open asks the same, held or on their way by then:
+      // `identity.heldKey`) — never one round trip after another.
+      const keyOf = { catalog: !!scope.opts(name).catalogKey, space: scope.opts(name).space?.idBytes ?? null };
+      if (!scope.opts(name).public) for (const ask of [() => access.key(name, keyOf), ...(UNGROUPED.has(name) || keyOf.catalog ? [] : [() => access.keyAt(name, -1, keyOf)])]) ctx.optional("storage: a table's key", Promise.resolve().then(ask), () => null);
+      // ITS OWN FEED ASKED FOR as soon as its catalog places it, never after the other writers are known (the ACCOUNT's
+      // tables: that is another table read first — 12-25, 310 ms an answer: 0.9 s before each of them). The open below joins it.
+      const openOwn = c => (ownKeys.add(scope.self), tail(scope.self, name, { ...scope.opts(name), lazy, catalog: c }));
+      const catalogAnswered = scope.catalogOf(scope.self).then(async c => (await c.answer(), c));
+      if (sp.kind === "account") ctx.optional("storage: its own feed", catalogAnswered.then(openOwn), () => null);
+      const [mine, nowWriters] = await Promise.all([catalogAnswered, scope.writers(name)]);
       // A space: its WRITERS BAG says whose catalogs exist — only those are read (the account: its directory's nodes).
       const bag = scope.bag ? await ctx.optional("storage: scope.bag", scope.bag(), () => null) : null;
       // THIS DEVICE's catalog made but not in the bag (its listing, written after the make, failed): listed now.
@@ -1751,8 +1787,7 @@ export async function start(ctx) {
         if (wantWhole && f.lazy) ctx.background("storage: f.whole", f.whole?.().then(remerge));
       };
       // This node's: listed in its catalog once it is MADE (`tail`, by its catalog). The table opens once it is open.
-      ownKeys.add(scope.self);
-      const me = await tail(scope.self, name, { ...opts, lazy, catalog: mine });
+      const me = await openOwn(mine);
       take(me);
       // The OTHER writers' feeds, in the background: each merged in as it arrives, never holding the table up. A writer
       // whose catalog is not there yet (a node that has not written here), or does not list this table yet, is asked
@@ -1971,10 +2006,11 @@ export async function start(ctx) {
         });
         const got = await Promise.all(pages);
         const ok = got.filter(Boolean);
-        const merged_ = mergedRows(ok.map(({ f, p }) => [bytes(f.owner), p.rows]), admitRule).sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
+        const gone = [];
+        const merged_ = mergedRows(ok.map(({ f, p }) => [bytes(f.owner), p.rows]), admitRule, gone).sort((a, b) => (a.key < b.key ? 1 : a.key > b.key ? -1 : 0));
         const out = merged_.slice(0, limit);
         const more = merged_.length > limit || ok.some(({ p }) => p.next);
-        return { rows: out, next: more && out.length ? out.at(-1).key : null };
+        return { rows: out, next: more && out.length ? out.at(-1).key : null, gone };
       };
       // A row's current version (to write the next one over it): held, or — a lazy table — read by its one key.
       const currentId = async key => {
@@ -2249,7 +2285,8 @@ export async function start(ctx) {
   };
   // `unlisted`: a public table found only by its NAME (a write credential, `circles`): never noted on the card — no
   // one who is not told its name can find it — and read by name, whatever the card lists.
-  async function publicTail(name, owner, { unlisted = false } = {}) {
+  // `lazy`: only its state read, its tree by pages (`t.page`) until it is wanted whole (`t.whole`).
+  async function publicTail(name, owner, { unlisted = false, lazy = false } = {}) {
     const sp = await space.account.strict();
     if (unlisted) return tail(owner, name, { public: true, ...(sp && owner === sp.shared ? { beforeCreate: () => listInDirectory(name) } : {}) });
     if (sp && owner === sp.shared) {
@@ -2261,11 +2298,11 @@ export async function start(ctx) {
       }
       const listed = inDirectory(await directory(), name);
       // (Its directory — this account's own reading — notes it before the make; the CARD, which others read by, after.)
-      return tail(owner, name, { public: true, known: listed === false ? false : null, beforeCreate: () => listInDirectory(name), afterCreate: async () => notePlace(await cardOf(owner), name, "listed") });
+      return tail(owner, name, { public: true, lazy, known: listed === false ? false : null, beforeCreate: () => listInDirectory(name), afterCreate: async () => notePlace(await cardOf(owner), name, "listed") });
     }
     if (name === CARD) return cardOf(owner);
     const place = placeOf(await cardOf(owner), name);
-    return tail(owner, name, { public: true, ...(place === "unlisted" || place === "none" ? { known: false } : {}) });
+    return tail(owner, name, { public: true, lazy, ...(place === "unlisted" || place === "none" ? { known: false } : {}) });
   }
 
   // THE ACCOUNT's CHANNEL AT ANOTHER ADDRESS (K8.7: the one the key log's head names after a rotation — read by a
@@ -2427,5 +2464,5 @@ export async function start(ctx) {
     const { d, v } = await directoryMark();
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
-  return { decided, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }

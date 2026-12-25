@@ -18,12 +18,13 @@ const ONE = [
     /\bcore\.(frames_get|frames_follow|tail_get)\(/g,
     // node: the door's own two — `contract` (a contract that can change: followed) and `get` (a content-addressed one —
     // a tree block, a file piece: never changes, read once per page; blocks and files read through it, the sweep's
-    // batch 4, 10-17); index, storage, upkeep (THE PAGE READS FIRST for its delegate, FOUNDATION §2): the frames each
+    // batch 4, 10-17); index, storage, upkeep: the frames each
     // hands the door. (The loader's newest version: through the door.)
     { "node.js": 2, "bags.js": 1, "storage.js": 1, "upkeep.js": 1 },
     "a GET built outside the door (`node.contract`)",
   ],
-  [/\bcore\.take_got\(/g, { "node.js": 1, "blocks.js": 1, "files.js": 2 }, "a held copy TAKEN (`held_state` reads it; only immutable reads are freed)"],
+  // (node: `changed`, and `letGo` — a GET made for the delegate, of a contract this page does not read.)
+  [/\bcore\.take_got\(/g, { "node.js": 2, "blocks.js": 1, "files.js": 2 }, "a held copy TAKEN (`held_state` reads it; only immutable reads are freed)"],
 ];
 const BANNED = [
   [/\bbackoff\(/g, "a retry loop of its own: the door asks an absent contract again (`node.onContract`)"],
@@ -63,7 +64,6 @@ const CLOCK_HOMES = {
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
 const CLOCK_NOT_YET = {
-  "auth.js": 2, // a login waits up to 60 s for its journal moves kept — restored 11-01 (its removal lost a retirement, gate)
   "storage.js": 2, // an undecided tail not read again within a minute; a forked write's step polled FORK_WAIT — restored 11-01 (its rework broke k87-three)
   };
 // A READ's OWN TIMER, by name: `card_due` (a card's re-read by clock, A1) — page and node.
@@ -92,7 +92,7 @@ for (const f of readdirSync(pkgs).filter(f => f.endsWith(".js"))) {
 const rust = dir => readdirSync(join(root, dir)).filter(f => f.endsWith(".rs") && !f.endsWith("tests.rs")).map(f => `${dir}/${f}`);
 const rcode = src => src.split("\n").map(l => (/^\s*\/\//.test(l) ? "" : l.replace(/\/\/.*$/, ""))).join("\n").replace(/#\[cfg\(test\)\]\s*mod \w+\s*\{[\s\S]*$/, "");
 const UNSUBSCRIBED = /subscribe:\s*false/g;
-const UNSUB_HOMES = { "delegate/src/file_io.rs": 2, "delegate/src/table.rs": 2, "delegate/src/versioned.rs": 1 }; // file pieces, tree blocks, a versioned copy (FOUNDATION "VERSIONED COPIES"): content-addressed, never change
+const UNSUB_HOMES = { "delegate/src/file_io.rs": 2, "delegate/src/table.rs": 2, "delegate/src/versioned.rs": 1, "delegate/src/kept.rs": 1 }; // file pieces, tree blocks, a versioned copy (FOUNDATION "VERSIONED COPIES"): content-addressed, never change; what the node keeps: read to be kept, its answer used by nothing
 const UNSUB_NOT_YET = {};
 const RCLOCK = /saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*[\w:]*(?:EVERY|_MS|STUCK|AGAIN|KEEP)\b|saturating_sub\([^)]*\)\s*(?:>=|<|>|<=)\s*(?:crate::)?\w*::EVERY/g;
 const RCLOCK_HOMES = {

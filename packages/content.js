@@ -54,7 +54,7 @@ export async function start(ctx) {
       return t;
     }
     if (container?.kind === "public") {
-      const t = await (await ctx.require("directory")).publicOf(container.did, container.name);
+      const t = await (await ctx.require("directory")).publicOf(container.did, container.name, opts);
       if (!t) throw new Error("that person has no key log yet");
       return t;
     }
@@ -63,11 +63,18 @@ export async function start(ctx) {
   }
 
   // `extra`: more items, already attributed ({ items(), onChange }: a space's outsiders, `items`) — through the same filter.
+  const FIRST = 50; // (a page)
   async function in_(container, { paged = false, extra = null } = {}) {
     // PAGED (phase 3, Reads): the table opened LAZY — only the newest page read (`older()` for the next), never the
-    // whole history. (A table read from outside or a person's public tail: read whole, as before.)
-    paged = paged && !container?.outside && container?.kind !== "public";
+    // whole history. (A table read from outside: read whole, as before. A person's PUBLIC TAIL: its newest page first, what they
+    // reacted to only once it is read whole — `loadAll`.)
+    paged = paged && !container?.outside;
+    const listsP = ctx.require("moderation").then(m => m.lists());
+    ctx.optional("content: lists", listsP, () => null); // (awaited below: a failure is said there)
     const t = await tableOf(container, { lazy: paged });
+    // ITS NEWEST PAGE ASKED FOR NOW: what is read beside it (its rules, what this person hides) never holds it up — the
+    // page read below joins it, or finds its blocks here.
+    if (paged && !t.absent) ctx.optional("content: its first page", t.page({ lo: "t", limit: FIRST }), () => null);
     const me = await space.me.strict();
     // In a space (not the account): its roles (who wrote what); in a SHARED space (a server) its moderation too (what is
     // hidden). A conversation (direct, group) is between equals: nobody moderates another's items.
@@ -130,11 +137,12 @@ export async function start(ctx) {
     };
     // What this person does not see: what moderation hid (for everyone), and what THEY hid (`moderation.lists`: the
     // one check, the same as Discover's).
-    const lists = await (await ctx.require("moderation")).lists();
+    const lists = await listsP;
     // THE ROWS NOW: the whole table's — or, PAGED, the pages read so far with the table's own newer rows over them.
     const loaded = new Map(); // key → row, from pages
     let oldest = null; // the oldest item key read (the next page goes on below it)
     let more = true; // pages left
+    let wholeAsked = false; // (being read whole: its rows are told once they are all here)
     const rowsNow = () => {
       if (!paged) return t.rows();
       const all = new Map(loaded);
@@ -143,27 +151,54 @@ export async function start(ctx) {
     };
     // Its REACTIONS, read with each item (keyed `r-<item>-…`: a range per item).
     const withReactions = async rows => {
+      if (open) return rows;
       const items = rows.filter(r => !r.key.startsWith("r-"));
       const rs = await Promise.all(items.map(r => ctx.optional("content: t.page", t.page({ lo: `r-${r.key}-`, hi: `r-${r.key}.`, limit: 500 }).then(p => p.rows), () => [])));
       return [...rows, ...rs.flat()];
     };
+    // TAKEN OUT, as read: key → who did (a deletion is a row of its own; a row merely not found is not one — 12-25: nodes
+    // that had lost a person's posts made them look deleted).
+    const takenBy = new Map();
+    const pageSaid = p => (p.gone?.forEach(g => takenBy.set(g.key, r ? r.author(g) : me)), p.rows.forEach(x => takenBy.delete(x.key)), p);
+    // (A person's public tail is one feed of plain rows: its page as stored, a removed row empty.)
+    const text = new TextDecoder();
+    const pageOf = open
+      ? async ({ before = "", ...o }) => {
+          if (t.absent) return { rows: [], next: null };
+          const p = await t.page({ ...o, after: before });
+          const gone = p.rows.filter(([, v]) => !v.length).map(([k]) => ({ key: text.decode(k) }));
+          return pageSaid({ rows: p.rows.filter(([, v]) => v.length).map(([k, v]) => ({ key: text.decode(k), value: text.decode(v) })), next: p.next, gone });
+        }
+      : async o => pageSaid(await t.page(o));
     // THE NEXT PAGE, older than what is held: items (time ids) newest first.
     async function older(n = 50) {
       if (!paged || !more) return 0;
-      const p = await t.page({ lo: "t", before: oldest ?? "", limit: n });
+      if (open && t.absent && t.state?.s === "unknown") return 0; // (not answered yet: nothing known of it)
+      const before = oldest;
+      const p = await pageOf({ lo: "t", before: before ?? "", limit: n });
       const got = p.rows;
-      if (got.length) oldest = got.at(-1).key;
+      if (p.next ?? got.length) oldest = p.next || got.at(-1).key;
       if (!p.next) more = false;
-      for (const row of await withReactions(got)) loaded.set(row.key, row);
+      const whole = await withReactions(got);
+      for (const row of whole) loaded.set(row.key, row);
+      if (!before) takeOut(whole);
       changed.forEach(f => f());
       return got.length;
+    }
+    // WHAT WAS TAKEN OUT since it was read (a message deleted, a reaction taken back): held no longer — one the table says
+    // is deleted, and that the newest pages, read again, do not give (12-25: a deleted message stayed until a reload).
+    function takeOut(rows) {
+      const here = new Set(rows.map(r => r.key));
+      // (A public tail says nothing of what was removed; what its page no longer gives is.)
+      const out = open ? (t.absent ? [] : [...loaded.keys()].map(key => ({ key }))) : (t.removed?.() ?? []);
+      for (const { key } of out) if (loaded.has(key) && !here.has(key) && (!more || key.startsWith("r-") || key >= oldest)) loaded.delete(key);
     }
     // A TIME WINDOW read (paged): every item made since `ms` (its key range: ids sort by time), and their reactions.
     const timeKey = ms => `t${Math.max(0, Math.floor(ms)).toString(36).padStart(9, "0")}`;
     let since_ = Infinity;
     async function since(ms) {
       if (!paged || ms >= since_) return;
-      const p = await t.page({ lo: timeKey(ms), hi: since_ === Infinity ? "" : timeKey(since_), limit: 100000 });
+      const p = await pageOf({ lo: timeKey(ms), hi: since_ === Infinity ? "" : timeKey(since_), limit: 100000 });
       for (const row of await withReactions(p.rows)) loaded.set(row.key, row);
       since_ = ms;
       if (!oldest || timeKey(ms) < oldest) oldest = timeKey(ms);
@@ -172,9 +207,11 @@ export async function start(ctx) {
     // EVERYTHING (a thread opened: its comments may be anywhere): the table read whole from now on.
     async function loadAll() {
       if (!paged) return;
+      wholeAsked = true;
       await t.whole?.();
       paged = false;
       more = false;
+      if (open) changed.forEach(f => f());
     }
     // THIS PERSON's own rows, whole (their copies to keep in step), the rest as paged.
     const ownAll = async () => (paged ? t.ownWhole?.() : undefined);
@@ -183,8 +220,10 @@ export async function start(ctx) {
     const refresh = () =>
       (refreshing ??= ctx.background("content: async", (async () => {
         if (!paged || !oldest) return;
-        const p = await t.page({ lo: oldest, limit: 100000 });
-        for (const row of await withReactions(p.rows)) loaded.set(row.key, row);
+        const p = await pageOf({ lo: oldest, limit: 100000 });
+        const whole = await withReactions(p.rows);
+        for (const row of whole) loaded.set(row.key, row);
+        takeOut(whole);
       })())
         .finally(() => (refreshing = null)));
     // An extra source changed (an outsider wrote): drawn again.
@@ -269,6 +308,13 @@ export async function start(ctx) {
       return R.mayWrite({ action, item: root, writer: did, cred: it.meta?.cred ?? it.cred ?? null, r, at }) === true;
     };
     const reactionsOf = all => all.filter(x => x.kind === "reaction" && x.item && x.emoji && x.by).map(({ item, emoji, by, at, meta }) => ({ item, emoji, by, at, ...(meta?.cred ? { cred: meta.cred } : {}) }));
+    // WHO TOOK `id` OUT, where that was read here (their DID); null: it is here, or nothing says it was removed.
+    const removedBy = id => {
+      const row = rowsNow().find(x => x.key === id);
+      if (row) return open && !row.value ? container.did : null;
+      const at = open ? null : t.removed?.().find(x => x.key === id);
+      return (at ? (r ? r.author(at) : me) : takenBy.get(id)) ?? null;
+    };
     const list = () => {
       const all = every();
       // Reactions gathered onto the items they react to.
@@ -296,13 +342,12 @@ export async function start(ctx) {
     // PAGED, while LESS THAN A PAGE is held: the newest page read again on every change — a feed that fills in late
     // (another member's, learned as the group is read, or its pages still coming) may hold items older than the oldest
     // held, which a refresh (what is newer than that) would never bring. Once a page is held, older is "earlier".
-    const FIRST = 50;
     const repage = async () => {
       oldest = null;
       more = true;
       await older(FIRST);
     };
-    t.onChange(() => (paged ? (loaded.size < FIRST ? repage() : refresh()).then(() => changed.forEach(f => f())) : changed.forEach(f => f())));
+    t.onChange(() => (open && wholeAsked && paged ? undefined : paged ? (loaded.size < FIRST ? repage() : refresh()).then(() => changed.forEach(f => f())) : changed.forEach(f => f())));
     // PAGED: the newest page read before it is handed out.
     const first = paged ? older(FIRST) : Promise.resolve();
     r?.onChange(() => changed.forEach(f => f()));
@@ -311,12 +356,17 @@ export async function start(ctx) {
     lists.onChange(() => changed.forEach(f => f()));
     return {
       list,
+      removedBy,
+      // Hidden here by a moderator.
+      hides: id => !!m && m.hidden(container.messages).has(id),
       // PAGED: the next older page (how many items it brought); whether any are left.
       older,
       since,
       loadAll,
       ownAll,
       hasMore: () => paged && more,
+      // PAGED: the time (ms) down to which every item is held — 0: all of them; Infinity: no page read yet.
+      floor: () => (!paged || !more ? 0 : /^t[0-9a-z]{9}/.test(oldest ?? "") ? parseInt(oldest.slice(1, 10), 36) : Infinity),
       paged,
       reactions: () => reactionsOf(every()),
       settled: Promise.all([t.settled, r?.settled, first]).then(() => {}),

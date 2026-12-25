@@ -34,6 +34,7 @@ function world(answer) {
     core,
     glue: {},
     hex: b => b,
+    listen: () => {},
     ask: async (frames, match, what) => {
       if (!Array.isArray(frames) || !frames.every(f => f && typeof f === "object" && "call" in f)) {
         sent.push({ call: "UNREADABLE", what });
@@ -47,7 +48,8 @@ function world(answer) {
     read: async () => true,
     onContract: () => () => {},
   };
-  const mods = { node, "identity-archive": new Uint8Array(0) };
+  const mods = { node, "identity-archive": new Uint8Array(0), "identity-wasm": new Uint8Array(8) };
+  const asked = [];
   const ctx = {
     log: () => {},
     failed: () => {},
@@ -55,10 +57,11 @@ function world(answer) {
     optional: (_w, f, fb) => Promise.resolve().then(() => (typeof f === "function" ? f() : f)).catch(() => (typeof fb === "function" ? fb() : fb)),
     require: async name => {
       if (name === "fault") return (mods.fault ??= await (await load(FAULT)).start(ctx));
+      asked.push(name);
       return mods[name];
     },
   };
-  return { ctx, sent };
+  return { ctx, sent, asked };
 }
 const registered = { kind: "registered", delegate: KEY };
 
@@ -68,6 +71,7 @@ test("a node that holds this build answers the question, and is sent no Register
   );
   await (await load(IDENTITY)).start(w.ctx);
   assert.deepEqual(w.sent.map(x => x.call), ["frames_who"], "the question read by the node, nothing else sent");
+  assert.ok(!w.asked.includes("identity-wasm"), "its 3.2 MB of code never fetched");
 });
 
 test("a node without this build says so naming it, and is sent the Register at once", async () => {
@@ -129,4 +133,32 @@ test("a build that cannot read the question answers for itself alone", async () 
   heard({ kind: "identity", delegate: OLD, answers: [{ id: 0, answer: "unreadable" }] });
   heard({ kind: "identity", delegate: NEW, answers: [{ id: asked.find(f => f.args?.[0] === `${NEW}:code`).n, answer: { accounts: ["X"] } }] });
   assert.deepEqual(await both, [{ accounts: ["X"] }, null]);
+});
+
+// THE ACCOUNT's NODE ASKED TO LOOK, as each page load does (12-25: every key its first tables had just asked for was
+// dropped by it, and asked again, two round trips a table): what the answer shows unchanged stays held.
+// (NEGATIVE CONTROL: ceb5754's identity.js — all three asked again.)
+test("a look that changes nothing keeps the keys held; another generation marked drops the newest one's", async () => {
+  let writing = 7;
+  const w = world(f => {
+    const is = answer => ({ kind: "identity", answers: [{ id: f.n, answer }] });
+    if (f.call === "frames_table_key_at" && f.args[0] === "sealed") return is({ refused: "no key" });
+    if (f.call === "frames_table_key_at") return is({ tableKey: "aa", epoch: f.args[1] === -1 ? writing : f.args[1] });
+    if (f.call === "frames_table_key") return is({ tableKey: "bb" });
+    if (f.call === "frames_decide") return is({ decided: { writing, placed: true } });
+    return is({ refused: "NoSession" });
+  });
+  w.ctx.require = (req => async n => (n === "node" ? { ...(await req(n)), bytes: x => x } : req(n)))(w.ctx.require);
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  const ask = async () => (await id.tableKey("notes"), await id.tableKeyAt("notes"), await id.tableKeyAt("notes", 3), await id.tableKeyAt("sealed"));
+  const asked = async f => ((w.sent.length = 0), await f(), w.sent.map(x => x.call).filter(c => c.startsWith("frames_table_key")).length);
+  assert.equal(await asked(ask), 4);
+  assert.equal(await asked(ask), 0, "held");
+  await id.decide();
+  assert.equal(await asked(ask), 1, "only the one refused is asked again");
+  writing = 8;
+  await id.decide();
+  assert.equal(await asked(ask), 2, "the newest one's, and the one refused");
+  await id.grant(["notes"]);
+  assert.equal(await asked(ask), 4, "a grant drops them all");
 });

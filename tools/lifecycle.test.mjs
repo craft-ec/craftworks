@@ -491,6 +491,36 @@ test("a move this device recorded already — same event, same state — is not 
   store = null;
 });
 
+// ACROSS A LOGIN's RELOAD (12-25, the owner's: 60 s behind an accepted PIN, asking whether the moves were kept): what is
+// owed, in flight or not, rides in the frame's name; the page after it writes it — for that account alone, once.
+test("a login's owed moves are carried over its reload, taken by that account's session only, and the name emptied", async () => {
+  const page = async () => lifeMod.start(ctx);
+  store = { tables: {}, rows: {}, puts: 0, failAt: 0 };
+  globalThis.name = "";
+  const before = await page();
+  assert.equal(before.cameFromLogin, false);
+  before.transition("build", "carried-1", "lists", { accounts: ["did:a"] });
+  before.carry();
+  assert.equal(globalThis.name, "", "nobody logged in: nothing named");
+  before.transition("session", "me", "open", { did: "did:a" });
+  before.carry();
+  const name = globalThis.name;
+  const kept = () => Object.values(store.rows).flatMap(m => [...m.values()].map(v => JSON.parse(v).key)).filter(k => k === "carried-1").length;
+  const other = await page();
+  assert.equal(globalThis.name, "", "read once");
+  assert.equal(other.cameFromLogin, true);
+  other.transition("session", "me", "open", { did: "did:b" });
+  await other.keepNow();
+  assert.equal(kept(), 0, "another account's session never takes them");
+  globalThis.name = name;
+  const after_ = await page();
+  after_.transition("session", "me", "open", { did: "did:a" });
+  assert.equal(await after_.keepNow(), true);
+  assert.equal(kept(), 1, "written by the page after the reload");
+  await before.keepNow();
+  store = null;
+});
+
 // THE FILE ENDS when its tests have: a job's interval and the journal's retry are a page's timers, alive as long as the
 // page (10-31: `node --test` never exited, its tests long passed). Their result stands as the exit status.
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

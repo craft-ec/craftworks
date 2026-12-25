@@ -17,7 +17,7 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; tree="$(cd "$here/../.." && pwd)"
 . "$here/platform.sh"
 OUT=${OUT:-${TMPDIR:-/tmp}/craftworks-probes}; mkdir -p "$OUT"
-ALL="k99-discover-listing k86-reg k98-login k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k68-erase k92-react k90-kick-closed k91-parked k103-late-old-build k93-newest-member k94-keys-late k95-long-tree k97-history-after-removal k-circles k100-public-joiner k101-captions k102-made-private k104-saved k105-browse k106-playlist-private k107-posting k108-refused-root k109-yours k111-usage k112-tally k113-spaces-list k86-mls"
+ALL="k99-discover-listing k86-reg k98-login k85-two k85-node k87-rot k87-resume k87-three remove-control-bk k88-join-kick k68-erase k92-react k90-kick-closed k91-parked k103-late-old-build k93-newest-member k94-keys-late k95-long-tree k97-history-after-removal k-circles k100-public-joiner k101-captions k102-made-private k104-saved k105-browse k106-playlist-private k107-posting k108-refused-root k109-yours k111-usage k112-tally k113-by-number k114-catalog k114-unread k113-spaces-list k115-lost-items k116-home-list k86-mls"
 PROBES=${*:-$ALL}
 pass=0; fail=0
 # A RUN's FRESH ID — its PINs (`<fresh>1`…) stay registered on the nodes for good: unique across runs, never 15 random

@@ -61,10 +61,41 @@ what shows there is filtered by the reader's own blocks and the signed moderatio
 `{ yours: true }`, a library) is drawn at once from the account table `yours`, sealed and the same on every device,
 instead of after every space the person is in has been opened. It is an INDEX, never a store: items stay where they are.
 Making, editing, moving or removing one updates it; the places themselves are still read behind it, once a page, and
-their answer replaces the list's and corrects it. An item is dropped only when its place was read without it, or the
-person is no longer in that space. A kind is answered from the list only from the time its `~<kind>` mark says it is
+their answer replaces the list's and corrects it. An item is dropped only when it was REMOVED: its place
+holds the person's own deletion of it (`content`'s `removedBy`), it moved, or they left the space. One not found, or a place
+that does not answer, drops nothing: nodes can lose an item, and the list is then the one record left of it. While a place has not answered, what
+the list has there stays shown. A kind is answered from the list only from the time its `~<kind>` mark says it is
 whole; an item over 8 KB is listed cut (no cover, then a short text), and is not edited from there. What OTHERS wrote in one's spaces has no such
-list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k109-yours`.
+list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k109-yours`, `k115-lost-items`.
+
+**The feed last shown** (12-25, `yours.home`, account table `home`): Audio's and Video's Home (`items.feed` `{ open: true }`)
+hold everything one may open, so every space is read before they are whole: with 20 spaces and 310 ms an answer, 16.7 s
+before anything showed. Its newest 40 items are kept as they were last read, others' too, private to the account: shown at
+once (6.7 s there: the account's own tables are read first), still arriving, then corrected as each place answers. An entry
+leaves by the same rule as above, or hidden by a moderator there; never because it was not found. Check: `k116-home-list`.
+
+**A feed is read by NUMBER** (12-25, `items.feed` `{ count }`; the feed bar asks 20 at a time, more as the end is scrolled
+to): New is the newest so many whenever they were made, never a span of days. Each place says down to what time it holds
+every item; only the one that holds least far is read further (a space's next page, the public lists' month before), until
+that many are known to be the newest — then only what holds them is opened, their comments and votes read. While a place
+has not answered yet, nothing older is read in its stead. An item that arrives late goes where its time puts it; one removed
+leaves its place to the next. Hot, Best, Rising, Top and Popular need every item of their period to rank it: they keep the
+period and show 20 of it at a time. Pages that sort a whole library (albums, artists) read it all. Check: `k113-by-number`.
+
+**What shows first waits for nothing it does not show** (12-25): a person's posts are drawn from the newest page of their
+profile (`items.profilePosts` `soon`; `content.in` pages a public tail as it does a space's), said as still arriving; the
+rest of the profile, whom one follows and who answered are read behind it, once, and then the feed is given whole, with
+its counts. A ranked feed waits for them. Whatever looks something up in a profile, or changes it, asks for it read whole
+(`profileRoom`). What a feed needs is asked for together, by the page's address, while the app is still being drawn (whom
+one hides, one's own list, Home's list of this month): the feed joins those reads. A table's keys are asked for beside the
+reads that say who writes it, and stay held when the account's node looked and changed nothing. Checks: `k113-by-number`,
+`tools/identity-held.test.mjs`.
+
+**Behind the page, every space the person is in** (12-25): what is unread first (`activity.scan`), five spaces at once,
+each five when the node is idle; one slow to answer holds the next five for WAIT.show at most. Then the page's rounds
+(`upkeep`: each space's state here, its health, public copies), one space at a time. The newest key of every open table,
+asked again when keys move, is asked three at a time (`storage.sealTables`): never all the identity's places. The page still
+opens every space itself; only a list its node keeps would spare it that. Check: `k114-unread`.
 
 A capability that applies to things applies to **every** kind of thing: moderation moderates a post, a comment, a vote or
 a label alike; governance decides who controls one note or a whole company.
@@ -204,6 +235,22 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   handles are not unique, the id is. One definition (`directory.shown`); no page formats a person itself.
 - **Indexes are one shape** with a visibility — public (directory, tag index, comments) or sealed (inbox) — as edges
   are (public tags, private labels).
+- **The public catalogs** (`catalog`, by the schemas in `kinds`): each item type declares which of its fields are browsed
+  by (artist, album, writer, genre, year …), and a public item is listed under each. One list per name, shared by every
+  type that has the field (a book and its audiobook: one writer), never one per month and never one for two fields
+  together: a page that wants both reads two lists and compares `ref`s. An entry is `{ ref, kind, at }` and nothing else,
+  as anyone may add one and nobody can take one back; the item itself, opened, says whether it belongs. Addresses are
+  `catalog/1/<catalog>/<key>`, the names of a catalog at `catalog/1/names/<catalog>`; a new format is a new number. A list
+  goes on into further bags when one is full and is read from its end (`index` `bag.long`). A large one is in PARTS, which
+  its own address lists before anything is put in them, so a page of any version finds every part: names by first letter,
+  genre, category, year, platform, format and license by item type. Not catalogued: a photo's place (it would say who was
+  where), an ISBN (one book), numbers within an album or show. Private, unlisted, PRO/VIP and members' items never are.
+  How a name is written into its key (`norm`: letter case, accents' composition, quotes and dashes made one, other
+  scripts' marks kept) is part of the ADDRESS, so a change to it needs a new number too.
+- **Who keeps the catalogs.** A list is on the network only while some node holds it, and a node drops what it was not
+  asked for once it holds too many. So once a day each owner's page reads the lists its own items belong in, writes what is
+  missing again (the names and the parts too), and hands their ids to its node to keep (`identity.keepOnNode`), which
+  reads them daily with no page open. It also lists public items of others found in no list, a few authors at a time.
 - **Nothing is asked for that a record does not say exists.** A "not there" costs the network a whole search (a minute
   or more on a real network), so every read follows a record: a table's place in its writer's catalog (never made / at
   its blinded name), a space's writers in its sealed writers bag, a public space's act writers in its acts bag, a public

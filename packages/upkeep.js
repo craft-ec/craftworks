@@ -42,6 +42,9 @@ export async function start(ctx) {
       let follow = false;
       // TELEMETRY: this page's state in each space (the HEARTBEAT, hourly), and what it sees of the other members.
       const seen = [];
+      // (WHAT IS UNREAD FIRST: it is what the person waits for, and both read the same spaces — side by side, each kept
+      // the other from ever finding the node idle, 12-25. Bounded: a page whose places never answer is upkept still.)
+      await node.within(ctx.optional("upkeep: what is unread", ctx.require("activity").then(a => a.looked()), () => null), 60000);
       // The space open first.
       for (const sp of [...servers.filter(s => s.id === ctx.space), ...servers.filter(s => s.id !== ctx.space)]) {
         await node.idle();
@@ -339,6 +342,9 @@ export async function start(ctx) {
   // account group a member) — paused, and said why, otherwise.
   const life = await ctx.require("lifecycle");
   const job = life.job("upkeep", { every: 30000, needs: () => keys.writable(), run: tick });
+  // WHAT THE NODE WAITS FOR THIS PAGE TO GET (`identity.firstReads`): told with each answer too; asked for what a run with
+  // no page's question wanted, and to say that a page is here.
+  life.job("upkeep: first reads", { every: 10000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: first reads", auth.identity.firstReads()) });
   // THE NODE's WRITES THIS PAGE CARRIES (interim — `identity.carryForNode`: a sole holder's writes freenet 0.2.146 does
   // not host when its delegate puts them), every 30 s.
   life.job("upkeep: carry", { every: 30000, needs: () => keys.writable(), run: () => void ctx.background("upkeep: carry", auth.identity.carryForNode()) });

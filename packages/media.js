@@ -21,7 +21,8 @@ export async function mount(ctx, el) {
   const VIDEO = kinds.inDomain(C.domain);
   const LISTS = C.app === "audio" || C.app === "video";
   // The FEED BAR (shared by every content app, as Grid's): the feed, its window, and a sort of what is shown.
-  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw(), kinds: VIDEO.map(k => ({ id: k, label: kinds.of(k).label })) });
+  const feedBar = await ctx.require("feed-bar");
+  const bar = feedBar.create({ onChange: () => draw(), onMore: () => listView?.refresh(), kinds: VIDEO.map(k => ({ id: k, label: kinds.of(k).label })) });
   const me = await space.me();
   el.innerHTML = `
     <style>@layer apps {
@@ -59,8 +60,10 @@ export async function mount(ctx, el) {
   };
   // THE LIBRARY (`media-browse`): Audio's and Video's own pages — home, artists, albums, shows, genres … — in the place
   // open; every item in one list is its `…/all`. (Who you follow, your friends, Saved and Shared stay lists.)
-  const browse = C.picture || C.shelf ? null : await ctx.require("media-browse");
-  const browsing = () => !!browse && !at.saved && !at.shared && !at.following && !at.friends && browse.reads(at.sub);
+  const browse = C.picture ? null : await ctx.require("media-browse");
+  // (Book's first page is its shelf: the list, under the library's chips.)
+  const inLibrary = () => !!browse && !at.saved && !at.shared && !at.following && !at.friends;
+  const browsing = () => inLibrary() && !(C.shelf && !at.sub) && browse.reads(at.sub);
   // A public space's video seen from OUTSIDE (Discover, a followed space): `items.outsideOf`.
   const outsideOf = items.outsideOf;
   function top(w) {
@@ -83,7 +86,7 @@ export async function mount(ctx, el) {
           mayUp ? h("a", { className: "cw-btn primary", href: at.space ? `${base()}/up` : `#/${C.app}/up` }, icon("upload"), "Upload") : null,
         ].filter(Boolean),
       }),
-      browse && at.sub === "all" ? browse.nav(at, C.domain, "all") : null,
+      inLibrary() && at.sub === (C.shelf ? "" : "all") ? browse.nav(at, C.domain, at.sub) : null,
       w.saved || browsing() ? null : bar.el(),
     ].filter(Boolean);
   }
@@ -114,13 +117,15 @@ export async function mount(ctx, el) {
       const when = bar.span();
       return w.saved ? `Nothing saved: “Save” on a ${C.one} keeps it here.` : w.feed ? `No ${C.ones} ${when} from you or what you follow.` : w.discover ? `No public ${C.ones} ${when}.` : w.by === me ? `Nothing ${when}: upload a ${C.one}.` : `No ${C.ones} ${when}.`;
     };
+    const cardsOf = feedBar.keeper();
+    plays.clear();
     listView = ctx.view(host, {
       // SAVED: `where`'s (what you saved, of this app's kinds).
       read: async () => {
-        const vs = w.saved ? await at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await (w.discover && browse ? items.feed({ open: true }, { kinds: VIDEO, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), VIDEO, bar.options())));
-        return bar.kind() && !w.saved ? vs.filter(v => v.kind === bar.kind()) : vs;
+        const ks = bar.kind() ? [bar.kind()] : VIDEO;
+        return w.saved ? at.read() : bar.reorder(await (w.via ? at.read({ kinds: ks, sort: bar.sort(), ...bar.options() }) : w.discover && LISTS ? items.feed({ open: true }, { kinds: ks, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), ks, bar.options())));
       },
-      draw: shown => (plays.clear(), (around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...shown.map(card)), w.saved ? null : bar.older("Older", shown.length))),
+      draw: shown => ((around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...cardsOf(shown, card)), w.saved ? null : bar.older("Older", shown.length))),
       looks: { empty: () => h("div", {}, theme.state(none()), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
     });
     return host;

@@ -1,7 +1,7 @@
 // NODE, a service: the connection to this machine's freenet node, started once, the first time a package asks for it.
 // It gives callers `{ core, ask, listen, url }`: the wasm core (framing), one way to send frames and wait for an answer,
 // and `listen(fn)` for what the node sends unasked (a followed contract that changed).
-// It needs `core-glue`, `core-wasm` and `identity-wasm` (the core is built around the identity delegate's code).
+// It needs `core-glue`, `core-wasm` and `identity-build` (which build of the identity delegate the core talks to).
 export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
   const glue = await ctx.require("core-glue");
@@ -19,7 +19,7 @@ export async function start(ctx) {
   // The node that served this page — at its own origin, so a gateway on https (try.freenet.org) is reached over wss —
   // unless `?node=` names another on this machine.
   const other = ctx.params.get("node");
-  const core = new glue.CraftworksCore(await ctx.require("identity-wasm"));
+  const core = new glue.CraftworksCore(new TextDecoder().decode(await ctx.require("identity-build")));
   const url = other
     ? glue.ws_url(location.hostname, Number(other))
     : `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1/contract/command?encodingProtocol=native`;
@@ -382,6 +382,10 @@ export async function start(ctx) {
     return oneGets.get(idHex);
   }
 
+  // A GET MADE FOR THE NODE ALONE (its delegate's, `identity`): its state let go here, unless this page reads the
+  // contract too — a little later, whoever joined the same GET having taken it.
+  const letGo = idHex => void setTimeout(() => !reads.has(idHex) && core.take_got(idHex), 5000);
+
   // VERSIONED COPIES — THE READ RULE, the page's one door (FOUNDATION §2 "VERSIONED COPIES"; `data::behind` in the core,
   // the node's `versioned::want` the same rule): tail `idHex` held here below a step `named` some record names — its
   // COPY V(id, named) read (a plain GET: never held, so the network answers, never this node's stale copy) and, got,
@@ -546,5 +550,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, letGo, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
 }

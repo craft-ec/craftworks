@@ -51,7 +51,7 @@ export function folded(reports, events) {
 }
 
 export async function start(ctx) {
-  const [{ glue, bytes, hex }, bags, storage, space, report] = await Promise.all(["node", "bags", "storage", "space", "report"].map(n => ctx.require(n)));
+  const [{ glue, bytes, hex, idle, WAIT }, bags, storage, space, report] = await Promise.all(["node", "bags", "storage", "space", "report"].map(n => ctx.require(n)));
   const Core = glue.CraftworksCore;
   const enc = new TextEncoder();
   const dec = new TextDecoder();
@@ -77,17 +77,35 @@ export async function start(ctx) {
   const settled = async name => {
     const t = await tableOf(name);
     await t?.settled;
+    if (t) held.add(name);
     return t;
   };
+  const held = new Set(); // the tables opened here
   const rowsOf = t => t.rows().filter(r => r.value).map(r => [r.key, json(r.value)]).filter(([, v]) => v);
 
   // THE REPORTER's: kept in their account (table `reports`), the answers read from each report's own bag. Asked for while
   // an answer may still come: the newest 20 not closed, of the last 90 days.
-  const keep = async r => (await tableOf("reports"))?.put(r.id, JSON.stringify({ ...r, s: "new" })).then(fire);
+  // (→ false: nobody is logged in, so there is nowhere to keep it.)
+  const keep = async r => {
+    const t = await tableOf("reports");
+    if (!t) return false;
+    await t.put(r.id, JSON.stringify({ ...r, s: "new" }));
+    fire();
+    return true;
+  };
   const watched = new Set();
   const index = () => ctx.require("index");
-  async function answers() {
-    const t = await settled("reports");
+  // IN THE BACKGROUND, ON EVERY PAGE, a table is opened only where the account has one (`storage.has`): for nearly
+  // everybody neither is there, and asking for its key took places in a busy login build's queue (12-25) — and then once
+  // the node is idle: a build stuck on the network has a question unanswered, so nothing is added to its queue.
+  const opens = async name => {
+    if (held.has(name)) return settled(name);
+    if (!(await storage.has(name))) return null;
+    await idle(WAIT.hint, 300000);
+    return settled(name);
+  };
+  async function answers(made = false) {
+    const t = made ? await settled("reports") : await opens("reports");
     if (!t) return;
     const open = rowsOf(t).map(([, r]) => r).filter(r => r.s !== "closed" && r.at > Date.now() - 90 * 86400e3).sort((a, b) => b.at - a.at).slice(0, 20);
     for (const r of open) {
@@ -207,8 +225,9 @@ export async function start(ctx) {
   // TOLD IN THE BELL (`activity`): an answer not read; for support, the problems nobody looked at yet.
   let bell = [];
   const ring = async tell => {
-    const out = (await mine()).filter(r => r.unread).map(r => ({ id: `report/${r.id}`, where: "Your report", count: 1, at: r.saidAt, by: null, text: r.say ? `${STATES[r.s]}: ${r.say}` : `${STATES[r.s]}: ${r.what ?? r.text}`, route: `#/reports/${r.id}` }));
-    if (await isSupport()) {
+    const t = await opens("reports");
+    const out = (t ? listOf(t) : []).filter(r => r.unread).map(r => ({ id: `report/${r.id}`, where: "Your report", count: 1, at: r.saidAt, by: null, text: r.say ? `${STATES[r.s]}: ${r.say}` : `${STATES[r.s]}: ${r.what ?? r.text}`, route: `#/reports/${r.id}` }));
+    if ((await opens("support")) && (await isSupport())) {
       const fresh = (await all()).filter(x => x.s === "new" || x.s === "again");
       if (fresh.length) out.push({ id: "reports", where: "Reports", count: fresh.length, at: fresh[0].at, by: null, text: fresh[0].reports[0].text || fresh[0].reports[0].what || "", route: "#/reports/all" });
     }
@@ -222,5 +241,5 @@ export async function start(ctx) {
   }));
   ctx.background("report-desk: answers", answers());
   addEventListener("craftworks:auth", () => ((known = null), (bell = []), ctx.background("report-desk: answers", answers().then(fire))));
-  return { keep, follow: answers, mine, seen, isSupport, setKey, all, parts, act, onChange: f => changed.push(f), STATES };
+  return { keep, follow: () => answers(true), mine, seen, isSupport, setKey, all, parts, act, onChange: f => changed.push(f), STATES };
 }

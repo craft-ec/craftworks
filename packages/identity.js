@@ -160,8 +160,10 @@ export async function start(ctx) {
     ctx.log("identity", { what: held?.answer ? `the node answered "identity" after ${secs()}` : held ? `the node answered "delegate-missing" after ${secs()}` : `no answer (${secs()}): registering` });
     if (held?.answer) return;
     silent = 0;
+    // (The build's code, 3.2 MB, fetched only here: a node that holds the build is never sent it, so no page brings it.)
+    const code = await ctx.require("identity-wasm");
     const r0 = performance.now();
-    const reg = await laneAsk("this", core.frames_register_identity(), s => s.kind === "registered" || s.kind === "refused", "registering the identity delegate", 180000);
+    const reg = await laneAsk("this", core.frames_register_identity(code), s => s.kind === "registered" || s.kind === "refused", "registering the identity delegate", 180000);
     ctx.log("identity", { what: `registering answered "${reg.kind}" after ${((performance.now() - r0) / 1000).toFixed(1)} s` });
     // (Refused again and again by a node that says it lacks the build: not busy, and said as it is.)
     if (reg.kind !== "registered") throw new fault.Fault(held && (refused += 1) >= 8 ? "refused" : "not-yet", "registering the identity delegate", { message: `the node refused the identity delegate: ${reg.said}` });
@@ -344,7 +346,7 @@ export async function start(ctx) {
     const drop = () => keysHeld.get(k)?.p === p && keysHeld.delete(k);
     // (Kept only an ANSWER — a key, or the delegate's refusal; no answer, or its space moved meanwhile: asked again.)
     const p = ask().then(
-      r => ((eraOf(sp) !== at || !(r?.tableKey || r?.refused)) && drop(), r),
+      r => ((eraOf(sp) !== at || !(r?.tableKey || r?.refused)) ? drop() : (keysHeld.get(k).r = r), r),
       e => (drop(), Promise.reject(e)),
     );
     keysHeld.set(k, { era: at, p });
@@ -370,6 +372,24 @@ export async function start(ctx) {
   };
   // A call that changes keys: `sp` the space it moves (null: every key), before it is sent and once it is answered.
   const changing = (sp, p) => (moved(sp), p.finally(() => moved(sp)));
+  // THE ACCOUNT's NODE ASKED TO LOOK (`decide`, once a page load, while its first tables open): most often it changes
+  // nothing, and every key just asked was asked again, twice a table. What its answer SHOWS unchanged stays held: a
+  // key of a named generation (its secret never changes), and the newest one's where it is the one the node marks to
+  // write with. The rest, and all of it when it did not answer, is dropped as before. (A data key taken: `adoptData`.)
+  const looking = p =>
+    p.then(
+      r => {
+        const was = eraOf("");
+        const still = [...keysHeld].filter(([k, h]) => {
+          const [sp, , epoch] = k.split("|");
+          return sp === "" && h.era === was && h.r?.tableKey && (epoch !== "-1" || (r?.decided?.writing != null && String(h.r.epoch) === String(r.decided.writing)));
+        });
+        moved("");
+        for (const [, h] of still) h.era = eraOf("");
+        return r;
+      },
+      e => (moved(""), Promise.reject(e)),
+    );
   // ONE READ PATH (FOUNDATION §3 R7): the node reads for itself — this page reads nothing for it, follows nothing for
   // it, and says it no state (the page's word was a second answer to "what is X now", stale on its own clock).
   // THE PAGE CARRIES ITS NODE's WRITES — the one interim relay, freenet #6409 (FOUNDATION §3 "A SOLE HOLDER's WRITES
@@ -401,19 +421,63 @@ export async function start(ctx) {
         if (!done.length) return;
       }
     })().finally(() => (carrying = null)));
+  // THE PAGE ASKS THE NETWORK FOR ITS DELEGATE (FOUNDATION §2; 12-25, the owner's first login on v472: 7 minutes): a
+  // delegate's own network read stops every request to it until it ends. So what it needs and its node lacks is told here
+  // (with an answer, or asked: `firstReads`), GOT once by this page — its node holds it then — and only THERE or NOT THERE
+  // said back: the delegate reads the node's copy itself. One not answered in time is not said: got again when told again.
+  const FIRST_ID = 0xffffffff; // the id it is told under unasked (`craftworks_identity::FIRST_ID`)
+  const getting = new Map(); // id hex → resolved once said
+  let gotten = []; // [id, there]: said one question at a time, all that came meanwhile in the next
+  let saying = null;
+  const sayGot = got => {
+    gotten.push(got);
+    return (saying ??= (async () => {
+      while (gotten.length) await firstReads(gotten.splice(0));
+    })().finally(() => (saying = null)));
+  };
+  const getFor = ids =>
+    Promise.all(ids.map(id => {
+      if (!getting.has(id)) {
+        // (A tree block a table here waits on too is answered as that table's view, naming the block: matched by either.)
+        const got = node.get(id, "a read for the node", { match: x => (x.id === id || x.block === id) && (x.kind === "got" || x.kind === "get-failed" || String(x.kind).startsWith("tail")) });
+        const said = got.then(a => (a.waited ? ctx.log("read for the node", { what: `${id.slice(0, 8)}: not answered in time` }) : sayGot([id, a.kind !== "get-failed"])));
+        getting.set(id, ctx.background("identity: a read for the node", said.finally(() => {
+          getting.delete(id);
+          node.letGo(id);
+        })));
+      }
+      return getting.get(id);
+    }));
+  const getNow = ids => void (ids?.length && ctx.background("identity: reads for the node", getFor(ids)));
+  let askedAt = -Infinity;
+  const firstReads = async (said = []) => {
+    askedAt = performance.now();
+    getNow((await call(() => core.frames_first_reads(JSON.stringify(said)), "what the node waits for"))?.firstReads);
+  };
+  // Before what makes the delegate read much (a mandate, a decision): it knows a page gets for it.
+  const readsHere = async () => void (performance.now() - askedAt > 30000 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
+  node.listen(s => s.kind === "identity" && s.delegate === thisKey && getNow(s.answers.find(a => a.id === FIRST_ID)?.answer?.firstReads));
   // THE NODE DECIDES, IN THIS REQUEST (`Decide`): its round run on what the node reads itself (the space's keys may
   // move in it: `changing`, as any call that moves them).
   // (A space the node is NOT HANDED — its mandate does not name it yet, a space made a moment ago: said by the identity
   // (`unmandated`), the mandate handed again by upkeep at once, `craftworks:mandate`.)
   const UNMANDATED = "unmandated";
+  const DECIDE_ROUNDS = 8;
   async function decide(space, why) {
     const sp = spaceOf(space);
-    const ask = () => changing(sp, call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding")).then(r => r?.decided ?? null);
+    await readsHere();
+    const ask = () => (sp === "" && why === "look" ? looking : p => changing(sp, p))(call(() => core.frames_decide(space, crypto.getRandomValues(new Uint8Array(32)), why), why === "write" ? "the node deciding before a write" : why === "rotate" ? "the node changing this device's key" : "the node deciding")).then(r => r?.decided ?? null);
     // (THE NODE's WRITES CARRIED NOW: a round in this request made a contract only this node holds — `Decided.carry`;
     // carried in the request's wake, never only at the carry tick 30 s away — live k93 on bccc310: the node made the
     // space's catalog, the page logged out 1.2 s later, NEW on the same node read it "not there".)
     const carry = d => (d?.carry && ctx.background("identity: carry now", carryForNode()), d);
-    const d = carry(await ask());
+    // (Its round runs on as this page gets what it waits for: asked again then, `DECIDE_ROUNDS` at most, each waited
+    // for no longer than a page waits to show something — what it still lacks goes on being got.)
+    let d = carry(await ask());
+    for (let n = 0; d?.wanted?.length && n < DECIDE_ROUNDS; n++) {
+      if ((await node.within(getFor(d.wanted), node.WAIT.show, null)) === null) break;
+      d = carry(await ask());
+    }
     if (String(d?.why ?? "").startsWith(UNMANDATED)) dispatchEvent(new CustomEvent("craftworks:mandate", { detail: { space: sp } }));
     return d;
   }
@@ -446,6 +510,22 @@ export async function start(ctx) {
   // its history step what it is handed; a words login's escrows are opened by the identity, `accountEscrowsOpen`. An
   // EARLIER BUILD's keys are carried by `keep` — `EpochKeep`, held only, the mark untouched — at a handover.)
   const keep = (epoch, secret, space) => handOnce("keep", epoch, secret, space, () => call(() => core.frames_epoch_keep(epoch, secret, space), "keeping an earlier epoch's key"));
+  // KEYS AN EARLIER BUILD HANDED (`epochs`: [epoch, secret hex]) of one group, kept here: only those this build LACKS, a few
+  // at a time (12-25, the owner's login: 96 keys it already had, each sent and waited for alone: 64 s behind the PIN).
+  // How many were kept.
+  async function keepLacking(epochs, space) {
+    if (!epochs.length) return 0;
+    const own = space?.length ? core.frames_epoch_secrets : core.frames_account_epoch_secrets;
+    const ask = () => (space?.length ? own.call(core, space, Number.MAX_SAFE_INTEGER) : own.call(core, Number.MAX_SAFE_INTEGER));
+    // (Not answered: every one is sent, as if none were held.)
+    const held = new Map((await ctx.optional("identity: keys held here", call(ask, "the keys held here already"), () => null))?.epochs ?? []);
+    const todo = epochs.filter(([e, s]) => held.get(e) !== s);
+    const n = todo.length;
+    await Promise.all(Array.from({ length: LANE_LIMIT - 1 }, async () => {
+      for (let x; (x = todo.shift()); ) await keep(x[0], node.bytes(x[1]), space);
+    }));
+    return n;
+  }
   return {
     // This page's asks since the last call, by kind — the 8 most: `{ kind: n }` (counts reset).
     callCounts: () => {
@@ -574,13 +654,15 @@ export async function start(ctx) {
     lockFrom: prior => askPrior(prior, core.frames_lock_from(prior), "closing its session"),
     parkedAccounts: () => call(() => core.frames_parked_accounts(), "the earlier builds' accounts kept here"),
     upkeepCodes: (bag, tail, idlog, sealed, piece, block, devices) => call(() => core.frames_upkeep_codes(bag, tail, idlog, sealed, piece, block, devices), "handing upkeep the contracts"),
-    upkeepMandate: (me, spaces) => call(() => core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate"),
+    upkeepMandate: (me, spaces) => readsHere().then(() => call(() => core.frames_upkeep_mandate(me, JSON.stringify(spaces)), "handing upkeep the mandate")),
     // The groups this page loaded (space ids, hex): no longer reported as moved.
     upkeepAck: groups => call(() => core.frames_upkeep_ack(JSON.stringify(groups)), "telling upkeep what was loaded"),
     // The node's writes this page carries (interim — `carryForNode`).
     carryForNode,
-    // WHAT THIS NODE KEEPS BY READING IT, a day apart, with no page open (`keep.js`): list `name` whole, `ids` (hex) —
-    // none: kept no longer. `{ kept, all, most }`.
+    // What the delegate waits for this page to get (THE PAGE ASKS THE NETWORK, above): asked while a page is open.
+    firstReads: () => firstReads(),
+    // WHAT THIS NODE KEEPS BY READING IT, a day apart (`keep.js`): list `name` whole, `ids` (hex) — none: kept no longer.
+    // `{ kept, all, most }`. One the node lacks waits on no network while a page is open: this page gets it (above).
     keepOnNode: (name, ids) => call(() => core.frames_keep(name, new Uint8Array(ids.flatMap(i => [...node.bytes(i)]))), "what this node keeps"),
     // THE FOLLOWER NOW: the node runs its round at once (the one place a space's keys follow its member list).
     followNow: () => changing(null, call(() => core.frames_follow_now(Date.now()), "asking the node to follow now")),
@@ -629,7 +711,7 @@ export async function start(ctx) {
       // FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS". The MLS state with its newest MLS epoch:
       // generations, 2^24 and up, are not its.)
       const keepGroup = async (mls, epochs, space) => {
-        for (const [e, secret] of epochs) await keep(e, bytes(secret), space);
+        await keepLacking(epochs, space);
         const newest = epochs.filter(([e]) => e < 2 ** 24).reduce((a, x) => (!a || x[0] > a[0] ? x : a), null);
         if (mls && newest && !epochsOnly) await changing(spaceOf(space), call(() => core.frames_mls_save(bytes(mls), newest[0], bytes(newest[1]), space), "keeping a group's keys"));
         // (Told AT ONCE, not when the walk that gathers them ends — 11-06, v458: keys gathered at 17:27, the page told
@@ -683,9 +765,7 @@ export async function start(ctx) {
       const a = await askPrior(prior, core.frames_epoch_secrets_from(prior, space, below), "a space's earlier keys");
       const e = a?.epochs;
       if (!Array.isArray(e)) return { said: "no answer", silent: !!a?.silent };
-      const here = new Set(((await call(() => core.frames_epoch_secrets(space, below), "the space's earlier keys"))?.epochs ?? []).map(([n]) => n));
-      let kept = 0;
-      for (const [n, s] of e) if (typeof n === "number" && typeof s === "string" && !here.has(n)) (await keep(n, node.bytes(s), space), (kept += 1));
+      const kept = await keepLacking(e.filter(([n, s]) => typeof n === "number" && typeof s === "string"), space);
       // (Told: `keysChanged` tells only of an answer that saved — called with none, it told nothing, 11-06.)
       if (kept) keysTold(space);
       return { kept, there: e.length };

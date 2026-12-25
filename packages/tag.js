@@ -3,7 +3,8 @@
 // own, its author's (`items.tagsOf`: what it is, for everyone); NSFW stays hidden unless chosen (`items.list`).
 export async function mount(ctx, el) {
   const [items, cards, actions, theme, kinds] = await Promise.all(["items", "cards", "actions", "theme", "kinds"].map(n => ctx.require(n)));
-  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw() }); // (draw: below)
+  const feedBar = await ctx.require("feed-bar");
+  const bar = feedBar.create({ onChange: () => draw(), onMore: () => results.refresh() }); // (both: below)
   const tagNow = () => decodeURIComponent(String(ctx.sub ?? "").split("/")[0] ?? "").toLowerCase();
   const h = (await ctx.require("theme")).h;
   el.innerHTML = `
@@ -18,27 +19,24 @@ export async function mount(ctx, el) {
   // Every kind that stands on its own and has a look (a channel is a place, a folder Drive's, a delegation Vote's record).
   const shown = kinds.all().filter(k => !["channel", "folder", "delegation"].includes(k));
   // THE RESULTS: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes); the tag's own cards.
+  const cardsOf = feedBar.keeper();
   const results = ctx.view(grid, {
     read: async () => {
       const tag = tagNow();
-      const [mine, open] = await Promise.all([
-        items.list({ feed: true, tag }, bar.sort(), shown, bar.options()),
-        items.list({ discover: true, tag }, bar.sort(), shown, bar.options()),
-      ]);
-      const seen = new Set();
-      // ONE ranking of the two (`items.rank`, what each list was ordered by): never two blocks one after the other.
-      return bar.reorder(items.rank([...mine, ...open].filter(p => !seen.has(p.ref) && seen.add(p.ref)), bar.sort(), bar.options().by));
+      // (All this person may open, public or theirs: ONE feed, one ranking.)
+      return bar.reorder(await items.feed({ open: true }, { kinds: shown, sort: bar.sort(), tag, ...bar.options() }));
     },
     draw: list =>
       h(
         "div",
-        { className: "grid" },
-        ...list.map(p => {
+        {},
+        h("div", { className: "grid" }, ...cardsOf(list, p => {
           const open = () => (location.hash = items.pageOf(p.ref, p.kind));
           return cards.card(p, { open, actions: [actions.bar(p, { open, changed: () => results.refresh(), removed: () => results.refresh() })] });
-        }),
+        })),
+        bar.older("Older", list.length),
       ),
-    looks: { empty: () => theme.state(`Nothing tagged #${tagNow()} ${bar.span()}.`), loading: () => theme.loading(`Finding #${tagNow()}…`) },
+    looks: { empty: () => h("div", {}, theme.state(`Nothing tagged #${tagNow()} ${bar.span()}.`), bar.older("Older", 0)), loading: () => theme.loading(`Finding #${tagNow()}…`) },
   });
   function draw() {
     el.querySelector("h2").textContent = `#${tagNow()}`;

@@ -299,7 +299,7 @@ test("roles.js and index.js as they were before 4a's acts (e416f06): a public sp
 });
 
 test("a mutant listing a space in Discover from the page again fails the build", () => {
-  const r = run(d => edit(d, "index.js", s => s.replace("  const spaces = () =>", "  const listSpace = desc => point(SPACES, desc);\n  const spaces = () =>")));
+  const r = run(d => edit(d, "index.js", s => s.replace("  const spaces = async () =>", "  const listSpace = desc => point(SPACES, desc);\n  const spaces = async () =>")));
   assert.equal(r.code, 1, r.out);
   assert.match(r.out, /index\.js:\d+: a public space listed in Discover by a page/);
 });

@@ -32,9 +32,9 @@
 // are what will make a claim count for pay. Never for a file it only WATCHED (12-25: it would say who). Its OWN files' and its spaces' files' holders claim too, once a pass finds
 // them whole (the uploader's node holds the original: the first keeper of anything).
 //
-// WITH NO PAGE OPEN (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
+// PAGE OPEN OR NOT (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
 // least let go first. So what a pass read here is handed to this node's identity (`identity.keepOnNode`: the ids, as a
-// list per table, file, and the app itself), which reads each again once a day while no page is open. Bounded there
+// list per table, file, and the app itself), which reads each again once a day. Bounded there
 // (`KEPT_MAX`): a list that does not fit is not kept (`onNode: false` in its record).
 export async function start(ctx) {
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
@@ -71,7 +71,7 @@ export async function start(ctx) {
   // Its record, by the table's contract id (a space's feed and the account's table may share a name).
   const hexOf = (await ctx.require("node")).hex;
   const idOf = t => hexOf(t.id);
-  // Handed to this node (WITH NO PAGE OPEN, above): the record says whether it took the list. An identity that does not
+  // Handed to this node (PAGE OPEN OR NOT, above): the record says whether it took the list. An identity that does not
   // know the request, or no session: not kept so, said once by its record.
   const identity = await ctx.require("identity");
   async function onNode(name, { ids, ...rec }) {

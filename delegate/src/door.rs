@@ -1034,6 +1034,11 @@ pub fn wanted_count<H: Host>(h: &H) -> usize {
 pub fn waits<H: Host>(h: &H, id: &[u8; 32]) -> bool {
     matches!(entry(h, id).map(|e| e.s), Some(S::Asked(_)))
 }
+/// Whether it is to be SUBSCRIBED now that its read is answered (`first`): followed, its place taken (`issue`), its
+/// subscription not answered yet.
+pub fn to_subscribe<H: Host>(h: &H, id: &[u8; 32]) -> bool {
+    entry(h, id).is_some_and(|e| e.follows && !e.subscribed) && list::<H, [u8; 32]>(h, SUBS).contains(id)
+}
 /// AN ASK STILL OUT (sent, not answered): the rounds are driven when none is — the answers taken together.
 pub fn outstanding<H: Host>(h: &H) -> bool {
     list::<H, [u8; 32]>(h, ASKED).iter().any(|id| matches!(entry(h, id).map(|e| e.s), Some(S::Asked(_))))

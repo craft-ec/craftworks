@@ -357,6 +357,7 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
     if (name === "feed-glue") return { default: async () => {}, merge_feeds: () => [] };
     if (name === "blocks") return { fetch: async () => {} };
     if (name === "keys") return { ready: async () => null, onChange: () => {}, mustWrite: async () => {} };
+    if (name === "identity-build") return new TextEncoder().encode("build");
     if (name.endsWith("-wasm")) return new Uint8Array(0);
     return anything;
   }
