@@ -482,17 +482,23 @@ export async function start(ctx) {
       els.forEach((e, i) => host.children[i] !== e && host.insertBefore(e, host.children[i] ?? null));
     }
     // READ AS IT COMES NEAR, once, after the first rows have what they need: { [id]: what it gave }.
-    const later = new Map(); // id → { asked, got }
+    const later = new Map(); // id → { asked, got, tries }
     const reached = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && (reached.unobserve(e.target), e.target.reach?.())), { rootMargin: "200px" });
     const marks = new Map();
     function whenNear(id, reads) {
       if (!arrivedAll || reads.every(([k]) => later.get(k)?.asked)) return marks.get(id)?.remove(), null;
       const m = marks.get(id) ?? marks.set(id, h("i", { ariaHidden: "true", style: "height:1px;margin-top:-1px" })).get(id);
       m.reach = () => reads.forEach(([k, read]) => {
-        if (later.get(k)?.asked) return;
-        const x = { asked: true, got: null };
+        const x = later.get(k) ?? { asked: false, got: null, tries: 0 };
+        if (x.asked) return;
+        x.asked = true;
         later.set(k, x);
-        ctx.background(`media browse: ${k}`, read().then(got => ((x.got = got), paint())));
+        // (Null: still arriving. Asked again a few times, a little later each.)
+        ctx.background(`media browse: ${k}`, read().then(got => {
+          if (got === null && ++x.tries < 6) return void setTimeout(() => ((x.asked = false), paint()), 1500 * x.tries);
+          x.got = got;
+          paint();
+        }));
       });
       reached.observe(m);
       return m;
@@ -532,7 +538,7 @@ export async function start(ctx) {
       const cards = mixed(its, whose);
       return cards.length > 2 || (cards.length && !later.get(`genre ${key}`)?.got) ? row(`genre ${key}`, n[0], cards, { href: at.href(M.pathOf("genre", ...n)), wide }) : null;
     }
-    const readGenre = n => [`genre ${M.keyOf(n)}`, async () => (await catalog.read("genre", n, { kinds: kinds.inDomain(domain), n: 24 })).items];
+    const readGenre = n => [`genre ${M.keyOf(n)}`, async () => { const page = await catalog.read("genre", n, { kinds: kinds.inDomain(domain), n: 24 }); return page.items.length || !page.arriving ? page.items : null; }];
     let half = []; // the items left half way, wherever they are
 
     function many() {
