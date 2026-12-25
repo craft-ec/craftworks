@@ -1939,6 +1939,21 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    — still its history's author, taken out with no act, never in now); by a key the log never named, refused. The
    node keeps each account's data keys as it reads their key logs (grow-only, as the members a card named before), so
    checking a binding asks nothing new. Operations written before this carry none: they keep today's behaviour.
+   (e2) A SHORT LIST STILL READS (12-25, live v472: a member's new device never opened a space someone was removed from,
+   5 of 5 runs on private nodes). An act may be sealed with a generation MADE BY the very operation that names it: a
+   member's `join`, in the sealed `acts` table, is written again with the keys of the change that placed them. A device
+   that starts from the words holds none of them: the operation is refused for the act not held, the act stays unread
+   for the generation not reached, and every later change waits on that one. So where the check did not take every
+   operation, the node merges them in a tree of its own, thrown away after, with an act it does not HOLD taken as the
+   operation says (`Group::readable`; an act it holds is judged as ever), and keeps the generations it reaches FOR
+   READING ONLY (`keys_round::read_ahead`): one held already is not replaced, no mark, no tree kept, nothing decided on
+   that read; the round runs again and the list, read by them, is judged WHOLE as before. Nobody reads more by it: each
+   generation comes through the member's own leaf, so one taken out reaches nothing made after. It comes BEFORE the
+   list is judged whole: an `acts` table sealed wholly with a later generation reads as EMPTY, a list "whole" with its
+   owner alone, on which the new device made a key change of its own beside everyone's (simulation). AN ACCOUNT's OLDER
+   DEVICE ANSWERS ITS NEW ONE's history ask too (`history_round::asked_here`: a node skips its own DEVICE's asks, not
+   its account's — before, only another member's node could help). Test
+   `sim_tests::a_members_new_device_opens_a_space_someone_was_removed_from`, probe k121-new-device.
    (f) A SPACE's HISTORY IS ITS NODE's (#68 live, 11-03; G2c 3c, 12-01: the page asks, re-asks, answers and keeps
    none — conversation.js's history-gap listener, `REASKS`, its `history-ask` answer judged by `r.members()` (the list as
    the page last replayed it, with NO whole test) and `keepHistory` (a page `EpochHold`, which cleared the node's mark —
