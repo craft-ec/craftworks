@@ -54,7 +54,7 @@ const ctx = {
       return { table: async n => (store.tables[n] ??= { rows: () => [...(store.rows[n] ??= new Map())].map(([key, value]) => ({ key, value })), put: async (k, v) => ((store.writes = (store.writes ?? 0) + 1), row(n, k, v)), putRows: async rows => { store.writes = (store.writes ?? 0) + 1; for (const [k, v] of rows) row(n, k, v); } }) };
     }
     if (name === "auth") return { check: async () => ({ member: "dev" }) };
-    if (name === "index") return { health: async item => (healths.push(item), true) };
+    if (name === "health") return { report: async item => (healths.push(item), true) };
     if (name === "node") return { glue: { group_steps: () => JSON.stringify(groupSteps) } };
     throw new Error(`no ${name}`);
   },

@@ -405,11 +405,12 @@ const MACHINES = {
     return at(machine, key);
   }
 
-  // ONE health report per move (never content: a short key, the states, the event's details).
+  // ONE health report per move (never content: a short key, the states, the event's details). (A SAVE by its table: one
+  // report for each reason, the rest counted — `health`; each had its own number, so 34 refused were 34 reports. 12-25.)
   const report = (machine, key, from, to, event, detail) =>
-    ctx.background("lifecycle: index", ctx
-      .require("index")
-      .then(ix => ix.health({ k: `lifecycle-${machine}`, s: String(key).slice(0, 12), to: `${from}>${to}`, why: `${event}: ${from} → ${to}${detail?.why ? ` — ${String(detail.why).slice(0, 160)}` : ""}`, d: detail })));
+    ctx.background("lifecycle: health", ctx
+      .require("health")
+      .then(h => h.report({ k: `lifecycle-${machine}`, s: (machine === "save" ? String(key).replace(/#\d+$/, "") : String(key)).slice(0, 12), to: `${from}>${to}`, why: `${event}: ${from} → ${to}${detail?.why ? ` — ${String(detail.why).slice(0, 160)}` : ""}`, d: detail })));
 
   // THE PROCESSES SHOWN: one per process in progress, and how the last ones ended (`machine|key` → { id, machine, s:
   // "doing" | "done" | "failed", text, why, at, after, detail, about, href }). `craftworks:progress` on every change; the `tasks`
@@ -517,7 +518,7 @@ const MACHINES = {
       ctx.log(`lifecycle ${machine}`, { what: `${String(key).slice(0, 12)}: ${from} → ${to} (${event})${detail?.why ? ` — ${String(detail.why).slice(0, 240)}` : ""}` });
       report(machine, key, from, to, event, detail);
     }
-    dispatchEvent(new CustomEvent("craftworks:lifecycle", { detail: { machine, key, from, to, event } }));
+    dispatchEvent(new CustomEvent("craftworks:lifecycle", { detail: { machine, key, from, to, event, user: !!detail.user } }));
     progressOf(machine, key, from, to, detail);
     // A finished one-per-change machine (a save HELD) is not kept: the page may make thousands.
     if (m.forget?.includes(to)) states.delete(`${machine}|${key}`);

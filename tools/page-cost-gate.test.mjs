@@ -352,6 +352,7 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
       return { identity: id, check: Object.assign(async () => ({ did: ME, didBytes: glue.did_bytes(ME), member: "dev0" }), { strict: async () => ({ did: ME, didBytes: glue.did_bytes(ME), member: "dev0" }) }) };
     }
     if (name === "space") return { tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (_sp, n) => n, shared: s => !!s?.id, account: Object.assign(async () => null, { strict: async () => null }), mine: Object.assign(async () => [], { strict: async () => [] }) };
+    if (name === "health") return { report: async () => true };
     if (name === "index") return { health: async () => true, OPEN: "open", spacePointers: Object.assign(async () => [], { strict: async () => [] }), watchSpace: async () => {}, spacePoint: async () => {} };
     if (name === "feed-glue") return { default: async () => {}, merge_feeds: () => [] };
     if (name === "blocks") return { fetch: async () => {} };

@@ -527,7 +527,7 @@ async fn main() -> Result<()> {
         std::fs::write(&off_config, b"{}").context("writing the token-off config")?;
         println!("token: OFF (no beacon, no tokens; Nodes, Wallet and Network left out)");
     }
-    let packages: [(&str, &str, PathBuf); 166] = [
+    let packages: [(&str, &str, PathBuf); 168] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -600,6 +600,9 @@ async fn main() -> Result<()> {
         ("note", "module", app.join("packages/note.js")),
         ("content", "service", app.join("packages/content.js")),
         ("directory", "service", app.join("packages/directory.js")),
+        // BAGS (read and written by `index` and `health`) and the page's REPORTS: neither needs a login.
+        ("bags", "service", app.join("packages/bags.js")),
+        ("health", "service", app.join("packages/health.js")),
         ("index", "service", app.join("packages/index.js")),
         ("conversation", "service", app.join("packages/conversation.js")),
         ("roles", "service", app.join("packages/roles.js")),

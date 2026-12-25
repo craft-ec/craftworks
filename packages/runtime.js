@@ -62,7 +62,18 @@ export function install(ctx, { handled, stateOf, theme }) {
   // `{ render }` in place of `{ read, draw }`: a screen that builds itself in one step (its reads and its elements
   // interleaved) — built again on each data change, put in place only when what it built differs (the same rules).
   // `hold()`: true while the screen must not be drawn again (an editor open in it, focused or not) — as the typing.
+  const reading = new Set();
+  // IS WHAT A PERSON CAME FOR ON THE SCREEN in `root` (12-25: a page's cover goes when it is mounted; on a slow node its
+  // app's list came 10 s later, and the reports said it was quick): something is drawn, nothing in it is loading, and
+  // no view on it still waits for its first read.
+  ctx.contentIn = root => {
+    for (const v of reading) if (v.isConnected && root.contains(v)) return false;
+    return !root.querySelector("[aria-busy=true], .cw-loading") && (/\S/.test(root.textContent) || !!root.querySelector("img, video, canvas, svg, input, textarea"));
+  };
   ctx.view = (el, { read, draw, render = null, hold = () => false, empty = d => Array.isArray(d) && d.length === 0, looks = {} }) => {
+    // (ON THE PAGE AND NOT DRAWN YET: what "its content is there" waits for — `ctx.contentIn`. Never an attribute: a
+    // screen built again is compared by what it holds.)
+    reading.add(el);
     if (render) ((read = render), (draw = n => n), (empty = () => false));
     let seen = null; // what was last drawn (its JSON), so an unchanged read draws nothing
     let drawnN = null; // how many entries the drawn list had (a list), so an arriving re-read never shows fewer
@@ -112,6 +123,7 @@ export function install(ctx, { handled, stateOf, theme }) {
         }
         const b = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Try again", onclick: () => refresh() });
         const said = await look("failed", ctx.say(e), b);
+        reading.delete(el);
         return el.replaceChildren(said, ...(said.contains(b) ? [] : [b]));
       }
       clearTimeout(slow);
@@ -129,6 +141,7 @@ export function install(ctx, { handled, stateOf, theme }) {
       if (!stopped && !el.isConnected && !(await attached())) return;
       if (stopped || !el.isConnected) return;
       placed = true;
+      reading.delete(el);
       // (Still arriving and holding FEWER entries than the list on screen: what is shown stays until it answers.)
       if (arriving && seen && Array.isArray(data) && drawnN != null && data.length < drawnN) return;
       const st = data?.state?.s;

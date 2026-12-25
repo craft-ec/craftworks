@@ -2217,6 +2217,31 @@ ecosystem stable, every page reports how it WENT, success included (sealed to su
   `JOIN_FAILED`, a space `WELCOME_FAILED` are outcomes in the visit even when nothing threw.
 - The hourly heartbeat (`seen`, members' spaces) stays.
 
+Three faults of December were found in a person's pasted log, not here; what each lacked (12-25):
+
+- **A report needs no login.** `health` is a service of its own over `bags` and the node; as a part of `index` it waited
+  for the login build, so a page stuck on a busy one sent nothing. A login being CHECKED is the node's time and can be
+  `stuck`; only the open dialog is the person's. A report the node does not take is tried again (5 tries), dated when it
+  happened.
+- **Each step of the start** (`steps`: loader, manifest, connected, busy, asked, identity, login, page), so a slow start
+  names its slow part.
+- **Every save by its table** (`saves`: made, slow, refused, longest; `unansweredSaves`: over a minute), and a visit is
+  sent for one that went wrong while the page is still open. The same report again within the hour is COUNTED
+  (`again`, `repeats`), never dropped without a word.
+- **The node's answers** (`lat`: how many took up to 0.1, 0.3, 1, 3, 10, 30 s, and longer; `unanswered`) and what it
+  **refused**, by its own words and the question that heard it, counted where a refusal arrives: many name nobody.
+- **Reports go together** (`health`, GATHER_MS): each is a read of the day's bag and a PUT with the bag's code, so what a
+  page reports within seconds is one item, `{ k: "many", r, v, list }`, and the bag is not read again after it.
+- **Ready means its content is there**: an app in its own frame says when what a person came for is on the screen
+  (`ctx.contentIn`: something drawn, nothing loading, no view waiting for its first read); until then its page is not
+  settled, and past 20 s it is `stuck`. `in`: a space's page or Discover's. Also `blocked` (ms the browser could not answer
+  the person) and `large` (writes over 64 KiB, each with its contract's code).
+- **Never content, held to**: what a failure was doing (`ctx.failed`'s third argument) names spaces, files and people, and
+  an address names a space or a person: both stay in the trace. A report carries the step, the page's route and the
+  error's own words.
+- The person sees the same numbers: the trace's **Health** tab, with a copy to send (it opens on a page that never got
+  past its login). `health-watch` prints **the releases side by side**, and `--json` gives every report to query.
+
 ## 5. No migration, no reset (owner 2026-10-12, 10-13)
 
 Craftworks is in beta: the foundation lands with NO migration code — no converters for older accounts, spaces or acts.

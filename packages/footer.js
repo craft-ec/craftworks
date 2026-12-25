@@ -123,8 +123,8 @@ async function mountDock(ctx, el) {
         : h("p", { className: "none", textContent: "No app open yet." }),
       h("h3", { textContent: "All apps" }),
       grid,
-      // (For finding out what went wrong: what this page loaded, in order — the loader's.)
-      h("div", { className: "foot" }, h("button", { type: "button", className: "cw-btn", textContent: "Show this page's trace", onclick: () => (close(), document.getElementById("cw-trace")?.click()) })),
+      // (For finding out what went wrong: the loader's trace.)
+      h("div", { className: "foot" }, h("button", { type: "button", className: "cw-btn", textContent: "Trace: what this page did", onclick: () => (close(), document.getElementById("cw-trace")?.click()) })),
     );
     document.body.append(v);
     if (installed) ctx.optional("footer: installed.list", installed.list(), () => null).then(all => all?.length && v.isConnected && fill(all));

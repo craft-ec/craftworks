@@ -7,7 +7,7 @@
 // edited by publishing the app, never the loader. Only the current page's packages are fetched; everything else
 // loads the first time something asks for it (`ctx.require(name)`), once. The node's code is loaded after the first
 // page is up even where the page needs none: to FOLLOW the app's and the loader's sites (below).
-const VERSION = "32";
+const VERSION = "33";
 
 // THE APPS, as a phone lists them: by NAME (A–Z), each with its CATEGORY (the manifest's) — every list of apps (Home,
 // the header's menus, the spaces panel) in this one order.
@@ -93,23 +93,28 @@ export async function run(boot) {
   globalThis.app = ctx;
 
   // TELEMETRY, ONE FOR EVERY PACKAGE AND APP (owner 10-11: "one implementation where it collects telemetry, as the one
-  // foundation under all apps"): what fails anywhere in the page goes into the day's health bag (`index.health`, sealed
+  // foundation under all apps"): what fails anywhere in the page goes into the day's health bag (`health`, sealed
   // to support, once a kind per source per message per hour), tagged with what the loader knows — the route, the app,
   // the service starting — so no app writes its own reports: an uncaught error or rejected promise, a package that does
   // not load, and every log line that says something failed. The apps opened are counted in the heartbeat
   // (`ctx.appsOpened`, `upkeep`'s `seen`). The mechanisms' own reports (keys, joins, reads) stay: they carry diagnosis
   // only they know.
   ctx.appsOpened = new Set();
-  let healthIndex = null;
+  // NEEDS NO LOGIN (12-25): `health` waits for the node alone, so a page stuck on its login says so while it is.
+  let healthOnce = null;
+  const health = () => (healthOnce ??= require("health").catch(() => ((healthOnce = null), null)));
   const tag = s => [...String(s)].reduce((h, c) => (Math.imul(h, 31) + c.charCodeAt(0)) | 0, 7).toString(16).slice(-6);
-  const where = () => ({ route: ctx.route, sub: ctx.sub || null, starting: working.at(-1) ?? null });
+  // (WHERE, without what a sub-page's address may carry — a title, a handle, an id: only the account's own parts are
+  // named, the rest is said as there or not.)
+  const where = () => ({ route: ctx.route, sub: ctx.sub ? (/^\/(account|settings|nodes)$/.test(ctx.route) && /^[a-z-]{1,24}$/.test(ctx.sub) ? ctx.sub : "…") : null, starting: working.at(-1) ?? null });
   function report(k, source, why, d = {}) {
     if (!manifest) return;
     // (Its key without ids — a timeout naming a contract would make every one a new report.)
     // (An id — hex with a letter in it, or a long run — blanked; a NUMBER kept: an epoch, a count, a size is the
     // report's diagnosis.)
-    const msg = String(why ?? "").replace(/\b(?=[0-9]*[a-f])[0-9a-f]{8,}\b|[0-9a-f]{16,}/gi, "…").slice(0, 160);
-    (healthIndex ??= require("index").catch(() => ((healthIndex = null), null))).then(ix => ix?.health?.({ k, s: String(source ?? "page").slice(0, 24), to: tag(msg), why: msg, d: { ...where(), ...d } })).catch(() => {});
+    // (A contract's id in base58 blanked too.)
+    const msg = String(why ?? "").replace(/\b(?=[0-9]*[a-f])[0-9a-f]{8,}\b|[0-9a-f]{16,}|[1-9A-HJ-NP-Za-km-z]{32,}/gi, "…").slice(0, 160);
+    health().then(h => h?.report({ k, s: String(source ?? "page").slice(0, 24), to: tag(msg), why: msg, d: { ...where(), ...d } })).catch(() => {});
   }
   // HOW EACH VISIT WENT (owner 10-12: "not only an error collector" — a page that never finishes says nothing by
   // itself, and a person rarely knows what to report): every page load reports its OUTCOME, success included — how
@@ -119,28 +124,87 @@ export async function run(boot) {
   // guest or member, and for a member how many spaces read. Sent once the first page settles (`visit #1`) and again
   // when the page is hidden with something new (`#2`, …, at most every VISIT_EVERY_MS). A page STUCK reports at once
   // (`stuck`), naming what it waits on. Never content; sealed to support like every report.
+  // AND FROM 12-25 (three faults nobody could see: a login build silent for 75 s at a time, saves refused after many
+  // uploads, writes the node refused without naming): each STEP of the start with its time, every SAVE by its table
+  // (how many, slow, refused, unanswered), how fast the node answered and what it REFUSED. A save refused or left
+  // unanswered sends a visit by itself, with the page still open and shown.
   const STUCK_MS = 20000;
   const VISIT_EVERY_MS = 5 * 60000;
   const t00 = performance.now();
   // (The loader's one hex: it runs before the page's packages, whose `node` holds the shared one.)
   const hex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, "0")).join("");
-  const visit = { pid: hex(crypto.getRandomValues(new Uint8Array(3))), n: 0, boot: null, routes: [], faults: {}, reconnects: 0, sentAt: 0, sentRoutes: 0 };
-  addEventListener("craftworks:node-back", () => visit.reconnects++);
-  async function sendVisit() {
-    if (!manifest || visit.routes.length === visit.sentRoutes) return;
-    visit.n += 1;
-    visit.sentAt = performance.now();
-    visit.sentRoutes = visit.routes.length;
-    const sp = await require("space").catch(() => null);
-    const me = sp ? await sp.me().catch(() => undefined) : undefined;
-    // (Never waited on: a report must go before the page is closed — the spaces as their lifecycles stand now.)
-    const waits = loaded.has("node") ? await require("node").then(n => n.waits?.() ?? [], () => []) : [];
+  const visit = { pid: hex(crypto.getRandomValues(new Uint8Array(3))), n: 0, boot: null, steps: {}, routes: [], faults: {}, saves: {}, reconnects: 0, sentAt: 0, sentAs: "" };
+  // THE START, step by step (ms since the wrapper began): the first time each is said in the log. `busy`: the login build
+  // did not answer at once. (`logged in` holds the time a PIN took to type; `asked` says when it was asked for.)
+  const STEPS = { "loader started": "loader", "manifest read": "manifest", connected: "connected", "identity ready": "identity", "logged in": "login", "page ready": "page" };
+  boot.on(e => STEPS[e.step] && (visit.steps[STEPS[e.step]] ??= e.t));
+  // WHEN THE PAGE STARTED, by the clock (a line's `t` is counted from then): the trace is read beside a node's own log.
+  let startedAt = Date.now();
+  const sinceStart = () => Date.now() - startedAt;
+  // (The page before this one cannot be shown: a sandboxed frame keeps nothing over its own reload, `window.name`
+  // neither — measured 12-25.)
+  boot.on(e => e.step === "loader started" && (startedAt = Date.now() - e.t));
+  // SAVES, by table (ids taken out of its name): from the save machine's own moves.
+  const SAVE_SLOW_MS = 10000;
+  const owing = new Map(); // a save's key → when it was owed
+  const tableOf = key => String(key).replace(/#\d+$/, "").replace(/[0-9a-f]{8,}/gi, "…").slice(0, 32);
+  const savesOf = key => (visit.saves[tableOf(key)] ??= { n: 0, slow: 0, refused: 0, max: 0, total: 0 });
+  addEventListener("craftworks:lifecycle", ({ detail: d }) => {
+    if (d.machine === "login-build" && d.to === "BUSY") visit.steps.busy ??= sinceStart();
+    if (d.machine !== "save") return;
+    if (d.event === "owe") return void owing.set(d.key, performance.now());
+    const t = owing.get(d.key);
+    if (t === undefined) return;
+    owing.delete(d.key);
+    const x = savesOf(d.key);
+    const ms = Math.round(performance.now() - t);
+    x.n += 1;
+    x.total += ms;
+    x.max = Math.max(x.max, ms);
+    if (ms >= SAVE_SLOW_MS) x.slow += 1;
+    if (d.event === "refuse") (x.refused += 1), soon();
+  });
+  // THE PROCESSOR: how long the page could not answer the person (tasks over 50 ms, summed), where the browser says.
+  try {
+    new PerformanceObserver(l => l.getEntries().forEach(e => (visit.blocked = Math.round((visit.blocked ?? 0) + e.duration)))).observe({ type: "longtask", buffered: true });
+  } catch {}
+  // Saves not answered for a minute, now.
+  const unansweredSaves = () => {
+    const old = [...owing].filter(([, t]) => performance.now() - t >= 60000);
+    const out = {};
+    for (const [key] of old) out[tableOf(key)] = (out[tableOf(key)] ?? 0) + 1;
+    return out;
+  };
+  const nodeNow = async () => (loaded.has("node") ? soonest(require("node")).then(n => (n ? { waits: n.waits?.() ?? [], ...n.answers?.() } : { waits: [] }), () => ({ waits: [] })) : { waits: [] });
+  // (Never waited on longer than this: what hangs is what the report is about.)
+  const soonest = (p, ms = 1500) => Promise.race([p, new Promise(r => setTimeout(r, ms, null))]);
+  // The visit as it stands: what a report carries, and what the trace's Health tab shows.
+  async function visitNow() {
+    const node = await nodeNow();
     // Where each lifecycle ENDED UP (FOUNDATION.md §3): an account group JOIN_FAILED, a session OPEN_KEYLESS — outcomes
     // even when nothing threw.
-    const life = loaded.has("lifecycle") ? await require("lifecycle").then(l => l.snapshot(), () => null) : null;
-    const spaces = me ? Object.keys(life?.space ?? {}).length : null;
-    const ix = await (healthIndex ??= require("index").catch(() => ((healthIndex = null), null)));
-    await ix?.health?.({ k: "visit", s: "page", to: `${visit.pid}#${visit.n}`, why: "", d: { member: me === undefined ? "unknown" : !!me, spaces, boot: visit.boot, up: Math.round(performance.now() - t00), routes: visit.routes.slice(-12), faults: visit.faults, reconnects: visit.reconnects, waits, life } }).catch(() => {});
+    const life = loaded.has("lifecycle") ? await soonest(require("lifecycle").then(l => l.snapshot(), () => null)) : null;
+    return { boot: visit.boot, steps: visit.steps, up: Math.round(performance.now() - t00), routes: visit.routes.slice(-12), faults: visit.faults, saves: visit.saves, blocked: visit.blocked ?? null, unansweredSaves: unansweredSaves(), reconnects: visit.reconnects, ...node, life };
+  }
+  // What there is to tell: the same as what was told last is not told again.
+  const news = () => JSON.stringify([visit.routes.map(r => r.out), Object.values(visit.saves).map(x => x.refused + x.slow), unansweredSaves(), visit.faults]);
+  // A PROBLEM on a page that stays open and shown (a visit went only when the page was hidden): told a little later, with
+  // what else goes wrong meanwhile.
+  let soonTimer = 0;
+  const soon = () => (soonTimer ||= setTimeout(() => ((soonTimer = 0), sendVisit()), Math.max(30000, visit.sentAt + VISIT_EVERY_MS - performance.now())));
+  const savesWatched = () => ctx.every(null, 30000, () => owing.size && Object.keys(unansweredSaves()).length && news() !== visit.sentAs && soon());
+  addEventListener("craftworks:node-back", () => visit.reconnects++);
+  async function sendVisit() {
+    if (!manifest || news() === visit.sentAs) return;
+    visit.n += 1;
+    visit.sentAt = performance.now();
+    visit.sentAs = news();
+    const n = visit.n;
+    // (Who is here: known, or said unknown — never waited on, a report must go before the page is closed.)
+    const me = await soonest(require("space").then(sp => sp.me()).then(x => ({ x }), () => null));
+    const now = await visitNow();
+    const h = await health();
+    await h?.report({ k: "visit", s: "page", to: `${visit.pid}#${n}`, why: "", d: { member: me ? !!me.x : "unknown", spaces: me?.x ? Object.keys(now.life?.space ?? {}).length : null, ...now, repeats: h.repeats() } }).catch(() => {});
   }
   // THE PAGE MACHINE (FOUNDATION §3 `page`): RUNNING once a page is shown, HIDDEN while out of view (drafts send what
   // is owed then), UPDATING when a newer version is taken. Moved only along its own edges.
@@ -163,31 +227,36 @@ export async function run(boot) {
   // never gets past mounting is still in the visit, and still reported stuck.
   function beginPage(route, t0) {
     // (`t0` moves on while the person is asked to log in.)
-    const rec = { r: route, ready: null, settled: null, out: "loading" };
+    const rec = { r: route, ...(ctx.space ? { in: ctx.space === "discover" ? "discover" : "space" } : {}), ready: null, settled: null, out: "loading" };
     visit.routes.push(rec);
-    const busy = () => [...slots.body.querySelectorAll("[aria-busy=true], .cw-cover")].map(el => el.closest("[data-component]")?.dataset.component ?? "?");
+    const busy = () => [...slots.body.querySelectorAll("[aria-busy=true], .cw-cover, iframe[data-unseen]")].map(el => el.closest("[data-component]")?.dataset.component ?? "?");
     let reportedStuck = false;
     const born = performance.now();
     const check = async () => {
       if (ctx.route !== route && rec.settled === null) return; // left before it settled: its record says so (settled null)
       if (rec.out === "said" || rec.out === "failed") return;
-      // Waiting on the person (logging in): not timed — its clock starts again once they are in.
-      if (rec.out === "login") return void (performance.now() - born < 600000 && ((t0 = performance.now()), setTimeout(check, 500)));
+      const old = performance.now() - born;
+      const next = () => old < 900000 && setTimeout(check, old < 120000 ? 500 : 2000);
+      // Waiting on the person (the login dialog is up): not timed — its clock starts again once they are in. The login
+      // being CHECKED, with no dialog, is the node's time as any other (12-25: a build busy for minutes was never "stuck").
+      if (rec.ready === null && document.querySelector(".auth-dialog")) return (visit.steps.asked ??= sinceStart()), (t0 = performance.now()), void next();
       const now = rec.ready === null ? ["(mounting)", ...busy()] : busy();
       if (!now.length) {
         rec.settled = Math.round(performance.now() - t0);
         if (rec.out === "stuck") rec.out = "late";
-        if (visit.n === 0) setTimeout(sendVisit, 2000);
+        // (One said stuck that opened after all: told, with how long it took.)
+        if (visit.n === 0 || rec.out === "late") setTimeout(sendVisit, 2000);
         return;
       }
       if (!reportedStuck && performance.now() - t0 >= STUCK_MS) {
         reportedStuck = true;
+        document.getElementById("cw-trace")?.removeAttribute("hidden"); // (over the loading screen too: what it waits on is there)
         rec.out = "stuck";
-        const waits = await require("node").then(n => n.inFlight().slice(0, 3).map(w => ({ what: String(w.what).replace(/[0-9a-f]{8,}/gi, "…").slice(0, 60), ms: w.ms })), () => []);
-        report("stuck", route, `${route} still working after ${STUCK_MS / 1000} s`, { on: [...new Set(now)].slice(0, 6), waits, pid: visit.pid });
+        const waits = (await nodeNow()).open ?? [];
+        report("stuck", route, `${route} still working after ${STUCK_MS / 1000} s`, { on: [...new Set(now)].slice(0, 6), waits, steps: visit.steps, pid: visit.pid });
         if (visit.n === 0) sendVisit();
       }
-      if (performance.now() - t0 < 120000) setTimeout(check, 500);
+      next();
     };
     setTimeout(check, 300);
     return rec;
@@ -231,11 +300,15 @@ export async function run(boot) {
   // "failed": a failure is reported because it IS one, not because of how it is worded.)
   ctx.log = (step, detail = {}) => boot.log(step, detail);
   ctx.failed = (step, e, what = "") => {
-    boot.log(step, { what: what || String(e?.message ?? e) });
+    // (`bad`: the trace's Problems. A slow answer or a thing not there yet is none.)
+    // (The error's own words too, where `what` leaves them out: "x: not encoded here" never said why.)
+    const why = String(e?.message ?? e);
+    boot.log(step, { what: !what ? why : String(what).includes(why) ? what : `${what} (${why})`, ...(QUIET_SKIP.has(faultNow?.classify(e).kind) ? {} : { bad: true }) });
     // (Slow, not yet, absent, logged out … are said in the trace, not reported one by one: the visit's waits count them
     // — the same rule as a handled failure's; audit 10-13: a slow node reported every "not decided yet".)
     if (QUIET_SKIP.has(faultNow?.classify(e).kind)) return;
-    met(step, e, "failed", what ? { doing: String(what).slice(0, 120) } : {});
+    // (WHAT was being done is the trace's alone: its words name spaces, files, people — a report is never content. 12-25.)
+    met(step, e, "failed");
   };
   // WHAT A HANDLED FAILURE REPORTS: anything but absent / not yet / logged out / cancelled / an expected refusal, by its
   // kind, from where it was met (FOUNDATION.md §4; 10-13: ~460 reads turned every failure into "nothing" without a
@@ -689,7 +762,7 @@ export async function run(boot) {
     // ACCESS (the manifest's, per page, as any website's routes): a `login` page opens only for someone logged in — the
     // login dialog if nobody is, home if it is closed. Every other page is public: what it shows is the access rules'.
     // (Waiting on the PERSON — the login dialog — is not the page stuck: `login` while asked.)
-    if (page.access === "login") rec.out = "login";
+    if (page.access === "login" && rec.out === "loading") rec.out = "login";
     if (page.access === "login" && !(await (await require("login")).session())) {
       if (location.hash.replace(/^#/, "") === at) location.hash = "#/";
       return;
@@ -722,6 +795,17 @@ export async function run(boot) {
     // Its pieces (k data + m parity), once its entry was read (null: not needed yet).
     pieces: name => (read.has(name) ? `${read.get(name).k}+${read.get(name).m}` : null),
     askedBy: name => askedBy.get(name),
+    site: () => ctx.siteV ?? null,
+    startedAt: () => startedAt,
+    close: () => document.getElementById("cw-trace")?.click(),
+    // THE NODE's OWN TRACE (`identity`'s: what it did by itself for the account logged in), or why it cannot be read.
+    nodeTrace: async () => {
+      if (!visit.steps.login) return { why: "Log in to read it: your node keeps it for your account." };
+      const got = await soonest(require("auth").then(a => a.identity.upkeepTrace()).then(x => x?.trace?.lines, () => null), 15000);
+      return got ? { lines: got } : { why: "Your node did not answer. It may be busy, so try again in a moment." };
+    },
+    // THIS PAGE's HEALTH, for the trace's Health tab: the visit as a report carries it, and what became of the reports.
+    health: async () => ({ site: ctx.siteV ?? null, loader: VERSION, at: new Date().toISOString(), ...(await visitNow()), reports: loaded.has("health") ? ((await soonest(health()))?.sent() ?? null) : null }),
     // GET THE NEWEST: this node follows (subscribes to) the app's site and the loader's — a node holding a copy answers
     // a plain GET from it — then the page loads again. Returns what each said.
     // Through the ONE READ DOOR (`node.read`: read, then followed — re-followed after a reconnect), marked stale first
@@ -743,30 +827,33 @@ export async function run(boot) {
   function traceToggle() {
     const b = document.createElement("button");
     b.id = "cw-trace"; // (hidden by the dock once it is up: the app viewer opens it)
-    b.textContent = "trace";
+    b.textContent = "Trace";
     b.hidden = !!first; // (not over the loading screen, unless it fails)
-    b.title = "Show what this page loaded, in order";
+    b.title = "What this page did, and what went wrong";
     b.style.cssText = "position:fixed;right:12px;bottom:66px;font-size:12px;padding:4px 8px;opacity:.7;z-index:2147483001";
     const panel = document.createElement("section");
     panel.id = "trace";
     panel.hidden = true;
-    // An OVERLAY over the app, never in its layout: the page underneath stays as it is.
-    panel.style.cssText =
-      "position:fixed;right:12px;bottom:100px;width:min(760px,calc(100vw - 24px));max-height:70vh;overflow:auto;" +
-      "background:Canvas;color:CanvasText;border:1px solid #8886;border-radius:8px;box-shadow:0 8px 28px #0005;" +
-      "padding:10px 12px;font-size:.85rem;z-index:2147483000";
+    // (An OVERLAY over the app, never in its layout: its look is `trace.js`'s own.)
     document.body.append(panel, b);
-    let mounted = false;
+    let trace = null; // asked for the first time it is opened; asked again if that failed
     b.onclick = async () => {
       panel.hidden = !panel.hidden;
-      b.textContent = panel.hidden ? "trace" : "hide trace";
       b.classList.toggle("on", !panel.hidden);
-      if (!panel.hidden && !mounted) {
-        mounted = true;
-        const { bytes, ms } = await boot.get(new URL("trace.js", boot.loaderBase), "trace");
+      b.hidden = !panel.hidden; // (open, it has its own Close)
+      if (panel.hidden) return;
+      if (trace) return (await trace.catch(() => null))?.shown();
+      trace = boot.get(new URL("trace.js", boot.loaderBase), "trace").then(async ({ bytes, ms }) => {
         ctx.log("loaded", { what: "trace (the loader's)", bytes: bytes.length, ms });
-        (await boot.importBytes(bytes)).mount(ctx, panel, stack);
-      }
+        return (await boot.importBytes(bytes)).mount(ctx, panel, stack);
+      });
+      trace.catch(e => {
+        trace = null;
+        panel.hidden = true;
+        b.classList.remove("on");
+        b.hidden = false;
+        ctx.log("trace", { what: `not opened: ${e?.message ?? e}` });
+      });
     };
   }
 
@@ -798,6 +885,7 @@ export async function run(boot) {
   const routeIn = (man, full) => Object.keys(man.pages).filter(r => full === r || full.startsWith(r === "/" ? "/" : `${r}/`)).sort((a, b) => b.length - a.length)[0] ?? "/";
   try {
     ctx.log("loader started", { what: `loader v${VERSION}` });
+    traceToggle();
     racing().catch(() => {}); // (asked beside the manifest; a failure is met by the first package)
     const m = await boot.manifest();
     manifest = JSON.parse(new TextDecoder().decode(m.bytes));
@@ -806,6 +894,7 @@ export async function run(boot) {
     ctx.siteV = hex(await crypto.subtle.digest("SHA-256", m.bytes)).slice(0, 12);
     startPacks();
     await installRuntime(manifest.runtime);
+    savesWatched();
     // THE LATEST VERSION, AT ONCE (owner 10-25): the page starts with the manifest served, each package fetched as
     // the page requires it — never held for all of them, never an older version run instead (a release is published
     // only once every piece is findable; a fetch that fails is asked again — `ctx.cache` keeps no failure).
@@ -838,7 +927,6 @@ export async function run(boot) {
       bytes: m.bytes.length,
       ms: m.ms,
     });
-    traceToggle();
     addEventListener("hashchange", () => show(route()).catch(fail));
     await show(route());
     setTimeout(() => follow(m.bytes).catch(e => ctx.log("newest", { what: `following: ${e.message}` })), 2000);
@@ -1026,7 +1114,7 @@ export async function run(boot) {
     const r = visit.routes.at(-1);
     if (r?.out === "loading") r.out = "failed";
     else visit.routes.push({ r: ctx.route, out: "failed" });
-    met(location.hash || "/", e, "page-failed");
+    met(ctx.route, e, "page-failed"); // (never its address: a space's, a person's)
     // Not readable yet, or not arrived: tried again when keys come (`craftworks:reopen`), or after a pause — 4 times.
     if ((kind === "sealed" || kind === "not-yet" || kind === "transient") && retries < 4) {
       retries += 1;
