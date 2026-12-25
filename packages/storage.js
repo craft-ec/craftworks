@@ -1359,6 +1359,15 @@ export async function start(ctx) {
   // opens the space, so a catalog that is not there means a member never there (never asked for it in vain).
   const HERE = "~here";
   const listedIn = cat => own(cat).filter(r => r.key !== HERE);
+  // HAS the account a table of this name? What its catalogs say, the table never opened nor its key asked for. A catalog
+  // not read (R2) may list it: yes.
+  async function has(name) {
+    const sp = await space.account.strict();
+    if (!sp) return false;
+    const cats = await Promise.all([sp.self, ...(await writers(sp.self))].map(catalogOf));
+    await Promise.all(cats.map(c => c.answer?.()));
+    return cats.some(c => placeOf(c, name) !== "unlisted");
+  }
   // ONE CATALOG MODEL. A catalog is a writer's list of its tables, COMPLETE: a table it does not list it has none of
   // (never looked for). A node's holds versions; the account's DIRECTORY (its channels and nodes) and a person's CARD
   // (their public tables) hold plain rows.
@@ -2446,5 +2455,5 @@ export async function start(ctx) {
     const { d, v } = await directoryMark();
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
-  return { decided, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }

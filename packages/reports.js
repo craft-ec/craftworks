@@ -1,10 +1,10 @@
 // REPORTS, a page: what became of the problems people reported (`report-desk`). `#/reports`: this person's own, with
-// where each stands and what support said. `#/reports/all[/<problem>]`, for who holds support's key: every problem
+// where each stands and what support said — those sent from this page at once, whatever the login does (`report.sent`). `#/reports/all[/<problem>]`, for who holds support's key: every problem
 // reported — the same one together — with its reports, its progress, and what its reporters are told. UI only.
+const SOON = 1000; // ms the list waits for the account before it shows what it has
 export async function mount(ctx, el) {
-  const [desk, report, theme, where] = await Promise.all(["report-desk", "report", "theme", "where"].map(n => ctx.require(n)));
+  const [report, theme, { within }] = await Promise.all(["report", "theme", "node"].map(n => ctx.require(n)));
   const { h, icon } = theme;
-  const { STATES } = desk;
   const [tab, open] = String(ctx.sub ?? "").split("/");
   const style = h("style", { textContent: `@layer apps {
     .rp { padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); display: grid; gap: var(--cw-space-4); max-width: 860px; }
@@ -44,42 +44,81 @@ export async function mount(ctx, el) {
     .rps .up { display: none; }
     @media (max-width: 760px) { .rps { grid-template-columns: minmax(0, 1fr); } .rps .side { border: 0; } .rps.reading .side { display: none; } .rps:not(.reading) .read { display: none; } .rps .read { padding: var(--cw-space-2) var(--cw-gutter) var(--cw-space-5); } .rps .up { display: block; margin-bottom: var(--cw-space-2); } .rps form { grid-template-columns: minmax(0, 1fr); } .rps form :is(input, textarea, select) { font-size: 1rem; } }
   }` });
-  const support = await desk.isSupport();
-  where.menu(support ? [{ label: "Everyone's", icon: "inbox", href: "#/reports/all", on: tab === "all" }, { label: "Yours", icon: "person", href: "#/reports", on: tab !== "all" }] : [], "/reports");
+  // THE REST WAITS FOR THE ACCOUNT (their table, support's key), so a person's own reports never wait for the rest.
+  const opened = ctx.require("report-desk");
+  const menu = async support => (await ctx.require("where")).menu(support ? [{ label: "Everyone's", icon: "inbox", href: "#/reports/all", on: tab === "all" }, { label: "Yours", icon: "person", href: "#/reports", on: tab !== "all" }] : [], "/reports");
+  const HERE = { sending: "Sending", new: "New", unsent: "Not sent" }; // (those sent from this page: before the rest is here)
+  let STATES = HERE;
   const stateEl = s => h("span", { className: `rp-state is-${s}`, textContent: STATES[s] ?? s });
   const headline = r => r.what || r.text.split("\n")[0].slice(0, 160) || "No words";
-  const again = v => desk.onChange(() => el.isConnected && v.refresh());
+  const again = (desk, v) => desk.onChange(() => el.isConnected && v.refresh());
+  if (tab !== "all") return void yours();
+  el.replaceChildren(style, h("div", { className: "rp" }, theme.head("Reports"), theme.loading("Waiting for your account to open…")));
+  const desk = await opened;
+  STATES = { ...desk.STATES, ...HERE };
+  const support = await desk.isSupport();
+  if (!support) return void yours();
+  ctx.background("reports: the menu", menu(true));
 
-  if (tab !== "all" || !support) {
+  // THEIR OWN: what this page sent at once; what the account holds, and support's answers, as it opens.
+  function yours() {
     const list = h("div", { className: "mine" });
-    const root = h("div", { className: "rp" },
+    // (For who answers them: the key is pasted once, and kept sealed in their account.)
+    const key = h("button", { type: "button", className: "cw-flat key", hidden: true, textContent: "I answer reports for Craftworks", onclick: async e => {
+      const btn = e.currentTarget;
+      const k = await theme.ask(btn, { text: "Paste the support key. It is kept in your account, so any of your devices can open the reports.", value: "" });
+      if (!k) return;
+      try {
+        await (await opened).setKey(k);
+        location.hash = "#/reports/all";
+      } catch (err) {
+        btn.textContent = ctx.say(err);
+      }
+    } });
+    el.replaceChildren(style, h("div", { className: "rp" },
       theme.head("Your reports", { sub: "Problems you reported, and what became of them.", acts: [h("button", { type: "button", className: "cw-btn primary", textContent: "Report a problem", onclick: () => ctx.background("reports: open", report.open({ from: "menu" })) })] }),
       list,
-      // (For who answers them: the key is pasted once, and kept sealed in their account.)
-      support ? null : h("button", { type: "button", className: "cw-flat key", textContent: "I answer reports for Craftworks", onclick: async e => {
-        const btn = e.currentTarget;
-        const k = await theme.ask(btn, { text: "Paste the support key. It is kept in your account, so any of your devices can open the reports.", value: "" });
-        if (!k) return;
-        try {
-          await desk.setKey(k);
-          location.hash = "#/reports/all";
-        } catch (err) {
-          btn.textContent = ctx.say(err);
-        }
-      } }),
-    );
-    el.replaceChildren(style, root);
-    return void again(ctx.view(list, {
-      read: () => desk.mine(),
-      draw: rs => {
-        for (const r of rs) if (r.unread) ctx.background("reports: seen", desk.seen(r.id));
-        return h("div", {}, ...rs.map(r => h("div", { className: "entry" },
+      key,
+    ));
+    // One ask of the account at a time, however often the list is drawn: `{ who, rows }`, or null (not answered).
+    let asking = null;
+    let last = null;
+    const kept = () =>
+      (asking ??= ctx.optional("reports: the account", (async () => {
+        const who = await (await ctx.require("space")).account.strict();
+        const d = await opened;
+        STATES = { ...d.STATES, ...HERE };
+        return (last = { who: !!who, rows: who ? await d.mine() : [] });
+      })(), () => null).finally(() => (asking = null)));
+    const v = ctx.view(list, {
+      read: async () => {
+        const ask = kept();
+        const got = (await within(ask, SOON, null)) ?? last;
+        if (!got) ctx.background("reports: the account", ask.then(x => x && el.isConnected && v.refresh()));
+        const ids = new Set(got?.rows.map(r => r.id));
+        return { rows: [...report.sent().filter(r => !ids.has(r.id)), ...(got?.rows ?? [])].sort((a, b) => b.at - a.at), who: got?.who ?? null, state: got ? null : { s: "unknown" } };
+      },
+      empty: () => false,
+      draw: ({ rows, who }) => {
+        for (const r of rows) if (r.unread) ctx.background("reports: seen", opened.then(d => d.seen(r.id)));
+        return h("div", {}, ...rows.map(r => h("div", { className: "entry" },
           h("p", {}, r.what ? h("b", { textContent: r.what }) : r.text), stateEl(r.s),
           r.what && r.text ? h("p", { textContent: r.text }) : null,
-          h("span", { className: "s" }, "Reported ", theme.time(r.at)),
-          r.say ? h("p", { className: "said" }, h("b", { textContent: "Craftworks support" }), r.say) : null)));
+          h("span", { className: "s" }, r.s === "sending" || r.s === "unsent" ? "Written " : "Reported ", theme.time(r.at)),
+          r.kept === false && r.s === "new" && who !== false ? h("span", { className: "s", textContent: "Support has it. Keep this page open until your account has opened, so the answer can reach you." }) : null,
+          r.say ? h("p", { className: "said" }, h("b", { textContent: "Craftworks support" }), r.say) : null)),
+          who === null ? theme.loading("Your node has not opened your account yet. Reports you sent before show here when it has.")
+          : who === false ? theme.state(rows.length ? "Log in to see reports you sent before." : "Log in to see your reports.", { act: h("button", { type: "button", className: "cw-btn", textContent: "Log in", onclick: () => ctx.background("reports: log in", ctx.require("login").then(l => l.session()).then(s => s && location.reload())) }) })
+          : rows.length ? null : theme.state("You have not reported anything. If something goes wrong, tell us: it takes a few seconds."));
       },
-      looks: { empty: () => theme.state("You have not reported anything. If something goes wrong, tell us: it takes a few seconds."), loading: "Loading your reports…" },
+      looks: { loading: "Loading your reports…" },
+    });
+    report.onSent(() => el.isConnected && v.refresh());
+    ctx.background("reports: the desk", opened.then(async d => {
+      again(d, v);
+      const s = await d.isSupport();
+      const who = await (await ctx.require("space")).account();
+      if (el.isConnected) ((key.hidden = s || !who), await menu(s));
     }));
   }
 
@@ -114,7 +153,7 @@ export async function mount(ctx, el) {
     },
     looks: { loading: "Loading reports…" },
   });
-  again(listView);
+  again(desk, listView);
   if (!open) return void read.replaceChildren(theme.state("Choose a problem to read its reports."));
 
   // ONE PROBLEM. (Its progress form stays while it is typed in: a view never draws under the typing.)
@@ -130,7 +169,7 @@ export async function mount(ctx, el) {
     draw: ({ x, others }) => problem(x, others),
     looks: { empty: () => theme.state("That report is not here."), loading: "Loading…" },
   });
-  again(one);
+  again(desk, one);
   function problem(x, others) {
     const first = x.reports[0];
     const s = h("select", {}, ...["new", "looking", "fixed", "closed"].map(k => h("option", { value: k, textContent: STATES[k] })));

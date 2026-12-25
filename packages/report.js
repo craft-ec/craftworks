@@ -9,6 +9,8 @@
 //   await report.open({ from, what, why, log })   // from: "menu" | "task" | "stuck" | "trace"; what: the failed thing's own
 //                                                 // words; why: its failure; log: { from, to, find } — the times (ms; to
 //                                                 // null: still running) and a word of the trace lines it is about
+//   report.sent()   report.onSent(fn)            // what this page sent since it started, newest first: [{ id, at, text, what,
+//                                                // s: "sending" | "new" | "unsent", kept }] — kept: the account holds it now
 //
 // ON THE NETWORK, each part SEALED to support's key (`support-config`), so only its holder reads it:
 //   `reports <YYYY-MM>` (a chained bag)  the report: { k: "report", id, g, at, v, r, from, app, text, what, why, parts, back }
@@ -155,15 +157,28 @@ export async function start(ctx) {
   const REFUSED = { tries: 4, wait: () => 2500 };
   const policy = { bug: REFUSED, refused: REFUSED, transient: { tries: 2, wait: () => 2500 } };
   let last = null; // the report as made, while it has not gone: sent again as the same one, never as a second
+  // SENT FROM THIS PAGE, held here: shown (`reports`) whether or not the account answers (12-25, the first real report: a
+  // login build stuck on the network, and the page of one's reports waited for it).
+  const here = [];
+  const sentFns = [];
+  const mark = (r, more = null) => {
+    if (more) Object.assign(r, more);
+    else here.splice(0, here.length, r, ...here.filter(x => x.id !== r.id && x.s !== "unsent"));
+    for (const f of sentFns) f();
+  };
+  // KEPT once the account answers, however long that takes: tried again while its node is silent or refuses.
+  const LATER = { tries: 30, wait: n => Math.min(2000 * 2 ** n, 60000) };
+  const keeping = { transient: LATER, "not-yet": LATER, refused: LATER };
   async function send({ from, what, why, text, details, picture }, again = () => {}) {
     const { support } = JSON.parse(new TextDecoder().decode(await ctx.require("support-config")));
     if (!/^[0-9a-f]{64}$/.test(support ?? "")) throw new Error("This site takes no reports.");
     const to = bytes(support);
     const seal = x => Core.seal_to(to, enc.encode(JSON.stringify(x)), random(32));
-    // WHO, if this page knows by now (a login that hangs is not waited for), and the key an answer is sealed to.
-    const me = await within(ctx.optional("report: the account", ctx.require("space").then(s => s.account()), () => null), WAIT.hint, null);
-    const says = JSON.stringify([from, what, why, text, !!me, details, picture?.length]);
-    if (last?.says !== says) last = { says, from, what, details, id: hex(random(8)), seed: me ? random(32) : null, at: Date.now(), item: null };
+    // WHO, if this page knows by now (a login that hangs is not waited for: undefined, NOT KNOWN — null is nobody), and the
+    // key an answer is sealed to: made for whoever may turn out to be logged in.
+    const me = await within(ctx.optional("report: the account", ctx.require("space").then(s => s.account.strict()), () => undefined), WAIT.hint, undefined);
+    const says = JSON.stringify([from, what, why, text, details, picture?.length]);
+    if (last?.says !== says) last = { says, from, what, details, id: hex(random(8)), seed: me === null ? null : random(32), at: Date.now(), item: null };
     const { id, seed, at } = last;
     const same = alike(why ? `${what ?? ""} | ${why}` : "");
     const g = same ? hex(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(same)))).slice(0, 8) : id.slice(0, 8);
@@ -174,10 +189,14 @@ export async function start(ctx) {
     }
     const cut = (t, n) => (t ? String(t).slice(0, n) : null);
     const item = (last.item ??= seal({ k: "report", id, g, at, v: String(ctx.siteV ?? "").slice(0, 12), r: String(me?.id ?? "").replace(/^did:craftec:/, "").slice(0, 8) || null, from, app: ctx.route, text: cut(text, TEXT_MAX), what: cut(what, 300), why: cut(why, 500), parts: parts.length, back: seed ? hex(Core.box_public(seed)) : null }));
-    await fault.attempt("report", "sending a report", n => (n && again(), bags.chained((m, k) => bags.refAddress(refOfMonth(m, k)), new Date(at).toISOString().slice(0, 7), item, "sending a report", { sure: false })), { policy });
+    const mine = { id, at, text: cut(text, TEXT_MAX), what: cut(what, 300) };
+    const shows = { ...mine, s: "sending", kept: false };
+    mark(shows);
+    await fault.attempt("report", "sending a report", n => (n && again(), bags.chained((m, k) => bags.refAddress(refOfMonth(m, k)), new Date(at).toISOString().slice(0, 7), item, "sending a report", { sure: false })), { policy }).catch(e => (mark(shows, { s: "unsent" }), Promise.reject(e)));
     last = null;
+    mark(shows, { s: "new" });
     // KEPT in the reporter's account, with the key its answers open with (`report-desk` shows them).
-    const kept = seed && ctx.background("report: kept", ctx.require("report-desk").then(d => d.keep({ id, at, text: cut(text, TEXT_MAX), what: cut(what, 300), seed: hex(seed) })));
+    const kept = seed && ctx.background("report: kept", fault.attempt("report", "keeping a report", async () => (await ctx.require("report-desk")).keep({ ...mine, seed: hex(seed) }), { policy: keeping }).then(ok => ok && mark(shows, { kept: true })));
     const rest = (async () => {
       const address = await bags.refAddress(refOfReport(id));
       if (seed && !parts.length) await bags.drop(address, new Uint8Array(0), "making a report's bag"); // (where its answers go)
@@ -189,7 +208,7 @@ export async function start(ctx) {
       if (seed) ctx.background("report: followed", Promise.all([ctx.require("report-desk"), kept]).then(([d]) => d.follow()));
       return true;
     })();
-    return { id, mine: !!seed, parts: ctx.optional("report: its parts", rest, () => false) };
+    return { id, mine: !!seed, known: !!me, parts: ctx.optional("report: its parts", rest, () => false) };
   }
 
   // THE FORM. What was typed stays until it is sent (closed by mistake, it is there when opened again).
@@ -256,7 +275,7 @@ export async function start(ctx) {
       const more = h("p", { role: "status", textContent: picture ? "The picture is still going. Keep this page open a moment." : "" });
       title.textContent = "Report sent";
       inside.replaceChildren(h("div", { className: "sent" }, icon("check"),
-        h("p", { textContent: r.mine ? "Thank you. You can follow it in Your reports, and an answer shows in your notifications." : "Thank you. This page was not logged in, so an answer cannot reach you here." }), more));
+        h("p", { textContent: r.known ? "Thank you. You can follow it in Your reports, and an answer shows in your notifications." : r.mine ? "Thank you. Your node is busy and has not opened your account yet. Keep this page open until it has, so an answer can reach you." : "Thank you. This page was not logged in, so an answer cannot reach you here." }), more));
       foot.replaceChildren(...(r.mine ? [h("button", { type: "button", className: "cw-btn", textContent: "Your reports", onclick: () => (d.close(), (location.hash = "#/reports")) })] : []), h("button", { type: "button", className: "cw-btn primary", textContent: "Done", onclick: () => d.close() }));
       ctx.background("report: its parts said", r.parts.then(all => (more.textContent = !all ? "Your words went, but the rest of it did not." : picture ? "The picture went too." : "")));
     };
@@ -288,5 +307,5 @@ export async function start(ctx) {
     d.showModal();
     say.focus();
   }
-  return { open, refOfMonth, refOfReport };
+  return { open, sent: () => here.map(r => ({ ...r })), onSent: f => sentFns.push(f), refOfMonth, refOfReport };
 }
