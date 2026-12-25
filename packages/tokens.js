@@ -7,7 +7,7 @@
 //   tokens.on                    // the page has a beacon: false, no token action anywhere
 //   tokens.beacon  tokens.pay    // bytes: the beacon (the one `beacon` extends: one clock); the token editions are paid
 //                                // in (null: none)
-//   tokens.allowance             // { token, code } of the WREN ALLOWANCE (TOKEN §7d), or null: not set up
+
 //   tokens.craft                 // $CRAFT's id (hex), or null: no account set for Craftworks' share yet
 //   (a payment is RECEIVED only once its debit is ACCEPTED by its witnesses — `purse.receiveAll`'s `unwitnessed`)
 //   tokens.code  tokens.idlogCode
@@ -15,8 +15,8 @@
 //   await tokens.device()        // { member, creds }: this node and the account's credentials (what a step signs with)
 //   tokens.purse                 // THE PRIVATE WALLET (TOKEN §7f), below: seeds, what it found, pay, receive, payees
 //
-// ON when the page has a beacon (`beacon`, from its `beacon-config`); the `tokens-config` package (`{ pay, allowance, share }`,
-// hex) names the token editions and contributions are paid in, the token the allowance pays, and the account Craftworks'
+// ON when the page has a beacon (`beacon`, from its `beacon-config`); the `tokens-config` package (`{ pay, share }`,
+// hex) names the token editions and contributions are paid in and the account Craftworks'
 // share of a contribution goes to — part of what $CRAFT is: fixed once the token is live.
 export async function start(ctx) {
   let cfg = {};
@@ -30,7 +30,7 @@ export async function start(ctx) {
   const bytes = h => new Uint8Array(h.match(/../g).map(b => parseInt(b, 16)));
   const hexOf = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
   const beacon = bytes(clock.id);
-  const allowance = cfg.allowance ? { token: bytes(cfg.allowance), code: await ctx.require("allowance-wasm") } : null;
+
   // $CRAFT (TOKEN §7g): made only as the match of what contributions pay, so its id names them (`craft_id`).
   const craft = cfg.pay && cfg.share ? node.glue.CraftworksCore.craft_id(code, beacon, idlogCode, bytes(cfg.pay), await ctx.require("contribution-wasm"), bytes(cfg.share)) : null;
 
@@ -98,7 +98,7 @@ export async function start(ctx) {
   // SUPERSEDE the wedged tail holding the queued entry `o` (TOKEN §3d; `wallet_supersede`: the one rule, in the core) —
   // this account's DID chain, signed by this node's device, or a stealth chain of this wallet's, by its one-time key.
   // Superseded: the supersede put (and kept to queue), the voided entries' rows closed, and what they voided owed again
-  // — a stealth chain's payment received again, the allowance's payouts scanned again from the first voided stamp (a voided
+  // — a stealth chain's payment received again (a voided
   // match is owed again: anyone puts it).
   const closed = new Set();
   async function supersede(o, at) {
@@ -131,21 +131,17 @@ export async function start(ctx) {
     if (seed.length) {
       const f = found().find(f => f.to === q.owner);
       if (f && !f.edition) await priv.put(`found/${f.to}`, JSON.stringify({ ...f, done: false, moved: false }));
-    } else {
-      const from = Math.max(0, Math.floor(r.stamp / EPOCH) - 1);
-      const allowed = Number(priv.rows().find(x => x.key === "allowed")?.value ?? from);
-      if (from < allowed) await priv.put("allowed", String(from));
     }
     // (Its own entries queued on the next pass — never from inside this one.)
     setTimeout(() => ctx.background("tokens: queueAll", queueAll()), 1000);
     return r;
   }
-  // This account's OWN DID chains (the allowance's, $CRAFT's) checked for a WEDGED tail too: entries others append there
+  // This account's OWN DID chains ($CRAFT's) checked for a WEDGED tail too: entries others append there
   // (a match, by any page) are in no queue row of this page's — each chain's last entry, the same way.
   async function wedgedOwn() {
     const at = await now();
     const me = await auth.check.strict();
-    for (const tid of [allowance?.token, craft && bytes(craft)].filter(Boolean)) {
+    for (const tid of craft ? [bytes(craft)] : []) {
       try {
         const t = await run(() => core.wallet_tail(code, beacon, idlogCode, tid, me.didBytes));
         if (!t?.queued || closed.has(hexOf(t.queued))) continue;
@@ -357,29 +353,6 @@ export async function start(ctx) {
     for (const f of found().filter(f => !f.done && !f.edition)) {
       if (await take(bytes(f.a), f.to.slice(0, 12))) await priv.put(`found/${f.to}`, JSON.stringify({ ...f, done: true }));
     }
-    // THE ALLOWANCE (TOKEN §7d): each recent epoch's payout to this account's DID chain, then MOVED TO PRIVATE (§7f: a
-    // DID holds only stake) — never the token's creator's (the treasury is public on purpose).
-    if (allowance) {
-      const me = await auth.check.strict();
-      const from = Number(priv.rows().find(r => r.key === "allowed")?.value ?? Math.max(0, current - 8));
-      for (let e = from; e <= current; e++) {
-        try {
-          const r = await run(() => core.allowance_payout(code, allowance.code, beacon, idlogCode, allowance.token, e, me.didBytes, at));
-          if (r?.puts?.length) {
-            await putAll(r.puts);
-            got++;
-          }
-        } catch (err) {
-          ctx.log("wallet", { what: `the allowance of epoch ${e}: ${err.message ?? err}` });
-        }
-      }
-      if (current - 1 > from) await priv.put("allowed", String(current - 1));
-      const v = await ctx.optional("tokens: run", run(() => core.wallet_view(code, beacon, idlogCode, allowance.token, me.didBytes)), () => null);
-      if (v && v.begun && v.balance !== "0" && v.creator !== hexOf(me.didBytes)) {
-        await shield(me, hexOf(allowance.token), v.balance).catch(err => ctx.log("wallet", { what: `moving the allowance to private: ${err.message ?? err}` }));
-        await onToken?.(hexOf(allowance.token));
-      }
-    }
     // $CRAFT UNLOCKED (its delay passed): moved to private like any payment (TOKEN §7f: a DID chain holds only stake).
     if (craft) {
       const me = await auth.check.strict();
@@ -481,5 +454,5 @@ export async function start(ctx) {
   }
   const purse = { seeds, moveFromRemoved, found, history, status, ensureCard, receiveAll, privately, pay, shield, payee, owners: () => found().map(f => bytes(f.to)), onChange: fn => priv.onChange(fn) };
 
-  return { on: true, purse, allowance, craft, beacon, pay: cfg.pay ? bytes(cfg.pay) : null, code, idlogCode, read, putAll, run, now, device, bytes, hexOf };
+  return { on: true, purse, craft, beacon, pay: cfg.pay ? bytes(cfg.pay) : null, code, idlogCode, read, putAll, run, now, device, bytes, hexOf };
 }

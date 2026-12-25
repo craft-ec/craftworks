@@ -6,7 +6,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 description = "A CONTRIBUTION (TOKEN §7): one contract per payment — the payer escrows it, signs who it went to so far, and it pays each once after it closes; what is not split, the network's share with it, is paid to nobody."
 
-# Own workspace: own lockfile, so the wasm hash (= part of every allowance program's id) is stable.
+# Own workspace: own lockfile, so the wasm hash (= part of every contribution's id) is stable.
 [workspace]
 
 [lib]

@@ -164,10 +164,9 @@ pub fn build(i: &Inputs, got: Got) -> Result<Step<(R::statement::Statement, usiz
         }
         None => Vec::new(),
     };
-    let pots = R::statement::Pots { allowance: (craftworks_allowance_contract::POT, craftworks_allowance_contract::CAP) };
     // MISDEEDS proven in the registries before this epoch (each proof checked against its account's key log).
     let proven = crate::misdeed::proven(i.misdeeds, &log_of);
-    Ok(Step::Done((R::statement::build(epoch, i.items, &log_of, &kept, &prev, pots, &proven), kept.len())))
+    Ok(Step::Done((R::statement::build(epoch, i.items, &log_of, &kept, &prev, &proven), kept.len())))
 }
 
 #[cfg(test)]

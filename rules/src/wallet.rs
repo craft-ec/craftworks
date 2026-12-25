@@ -337,7 +337,7 @@ pub struct Superseded {
     pub put: Put,
     pub from: u64,
     pub to: u64,
-    /// The first voided entry's stamp (credits owed since then are collected again: the allowance's payouts).
+    /// The first voided entry's stamp (credits owed since then are collected again).
     pub stamp: u64,
     /// The contributions whose MATCHES it voided (matched again: they are still owed).
     pub matches: Vec<[u8; 32]>,

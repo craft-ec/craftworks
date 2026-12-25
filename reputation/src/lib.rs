@@ -50,7 +50,7 @@ pub const DAMP_DEN: u128 = 100;
 pub const ROUNDS: usize = 40;
 /// Fixed point: 1.0.
 pub const ONE: u128 = 1_000_000_000_000;
-/// THE GATE: the least reputation (a trust share) that earns the allowance.
+/// THE GATE: the least share of where trust starts a group keeps (`source`).
 pub const GATE: u128 = ONE / 100_000;
 
 /// The TREE: each admitted account's parent (`None`: a root) and depth, in admission order.

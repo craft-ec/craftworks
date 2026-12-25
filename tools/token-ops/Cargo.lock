@@ -371,16 +371,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "craftworks-allowance-contract"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "craftworks-reputation",
- "craftworks-token-contract",
- "freenet-prolly",
-]
-
-[[package]]
 name = "craftworks-bag-contract"
 version = "0.1.0"
 dependencies = [
@@ -473,7 +463,6 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "craftworks-account",
- "craftworks-allowance-contract",
  "craftworks-bag-contract",
  "craftworks-clock-contract",
  "craftworks-gov",
@@ -1858,7 +1847,6 @@ dependencies = [
  "blake3",
  "contract-keys",
  "craftworks-account",
- "craftworks-allowance-contract",
  "craftworks-bag-contract",
  "craftworks-clock-contract",
  "craftworks-identity",

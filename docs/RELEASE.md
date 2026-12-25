@@ -49,24 +49,24 @@ again where it is not found (up to 8 rounds).
 
 ## The token build (once, when it goes live)
 
-The token build re-keys token, allowance, standing and bag (no migration, owner 10-11: nothing on them is in use);
+The token build re-keys token, standing and bag (no migration, owner 10-11: nothing on them is in use);
 releases until then publish with `CRAFTWORKS_TOKEN=off`. Its own gate on fx/fy: statements agree across fx and fy and
 are accepted (`token-ops accepted`); keeper listing and claims with the page closed (`token-ops keepers`, `chains`); a
-delegate signs a witness entry with its page closed (`token-ops witnessed`); the allowance pays one epoch (escrow →
-verdict → release → payout); wasm built without `testlot` (no `BASELINE_SEED` in `contracts/*.wasm`). `signer.wasm`,
+delegate signs a witness entry with its page closed (`token-ops witnessed`).  `signer.wasm`,
 `idlog.wasm` and `devices.wasm` must not move.
 
 ```sh
+OPS=tools/token-ops/target/release/token-ops
+# THE CLOCK, every vote Wren's at first: its params once (kept: a clock is its params), then its signer, a service on B.
+$OPS key <Wren's witness seed file>; $OPS key <Wren's reserve seed file, kept off B>
+$OPS clock-params <clock seed file> <Wren's DID, hex> <witness key> <reserve key> > packages/beacon-config.json
+$OPS clock contracts/clock.wasm "$WS_B" <clock seed file> <params hex>
 # WREN: Wren's account (DID in ~/.config/craftworks/debug-account.txt), 1,000,000, through the B tunnel.
-DID=<wren did> tools/token-ops/target/release/token-ops make-token contracts/token.wasm contracts/idlog.wasm \
-  "$WS_B" <beacon hex> <words file> ~/.config/craftworks/wren-device.seed WREN 1000000
-# Fund the allowance for the coming epochs (each epoch once; rerun to extend).
-DID=<wren did> tools/token-ops/target/release/token-ops fund-allowance contracts/token.wasm contracts/idlog.wasm \
-  "$WS_B" <beacon hex> <words file> ~/.config/craftworks/wren-device.seed <WREN id> 64
+DID=<wren did> $OPS make-token contracts/token.wasm contracts/idlog.wasm \
+  "$WS_B" <clock id hex> <words file> ~/.config/craftworks/wren-device.seed WREN 1000000
 ```
 
-Write `packages/tokens-config.json`: `{ "pay": "<edition pay token>", "allowance": "<WREN id>" }`. Beacon:
-`packages/beacon-config.json` stays; check the publish trace's "beacon extending <live beacon>" (height 0 = the wrong
-config). After: Wren's witness as a service on B (`token-ops witness … craft <key seed>`), restarted on every new
-binary; re-run `fund-allowance` before the funded epochs run out. Health reports are sealed to
+Write `packages/tokens-config.json`: `{ "pay": "<WREN id>", "share": "<Craftworks' account, hex>" }` (that account is the
+owner's to name, before the first contribution: it is part of what $CRAFT is). After: Wren's witness as a service on B
+(`token-ops witness`), restarted on every new binary. Health reports are sealed to
 `packages/support-config.json`'s key, read with `HEALTH_KEY` (`~/.config/craftworks/health.key`).

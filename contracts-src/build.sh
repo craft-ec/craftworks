@@ -20,7 +20,6 @@ case $1 in
   standing) crate=craftworks-standing-contract ;;
   pool) crate=craftworks-pool-contract ;;
   swap) crate=craftworks-swap-contract ;;
-  allowance) crate=craftworks-allowance-contract ;;
   contribution) crate=craftworks-contribution-contract ;;
   *) echo "unknown contract: $1" >&2; exit 1 ;;
 esac

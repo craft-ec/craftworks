@@ -1,9 +1,7 @@
 // STATEMENT, a service (TOKEN §7d): every open page PUBLISHES the current epoch's STATEMENT if nobody has yet — anyone
 // may (the two rules) — computed from every vouch registry up to it (`core.statement_build`: reputation as of the
 // epoch's start, each signed item verified by its voucher's key log), its tree's blocks put through the BLOCKS door
-// (public Block contracts), its root posted in the epoch's STATEMENT BAG. Witnesses check and sign a posted root; every page computes the same root from the same registries. Then THE ALLOWANCE (TOKEN §7d): if the
-// treasury escrowed the epoch's pot and nobody decided its program yet, this page puts its VERDICT (each line owed,
-// proven under the root) and the treasury's release — `allowance_verdict`; anyone may, nobody has to stay online.
+// (public Block contracts), its root posted in the epoch's STATEMENT BAG. Witnesses check and sign a posted root; every page computes the same root from the same registries.
 //
 //   (await ctx.require("statement")).status()   // { epoch, root, lines } of the last one this page published
 //   await statement.proven(epoch, did)        // the epochs an account (hex) proved keeping in, as of `epoch`
@@ -17,7 +15,7 @@ export async function start(ctx) {
   const TICK = 5 * 60 * 1000;
   const state = { epoch: null, root: null, lines: null };
 
-  const built = new Map(); // epoch → the statement this page computed (its root, what it owes)
+  const built = new Map(); // epoch → the statement this page computed (its root)
   async function build(epoch) {
     if (built.has(epoch)) return built.get(epoch);
     // (Every read STRICT: a statement is never built over a bag that did not answer — it would leave its items out, and
@@ -65,7 +63,6 @@ export async function start(ctx) {
     }
     throw new Error(`epoch ${epoch}: not built in ${ROUNDS} rounds — no answer for ${[...reads.silent].map(x => x.slice(0, 8)).join(", ") || "what it asked"} (a key log, a keeper's record or an audited piece)`);
   }
-  const decided = new Set(); // epochs whose allowance this page saw decided
   const containered = new Set(); // epochs whose statement signatures container this page put
   const saidRoots = new Set();
   async function publishIfMissing() { // (and a root of its own beside another)
@@ -101,15 +98,6 @@ export async function start(ctx) {
       await tokens.putAll([core.witness_put(tokens.code, params, none, none, none, 0)]);
       containered.add(epoch);
     }
-    // THE ALLOWANCE of this epoch.
-    if (!tokens.allowance || decided.has(epoch)) return;
-    const r = await build(epoch);
-    const { allowance, run, putAll } = tokens;
-    const v = await run(() => core.allowance_verdict(tokens.code, allowance.code, tokens.beacon, idlogCode, allowance.token, epoch, r.root, r.owed, h));
-    if (!v?.puts) return; // nothing escrowed to it (yet): the verdict step is done with nothing built
-    await putAll(v.puts);
-    decided.add(epoch);
-    if (v.puts.length) ctx.log("statement", { what: `epoch ${epoch}: the allowance's verdict and release put (${r.owed.length} owed)` });
   }
   (async function loop() {
     for (;;) {

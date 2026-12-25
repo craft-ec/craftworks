@@ -132,40 +132,6 @@ async fn make_token(code: &[u8], idlog_code: &[u8], ws: &str, beacon: [u8; 32], 
     Ok(())
 }
 
-/// FUND THE ALLOWANCE (TOKEN §7d, decision 6; audit G7: nothing funded it): the account (`DID`, Wren — the token's
-/// treasury) escrows the allowance POT of token `token` to each standing epoch's program from now to `ahead` epochs on,
-/// each epoch once (an escrow there already is skipped), unpaid ones reclaimable after their epoch (`until`).
-#[allow(clippy::too_many_arguments)]
-async fn fund_allowance(code: &[u8], idlog_code: &[u8], allowance_code: &[u8], ws: &str, beacon: [u8; 32], words: &str, device_seed: [u8; 32], token: [u8; 32], ahead: u64) -> Result<()> {
-    use craftworks_allowance_contract as A;
-    let (ch, ih, ah) = (*blake3::hash(code).as_bytes(), *blake3::hash(idlog_code).as_bytes(), *blake3::hash(allowance_code).as_bytes());
-    let (did_text, did, log, dev) = account_device(ws, &ih, words, device_seed).await?;
-    let d = get(ws, token).await?.and_then(|b| T::Definition::decode(&b)).context("the token's definition is not there")?;
-    let params = T::ChainParams { code_hash: ch, definition: token, owner: did, beacon: d.beacon, idlog: ih, item: [0; 32] };
-    let state = get(ws, params.id()).await?.and_then(|b| T::State::decode(&b)).context("the treasury's chain is not there")?;
-    let now = get(ws, beacon).await?.and_then(|b| C::wire::decode(&b)).map(|s| s.height()).context("the clock is not there")?;
-    let first = now / craftworks_standing::EPOCH;
-    let mut held = craftworks_wallet::Held { params: params.clone(), definition: d.clone(), state, blocks: Default::default() };
-    let w = craftworks_wallet::Wallet { device: &dev, keys: &log };
-    let mut funded = Vec::new();
-    for e in first..=first + ahead {
-        let pid = T::id(&ah, &A::Params { token: T::Tok { definition: token, item: [0; 32] }, epoch: e }.encode());
-        if held.state.entries.iter().any(|x| matches!(&x.body, T::Body::Escrow { program, .. } if *program == pid)) {
-            continue;
-        }
-        let until = (e + 1) * craftworks_standing::EPOCH + 8;
-        let entries = w.debit(&held, T::Body::Escrow { program: pid, terms: A::terms(e), amount: A::POT, until }, now).map_err(|x| anyhow::anyhow!("epoch {e}: {x}"))?;
-        held.state.entries.extend(entries);
-        funded.push(e);
-    }
-    if funded.is_empty() {
-        println!("nothing to fund: epochs {first}..={} escrowed already", first + ahead);
-        return Ok(());
-    }
-    println!("{did_text} escrows {} of {} to epochs {funded:?}: {}", A::POT, hex(&token[..4]), put(ws, container(code, params.encode()), held.state.encode()).await?);
-    Ok(())
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
@@ -465,19 +431,11 @@ async fn main() -> Result<()> {
             println!("{h}");
             Ok(())
         }
-        Some("fund-allowance") => {
-            // token-ops fund-allowance <token.wasm> <idlog.wasm> <ws> <clock id hex> <words file> <device seed file> <token hex> <epochs ahead>
-            // (allowance.wasm beside token.wasm; env DID: the treasury account)
-            let (code, idlog) = (std::fs::read(&a[2])?, std::fs::read(&a[3])?);
-            let acode = std::fs::read(std::path::Path::new(&a[2]).with_file_name("allowance.wasm"))?;
-            let words = std::fs::read_to_string(&a[6])?;
-            fund_allowance(&code, &idlog, &acode, &a[4], unhex32(&a[5])?, words.trim(), seed_file(&a[7])?, unhex32(&a[8])?, a[9].parse()?).await
-        }
         Some("make-token") => {
             let (code, idlog) = (std::fs::read(&a[2])?, std::fs::read(&a[3])?);
             let words = std::fs::read_to_string(&a[6])?;
             make_token(&code, &idlog, &a[4], unhex32(&a[5])?, words.trim(), seed_file(&a[7])?, &a[8], a[9].parse()?).await
         }
-        _ => bail!("token-ops clock-params | clock-id | clock | height | key | make-token | fund-allowance | witness | witnessed | accepted | misdeed | registry | statement | statement-diff | chains | keepers (arguments: the top of tools/token-ops/src/main.rs)"),
+        _ => bail!("token-ops clock-params | clock-id | clock | height | key | make-token | witness | witnessed | accepted | misdeed | registry | statement | statement-diff | chains | keepers (arguments: the top of tools/token-ops/src/main.rs)"),
     }
 }

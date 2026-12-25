@@ -438,11 +438,10 @@ OUT that keeps it: the chain's owner SUPERSEDES the tail nobody signed with fres
   queue ages out; an entry whose stamp `may_supersede` now has its chain's tail superseded — the tail from the first
   entry after the last accepted one, only where no witness signed any of it — a DID chain signed by the node's device
   (the delegate's `TokenSign`), a stealth chain by its one-time key (the wallet seed). The account's own DID chains (the
-  allowance's, $CRAFT's) are checked the same way by their LAST entry (`wedgedOwn`, `wallet_tail`): entries others
-  append there — a keeper mint, by any page — are in no queue row of its page's. Then the voided entries' queue rows
+  $CRAFT's) are checked the same way by their LAST entry (`wedgedOwn`, `wallet_tail`): entries others
+  append there — a match, by any page — are in no queue row of its page's. Then the voided entries' queue rows
   are closed, the supersede queued, and what was voided is owed again: a stealth chain's found payment is received again,
-  the allowance's payout cursor rewound to the first voided stamp, a voided keeper mint minted again by the statement
-  loop (`tokens.remints`). A voided DEBIT is not paid again: a payment is its person's to make (its money is back, the
+  a voided match put again by anyone. A voided DEBIT is not paid again: a payment is its person's to make (its money is back, the
   history shows it returned); the page's own automatic moves (to private) simply happen again.
 - **The delegate** writes no token chain entry (payments, mints and payouts are the page's): it only WITNESSES, by the
   same `may_witness` — so it signs supersedes and refuses voided entries as the page does. A wedged chain waits for its
@@ -529,7 +528,7 @@ contract, one per (pair, epoch) (built 10-09: `contracts-src/pool`, `clear.rs`):
    refund), what it bought paid out in the other token — less the royalty's fee of the token it sold (§1b), paid out
    beside it. The batch contract checks that itself (it holds every order); the token checks each release against it.
 
-## 5a. The beacon (the clock)
+## 5a. The beacon (REMOVED 12-25: §5b replaced it; kept for what was measured)
 
 Every `until`, epoch, grace and margin — and keeper assignment, and any reward paid per unit of time — reads the
 BEACON: a HEIGHT that only grows, at a steady pace, and RANDOMNESS nobody knows ahead. "The newest Discover head"
@@ -626,8 +625,11 @@ Owner 12-25: "i don't want to depend on a centralize party as a single point of 
 it should move to distributed system. No computing work as that work is not sustainable over longer period of time and
 someone with faster machine can abuse"; "build safety where Wren can step in if certain treshold are not met".
 
-BUILT 12-25 (`contracts-src/clock`, its header the reference; 12 tests). NOTHING USES IT YET: §5a's beacon, the per-entry
-lots and `witness::BASELINE` stay until their readers move (below). One contract holds:
+BUILT 12-25 (`contracts-src/clock`, its header the reference); everything reads it, the beacon, the per-entry lots and the
+baseline witness are gone. WHAT A HOLDER SIGNS for the clock is `rules::clock` (whose turn it is proposes, the others sign
+it: one step a height, whoever asks); the seed's votes are signed by `token-ops clock` (`token_net::clock`). Run on two
+private nodes (0.2.160): one height on both; payments, a direct swap and a pool behave as on the beacon. NOT YET: the
+tables after the first (the hand-over's signers, below). One contract holds:
 
 - **THE TABLE**: 16 votes, [group, key, 1–2 votes] a seat, 11 to act; each table signed by the one before, so a copy is
   checked from the first. One committee a term signs everything (steps, entries, statements): no lot per entry.
@@ -642,8 +644,8 @@ lots and `witness::BASELINE` stay until their readers move (below). One contract
 
 RULES ITS USERS MUST KEEP (none is the contract's to check; each to be built):
 
-- WHO QUALIFIES (signers, `rules`): a group with ≥ `BASELINE_STAKE` / 6 of valid stake; after the eighth, 16 votes drawn
-  a term by stake, ≤ 2 a group; a NEW group needs vouches from 6 groups. Signers refuse any other table.
+- WHO QUALIFIES (signers, `rules`): a group with three accounts that each proved a month of storage (`source::MONTH`) and
+  are still active; after the eighth, 16 votes drawn a term among such groups, ≤ 2 a group; a NEW group needs vouches from 6 groups. Signers refuse any other table.
 - REPUTATION'S SOURCE moves with the votes — BUILT 12-25 (`reputation::source`, in every statement build: a line's
   `source`): a LEDGER of shares the statements carry. A group takes 1/8 of the seed's; after the eighth, a new one's
   share comes out of the six or more groups vouching for it, by each voucher's weight in its group; a quiet group's
@@ -711,7 +713,8 @@ What it does NOT stop — so NOTHING is decided by how much $CRAFT someone holds
   closes it while the payer says who is paid.
 - **Whoever holds Craftworks' account** pays themselves for nothing: 100 back, 100 $CRAFT.
 - **No most**: as much $CRAFT as was ever paid; the same WREN may be paid again and again.
-- **Free WREN** would be free $CRAFT: the allowance (§7d) ends before the match begins.
+- **Free WREN** would be free $CRAFT: so nothing gives any away (the daily allowance of §7d was removed 12-25). How WREN
+  reaches people is OPEN: only its treasury holds any.
 
 (SUPERSEDED by §7g, its code being removed: the issuance below. What it says of reputation and of the statement stands.)
 
@@ -729,11 +732,10 @@ ISSUANCE — and each piece of the loop has ONE job:
   higher"): while fewer than `KEEPERS_GATED_FROM` (1,000) accounts kept in an epoch there is no gate — every keeper
   earns, weighted by reputation plus a floor of the gate value (none: as one just past the gate; any reputation:
   more); from 1,000 on, only accounts at or above the gate earn, by reputation alone. Keeping itself never waits for
-  reputation: every logged-in account with a storage limit is a keeper and is assigned files. The allowance (paid for
-  nothing done) keeps its gate throughout.
+  reputation: every logged-in account with a storage limit is a keeper and is assigned files.
 - **The STATEMENT sets the AMOUNT** (built 10-10, K2): a `keepers` token mints by `Body::KeeperMint { epoch, root,
   proof, amount }` — the account's KEEPER LINE of standing epoch `epoch`'s statement, `proof` its prolly proof under
-  `root` (`statement::line_proven`, the one check the allowance uses too). The contract checks: the line under `root`
+  `root`. The contract checks: the line under `root`
   is the CHAIN OWNER's and `amount` is exactly its keeper share (never 0); one per account per epoch (its nonce derived
   from the epoch); stamped once that epoch has begun (past the margin). Appended by ANYONE with its work — the proof
   fixes the amount, so nobody need be online to be paid. Who KEPT is the statement's `kept` (each listed keeper whose
@@ -808,14 +810,7 @@ ISSUANCE — and each piece of the loop has ONE job:
   4. LINEAGE SEAT CAP inside the lot itself: the draw skips past a lineage's 4th ticket (deterministic).
   5. WITNESS FEE: `Definition.witness_fee` (≥ 1 smallest unit) on every debit; each signer's share fee ÷ 16, appended
      by anyone for it; unclaimed shares burned.
-  6. WREN ALLOWANCE — BUILT 10-10 (`contracts-src/allowance`, `core::allowance`): Wren ESCROWS each epoch's pot (many
-     epochs at once; POT 59.26 WREN an epoch = 1,000 a day at B's 5 s step, CAP 2%) to that epoch's allowance program;
-     its verdict pays each account the allowance its statement line says (proven under the root it names) and refunds
-     the rest; any open page builds it and appends the treasury's release; the recipient's wallet appends its payout
-     to its DID chain and MOVES IT TO PRIVATE (§7f — the statement already makes what a DID is owed public; a claim
-     naming a private key would link the same way, and need every claimant's key log, more than a contract may read).
-     Unpaid, an escrow is RECLAIMED after its `until` — no Wren service needed after funding, an offline user paid
-     later. Which root is the epoch's: witnesses' (they recompute it).
+  6. WREN ALLOWANCE — REMOVED 12-25 (owner's reward rule, §7g: free WREN paid to a second account would make free $CRAFT).
   7. ABSENCE DECAY: active = any signed activity (a chain entry, a vouch, a standing record); decay starts only after
      ~30 epochs absent, gradually.
   8. THE GATE lowers with issuance: G halves at every issuance halving, by height.
@@ -1455,12 +1450,8 @@ minutes (both nodes agreeing at every height), on one page alone after the other
 (`{ params }`: B's beacon by default; `token-ops params` prints them).
 The first token, WREN (`68532fb588866b67…`), is Wren's — the account Claude keeps (owner 10-10; $CRAFT stays the
 storage reward's): fixed 1,000,000, burnable, its whole genesis Wren's treasury (chain `5df45cdc7c7f8720…`), written by
-a device the words credentialed (`token-ops make-token`). Given out by published rules only, nothing to Wren itself:
-a DAILY ALLOWANCE by reputation (owner 10-10: "issuance … based on their reputation, bootstrap token they can spend?
-limit per day?") — a pot of 1,000 WREN a day (≈ 2.7 years of the supply), split by REPUTATION SHARE (never per head:
-a malicious tree shares one slice), capped at 20 a day per account, claimed that day or returned to the treasury;
-spendable once claimed; each day's statement public and on the monitor. Sent by a service on B acting as Wren, from
-the day's reputation snapshot; posted bounties beside it.
+a device the words credentialed (`token-ops make-token`). Nothing gives it away
+(§7g); how it reaches people is open.
 
 **Before the token carries real value, witnesses must run** (code review, 10-08): the contract checks only the receives
 among a chain's last few entries, so an owner can put a fake receive of any amount in their OWN chain and bury it under
