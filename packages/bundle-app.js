@@ -44,7 +44,7 @@ export async function mount(ctx, el) {
     const feed = at.following || at.friends || at.saved || at.shared;
     const others = feed || at.who === "discover" || at.who === "person" || at.outside;
     const place = feed ? { feed: true } : at.who === "discover" ? { discover: true } : at.who === "person" ? { by: at.person } : at.outside ? { outside: at.space } : sp ? { board: sp.id } : { by: await (await ctx.require("space")).me() };
-    const read = async () => bar.reorder(await (feed ? at.read({ kinds: ["bundle"], sort: bar.sort(), ...bar.options() }) : items.list(place, bar.sort(), "bundle", bar.options()))).map(b => ({ ref: b.ref, title: b.title || "untitled", members: Array.isArray(b.meta?.members) ? b.meta.members : [], item: b }));
+    const read = async () => (at.saved ? await at.read({ kinds: ["bundle"] }) : bar.reorder(await (feed ? at.read({ kinds: ["bundle"], sort: bar.sort(), ...bar.options() }) : items.list(place, bar.sort(), "bundle", bar.options())))).map(b => ({ ref: b.ref, title: b.title || "untitled", members: Array.isArray(b.meta?.members) ? b.meta.members : [], item: b }));
     // WHO SEES a new one: in your space just you, or anyone (public — listed in Discover); in a shared space its members,
     // or anyone.
     const who = h("select", { ariaLabel: "Who sees it" }, ...(sp ? [["members", "Its members"], ["public", "Anyone (public)"]] : [["private", "Only you"], ["public", "Anyone (public)"]]).map(([v, t]) => h("option", { value: v, textContent: t })));
@@ -59,7 +59,7 @@ export async function mount(ctx, el) {
     const listEl = h("div");
     root.replaceChildren(
       head(at.title ?? "Bundles", { acts: others ? (at.who === "person" ? [h("button", { type: "button", className: "cw-btn primary", textContent: "Follow, message…", onclick: async e => (await ctx.require("person")).open(e.currentTarget, at.person) })] : []) : [who, make] }),
-      bar.el(),
+      ...(at.saved ? [] : [bar.el()]),
       listEl,
       said,
     );
@@ -75,9 +75,9 @@ export async function mount(ctx, el) {
                 h("div", { className: "stack" }, icon("bundle"), h("span", { textContent: `${b.members.length} item${b.members.length === 1 ? "" : "s"}` })),
                 h("b", { textContent: b.title }),
                 h("small", {}, others ? directory.nameEl(b.item.by) : null, `${others ? " · " : ""}${theme.when(b.item.at)}${b.item?.audience === "public" || b.item?.pub ? " · public" : ""}`)))),
-            bar.older("Older bundles", bs.length),
+            at.saved ? null : bar.older("Older bundles", bs.length),
           ),
-        looks: { empty: () => h("div", {}, theme.state(feed ? `Nothing ${bar.span()}: your spaces, the people you follow and your friends make bundles here.` : others ? `No public bundles ${bar.span()}.` : `No bundles ${bar.span()}.`), bar.older("Older bundles", 0)), loading: () => theme.loading("Reading the bundles…") },
+        looks: { empty: () => h("div", {}, theme.state(at.saved ? "Nothing saved: “Save” on a bundle keeps it here." : feed ? `Nothing ${bar.span()}: your spaces, the people you follow and your friends make bundles here.` : others ? `No public bundles ${bar.span()}.` : `No bundles ${bar.span()}.`), at.saved ? null : bar.older("Older bundles", 0)), loading: () => theme.loading("Reading the bundles…") },
       }),
     );
   }

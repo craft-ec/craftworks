@@ -578,10 +578,10 @@ export async function start(ctx) {
     mine ??= (async () => {
       const [own, saved] = await Promise.all([
         items.list({ by: (await (await ctx.require("space")).account()).id }, "new", kinds.all(), { window: "all" }),
-        ctx.optional("md-editor: ctx.require", ctx.require("actions").then(async a => Promise.all((await a.saved()).slice(0, 50).map(r => items.get(r)))), () => []),
+        items.feed({ saved: true }, { kinds: kinds.all() }),
       ]);
       const seen = new Set();
-      return [...saved.filter(Boolean), ...own].filter(it => !seen.has(it.ref) && seen.add(it.ref));
+      return [...saved, ...own].filter(it => !seen.has(it.ref) && seen.add(it.ref));
     })().catch(e => ((mine = null), Promise.reject(e)));
     q = String(q ?? "").trim().toLowerCase();
     return (await mine).filter(it => !q || (it.title ?? "").toLowerCase().includes(q)).slice(0, n);

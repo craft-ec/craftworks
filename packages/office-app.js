@@ -124,7 +124,8 @@ export async function open(ctx, el, spec) {
   const shownCell = v => (v == null || String(v).startsWith("=") ? "" : String(v));
   // THE LIST: its items as tiles, newest first; ＋ New in the page itself (the side panel's is not shown on a narrow screen).
   async function home(box) {
-    const list = (await at.read({ whole: true }).catch(e => (fail(e), []))).filter(x => x.kind === kind).sort((a, b) => (b.edited || b.at) - (a.edited || a.at));
+    const list = (await at.read({ whole: true }).catch(e => (at.saved ? Promise.reject(e) : (fail(e), [])))).filter(x => x.kind === kind);
+    if (!at.saved) list.sort((a, b) => (b.edited || b.at) - (a.edited || a.at)); // (Saved: as saved.)
     const mayMake = !at.guest && !at.discover && !at.saved && !at.shared && !at.others;
     const title = at.shared ? `Shared ${nouns}` : at.saved ? `Saved ${nouns}` : at.following ? `${Nouns} of people you follow` : at.friends ? `Your friends' ${nouns}` : at.space || at.discover || at.others ? Nouns : `Your ${nouns}`;
     const make = mayMake ? h("a", { className: "cw-btn primary", href: at.href("new") }, line("plus"), `New ${noun}`) : null;

@@ -230,7 +230,8 @@ export async function mount(ctx, el) {
     const host = h("div");
     listView = ctx.view(host, {
       read: async () => {
-        const ts = via ? (await at.read({ sort: bar.sort(), ...bar.options() })).map(subs.shape) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(person ? { person } : {}) }));
+        const got = via ? await at.read(at.saved ? {} : { sort: bar.sort(), ...bar.options() }) : null;
+        const ts = got ? ctx.stated(got.map(subs.shape), got.state) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(person ? { person } : {}) }));
         // BY WHAT THEY ARE FOR, in the order they came.
         const groups = new Map();
         for (const t of ts) (groups.get(t.in) ?? groups.set(t.in, []).get(t.in)).push(t);
