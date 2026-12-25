@@ -2243,6 +2243,10 @@ Three faults of December were found in a person's pasted log, not here; what eac
   past its login). `health-watch` prints **the releases side by side**, and `--json` gives every report to query.
 - **Where it opens from** (owner 12-25): the header, beside notifications, mentions and tasks; "See what's wrong" on a
   page that is stuck (20 s) or failed; and a task in the list, at that task's own lines (`ctx.openTrace({ from, to, find, what })`).
+- **"Report a problem" stands beside it** in each of those places (`report`'s one form): what it is about is the words
+  the page itself shows, and its log is that page's or that task's time. No button where the site's packages never came;
+  a form that does not open leads to the trace, where the log can be copied. The trace and the task list always hold it,
+  with "Your reports" (`#/reports/all`) once someone is logged in; nothing of it is in Settings (owner 12-25).
 - **A task says its steps** (owner 12-25): whoever does the work says what it is doing now, in a person's words
   (`lifecycle.step`, `task.update({ step })`); the list shows them with their times, and the store's own words for a
   failure. A `not-yet` fault names what is still on its way (`d.still`). A save is OWED from the moment it is asked, not

@@ -60,7 +60,7 @@ const CSS = `
 .cwt .t-empty { padding: 32px 16px; text-align: center; color: var(--t-mut); }
 .cwt :focus-visible { outline: 2px solid var(--t-acc); outline-offset: -2px; }
 @media (max-width: 640px) { .cwt { inset: auto 0 0; width: 100%; height: 88vh; height: 88dvh; border-radius: 14px 14px 0 0; border-width: 1px 0 0; }
-  .cwt .t-log li { grid-template-columns: 60px 1fr auto; } .cwt .t-log .w { grid-column: 2 / -1; grid-row: 2; } .cwt .t-log .m { grid-column: 3; grid-row: 1; } .cwt .t-foot .t-note { flex-basis: 100%; } .cwt .t-foot .t-b { flex: 1; } .cwt .t-tools { padding-inline: 12px; } .cwt .t-tabs button { padding-inline: 9px; } .cwt .t-steps { grid-template-columns: max-content 1fr max-content; } .cwt input[type=search] { font-size: 16px; } }
+  .cwt .t-log li { grid-template-columns: 60px 1fr auto; } .cwt .t-log .w { grid-column: 2 / -1; grid-row: 2; } .cwt .t-log .m { grid-column: 3; grid-row: 1; } .cwt .t-foot .t-note { flex-basis: 100%; } .cwt .t-foot .t-b { flex: 1 1 40%; } .cwt .t-tools { padding-inline: 12px; } .cwt .t-tabs button { padding-inline: 9px; } .cwt .t-steps { grid-template-columns: max-content 1fr max-content; } .cwt input[type=search] { font-size: 16px; } }
 `;
 const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const secs = ms => (ms == null ? "" : ms < 1000 ? `${Math.round(ms)} ms` : ms < 120000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 60000)} min`);
@@ -115,7 +115,7 @@ export function mount(ctx, el, stack) {
       <ol class="t-log"></ol></div>
     <div class="t-pane" data-pane="node" role="tabpanel" hidden></div>
     <div class="t-pane" data-pane="versions" role="tabpanel" hidden></div>
-    <div class="t-foot t-row"><p class="t-note" role="status"></p><button type="button" class="t-b cp">Copy summary</button><button type="button" class="t-b cl">Copy everything</button></div>`;
+    <div class="t-foot t-row"><p class="t-note" role="status"></p><button type="button" class="t-b rp">Report a problem</button><button type="button" class="t-b my">Your reports</button><button type="button" class="t-b cp">Copy summary</button><button type="button" class="t-b cl">Copy everything</button></div>`;
   const $ = q => el.querySelector(q);
   const pane = n => $(`[data-pane=${n}]`);
   const FOOT = "Everything includes the log, which can name spaces, files and people.";
@@ -125,6 +125,8 @@ export function mount(ctx, el, stack) {
   const draw = { health: drawHealth, activity: () => drawLog(true), node: drawNode, versions: drawVersions };
   function show(name) {
     tab = name;
+    $(".rp").hidden = !stack.canTell(); // (no site's packages, or a site from before the form)
+    $(".my").hidden = !stack.canSeeReports();
     for (const p of el.querySelectorAll("[data-pane]")) p.hidden = p.dataset.pane !== name;
     for (const t of el.querySelectorAll("[data-tab]")) t.setAttribute("aria-selected", String(t.dataset.tab === name));
     draw[name]();
@@ -321,11 +323,22 @@ export function mount(ctx, el, stack) {
       JSON.stringify(await stack.health(), null, 1),
       ...(whole ? ["LOG", plain(), ...(nodeLines ? ["NODE", nodeLines.join("\n")] : [])] : []),
     ].join("\n\n");
-    said((await put(text)) ? "Copied. Paste it where you report the problem." : "Your browser refused the copy.");
+    said((await put(text)) ? "Copied." : "Your browser refused the copy.");
     setTimeout(said, 6000);
   }
   $(".cp").onclick = () => copy(false);
   $(".cl").onclick = () => copy(true);
+  $(".my").onclick = () => (stack.close(), (location.hash = "#/reports/all")); // (whoever answers reports sees everyone's there)
+  // REPORTED from here (`report`'s form, over this window): the lines of the one task shown, else the last minutes'.
+  $(".rp").onclick = async ({ currentTarget: b }) => {
+    b.disabled = true;
+    const about = span ? { what: span.what, why: span.why ?? null, log: { from: span.from, to: span.to === Infinity ? null : span.to, find: span.find } } : {};
+    const opened = await stack.tell({ from: "trace", ...about }).catch(e => ctx.log("trace", { what: `the report form did not open: ${e?.message ?? e}` }));
+    b.disabled = false;
+    if (opened) return;
+    said("The report form did not open. Copy everything instead, and send it to support.");
+    setTimeout(said, 10000);
+  };
   // (`theme.copy`'s way, kept here for a page whose theme never came: selected and copied, else the clipboard's door.)
   async function put(text) {
     const t = Object.assign(document.createElement("textarea"), { value: text, readOnly: true });
@@ -353,5 +366,5 @@ export function mount(ctx, el, stack) {
     (kind = "all"), (find = $("input[type=search]").value = "");
     show("activity");
   };
-  return { shown: () => draw[tab](), at };
+  return { shown: () => show(tab), at };
 }

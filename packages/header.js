@@ -83,6 +83,7 @@ export function mount(ctx, el) {
       .bar .tasks .inside .ring { width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--cw-line); border-top-color: var(--cw-accent); animation: bar-turn 1s linear infinite; }
       .bar .tasks .inside p { margin: 0 0 8px; padding: 0; overflow-wrap: anywhere; }
       .bar .tasks .inside .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+      .bar .tasks .foot { position: sticky; bottom: calc(-1 * var(--cw-space-2)); display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; padding: 10px var(--cw-space-2); border-top: 1px solid var(--cw-line); background: var(--cw-surface); font-size: var(--cw-text-sm); }
       .bar .inbox .results .act { display: inline-block; padding: 6px 12px; border: 1px solid var(--cw-line); background: var(--cw-surface); font-weight: 600; }
       .bar .inbox .results .again { flex: none; width: auto; margin-top: 4px; padding: 4px 10px; }
       .bar .inbox .results .put { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; }
@@ -194,8 +195,17 @@ export function mount(ctx, el) {
           h("div", { className: "acts" },
             x.again ? button("Try again", () => ctx.background("header: again", again(x)), "again") : null,
             go ? button("Open its page", () => ((out.hidden = true), (location.hash = x.href)), "page") : null,
-            x.log && ctx.openTrace ? button("See it in the trace", () => ((out.hidden = true), ctx.openTrace({ ...x.log, what: x.what })), "trace") : null));
+            x.log && ctx.openTrace ? button("See it in the trace", () => ((out.hidden = true), ctx.openTrace({ ...x.log, what: x.what, why: x.s === "failed" ? (x.why ?? x.said) : null })), "trace") : null,
+            x.s === "failed" || slow ? button("Report this", () => report({ from: "task", what: x.what, why: x.why ?? x.said ?? null, log: x.log ?? null }), "report") : null));
       };
+      // A PROBLEM REPORTED, and what became of the ones before: under the list, whatever is in it (12-25, owner: "the better
+      // place to have it is in the trace / progress"). Theirs are kept in their account: shown once it is known.
+      const report = about => ((out.hidden = true), ctx.background("header: report", ctx.require("report").then(r => r.open(about))));
+      let known = false;
+      ctx.background("header: whose reports", ctx.optional("header: the account", ctx.require("space").then(s => s.account()), () => null).then(me => ((known = !!me), paint())));
+      const foot = () => h("div", { className: "foot" },
+        button("Report a problem", () => report({ from: "menu" }), "report-any"),
+        known ? button("Your reports", () => ((out.hidden = true), (location.hash = "#/reports/all")), "reports") : null);
       // (Again: this failure is put away; how it goes now is a row of its own.)
       const again = async x => {
         const going = x.again();
@@ -234,7 +244,7 @@ export function mount(ctx, el) {
         const list = shown;
         if (out.hidden || !list) return;
         const held = out.contains(document.activeElement) ? document.activeElement.dataset.k : null; // (drawn again under the keyboard)
-        out.replaceChildren(...(list.length ? list.map(row) : [h("p", { className: "none", textContent: "Nothing is being saved or sent." })]));
+        out.replaceChildren(...(list.length ? list.map(row) : [h("p", { className: "none", textContent: "Nothing is being saved or sent." })]), foot());
         if (held) [...out.querySelectorAll("[data-k]")].find(b => b.dataset.k === held)?.focus();
       };
       const tick = () => ctx.background("header: tasks", draw());

@@ -28,7 +28,8 @@ export async function run(boot) {
     const [title, text, fill] = [".b-say h2", ".b-say p", ".b-bar b"].map(q => el.querySelector(q));
     // (Shown with "Load again", and once the page is stuck.)
     const see = el.querySelector(".b-say").appendChild(seeWhy());
-    see.style.cssText = "background:none;color:var(--accent);margin-top:4px";
+    const tell = el.querySelector(".b-say").appendChild(tellWhy(() => (el.classList.contains("failed") ? { what: title.textContent, why: text.textContent } : { what: "Craftworks is still opening", why: now })));
+    see.style.cssText = tell.style.cssText = "background:none;color:var(--accent);margin-top:4px";
     let now = "Getting Craftworks from your node…";
     let step = 0;
     const words = () => {
@@ -85,9 +86,11 @@ export async function run(boot) {
         el.classList.add("failed");
         title.textContent = "Craftworks could not open this page";
         text.textContent = why;
+        tell.hidden = !canTell();
+        if (tell.hidden) tell.style.display = "none"; // (the wrapper shows every button here)
       },
       again: () => (el.classList.remove("failed"), words()),
-      stuck: () => (see.style.display = "block"),
+      stuck: () => (see.style.display = tell.style.display = "block"),
     };
   })();
   // "SEE WHAT'S WRONG": the trace, from a page that is stuck or failed (12-25, owner: "how to open the debug window?").
@@ -97,9 +100,27 @@ export async function run(boot) {
   function seeWhy() {
     return Object.assign(document.createElement("button"), { type: "button", textContent: "See what's wrong", onclick: openTrace });
   }
+  // "REPORT A PROBLEM" beside it (`report`: the form, from the site): what it is about is what the page says. A page that
+  // failed before its manifest was read has no form to show; a form that does not come: the trace, to copy it from.
+  const canTell = () => !!manifest?.packages?.report;
+  const tellSupport = async about => {
+    const form = await soonest(require("report"), 15000);
+    if (form) await form.open(about);
+    return !!form;
+  };
+  function tellWhy(about) {
+    const b = Object.assign(document.createElement("button"), { type: "button", textContent: "Report a problem" });
+    b.onclick = async () => {
+      b.disabled = true;
+      const opened = await tellSupport({ from: "stuck", log: { from: pageAt, to: null }, ...about() }).catch(e => ctx.log("report", { what: `the form did not open: ${e?.message ?? e}` }));
+      b.disabled = false;
+      if (!opened) openTrace();
+    };
+    return b;
+  }
   const LINK = "font:inherit;font-weight:600;padding:4px 6px;margin:0 0 0 6px;border:0;background:none;color:var(--cw-accent,LinkText);cursor:pointer";
   // A page shown whose content is stuck: a line over it, until it is there, it is left, or the line is put away.
-  function stuckLine() {
+  function stuckLine(route) {
     const n = document.createElement("div");
     n.id = "cw-stuck";
     n.setAttribute("role", "status");
@@ -108,9 +129,12 @@ export async function run(boot) {
       "background:var(--cw-surface,Canvas);color:var(--cw-fg,CanvasText);border:1px solid var(--cw-line,#8886);border-radius:18px;box-shadow:0 4px 18px #0004;padding:4px 8px 4px 16px;font-size:.9rem";
     const see = seeWhy();
     const x = Object.assign(document.createElement("button"), { type: "button", textContent: "×", ariaLabel: "Close", onclick: () => n.remove() });
+    const name = (manifest.apps ?? []).find(a => a.route === route)?.name;
+    const tell = canTell() ? tellWhy(() => ({ what: "This page is still loading", why: name ?? null })) : "";
     see.style.cssText = LINK;
+    if (tell) tell.style.cssText = LINK;
     x.style.cssText = `${LINK};color:inherit;margin:0`;
-    n.append("This page is still loading.", see, x);
+    n.append("This page is still loading.", see, tell, x);
     document.body.append(n);
   }
   let manifest;
@@ -251,6 +275,7 @@ export async function run(boot) {
   // A PAGE's outcome: watched until its body has no work left and no placeholder (SETTLED), or STUCK_MS passed.
   // Recorded when the page STARTS (`loading` until its components are mounted), and WATCHED from then: a page that
   // never gets past mounting is still in the visit, and still reported stuck.
+  let pageAt = startedAt; // when the page shown was started (a report of it sends the log from there)
   function beginPage(route, t0) {
     // (`t0` moves on while the person is asked to log in.)
     const rec = { r: route, ...(ctx.space ? { in: ctx.space === "discover" ? "discover" : "space" } : {}), ready: null, settled: null, out: "loading" };
@@ -260,6 +285,7 @@ export async function run(boot) {
     let lined = false; // the "still loading" line shown (once: put away, it stays away)
     document.getElementById("cw-stuck")?.remove();
     const born = performance.now();
+    pageAt = Date.now();
     const check = async () => {
       if (ctx.route !== route && rec.settled === null) return; // left before it settled: its record says so (settled null)
       if (rec.out === "said" || rec.out === "failed") return;
@@ -286,7 +312,7 @@ export async function run(boot) {
         if (visit.n === 0) sendVisit();
       }
       if (reportedStuck && first) first.stuck();
-      else if (reportedStuck && !lined && ctx.route === route) (lined = true), stuckLine();
+      else if (reportedStuck && !lined && ctx.route === route) (lined = true), stuckLine(route);
       next();
     };
     setTimeout(check, 300);
@@ -829,6 +855,9 @@ export async function run(boot) {
     site: () => ctx.siteV ?? null,
     startedAt: () => startedAt,
     close: () => document.getElementById("cw-trace")?.click(),
+    canTell,
+    canSeeReports: () => canTell() && !!visit.steps.login, // (theirs are kept in their account)
+    tell: tellSupport,
     // THE NODE's OWN TRACE (`identity`'s: what it did by itself for the account logged in), or why it cannot be read.
     nodeTrace: async () => {
       if (!visit.steps.login) return { why: "Log in to read it: your node keeps it for your account." };
@@ -890,7 +919,7 @@ export async function run(boot) {
         ctx.log("trace", { what: `not opened: ${e?.message ?? e}` });
       });
     };
-    // Opened by whoever asks (never closed by it); `at`: { from, to, find, what }, the lines of one task (`trace.js`).
+    // Opened by whoever asks (never closed by it); `at`: { from, to, find, what, why }, the lines of one task (`trace.js`).
     ctx.openTrace = async at => {
       if (panel.hidden) b.onclick();
       const t = await trace?.catch(() => null);
@@ -1166,6 +1195,7 @@ export async function run(boot) {
     if (first) return first.failed(said);
     status.textContent = `Could not load: ${said}`;
     status.append(Object.assign(seeWhy(), { style: LINK }));
+    if (canTell()) status.append(Object.assign(tellWhy(() => ({ what: "Could not load this page", why: said })), { style: LINK }));
     status.className = "bad";
     status.hidden = false;
   }
