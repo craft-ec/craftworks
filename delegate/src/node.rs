@@ -467,6 +467,8 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
 fn notified_held<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
     crate::duty::set_free(false);
     crate::first::notified(c);
+    // (A work list held here before: what it holds more of came just now.)
+    let asks = (crate::work::is_list(c, &id) && crate::door::held(c, &id).is_some()).then(|| crate::history_round::asks_pending(c));
     sec!("door::notified", crate::door::notified(c, &id, state));
     // (THE INBOX changed: OPENED IN THE RUN IT ARRIVES — each new item once (`inbox_read`), a history ask answered now
     // from what the node keeps (`history_round::answer_pending`), the space an ask marked run now (`upkeep::pass_now`).
@@ -493,6 +495,9 @@ fn notified_held<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Ve
     // (A WORK LIST's change: its space marked — run below, an arrival — and its items taken, `work::marks`/`taken`; and
     // any list decided absent under a bag that just moved, read now — `work::follow`.)
     let mut io = sec!("work", if crate::work::marks(c, &id) { crate::work::arrived(c, &id, None) } else { Vec::new() });
+    if asks.is_some_and(|before| crate::history_round::asks_pending(c).iter().any(|a| !before.contains(a))) {
+        crate::first::asked(c);
+    }
     io.extend(sec!("work::follow", crate::work::follow(c)));
     sec!("rekey::notified_by", crate::rekey_round::notified_by(c, &id));
     io.extend(sec!("upkeep::notified_by", crate::upkeep::notified_by(c, &id)));

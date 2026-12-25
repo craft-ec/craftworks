@@ -46,7 +46,12 @@ pub fn notified<H: Host>(h: &mut H) {
         h.set_secret(PAGE, &[]);
     }
 }
-fn here<H: Host>(h: &H) -> bool {
+/// Another member's ask came just now (`node::notified`): what its answer reads waits for no page, one just heard
+/// neither. A peer brought the ask, so the reads are short — and the page may have closed since its last word.
+pub fn asked<H: Host>(h: &mut H) {
+    h.set_secret(PAGE, &[]);
+}
+pub(crate) fn here<H: Host>(h: &H) -> bool {
     silent_for(h).is_some_and(|ms| ms < HERE)
 }
 type Away = Vec<([u8; 32], bool)>;

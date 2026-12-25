@@ -199,6 +199,8 @@ t.onState(fn)
     takes it as gone, until it asks again; what was left to it goes out in that run. Judged by wake-ups before (12-25,
     d4406eef), an owner's node left what the ask needed to its closed page for up to 2 minutes: a newcomer read the space
     after 82 to 144 s, v472 6 to 36.
+    ANOTHER MEMBER'S NEW ASK on a space's list waits for no page at all (`first::asked`): it came from a peer, so the
+    reads its answer takes are short, and the page may have closed since its last word.
   - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by
     the next runs. The daily reading of what the node keeps (`kept.rs`) goes on either way: with a page open it reads
     what is held, and the page gets back what was let go; with none

@@ -34,6 +34,10 @@ type Pending = Vec<(String, String, u64, u64)>;
 fn pending<H: Host>(h: &H, m: &[u8; 32]) -> Pending {
     h.get_secret(&[PENDING, &m[..]].concat()).and_then(|b| bincode::deserialize(&b).ok()).unwrap_or_default()
 }
+/// Every ask kept pending here, of every account.
+pub fn asks_pending<H: Host>(h: &H) -> Pending {
+    identity::upkeep_members(h).iter().flat_map(|m| pending(h, m)).collect()
+}
 fn set_pending<H: Host>(h: &mut H, m: &[u8; 32], p: &Pending) {
     h.set_secret(&[PENDING, &m[..]].concat(), &bincode::serialize(p).expect("a list encodes"));
 }
