@@ -68,6 +68,12 @@ the list has there stays shown. A kind is answered from the list only from the t
 whole; an item over 8 KB is listed cut (no cover, then a short text), and is not edited from there. What OTHERS wrote in one's spaces has no such
 list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k109-yours`, `k115-lost-items`.
 
+**The feed last shown** (12-25, `yours.home`, account table `home`): Audio's and Video's Home (`items.feed` `{ open: true }`)
+hold everything one may open, so every space is read before they are whole: with 20 spaces and 310 ms an answer, 16.7 s
+before anything showed. Its newest 40 items are kept as they were last read, others' too, private to the account: shown at
+once (6.7 s there: the account's own tables are read first), still arriving, then corrected as each place answers. An entry
+leaves by the same rule as above, or hidden by a moderator there; never because it was not found. Check: `k116-home-list`.
+
 **A feed is read by NUMBER** (12-25, `items.feed` `{ count }`; the feed bar asks 20 at a time, more as the end is scrolled
 to): New is the newest so many whenever they were made, never a span of days. Each place says down to what time it holds
 every item; only the one that holds least far is read further (a space's next page, the public lists' month before), until

@@ -150,9 +150,11 @@ export async function start(ctx) {
 
   // ROOMS, opened once per page: a board's, a person's profile tail.
   const rooms = new Map();
+  const roomsHere = new Map(); // those open now
+  const roomNow = key => roomsHere.get(key);
   const opened = (key, make) => {
     if (!rooms.has(key)) {
-      const p = make().then(r => (r.onChange(fire), r));
+      const p = make().then(r => (r.onChange(fire), roomsHere.set(key, r), r));
       ctx.optional("items: p", p, () => rooms.delete(key));
       rooms.set(key, p);
     }
@@ -326,6 +328,7 @@ export async function start(ctx) {
         reactions: () => dedupe([...a.reactions(), ...b.reactions()], x => `${x.item}|${x.emoji}|${x.by}`),
         // (By its members' table: a public copy is also taken back when its item stops being public.)
         removedBy: id => a.removedBy(id),
+        hides: id => a.hides(id),
         states: () => [a.state, b.state],
         mayRemove: it => a.mayRemove(it),
         mayEdit: it => a.mayEdit(it),
@@ -1025,7 +1028,7 @@ export async function start(ctx) {
       { s: "unknown", why: "from your list: the places they are in are being read" },
     );
   }
-  const listedAs = (e, self) => ({ ...shape({ ...e, id: idOf(e.ref), by: self }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: !e.cut });
+  const listedAs = (e, self, by = self) => ({ ...shape({ ...e, id: idOf(e.ref), by }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: !e.cut });
   // …and, once the places answer for themselves, those of a place that has NOT answered: listed still, never "none".
   const answered = r => r.states().every(st => ["present", "absent"].includes(st?.s));
   async function yoursUnread(ks, since, got) {
@@ -1086,11 +1089,67 @@ export async function start(ctx) {
       if (it) await list.note(ref, yoursOf(it, ref, sp ? { id: sp.id, name: sp.name } : null, self));
     })());
 
+  // ALL ONE MAY OPEN, FROM THE LIST KEPT OF IT (`yours.home`): what it held when last read, given at once and still arriving,
+  // while the places are read behind it (12-25, 20 spaces, 310 ms an answer: 16.7 s before anything was shown). Then what
+  // they hold is given — with it, while some have not answered, the kept ones nothing says are gone — and once they all
+  // have, the feed is read as any other. Null: none kept, or read already.
+  const homes = new Map(); // kinds → { read, last, whole, next, savedAt, saving }
+  addEventListener("craftworks:auth", () => (homes.forEach(st => clearTimeout(st.saving)), homes.clear()));
+  const homeOf = ks => homes.get(ks.join()) ?? homes.set(ks.join(), { read: null, last: null, whole: false, next: null, savedAt: -Infinity, saving: null }).get(ks.join());
+  async function homeKept(ks, count, readNow) {
+    const st = homeOf(ks);
+    const self = await me();
+    if (st.whole || !self) return null;
+    const list = (await ctx.require("yours")).home;
+    const [kept, lists] = await Promise.all([ctx.optional("items: the feed last shown", list.last(ks), () => []), ctx.require("moderation").then(m => m.lists())]);
+    if (!kept.length) return null;
+    const refs = x => x?.map(p => `${p.ref} ${p.edited ?? ""}`).join();
+    st.read ??= readNow().then(
+      out => {
+        const moved = refs(st.last) !== refs(out);
+        (st.read = null), (st.last = out), (st.whole = !out.state?.arriving);
+        if (moved || st.whole) nodeDoor.dataChanged();
+      },
+      e => ((st.read = null), e?.kind === "not-yet" || Promise.reject(e)),
+    );
+    ctx.background("items: the feed's places", st.read);
+    const now = st.last ?? [];
+    const here = new Set(now.map(p => p.ref));
+    const gone = homeGone(st.last ? await space.left() : new Set());
+    const still = kept.filter(e => !here.has(e.ref) && !gone(e) && !lists.flagged({ by: e.by, id: idOf(e.ref), ref: e.ref, space: e.board?.id }));
+    const old = still.map(e => ({ ...listedAs(e, self, e.by), mayRemove: e.by === self, mayEdit: e.by === self && !e.cut }));
+    const all = [...now, ...(await shownOf(old, {}))].sort(sorter("new"));
+    return ctx.stated(all.slice(0, count), { s: "unknown", why: "as it was last read: its places are being read", more: true, arriving: true });
+  }
+  // WHETHER A KEPT ONE IS GONE, by what its place, as far as it is read here, says of it: its maker's deletion, a moderator's
+  // hide, a pointer to where it moved, or the space left. (Not found says nothing, as in `readYours`.)
+  const homeGone = left => e => {
+    if (e.board && left.has(e.board.id)) return true;
+    const [r, id] = [e.board ? (roomNow(`space:${e.board.id}`) ?? roomNow(`outside:${e.board.id}`)) : roomNow(whereOf(e.ref)), idOf(e.ref)];
+    return !!r && (r.removedBy?.(id, e) === e.by || !!r.hides?.(id) || !!r.list().find(it => it.id === id)?.meta?.movedTo);
+  };
+  // KEPT as it was read, a minute apart at most.
+  const homeSaw = (ks, list) => {
+    const st = homeOf(ks);
+    st.next = [...list];
+    const save = async () => {
+      (st.saving = null), (st.savedAt = performance.now());
+      const [y, left] = await Promise.all([ctx.require("yours"), space.left()]);
+      if (homes.get(ks.join()) === st) await y.home.saw(st.next, { kinds: ks, gone: homeGone(left) });
+    };
+    st.saving ??= setTimeout(() => ctx.background("items: the feed kept", save()), Math.max(2000, st.savedAt + 60000 - performance.now()));
+  };
+
   // `count`: BY NUMBER (onlyabrak, 12-25: "would it be better if we paginated by number of post / item instead?"): the
   // newest `count` whenever they were made, only what holds them read (`spanOf`); a ranked feed is still its period's, the
   // first `count` of it. The list's `state.more`: there are more (the feed bar asks for them as the end comes into view).
-  async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null, count = null } = {}) {
+  async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null, count = null, behind = false } = {}) {
     const kinds = kindsFor(kind);
+    const home = !!src.open && !tag && !!count && sort === "new" && !!(await me());
+    if (home && !behind) {
+      const kept = await homeKept(kinds, count, () => feed(src, { kinds: kind, sort, window, by, count, behind: true }));
+      if (kept) return kept;
+    }
     const t0 = performance.now();
     // ONE PIPELINE: each item once, in its window, as the moderation lists this person applies leave it, NSFW and a tag.
     const listsP = ctx.require("moderation").then(m => m.lists());
@@ -1114,6 +1173,7 @@ export async function start(ctx) {
         if (shown.length < count && more && !arriving && i < 4) continue;
         slow();
         const list = shown.sort(sorter("new"));
+        if (home) homeSaw(kinds, list);
         return ctx.stated(list.slice(0, count), { ...((src.yours && state) || { s: list.length ? "present" : "absent" }), more: more || list.length > count, arriving });
       }
     }
@@ -1831,7 +1891,7 @@ export async function start(ctx) {
     else await Promise.all(aheadOf());
     function aheadOf() {
       if (!of.length) return [];
-      if (ctx.space === "discover") return ctx.sub ? [] : [feed({ home: true }, { kinds: of, sort: "new", count: 20 })];
+      if (ctx.space === "discover") return ctx.sub ? [] : [feed({ home: true }, { kinds: of, sort: "new", count: 20 }), ...(self ? [ctx.require("yours").then(y => y.home.last(of))] : [])];
       return ctx.space || person || !self ? [] : [ctx.require("yours").then(y => y.newest(of, 20))];
     }
   })());

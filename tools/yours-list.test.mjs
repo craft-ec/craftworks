@@ -80,3 +80,19 @@ test("a table not read yet writes nothing; an item too big for a row is listed c
   await yours.keep([song("a", 50, { body: "x".repeat(9000) }), song("b", 51)], { kinds: ["music"], whole: true });
   assert.deepEqual((await yours.held(["music"])).map(x => [x.title, !!x.cut, x.body?.length ?? 0]), [["a", true, 500], ["b", false, 0]]);
 });
+
+test("the feed last shown: the newest kept, others' too; one not found stays, one gone leaves; the oldest go past the most kept", async () => {
+  const { yours, rows, writes } = await made();
+  const post = (id, at, by = "did:x") => ({ ref: `${by}/${id}`, kind: "music", title: id, body: "", at, by, files: [], meta: {} });
+  await yours.home.saw([post("b", 60), post("a", 50, "did:y")], { kinds: ["music"] });
+  assert.deepEqual((await yours.home.last(["music"])).map(e => [e.title, e.by]), [["b", "did:x"], ["a", "did:y"]]);
+  assert.deepEqual(await yours.home.last(["video"]), []);
+  const n = writes.length;
+  await yours.home.saw([post("b", 60)], { kinds: ["music"] });
+  assert.equal(writes.length, n, "a not found: it stays, nothing written");
+  await yours.home.saw([post("c", 70)], { kinds: ["music"], gone: e => e.title === "b" });
+  assert.deepEqual((await yours.home.last(["music"])).map(e => e.title), ["c", "a"]);
+  await yours.home.saw(Array.from({ length: 50 }, (_, i) => post(`n${i}`, 100 + i)), { kinds: ["music"] });
+  const kept = await yours.home.last(["music"]);
+  assert.deepEqual([kept.length, kept[0].title, kept.at(-1).title, rows.size], [40, "n49", "n10", 40]);
+});

@@ -357,6 +357,8 @@ export async function start(ctx) {
     return {
       list,
       removedBy,
+      // Hidden here by a moderator.
+      hides: id => !!m && m.hidden(container.messages).has(id),
       // PAGED: the next older page (how many items it brought); whether any are left.
       older,
       since,
