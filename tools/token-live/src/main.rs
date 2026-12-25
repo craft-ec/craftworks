@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use node_io::{container, get, put};
 
 mod notes;
+mod round;
 mod storage;
 
 
@@ -233,6 +234,7 @@ async fn main() -> Result<()> {
             "pool" => pool_mode(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("pool.wasm"))?).await?,
             "cut" => cut(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("block.wasm"))?).await?,
             "notes" => notes::run(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("note.wasm"))?).await?,
+            "round" => round::run(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("round.wasm"))?, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("note.wasm"))?).await?,
             "storage-put" => storage::put_file(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("piece.wasm"))?).await?,
             "storage" => storage::run(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("standing.wasm"))?, &bcode).await?,
             m => bail!("no mode {m}"),

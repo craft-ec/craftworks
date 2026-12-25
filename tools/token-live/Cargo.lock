@@ -488,6 +488,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "craftworks-round-contract"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "craftworks-clock-contract",
+ "craftworks-note-contract",
+ "craftworks-token-contract",
+]
+
+[[package]]
 name = "craftworks-rules"
 version = "0.1.0"
 dependencies = [
@@ -1943,6 +1953,7 @@ dependencies = [
  "craftworks-note-contract",
  "craftworks-pool-contract",
  "craftworks-reputation",
+ "craftworks-round-contract",
  "craftworks-standing",
  "craftworks-standing-contract",
  "craftworks-swap-contract",

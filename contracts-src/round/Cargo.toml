@@ -1,0 +1,37 @@
+[package]
+name = "craftworks-round-contract"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "A contribution ROUND (TOKEN §7h): many payers' deposits in one contract, and what each receiver is paid out of them in all — not by whom."
+
+# Own workspace: own lockfile, so the wasm hash (= part of every round's id) is stable.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+freenet-stdlib = { version = "0.10.0", features = ["contract"], optional = true }
+craftworks-token-contract = { path = "../token", default-features = false }
+craftworks-clock-contract = { path = "../clock", default-features = false }
+blake3 = { version = "1", default-features = false }
+craftworks-note-contract = { path = "../note", default-features = false }
+
+[dev-dependencies]
+ed25519-dalek = { version = "=2.2.0", default-features = false }
+
+
+[features]
+default = ["freenet-main-contract"]
+freenet-main-contract = ["dep:freenet-stdlib"]
+
+[profile.release]
+# (Speed, not size: every deposit's signatures are checked at every update.)
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

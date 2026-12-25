@@ -717,7 +717,7 @@ What it does NOT stop — so NOTHING is decided by how much $CRAFT someone holds
 - **Free WREN** would be free $CRAFT: so nothing gives any away (the daily allowance of §7d was removed 12-25). How WREN
   reaches people is OPEN: only its treasury holds any.
 
-## 7h. A payment that does not say whose work its payer used (DESIGN 12-25; its lists of notes built, the rest not)
+## 7h. A payment that does not say whose work its payer used (DESIGN 12-25; its two contracts built, who signs and the page not)
 
 Today a contribution shows, under its payer's name (`Params::by`: a level is public), each person paid and how much. So
 paying tells everyone what one watches and reads. What must stay public: that an account paid (its level), and what each
@@ -735,8 +735,10 @@ cases, from two 83%, from three 97%. So no two parts of one payment may be seen 
 2. **A round takes only ACCEPTED escrows**: a deposit comes with its entry and the 11 votes' signatures, checked against the
    clock's tables and dated as `witness::fresh` says. Otherwise one made-up deposit would block everyone's money:
    witnesses pay out no program that lists an escrow that is not there (`wallet::program_backed`).
-3. **THE RING.** A round closes once 32 different accounts have paid, or 28 days after its first deposit; it holds 128
-   deposits at most, the next goes to the next round. 11 votes sign its list of keys, as they sign an epoch statement's root.
+3. **THE RING.** Rounds are counted by period (28 days of the clock) and number in it; a deposit goes to a round of the period it
+   is stamped in. A round may close once 32 different accounts have paid, or when its period is over (then two do); it holds 128
+   deposits at most, the earliest. One left out is its owner's again (`until`: at least 120 days, or it could be taken back
+   first and shown to the round after, and block it). 11 votes sign its list of keys, as they sign an epoch statement's root.
 4. **NOTES.** Each deposit may write 9 notes, each worth a tenth of it to ONE receiver: 90, as now. Note j goes into the
    round's list j: the receiver, a tag T = k⁻¹·U(round, j), and a proof that one key of the ring made it, over the note's own
    bytes. Twice under one key in one list gives the same tag, so it counts once (the lower hash stands). Tags of
@@ -750,7 +752,8 @@ cases, from two 83%, from three 97%. So no two parts of one payment may be seen 
    lists. That is the round's verdict: ONE payout a receiver a round, matched in $CRAFT as now, the rest Craftworks'. The token's
    section already holds many escrows and pays totals, so nobody's money is paired with anybody's notes.
    Copies that differ at the edge: notes go on being taken until a tally is signed; if no 11 sign the same one, they sign
-   again 32 heights later, over what is there then. A signature counts only for the try its `at` falls in.
+   again at the next try (a place of its own: a holder signs one thing at a place, ever), over what is there then. The lowest
+   try signed stands on every copy.
 
 **Tried 12-25** (Tari's `triptych` 0.1.1, unchanged, Ristretto; built as the contracts are, run in Node on the Linux box):
 
@@ -769,6 +772,10 @@ nine lists of 120 KB at most take 11 s each over the whole round. NOT tried: a p
 written through both nodes in turn: 288 taken, the copies the same at once, the tally exactly what was given. A note with its
 receiver changed and a list with another ring: refused. A second note of one deposit: still one stands. A note was taken in 85 ms (the
 middle one) in lists of 32, in 290 ms in a list filled to 128.
+**A whole round** (`contracts-src/round`, `token-live … round`): 8 payments of 1,000, their ring, 67 notes, the tally from the other
+node's copies, released and paid: 8,000 of 8,000 (6,700 to three receivers, 1,300 Craftworks'), no word of who paid whom. Refused: a payment
+nobody approved, a tally of one note more than was signed, every payout of one unit more. A round of 128 is 75 KB and takes a deposit
+in 112 ms at the end (one holder of all votes: one signature each; with 6 or more, NOT tried on nodes).
 
 **Fairness, simulated** (300 months): every group of creators is paid what it is owed on average (0.998 to 1.001). In one month,
 128 payers of 100: someone owed over 100 is off by 10%, someone owed 10 to 100 by 26%; someone owed under 10 gets nothing in 59%
@@ -794,7 +801,9 @@ Someone who knows this field must review it and our use of it first. The view sc
 message; its key V = vG serves as it is, its tag becomes v⁻¹·U(item).
 
 **Build order**, one at a time: the note and the list's contract (`contracts-src/note`: BUILT); the round's
-contract with accepted deposits; ring and tally in the witness round (page, then delegate); the page; the per-payment contract out.
+contract with accepted deposits (`contracts-src/round`: BUILT); witnesses release a round only under a verdict signed at its place (now they
+check only that its escrows are real: `wallet::program_entry`), and the match reads the round's params; ring and tally in the witness round (page,
+then delegate); the page; the per-payment contract out.
 
 (SUPERSEDED by §7g, its code being removed: the issuance below. What it says of reputation and of the statement stands.)
 

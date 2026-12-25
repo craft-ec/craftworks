@@ -2973,6 +2973,7 @@ pub mod cut;
 pub mod escrow;
 pub mod freeze;
 pub mod operators;
+pub mod round;
 pub mod witness;
 pub mod supply;
 pub mod wallet;
