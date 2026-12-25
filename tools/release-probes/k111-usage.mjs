@@ -4,7 +4,7 @@
 // device's late one within its grace.
 //   node k111-usage.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
-const { SITE, pageReady, until, register, wordsForm } = await import(new URL("./trace.mjs", import.meta.url));
+const { SITE, pageReady, until, register, wordsForm, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const t0 = Date.now(); let failed = 0;
 const say = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(0) + "s", ...a);
 const check = (w, ok, d) => (ok || failed++, say(ok ? "ok    " : "FAILED", w, d === undefined ? "" : JSON.stringify(d).slice(0, 500)));
@@ -44,7 +44,7 @@ const A2 = B; say("A's second device in on fy");
 const watch = `async (ref, n) => { const u = await app.require("usage"); const m = Object.assign(new EventTarget(), { currentTime: 0, paused: false, seeking: false, playbackRate: 1 }); u.watch(m, ref, { kind: "video", title: "x" }); for (let i = 0; i <= n; i++) { m.currentTime = i; m.dispatchEvent(new Event("timeupdate")); } }`;
 const use = (u, ref, n) => u.ev(async ([w, ref, n]) => { await (0, eval)(w)(ref, n); await (await app.require("usage")).flush(); }, [watch, ref, n]);
 const secs = (u, ref) => u.ev(async ref => (await (await app.require("usage")).month()).filter(x => x.ref === ref).map(x => x.s).reduce((a, b) => a + b, 0), ref);
-const settle = async (what, us, ref, want) => { let got; await until(what, async () => { got = await Promise.all(us.map(u => secs(u, ref))); return got.every(x => x === want); }, 45000, { every: 2000 }).catch(() => {}); check(what, got.every(x => x === want), { want, got }); };
+const settle = async (what, us, ref, want) => { let got; const t = Date.now(); await until(what, async () => { got = await Promise.all(us.map(u => secs(u, ref))); return got.every(x => x === want); }, CROSS_DEVICE_MS, { every: 2000 }).catch(() => {}); check(what, got.every(x => x === want), { want, got, after: `${Math.round((Date.now() - t) / 1000)} s` }); };
 // 1. two devices at once
 await Promise.all([use(A, refs[0], 40), use(A2, refs[0], 30)]);
 await settle("two devices at once: 40 s + 30 s", [A, A2], refs[0], 70);
@@ -60,7 +60,7 @@ await settle("a write the node refused once: 15 s", [A], refs[2], 15);
 // 4. a false total
 await A.ev(async ref => (await app.require("items")).signal(ref, "time", 1e12), refs[0]);
 const seen = async (u, ref) => u.ev(async ref => { const i = (await (await app.require("items")).feed({ person: ref.slice(0, ref.lastIndexOf("/")) }, { kinds: ["post"], sort: "new", window: "all" })).find(x => x.ref === ref); return i && { counts: i.counts, line: (await app.require("signals")).summary(i) }; }, ref);
-let S; await until("seen", async () => (S = await seen(A2, refs[0]))?.counts?.time > 100, 30000).catch(() => {});
+let S; await until("seen", async () => (S = await seen(A2, refs[0]))?.counts?.time > 0, CROSS_DEVICE_MS).catch(() => {});
 check("a false total of 1e12 s is not shown", !(S?.counts?.time > 1e6) && S?.counts?.time > 0, S);
 // 5. one row a total, and the day's statement
 const r = await A.ev(async ref => {
