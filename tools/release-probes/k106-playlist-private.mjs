@@ -17,14 +17,15 @@ async function open(port, hash) {
   await p.goto(`http://127.0.0.1:${port}/v1/contract/web/${SITE}/?fresh=${fresh}${hash}`);
   await pageReady(p);
   const fr = () => p.frames().find(x => x !== p.mainFrame() && x.url() !== "about:srcdoc");
-  return { p, ev: (fn, arg) => fr().evaluate(fn, arg) };
+  return { p, f: p.frameLocator("#app"), ev: (fn, arg) => fr().evaluate(fn, arg) };
 }
 const all = async (u, what) => (await Promise.all(u.p.frames().map(f => f.evaluate(w => document.documentElement?.[w] ?? "", what).catch(() => "")))).join("\n");
 const text = async u => (await Promise.all(u.p.frames().map(f => f.evaluate(() => document.body?.innerText ?? "").catch(() => "")))).join("\n");
 const go = async (u, hash) => (await u.ev(h => { location.hash = h; }, hash), await new Promise(r => setTimeout(r, 700)));
 const shows = async (u, want, ms = CROSS_DEVICE_MS) => (await until(want, async () => ((await text(u)).includes(want) ? true : null), ms, { every: 400 }).catch(() => null), text(u));
 
-const [A, B] = await Promise.all([open(17691, "#/chat"), open(17692, "#/chat")]);
+// (B at Home: Chat would ask a guest to log in, over what is looked at here.)
+const [A, B] = await Promise.all([open(17691, "#/chat"), open(17692, "#/home")]);
 for (const u of [A, B])
   if (await u.ev(async () => !!(await (await app.require("auth")).check())).catch(() => false)) {
     await u.ev(async () => (await app.require("auth")).logout()).catch(() => {});
