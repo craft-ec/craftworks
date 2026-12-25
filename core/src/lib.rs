@@ -1433,29 +1433,28 @@ mod js {
         }
         /// Hand the delegate the WITNESS MANDATE (`WitnessMandate`: what its round needs to witness with no page open) —
         /// the codes' hashes are of `token`, `idlog`, `bag`, `beacon_code`, `standing` (their bytes) and of this core's
-        /// Block code (`set_block_code`: the statement's tree blocks), the beacon's and pool's ids.
+        /// Block code (`set_block_code`: the statement's tree blocks), the clock's id.
         #[allow(clippy::too_many_arguments)]
-        pub fn frames_witness_mandate(&mut self, token: &[u8], idlog: &[u8], bag: &[u8], beacon_code: &[u8], beacon: &[u8], pool: &[u8], standing: &[u8]) -> Result<js_sys::Array, JsValue> {
+        pub fn frames_witness_mandate(&mut self, token: &[u8], idlog: &[u8], bag: &[u8], beacon_code: &[u8], beacon: &[u8], standing: &[u8]) -> Result<js_sys::Array, JsValue> {
             let h = |b: &[u8]| *blake3::hash(b).as_bytes();
             if self.0.block_code.is_empty() {
                 return Err(err("the Block code is not set (set_block_code)".into()));
             }
             // (A Block contract id: `contract_keys::block::contract_deriver_of_hash` of this hash — `code_hash` is BLAKE3.)
             let block = h(&self.0.block_code);
-            self.ask(Request::WitnessMandate { mandate: craftworks_identity::WitnessMandate { token: h(token), idlog: h(idlog), bag: h(bag), beacon_code: h(beacon_code), beacon: b32(beacon)?, pool: b32(pool)?, standing: h(standing), block } })
+            self.ask(Request::WitnessMandate { mandate: craftworks_identity::WitnessMandate { token: h(token), idlog: h(idlog), bag: h(bag), beacon_code: h(beacon_code), beacon: b32(beacon)?, standing: h(standing), block } })
         }
         /// KEEP WITH NO PAGE OPEN (`KeeperMandate`: the home site only): where this node's standing record is, the epoch
         /// this page opened and what it hosts (`[[id hex, size]]`, as `keeper_open` took it); the account (`did`, this
-        /// device `public` and its `creds`: its key log read first) its listing and stake claim are made for, the codes
-        /// they need, and whether this node holds the account's witness `seat`.
+        /// device `public` and its `creds`: its key log read first) its listing is made for, and the bag code it
+        /// needs.
         #[allow(clippy::too_many_arguments)]
-        pub fn frames_keeper_mandate(&mut self, standing_code: &[u8], beacon_code: &[u8], beacon: &[u8], epoch: f64, hosted: JsValue, token_code: &[u8], idlog_code: &[u8], bag_code: &[u8], did: &[u8], public: &[u8], creds: js_sys::Array, seat: bool) -> Result<js_sys::Array, JsValue> {
+        pub fn frames_keeper_mandate(&mut self, standing_code: &[u8], beacon_code: &[u8], beacon: &[u8], epoch: f64, hosted: JsValue, idlog_code: &[u8], bag_code: &[u8], did: &[u8], public: &[u8], creds: js_sys::Array) -> Result<js_sys::Array, JsValue> {
             let k = keeper_ctx(standing_code, beacon_code, beacon)?;
             let did = b32(did)?;
             let dev = account_device(&self.0, idlog_code, &did, public, &creds, &js_sys::Array::new())?.ok_or_else(|| err("the account's key log has not been read".into()))?;
-            let h = |b: &[u8]| *blake3::hash(b).as_bytes();
             self.ask(Request::KeeperMandate {
-                mandate: craftworks_identity::KeeperMandate { standing: k.standing, beacon_code: k.beacon_code, beacon: k.beacon, epoch: epoch as u64, hosted: hosted_of(&hosted)?, did, credential: dev.credential, key_seq: dev.key_seq, token: h(token_code), idlog: h(idlog_code), bag: h(bag_code), seat },
+                mandate: craftworks_identity::KeeperMandate { standing: k.standing, beacon_code: k.beacon_code, beacon: k.beacon, epoch: epoch as u64, hosted: hosted_of(&hosted)?, did, credential: dev.credential, key_seq: dev.key_seq, bag: *blake3::hash(bag_code).as_bytes() },
             })
         }
         /// WITNESS an entry (`WitnessSign`: the home site only; the delegate records the place first and never signs
@@ -3512,8 +3511,8 @@ mod js {
             tokens::Step::Done(witness::Verdict::NotSeated) => js_sys::JSON::parse(&json!({ "done": { "seated": false } }).to_string()),
             tokens::Step::Done(witness::Verdict::Later(why)) => js_sys::JSON::parse(&json!({ "done": { "later": why } }).to_string()),
             tokens::Step::Done(witness::Verdict::Refused(why)) => js_sys::JSON::parse(&json!({ "done": { "refused": why } }).to_string()),
-            tokens::Step::Done(witness::Verdict::Sign { at, entry, owner }) => {
-                let sign = js_obj(&[("chain", js_sys::Uint8Array::from(&at.chain[..]).into()), ("seq", JsValue::from(at.seq as f64)), ("entry", js_sys::Uint8Array::from(&entry[..]).into()), ("params", js_sys::Uint8Array::from(&at.encode()[..]).into()), ("owner", js_sys::Uint8Array::from(&owner[..]).into())]);
+            tokens::Step::Done(witness::Verdict::Sign { at, entry }) => {
+                let sign = js_obj(&[("chain", js_sys::Uint8Array::from(&at.chain[..]).into()), ("seq", JsValue::from(at.seq as f64)), ("entry", js_sys::Uint8Array::from(&entry[..]).into()), ("params", js_sys::Uint8Array::from(&at.encode()[..]).into())]);
                 Ok(js_obj(&[("done", js_obj(&[("sign", sign)]))]))
             }
         }
@@ -3584,35 +3583,10 @@ mod js {
             self.0.not_there(b32(id)?);
             Ok(())
         }
-        /// The BEACON's contract id (hex) from its code and params (TOKEN §5a: one per network).
+        /// The CLOCK's contract id (hex) from its code and params (TOKEN §5b: one per network).
         pub fn beacon_id(beacon_code: &[u8], params: &[u8]) -> String {
             let (_, contract, _) = wire::puts::contract(beacon_code, params, &[]);
             hex(contract.key().id().as_bytes())
-        }
-        /// The PUTS of a beacon state a page extended (`beacon-step`): the beacon itself, and the OUTPUTS LOG's record of
-        /// its final heights (the span of the newest final height, and the one before it at a span's start) — as the
-        /// beacon's extender writes them. `[{ id, frames }]`; empty when the state does not read.
-        pub fn beacon_puts(&mut self, beacon_code: &[u8], params: &[u8], state: &[u8]) -> Result<js_sys::Array, JsValue> {
-            use craftworks_beacon_contract as B;
-            let list = js_sys::Array::new();
-            let (Some(p), Some(st)) = (B::Params::decode(params), B::wire::decode(state)) else { return Ok(list) };
-            let mut puts = vec![(params.to_vec(), state.to_vec())];
-            let (_, contract, _) = wire::puts::contract(beacon_code, params, &[]);
-            let id: [u8; 32] = contract.key().id().as_bytes().try_into().map_err(|_| err("a contract id".into()))?;
-            let fin = st.height().saturating_sub(p.window as u64);
-            for idx in [fin.saturating_sub(1) / B::log::SPAN, fin / B::log::SPAN] {
-                let lp = B::log::Params { beacon: id, index: idx };
-                let rec = B::log::record(&lp, &st);
-                if !rec.entries.is_empty() && (idx == fin / B::log::SPAN || fin % B::log::SPAN < 2) && !puts.iter().any(|(x, _)| *x == lp.encode()) {
-                    puts.push((lp.encode(), rec.encode()));
-                }
-            }
-            for (params, state) in puts {
-                let (pid, contract, state) = wire::puts::contract(beacon_code, &params, &state);
-                let id_bytes: [u8; 32] = contract.key().id().as_bytes().try_into().map_err(|_| err("a contract id".into()))?;
-                list.push(&self.put_obj(&account::Put { id: pid, id_bytes, contract, state })?);
-            }
-            Ok(list)
         }
         /// The reputation's STARTING ROOTS (DID texts).
         pub fn reputation_roots() -> js_sys::Array {
@@ -3764,7 +3738,7 @@ mod js {
         /// page wrote or read earlier is a stale copy: its own, held since its last answer, left it out of KEPT).
         /// `misdeeds`: the MISDEED REGISTRY's items of every epoch before this one, `[[epoch, item]]` (`rules::misdeed`).
         #[allow(clippy::too_many_arguments)]
-        pub fn statement_build(&mut self, idlog_code: &[u8], items: js_sys::Array, epoch: f64, keepers: js_sys::Array, standing_code: &[u8], beacon_code: &[u8], beacon: &[u8], token_code: &[u8], bag_code: &[u8], queued: js_sys::Array, posted: js_sys::Array, fresh: js_sys::Array, earlier: js_sys::Array, misdeeds: js_sys::Array) -> Result<JsValue, JsValue> {
+        pub fn statement_build(&mut self, idlog_code: &[u8], items: js_sys::Array, epoch: f64, keepers: js_sys::Array, standing_code: &[u8], beacon_code: &[u8], beacon: &[u8], token_code: &[u8], posted: js_sys::Array, fresh: js_sys::Array, earlier: js_sys::Array, misdeeds: js_sys::Array) -> Result<JsValue, JsValue> {
             use craftworks_reputation as R;
             let epoch = epoch as u64;
             let items: Vec<R::item::Item> = bytes_list(&items).iter().filter_map(|b| R::item::Item::decode(b)).collect();
@@ -3773,7 +3747,6 @@ mod js {
                 Some((x.get(0).as_f64()? as u64, js_sys::Uint8Array::new(&x.get(1)).to_vec()))
             }).collect();
             let keepers = bytes_list(&keepers);
-            let queued: Vec<craftworks_wallet::queue::Queued> = bytes_list(&queued).iter().filter_map(|b| craftworks_wallet::queue::Queued::decode(b)).collect();
             let posted: Vec<[u8; 32]> = posted.iter().filter_map(|r| bytes32("root", &r.as_string().unwrap_or_default()).ok()).collect();
             let earlier: Vec<(u64, [u8; 32])> = earlier.iter().filter_map(|x| {
                 let x = js_sys::Array::from(&x);
@@ -3781,14 +3754,13 @@ mod js {
             }).collect();
             let fresh: Vec<String> = fresh.iter().filter_map(|x| x.as_string()).collect();
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: keeper::craft(&ctx).1, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let k = keeper_ctx(standing_code, beacon_code, beacon)?;
             // THE BUILD (`rules::statement`: the delegate's too).
             let built = {
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
                 let is_fresh = |id: &[u8; 32]| fresh.contains(&hex(id));
                 let lines = |root: &[u8; 32]| self.0.statement_lines(root);
-                let inputs = craftworks_rules::statement::Inputs { epoch, items: &items, misdeeds: &misdeeds, keepers: &keepers, queued: &queued, posted: &posted, earlier: &earlier, ctx: &ctx, lot: &lot, keep: &k, fresh: &is_fresh, lines: &lines, audit: None };
+                let inputs = craftworks_rules::statement::Inputs { epoch, items: &items, misdeeds: &misdeeds, keepers: &keepers, posted: &posted, earlier: &earlier, ctx: &ctx, keep: &k, fresh: &is_fresh, lines: &lines, audit: None };
                 craftworks_rules::statement::build(&inputs, &got).map_err(err)?
             };
             let (st, kept) = match built {
@@ -3796,7 +3768,6 @@ mod js {
                 tokens::Step::Sign(_) => return Err(err("a statement never signs".into())),
                 tokens::Step::Done(x) => x,
             };
-            let pots = R::statement::Pots { keeper: craftworks_wallet::craft::keeper_pot(epoch), allowance: (craftworks_allowance_contract::POT, craftworks_allowance_contract::CAP), witness: craftworks_wallet::craft::witness_pot(epoch), halvings: craftworks_wallet::craft::halvings(epoch) };
             let mut blocks = std::collections::BTreeMap::new();
             let (root, parity) = st.tree(&mut blocks).ok_or_else(|| err("the statement's tree does not build".into()))?;
             let puts = js_sys::Array::new();
@@ -3811,27 +3782,14 @@ mod js {
                 let proof = freenet_prolly::proof::prove(&blocks, &root, d).map_err(|_| err("a statement line that does not prove".into()))?.encode();
                 owed.push(&[JsValue::from(js_sys::Uint8Array::from(&d[..])), js_sys::Uint8Array::from(&proof[..]).into()].into_iter().collect::<js_sys::Array>());
             }
-            // What its KEEPER POT pays: each keeper line, with its proof (`keeper_mint`).
-            let minted = js_sys::Array::new();
-            for (d, _) in st.lines.iter().filter(|(_, l)| l.keeper > 0 || l.witness > 0) {
-                let proof = freenet_prolly::proof::prove(&blocks, &root, d).map_err(|_| err("a statement line that does not prove".into()))?.encode();
-                minted.push(&[JsValue::from(js_sys::Uint8Array::from(&d[..])), js_sys::Uint8Array::from(&proof[..]).into()].into_iter().collect::<js_sys::Array>());
-            }
-            // THE ISSUANCE it makes (the monitor, TOKEN §7d MONITORED): keepers paid, the total, the largest share.
-            let pay: Vec<u128> = st.lines.values().map(|l| l.keeper).filter(|k| *k > 0).collect();
-            let total: u128 = pay.iter().sum();
-            let issuance = json!({ "keepers": pay.len(), "total": total.to_string(), "top": pay.iter().max().copied().unwrap_or(0).to_string(), "pot": pots.keeper.0.to_string() });
-            // Each PAID line (what an account earned: its keeper share, its witness fees).
-            let paid: serde_json::Value = st.lines.iter().filter(|(_, l)| l.keeper > 0 || l.witness > 0).map(|(d, l)| (hex(d), json!({ "keeper": l.keeper.to_string(), "witness": l.witness.to_string() }))).collect::<serde_json::Map<_, _>>().into();
-            Ok(js_obj(&[("root", JsValue::from(hex(&root))), ("posted", js_sys::Uint8Array::from(&posted[..]).into()), ("puts", puts.into()), ("lines", JsValue::from(st.lines.len() as f64)), ("kept", JsValue::from(kept as f64)), ("owed", owed.into()), ("keepers", minted.into()), ("issuance", js_sys::JSON::parse(&issuance.to_string())?), ("paid", js_sys::JSON::parse(&paid.to_string())?)]))
+            Ok(js_obj(&[("root", JsValue::from(hex(&root))), ("posted", js_sys::Uint8Array::from(&posted[..]).into()), ("puts", puts.into()), ("lines", JsValue::from(st.lines.len() as f64)), ("kept", JsValue::from(kept as f64)), ("owed", owed.into())]))
         }
         /// The ALLOWANCE's verdict of `epoch` (`allowance::verdict`; `owed`: `[[did, proof]]` from `statement_build`, under
         /// `root` hex): `{ done: null }` (nothing escrowed to it) or `{ done: { puts: [{ id, frames }] } }` — the program's
         /// state (if this page decided it) and the treasury's release.
         #[allow(clippy::too_many_arguments)]
-        pub fn allowance_verdict(&mut self, token_code: &[u8], allowance_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], token: &[u8], epoch: f64, root: &str, owed: js_sys::Array, now: f64) -> Result<JsValue, JsValue> {
+        pub fn allowance_verdict(&mut self, token_code: &[u8], allowance_code: &[u8], beacon: &[u8], idlog_code: &[u8], token: &[u8], epoch: f64, root: &str, owed: js_sys::Array, now: f64) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let ach = *blake3::hash(allowance_code).as_bytes();
             let root = bytes32("root", root).map_err(err)?;
             let lines: Vec<([u8; 32], Vec<u8>)> = owed.iter().map(|x| {
@@ -3840,7 +3798,7 @@ mod js {
             }).collect::<Result<_, JsValue>>()?;
             let step = {
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                allowance::verdict(&ctx, &lot, &got, &ach, &b32(token)?, epoch as u64, &root, &lines, now as u64)
+                allowance::verdict(&ctx, &got, &ach, &b32(token)?, epoch as u64, &root, &lines, now as u64)
             };
             let mut built = None;
             let v = token_step(step, |b| {
@@ -3862,13 +3820,12 @@ mod js {
         }
         /// `did`'s ALLOWANCE PAYOUT of `epoch` (`allowance::payout`): `{ done: null }` or `{ done: { amount, puts } }`.
         #[allow(clippy::too_many_arguments)]
-        pub fn allowance_payout(&mut self, token_code: &[u8], allowance_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], token: &[u8], epoch: f64, did: &[u8], now: f64) -> Result<JsValue, JsValue> {
+        pub fn allowance_payout(&mut self, token_code: &[u8], allowance_code: &[u8], beacon: &[u8], idlog_code: &[u8], token: &[u8], epoch: f64, did: &[u8], now: f64) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let ach = *blake3::hash(allowance_code).as_bytes();
             let step = {
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                allowance::payout(&ctx, &lot, &got, &ach, &b32(token)?, epoch as u64, &b32(did)?, now as u64)
+                allowance::payout(&ctx, &got, &ach, &b32(token)?, epoch as u64, &b32(did)?, now as u64)
             };
             let mut puts = Vec::new();
             let mut amount = None;
@@ -3884,100 +3841,43 @@ mod js {
             js_sys::Reflect::set(&js_sys::Reflect::get(&v, &"done".into())?, &"amount".into(), &JsValue::from(a.to_string()))?;
             Ok(v)
         }
-        /// MINT `did`'s keeper line of epoch `epoch`'s statement (`root` hex, `proof`) as $CRAFT stake (`keeper::mint`:
-        /// worked, anyone's; only under the ACCEPTED root): `{ want }`, `{ sign }` (never), or `{ done: null | { puts,
-        /// amount } }` — $CRAFT's contracts first when the network has not got them, then the chain (its witness queue).
-        #[allow(clippy::too_many_arguments)]
-        pub fn keeper_mint(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], did: &[u8], epoch: f64, root: &str, proof: &[u8], now: f64) -> Result<JsValue, JsValue> {
-            let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
-            let root = bytes32("root", root).map_err(err)?;
-            let step = {
-                let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                keeper::mint(&ctx, &lot, &got, &b32(did)?, epoch as u64, &root, proof, now as u64)
-            };
-            let mut minted = None;
-            let v = token_step(step, |r| {
-                let some = r.is_some();
-                minted = r;
-                Ok(if some { json!({}) } else { serde_json::Value::Null })
-            })?;
-            let Some(m) = minted else { return Ok(v) };
-            let puts: Vec<tokens::Put> = m.craft.into_iter().chain([m.chain]).collect();
-            let v = self.attach_puts(v, token_code, &puts)?;
-            let done = js_sys::Reflect::get(&v, &"done".into())?;
-            js_sys::Reflect::set(&done, &"amount".into(), &JsValue::from(m.amount.to_string()))?;
-            js_sys::Reflect::set(&done, &"fee".into(), &JsValue::from(m.fee.to_string()))?;
-            Ok(v)
-        }
-        /// CLAIM this account's $CRAFT stake for the next open claims epoch (`keeper::claim`: this node's member key
-        /// `public` made its chain's writer first, then the claim signed — `{ sign }` steps): `{ want }`, `{ sign }`, or
-        /// `{ done: null | { puts, epoch, amount } }` (the chain, then the claims registry).
-        #[allow(clippy::too_many_arguments)]
-        pub fn keeper_claim(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], did: &[u8], now: f64, public: &[u8], creds: js_sys::Array, sigs: js_sys::Array) -> Result<JsValue, JsValue> {
-            let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let did = b32(did)?;
-            let Some(dev) = account_device(&self.0, idlog_code, &did, public, &creds, &sigs)? else { return want_log(idlog_code, &did) };
-            let step = {
-                let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                keeper::claim(&ctx, &got, &did, now as u64, &dev)
-            };
-            let mut claimed = None;
-            let v = token_step(step, |r| {
-                let some = r.is_some();
-                claimed = r;
-                Ok(if some { json!({}) } else { serde_json::Value::Null })
-            })?;
-            let Some(c) = claimed else { return Ok(v) };
-            let puts: Vec<tokens::Put> = vec![c.chain];
-            let v = self.attach_puts(v, token_code, &puts)?;
-            let done = js_sys::Reflect::get(&v, &"done".into())?;
-            js_sys::Reflect::set(&done, &"epoch".into(), &JsValue::from(c.epoch as f64))?;
-            js_sys::Reflect::set(&done, &"amount".into(), &JsValue::from(c.amount.to_string()))?;
-            Ok(v)
-        }
         /// THE PAGE'S WITNESS on one queued entry (`witness::entry`; `queued`: its bytes; `me`: this node's member key,
-        /// its claim's; `standing_code`: the standing contract's code — a stake claim's writer's record is read for its
-        /// liveness): `{ want }`, or `{ done: { seated: false } | { refused: why } | { sign: { chain, seq, entry, owner } } }`
-        /// (bytes — what `WitnessSign` signs; `owner`: the staker whose seat it is, named in the container).
+        /// which holds votes in the clock's table or not): `{ want }`, or `{ done: { seated: false } | { later: why } |
+        /// { refused: why } | { sign: { chain, seq, entry, params } } }` (bytes — what `WitnessSign` signs).
         #[allow(clippy::too_many_arguments)]
-        pub fn witness_entry(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], queued: &[u8], me: &[u8], now: f64, standing_code: &[u8]) -> Result<JsValue, JsValue> {
+        pub fn witness_entry(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], queued: &[u8], me: &[u8], now: f64) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let q = craftworks_wallet::queue::Queued::decode(queued).ok_or_else(|| err("not a queued entry".into()))?;
             let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-            verdict_js(witness::entry(&ctx, &lot, &got, &q, &b32(me)?, now as u64, blake3::hash(standing_code).as_bytes()).map_err(err)?)
+            verdict_js(witness::entry(&ctx, &got, &q, &b32(me)?, now as u64).map_err(err)?)
         }
         /// An EPOCH STATEMENT's verdict for witness key `me` (`witness::statement`): the root THIS page computed for
         /// `epoch` (hex), signed at the statement's place when seated — as `witness_entry` answers.
         #[allow(clippy::too_many_arguments)]
-        pub fn witness_statement(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], epoch: f64, root: &str, me: &[u8]) -> Result<JsValue, JsValue> {
+        pub fn witness_statement(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], epoch: f64, root: &str, me: &[u8], now: f64) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-            verdict_js(witness::statement(&ctx, &lot, &got, epoch as u64, &bytes32("root", root).map_err(err)?, &b32(me)?))
+            verdict_js(witness::statement(&ctx, &got, epoch as u64, &bytes32("root", root).map_err(err)?, &b32(me)?, now as u64))
         }
         /// The params of epoch `epoch`'s statement's SIGNATURES CONTAINER (`witness::statement_at`): its poster makes it
         /// empty (`witness_put` with no key) beside the root, so a witness with no page open adds its signature to it.
         #[allow(clippy::too_many_arguments)]
-        pub fn statement_witness_params(token_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], epoch: f64) -> Result<js_sys::Uint8Array, JsValue> {
+        pub fn statement_witness_params(token_code: &[u8], beacon: &[u8], idlog_code: &[u8], epoch: f64) -> Result<js_sys::Uint8Array, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
-            Ok(js_sys::Uint8Array::from(&witness::statement_at(&ctx, &lot, epoch as u64).encode()[..]))
+            Ok(js_sys::Uint8Array::from(&witness::statement_at(&ctx, epoch as u64).encode()[..]))
         }
         /// A PUT of a place's WITNESS SIGNATURES container (`params`: its `witness::Params`, as a verdict's `sign.params`
         /// or a chain put's `witnesses` give them): `{ id, idBytes, frames }` — with witness key `key`'s signature `sig`
-        /// over `entry` signed at beacon height `at` (the delegate's, `frames_witness_sign`), for the staker `owner` (the
-        /// verdict's `sign.owner`: whose claim lets the key sign there), or, `key` empty, the container made empty (its
+        /// over `entry` signed at clock height `at` (the delegate's, `frames_witness_sign`), or, `key` empty, the container made empty (its
         /// chain's writer makes it: a witness with no page open only adds to one already there).
         #[allow(clippy::too_many_arguments)]
-        pub fn witness_put(&mut self, token_code: &[u8], params: &[u8], key: &[u8], owner: &[u8], entry: &[u8], sig: &[u8], at: f64) -> Result<JsValue, JsValue> {
+        pub fn witness_put(&mut self, token_code: &[u8], params: &[u8], key: &[u8], entry: &[u8], sig: &[u8], at: f64) -> Result<JsValue, JsValue> {
             let wp = craftworks_token_contract::witness::Params::decode(params).ok_or_else(|| err("not a witness container's params".into()))?;
             let state = if key.is_empty() {
                 wp.state(&[])
             } else {
                 let s = craftworks_token_contract::witness::WitnessSig { chain: wp.chain, seq: wp.seq, entry: b32(entry)?, at: at as u64, sig: sig.try_into().map_err(|_| err("a signature is 64 bytes".into()))? };
-                wp.state(&[(b32(key)?, b32(owner)?, s)])
+                wp.state(&[(b32(key)?, s)])
             };
             let (id, contract, state) = wire::puts::contract(token_code, params, &state);
             let id_bytes: [u8; 32] = contract.key().id().as_bytes().try_into().map_err(|_| err("a contract id".into()))?;
@@ -4003,10 +3903,9 @@ mod js {
             }
             out.into()
         }
-        /// The clock's lengths: `{ standing, claims, lead }` (heights a standing epoch, a claims epoch, and how long
-        /// before its epoch a claims registry stops taking claims).
+        /// Heights a standing epoch.
         pub fn clock() -> JsValue {
-            js_obj(&[("standing", JsValue::from(craftworks_reputation::EPOCH as f64)), ("claims", JsValue::from(craftworks_token_contract::supply::EPOCH as f64)), ("lead", JsValue::from(craftworks_token_contract::pointers::LEAD as f64))])
+            js_obj(&[("standing", JsValue::from(craftworks_reputation::EPOCH as f64))])
         }
         /// A witness-queue item: `{ token, owner, seq }` (hex), or null.
         pub fn queued_read(b: &[u8]) -> JsValue {
@@ -4015,56 +3914,20 @@ mod js {
                 None => JsValue::NULL,
             }
         }
-        /// THE STAKERS of claims epoch `epoch` — its VALID STAKERS, `V(E)` (`tokens::valid_of`: the one rule; stake pool
-        /// $CRAFT): `{ want }` (hex), then `{ done: [{ owner, amount, key }] }` (hex; amount in units).
-        #[allow(clippy::too_many_arguments)]
-        pub fn stakers(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], bag_code: &[u8], beacon_code: &[u8], epoch: f64) -> Result<JsValue, JsValue> {
-            let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: keeper::craft(&ctx).1, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
-            let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-            token_step(Ok(tokens::valid_of(&ctx, &lot, &got, epoch as u64)), |v| Ok(json!(v.iter().map(|c| json!({ "owner": hex(&c.owner), "amount": c.amount.to_string(), "key": hex(&c.key) })).collect::<Vec<_>>())))
-        }
-        /// POINT to this account's claim for claims epoch `epoch` once accepted (`keeper::point`, dated `now`): `{ want }`,
-        /// then `{ done: null }` (nothing to point to: not claimed, not accepted yet, pointed to already, or the epoch
-        /// frozen) or `{ done: { put } }` (the pointer bag's put, `{ id, idBytes, frames }`: a token contract).
-        #[allow(clippy::too_many_arguments)]
-        pub fn keeper_point(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], bag_code: &[u8], beacon_code: &[u8], did: &[u8], epoch: f64, now: f64) -> Result<JsValue, JsValue> {
-            let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: keeper::craft(&ctx).1, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
-            let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-            let mut point = None;
-            let step = keeper::point(&ctx, &lot, &got, &b32(did)?, epoch as u64, now as u64);
-            let v = token_step(step, |p| {
-                let some = p.is_some();
-                point = p;
-                Ok(if some { json!({}) } else { serde_json::Value::Null })
-            })?;
-            let Some(p) = point else { return Ok(v) };
-            let done = js_sys::Reflect::get(&v, &"done".into())?;
-            let (id, contract, state) = wire::puts::contract(token_code, &p.params, &p.state);
-            let id_bytes: [u8; 32] = contract.key().id().as_bytes().try_into().map_err(|_| err("a contract id".into()))?;
-            js_sys::Reflect::set(&done, &"put".into(), &self.put_obj(&account::Put { id, id_bytes, contract, state })?)?;
-            Ok(v)
-        }
-        /// The PUT of bag `k` of the $CRAFT STAKE POINTERS of claims epoch `epoch` made EMPTY (`pointers::Params`): a page
-        /// makes the coming epochs' first bags, so the delegate — which cannot make a contract — can add to them.
-        pub fn stake_pointers_put(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], epoch: f64, k: u32) -> Result<JsValue, JsValue> {
-            let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let p = craftworks_token_contract::pointers::Params { code_hash: ctx.code_hash, pool: keeper::craft(&ctx).1, beacon: ctx.beacon, epoch: epoch as u64, k };
-            let (id, contract, state) = wire::puts::contract(token_code, &p.encode(), &p.state(&[]));
-            let id_bytes: [u8; 32] = contract.key().id().as_bytes().try_into().map_err(|_| err("a contract id".into()))?;
-            self.put_obj(&account::Put { id, id_bytes, contract, state })
-        }
-        /// The claim window (`keeper::claim_epoch`): the claims epoch a claim made at height `h` is for, or null.
-        pub fn claim_epoch(h: f64) -> JsValue {
-            keeper::claim_epoch(h as u64).map_or(JsValue::NULL, |e| JsValue::from(e as f64))
+        /// WHO HOLDS THE VOTES at height `h` (the clock's table in force, from its state as read; null: not there):
+        /// `{ from, given, lent, seats: [{ group, key, by, votes }] }` (hex) — `given`: the groups that took votes from the
+        /// seed for good; `lent`: votes lent back to it now; `by`: the member key that signs entries.
+        pub fn votes(&self, beacon: &[u8], h: f64) -> Result<JsValue, JsValue> {
+            let c = self.0.got(&b32(beacon)?).and_then(craftworks_clock_contract::wire::decode);
+            let Some(t) = c.as_ref().and_then(|c| c.table_at(h as u64)) else { return Ok(JsValue::NULL) };
+            let seats: Vec<_> = t.seats.iter().map(|s| json!({ "group": hex(&s.group), "key": hex(&s.key), "by": hex(&s.by), "votes": s.votes })).collect();
+            js_sys::JSON::parse(&json!({ "from": t.from, "given": t.given, "lent": t.loan, "seats": seats }).to_string())
         }
         /// A queued entry's STATUS (`queued`: its bytes): `{ want }`, or `{ done: { kind, stamp, signatures, accepted } |
         /// { kind, stamp, signatures, waiting: why } | { missing: why } }`.
         #[allow(clippy::too_many_arguments)]
-        pub fn entry_status(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], queued: &[u8]) -> Result<JsValue, JsValue> {
+        pub fn entry_status(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], queued: &[u8]) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let q = craftworks_wallet::queue::Queued::decode(queued).ok_or_else(|| err("not a queued entry".into()))?;
             let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
             let want = |w: Vec<[u8; 32]>| js_sys::JSON::parse(&json!({ "want": w.iter().map(|x| hex(x)).collect::<Vec<_>>() }).to_string());
@@ -4080,18 +3943,16 @@ mod js {
                 Err(w) => return want(vec![w]),
             };
             let Some(s) = s.and_then(|b| craftworks_token_contract::State::decode(&b)) else { return missing("its chain is not on the network") };
-            let Some(i) = s.entries.iter().position(|e| e.seq == q.seq) else { return missing("its chain holds no such entry") };
-            let e = &s.entries[i];
-            // Its SIGNATURES: the container of its place under its lot's claims epoch.
-            let (lot_epoch, _) = craftworks_token_contract::wallet::lot_of(e, i.checked_sub(1).map(|j| &s.entries[j]), d.margin).map_err(|w| err(w.into()))?;
-            let wp = tokens::witness_at(ctx.code_hash, &lot, d.beacon, &p.id(), q.seq, lot_epoch);
+            let Some(e) = s.entries.iter().find(|e| e.seq == q.seq) else { return missing("its chain holds no such entry") };
+            // Its SIGNATURES: the container of its place.
+            let wp = tokens::witness_at(ctx.code_hash, d.beacon, &p.id(), q.seq);
             let signatures = match tokens::there(&got, &wp.id()) {
                 Ok(b) => b.map_or(0, |b| wp.sigs(&b).len()),
                 Err(w) => return want(vec![w]),
             };
             let kind = format!("{:?}", e.body).split(|c: char| c == ' ' || c == '{' || c == '(').next().unwrap_or("").to_string();
             let base = json!({ "kind": kind, "stamp": e.stamp, "signatures": signatures, "chain": hex(&p.id()) });
-            match tokens::accepted(&lot, &got, &p, &d, &s, q.seq).map_err(err)? {
+            match tokens::accepted(&got, &p, &s, q.seq).map_err(err)? {
                 tokens::Step::Want(w) => want(w),
                 tokens::Step::Sign(_) => Err(err("a status never signs".into())),
                 tokens::Step::Done(r) => {
@@ -4106,25 +3967,28 @@ mod js {
         }
         /// An epoch STATEMENT root's acceptance (`root` hex): `{ want }`, or `{ done: { accepted: n } | { waiting: why } }`.
         #[allow(clippy::too_many_arguments)]
-        pub fn statement_status(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], epoch: f64, root: &str) -> Result<JsValue, JsValue> {
+        pub fn statement_status(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], epoch: f64, root: &str) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-            match tokens::statement_accepted(&lot, &got, ctx.code_hash, ctx.beacon, epoch as u64, &bytes32("root", root).map_err(err)?).map_err(err)? {
+            match tokens::statement_accepted(&got, ctx.code_hash, ctx.beacon, epoch as u64, &bytes32("root", root).map_err(err)?).map_err(err)? {
                 tokens::Step::Want(w) => js_sys::JSON::parse(&json!({ "want": w.iter().map(|x| hex(x)).collect::<Vec<_>>() }).to_string()),
                 tokens::Step::Sign(_) => Err(err("a status never signs".into())),
                 tokens::Step::Done(Ok(n)) => js_sys::JSON::parse(&json!({ "done": { "accepted": n } }).to_string()),
                 tokens::Step::Done(Err(why)) => js_sys::JSON::parse(&json!({ "done": { "waiting": why } }).to_string()),
             }
         }
-        /// $CRAFT's token id on this site's network (hex).
-        pub fn craft_id(token_code: &[u8], beacon: &[u8], idlog_code: &[u8]) -> Result<String, JsValue> {
-            Ok(hex(&keeper::craft(&token_ctx(token_code, beacon, idlog_code)?).1))
+        /// $CRAFT's token id on this site's network (hex): made as the match of what contributions (`contribution_code`) pay
+        /// in the token `paid` (WREN), `share` Craftworks' account.
+        pub fn craft_id(token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], contribution_code: &[u8], share: &[u8]) -> Result<String, JsValue> {
+            let ctx = token_ctx(token_code, beacon, idlog_code)?;
+            let matched = craftworks_token_contract::Matched { paid: b32(paid)?, program: *blake3::hash(contribution_code).as_bytes(), share: b32(share)? };
+            let d = craftworks_wallet::craft::definition(ctx.code_hash, ctx.beacon, ctx.idlog, matched);
+            Ok(hex(&craftworks_token_contract::id(&ctx.code_hash, &d.encode())))
         }
-        /// The beacon's OUTPUT at `height` (from its state as read; null: not there).
+        /// The clock's OUTPUT at `height` (from its state as read; null: not there).
         pub fn beacon_out(&self, beacon: &[u8], height: f64) -> Result<JsValue, JsValue> {
-            let s = self.0.got(&b32(beacon)?).and_then(craftworks_beacon_contract::wire::decode);
-            Ok(s.and_then(|s| s.steps.iter().find(|st| st.height == height as u64).map(|st| st.out)).map_or(JsValue::NULL, |o| js_sys::Uint8Array::from(&o[..]).into()))
+            let c = self.0.got(&b32(beacon)?).and_then(craftworks_clock_contract::wire::decode);
+            Ok(c.and_then(|c| c.out(height as u64)).map_or(JsValue::NULL, |o| js_sys::Uint8Array::from(&o[..]).into()))
         }
         /// The STANDING EPOCH of beacon height `height` (the keeper's: `craftworks_standing::EPOCH`).
         pub fn keeper_epoch(height: f64) -> f64 {
@@ -4168,7 +4032,7 @@ mod js {
             self.keeper_step(standing_code, step)
         }
         /// The STATEMENT BAG's address of epoch `epoch`, and a posted root's `{ epoch, root }` (null: not one).
-        /// The height an epoch statement's witnesses are drawn at (`statement::lot_height`).
+        /// The height an epoch statement's audits are drawn at (`statement::lot_height`).
         pub fn statement_lot_height(epoch: f64) -> f64 {
             craftworks_reputation::statement::lot_height(epoch as u64) as f64
         }
@@ -4187,11 +4051,11 @@ mod js {
         }
         /// A beacon STATE's height (null: not a beacon's state).
         pub fn beacon_state_height(state: &[u8]) -> JsValue {
-            craftworks_beacon_contract::wire::decode(state).map_or(JsValue::NULL, |s| JsValue::from(s.height() as f64))
+            craftworks_clock_contract::wire::height(state).map_or(JsValue::NULL, |h| JsValue::from(h as f64))
         }
         /// The beacon's height, from its state as read (null: not read).
         pub fn beacon_height(&self, beacon: &[u8]) -> Result<JsValue, JsValue> {
-            Ok(self.0.got(&b32(beacon)?).and_then(craftworks_beacon_contract::wire::decode).map_or(JsValue::NULL, |s| JsValue::from(s.height() as f64)))
+            Ok(self.0.got(&b32(beacon)?).and_then(craftworks_clock_contract::wire::height).map_or(JsValue::NULL, |h| JsValue::from(h as f64)))
         }
         /// An EDITION (`editions::edition`): `{ done: { id, name, cap, numbered, item, creator, royalty, sale,
         /// minted, open, mine } }` (`mine`: the copies minted to any of `owners` — this wallet's one-time owners).
@@ -4263,7 +4127,7 @@ mod js {
             let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
             token_step(wallet::view(&ctx, &got, &id, &b32(owner)?), |v| {
                 let d = &v.definition;
-                Ok(json!({ "id": hex(&id), "name": String::from_utf8_lossy(&d.name), "decimals": d.decimals, "creator": hex(&d.genesis_owner), "supply": d.genesis_amount.to_string(), "balance": v.balance.to_string(), "begun": v.begun, "staked": v.staked.to_string(), "mints": v.mints.iter().map(|(e, a, f, s)| json!({ "epoch": e, "amount": a.to_string(), "fee": f.to_string(), "stamp": s })).collect::<Vec<_>>() }))
+                Ok(json!({ "id": hex(&id), "name": String::from_utf8_lossy(&d.name), "decimals": d.decimals, "creator": hex(&d.genesis_owner), "supply": d.genesis_amount.to_string(), "balance": v.balance.to_string(), "begun": v.begun, "staked": v.staked.to_string(), "matches": v.matches.iter().map(|(c, a, s)| json!({ "contribution": hex(c), "amount": a.to_string(), "stamp": s })).collect::<Vec<_>>() }))
             })
         }
         /// SEND PRIVATELY from this account's DID chain (`wallet::send`, TOKEN §7f): `amount` (a decimal string) of the
@@ -4406,15 +4270,14 @@ mod js {
             }
             Ok(v)
         }
-        /// A PAYMENT's STATUS (`wallet::status`; `announce`: its bytes; the lot as for a receive): `{ done: null }` (its
+        /// A PAYMENT's STATUS (`wallet::status`; `announce`: its bytes): `{ done: null }` (its
         /// debit not there) or `{ done: { amount, stamp, stage: "settling" | "witnessing" | "accepted", why, signed } }`.
         #[allow(clippy::too_many_arguments)]
-        pub fn wallet_payment_status(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], announce: &[u8], now: f64) -> Result<JsValue, JsValue> {
+        pub fn wallet_payment_status(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], announce: &[u8], now: f64) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let a = craftworks_wallet::stealth::Announce::decode(announce).ok_or_else(|| err("not an announcement".into()))?;
             let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-            token_step(wallet::status(&ctx, &lot, &got, &a, now as u64), |s| {
+            token_step(wallet::status(&ctx, &got, &a, now as u64), |s| {
                 Ok(match s {
                     None => serde_json::Value::Null,
                     Some(s) => {
@@ -4458,27 +4321,26 @@ mod js {
         /// `sigs`: `{ sign }` steps), or, `seed` given (32 bytes), this wallet's stealth chain found by `announce`:
         /// `{ want }`, `{ sign }`, `{ done: { superseded: true, from, to, puts } | { superseded: false, why } }`.
         #[allow(clippy::too_many_arguments)]
-        pub fn wallet_supersede(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], queued: &[u8], now: f64, public: &[u8], creds: js_sys::Array, sigs: js_sys::Array, seed: &[u8], announce: &[u8]) -> Result<JsValue, JsValue> {
+        pub fn wallet_supersede(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], queued: &[u8], now: f64, public: &[u8], creds: js_sys::Array, sigs: js_sys::Array, seed: &[u8], announce: &[u8]) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let q = craftworks_wallet::queue::Queued::decode(queued).ok_or_else(|| err("not a queued entry".into()))?;
             let step = if seed.is_empty() {
                 let Some(dev) = account_device(&self.0, idlog_code, &q.owner, public, &creds, &sigs)? else { return want_log(idlog_code, &q.owner) };
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                wallet::supersede(&ctx, &lot, &got, &q.token.definition, &q.owner, q.seq, now as u64, &dev)
+                wallet::supersede(&ctx, &got, &q.token.definition, &q.owner, q.seq, now as u64, &dev)
             } else {
                 let a = craftworks_wallet::stealth::Announce::decode(announce).ok_or_else(|| err("not an announcement".into()))?;
                 if a.to != q.owner || a.token != q.token.definition {
                     return Err(err("an announcement of another chain than the entry's".into()));
                 }
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                wallet::supersede_private(&ctx, &lot, &got, &a, &b32(seed)?, q.seq, now as u64)
+                wallet::supersede_private(&ctx, &got, &a, &b32(seed)?, q.seq, now as u64)
             };
             let mut puts = Vec::new();
             let v = token_step(step, |r| {
                 Ok(match r {
                     Ok(s) => {
-                        let j = json!({ "superseded": true, "from": s.from, "to": s.to, "stamp": s.stamp, "keeperEpochs": s.keeper_epochs });
+                        let j = json!({ "superseded": true, "from": s.from, "to": s.to, "stamp": s.stamp, "matches": s.matches.iter().map(|m| hex(m)).collect::<Vec<_>>() });
                         puts.push(s.put);
                         j
                     }
@@ -4488,16 +4350,15 @@ mod js {
             self.attach_puts(v, token_code, &puts)
         }
         /// RECEIVE a payment this wallet found (`wallet::receive_private`; `announce`: its bytes) at beacon height `now`,
-        /// taken only once its debit is ACCEPTED (the lot: `pool` the stake pool's token, the bag's and beacon's codes):
+        /// taken only once its debit is ACCEPTED:
         /// `{ done: { amount, pending, unwitnessed, puts } }`.
         #[allow(clippy::too_many_arguments)]
-        pub fn wallet_receive_private(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], pool: &[u8], bag_code: &[u8], beacon_code: &[u8], announce: &[u8], now: f64) -> Result<JsValue, JsValue> {
+        pub fn wallet_receive_private(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], announce: &[u8], now: f64) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let lot = tokens::Lot { pool: b32(pool)?, bag: *blake3::hash(bag_code).as_bytes(), beacon_code: *blake3::hash(beacon_code).as_bytes(), idlog: ctx.idlog };
             let a = craftworks_wallet::stealth::Announce::decode(announce).ok_or_else(|| err("not an announcement".into()))?;
             let step = {
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                wallet::receive_private(&ctx, &lot, &got, &a, now as u64)
+                wallet::receive_private(&ctx, &got, &a, now as u64)
             };
             let mut puts = Vec::new();
             let v = token_step(step, |r| {
@@ -4555,7 +4416,7 @@ mod js {
         /// A TOKEN CHAIN put with its WITNESS QUEUE items (TOKEN §7a): `{ id, idBytes, frames, queue: [bytes],
         /// witnesses: [params] }` — one `Queued` per entry not in the state this core read (what this page wrote), for
         /// its writer to drop into the epoch's queue once the put is taken, and the params of that entry's WITNESS
-        /// SIGNATURES container (`witness::Params`, under its lot's claims epoch; the stake pool $CRAFT's) for its writer
+        /// SIGNATURES container (`witness::Params`) for its writer
         /// to make (empty, `witness_put`): a witness with no page open (the identity delegate) can only add to one
         /// already on the network.
         fn chain_put_obj(&mut self, token_code: &[u8], p: &tokens::Put) -> Result<JsValue, JsValue> {
@@ -4565,13 +4426,10 @@ mod js {
             let (queue, witnesses) = (js_sys::Array::new(), js_sys::Array::new());
             if let (Some(cp), Some(st)) = (craftworks_token_contract::ChainParams::decode(&p.params), craftworks_token_contract::State::decode(&p.state)) {
                 let before = self.0.got(&id_bytes).and_then(craftworks_token_contract::State::decode).and_then(|s| s.entries.last().map(|e| e.seq));
-                let margin = self.0.got(&cp.definition).and_then(craftworks_token_contract::Definition::decode).map(|d| d.margin);
-                let lot = tokens::Lot { pool: keeper::craft(&tokens::Ctx { code_hash: cp.code_hash, beacon: cp.beacon, idlog: cp.idlog }).1, bag: [0; 32], beacon_code: [0; 32], idlog: cp.idlog };
-                for (i, e) in st.entries.iter().enumerate().filter(|(_, e)| before.is_none_or(|b| e.seq > b)) {
+                for e in st.entries.iter().filter(|e| before.is_none_or(|b| e.seq > b)) {
                     let q = craftworks_wallet::queue::Queued { token: cp.tok(), owner: cp.owner, seq: e.seq };
                     queue.push(&js_sys::Uint8Array::from(&q.encode()[..]));
-                    let lot_epoch = margin.and_then(|m| craftworks_token_contract::wallet::lot_of(e, i.checked_sub(1).map(|j| &st.entries[j]), m).ok()).map(|x| x.0);
-                    witnesses.push(&lot_epoch.map_or(JsValue::NULL, |ep| js_sys::Uint8Array::from(&tokens::witness_at(cp.code_hash, &lot, cp.beacon, &cp.id(), e.seq, ep).encode()[..]).into()));
+                    witnesses.push(&js_sys::Uint8Array::from(&tokens::witness_at(cp.code_hash, cp.beacon, &cp.id(), e.seq).encode()[..]));
                 }
             }
             js_sys::Reflect::set(&o, &"queue".into(), &queue)?;
