@@ -390,6 +390,7 @@ export async function mount(ctx, el) {
     if (server?.id !== s.id) return openServer(s, cid);
     const c = cid && list().find(x => x.id.endsWith(`/${cid}`));
     if (c && channel?.id !== c.id) openChannel(c);
+    else if (c) showOpen(true); // (a phone, back at the list: its address asked for again)
   };
   addEventListener("craftworks:route", () => el.isConnected && ctx.route === "/chat" && at());
   await at();

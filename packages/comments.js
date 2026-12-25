@@ -33,6 +33,7 @@ export async function start(ctx) {
     .cw-cm .c > .rail::after { content: ""; width: 2px; background: var(--cw-line); border-radius: 1px; }
     .cw-cm .c > .rail:hover::after { background: var(--cw-accent); }
     .cw-cm .c > .body { display: grid; gap: 4px; min-width: 0; }
+    .cw-cm .c > .body.sought { outline: 2px solid var(--cw-accent); outline-offset: 6px; border-radius: var(--cw-radius-sm); }
     .cw-cm .c .text { overflow-wrap: anywhere; line-height: 1.55; margin: 0; }
     .cw-cm .c .text p { margin: 0 0 6px; }
     .cw-cm .c .kids { display: grid; gap: var(--cw-space-3); margin-top: var(--cw-space-2); }
@@ -156,7 +157,30 @@ export async function start(ctx) {
           kids,
         ),
       );
+      if (c.sought) soughtBox = box;
       return box;
+    }
+    // THE ONE LOOKED FOR (marked by `items`: a mention or a notification opened at it): gone to, and kept in view as the
+    // thread and the post above it go on arriving, until the person moves.
+    let soughtBox = null, held = null, moved = false;
+    const letGo = () => ((moved = true), clearTimeout(held), soughtBox?.querySelector(".body").classList.remove("sought"));
+    function goToSought() {
+      if (!soughtBox || moved) return;
+      if (!held) {
+        for (const e of ["wheel", "touchmove", "pointerdown", "keydown"]) addEventListener(e, letGo, { once: true, passive: true });
+        held = setTimeout(letGo, 15000);
+        // (Drawn before it is put on its page: that is a change of size too, and from then on its page's.)
+        const sized = new ResizeObserver(() => {
+          if (moved) return sized.disconnect();
+          const page = el.closest(".cw-page");
+          if (page) sized.observe(page);
+          goToSought();
+        });
+        sized.observe(el);
+      }
+      const at = soughtBox.querySelector(".body");
+      at.classList.add("sought");
+      at.scrollIntoView({ block: "center" });
     }
 
     const tree = h("div", { className: "tree" }, theme.loading("Reading the comments…"));
@@ -165,7 +189,9 @@ export async function start(ctx) {
     let lastCount = null;
     async function refresh() {
       const cs = await items.thread(ref, { outside });
+      soughtBox = null;
       tree.replaceChildren(...(cs.length ? cs.map(commentTree) : [theme.state("No comments yet.")]));
+      requestAnimationFrame(goToSought);
       lastCount = all_(cs).length;
       counted.forEach(f => f(lastCount));
     }

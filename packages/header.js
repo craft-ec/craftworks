@@ -53,6 +53,14 @@ export function mount(ctx, el) {
         border-radius: var(--cw-radius-sm); cursor: pointer; }
       .bar .inbox .results button:hover { background: var(--cw-hover); }
       .bar .inbox .results .where { color: var(--cw-muted); font-size: var(--cw-text-xs); }
+      .bar .inbox .results .why { color: var(--cw-danger); font-size: var(--cw-text-sm); }
+      .bar .inbox .results button.new { position: relative; padding-left: 22px; }
+      .bar .inbox .results button.new::before { content: ""; position: absolute; left: 8px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--cw-accent); }
+      .bar .inbox .results button.new .what { font-weight: 600; }
+      .bar .inbox[data-of] .results > button:not(.new) { padding-left: 22px; }
+      .bar .inbox .results .unread { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .bar .inbox .results .all { display: flex; justify-content: flex-end; }
+      .bar .inbox .results .all button { color: var(--cw-muted); font-size: var(--cw-text-sm); }
       .bar .inbox .results .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .bar .tasks > button { position: relative; }
       .bar .tasks > button.doing::after { content: ""; position: absolute; left: 50%; top: 50%; width: 28px; height: 28px; margin: -14px 0 0 -14px; box-sizing: border-box; border-radius: 50%;
@@ -99,41 +107,60 @@ export function mount(ctx, el) {
     }
     el.querySelector(".find")?.prepend(t.icon("search"));
   }));
-  // NOTIFICATIONS (the bell: each place with something unread, newest first — opened there) and MENTIONS (@: every message,
-  // post or comment that mentions this person — opened at that very item), each with its count (`activity`).
-  for (const box of el.querySelectorAll(".inbox:not(.tasks)")) {
+  // NOTIFICATIONS (the bell: a conversation or channel with its newest message, a post or a comment on a board) and
+  // MENTIONS (@: every message, post or comment that mentions this person), newest first, each opened at that very item —
+  // with how many are not read (`activity`). READ ONES STAY, quieter: looking at the list clears nothing.
+  for (const box of el.querySelectorAll(".inbox[data-of]")) {
     const of = box.dataset.of;
     const btn = box.querySelector("button");
     const out = box.querySelector(".results");
     ctx.optional("header: activity", ctx
       .require("activity")
       .then(async activity => {
-        const { h, icon, time } = await theme;
+        const { h, icon, time, loading } = await theme;
         const badge = n => (n ? h("span", { className: "cw-badge", textContent: String(n) }) : null);
         const directory = await ctx.require("directory");
-        const markdown = await ctx.require("markdown");
-        const count = () => (of === "recent" ? activity.recent().reduce((n, x) => n + x.count, 0) : activity.mentionsNew());
-        const drawBtn = () => btn.replaceChildren(icon(of === "recent" ? "bell" : "at"), ...[badge(count())].filter(Boolean));
-        const drawList = () => {
-          const list = of === "recent" ? activity.recent() : activity.mentions().slice(0, 30);
-          out.replaceChildren(
-            ...(list.length
-              ? list.map(x =>
-                  h(
-                    "button",
-                    { type: "button", onclick: () => ((out.hidden = true), of === "recent" ? (location.hash = x.route) : x.open()) },
-                    h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : null, ` · ${x.where}${x.count > 1 ? ` · ${x.count} new` : ""} · `, time(x.at)),
-                    h("span", { className: "what", textContent: markdown.plain(x.text ?? "") }),
-                  ),
-                )
-              : [h("p", { className: "none", textContent: of === "recent" ? "Nothing new." : "Nobody has mentioned you yet." })]),
-          );
+        const list = () => activity[of]();
+        const drawBtn = () => btn.replaceChildren(...[icon(of === "recent" ? "bell" : "at"), badge(list().reduce((n, x) => n + x.count, 0))].filter(Boolean));
+        let refused = null; // { key, why }: one that could not be opened, said on it
+        let drawn = null; // what the list shows, so the same list is never drawn again under a finger
+        let pressed = false;
+        const openOne = async x => {
+          const why = await ctx.optional("header: open", x.open(), () => "This could not be opened. Try again in a moment.");
+          refused = why ? { key: x.key, why } : null;
+          out.hidden = !why;
+          drawList();
         };
+        const row = x =>
+          h("button", { type: "button", className: x.read ? "" : "new", onclick: () => ctx.background("header: open", openOne(x)) },
+            h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : null, ` · ${x.where}${x.on ? ` · on ${x.on}` : ""}${x.count > 1 ? ` · ${x.count} new` : ""} · `, time(x.at), x.read ? null : h("span", { className: "unread", textContent: "Not read" })),
+            h("span", { className: "what", textContent: x.text }),
+            refused?.key === x.key ? h("span", { className: "why", role: "status", textContent: refused.why }) : null);
+        const drawList = () => {
+          if (out.hidden || pressed) return;
+          const all = list();
+          const is = JSON.stringify([all, refused, activity.ready()]);
+          if (is === drawn && out.firstChild) return;
+          drawn = is;
+          const top = out.scrollTop;
+          const focused = [...out.querySelectorAll("button")].indexOf(document.activeElement);
+          const none = of === "recent" ? "Nothing yet. Messages, posts and comments from your spaces and conversations show here." : "Nobody has mentioned you yet.";
+          out.replaceChildren(
+            ...(all.some(x => !x.read) ? [h("div", { className: "all" }, h("button", { type: "button", textContent: "Mark all as read", onclick: () => ctx.background("header: all read", activity.markAllRead(of)) }))] : []),
+            ...(all.length ? all.map(row) : activity.ready() ? [h("p", { className: "none", textContent: none })] : [loading("Looking in your spaces…")]),
+          );
+          out.scrollTop = top;
+          if (focused >= 0) out.querySelectorAll("button")[focused]?.focus({ preventScroll: true });
+        };
+        // (Never drawn again between a press and its click: the row pressed would be gone, and the click with it.)
+        out.addEventListener("pointerdown", () => (pressed = true));
+        for (const e of ["pointerup", "pointercancel"]) addEventListener(e, () => pressed && setTimeout(() => ((pressed = false), drawList())));
         drawBtn();
-        activity.onChange(() => (drawBtn(), out.hidden || drawList()));
+        activity.onChange(() => (drawBtn(), drawList()));
         btn.onclick = () => {
           out.hidden = !out.hidden;
-          if (!out.hidden) (drawList(), of === "mentions" && ctx.background("header: activity.mentionsSeen", activity.mentionsSeen()));
+          refused = drawn = null;
+          drawList();
         };
       }), () => box.hidden = true);
     addEventListener("mousedown", e => !out.hidden && !box.contains(e.target) && (out.hidden = true), true);
