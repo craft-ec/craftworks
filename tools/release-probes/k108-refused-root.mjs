@@ -142,6 +142,8 @@ const c1 = await board(C, ["c-1", "C, who joined after"]);
 say("C's node says", JSON.stringify(await said(C)));
 check("C saves in the space", c1.includes?.("c-1") && !String(c1).startsWith("ERR"), c1);
 check("A reads what C wrote", await has(A, "c-1", CROSS_DEVICE_MS), await board(A));
+// (B's board opened while it is a member: its page may hear of the removal within seconds, and then lists the space no more.)
+check("B reads it too, before it is put out", await has(B, "c-1", CROSS_DEVICE_MS), await board(B));
 await step("A kicks B", A.ev(async ([id, did]) => (await (await app.require("moderation")).of((await (await app.require("space")).mine()).find(s => s.id === id))).remove(did), [sid, bDid]), 180000).catch(e => say("kick:", e.message));
 await until("A's tree takes B out", async () => { const t = await treeOf(A); return t.members?.length === 2 && !t.members.includes(mb.id.slice(0, 8)); }, CROSS_DEVICE_MS, { every: 4000 }).then(() => check("A's tree takes B out", true), e => check("A's tree takes B out", false, e.message));
 const a2 = await board(A, ["a-2", "after B left"]);
