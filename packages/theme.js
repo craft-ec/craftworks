@@ -82,6 +82,9 @@ const LINES = {
   code: "M8.5 7L3.5 12l5 5M15.5 7l5 5-5 5",
   clear: "M6 5h12M12 5l-2 9M4 4l16 16M8 19h6",
   palette: "M12 3.5a8.5 8.5 0 1 0 0 17c1.8 0 2-1.2 1.4-2.2-.8-1.5.2-2.8 1.8-2.8h2.3a3 3 0 0 0 3-3c0-5-3.8-9-8.5-9zM7.5 12h.01M10 7.8h.01M14.5 8h.01",
+  queue: "M4 6h16M4 11h16M4 16h9M16 14.5v6l5-3z",
+  shuffle: "M3 7h3.5c4.5 0 6.5 10 11 10H21M3 17h3.5c1.6 0 2.8-1.2 3.8-2.8M13.7 9.8C14.7 8.2 15.9 7 17.5 7H21M18 4l3 3-3 3M18 14l3 3-3 3",
+  repeat: "M4 12V9.5A2.5 2.5 0 0 1 6.5 7H20M17 4l3 3-3 3M20 12v2.5a2.5 2.5 0 0 1-2.5 2.5H4M7 20l-3-3 3-3",
   play: "M7.5 4.5l12 7.5-12 7.5z",
   pause: "M8 5v14M16 5v14",
   folder: "M3.5 6h6l2 2.5h9V19h-17z",
@@ -275,7 +278,7 @@ export async function start(ctx) {
     /* On a phone the side (a layout's side slot, when one has any) folds away: the page has the whole width. */
     @media (max-width: 760px) {
       #app { grid-template: "head" auto "body" minmax(0, 1fr) "foot" auto / minmax(0, 1fr); }
-      #app > .slot-side { position: fixed; top: var(--cw-bar-now, var(--cw-bar)); bottom: var(--cw-dock-h); left: 0; z-index: 40; background: var(--cw-chrome); box-shadow: var(--cw-shadow-lg);
+      #app > .slot-side { position: fixed; top: var(--cw-bar-now, var(--cw-bar)); bottom: calc(var(--cw-dock-h) + var(--cw-np-h, 0px)); left: 0; z-index: 40; background: var(--cw-chrome); box-shadow: var(--cw-shadow-lg);
         transform: translateX(-110%); transition: transform .18s ease-out; }
       #app > .slot-side.open { transform: none; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .45); }
     }

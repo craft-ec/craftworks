@@ -304,6 +304,12 @@ decide what loads, and nothing else is asked. The post's own captions come first
   language, the size and Off; the same lines as a transcript under it, where a click plays from a line.
 - AN AUDIO plays as a video does (12-25): the same controls (`player-chrome`), on its cover, in one square size wherever
   it is — its page, a post, the editor — before and while it plays; no cover: its icon there. Its speed is on the bar.
+- WHAT PLAYS goes on whatever app is open (`now-playing`, the page's; 12-25). An app's frame ends when it is left, so an
+  audio always plays in the PAGE, and a cover in a frame shows and drives it; a video plays on its page and goes on in a
+  small window once that page is left while it plays (`lend`, `takeBack`). One thing plays at a time. `player-bar` shows it
+  over the dock: ONE SET OF CONTROLS, so no bar where the cover of what plays is on the screen with its own. Its QUEUE is
+  the list it was opened from (`list`), changed by hand (play next, add, move, take out, shuffle, repeat); an item one may
+  not open is passed over. Where one stopped in a long one is a preference of the account (`playing`, the last 40).
 - AN AUDIO's are something to READ (`read-along`, 12-24), beside its cover on its page: LYRICS, each line large, the one
   sung now standing out; or a TRANSCRIPT, in paragraphs by who speaks and where they pause, each with its time, with a
   search. Both follow what plays until the reader scrolls, and a press on any words plays from there. WITH NO TIMES

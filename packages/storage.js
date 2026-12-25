@@ -947,10 +947,17 @@ export async function start(ctx) {
       for (let i = 0; i < rows.length; ) {
         // (The rows this step takes: up to the tail's flush — at least one.)
         const these = rows.slice(i, i + Math.max(1, Core.flush_at() - core.tail_pending(id)));
-        await signed(() => {
+        const save = () => signed(() => {
           const kv = these.map(([key, value]) => [enc.encode(key), valueOf(value)]);
           return kv.length === 1 ? core.tail_prepare(id, kv[0][0], kv[0][1]) : core.tail_prepare_rows(id, kv);
         }, "saving to");
+        // FULL BY BYTES before its rows are due (12-25: songs with their covers, 9 KB a row — the 29th was refused, and so
+        // was every one after it, on every page opened later): flushed, then this step made again, once.
+        await save().catch(async e => {
+          if (!/flushed into its tree first/.test(String(e?.message ?? e)) || !core.tail_pending(id)) throw e;
+          await flush();
+          await save();
+        });
         if (i === 0 && afterCreate && (making || !listedHere))
           await Promise.resolve()
             .then(afterCreate)
