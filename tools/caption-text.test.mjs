@@ -36,3 +36,14 @@ test("a time typed by hand", () => {
   assert.equal(seconds("01:02,500"), 62.5);
   assert.equal(seconds("nonsense"), null);
 });
+test("words with no times stay so through a save, line by line and verse by verse", () => {
+  const p = parse("One\nTwo\n\nThree\nFour\n", { duration: 40 });
+  assert.deepEqual(p.cues.map(c => [c.text, !!c.gap]), [["One", false], ["Two", false], ["Three", true], ["Four", false]]);
+  const kept = write(p);
+  const again = parse(kept, { duration: 40 });
+  assert.ok(again.untimed);
+  assert.deepEqual(again.cues.map(c => [c.text, !!c.gap]), p.cues.map(c => [c.text, !!c.gap]));
+  assert.equal(write(again), kept);
+  // An earlier version reads the same file: every verse, none lost.
+  assert.deepEqual(kept.split(/\n\s*\n/).filter(b => b.includes("-->")).map(b => b.split("\n").slice(1).join("|").replace(/\|$/, "")), ["One|Two", "Three|Four"]);
+});

@@ -8,6 +8,7 @@
 // only the one SHOWN is fetched. The reader's language first, as they last chose it (`caption-store.prefs`: on or off,
 // language, size — every video, every device). A video says them on its picture; and for either, THE WORDS under it:
 // every line in order, in that same language, the one said now lit and kept in view, a click plays from it.
+// (An audio's are read with `read-along`: lyrics, or a transcript with its search.)
 //
 //   const mv = await ctx.require("media-view");
 //   const v = mv.create({ file, item, kind, cover, outside, label, onNote, onLevel, onLevels })
@@ -23,13 +24,16 @@ export async function start(ctx) {
   style.textContent = `@layer components {
 
     .cw-mv { display: grid; gap: 4px; max-width: 100%; }
-    .cw-mv audio { width: min(560px, 100%); }
+    /* AN AUDIO's PLAYER: its cover, ONE SIZE wherever it plays, before and while (its controls on it, as a video's). A
+       cover of another shape stands whole over itself, blurred; none: its icon. */
+    .cw-mv .cw-pc.audio, .cw-mv .cover.audio { width: min(360px, 100%); max-width: none; max-height: none; aspect-ratio: 1; margin: 0; border: 0; border-radius: var(--cw-radius); background: var(--cw-accent-soft); color: var(--cw-accent); }
+    .cw-mv .face { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; font-size: 5rem; cursor: pointer; }
+    .cw-mv .face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    .cw-mv .face img.under { inset: -10%; width: 120%; height: 120%; object-fit: cover; filter: blur(18px) brightness(.7); }
+    .cw-mv .cw-pc.audio .cw-pc-menu { position: absolute; left: auto; right: 10px; bottom: 52px; max-width: calc(100% - 20px); box-sizing: border-box; max-height: calc(100% - 64px); }
     .cw-mv .tags { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-mv .album { width: min(240px, 100%); aspect-ratio: 1; object-fit: cover; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); }
     .cw-mv .cover { position: relative; padding: 0; cursor: pointer; aspect-ratio: 16 / 9; width: min(560px, 100%); overflow: hidden; color: #fff; background: #111;
       border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); }
-    .cw-mv .cover.audio { aspect-ratio: 1; width: min(320px, 100%); background: var(--cw-accent-soft); color: var(--cw-accent); border: 0; border-radius: var(--cw-radius); }
-    .cw-mv .cover.audio .ic { place-items: start; padding: var(--cw-space-4); opacity: 1; }
     .cw-mv .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
     .cw-mv .cover .ic { font-size: 2rem; position: absolute; inset: 0; display: grid; place-items: center; opacity: 0.6; }
     .cw-mv .cover .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 56px; height: 40px; border-radius: 12px;
@@ -38,7 +42,7 @@ export async function start(ctx) {
     .cw-mv .cover .cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 4px 8px; font-size: 12px; text-align: left; color: #fff;
       background: linear-gradient(transparent, rgba(0, 0, 0, 0.7)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cw-mv .note { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-said { display: grid; gap: var(--cw-space-2); min-width: 0; }
+    .cw-said { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-2); min-width: 0; }
     .cw-said:empty { display: none; }
     .cw-said .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px var(--cw-space-2); font-size: var(--cw-text-sm); color: var(--cw-muted); }
     .cw-said .bar > .end { margin-left: auto; }
@@ -54,7 +58,6 @@ export async function start(ctx) {
     .cw-said .all p span { white-space: pre-line; overflow-wrap: anywhere; }
     .cw-said .all p.on { background: var(--cw-accent-soft); }
     .cw-said .all p.on time { color: var(--cw-accent); }
-    .cw-said .all.whole p { grid-template-columns: minmax(0, 1fr); cursor: default; background: none; }
 }`;
   document.head.append(style);
   const { h, icon } = await ctx.require("theme");
@@ -91,9 +94,14 @@ export async function start(ctx) {
     const t = file?.tags ?? {};
     const caption = [t.title, t.artist, t.album].filter(Boolean).length ? h("div", { className: "tags", textContent: [t.title, t.artist, t.album].filter(Boolean).join(" · ") }) : null;
     // (An inline video's controls are on its picture, as on its page: `player-chrome`.)
-    const media = h(kind, { controls: kind === "audio", playsInline: true, preload: "none" });
+    const media = h(kind, { playsInline: true, preload: "none" });
     if (kind === "video" && file?.preview) media.poster = file.preview;
     const stage = kind === "video" && place ? chrome.frame(h("div", {}, media), { width: file?.width, height: file?.height }) : null;
+    // AN AUDIO's: its cover, the controls on it.
+    const face = () => h("span", { className: "face" }, ...(file?.preview ? [h("img", { className: "under", src: file.preview, alt: "" }), h("img", { src: file.preview, alt: "" })] : [icon("audio")]));
+    const front = kind === "audio" ? face() : null;
+    const box = kind === "audio" ? chrome.frame(h("div", { className: "audio" }, front, media), { width: 1, height: 1 }) : stage;
+    const seat = h("div", { className: "seat" }); // where an audio's cover is, then its player
     // Where they are managed: the Caption app, for the item's own video, or THIS file in the item.
     const inside = cover && !["video", "audio"].includes(kindsCap.domain(itemKind));
     const manage = item ? `#/caption/for/${encodeURIComponent(item)}${inside ? `~${markdown.keyOf(file)}` : ""}` : null;
@@ -111,13 +119,22 @@ export async function start(ctx) {
     let asked = 0;
     let problem = "";
     let rows = [];
-    const all = h("div", { className: "all" });
+    let untimed = false; // an audio's words with no times: plain text
+    const all = h("div", { className: kind === "video" ? "all" : "" });
+    // AN AUDIO's words (`read-along`): loaded with the first there are.
+    let along = null;
+    const reader = () => (along ??= ctx.require("read-along").then(ra => {
+      const r = ra.create({ media, lyrics: NAME === "Lyrics", small: inside, player: seat, words: wordsOf, from });
+      all.replaceChildren(r.el);
+      return (along.made = r);
+    }));
     const bar = h("div", { className: "bar" });
 
     // WHAT IS SAID NOW: on the picture, and lit among the words.
     let lit = "";
     const now = (force = false) => {
       const at = media.currentTime;
+      if (kind === "audio") return along?.made?.now(at);
       const on = cues.flatMap((q, i) => (q.start <= at && at < q.end ? [i] : []));
       const key = on.join();
       if (key === lit && !force) return;
@@ -143,7 +160,7 @@ export async function start(ctx) {
     function draw() {
       c?.captions({ name: NAME, tracks: tracks.map(t => ({ id: t.ref, name: nameOf(t), note: t.lang && t.name !== subs.languageName(t.lang) ? subs.languageName(t.lang) : "" })), id: shown, on: choice.on, size: choice.size, pick: chosen, resize: size => save({ size }), manage: may ? manage : null });
       if (fixed) return;
-      const add = may && manage ? h("a", { className: "end", href: manage, textContent: tracks.length ? "Manage" : `Add ${NAME.toLowerCase()}` }) : null;
+      const add = may && manage ? h("a", { className: "end", href: manage, textContent: tracks.length ? "Manage" : `Add ${NAME === "Transcript" ? "a " : ""}${NAME.toLowerCase()}` }) : null;
       if (!tracks.length && !cues.length) return said.replaceChildren(...(add ? [h("div", { className: "bar" }, h("span", { textContent: `No ${NAME.toLowerCase()} yet` }), add)] : []));
       bar.replaceChildren(
         ...[
@@ -161,11 +178,9 @@ export async function start(ctx) {
       all.hidden = !opened || !cues.length;
       if (!said.contains(bar)) said.replaceChildren(bar, all);
     }
-    const drawWords = () => {
-      // (One line over the whole length: lyrics with no times, shown as they are.)
-      const whole = cues.length === 1 && cues[0].end - cues[0].start > 60;
-      all.classList.toggle("whole", whole);
-      rows = cues.map(q => h("p", { onclick: () => !whole && from(q.start) }, whole ? null : h("time", { textContent: clock(q.start) }), h("span", {}, wordsOf(q.text))));
+    const drawWords = async () => {
+      if (kind === "audio") return (cues.length || along) && (await reader()).set({ cues, untimed });
+      rows = cues.map(q => h("p", { onclick: () => from(q.start) }, h("time", { textContent: clock(q.start) }), h("span", {}, wordsOf(q.text))));
       all.replaceChildren(...rows);
       now(true);
     };
@@ -184,9 +199,9 @@ export async function start(ctx) {
       problem = "";
       const got = await subs.lines(t);
       if (mine !== asked) return;
-      if (got) cues = got.cues;
+      if (got) ({ cues, untimed = false } = subs.asHeard(got, kind === "audio"));
       else (cues = []), (problem = `${t.name} did not load.`);
-      drawWords();
+      await drawWords();
       draw();
     }
     // Remembered for every video, on this person's gesture (a guest's: for this page).
@@ -220,7 +235,7 @@ export async function start(ctx) {
         await have(ts);
         // An audio with none: the lyrics its own tags carry.
         const own = !ts.length && kind === "audio" ? await subs.carried(file) : null;
-        if (own && !fixed) (cues = own.cues), drawWords(), draw();
+        if (own && !fixed) ({ cues, untimed = false } = own), await drawWords(), draw();
       })().catch(e => ((prepared = null), (problem = ctx.say(e)), said.replaceChildren(h("div", { className: "bar" }, h("span", { role: "alert", textContent: `${NAME} did not load: ${problem}` }), h("button", { type: "button", className: "cw-btn chip", textContent: "Try again", onclick: () => prepare() }))))));
 
     let started = false;
@@ -228,8 +243,10 @@ export async function start(ctx) {
       if (started) return;
       started = true;
       if (place) {
-        el.replaceChildren(...[kind === "audio" && file?.preview ? h("img", { className: "album", src: file.preview, alt: file?.name ?? "" }) : null, caption, stage ?? media, note, said.parentNode ? null : said].filter(Boolean));
-        if (stage) on(chrome.attach(stage, media, { duration: file?.duration ?? 0, width: file?.width, height: file?.height }));
+        el.replaceChildren(...[kind === "audio" ? (seat.replaceChildren(box), seat) : box, caption, note, said.parentNode ? null : said].filter(Boolean));
+        const made = chrome.attach(box, media, front ? { duration: file?.duration ?? 0, cover: front } : { duration: file?.duration ?? 0, width: file?.width, height: file?.height });
+        // (An audio's words are read below it, never over its cover: `c` stays a picture's.)
+        if (stage) on(made);
       }
       media.autoplay = cover || autoplay; // a click on a cover (or the player's ▶) asked for it to play
       // (Beside the player, never after it: a long video's first half minute was buffered before its captions were asked.)
@@ -245,12 +262,14 @@ export async function start(ctx) {
     if (cover) {
       // A COVER until played: nothing loads before.
       const c = h("button", { type: "button", className: `cover${kind === "audio" ? " audio" : ""}`, title: `Play ${file?.name ?? kind}` });
-      if (file?.preview) c.append(h("img", { src: file.preview, alt: file?.name ?? "" }));
-      else c.append(h("span", { className: "ic" }, icon(kind === "audio" ? "audio" : "video")));
+      if (kind === "audio") c.append(face());
+      else if (file?.preview) c.append(h("img", { src: file.preview, alt: file?.name ?? "" }));
+      else c.append(h("span", { className: "ic" }, icon("video")));
       c.append(h("span", { className: "play", textContent: "▶" }), h("span", { className: "cap", textContent: [file?.name, file?.duration ? clock(file.duration) : ""].filter(Boolean).join(" · ") }));
       c.onclick = e => (e.stopPropagation(), play());
-      el.append(...[c, caption].filter(Boolean));
-    } else if (place) el.append(...[caption, stage ?? media, note, said].filter(Boolean));
+      if (kind === "audio") seat.append(c);
+      el.append(...[kind === "audio" ? seat : c, caption].filter(Boolean));
+    } else if (place) (kind === "audio" && seat.append(box)), el.append(...[caption, kind === "audio" ? seat : box, note, said].filter(Boolean));
     el.addEventListener("click", e => e.stopPropagation());
     return { el, media, said, note, play, prepare, on, show };
   }

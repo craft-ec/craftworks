@@ -39,14 +39,14 @@ export async function start(ctx) {
     if (spec.maker === "video-studio" && ref.type !== maker.MANIFEST && ref.key) m.vid = await maker.videoId(ref.key);
     const name = String(title || tags.title || file.name.replace(/\.[^.]+$/, "")).trim().slice(0, 300);
     const item = await items.submit({ board: space?.id ?? null, outside, title: name, body, kind, meta: m, audience: outside ? "public" : audience, write, files: [ref] });
-    // Its TIMED TEXT: the subtitles given, else the lyrics the file carries (untimed: one cue over the whole).
+    // Its TIMED TEXT: the subtitles given, else the lyrics the file carries (timed or not).
     if (spec.maker === "video-studio") {
       const subs = await ctx.require("caption-store");
       for (const s of subtitles) await subs.add(item, s).catch(e => ctx.failed("publish", e, `timed text ${s.name}: ${e.message}`));
       const lyrics = !subtitles.length && spec.domain === "audio" ? (await ctx.optional("publisher: maker.probe", maker.probe(file), () => null))?.lyrics : null;
       if (lyrics)
         await ctx.background("publisher: subs.add", subs
-          .add(item, `WEBVTT\n\n00:00:00.000 --> ${new Date(Math.max(1, ref.duration || 3600) * 1000).toISOString().slice(11, 23)}\n${lyrics.trim()}\n`, { label: kinds.attachLabel("caption", kind) }));
+          .add(item, lyrics, { label: kinds.attachLabel("caption", kind) }));
     }
     return { item, ref };
   }

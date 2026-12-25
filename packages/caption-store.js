@@ -18,7 +18,8 @@
 //                                         // or none: with the video; `file`: a media file inside the item
 //   await subs.update(ref, { lang, label, text })   await subs.remove(ref)   await subs.carry(from, to)
 //   await subs.one(ref, { outside })      await subs.mine({ sort, person, window })
-//   await subs.lines(track)               // its lines: { head, cues: [{ start, end, text, settings }] }, read once
+//   await subs.lines(track)               // its lines: { head, cues: [{ start, end, text, settings, gap }], untimed },
+//                                         // read once; untimed: plain text, its times only a spread
 //   subs.pick(tracks, { lang })           // the one to show this reader first
 //   await subs.prefs()   await subs.setPrefs({ on, lang, size })   // this person's, on every device
 //   subs.parse(text, { duration })   subs.write(parsed)   subs.toSrt(parsed)   subs.time(s)   subs.seconds("1:02.5")
@@ -55,7 +56,10 @@ function parse(source, { duration = 0 } = {}) {
       if (start == null || end == null) continue;
       cues.push({ start, end, text: lines.slice(at + 1).join("\n").trim(), settings: m[3].trim() });
     }
-    return { head: head.join("\n\n"), cues: cues.sort((a, b) => a.start - b.start) };
+    cues.sort((a, b) => a.start - b.start);
+    // (Kept with no times: a verse a cue, read back a line each.)
+    const untimed = head.includes(UNTIMED);
+    return untimed ? { ...spread(cues.flatMap(c => c.text.split("\n").map((text, i) => ({ text, gap: !i }))), duration || cues.at(-1)?.end), head: head.filter(x => x !== UNTIMED).join("\n\n") } : { head: head.join("\n\n"), cues };
   }
   // LRC: [mm:ss.xx] before each line (several: the line sung again); each lasts until the next.
   if (/^\s*\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]/m.test(given)) {
@@ -69,12 +73,24 @@ function parse(source, { duration = 0 } = {}) {
     cues.forEach((c, i) => (c.end = cues[i + 1]?.start ?? Math.max(c.start + 4, duration || 0)));
     return { head: "", cues: cues.filter(c => c.text) };
   }
-  // PLAIN LINES, no times: one after another over the whole length, to be timed.
-  const words = given.split("\n").map(l => l.trim()).filter(l => l && !/^WEBVTT/.test(l));
-  const each = duration ? duration / Math.max(1, words.length) : 3;
-  return { head: "", cues: words.map((w, i) => ({ start: i * each, end: (i + 1) * each, text: w, settings: "" })), untimed: true };
+  // PLAIN LINES, no times: `untimed`, one after another over the whole length until they are timed; an empty line begins
+  // a new verse (`gap`).
+  let gap = false;
+  const words = [];
+  for (const l of given.split("\n").map(l => l.trim())) {
+    if (l && !/^WEBVTT/.test(l)) words.push({ text: l, gap }), (gap = false);
+    else if (!l) gap = true;
+  }
+  return { head: "", ...spread(words, duration) };
 }
-const write = ({ head = "", cues }) => `WEBVTT\n\n${head ? `${head}\n\n` : ""}${cues.map(c => `${time(c.start, { hours: true })} --> ${time(c.end, { hours: true })}${c.settings ? ` ${c.settings}` : ""}\n${c.text.replace(/\n\s*\n+/g, "\n").replace(/-->/g, "→")}\n`).join("\n")}`;
+const UNTIMED = "NOTE no times";
+const spread = (lines, duration) => {
+  const each = duration ? duration / Math.max(1, lines.length) : 3;
+  return { cues: lines.map((l, i) => ({ start: i * each, end: (i + 1) * each, text: l.text, settings: "", ...(l.gap && i ? { gap: true } : {}) })), untimed: true };
+};
+// (With no times, a verse a cue: a cue ends at an empty line, so a song's words kept as one lost all after its first.)
+const verses = cues => cues.reduce((out, c) => (c.gap || !out.length ? out.push({ ...c }) : ((out.at(-1).text += `\n${c.text}`), (out.at(-1).end = c.end)), out), []);
+const write = ({ head = "", cues, untimed = false }) => `WEBVTT\n\n${untimed ? `${UNTIMED}\n\n` : ""}${head ? `${head}\n\n` : ""}${(untimed ? verses(cues) : cues).map(c => `${time(c.start, { hours: true })} --> ${time(c.end, { hours: true })}${c.settings ? ` ${c.settings}` : ""}\n${c.text.replace(/\n\s*\n+/g, "\n").replace(/-->/g, "→")}\n`).join("\n")}`;
 const toSrt = ({ cues }) => cues.map((c, i) => `${i + 1}\n${time(c.start, { hours: true, point: "," })} --> ${time(c.end, { hours: true, point: "," })}\n${c.text}\n`).join("\n");
 
 // ITS LANGUAGE: a code (BCP 47), named in the reader's own language.
@@ -100,7 +116,7 @@ const languages = () => COMMON.map(code => ({ code, name: languageName(code) || 
 const base = l => String(l ?? "").toLowerCase().split("-")[0];
 
 export async function start(ctx) {
-  const [items, files, space, edge] = await Promise.all(["items", "files", "space", "edge"].map(n => ctx.require(n)));
+  const [items, files, space, edge, kinds] = await Promise.all(["items", "files", "space", "edge", "kinds"].map(n => ctx.require(n)));
   const KIND = "caption";
   const MANIFEST = "application/vnd.craftworks.video+json";
 
@@ -214,17 +230,31 @@ export async function start(ctx) {
     // (Never inline: a long film's lines outgrow a row.)
     return files.put(new File([write(parsed)], "captions.vtt", { type: "text/vtt" }), { space: place, public: open, app: "caption", inline: false });
   }
+  // Lines AS READ with an audio (or a video, where no text is without times). A song's lyrics from before 12-24 are one
+  // cue over its whole length: plain text, a line each.
+  const asHeard = (got, audio) => {
+    if (!audio) return { ...got, untimed: false };
+    const [c, d] = got.cues;
+    const each = c ? c.end - c.start : 0;
+    // (Plain lines added before 12-24: spread evenly by us, to the millisecond, never by a person.)
+    if (d && got.cues.length > 3 && got.cues.every((q, i) => Math.abs(q.start - i * each) < 0.02 * (i + 1) && Math.abs(q.end - q.start - each) < 0.02)) return { ...got, untimed: true };
+    return got.cues.length === 1 && c.end - c.start > 60 ? { head: got.head, ...spread(c.text.split("\n").filter(l => l.trim()).map(text => ({ text })), c.end) } : got;
+  };
   const linesIn = (text, duration) => {
     const p = parse(text, { duration });
     if (!p.cues.length) throw new Error("There are no lines in it.");
     return p;
   };
+  // Whether it is for something HEARD, not seen: the item's own audio, or an audio file in a post.
+  const heard = (item, f) => kinds.domain(item?.kind) === "audio" || (!!f && kinds.mediaOf(f)?.domain === "audio");
   async function add(itemRef, source, { lang = "", label = "", place = undefined, file = null } = {}) {
     const name = typeof source === "string" ? "" : source.name ?? "";
     const item = await items.get(itemRef);
     if (!item) throw new Error("that item is not here");
     const { f, id } = await about(item, file);
     const parsed = linesIn(typeof source === "string" ? source : await source.text(), f?.duration);
+    // (Over a picture there is no text without times: a guess to be set right. A song's or a talk's words are read as text.)
+    if (!heard(item, f)) parsed.untimed = false;
     lang = String(lang || languageOf(name)).slice(0, 16);
     // (Its name: as given; a file's own where that says more than its language does.)
     label = String(label || (lang ? "" : name.replace(/\.\w+$/, ""))).slice(0, 60);
@@ -279,9 +309,7 @@ export async function start(ctx) {
     const m = await ctx.optional("caption-store: manifestOf", manifestOf(file), () => null);
     const words = String(m?.tags?.lyrics ?? "").trim();
     if (!words) return null;
-    const p = parse(words, { duration: m.duration });
-    // (No times in them: the words as one, never timed by guess.)
-    return p.untimed ? { head: "", cues: [{ start: 0, end: m.duration || 3600, text: words, settings: "" }] } : p;
+    return parse(words, { duration: m.duration });
   }
   // THIS PERSON's tracks wherever they are kept (another's — `person` — on their profile), within a list's window
   // (`items.feed` options: a feed bar's), newest first.
@@ -290,7 +318,7 @@ export async function start(ctx) {
     return (await items.feed.strict(person ? { person } : { yours: true }, { kinds: KIND, sort, ...options })).map(shape);
   }
   return {
-    tracksFor, pick, prefs, setPrefs, draft, keepDraft, add, one, update, remove, moveTo, carry, carried, mine, KIND, shape,
+    tracksFor, pick, prefs, setPrefs, draft, keepDraft, add, one, update, remove, moveTo, carry, carried, mine, heard, asHeard, KIND, shape,
     lines: ctx.total("caption-store.lines", () => null, lines),
     parse, write, toSrt, time, seconds, languages, languageName, languageOf,
   };

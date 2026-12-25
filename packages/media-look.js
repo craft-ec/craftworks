@@ -15,19 +15,15 @@ export async function start(ctx) {
     .cw-media { display: grid; gap: var(--cw-space-3); }
     .cw-media > :empty, .cw-media > .made:not(:has(:not(:empty))) { display: none; }
     .cw-media video:not(.cw-pc > video) { width: 100%; max-height: 70vh; background: #000; border-radius: var(--cw-radius); }
-    .cw-media audio { width: 100%; }
     .cw-media .level { font-size: var(--cw-text-xs); color: var(--cw-muted); }
     .cw-media .stage { position: relative; }
     .cw-media .stage .start { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 0; background: transparent; cursor: pointer; }
     .cw-media .stage .start span { display: grid; place-items: center; width: 72px; height: 52px; border-radius: 14px; background: rgba(0, 0, 0, 0.65); color: #fff; font-size: 24px; }
     .cw-media .stage .start:focus-visible span { outline: 2px solid var(--cw-accent); }
-    .cw-media .cover { width: min(320px, 70vw); aspect-ratio: 1; border-radius: var(--cw-radius); overflow: hidden; background: var(--cw-hover); display: grid; place-items: center; font-size: 4rem; }
-    .cw-media .cover img { width: 100%; height: 100%; object-fit: cover; }
     .cw-media.pic .frame { display: grid; place-items: center; background: #111; border-radius: var(--cw-radius); overflow: auto; max-height: 80vh; cursor: zoom-in; }
     .cw-media.pic .frame img { max-width: 100%; max-height: 80vh; object-fit: contain; }
     .cw-media.pic.actual .frame { cursor: zoom-out; place-items: start; }
     .cw-media.pic.actual .frame img { max-width: none; max-height: none; }
-    .cw-media select { font: inherit; padding: 4px 8px; border-radius: var(--cw-radius-sm); border: 1px solid var(--cw-line); background: var(--cw-surface); color: var(--cw-fg); }
 }`;
   document.head.append(style);
   const h = (await ctx.require("theme")).h;
@@ -91,9 +87,8 @@ export async function start(ctx) {
     if (!audio && f?.preview) video.poster = f.preview;
     // The whole poster is the ▶ (a click anywhere on it starts the player).
     const start = h("button", { type: "button", className: "start", title: "Play", "aria-label": "Play" }, h("span", { textContent: "▶" }));
-    const stage = chrome.frame(h("div", { className: "stage" }, video, start), { width: f?.width, height: f?.height });
+    const stage = audio ? null : chrome.frame(h("div", { className: "stage" }, video, start), { width: f?.width, height: f?.height });
     if (!audio) video.controls = false;
-    const speed = audio && ["podcast", "audiobook"].includes(v.kind) ? h("select", { title: "Speed", onchange: e => (video.playbackRate = Number(e.target.value)) }, ...[0.75, 1, 1.25, 1.5, 2].map(x => h("option", { value: x, textContent: `${x}×`, selected: x === 1 }))) : null;
     const scrubStrip = async () => {
       if (f?.type !== studio.MANIFEST) return;
       const m = await player.manifest(f);
@@ -104,7 +99,7 @@ export async function start(ctx) {
     // STILL BEING MADE (the uploader's devices, in the background): what is done, and what now.
     const making = h("span", { className: "level" });
     const kept = h("span", { className: "level" });
-    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making, kept), view.note, speed, view.said);
+    const el = h("div", { className: "cw-media" }, audio ? view.el : stage, h("div", { className: "made" }, making, kept), view.note, audio ? null : view.said);
     let quiet = 0; // checks in a row with nothing being made (the work may not have started yet)
     const showMaking = async () => {
       if (!el.isConnected || v.by !== (await space.me.strict())) return;
@@ -148,7 +143,8 @@ export async function start(ctx) {
         };
       ctx.background("media-look: scrubStrip", scrubStrip());
     };
-    return { el, start: begin, media: video };
+    // (`said`: an audio's lyrics or transcript, for the page to place beside its cover.)
+    return { el, start: begin, media: video, said: audio ? view.said : null, file: f };
   }
 
   return { full, fileOf };
