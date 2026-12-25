@@ -936,7 +936,7 @@ export async function start(ctx) {
     if (!held) return null;
     const self = await me();
     return ctx.stated(
-      held.map(e => ({ ...shape({ ...e, id: idOf(e.ref), by: self }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: true })),
+      held.map(e => ({ ...shape({ ...e, id: idOf(e.ref), by: self }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: !e.cut })),
       { s: "unknown", why: "from your list: the places they are in are being read" },
     );
   }

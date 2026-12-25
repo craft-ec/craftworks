@@ -8,14 +8,20 @@ const { start } = await import(new URL("../packages/yours.js", import.meta.url))
 async function made(state = "present") {
   const rows = new Map();
   const writes = [];
+  let gate = null; // (the table waited for)
+  const hold = () => {
+    let go;
+    gate = new Promise(r => (go = r));
+    return () => ((gate = null), go());
+  };
   const t = {
     rows: () => [...rows].map(([key, value]) => ({ key, value })),
-    decided: async () => ({ s: state }),
+    decided: async () => (await gate, { s: state }),
     putRows: async list => (writes.push(list), list.forEach(([k, v]) => (v === null ? rows.delete(k) : rows.set(k, v)))),
   };
   const mods = { space: { account: async () => ({}) }, storage: { table: async () => t } };
   const yours = await start({ require: async n => mods[n], optional: (_w, p, fb) => p.catch(fb) });
-  return { yours, rows, writes };
+  return { yours, rows, writes, hold };
 }
 const song = (id, at, more = {}) => ({ ref: `did:me/${id}`, kind: "music", title: id, body: "", at, files: [], meta: {}, ...more });
 const there = (id, at, sp) => ({ ...song(id, at), ref: `space:${sp}/${id}`, board: { id: sp, name: sp } });
@@ -50,13 +56,27 @@ test("made, changed and removed here", async () => {
   await yours.note("did:me/a", null);
   assert.deepEqual(await yours.held(["music"]), []);
 });
-test("a table not read yet writes nothing; an item too big for a row is listed without its text and pictures", async () => {
+test("made here: listed before its write has gone through, and gone at once when removed", async () => {
+  const { yours, hold } = await made();
+  await yours.keep([song("a", 50)], { kinds: ["music"], whole: true });
+  const go = hold();
+  const saved = yours.note("did:me/b", song("b", 60));
+  const removed = yours.note("did:me/a", null);
+  assert.deepEqual((await yours.held(["music"])).map(x => x.title), ["b"]);
+  go();
+  await Promise.all([saved, removed]);
+  assert.deepEqual((await yours.held(["music"])).map(x => x.title), ["b"]);
+});
+test("a table not read yet writes nothing; an item too big for a row is listed cut: no cover, then a short text", async () => {
   const unread = await made("unknown");
   await unread.yours.keep([song("a", 50)], { kinds: ["music"], whole: true });
   assert.equal(unread.writes.length, 0);
   const { yours } = await made();
-  const cover = [{ key: "f", tags: { artist: "A" }, preview: "p".repeat(12000) }];
-  await yours.keep([song("a", 50, { body: "x".repeat(9000) }), song("b", 51), song("c", 52, { files: cover, meta: { album: "B" } })], { kinds: ["music"], whole: true });
-  const [a, b, c] = await yours.held(["music"]);
-  assert.deepEqual([a.title, a.cut, b.cut, c.cut, c.files, c.meta], ["a", true, undefined, true, [{ key: "f", tags: { artist: "A" } }], { album: "B" }]);
+  const cover = { name: "a.mp3", preview: "p".repeat(12000), tags: { artist: "Nina Simone" } };
+  await yours.keep([song("covered", 50, { body: "all of it", files: [cover] })], { kinds: ["music"], whole: true });
+  const [c] = await yours.held(["music"]);
+  assert.deepEqual([c.cut, c.body, c.files], [true, "all of it", [{ name: "a.mp3", tags: cover.tags }]], "without its cover, its text whole");
+  await yours.note("did:me/covered", null);
+  await yours.keep([song("a", 50, { body: "x".repeat(9000) }), song("b", 51)], { kinds: ["music"], whole: true });
+  assert.deepEqual((await yours.held(["music"])).map(x => [x.title, !!x.cut, x.body?.length ?? 0]), [["a", true, 500], ["b", false, 0]]);
 });

@@ -11,21 +11,26 @@
 //   await yours.note(ref, item)        // one made or changed here (null: gone)
 //   await yours.keep(items, { kinds, since, whole, gone })   // the places read: the list made to match them
 //                                      // (`gone(entry)`: its place was read, so an entry not in `items` is dropped)
-const MOST = 8192; // a row at most this long: a bigger item without its text, then without its pictures (`cut`) — whole once its place is read
+const MOST = 8192; // a row at most this long: a bigger item is listed CUT (`cut`: no cover, then a short text), whole once its place is read
 const MARK = "~";
 const FIELDS = ["kind", "title", "body", "at", "edited", "aud", "private", "pub", "board", "files", "meta"];
 export async function start(ctx) {
   const [space, storage] = await Promise.all([ctx.require("space"), ctx.require("storage")]);
   let table = null;
   const tableOf = async () => (table ??= (await space.account()) ? storage.table("yours") : null);
-  addEventListener("craftworks:auth", () => (table = null));
+  addEventListener("craftworks:auth", () => ((table = null), fresh.clear()));
 
   const rowOf = it => {
-    const of = x => JSON.stringify(Object.fromEntries([...FIELDS, "cut"].filter(k => x[k] !== undefined && x[k] !== null && x[k] !== false && x[k] !== "").map(k => [k, x[k]])));
-    // (A cover is 10 KB and more: what has one was in no list. What it is — its kind, its fields, its files' tags — stays.)
-    const bare = { ...it, body: "", cut: true };
-    const less = [it, bare, { ...bare, files: (it.files ?? []).map(({ preview, inline, ...f }) => f) }];
-    return less.map(of).find(v => v.length <= MOST) ?? null;
+    const kept = Object.fromEntries(FIELDS.filter(k => it[k] !== undefined && it[k] !== null && it[k] !== false && it[k] !== "").map(k => [k, it[k]]));
+    const v = JSON.stringify(kept);
+    if (v.length <= MOST) return v;
+    // (Its covers go first — most of what is long: a preview is 10 to 20 KB — then its text.)
+    const bare = { ...kept, cut: true, ...(kept.files ? { files: kept.files.map(({ preview, inline, ...f }) => f) } : {}) };
+    for (const x of [bare, { ...bare, body: String(kept.body ?? "").slice(0, 500) }]) {
+      const v = JSON.stringify(x);
+      if (v.length <= MOST) return v;
+    }
+    return null;
   };
   const itemOf = row => {
     try {
@@ -35,7 +40,12 @@ export async function start(ctx) {
       return null;
     }
   };
-  const entries = t => t.rows().filter(r => r.value && !r.key.startsWith(MARK)).map(itemOf).filter(Boolean);
+  // MADE OR CHANGED HERE, listed at once, whatever the table still waits for (12-25: a song just uploaded was not in the
+  // library until its write had gone through): ref → its row (null: gone), kept until it is written.
+  const fresh = new Map();
+  const entries = t =>
+    [...t.rows().filter(r => !fresh.has(r.key)), ...[...fresh].map(([key, value]) => ({ key, value }))]
+      .filter(r => r.value && !r.key.startsWith(MARK)).map(itemOf).filter(Boolean);
   const markOf = (t, kind) => {
     const v = t.rows().find(r => r.key === MARK + kind)?.value;
     return v ? Number(v) : Infinity;
@@ -54,18 +64,23 @@ export async function start(ctx) {
     queue = ctx.optional("yours: a write before", p, () => null);
     return p;
   };
-  // (Only what differs is written; a table not read yet writes nothing: what differs is not known.)
+  // (Only what differs is written; a table not read yet writes nothing — null: what differs is not known.)
   async function write(want) {
     const t = await tableOf();
-    if (!t) return 0;
+    if (!t) return null;
     const st = await t.decided();
-    if (st?.s !== "present" && st?.s !== "absent") return 0;
+    if (st?.s !== "present" && st?.s !== "absent") return null;
     const now = new Map(t.rows().filter(r => r.value).map(r => [r.key, r.value]));
     const rows = want(t, now).filter(([k, v]) => (now.get(k) ?? null) !== v);
     if (rows.length) await t.putRows(rows, false);
     return rows.length;
   }
-  const note = (ref, it) => inTurn(() => write(() => [[ref, it ? rowOf(it) : null]]));
+  const note = (ref, it) => {
+    const row = it ? rowOf(it) : null;
+    fresh.set(ref, row);
+    // (Written, or already so; a table not decided keeps it here: the places read next correct the list.)
+    return inTurn(() => write(() => [[ref, row]])).then(n => (n !== null && fresh.get(ref) === row && fresh.delete(ref), n));
+  };
   const keep = (items, { kinds, since = 0, whole = false, gone = () => false }) =>
     inTurn(() =>
       write(t => {
