@@ -13,7 +13,7 @@
 const CSS = `
 .cwt { --t-bg: var(--cw-bg, Canvas); --t-fg: var(--cw-fg, CanvasText); --t-sur: var(--cw-surface, Canvas); --t-line: var(--cw-line, #8885); --t-mut: var(--cw-muted, GrayText); --t-hov: var(--cw-hover, #8882);
   --t-acc: var(--cw-accent, #2b50d8); --t-soft: var(--cw-accent-soft, #2b50d822); --t-bad: var(--cw-danger, #b3261e); --t-warn: light-dark(#8a5300, #f0bf6b); --t-ok: var(--cw-ok, #1d7544);
-  position: fixed; margin: 0; padding: 0; right: 12px; bottom: 64px; z-index: 2147483000; box-sizing: border-box; width: min(860px, calc(100vw - 24px)); height: min(700px, calc(100vh - 88px)); display: flex; flex-direction: column; overflow: hidden;
+  position: fixed; margin: 0; padding: 0; right: 12px; top: calc(var(--cw-bar-now, 56px) + 6px); bottom: 64px; z-index: 2147483000; box-sizing: border-box; width: min(860px, calc(100vw - 24px)); max-height: 700px; display: flex; flex-direction: column; overflow: hidden;
   background: var(--t-bg); color: var(--t-fg); border: 1px solid var(--t-line); border-radius: 14px; box-shadow: var(--cw-shadow-lg, 0 10px 34px #0005); font: 14px/1.45 var(--cw-font, system-ui, sans-serif); }
 .cwt[hidden] { display: none; }
 .cwt * { box-sizing: border-box; }
@@ -141,9 +141,13 @@ export function mount(ctx, el, stack) {
   let find = "";
   let most = 400;
   let found = null; // the line a problem was opened at
-  const matches = e => KINDS[kind][1](e) && (!find || `${e.step} ${words(e)}`.toLowerCase().includes(find));
+  let span = null; // ONE TASK's lines (`at`): the time it ran, and what they name (its table) — failures always
+  const near = e => { const t = stack.startedAt() + e.t; return t >= span.from - 50 && t <= span.to + 500; };
+  const inSpan = e => !span || (near(e) && (!span.find || lineOf(e).bad || `${e.step} ${words(e)}`.includes(span.find)));
+  const matches = e => inSpan(e) && KINDS[kind][1](e) && (!find || `${e.step} ${words(e)}`.toLowerCase().includes(find));
   function drawKinds() {
     $(".kinds").replaceChildren(
+      ...(span ? [chip(`Only “${span.what}” ×`, true, () => ((span = null), drawLog(true)))] : []),
       ...Object.entries(KINDS).map(([k, [name, is]]) => {
         const n = ["bad", "slow"].includes(k) ? log.filter(e => is(e) && e.step !== "mark").length : 0;
         return chip(n ? `${name} ${n}` : name, kind === k, () => ((kind = k), (most = 400), drawLog(true)));
@@ -187,6 +191,7 @@ export function mount(ctx, el, stack) {
   // The log where one problem was met.
   function openAt(e) {
     kind = "all";
+    span = null;
     find = $("input[type=search]").value = "";
     most = 1e6;
     found = e.t;
@@ -341,5 +346,12 @@ export function mount(ctx, el, stack) {
 
   addEventListener("keydown", e => e.key === "Escape" && !el.hidden && el.contains(document.activeElement) && stack.close());
   show("health");
-  return { shown: () => draw[tab]() };
+  // Opened for ONE TASK (the header's list): its lines alone, until the chip is pressed. (None names it: all of its time.)
+  const at = x => {
+    span = { ...x, to: x.to ?? Infinity };
+    if (!log.some(e => near(e) && `${e.step} ${words(e)}`.includes(x.find))) span.find = null;
+    (kind = "all"), (find = $("input[type=search]").value = "");
+    show("activity");
+  };
+  return { shown: () => draw[tab](), at };
 }
