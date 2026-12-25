@@ -3782,7 +3782,9 @@ mod js {
                 let proof = freenet_prolly::proof::prove(&blocks, &root, d).map_err(|_| err("a statement line that does not prove".into()))?.encode();
                 owed.push(&[JsValue::from(js_sys::Uint8Array::from(&d[..])), js_sys::Uint8Array::from(&proof[..]).into()].into_iter().collect::<js_sys::Array>());
             }
-            Ok(js_obj(&[("root", JsValue::from(hex(&root))), ("posted", js_sys::Uint8Array::from(&posted[..]).into()), ("puts", puts.into()), ("lines", JsValue::from(st.lines.len() as f64)), ("kept", JsValue::from(kept as f64)), ("owed", owed.into())]))
+            // The epochs each account proved keeping in (a group's month: `source::MONTH`).
+            let proven: Value = st.lines.iter().filter(|(_, l)| l.kept > 0).map(|(d, l)| (hex(d), json!(l.kept))).collect::<serde_json::Map<_, _>>().into();
+            Ok(js_obj(&[("root", JsValue::from(hex(&root))), ("posted", js_sys::Uint8Array::from(&posted[..]).into()), ("puts", puts.into()), ("lines", JsValue::from(st.lines.len() as f64)), ("kept", JsValue::from(kept as f64)), ("owed", owed.into()), ("proven", js_sys::JSON::parse(&proven.to_string())?)]))
         }
         /// The ALLOWANCE's verdict of `epoch` (`allowance::verdict`; `owed`: `[[did, proof]]` from `statement_build`, under
         /// `root` hex): `{ done: null }` (nothing escrowed to it) or `{ done: { puts: [{ id, frames }] } }` — the program's
@@ -3916,12 +3918,12 @@ mod js {
         }
         /// WHO HOLDS THE VOTES at height `h` (the clock's table in force, from its state as read; null: not there):
         /// `{ from, given, lent, seats: [{ group, key, by, votes }] }` (hex) — `given`: the groups that took votes from the
-        /// seed for good; `lent`: votes lent back to it now; `by`: the member key that signs entries.
+        /// seed for good; `lent`: whether it holds votes lent to it while others are away; `by`: the member key that signs entries.
         pub fn votes(&self, beacon: &[u8], h: f64) -> Result<JsValue, JsValue> {
             let c = self.0.got(&b32(beacon)?).and_then(craftworks_clock_contract::wire::decode);
             let Some(t) = c.as_ref().and_then(|c| c.table_at(h as u64)) else { return Ok(JsValue::NULL) };
             let seats: Vec<_> = t.seats.iter().map(|s| json!({ "group": hex(&s.group), "key": hex(&s.key), "by": hex(&s.by), "votes": s.votes })).collect();
-            js_sys::JSON::parse(&json!({ "from": t.from, "given": t.given, "lent": t.loan, "seats": seats }).to_string())
+            js_sys::JSON::parse(&json!({ "from": t.from, "given": t.given, "lent": t.loan != 0, "seats": seats }).to_string())
         }
         /// A queued entry's STATUS (`queued`: its bytes): `{ want }`, or `{ done: { kind, stamp, signatures, accepted } |
         /// { kind, stamp, signatures, waiting: why } | { missing: why } }`.
@@ -4035,6 +4037,10 @@ mod js {
         /// The height an epoch statement's audits are drawn at (`statement::lot_height`).
         pub fn statement_lot_height(epoch: f64) -> f64 {
             craftworks_reputation::statement::lot_height(epoch as u64) as f64
+        }
+        /// The epochs of proven keeping that make an account count for its group (`source::MONTH`).
+        pub fn proven_month() -> f64 {
+            craftworks_reputation::source::MONTH as f64
         }
         /// How far back a statement carries activity from (`statement::CARRY_BACK`).
         pub fn statement_carry_back() -> f64 {

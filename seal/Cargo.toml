@@ -1,0 +1,13 @@
+[package]
+name = "craftworks-seal"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "A keeper's sealed answer hashes, for a page's worker."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+wasm-bindgen = "=0.2.128"
+craftworks-standing = { path = "../standing" }

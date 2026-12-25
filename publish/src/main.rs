@@ -565,7 +565,7 @@ async fn main() -> Result<()> {
         std::fs::write(&off_config, b"{}").context("writing the token-off config")?;
         println!("token: OFF (no beacon, no tokens; Nodes, Wallet and Network left out)");
     }
-    let packages: [(&str, &str, PathBuf); 172] = [
+    let packages: [(&str, &str, PathBuf); 173] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -774,22 +774,24 @@ async fn main() -> Result<()> {
         ("explorer-app", "module", app.join("packages/explorer-app.js")),
         // THE WREN ALLOWANCE's program code (TOKEN §7d; `tokens-config` names its token: `allowance`).
         ("allowance-wasm", "bytes", contracts.join("allowance.wasm")),
+        // A CONTRIBUTION's code (TOKEN §7g): part of what $CRAFT is.
+        ("contribution-wasm", "bytes", contracts.join("contribution.wasm")),
         // THE KEEPER LOOP (TOKEN §7a): the service, and the standing contract's code (a node's record).
         ("keeper", "service", app.join("packages/keeper.js")),
         // THE PAGE'S WITNESS (TOKEN §7a): what its account's stake is drawn for, signed through its identity delegate.
         ("witness", "service", app.join("packages/witness.js")),
         ("standing-wasm", "bytes", contracts.join("standing.wasm")),
         ("token-wasm", "bytes", contracts.join("token.wasm")),
-        // THE BEACON (TOKEN §5a): every open page extends it when it stalls — the service, the beacon's code, its step
-        // (a classic worker's glue and wasm), and its set-up `{ params }` (BEACON_CONFIG; the default `{}` runs nothing).
+        // THE CLOCK (TOKEN §5b): the service every page reads it by, the clock's code, a keeper's seal (a classic worker's
+        // glue and wasm), and its set-up `{ params }` (BEACON_CONFIG; the default `{}` runs nothing).
         // VOUCHES (docs/REPUTATION.md): an account's public vouches, its table `vouches`.
         ("vouch", "service", app.join("packages/vouch.js")),
         ("reputation", "service", app.join("packages/reputation.js")),
         ("statement", "service", app.join("packages/statement.js")),
         ("beacon", "service", app.join("packages/beacon.js")),
-        ("beacon-wasm", "bytes", contracts.join("beacon.wasm")),
-        ("beacon-step-glue", "bytes", built.join("craftworks_beacon_step.js")),
-        ("beacon-step-wasm", "bytes", built.join("craftworks_beacon_step_bg.wasm")),
+        ("clock-wasm", "bytes", contracts.join("clock.wasm")),
+        ("seal-glue", "bytes", built.join("craftworks_seal.js")),
+        ("seal-wasm", "bytes", built.join("craftworks_seal_bg.wasm")),
         ("beacon-config", "bytes", if token_off { off_config.clone() } else { std::env::var("BEACON_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/beacon-config.json")) }),
         ("tokens-config", "bytes", if token_off { off_config.clone() } else { std::env::var("TOKENS_CONFIG").map(std::path::PathBuf::from).unwrap_or_else(|_| app.join("packages/tokens-config.json")) }),
         // SUPPORT (`{ support }`: its X25519 public key, hex; SUPPORT_CONFIG names the file): `index.health` seals each

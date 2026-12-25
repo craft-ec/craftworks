@@ -1,8 +1,8 @@
 // KEEPER, a service (TOKEN §7a: keepers are paid on PROVEN keeping): while a page is open, the STANDING RECORD of this
 // device's keeper — named by its MEMBER KEY (hex): the node refuses node queries from web apps, so a page never learns
 // its peer id or what its node hosts, and proves only what CRAFTWORKS keeps — in its standing contract. Each standing
-// epoch its HOLDINGS: the pieces of the files `keep` keeps whole (`keep.holdings`, fixed for the epoch); at each beacon
-// height SAMPLED for it, its ANSWER to the beacon's challenge: the asked pieces read (a read is keeping: Freenet evicts
+// epoch its HOLDINGS: the pieces of the files `keep` keeps whole (`keep.holdings`, fixed for the epoch); at each clock
+// height SAMPLED for it, its ANSWER to the clock's challenge: the asked pieces read (a read is keeping: Freenet evicts
 // what is read least), sealed in the page's worker (`beacon.sealed`), signed. Every record is signed by the member key
 // through its identity delegate (`tokenSign`, the standing domain). (Answering with the page CLOSED is the delegate's.)
 //
@@ -16,14 +16,14 @@
 export async function start(ctx) {
   const beaconSvc = await ctx.require("beacon");
   if (beaconSvc.status().off) return { status: () => ({ off: true }) };
-  const [node, auth, standingCode, beaconCode] = await Promise.all(["node", "auth", "standing-wasm", "beacon-wasm"].map(n => ctx.require(n)));
+  const [node, auth, standingCode, beaconCode] = await Promise.all(["node", "auth", "standing-wasm", "clock-wasm"].map(n => ctx.require(n)));
   const { core } = node;
   const Core = node.glue.CraftworksCore;
   const state = { key: null, epoch: null, files: 0, pieces: 0, listed: 0, opened: 0, answered: 0, last: null };
   let self = null; // { epoch, hosted, open } — this epoch's holdings ([id hex, size]) and whether its record is open
   let busy = false;
   let upTo = -1; // the last height handled
-  // How far back a catch-up looks (the beacon's state keeps its latest steps' outputs; older ones are null).
+  // How far back a catch-up looks (the clock's state keeps its latest steps' outputs; older ones are null).
   const BACK = 1024;
 
   // THE ASSIGNMENT of epoch `epoch` (`craftworks_standing::assign`): of the registry's live files and the keepers listed
@@ -82,25 +82,6 @@ export async function start(ctx) {
     return hosted;
   }
 
-  // THE SEAT'S NODE (owner 10-11): an account's witness seat names ONE node's key — the one most likely online, the
-  // node whose standing record answered the most challenges last epoch (ties: the lowest key). Every node of the
-  // account computes the same from the public records; only that one claims.
-  async function seatIsMine(epoch, me) {
-    const [membership, tokens] = await Promise.all(["membership", "tokens"].map(n => ctx.require(n)));
-    const list = (await membership.nodes()) ?? [{ key: me.member }];
-    if (list.length < 2) return true;
-    let best = null;
-    for (const n of list) {
-      const key = n.key.toLowerCase();
-      const id = tokens.hexOf(Core.keeper_record_id(standingCode, beaconCode, tokens.beacon, tokens.bytes(key)));
-      await tokens.read(id);
-      const rec = core.held_state(id);
-      const answered = (rec ? Core.standing_read(rec) : []).find(x => x.epoch === epoch - 1)?.answers ?? 0;
-      if (!best || answered > best.answered || (answered === best.answered && key < best.key)) best = { key, answered };
-    }
-    return best.key === me.member.toLowerCase();
-  }
-
   async function tick(h) {
     if (busy) return;
     busy = true;
@@ -125,31 +106,6 @@ export async function start(ctx) {
         self.registered = epoch;
         state.registered = epoch;
       }
-      // STAKE IN THE LOT (TOKEN §7a, C2b): its earned $CRAFT CLAIMED for the next claims epoch — an entry of its own
-      // $CRAFT chain (`Body::Claim`), its member key the witness key (made the chain's writer first) — only in the claim
-      // window, shortly before that epoch's freeze (`Core.claim_epoch`: a node asleep then is not seated), by the
-      // account's SEAT NODE only; queued for its witnesses like any entry (`putAll`), and — once they accepted it — its
-      // POINTER posted in the epoch's pointer bags (`keeper_point`), so readers find it. Nothing staked: nothing claimed.
-      const ce = Core.claim_epoch(h);
-      if (ce != null && self.claimed !== ce && (await seatIsMine(epoch, me))) {
-        self.claimed = ce;
-        const { creds } = await tokens.device();
-        const c = await run(sigs => core.keeper_claim(tokens.code, beacon, tokens.idlogCode, me.didBytes, h, public_, creds, sigs)).catch(e => (ctx.failed("keeper", e, `stake not claimed: ${e?.message ?? e}`), null));
-        if (c?.puts) {
-          await putAll(c.puts);
-          ctx.log("keeper", { what: `claimed in the witness lot: ${c.amount} units of $CRAFT, claims epoch ${c.epoch}` });
-        }
-      }
-      if (ce != null && self.pointed !== ce && !(h - (self.pointTried ?? -Infinity) < 16)) {
-        self.pointTried = h; // (its reads once every 16 heights while not pointed)
-        const bagCode = await ctx.require("bag-wasm");
-        const p = await run(() => core.keeper_point(tokens.code, beacon, tokens.idlogCode, bagCode, beaconCode, me.didBytes, ce, h)).catch(e => (ctx.failed("keeper", e, `claim not pointed to: ${e?.message ?? e}`), null));
-        if (p?.put) {
-          await putAll([p.put]);
-          self.pointed = ce;
-          ctx.log("keeper", { what: `its claim for claims epoch ${ce} accepted: pointed to` });
-        }
-      }
       if (!self.hosted.length) return;
       // OPEN the epoch: binding and holdings.
       if (!self.open) {
@@ -163,28 +119,23 @@ export async function start(ctx) {
       }
       // HANDED OVER (once an epoch): the identity delegate answers this epoch's challenges — and opens the next ones on
       // the same holdings — while this page is closed.
-      // With it the account it LISTS in each epoch's keepers registry, and — on the account's seat node — the stake it
-      // CLAIMS each claims epoch: an offline keeper is still listed, kept and seated (TOKEN §7d).
+      // With it the account it LISTS in each epoch's keepers registry: an offline keeper is still listed and kept (§7d).
       if (self.mandated !== epoch) {
         const { creds } = await tokens.device();
-        const seat = await ctx.optional("keeper: seatIsMine", seatIsMine(epoch, me), () => false);
         const bagCode = await ctx.require("bag-wasm");
-        const a = await auth.identity.keeperMandate(standingCode, beaconCode, beacon, epoch, self.hosted, tokens.code, tokens.idlogCode, bagCode, me.didBytes, public_, creds, seat).catch(e => ({ refused: e?.message ?? e }));
+        const a = await auth.identity.keeperMandate(standingCode, beaconCode, beacon, epoch, self.hosted, tokens.idlogCode, bagCode, me.didBytes, public_, creds).catch(e => ({ refused: e?.message ?? e }));
         if (a?.keeperMandated) {
           self.mandated = epoch;
-          ctx.log("keeper", { what: `epoch ${epoch}: the delegate keeps, lists${seat ? " and claims" : ""} with no page open too` });
+          ctx.log("keeper", { what: `epoch ${epoch}: the delegate keeps and lists with no page open too` });
           // The coming epochs' keepers registries MADE while a page is here (reading one nobody made makes it): a
           // delegate's own new contracts do not leave its node (freenet #5542) — it can only add to these.
           const index = await ctx.require("index");
           for (let e = epoch + 1; e <= epoch + 8; e++) await ctx.background("keeper: index.bag.read", index.bag.read(Core.keepers_address(e, 0), "making a coming keepers registry"));
-          // And the coming claims epochs' first STAKE POINTER bags (the delegate points to its claim into one).
-          const c = Math.floor(h / Core.clock().claims);
-          for (let e = c + 1; e <= c + 2; e++) await ctx.background("keeper: putAll", putAll([core.stake_pointers_put(tokens.code, beacon, tokens.idlogCode, e, 0)]));
         } else ctx.log("keeper", { what: `not handed to the delegate (${a?.refused ?? "no answer"})` });
       }
       // ANSWER every height of this epoch since the last one handled that is sampled for this keeper (one that came
-      // while it was sealing is not missed), while the beacon's state still holds its output. The beacon read into the
-      // core first (the beacon service takes its own reads out of it).
+      // while it was sealing is not missed), while the clock's state still holds its output. The clock read into the
+      // core first (the `beacon` service takes its own reads out of it).
       await tokens.read(hexOf(beacon));
       for (let x = Math.max(upTo + 1, h - BACK); x <= h; x++) {
         if (Core.keeper_epoch(x) !== epoch) continue;
@@ -203,7 +154,7 @@ export async function start(ctx) {
           await putAll(r.puts);
           state.answered++;
           state.last = x;
-          ctx.log("keeper", { what: `height ${x}: answered the beacon's challenge (${asked.length} piece(s))` });
+          ctx.log("keeper", { what: `height ${x}: answered the clock's challenge (${asked.length} piece(s))` });
         }
       }
       upTo = h;

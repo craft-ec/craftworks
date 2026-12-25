@@ -623,22 +623,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "craftworks-beacon-contract"
-version = "0.1.0"
-dependencies = [
- "blake3",
-]
-
-[[package]]
-name = "craftworks-beacon-step"
-version = "0.1.0"
-dependencies = [
- "craftworks-beacon-contract",
- "craftworks-standing",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "craftworks-clock-contract"
 version = "0.1.0"
 dependencies = [
@@ -906,6 +890,14 @@ dependencies = [
  "protocol",
  "serde",
  "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "craftworks-seal"
+version = "0.1.0"
+dependencies = [
+ "craftworks-standing",
  "wasm-bindgen",
 ]
 

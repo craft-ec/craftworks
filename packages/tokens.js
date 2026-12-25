@@ -8,14 +8,16 @@
 //   tokens.beacon  tokens.pay    // bytes: the beacon (the one `beacon` extends: one clock); the token editions are paid
 //                                // in (null: none)
 //   tokens.allowance             // { token, code } of the WREN ALLOWANCE (TOKEN §7d), or null: not set up
+//   tokens.craft                 // $CRAFT's id (hex), or null: no account set for Craftworks' share yet
 //   (a payment is RECEIVED only once its debit is ACCEPTED by its witnesses — `purse.receiveAll`'s `unwitnessed`)
 //   tokens.code  tokens.idlogCode
 //   await tokens.read(idHex)  await tokens.putAll(puts)  await tokens.run(sigs => core.…(…, sigs))  await tokens.now()
 //   await tokens.device()        // { member, creds }: this node and the account's credentials (what a step signs with)
 //   tokens.purse                 // THE PRIVATE WALLET (TOKEN §7f), below: seeds, what it found, pay, receive, payees
 //
-// ON when the page has a beacon (`beacon`, from its `beacon-config`); the `tokens-config` package (`{ pay, allowance }`,
-// hex ids) names the token editions are paid in and the token the allowance pays.
+// ON when the page has a beacon (`beacon`, from its `beacon-config`); the `tokens-config` package (`{ pay, allowance, share }`,
+// hex) names the token editions and contributions are paid in, the token the allowance pays, and the account Craftworks'
+// share of a contribution goes to — part of what $CRAFT is: fixed once the token is live.
 export async function start(ctx) {
   let cfg = {};
   try {
@@ -29,9 +31,8 @@ export async function start(ctx) {
   const hexOf = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
   const beacon = bytes(clock.id);
   const allowance = cfg.allowance ? { token: bytes(cfg.allowance), code: await ctx.require("allowance-wasm") } : null;
-  // THE LOT a payment's acceptance is read from (TOKEN §7a): the stake pool — $CRAFT, keepers' earned stake (`craft_id`:
-  // one per network; until enough stake is spread, the baseline keeps its seats) — the bag's and beacon's codes.
-  const lot = { pool: bytes(node.glue.CraftworksCore.craft_id(code, beacon, idlogCode)), bag: await ctx.require("bag-wasm"), beacon: await ctx.require("beacon-wasm") };
+  // $CRAFT (TOKEN §7g): made only as the match of what contributions pay, so its id names them (`craft_id`).
+  const craft = cfg.pay && cfg.share ? node.glue.CraftworksCore.craft_id(code, beacon, idlogCode, bytes(cfg.pay), await ctx.require("contribution-wasm"), bytes(cfg.share)) : null;
 
   // READ a contract so the core holds it (`node.read`; a contract the node does not have: "read, not there").
   const read = idHex => node.read(bytes(idHex), "reading a token contract", { absent: true });
@@ -70,7 +71,7 @@ export async function start(ctx) {
         const queuedIn = o.epoch ?? (o.done ? 0 : null);
         if (queuedIn != null) {
           if (queuedIn >= e - 1) continue; // in a queue its witnesses still read
-          const s = await run(() => core.entry_status(code, beacon, idlogCode, lot.pool, lot.bag, lot.beacon, bytes(o.q)));
+          const s = await run(() => core.entry_status(code, beacon, idlogCode, bytes(o.q)));
           if (s?.accepted != null || s?.missing) {
             await priv.put(`toqueue/${o.q}`, JSON.stringify({ ...o, done: true, accepted: true, ...(s?.missing ? { missing: s.missing } : {}) }));
             continue;
@@ -86,7 +87,7 @@ export async function start(ctx) {
             ctx.log("tokens", { what: `an entry no witness can sign any more, not superseded: ${r?.why ?? "no answer"}` });
           }
           ctx.log("tokens", { what: `an entry not accepted when its queue (epoch ${queuedIn}) aged out — queued again (${s?.waiting ?? "waiting"})` });
-        } else if (o.wit) await putOne(core.witness_put(code, bytes(o.wit), new Uint8Array(0), new Uint8Array(0), new Uint8Array(0), new Uint8Array(0), 0));
+        } else if (o.wit) await putOne(core.witness_put(code, bytes(o.wit), new Uint8Array(0), new Uint8Array(0), new Uint8Array(0), 0));
         await chained(Core.witness_queue_address, at, bytes(o.q), "queueing an entry for its witnesses");
         await priv.put(`toqueue/${o.q}`, JSON.stringify({ ...o, done: true, epoch: e }));
       } catch (err) {
@@ -97,8 +98,8 @@ export async function start(ctx) {
   // SUPERSEDE the wedged tail holding the queued entry `o` (TOKEN §3d; `wallet_supersede`: the one rule, in the core) —
   // this account's DID chain, signed by this node's device, or a stealth chain of this wallet's, by its one-time key.
   // Superseded: the supersede put (and kept to queue), the voided entries' rows closed, and what they voided owed again
-  // — a stealth chain's payment received again, the allowance's payouts scanned again from the first voided stamp, a
-  // keeper mint minted again (`remints`, by the statement loop).
+  // — a stealth chain's payment received again, the allowance's payouts scanned again from the first voided stamp (a voided
+  // match is owed again: anyone puts it).
   const closed = new Set();
   async function supersede(o, at) {
     const q = Core.queued_read(bytes(o.q));
@@ -117,7 +118,7 @@ export async function start(ctx) {
       seed = bytes(sd.seed);
       ann = bytes(f.a);
     }
-    const r = await run(sigs => core.wallet_supersede(code, beacon, idlogCode, lot.pool, lot.bag, lot.beacon, bytes(o.q), at, member, creds, sigs, seed, ann));
+    const r = await run(sigs => core.wallet_supersede(code, beacon, idlogCode, bytes(o.q), at, member, creds, sigs, seed, ann));
     if (!r?.superseded) return r;
     for (const p of r.puts ?? []) await putKept(p);
     for (const x of rows("toqueue/")) {
@@ -134,25 +135,21 @@ export async function start(ctx) {
       const from = Math.max(0, Math.floor(r.stamp / EPOCH) - 1);
       const allowed = Number(priv.rows().find(x => x.key === "allowed")?.value ?? from);
       if (from < allowed) await priv.put("allowed", String(from));
-      for (const ep of r.keeperEpochs ?? []) await priv.put(`remint/${ep}`, JSON.stringify({ epoch: ep, did: hexOf(me.didBytes) }));
     }
     // (Its own entries queued on the next pass — never from inside this one.)
     setTimeout(() => ctx.background("tokens: queueAll", queueAll()), 1000);
     return r;
   }
-  // KEEPER MINTS a supersede voided (their lines still owed): `[{ epoch, did }]`; `reminted(epoch)` once minted again.
-  const remints = () => rows("remint/");
-  const reminted = epoch => priv.remove(`remint/${epoch}`);
   // This account's OWN DID chains (the allowance's, $CRAFT's) checked for a WEDGED tail too: entries others append there
-  // (a keeper mint, by any page) are in no queue row of this page's — each chain's last entry, the same way.
+  // (a match, by any page) are in no queue row of this page's — each chain's last entry, the same way.
   async function wedgedOwn() {
     const at = await now();
     const me = await auth.check.strict();
-    for (const tid of [allowance?.token, bytes(Core.craft_id(code, beacon, idlogCode))].filter(Boolean)) {
+    for (const tid of [allowance?.token, craft && bytes(craft)].filter(Boolean)) {
       try {
         const t = await run(() => core.wallet_tail(code, beacon, idlogCode, tid, me.didBytes));
         if (!t?.queued || closed.has(hexOf(t.queued))) continue;
-        const s = await run(() => core.entry_status(code, beacon, idlogCode, lot.pool, lot.bag, lot.beacon, t.queued));
+        const s = await run(() => core.entry_status(code, beacon, idlogCode, t.queued));
         if (s?.accepted != null || s?.stamp == null || !Core.may_supersede(s.stamp, at)) continue;
         const r = await supersede({ q: hexOf(t.queued) }, at);
         ctx.log("tokens", { what: r?.superseded ? `a wedged tail of this account's chain superseded: entries ${r.from}–${r.to - 1}` : `this account's chain is wedged, not superseded: ${r?.why ?? "no answer"}` });
@@ -345,7 +342,7 @@ export async function start(ctx) {
     // that does not read) stops no other.
     const take = async (a, what) => {
       try {
-        const r = await run(() => core.wallet_receive_private(code, beacon, idlogCode, lot.pool, lot.bag, lot.beacon, a, at));
+        const r = await run(() => core.wallet_receive_private(code, beacon, idlogCode, a, at));
         await putAll(r.puts);
         if (r.puts?.length) got++;
         pending += r.pending ?? 0;
@@ -367,7 +364,7 @@ export async function start(ctx) {
       const from = Number(priv.rows().find(r => r.key === "allowed")?.value ?? Math.max(0, current - 8));
       for (let e = from; e <= current; e++) {
         try {
-          const r = await run(() => core.allowance_payout(code, allowance.code, beacon, idlogCode, lot.pool, lot.bag, lot.beacon, allowance.token, e, me.didBytes, at));
+          const r = await run(() => core.allowance_payout(code, allowance.code, beacon, idlogCode, allowance.token, e, me.didBytes, at));
           if (r?.puts?.length) {
             await putAll(r.puts);
             got++;
@@ -383,15 +380,13 @@ export async function start(ctx) {
         await onToken?.(hexOf(allowance.token));
       }
     }
-    // $CRAFT's WITNESS FEES (spendable, minted on the DID chain): moved to private like any payment (TOKEN §7f: a DID
-    // chain holds only stake — the keeper share stays there, locked, the lot's weight).
-    {
+    // $CRAFT UNLOCKED (its delay passed): moved to private like any payment (TOKEN §7f: a DID chain holds only stake).
+    if (craft) {
       const me = await auth.check.strict();
-      const craftId = Core.craft_id(code, beacon, idlogCode);
-      const v = await ctx.optional("tokens: run", run(() => core.wallet_view(code, beacon, idlogCode, bytes(craftId), me.didBytes)), () => null);
+      const v = await ctx.optional("tokens: run", run(() => core.wallet_view(code, beacon, idlogCode, bytes(craft), me.didBytes)), () => null);
       if (v && v.begun && v.balance !== "0") {
-        await shield(me, craftId, v.balance).catch(err => ctx.log("wallet", { what: `moving witness fees to private: ${err.message ?? err}` }));
-        await onToken?.(craftId);
+        await shield(me, craft, v.balance).catch(err => ctx.log("wallet", { what: `moving unlocked $CRAFT to private: ${err.message ?? err}` }));
+        await onToken?.(craft);
       }
     }
     for (const f of found().filter(f => f.edition)) {
@@ -482,9 +477,9 @@ export async function start(ctx) {
   // A payment's STATUS (`wallet_payment_status`): { amount, stamp, stage, why, signed } or null.
   async function status(a) {
     const at = await now();
-    return run(() => core.wallet_payment_status(code, beacon, idlogCode, lot.pool, lot.bag, lot.beacon, bytes(a), at));
+    return run(() => core.wallet_payment_status(code, beacon, idlogCode, bytes(a), at));
   }
   const purse = { seeds, moveFromRemoved, found, history, status, ensureCard, receiveAll, privately, pay, shield, payee, owners: () => found().map(f => bytes(f.to)), onChange: fn => priv.onChange(fn) };
 
-  return { on: true, purse, allowance, lot, beacon, pay: cfg.pay ? bytes(cfg.pay) : null, code, idlogCode, read, putAll, run, now, device, bytes, hexOf, remints, reminted };
+  return { on: true, purse, allowance, craft, beacon, pay: cfg.pay ? bytes(cfg.pay) : null, code, idlogCode, read, putAll, run, now, device, bytes, hexOf };
 }

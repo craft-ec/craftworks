@@ -1,6 +1,6 @@
 // NODES, an app (`#/nodes`; owner 10-11: "my machines and the work they do"): the account's nodes, each a row read
 // from the PUBLIC records (its standing record, the witness lot) — what it holds and proves for the network, which one
-// holds the account's witness seat — the files this node keeps, and the data the account used. Money is the Wallet's;
+// holds the account's votes — the files this node keeps, and the data the account used. Money is the Wallet's;
 // the network as a whole is the Network app's.
 export async function mount(ctx, el) {
   const theme = await ctx.require("theme");
@@ -28,7 +28,6 @@ export async function mount(ctx, el) {
   const page = PAGES.some(([k]) => k === (ctx.sub ?? "")) ? (ctx.sub ?? "") : "";
   (await ctx.require("where")).menu(PAGES.map(([k, label]) => ({ label, icon: { keeper: "archive", data: "chart" }[k] ?? "nodes", href: k ? `#/nodes/${k}` : "#/nodes", on: k === page })));
   const size = b => (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b >= 1e3 ? `${Math.round(b / 1e3)} KB` : `${b} B`);
-  const craft = n => (Number(BigInt(n ?? "0") / 1000000n) / 1000).toLocaleString(undefined, { maximumFractionDigits: 3 });
   const section = (title, note, n) => h("section", {}, title ? h("h3", { textContent: title }) : null, note ? h("p", { className: "note", textContent: note }) : null, n);
   // (The month to look at: Data used's, in its head.)
   const headEl = theme.head(...[TITLES[page][0], { sub: TITLES[page][1] }]);
@@ -38,7 +37,7 @@ export async function mount(ctx, el) {
   async function nodes() {
     const tokens = await ctx.require("tokens");
     if (!tokens.on) return [theme.state("This site does not run the keeping of files for others yet.")];
-    const [node, auth, membership, beaconSvc, statement, standingCode, beaconCode] = await Promise.all(["node", "auth", "membership", "beacon", "statement", "standing-wasm", "beacon-wasm"].map(n => ctx.require(n)));
+    const [node, auth, membership, beaconSvc, statement, standingCode, beaconCode] = await Promise.all(["node", "auth", "membership", "beacon", "statement", "standing-wasm", "clock-wasm"].map(n => ctx.require(n)));
     const { core } = node;
     const Core = node.glue.CraftworksCore;
     const { bytes, hexOf } = tokens;
@@ -46,27 +45,15 @@ export async function mount(ctx, el) {
     const did = hexOf(me.didBytes);
     const height = beaconSvc.status().height ?? 0;
     const e = Math.floor(height / Core.standing_epoch());
-    const c = Math.floor(height / Core.clock().claims);
     const stateOf = async idBytes => {
       const id = hexOf(idBytes);
       await tokens.read(id);
       return core.held_state(id) ?? null;
     };
-    // The witness SEAT: the account's place among the VALID STAKERS of this claims epoch (and the next, as far as its
-    // claims are accepted yet), naming one node's key.
-    const seat = {};
-    for (const x of [c, c + 1]) {
-      const v = await ctx.optional("nodes-app: tokens.run", tokens.run(() => core.stakers(tokens.code, tokens.beacon, tokens.idlogCode, tokens.lot.bag, tokens.lot.beacon, x)), () => []);
-      const mine = (v ?? []).find(k => k.owner === did);
-      if (mine) seat[x] = mine;
-    }
-    // ACCOUNT: the last two epochs' statement lines.
-    const acct = [];
-    for (const x of [e - 1, e - 2].filter(y => y >= 0)) {
-      const p = await ctx.optional("nodes-app: statement.paid", statement.paid(x, did), () => null);
-      acct.push([cell(String(x), "num"), p && p.keeper !== "0" ? cell("yes", "ok") : cell("no", "no"), cell(p ? craft(p.keeper) : "0", "num"), cell(p ? craft(p.witness) : "0", "num")]);
-    }
-    const seats = [c, c + 1].map(x => (seat[x] ? `Epoch ${x}: node ${seat[x].key.slice(0, 8)}, ${craft(seat[x].amount)} staked` : `Epoch ${x}: no seat`)).join(". ");
+    // The VOTES this account's nodes hold in the clock's table, and the epochs it proved keeping in.
+    await tokens.read(beaconSvc.status().id);
+    const seats = core.votes(tokens.beacon, height)?.seats ?? [];
+    const proven = await ctx.optional("nodes-app: statement.proven", statement.proven(e, did), () => null);
     // NODES: each node's standing record (its key names it).
     const list = (await membership.nodes()) ?? [{ index: 0, key: me.member, me: true }];
     const limits = await ctx.optional("nodes-app: limits", (await ctx.require("keep")).limits(list.map(n => n.key)), () => ({}));
@@ -78,10 +65,10 @@ export async function mount(ctx, el) {
       const now = eps.find(x => x.epoch === e);
       const last = eps.find(x => x.epoch === e - 1);
       const lastSeen = eps.map(x => x.last).find(x => x != null);
-      const holds = Object.values(seat).some(s => s.key === key);
+      const votes = seats.find(s => s.by === key)?.votes;
       rows.push(
         h("article", { className: "node" },
-          h("header", {}, h("span", { className: "pic" }, icon("nodes")), h("b", { textContent: `Node ${n.index}` }), h("code", { textContent: `${key.slice(0, 16)}…` }), n.me ? h("span", { className: "tag", textContent: "This node" }) : null, holds ? h("span", { className: "tag", textContent: "Holds your witness seat" }) : null),
+          h("header", {}, h("span", { className: "pic" }, icon("nodes")), h("b", { textContent: `Node ${n.index}` }), h("code", { textContent: `${key.slice(0, 16)}…` }), n.me ? h("span", { className: "tag", textContent: "This node" }) : null, votes ? h("span", { className: "tag", textContent: `Holds ${votes} vote(s)` }) : null),
           stats([
             ["Storage limit", limits[key] != null ? size(limits[key]) : "—"],
             ["Keeping", now ? size(now.bytes) : "—"],
@@ -94,7 +81,7 @@ export async function mount(ctx, el) {
     }
     return [
       ...rows,
-      section("What your account earned", `All your nodes together. Witness seat: ${seats}.`, table([["Epoch", "num"], ["Counted as keeper"], ["As keeper ($CRAFT, staked)", "num"], ["As witness ($CRAFT)", "num"]], acct)),
+      section("Storage your account proved", "All your nodes together. A month of it lets your account count for its group, and three such accounts give a group its votes.", stats([["Epochs proven", proven != null ? String(proven) : "—"], ["A month is", `${Core.proven_month()} epochs`]])),
     ];
   }
 

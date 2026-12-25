@@ -499,9 +499,9 @@ export async function start(ctx) {
     witnessSign: (chain, seq, entry, at) => call(() => core.frames_witness_sign(chain, seq, entry, at), "witnessing an entry"),
     // The WITNESS MANDATE: what the delegate needs to witness with no page open (codes, the beacon, the pool; the
     // standing code for the epoch statement it builds — the Block code is the core's own).
-    witnessMandate: (token, idlog, bag, beaconCode, beacon, pool, standing) => call(() => core.frames_witness_mandate(token, idlog, bag, beaconCode, beacon, pool, standing), "handing the witness round over"),
-    keeperMandate: (standingCode, beaconCode, beacon, epoch, hosted, tokenCode, idlogCode, bagCode, did, publicKey, creds, seat) =>
-      call(() => core.frames_keeper_mandate(standingCode, beaconCode, beacon, epoch, hosted, tokenCode, idlogCode, bagCode, did, publicKey, creds, seat), "handing the keeper round over"),
+    witnessMandate: (token, idlog, bag, clockCode, clock, standing) => call(() => core.frames_witness_mandate(token, idlog, bag, clockCode, clock, standing), "handing the witness round over"),
+    keeperMandate: (standingCode, beaconCode, beacon, epoch, hosted, idlogCode, bagCode, did, publicKey, creds) =>
+      call(() => core.frames_keeper_mandate(standingCode, beaconCode, beacon, epoch, hosted, idlogCode, bagCode, did, publicKey, creds), "handing the keeper round over"),
     // Leave to write one of the account's tables. The node may ask the person (its own prompt, which waits up to a
     // minute), so this waits longer than any other call.
     grant: tables => changing("", call(() => core.frames_grant(tables), `asking for ${tables.map(t => `“${t}”`).join(", ")}`, 90000, { once: true })),

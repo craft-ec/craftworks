@@ -78,7 +78,7 @@ export async function mount(ctx, el) {
     const waiting = mine.filter(f => !f.done && !f.edition);
     const amounts = await Promise.all(waiting.map(f => ctx.optional("wallet-app: purse.status", purse.status(f.a).then(s => BigInt(s?.amount ?? 0)), () => 0n)));
     const arriving = amounts.reduce((a, b) => a + b, 0n);
-    // STAKED: locked on the DID chain (a keeper's $CRAFT: what weighs its witness lot), counted in the total, never sent.
+    // STAKED: locked on the DID chain (matched $CRAFT), counted in the total, never sent.
     return { ...v, onId: onId.toString(), private: p.balance, arriving: arriving.toString(), chains: p.chains.filter(c => c.balance !== "0").length, total: (onId + BigInt(p.balance) + arriving + BigInt(v.staked ?? 0)).toString() };
   }
 
@@ -179,18 +179,13 @@ export async function mount(ctx, el) {
         );
         // THE HISTORY, newest first (the last 40): each line's status read from its chain and its witnesses.
         const items = purse.history(id).slice(0, 40);
-        const mints = [...(v.mints ?? [])].reverse();
-        if (!items.length && !mints.length) return hist.append(h("p", { className: "note", textContent: "Nothing yet." }));
+        const matches = [...(v.matches ?? [])].reverse();
+        if (!items.length && !matches.length) return hist.append(h("p", { className: "note", textContent: "Nothing yet." }));
         const tb = h("div", { className: "cw-rows" });
         hist.append(tb);
         const line = (pic, name, sub, amount, st) => theme.row({ pic: icon(pic), name, sub, end: [h("span", { className: "line" }, amount, st)] });
-        const earned = (m, name, amount, st) => tb.append(line("star", name, `Epoch ${m.epoch}`, h("span", { className: "amount in", textContent: `+${shown(amount, v.decimals)}` }), h("span", { className: "chip accepted", textContent: st })));
-        // EARNED BY KEEPING (TOKEN §7d): each epoch's keeper line, minted as stake (witnessed only under its accepted
-        // statement — what the chain holds here).
-        for (const m of mints) {
-          if (m.amount !== "0") earned(m, "Earned by keeping", m.amount, "staked");
-          if (m.fee && m.fee !== "0") earned(m, "Earned by witnessing", m.fee, "to spend");
-        }
+        // MATCHED (TOKEN §7g): as much new $CRAFT as each contribution paid this account, locked.
+        for (const m of matches) tb.append(line("star", "Matched what you were paid", `Contribution ${m.contribution.slice(0, 8)}`, h("span", { className: "amount in", textContent: `+${shown(m.amount, v.decimals)}` }), h("span", { className: "chip accepted", textContent: "locked" })));
         for (const it of items) {
           const what = it.kind === "send" ? `Sent to ${it.to ? directory.shown(it.to) : "someone"}` : it.kind === "shield" ? "Moved to private" : it.kind === "sale" ? "A sale of your edition" : "Received (private)";
           const out = it.kind === "send";
@@ -231,11 +226,10 @@ export async function mount(ctx, el) {
       }
     };
     const rows = table.rows();
-    // $CRAFT always first (TOKEN §7d: what keeping earns — one token, the same id for every page of this network),
-    // once anyone has minted it.
-    const craft = node.glue.CraftworksCore.craft_id(code, beacon, idlogCode);
+    // $CRAFT always first (TOKEN §7g: one token, the same id for every page of this network), once anyone was paid.
+    const { craft } = tokens;
     const craftCard = h("div");
-    ctx.optional("wallet-app: viewOf", viewOf(craft, me).then(() => craftCard.replaceWith(card(craft, me, true))), () => craftCard.replaceWith(h("p", { className: "note", textContent: "$CRAFT: none on this network yet. Keeping files for others earns it." })));
+    ctx.optional("wallet-app: viewOf", (craft ? viewOf(craft, me) : Promise.reject(new Error("no $CRAFT on this site"))).then(() => craftCard.replaceWith(card(craft, me, true))), () => craftCard.replaceWith(h("p", { className: "note", textContent: "$CRAFT: none on this network yet. Whoever a contribution pays gets as much of it." })));
     const others = rows.filter(r => r.key !== craft);
     out.append(craftCard, h("section", {}, h("h2", { textContent: "Other tokens" }), others.length ? h("div", { className: "cw-rows" }, ...others.map(r => card(r.key, me))) : h("p", { className: "note", textContent: "None yet. Someone can send you one, or add one by its id." }), addForm, said));
     return out;
