@@ -71,22 +71,22 @@ export async function run(boot) {
     const ix = await (healthIndex ??= require("index").catch(() => ((healthIndex = null), null)));
     await ix?.health?.({ k: "visit", s: "page", to: `${visit.pid}#${visit.n}`, why: "", d: { member: me === undefined ? "unknown" : !!me, spaces, boot: visit.boot, up: Math.round(performance.now() - t00), routes: visit.routes.slice(-12), faults: visit.faults, reconnects: visit.reconnects, waits, life } }).catch(() => {});
   }
-  // PROGRESS (`craftworks:progress` { lines }: the lifecycle's, one line per process in progress — FOUNDATION.md §1):
-  // drawn in one pill at the top; no lines, no pill.
-  // (Listening BEFORE the first page is shown: that waits for the login build, which says here why it is slow — 12-24.)
-  let pill = null;
-  addEventListener("craftworks:progress", ({ detail }) => {
-    const lines = detail?.lines ?? [];
-    if (!lines.length) return void pill?.remove();
-    if (!pill) {
-      pill = document.createElement("div");
-      pill.setAttribute("role", "status");
-      pill.style.cssText =
+  // BEFORE THE FIRST PAGE there is no header, so no list of tasks: why the page is slow to open (its login build busy on
+  // the node, 12-24) is said here, and only until a page is shown. Everything else a process says is the header's (`tasks`).
+  // (Listening before anything is asked: the first page waits for the login build.)
+  let notice = null;
+  addEventListener("craftworks:progress", async () => {
+    const p = ctx.appsOpened.size ? null : (await require("lifecycle")).procs().find(x => x.machine === "login-build" && x.s === "doing");
+    if (!p) return void notice?.remove();
+    if (!notice) {
+      notice = document.createElement("div");
+      notice.setAttribute("role", "status");
+      notice.style.cssText =
         "position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483002;background:Canvas;color:CanvasText;max-width:min(90vw,640px);" +
         "border:1px solid #8886;border-radius:12px;box-shadow:0 4px 18px #0004;padding:8px 14px;font-size:.9rem;text-align:center";
     }
-    pill.replaceChildren(...lines.map(t => Object.assign(document.createElement("div"), { textContent: `⏳ ${t}` })));
-    if (!pill.isConnected) document.body.append(pill);
+    notice.textContent = p.text;
+    if (!notice.isConnected) document.body.append(notice);
   });
   // THE PAGE MACHINE (FOUNDATION §3 `page`): RUNNING once a page is shown, HIDDEN while out of view (drafts send what
   // is owed then), UPDATING when a newer version is taken. Moved only along its own edges.
