@@ -14,7 +14,7 @@ const slot = (mode, ref, key) => `${mode}|${ref}|${key ?? ""}`;
 export async function mount(ctx, el) {
   const [subs, items, directory, theme, space, kinds, markdown] = await Promise.all(["caption-store", "items", "directory", "theme", "space", "kinds", "markdown"].map(n => ctx.require(n)));
   // The FEED BAR (every content app's): which captions, over which window, in which order.
-  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw() });
+  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw(), onMore: () => listView?.refresh() });
   const me = await space.me();
   const MEDIA = [...kinds.inDomain("video"), ...kinds.inDomain("audio")];
   el.innerHTML = `
@@ -231,7 +231,7 @@ export async function mount(ctx, el) {
     listView = ctx.view(host, {
       read: async () => {
         const got = via ? await at.read(at.saved ? {} : { sort: bar.sort(), ...bar.options() }) : null;
-        const ts = got ? ctx.stated(got.map(subs.shape), got.state) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(person ? { person } : {}) }));
+        const ts = got ? ctx.stated(got.map(subs.shape), (at.saved ? got : bar.reorder(got)).state) : bar.reorder(await subs.mine({ sort: bar.sort(), ...bar.options(), ...(person ? { person } : {}) }));
         // BY WHAT THEY ARE FOR, in the order they came.
         const groups = new Map();
         for (const t of ts) (groups.get(t.in) ?? groups.set(t.in, []).get(t.in)).push(t);
@@ -258,7 +258,7 @@ export async function mount(ctx, el) {
     const host = h("div");
     listView = ctx.view(host, {
       read: async () => {
-        const vs = await items.list(id ? { board: id } : { discover: true }, "new", MEDIA, id ? {} : bar.options());
+        const vs = bar.reorder(await items.list(id ? { board: id } : { discover: true }, "new", MEDIA, bar.options()));
         const out = await Promise.all(vs.map(async it => ({ it, tracks: await subs.tracksFor(it.ref, undefined, { outside: await items.outsideOf(it.ref) }) })));
         return ctx.stated(out, vs.state);
       },
@@ -267,7 +267,7 @@ export async function mount(ctx, el) {
           h("section", { className: "group" }, of(it, {
             sub: tracks.length ? [...new Set(tracks.map(t => t.name))].join(", ") : `No ${nameFor(it).toLowerCase()} yet`,
             end: h("a", { className: "cw-btn", href: link("for", it.ref), textContent: tracks.length ? "Open" : addOf(it) }),
-          })))),
+          }))), bar.older("Older", vs.length)),
       looks: { empty: id ? "No videos or audio in this space yet. Captions go with them." : "No public videos or audio yet." },
     });
     return h("div", {}, head(at.title, { sub: id ? "What is in this space, and the languages each has. Any member can add one." : "Public videos and audio, and the languages each has. Anyone can add one." }), ...(id ? [] : [bar.el()]), host);

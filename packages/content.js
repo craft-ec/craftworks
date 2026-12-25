@@ -317,6 +317,8 @@ export async function start(ctx) {
       loadAll,
       ownAll,
       hasMore: () => paged && more,
+      // PAGED: the time (ms) down to which every item is held — 0: all of them; Infinity: no page read yet.
+      floor: () => (!paged || !more ? 0 : /^t[0-9a-z]{9}/.test(oldest ?? "") ? parseInt(oldest.slice(1, 10), 36) : Infinity),
       paged,
       reactions: () => reactionsOf(every()),
       settled: Promise.all([t.settled, r?.settled, first]).then(() => {}),

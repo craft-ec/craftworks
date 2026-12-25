@@ -66,6 +66,14 @@ person is no longer in that space. A kind is answered from the list only from th
 whole; an item over 8 KB is listed cut (no cover, then a short text), and is not edited from there. What OTHERS wrote in one's spaces has no such
 list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k108-yours`.
 
+**A feed is read by NUMBER** (12-25, `items.feed` `{ count }`; the feed bar asks 20 at a time, more as the end is scrolled
+to): New is the newest so many whenever they were made, never a span of days. Each place says down to what time it holds
+every item; only the one that holds least far is read further (a space's next page, the public lists' month before), until
+that many are known to be the newest — then only what holds them is opened, their comments and votes read. While a place
+has not answered yet, nothing older is read in its stead. An item that arrives late goes where its time puts it; one removed
+leaves its place to the next. Hot, Best, Rising, Top and Popular need every item of their period to rank it: they keep the
+period and show 20 of it at a time. Pages that sort a whole library (albums, artists) read it all. Check: `k109-by-number`.
+
 A capability that applies to things applies to **every** kind of thing: moderation moderates a post, a comment, a vote or
 a label alike; governance decides who controls one note or a whole company.
 
