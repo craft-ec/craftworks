@@ -6,7 +6,7 @@
 // edge); DISCOVER. In a SPACE (`#/s/<space>/…`): its members' items, public while its domain reads in public. WATCH/
 // LISTEN: `…/p/<ref>` (its page: `item-page`) — streamed by byte range (`video-player`), a like (▲), comments, and its timed text
 // (`caption-store`: Captions on a video, Lyrics on a song, a Transcript on a podcast — shown in time for audio).
-// UPLOAD: `…/up` (tags and cover from the file). UI only.
+// UPLOAD: `…/up` (`publisher`: several at once, tags and cover from each file). UI only.
 export async function mount(ctx, el) {
   const [items, person, theme, space, kinds] = await Promise.all(["items", "person", "theme", "space", "kinds"].map(n => ctx.require(n)));
   // WHICH APP this page is (its route): its domain, its words.
@@ -28,7 +28,7 @@ export async function mount(ctx, el) {
       .vd h1 { overflow-wrap: anywhere; }
       .vd .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
       .vd .said { color: var(--cw-danger); margin: 0; }
-      .vd form { max-width: 640px; }
+      .vd .up { display: grid; gap: var(--cw-space-4); max-width: 1080px; width: 100%; margin-inline: auto; padding-top: var(--cw-space-2); }
       /* BOOKS stand on their shelf: covers of one height, the board under them. */
       .vd .shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: var(--cw-space-5) var(--cw-space-5); }
       @media (max-width: 640px) { .vd .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cw-space-5) var(--cw-space-4); } }
@@ -115,9 +115,10 @@ export async function mount(ctx, el) {
     return (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover" });
   }
 
+  // UPLOAD: the one form (`publisher`), several files at once; it stays, saying how far each is.
   async function upload() {
-    const f = await (await ctx.require("publisher")).form({ domain: C.domain, space: at.space, app: C.app, onPublished: ({ item }) => (location.hash = `${base()}/p/${item}`) });
-    return h("div", {}, head(`Upload ${/^[aeiou]/.test(C.one) ? "an" : "a"} ${C.one}`), f);
+    const f = await (await ctx.require("publisher")).form({ domain: C.domain, space: at.space, app: C.app, many: true, page: `${base()}/p/` });
+    return h("div", { className: "up" }, theme.back(base(), at.space ? at.title : C.mine), head(`Upload ${C.ones}`, { sub: at.space ? `To ${space.shown(at.space)}` : null }), f);
   }
 
   let drawn = "";
