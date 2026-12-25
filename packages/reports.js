@@ -108,7 +108,7 @@ export async function mount(ctx, el) {
           r.kept === false && r.s === "new" && who !== false ? h("span", { className: "s", textContent: "Support has it. Keep this page open until your account has opened, so the answer can reach you." }) : null,
           r.say ? h("p", { className: "said" }, h("b", { textContent: "Craftworks support" }), r.say) : null)),
           who === null ? theme.loading("Your node has not opened your account yet. Reports you sent before show here when it has.")
-          : who === false ? theme.state(rows.length ? "Log in to see reports you sent before." : "Log in to see your reports.", { act: h("button", { type: "button", className: "cw-btn", textContent: "Log in", onclick: () => ctx.background("reports: log in", ctx.require("login").then(l => l.session()).then(s => s && location.reload())) }) })
+          : who === false ? theme.state(rows.length ? "Log in to see reports you sent before." : "Log in to see your reports.", { act: h("button", { type: "button", className: "cw-btn", textContent: "Log in", onclick: () => ctx.background("reports: log in", ctx.require("login").then(() => dispatchEvent(new CustomEvent("craftworks:login-needed")))) }) })
           : rows.length ? null : theme.state("You have not reported anything. If something goes wrong, tell us: it takes a few seconds."));
       },
       looks: { loading: "Loading your reports…" },
