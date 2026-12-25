@@ -11,6 +11,7 @@
 //       // `m.steps` ({ prev, next }; a "steps" event), `m.step(±1)`, `m.note`, `m.at` (the element it lives as long as)
 //       // list: the items' references it was opened from, in order: what "next" is
 //   await now.play({ file, item, outside }, { at, list })   // on a gesture; without `file`: the item's own
+//   await now.playAll(refs, { shuffle })   // a whole list, from its first that opens (or any one)
 //   await now.toggle() · step(±1) · seek(seconds) · set({ volume, muted, rate }) · close()
 //   await now.enqueue({ item, outside }, { next })   // after all the rest, or as the next one; nothing playing: played
 //   now.queue() → { list: [{ id, item, file, outside }], pos, shuffle, repeat: "off"|"all"|"one" } · now.called(entry) → { title, sub, cover, href }
@@ -19,7 +20,8 @@
 //                            // dropped once it gives back false (an app's frame gone); gives back how to stop
 //   await now.hush()         // something else plays now: paused (its `n` given back)
 //   await now.inSight(id, key, seen, alive)   // a cover with the controls of `key` is on the screen: no bar then
-//   await now.takeBack(key)  // a video opened on its page again: where it was here, { at, paused } (here it ends), or null
+//   await now.takeBack(key)  // a video opened on its page again: where it was here, { at, paused } (here it ends), or null;
+//                            // with `spec` ({ file, item }), a long one not here: { at, from: true }, where it was left before
 //   await now.recent(kinds)  // the long ones half played: [{ ref, at, of, played, kind }] (seconds in, its length, when), the last first
 //   now.lend(video, { file, item, outside, list })   // a page's <video>: it goes on here once that page is left
 //   now.track() → { key, title, sub, cover, href, item, file, kind, outside } | null · now.covered() → true | false  (the page's own)
@@ -275,6 +277,7 @@ export async function start(ctx) {
   async function play(spec = {}, { at = null, list: given = null, entry: from = null, sound: heardAt = null } = {}) {
     const mine = ++turn;
     let { file = null, item = null, outside = null } = spec;
+    if (item) outside ??= await ctx.optional("now-playing: outside", items.outsideOf(item), () => null);
     if (!file) {
       file = fileIn(await items.get.strict(item, { outside }));
       if (!file) throw Object.assign(new Error("there is nothing in it that plays"), { kind: "absent" });
@@ -333,6 +336,25 @@ export async function start(ctx) {
     const mine = t.by === (await space.me());
     const m = t.file.type === player.MANIFEST ? await ctx.optional("now-playing: manifest", player.manifest(t.file), () => null) : null;
     usage.track(t.item, { ...info, mine }, [t.file, ...(m?.renditions ?? []).map(r => r.ref)]);
+  }
+
+  // A WHOLE LIST (a playlist's): from its first one this person may open, or from any, mixed. What was put in the queue by
+  // hand comes right after, as ever.
+  async function playAll(refs, { shuffle: mixed = null } = {}) {
+    const was = { list, pos, shuffled };
+    const waitingFor = list.slice(pos + 1).filter(e => e.own);
+    list = (refs ?? []).map((item, o) => entry({ item, o }));
+    pos = -1;
+    if (mixed != null) shuffled = mixed;
+    if (shuffled) mix();
+    let plays = false;
+    try {
+      for (const e of [...list]) if ((plays = await open(e))) break;
+    } finally {
+      if (!plays) ({ list, pos, shuffled } = was);
+    }
+    if (plays) return list.splice(pos + 1, 0, ...waitingFor), queued(), true;
+    throw Object.assign(new Error("there is nothing in it that you can play"), { kind: "absent" });
   }
 
   async function toggle(on = null) {
@@ -453,7 +475,13 @@ export async function start(ctx) {
     if (lent.alive() === false) return lent.said.paused ? void (lent = null) : takeOver();
     looking = setTimeout(look, 700);
   };
+  let keptAt = 0;
   async function lentTo(id, spec, said, alive) {
+    // (Its place kept as it plays there too: every minute of it, and where it is stopped, left or done.)
+    if (spec.item && (said.paused || said.gone || Math.abs(said.at - keptAt) > 60)) {
+      keptAt = said.at;
+      ctx.background("now-playing: place of a lent one", called(spec).then(({ kind }) => leftAt({ ...spec, kind }, said.ended ? 0 : said.at, spec.file.duration ?? 0)));
+    }
     if (now?.key === keyOf(spec.file)) await close(); // (it was in the small window: it is on its page now)
     if (lent && lent.id !== id && said.paused) return true;
     lent = { id, spec, said, alive, queue: lent?.id === id && lent.queue };
@@ -469,8 +497,11 @@ export async function start(ctx) {
     } else look();
     return true;
   }
-  async function takeBack(key) {
-    if (!now?.video || now.key !== key) return null;
+  async function takeBack(key, spec = null) {
+    if (!now?.video || now.key !== key) {
+      const at = spec ? await placeOf({ ...spec, kind: (await called(spec)).kind }) : 0;
+      return at ? { at, from: true } : null;
+    }
     const got = { at: el.currentTime, paused: el.paused };
     await close();
     return got;
@@ -490,7 +521,7 @@ export async function start(ctx) {
   addEventListener("craftworks:route", () => (look(), tell()));
   addEventListener("pagehide", () => leftAt());
 
-  const own = { play, toggle, step, seek, set, close, hush, onChange, inSight, enqueue, takeBack, recent, lent: lentTo };
+  const own = { play, playAll, toggle, step, seek, set, close, hush, onChange, inSight, enqueue, takeBack, recent, lent: lentTo };
   return {
     ...own, ...frame(own, ctx), track: () => now, covered, called, jump, move, drop, shuffle, repeat,
     queue: () => ({ list: [...list], pos, shuffle: shuffled, repeat: again }),

@@ -87,6 +87,19 @@ export async function start(ctx) {
     return [put("Play next", "Plays next ✓", true), put("Add to queue", "In the queue ✓", false)];
   }
 
+  // A BUNDLE's name changed, by its author.
+  function renaming(it, outside, done) {
+    if (!kinds.isBundle?.(it.kind) || outside) return [];
+    const b = h("button", { type: "button", textContent: "Rename…", hidden: true, onclick: async e => {
+      e.stopPropagation();
+      const { ask } = await ctx.require("theme");
+      const name = await ask(b, { text: "Its name", value: it.title ?? "", ok: "Rename" });
+      if (name?.trim() && name.trim() !== it.title) await (await ctx.require("bundles")).rename(it.ref, name).then(done, err => ask(b, { text: ctx.say(err) }));
+    } });
+    ctx.background("item page: rename", ctx.require("space").then(async space => (b.hidden = (await space.me()) !== it.by)));
+    return [b];
+  }
+
   async function show(ref, { outside = null, app = null, back = null, discover = false, item = null, shown = false, list = null } = {}) {
     const it = item ?? (await items.get.strict(ref, { outside }));
     if (!it) return (await ctx.require("theme")).state("This is not here: removed, or not found yet.");
@@ -157,7 +170,7 @@ export async function start(ctx) {
     let host = null; // where its text is, to edit in place
     // THE SAME ROW as in a list (Grid's): 💬 its count — here it goes down to the comments.
     let threadAt = null;
-    const bar = actions.bar(it, { outside, menu: [...queueing(it, outside), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: parts.look === "card" && parts.votes ? () => editIn(host, it, redraw) : ["audio", "video"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
+    const bar = actions.bar(it, { outside, menu: [...queueing(it, outside), ...renaming(it, outside, () => redraw()), bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: (parts.look === "card" || parts.look === "list") && parts.votes ? () => editIn(host, it, redraw) : ["audio", "video"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
       const m = (await ctx.require("media-look")).full(it, { outside, list });
@@ -181,6 +194,16 @@ export async function start(ctx) {
         ].filter(Boolean),
       );
       queueMicrotask(() => m.start());
+    } else if (parts.look === "list") {
+      // A BUNDLE, a PLAYLIST: what is in it, to play and to open (`bundle-view`), under what it is.
+      const look = await ctx.require("bundle-view");
+      host = h("div", {}, it.body ? h("div", { className: "about" }, written(it)) : null);
+      page.append(
+        h("h1", { textContent: it.title || "Untitled" }),
+        h("div", { className: "line" }, h("span", { className: "who" }, directory.faceEl(it.by, 36), h("span", {}, cards.author(it.by, items.appOf(it.kind)), h("span", { className: "s", textContent: `${cards.ago(it.at)} · ${look.nameOf(it)}${it.private ? " · only you" : ""}` }))), bar),
+        host,
+        look.members(it, { outside }),
+      );
     } else {
       host = h("div", {}, written(it));
       page.append(cards.card(it, { href: null, body: host, actions: [bar], by: true }));
@@ -219,10 +242,12 @@ export async function start(ctx) {
   }
 
   // ADD TO A BUNDLE, on every item's page (one place, every app): your bundles, and those of the space the item is in
-  // (when you are in it) — a bundle holds items of any kind. Not on a bundle's own page, not from outside.
+  // (when you are in it) — a bundle holds items of any kind. A song, a podcast or a video: to a PLAYLIST, wherever it is
+  // from. Not on a bundle's own page, nor (what doesn't play) from outside.
+  const playable = it => ["audio", "video"].includes(kinds.domain(it.kind));
   async function withBundles(ref, o = {}) {
     const page = await show(ref, o);
-    if (o.outside || o.discover || !page?.bundleAt) return page;
+    if (!page?.bundleAt) return page;
     // The page returned AT ONCE; the picker put in when its reads answer (audit 10-13: a slow node held every item page
     // behind them).
     ctx.background("item page: bundles", offerBundles(ref, o, page));
@@ -232,23 +257,24 @@ export async function start(ctx) {
     try {
       const space = await ctx.require("space");
       if (!(await space.me.strict())) return;
-      const it = o.item ?? (await items.get(ref));
-      if (!it || kinds.isBundle?.(it.kind)) return;
-      const bundles = await ctx.require("bundles");
-      // In an APP's FRAME: the host's picker lists your bundles — the app is given the one chosen, never the list.
+      const it = o.item ?? (await items.get(ref, { outside: o.outside ?? null }));
+      if (!it || kinds.isBundle?.(it.kind) || ((o.outside || o.discover) && !playable(it))) return;
       const { ask } = await ctx.require("theme");
-      const put = (b, title, run) => run().then(() => (b.textContent = `In ${title} ✓`), e => ask(b, { text: ctx.say(e) }));
+      const word = playable(it) ? "playlist" : "bundle";
+      const put = (b, run) => run().then(title => title && (b.textContent = `In ${title} ✓`), e => ask(b, { text: ctx.say(e) }));
       const say = (textContent, run) => h("button", { type: "button", textContent, onclick: e => (e.stopPropagation(), e.preventDefault(), run(e.currentTarget)) });
-      if (ctx.system) {
-        return page.bundleAt.replaceChildren(say("Add to a bundle…", async b => {
-          const bref = await ctx.system("pick-bundle", { ref }).catch(e => (ask(b, { text: ctx.say(e) }), null));
-          if (bref) await put(b, "the bundle", () => bundles.add(bref, ref));
-        }));
-      }
-      const all = await bundles.mineFor(ref);
-      if (!all.length) return;
+      // In an APP's FRAME: the host's picker lists your bundles, makes a new one and adds to the one chosen — the app is
+      // told its name, never the list.
+      if (ctx.system) return page.bundleAt.replaceChildren(say(`Add to a ${word}…`, b => put(b, () => ctx.system("pick-bundle", { ref: it.ref, playlist: playable(it) }))));
+      const bundles = await ctx.require("bundles");
+      const all = await bundles.mineFor(it.ref);
+      const make = say(`New ${word}…`, b => put(b, async () => {
+        const name = await ask(b, { text: `The ${word}'s name`, value: "", ok: "Make it" });
+        if (name?.trim()) await bundles.make(name, null, { playlist: playable(it), members: [it.ref] });
+        return name?.trim();
+      }));
       // (Chosen in the menu itself: its bundles in the entry's place.)
-      page.bundleAt.replaceChildren(say("Add to a bundle…", () => page.bundleAt.replaceChildren(...all.map(x => say(x.has ? `In ${x.title} ✓` : `Add to ${x.title}`, b => x.has || put(b, x.title, () => bundles.add(x.ref, ref)))))));
+      page.bundleAt.replaceChildren(say(`Add to a ${word}…`, () => page.bundleAt.replaceChildren(make, ...all.filter(x => playable(it) || !x.playlist).map(x => say(x.has ? `In ${x.title} ✓` : `Add to ${x.title}`, b => x.has || put(b, () => bundles.add(x.ref, it.ref).then(() => x.title)))))));
     } catch (e) {
       ctx.failed("item page", e, "add to a bundle not offered");
     }

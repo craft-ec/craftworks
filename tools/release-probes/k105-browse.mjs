@@ -88,6 +88,11 @@ for (const [where, inn] of [["#/audio/songs", ".cw-lib"], ["#/audio/all", ".cw-s
   const at = await until("their page", async () => (/\/audio\/artist\/Ada/.test(await A.ev(() => location.hash)) ? "there" : null), 5000).catch(() => A.ev(() => location.hash));
   check(`an artist's name in ${where} opens their page`, at === "there", at);
 }
+// (... and a person's name in a card opens their card, the list staying.)
+await A.ev(h => { location.hash = h; }, "#/audio/all");
+await until("a person's name", async () => (await Promise.all(A.p.frames().map(f => f.evaluate(() => { const x = [...document.querySelectorAll(".cw-song .by")].find(x => x.textContent.startsWith("#")); x?.click(); return !!x; }).catch(() => false)))).some(Boolean), 20000).catch(() => null);
+await new Promise(r => setTimeout(r, 1500));
+check("a person's name in a card leaves the list open", (await A.ev(() => location.hash)) === "#/audio/all", await A.ev(() => location.hash));
 // A SPACE's: its own, and only its own.
 t = await shows(A, `#/s/${room}/audio`, ["Demos"]);
 check("a space's home holds what is in the space, and nothing of A's own", has(t, ["Demos", "The Band"], ["Night Garden", "Long Talks"]), t);

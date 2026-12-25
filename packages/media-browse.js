@@ -86,6 +86,8 @@ export async function start(ctx) {
     .cw-lib .track .at { position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--cw-radius-sm); overflow: hidden; background: none; color: var(--cw-muted); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; display: grid; place-items: center; }
     .cw-lib .track .at img { width: 100%; height: 100%; object-fit: cover; }
     .cw-lib .track .at > .go { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; background: rgba(0, 0, 0, .38); }
+    .cw-lib .track .at > .go.bare { opacity: 0; }
+    .cw-lib .track:hover .at > .go.bare, .cw-lib .track .at:focus-visible > .go.bare { opacity: 1; }
     .cw-lib .track .at.no { grid-template-columns: auto auto; gap: 4px; }
     .cw-lib .track .at.no:hover { color: var(--cw-fg); }
     .cw-lib .track .at.no .cw-i { width: .95em; height: .95em; }
@@ -222,7 +224,7 @@ export async function start(ctx) {
       if (!audio)
         return h("div", { className: "track film" }, h("a", { href: pageOf(it), ariaLabel: it.title }, art(coverOf(it), { film: true })), h("a", { className: "n", href: pageOf(it) }, h("b", { textContent: it.title }), h("span", {}, line ?? by(it)), it.body ? h("span", { textContent: it.body.slice(0, 200) }) : null), len);
       const src = coverOf(it);
-      const at_ = no !== undefined ? h("button", { type: "button", className: "at no", ariaLabel: name, onclick: () => start(it, list) }, no != null ? h("span", { textContent: no }) : null, icon("play")) : h("button", { type: "button", className: "at", ariaLabel: name, onclick: () => start(it, list) }, src ? h("img", { src, alt: "", loading: "lazy" }) : blank("audio"), h("span", { className: "go" }, icon("play")));
+      const at_ = no !== undefined ? h("button", { type: "button", className: "at no", ariaLabel: name, onclick: () => start(it, list) }, no != null ? h("span", { textContent: no }) : null, icon("play")) : h("button", { type: "button", className: "at", ariaLabel: name, onclick: () => start(it, list) }, src ? h("img", { src, alt: "", loading: "lazy" }) : blank("audio"), h("span", { className: `go${src ? "" : " bare"}` }, icon("play")));
       const row = h("div", { className: "track" }, at_, h("a", { className: "n", href: pageOf(it) }, h("b", { textContent: it.title }), line === "" ? null : h("span", {}, line ?? by(it))), len);
       const k = keyOf(f);
       if (k) (rows.get(k) ?? rows.set(k, []).get(k)).push(row), row.classList.toggle("on", k === playing);

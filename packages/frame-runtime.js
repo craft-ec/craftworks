@@ -98,6 +98,10 @@ export const SOURCE = `
     addEventListener("click", e => {
       const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
       const href = a ? a.getAttribute("href") : "";
+      // (A name or a button WITHIN a card that is a link has a click of its own: left to it. One that does nothing with
+      // it: the link is followed by the browser, a hash set, told below.)
+      const own = a && e.target.closest("button, .by");
+      if (own && own !== a && a.contains(own)) return;
       if (href && href.startsWith("#/")) { e.preventDefault(); call("go", href).catch(() => {}); }
     }, true);
     addEventListener("hashchange", () => { if (location.hash.startsWith("#/")) call("go", location.hash).catch(() => {}); });
