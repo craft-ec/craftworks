@@ -16,6 +16,7 @@ craftworks-standing = { path = "../../standing" }
 craftworks-standing-contract = { path = "../../contracts-src/standing", default-features = false }
 craftworks-pool-contract = { path = "../../contracts-src/pool", default-features = false }
 craftworks-swap-contract = { path = "../../contracts-src/swap", default-features = false }
+craftworks-reputation = { path = "../../reputation" }
 craftworks-wallet = { path = "../../wallet" }
 
 craftworks-identity = { path = "../../identity" }

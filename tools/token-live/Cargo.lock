@@ -1857,6 +1857,7 @@ dependencies = [
  "craftworks-identity",
  "craftworks-idlog-contract",
  "craftworks-pool-contract",
+ "craftworks-reputation",
  "craftworks-standing",
  "craftworks-standing-contract",
  "craftworks-swap-contract",

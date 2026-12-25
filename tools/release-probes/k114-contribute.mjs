@@ -59,6 +59,10 @@ try {
     for (let i = 0; i <= 30; i++) { m.currentTime = i; m.dispatchEvent(new Event("timeupdate")); }
     await u.flush();
   }, ref);
+  // (What B and Craftworks held before: these accounts may have been paid by an earlier run.)
+  const house = () => A.ev(async () => { const t = await app.require("tokens"), core = (await app.require("node")).core; const v = id => t.run(() => core.wallet_view(t.code, t.beacon, t.idlogCode, id, t.contribution.share)); return [(await v(t.pay)).balance, (await v(t.bytes(t.craft))).staked]; });
+  const [b0, h0] = [await held(B), await house()];
+  const more = (now, was) => Number(now) - Number(was);
   // GIVE.
   const close = await A.ev(async ([n]) => { const c = await app.require("contributions"); const at = await (await app.require("tokens")).now() + n; await c.give(100n * 1000000000n, 1, { close: at }); return at; }, [Number(process.env.HEIGHTS ?? 1500)]);
   say("given, closes at", close);
@@ -84,10 +88,11 @@ try {
   say("closed");
   const done = await until("settled", async () => { await A.ev(async () => (await app.require("contributions")).work()); const x = await mine(); return x.settled ? x : null; }, 400000, { every: 5000 }).catch(() => null);
   check("A's page settled it", !!done, done?.settled);
-  const got = await until("B holds it", async () => { const x = await held(B); return Number(x.wren.priv) >= 90 * U ? x : null; }, 300000, { every: 5000 }).catch(() => held(B));
-  check("B was paid 90, now private, and 90 $CRAFT locked", got.wren.priv === String(90 * U) && got.craft.staked === String(90 * U), got);
-  const house = await A.ev(async () => { const t = await app.require("tokens"), core = (await app.require("node")).core; const v = id => t.run(() => core.wallet_view(t.code, t.beacon, t.idlogCode, id, t.contribution.share)); return [(await v(t.pay)).balance, (await v(t.bytes(t.craft))).staked]; });
-  check("Craftworks was paid 10, and 10 $CRAFT locked", house.every(x => Number(x) >= 10 * U), house);
+  const gain = x => [more(x.wren.priv, b0.wren.priv), more(x.craft.staked, b0.craft.staked)];
+  const got = await until("B holds it", async () => { const x = gain(await held(B)); return x.every(n => n >= 90 * U) ? x : null; }, 300000, { every: 5000 }).catch(async () => gain(await held(B)));
+  check("B was paid 90, now private, and 90 $CRAFT locked", got.every(n => n === 90 * U), got);
+  const h1 = await house();
+  check("Craftworks was paid 10, and 10 $CRAFT locked", h1.every((x, i) => more(x, h0[i]) === 10 * U), [h0, h1]);
   const rest = await held(A);
   check("A was paid nothing and matched nothing", rest.craft.staked === "0", rest);
 } catch (e) {
