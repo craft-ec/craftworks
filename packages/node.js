@@ -36,6 +36,7 @@ export async function start(ctx) {
     const said = JSON.parse(core.take(new Uint8Array(ev.data)));
     if (said.kind === "partial") return;
     const i = waiters.findIndex(w => w.match(said));
+    if (said.kind === "refused") noteRefused(said.said, i >= 0 ? waiters[i].what : "(no question waiting for it)");
     if (i >= 0) waiters.splice(i, 1)[0].resolve(said);
     else if (listeners.length) for (const f of listeners) f(said);
     else ctx.log("node said", { what: JSON.stringify(said).slice(0, 160) });
@@ -100,7 +101,23 @@ export async function start(ctx) {
   const SLOW_MS = 3000;
   const LOG_MS = 10000;
   const stats = new Map();
-  const label = what => String(what).replace(/[0-9a-f]{8,}/gi, "…").replace(/\d{2,}/g, "#").slice(0, 60);
+  // (An id is hex, or a contract's in base58; both taken out.)
+  const label = what => String(what).replace(/[0-9a-f]{8,}|[1-9A-HJ-NP-Za-km-z]{32,}/gi, "…").replace(/\d{2,}/g, "#").slice(0, 60);
+  // HOW FAST THE NODE ANSWERS, all of it (12-25): every answer counted by how long it took — up to each of LAT's ms, and
+  // over the last — so two releases, or two freenet versions, are compared by their share of slow answers.
+  const LAT = [100, 300, 1000, 3000, 10000, 30000];
+  const lat = Array(LAT.length + 1).fill(0);
+  let unanswered = 0;
+  let large = 0; // writes over LARGE sent (each carries its contract's code)
+  // WHAT THE NODE REFUSED, by its words and the question that heard it. A refusal often names nobody (0.2.180's large
+  // writes, a delegate's full queue): counted here, where it arrives, however the question it reached took it.
+  const refused = new Map();
+  const noteRefused = (said, what) => {
+    // (The core's own shape around a refusal's words and code taken off.)
+    const plain = String(said ?? "no reason given").replace(/^Refused \{ said: "(.*?)", code: "(\w+)".*$/s, "$1 ($2)");
+    const k = `${label(plain)} | ${label(what)}`;
+    if (refused.size < 40 || refused.has(k)) refused.set(k, (refused.get(k) ?? 0) + 1);
+  };
   const note = (what, ms, timedOut = false) => {
     const k = label(what);
     const x = stats.get(k) ?? { n: 0, slow: 0, max: 0, total: 0, timeouts: 0 };
@@ -120,14 +137,24 @@ export async function start(ctx) {
       .sort((a, b) => b[1].total - a[1].total)
       .slice(0, top)
       .map(([what, x]) => ({ what, ...x, total: Math.round(x.total), max: Math.round(x.max) }));
+  const answered = ms => (lat[LAT.findIndex(x => ms <= x) >= 0 ? LAT.findIndex(x => ms <= x) : LAT.length] += 1);
+  // The node's part of a visit report: answers by how long they took, never answered, refused, and what waits now.
+  const answers = () => ({
+    lat: [...lat],
+    unanswered,
+    large,
+    refused: Object.fromEntries([...refused].sort((a, b) => b[1] - a[1]).slice(0, 8)),
+    open: inFlight().slice(0, 3).map(w => ({ what: label(w.what), ms: w.ms })),
+  });
   const asked = (frames, match, what, ms, signal) =>
     new Promise((resolve, reject) => {
-      const w = { match, what, frames, at: performance.now(), resolve: v => (clearTimeout(t), note(what, performance.now() - w.at), resolve(v)) };
+      const w = { match, what, frames, at: performance.now(), resolve: v => (clearTimeout(t), answered(performance.now() - w.at), note(what, performance.now() - w.at), resolve(v)) };
       // Timed out: no longer waited for — taken off the list (left on it, it would match a late answer meant for
       // another, and count as in flight for ever: `idle` would never come).
       const t = setTimeout(() => {
         const i = waiters.indexOf(w);
         if (i >= 0) waiters.splice(i, 1);
+        unanswered += 1;
         note(what, ms, true);
         reject(new Fault("transient", what, { message: `${what}: no answer from the node in ${ms / 1000} s${lost ? " (reconnecting to it)" : ""}`, d: { ms, reconnecting: lost } }));
       }, ms);
@@ -189,7 +216,9 @@ export async function start(ctx) {
   const largeSlot = places("large write", 32, 24);
   const ask = (frames, match, what, ms = WAIT.ask, signal = null, { bulk = false } = {}) => {
     const send = () => asked(frames, match, what, ms, signal);
-    return frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) > LARGE ? largeSlot(send, { urgent: !bulk }) : send();
+    if (frames.reduce((n, f) => n + (f.byteLength ?? 0), 0) <= LARGE) return send();
+    large += 1;
+    return largeSlot(send, { urgent: !bulk });
   };
 
   // IDLE: nothing asked of the node for WAIT.hint (the one wait policy's) — what BACKGROUND work waits for before each
@@ -517,5 +546,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
 }

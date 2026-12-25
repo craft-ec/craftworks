@@ -622,7 +622,7 @@ export async function start(ctx) {
         await f({ entropy: joining.entropy, did: joining.did, node, fresh }).catch(e => {
           const why = e?.message ?? String(e);
           ctx.log("after login", { what: why });
-          ctx.background("auth: ctx.require", ctx.require("index").then(ix => ix.health({ k: "account-recovery", s: "", why: `failed: ${why}`.slice(0, 160), d: { fresh: !!fresh } })));
+          ctx.background("auth: health", ctx.require("health").then(h => h.report({ k: "account-recovery", s: "", why: `failed: ${why}`.slice(0, 160), d: { fresh: !!fresh } })));
         });
       // (Bounded, and waited for: the login loads the page again at once.)
       if (replaced.length) await bounded(retireReplaced(replaced, who), 60_000, "the earlier builds whose PIN was replaced");

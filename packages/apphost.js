@@ -437,6 +437,7 @@ export async function start(ctx) {
     // EVERY APP FILLS ITS AREA, as Chat (owner 10-21: "every app should be like chat"): the frame the whole area, its
     // own page scrolling inside it — never a frame as tall as its content in a scrolling host.
     el.classList.add("cw-fill");
+    frame.dataset.unseen = ""; // (until the app says its content is there: the loader times the page by it)
     frame.style.height = "100%";
     frame.style.minHeight = "0";
     el.replaceChildren(frame);
@@ -586,6 +587,7 @@ export async function start(ctx) {
       if (e.source !== frame.contentWindow) return;
       const m = e.data ?? {};
       clicked();
+      if (m.event === "seen") return void delete frame.dataset.unseen;
       if (m.event === "height") return void (!el.classList.contains("cw-fill") && (frame.style.height = `${Math.max(120, Math.min(Number(m.h) || 0, 20000))}px`));
       // An app with panes of its own: the frame fills the area (the theme's `cw-fill`), each pane scrolling itself.
       if (m.event === "fill") return void (el.classList.add("cw-fill"), (frame.style.height = ""), (frame.style.minHeight = "0"));

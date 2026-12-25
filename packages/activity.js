@@ -19,6 +19,7 @@ export async function start(ctx) {
   const [space, storage, conversation, directory, roles] = await Promise.all(["space", "storage", "conversation", "directory", "roles"].map(n => ctx.require(n)));
   const watched = new Map(); // container id → { container, kind, route, serverId, serverName, room, seen }
   const changed = [];
+  const others = [];
   const fire = () => changed.forEach(f => f());
   const since = Date.now(); // what arrived before this page never notifies
   let me = null;
@@ -131,6 +132,8 @@ export async function start(ctx) {
     // Notifications: offered once — the shell asks the person, in its own bar.
     parent.postMessage({ __freenet_shell__: true, type: "notification_enable_prompt" }, "*");
     await scan();
+    // (Answers to this person's reports, last of the background: it puts itself in the bell.)
+    ctx.background("activity: report-desk", ctx.require("report-desk"));
   }
   begin().catch(e => ctx.log("activity", { what: e?.message ?? String(e) }));
   addEventListener("craftworks:auth", () => ctx.background("activity: begin", begin()));
@@ -214,15 +217,18 @@ export async function start(ctx) {
     if (changedHere) ((told = [...checked.values()].filter(Boolean)), fire());
   }
   return {
+    // A SOURCE of its own (`report-desk`: an answer to a report): `f()` → [{ id, where, count, at, by, text, route }],
+    // what is unread there now; `fire` told when it may read otherwise.
+    also: f => (others.push(f), fire),
     recent: () =>
-      [...watched.values()]
+      [...others.flatMap(f => f()), ...[...watched.values()]
         .map(w => {
           const count = unread(w.container.id);
           if (!count) return null;
           const last = w.room.list().filter(m => m.by !== me?.id && m.kind !== "system").sort((a, b) => b.at - a.at)[0];
           return { id: w.container.id, where: whereOf(w), count, at: last?.at ?? 0, by: last?.by ?? null, text: last ? last.title || last.body : "", route: w.route };
         })
-        .filter(Boolean)
+        .filter(Boolean)]
         .sort((a, b) => b.at - a.at),
     mentions,
     mentionsNew: () => mentions().filter(x => x.at > readAt(MENTIONS)).length,

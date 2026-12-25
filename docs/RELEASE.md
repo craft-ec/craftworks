@@ -43,7 +43,7 @@ again where it is not found (up to 8 rounds).
       the owner's node cannot get is the node (10-18: restart fixed it), not the placement.
 - [ ] **Wren on the live network** (B): Wren logs in on the new version with its PIN, reads its spaces, channels and
       DMs, writes one row; its report names the new version.
-- [ ] **Health** (`tools/health-watch/check-live.sh`): versions per account; `lifecycle-build` moves show which earlier
+- [ ] **Health** (`tools/health-watch/check-live.sh`): the releases side by side (first page, slow answers, refused saves: this one no worse than the last); versions per account; `lifecycle-build` moves show which earlier
       builds a login retired.
 - [ ] Record the release (version, manifest hash, identity build) in `.claude/feature-progress.md`.
 

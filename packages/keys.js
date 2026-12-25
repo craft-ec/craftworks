@@ -126,7 +126,7 @@ export async function start(ctx) {
     dispatchEvent(new CustomEvent("craftworks:devices"));
     life.transition("account", ME, fresh ? "made" : "joined", { member: String(member).slice(0, 12) });
     ctx.log("account keys", { what: `this device's credential written (member ${String(member).slice(0, 12)}…): the account's tree places it` });
-    ctx.background("keys: ctx.require", ctx.require("index").then(ix => ix.health({ k: "account-recovery", s: "", e: 0, why: `${fresh ? "registered" : "credentialed"}: member ${String(member).slice(0, 12)}`, d: { fresh: !!fresh, channelRows: channel.rows().length } })));
+    ctx.background("keys: health", ctx.require("health").then(h => h.report({ k: "account-recovery", s: "", e: 0, why: `${fresh ? "registered" : "credentialed"}: member ${String(member).slice(0, 12)}`, d: { fresh: !!fresh, channelRows: channel.rows().length } })));
     // PLACED by the account's tree (after this turn of the queue): its NODE asked (G2c 3d — the round places it, or a
     // placed device's node adds it).
     setTimeout(() => auth.identity.decide().catch(e => ctx.failed("account keys", e, `placing this device: ${e.message}`)));

@@ -52,13 +52,22 @@ test("a failure stays until the same thing is saved; a document's change is each
   // DELETES: done in words for it, never the ones it was under way with; refused, with why.
   procs = [{ id: "delete|a", machine: "delete", s: "done", at: 1, after: 0, text: "Deleting item…", why: "", detail: { what: "item" }, about: { kind: "post", title: "Old sails", pub: true } }, { id: "delete|b", machine: "delete", s: "failed", at: 1, after: 0, text: "Not deleted: item", why: "raw", detail: { what: "item" }, about: { kind: "note", title: "Rope", why: "Only its author removes it" } }];
   assert.deepEqual((await T.list()).map(x => [x.what, x.where, x.why]), [["Not deleted: the note “Rope”", "In your account", "Only its author removes it"], ["Deleted the post “Old sails”", "On your public page", null]]);
+  // OPENED: its steps, the store's own words with no table's name, its lines in the trace; again only where one row is all.
+  const refused = (table, row) => ({ ...save(7, "failed", table, row, 9000), began: 5000, steps: [{ what: "Sending it", at: 6000 }], said: `${table}: not saved — its keys are not ready to write with (unmandated)`, about: { again: () => "again" } });
+  procs = [refused(`${S}channels`, { key: "general" })];
+  const [x] = await T.list();
+  assert.deepEqual([x.what, x.said, x.steps, x.log, x.again()], ["Not saved: this space's channels", "Its keys are not ready to write with (unmandated)", [{ what: "Sending it", at: 6000 }], { from: 5000, to: 9000, find: `${S}channels` }, "again"]);
+  procs = [refused("posts", post)];
+  assert.equal((await T.list())[0].again, null, "a post is more than one row: never saved again by itself");
   procs = [];
   // A PAGE'S OWN: one row, standing for the saves of its item; a call from a replaced one moves nothing.
   const a = T.add({ id: "p", what: "Uploading “Hello”", where: "In Club", title: "Hello" });
-  a.update({ p: 0.42 });
+  a.update({ p: 0.42, step: "Encoding" });
+  a.update({ p: 0.42, step: "Encoding" });
+  assert.deepEqual((await T.list())[0].steps.map(s => s.what), ["Encoding"]);
   assert.deepEqual((await T.list()).map(x => [x.what, x.where]), [["Uploading “Hello”", "In Club · 42%"]]);
   a.fail("no answer", { what: "Not published: “Hello”", retry: () => {} });
-  assert.deepEqual((await T.list()).map(x => [x.s, x.why, typeof x.retry]), [["failed", "no answer", "function"]]);
+  assert.deepEqual((await T.list()).map(x => [x.s, x.why, typeof x.again]), [["failed", "no answer", "function"]]);
   const b = T.add({ id: "p", what: "Uploading “Hello”", title: "Hello" });
   a.done({ what: "wrong" });
   assert.equal((await T.list())[0].s, "doing");

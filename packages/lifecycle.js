@@ -405,11 +405,13 @@ const MACHINES = {
     return at(machine, key);
   }
 
-  // ONE health report per move (never content: a short key, the states, the event's details).
-  const report = (machine, key, from, to, event, detail) =>
-    ctx.background("lifecycle: index", ctx
-      .require("index")
-      .then(ix => ix.health({ k: `lifecycle-${machine}`, s: String(key).slice(0, 12), to: `${from}>${to}`, why: `${event}: ${from} → ${to}${detail?.why ? ` — ${String(detail.why).slice(0, 160)}` : ""}`, d: detail })));
+  // ONE health report per move (never content: a short key, the states, the event's details). (A SAVE by its table: one
+  // report for each reason, the rest counted — `health`; each had its own number, so 34 refused were 34 reports. 12-25.)
+  // (`name` and `rows` — who asks to join, what a save holds — are the page's and the journal's alone. 12-25.)
+  const report = (machine, key, from, to, event, { name: _name, rows: _rows, ...d } = {}) =>
+    ctx.background("lifecycle: health", ctx
+      .require("health")
+      .then(h => h.report({ k: `lifecycle-${machine}`, s: (machine === "save" ? String(key).replace(/#\d+$/, "") : String(key)).slice(0, 12), to: `${from}>${to}`, why: `${event}: ${from} → ${to}${d.why ? ` — ${String(d.why).slice(0, 160)}` : ""}`, d })));
 
   // THE PROCESSES SHOWN: one per process in progress, and how the last ones ended (`machine|key` → { id, machine, s:
   // "doing" | "done" | "failed", text, why, at, after, detail, about, href }). `craftworks:progress` on every change; the `tasks`
@@ -428,7 +430,9 @@ const MACHINES = {
     clearTimeout(timers.get(id));
     timers.delete(id);
     const was = procs.get(id);
-    const put = p => (procs.delete(id), procs.set(id, { id, machine, href: globalThis.location?.hash ?? "", after: 0, detail, ...was, why: "", at: Date.now(), ...p }), prune(), say());
+    // (Begun again after it ended: a new run, its steps its own.)
+    const old = was?.s === "doing" ? was : { ...was, began: Date.now(), steps: [] };
+    const put = p => (procs.delete(id), procs.set(id, { id, machine, href: globalThis.location?.hash ?? "", after: 0, detail, ...(p.s === "doing" ? old : was ?? old), why: "", said: "", at: Date.now(), ...p }), prune(), say());
     const now = textOf(m.progress?.[to], key, detail);
     // (A text function may say nothing for this one: a background save.)
     if (now) return put({ s: "doing", text: now, after: m.after ?? 0 });
@@ -437,7 +441,7 @@ const MACHINES = {
     if (text && end.then) {
       put({ s: "doing", text });
       timers.set(id, setTimeout(() => procs.has(id) && put({ s: "done", text: end.then }), end.ms));
-    } else if (text) put({ s: "failed", text, why: String(detail.why ?? "") });
+    } else if (text) put({ s: "failed", text, why: String(detail.why ?? ""), said: String(detail.said ?? "") });
     else if (was?.s === "doing" && m.kept) put({ s: "done" });
     else if (procs.delete(id)) say();
   }
@@ -450,6 +454,12 @@ const MACHINES = {
   function tellAbout(machine, key, about) {
     const p = procs.get(`${machine}|${key}`);
     if (p) (p.about = { ...p.about, ...about }), say();
+  }
+  // ITS STEPS, in order (12-25, owner: "can we click on each item to see what is the list of action it does and what wrong
+  // with it?"): what a process under way is doing now, in a person's words, said by whoever does it. On the page only.
+  function step(machine, key, what) {
+    const p = procs.get(`${machine}|${key}`);
+    if (p?.s === "doing" && p.steps.at(-1)?.what !== what) p.steps.push({ what, at: Date.now() });
   }
   // Put away (a failure the person has read).
   const putAway = ids => {
@@ -517,7 +527,7 @@ const MACHINES = {
       ctx.log(`lifecycle ${machine}`, { what: `${String(key).slice(0, 12)}: ${from} → ${to} (${event})${detail?.why ? ` — ${String(detail.why).slice(0, 240)}` : ""}` });
       report(machine, key, from, to, event, detail);
     }
-    dispatchEvent(new CustomEvent("craftworks:lifecycle", { detail: { machine, key, from, to, event } }));
+    dispatchEvent(new CustomEvent("craftworks:lifecycle", { detail: { machine, key, from, to, event, user: !!detail.user } }));
     progressOf(machine, key, from, to, detail);
     // A finished one-per-change machine (a save HELD) is not kept: the page may make thousands.
     if (m.forget?.includes(to)) states.delete(`${machine}|${key}`);
@@ -634,5 +644,5 @@ const MACHINES = {
   job("journal: old moves cleared", { every: 600e3, delay: 90e3, needs: async () => !!(await (await ctx.require("space")).account()) || "nobody is logged in", run: () => clearOldMoves() });
 
   // (`accountsOf`: whom a build's state says it holds — the one reading, its guards' too; `names`: whether it names one.)
-  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, procs: () => [...procs.values()], putAway, job, jobs, deleting, journal, keepNow };
+  return { MACHINES, accountsOf, names, state, count, transition, become, on, logOnce, snapshot, procs: () => [...procs.values()], putAway, step, tellAbout, job, jobs, deleting, journal, keepNow };
 }

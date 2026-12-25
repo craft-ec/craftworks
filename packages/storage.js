@@ -96,10 +96,11 @@ export async function start(ctx) {
       return stalled < STALLED;
     };
   };
+  const STILL = "Part of what is already saved there has not arrived from the network yet";
   async function settle(view, app, { afresh = false } = {}) {
     const going = progress();
     for (let round = 0; view.kind === "tail-need" || view.kind === "tail-keys"; round++) {
-      if (!going(view)) throw new Fault("not-yet", `${app}: the tree did not finish loading`, { message: `${app}: the tree did not finish loading (${round} rounds, the last ${STALLED} asked nothing new)`, d: { app, rounds: round } });
+      if (!going(view)) throw new Fault("not-yet", `${app}: the tree did not finish loading`, { message: `${app}: the tree did not finish loading (${round} rounds, the last ${STALLED} asked nothing new)`, d: { app, rounds: round, still: STILL } });
       if (view.kind === "tail-keys") await epochKeys(view.id, view.epochs, app);
       else await blocks.fetch(view.id, view.blocks, app, { afresh });
       view = JSON.parse(core.tail_view(bytes(view.id)));
@@ -129,7 +130,7 @@ export async function start(ctx) {
     for (let round = 0; ; round++) {
       const v = JSON.parse(core.tail_page(bytes(idHex), b(lo), b(hi), reverse, b(after), limit));
       if (v.kind === "tail-page") return { rows: v.rows.map(([k, val]) => [bytes(k), bytes(val)]), next: v.next ? dec.decode(bytes(v.next)) : null };
-      if ((v.kind === "tail-keys" || v.kind === "tail-need") && !going(v)) throw new Fault("not-yet", `${app}: a page did not finish loading`, { message: `${app}: a page did not finish loading (${round} rounds, the last ${STALLED} asked nothing new)`, d: { app, rounds: round } });
+      if ((v.kind === "tail-keys" || v.kind === "tail-need") && !going(v)) throw new Fault("not-yet", `${app}: a page did not finish loading`, { message: `${app}: a page did not finish loading (${round} rounds, the last ${STALLED} asked nothing new)`, d: { app, rounds: round, still: STILL } });
       if (v.kind === "tail-keys") await epochKeys(v.id, v.epochs, app);
       else if (v.kind === "tail-need") await blocks.fetch(v.id, v.blocks, app);
       else if (v.kind === "tail-unreadable") throw new Fault("sealed", `${app}: unreadable here`, { message: `${app}: ${v.said}`, d: { app } });
@@ -558,11 +559,12 @@ export async function start(ctx) {
       // `value`: bytes, text, or a function giving the bytes at the moment of writing (a version names the feed's
       // next sequence, so it is made in the write's own turn).
       // (`user`: asked by the person — a click or key just now — so said on the save line; background writes are not.)
-      put: (key, value, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write([[key, value]]), user, [[key, value]]))),
+      put: (key, value, user = !!navigator.userActivation?.isActive) => enqueue([[key, value]], user, [[key, value]]),
       // MANY ROWS in as few steps as the tail takes (`write`): `[[key, value]]`, each as `put` takes it.
       // (`plain`: the rows as they read, where `rows` are versions made at the moment of writing.)
-      putRows: (rows, user = !!navigator.userActivation?.isActive, plain = rows) => (queue = ctx.background("storage: queue", queue).then(() => saving(write(rows), user, plain))),
-      remove: (key, user = !!navigator.userActivation?.isActive) => (queue = ctx.background("storage: queue", queue).then(() => saving(write([[key, ""]]), user, [[key, ""]]))),
+      putRows: (rows, user = !!navigator.userActivation?.isActive, plain = rows, said = undefined) => enqueue(rows, user, plain, said),
+      begin: (user, rows) => begin(user, rows),
+      remove: (key, user = !!navigator.userActivation?.isActive) => enqueue([[key, ""]], user, [[key, ""]]),
       tailNext: () => core.tail_next(id),
       // Ask again (a tail that was not there: its writer may have made it since).
       reread: () => read(),
@@ -746,15 +748,41 @@ export async function start(ctx) {
     const saidOf = e => [e?.message ?? e, e?.cause?.message ?? e?.cause].filter(Boolean).map(x => rootFirst(String(x))).join(" ← ").slice(0, 300);
     // `rows`: what is written, for the person's own save — WHAT it is (a kind, a title, the first words: `rowFacts`), which
     // `tasks` names in the header. On the page only: a refusal's report never carries it.
-    const saving = (p, user, rows) => {
+    // `run`: the write itself, saying its STEPS as it goes (`telling`: the save under way in this table's queue — one at a
+    // time — or null for one the person did not make). `again`: the same save once more, offered where it was refused.
+    // (OWED from the moment it is asked, not from its turn: one behind a write the node is silent on was nowhere. 12-25.)
+    let telling = null;
+    let behind = 0;
+    // (`begin`: a save said before its turn is asked for — a merged table asks the node for its key first.)
+    const begin = (user, rows) => {
       const key = `${app}#${++saves}`;
       const lc = ctx.require("lifecycle");
       ctx.background("storage: save owed", lc.then(l => l.transition("save", key, "owe", { user, what: app, ...(user ? { rows: rowFacts(rows) } : {}) })));
-      return p.then(
-        v => (ctx.background("storage: save held", lc.then(l => l.transition("save", key, "held"))), v),
-        e => (ctx.background("storage: save refused", lc.then(l => l.transition("save", key, "refuse", { user, what: app, kind: e?.kind ?? "bug", why: ctx.say(e), said: saidOf(e) }))), Promise.reject(e)),
-      );
+      return {
+        tell: user ? what => ctx.background("storage: save step", lc.then(l => l.step("save", key, what))) : null,
+        held: () => ctx.background("storage: save held", lc.then(l => l.transition("save", key, "held"))),
+        refused: (e, again = null) => ctx.background("storage: save refused", lc.then(l => (l.transition("save", key, "refuse", { user, what: app, kind: e?.kind ?? "bug", why: ctx.say(e), said: saidOf(e) }), user && l.tellAbout("save", key, { again })))),
+      };
     };
+    const saving = (run, said, again) => {
+      if (behind) said.tell?.("Waiting for the save before it");
+      behind += 1;
+      const turn = ctx.background("storage: queue", queue).then(() => ((telling = said.tell), run())).finally(() => ((telling = null), (behind -= 1)));
+      return turn.then(v => (said.held(), v), e => (said.refused(e, again), Promise.reject(e)));
+    };
+    // INTO THE QUEUE. Said again (`again`), only the rows nothing newer was written over since: never an older value over
+    // a newer one.
+    let count = 0;
+    const newest = new Map(); // row key → the last save asked of it
+    function enqueue(rows, user, plain, said = begin(user, plain)) {
+      const n = ++count;
+      for (const [k] of rows) newest.set(k, n);
+      const again = () => {
+        const still = rows.map((_, i) => i).filter(i => newest.get(rows[i][0]) === n);
+        return still.length ? enqueue(still.map(i => rows[i]), true, still.map(i => plain[i])) : Promise.resolve();
+      };
+      return (queue = saving(() => write(rows), said, again));
+    }
 
     // Read it and follow it. None on the network: its first write is a PUT. No answer at all: the same as none, so
     // it opens empty; a first write the network then refuses resets it and reads it again.
@@ -867,6 +895,7 @@ export async function start(ctx) {
           // NOT YET SEEN is not NEVER LANDED: the other page's step is on its way to this node. Read again until it
           // arrives (10-15: going past at once wrote this page's whole state over steps that had landed — two fx pages
           // writing one table lost 41 of 97 rows, silently).
+          telling?.("Another page or device of yours saved there first: starting again from the newest");
           const t0 = Date.now();
           for (let wait = 250; core.tail_next(id) <= e.forkedAt && Date.now() - t0 < FORK_WAIT; wait = Math.min(wait * 2, 4000)) {
             await new Promise(r => setTimeout(r, wait));
@@ -901,8 +930,9 @@ export async function start(ctx) {
       if (refusing) throw new Error(refusing);
       // R1 (FOUNDATION.md §2): written only on a DECIDED table — made only where the node answered it is not there,
       // never over one it did not answer for (that would write over rows it could not see).
+      telling?.("Asking your node what is there now");
       const now = await t.decided();
-      if (now.s === "unknown") throw new Fault("not-yet", `${app}: not saved, its table not read yet`, { message: `${app}: not saved — your node has not answered whether it exists yet; try again in a moment`, d: { app } });
+      if (now.s === "unknown") throw new Fault("not-yet", `${app}: not saved, its table not read yet`, { message: `${app}: not saved — your node has not answered whether it exists yet; try again in a moment`, d: { app, still: "Your node has not answered yet what is already saved there" } });
       if (now.s === "unreadable") throw new Fault("sealed", `${app}: not saved, its table unreadable here`, { message: `${app}: not saved — ${now.why}`, d: { app } });
       sealedBelow("not saved");
       if (t.refuse) throw new Error(t.refuse);
@@ -918,6 +948,7 @@ export async function start(ctx) {
       if (t.sealing?.space && (await ctx.require("lifecycle")).state("group", spaceKey(t.sealing.space))?.s === "REMOVED")
         throw new Fault("sealed", `${app}: not saved, this account is out of its space`, { message: `${app}: not saved — this account is not a member of its space any more (put out, or it left)`, d: { app } });
       if (t.sealing && t.sealing.epoch === -1) {
+        telling?.("Waiting for your node to pick the key to lock it with");
         // (Marked: sealed with it — `sealNewest`, asked after the round its `Decide` ran.)
         // (It WAITS for the node's decision while the node can reach one — within WAIT.answer, `identity.writing`'s one
         // bound: never refused for a short picture alone; past it, the node's case named — G2c 3b, live k95-long-tree.)
@@ -935,7 +966,7 @@ export async function start(ctx) {
         await sealOwn(idHex, t);
         if (t.sealing.epoch === -1) {
           const why = said?.why || "the node marked no generation to write with";
-          throw new Fault("not-yet", `${app}: not saved, no generation to write with (${why})`, { message: `${app}: not saved — its keys are not ready to write with (${why}); try again in a moment`, d: { app } });
+          throw new Fault("not-yet", `${app}: not saved, no generation to write with (${why})`, { message: `${app}: not saved — its keys are not ready to write with (${why}); try again in a moment`, d: { app, still: "Your node has not said yet which key to lock it with" } });
         }
       }
       // A LISTING NAMES WHAT IS THERE: everything OTHERS read by — its writer's catalog, the space's writers list, its
@@ -949,6 +980,7 @@ export async function start(ctx) {
       // closed right after its first write otherwise left a table made and listed nowhere, for good (11-06, k86-mls:
       // fx's `pins` made, the page gone 44 ms later, its catalog row never written; fy never found the row).
       const making = now.s === "absent";
+      if (making && beforeCreate) telling?.("Making a place for it");
       if (making && beforeCreate) await beforeCreate();
       const valueOf = value => (typeof value === "function" ? value() : typeof value === "string" ? enc.encode(value) : value);
       for (let i = 0; i < rows.length; ) {
@@ -974,6 +1006,7 @@ export async function start(ctx) {
             else throw e;
           }
         }
+        if (i === 0 && afterCreate && (making || !listedHere)) telling?.("Listing it, so it can be found");
         if (i === 0 && afterCreate && (making || !listedHere))
           await Promise.resolve()
             .then(afterCreate)
@@ -1003,6 +1036,7 @@ export async function start(ctx) {
     // landed: what this page holds is dropped and the tail read again, so the next step builds on what the network has.
     async function step(p, doing) {
       const t0 = performance.now();
+      telling?.("Signing it with your login");
       const r = await auth.identity.sign(p.params, p.seq, p.valueHash, spaceId ?? undefined, blindedAs);
       let refused = r.signed ? null : `the identity said ${r.refused ?? JSON.stringify(r)}`;
       let kind = null;
@@ -1040,6 +1074,7 @@ export async function start(ctx) {
         if (copy) ctx.background("storage: a step's copy", ctx.optional("storage: a step's copy put", ask(Array.from(copy[1]), x => x.kind === "put" && x.key === copy[0], `${app}: its copy at seq ${p.seq}`, 60000), () => null));
         const ok = k === "put" ? "put" : "updated";
         const send = () => ask(frames, x => (x.kind === ok && x.key === name) || x.kind === "refused", `${doing} ${app}`, 60000);
+        telling?.("Sending it, and waiting for your node to say it is kept");
         let said = await send();
         // A TABLE THE NODE MADE A MOMENT AGO (a new space's `files`, made with its salt): a node with no peer connected
         // refuses a client's UPDATE of what only its delegate put ("not hosted"), until this page has carried it
@@ -1050,6 +1085,7 @@ export async function start(ctx) {
         for (let n = 0; n < 2 && k !== "put" && said.kind === "refused" && /operation_error/.test(said.said); n++) {
           ctx.log("write sent again", { what: `${app} seq ${p.seq}: the node refused it, its own new tables carried first` });
           await ctx.optional("storage: the node's writes carried before a write", auth.identity.carryForNode(), () => null);
+          telling?.("Your node refused it: sending it again");
           said = await send();
         }
         if (said.kind === "refused") refused = `the node said ${said.said}`;
@@ -1231,6 +1267,7 @@ export async function start(ctx) {
     }
     async function flush() {
       sealedBelow("not flushed");
+      telling?.("Filing what was saved before it");
       const t0 = performance.now();
       // ITS HISTORY: the root this flush replaces, and the log as it is BEFORE it (a flush drops the log).
       let was, prior;
@@ -1336,8 +1373,8 @@ export async function start(ctx) {
   // (`user`: the person's own save — said by the `save` machine; carried from the merged table's put.)
   const versioned = (t, key, value, after, user) => versionedRows(t, [[key, value, after]], user);
   // MANY VERSIONS in as few steps as the tail takes (`putRows`): `[[key, value, after]]`.
-  const versionedRows = (t, rows, user) =>
-    t.putRows(rows.map(([key, value, after]) => [key, () => feed.version(bytes(t.owner), t.tailNext(), after ?? "", value === null ? undefined : enc.encode(value))]), user, rows);
+  const versionedRows = (t, rows, user, said) =>
+    t.putRows(rows.map(([key, value, after]) => [key, () => feed.version(bytes(t.owner), t.tailNext(), after ?? "", value === null ? undefined : enc.encode(value))]), user, rows, said);
 
   // THE DIRECTORY: the account's shared catalog (its data key). Its rows: its channels and public tables found by name,
   // and `node:<key>` for every node that has feeds; its `CATALOG` row keeps upkeep's marks. Made with the account.
@@ -1951,10 +1988,18 @@ export async function start(ctx) {
         // A newer epoch just learned: the open tails move onto it before this is sealed — the ACCOUNT's tables too
         // (K8.5: a write right after a device was removed went out under the generation before, which the removed
         // device holds, and it read it — fx/fy 10-27; under MLS the account's writes waited on its group instead).
-        await ctx.background("storage: sealNewest", sealOwn(hexOf(me.id), me));
+        // (Said from here: a node silent on these questions left the save in no list. 12-25.)
+        const said = me.begin?.(user, rows);
+        said?.tell?.("Asking your node for the key to lock it with");
         const versions = [];
-        for (const [key, value] of rows) versions.push([key, value, await currentId(key)]);
-        const out = await versionedRows(me, versions, user);
+        try {
+          await ctx.background("storage: sealNewest", sealOwn(hexOf(me.id), me));
+          for (const [key, value] of rows) versions.push([key, value, await currentId(key)]);
+        } catch (e) {
+          said?.refused(e);
+          throw e;
+        }
+        const out = await versionedRows(me, versions, user, said);
         // THE WRITE ENDS PLACED: merged in from this writer's own feed NOW — never left to a change its feed tells (one
         // told while a merge failed was taken as told already, and the table kept its rows: 11-26, k88 on v459, a kicked
         // member's write resolved and was on no board, its own included). A merge that fails here, or its own feed not

@@ -25,32 +25,15 @@
 export async function start(ctx) {
   const auth = await ctx.require("auth");
   const space = await ctx.require("space");
-  const { core, glue, ask, WAIT, within, listen, contract, onContract, changed: wrote } = await ctx.require("node");
+  const { core, glue, listen, onContract } = await ctx.require("node");
+  // (The one bag read and write: `bags`, which `health` shares.)
+  const { drop, read, chained, chain, refAddress, onChange } = await ctx.require("bags");
   const bagCode = await ctx.require("bag-wasm");
   const Core = glue.CraftworksCore;
   const enc = new TextEncoder();
   const dec = new TextDecoder();
   const bytes = (await ctx.require("node")).bytes;
   const didBytes = (await ctx.require("node")).didBytes;
-
-  // Drop an item (bytes) into the bag at `address`: a PUT the hosts merge.
-  // `copy`: VERSIONED COPIES of a bag (FOUNDATION §2, G2c 3c/3d.7 — `node.setCopies`, the node's
-  // `versioned::wrote_element` too): `{ kind, params }` — each element this write carries also PUT as `V(bag, element)`
-  // (its one-element state), named as a reader names it: a space's WRITERS list by the writer it lists (a reader whose
-  // copy of the bag lacks a writer that wrote reads it from there — sim enter seed 36). Only where a reader can name the
-  // element: the node's history asks and answers name theirs in its key operations (`history_round::ASK_ROW`); a page's
-  // own sends here (a friend, an invite, a circle's credential) are named nowhere yet — no copy (FOUNDATION, residual).
-  async function drop(address, payload, what, { copy = null } = {}) {
-    const [idHex, frames, state] = core.bag_add(bagCode, address, payload);
-    const name = Core.id_name(bytes(idHex));
-    if (copy && payload.length) {
-      core.set_sealed_code(await ctx.require("sealed-wasm"));
-      (await ctx.require("node")).setCopies(idHex, copy.kind, copy.params, state, what);
-    }
-    const said = await ask(frames, x => (x.kind === "put" && x.key === name) || x.kind === "refused", what, 60000);
-    if (said.kind === "refused") throw new Error(`${what}: the node said ${said.said}`);
-    wrote(idHex); // the door's copy is the old one: read again on the next ask
-  }
 
   // This account's own inbox, made (empty) — before anyone is told where it is.
   async function makeInbox() {
@@ -83,47 +66,6 @@ export async function start(ctx) {
         }
       })
       .filter(Boolean);
-  }
-
-  // THE ONE BAG READ: a bag's items as stored (bytes). It waits for the node's ANSWER. A BAG IS MADE ONLY BY ITS OWNER
-  // (FOUNDATION §3 R7) — the account its inbox (`makeInbox`), the inviter its invite's bag before the code is handed
-  // out (`openRequests`), a thing's owner its pointer bag (`openPointers`) — never by a reader: a bag the node answers
-  // NOT THERE reads empty (`absent: true` — null, for a caller that waits for it and reads again on its backoff).
-  // (11-03, k68 d1, DEBUG: B's first read of the invite's bag found it on no peer, and B's node MADE its own empty copy —
-  // an island the inviter's bag never reached; B's join read it empty. Silence makes nothing either.)
-  // `show`: THE ONE RULE OF EVERY READ (a table's too, `storage`): what is held is returned after at most WAIT.hint,
-  // and `onChange` fires when the node's answer brings more — for what is only SHOWN (a list on a page). Without it
-  // (what DECIDES: whose catalogs to read, a pointer dropped once): the answer, waited for.
-  const changed = [];
-  const held = (address, id) => {
-    try {
-      return Array.from(core.bag_payloads(address, id) ?? []);
-    } catch {
-      return [];
-    }
-  };
-  // `follow`: the GET subscribes this node to the bag — its copy kept current by the network (a node answers a GET from
-  // its own copy when it holds one, and an unsubscribed copy goes stale: a space's writers list read from it missed
-  // what members announced since).
-  // `strict`: NO ANSWER throws ("no answer: …") instead of reading as empty — for what must not be decided over a bag
-  // that did not answer (a statement, an assignment, a scan cursor): silence is not "nothing there".
-  // Through the DOOR (`node.contract`, FOUNDATION §2 R6): read once and followed — every bag, so its copy is never
-  // stale; a held bag answers from the copy with no GET (`follow` kept for its callers: every read follows now).
-  async function read(address, what, { show = false, follow = false, strict = false, absent = false } = {}) {
-    const id = Core.bag_id(bagCode, address);
-    const full = (async () => {
-      const said = await ctx.optional("index: ask", contract(id, what, { frames: () => core.frames_follow(bytes(id))[1], match: x => (x.kind === "got" || x.kind === "get-failed") && x.id === id, ms: WAIT.answer }), () => ({ kind: "silent" }));
-      if (said.held || said.kind === "got") return held(address, id);
-      if (said.kind === "get-failed" && absent) return null;
-      // (Silence is not "empty": a strict read says it is still arriving — the view's "Still arriving…", R4.)
-      if (said.kind === "silent" && strict) throw Object.assign(new Error(`no answer: ${what}`), { kind: "not-yet" });
-      return [];
-    })();
-    if (!show) return full;
-    const early = await within(full.then(x => ({ x })), WAIT.hint, null);
-    if (early) return early.x;
-    ctx.background("index: full.then", full.then(x => x.length && changed.forEach(f => f())));
-    return held(address, id);
   }
 
   async function inbox({ show = false } = {}) {
@@ -169,7 +111,6 @@ export async function start(ctx) {
 
   // A THING's POINTERS (comments and votes on a post: `posts`): a public bag at an address its ref gives, so anyone who
   // knows the thing finds it. A pointer is plain and unsigned: it says where to look, the reader checks what is there.
-  const refAddress = async ref => Core.inbox_address(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(`craftworks pointers ${ref}`))));
   const openPointers = async ref => drop(await refAddress(ref), new Uint8Array(0), "making a pointer bag");
   const point = async (ref, item) => drop(await refAddress(ref), enc.encode(JSON.stringify(item)), "pointing");
   const pointers = async (ref, { show = false, strict = false } = {}) => parse(await read(await refAddress(ref), `the bag of ${ref}`, { show, strict }));
@@ -297,83 +238,10 @@ export async function start(ctx) {
       spacesMade = null;
       throw e;
     }));
-  // HEALTH (10-09, owner: "auto report and you keep monitor"): a problem a page meets, written into the day's health
-  // bag (`health YYYY-MM-DD`, UTC) — never content: its kind, a short space id, epochs, the reason, the reporting
-  // package's version. Once a kind per space per hour from a page. The bag is PUBLIC (anyone writes a report) but each
-  // report is SEALED, whole, to SUPPORT's public key (`support-config`: `{ support }`) — its prefixes (reporter, space,
-  // member) would otherwise tell anyone who shares which space with whom; only support opens one (tools/health-watch).
-  // No support key: nothing is reported (never in the clear). A day's reports CHAINED: `health <day>`, then
-  // `health <day> #1`, … (a bag holds ROOM items: a growing network's heartbeats fill one).
-  const healthRef = (day, k) => (k ? `health ${day} #${k}` : `health ${day}`);
-  let supportKey;
-  const support = () =>
-    (supportKey ??= ctx.optional("index: support-config", ctx
-      .require("support-config")
-      .then(b => JSON.parse(dec.decode(b)).support)
-      .then(h => (/^[0-9a-f]{64}$/.test(h ?? "") ? bytes(h) : null)), () => null));
-  // Once a kind per space (per member it is about, per reason) per hour from a page — a NEW reason is a new report.
-  const reported = new Map();
-  async function health(item) {
-    const key = `${item.k}|${item.s ?? ""}|${item.to ?? ""}|${item.why ?? ""}`;
-    if (Date.now() - (reported.get(key) ?? 0) < 3600e3) return false;
-    reported.set(key, Date.now());
-    const day = new Date().toISOString().slice(0, 10);
-    // The site's manifest hash (the version this page runs: the one served — no version before runs, d4e9bea).
-    const v = String(ctx.siteV ?? ctx.shaOf?.("conversation") ?? "").slice(0, 12);
-    // WHO reported (the account's id, its first 8 hex: reports from one account told apart, and its other reports
-    // read together) — never more of it.
-    const r = String((await space.account())?.id ?? "").replace(/^did:craftec:/, "").slice(0, 8) || null;
-    const to = await support();
-    if (!to) {
-      ctx.log("health", { what: `${item.k}: not reported (this page has no support key: support-config)` });
-      return false;
-    }
-    try {
-      const payload = Core.seal_to(to, enc.encode(JSON.stringify({ ...item, r, v, at: Date.now() })), crypto.getRandomValues(new Uint8Array(32)));
-      await chained((d, k) => refAddress(healthRef(d, k)), day, payload, "reporting health");
-      return true;
-    } catch (e) {
-      // NOT SILENT: a report that could not be written is logged here (and asked again next hour).
-      reported.delete(key);
-      ctx.log("health", { what: `${item.k}: not reported (${e?.message ?? e})` }); // (never a fault: reporting it would report again)
-      return false;
-    }
-  }
-
-  // ANY OPEN BAG by its address (a registry: the epoch's vouches): add an item (with its work), read its items.
-  // A CHAINED list (`wallet::chained`: payments, the witness queue, the files registry) — an epoch's items in bags
-  // k = 0, 1, …: DROP into the first with room, read back (over a cap a bag keeps its most-worked items: not kept →
-  // the next); READ k = 0.. up to the first with room. `addressOf(epoch, k)` names the list (an address, or its promise).
-  // FULL by count or by bytes (`Core.chained_full`: the contract's one rule — a few big items fill a bag by bytes).
-  const full = items => Core.chained_full(items);
-  // `strict`: a bag that does not answer is not one with room (it throws: nothing dropped, asked again by the caller);
-  // silent only AFTER the drop, the node took it — never dropped again in the bags after.
-  async function chained(addressOf, epoch, item, what, { strict = false } = {}) {
-    const want = item.join(",");
-    const has = items => items.some(i => i.join(",") === want);
-    for (let k = 0; k < 64; k++) {
-      const address = await addressOf(epoch, k);
-      const items = await read(address, what, { strict });
-      if (has(items)) return;
-      if (full(items)) continue;
-      await drop(address, item, what);
-      const kept = await read(address, what, { strict }).catch(e => {
-        if (e?.kind === "not-yet") return null;
-        throw e;
-      });
-      if (kept === null || has(kept)) return;
-    }
-    throw new Error(`${what}: its bags are full`);
-  }
-  async function chain(addressOf, epoch, what, { strict = false } = {}) {
-    const out = [];
-    for (let k = 0; k < 64; k++) {
-      const items = await read(await addressOf(epoch, k), what, { strict });
-      out.push(...items);
-      if (!full(items)) break;
-    }
-    return out;
-  }
   const bag = { add: (address, payload, what = "adding to a bag") => drop(address, payload, what), read: (address, what = "reading a bag", opts = {}) => read(address, what, opts), chained, chain };
-  return { bag, onChange: f => changed.push(f), send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  // REPORTS (`health`): sent by their own service, which needs no login — told here whose they are, once this page knows.
+  const reports = await ctx.require("health");
+  reports.whose(() => space.account());
+  const health = reports.report;
+  return { bag, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }

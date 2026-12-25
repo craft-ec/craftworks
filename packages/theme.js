@@ -110,6 +110,7 @@ const LINES = {
   shared: "M17 8.5a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM7 14.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM17 20.9a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4zM9.4 10.7l5.2-3.3M9.4 13.3l5.2 3.3",
   inbox: "M4 13l3-8.5h10l3 8.5v6.5H4zM4 13h5a3 3 0 0 0 6 0h5",
   shield: "M12 3.5l7.5 2.8v5.2c0 4.6-3.2 7.7-7.5 9-4.3-1.3-7.5-4.4-7.5-9V6.3z",
+  pulse: "M3 12.5h4l3-8 4 15 3-7h4",
   flag: "M5.5 21V4M5.5 4.5h12l-2.5 4 2.5 4h-12",
   chart: "M4 20h16M6.5 16.5v-5M12 16.5v-11M17.5 16.5V9",
   out: "M10 4H5v16h5M14.5 8l4 4-4 4M18 12H9.5",
@@ -319,7 +320,9 @@ export async function start(ctx) {
       padding: var(--cw-space-3) var(--cw-gutter); }
     #app > .slot-body > section.cw-fill { overflow: hidden; scrollbar-gutter: auto; padding: 0; display: flex; flex-direction: column; }
     #app > .slot-body > section.cw-fill > * { flex: 1 1 auto; min-height: 0; }
-    #status { position: fixed; left: 16px; bottom: 40px; margin: 0; }
+    #status { position: fixed; left: 50%; bottom: calc(var(--cw-dock-h, 60px) + 12px); translate: -50% 0; margin: 0; box-sizing: border-box; width: max-content; max-width: calc(100vw - 24px);
+      padding: 8px 16px; background: var(--cw-surface); border: 1px solid var(--cw-line); border-radius: 18px; box-shadow: var(--cw-shadow-lg); font-size: var(--cw-text-sm); }
+    #status[hidden] { display: none; }
     .cw-loading { display: grid; gap: var(--cw-space-2); padding: var(--cw-space-3) 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-loading i { display: block; height: .8em; border-radius: var(--cw-radius-sm); background: linear-gradient(90deg,
       var(--cw-hover) 25%, var(--cw-line) 50%, var(--cw-hover) 75%) 0 0 / 200% 100%; animation: cw-shimmer 1.4s linear infinite; }
