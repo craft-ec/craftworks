@@ -353,6 +353,7 @@ export async function start(ctx) {
         ctx.log("account keys", { what: `the account's data key moved (key log ${seq}): not kept here yet — its node: ${String(said?.why ?? "nothing said").slice(0, 160)}` });
         return false;
       }
+      auth.identity.keysMoved(null);
       ctx.log("account keys", { what: `the account's new data key kept by its node (key log ${seq}): the session starts again on it` });
       await auth.restart(`the account's data key moved (key log ${seq})`);
       return true;

@@ -74,6 +74,15 @@ has not answered yet, nothing older is read in its stead. An item that arrives l
 leaves its place to the next. Hot, Best, Rising, Top and Popular need every item of their period to rank it: they keep the
 period and show 20 of it at a time. Pages that sort a whole library (albums, artists) read it all. Check: `k109-by-number`.
 
+**What shows first waits for nothing it does not show** (12-25): a person's posts are drawn from the newest page of their
+profile (`items.profilePosts` `soon`; `content.in` pages a public tail as it does a space's), said as still arriving; the
+rest of the profile, whom one follows and who answered are read behind it, once, and then the feed is given whole, with
+its counts. A ranked feed waits for them. Whatever looks something up in a profile, or changes it, asks for it read whole
+(`profileRoom`). What a feed needs is asked for together, by the page's address, while the app is still being drawn (whom
+one hides, one's own list, Home's list of this month): the feed joins those reads. A table's keys are asked for beside the
+reads that say who writes it, and stay held when the account's node looked and changed nothing. Checks: `k109-by-number`,
+`tools/identity-held.test.mjs`.
+
 A capability that applies to things applies to **every** kind of thing: moderation moderates a post, a comment, a vote or
 a label alike; governance decides who controls one note or a whole company.
 

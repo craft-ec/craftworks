@@ -137,6 +137,19 @@ const z = await settledPage(Z, { home: true }, 20, x => x.n === 20 && x.same && 
 check("another person's Home: the newest 20", z.n === 20 && z.same && z.more === true, brief(z));
 const z2 = await settledPage(Z, { home: true }, 60, x => x.titles.includes("old 3") && x.same);
 check("another person's Home: to the end", z2.same && z2.more === false && z2.titles.includes("old 3"), brief(z2));
+
+// THE NEWEST FIRST, THE REST BEHIND (`items.profilePosts` soon): a page just opened gives A's posts from their profile's
+// newest page; what others said of them, the oldest ones and an edit follow by themselves.
+await step("Z answers a post of A's", Z.ev(async did => { const items = await app.require("items"); const p = (await items.feed({ person: did }, { kinds: ["post"], sort: "new", count: 40 })).find(x => x.title === "late"); await items.comment(p.ref, null, "seen"); await items.vote(p.ref, 1); }, aDid));
+const A2 = await open2(A);
+const soon = await A2.ev(async did => { const l = await (await app.require("items")).feed({ person: did }, { kinds: ["post"], sort: "new", count: 20 }); return { n: l.length, more: l.state?.more }; }, aDid);
+check("a page just opened: a person's newest 20", soon.n === 20 && soon.more === true, soon);
+let said = null;
+await until("what others said", async () => { said = await A2.ev(async did => { const p = (await (await app.require("items")).feed({ person: did }, { kinds: ["post"], sort: "new", count: 20 })).find(x => x.title === "late"); return p && { comments: p.comments, score: p.score }; }, aDid); return said?.comments === 1 && said?.score === 1; }, 120000, { every: 1500 }).catch(() => null);
+check("then its comment and its vote are counted", said?.comments === 1 && said?.score === 1, said);
+const oldest = await A2.ev(async did => { const items = await app.require("items"); const l = await items.feed({ person: did }, { kinds: ["post"], sort: "new", count: 100 }); const o = l.find(x => x.title === "old 3"); await items.editItem(o.ref, "about old 3, edited"); return { n: l.length, body: (await items.get(o.ref))?.body }; }, aDid);
+check("and its oldest is there to edit", oldest.n === 43 && oldest.body === "about old 3, edited", oldest);
+await A2.p.close();
 A.ev(() => (location.hash = "#/settings")).catch(() => null);
 await wait(1500);
 A.ev(() => (location.hash = "#/board")).catch(() => null);

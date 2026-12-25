@@ -571,7 +571,15 @@ export async function start(ctx) {
       whole: () => {
         if (!t.lazy && wholeRead) return wholeRead;
         t.lazy = false;
-        return (wholeRead = t.absent ? Promise.resolve() : view().catch(e => ((wholeRead = null), Promise.reject(e))));
+        return (wholeRead = t.absent
+          ? Promise.resolve()
+          : view().catch(e => {
+              // (As a first read whose tree did not open: never "present" with nothing in it — asked again until it opens.)
+              wholeRead = null;
+              if (e?.kind === "sealed") (st = { s: "unreadable", why: e.message }), waiting.add(idHex);
+              else (st = { s: "unknown" }), openAgain(e);
+              throw e;
+            }));
       },
       // KEEP it (phase 4, Lifecycle): see `keep` below.
       keep: () => (queue = ctx.background("storage: queue", queue).then(keep)),
@@ -1653,6 +1661,10 @@ export async function start(ctx) {
     if (tables.has(at)) return lazy ? tables.get(at) : tables.get(at).then(t => (t.lazy ? t.whole().then(() => t) : t));
     const ready = (async () => {
       if (sp.kind === "account" && !sp.shared) throw new Error("this node does not hold the account's data key: log in once with the recovery words");
+      // ITS KEYS ASKED FOR NOW, with the reads that say who writes it (its open asks the same, held or on their way by then:
+      // `identity.heldKey`) — never one round trip after another.
+      const keyOf = { catalog: !!scope.opts(name).catalogKey, space: scope.opts(name).space?.idBytes ?? null };
+      if (!scope.opts(name).public) for (const ask of [() => access.key(name, keyOf), ...(UNGROUPED.has(name) || keyOf.catalog ? [] : [() => access.keyAt(name, -1, keyOf)])]) ctx.optional("storage: a table's key", Promise.resolve().then(ask), () => null);
       const [mine, nowWriters] = await Promise.all([scope.catalogOf(scope.self).then(async c => (await c.answer(), c)), scope.writers(name)]);
       // A space: its WRITERS BAG says whose catalogs exist — only those are read (the account: its directory's nodes).
       const bag = scope.bag ? await ctx.optional("storage: scope.bag", scope.bag(), () => null) : null;
@@ -2197,7 +2209,8 @@ export async function start(ctx) {
   };
   // `unlisted`: a public table found only by its NAME (a write credential, `circles`): never noted on the card — no
   // one who is not told its name can find it — and read by name, whatever the card lists.
-  async function publicTail(name, owner, { unlisted = false } = {}) {
+  // `lazy`: only its state read, its tree by pages (`t.page`) until it is wanted whole (`t.whole`).
+  async function publicTail(name, owner, { unlisted = false, lazy = false } = {}) {
     const sp = await space.account.strict();
     if (unlisted) return tail(owner, name, { public: true, ...(sp && owner === sp.shared ? { beforeCreate: () => listInDirectory(name) } : {}) });
     if (sp && owner === sp.shared) {
@@ -2209,11 +2222,11 @@ export async function start(ctx) {
       }
       const listed = inDirectory(await directory(), name);
       // (Its directory — this account's own reading — notes it before the make; the CARD, which others read by, after.)
-      return tail(owner, name, { public: true, known: listed === false ? false : null, beforeCreate: () => listInDirectory(name), afterCreate: async () => notePlace(await cardOf(owner), name, "listed") });
+      return tail(owner, name, { public: true, lazy, known: listed === false ? false : null, beforeCreate: () => listInDirectory(name), afterCreate: async () => notePlace(await cardOf(owner), name, "listed") });
     }
     if (name === CARD) return cardOf(owner);
     const place = placeOf(await cardOf(owner), name);
-    return tail(owner, name, { public: true, ...(place === "unlisted" || place === "none" ? { known: false } : {}) });
+    return tail(owner, name, { public: true, lazy, ...(place === "unlisted" || place === "none" ? { known: false } : {}) });
   }
 
   // THE ACCOUNT's CHANNEL AT ANOTHER ADDRESS (K8.7: the one the key log's head names after a rotation — read by a
