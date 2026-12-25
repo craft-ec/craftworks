@@ -187,16 +187,22 @@ export async function start(ctx) {
   }
   // OTHERS' PUBLIC ITEMS, a few at a time (nobody's app is waited for: any page may list any public item, and the item says
   // whether it belongs): some of a month's, drawn by lot, that are not in a list they belong in. So what was made before
-  // there were catalogs, by a person who has not come back, is found as everything else is.
-  const [SOME, BACK] = [20, 24];
+  // there were catalogs, by a person who has not come back, is found as everything else is. By their authors: who has been
+  // here since has listed all of theirs, so a few of each are looked for, and more of one whose are not there.
+  const [AUTHORS, FEW, MANY, BACK] = [8, 3, 40, 24];
+  const behind = new Map(); // an author → whether some of theirs were in no list (false: theirs are)
   const looked = new Set(); // seen to be listed, or not there, since this page opened
   async function others(self) {
     const items = await ctx.require("items");
     const months = [0, 1, Math.floor(Math.random() * BACK)].map(n => index.monthBefore(index.monthOf(), n));
     const domains = [...new Set(ALL.map(k => kinds.policyDomain(k)))];
     const listed = (await Promise.all(domains.map(d => index.discoverPointers(d, [...new Set(months)])))).flat().filter(p => typeof p?.ref === "string" && ALL.includes(p.kind) && !p.ref.startsWith(`${self}/`) && !looked.has(p.ref));
-    const some = [];
-    while (listed.length && some.length < SOME) some.push(...listed.splice(Math.floor(Math.random() * listed.length), 1));
+    const drawn = (xs, n) => Array.from({ length: Math.min(n, xs.length) }, () => xs.splice(Math.floor(Math.random() * xs.length), 1)[0]);
+    const theirs = new Map();
+    const who = p => (typeof p.did === "string" ? p.did : p.ref.split("/")[0]);
+    for (const p of listed) if (behind.get(who(p)) !== false) (theirs.get(who(p)) ?? theirs.set(who(p), []).get(who(p))).push(p);
+    const late = [...theirs.keys()].filter(w => behind.get(w));
+    const some = [...late.slice(0, 2), ...drawn([...theirs.keys()].filter(w => !behind.get(w)), AUTHORS)].flatMap(w => drawn(theirs.get(w), behind.get(w) ? MANY : FEW));
     some.forEach(p => looked.add(p.ref));
     if (!some.length) return [];
     const its = (await items.feed.strict({ refs: some.map(p => p.ref) }, { kinds: ALL, sort: "new", window: "all" })).filter(it => it.by !== self && open(it));
@@ -214,6 +220,8 @@ export async function start(ctx) {
       }
       return false;
     }));
+    const byRef = new Map(some.map(p => [p.ref, who(p)]));
+    its.forEach((it, i) => behind.set(byRef.get(it.ref), away[i] || !!behind.get(byRef.get(it.ref))));
     return its.filter((_, i) => away[i]);
   }
   // One at a time; asked for while one runs, once more after it.

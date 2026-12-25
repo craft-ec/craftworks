@@ -119,7 +119,11 @@ test("an item whose author has not come back is listed by somebody else, once", 
   const net = network();
   const old = Array.from({ length: 30 }, (_, i) => publish(net, "did:gone", "music", `Old ${i}`, { artist: "Ada", genre: "Folk" }));
   const [b, c] = [await person(net, "did:b"), await person(net, "did:c")];
-  for (let i = 0; i < 4; i++) await b.run();
+  for (let i = 0; i < 20; i++) publish(net, `did:here${i}`, "music", `Here ${i}`, { artist: `Here ${i}` });
+  for (let i = 0; i < 20; i++) await (await person(net, `did:here${i}`)).run();
+  const [before] = [net.log.length, net.lists.clear, old.forEach(it => net.lists.forEach(bags => bags.forEach((xs, i) => (bags[i] = xs.filter(x => x.ref !== it.ref)))))];
+  assert.ok(before && missing(net, b, old).length === 60);
+  for (let i = 0; i < 5; i++) await b.run();
   assert.deepEqual(missing(net, b, old), []);
   assert.equal(b.rows.size - 1, 0, "nothing of others' kept in the table");
   const wrote = net.log.length;
