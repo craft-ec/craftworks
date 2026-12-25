@@ -263,8 +263,13 @@ export async function start(ctx) {
     return new Date(Date.UTC(y, mo - 1 - n, 1)).toISOString().slice(0, 7);
   };
   const discoverBag = (domain, month) => `discover:${domain}:${month}`;
-  const discoverPoint = (domain, at, ptr) => point(discoverBag(domain, monthOf(at)), ptr);
-  const discoverPointers = async (domain, months) => (await Promise.all(months.map(m => pointers(discoverBag(domain, m))))).flat();
+  // …CONTINUED when it is full (`chained`): a bag holds 1,024 pointers and past that keeps those with the most work,
+  // whoever wrote them, so a month with more lost some of everybody's. Its first bag is at the address it always had (a
+  // page from before reads and adds to that one); the next are `… #1`, `… #2`. A full bag never has room again (nothing
+  // is taken out of one), so what a page from before adds to a full one ends no chain.
+  const discoverAddress = domain => (month, k) => refAddress(k ? `${discoverBag(domain, month)} #${k}` : discoverBag(domain, month));
+  const discoverPoint = (domain, at, ptr) => chained(discoverAddress(domain), monthOf(at), enc.encode(JSON.stringify(ptr)), "listing a public item", { strict: true });
+  const discoverPointers = async (domain, months, { strict = false } = {}) => (await Promise.all(months.map(async m => parse(await chain(discoverAddress(domain), m, `the bag of ${discoverBag(domain, m)}`, { strict }))))).flat();
   // The months a window covers (newest first): `since` ms to now.
   const monthsSince = since => {
     const out = [];
@@ -341,15 +346,22 @@ export async function start(ctx) {
   // the next); READ k = 0.. up to the first with room. `addressOf(epoch, k)` names the list (an address, or its promise).
   // FULL by count or by bytes (`Core.chained_full`: the contract's one rule — a few big items fill a bag by bytes).
   const full = items => Core.chained_full(items);
-  async function chained(addressOf, epoch, item, what) {
+  // `strict`: a bag that does not answer is not one with room (it throws: nothing dropped, asked again by the caller);
+  // silent only AFTER the drop, the node took it — never dropped again in the bags after.
+  async function chained(addressOf, epoch, item, what, { strict = false } = {}) {
     const want = item.join(",");
+    const has = items => items.some(i => i.join(",") === want);
     for (let k = 0; k < 64; k++) {
       const address = await addressOf(epoch, k);
-      const items = await read(address, what);
-      if (items.some(i => i.join(",") === want)) return;
+      const items = await read(address, what, { strict });
+      if (has(items)) return;
       if (full(items)) continue;
       await drop(address, item, what);
-      if ((await read(address, what)).some(i => i.join(",") === want)) return;
+      const kept = await read(address, what, { strict }).catch(e => {
+        if (e?.kind === "not-yet") return null;
+        throw e;
+      });
+      if (kept === null || has(kept)) return;
     }
     throw new Error(`${what}: its bags are full`);
   }

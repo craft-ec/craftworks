@@ -1,0 +1,144 @@
+// A MONTH OF PUBLIC ITEMS LARGER THAN ONE BAG (`packages/index.js` `discoverPoint`, `discoverPointers`). A bag holds
+// 1,024 items and past that keeps those with the most work, whoever wrote them: a month kept in one bag lost some of
+// everybody's items, and Home with them. It continues in further bags (`chained`), the first where it always was, so a
+// page from before still reads and adds to it. The page's real `index` over a model of the bag contract.
+// Run with no node and no page:   node --test tools/index-months.test.mjs
+// `INDEX_JS`: another copy of the file (the negative control: aa44ea1a's fails the first test).
+// `INDEX_BEFORE`: the page from before, read and written together with this one (default: what a page then ran, `point`
+// and `pointers` on the month's own bag).
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { pathToFileURL } from "node:url";
+
+const load = p => import(p ? pathToFileURL(p).href : new URL("../packages/index.js", import.meta.url).href);
+const [mod, beforeMod] = [await load(process.env.INDEX_JS), process.env.INDEX_BEFORE ? await load(process.env.INDEX_BEFORE) : null];
+
+// THE BAG CONTRACT (contracts-src/bag): a union, then the most work first within its two caps. (An item's work here is
+// its hash's order: which items stay is as good as drawn by lot, as with a real nonce.)
+const [ITEMS_MAX, STATE_MAX, ITEM_MAX, ROOM] = [1024, 256 * 1024, 16 * 1024, 1024 - 64];
+const bags = new Map(); // address → Map(payload as text → its hash)
+const hashOf = (address, text) => createHash("sha256").update(`${address}|${text}`).digest("hex");
+const add = (address, text) => {
+  const bag = bags.get(address) ?? new Map();
+  if (text) bag.set(text, hashOf(address, text));
+  let size = 6;
+  const kept = [...bag].sort((a, b) => (a[1] < b[1] ? -1 : 1)).filter(([t], i, all) => {
+    if (i >= ITEMS_MAX || size + 12 + t.length > STATE_MAX) return false;
+    size += 12 + t.length;
+    return true;
+  });
+  bags.set(address, new Map(kept));
+};
+const [enc, dec] = [new TextEncoder(), new TextDecoder()];
+const hex = b => Buffer.from(b).toString("hex");
+let silent = false; // the node does not answer a read
+let puts = 0;
+
+// A PAGE: its own copies of the bags it read (`held`), as `node.contract` keeps them.
+async function page(module) {
+  const held = new Map();
+  const core = {
+    bag_add: (_code, address, payload) => [hex(address), { address: hex(address), text: dec.decode(payload) }, null],
+    bag_payloads: (_address, id) => [...(held.get(id)?.keys() ?? [])].map(t => enc.encode(t)),
+    frames_follow: () => [null, []],
+  };
+  const CraftworksCore = {
+    inbox_address: b => b,
+    bag_id: (_code, address) => hex(address),
+    id_name: b => hex(b),
+    chained_full: items => items.length >= ROOM || items.reduce((n, i) => n + 12 + i.length, 6) + 4 * (4 + ITEM_MAX) > STATE_MAX,
+  };
+  const node = {
+    core,
+    glue: { CraftworksCore, bag_open_epoch: () => 0 },
+    WAIT: { hint: 20, answer: 50 },
+    ask: async frames => (add(frames.address, frames.text), (puts += 1), { kind: "put" }),
+    within: (p, ms, dflt) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]),
+    listen: () => {},
+    onContract: () => {},
+    changed: id => held.delete(id),
+    contract: async id => {
+      if (held.has(id)) return { held: true };
+      if (silent) return { kind: "silent" };
+      if (!bags.has(id)) return { kind: "get-failed" };
+      held.set(id, new Map(bags.get(id)));
+      return { kind: "got", id };
+    },
+    bytes: h => new Uint8Array(Buffer.from(h, "hex")),
+    didBytes: x => x,
+  };
+  const parts = { node, "bag-wasm": new Uint8Array(0) };
+  const ctx = {
+    log: () => {},
+    failed: () => {},
+    require: async n => parts[n] ?? {},
+    background: (_w, p) => Promise.resolve(p).catch(() => {}),
+    optional: (_w, f, d) => Promise.resolve(typeof f === "function" ? f() : f).catch(() => d()),
+    total: (_w, empty, read) => Object.assign((...a) => Promise.resolve().then(() => read(...a)).catch(empty), { strict: async (...a) => read(...a) }),
+  };
+  const index = await module.start(ctx);
+  // What was pushed since: its copies are the old ones.
+  return { index, fresh: () => held.clear() };
+}
+const AT = Date.UTC(2026, 11, 25);
+const MONTH = "2026-12";
+const ptr = (who, i) => ({ ref: `did:craftec:${who.padEnd(44, "x")}/t${String(i).padStart(12, "0")}`, kind: "music", at: AT + i, did: `did:craftec:${who.padEnd(44, "x")}` });
+const refs = async p => new Set((await p.index.discoverPointers("audio", [MONTH])).map(x => x.ref));
+const before = async () => {
+  const p = await page(beforeMod ?? mod);
+  if (beforeMod) return p;
+  const bag = d => `discover:${d}:${MONTH}`;
+  return { ...p, index: { discoverPoint: (d, _at, x) => p.index.point(bag(d), x), discoverPointers: (d, _m) => p.index.pointers(bag(d)) } };
+};
+
+test("every item of a month with more than one bag holds is listed", async () => {
+  bags.clear();
+  const [mine, theirs] = [await page(mod), await page(mod)];
+  for (let i = 0; i < 40; i++) await mine.index.discoverPoint("audio", AT, ptr("me", i));
+  theirs.fresh();
+  for (let i = 0; i < 2100; i++) await theirs.index.discoverPoint("audio", AT, ptr("them", i));
+  const seen = await refs(await page(mod));
+  const kept = [...Array(40).keys()].filter(i => seen.has(ptr("me", i).ref)).length;
+  assert.equal(`${kept} of 40, ${seen.size} in all`, "40 of 40, 2140 in all");
+});
+
+test("an item listed again, in whichever bag, is dropped once", async () => {
+  const p = await page(mod);
+  const n = puts;
+  await p.index.discoverPoint("audio", AT, ptr("me", 3));
+  await p.index.discoverPoint("audio", AT, ptr("them", 2099));
+  assert.equal(puts, n);
+});
+
+test("a page from before and this one, both writing to a month that has continued", async () => {
+  bags.clear();
+  const [now, then] = [await page(mod), await before()];
+  for (let i = 0; i < 1000; i++) await then.index.discoverPoint("audio", AT, ptr("then", i));
+  now.fresh();
+  for (let i = 0; i < 60; i++) await now.index.discoverPoint("audio", AT, ptr("now", i));
+  // It goes on adding to the first bag, past its cap, and reads that bag as it always did.
+  for (let i = 1000; i < 1200; i++) await then.index.discoverPoint("audio", AT, ptr("then", i));
+  then.fresh();
+  assert.equal((await refs(then)).size, ITEMS_MAX, "a page from before reads the first bag, full");
+  now.fresh();
+  const seen = await refs(now);
+  assert.equal([...Array(60).keys()].filter(i => seen.has(ptr("now", i).ref)).length, 60, "what this page listed is all there");
+  assert.equal(seen.size, ITEMS_MAX + 60, "with all the first bag holds");
+  // What the first bag dropped is listed again by its writer's page, and stays.
+  const lost = [...Array(1200).keys()].map(i => ptr("then", i)).filter(x => !seen.has(x.ref));
+  assert.equal(lost.length, 176);
+  for (const x of lost) await now.index.discoverPoint("audio", AT, x);
+  assert.equal((await refs(now)).size, 1260);
+});
+
+test("a node that does not answer: nothing dropped, and said", async () => {
+  bags.clear();
+  const p = await page(mod);
+  const n = puts;
+  silent = true;
+  await assert.rejects(p.index.discoverPoint("audio", AT, ptr("me", 1)), e => e.kind === "not-yet");
+  silent = false;
+  assert.equal(puts, n);
+  assert.deepEqual(await p.index.discoverPointers("audio", ["2026-11", MONTH]), []);
+});

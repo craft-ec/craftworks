@@ -207,7 +207,8 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
 - **Nothing is asked for that a record does not say exists.** A "not there" costs the network a whole search (a minute
   or more on a real network), so every read follows a record: a table's place in its writer's catalog (never made / at
   its blinded name), a space's writers in its sealed writers bag, a public space's act writers in its acts bag, a public
-  item in Discover's bag of its domain and month, an answer to one in that item's bag. Where no record says yet, the
+  item in Discover's bag of its domain and month (continued in further bags when it is full: `index` `discoverAddress`),
+  an answer to one in that item's bag. Where no record says yet, the
   thing is asked ONCE, the node's answer waited for (`node`'s `WAIT.answer`), and the answer recorded — a bag the node
   answers is not there is made, empty, by that reader; silence is never recorded. A page never waits on what it can
   show without (`WAIT.show`): the rest is merged as it comes. One bag read (`index`), one table read (`storage`), one
