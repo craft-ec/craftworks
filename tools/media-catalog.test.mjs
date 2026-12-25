@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { make } from "../packages/media-catalog.js";
 import { start as kindsOf } from "../packages/kinds.js";
-const { of, details, artistsOf, pathOf, readPath, placesOf } = make(await kindsOf());
+const { of, details, artistsOf, pathOf, readPath, placesOf, spread } = make(await kindsOf());
 
 let n = 0;
 const item = (kind, title, meta = {}, more = {}) => ({ ref: `did:a/${++n}`, by: "did:a", kind, title, meta, at: n, files: [], ...more });
@@ -85,4 +85,12 @@ test("every catalog a schema names is one there is", async () => {
   const kinds = await kindsOf();
   for (const k of kinds.all())
     for (const by of kinds.catalogsOf(k)) assert.ok(kinds.catalogs()[by], `${k}: ${by}`);
+});
+
+test("a few from each place in turn: a busy one fills only what the others leave", () => {
+  const its = [...Array.from({ length: 30 }, (_, i) => ({ ref: `busy${i}`, at: 100 - i, by: "busy" })), { ref: "a1", at: 9, by: "a" }, { ref: "b1", at: 8, by: "b" }, { ref: "a2", at: 7, by: "a" }];
+  const refs = n => spread(its, i => i.by, n).map(i => i.ref);
+  assert.deepEqual(refs(6), ["busy0", "a1", "b1", "busy1", "a2", "busy2"]);
+  assert.equal(refs().length, its.length, "none left out where there is room");
+  assert.deepEqual(spread([], i => i.by, 5), []);
 });

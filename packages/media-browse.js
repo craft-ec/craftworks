@@ -8,6 +8,10 @@
 // list (`catalog`), the newest first and more on asking — never everybody's items sorted here; what this person's own
 // places hold beside it (their items, their spaces', whom they follow) is added as it is read.
 //
+// THE PUBLIC HOME (Audio's and Video's) IS MADE FROM MANY PLACES (`items.front`), a few items from each, never one list of
+// the newest: a row that mixes them (`spread`: a busy one takes nobody's room), a row for a space, one for those you
+// follow; then, as they come near, what is popular, a few names of each catalog and a genre's own list.
+//
 //   const browse = await ctx.require("media-browse");
 //   browse.reads(sub)                       // this address (after the place's) is one of its pages
 //   const b = browse.open({ at, app, domain, yours });   host.append(b.el);   b.stop()
@@ -198,10 +202,10 @@ export async function start(ctx) {
       return covers.length ? h("span", { className: "art pile" }, ...covers.map((src, i) => { const img = h("img", { src, alt: "", loading: "lazy" }); img.style.setProperty("--n", String([0, 1, -1][i])); img.style.setProperty("--z", String(i)); return img; })) : null;
     };
     const byYear = list => [...list].sort((a, b) => (lib.details(b).year ?? 0) - (lib.details(a).year ?? 0) || (b.at ?? 0) - (a.at ?? 0));
-    const unit = g => (!g.items.length ? "" : `${countOf(g)}${g.some ? " or more" : ""}`);
+    const unit = g => (!g.items.length || g.few ? "" : `${countOf(g)}${g.some ? " or more" : ""}`);
     const countOf = g => (g.by === "show" ? plural(g.items.length, "episode") : g.by === "book" ? plural(g.items.length, "part") : domain === "book" ? plural(g.items.length, "book") : audio ? plural(g.items.length, g.items.every(i => i.kind === "music") ? "song" : "track") : plural(g.items.length, "video"));
     const tileOf = g =>
-      h("a", { className: `tile${ROUND.has(g.by) ? " mid" : ""}`, href: at.href(g.path) }, pile(g) ?? art(g.cover, { round: ROUND.has(g.by), film: video && !ROUND.has(g.by), seed: g.name }), h("b", { textContent: g.name }), h("span", { className: "s", textContent: [g.sub, g.by === "album" ? g.year : null, g.by === "album" && g.sub ? null : unit(g)].filter(Boolean).join(" · ") }));
+      h("a", { className: `tile${ROUND.has(g.by) ? " mid" : ""}`, href: at.href(g.path) }, pile(g) ?? art(g.cover, { round: ROUND.has(g.by), film: video && !ROUND.has(g.by), seed: g.name }), h("b", { textContent: g.name }), h("span", { className: "s", textContent: [g.sub, g.by === "album" ? g.year : null, g.few && ["show", "book"].includes(g.by) && !g.sub ? cards.ago(g.at) : null, g.by === "album" && g.sub ? null : unit(g)].filter(Boolean).join(" · ") }));
     const wordOf = g => {
       const w = h("a", { className: "word", href: at.href(g.path) }, h("b", { textContent: g.name }), h("span", { textContent: unit(g) }), g.cover ? h("img", { src: g.cover, alt: "", loading: "lazy" }) : null);
       w.style.setProperty("--of", tintOf(g.key));
@@ -429,6 +433,145 @@ export async function start(ctx) {
             loose(),
           ];
     }
+    // ---- THE PUBLIC HOME, from many places
+    const N = 20;
+    const placeOf_ = it => it.board?.id ?? it.by;
+    const few = g => ({ ...g, few: true }); // (a group made of the few read: how many it has is not known)
+    // A ROW's ITEMS AS ITS CARDS, the one place: an album, a show or an audiobook stands for its tracks. [{ key, as, make }]
+    // (`as`: what it is drawn from — a card is made again only when that changed.)
+    function cardsOf(its, n = N) {
+      const out = new Map();
+      for (const it of its) {
+        const g = ["album", "show", "book"].flatMap(by => lib.within(by, [it]))[0];
+        const key = g && g.items.length > 1 ? g.path : it.ref;
+        if (!out.has(key)) out.set(key, key === it.ref ? { key, as: JSON.stringify(it), make: () => itemTile(it) } : groupCard(g));
+        if (out.size >= n) break;
+      }
+      return [...out.values()];
+    }
+    // (One from each in turn — whose: its place, or what `of` says — the newest place first: in the order of time alone
+    // the first six on a row were one busy space's.)
+    const mixed = (its, of = placeOf_) => cardsOf(M.spread(latest(its), of));
+    const groupCard = (g, draw = tileOf) => ({ key: g.path, as: JSON.stringify([g.name, g.sub, g.year, g.at, g.cover]), make: () => draw(few(g)) });
+    // The rows on the page, each kept as it is drawn again: its place sideways, and every card that did not change.
+    const page = h("div", { className: "cw-lib-in" });
+    const drawnRows = new Map(); // id → { el, host, cards: key → { as, el } }
+    function row(id, title, cards_, { href = null, wide = false, words: ws = false } = {}) {
+      if (!cards_.length) return drawnRows.delete(id), null;
+      const had = drawnRows.get(id);
+      const cards = new Map(cards_.map(c => [c.key, had?.cards.get(c.key)?.as === c.as ? had.cards.get(c.key) : { as: c.as, el: c.make() }]));
+      const els = [...cards.values()].map(c => c.el).filter(Boolean);
+      if (!els.length) return drawnRows.delete(id), null;
+      // (Its arrows look again at how much there is: the row itself stays as wide as it was.)
+      // (Still at its start: it stays there. The browser follows the card it had snapped to as others come in before it.)
+      if (had) {
+        const start = had.host.scrollLeft < 5;
+        (had.cards = cards), inPlace(had.host, els);
+        if (start) had.host.scrollLeft = 0;
+        had.host.dispatchEvent(new Event("scroll"));
+        return had.el;
+      }
+      const el = ws ? block(title, els, "words", href) : shelf(title, els, { href, wide });
+      drawnRows.set(id, { el, host: el.lastElementChild, cards });
+      return el;
+    }
+    // (Only what is not where it belongs is moved: an element taken off the page loses how far it was scrolled.)
+    function inPlace(host, els) {
+      const want = new Set(els);
+      for (const c of [...host.children]) if (!want.has(c)) c.remove();
+      els.forEach((e, i) => host.children[i] !== e && host.insertBefore(e, host.children[i] ?? null));
+    }
+    // READ AS IT COMES NEAR, once, after the first rows have what they need: { [id]: what it gave }.
+    const later = new Map(); // id → { asked, got }
+    const reached = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && (reached.unobserve(e.target), e.target.reach?.())), { rootMargin: "200px" });
+    const marks = new Map();
+    function whenNear(id, reads) {
+      if (!arrivedAll || reads.every(([k]) => later.get(k)?.asked)) return marks.get(id)?.remove(), null;
+      const m = marks.get(id) ?? marks.set(id, h("i", { ariaHidden: "true", style: "height:1px;margin-top:-1px" })).get(id);
+      m.reach = () => reads.forEach(([k, read]) => {
+        if (later.get(k)?.asked) return;
+        const x = { asked: true, got: null };
+        later.set(k, x);
+        ctx.background(`media browse: ${k}`, read().then(got => ((x.got = got), paint())));
+      });
+      reached.observe(m);
+      return m;
+    }
+    let parts = [];
+    let arrivedAll = false;
+    let spacesShown = []; // (in the order they came: a row stays where it is as others arrive)
+    // A FEW NAMES of a catalog: some of its letters, drawn by lot and the same all day.
+    async function someNames(by) {
+      const day = Math.floor(Date.now() / 86400000);
+      const lot = xs => [...xs].map((x, i) => [((i + 1) * 2654435761 * (day + 1)) % 4294967296, x]).sort((a, b) => a[0] - b[0]).map(x => x[1]);
+      const first = await catalog.names(by, domain);
+      const more = await Promise.all(lot(first.parts.filter(p => p !== first.part)).slice(0, 3).map(part => catalog.names(by, domain, { part })));
+      return lot([first, ...more].flatMap(x => lot(x.names).slice(0, 12))).slice(0, 24);
+    }
+    // (Those of what was read first, then of the catalog's, each read as it comes into sight.)
+    function named(by, draw = tileOf) {
+      const own = most(lib.groups(by));
+      const have = new Set(own.map(g => g.key));
+      const rest = (later.get(`names ${by}`)?.got ?? []).filter(n => !have.has(M.keyOf(n)));
+      return [...own.slice(0, N).map(g => groupCard(g, draw)), ...rest.slice(0, Math.max(0, N - own.length)).map(n => ({ key: M.pathOf(by, ...n), as: seen.has(M.keyOf(n)) ? "read" : "name", make: () => nameTile(by, n, g => draw(few(g))) }))];
+    }
+    const DIMS = audio ? ["album", "artist", "show", "book", "genre", "category"] : ["show", "genre", "category"];
+    const names = by => [`names ${by}`, () => someNames(by)];
+    // THE GENRES with a row of their own: those of what was read, then others.
+    // (First those with the most who made something in them.)
+    const whose = it => { const d = M.details(it); return M.norm(d.artist || d.show) || placeOf_(it); };
+    const genres = () => {
+      const all = [...lib.groups("genre").map(g => [new Set(g.items.map(whose)).size, g]).sort((a, b) => b[0] - a[0] || b[1].at - a[1].at).map(x => x[1].names), ...(later.get("names genre")?.got ?? [])];
+      return [...new Map(all.map(n => [M.keyOf(n), n])).values()].slice(0, 4);
+    };
+    function genreRow(n) {
+      const [key, wide] = [M.keyOf(n), video];
+      const own = lib.find("genre", n)?.items ?? [];
+      const listed = later.get(`genre ${key}`)?.got ?? [];
+      const its = [...new Map([...own, ...listed].map(i => [i.ref, i])).values()].sort((a, b) => b.at - a.at);
+      const cards = mixed(its, whose);
+      return cards.length > 2 || (cards.length && !later.get(`genre ${key}`)?.got) ? row(`genre ${key}`, n[0], cards, { href: at.href(M.pathOf("genre", ...n)), wide }) : null;
+    }
+    const readGenre = n => [`genre ${M.keyOf(n)}`, async () => (await catalog.read("genre", n, { kinds: kinds.inDomain(domain), n: 24 })).items];
+    let half = []; // the items left half way, wherever they are
+
+    function many() {
+      const every = [...new Map([...parts.flatMap(p => p.items), ...half, ...[...later].flatMap(([k, x]) => (k.startsWith("genre ") || k === "popular" ? x.got ?? [] : []))].map(i => [i.ref, i])).values()];
+      lib = M.of(every);
+      const wide = { wide: video };
+      const of_ = kind => latest([...new Map(parts.filter(p => p.kind === kind).flatMap(p => p.items).map(i => [i.ref, i])).values()]);
+      // YOUR SPACES: a row each where there is enough for one, the last written to first; the others share one.
+      const own = parts.filter(p => p.kind === "space").map(p => ({ ...p, cards: cardsOf(latest(p.items)) }));
+      const full = own.filter(p => p.cards.length >= 3).sort((a, b) => b.items[0].at - a.items[0].at);
+      spacesShown = [...spacesShown.filter(id => full.some(p => p.id === id)), ...full.map(p => p.id).filter(id => !spacesShown.includes(id))].slice(0, 5);
+      const spaces = spacesShown.map(id => full.find(p => p.id === id)).map(p => row(`space ${p.id}`, p.name ?? "A space", p.cards, { href: `#/s/${p.id}/${app}`, ...wide }));
+      const others = own.filter(p => !spacesShown.includes(p.id)).flatMap(p => p.items);
+      const begun_ = going.map(x => [x, every.find(i => i.ref === x.ref)]).filter(x => x[1]);
+      const pop = later.get("popular")?.got ?? [];
+      const kindRow = (kind, title, sub) => row(kind, title, cardsOf(latest(of(kind))), { href: at.href(sub), ...wide });
+      const all = [
+        row("going", audio ? "Continue listening" : "Continue watching", begun_.map(([x, it]) => ({ key: x.ref, as: JSON.stringify([x, it.title]), make: () => itemTile(it, { done: x.of ? x.at / x.of : 0 }) })), wide),
+        row("new", "New", mixed(parts.flatMap(p => p.items)), { href: at.href("all"), ...wide }),
+        row("followed", "From people you follow", mixed(of_("followed")), { href: `#/${app}/following`, ...wide }),
+        ...spaces,
+        row("spaces", spaces.length ? "More from your spaces" : "From your spaces", mixed(others), wide),
+        whenNear("popular", [["popular", async () => (await items_()).feed({ home: true }, { kinds: kinds.inDomain(domain), sort: "popular", window: "month", count: 60 }).then(its => its.filter(i => i.counts?.view))], ...DIMS.map(names)]),
+        pop.length > 3 ? row("popular", "Popular", cardsOf(viewed(M.spread(pop, placeOf_, N))), wide) : null,
+        ...(audio
+          ? [row("albums", "Albums", named("album"), { href: at.href("albums") }), row("artists", "Artists", named("artist"), { href: at.href("artists") }), row("podcasts", "Podcasts", named("show"), { href: at.href("podcasts") }), row("books", "Audiobooks", named("book"), { href: at.href("books") })]
+          : [kindRow("movie", "Movies", "movies"), row("shows", "Shows", named("show"), { href: at.href("shows"), ...wide }), kindRow("music-video", "Music videos", "music")]),
+        whenNear("genres", genres().map(readGenre)),
+        ...genres().map(genreRow),
+        row("genres", "Genres", named("genre", wordOf).slice(0, 8), { href: at.href("genres"), words: true }),
+        row("categories", "Categories", named("category", wordOf).slice(0, 8), { href: at.href("categories"), words: true }),
+        row("loose", "No details yet", cardsOf(latest(lib.unsorted)), { href: at.href("unsorted"), ...wide }),
+      ].filter(Boolean);
+      inPlace(page, all);
+      return page;
+    }
+    const items_ = () => ctx.require("items");
+    const paint = () => page.isConnected && many();
+
     // WHAT NO PAGE PLACES (no artist, show, genre …): its own row, never out of sight.
     const loose = () => shelf("No details yet", latest(lib.unsorted).slice(0, 20).map(i => itemTile(i)), { href: at.href("unsorted"), wide: video });
     // …and its page: yours corrected there, several at once.
@@ -611,8 +754,18 @@ export async function start(ctx) {
       ];
     }
 
+    const fromMany = at.who === "discover" && !sub && domain !== "book";
     const view = ctx.view(body, {
       read: async () => {
+        if (fromMany) {
+          const got = await (await items_()).front.strict(kinds.inDomain(domain));
+          if (!going.length) {
+            going = await ctx.optional("media browse: begun", begun(), () => []);
+            const away = going.map(x => x.ref).filter(ref => !got.some(p => p.items.some(i => i.ref === ref)));
+            if (away.length) ctx.background("media browse: left half way", (await items_()).feed({ refs: away }, { kinds: kinds.inDomain(domain), sort: "new" }).then(its => ((half = [...its]), paint())));
+          }
+          return got;
+        }
         if (fromLists) {
           const its = await fromCatalog();
           if (its) return its;
@@ -634,6 +787,11 @@ export async function start(ctx) {
       },
       empty: d => Array.isArray(d) && !d.length,
       draw: got => {
+        if (fromMany) {
+          (parts = got), (arrivedAll = got.state?.s !== "unknown" || !!got.state.passed);
+          const p = many();
+          return p.parentNode === body ? body : p;
+        }
         lib = M.of(Array.isArray(got) ? got : got.own);
         rows.clear();
         return h("div", { className: "cw-lib-in" }, ...(one ? single() : sub ? listed() : home()).filter(Boolean));
@@ -643,7 +801,7 @@ export async function start(ctx) {
         empty: () => theme.state(at.who === "mine" ? `Nothing in ${yours.toLowerCase()} yet.` : "Nothing here yet.", { act: at.guest || (at.others && at.who !== "discover") ? null : h("a", { className: "cw-btn primary", href: at.who === "discover" ? `#/${app}/up` : at.href("up") }, icon("upload"), " Upload") }),
       },
     });
-    return { el, stop: () => (view.stop(), near.disconnect(), told.then(off => typeof off === "function" && off())) };
+    return { el, stop: () => (view.stop(), near.disconnect(), reached.disconnect(), told.then(off => typeof off === "function" && off())) };
   }
   return { open, reads, nav };
 }

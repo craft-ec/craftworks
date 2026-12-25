@@ -318,7 +318,7 @@ export async function start(ctx) {
     // WHAT IT MAY LIST: items of its own domains (`domains`; "*": every kind — Drive). An item by its REFERENCE is any
     // kind's (holding the reference is the permission: a linked post, a bundle's members, what was saved).
     const reads = new Set(domains);
-    const LISTS = { "items.list": 2, "items.inPlaces": 1 };
+    const LISTS = { "items.list": 2, "items.inPlaces": 1, "items.front": 0 };
     const checkKinds = async (call, args) => {
       if (!Object.hasOwn(LISTS, call) || reads.has("*")) return;
       const asked = args[LISTS[call]];
