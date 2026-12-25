@@ -361,10 +361,10 @@ export function mount(ctx, el) {
     const box = el.querySelector(".name");
     const app = ctx.apps.find(a => a.route === ctx.route);
     const here = ctx.route === "/" || ctx.route === "/space" ? "Home" : ctx.route === "/settings" ? "Settings" : ctx.route === "/reports" ? "Reports" : (app?.name ?? "");
-    // CLOSE THE APP (×, beside its name): back where it was opened from — a space's home in a space, yours otherwise —
-    // and out of the dock's open apps (`craftworks:close-app`: the footer drops it).
+    // CLOSE THE APP (×, beside its name): your Home, in a space too (a space's own address opens the Space app, so
+    // closing one app opened another) — and out of the dock's open apps (`craftworks:close-app`: the footer drops it).
     const close = app && ctx.route !== "/" && ctx.route !== "/space"
-      ? Object.assign(document.createElement("button"), { type: "button", className: "close", title: `Close ${app.name}`, ariaLabel: `Close ${app.name}`, onclick: () => (dispatchEvent(new CustomEvent("craftworks:close-app", { detail: { route: app.route } })), (location.hash = ctx.space && ctx.space !== "discover" ? `#/s/${ctx.space}` : "#/")) })
+      ? Object.assign(document.createElement("button"), { type: "button", className: "close", title: `Close ${app.name}`, ariaLabel: `Close ${app.name}`, onclick: () => (dispatchEvent(new CustomEvent("craftworks:close-app", { detail: { route: app.route } })), (location.hash = "#/")) })
       : null;
     close?.append(icon("close"));
     box.replaceChildren(...(app ? [appIcon(app, 26)] : []), here, ...(close ? [close] : []));
