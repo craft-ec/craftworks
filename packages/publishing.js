@@ -31,7 +31,7 @@ export function progressOf({ stage = "", p = 0 } = {}) {
 }
 
 export async function start(ctx) {
-  const [kinds, items, files, tasks] = await Promise.all(["kinds", "items", "files", "tasks"].map(n => ctx.require(n)));
+  const [kinds, items, files, tasks, catalog] = await Promise.all(["kinds", "items", "files", "tasks", "media-catalog"].map(n => ctx.require(n)));
   const jobs = new Map(); // id → the job
   const fns = new Set();
   let n = 0;
@@ -92,7 +92,7 @@ export async function start(ctx) {
     const ref = j.ref;
     if (j.cover) ref.preview = j.cover;
     // Its own TAGS: the fields its kind has, unless given.
-    const own = Object.fromEntries((kinds.of(j.kind)?.fields ?? []).map(f => [f, ref.tags?.[f]]).filter(([, v]) => v != null && v !== ""));
+    const own = Object.fromEntries((kinds.of(j.kind)?.fields ?? []).map(f => [f, ref.tags?.[catalog.tagFor(j.kind, f)]]).filter(([, v]) => v != null && v !== ""));
     const meta = { ...own, ...Object.fromEntries(Object.entries(j.meta ?? {}).filter(([, v]) => v != null && v !== "")) };
     // A video or an audio sent as it is (not encoded here) carries its video id on the item (a manifest has its own).
     if (makerOf(j.domain) === AV) {

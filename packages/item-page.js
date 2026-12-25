@@ -144,12 +144,18 @@ export async function start(ctx) {
     let host = null; // where its text is, to edit in place
     // THE SAME ROW as in a list (Grid's): 💬 its count — here it goes down to the comments.
     let threadAt = null;
-    const bar = actions.bar(it, { outside, menu: [bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: parts.look === "card" && parts.votes ? () => editIn(host, it, redraw) : null });
+    const bar = actions.bar(it, { outside, menu: [bundleAt], vote: parts.votes, comments: parts.comments, open: () => threadAt?.scrollIntoView({ behavior: "smooth", block: "start" }), discover, removed, changed: redraw, edit: parts.look === "card" && parts.votes ? () => editIn(host, it, redraw) : ["audio", "video"].includes(kinds.domain(it.kind)) ? async () => (await (await ctx.require("media-details")).edit([it])) && redraw() : null });
     // ITS LOOK, WHOLE.
     if (parts.look === "player" || parts.look === "picture" || parts.look === "reader") {
       const m = (await ctx.require("media-look")).full(it, { outside });
       const k = kinds.of(it.kind);
-      const fields = (k?.fields ?? []).filter(x => it.meta?.[x]).map(x => h("span", { textContent: `${kinds.fieldLabel(x)}: ${it.meta[x]}` }));
+      // WHO MADE IT, WHAT IT IS OF (`media-catalog`): each a way to everything else of theirs, in this place.
+      const mediaPlaces = back && ["audio", "video"].includes(kinds.domain(it.kind)) ? (await ctx.require("media-catalog")).placesOf(it) : [];
+      const linked = new Set(mediaPlaces.map(p => p.field));
+      const fields = [
+        ...[...linked].map(f => h("span", {}, `${kinds.fieldLabel(f)}: `, ...mediaPlaces.filter(p => p.field === f).flatMap((p, i) => [i ? ", " : null, h("a", { href: `${back}/${p.path}`, textContent: p.name })]))),
+        ...(k?.fields ?? []).filter(x => it.meta?.[x] && !linked.has(x) && !(x === "director" && linked.has("cast"))).map(x => h("span", { textContent: `${kinds.fieldLabel(x)}: ${it.meta[x]}` })),
+      ];
       page.append(
         ...[
           m.el,

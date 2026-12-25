@@ -54,6 +54,10 @@ export async function mount(ctx, el) {
     // Yours, Following, Friends, Saved, Shared: `where`'s pages, each read by the one feed.
     return { via: true, saved: at.saved };
   };
+  // THE LIBRARY (`media-browse`): Audio's and Video's own pages — home, artists, albums, shows, genres … — in the place
+  // open; every item in one list is its `…/all`. (Who you follow, your friends, Saved and Shared stay lists.)
+  const browse = C.picture || C.shelf ? null : await ctx.require("media-browse");
+  const browsing = () => !!browse && !at.saved && !at.shared && !at.following && !at.friends && browse.reads(at.sub);
   // A public space's video seen from OUTSIDE (Discover, a followed space): `items.outsideOf`.
   const outsideOf = items.outsideOf;
   function top(w) {
@@ -64,6 +68,8 @@ export async function mount(ctx, el) {
     });
     // (Its page, and the upload, have their own heading.)
     if (w.watch || w.up) return [];
+    // (Its library's chips are its own; an inner page has its own heading.)
+    if (browsing() && at.sub) return [];
     const mayUp = !at.guest && at.who !== "person" && !at.outside;
     const title = w.via && !at.saved && !at.shared && !at.following && !at.friends ? C.mine : at.title;
     return [
@@ -74,7 +80,8 @@ export async function mount(ctx, el) {
           mayUp ? h("a", { className: "cw-btn primary", href: at.space ? `${base()}/up` : `#/${C.app}/up` }, icon("upload"), "Upload") : null,
         ].filter(Boolean),
       }),
-      w.saved ? null : bar.el(),
+      browse && at.sub === "all" ? browse.nav(at, C.domain, "all") : null,
+      w.saved || browsing() ? null : bar.el(),
     ].filter(Boolean);
   }
 
@@ -122,6 +129,10 @@ export async function mount(ctx, el) {
   }
 
   let drawn = "";
+  function library() {
+    listView = browse.open({ at, app: C.app, domain: C.domain, yours: C.mine });
+    return listView.el;
+  }
   async function draw() {
     listView?.stop();
     listView = null;
@@ -129,7 +140,7 @@ export async function mount(ctx, el) {
     const w = route();
     drawn = where.key();
     root.replaceChildren(...top(w), theme.loading(w.watch ? `Opening the ${C.one}…` : `Reading the ${C.ones}…`));
-    const body = await Promise.resolve(w.watch ? watch(w.watch) : w.up ? upload() : list(w)).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
+    const body = await Promise.resolve(w.watch ? watch(w.watch) : w.up ? upload() : browsing() ? library() : list(w)).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
     if (drawn === where.key()) root.replaceChildren(...top(w), body);
   }
   await draw();

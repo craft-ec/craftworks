@@ -509,7 +509,7 @@ async fn main() -> Result<()> {
         std::fs::write(&off_config, b"{}").context("writing the token-off config")?;
         println!("token: OFF (no beacon, no tokens; Nodes, Wallet and Network left out)");
     }
-    let packages: [(&str, &str, PathBuf); 158] = [
+    let packages: [(&str, &str, PathBuf); 161] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -667,6 +667,10 @@ async fn main() -> Result<()> {
         ("video-studio", "service", app.join("packages/video-studio.js")),
         // One page for every media app (Videos, Audio): its route chooses the domain.
         ("media", "module", app.join("packages/media.js")),
+        // What it is browsed by (artists, albums, shows, genres, years …), those pages, and an item's details corrected.
+        ("media-catalog", "service", app.join("packages/media-catalog.js")),
+        ("media-browse", "service", app.join("packages/media-browse.js")),
+        ("media-details", "service", app.join("packages/media-details.js")),
         ("caption-store", "service", app.join("packages/caption-store.js")),
         ("caption", "module", app.join("packages/caption.js")),
         ("app-settings", "service", app.join("packages/app-settings.js")),

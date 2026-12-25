@@ -1478,7 +1478,7 @@ export async function start(ctx) {
     return out.filter(x => !seen.has(x.ref) && seen.add(x.ref)).sort((a, b) => a.at - b.at);
   }
   // An item of this person's EDITED (a subtitle's text or label): its body, files and meta.
-  async function editItem(ref, body, { files = null, meta = null, title = undefined, aud = undefined } = {}) {
+  async function editItem(ref, body, { files = null, meta = null, title = undefined, aud = undefined, kind = undefined } = {}) {
     // Its files where it is, public exactly when it is (`placeOf`).
     if (files?.length) {
       const at = await placeOf(ref);
@@ -1486,13 +1486,13 @@ export async function start(ctx) {
     }
     if (ref.startsWith("space:")) {
       const sp = await boardOf(ref);
-      if (sp) return (await boardRoom(sp)).editFull(idOf(ref), body, { files, meta, title, aud });
+      if (sp) return (await boardRoom(sp)).editFull(idOf(ref), body, { files, meta, title, aud, kind });
       // NOT IN IT (public participation): what this person wrote there lives in their own profile (`~<did>~<id>`).
       const m = /^~(did:craftec:[^~]+)~(.+)$/.exec(idOf(ref));
       if (!m || m[1] !== (await me())) throw await notInBoard(ref);
-      return (await profileRoom(m[1])).editFull(m[2], body, { files, meta, title });
+      return (await profileRoom(m[1])).editFull(m[2], body, { files, meta, title, kind });
     }
-    return (await profileRoom(await me())).editFull(idOf(ref), body, { files, meta, title });
+    return (await profileRoom(await me())).editFull(idOf(ref), body, { files, meta, title, kind });
   }
 
   // ITS HISTORY: the versions an item had (`content`'s `history`: newest first, each with `until` — when it was
