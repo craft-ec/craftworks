@@ -45,9 +45,9 @@ export async function mount(ctx, el) {
   };
   // ITS SHELVES, in the side panel (`#/store/<kind of app>`): all of them, or one.
   const where = await ctx.require("where");
-  const SHELF = { Communication: "chat", Media: "play", Productivity: "docs", Social: "people", System: "cog" };
+  const SHELF = { Communication: "chat", Media: "play", "Office suite": "docs", Productivity: "tasks", Social: "people", System: "cog" };
   const shelf = () => decodeURIComponent(ctx.sub ?? "").toLowerCase();
-  const shelves = () => where.menu([{ label: "All apps", icon: "store", href: "#/store", on: !shelf() }, ...byCategory(ctx.apps ?? []).map(([c]) => ({ label: c, icon: SHELF[c] ?? "apps", href: `#/store/${c.toLowerCase()}`, on: shelf() === c.toLowerCase() }))]);
+  const shelves = () => where.menu([{ label: "All apps", icon: "store", href: "#/store", on: !shelf() }, ...byCategory(ctx.apps ?? []).map(([c]) => ({ label: c, icon: SHELF[c] ?? "apps", href: `#/store/${encodeURIComponent(c.toLowerCase())}`, on: shelf() === c.toLowerCase() }))]);
   shelves();
   where.onMove(el, () => (shelves(), narrow()));
   find.oninput = () => narrow();
