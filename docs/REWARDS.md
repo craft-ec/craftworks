@@ -37,25 +37,66 @@ Nothing goes to A's own account or nodes; a file A never touched earns nothing f
 ## 3. Creators: the contributor's own record
 
 Each contributor's pages keep a **usage record** in the contributor's own table (`usage`, sealed like any table):
-item → its TIME, per month, in ONE unit for every kind (owner, 2026-10-06): seconds — what played, for a video or
+item → its TIME, per day, in ONE unit for every kind (owner, 2026-10-06): seconds — what played, for a video or
 an audio; the time its page was in front of the person (shown, focused, with an input in the last 2 minutes), for
 everything else (a note, a paste, a picture, a book). Also kept: opens, and the data its files brought. The
-contributor's own pages sum it into weights and SPLIT THEIR OWN CONTRIBUTION by them (the split is user-centric: a contribution follows
+contributor's own pages sum it (every page writes its own rows, §3a) into weights and SPLIT THEIR OWN CONTRIBUTION by them (the split is user-centric: a contribution follows
 only its payer's use, so nobody needs anyone else's record), signed by the contributor's account and published as a
 **statement** — one per DAY (owner 2026-10-07: each contribution starts and ends on its own day, so the cutoff is the
-day, never a month): today's RUNNING, every earlier day's FINAL (written once, never again); a month or any span is
-just the sum of its days. **FINAL BY THE DATE, for everyone (owner 2026-10-08: "everyone must be able to finalize"):**
+day, never a month): RUNNING until its grace day is over (a day's use on another device may arrive after midnight:
+12-25), then FINAL, never written again; a month or any span is just the sum of its days. **FINAL BY THE DATE, for everyone (owner 2026-10-08: "everyone must be able to finalize"):**
 a day is final once it has been over for a GRACE day, whether or not its contributor ever comes back — their last row
 for it stands as written (a page that closed used nothing after it), and a day their contribution covers with NO row
 had no use, so its share went to the network (§2). Within the grace only the contributor's own page may finalize it,
 from its whole record; after it, nobody writes it again. No usage record is made public for this: the card's
 contributions and the rows already published are enough.
 
+- ONE CONTRIBUTION SO FAR (12-25, for the token's contribution contract): `usage.lines` gives who one contribution went to
+  through its day n, each a running total in whole units, by the same split as the statements (`splitDay`), added up over
+  the days and only then rounded down: never over the days' 90%, the payer never in it, the largest 4,095. What is left
+  out is Craftworks', by that contract's rule. Not signed or sent yet.
 - Unfakeable by others: only the contributor's account signs its statement; nobody can add usage to someone else's.
 - Self-dealing is zero-sum (§1). A creator buying contributions to watch their own work gets back less than they paid
   (the carriers' and network shares).
 - Privacy: for now, PUBLIC (owner 2026-10-07: everything public, no central party) — a statement shows what its
   contributor used, as the time counts beside views do. The confidential version is §5's.
+
+## 3a. How use is counted, and who may read it (reviewed 2026-12-25)
+
+ONE COUNTED USE: a second of TIME on another person's item, on one UTC day, in the counting account's own record — what
+played, for a video or an audio, else its page in front of an active person. Bytes per file are counted beside it, for
+the keepers' share alone. Opens and views are never paid.
+
+| Count | Where | Who reads it | May it pay |
+|---|---|---|---|
+| The record: `d:<day>:<item>#<page>`, `r:<day>:<file>#<page>` | the account's own sealed table `usage` | its account | yes, through its statement |
+| The statement: a row a day | the account's public tail `statements` | anyone | yes: it splits its author's own money |
+| Views, time, data, votes, saves, on an item | each person's public profile, or the space's room | anyone who reads the item | never |
+
+- **Nothing lost:** each open page writes its own rows, each its whole running total, and readers add them up. Before,
+  every page read one row, added to it and wrote it back. Measured on two private nodes (freenet 0.2.180): 40 s and 30 s
+  counted on two devices at once kept 30; 25 s and 20 s in two tabs kept 20; a write refused once kept nothing. Now 70,
+  45 and all of it (`tools/release-probes/k111-usage.mjs`, `tools/usage-count.test.mjs`).
+- **A public total is its giver's own word.** Nothing bounded it: a made-up 10^12 s would have been added in as given. Now it is bounded by
+  the time since the item was made (`signals`' `most`), which makes a false one smaller, not true.
+- **What a public total costs:** one row per person and item, replaced in place, and given again only once it grew by a
+  tenth (two hours of play: under 35 times, not 120).
+- **THE TALLY (`reputation::tally`, `index.about`/`tallied`; needs the login build that signs `TALLY_DOMAIN`):** who used
+  a public item is told in the item's own list, for an item in a public space read from outside in the space's list: one
+  164-byte entry with the account, the device, the running time and data, signed by the device. A reader has the count
+  from that one list, with no profile opened. The list continues past a full bag (`bags.chained`), so it has no limit at
+  1,024: a feed reads its first 4 bags (the views found there with a "+" when there are more), the item's page up to 64. Entries cannot be taken back (so: the hour, not the minute; the account's name stays for good),
+  so a person's is added at their view and again only when a total doubled; a public time can be up to half behind.
+  A member's use of their space's item stays in its room. Before, a pointer named each viewer and every reader opened
+  every viewer's profile: with 1,024 made-up viewers a reader sent 1,090 messages, against 62 with one; now, with 1,101,
+  64 (`k112-tally`, two private nodes, freenet 0.2.180).
+  Still so: comments and votes are found by opening the profiles pointed to, so made-up pointers still cost a reader.
+- **QUALIFIED counts:** accounts are free, so no count of accounts can be trusted by itself, signed or not. Beside the
+  raw number, show how many of them have REPUTATION above the gate (docs/REPUTATION.md). Reputation qualifies counts;
+  counts never make reputation, or watching one's own items from many accounts would earn it.
+- **Privacy:** who watched what is readable today by anyone, from each person's public profile (owner 10-07: public for
+  now). Reputation reads vouches and does not need it. What a count needs is that an entry is one qualified account's,
+  not whose: the later, confidential form hides the name and keeps that proof.
 
 ## 4. Carriers: keepers who prove they hold
 
@@ -145,8 +186,8 @@ A contributor's claims only steer their own contribution (§1): misreporting can
   - **Contribution:** any amount, in the token, to a token contract, which itself records it (account → month,
     amount) — no one signs it.
   - **Split:** each contributor's own pages split that contributor's contribution (§2, §3) into signed, PUBLIC DAILY
-    statements (their account's public tail `statements`, a row per day): today's running, earlier days final — by
-    the contributor, or by the date for everyone (§3). A contributor is listed in the bag `statements <month>` of every
+    statements (their account's public tail `statements`, a row per day): running, then final by
+    the date for everyone (§3). A contributor is listed in the bag `statements <month>` of every
     month a contribution spans WHEN IT IS MADE, and their card keeps every contribution not yet settled (running, or
     ended since the start of last month), so anyone settles their days with no page of theirs ever open again.
   - **Ledger:** anyone sums the statements (and the keepers' claims, later proofs) — the same result for everyone; a

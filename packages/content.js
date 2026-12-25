@@ -351,8 +351,12 @@ export async function start(ctx) {
       // `cred`: a write credential (`circles`) where only friends or followers may vote.
       async react(id, emoji, on, { cred = null } = {}) {
         if (outside) throw new Error("only the space's members vote here");
-        const code = [...emoji].map(c => c.codePointAt(0).toString(16)).join("-");
-        const key = `r-${id}-${code}-${me.slice(12, 24)}`;
+        const codeOf = e => [...e].map(c => c.codePointAt(0).toString(16)).join("-");
+        // A SUM (`signals`: the time, the data) is ONE row, its number replaced in place — a row per number left a
+        // deleted one behind each minute of a play. Those rows of its giver's, from before, taken out as it is written.
+        const sum = S.byMark(emoji)?.value === "sum" ? S.byMark(emoji).mark : null;
+        const key = `r-${id}-${codeOf(sum ?? emoji)}-${me.slice(12, 24)}`;
+        if (sum) for (const r of t.rows()) if (r.value && r.key !== key && r.key.startsWith(`r-${id}-${codeOf(sum)}-`) && r.key.endsWith(`-${me.slice(12, 24)}`)) await t.remove(r.key);
         if (on) await t.put(key, JSON.stringify({ kind: "reaction", item: id, emoji, at: Date.now(), by: me, ...(cred ? { meta: { cred } } : {}) }));
         else await t.remove(key);
       },
