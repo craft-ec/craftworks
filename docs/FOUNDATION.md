@@ -182,8 +182,8 @@ t.onState(fn)
   node's log). A SUBSCRIBE of a contract nobody has is the longest: its GET says NOT THERE in seconds, it tries ten peers.
   What the node HOLDS never leaves it and never parks. So, where a run's requests become the node's (`first.rs`, below the
   door: a round sees only a slower answer):
-  - WHILE A PAGE GETS FOR IT (it asked `Request::FirstReads` within 2 wake-ups; `upkeep.js`, every 10 s) no GET of a
-    contract the node lacks is sent (`get_contract_state` says whether it holds one). The ids are told to the page, with
+  - WHILE A PAGE GETS FOR IT (`first.rs` `here`: it asked something within 15 s; `upkeep.js` does every 10 s, and
+    `identity.js` every 1.5 s while it gets something) no GET of a contract the node lacks is sent (`get_contract_state` says whether it holds one). The ids are told to the page, with
     the answer of the run that wanted them (`FIRST_ID`) and to its own asks; the page GETs each once through its node
     (`identity.js` `getFor`, the plain GET's one door) and says only THERE or NOT THERE. THERE: the delegate reads the
     node's own copy (§3 ONE READ PATH: no byte taken from a page). NOT THERE: answered to the round as the network's
@@ -195,6 +195,10 @@ t.onState(fn)
     no change falls between its answer and its subscription (the other way round, on d90aad2f, the node kept a card's
     step 1 as current while its page wrote step 2). Not held: once its GET found it, then read once more, and a
     difference is taken as a notification; not there, its place is given back.
+  - A PAGE JUST CLOSED IS NOT WAITED FOR: a change from the network (a newcomer's ask) finds the page silent for 4 s and
+    takes it as gone, until it asks again; what was left to it goes out in that run. Judged by wake-ups before (12-25,
+    d4406eef), an owner's node left what the ask needed to its closed page for up to 2 minutes: a newcomer read the space
+    after 82 to 144 s, v472 6 to 36.
   - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by
     the next runs. The daily reading of what the node keeps (`kept.rs`) goes on either way: with a page open it reads
     what is held, and the page gets back what was let go; with none

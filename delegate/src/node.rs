@@ -286,6 +286,7 @@ pub fn page_asked_deciding<H: Host>(c: &mut H) -> (Vec<Io>, Option<([u8; 32], Op
     crate::duty::chain_begin(c);
     // (A page asked: it is open — `door::page_open` judges by its requests, never by its mandate alone.)
     crate::door::page_here(c);
+    crate::first::heard(c);
     // (WHAT THE PAGE DID — G2c 3b: a step this identity signed for it — AS A NOTIFICATION WOULD (`notified`): the rounds
     // that read those contracts begun again, a SIGNAL only (their reads go through the door: `door::current`) — sim
     // own-long-run seed 885 at 1000 seeds: the page's last key change and nothing began the account's round again.)
@@ -465,6 +466,7 @@ pub fn notified<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec
 }
 fn notified_held<H: Host>(c: &mut H, id: [u8; 32], state: &[u8]) -> (Vec<Io>, Vec<Io>) {
     crate::duty::set_free(false);
+    crate::first::notified(c);
     sec!("door::notified", crate::door::notified(c, &id, state));
     // (THE INBOX changed: OPENED IN THE RUN IT ARRIVES — each new item once (`inbox_read`), a history ask answered now
     // from what the node keeps (`history_round::answer_pending`), the space an ask marked run now (`upkeep::pass_now`).

@@ -429,17 +429,28 @@ export async function start(ctx) {
           getting.delete(id);
           node.letGo(id);
         })));
+        ctx.background("identity: reads for the node", stillHere());
       }
       return getting.get(id);
     }));
   const getNow = ids => void (ids?.length && ctx.background("identity: reads for the node", getFor(ids)));
   let askedAt = -Infinity;
+  // (HEARD WHILE IT GETS: a page silent for seconds is taken as gone — `first.rs` — and one waiting on a slow peer has
+  // nothing else to say.)
+  let beating = null;
+  const stillHere = () =>
+    (beating ??= (async () => {
+      while (getting.size) {
+        await node.within(Promise.all(getting.values()), 1500, null);
+        if (getting.size) await readsHere();
+      }
+    })().finally(() => (beating = null)));
   const firstReads = async (said = []) => {
     askedAt = performance.now();
     getNow((await call(() => core.frames_first_reads(JSON.stringify(said)), "what the node waits for"))?.firstReads);
   };
   // Before what makes the delegate read much (a mandate, a decision): it knows a page gets for it.
-  const readsHere = async () => void (performance.now() - askedAt > 30000 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
+  const readsHere = async () => void (performance.now() - askedAt > 1000 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
   toldFirst = said => getNow(said.answers?.find(a => a.id === FIRST_ID)?.answer?.firstReads);
   node.listen(s => s.kind === "identity" && s.delegate === thisKey && toldFirst(s));
   // THE NODE DECIDES, IN THIS REQUEST (`Decide`): its round run on what the node reads itself (the space's keys may
