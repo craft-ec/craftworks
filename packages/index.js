@@ -19,6 +19,9 @@
 //   await index.bag.chain(addressOf, epoch, what)         // every item of an epoch's chained list
 //   await index.bag.long.add(name, items)   // a LONG LIST, by its name: added to at its end …
 //   await index.bag.long.read(name, k)      // … and read from it: { items, before } — its newest bag, then `before`
+//   await index.about(ref)                           // who has something about it, and its tally: { from, tally, more }
+//   await index.tallied(ref, item, { s, day })        // this person's entry in it: a mark, never who
+//   await index.markOn(item)                         // this person's mark on it (null: a guest, or no key)
 //   await index.watch(ref, fn)                       // fn() whenever its bag changes (the node pushes it)
 //   await index.openSpaces()   // that list made, if nobody has (by the page of a public space's owner)
 //   await index.spaces()   // DISCOVER's list of public spaces: a space's description ({ id, name, kind, governance })
@@ -116,6 +119,44 @@ export async function start(ctx) {
   const openPointers = async ref => drop(await refAddress(ref), new Uint8Array(0), "making a pointer bag");
   const point = async (ref, item) => drop(await refAddress(ref), enc.encode(JSON.stringify(item)), "pointing");
   const pointers = async (ref, { show = false, strict = false } = {}) => parse(await read(await refAddress(ref), `the bag of ${ref}`, { show, strict }));
+  // WHAT AN ITEM's (or a space's) LIST SAYS: who has something about it in their profile (`from`: comments, votes), and
+  // its TALLY — an entry per person who used it, by a mark that says nobody (`core::tally`: `{ about, viewer, s,
+  // day }`; REWARDS §3a), which needs no profile read. One list for both (one read), CONTINUED past a full bag as Discover's is: its first bag
+  // at the address it always had. `bags`: how many of it are read (a long LIST of items: the first few — `more` says
+  // there are more; an item's page: all).
+  const partAddress = (ref, k) => refAddress(k ? `${ref} #${k}` : ref);
+  async function about(ref, { show = false, bags = 64 } = {}) {
+    const items = [];
+    let more = false;
+    for (let k = 0; k < bags; k++) {
+      const part = await read(await partAddress(ref, k), `the bag of ${ref}`, { show });
+      items.push(...part);
+      more = Core.chained_full(part);
+      if (!more) break;
+    }
+    const from = parse(items).map(p => p.from).filter(d => typeof d === "string" && d.startsWith("did:craftec:"));
+    return { from: [...new Set(from)], tally: Core.tally_read(items), more };
+  }
+  const pointAbout = (ref, item) => chained(partAddress, ref, enc.encode(JSON.stringify(item)), "pointing");
+  // THIS PERSON's MARK on an item (owner 12-25: a view never says whose): from a secret their own devices alone hold — the
+  // key of an account table nobody keeps, the same on each of them and unmoved by a key change (`TableKey`; so a device
+  // taken out of the account still knows it). Null: a guest, or no key — nothing told.
+  const markSecret = async () => {
+    const k = (await auth.check.strict()) ? await (await ctx.require("access")).key("viewer-marks") : null;
+    return k?.key ? bytes(k.key) : null;
+  };
+  const markOn = async item => {
+    const secret = await markSecret();
+    return secret && Core.tally_viewer(secret, item);
+  };
+  // …and their ENTRY in the tally of `item`, kept in the list of `ref` (the item's own, or its space's). `day`: the day
+  // they first viewed it (none: today).
+  const today = () => Math.floor(Date.now() / 86400000);
+  async function tallied(ref, item, { s = 0, day = today() } = {}) {
+    const secret = await markSecret();
+    if (!secret) throw new Error("no key here to mark a view with");
+    await chained(partAddress, ref, Core.tally_entry(item, secret, day, Math.min(Math.round(s), 0xffffffff)), "counting a use");
+  }
   // A THING's BAG WATCHED: followed (this node subscribed: its copy kept current), `fn` run each time the node says it
   // changed, and when one NOT THERE yet appears (the door asks again on its backoff: `node.onContract`). 12-25, k112: a
   // space's list read before anybody had used the space was never looked at again — its open page showed no view from
@@ -228,7 +269,7 @@ export async function start(ctx) {
   // CONTINUED past a full bag, as a month's list is (12-25: past 1,024 spaces the one bag kept the most-worked items and
   // the rest were in no Discover): the first where it always was, the next `… #1`, `… #2` (the node's too:
   // `acts::listing_address`). A page from before reads the first.
-  const spacesAddress = (_, k) => refAddress(k ? `${SPACES} #${k}` : SPACES);
+  const spacesAddress = (_, k) => partAddress(SPACES, k);
   // (Strict: the list of public spaces never read as empty when the node has not answered — 10-22, Board's panel drew 0
   // and kept it while Discover, drawn again, showed 2.)
   const spaces = async () => parse(await chain(spacesAddress, 0, "the public spaces", { strict: true }));
@@ -333,5 +374,5 @@ export async function start(ctx) {
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, addressOf: refAddress, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, addressOf: refAddress, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, markOn, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }

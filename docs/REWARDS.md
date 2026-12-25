@@ -67,7 +67,9 @@ the keepers' share alone. Opens and views are never paid.
 |---|---|---|---|
 | The record: `d:<day>:<item>#<page>`, `r:<day>:<file>#<page>` | the account's own sealed table `usage` | its account | yes, through its statement |
 | The statement: a row a day | the account's public tail `statements` | anyone | yes: it splits its author's own money |
-| Views, time, data, votes, saves, on an item | each person's public profile, or the space's room | anyone who reads the item | never |
+| Views and time, on a public item | the item's TALLY (its space's, for a space's item), by a mark that says nobody | anyone | never |
+| Views and time, on an item only members read | the space's room, by name | its members | never |
+| Votes, saves, shares, comments, on an item | each person's public profile, or the space's room, by name | anyone who reads the item | never |
 
 - **Nothing lost:** each open page writes its own rows, each its whole running total, and readers add them up. Before,
   every page read one row, added to it and wrote it back. Measured on two private nodes (freenet 0.2.180): 40 s and 30 s
@@ -75,20 +77,69 @@ the keepers' share alone. Opens and views are never paid.
   45 and all of it (`tools/release-probes/k111-usage.mjs`, `tools/usage-count.test.mjs`).
 - **A public total is its giver's own word.** Nothing bounded it: a made-up 10^12 s would have been added in as given. Now it is bounded by
   the time since the item was made (`signals`' `most`), which makes a false one smaller, not true.
-- **What a public total costs:** one row per person and item, replaced in place, and given again only once it grew by a
-  tenth (two hours of play: under 35 times, not 120).
-- **OPEN, the limit on views:** a person's item finds its viewers by a bag of pointers. It holds 1,024 and is unsigned,
-  and each reader opens the profile of every one it names: measured, an item with 1,024 made-up viewers cost its reader
-  1,090 messages, against 62, and one page filled the bag in 25 s. So a public count neither passes about a thousand nor
-  is cheap near it. THE METHOD to build (ARCHITECTURE row 11): an entry per person in the item's tally that carries the
-  counts itself, SIGNED by its account, in a list that continues past a full bag (`bags.chained`), so one read gives
-  the count with no profile opened. It needs the login build to sign a tally entry, so it goes with that build's next change.
-- **QUALIFIED counts:** accounts are free, so no count of accounts can be trusted by itself, signed or not. Beside the
-  raw number, show how many of them have REPUTATION above the gate (docs/REPUTATION.md). Reputation qualifies counts;
-  counts never make reputation, or watching one's own items from many accounts would earn it.
-- **Privacy:** who watched what is readable today by anyone, from each person's public profile (owner 10-07: public for
-  now). Reputation reads vouches and does not need it. What a count needs is that an entry is one qualified account's,
-  not whose: the later, confidential form hides the name and keeps that proof.
+- **THE TALLY (`core::tally`, `index.about`/`tallied`/`markOn`):** who used a public item is counted in the item's
+  own list (an item of a public space: in the space's), one 39-byte entry a person: which item, the viewer's MARK, the
+  day they first viewed it, and the time as a power of two of minutes. A reader has the count from that one list, with no
+  profile opened. It continues past a full bag (`bags.chained`), so it has no limit at 1,024: a feed reads its first 4
+  bags (the views found there with a "+" when there are more), the item's page up to 64. Entries cannot be taken back, so
+  another is added only once the time doubled; a public time can be up to half behind. Any login build can write it.
+  Before, a pointer named each viewer and every reader opened every viewer's profile: with 1,024 made-up viewers a reader
+  sent 1,090 messages, against 62 with one; with a tally of 1,101, 64 (`k112-tally`, two private nodes, freenet 0.2.180).
+  Still so: comments and votes are found by opening the profiles pointed to, so made-up pointers still cost a reader.
+- **NEVER WHO VIEWED (owner 2026-12-25: "can we keep out the who view because of privacy? using hash instead?"):** a
+  hash of the account would hide nobody, since accounts are public and can all be hashed and compared. The mark is
+  BLAKE3 of the item with a SECRET: the key of an account table (`viewer-marks`), which only the account's own devices
+  can derive. So it is the same on all of a person's devices (one view), different on every item (two of a person's views
+  cannot be matched), and compared with nothing public. No account, device, signature, hour or data in the entry; no row
+  about a view, its time or data in anybody's public profile, and no pointer to one; a file kept because it was WATCHED
+  is not claimed in its keepers bag.
+  - *What it costs:* anyone can write made-up entries, and a person can have any number of marks: a public count is a
+    hint and no more. It never pays and never makes reputation.
+  - *What still tells:* a node near the one that writes an entry can see where it came from, and an item with one known
+    reader has one obvious viewer. The day and the coarse time are readable. A device taken out of an account still knows
+    the secret, so whoever holds it can find that account's marks. Votes, saves, shares and comments are by name: a
+    person's own act. In a space's members-only room, its members see each other's views.
+  - *What is already out:* entries under a name from before 12-25 (the rows in profiles, the pointers in lists) stay
+    counted, and cannot be taken out of the network by us.
+- **LATER: THE REPUTATION VIEW SCORE (owner 2026-12-25: "perhaps the reputation system can be use to mitigate fake
+  view inflation? it wont be absolute view count but a metric?"; "i'm thinking of 'reputation view score' instead of number of view from people with
+  reputation"). Status: DESIGN, nothing built but its room in the entry**
+  (`tally::MORE`: a proof after the entry; a reader that does not know it counts the entry as it stands).
+  - *The proof:* each account publishes one more key, V = vG, `v` from the same secret as its mark. A reader takes the
+    keys of the accounts whose reputation is past the gate in one reputation statement (the RING). A viewer adds the tag
+    T = v·H(item) and a one-out-of-many proof that ONE key of that ring made it (Groth–Kohlweiss / Triptych; no trusted
+    setup), over the entry's own bytes. The tag repeats for the same person and item (counted once), matches nothing on
+    another item, and names nobody. Made and checked by pages: no login build change.
+  - *What it costs,* from the scheme's size (32·(8 + 3·log2 n) bytes) and the curve arithmetic alone, timed in wasm on the
+    Linux box, a phone taken as several times slower: ring of 128, 0.9 KB, about 30 ms to make; of 1,024, 1.2 KB, about
+    0.3 s; of 8,192, 1.5 KB, about 6 s. Checking 1,000 proofs of one ring of 1,024 together: about 0.8 s, and 1.2 MB to
+    fetch — so in a list of their own, read by an item's page, not by a feed.
+  - *Whom it hides among:* the ring, no more. With ten accounts past the gate it says "one of these ten", for good. So
+    none is made while the ring is under 128, and one proof an item for each person: proofs from several rings would
+    narrow it down.
+  - *Levels, 1, 2 or 4 points,* for reputation from the gate, twice it, four times it. In proportion, so splitting one
+    account's reputation over several gains nothing; capped at 4, so a few high ones do not decide it. Each level is a
+    ring of its own and exists only with 128 accounts in it; until then its accounts prove the level below. The proof
+    says which level. The score is the plain SUM of the points.
+  - *Why not exact weights, even hidden* (the owner asked): reputation is public, so an exact weight names its account. A
+    sealed weight can be proven true (a commitment beside the tag, about the same size and time), but (1) somebody must
+    open the total: only a committee could, and one that opens totals can open single views; (2) two totals a view apart
+    are that view; (3) the total itself names people: 128 simulated accounts with weights to three decimals, the total
+    alone fitted one set of viewers only, the true one, in 100% of cases at one view, 95% at two, 13% at three; with
+    levels, 0%.
+  - *Time does not count:* it is the viewer's own word. *Reputation changing later* changes nothing: whose view it was is
+    not known, so it keeps the points it was made with.
+  - *The rings:* one a month from an accepted reputation statement, kept for good (an old proof is checked against its
+    own). An account's FIRST key stands: with a new one a month it could be counted again on the same item.
+  - *One scheme for both:* a set of keys, a tag, a message — a payment split without its payer's name (TOKEN) can use it.
+  - *What it is worth:* a fake costs a real person's vouch, not a new account. It does not stop people with reputation
+    from agreeing to view, nor say that anybody watched.
+  - *Shown:* the plain count stays ("1,204 views"); beside it "View score 86" once a level exists and the item has at
+    least one such view. Before that nothing: never "0", which would call a new post unwatched. If ranking ever uses views
+    (it does not now), it uses the score.
+- **The STATEMENT names whom an account used, not what:** a contributor's row a day splits it over makers and carriers,
+  under the contributor's name (§3). No item is in it. An account with no contribution publishes none. To hide whom, too,
+  the contract would have to check a split it cannot read: not designed.
 
 ## 4. Carriers: keepers who prove they hold
 

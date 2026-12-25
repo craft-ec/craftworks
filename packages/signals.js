@@ -16,6 +16,9 @@
 //   who may read. Every settings page and the composer list every interaction from here (`interactions`, comment included), so a
 //   new one appears there by itself.
 // - `counted`: shown as a count (on cards, an item's page) to whoever reads the item; `noun`: its words.
+// - `tally`: on a PUBLIC item, told in its TALLY (`index.tallied`: one entry per person, by a mark that says nobody) and
+//   nowhere else — never under the giver's name (owner 12-25: "keep out the who view because of privacy"). On an item only
+//   its members read, a reaction in their room as every signal.
 // - `point`: an outsider's points them in the space's bag (so the space finds it); `activity`: counts toward Hot and
 //   Rising.
 //
@@ -30,10 +33,11 @@ export async function start() {
     // interaction's rule is declared in one place. `openWhereRead`: where anyone reads, anyone may (public participation).
     { id: "comment", mark: null, value: "item", action: "comment", label: "Who may comment", openWhereRead: true, counted: false, point: true, activity: false },
     { id: "vote", mark: ["▲", "▼"], value: "updown", action: "vote", label: "Who may vote", openWhereRead: true, counted: false, point: true, activity: true },
-    { id: "view", mark: "👁", value: "once", action: "read", counted: true, noun: ["view", "views"], point: true, activity: false },
-    // TIME and DATA (`usage`: what played, else the time on its page; what its files brought): a person's running total.
-    { id: "time", mark: "⏱", value: "sum", unit: "seconds", most: 1, action: "read", counted: true, point: true, activity: false },
-    { id: "data", mark: "⇣", value: "sum", unit: "bytes", most: 12.5e6, action: "read", counted: true, point: true, activity: false },
+    { id: "view", mark: "👁", value: "once", action: "read", counted: true, noun: ["view", "views"], tally: true, point: false, activity: false },
+    // TIME (`usage`: what played, else the time on its page): a person's running total. DATA (what its files brought) is
+    // no longer told (12-25: a count needs it for nothing, and it says something of its viewer): rows from before are known.
+    { id: "time", mark: "⏱", value: "sum", unit: "seconds", most: 1, action: "read", counted: true, tally: true, point: false, activity: false },
+    { id: "data", mark: "⇣", value: "sum", unit: "bytes", most: 12.5e6, action: "read", counted: false, point: false, activity: false },
     { id: "save", mark: "★", value: "once", action: "save", inherits: "read", label: "Who may save", counted: true, noun: ["save", "saves"], point: true, activity: true },
     { id: "share", mark: "↗", value: "once", action: "share", inherits: "read", label: "Who may share", counted: true, noun: ["share", "shares"], point: true, activity: true },
     // A REACTION: an emoji (`counts.react`: emoji → how many) — Chat's messages and every kind alike. `choices`: the
@@ -66,6 +70,8 @@ export async function start() {
     // An action's parent where no rule is set for it (or null).
     parentOf: action => CATALOG.find(s => s.inherits && s.action === action)?.inherits ?? null,
     byMark: e => signalOf(e),
+    // Never written where anyone reads who gave it: a view, its time, its data.
+    unnamed: e => ["view", "time", "data"].includes(signalOf(e)?.id),
     // The VALUE a reaction carries: a vote's +1/−1, a many-signal's text (a reaction: its emoji), else true.
     valueOf: e => {
       const s = signalOf(e);
@@ -87,7 +93,8 @@ export async function start() {
     },
     summary: it =>
       CATALOG.filter(s => s.counted && it?.counts?.[s.id])
-        .map(s => ` · ${s.value === "sum" ? amount(s, it.counts[s.id]) : `${it.counts[s.id]} ${s.noun[it.counts[s.id] === 1 ? 0 : 1]}`}`)
+        // (`countsMore`: a list read the first of its tally only — at least so many.)
+        .map(s => ` · ${s.value === "sum" ? amount(s, it.counts[s.id]) : `${it.counts[s.id]}${s.tally && it.countsMore ? "+" : ""} ${s.noun[it.counts[s.id] === 1 ? 0 : 1]}`}`)
         .join(""),
   };
 }
