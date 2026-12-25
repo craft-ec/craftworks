@@ -81,10 +81,12 @@ const sref = await until("a public space and its post", () => B.ev(async () => {
   if (!window.__open) await rs.act({ act: "policy", path: "", action: "read", who: "anyone" }), (window.__open = true);
   return items.submit({ title: "in the open", body: "x", kind: "post", board: sp.id, audience: "public" });
 }).catch(e => (say(" ", e.message.slice(0, 160)), null)), 60000, { every: 3000 });
+await until("B's page has the space open, its list not there", () => seen(B, sref), 60000);
 const reached = await until("A finds the space from outside", () => A.ev(async ref => { const i = await app.require("items"); const o = await i.outsideOf(ref); return !!o && !!(await i.get(ref, { outside: o })); }, sref), 240000, { every: 3000 }).catch(e => (say(e.message), false));
 check("A reads a public space's item from outside", reached);
 if (reached) {
   await A.ev(async ref => { const i = await app.require("items"); await i.view(ref, { outside: await i.outsideOf(ref) }); }, sref);
+  // (B's page read the space's list when it opened it, before anyone was in it: it must find out by itself.)
   await sees("its members see A's view", B, sref, x => x?.counts?.view === 1);
   const sl = await about(B, sref.slice(0, sref.lastIndexOf("/")), { checked: true });
   check("told in the space's list, with no pointer to A's profile", sl.from.length === 0 && sl.tally.length === 1 && sl.tally[0].did === aDid, sl);
