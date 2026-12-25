@@ -24,7 +24,7 @@ use craftworks_clock_contract as C;
 use craftworks_token_contract as T;
 use ed25519_dalek::{Signer as _, SigningKey};
 use freenet_stdlib::prelude::*;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use node_io::{seed_file, container, get};
 
 /// A PUT's answer (`node_io::put`), its time dropped.
@@ -63,72 +63,6 @@ fn net(a: &[String]) -> Result<token_net::Net> {
         standing_hash: hash(&beside("standing.wasm")?),
         block_code: beside("block.wasm")?,
     })
-}
-
-fn now_ms() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
-}
-
-/// A clock holder's KEYS for its first table, from its seed.
-fn holder(seed: &[u8; 32], group: [u8; 32], by: [u8; 32]) -> (SigningKey, craftworks_rules::clock::Holder) {
-    let of = |what: &str| *blake3::hash(&[b"craftworks 2026-12-25 clock holder ", what.as_bytes(), seed].concat()).as_bytes();
-    let key = SigningKey::from_bytes(&of("key"));
-    let h = craftworks_rules::clock::Holder { group, key: key.verifying_key().to_bytes(), by, reveals: of("reveals") };
-    (key, h)
-}
-
-/// SIGN the clock `p` with `seed`'s votes, for as long as this runs.
-async fn clock(code: &[u8], ws: &str, seed: [u8; 32], p: C::Params) -> Result<()> {
-    let (key, me) = holder(&seed, p.seed.group, p.seed.by);
-    if me.key != p.seed.key {
-        bail!("this seed file is not the clock's");
-    }
-    let c = || container(code, p.encode());
-    let id: [u8; 32] = c().key().id().as_bytes().try_into()?;
-    let read = || async { get(ws, id).await.map(|b| b.and_then(|b| C::wire::decode(&b)).unwrap_or_default()) };
-    println!("clock {} — a step every {} ms", hex(&id), p.beat as u64 * p.slot_ms as u64);
-    let look = Duration::from_millis((p.beat as u64 * p.slot_ms as u64 / 4).clamp(100, 5000));
-    let (mut said, mut last) = (String::new(), Instant::now());
-    loop {
-        let r: Result<()> = async {
-            let s = read().await?;
-            let Some(mut x) = craftworks_rules::clock::step(&p, &s, &me, now_ms()) else { return Ok(()) };
-            x.sigs.push(C::Sig { key: me.key, sig: key.sign(&x.message()).to_bytes() });
-            x.sigs.sort();
-            let h = x.h;
-            let s = C::merge(&p, &s, &C::State { open: vec![x], ..C::State::default() });
-            let answer = put(ws, c(), C::wire::encode(&s)).await?;
-            if answer != "ACCEPTED" {
-                bail!("height {h}: {answer}");
-            }
-            // Its logs: this step's, and — a step or two into a new one — the one before's last.
-            if s.height() == h {
-                let now = C::log::Params::of(id, h);
-                let before = C::log::Params::of(id, h.saturating_sub(2 * p.beat as u64).max(1));
-                for lp in if before == now { vec![now] } else { vec![before, now] } {
-                    let answer = put(ws, container(code, lp.encode()), C::log::record(&lp, &s).encode()).await?;
-                    if answer != "ACCEPTED" {
-                        bail!("height {h}: the log {}: {answer}", lp.index);
-                    }
-                }
-            }
-            if last.elapsed() > Duration::from_secs(600) {
-                println!("height {h}");
-                last = Instant::now();
-            }
-            said.clear();
-            Ok(())
-        }
-        .await;
-        if let Err(e) = r {
-            let e = format!("{e:#}");
-            if e != said {
-                println!("{e}");
-                said = e;
-            }
-        }
-        tokio::time::sleep(look).await;
-    }
 }
 
 /// The tool's DEVICE of an account: its key, and the credential the words' owner key gave it.
@@ -239,9 +173,7 @@ async fn main() -> Result<()> {
         Some("clock-params") => {
             let (seed, group, by, reserve) = (seed_file(&a[2])?, unhex32(&a[3])?, unhex32(&a[4])?, unhex32(&a[5])?);
             let n = |i: usize, d: u32| a.get(i).map_or(Ok(d), |x| x.parse::<u32>());
-            let (_, me) = holder(&seed, group, by);
-            let p = C::Params { start_ms: now_ms(), slot_ms: n(6, 5000)?, beat: n(7, 16)?, term: n(8, 16_384)?, keep: 64, seed: me.seat(C::VOTES as u8), reserve };
-            C::Params::decode(&p.encode()).context("a clock no copy would take: its beat must divide its term and 1024")?;
+            let p = token_net::clock::params(&seed, group, by, reserve, n(6, 5000)?, n(7, 16)?, n(8, 16_384)?)?;
             println!("{{\"params\":\"{}\"}}", hex(&p.encode()));
             Ok(())
         }
@@ -252,7 +184,7 @@ async fn main() -> Result<()> {
         }
         Some("clock") => {
             let p = C::Params::decode(&unhex(&a[5])?).context("not a clock's params")?;
-            clock(&std::fs::read(&a[2])?, &a[3], seed_file(&a[4])?, p).await
+            token_net::clock::run(&std::fs::read(&a[2])?, &a[3], seed_file(&a[4])?, p).await
         }
         Some("registry") => {
             // token-ops registry <bag.wasm> <ws> <epoch>: the signed vouches in that epoch's vouch registry.

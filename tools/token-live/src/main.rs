@@ -1,7 +1,7 @@
-//! TOKEN, LIVE on two nodes, with a beacon ticking: the core (step 3), allowances (5a), swaps with the append rules
+//! TOKEN, LIVE on two nodes, with a clock signed: the core (step 3), allowances (5a), swaps with the append rules
 //! (5b).
 use anyhow::{bail, Context, Result};
-use craftworks_beacon_contract as B;
+use craftworks_clock_contract as C;
 use craftworks_token_contract as T;
 use ed25519_dalek::{Signer, SigningKey};
 use freenet_stdlib::prelude::*;
@@ -68,9 +68,9 @@ struct W {
 
 impl W {
     async fn now(&self) -> Result<u64> {
-        Ok(get(&self.x, self.beacon).await?.and_then(|b| B::wire::decode(&b)).map_or(0, |s| s.height()))
+        Ok(get(&self.x, self.beacon).await?.and_then(|b| C::wire::decode(&b)).map_or(0, |s| s.height()))
     }
-    /// Wait until the beacon reaches `h`.
+    /// Wait until the clock reaches `h`.
     async fn until(&self, h: u64) -> Result<u64> {
         let t0 = Instant::now();
         loop {
@@ -79,7 +79,7 @@ impl W {
                 return Ok(n);
             }
             if t0.elapsed() > Duration::from_secs(300) {
-                bail!("the beacon did not reach {h} (at {n})");
+                bail!("the clock did not reach {h} (at {n})");
             }
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
@@ -91,7 +91,7 @@ impl W {
         v
     }
     fn def(&self, genesis: u8, name: &[u8], k: u8) -> T::Definition {
-        T::Definition { code_hash: self.ch, decimals: 8, min_send: 10, genesis_owner: did(genesis), genesis_amount: 1000, name: name.to_vec(), nonce: self.n(k), beacon: self.beacon, margin: 2, idlog: self.idlog, mint: None, freeze: None, ids: T::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, keepers: None }
+        T::Definition { code_hash: self.ch, decimals: 8, min_send: 10, genesis_owner: did(genesis), genesis_amount: 1000, name: name.to_vec(), nonce: self.n(k), beacon: self.beacon, margin: 2, idlog: self.idlog, mint: None, freeze: None, ids: T::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, matched: None }
     }
     fn chain(&self, token: [u8; 32], o: u8) -> T::ChainParams {
         T::ChainParams { code_hash: self.ch, definition: token, owner: did(o), beacon: self.beacon, idlog: self.idlog, item: [0; 32] }
@@ -145,14 +145,14 @@ fn push_as(s: &mut T::State, body: T::Body, n: [u8; 16], who: Signer_, stamp: u6
     let balance = match &body {
         T::Body::Genesis { amount } => *amount,
         T::Body::Send { amount, .. } | T::Body::Burn { amount } | T::Body::Spend { amount, .. } => bal - amount,
-        T::Body::Receive { amount, .. } | T::Body::Mint { amount, .. } | T::Body::CappedMint { amount, .. } | T::Body::FeeClaim { amount, .. } | T::Body::Vested { amount, .. } => bal + amount,
+        T::Body::Match { amount, .. } | T::Body::Receive { amount, .. } | T::Body::Mint { amount, .. } | T::Body::CappedMint { amount, .. } | T::Body::FeeClaim { amount, .. } | T::Body::Vested { amount, .. } => bal + amount,
         T::Body::Vest { schedule, .. } => bal - schedule.iter().map(|x| x.1).sum::<u128>(),
         T::Body::Escrow { amount, .. } => bal - amount,
         T::Body::Unescrow { refund, .. } => bal + refund,
         T::Body::Reclaim { escrow } => bal + s.entries.iter().find_map(|x| match &x.body { T::Body::Escrow { amount, .. } if &x.nonce == escrow => Some(*amount), _ => None }).unwrap_or(0),
         T::Body::Payout { amount, .. } | T::Body::HolderPayout { amount, .. } => bal + amount,
         T::Body::Stake { amount } => bal - amount,
-        T::Body::Unstake { .. } | T::Body::Claim { .. } | T::Body::Slash { .. } | T::Body::Misdeed { .. } | T::Body::FalseVerdict { .. } | T::Body::FalseMint { .. } | T::Body::KeeperMint { .. } => bal,
+        T::Body::Unstake { .. } | T::Body::Slash { .. } | T::Body::Misdeed { .. } | T::Body::FalseVerdict { .. } | T::Body::FalseMint { .. } => bal,
         T::Body::Release { unstake } => bal + s.entries.iter().find_map(|x| match &x.body { T::Body::Unstake { amount } if &x.nonce == unstake => Some(*amount), _ => None }).unwrap_or(0),
         T::Body::Allow { .. } | T::Body::Cut { .. } | T::Body::Writer { .. } | T::Body::Members { .. } => bal,
         // The balance before `from` (TOKEN §3d).
@@ -168,63 +168,30 @@ fn push_as(s: &mut T::State, body: T::Body, n: [u8; 16], who: Signer_, stamp: u6
     s.entries.push(e);
 }
 
-/// Every output this run's ticker computed (height → output): the truth the outputs log is checked against.
-static OUTS: std::sync::Mutex<Vec<(u64, [u8; 32])>> = std::sync::Mutex::new(Vec::new());
-
-/// FAST-FORWARD: the beacon extended as fast as its steps compute (to reach an epoch's start), not once a second.
-static FAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// A beacon on X, extended in the background (a small step: ~4 a second at most; one a second here).
-async fn start_beacon(code: &[u8], x: &str, salt: [u8; 16]) -> Result<[u8; 32]> {
-    let p = node_io::beacon_params(*blake3::hash(&salt).as_bytes());
-    let c = || container(code, p.encode());
-    let id: [u8; 32] = c().key().id().as_bytes().try_into().unwrap();
-    // BEACON_START (a test's choice): the first step at that height instead of 1 — a fresh test beacon placed just before
-    // an epoch boundary, so a run does not spend its time ticking towards it. (A first step above 1 links to nothing:
-    // the beacon takes it as its start, as it takes a state whose oldest steps were dropped.)
-    let at = std::env::var("BEACON_START").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(1);
-    let first = if at <= 1 { B::State::default().extend(&p, fresh_mix()) } else { B::normalize(&p, B::State { steps: vec![B::Step::compute(&p, p.genesis(), at, fresh_mix())], alts: vec![], frauds: vec![] }) };
-    OUTS.lock().unwrap().push((first.height(), first.out(&p)));
-    put(x, c(), B::wire::encode(&first)).await?;
+/// A clock on X, signed by this run: four heights a second, a step each.
+async fn start_clock(code: &[u8], x: &str, salt: [u8; 16]) -> Result<[u8; 32]> {
+    let seed = *blake3::hash(&salt).as_bytes();
+    let p = token_net::clock::params(&seed, did(1), pk(1), pk(9), 250, 4, 4096)?;
+    let id: [u8; 32] = container(code, p.encode()).key().id().as_bytes().try_into()?;
     let (code, x) = (code.to_vec(), x.to_string());
-    tokio::spawn(async move {
-        let mut s = first;
-        loop {
-            if !FAST.load(std::sync::atomic::Ordering::Relaxed) {
-                tokio::time::sleep(Duration::from_millis(1000)).await;
-            }
-            s = s.extend(&p, fresh_mix());
-            OUTS.lock().unwrap().push((s.height(), s.out(&p)));
-            let _ = put(&x, container(&code, p.encode()), B::wire::encode(&s)).await;
-            // Its FINAL outputs into the outputs log (the span of the newest final height, and the one before it at a
-            // span's start), so a lot drawn long ago stays checkable.
-            let fin = s.height().saturating_sub(p.window as u64);
-            for idx in [fin.saturating_sub(1) / B::log::SPAN, fin / B::log::SPAN] {
-                let lp = B::log::Params { beacon: id, index: idx };
-                let rec = B::log::record(&lp, &s);
-                if !rec.entries.is_empty() && (idx == fin / B::log::SPAN || fin % B::log::SPAN < 2) {
-                    let _ = put(&x, container(&code, lp.encode()), rec.encode()).await;
-                }
-            }
-        }
-    });
+    tokio::spawn(async move { token_net::clock::run(&code, &x, seed, p).await });
     Ok(id)
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // token-live <token.wasm> <beacon.wasm> <ws X> <ws Y> [basic|allow|swap]
+    // token-live <token.wasm> <clock.wasm> <ws X> <ws Y> [basic|allow|swap]
     let a: Vec<String> = std::env::args().collect();
     let code = std::fs::read(&a[1])?;
     let bcode = std::fs::read(&a[2])?;
     let (x, y) = (a[3].clone(), a[4].clone());
     let salt: [u8; 16] = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?.as_nanos().to_le_bytes();
     RUN.set(salt).ok();
-    // BEACON_SEED (a seed file): an existing beacon — the one the pages extend (`serve`: the page's tokens on the page's
-    // clock); otherwise a fresh one, ticked by this run.
-    let beacon = match std::env::var("BEACON_SEED") {
-        Ok(f) => container(&bcode, node_io::beacon_params(node_io::seed_file(&f)?).encode()).key().id().as_bytes().try_into().unwrap(),
-        Err(_) => start_beacon(&bcode, &x, salt).await?,
+    // CLOCK (a contract id, hex): an existing clock, signed elsewhere — the pages' (`serve`: the page's tokens on the
+    // page's clock); otherwise a fresh one, signed by this run.
+    let beacon = match std::env::var("CLOCK") {
+        Ok(id) => (0..32).map(|i| u8::from_str_radix(&id[2 * i..2 * i + 2], 16)).collect::<Result<Vec<_>, _>>()?.try_into().map_err(|_| anyhow::anyhow!("a clock's id is 32 bytes"))?,
+        Err(_) => start_clock(&bcode, &x, salt).await?,
     };
     let idlog_code = std::fs::read(std::path::Path::new(&a[1]).with_file_name("idlog.wasm"))?;
     let w = W { ch: *blake3::hash(&code).as_bytes(), code, x, y, beacon, salt, idlog: *blake3::hash(&idlog_code).as_bytes(), idlog_code };
@@ -239,8 +206,7 @@ async fn main() -> Result<()> {
     }
     println!("key logs of 9 people on X and Y in {} ms", t.elapsed().as_millis());
     w.until(2).await?;
-    let who = if std::env::var("BEACON_SEED").is_ok() { "the pages' (they extend it)" } else { "ticked by this run" };
-    println!("beacon {} on X, {who}; height {}", hex(&beacon[..4]), w.now().await?);
+    println!("clock {} on X; height {}", hex(&beacon[..4]), w.now().await?);
     for mode in a.get(5).map_or(vec!["basic", "allow", "swap"], |m| vec![m.as_str()]) {
         match mode {
             "basic" => basic(&w).await?,
@@ -260,12 +226,8 @@ async fn main() -> Result<()> {
             "holders" => holders(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("swap.wasm"))?).await?,
             "vest" => vest(&w).await?,
             "operators" => operators_mode(&w).await?,
-            "misdeed" => misdeed_mode(&w).await?,
-            "outputs" => outputs_mode(&w, &bcode).await?,
             "deal" => deal_mode(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("swap.wasm"))?).await?,
             "pool" => pool_mode(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("pool.wasm"))?).await?,
-            "standing" => standing_mode(&w, &bcode, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("standing.wasm"))?).await?,
-            "witness" => witness_mode(&w).await?,
             "cut" => cut(&w, &std::fs::read(std::path::Path::new(&a[1]).with_file_name("block.wasm"))?).await?,
             m => bail!("no mode {m}"),
         }
@@ -665,7 +627,7 @@ async fn nft(w: &W, scode: &[u8]) -> Result<()> {
     let both = T::supply::merge(&T::supply::Shard { mints: vec![mint.clone()] }, &T::supply::Shard { mints: vec![two] }).unwrap();
     println!("2  a mint of TWO of a unique item, on X: {}", put(&w.x, container(&w.code, shard.encode()), both.encode()).await?.0);
     let r = w.now().await?;
-    let deal = S::Deal { x: it, party_x: did(m), amount_x: 1, y: tb.into(), party_y: did(t), amount_y: 100, deadline: r + 30, beacon: w.beacon };
+    let deal = S::Deal { x: it, party_x: did(m), amount_x: 1, y: tb.into(), party_y: did(t), amount_y: 100, deadline: r + 30, clock: w.beacon };
     let prog = *container(scode, deal.encode()).key().id().as_bytes().first_chunk::<32>().unwrap();
     let mut mi = T::State::default();
     push(&mut mi, T::Body::Mint { nonce: w.n(1), amount: 1, minted: h, mint: mint.clone(), ev: T::Evidence::default() }, w.n(1), None, r);
@@ -711,241 +673,6 @@ async fn nft(w: &W, scode: &[u8]) -> Result<()> {
         w.get_chain(&w.x, tb, c).await?.map_or(0, |s| s.balance()),
         w.get_chain(&w.x, tb, 8).await?.map_or(0, |s| s.balance())
     );
-    Ok(())
-}
-
-/// FOUNDATION 6, LIVE: WITNESSES BY LOT, weighted by stake. 16 stakers earn and stake 50 each in a POOL token, each
-/// CLAIMING the next epoch in its own chain (`Body::Claim`, TOKEN §7a C2b). In another token A pays B; C credits itself 5000
-/// from a send that does not exist, buried under real receives, and pays D out of it. Each entry's committee — drawn
-/// from the claims by the beacon output after it — re-checks it by the witness rule and signs into its place's signatures
-/// container (`witness::Params`). B's wallet accepts its payment from the signatures alone; D's is never witnessed. A
-/// witness signing twice at one place is burned.
-async fn witness_mode(w: &W) -> Result<()> {
-    use T::{draw, supply, wallet};
-    println!("— witness");
-    let stakers: Vec<u8> = (20..36).collect();
-    let t = Instant::now();
-    for &n in &stakers {
-        let l = log(n);
-        let (sx, sy) = tokio::join!(w.put_log(&w.x, &l), w.put_log(&w.y, &l));
-        if sx?.0 != "ACCEPTED" || sy?.0 != "ACCEPTED" {
-            bail!("staker {n}'s key log was not taken");
-        }
-    }
-    println!("1  key logs of {} stakers on X and Y in {} ms", stakers.len(), t.elapsed().as_millis());
-    let pd = w.def(1, b"Pool", 11);
-    let pool = w.put_def(&pd).await?;
-    let h = w.now().await?;
-    let mut g = T::State::default();
-    push(&mut g, T::Body::Genesis { amount: 1000 }, w.n(1), Some(1), h);
-    for &n in &stakers {
-        push(&mut g, T::Body::Send { to: did(n), amount: 50 }, w.n(n), Some(1), h);
-    }
-    println!("2  the pool token: genesis, 50 to each staker, on X: {}", w.put_chain(&w.x, pool, 1, &g).await?.0);
-    let r = w.until(h + 2).await?;
-    // Stake counts for an epoch as held at its start: to the next one — CLAIMED in each staker's own chain before that
-    // epoch freezes (an eighth of an epoch before it starts).
-    let epoch = supply::epoch(r) + 1;
-    let start = epoch * supply::EPOCH;
-    let mut took = 0;
-    for &n in &stakers {
-        let mut s = T::State::default();
-        push(&mut s, T::Body::Receive { from: did(1), nonce: w.n(n), amount: 50, cited: h, ev: T::Evidence::default() }, w.n(n), None, r);
-        push(&mut s, T::Body::Stake { amount: 50 }, w.n(100 + n), Some(n), r);
-        push(&mut s, T::Body::Claim { from_epoch: epoch, amount: 50 }, w.n(140 + n), Some(n), r);
-        took += (w.put_chain(&w.y, pool, n, &s).await?.0 == "ACCEPTED") as usize;
-    }
-    println!("3  each staker receives its 50, stakes it and claims epoch {epoch} (at {r}; it freezes at {}), on Y: {took} of {} ACCEPTED", T::pointers::frozen_at(epoch), stakers.len());
-    let t = Instant::now();
-    FAST.store(true, std::sync::atomic::Ordering::Relaxed);
-    let reached = loop {
-        let n = w.now().await?;
-        if n >= start + 2 {
-            break n;
-        }
-        if t.elapsed() > Duration::from_secs(40 * 60) {
-            FAST.store(false, std::sync::atomic::Ordering::Relaxed);
-            bail!("the beacon did not reach epoch {epoch} ({start}); at {n}");
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    };
-    FAST.store(false, std::sync::atomic::Ordering::Relaxed);
-    println!("5  beacon fast-forwarded to epoch {epoch} (height {reached}) in {} s", t.elapsed().as_secs());
-    // A claim AFTER the freeze (staker 20 claims epoch {epoch} again): the contract refuses it.
-    let late = {
-        let mut s = get(&w.y, w.chain(pool, 20).id()).await?.and_then(|b| T::State::decode(&b)).unwrap_or_default();
-        push(&mut s, T::Body::Claim { from_epoch: epoch, amount: 50 }, w.n(199), Some(20), reached);
-        w.put_chain(&w.y, pool, 20, &s).await?.0
-    };
-    println!("   a claim after the freeze, on Y: {late}");
-    // Token A: 2 pays 3; 4 buries a fake receive and pays 5 out of it.
-    let td = w.def(2, b"Paid", 12);
-    let ta = w.put_def(&td).await?;
-    let h2 = w.now().await?;
-    let mut a = T::State::default();
-    push(&mut a, T::Body::Genesis { amount: 1000 }, w.n(2), Some(2), h2);
-    push(&mut a, T::Body::Send { to: did(3), amount: 300 }, w.n(30), Some(2), h2);
-    for k in 0..T::RECENT as u8 {
-        push(&mut a, T::Body::Send { to: did(4), amount: 10 }, w.n(40 + k), Some(2), h2);
-    }
-    println!("6  2: genesis, 300 to 3, {} sends of 10 to 4, on X: {}", T::RECENT, w.put_chain(&w.x, ta, 2, &a).await?.0);
-    let r2 = w.until(h2 + 2).await?;
-    let mut b = T::State::default();
-    push(&mut b, T::Body::Receive { from: did(2), nonce: w.n(30), amount: 300, cited: h2, ev: T::Evidence::default() }, w.n(30), None, r2);
-    println!("7  3 receives the 300, on Y: {}", w.put_chain(&w.y, ta, 3, &b).await?.0);
-    let mut c = T::State::default();
-    push(&mut c, T::Body::Receive { from: did(2), nonce: w.n(99), amount: 5000, cited: h2, ev: T::Evidence::default() }, w.n(99), None, r2);
-    for k in 0..T::RECENT as u8 {
-        push(&mut c, T::Body::Receive { from: did(2), nonce: w.n(40 + k), amount: 10, cited: h2, ev: T::Evidence::default() }, w.n(40 + k), None, r2);
-    }
-    push(&mut c, T::Body::Send { to: did(5), amount: 3000 }, w.n(50), Some(4), r2);
-    println!("8  4: a FAKE receive of 5000 buried under {} real ones, then 3000 to 5, on Y: {}", T::RECENT, w.put_chain(&w.y, ta, 4, &c).await?.0);
-    let r3 = w.until(r2 + 2).await?;
-    let mut d = T::State::default();
-    push(&mut d, T::Body::Receive { from: did(4), nonce: w.n(50), amount: 3000, cited: r2, ev: T::Evidence::default() }, w.n(50), None, r3);
-    println!("9  5 receives the 3000, on Y: {}", w.put_chain(&w.y, ta, 5, &d).await?.0);
-    // Let the lot of the last entry be drawn (the beacon output two steps past its last append chance).
-    w.until(r3 + td.margin + 3).await?;
-
-    // THE WITNESSES and THE WALLETS: everything read from the nodes (blocking reads on a runtime of their own).
-    let (x, y, beacon, tc, ch, bid, idlog) = (w.x.clone(), w.y.clone(), w.beacon, w.code.clone(), w.ch, w.beacon, w.idlog);
-    let (pd2, td2) = (pd.clone(), td.clone());
-    let lines = tokio::task::spawn_blocking(move || -> Vec<String> {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let out = std::cell::RefCell::new(Vec::<String>::new());
-        let params = |t: [u8; 32], o: u8| T::ChainParams { code_hash: ch, definition: t, owner: did(o), beacon: bid, idlog, item: [0; 32] };
-        let read = |p: &T::ChainParams| rt.block_on(get(&y, p.id())).ok().flatten().and_then(|b| T::State::decode(&b));
-        let beacon_state = std::cell::RefCell::new(None::<B::State>);
-        let out_at = |hh: u64| -> Option<[u8; 32]> {
-            let find = |s: &B::State| s.steps.iter().find(|st| st.height == hh).map(|st| st.out);
-            if let Some(o) = beacon_state.borrow().as_ref().and_then(find) {
-                return Some(o);
-            }
-            let s = rt.block_on(get(&x, beacon)).ok().flatten().and_then(|b| B::wire::decode(&b))?;
-            let o = find(&s);
-            *beacon_state.borrow_mut() = Some(s);
-            o
-        };
-        // The stakers' SEATS of claims epoch `e`: each one's claim in its own pool chain (`wallet::seat_of`; this harness
-        // seats them before any witness accepted them, as the registry did).
-        let claims_of = |e: u64| (20..36u8).filter_map(|n| wallet::seat_of(&params(pool, n), &pd2, &read(&params(pool, n))?, e).map(|x| x.0)).collect::<Vec<_>>();
-        // A place's signatures: its container under the lot's claims epoch (`witness::Params`), on X.
-        let place_of = |cid: &[u8; 32], seq: u64, ep: u64| T::witness::Params { code_hash: ch, pool, beacon: bid, idlog, epoch: ep, chain: *cid, seq };
-        let sigs_of = |cid: &[u8; 32], seq: u64, ep: u64| {
-            let wp = place_of(cid, seq, ep);
-            rt.block_on(get(&x, wp.id())).ok().flatten().map(|b| wp.sigs(&b)).unwrap_or_default()
-        };
-        let stake_reads = std::cell::Cell::new(0usize);
-        let stake_of = |o: &[u8; 32], at: u64| {
-            stake_reads.set(stake_reads.get() + 1);
-            let n = (20..36u8).find(|n| did(*n) == *o)?;
-            let p = params(pool, n);
-            wallet::stake_at(&p, &pd2, &read(&p)?, at).ok()
-        };
-        let defs = |t: &[u8; 32]| if *t == ta { Some(td2.clone()) } else if *t == pool { Some(pd2.clone()) } else { None };
-        let src = wallet::Source { pool, claims: &claims_of, sigs: &sigs_of, out: &out_at, stake_of: &stake_of, definition: &defs, program: &|_| None, freeze: &|_| None, keys: &|o: &[u8; 32]| (1..=99u8).find(|n| did(*n) == *o).map(log), history: &|_, _| None, standing: &|_| None };
-        let cited = |t: &T::Tok, o: &[u8; 32]| rt.block_on(get(&y, T::ChainParams { code_hash: ch, definition: t.definition, owner: *o, beacon: bid, idlog, item: t.item }.id())).ok().flatten().and_then(|b| T::State::decode(&b));
-        // Witness one entry: its committee drawn, each member re-checks it by the rule and signs into its container on X.
-        let witness = |o: u8, seq: u64, who: &str| -> bool {
-            let p = params(ta, o);
-            let Some(s) = read(&p) else {
-                out.borrow_mut().push(format!("   {who} seq {seq}: chain not on Y"));
-                return false;
-            };
-            let i = s.entries.iter().position(|e| e.seq == seq).unwrap();
-            let e = s.entries[i].clone();
-            let Ok((ep, hh)) = wallet::lot_of(&e, i.checked_sub(1).map(|j| &s.entries[j]), td2.margin) else {
-                out.borrow_mut().push(format!("   {who} seq {seq}: no lot (its predecessor not held)"));
-                return false;
-            };
-            let claims = claims_of(ep);
-            let Some(o_) = out_at(hh) else {
-                out.borrow_mut().push(format!("   {who} seq {seq}: its lot is not drawn"));
-                return false;
-            };
-            // Each member once, however many seats it holds.
-            let members: std::collections::BTreeSet<usize> = draw::committee(&pool, &o_, &p.id(), seq, ep, &claims, wallet::COMMITTEE).into_iter().collect();
-            let holds = |st: &T::State| T::check(&p, &td2, st, &cited, &|_| None, Some(&log(o)), &T::Extra::NONE);
-            let now = rt.block_on(get(&x, beacon)).ok().flatten().and_then(|b| B::wire::decode(&b)).map_or(0, |b| b.height());
-            match wallet::may_witness(&src, &p, &td2, &s, seq, now, &holds, &cited) {
-                Err(why) => {
-                    out.borrow_mut().push(format!("   {who} seq {seq}: drawn {} — REFUSED by every one: {why}", members.len()));
-                    false
-                }
-                Ok(hash) => {
-                    let wp = place_of(&p.id(), seq, ep);
-                    let items: Vec<([u8; 32], [u8; 32], T::witness::WitnessSig)> = members
-                        .iter()
-                        .map(|&m| {
-                            let n = (20..36u8).find(|n| pk(*n) == claims[m].key).unwrap(); // the member's own key
-                            let sig = key(n).sign(&T::witness::WitnessSig::message(&p.id(), seq, &hash, now)).to_bytes();
-                            (pk(n), did(n), T::witness::WitnessSig { chain: p.id(), seq, entry: hash, at: now, sig })
-                        })
-                        .collect();
-                    let said = rt.block_on(put(&x, container(&tc, wp.encode()), wp.state(&items))).map(|r| r.0).unwrap_or_else(|e| e.to_string());
-                    out.borrow_mut().push(format!("   {who} seq {seq}: drawn {}, each re-checked it and signed — container on X: {said}", members.len()));
-                    true
-                }
-            }
-        };
-        out.borrow_mut().push("10 the committees witness, in order:".into());
-        let len = |o: u8| read(&params(ta, o)).map_or(0, |s| s.entries.len() as u64);
-        for seq in 0..len(2) {
-            witness(2, seq, "2");
-        }
-        witness(3, 0, "3");
-        for seq in 0..len(4) {
-            if !witness(4, seq, "4") {
-                break;
-            }
-        }
-        witness(5, 0, "5");
-        // THE WALLETS: an entry accepted from its signatures alone.
-        let accept = |o: u8, seq: u64| {
-            let p = params(ta, o);
-            let s = read(&p)?;
-            let i = s.entries.iter().position(|e| e.seq == seq)?;
-            Some(wallet::accept(&src, &p, &s.entries[i], i.checked_sub(1).map(|j| &s.entries[j])))
-        };
-        let t = Instant::now();
-        stake_reads.set(0);
-        out.borrow_mut().push(format!("11 3's wallet: its 300 — {:?} ({} stake chains read, {} ms)", accept(3, 0), stake_reads.get(), t.elapsed().as_millis()));
-        out.borrow_mut().push(format!("12 5's wallet: its 3000 — {:?}", accept(5, 0)));
-        out.into_inner()
-    })
-    .await?;
-    for l in lines {
-        println!("{l}");
-    }
-    // AN EQUIVOCATION: staker 20 signs two entries at one place, into that place's signatures container; a WATCHER reads
-    // it and the epoch's stakers, finds it (`wallet::equivocations`) and appends the burn to the staker's pool chain.
-    let other = |e: u8| *blake3::hash(&[e]).as_bytes();
-    let place = w.chain(ta, 2).id();
-    let at = w.now().await?;
-    let sg = |e: u8| T::witness::WitnessSig { chain: place, seq: 1, entry: other(e), at, sig: key(20).sign(&T::witness::WitnessSig::message(&place, 1, &other(e), at)).to_bytes() };
-    let wp = T::witness::Params { code_hash: w.ch, pool, beacon: w.beacon, idlog: w.idlog, epoch, chain: place, seq: 1 };
-    let said = put(&w.x, container(&w.code, wp.encode()), wp.state(&[(pk(20), did(20), sg(1)), (pk(20), did(20), sg(2))])).await?.0;
-    println!("13 staker 20 signs two other entries at 2's seq 1, into its signatures container on X: {said}");
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let sigs: Vec<T::witness::WitnessSig> = get(&w.x, wp.id()).await?.map(|b| wp.sigs(&b)).unwrap_or_default();
-    let mut registry = Vec::new();
-    for &n in &stakers {
-        let cp = w.chain(pool, n);
-        if let Some(st) = get(&w.y, cp.id()).await?.and_then(|b| T::State::decode(&b)) {
-            registry.extend(wallet::seat_of(&cp, &pd, &st, epoch).map(|x| x.0));
-        }
-    }
-    let found = wallet::equivocations(&sigs, &registry);
-    println!("   the watcher: {} signatures at that place, {} equivocator(s): {:?}", sigs.len(), found.len(), found.iter().map(|f| stakers.iter().find(|n| did(**n) == f.0).copied()).collect::<Vec<_>>());
-    let (owner, burn) = found.into_iter().next().context("no equivocator found")?;
-    let n = stakers.iter().copied().find(|n| did(*n) == owner).context("not a staker")?;
-    let mut s20 = w.get_chain(&w.y, pool, n).await?.context("the staker's chain")?;
-    let now = w.now().await?;
-    push(&mut s20, burn, w.n(120), None, now);
-    println!("   its burn, appended by the watcher, on Y: {}", w.put_chain(&w.y, pool, n, &s20).await?.0);
-    let held = w.get_chain(&w.y, pool, 20).await?.context("staker 20's chain")?;
-    let p20 = w.chain(pool, 20);
-    println!("   its stake now: {:?}; as counted for epoch {epoch}: {:?}", T::wallet::stake_at(&p20, &pd, &held, u64::MAX).map(|x| x.0), T::wallet::stake_at(&p20, &pd, &held, start).map(|x| x.0));
     Ok(())
 }
 
@@ -1050,175 +777,6 @@ async fn operators_mode(w: &W) -> Result<()> {
     Ok(())
 }
 
-/// An extender's MIX: fresh entropy for the step it adds (the clock's nanoseconds and a counter, hashed).
-fn fresh_mix() -> [u8; 32] {
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    *blake3::hash(&[&t.to_le_bytes()[..], &n.to_le_bytes()].concat()).as_bytes()
-}
-
-/// A WITNESS'S MISDEED, LIVE (TOKEN §7a): staker 2 (witness key device 2) signs 3's buried FAKE receive; anyone appends
-/// the proof to 2's stake chain — the node reads the sender's chain, finds no such send, and the stake is burned. A
-/// "misdeed" over a REAL receive is refused.
-async fn misdeed_mode(w: &W) -> Result<()> {
-    println!("— misdeed");
-    let da = w.def(1, b"Fake", 15);
-    let ta = w.put_def(&da).await?;
-    let dp = w.def(2, b"Stake", 16);
-    let tp = w.put_def(&dp).await?;
-    let h = w.now().await?;
-    let mut a1 = T::State::default();
-    push(&mut a1, T::Body::Genesis { amount: 1000 }, w.n(1), Some(1), h);
-    for k in 0..T::RECENT as u8 {
-        push(&mut a1, T::Body::Send { to: did(3), amount: 10 }, w.n(20 + k), Some(1), h);
-    }
-    println!("1  1: genesis, {} sends of 10 to 3, on X: {}", T::RECENT, w.put_chain(&w.x, ta, 1, &a1).await?.0);
-    let mut st = T::State::default();
-    push(&mut st, T::Body::Genesis { amount: 1000 }, w.n(2), Some(2), h);
-    push(&mut st, T::Body::Stake { amount: 600 }, w.n(3), Some(2), h);
-    println!("2  2 stakes 600 (its witness key: device 2), on Y: {}", w.put_chain(&w.y, tp, 2, &st).await?.0);
-    let r = w.until(h + 2).await?;
-    let mut c3 = T::State::default();
-    push(&mut c3, T::Body::Receive { from: did(1), nonce: w.n(99), amount: 5000, cited: h, ev: T::Evidence::default() }, w.n(99), None, r);
-    for k in 0..T::RECENT as u8 {
-        push(&mut c3, T::Body::Receive { from: did(1), nonce: w.n(20 + k), amount: 10, cited: h, ev: T::Evidence::default() }, w.n(20 + k), None, r);
-    }
-    println!("3  3: a FAKE receive of 5000 buried under {} real ones, on Y: {}", T::RECENT, w.put_chain(&w.y, ta, 3, &c3).await?.0);
-    let place = w.chain(ta, 3).id();
-    let proof = |seq: usize| {
-        let e = c3.entries[seq].clone();
-        let sig = T::witness::WitnessSig { chain: place, seq: e.seq, entry: e.hash(), at: r, sig: key(2).sign(&T::witness::WitnessSig::message(&place, e.seq, &e.hash(), r)).to_bytes() };
-        T::Body::Misdeed { key: pk(2), sig, tok: ta.into(), owner: did(3), entry: Box::new(e) }
-    };
-    let now = w.now().await?;
-    let mut real = st.clone();
-    push(&mut real, proof(1), w.n(40), None, now);
-    println!("4  a 'misdeed' over 3's REAL receive (2 signed it), on Y: {}", w.put_chain(&w.y, tp, 2, &real).await?.0);
-    let mut burn = st.clone();
-    push(&mut burn, proof(0), w.n(41), None, now);
-    println!("5  the misdeed over the FAKE receive 2 signed — appended by anyone, on Y: {}", w.put_chain(&w.y, tp, 2, &burn).await?.0);
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let held = w.get_chain(&w.y, tp, 2).await?.context("2's chain")?;
-    let staked = T::walk(&w.chain(tp, 2), &dp, &held, &|_, _| None, &|_| None, None, 0, held.entries.len(), &T::Extra::NONE).map(|c| c.staked);
-    println!("   2's stake on Y now: {:?} (was 600)", staked.map_err(|e| e.1));
-    Ok(())
-}
-
-/// The beacon's output at height `h` as the network holds it: from the beacon while it keeps that step, from the
-/// OUTPUTS LOG after.
-async fn out_at(ws: &str, beacon: [u8; 32], bcode: &[u8], h: u64) -> Result<Option<[u8; 32]>> {
-    let b = get(ws, beacon).await?.and_then(|b| B::wire::decode(&b));
-    if let Some(o) = b.as_ref().and_then(|b| b.steps.iter().find(|s| s.height == h)).map(|s| s.out) {
-        return Ok(Some(o));
-    }
-    let lp = B::log::Params::of(beacon, h);
-    Ok(get(ws, *container(bcode, lp.encode()).key().id().as_bytes().first_chunk::<32>().unwrap()).await?.and_then(|l| B::log::Log::decode(&l)).and_then(|l| l.get(h)))
-}
-
-/// THE OUTPUTS LOG, LIVE (TOKEN §5a): the beacon run past what it keeps (600 steps); its oldest outputs are gone from
-/// it and still read — from the log — exactly as computed; a forged output for a recorded height changes nothing; one
-/// for a height the beacon never held final is refused.
-async fn outputs_mode(w: &W, bcode: &[u8]) -> Result<()> {
-    println!("— outputs");
-    let t = Instant::now();
-    FAST.store(true, std::sync::atomic::Ordering::Relaxed);
-    let reached = loop {
-        let n = w.now().await?;
-        if n >= 700 {
-            break n;
-        }
-        if t.elapsed() > Duration::from_secs(20 * 60) {
-            FAST.store(false, std::sync::atomic::Ordering::Relaxed);
-            bail!("the beacon did not reach 700 (at {n})");
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    };
-    FAST.store(false, std::sync::atomic::Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    let b = get(&w.x, w.beacon).await?.and_then(|b| B::wire::decode(&b)).context("the beacon")?;
-    println!("1  beacon fast-forwarded to {reached} in {} s; it keeps heights {}..={}", t.elapsed().as_secs(), b.steps.first().map_or(0, |s| s.height), b.height());
-    let truth: Vec<(u64, [u8; 32])> = OUTS.lock().unwrap().clone();
-    let mut same = 0;
-    let probes = [1u64, 2, 50, 99, 300, 650];
-    for &h in &probes {
-        let got = out_at(&w.y, w.beacon, bcode, h).await?;
-        let want = truth.iter().find(|x| x.0 == h).map(|x| x.1);
-        same += (got.is_some() && got == want) as usize;
-        println!("   height {h}: {} — {}", if b.steps.iter().any(|s| s.height == h) { "in the beacon" } else { "from the log" }, if got.is_none() { "MISSING".to_string() } else if got == want { "as computed".to_string() } else { "DIFFERENT".to_string() });
-    }
-    println!("2  {same} of {} probed outputs read back exactly (from Y)", probes.len());
-    let lp = B::log::Params::of(w.beacon, 50);
-    let lid = *container(bcode, lp.encode()).key().id().as_bytes().first_chunk::<32>().unwrap();
-    let forged = B::log::Log { entries: vec![(50, [7; 32])] };
-    println!("3  a FORGED output for height 50, on X: {}", put(&w.x, container(bcode, lp.encode()), forged.encode()).await?.0);
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    let after = get(&w.x, lid).await?.and_then(|l| B::log::Log::decode(&l)).and_then(|l| l.get(50));
-    println!("   height 50 now: {}", if after == truth.iter().find(|x| x.0 == 50).map(|x| x.1) { "as computed" } else { "CHANGED" });
-    let future = B::log::Log { entries: vec![(4000, [7; 32])] };
-    println!("4  an output for height 4000 (never held final), on X: {}", put(&w.x, container(bcode, lp.encode()), future.encode()).await?.0);
-    Ok(())
-}
-
-/// THE STANDING CONTRACT, LIVE (TOKEN §7a): a peer's record — three attesters place it, key 7 bound, holdings over 40
-/// contracts, an answer at each beacon height of standing epoch 2 sampled for it — put on a node, which reads the beacon
-/// and its OUTPUTS LOG (the oldest answers are past what the beacon keeps) and checks it from scratch. A record with one
-/// answer moved to another height (re-signed) is refused. Run with BEACON_START a little before 2048.
-async fn standing_mode(w: &W, bcode: &[u8], scode: &[u8]) -> Result<()> {
-    use craftworks_standing as S;
-    use craftworks_standing_contract as SC;
-    println!("— standing");
-    let e = 2u64;
-    let top = e * S::EPOCH + 700;
-    let t = Instant::now();
-    FAST.store(true, std::sync::atomic::Ordering::Relaxed);
-    loop {
-        let n = w.now().await?;
-        if n >= top {
-            break;
-        }
-        if t.elapsed() > Duration::from_secs(30 * 60) {
-            FAST.store(false, std::sync::atomic::Ordering::Relaxed);
-            bail!("the beacon did not reach {top} (at {n})");
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-    FAST.store(false, std::sync::atomic::Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_secs(3)).await;
-    let b = get(&w.x, w.beacon).await?.and_then(|b| B::wire::decode(&b)).context("the beacon")?;
-    println!("1  beacon to {} in {} s; it keeps {}..={}", b.height(), t.elapsed().as_secs(), b.steps.first().map_or(0, |s| s.height), b.height());
-    let truth: Vec<(u64, [u8; 32])> = OUTS.lock().unwrap().clone();
-    let out = |h: u64| truth.iter().find(|x| x.0 == h).map(|x| x.1);
-    let peer = "5cCFQqQwLPNKX4zwK";
-    let addr: std::net::SocketAddr = "86.38.75.1:1".parse()?;
-    let ring = S::ring_of_addr(&addr);
-    let at = |n: u64| ring.wrapping_add(if n.is_multiple_of(2) { u64::MAX / 4 } else { (u64::MAX / 4).wrapping_neg() });
-    let attests: Vec<S::Attest> = (1..=3u8).map(|n| S::Attest::new(&key(n), peer, &addr, at(n as u64), e)).collect();
-    let k = key(7);
-    let binds = vec![S::Bind::new(&k, peer, e)];
-    let (_, arc_) = S::place(peer, e, &attests, &[k.verifying_key().to_bytes()], 3).context("placed")?;
-    let hosted: Vec<([u8; 32], u64)> = (0..40u32).map(|n| (*blake3::hash(&n.to_le_bytes()).as_bytes(), 1000)).collect();
-    let (h, ids) = S::Holdings::new(&k, peer, e, &hosted, arc_);
-    let kb = k.verifying_key().to_bytes();
-    let replica = |i: &[u8; 32]| Some(S::seal(&kb, i, i));
-    let final_top = b.height().saturating_sub(2);
-    let answers: Vec<S::Answer> = (e * S::EPOCH..=final_top).filter_map(|x| out(x).filter(|o| S::sampled(x, o, peer)).and_then(|o| S::Answer::new(&k, &h, &ids, x, &o, &replica))).collect();
-    let oldest = b.steps.first().map_or(0, |s| s.height);
-    let past = answers.iter().filter(|a| a.height < oldest).count();
-    let rec = S::record::State { epochs: vec![S::record::Epoch { epoch: e, attests, binds, holdings: vec![h], answers }] };
-    let sp = SC::Params { beacon_code: *blake3::hash(bcode).as_bytes(), beacon: w.beacon, peer: peer.into() };
-    let c = || container(scode, sp.encode());
-    println!("2  peer {peer}'s record: {} answers ({past} older than the beacon keeps — checked from its outputs log)", rec.epochs[0].answers.len());
-    let mut bad = rec.clone();
-    if let Some(a) = bad.epochs[0].answers.last_mut() {
-        a.height += 1;
-        a.sig = k.sign(&a.message()).to_bytes();
-    }
-    println!("3  a record with one answer moved to another height (re-signed), on Y: {}", put(&w.y, c(), S::codec::encode(&bad)).await?.0);
-    println!("4  the record, on Y: {}", put(&w.y, c(), S::codec::encode(&rec)).await?.0);
-    Ok(())
-}
-
 /// A BATCH-AUCTION POOL, LIVE (TOKEN §5) — an APP over the token's escrow: 1 escrows 300 A with the batch's contract
 /// (to sell at ≥ 2), 2 escrows 500 B (to buy at ≤ 3); the batch contract lists both; a verdict before it settles is
 /// refused, after it the clearing (250 A for 500 B at 2) is taken; each escrow's release and each payout land as the
@@ -1231,7 +789,7 @@ async fn pool_mode(w: &W, pcode: &[u8]) -> Result<()> {
     let (ta, tb) = (w.put_def(&da).await?, w.put_def(&db).await?);
     let h0 = w.now().await?;
     let len = 12;
-    let batch = P::Batch { a: ta.into(), b: tb.into(), epoch_len: len, grace: 4, beacon: w.beacon, epoch: h0 / len };
+    let batch = P::Batch { a: ta.into(), b: tb.into(), epoch_len: len, grace: 4, clock: w.beacon, epoch: h0 / len };
     let (close, settle) = batch.window();
     let pc = || container(pcode, batch.encode());
     let prog: [u8; 32] = *pc().key().id().as_bytes().first_chunk::<32>().unwrap();
@@ -1312,7 +870,7 @@ async fn deal_mode(w: &W, scode: &[u8]) -> Result<()> {
     let (da, db) = (w.def(1, b"DealA", 19), w.def(2, b"DealB", 20));
     let (ta, tb) = (w.put_def(&da).await?, w.put_def(&db).await?);
     let h0 = w.now().await?;
-    let deal = |deadline: u64| S::Deal { x: ta.into(), party_x: did(1), amount_x: 300, y: tb.into(), party_y: did(2), amount_y: 500, deadline, beacon: w.beacon };
+    let deal = |deadline: u64| S::Deal { x: ta.into(), party_x: did(1), amount_x: 300, y: tb.into(), party_y: did(2), amount_y: 500, deadline, clock: w.beacon };
     let (d1, d2) = (deal(h0 + 30), deal(h0 + 6));
     let id = |d: &S::Deal| -> [u8; 32] { *container(scode, d.encode()).key().id().as_bytes().first_chunk::<32>().unwrap() };
     let h = T::escrow::terms_hash(S::TERMS);
@@ -1420,7 +978,7 @@ async fn editions(w: &W, scode: &[u8]) -> Result<()> {
     let tb = w.put_def(&w.def(t, b"PayEd", 23)).await?;
     let it = T::Tok { definition: g, item: T::numbered_item(&g, 1) };
     let r = w.now().await?;
-    let deal = S::Deal { x: it, party_x: did(m), amount_x: 1, y: tb.into(), party_y: did(t), amount_y: 100, deadline: r + 30, beacon: w.beacon };
+    let deal = S::Deal { x: it, party_x: did(m), amount_x: 1, y: tb.into(), party_y: did(t), amount_y: 100, deadline: r + 30, clock: w.beacon };
     let prog = *container(scode, deal.encode()).key().id().as_bytes().first_chunk::<32>().unwrap();
     let mut mc = credit(1u128.to_be_bytes(), 1, mint(&g, m, 1, 2));
     push(&mut mc, T::Body::Escrow { program: prog, terms: S::TERMS.to_vec(), amount: 1, until: 0 }, w.n(7), Some(m), r);
@@ -1473,7 +1031,7 @@ async fn holders(w: &W, scode: &[u8]) -> Result<()> {
     }
     let tb = w.put_def(&w.def(t, b"PayH", 27)).await?;
     let it = T::Tok { definition: e, item: T::numbered_item(&e, 1) };
-    let deal = S::Deal { x: it, party_x: did(m), amount_x: 1, y: tb.into(), party_y: did(t), amount_y: 100, deadline: r + 30, beacon: w.beacon };
+    let deal = S::Deal { x: it, party_x: did(m), amount_x: 1, y: tb.into(), party_y: did(t), amount_y: 100, deadline: r + 30, clock: w.beacon };
     let prog = *container(scode, deal.encode()).key().id().as_bytes().first_chunk::<32>().unwrap();
     let mut mc = credit(m, 1);
     push(&mut mc, T::Body::Escrow { program: prog, terms: S::TERMS.to_vec(), amount: 1, until: 0 }, w.n(7), Some(m), r);
@@ -1522,7 +1080,7 @@ async fn reclaim(w: &W, scode: &[u8]) -> Result<()> {
     let ta = w.put_def(&w.def(1, b"RecA", 28)).await?;
     let tb = w.put_def(&w.def(2, b"RecB", 29)).await?;
     let h0 = w.now().await?;
-    let deal = S::Deal { x: ta.into(), party_x: did(1), amount_x: 300, y: tb.into(), party_y: did(2), amount_y: 500, deadline: h0 + 30, beacon: w.beacon };
+    let deal = S::Deal { x: ta.into(), party_x: did(1), amount_x: 300, y: tb.into(), party_y: did(2), amount_y: 500, deadline: h0 + 30, clock: w.beacon };
     let prog = *container(scode, deal.encode()).key().id().as_bytes().first_chunk::<32>().unwrap();
     let nowhere = *blake3::hash(b"no such program").as_bytes();
     let mut c = T::State::default();

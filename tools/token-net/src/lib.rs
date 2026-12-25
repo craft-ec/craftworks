@@ -3,6 +3,8 @@
 //! votes. What is decided is the rules' (`craftworks_rules`: the page's and the delegate's own), never this tool's. Reads
 //! block (a runtime of the reader's own): use it off the async runtime (`spawn_blocking`).
 
+pub mod clock;
+
 use craftworks_bag_contract as bag;
 use craftworks_clock_contract as C;
 use craftworks_rules::tokens::{Ctx, Got, Step};
