@@ -257,15 +257,26 @@ export async function start(ctx) {
   };
 
   const SPACES = "discover:spaces";
+  // CONTINUED past a full bag, as a month's list is (12-25: past 1,024 spaces the one bag kept the most-worked items and
+  // the rest were in no Discover): the first where it always was, the next `… #1`, `… #2` (the node's too:
+  // `acts::listing_address`). A page from before reads the first.
+  const spacesAddress = (_, k) => partAddress(SPACES, k);
   // (Strict: the list of public spaces never read as empty when the node has not answered — 10-22, Board's panel drew 0
   // and kept it while Discover, drawn again, showed 2.)
-  const spaces = () => pointers(SPACES, { strict: true });
-  // …MADE BY A PAGE when it is not there (a new network: nobody listed a space yet). A public space is put in it by its
-  // owner's NODE (`acts::listing`), and a delegate never makes a bag — its item waited on a list nobody made. Once a page.
+  const spaces = async () => parse(await chain(spacesAddress, 0, "the public spaces", { strict: true }));
+  // …ITS BAGS MADE BY A PAGE when they are not there (a new network: nobody listed a space yet; or the last one is
+  // filling). A public space is put in it by its owner's NODE (`acts::listing`), and a delegate never makes a bag — its
+  // item waited on a list nobody made. The next is made from HALF of one, so no node waits on it. Once a page.
+  const NEXT_AT = 512;
   let spacesMade = null;
   const openSpaces = () =>
     (spacesMade ??= (async () => {
-      if ((await read(await refAddress(SPACES), "the public spaces", { absent: true, strict: true })) === null) await openPointers(SPACES);
+      for (let k = 0; k < 64; k++) {
+        const address = await spacesAddress(0, k);
+        const items = await read(address, "the public spaces", { absent: true, strict: true });
+        if (items === null) return drop(address, new Uint8Array(0), "making the public spaces' list");
+        if (items.length < NEXT_AT && !Core.chained_full(items)) return;
+      }
     })().catch(e => {
       spacesMade = null;
       throw e;

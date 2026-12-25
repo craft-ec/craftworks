@@ -1191,6 +1191,11 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    LISTED IN DISCOVER is said when SEEN there, never when sent (`keys_round::list_space`): sent again after 6 wake-ups,
    then 12, 24 … 60. The list (`discover:spaces`) is made by a page of a public space's owner when it is not there
    (`index.openSpaces`): a delegate makes no bag. "Seen" is this node's copy of it; what a peer missed is freenet's to heal.
+   IT CONTINUES PAST ONE BAG (12-25: one bag keeps 1,024 items, the most-worked, so past that a space was in no
+   Discover): `discover:spaces`, then `discover:spaces #1`, `#2` …, one rule for when a bag is full (`bag::chained`). The
+   node looks for its space in each, in order, and writes to the first with room, read first; every day, so one a page or
+   a node from before pushed out of a full first bag is listed again. The next bag is made by a public space's owner's
+   page once the last holds 512. A page from before reads the first bag alone.
    BEEKEM ADMITS AT ONCE (K4, 10-22): a space's content is sealed with its BeeKEM generations (`BeeGroup.current`: a
    key change made when none is current). A newcomer is in within seconds, nothing called: entering a space (every way
    in, `conversation.enterSpace`) reconciles it — this account's member written on its card, the add of it merged as
