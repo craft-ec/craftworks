@@ -527,7 +527,7 @@ async fn main() -> Result<()> {
         std::fs::write(&off_config, b"{}").context("writing the token-off config")?;
         println!("token: OFF (no beacon, no tokens; Nodes, Wallet and Network left out)");
     }
-    let packages: [(&str, &str, PathBuf); 168] = [
+    let packages: [(&str, &str, PathBuf); 171] = [
         // The look: design tokens and base styles, applied by the loader before anything mounts.
         ("theme", "service", app.join("packages/theme.js")),
         ("header", "module", app.join("packages/header.js")),
@@ -603,6 +603,10 @@ async fn main() -> Result<()> {
         // BAGS (read and written by `index` and `health`) and the page's REPORTS: neither needs a login.
         ("bags", "service", app.join("packages/bags.js")),
         ("health", "service", app.join("packages/health.js")),
+        // A PERSON'S OWN REPORT of a problem (its form, sent), what became of it, and the page of both.
+        ("report", "service", app.join("packages/report.js")),
+        ("report-desk", "service", app.join("packages/report-desk.js")),
+        ("reports", "module", app.join("packages/reports.js")),
         ("index", "service", app.join("packages/index.js")),
         ("conversation", "service", app.join("packages/conversation.js")),
         ("roles", "service", app.join("packages/roles.js")),
@@ -995,8 +999,8 @@ async fn main() -> Result<()> {
     // `roles`/`audience` — and a guest is "anyone"), except these, which open only for someone logged in (the loader
     // asks `login` once, before the page).
     // (DOCS too: a document's text is its owner's or its group's sealed table — nothing of it reads for a guest.)
-    const LOGIN_ONLY: [&str; 15] = ["/spaces", "/store", "/settings", "/note", "/docs", "/sheets", "/slides", "/chat", "/mail", "/contact", "/drive", "/nodes", "/usage", "/wallet", "/caption"];
-    let pages: [(&str, &str); 31] = [("/docs", "docs"), ("/sheets", "sheets"), ("/slides", "slides"), ("/bundle", "bundle-app"), ("/spaces", "spaces-app"), ("/store", "store"), ("/form", "form"), ("/blog", "blog"), ("/wiki", "wiki"), ("/vote", "vote"), ("/tag", "tag"), ("/nodes", "nodes-app"), ("/usage", "nodes-app"), ("/wallet", "wallet-app"), ("/network", "explorer-app"), ("/explorer", "explorer-app"), ("/paste", "paste"), ("/caption", "caption"), ("/video", "media"), ("/audio", "media"), ("/image", "media"), ("/book", "media"), ("/space", "space-home"), ("/", "home"), ("/settings", "settings"), ("/note", "note"), ("/chat", "chat"), ("/mail", "mail"), ("/contact", "contact"), ("/board", "board"), ("/drive", "drive")];
+    const LOGIN_ONLY: [&str; 16] = ["/reports", "/spaces", "/store", "/settings", "/note", "/docs", "/sheets", "/slides", "/chat", "/mail", "/contact", "/drive", "/nodes", "/usage", "/wallet", "/caption"];
+    let pages: [(&str, &str); 32] = [("/reports", "reports"), ("/docs", "docs"), ("/sheets", "sheets"), ("/slides", "slides"), ("/bundle", "bundle-app"), ("/spaces", "spaces-app"), ("/store", "store"), ("/form", "form"), ("/blog", "blog"), ("/wiki", "wiki"), ("/vote", "vote"), ("/tag", "tag"), ("/nodes", "nodes-app"), ("/usage", "nodes-app"), ("/wallet", "wallet-app"), ("/network", "explorer-app"), ("/explorer", "explorer-app"), ("/paste", "paste"), ("/caption", "caption"), ("/video", "media"), ("/audio", "media"), ("/image", "media"), ("/book", "media"), ("/space", "space-home"), ("/", "home"), ("/settings", "settings"), ("/note", "note"), ("/chat", "chat"), ("/mail", "mail"), ("/contact", "contact"), ("/board", "board"), ("/drive", "drive")];
     let mut needs = Vec::new();
     for (route, page) in pages {
         let mut have: Vec<&str> = vec!["theme", "header", "places-side", "footer", page];

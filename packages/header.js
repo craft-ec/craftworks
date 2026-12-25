@@ -122,7 +122,7 @@ export function mount(ctx, el) {
                   h(
                     "button",
                     { type: "button", onclick: () => ((out.hidden = true), of === "recent" ? (location.hash = x.route) : x.open()) },
-                    h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : null, ` · ${x.where}${x.count > 1 ? ` · ${x.count} new` : ""} · `, time(x.at)),
+                    h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : null, `${x.by ? " · " : ""}${x.where}${x.count > 1 ? ` · ${x.count} new` : ""} · `, time(x.at)),
                     h("span", { className: "what", textContent: markdown.plain(x.text ?? "") }),
                   ),
                 )
@@ -261,7 +261,7 @@ export function mount(ctx, el) {
     const { icon, appIcon } = await theme;
     const box = el.querySelector(".name");
     const app = ctx.apps.find(a => a.route === ctx.route);
-    const here = ctx.route === "/" || ctx.route === "/space" ? "Home" : ctx.route === "/settings" ? "Settings" : (app?.name ?? "");
+    const here = ctx.route === "/" || ctx.route === "/space" ? "Home" : ctx.route === "/settings" ? "Settings" : ctx.route === "/reports" ? "Reports" : (app?.name ?? "");
     // CLOSE THE APP (×, beside its name): back where it was opened from — a space's home in a space, yours otherwise —
     // and out of the dock's open apps (`craftworks:close-app`: the footer drops it).
     const close = app && ctx.route !== "/" && ctx.route !== "/space"

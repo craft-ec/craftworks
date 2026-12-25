@@ -101,6 +101,11 @@ export function install(ctx, { handled, stateOf, theme }) {
       const a = document.activeElement;
       return !!a && el.contains(a) && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
     };
+    // CHANGED WHILE THEY TYPE: drawn once they stop (looked at twice a second; `focusout` says it sooner), and NOT read
+    // again before that. (12-25: read again at once, for as long as they typed: a page with its answer at hand never came
+    // back from it, and froze.)
+    let freeT = null;
+    const whenFree = () => (clearTimeout(freeT), void (freeT = setTimeout(() => ((freeT = null), !stopped && el.isConnected && (typing() ? whenFree() : refresh())), 500)));
     const once = async () => {
       const slow = setTimeout(async () => !seen && el.replaceChildren(await look("loading", "Loading…")), 300);
       let data;
@@ -154,7 +159,7 @@ export function install(ctx, { handled, stateOf, theme }) {
         }
       })();
       if (key === seen) return;
-      if (typing()) return void (again = true); // drawn when they leave the field
+      if (typing()) return whenFree(); // drawn when they leave the field
       seen = key;
       if (st === "unknown" && empty(data)) return el.replaceChildren(await look("notRead", "Still arriving…"));
       if (st === "failed") return el.replaceChildren(await look("failed", data.state.why ?? "Could not be read"));
@@ -174,10 +179,10 @@ export function install(ctx, { handled, stateOf, theme }) {
     // (Off the page it has closed — not while it is still being built: data that came then ended it, and it stayed blank;
     // 12-25, a playlist opened by its link.)
     const onData = () => ((placed ||= el.isConnected), el.isConnected || !placed ? refresh() : stop());
-    const onLeave = () => again && setTimeout(refresh, 0); // (after focus has moved)
+    const onLeave = () => freeT && setTimeout(() => typing() || (clearTimeout(freeT), (freeT = null), refresh()), 0); // (after focus has moved)
     addEventListener("craftworks:data", onData);
     el.addEventListener("focusout", onLeave);
-    const stop = () => ((stopped = true), clearTimeout(retryT), removeEventListener("craftworks:data", onData), el.removeEventListener("focusout", onLeave));
+    const stop = () => ((stopped = true), clearTimeout(retryT), clearTimeout(freeT), removeEventListener("craftworks:data", onData), el.removeEventListener("focusout", onLeave));
     refresh();
     return { refresh, stop };
   };

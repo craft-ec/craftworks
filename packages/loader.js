@@ -824,6 +824,10 @@ export async function run(boot) {
     },
   };
 
+  // (And for a person's own report of a problem, `report`: the same numbers, and the log's clock.)
+  ctx.pageHealth = stack.health;
+  ctx.startedAt = stack.startedAt;
+
   function traceToggle() {
     const b = document.createElement("button");
     b.id = "cw-trace"; // (hidden by the dock once it is up: the app viewer opens it)
