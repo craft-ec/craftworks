@@ -1,7 +1,7 @@
 //! THE EPOCH STATEMENT witnessed with no page open (TOKEN §7a/§7d): part of the witness round (`witness_round`), for
-//! the statement due now and the one before (as the page's `witness` service takes them), once its lot is drawn. Where
-//! the member's key is SEATED at the statement's place (`rules::witness::seated`, the page's rule), the round reads what
-//! the page's `statement` service reads — every vouch registry up to the epoch, the keepers registry, witness queue and
+//! the statement due now and the one before (as the page's `witness` service takes them), once its audits are drawn. For a
+//! member holding votes now (the round reads nothing for another), the round reads what
+//! the page's `statement` service reads — every vouch registry up to the epoch, the keepers registry and
 //! posted roots of the epoch before, the posted roots within `CARRY_BACK` — and BUILDS the statement by the page's one
 //! rule (`rules::statement::build`, every keeper's record and the previous statement's blocks read through the same
 //! round). Its root, when it is one of the roots POSTED for the epoch, is signed through the guard and sent to the
@@ -36,7 +36,7 @@ pub enum Next {
     Done,
 }
 
-/// The settled-list key of epoch `e`'s statement (signed, or not seated: never asked again).
+/// The settled-list key of epoch `e`'s statement (signed: never asked again).
 fn settled_key(e: u64) -> [u8; 32] {
     blake3::derive_key("craftworks 2026-10-11 delegate statement settled", &e.to_le_bytes())
 }
@@ -92,24 +92,12 @@ pub fn step<H: Host>(h: &mut H, r: &Round, m: &WitnessMandate, height: u64, sett
 fn epoch<H: Host>(h: &mut H, r: &Round, m: &WitnessMandate, e: u64, height: u64, settled: &mut Vec<[u8; 32]>, out: &mut Vec<Io>) -> Next {
     let got = |id: &[u8; 32]| r.got.get(id).cloned();
     let ctx = tokens::Ctx { code_hash: m.token, beacon: m.beacon, idlog: m.idlog };
-    let lot = tokens::Lot { pool: m.pool, bag: m.bag, beacon_code: m.beacon_code, idlog: m.idlog };
     let lot_height = R::statement::lot_height(e);
     if height < lot_height || settled.contains(&settled_key(e)) {
         return Next::Done;
     }
-    // SEATED (before anything is built: most members are not).
-    match witness::seated(&ctx, &lot, &got, &ctx.beacon, &R::statement::witness_place(e), 0, lot_height, &r.member) {
-        tokens::Step::Want(w) => return Next::Read(w),
-        tokens::Step::Done(Some(true)) => {}
-        tokens::Step::Done(Some(false)) => {
-            settled.push(settled_key(e));
-            return Next::Done;
-        }
-        // Its lot's output not recorded yet: asked again later.
-        tokens::Step::Done(None) | tokens::Step::Sign(_) => return Next::Done,
-    }
     // THE ROOTS POSTED: none — nothing to sign (yet).
-    let posted = match posted_roots(&got, &lot.bag, e) {
+    let posted = match posted_roots(&got, &m.bag, e) {
         Err(w) => return Next::Read(vec![w]),
         Ok(p) => p,
     };
@@ -120,23 +108,22 @@ fn epoch<H: Host>(h: &mut H, r: &Round, m: &WitnessMandate, e: u64, height: u64,
     let mut want: Vec<[u8; 32]> = Vec::new();
     let mut items: Vec<R::item::Item> = Vec::new();
     for x in 0..=e {
-        items.extend(take(&mut want, chain_items(&got, &lot.bag, &R::item::registry_address, x)).iter().filter_map(|b| R::item::Item::decode(b)));
+        items.extend(take(&mut want, chain_items(&got, &m.bag, &R::item::registry_address, x)).iter().filter_map(|b| R::item::Item::decode(b)));
     }
     // THE MISDEED REGISTRIES of the epochs before (each item with its bag's epoch).
     let mut misdeeds: Vec<(u64, Vec<u8>)> = Vec::new();
     for x in 0..e {
-        misdeeds.extend(take(&mut want, chain_items(&got, &lot.bag, &craftworks_rules::misdeed::registry_address, x)).into_iter().map(|b| (x, b)));
+        misdeeds.extend(take(&mut want, chain_items(&got, &m.bag, &craftworks_rules::misdeed::registry_address, x)).into_iter().map(|b| (x, b)));
     }
-    let (mut keepers, mut queued, mut before): (Vec<Vec<u8>>, Vec<craftworks_wallet::queue::Queued>, Vec<[u8; 32]>) = Default::default();
+    let (mut keepers, mut before): (Vec<Vec<u8>>, Vec<[u8; 32]>) = Default::default();
     if let Some(b) = e.checked_sub(1) {
-        keepers = take(&mut want, chain_items(&got, &lot.bag, &R::keepers::address, b));
-        queued = take(&mut want, chain_items(&got, &lot.bag, &craftworks_wallet::queue::address, b)).iter().filter_map(|q| craftworks_wallet::queue::Queued::decode(q)).collect();
-        before = take(&mut want, posted_roots(&got, &lot.bag, b));
+        keepers = take(&mut want, chain_items(&got, &m.bag, &R::keepers::address, b));
+        before = take(&mut want, posted_roots(&got, &m.bag, b));
     }
     let mut earlier: Vec<(u64, [u8; 32])> = Vec::new();
     if e >= 2 {
         for x in (e.saturating_sub(R::statement::CARRY_BACK)..=e - 2).rev() {
-            earlier.extend(take(&mut want, posted_roots(&got, &lot.bag, x)).into_iter().map(|root| (x, root)));
+            earlier.extend(take(&mut want, posted_roots(&got, &m.bag, x)).into_iter().map(|root| (x, root)));
         }
     }
     if !want.is_empty() {
@@ -171,7 +158,7 @@ fn epoch<H: Host>(h: &mut H, r: &Round, m: &WitnessMandate, e: u64, height: u64,
         verdicts.borrow_mut().push((k, v));
         Some(v)
     };
-    let inputs = statement::Inputs { epoch: e, items: &items, misdeeds: &misdeeds, keepers: &keepers, queued: &queued, posted: &before, earlier: &earlier, ctx: &ctx, lot: &lot, keep: &keep, fresh: &fresh, lines: &lines, audit: Some(&audit) };
+    let inputs = statement::Inputs { epoch: e, items: &items, misdeeds: &misdeeds, keepers: &keepers, posted: &before, earlier: &earlier, ctx: &ctx, keep: &keep, fresh: &fresh, lines: &lines, audit: Some(&audit) };
     let built = statement::build(&inputs, &got);
     let new = verdicts.into_inner();
     if !new.is_empty() {
@@ -198,10 +185,10 @@ fn epoch<H: Host>(h: &mut H, r: &Round, m: &WitnessMandate, e: u64, height: u64,
         settled.push(unmatched_key(e, &posted));
         return Next::Done;
     }
-    match witness::statement(&ctx, &lot, &got, e, &root, &r.member) {
+    match witness::statement(&ctx, &got, e, &root, &r.member, height) {
         tokens::Step::Want(w) => Next::Read(w),
-        tokens::Step::Done(witness::Verdict::Sign { at, entry, owner }) => {
-            sign_into(h, &r.member, &owner, &at, entry, height, out);
+        tokens::Step::Done(witness::Verdict::Sign { at, entry }) => {
+            sign_into(h, &r.member, &at, entry, height, out);
             settled.push(settled_key(e));
             Next::Done
         }

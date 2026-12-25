@@ -1,11 +1,12 @@
 //! THE WITNESS ROUND with no page open (TOKEN §7a): every wake-up, for each member whose home site handed over a WITNESS
-//! MANDATE (`identity::WitnessMandate`), this delegate reads the beacon and the witness queue (this standing epoch's and
-//! the last), and for each entry runs THE WITNESS RULE (`craftworks_rules::witness::entry`, the page's own) over what it
-//! read — asking the network for each contract the rule wants, one round trip at a time. An entry the member's stake is
-//! drawn for, and the rule takes, is signed through the SAME guard as a page's (`identity::upkeep_witness_sign`: never
-//! another entry at a place) and its signature sent to its place's signatures container (`witness::Params`: an UPDATE
-//! of the container its chain's writer made — the node merges it, taking it only from a key of the lot's claims
-//! registry). Each step is a message out and an answer in, across calls: the round lives in the secrets.
+//! MANDATE (`identity::WitnessMandate`), this delegate reads the clock. Where the member's key holds votes in the table
+//! in force, it reads the witness queue (this standing epoch's and the last), and for each entry runs THE WITNESS RULE
+//! (`craftworks_rules::witness::entry`, the page's own) over what it read — asking the network for each contract the rule
+//! wants, one round trip at a time. An entry the rule takes is signed through the SAME guard as a page's
+//! (`identity::upkeep_witness_sign`: never another entry at a place) and its signature sent to its place's signatures
+//! container (`witness::Params`: an UPDATE of the container its chain's writer made — the node merges it, taking it only
+//! from a key the clock's table seats). Each step is a message out and an answer in, across calls: the round lives in the
+//! secrets.
 
 use crate::reads::{self, Round};
 use crate::upkeep::{Io, Reply};
@@ -16,7 +17,7 @@ use craftworks_token_contract as t;
 pub const ROUND: &[u8] = b"identity_witness/round";
 /// The member the last round was for (rounds take members in turn).
 const LAST: &[u8] = b"identity_witness/last";
-/// Queue items this member settled (witnessed, or not drawn for): never asked again (the newest kept) — each by its
+/// Queue items this member settled (witnessed): never asked again (the newest kept) — each by its
 /// HASH (32 bytes, not the item), oldest first; looked up through a set, written only when one is added.
 const DONE: &[u8] = b"identity_witness/settled/";
 const DONE_MAX: usize = 4096;
@@ -106,19 +107,20 @@ pub(crate) fn chain_items(got: tokens::Got, bag: &[u8; 32], address: &dyn Fn(u64
 fn step<H: Host>(h: &mut H, r: &Round, m: &WitnessMandate) -> (Vec<Io>, Vec<[u8; 32]>, bool) {
     let got = |id: &[u8; 32]| r.got.get(id).cloned();
     let ctx = tokens::Ctx { code_hash: m.token, beacon: m.beacon, idlog: m.idlog };
-    let lot = tokens::Lot { pool: m.pool, bag: m.bag, beacon_code: m.beacon_code, idlog: m.idlog };
-    // THE CLOCK.
-    let beacon = match tokens::there(&got, &m.beacon) {
+    // THE CLOCK, and whether this member's key holds votes now: most members do not, and read nothing more.
+    let height = match tokens::clock_of(&got, &m.beacon) {
         Err(w) => return (vec![], vec![w], false),
         Ok(None) => return (vec![], vec![], false),
-        Ok(Some(b)) => b,
+        Ok(Some(c)) => c.height(),
     };
-    let Some(height) = craftworks_beacon_contract::wire::decode(&beacon).map(|s| s.height()) else { return (vec![], vec![], false) };
+    if !matches!(witness::seated(&got, &m.beacon, height, &r.member), Ok(Some(true))) {
+        return (vec![], vec![], false);
+    }
     let epoch = height / craftworks_reputation::EPOCH;
     // THE QUEUE: this standing epoch's and the last (chained bags, k = 0 up to the first with room).
     let mut items: Vec<Vec<u8>> = Vec::new();
     for e in [epoch.saturating_sub(1), epoch] {
-        match chain_items(&got, &lot.bag, &craftworks_wallet::queue::address, e) {
+        match chain_items(&got, &m.bag, &craftworks_wallet::queue::address, e) {
             Err(w) => return (vec![], vec![w], false),
             Ok(these) => items.extend(these),
         }
@@ -134,7 +136,7 @@ fn step<H: Host>(h: &mut H, r: &Round, m: &WitnessMandate) -> (Vec<Io>, Vec<[u8;
             continue;
         }
         let Some(q) = craftworks_wallet::queue::Queued::decode(&it) else { continue };
-        match witness::entry(&ctx, &lot, &got, &q, &r.member, height, &m.standing) {
+        match witness::entry(&ctx, &got, &q, &r.member, height) {
             Err(why) => crate::upkeep::followed(h, &r.member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::WITNESS_FAILED, &why),
             Ok(tokens::Step::Want(w)) => {
                 if settled.len() != before {
@@ -143,15 +145,11 @@ fn step<H: Host>(h: &mut H, r: &Round, m: &WitnessMandate) -> (Vec<Io>, Vec<[u8;
                 return (out, w, false);
             }
             Ok(tokens::Step::Sign(_)) => {}
-            Ok(tokens::Step::Done(witness::Verdict::NotSeated)) => {
-                seen.insert(k);
-                settled.push(k);
-            }
             // Not yet decidable: asked again on a later wake-up (never settled).
-            Ok(tokens::Step::Done(witness::Verdict::Later(_))) => {}
+            Ok(tokens::Step::Done(witness::Verdict::NotSeated | witness::Verdict::Later(_))) => {}
             Ok(tokens::Step::Done(witness::Verdict::Refused(why))) => crate::upkeep::followed(h, &r.member, &craftworks_rules::steps::ACCOUNT, craftworks_rules::steps::WITNESS_REFUSED, &format!("seq {}: {why}", q.seq)),
-            Ok(tokens::Step::Done(witness::Verdict::Sign { at, entry, owner })) => {
-                sign_into(h, &r.member, &owner, &at, entry, height, &mut out);
+            Ok(tokens::Step::Done(witness::Verdict::Sign { at, entry })) => {
+                sign_into(h, &r.member, &at, entry, height, &mut out);
                 seen.insert(k);
                 settled.push(k);
             }
@@ -171,14 +169,13 @@ fn step<H: Host>(h: &mut H, r: &Round, m: &WitnessMandate) -> (Vec<Io>, Vec<[u8;
 
 /// SIGN `entry` at place `at` through the guard (`identity::upkeep_witness_sign`: never another entry at a place) and
 /// send the signature into the place's signatures container: an UPDATE of the container its chain's writer (or a
-/// statement's poster) made — the node merging it (`witness::merge`: the member's key the writer of a claim for the lot's
-/// claims epoch in the pool chain of `owner`, the staker the seat is). The page's encoding (`witness_put`):
-/// `Params::state` of the one signature. Signed at `height`, the beacon height this round read (the container takes it
-/// only near the beacon's: `witness::fresh`).
-pub(crate) fn sign_into<H: Host>(h: &mut H, member: &[u8; 32], owner: &[u8; 32], at: &t::witness::Params, entry: [u8; 32], height: u64, out: &mut Vec<Io>) -> bool {
+/// statement's poster) made — the node merging it (`witness::merge`: a key the clock's table seats). The page's encoding
+/// (`witness_put`): `Params::state` of the one signature. Signed at `height`, the clock height this round read (the
+/// container takes it only near the clock's: `witness::fresh`).
+pub(crate) fn sign_into<H: Host>(h: &mut H, member: &[u8; 32], at: &t::witness::Params, entry: [u8; 32], height: u64, out: &mut Vec<Io>) -> bool {
     match identity::upkeep_witness_sign(h, member, &at.chain, at.seq, &entry, height) {
         Ok(sig) => {
-            let state = at.state(&[(*member, *owner, t::witness::WitnessSig { chain: at.chain, seq: at.seq, entry, at: height, sig })]);
+            let state = at.state(&[(*member, t::witness::WitnessSig { chain: at.chain, seq: at.seq, entry, at: height, sig })]);
             out.push(Io::Update { id: at.id(), delta: state });
             true
         }

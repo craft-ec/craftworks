@@ -58,8 +58,6 @@ pub const FILES_WRITE_REFUSED: &str = "files-write-refused";
 pub const FILES_NOT_WRITTEN: &str = "files-not-written";
 pub const KEEPER_FAILED: &str = "keeper-failed";
 pub const KEEPER_EPOCH: &str = "keeper-epoch-opened";
-pub const KEEPER_CLAIMED: &str = "keeper-claimed";
-pub const KEEPER_POINTED: &str = "keeper-claim-pointed";
 pub const KEEPER_ANSWERED: &str = "keeper-answered";
 pub const WITNESS_FAILED: &str = "witness-failed";
 pub const WITNESS_REFUSED: &str = "witness-refused";
@@ -137,8 +135,6 @@ pub const ALL: &[(&str, bool)] = &[
     (FILES_NOT_WRITTEN, false),
     (KEEPER_FAILED, false),
     (KEEPER_EPOCH, true),
-    (KEEPER_CLAIMED, true),
-    (KEEPER_POINTED, true),
     (KEEPER_ANSWERED, true),
     (WITNESS_FAILED, false),
     (WITNESS_REFUSED, false),

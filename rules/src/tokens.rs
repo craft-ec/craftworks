@@ -212,6 +212,19 @@ pub mod testlot {
         C::State { beat: 1, first: Some(first), steps: steps.map(|h| C::Step { h, n: 0, by: [0; 32], reveal: [0; 32], sigs: vec![] }).collect(), ..Default::default() }
     }
 
+    /// The clock `id` (code `code`) in `got` with a step at every height `from..=to`: the newest in its state, all of them
+    /// in its logs. Returned whole.
+    pub fn run(votes: &Votes, got: &mut HashMap<[u8; 32], Vec<u8>>, code: &[u8; 32], id: [u8; 32], from: u64, to: u64) -> C::State {
+        let all = state(votes, false, from..=to);
+        got.insert(id, C::wire::encode(&C::State { steps: all.steps[all.steps.len().saturating_sub(64)..].to_vec(), ..all.clone() }));
+        for index in C::log::Params::of(id, from).index..=C::log::Params::of(id, to).index {
+            let p = C::log::Params { clock: id, index };
+            let steps = all.steps.iter().filter(|s| C::log::Params::of(id, s.h) == p).cloned().collect();
+            got.insert(t::id(code, &p.encode()), C::log::Log { beat: 1, steps }.encode());
+        }
+        all
+    }
+
     /// The clock of `ctx` in `got`, at [`TOP`].
     pub fn votes(ctx: &Ctx, got: &mut HashMap<[u8; 32], Vec<u8>>) -> Votes {
         let v = Votes { keys: (0..ALL as u8).map(|n| SigningKey::from_bytes(&[110 + n; 32])).collect() };

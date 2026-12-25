@@ -214,15 +214,8 @@ mod tests {
         let keep = Keep { standing: [4; 32], beacon_code: [3; 32], beacon: [7; 32] };
         let mut got: HashMap<[u8; 32], Vec<u8>> = HashMap::new();
         // THE CLOCK: a step at every height of epoch 3, and to the statement of epoch 4's lot.
-        let clock = crate::tokens::testlot::state(&crate::tokens::testlot::Votes { keys: vec![] }, false, 3 * EPOCH..=R::statement::lot_height(4));
+        let clock = crate::tokens::testlot::run(&crate::tokens::testlot::Votes { keys: vec![] }, &mut got, &keep.beacon_code, keep.beacon, 3 * EPOCH, R::statement::lot_height(4));
         let out = |h: u64| clock.out(h).unwrap();
-        use craftworks_clock_contract as C;
-        got.insert(keep.beacon, C::wire::encode(&C::State { steps: clock.steps[1000..].to_vec(), ..clock.clone() }));
-        for index in 2..=4 {
-            let lp = C::log::Params { clock: keep.beacon, index };
-            let steps = clock.steps.iter().filter(|s| C::log::Params::of(keep.beacon, s.h) == lp).cloned().collect();
-            got.insert(craftworks_token_contract::id(&keep.beacon_code, &lp.encode()), C::log::Log { beat: 1, steps }.encode());
-        }
         let piece = |id: &[u8; 32]| [id.to_vec(), vec![7u8; 100]].concat();
         let hosted: Vec<([u8; 32], u64)> = (0..40u32).map(|i| (*blake3::hash(&i.to_le_bytes()).as_bytes(), 132)).collect();
         // Each keeper: an account (its key log), its node key bound by a credential, listed in the keepers registry —

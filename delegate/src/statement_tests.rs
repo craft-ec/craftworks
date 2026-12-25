@@ -1,5 +1,5 @@
-//! THE EPOCH STATEMENT witnessed with no page open, against a scripted network holding a real lot (`testlot`: six
-//! stakers, six seats) and the inputs of epoch 5's statement: two keepers listed for epoch 4 (one answering with real
+//! THE EPOCH STATEMENT witnessed with no page open, against a scripted network holding a clock (`testlot`: sixteen
+//! holders of one vote each) and the inputs of epoch 5's statement: two keepers listed for epoch 4 (one answering with real
 //! seals, one with junk hashes: the audits tell them apart), a vouch item, epoch 4's statement posted, witnessed (its
 //! lines carried) and its tree in Block contracts. The page's path — `rules::statement::build` over the same inputs, as
 //! core `statement_build` runs it — gives the root; the delegate builds the same root and signs it into the statement's
@@ -19,15 +19,16 @@ use std::collections::{BTreeMap, HashMap};
 use crate::testhost::Map;
 
 const APP: [u8; 32] = [0xA1; 32];
-/// The statement epoch, and the beacon's height (its statement due, its lot drawn: `lot_height(5)` = 5154).
+/// The statement epoch, and the clock's height (its statement due, its audits drawn: `lot_height(5)` = 5154).
 const E: u64 = 5;
 const HEIGHT: u64 = E * R::EPOCH + 120;
 const STANDING: [u8; 32] = [43; 32];
 const BLOCK: [u8; 32] = [44; 32];
+const BAG: [u8; 32] = [42; 32];
 
 struct World {
     ctx: Ctx,
-    tl: testlot::TestLot,
+    votes: testlot::Votes,
     keep: Keep,
     got: HashMap<[u8; 32], Vec<u8>>,
     /// What the page's `statement` service reads for epoch 5 (`index.bag.chain` / `read`).
@@ -38,10 +39,6 @@ struct World {
     misdeeds: Vec<(u64, Vec<u8>)>,
 }
 
-/// The beacon's output at a height (testlot's outputs log).
-fn out(h: u64) -> [u8; 32] {
-    *blake3::hash(&h.to_le_bytes()).as_bytes()
-}
 fn piece(id: &[u8; 32]) -> Vec<u8> {
     [id.to_vec(), vec![7u8; 100]].concat()
 }
@@ -53,12 +50,11 @@ fn bag_put(got: &mut HashMap<[u8; 32], Vec<u8>>, bag: &[u8; 32], address: [u8; 3
 fn world() -> World {
     let ctx = Ctx { code_hash: [9; 32], beacon: [7; 32], idlog: [6; 32] };
     let mut got = HashMap::new();
-    let tl = testlot::stakers(&ctx, &mut got);
-    // THE BEACON at HEIGHT (one step; the heights before from its outputs log).
-    let bp = craftworks_beacon_contract::Params { k: 16, segs: 1, sample: 1, window: 2, keep: 600, seed: [5; 32] };
-    let top = craftworks_beacon_contract::State { steps: vec![craftworks_beacon_contract::Step::compute(&bp, [0; 32], HEIGHT, [1; 32])], alts: vec![], frauds: vec![] };
-    got.insert(ctx.beacon, craftworks_beacon_contract::wire::encode(&top));
-    let keep = Keep { standing: STANDING, beacon_code: tl.lot.beacon_code, beacon: ctx.beacon };
+    let votes = testlot::votes(&ctx, &mut got);
+    // THE CLOCK to HEIGHT: a step at every height since epoch 4 began.
+    let keep = Keep { standing: STANDING, beacon_code: [3; 32], beacon: ctx.beacon };
+    let clock = testlot::run(&votes, &mut got, &keep.beacon_code, ctx.beacon, (E - 1) * EPOCH, HEIGHT);
+    let out = |h: u64| clock.out(h).unwrap();
     // TWO KEEPERS listed for epoch 4, each record made by the keeper loop (honest: real seals; else junk hashes).
     let hosted: Vec<([u8; 32], u64)> = (0..40u32).map(|i| (*blake3::hash(&i.to_le_bytes()).as_bytes(), 132)).collect();
     for (id, _) in &hosted {
@@ -114,22 +110,22 @@ fn world() -> World {
         }
         assert!(record::kept(&craftworks_standing::codec::decode(&got[&rid]).unwrap(), &public, E - 1), "kept before its audit");
     }
-    bag_put(&mut got, &tl.lot.bag, R::keepers::address(E - 1, 0), &keepers);
+    bag_put(&mut got, &BAG, R::keepers::address(E - 1, 0), &keepers);
     // A VOUCH ITEM in epoch 3's registry (its signature junk: the rule drops it — the key log is read all the same).
     let items = vec![R::item::Item { from: voucher, to: [12; 32], at: 3 * R::EPOCH + 5, on: true, cred: vec![], key_seq: 0, sig: [0; 64] }];
-    bag_put(&mut got, &tl.lot.bag, R::item::registry_address(3, 0), &[items[0].encode()]);
-    bag_put(&mut got, &tl.lot.bag, craftworks_rules::misdeed::registry_address(3, 0), &misdeeds.iter().map(|m| m.1.clone()).collect::<Vec<_>>());
-    // EPOCH 4's STATEMENT: posted, accepted (4 of its 6 seats signed it), its tree in Block contracts — its lines carry.
-    let prev = R::statement::Statement { epoch: E - 1, lines: [([0x55; 32], R::statement::Line { active: 3, ..Default::default() })].into_iter().collect() };
+    bag_put(&mut got, &BAG, R::item::registry_address(3, 0), &[items[0].encode()]);
+    bag_put(&mut got, &BAG, craftworks_rules::misdeed::registry_address(3, 0), &misdeeds.iter().map(|m| m.1.clone()).collect::<Vec<_>>());
+    // EPOCH 4's STATEMENT: posted, accepted, its tree in Block contracts — its lines carry.
+    let prev = R::statement::Statement { epoch: E - 1, lines: [([0x55; 32], R::statement::Line { kept: 3, ..Default::default() })].into_iter().collect() };
     let mut blocks = BTreeMap::new();
     let (root4, parity) = prev.tree(&mut blocks).unwrap();
     let block_id = contract_keys::block::contract_deriver_of_hash(BLOCK);
     for (cid, body) in &blocks {
         got.insert(block_id(cid), contract_keys::block::block_state(cid, body).unwrap());
     }
-    bag_put(&mut got, &tl.lot.bag, R::statement::bag_address(E - 1), &[R::statement::Posted { epoch: E - 1, root: root4, parity }.encode()]);
-    testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, E - 1, &root4, testlot::ENOUGH);
-    World { ctx, tl, keep, got, items, keepers, posted_before: vec![root4], misdeeds }
+    bag_put(&mut got, &BAG, R::statement::bag_address(E - 1), &[R::statement::Posted { epoch: E - 1, root: root4, parity }.encode()]);
+    testlot::witness_statement(&votes, &mut got, &ctx, E - 1, &root4, testlot::ENOUGH);
+    World { ctx, votes, keep, got, items, keepers, posted_before: vec![root4], misdeeds }
 }
 
 /// THE PAGE'S PATH: `rules::statement::build` over what the page's `statement` service reads (as core
@@ -146,7 +142,7 @@ fn page_root_with(w: &World, misdeeds: &[(u64, Vec<u8>)]) -> ([u8; 32], usize) {
         let got = |x: &[u8; 32]| gg.get(x).cloned();
         let fresh = |_: &[u8; 32]| true;
         let lines = |root: &[u8; 32]| R::statement::lines(root, &|c| got(&block_id(c)).filter(|s| s.len() > 1).map(|s| s[1..].to_vec())).map_err(|cids| cids.iter().map(&block_id).collect());
-        let i = craftworks_rules::statement::Inputs { epoch: E, items: &w.items, misdeeds, keepers: &w.keepers, queued: &[], posted: &w.posted_before, earlier: &[], ctx: &w.ctx, lot: &w.tl.lot, keep: &w.keep, fresh: &fresh, lines: &lines, audit: None };
+        let i = craftworks_rules::statement::Inputs { epoch: E, items: &w.items, misdeeds, keepers: &w.keepers, posted: &w.posted_before, earlier: &[], ctx: &w.ctx, keep: &w.keep, fresh: &fresh, lines: &lines, audit: None };
         match craftworks_rules::statement::build(&i, &got).unwrap() {
             Step::Done((st, kept)) => {
                 assert!(st.lines.contains_key(&[0x55; 32]), "epoch 4's accepted lines carried (read from its Block contracts)");
@@ -178,21 +174,20 @@ fn wake(h: &mut Map, got: &HashMap<[u8; 32], Vec<u8>>, n: u64) -> Vec<Io> {
     sent
 }
 
-/// Staker 2 (seated: six stakers, six seats) on this node, its page handing the mandate over and leaving.
+/// Holder 2 on this node, its page handing the mandate over and leaving.
 fn member_node(w: &World) -> (Map, SigningKey) {
-    let seed = [112u8; 32];
-    let key = SigningKey::from_bytes(&seed);
-    assert_eq!(key.verifying_key().to_bytes(), w.tl.keys[2].verifying_key().to_bytes());
+    let key = w.votes.keys[2].clone();
+    let seed = key.to_bytes();
     let mut h = Map::default();
     assert!(matches!(identity::serve(&mut h, Request::Provision { seed, did: [0x22; 32], pin: "246810".into(), data: vec![] }, APP), Answer::Unlocked { .. }));
-    let mandate = WitnessMandate { token: w.ctx.code_hash, idlog: w.ctx.idlog, bag: w.tl.lot.bag, beacon_code: w.tl.lot.beacon_code, beacon: w.ctx.beacon, pool: w.tl.lot.pool, standing: STANDING, block: BLOCK };
+    let mandate = WitnessMandate { token: w.ctx.code_hash, idlog: w.ctx.idlog, bag: BAG, beacon_code: w.keep.beacon_code, beacon: w.ctx.beacon, standing: STANDING, block: BLOCK };
     assert_eq!(identity::serve(&mut h, Request::WitnessMandate { mandate }, APP), Answer::WitnessMandated);
     (h, key)
 }
 
 /// Epoch 5's statement container's updates among `sent`.
 fn statement_updates(w: &World, sent: &[Io]) -> Vec<Vec<u8>> {
-    let at = craftworks_rules::witness::statement_at(&w.ctx, &w.tl.lot, E);
+    let at = craftworks_rules::witness::statement_at(&w.ctx, E);
     sent.iter().filter_map(|io| match io {
         Io::Update { id, delta } if *id == at.id() => Some(delta.clone()),
         _ => None,
@@ -205,7 +200,7 @@ fn a_seated_member_away_from_their_page_signs_the_statement_root_the_page_builds
     let (root, kept) = page_root(&w);
     assert_eq!(kept, 1, "the page's build: the honest keeper alone kept");
     assert_ne!(page_root_with(&w, &[]).0, root, "the misdeed changes the root (its keeper unpaid): the delegate must read it");
-    bag_put(&mut w.got, &w.tl.lot.bag, R::statement::bag_address(E), &[R::statement::Posted { epoch: E, root, parity: vec![] }.encode()]);
+    bag_put(&mut w.got, &BAG, R::statement::bag_address(E), &[R::statement::Posted { epoch: E, root, parity: vec![] }.encode()]);
     let (mut h, key) = member_node(&w);
     let said = |h: &Map| -> Vec<String> { h.0.iter().filter(|(k, _)| k.starts_with(b"identity_upkeep/said")).map(|(_, v)| String::from_utf8_lossy(v).into()).collect() };
     // WAKE-UP 1: every read in, one keeper's audits sealed (AUDITS_PER_CALL) — the build pauses, nothing signed.
@@ -216,7 +211,7 @@ fn a_seated_member_away_from_their_page_signs_the_statement_root_the_page_builds
     let second = wake(&mut h, &w.got, 2);
     assert!(second.iter().all(|io| !matches!(io, Io::Get { .. })), "resumed without reading again");
     let [delta] = &statement_updates(&w, &second)[..] else { panic!("one statement signature: {second:?}; said {:?}", said(&h)) };
-    let at = craftworks_rules::witness::statement_at(&w.ctx, &w.tl.lot, E);
+    let at = craftworks_rules::witness::statement_at(&w.ctx, E);
     let held = t::witness::Signatures::decode(delta).expect("a container's state");
     assert!(t::witness::holds(&at, &held).is_ok() && held.items.len() == 1 && held.items[0].key == key.verifying_key().to_bytes(), "the member's one signature");
     let sig = at.sigs(delta).remove(0);
@@ -233,7 +228,7 @@ fn a_posted_root_the_delegate_does_not_build_is_not_signed() {
     let (root, _) = page_root(&w);
     let other = [0xAB; 32];
     assert_ne!(root, other);
-    bag_put(&mut w.got, &w.tl.lot.bag, R::statement::bag_address(E), &[R::statement::Posted { epoch: E, root: other, parity: vec![] }.encode()]);
+    bag_put(&mut w.got, &BAG, R::statement::bag_address(E), &[R::statement::Posted { epoch: E, root: other, parity: vec![] }.encode()]);
     let (mut h, _) = member_node(&w);
     let mut sent = Vec::new();
     for n in 1..=4 {

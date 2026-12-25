@@ -51,7 +51,7 @@ aes-gcm = { version = "0.10", default-features = false, features = ["aes", "allo
 # one implementation, the page's and this delegate's.
 craftworks-rules = { path = "../rules" }
 craftworks-token-contract = { path = "../contracts-src/token", default-features = false }
-craftworks-beacon-contract = { path = "../contracts-src/beacon", default-features = false }
+craftworks-clock-contract = { path = "../contracts-src/clock", default-features = false }
 craftworks-wallet = { path = "../wallet" }
 craftworks-reputation = { path = "../reputation" }
 craftworks-standing = { path = "../standing" }
@@ -72,7 +72,7 @@ getrandom = { version = "0.2", features = ["custom"] }
 tail = { workspace = true }
 # The Tail contract's own merge (a delta applied as a host does): the round test's network.
 craftec-tail-contract = { path = "../sdk/freenet-contracts/tail", default-features = false }
-# The witness round test's world: stakers, their claims, a beacon (`testlot`).
+# The rounds' tests' world: a clock and its votes (`testlot`).
 craftworks-rules = { path = "../rules", features = ["testlot"] }
 # The groups' negative controls (`NO_ELIGIBLE`), in the tests only.
 craftworks-groups = { path = "../groups", features = ["controls"] }

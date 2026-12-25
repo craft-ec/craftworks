@@ -150,16 +150,6 @@ pub fn upkeep_keeper_mandate<H: Host>(h: &H, member: &[u8; KEY_LEN]) -> Option<K
 pub fn upkeep_set_keeper_mandate<H: Host>(h: &mut H, member: &[u8; KEY_LEN], m: &KeeperMandate) -> bool {
     h.set_secret(&[KEEPER_MANDATE, &member[..]].concat(), &bincode::serialize(m).expect("a mandate encodes"))
 }
-/// UPKEEP CLAIMS with no page open: member `m`'s key signs a token entry or a stake claim — the domains `TokenSign`
-/// signs for the page (`SIGN_DOMAINS`), nothing else; through the same place window.
-pub fn upkeep_token_sign<H: Host>(h: &mut H, m: &[u8; KEY_LEN], message: &[u8]) -> Result<[u8; 64], Why> {
-    if !SIGN_DOMAINS.iter().any(|d| message.starts_with(d)) {
-        return Err(Why::NotAnEntry);
-    }
-    let key = member(h, m).ok_or(Why::NoSession)?.key();
-    token_place(h, m, message)?;
-    Ok(key.sign(message).to_bytes())
-}
 /// THE PLACE WINDOW (audit 10-11): two token entries the owner signs at one chain place (its seq and the hash before
 /// it) are an equivocation that freezes the chain. Two tabs — or a page and its delegate — racing one account's chain
 /// would build exactly that. A token entry's place is kept with the wake-up it was signed at; ANOTHER entry there is
@@ -465,7 +455,7 @@ pub const DECIDE_SALT: u8 = 3;
 pub const DECIDE_UNMANDATED: &str = "unmandated: this node's mandate does not name the space yet";
 
 /// What the delegate's WITNESS round needs (handed over by a page: `Request::WitnessMandate`): the codes' hashes
-/// (token, key log, bag, beacon), the beacon's and the $CRAFT pool's ids — and, for the EPOCH STATEMENT it builds and
+/// (token, key log, bag, clock) and the clock's id — and, for the EPOCH STATEMENT it builds and
 /// signs as the page does (`rules::statement::build`), the standing contract's code hash (keepers' records) and the
 /// Block contract's (the previous statement's lines, read from its tree's blocks).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -475,7 +465,6 @@ pub struct WitnessMandate {
     pub bag: [u8; 32],
     pub beacon_code: [u8; 32],
     pub beacon: [u8; 32],
-    pub pool: [u8; 32],
     pub standing: [u8; 32],
     pub block: [u8; 32],
 }
@@ -490,17 +479,13 @@ pub struct KeeperMandate {
     pub beacon: [u8; 32],
     pub epoch: u64,
     pub hosted: Vec<([u8; 32], u64)>,
-    /// THE ACCOUNT on this node (audit 10-11: listing and claiming were the open page's only — a node whose page was
-    /// closed for an epoch earned nothing though its delegate answered): its DID, this device's credential and key seq,
-    /// the codes' hashes (token, key log, bag) — what its listing in the keepers registry and its stake claim need —
-    /// and whether this node holds the account's witness SEAT (only that node claims).
+    /// THE ACCOUNT on this node (audit 10-11: listing was the open page's only — a node whose page was closed for an
+    /// epoch earned nothing though its delegate answered): its DID, this device's credential and key seq, the bag
+    /// code's hash — what its listing in the keepers registry needs.
     pub did: [u8; 32],
     pub credential: Vec<u8>,
     pub key_seq: u32,
-    pub token: [u8; 32],
-    pub idlog: [u8; 32],
     pub bag: [u8; 32],
-    pub seat: bool,
 }
 
 /// A space as the node follows it: what NAMES the space and its group — never a page-computed copy of its member list
