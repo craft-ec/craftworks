@@ -15,7 +15,9 @@
 const SPACE = /^x([0-9a-f]{12})-(?:pub-)?(.+)$/;
 // The account's own tables a person knows by what they hold (a space's: `ITS`).
 const OWN = { card: "your card", people: "the people you follow and your friends", tags: "your labels", installed: "your apps", spaces: "your list of spaces", blog: "your blog's front page", tokens: "your tokens", appdata: "an app's data", asks: "your request to join", spacemail: "a space's mail" };
-const ITS = { acts: "this space's settings", channels: "this space's channels", about: "this space's description" };
+// (`about`, the copy of a space's own row each member's page keeps in it, is the page's: never named. The About a person
+// writes is an act.)
+const ITS = { acts: "this space's settings", channels: "this space's channels" };
 // (An act that is not a setting; null: the delete says it.)
 const ACTS = { invite: "an invite", "revoke-invite": "an invite taken back", added: "a new member", admitted: "a new member", join: "that you joined", leave: "that you left", assign: "a member's role", role: "a role", hide: null, unban: "someone let back in", reject: "an answer to a request" };
 const SIGNALS = { vote: "your vote", save: "an item on your Saved page", share: "your share of an item", react: "your reaction", tag: "your tag" };
