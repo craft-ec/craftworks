@@ -5099,6 +5099,10 @@ mod js {
         pub fn passes_did_at(&self, who: &str, did: &str, at: f64) -> bool {
             self.0.passes_did_at(who, did, at)
         }
+        /// …AS THEY STOOD when put out, for one who is out now (`Gov::passes_did_stood`).
+        pub fn passes_did_stood(&self, who: &str, did: &str) -> bool {
+            self.0.passes_did_stood(who, did)
+        }
         /// The composed roles (JSON `[{ id, name, perms }]`), and who holds which (JSON `{ did: [id] }`).
         pub fn roles_defined(&self) -> String {
             serde_json::Value::Array(

@@ -1647,7 +1647,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    saved tree holds that NO FEED holds written again (`Group::unpublished`, space and account); WHERE A DEPARTED
    ACCOUNT's FEEDS STOOD recorded by the node that takes it out, beside its removal (`departed` and `pub-departed`, the
    page's row shape `{ did, heads, at }` from the feeds the round read of each of its devices — its acts, its key
-   operations: the tables a key decision reads; each table read before it is written, `Step::TableRead`; OWED until each
+   operations: the tables a key decision reads, the rest at once after — "A DEPARTURE's RECORD IS WHOLE", below; each table read before it is written, `Step::TableRead`; OWED until each
    write is taken, `identity_keys/departed-owed/` — written only in the removing round, a dropped read of `pub-departed`
    lost them in ~30 % of the simulation's kick seeds — THE RECORD TRAVELS WITH THE REMOVAL: each device's row also in
    the removal's own key-operations step, `d/<device>` (`members::departed_key`, the bytes owed); every node that removes
@@ -1658,7 +1658,20 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    heads converge on one record, and a remover away before writing leaves nothing undone (sim
    `kick-remover-leaves-early`, `kick-remover-early-back`: I-g's one record per device as merged, exactly the
    member's devices; control `RemoverOnly`) — and since G2c 3e NO PAGE records them: `moderation`'s removal
-   writes the act alone, its `enforce` and the upkeep tick's count of "put out, still in the tree" deleted); A DEVICE
+   writes the act alone, its `enforce` and the upkeep tick's count of "put out, still in the tree" deleted);
+   A DEPARTURE's RECORD IS WHOLE (12-25, live v472: a removed person's messages and posts gone from every page. A reader
+   counts a departed writer's feed only where the record names it; since 11-29 the record named the key tables alone):
+   the removal waits on nothing; the round run again at once reads EVERY feed the device's catalog lists for where it
+   stands (`Purpose::Stand`: one state each, no block — a row's sequence is its step's) and writes `d/<device>` again
+   with them all (`keys_round::stands`). The catalog's own sequence in it says it is whole: once so, never added to — a
+   feed made later counts for nobody; what it named already is never raised. A listed feed not there holds it up for six
+   readings, no more. A record from before this is made whole the same way, as its feeds stand then (test
+   `what_a_removed_person_wrote_is_in_their_departure_record`, control `NO_STANDS`; probe k122). And such a row
+   is judged by the roles its writer LEFT WITH: `content` judged who may post by the role held now, a person put out has
+   none, so every item of theirs was refused even where its row was read (`Gov::passes_did_stood`, `roles`
+   `passesWritten`; only for rows of the space's own tables, whose record says which are from before — an outsider's
+   item, or anything done now, is judged by the role held now; test `one_put_out_is_judged_by_the_roles_they_left_with`);
+   A DEVICE
    DROPPED FROM THE NODE's OWN ACCOUNT recorded departed by that node (G2c 4a; moderation.js `retire` + `storage.headsOf`
    before, deleted): the space round's reading takes its devices contract's ever-held less current devices, reads each the
    writers bag lists and no departed row caps for where it stands (`Purpose::Retired`, every listed feed at cap 0 — no

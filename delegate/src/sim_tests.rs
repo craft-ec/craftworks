@@ -3709,6 +3709,78 @@ fn the_node_that_takes_an_account_out_records_where_its_feeds_stood() {
     assert!(kicked(true).0.is_some_and(|v| v.contains("recorded nowhere")), "before: recorded nowhere");
 }
 
+/// A row more in a feed of `i`'s own as its PAGE writes it (`label`: its tail's), over what the network holds.
+fn page_puts(w: &mut World, i: usize, table: &str, label: &str, rows: &[(String, String)]) -> u64 {
+    let key = w.nodes[i].key.clone();
+    let mut f = Feed::new(&key, table, label, &[(0, S0)]);
+    if let Some(st) = w.net.st.get(&f.o.id_bytes()).cloned() {
+        f.o.absorb(&st);
+    }
+    rows.iter().for_each(|(k, v)| f.put(k, v));
+    w.net.seed_tail(&f.o);
+    let member = w.nodes[i].member;
+    let _ = identity::upkeep_sign_space(&mut w.nodes[i].h, &member, &f.o.params, f.o.seq(), &[0; 32]);
+    f.o.seq()
+}
+
+/// WHAT A REMOVED PERSON WROTE STAYS (FOUNDATION "A DEPARTURE's RECORD IS WHOLE"; live v472, 12-25: their messages and
+/// posts gone from every page): B, with messages in a `chat` table no key round reads, kicked with every page closed —
+/// the one record every node ends with says where `chat` stood, and is never added to: B's later messages are past it, a
+/// table B makes later is not in it. Before (`NO_STANDS`): where the key tables stood alone — such a record, already
+/// there, is made whole as the feeds stand then.
+#[test]
+fn what_a_removed_person_wrote_is_in_their_departure_record() {
+    let people = People::new();
+    let before = [json!({ "act": "added", "did": people.did(1), "at": 10 }), json!({ "act": "added", "did": people.did(2), "at": 11 })];
+    let cat = table::table_name(&SPACE, "tables");
+    let name = |t: &str| table::table_name(&SPACE, t);
+    let says = |w: &mut World, t: &str, n: usize| {
+        page_puts(w, 1, &cat, &cat, &[(name(t), r#"{"b":1}"#.into())]);
+        page_puts(w, 1, &name(t), &blinded(t), &(0..n).map(|k| (format!("{t}{k}-{}", w.clock), "said".into())).collect::<Vec<_>>())
+    };
+    let record = |w: &World| -> BTreeMap<String, u64> {
+        assert_eq!(departures_one_record(w, &people, &[1]), None, "one record, from every node");
+        let mut o = data::Open::new(TAIL, &w.nodes[0].member, &name("pub-departed"));
+        o.public = true;
+        o.absorb(w.net.st.get(&o.id_bytes()).expect("A's node wrote it"));
+        let Ok(data::Step::Ready(rows)) = o.opened() else { panic!("a public feed opens") };
+        let v = rows.values().find_map(|e| craftworks_feed::open(e)?.value).expect("B's row");
+        serde_json::from_value(serde_json::from_slice::<serde_json::Value>(&v).unwrap()["heads"].clone()).unwrap()
+    };
+    let kicked = |off: bool| {
+        crate::upkeep::keys_round::NO_STANDS.with(|f| f.set(off));
+        let mut w = world(&people, &before, &[1, 2]);
+        let mut c = Count::default();
+        settle(&mut w, &people, &mut c, &[]);
+        let stood = says(&mut w, "chat", 3);
+        // (Their pushes reach the others first.)
+        settle(&mut w, &people, &mut c, &[]);
+        w.acts.push((format!("a{}", w.acts.len()), json!({ "act": "remove", "did": people.did(1), "at": 20 })));
+        write_acts(&mut w);
+        settle(&mut w, &people, &mut c, &[people.member(1)]);
+        let first = record(&w);
+        // B WRITES ON: more messages, and a table of its own made since.
+        let later = says(&mut w, "chat", 2);
+        says(&mut w, "late", 1);
+        crate::upkeep::keys_round::NO_STANDS.with(|f| f.set(false));
+        for n in [0, 2] {
+            let m = w.nodes[n].member;
+            crate::upkeep::mark(&mut w.nodes[n].h, vec![(m, SPACE)]);
+        }
+        settle(&mut w, &people, &mut c, &[people.member(1)]);
+        assert_eq!(holds_its_keys(&w, &people), None, "every listed member holds its keys");
+        assert!(later > stood);
+        (first, record(&w), stood, later)
+    };
+    let (first, then, stood, _) = kicked(false);
+    assert_eq!(first.get(&name("chat")), Some(&stood), "where B's messages stood, recorded: {first:?}");
+    assert!(first.contains_key(&cat), "whole: its catalog's own");
+    assert_eq!(first, then, "never added to: neither B's later messages nor its later table");
+    let (first, then, _, later) = kicked(true);
+    assert!(first.contains_key(&name("pub-keyops")) && !first.contains_key(&name("chat")), "before: the key tables alone, {first:?}");
+    assert_eq!(then.get(&name("chat")), Some(&later), "such a record made whole, as it stands then: {then:?}");
+}
+
 /// THE NODE DECIDES IN ITS PAGE's REQUEST (`Request::Decide`, `node::page_asked` — G2c): no wake-up ever runs; the two
 /// pages only ask their nodes to decide and answer the reads they wait on — B placed, every listed member holds its
 /// keys. CONTROL: no `Decide` — nothing moves.
