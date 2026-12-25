@@ -118,7 +118,7 @@ export async function start(ctx) {
   const thisKey = core.identity_key();
   const BUSY = { wait: 80000, said: 8000, again: n => Math.min(2000 * 2 ** n, 10000) };
   let waiting = 0;
-  // (Said by `lifecycle`, the one way a running process shows — before the first page by the loader; never waited for.)
+  // (Said by `lifecycle`, the one way a running process shows — before the first page by its loading screen; never waited for.)
   const busy = on => ctx.background("identity: said busy", ctx.require("lifecycle").then(l => (on ? waiting > 0 : waiting === 0) && l.state("login-build", "this").s !== (on ? "BUSY" : "READY") && l.transition("login-build", "this", on ? "busy" : "ready", {})));
   // One question, `ask1` tried until it answers; `busy` once it has lasted `BUSY.said`.
   async function patiently(what, ask1) {

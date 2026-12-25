@@ -8,6 +8,14 @@ const t0 = performance.now();
 const params = new URLSearchParams(location.search);
 const web = id => new URL(`/v1/contract/web/${id}/`, location.href);
 
+// THE LOADING SCREEN (index.html's `#boot`): what it says, and a failure to start. The loader takes it over.
+const screen = document.getElementById("boot");
+const say = (text, title = "") => {
+  screen.querySelector(".b-say p").textContent = text;
+  screen.querySelector(".b-say h2").textContent = title;
+};
+screen.querySelector("button").onclick = () => location.reload();
+
 // THE LOG: one list for the whole page, the wrapper's steps first. `on` shows a listener every event, past and future.
 const events = [];
 const listeners = [];
@@ -41,8 +49,7 @@ async function get(url, what, want = null) {
     if (bytes && waited > LOADING_LIMIT) throw new Error(`${what}: the node serves ${got.slice(0, 12)}…, not ${want.slice(0, 12)}… after ${waited} ms`);
     if (!bytes && (r.status !== 503 || waited > LOADING_LIMIT)) throw new Error(`${what}: HTTP ${r.status} from ${url.pathname} after ${waited} ms`);
     log("waiting", { what: `${what}: ${bytes ? "the node serves the version before" : "the node is still fetching it"} (try ${tries})`, ms: waited });
-    const s = document.getElementById("status");
-    if (s) s.textContent = `Waiting for ${what} (${Math.round(waited / 1000)} s)…`;
+    say(`Your node is still getting Craftworks from the network (${Math.round(waited / 1000)} s)…`);
     await new Promise(res => setTimeout(res, 1000));
   }
 }
@@ -52,15 +59,17 @@ const importBytes = bytes => import(URL.createObjectURL(new Blob([bytes], { type
 try {
   log("wrapper started", { what: location.pathname.split("/")[4]?.slice(0, 12) + "…" });
   const base = web(LOADER_SITE);
+  // The app's manifest is this site's own file: publishing a new version of the app is a new version of this site.
+  // (Asked for beside the loader, which needs nothing of it.)
+  const asked = get(new URL("manifest.json", location.href), "manifest");
+  asked.catch(() => {}); // (met where the loader reads it)
   const { bytes, ms } = await get(new URL("loader.js", base), "loader");
   log("loaded", { what: "loader", bytes: bytes.length, hash: hex(await crypto.subtle.digest("SHA-256", bytes)).slice(0, 12), ms });
   const loader = await importBytes(bytes);
-  // The app's manifest is this site's own file: publishing a new version of the app is a new version of this site.
-  const manifest = () => get(new URL("manifest.json", location.href), "manifest");
+  const manifest = () => asked;
   await loader.run({ t0, params, log, on, get, manifest, importBytes, loaderBase: base });
 } catch (e) {
   log("FAILED", { what: e.message });
-  const s = document.getElementById("status");
-  s.textContent = `Could not start: ${e.message}`;
-  s.className = "bad";
+  say(e.message, "Craftworks could not start");
+  screen.classList.add("failed");
 }

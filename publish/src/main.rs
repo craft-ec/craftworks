@@ -808,6 +808,34 @@ async fn main() -> Result<()> {
         }
         cuts.push((name.to_string(), kind.to_string(), cut, up));
     }
+    // THE PACKS (12-25): the code every page runs, a second time as TWO piece sets, gzipped — a page asks for ~21 pieces
+    // at once instead of ~880 in a chain of ~20 waits. `pack-code`: every package of our own JavaScript (each app's too:
+    // 5 pieces for all of them) and the small set-ups; new with nearly every release. `pack-wasm`: the compiled code a
+    // logged-in page needs before it shows anything; the same pieces release after release while none of it changes.
+    // Each package stays published by itself: what a page falls back to, and what `packages` names by hash.
+    let mut packs: Vec<(String, Vec<(String, usize)>)> = Vec::new();
+    const PACK_WASM: [&str; 13] = ["core-wasm", "identity-wasm", "groups-wasm", "feed-wasm", "tail-wasm", "block-wasm", "sealed-wasm", "bag-wasm", "idlog-wasm", "register-wasm", "devices-wasm", "piece-wasm", "standing-wasm"];
+    for pack in ["pack-code", "pack-wasm"] {
+        let mut bytes = Vec::new();
+        let mut holds = Vec::new();
+        for (name, kind, path) in &packages {
+            let mine = if pack == "pack-code" { *kind != "bytes" || name.ends_with("-config") } else { PACK_WASM.contains(&name.as_str()) };
+            if mine {
+                let b = read(path)?;
+                holds.push((name.clone(), b.len()));
+                bytes.extend(b);
+            }
+        }
+        if pack == "pack-wasm" && holds.len() != PACK_WASM.len() {
+            bail!("pack-wasm holds {} of the {} packages it names", holds.len(), PACK_WASM.len());
+        }
+        let cut = cut_package(&webapp_code, pack, &bytes, true)?;
+        let up = cut.pieces.iter().all(|p| published.contains(&p.address));
+        println!("package {pack}: {} package(s), {} B as {} pieces{}", holds.len(), bytes.len(), cut.pieces.len(), if up { " (already published)" } else { "" });
+        entries.push(format!(r#"    "{pack}": {{ "kind": "pack", "sha256": "{}" }}"#, cut.sha));
+        cuts.push((pack.to_string(), "pack".to_string(), cut, up));
+        packs.push((pack.to_string(), holds));
+    }
     // "UP" CHECKED ON THE NODE: every piece of a package judged up is asked for (a GET), and a package with any piece
     // the node does not serve is sent after all — the live entries say where pieces SHOULD be, not that they are (10-31:
     // a publish wrote entries for an archived build's pieces it had skipped, and the next one took those entries as up).
@@ -991,6 +1019,13 @@ async fn main() -> Result<()> {
     // other, a different one being "not yet" (11-03, v454: a page ran this release's packages on the runtime before it).
     {
         let mut m: serde_json::Value = serde_json::from_str(&manifest).context("the manifest is not JSON")?;
+        // (Each pack's entry in the manifest itself: read with it, not one more wait.)
+        for (pack, holds) in &packs {
+            let c = &cuts.iter().find(|c| c.0 == *pack).context("a pack's cut")?.2;
+            let mut e: serde_json::Value = serde_json::from_str(&format!("{{ {} }}", entry_fields(c))).context("a pack's entry")?;
+            e["holds"] = serde_json::to_value(holds)?;
+            m["packs"][pack] = e;
+        }
         m["runtime"] = serde_json::Value::String(sha256_hex(&read(&app.join("packages/runtime.js"))?));
         manifest = serde_json::to_string(&m)?;
     }

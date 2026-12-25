@@ -11,6 +11,7 @@
   @layer boot {
   :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
   body { margin: 0 auto; padding: 16px; max-width: 900px; }
+  #status { position: relative; z-index: 60; }
   #status.bad { color: #b3261e; }
   section { margin: 16px 0; }
   h2 { font-size: 1rem; margin: 0 0 8px; }
@@ -19,11 +20,66 @@
   td.num { text-align: right; font-variant-numeric: tabular-nums; }
   code { font-size: .85em; word-break: break-all; }
   }
+  /* THE LOADING SCREEN: the page's own shape (its bar, its content, its dock) from the first moment, in the theme's colours,
+     until the page is drawn. The loader moves it (`first`, loader.js): the bar as the code arrives, the words when it is
+     slow. Outside the layers: the theme, arriving under it, changes nothing of it. */
+  #boot { --bg: #fff; --chrome: #ebeef6; --line: #e1e2e6; --bone: #1b1c1f12; --fg: #1b1c1f; --muted: #5e636b; --accent: #2b50d8; --card: #fff;
+    position: fixed; inset: 0; z-index: 10; pointer-events: none; display: grid; grid-template-rows: 48px minmax(0, 1fr) 60px; color: var(--fg); font: .9375rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; transition: opacity .18s ease-out; }
+  @media (prefers-color-scheme: dark) { #boot { --bg: #17181b; --chrome: #16171c; --line: #33353b; --bone: #ffffff14; --fg: #e8eaed; --muted: #a8adb4; --accent: #a0b3ff; --card: #1f2125; } }
+  #boot.gone { opacity: 0; }
+  /* (UNDER the login dialog, 20, and never in its way: the person logs in over the page's shape, with nothing else said.) */
+  #boot .b-say { pointer-events: auto; } body:has(.auth-dialog, dialog[open]) #boot .b-say, #boot.gone .b-say { visibility: hidden; }
+  #boot[hidden] { display: none; }
+  /* (A loader from before knows nothing of this screen: it goes as soon as that one draws the page.) */
+  body:has(#app .slot-body > section) #boot:not(.kept) { display: none; }
+  #boot i { display: block; background: var(--bone); border-radius: 7px; }
+  #boot .b-head, #boot .b-foot { background: var(--chrome); display: flex; align-items: center; gap: 14px; padding: 0 16px; box-sizing: border-box; }
+  #boot .b-head { border-bottom: 1px solid var(--line); justify-content: space-between; } #boot .b-foot { border-top: 1px solid var(--line); justify-content: center; }
+  #boot .b-head i:first-child { width: 72px; height: 14px; } #boot .b-head i:last-child { width: min(236px, 34vw); height: 32px; }
+  #boot .b-foot i { width: 24px; height: 24px; }
+  /* Each bar gives way to the real one as it is drawn. */
+  #boot.head .b-head, #boot.foot .b-foot { visibility: hidden; }
+  #boot .b-body { grid-row: 2; position: relative; background: var(--bg); overflow: hidden; }
+  #boot .b-bar { position: absolute; inset: 0 0 auto; height: 2px; }
+  #boot .b-bar b { display: block; height: 100%; background: var(--accent); transform-origin: 0 0; transform: scaleX(.03); transition: transform .5s ease-out; }
+  #boot .b-home { display: none; max-width: 1040px; margin: 0 auto; }
+  #boot .b-home > div { display: flex; flex-wrap: wrap; gap: 0 47px; border-bottom: 1px solid var(--line); padding: 20px 0 43px; margin: 0; } #boot .b-home > div:first-child { padding-top: 44px; }
+  #boot .b-home i { width: 52px; height: 52px; border-radius: 14px; } #boot .b-home i:first-child { width: 84px; height: 14px; border-radius: 7px; margin-right: 42px; }
+  #boot .b-app { display: none; gap: 14px; padding: 28px 24px; max-width: 760px; }
+  #boot .b-app i { height: 14px; } #boot .b-app i:nth-child(4n + 1) { height: 20px; width: 38%; margin-top: 16px; } #boot .b-app i:nth-child(4n) { width: 62%; }
+  /* (Which shape: the wrapper says, by the address.) */
+  #boot.home .b-home { display: block; } #boot.app .b-app { display: grid; }
+  @media (max-width: 640px) { #boot .b-home > div { gap: 0 32px; } #boot .b-home { margin: 0 16px; } #boot .b-home > div { row-gap: 40px; } #boot .b-home i:first-child { margin: 0 calc(100% - 84px) -26px 0; } }
+  #boot .b-home, #boot .b-app { animation: boot-breathe 1.8s ease-in-out infinite; }
+  @keyframes boot-breathe { 50% { opacity: .55; } }
+  /* The WORDS: only once it has taken a while — a quick load shows its shape and nothing to read. */
+  #boot .b-say { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); box-sizing: border-box; width: max-content; max-width: min(440px, calc(100vw - 32px)); margin: 0; padding: 8px 16px; text-align: center;
+    background: var(--card); color: var(--muted); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 1px 2px #1b1c1f1f, 0 1px 6px #1b1c1f0f; animation: boot-in .25s 2.5s ease-out both; }
+  @keyframes boot-in { from { opacity: 0; } }
+  #boot .b-say p { margin: 0; } #boot .b-say h2 { margin: 0 0 4px; font-size: 1rem; color: var(--fg); } #boot .b-say h2:empty, #boot .b-say p:empty { display: none; }
+  #boot .b-say button { display: none; margin: 12px auto 4px; font: inherit; font-weight: 600; padding: 8px 18px; border: 0; border-radius: 999px; background: var(--accent); color: var(--card); cursor: pointer; }
+  /* Taking unusually long, or failed: said in the middle, with what the person can do. */
+  #boot.long .b-say, #boot.failed .b-say { bottom: auto; top: 50%; transform: translate(-50%, -50%); padding: 20px 24px; animation: none; box-shadow: 0 10px 34px #1b1c1f33; }
+  #boot.long .b-say button, #boot.failed .b-say button { display: block; }
+  #boot.failed .b-home, #boot.failed .b-app { animation: none; opacity: .5; } #boot.failed .b-bar { display: none; }
+  @media (prefers-reduced-motion: reduce) { #boot, #boot *, #boot .b-bar b { animation: none; transition: none; } }
 </style>
 </head>
 <body>
 <div id="app"></div>
-<p id="status">Loading…</p>
+<div id="boot">
+  <div class="b-head" aria-hidden="true"><i></i><i></i></div>
+  <div class="b-body">
+    <div class="b-home" aria-hidden="true"><div><i></i><i></i><i></i><i></i></div><div><i></i><i></i><i></i><i></i><i></i><i></i></div><div><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><div><i></i><i></i><i></i></div><div><i></i><i></i><i></i><i></i></div></div>
+    <div class="b-app" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="b-bar" aria-hidden="true"><b></b></div>
+    <div class="b-say" role="status"><h2></h2><p>Loading…</p><button type="button">Load again</button></div>
+  </div>
+  <div class="b-foot" aria-hidden="true"><i></i><i></i></div>
+</div>
+<!-- Whose shape it has, by the address: here, so that it is there before the first script arrives. -->
+<script>document.getElementById("boot").classList.add(/^#\/[^?]/.test(location.hash) ? "app" : "home");</script>
+<p id="status" hidden></p>
 <script type="module" src="./boot.js"></script>
 </body>
 </html>
