@@ -443,6 +443,23 @@ sooner, the question takes another of the 8 places), asks again on a pause after
 said it lacks (or after two whole waits of silence), says so on the page after 8 s (`lifecycle` machine `login-build`),
 and opens by itself (`identity.js` `askWho`). Before: a Register after 10 s of silence, refused too — "Could not load".
 
+### A login ends at its PIN (12-25)
+
+The dialog closes as soon as the PIN is accepted and the page loads again. Measured on the owner's node (v469): 181 s
+between the two. ONE thing may be waited for: an earlier build that still holds this account's keys, because only the PIN
+opens it and the reload forgets the PIN. It is waited for once per account and build (B10), only the keys this build lacks
+are sent (`identity.js` `keepLacking`), several at a time, and the dialog says so. Everything else goes on after the reload:
+
+- **the journal** — the moves owed ride over the reload in the frame's `window.name` (`lifecycle.carry`; the one thing the
+  sandboxed frame keeps), read and emptied by the page after it, taken only by that account's session. No secret goes in
+  it, ever. It holds nothing once the page is closed: B7 stands.
+- **the sweep** and reading the builds that were slow — `auth.houseKeep`, a job 45 s after the page opens, once a visit.
+  Closed early, it goes on at the next visit (the sweep goes oldest first, so the newest 8 tell whether it is done). A
+  build found still holding the account is said (`owed`), never passed over: the next login reads it.
+
+Past 5 s the dialog says what it is waiting for and since when. A login build waiting on the network answers no PIN for up
+to 75 s a wait ("A busy login build"): the page can only say that.
+
 ### Large writes at once (12-25)
 
 Since 0.2.180 freenet runs 4 PUTs over 64 KiB of one connection at a time (state, contract code and params counted: every
@@ -560,14 +577,16 @@ per walk — 10-31, gate: 161 builds read up to five times a login, 30–122 s e
   from a build the v457 login had retired, while the v457 build listed the owner).
 - **B9** the sweep never unregisters a build naming the account the login opened that the login did not retire (a member
   of that account whose keys were not gathered — 11-06, v458: the v457 build holding the owner's member swept). A sweep
-  with no account named (a words login's) is as B2–B5; one a login's reload cuts short is swept by the next login.
+  with no account named (a words login's) is as B2–B5; one cut short goes on at the next visit ("A login ends
+  at its PIN").
 - **B10** what a login leaves in an earlier build (12-24). **The session it opened there is closed** (`Lock`), its last ask
   there: a node gone back to that build asks for the PIN (measured: it showed the last account logged in). **An account
   whose PIN there is not its PIN here has LEFT that build** (`left`: its words set a new one here, and v467 and older
   give a member on its PIN alone): one try there, once — this build's kept list of that build is without it from then on,
   and no later login asks there for it. Before, each login of that account cost that build a try, and five lock v467 and
   older for EVERY account on the node. An account the kept list does not name that no newer build holds is still that
-  build's. **The kept lists go with an update**: each build keeps its own (`Park`), so a login reads those of the earlier
+  build's. **A build that keeps its PIN (`kept`, B11) is left too, once every key there was read** (12-25: it stayed on the
+  list, and every later login registered it again and read all its keys anew). **The kept lists go with an update**: each build keeps its own (`Park`), so a login reads those of the earlier
   builds too, the newest first, and keeps them here (before, an account only in an unregistered build was on no list
   after the NEXT update: only its words opened it). Nothing in an earlier build is ever erased.
 - **B11** an account's PIN in a build that finds a member by the PIN ALONE (v467 and older: five tries for the whole node,

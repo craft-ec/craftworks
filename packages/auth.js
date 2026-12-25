@@ -89,22 +89,22 @@ export async function start(ctx) {
   // secrets stay with its build): on a PIN this build does not know, the earlier builds are asked, newest first, and
   // the member the PIN opens there is moved here, so an update never costs anyone their login.
   // (`another`: the person said the account is none listed — "Another account": the PIN is not named from the lists.)
-  async function unlock(pin, did = null, { another = false } = {}) {
+  // THE PIN ACCEPTED, THE LOGIN IS OVER (owner 12-25: "my login prompt still not close for very long time after login" —
+  // 181 s: every earlier build walked, swept, then 60 s for the journal). It waits for ONE thing: an earlier build that
+  // still holds this account's keys, which only the PIN opens and the reload forgets. Said while it lasts (`tell`). The
+  // rest goes on after the reload (`houseKeep`).
+  async function unlock(pin, did = null, { another = false, tell = () => {} } = {}) {
     const r = await unlock_(pin, did, another);
     if (r.unlocked) nobody = false; // (a login made here: who is logged in is asked again)
-    // The EARLIER builds retired and their keys gathered BEFORE the login returns: a login loads the page again at
-    // once (`login`), which ended this work when it ran behind (10-18, fx: no earlier build retired, epoch 0 never
-    // recovered — the space's acts and channels unreadable after an update). Bounded: a build silent past it is left.
     if (r.unlocked) {
-      // (The account's generation to write with is the NODE's mark — asked by the first write that needs it, the
-      // retirement's own moves among them: `storage` → `identity.writing`, G2c 3a. Nothing marked here.)
-      // (The account is known now, whichever way it was chosen: the walk asks only builds that may hold it.)
-      await bounded(retireEarlier(pin, r.movedFrom ?? null, r.movedWhole ?? false, did ?? glue.did_of(hexBytes(r.unlocked.did))), 120_000, "the retirement walk");
-      // Its moves KEPT before the login reloads the page — waited on (the journal is writable once the account's keys are
-      // in step, seconds after a handover), bounded: 10-31, gate: kept once and refused, the reload lost the retirement.
-      // (Restored 11-01 after release100's gate 1.)
-      const keepBy = Date.now() + 60_000;
-      while (!(await ctx.optional("auth: moves kept", life.keepNow(), () => false)) && Date.now() < keepBy) await new Promise(r => setTimeout(r, 2000));
+      const who = did ?? glue.did_of(hexBytes(r.unlocked.did));
+      // (Read already, as a rule: the dialog lists the accounts of every build. One slow to say is not waited for: the
+      // housekeeping reads it, and says so if it holds this account.)
+      await bounded(readAll("the earlier builds still holding this account"), READ_WAIT_MS, "reading the earlier builds");
+      if (r.movedFrom || ctx.identityPrior.some(p => holdsStill(p, who))) {
+        tell("Your PIN is right. Bringing your keys over from the version before");
+        await bounded(retireEarlier(pin, r.movedFrom ?? null, r.movedWhole ?? false, who), 120_000, "the retirement walk");
+      }
     }
     return r;
   }
@@ -129,6 +129,9 @@ export async function start(ctx) {
       return false;
     }
   };
+  // Whether an earlier build still NAMES the account and may be asked for it (B6): its keys are not all here yet.
+  const READ_WAIT_MS = 3000;
+  const holdsStill = (prior, did) => PIN_FROM.includes(at(prior).s) && life.names(at(prior), did);
   // Its accounts as its state says them: the list, or null — it cannot say whom it holds.
   const accountsAt = prior => life.accountsOf(at(prior));
   // The accounts kept here for the builds unregistered from this node (`Park`): build → DIDs, or null.
@@ -313,9 +316,11 @@ export async function start(ctx) {
         whole = await gather(prior, pin, did, prior === movedFrom ? whole : null);
         // ITS OLD PIN THERE replaced by one nobody knows (B11) — last of all, and only once every key there was read.
         // Then the account has left that build: a PIN asked there again would be a wrong one, and count a try.
+        // …ONCE, whichever kind of build it is: one that keeps its PIN (`kept`) was left on the list, and EVERY later login
+        // registered it again and read all its keys anew (12-25).
         if (whole && did) {
           const c = await id.closePinFrom(prior, pin, did).catch(e => ({ said: e.message }));
-          if (c.replaced) await leave(prior, did);
+          if (c.replaced || c.kept) await leave(prior, did);
           if (!c.kept) ctx.log("earlier build", { what: `${keyOf(prior).slice(0, 12)}…: the account's PIN there ${c.replaced ? "replaced by one nobody knows" : `NOT replaced (${c.said})`}` });
         }
         // ITS LAST ASK THERE: the session this walk opened, closed (12-24: a node gone back to that build was logged in).
@@ -355,19 +360,39 @@ export async function start(ctx) {
     // Keys gathered: what reads with them is read again.
     dispatchEvent(new CustomEvent("craftworks:keys"));
     ctx.log("earlier build", { what: `the retirement walk ends after ${((performance.now() - t0) / 1000).toFixed(1)} s` });
-    // (The account named: B9 — a build naming it that this walk did not retire is not swept.)
+    // (Those retired here only, before the mark this page put on them is another page's: the rest is `houseKeep`'s.)
+    await sweep(did, { retired: true });
+  }
+  // AFTER A LOGIN, in the page it loads again, behind everything (FOUNDATION "A login ends at its PIN"): every build read,
+  // the sweep. Cut short, it goes on at the next visit: the sweep takes the oldest builds first, so while any of the
+  // newest 8 is still registered it is not done — 8 asks a visit, not 160.
+  let housekept = false;
+  async function houseKeep() {
+    if (housekept || !current) return;
+    housekept = true;
+    const did = current.did;
+    if (!life.cameFromLogin) {
+      const newest = ctx.identityPrior.slice(0, 8);
+      await readList(newest, "whether an earlier build is still on this node");
+      if (newest.every(p => ["ABSENT", "UNREGISTERED"].includes(at(p).s))) return;
+    }
+    await readAll("the housekeeping: every build");
+    await readAgain();
+    // NEVER PASSED OVER QUIETLY: one that still holds this account — silent as the PIN was given — is the next login's.
+    for (const prior of ctx.identityPrior.filter(p => holdsStill(p, did))) move(prior, "owed", { why: "it still holds keys of this account: the next login reads them" });
     await sweep(did);
   }
+  life.job("earlier builds put away", { every: 600e3, delay: 45e3, needs: () => !!current || "nobody is logged in", run: houseKeep });
   // THE SWEEP (FOUNDATION B2–B5): every earlier build the machine lets go, unregistered — its accounts (or "cannot
   // say") kept here first; eight at a time. Measured 10-30 on fz: 41 builds nobody retired, 670 ms a wake-up each, starved
   // every build on the node.
-  // (One the login's reload cuts short is swept by the next login: the page keeps nothing across a reload — B7.)
-  async function sweep(did = null) {
+  // (`retired`: only those this login's walk retired. Oldest first: `houseKeep` tells by the newest whether it is done.)
+  async function sweep(did = null, { retired = false } = {}) {
     const t = performance.now();
     const archive = await id.archived();
     const busy = new Set(((await ctx.optional("auth: in use", id.inUse(), () => null))?.inUse ?? []).filter(p => !markedHere.has(p)));
-    await readAll("the sweep: every build");
-    const todo = ctx.identityPrior.filter(p => life.MACHINES.build.events.sweep.from.includes(at(p).s));
+    if (!retired) await readAll("the sweep: every build");
+    const todo = ctx.identityPrior.filter(p => (retired ? at(p).s === "RETIRED" : life.MACHINES.build.events.sweep.from.includes(at(p).s)));
     let gone = 0;
     const one = async prior => {
       const accounts = accountsAt(prior);
@@ -378,7 +403,7 @@ export async function start(ctx) {
       if ((await id.unregisterPrior(prior)).gone) (move(prior, "unregistered", { accounts }), (gone += 1));
     };
     await Promise.all(Array.from({ length: 8 }, async () => {
-      while (todo.length) await one(todo.shift());
+      while (todo.length) await one(todo.pop());
     }));
     ctx.log("earlier build", { what: `${gone} earlier build(s) unregistered in ${((performance.now() - t) / 1000).toFixed(1)} s (${archive.size} archived)` });
   }
@@ -640,7 +665,7 @@ export async function start(ctx) {
 
   return {
     loggedInHere: () => !!current && startedOut === true,
-    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, unnamed, unread, namedOf, join, logout, restart, current: () => current, identity: id,
+    check: ctx.total("auth.check", () => null, check), accept: opened, unlock, accounts, unnamed, unread, namedOf, join, logout, restart, houseKeep, current: () => current, identity: id,
     // `fn({ entropy, did, node, fresh })`, called after a words login or a registration, before the words are wiped.
     onJoined: f => joined.push(f),
   };

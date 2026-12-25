@@ -446,6 +446,22 @@ export async function start(ctx) {
   // its history step what it is handed; a words login's escrows are opened by the identity, `accountEscrowsOpen`. An
   // EARLIER BUILD's keys are carried by `keep` — `EpochKeep`, held only, the mark untouched — at a handover.)
   const keep = (epoch, secret, space) => handOnce("keep", epoch, secret, space, () => call(() => core.frames_epoch_keep(epoch, secret, space), "keeping an earlier epoch's key"));
+  // KEYS AN EARLIER BUILD HANDED (`epochs`: [epoch, secret hex]) of one group, kept here: only those this build LACKS, a few
+  // at a time (12-25, the owner's login: 96 keys it already had, each sent and waited for alone: 64 s behind the PIN).
+  // How many were kept.
+  async function keepLacking(epochs, space) {
+    if (!epochs.length) return 0;
+    const own = space?.length ? core.frames_epoch_secrets : core.frames_account_epoch_secrets;
+    const ask = () => (space?.length ? own.call(core, space, Number.MAX_SAFE_INTEGER) : own.call(core, Number.MAX_SAFE_INTEGER));
+    // (Not answered: every one is sent, as if none were held.)
+    const held = new Map((await ctx.optional("identity: keys held here", call(ask, "the keys held here already"), () => null))?.epochs ?? []);
+    const todo = epochs.filter(([e, s]) => held.get(e) !== s);
+    const n = todo.length;
+    await Promise.all(Array.from({ length: LANE_LIMIT - 1 }, async () => {
+      for (let x; (x = todo.shift()); ) await keep(x[0], node.bytes(x[1]), space);
+    }));
+    return n;
+  }
   return {
     // This page's asks since the last call, by kind — the 8 most: `{ kind: n }` (counts reset).
     callCounts: () => {
@@ -629,7 +645,7 @@ export async function start(ctx) {
       // FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE WHO SEALS". The MLS state with its newest MLS epoch:
       // generations, 2^24 and up, are not its.)
       const keepGroup = async (mls, epochs, space) => {
-        for (const [e, secret] of epochs) await keep(e, bytes(secret), space);
+        await keepLacking(epochs, space);
         const newest = epochs.filter(([e]) => e < 2 ** 24).reduce((a, x) => (!a || x[0] > a[0] ? x : a), null);
         if (mls && newest && !epochsOnly) await changing(spaceOf(space), call(() => core.frames_mls_save(bytes(mls), newest[0], bytes(newest[1]), space), "keeping a group's keys"));
         // (Told AT ONCE, not when the walk that gathers them ends — 11-06, v458: keys gathered at 17:27, the page told
@@ -683,9 +699,7 @@ export async function start(ctx) {
       const a = await askPrior(prior, core.frames_epoch_secrets_from(prior, space, below), "a space's earlier keys");
       const e = a?.epochs;
       if (!Array.isArray(e)) return { said: "no answer", silent: !!a?.silent };
-      const here = new Set(((await call(() => core.frames_epoch_secrets(space, below), "the space's earlier keys"))?.epochs ?? []).map(([n]) => n));
-      let kept = 0;
-      for (const [n, s] of e) if (typeof n === "number" && typeof s === "string" && !here.has(n)) (await keep(n, node.bytes(s), space), (kept += 1));
+      const kept = await keepLacking(e.filter(([n, s]) => typeof n === "number" && typeof s === "string"), space);
       // (Told: `keysChanged` tells only of an answer that saved — called with none, it told nothing, 11-06.)
       if (kept) keysTold(space);
       return { kept, there: e.length };
