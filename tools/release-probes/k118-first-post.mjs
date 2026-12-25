@@ -1,6 +1,7 @@
 // A NEW ACCOUNT's FIRST PUBLIC POSTS ARE SEEN BY OTHERS (12-25: the page's "posts" and the node's "beekem" written to the
 // public card as the same step, one lost, and everyone else was told "none", for good): on fx/fy/fz/fw at once, four new
-// accounts register and each posts at once; the next node's person must see all three. ROUNDS (3) times: twelve accounts.
+// accounts register and each posts at once; the next node's person must see all three. ROUNDS (3) times: twelve accounts. And again at the
+// end, on pages opened anew, once each account's node has written its card (`beekem`): a loss that comes after the first look.
 //   node k118-first-post.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
@@ -24,7 +25,7 @@ async function out(u) {
   await u.go("#/settings");
 }
 const us = await Promise.all([17691, 17692, 17693, 17694].map(open));
-const lost = [];
+const lost = [], all = [];
 let made = 0;
 for (let r = 0; r < ROUNDS; r++) {
   await Promise.all(us.map(out));
@@ -40,10 +41,25 @@ for (let r = 0; r < ROUNDS; r++) {
       if (n !== 3) await new Promise(x => setTimeout(x, 1000));
     }
     made += 1;
+    all.push({ who, reader: i });
     say(n === 3 ? "PASS" : "FAIL", `round ${r}: ${u.port} sees the first posts of ${who.slice(12, 20)}`, JSON.stringify({ n, ms: Date.now() - t }));
     if (n !== 3) lost.push(who);
   }));
 }
+await Promise.all(us.map(u => u.go("#/settings")));
+await Promise.all(all.map(async ({ who, reader }) => {
+  const u = us[(reader + 1) % us.length], t = Date.now();
+  let c = null, n = null;
+  while (Date.now() - t < 200000 && !(c?.member && n === 3)) {
+    c = await u.ev(async who => { const c = await (await app.require("directory")).card(who, { fresh: true }); return c && { member: !!c.beekem, rows: c.rowKeys }; }, who).catch(e => ({ err: e.message.slice(0, 120) }));
+    n = c?.member ? await u.ev(async who => (await (await app.require("items")).feed({ person: who }, { kinds: ["post"], sort: "new", window: "all" })).length, who).catch(e => e.message.slice(0, 120)) : null;
+    if (c?.member && n !== 3 && Date.now() - t > 45000) break;
+    if (!(c?.member && n === 3)) await new Promise(x => setTimeout(x, 1000));
+  }
+  const ok = c?.member && n === 3;
+  say(ok ? "PASS" : "FAIL", `at the end: ${u.port} sees the first posts of ${who.slice(12, 20)}`, JSON.stringify({ n, ...c, ms: Date.now() - t }));
+  if (!ok && !lost.includes(who)) lost.push(who);
+}));
 say("RESULT", lost.length ? `FAIL ${lost.length} of ${made} new accounts' first posts not seen by others` : "PASS");
 await b.close();
 process.exit(lost.length ? 1 : 0);
