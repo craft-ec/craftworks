@@ -486,6 +486,14 @@ in, Home: a first load 34.8 s and 820 requests, a repeat 11.9 s and 207; after t
 - **The first screen** (`wrapper/index.html` `#boot`, moved by the loader's `first`): the page's shape at once, a bar that
   follows what arrived, words after 2.5 s, and after 3 min that it is taking unusually long and what the person can do,
   while it goes on being tried. A failure is said there with a button to load again.
+- **THE RUNTIME IS IN THE APP's OWN SITE** (`runtime/<sha256>.js`), with the manifest that names its hash; `boot.js get`
+  takes it there first.
+  A node gets the app's site and the loader's apart, and either may stay behind (12-25, v470: the owner's node had the
+  new app and the loader's site of v469, whose `runtime.js` was another; every page waited 120 s and failed). For
+  an app's site from before that, the loader's site keeps the runtimes of v467 to v470 (`loader/runtime/`). Still apart is
+  the loader itself: a new app must run on the loaders before it, and a new loader must run the apps before it.
+- **A publish switches the app's site only once the loader's site is on every node asked** (`publish/src/main.rs`
+  `holds`): the one published through, and those in `CHECK_NODES`. Otherwise it stops there and names the node.
 
 ### Earlier builds on a node (10-31)
 

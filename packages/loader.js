@@ -260,14 +260,16 @@ export async function run(boot) {
   // THE PAGE's HELPERS — total, background, optional, every, view, cache — are the RUNTIME's (`runtime.js`, on this
   // loader's site): ONE implementation, installed on this page's ctx here and on an app frame's ctx there
   // (FOUNDATION §3, "THE FRAME RUNTIME").
-  // THE RUNTIME the manifest names (`manifest.runtime`, its sha256): the loader's site's `runtime.js`, asked of the
-  // node by the wrapper's `get` (every time, as loader.js is) with that hash — one that differs is "not yet" there, as a
-  // 503 is: the node still holds the loader's site from before, or the browser an old copy. (11-03 health reports, v454:
-  // a page ran this release's packages on the runtime before it, "ctx.held is not a function".) Installed once the
-  // manifest is read — nothing before it needs the runtime. The same bytes are an app frame's runtime.
+  // THE RUNTIME the manifest names (`manifest.runtime`, its sha256), and no other. (11-03 health reports, v454: a page
+  // ran this release's packages on the runtime before it, "ctx.held is not a function".) It is `runtime/<sha256>.js` in
+  // the app's own site, where the wrapper's `get` takes it. For an app's site published before 12-25, which has none, the
+  // loader's site keeps those of the releases before under the same name (`loader/runtime/`): an app a release behind
+  // this loader opens too. Else the loader's site's `runtime.js`, where one that differs is "not yet", as a 503 is.
+  // Installed once the manifest is read — nothing before it needs the runtime. The same bytes are an app frame's runtime.
   let runtimeBytes = null;
   async function installRuntime(want) {
-    runtimeBytes = (await boot.get(new URL("runtime.js", boot.loaderBase), "runtime", want)).bytes;
+    const at = file => boot.get(new URL(file, boot.loaderBase), "runtime", want);
+    runtimeBytes = (await (want ? at(`runtime/${want}.js`).catch(() => at("runtime.js")) : at("runtime.js"))).bytes;
     (await boot.importBytes(runtimeBytes)).install(ctx, { handled, stateOf, theme: () => require("theme") });
   }
 
