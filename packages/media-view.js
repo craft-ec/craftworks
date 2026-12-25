@@ -114,9 +114,10 @@ export async function start(ctx) {
     const media = shared ? now_.media({ file, item, outside, list }) : h(kind, { playsInline: true, preload: "none" });
     if (shared) media.at = el;
     else if (!own) {
-      alone(media);
-      // (A video on a page goes on when the page is left; the Caption editor's, timed against its lines, does not.)
+      // (A video on a page is the page's own, in its queue, and goes on when the page is left; the Caption editor's, timed
+      // against its lines, is not.)
       if (kind === "video" && (cover || !place)) now_.lend(media, { file, item, outside, list });
+      else alone(media);
     }
     if (kind === "video" && file?.preview) media.poster = file.preview;
     const stage = kind === "video" && place ? chrome.frame(h("div", {}, media), { width: file?.width, height: file?.height }) : null;

@@ -307,9 +307,11 @@ decide what loads, and nothing else is asked. The post's own captions come first
 - AN AUDIO plays as a video does (12-25): the same controls (`player-chrome`), on its cover, in one square size wherever
   it is — its page, a post, the editor — before and while it plays; no cover: its icon there. Its speed is on the bar.
 - WHAT PLAYS goes on whatever app is open (`now-playing`, the page's; 12-25). An app's frame ends when it is left, so an
-  audio always plays in the PAGE, and a cover in a frame shows and drives it; a video plays on its page and goes on in a
-  small window once that page is left while it plays (`lend`, `takeBack`). One thing plays at a time. `player-bar` shows it
-  over the dock: ONE SET OF CONTROLS, so no bar where the cover of what plays is on the screen with its own. Its QUEUE is
+  audio always plays in the PAGE, and a cover in a frame shows and drives it; a video plays on its page, driven from there
+  the same way, and goes on in the page once that page is left (`lend`, `takeBack`). One thing plays at a time, in one
+  queue for all of them. `player-window` shows it: ONE SMALL WINDOW, the same for a song, a podcast and a video — the cover
+  or the picture, the controls, the queue —, on a phone a card over the dock; from it, the full player or the item's page.
+  ONE SET OF CONTROLS: no window where the cover or picture of what plays is on the screen with its own. Its QUEUE is
   the list it was opened from (`list`), changed by hand (play next, add, move, take out, shuffle, repeat); an item one may
   not open is passed over. A playlist plays whole (`playAll`), in order or shuffled, and the queue can be kept as one: what
   it holds stays under each item's own audience, so another person sees “Not available to you” in the place of one they

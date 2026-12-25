@@ -76,6 +76,10 @@ export async function start(ctx) {
     .cw-pc.cw-pc .cw-pc-row button.cc { width: auto; padding: 0 6px; font-weight: 700; font-size: 12px; letter-spacing: 0.5px; }
     .cw-pc.cw-pc .cw-pc-row button.rate { width: auto; min-width: 34px; padding: 0 6px; font-weight: 700; font-variant-numeric: tabular-nums; }
     .cw-pc .cw-pc-row .sound { display: inline-flex; align-items: center; }
+    /* A SMALL picture: the volume in the time's place, while its button is pointed at. */
+    .cw-pc.small .cw-pc-row { gap: 2px; }
+    .cw-pc.small .cw-pc-row .sound:not(:hover, :focus-within) input, .cw-pc.small .cw-pc-row .sound:is(:hover, :focus-within) + .time { display: none; }
+    .cw-pc.cw-pc .cw-pc-row button .cw-i { width: 20px; height: 20px; margin: 0; fill: none; }
     .cw-pc.cw-pc .cw-pc-row input[type=range] { -webkit-appearance: none; appearance: none; box-sizing: content-box; width: 64px; height: 4px; min-height: 0; padding: 0; border: 0; box-shadow: none; outline: 0; margin: 0 6px 0 2px; border-radius: 2px; cursor: pointer;
       background: linear-gradient(#fff, #fff) 0 / var(--v, 100%) 100% no-repeat, rgba(255, 255, 255, 0.3); }
     .cw-pc .cw-pc-row input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 0; }
@@ -93,7 +97,7 @@ export async function start(ctx) {
     full: '<svg viewBox="0 0 24 24"><path d="M5 5h5v2H7v3H5zm9 0h5v5h-2V7h-3zM5 14h2v3h3v2H5zm12 0h2v5h-5v-2h3z"/></svg>',
   };
   document.head.append(style);
-  const h = (await ctx.require("theme")).h;
+  const { h, icon } = await ctx.require("theme");
   const clock = s => {
     s = Math.max(0, Math.floor(s || 0));
     const hh = Math.floor(s / 3600);
@@ -145,15 +149,20 @@ export async function start(ctx) {
       next.disabled = !s.next;
     };
     video.addEventListener("steps", steps);
+    // THE QUEUE it is in, for a media that has one (`queue`: shows it).
+    const queue = h("button", { type: "button", className: "q", title: "Queue", ariaLabel: "Queue", hidden: !video.queue, onclick: () => video.queue() }, icon("queue"));
     steps();
-    const bar = h("div", { className: "cw-pc-bar" }, line, h("div", { className: "cw-pc-row" }, prev, play, next, h("span", { className: "sound" }, mute, vol), time, h("span", { className: "fill" }), cc, gear, full));
+    const bar = h("div", { className: "cw-pc-bar" }, line, h("div", { className: "cw-pc-row" }, prev, play, next, h("span", { className: "sound" }, mute, vol), time, h("span", { className: "fill" }), cc, gear, queue, full));
     // SETTINGS: quality (Auto, and what Auto plays now; or one rendition) and playback speed.
     const menu = h("div", { className: "cw-pc-menu", hidden: true, role: "menu" });
     // CAPTIONS: the languages there are, their size, and where they are managed — the CC button's own menu.
     const ccMenu = h("div", { className: "cw-pc-menu", hidden: true, role: "menu" });
     const words = h("div", { className: "cw-pc-words" });
     stage.append(words, bar, menu, ccMenu);
-    new ResizeObserver(() => stage.style.setProperty("--cw-pc-u", `${Math.max(14, Math.min(44, stage.clientWidth * 0.027))}px`)).observe(stage);
+    new ResizeObserver(() => {
+      stage.style.setProperty("--cw-pc-u", `${Math.max(14, Math.min(44, stage.clientWidth * 0.027))}px`);
+      stage.classList.toggle("small", stage.clientWidth < 480);
+    }).observe(stage);
     let labels = [];
     let pick = null;
     let chosen = null; // a rendition's index, or null: Auto

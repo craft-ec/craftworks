@@ -1,68 +1,86 @@
-// PLAYER BAR, a component: what is playing (`now-playing`), at the foot of the page over the dock, whatever app is open:
-// its cover and title, shuffle · before · play · next · repeat, the timeline, speed, sound, the QUEUE, and an × that ends
-// it. Opened (a press on its cover or title), it is the cover large with the same controls ON it, beside its lyrics or its
-// transcript. A VIDEO is a small window at the page's corner instead, its controls on its picture.
-// ONE SET OF CONTROLS at a time: where the cover of what plays is on the screen with its own, there is no bar.
+// PLAYER WINDOW, a component: what is playing (`now-playing`), in ONE SMALL WINDOW over whatever app is open, the same for a
+// song, a podcast and a video: its cover or its picture, its name (which opens its page), the timeline, shuffle · before ·
+// play · next · repeat, speed, sound, and the QUEUE, opened in it. A press on the picture, or its arrow, opens the full player: the cover
+// or the video large with the same controls ON it, a song's words beside it. On a phone it is a card over the dock.
+// ONE SET OF CONTROLS at a time: where the cover or the picture of what plays is on the screen with its own, there is no
+// window.
 //
-//   (await ctx.require("player-bar")).mount(el)   // by the dock (`footer`)
+//   (await ctx.require("player-window")).mount(el)   // by the dock (`footer`): the room it takes on a phone
 export async function start(ctx) {
   const [now, theme, chrome] = await Promise.all(["now-playing", "theme", "player-chrome"].map(n => ctx.require(n)));
   const { h, icon } = theme;
   const style = document.createElement("style");
   style.textContent = `@layer components {
-    .cw-np.cw-np, .cw-np-open.cw-np-open, .cw-np-float.cw-np-float, .cw-np-q.cw-np-q { margin: 0; }
-    .cw-np { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr); align-items: center; gap: var(--cw-space-4); height: 68px; box-sizing: border-box; padding: 0 var(--cw-gutter); background: var(--cw-surface); border-bottom: 1px solid var(--cw-line); }
-    :root:has(.cw-np:not([hidden])) { --cw-np-h: 68px; }
-    .cw-np.cw-np button { display: inline-grid; place-items: center; width: 36px; height: 36px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--cw-fg); font-size: 1.1rem; cursor: pointer; }
-    .cw-np.cw-np button:hover { background: var(--cw-hover); }
-    .cw-np.cw-np button:disabled { opacity: .35; cursor: default; background: none; }
-    .cw-np button > span > svg:not(.cw-i) { width: 22px; height: 22px; fill: currentColor; }
-    .cw-np.cw-np button.go { background: var(--cw-fg); color: var(--cw-bg); }
-    .cw-np.cw-np button.open { display: grid; grid-template-columns: 48px minmax(0, 1fr); place-items: center stretch; gap: 12px; width: auto; max-width: 100%; height: 56px; justify-self: start; padding: 4px 10px 4px 4px; border-radius: var(--cw-radius-sm); text-align: left; font: inherit; }
-    .cw-np .pic { display: grid; place-items: center; width: 48px; height: 48px; overflow: hidden; border-radius: var(--cw-radius-sm); background: var(--cw-accent-soft); color: var(--cw-accent); font-size: 1.4rem; }
-    .cw-np .pic img { width: 100%; height: 100%; object-fit: cover; }
-    .cw-np .name { display: grid; min-width: 0; line-height: 1.35; }
-    .cw-np .name > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-    .cw-np .name small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
-    .cw-np .mid { display: flex; align-items: center; gap: 6px; }
-    .cw-np .mid time { color: var(--cw-muted); font-size: var(--cw-text-xs); font-variant-numeric: tabular-nums; min-width: 3.2em; text-align: center; }
-    .cw-np .end { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
-    .cw-np.cw-np .end .rate { width: auto; min-width: 44px; padding: 0 8px; border-radius: 999px; font: inherit; font-size: var(--cw-text-sm); font-weight: 700; }
-    .cw-np.cw-np input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 16px; min-height: 0; margin: 0; padding: 0; border: 0; box-shadow: none; cursor: pointer;
+    .cw-np.cw-np, .cw-np-open.cw-np-open, .cw-np-q.cw-np-q { margin: 0; }
+    .cw-np { position: fixed; z-index: 43; right: var(--cw-gutter); bottom: calc(var(--cw-dock-h) + 12px); width: 340px; overflow: hidden; box-sizing: border-box; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); box-shadow: var(--cw-shadow-lg); }
+    .cw-np.cw-np[hidden], .cw-np [hidden] { display: none; }
+    .cw-np.cw-np .ctl button, .cw-np.cw-np .top button { display: inline-grid; flex: none; place-items: center; width: 38px; height: 38px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--cw-fg); font-size: 1.1rem; cursor: pointer; }
+    .cw-np.cw-np .ctl button:hover, .cw-np.cw-np .top button:hover { background: var(--cw-hover); }
+    .cw-np.cw-np .ctl button:disabled { opacity: .35; cursor: default; background: none; }
+    .cw-np .ctl button > span > svg:not(.cw-i) { width: 22px; height: 22px; fill: currentColor; }
+    .cw-np.cw-np .ctl button.go { width: 42px; height: 42px; background: var(--cw-fg); color: var(--cw-bg); }
+    .cw-np.cw-np .ctl button.on, .cw-np-more.cw-np-more button.on { color: var(--cw-accent); }
+    /* ITS PICTURE: one shape for a cover and a video, so nothing under it moves from one to the next. */
+    .cw-np .shot { position: relative; display: grid; aspect-ratio: 16 / 9; overflow: hidden; background: #000; }
+    .cw-np .shot > * { grid-area: 1 / 1; min-width: 0; }
+    .cw-np:not(.big) .cw-mv > :not(.cw-pc) { display: none; }
+    .cw-np:not(.big) .cw-pc { width: 100%; height: 100%; max-width: none; max-height: none; aspect-ratio: 16 / 9; border-radius: 0; }
+    .cw-np:not(.big) .cw-pc .cw-pc-bar { display: none; }
+    .cw-np:not(.big) .cw-pc .cw-pc-words { bottom: 8px; }
+    .cw-np.cw-np button.open { position: relative; z-index: 2; display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; padding: 0; overflow: hidden; border: 0; border-radius: 0; background: none; box-shadow: none; color: #fff; font-size: 3rem; cursor: pointer; }
+    .cw-np .open img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+    .cw-np .open img.under { inset: -10%; width: 120%; height: 120%; object-fit: cover; filter: blur(18px) brightness(.7); }
+    .cw-np .top { display: flex; align-items: center; gap: 2px; padding: 8px 6px 2px 14px; }
+    .cw-np .top .name { flex: 1; display: grid; min-width: 0; line-height: 1.35; color: inherit; text-decoration: none; }
+    .cw-np .top .name > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .cw-np .top a.name:hover b { text-decoration: underline; }
+    .cw-np .top small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-np .ctl { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 14px; }
+    .cw-np .ctl.last { justify-content: flex-start; gap: 4px; padding: 0 10px 8px; }
+    .cw-np .ctl.last .q { margin-left: auto; }
+    .cw-np .ctl time { color: var(--cw-muted); font-size: var(--cw-text-xs); font-variant-numeric: tabular-nums; }
+    .cw-np.cw-np .ctl .rate { width: auto; min-width: 44px; padding: 0 8px; border-radius: 999px; font: inherit; font-size: var(--cw-text-sm); font-weight: 700; }
+    .cw-np.cw-np .ctl input[type=range] { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 20px; min-height: 0; margin: 0; padding: 0; border: 0; box-shadow: none; cursor: pointer;
       background: linear-gradient(var(--cw-accent), var(--cw-accent)) 0 50% / var(--v, 0%) 4px no-repeat, linear-gradient(var(--cw-line), var(--cw-line)) 0 50% / 100% 4px no-repeat; }
-    .cw-np.cw-np .end input[type=range] { flex: 0 1 84px; }
+    .cw-np.cw-np .ctl.last input[type=range] { flex: 0 1 90px; }
     .cw-np input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 12px; border-radius: 50%; background: var(--cw-accent); border: 0; }
     .cw-np input[type=range]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--cw-accent); border: 0; }
-    .cw-np .thin { display: none; }
-    /* A PHONE: small, a line for how far it is; the rest is on the opened one. */
+    .cw-np .thin, .cw-np:not(.big) > .down, .cw-np:not(.big) > .about, .cw-np-room { display: none; }
+    /* A PHONE: a card over the dock, its picture beside its name; a line for how far it is, the rest in the queue and the
+       full player. The page ends above it (.cw-np-room). */
     @media (max-width: 760px) {
-      .cw-np { position: relative; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px; height: 60px; padding: 0 6px; }
-      :root:has(.cw-np:not([hidden])) { --cw-np-h: 60px; }
-      .cw-np.cw-np button { width: 44px; height: 44px; }
-      .cw-np.cw-np button.open { grid-template-columns: 42px minmax(0, 1fr); width: 100%; height: 52px; }
-      .cw-np .pic { width: 42px; height: 42px; }
-      .cw-np .mid input, .cw-np .mid time, .cw-np .mid .prev, .cw-np .mid .way, .cw-np .end > :not(.x) { display: none; }
+      :root:has(.cw-np:not([hidden])) { --cw-np-h: 66px; }
+      .cw-np-room { display: block; height: var(--cw-np-h, 0px); }
+      .cw-np:not(.big) { left: 4px; right: 4px; bottom: calc(var(--cw-dock-h) + 3px); width: auto; display: grid; grid-template-columns: 90px minmax(0, 1fr) auto auto; align-items: center; }
+      .cw-np:not(.big) .shot { height: 58px; aspect-ratio: auto; }
+      .cw-np:not(.big) .cw-pc { height: 58px; aspect-ratio: auto; }
+      .cw-np:not(.big) .ctl { gap: 0; padding: 0; }
+      .cw-np:not(.big) .ctl.line, .cw-np:not(.big) .ctl .way, .cw-np:not(.big) .ctl .prev, .cw-np:not(.big) .ctl.last > :not(.q, .x), .cw-np:not(.big) .top > .big-open { display: none; }
+      .cw-np.cw-np:not(.big) .ctl button, .cw-np.cw-np:not(.big) .top button { width: 40px; height: 44px; }
+      .cw-np.cw-np:not(.big) .ctl button.go { width: 40px; height: 40px; }
+      .cw-np:not(.big) .top { display: contents; }
+      .cw-np:not(.big) .top .name { grid-column: 2; padding-left: 10px; }
       .cw-np .thin { display: block; position: absolute; left: 0; bottom: 0; height: 2px; width: var(--v, 0%); background: var(--cw-accent); }
     }
-    .cw-np.cw-np button.on, .cw-np-more.cw-np-more button.on { color: var(--cw-accent); }
     .one { position: relative; } .one::after { content: "1"; position: absolute; right: 4px; top: 3px; font-size: 10px; font-weight: 700; }
     .cw-np-more { display: flex; gap: 4px; }
     .cw-np-more.cw-np-more button { display: inline-grid; place-items: center; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--cw-fg); font-size: 1.2rem; cursor: pointer; }
     .cw-np-more.cw-np-more button:hover { background: var(--cw-hover); }
-    /* A VIDEO's small window. */
-    .cw-np-float { position: fixed; z-index: 43; right: var(--cw-gutter); bottom: calc(var(--cw-dock-h) + 12px); width: min(380px, 100vw - 2 * var(--cw-gutter)); overflow: hidden; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); box-shadow: var(--cw-shadow-lg); }
-    .cw-np-float .cw-mv > :not(.cw-pc):not(.note) { display: none; }
-    .cw-np-float .cw-mv > .note { padding: 2px 10px; }
-    .cw-np-float .cw-mv > .note:empty { display: none; }
-    .cw-np-float .cw-pc { border-radius: 0; max-height: 46dvh; }
-    .cw-np-float .top { display: flex; align-items: center; gap: 2px; padding: 2px 4px 2px 12px; }
-    .cw-np-float .top a, .cw-np-float .top b { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: inherit; font-weight: 600; text-decoration: none; }
-    .cw-np-float .top a:hover { text-decoration: underline; }
-    @media (max-width: 760px) { .cw-np-float { right: 8px; bottom: calc(var(--cw-dock-h) + 8px); width: min(270px, 100vw - 16px); } .cw-np-float .cw-pc .cw-pc-row .time, .cw-np-float .cw-pc .cw-pc-row .sound { display: none; } }
+    /* THE FULL PLAYER of a video: the same window, large (what plays in it is never moved: that would stop it). */
+    .cw-np.big { z-index: 42; top: var(--cw-bar-now, var(--cw-bar)); left: 0; right: 0; bottom: var(--cw-dock-h); width: auto; display: grid; align-content: start; gap: var(--cw-space-3); overflow-y: auto; padding: var(--cw-space-3) max(var(--cw-gutter), 50vw - 550px) var(--cw-space-5); border: 0; border-top: 1px solid var(--cw-line); border-radius: 0; background: var(--cw-bg); box-shadow: none; }
+    .cw-np.big > :not(.down, .shot, .about), .cw-np.big.big button.open.open { display: none; }
+    .cw-np.big .shot { display: block; aspect-ratio: auto; overflow: visible; background: none; }
+    .cw-np.big > .down { justify-self: start; }
+    .cw-np.big .cw-mv > .note:empty { display: none; }
+    .cw-np h2 { margin: 0; font-size: 1.5rem; overflow-wrap: anywhere; }
+    .cw-np h2 a { color: inherit; text-decoration: none; }
+    .cw-np h2 a:hover { text-decoration: underline; }
+    .cw-np .sub { margin: 0; color: var(--cw-muted); }
+    @media (max-width: 760px) { .cw-np.big { top: 0; bottom: 0; z-index: 63; border: 0; padding-top: 6px; } }
     /* THE QUEUE. */
     .cw-np-q { position: fixed; z-index: 64; right: var(--cw-gutter); bottom: calc(var(--cw-dock-h) + var(--cw-np-h, 0px) + 8px); display: grid; grid-template-rows: auto minmax(0, 1fr); width: min(400px, 100vw - 16px); max-height: min(560px, 100dvh - 200px); box-sizing: border-box; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); box-shadow: var(--cw-shadow-lg); }
     .cw-np-q .head { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px var(--cw-space-3); border-bottom: 1px solid var(--cw-line); }
-    .cw-np-q.cw-np-q .keep { width: auto; height: 36px; align-self: center; padding: 0 12px; border-radius: 999px; font: inherit; font-size: var(--cw-text-sm); font-weight: 600; }
+    .cw-np-q.cw-np-q .keep { width: auto; white-space: nowrap; height: 36px; align-self: center; padding: 0 12px; border-radius: 999px; font: inherit; font-size: var(--cw-text-sm); font-weight: 600; }
     .cw-np-q.cw-np-q .keep[hidden] { display: none; }
     .cw-np-q ol { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
     .cw-np-q li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: var(--cw-radius-sm); }
@@ -78,6 +96,10 @@ export async function start(ctx) {
     .cw-np-q .name > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
     .cw-np-q .name small { color: var(--cw-muted); font-size: var(--cw-text-sm); }
     @media (max-width: 760px) { .cw-np-q { right: 8px; left: 8px; width: auto; } }
+    /* …in the window: over its picture, so what is below stays where it is (shuffle and repeat are there already). */
+    @media (min-width: 761px) { .cw-np > .cw-np-q.cw-np-q .head .way { display: none; } }
+    .cw-np > .cw-np-q { position: static; width: auto; max-height: min(320px, 100dvh - 480px); border: 0; border-bottom: 1px solid var(--cw-line); border-radius: 0; background: none; box-shadow: none; }
+    @media (max-width: 760px) { .cw-np > .cw-np-q { grid-column: 1 / -1; max-height: 50dvh; } }
     /* OPENED: over the app, the header and the dock still there; on a phone, the whole screen. */
     .cw-np-open { position: fixed; z-index: 42; top: var(--cw-bar-now, var(--cw-bar)); left: 0; right: 0; bottom: var(--cw-dock-h); overflow-y: auto; box-sizing: border-box; padding: var(--cw-space-3) var(--cw-gutter) var(--cw-space-5); background: var(--cw-bg); border-top: 1px solid var(--cw-line); }
     .cw-np-open .in { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: var(--cw-space-3) var(--cw-space-5); max-width: 1100px; margin: 0 auto; align-items: start; }
@@ -141,7 +163,7 @@ export async function start(ctx) {
       await (await ctx.require("bundles")).make(name, null, { playlist: true, members: refs }).then(() => (keep.textContent = "Saved ✓"), e => theme.ask(keep, { text: ctx.say(e) }));
       keep.disabled = false;
     } });
-    ctx.background("player-bar: mine", ctx.require("space").then(async s => (keep.hidden = !(await s.me()))));
+    ctx.background("player-window: mine", ctx.require("space").then(async s => (keep.hidden = !(await s.me()))));
     const box = (q = h("section", { className: "cw-np-q", role: "dialog", ariaLabel: "Queue" }, h("div", { className: "head" }, h("b", { textContent: "Queue" }), h("span", { className: "cw-np-more" }, keep, w.shuffle, w.repeat, h("button", { type: "button", title: "Close", ariaLabel: "Close the queue", onclick: () => panel(false) }, icon("close")))), list));
     const small = (name, k, run, disabled = false) => h("button", { type: "button", title: name, ariaLabel: name, disabled, onclick: run }, icon(k));
     const rows = new Map(); // an entry's id → its row's words
@@ -153,12 +175,14 @@ export async function start(ctx) {
         if (!rows.has(e.id)) {
           const [pic, title, sub] = [h("span", { className: "pic" }, icon("audio")), h("b", { textContent: "…" }), h("small")];
           rows.set(e.id, h("button", { type: "button", className: "what", onclick: () => now.jump(e.id) }, pic, h("span", { className: "name" }, title, sub)));
-          ctx.background("player-bar: queue", now.called(e).then(x => ((title.textContent = x.title), (sub.textContent = x.sub), x.cover && pic.replaceChildren(h("img", { src: x.cover, alt: "" })))));
+          ctx.background("player-window: queue", now.called(e).then(x => ((title.textContent = x.title), (sub.textContent = x.sub), x.cover && pic.replaceChildren(h("img", { src: x.cover, alt: "" })))));
         }
         return h("li", { className: i === pos ? "now" : "" }, rows.get(e.id), h("span", { className: "cw-np-more" }, small("Earlier", "up", () => now.move(e.id, -1), i === 0), small("Later", "down", () => now.move(e.id, 1), i === es.length - 1), i === pos ? null : small("Take out", "close", () => now.drop(e.id))));
       }));
     };
-    document.body.append(box);
+    // (In the window where that is shown; else over the page: from a cover's or a picture's own controls.)
+    if (!win.hidden && !win.classList.contains("big")) win.prepend(box);
+    else document.body.append(box);
     addEventListener("craftworks:queue", draw);
     draw();
     list.children[now.queue().pos]?.scrollIntoView({ block: "nearest" });
@@ -166,28 +190,29 @@ export async function start(ctx) {
   addEventListener("keydown", e => e.key === "Escape" && panel(false));
   addEventListener("pointerdown", e => q && !q.contains(e.target) && !e.target.closest?.(".q, .cw-ask") && panel(false));
 
-  // A VIDEO's window: one for the page's life, so what plays in it is never moved (that would stop it).
+
+  // THE WINDOW: one for the page's life.
+  const shot = h("div", { className: "shot" }); // its picture: a video's stage, and over it the button that opens it large
   const pic = h("div");
-  const top = h("div", { className: "top" });
-  const float = h("section", { className: "cw-np-float", ariaLabel: "Player", hidden: true }, pic, top);
-  document.body.append(float);
+  const cover = h("button", { type: "button", className: "open", title: "Open the full player", ariaLabel: "Open the full player" });
+  shot.append(pic, cover);
+  const about = h("div", { className: "about" });
+  const down = h("button", { type: "button", className: "cw-btn down" }, icon("down"), "Close");
+  const win = h("section", { className: "cw-np", ariaLabel: "Player", hidden: true });
+  document.body.append(win);
   now.stage(pic);
-  const windowed = x => {
-    float.hidden = !x?.video;
-    if (!x?.video) return top.replaceChildren();
-    top.replaceChildren(x.href ? h("a", { href: x.href, title: "Open its page", textContent: x.title }) : h("b", { textContent: x.title }), h("span", { className: "cw-np-more" }, ways().queue, h("button", { type: "button", title: "Stop and close", ariaLabel: "Stop and close the player", onclick: () => ctx.background("player-bar: close", now.close()) }, icon("close"))));
-  };
+  addEventListener("craftworks:queue-shown", () => panel());
 
   function mount(el) {
     const t = () => now.track();
     let m = null; // the media of what plays
-    let bar = null;
-    let opened = null;
+    let opened = null; // the full player: a song's page of its own, or the window itself, large
+    el.append(h("div", { className: "cw-np-room" }));
     const SPEEDS = [1, 1.25, 1.5, 1.75, 2, 0.75];
     function build() {
       const x = t();
       m = now.media({ file: x.file, item: x.item, outside: x.outside });
-      const go = btn("Pause", "pause", () => (m.paused ? ctx.background("player-bar: play", m.play()) : m.pause()), "go");
+      const go = btn("Pause", "pause", () => (m.paused ? ctx.background("player-window: play", m.play()) : m.pause()), "go");
       const prev = btn("Previous", "prev", () => m.step(-1), "prev");
       const next = btn("Next", "next", () => m.step(1), "next");
       const line = h("input", { type: "range", min: 0, max: 1000, value: 0, ariaLabel: "Seek" });
@@ -197,13 +222,28 @@ export async function start(ctx) {
       const vol = h("input", { type: "range", min: 0, max: 1, step: 0.05, ariaLabel: "Volume", oninput: () => ((m.volume = Number(vol.value)), m.muted && (m.muted = false)) });
       const sub = h("small");
       const w = ways();
-      const x_ = h("button", { type: "button", className: "x", title: "Stop and close", ariaLabel: "Stop and close the player", onclick: () => ctx.background("player-bar: close", now.close()) }, icon("close"));
-      const el = h("section", { className: "cw-np", ariaLabel: "Player" },
-        h("button", { type: "button", className: "open", title: "Open the player", onclick: open }, h("span", { className: "pic" }, x.cover ? h("img", { src: x.cover, alt: "" }) : icon("audio")), h("span", { className: "name" }, h("b", { textContent: x.title }), sub)),
-        h("div", { className: "mid" }, w.shuffle, prev, go, next, w.repeat, at, line, of),
-        h("div", { className: "end" }, rate, mute, vol, w.queue, h("button", { type: "button", title: "Open the player", ariaLabel: "Open the player", onclick: open }, icon("up")), x_),
-        h("i", { className: "thin" }));
-      m.at = el;
+      const here = x.video && !x.away; // (its picture moves in here)
+      pic.hidden = !here;
+      cover.replaceChildren(...(here ? [] : x.cover ? [h("img", { className: "under", src: x.cover, alt: "" }), h("img", { src: x.cover, alt: "" })] : [icon(x.video ? "video" : "audio")]));
+      cover.onclick = open;
+      const about_ = ways();
+      about.replaceChildren(h("h2", {}, x.href ? h("a", { href: x.href, title: "Open its page", textContent: x.title }) : x.title), x.sub ? h("p", { className: "sub", textContent: x.sub }) : "", h("div", { className: "cw-np-more" }, about_.shuffle, about_.repeat, about_.queue));
+      // (The picture stays where it is in the page: a video taken out and put back would stop.)
+      for (const c of [...win.children]) if (c !== shot && c !== q) c.remove();
+      const el = win;
+      if (shot.parentNode !== win) win.append(shot);
+      shot.before(down);
+      shot.after(
+        h("div", { className: "top" },
+          h(x.href ? "a" : "span", { className: "name", ...(x.href ? { href: x.href, title: "Open its page" } : {}) }, h("b", { textContent: x.title }), sub),
+          h("button", { type: "button", className: "big-open", title: "Open the full player", ariaLabel: "Open the full player", onclick: open }, icon("up"))),
+        h("div", { className: "ctl line" }, at, line, of),
+        h("div", { className: "ctl" }, w.shuffle, prev, go, next, w.repeat),
+        h("div", { className: "ctl last" }, rate, mute, vol, w.queue, h("button", { type: "button", className: "x", title: "Stop and close", ariaLabel: "Stop and close the player", onclick: () => ctx.background("player-window: close", now.close()) }, icon("close"))),
+        h("i", { className: "thin" }),
+        about,
+      );
+      m.at = line;
       let dragging = false;
       line.oninput = () => ((dragging = true), (at.textContent = chrome.clock((line.value / 1000) * m.duration)), line.style.setProperty("--v", `${line.value / 10}%`));
       line.onchange = () => ((dragging = false), (m.currentTime = (line.value / 1000) * m.duration));
@@ -225,28 +265,31 @@ export async function start(ctx) {
       };
       for (const ev of ["timeupdate", "play", "pause", "durationchange", "volumechange", "ratechange", "steps", "note"]) m.addEventListener(ev, draw);
       draw();
-      return el;
     }
 
-    // OPENED: the one view of an audio (`media-view`), large, its words beside it.
+    // THE FULL PLAYER. (A video: this window, large; one on its page: that page's picture.)
     function open() {
-      const page = h("section", { className: "cw-np-open", role: "dialog", ariaLabel: "Player" });
-      const close = () => {
+      const x = t();
+      if (x.away) return now.show();
+      opened?.shut();
+      panel(false);
+      const page = x.video ? win : h("section", { className: "cw-np-open", role: "dialog", ariaLabel: "Player" });
+      const shut = () => {
         if (opened !== page) return;
         opened = null;
-        page.remove();
+        page === win ? win.classList.remove("big") : page.remove();
         removeEventListener("keydown", onKey);
-        removeEventListener("hashchange", close);
+        removeEventListener("hashchange", shut);
         draw();
       };
-      const onKey = e => e.key === "Escape" && close();
-      page.shut = close;
-      opened?.shut();
+      const onKey = e => e.key === "Escape" && !document.fullscreenElement && shut();
+      page.shut = shut;
       opened = page;
       addEventListener("keydown", onKey);
-      addEventListener("hashchange", close);
-      document.body.append(page);
-      ctx.background("player-bar: open", fill(page));
+      addEventListener("hashchange", shut);
+      if (page === win) (down.onclick = shut), win.classList.add("big");
+      else document.body.append(page), ctx.background("player-window: open", fill(page));
+      draw();
     }
     async function fill(page) {
       const x = t();
@@ -259,23 +302,25 @@ export async function start(ctx) {
         h("button", { type: "button", className: "cw-btn down", onclick: () => page.shut() }, icon("down"), "Close"),
         h("div", { className: "left" }, v.el, title, x.sub ? h("p", { className: "sub", textContent: x.sub }) : null, h("div", { className: "cw-np-more" }, w.shuffle, w.repeat, w.queue)),
         v.said));
-      ctx.background("player-bar: words", v.prepare());
+      ctx.background("player-window: words", v.prepare());
     }
 
     let key = null;
     function draw() {
       if (!el.isConnected) return false;
       const x = t();
-      if (x?.key !== key) {
-        key = x?.key ?? null;
-        bar = x && !x.video ? build() : null;
-        windowed(x);
-        el.replaceChildren(...(bar ? [bar] : []));
-        if (opened) bar ? ctx.background("player-bar: next", fill(opened)) : opened.shut();
+      const is = x && `${x.key} ${x.away ?? ""}`;
+      if (is !== key) {
+        key = is;
+        if (x) build();
+        // (Opened, it stays so for the next one: a song's cover and words, a video's picture.)
+        if (opened && x && !x.away && !!x.video === (opened === win)) opened === win || ctx.background("player-window: next", fill(opened));
+        else if (opened) opened.shut(), x && !x.away && open();
       }
-      if (bar) bar.hidden = !!opened || now.covered();
+      const hide = !x || (opened ? opened !== win : now.covered());
+      if (hide !== win.hidden) panel(false), (win.hidden = hide);
     }
-    ctx.background("player-bar: following", now.onChange(draw));
+    ctx.background("player-window: following", now.onChange(draw));
   }
   return { mount };
 }

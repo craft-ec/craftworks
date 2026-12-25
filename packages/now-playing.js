@@ -1,9 +1,10 @@
 // NOW PLAYING, a service (the page's: `apphost` HOST): what plays, whatever app is open, and its QUEUE. An app's frame
 // ends when its app is left, and what played in it (12-25: a song stopped on going back to the list it was opened from).
-// - AN AUDIO plays HERE, always. Shown by `player-bar`, and on a cover by `media-view`, both through the same MEDIA
+// - AN AUDIO plays HERE, always. Shown by `player-window`, and on a cover by `media-view`, both through the same MEDIA
 //   (`media`, below): it reads and is driven as an <audio> is.
-// - A VIDEO plays on its page, on its picture there (`lent`: this page is told where it is), and goes on HERE, in
-//   `player-bar`'s small window, once it is left while playing; opened again, its page has it back (`takeBack`).
+// - A VIDEO plays on its page, on its picture there, driven from here as an audio is (`lend`: the same queue, the same
+//   bar), and goes on HERE, in `player-window`'s small window, once its page is left; opened again, its page has it back
+//   (`takeBack`).
 //
 //   const now = await ctx.require("now-playing");
 //   const m = now.media({ file, item, outside, list })   // as an <audio>: paused, currentTime, duration, volume, muted,
@@ -23,8 +24,9 @@
 //   await now.takeBack(key)  // a video opened on its page again: where it was here, { at, paused } (here it ends), or null;
 //                            // with `spec` ({ file, item }), a long one not here: { at, from: true }, where it was left before
 //   await now.recent(kinds)  // the long ones half played: [{ ref, at, of, played, kind }] (seconds in, its length, when), the last first
+//   await now.showQueue()    // the queue shown, or put away
 //   now.lend(video, { file, item, outside, list })   // a page's <video>: it goes on here once that page is left
-//   now.track() → { key, title, sub, cover, href, item, file, kind, outside } | null · now.covered() → true | false  (the page's own)
+//   now.track() → { key, title, sub, cover, href, item, file, kind, outside, video, away } | null (away: a video on its page) · now.show() → its page's picture brought into view · now.covered() → true | false  (the page's own)
 export const keyOf = f => f?.root ?? f?.inline?.slice(0, 64) ?? null;
 
 // Its place in the track between two tellings (they come about four times a second): as its clock runs.
@@ -96,6 +98,7 @@ export function frame(cap, ctx) {
     m.play = () => (s ? cap.toggle(true) : cap.play({ file, item, outside }, { at: kept.at || null, list })); // (not begun: from where it was left, `placeOf`)
     m.pause = () => run("pause", cap.toggle(false));
     m.step = by => run("step", cap.step(by));
+    m.queue = () => run("queue", cap.showQueue());
     run("following", (async () => {
       await null; // (who made it listens first)
       const off = await cap.onChange(told);
@@ -114,21 +117,63 @@ export function frame(cap, ctx) {
       if (seen !== on) (on = seen), ctx.background("now-playing: in sight", cap.inSight(id, keyOf(file), seen, () => el.isConnected));
     }, { threshold: 0.6 }).observe(el);
   }
-  // A VIDEO on its page (`v`: the <video>): told where it is, and handed over when its page is left as it plays.
+  // A VIDEO on its page (`v`: the <video>): told where it is, driven from the page (`drive`), and handed over when its page
+  // is left.
   function lend(v, { file, item = null, outside = null, list = null }) {
     const id = `${me}-${++n}`;
+    const spec = { file, item, outside, list };
     let last = 0;
+    const drive = ({ at, paused, steps, show, ...sound }) => {
+      if (at != null) v.currentTime = at;
+      Object.assign(v, sound);
+      if (steps) (v.steps = steps), v.dispatchEvent(new Event("steps"));
+      if (show) v.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (paused === true) v.pause();
+      if (paused === false) ctx.background("now-playing: play there", v.play());
+      return v.isConnected;
+    };
     const say = (more = {}) => {
       last = Date.now();
-      ctx.background("now-playing: lent", cap.lent(id, { file, item, outside, list }, { at: v.currentTime, paused: v.paused, volume: v.volume, muted: v.muted, rate: v.playbackRate, gone: !v.isConnected, ...more }, () => true));
+      const said = { at: v.currentTime, sent: last, length: v.duration || 0, paused: v.paused, volume: v.volume, muted: v.muted, rate: v.playbackRate, gone: !v.isConnected, ...more };
+      ctx.background("now-playing: lent", cap.lent(id, spec, said, drive));
     };
+    v.step = by => ctx.background("now-playing: step", cap.step(by));
+    v.queue = () => ctx.background("now-playing: queue", cap.showQueue());
     let going = false; // (taken off the page it is paused by the browser, and says so as it goes)
+    v.addEventListener("play", () => watchSight(v, v, file), { once: true });
     v.addEventListener("play", () => ((going = true), say()));
     v.addEventListener("timeupdate", () => !v.paused && Date.now() - last > 1000 && say());
-    v.addEventListener("pause", () => (v.isConnected || going) && ((going = false), say({ paused: v.isConnected })));
+    for (const ev of ["seeked", "volumechange", "ratechange"]) v.addEventListener(ev, () => going && say());
+    v.addEventListener("pause", () => (v.isConnected || going) && ((going = v.isConnected), say({ paused: v.isConnected })));
     v.addEventListener("ended", () => say({ ended: true, paused: true }));
   }
   return { keyOf: keyOf, media: media, watchSight: watchSight, lend: lend };
+}
+
+// A VIDEO ON ITS PAGE as its media here: what it last said of itself, and `drive`, which asks it to change.
+class Away extends EventTarget {
+  constructor(said, drive) {
+    super();
+    Object.assign(this, { said, drive });
+  }
+  put(change) {
+    this.said = { ...this.said, at: this.currentTime, sent: Date.now(), ...change };
+    this.drive(change);
+  }
+  get paused() { return this.said.paused; }
+  get duration() { return this.said.length; }
+  get buffered() { return { length: 0 }; }
+  get currentTime() { return placeAt(this.said); }
+  set currentTime(at) { this.put({ at }); }
+  get playbackRate() { return this.said.rate; }
+  set playbackRate(playbackRate) { this.put({ playbackRate, rate: playbackRate }); }
+  get volume() { return this.said.volume; }
+  set volume(volume) { this.put({ volume }); }
+  get muted() { return this.said.muted; }
+  set muted(muted) { this.put({ muted }); }
+  set steps(steps) { this.drive({ steps }); }
+  async play() { this.put({ paused: false }); }
+  pause() { this.put({ paused: true }); }
 }
 
 export async function start(ctx) {
@@ -271,10 +316,10 @@ export async function start(ctx) {
     if (!el) return;
     leftAt();
     el.pause();
-    (now?.video ? el.closest(".cw-mv") : el)?.remove();
+    if (!now?.away) (now?.video ? el.closest(".cw-mv") : el)?.remove();
     el = null;
   }
-  async function play(spec = {}, { at = null, list: given = null, entry: from = null, sound: heardAt = null } = {}) {
+  async function play(spec = {}, { at = null, list: given = null, entry: from = null, sound: heardAt = null, still = false } = {}) {
     const mine = ++turn;
     let { file = null, item = null, outside = null } = spec;
     if (item) outside ??= await ctx.optional("now-playing: outside", items.outsideOf(item), () => null);
@@ -299,7 +344,7 @@ export async function start(ctx) {
     waiting = true;
     n += 1;
     a.defaultPlaybackRate = a.playbackRate = SPOKEN.has(t.kind) ? spoken : 1;
-    a.autoplay = true;
+    a.autoplay = !still;
     if (at) a.addEventListener("loadedmetadata", () => (a.currentTime = at), { once: true });
     const heard = f => () => a === el && f();
     for (const ev of ["timeupdate", "progress", "durationchange", "ratechange", "seeked"]) a.addEventListener(ev, heard(tell));
@@ -310,16 +355,13 @@ export async function start(ctx) {
     a.addEventListener("timeupdate", heard(() => Date.now() - kept > 60000 && ((kept = Date.now()), leftAt())));
     for (const ev of ["waiting", "seeking"]) a.addEventListener(ev, heard(() => ((waiting = true), tell())));
     for (const ev of ["playing", "canplay"]) a.addEventListener(ev, heard(() => ((waiting = false), tell())));
-    a.addEventListener("ended", heard(() => {
-      if (again === "one") return void ((a.currentTime = 0), ctx.background("now-playing: again", a.play()));
-      steps().next ? ctx.background("now-playing: next", step(1)) : tell();
-    }));
-    if (view) (a.steps = steps()), (a.step = by => ctx.background("now-playing: step", step(by))), stage?.replaceChildren(view.el);
+    a.addEventListener("ended", heard(ended));
+    if (view) (a.steps = steps()), (a.step = by => ctx.background("now-playing: step", step(by))), (a.queue = showQueue), stage?.replaceChildren(view.el);
     else document.body.append(a);
     queued();
     ctx.background("now-playing: use", counted(a, t));
     // (Its loading is not waited for: a caller's button is not held by the network.)
-    ctx.background("now-playing: load", (view ? view.play({ autoplay: true }) : player.play(a, file, { onNote: x => a === el && ((note = x), tell()) })).catch(e => {
+    ctx.background("now-playing: load", (view ? view.play({ autoplay: !still }) : player.play(a, file, { onNote: x => a === el && ((note = x), tell()) })).catch(e => {
       if (a !== el) return;
       waiting = false;
       note = ctx.say(e);
@@ -355,6 +397,12 @@ export async function start(ctx) {
     }
     if (plays) return list.splice(pos + 1, 0, ...waitingFor), queued(), true;
     throw Object.assign(new Error("there is nothing in it that you can play"), { kind: "absent" });
+  }
+
+  // AT ITS END: again, or the next one by itself.
+  function ended() {
+    if (again === "one") return void ((el.currentTime = 0), ctx.background("now-playing: again", el.play()));
+    steps().next ? ctx.background("now-playing: next", step(1)) : tell();
   }
 
   async function toggle(on = null) {
@@ -424,9 +472,7 @@ export async function start(ctx) {
 
   // THE QUEUE, changed by hand.
   async function enqueue({ file = null, item = null, outside = null }, { next = false } = {}) {
-    // (A video on its page plays: it is what the queue goes on from.)
-    if (!now && lent && !lent.said.paused) (list = [entry({ ...lent.spec, o: 0 })]), (pos = 0), (lent.queue = true);
-    else if (!now) return play({ file, item, outside });
+    if (!now) return play({ file, item, outside });
     const e = entry({ file, item, outside, own: true, o: list.length });
     // (Next: after what plays; else after what was put there by hand, before the rest of the list played from.)
     let i = pos + 1;
@@ -458,44 +504,60 @@ export async function start(ctx) {
     else (list = [...list].sort((a, b) => a.o - b.o)), (pos = list.indexOf(cur));
     queued();
   }
+  async function showQueue() {
+    dispatchEvent(new CustomEvent("craftworks:queue-shown"));
+    return true;
+  }
   const repeat = how => ((again = how), queued());
   const jump = id => list[byId(id)] && ctx.background("now-playing: jump", open(list[byId(id)]));
 
-  // A VIDEO ON ITS PAGE: where it is, told about once a second; it goes on here once its page is left as it plays.
-  let lent = null; // { id, spec, said, alive }
+  // A VIDEO ON ITS PAGE is what plays, as any other: in the queue, driven from here. Its page left, it goes on here as it
+  // was, at its place in the queue; left paused with nothing after it, it ends.
   let looking = 0;
-  const takeOver = () => {
-    const { spec, said, queue } = lent;
-    lent = null;
-    ctx.background("now-playing: goes on", play(spec, { at: said.at, list: queue ? null : spec.list, sound: { volume: said.volume, muted: said.muted } }).then(() => el && (el.playbackRate = said.rate || 1)));
-  };
+  let coming = null; // one that began on its page, its name being read: { id, said }
+  let handed = null; // the key of one given back to its page (`takeBack`): it keeps its place in the queue
+  function left() {
+    if (el.paused && list.length < 2) return void ctx.background("now-playing: left paused", close());
+    const { file, item, outside } = now;
+    const rate = el.playbackRate;
+    ctx.background("now-playing: goes on", play({ file, item, outside }, { at: el.currentTime, entry: list[pos], still: el.paused }).then(() => now?.key === keyOf(file) && (el.playbackRate = rate)));
+  }
   const look = () => {
     clearTimeout(looking);
-    if (!lent) return;
-    if (lent.alive() === false) return lent.said.paused ? void (lent = null) : takeOver();
+    if (!now?.away) return;
+    if (el.drive({}) === false) return left();
     looking = setTimeout(look, 700);
   };
   let keptAt = 0;
-  async function lentTo(id, spec, said, alive) {
+  async function lentTo(id, spec, said, drive) {
+    if (coming?.id === id) return void (coming.said = said);
+    if (now?.away !== id) {
+      if (said.paused || said.gone) return;
+      const mine = ++turn;
+      coming = { id, said };
+      const words = await called(spec);
+      ({ said } = coming);
+      coming = null;
+      if (mine !== turn) return;
+      end();
+      const { file, item, outside } = spec;
+      around({ file, item, outside }, handed === keyOf(file) ? null : spec.list);
+      handed = null;
+      now = { key: keyOf(file), item, file, outside, video: true, away: id, ...words };
+      el = new Away(said, drive);
+      n += 1;
+      note = "";
+      waiting = false;
+      queued();
+    } else if (el.paused && !said.paused) n += 1;
+    el.said = said;
+    Object.assign(sound, { volume: said.volume, muted: said.muted });
     // (Its place kept as it plays there too: every minute of it, and where it is stopped, left or done.)
-    if (spec.item && (said.paused || said.gone || Math.abs(said.at - keptAt) > 60)) {
-      keptAt = said.at;
-      ctx.background("now-playing: place of a lent one", called(spec).then(({ kind }) => leftAt({ ...spec, kind }, said.ended ? 0 : said.at, spec.file.duration ?? 0)));
-    }
-    if (now?.key === keyOf(spec.file)) await close(); // (it was in the small window: it is on its page now)
-    if (lent && lent.id !== id && said.paused) return true;
-    lent = { id, spec, said, alive, queue: lent?.id === id && lent.queue };
-    if (said.gone && !said.paused) takeOver();
-    else if (said.ended && (lent.queue || spec.list)) {
-      const q = lent.queue;
-      lent = null;
-      // (Nothing after it: it stays on its page, ended.)
-      if (!q) list = [], (pos = -1), around(spec, spec.list);
-      const next = list[pos + 1];
-      if (next) await open(next);
-      else if (!now) (list = []), (pos = -1);
-    } else look();
-    return true;
+    if (said.paused || said.gone || Math.abs(said.at - keptAt) > 60) (keptAt = said.at), leftAt(now, said.ended ? 0 : said.at, said.length);
+    if (said.gone) return left();
+    if (said.ended) return ended();
+    tell();
+    look();
   }
   async function takeBack(key, spec = null) {
     if (!now?.video || now.key !== key) {
@@ -503,7 +565,11 @@ export async function start(ctx) {
       return at ? { at, from: true } : null;
     }
     const got = { at: el.currentTime, paused: el.paused };
-    await close();
+    turn += 1;
+    end();
+    now = null;
+    handed = key;
+    queued();
     return got;
   }
 
@@ -521,9 +587,9 @@ export async function start(ctx) {
   addEventListener("craftworks:route", () => (look(), tell()));
   addEventListener("pagehide", () => leftAt());
 
-  const own = { play, playAll, toggle, step, seek, set, close, hush, onChange, inSight, enqueue, takeBack, recent, lent: lentTo };
+  const own = { play, playAll, toggle, step, seek, set, close, hush, onChange, inSight, enqueue, takeBack, recent, showQueue, lent: lentTo };
   return {
-    ...own, ...frame(own, ctx), track: () => now, covered, called, jump, move, drop, shuffle, repeat,
+    ...own, ...frame(own, ctx), track: () => now, show: () => el?.drive?.({ show: true }), covered, called, jump, move, drop, shuffle, repeat,
     queue: () => ({ list: [...list], pos, shuffle: shuffled, repeat: again }),
     stage: at => (stage = at),
   };
