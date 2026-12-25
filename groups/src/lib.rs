@@ -125,6 +125,12 @@ pub trait Check {
     fn act_unread(&self, _act: &[u8; 32]) -> bool {
         false
     }
+    /// The `creator` WHERE IT IS A FIXED FACT — a space's owner, whom its id names: a root by another is refused for good,
+    /// and what is built on it SET ASIDE (`refused_for_good`). `None`: the creator moves with what is read (a space with no
+    /// owner, the account's tree).
+    fn root_maker(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A card's member the tree should PLACE: listed, not placed. One the tree should TAKE OUT: not listed, and an act put
@@ -206,6 +212,9 @@ impl Check for ListCheck {
     }
     fn act_unread(&self, act: &[u8; 32]) -> bool {
         self.short && *act != [0; 32] && !self.acts.contains_key(act)
+    }
+    fn root_maker(&self) -> Option<String> {
+        (!self.owner.is_empty()).then(|| self.owner.clone())
     }
 }
 
@@ -329,8 +338,14 @@ pub fn bindings_owed(ops: &[Vec<u8>], placed: &[[u8; 32]], me: &[u8; 32], visibl
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct MergedAll {
     pub applied: usize,
+    /// Those that may still be merged, once what they wait on arrives — never the ones set aside.
     pub waiting: usize,
     pub refused: Vec<String>,
+    /// THOSE SET ASIDE FOR GOOD, why each: built — directly, or through others — on an operation REFUSED for good
+    /// (`refused_for_good`). No arrival ever merges them, so they are no more a reason to wait than the refused one is.
+    /// (12-25, live: three of an owner's operations on a member's stray root counted as waiting; the merge was never
+    /// settled, no generation marked, and every save in the space refused.)
+    pub aside: Vec<String>,
     /// WHY each still waits (`waiting_why`): what it waits on, said — a count alone named nothing (10-28: 3 of 6 waited on
     /// both devices, for good, and nothing said which or on what).
     pub waits: Vec<String>,
@@ -648,6 +663,35 @@ impl Group {
                 break;
             }
         }
+        // (Those refused FOR GOOD…)
+        let rooted = ops.iter().zip(&out.results).any(|(op, said)| said == "applied" && op_info(op).is_some_and(|(_, _, preds, _)| preds.is_empty()));
+        let mut ended: std::collections::BTreeSet<[u8; 32]> =
+            ops.iter().zip(&out.results).filter(|(op, said)| said.starts_with("refused") && refused_for_good(op, check, rooted)).filter_map(|(op, _)| op_info(op).map(|x| x.0)).collect();
+        // SET ASIDE: each one built on an operation refused for good, or on one set aside — through one refused for ANOTHER
+        // reason too (an add no act here allows, on a stray root: a read may bring its act, never its root) — until a
+        // pass finds no more.
+        let mut rest: Vec<usize> = (0..ops.len()).filter(|&i| pending.contains(&i) || out.results[i].starts_with("refused")).collect();
+        loop {
+            let before = rest.len();
+            rest.retain(|&i| {
+                let Some((h, _, preds, _)) = op_info(&ops[i]) else { return false };
+                let on: Vec<String> = preds.iter().filter(|p| ended.contains(*p)).map(|p| ::hex::encode(&p[..4])).collect();
+                if on.is_empty() {
+                    return true;
+                }
+                ended.insert(h);
+                if pending.contains(&i) {
+                    let why = format!("built on {}, refused for good", on.join(", "));
+                    out.results[i] = format!("set aside: {why}");
+                    out.aside.push(why);
+                }
+                false
+            });
+            if rest.len() == before {
+                break;
+            }
+        }
+        pending.retain(|&i| !out.results[i].starts_with("set aside"));
         out.waiting = pending.len();
         out.fresh = self.fresh - fresh0;
         let waiting: std::collections::BTreeSet<[u8; 32]> = pending.iter().filter_map(|&i| op_info(&ops[i]).map(|x| x.0)).collect();
@@ -991,7 +1035,7 @@ fn generation_number(depth: u64, h: &keyhive_crypto::digest::Digest<Signed<CgkaO
 
 /// OUR CHECK (the list's): the signer listed; an add or a remove authorized by an act that allows exactly that.
 /// WHAT an operation WAITS on (`merge_all`'s `waits`): the check not whole, its added member's card or published leaf
-/// not read, else a predecessor — REFUSED (it waits for good: built on a branch our check refuses), itself waiting, or on
+/// not read, else a predecessor — REFUSED but not for good (`refused_for_good`), itself waiting, or on
 /// no feed read here — and whose operation, which kind. (10-29: "not held" was said of a refused predecessor too, and
 /// read as a lost one — Craftworks' three were built on a stray root the creator rule refuses.)
 fn waiting_why(op: &[u8], check: &impl Check, refused: &std::collections::BTreeSet<[u8; 32]>, waiting: &std::collections::BTreeSet<[u8; 32]>) -> String {
@@ -1017,7 +1061,7 @@ fn waiting_why(op: &[u8], check: &impl Check, refused: &std::collections::BTreeS
         let preds: Vec<[u8; 32]> = op.payload.predecessors().iter().filter_map(|d| <[u8; 32]>::try_from(d.as_slice()).ok()).collect();
         let named = |set: &std::collections::BTreeSet<[u8; 32]>| preds.iter().filter(|p| set.contains(*p)).map(|p| short(p)).collect::<Vec<_>>().join(", ");
         if preds.iter().any(|p| refused.contains(p)) {
-            format!("built on a REFUSED operation {} (waits for good)", named(refused))
+            format!("built on a REFUSED operation {}", named(refused))
         } else if preds.iter().any(|p| waiting.contains(p)) {
             format!("on a waiting operation {}", named(waiting))
         } else {
@@ -1027,6 +1071,20 @@ fn waiting_why(op: &[u8], check: &impl Check, refused: &std::collections::BTreeS
         }
     };
     format!("{kind}{} by {}: {on}", target.map(|t| format!(" {}", short(&t))).unwrap_or_default(), short(&op.issuer().to_bytes()))
+}
+
+/// WHETHER A REFUSED OPERATION IS REFUSED FOR GOOD — nothing read later changes it: its signature does not verify, or it is
+/// a tree's root not the space's owner's (`Check::root_maker`): by another account, or by a member no card names where the
+/// tree has its root (`rooted`) — a tree has one. Every other refusal rests on what
+/// was READ (an author no card names, an act or a device no read here holds): a push lost makes it, and the next read
+/// mends it — what is built on it WAITS, its feeds' next steps asked (`a_device_credentialed_while_the_page_writes…`).
+fn refused_for_good(op: &[u8], check: &impl Check, rooted: bool) -> bool {
+    let Ok(op) = bincode::deserialize::<Signed<CgkaOperation>>(op) else { return false };
+    if op.try_verify().is_err() {
+        return true;
+    }
+    let Some(owner) = check.root_maker().filter(|_| op.payload.predecessors().is_empty()) else { return false };
+    check.account_of(&op.issuer().to_bytes()).map_or(rooted, |did| did != owner)
 }
 
 /// `Err(None)`: not judged yet — WAITS (its added member's card not read: its account or its published leaf unknown).
@@ -1165,6 +1223,9 @@ mod page {
         }
         fn whole(&self) -> bool {
             match self { Chk::List(c) => c.whole(), Chk::Account(c) => c.whole() }
+        }
+        fn root_maker(&self) -> Option<String> {
+            match self { Chk::List(c) => c.root_maker(), Chk::Account(c) => c.root_maker() }
         }
 
     }

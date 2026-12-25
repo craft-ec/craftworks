@@ -126,7 +126,8 @@ pub(crate) fn judged() -> Vec<Missing> {
     JUDGED.with(|j| j.borrow().clone())
 }
 
-/// A SETTLED picture: whole, and its merge left nothing waiting.
+/// A SETTLED picture: whole, and its merge left nothing waiting. (What is set aside for good — `MergedAll::aside`, built on
+/// an operation refused for good — is waited for by nobody: 12-25, it held a space's writing mark for ever.)
 pub fn settled(_: Proof, merged: &MergedAll) -> Option<Settled> {
     (merged.waiting == 0).then_some(Settled { _whole: () })
 }

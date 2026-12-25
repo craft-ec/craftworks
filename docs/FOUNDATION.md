@@ -1497,7 +1497,14 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    WAITS ("its act … not read yet (the list read short)") — never refused; read whole, an act not held is a fact and
    refuses (k68, v460 on fz: newcomer C, its acts sealed with a generation it lacked, refused A's add of B "no act
    allowing it" and said A's removal of B and key changes waited "for good" on a REFUSED operation; its merge was only
-   ever waiting on its history). A WAITING OPERATION IS MERGED AGAIN WHEN WHAT IT WAITS ON ARRIVES (11-27, `members`
+   ever waiting on its history). BUILT ON A ROOT REFUSED FOR GOOD: SET ASIDE, NEVER WAITED FOR (12-25,
+   `groups::refused_for_good`, `MergedAll::aside`): a root not the owner's, or an operation whose signature does not
+   verify, stays refused whatever is read later — so what is built on it is no more a reason to wait than it is. The
+   merge is settled without it and the generation marked. (Live, Craftworks: three of the owner's operations on a
+   member's stray root, made before the creator rule, counted as waiting; once a settled merge alone moved the mark the
+   node marked none, and every sealed save in the space was refused, "Still arriving".) Every OTHER refusal rests on
+   what was read (an act, a device, a card a lost push kept from here): what is built on it waits as before, its feeds'
+   next steps asked. A WAITING OPERATION IS MERGED AGAIN WHEN WHAT IT WAITS ON ARRIVES (11-27, `members`
    `waitsFollowed`, page): a merge that left operations waiting follows the list (an act read: it reads whole) and the
    key operations (a predecessor) and merges again on their next change — a page that only READS the tree too, never
    left waiting until another caller asks; a reconciling page's follower (`follow`) does it by its own `soon`. Nothing
