@@ -1,7 +1,7 @@
 // K11.1 USE COUNTED ONCE, NEVER LOST (docs/REWARDS.md §3a), on fx and fy: A (fx, and its second device on fy) uses what B
 // posted. Two devices, then two tabs, counting one item at once are added up; a write refused once is not lost; a made-up
-// total is bounded by the item's age; a public total is one row; a day's statement adds every page's rows, and takes a
-// device's late one within its grace.
+// total is bounded by the item's age; a public total is one row; who a contribution goes to adds every page's rows, a
+// device's late one too.
 //   node k111-usage.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, pageReady, until, register, wordsForm, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
@@ -62,7 +62,7 @@ await A.ev(async ref => (await app.require("items")).signal(ref, "time", 1e12), 
 const seen = async (u, ref) => u.ev(async ref => { const i = (await (await app.require("items")).feed({ person: ref.slice(0, ref.lastIndexOf("/")) }, { kinds: ["post"], sort: "new", window: "all" })).find(x => x.ref === ref); return i && { counts: i.counts, line: (await app.require("signals")).summary(i) }; }, ref);
 let S; await until("seen", async () => (S = await seen(A2, refs[0]))?.counts?.time > 0, CROSS_DEVICE_MS).catch(() => {});
 check("a false total of 1e12 s is not shown", !(S?.counts?.time > 1e6) && S?.counts?.time > 0, S);
-// 5. one row a total, and the day's statement
+// 5. one row a total, and who a contribution went to
 const r = await A.ev(async ref => {
   const items = await app.require("items"), space = await app.require("space"), storage = await app.require("storage"), usage = await app.require("usage");
   const out = {};
@@ -81,29 +81,22 @@ const r = await A.ev(async ref => {
   await items.signal(sref, "time", 10); await items.signal(sref, "time", 25); await items.signal(sref, "view");
   await new Promise(r => setTimeout(r, 500));
   out.space = (await items.feed({ space: sp.id }, { kinds: ["post"], sort: "new", window: "all" })).find(x => x.ref === sref)?.counts;
-  // the day's statement: a contribution, two pages' rows of yesterday, then a third that arrives late
-  const day = usage.dayOf(Date.now() - 86400000), today = usage.dayOf();
-  const c = await storage.table("contrib"), u = await storage.table("usage"); await c.settled; await u.settled;
-  await c.put("c:1", JSON.stringify({ at: Date.now() - 5 * 86400000, amount: 30, days: 30 }));
+  // who a contribution of yesterday went to: two pages' rows of that day, then a third that arrives late
+  const day = usage.dayOf(Date.now() - 86400000);
+  const u = await storage.table("usage"); await u.settled;
   const by = n => "did:craftec:" + n + "/t1";
-  const row = (d, n, tag, s) => u.put("d:" + d + ":" + by(n) + tag, JSON.stringify({ kind: "video", s, b: 0, n: 0 }));
-  await row(day, "ana", "#aaaaaaaa", 100); await row(day, "ana", "#bbbbbbbb", 200); await row(day, "ben", "#aaaaaaaa", 100);
-  await usage.publishStatements();
-  const st = await storage.publicTail("statements", acc.shared); await st.answer?.();
-  const get = d => JSON.parse(st.rows().find(r => r.key === d)?.value ?? "null");
-  out.first = get(day);
-  await row(day, "ben", "#cccccccc", 200);
-  await usage.publishStatements();
-  out.late = get(day); out.today = get(today); out.days = st.rows().map(r => r.key);
-  const l = await usage.ledger(); out.refused = l.refused; out.total = l.total;
+  const row = (n, tag, s) => u.put("d:" + day + ":" + by(n) + tag, JSON.stringify({ kind: "video", s, b: 0, n: 0 }));
+  const lines = async () => Object.fromEntries((await usage.lines({ amount: 1000000n, days: 1, first: day }, 1)).map(([who, n]) => [who.slice(12), Number(n)]));
+  await row("ana", "#aaaaaaaa", 100); await row("ana", "#bbbbbbbb", 200); await row("ben", "#aaaaaaaa", 100);
+  out.first = await lines();
+  await row("ben", "#cccccccc", 200);
+  out.late = await lines();
   return out;
 }, refs[0]);
 check("a sum is one row, the old version's gone", JSON.stringify(r.profile) === '["⏱180"]', r.profile);
 check("…and in a space", r.space?.time === 25 && r.space?.view === 1, r.space);
-const share = (s, n) => (s?.creators?.["did:craftec:" + n] ?? 0) + (s?.unclaimed?.["did:craftec:" + n] ?? 0);
-check("yesterday: every page's rows added (3 to 1)", Math.abs(share(r.first, "ana") / share(r.first, "ben") - 3) < 1e-6 && r.first.final === false, r.first);
-check("a device's late row is counted within the grace (1 to 1)", Math.abs(share(r.late, "ana") / share(r.late, "ben") - 1) < 1e-6, r.late);
-check("every day adds up", r.refused === 0, { days: r.days, total: r.total, today: r.today });
+check("yesterday: every page's rows added (3 to 1), 90 of 100 in all", r.first.ana === 675000 && r.first.ben === 225000, r.first);
+check("a device's late row is counted (1 to 1)", r.late.ana === 450000 && r.late.ben === 450000, r.late);
 console.log(failed ? `RESULT FAIL (${failed})` : "RESULT PASS");
 await b.close();
 process.exit(failed ? 1 : 0);

@@ -236,7 +236,7 @@ export async function mount(ctx, el) {
   }
 
   // CONTRIBUTE (TOKEN §7g; `contributions`): your LEVEL, what you give, and who it went to so far — creators by your time
-  // on their items, keepers by the data their copies brought you, Craftworks the rest. EARNINGS: what pays you.
+  // and data on their items, Craftworks the rest (its storers' part is theirs too while storers are not paid: `usage.STORERS_PAID`). EARNINGS: what pays you.
   const grid = (head, rows, foot) => {
     const td = (v, i) => h("td", { className: i ? "num" : "" }, v instanceof Node ? v : String(v));
     return theme.table(head.map((x, i) => [x, i ? "num" : ""]), rows.map(r => r.map(td)), foot ? foot.map(td) : null);
@@ -279,7 +279,7 @@ export async function mount(ctx, el) {
     const state = (c, r) => (c.settled ? "paid out" : !r || r.why ? "waiting for witnesses" : `closes ${dayAt(r.first + r.days)}`);
     return h("div", { className: "wl" },
       h("section", {}, h("h3", { textContent: "Your level" }), grid(["Level", "Per month", "Until"], lv ? [[lv.name, String(lv.perMonth), plan.find(p => p.id === lv.id)?.until ?? "—"], ...plan.filter(p => p.id !== lv.id).map(p => [p.name, "", p.until])] : [])),
-      h("section", {}, h("h3", { textContent: "Contribute" }), h("p", { className: "note", textContent: "Of 100: 60 to the people whose work you use, 30 to those who keep it available, 10 to Craftworks. It can't be taken back." }), form, said),
+      h("section", {}, h("h3", { textContent: "Contribute" }), h("p", { className: "note", textContent: "Of 100: 90 to the people whose work you use, 10 to Craftworks. It can't be taken back." }), form, said),
       cs.length ? h("section", {}, h("h3", { textContent: "What you gave" }), grid(["From", "To", "Amount", ""], cs.map((c, i) => [usage.dayOf(c.at), usage.dayOf(c.at + (c.days - 1) * 86400000), String(c.amount), state(c, read[i])]))) : null,
       cs.length ? h("section", {}, h("h3", { textContent: "Who it went to so far" }), h("p", { className: "note", textContent: "Craftworks' part is what nobody else is owed yet; it shrinks as you use things." }), grid(["To", "Amount"], [...[...to].map(([d, n]) => [directory.nameEl(d), shown(n, dec)]), ["Craftworks", shown(house, dec)]])) : null);
   }

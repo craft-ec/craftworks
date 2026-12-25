@@ -2,8 +2,8 @@
 // contributions open (`kinds.LEVELS_OPEN`): A (fx) uses what B (fy) posted and contributes 100 for a day, closing early
 // (`close`); the split names B; A's level shows to B; once closed A's page settles it — B is paid 90 and Craftworks 10,
 // each matched in $CRAFT, locked.
-//   node k114-contribute.mjs did             // A logged in on fx: its account (hex), for the payment token
-//   HEIGHTS=1500 node k114-contribute.mjs <fresh>
+//   node k120-contribute.mjs did             // A logged in on fx: its account (hex), for the payment token
+//   HEIGHTS=1500 node k120-contribute.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
@@ -81,8 +81,8 @@ try {
   const paid = () => B.ev(async () => { const c = await app.require("contributions"); await c.work(); return c.paid(); });
   const p0 = await until("B sees what pays it", async () => { const l = await paid(); return l.length ? l : null; }, 120000, { every: 5000 }).catch(() => []);
   check("B sees 90 coming", p0[0]?.amount === String(90 * U) && !p0[0].settled, p0);
-  await A.go("/wallet/contribute"); await A.p.waitForTimeout(12000); await A.p.screenshot({ path: `${process.env.SHOTS ?? TRACE}/k114-contribute.png` });
-  await B.go("/wallet/earnings"); await B.p.waitForTimeout(12000); await B.p.screenshot({ path: `${process.env.SHOTS ?? TRACE}/k114-earnings.png` });
+  await A.go("/wallet/contribute"); await A.p.waitForTimeout(12000); await A.p.screenshot({ path: `${process.env.SHOTS ?? TRACE}/k120-contribute.png` });
+  await B.go("/wallet/earnings"); await B.p.waitForTimeout(12000); await B.p.screenshot({ path: `${process.env.SHOTS ?? TRACE}/k120-earnings.png` });
   // CLOSED, then settled by A's page.
   await until("it closed", async () => (await A.ev(async () => (await app.require("tokens")).now())) > close + 4, 900000, { every: 5000 });
   say("closed");

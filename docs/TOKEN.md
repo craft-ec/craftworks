@@ -678,7 +678,7 @@ people, each a household, devices and recovery words of their own, from differen
 | `keepers(rate, half-life, start)` | a decaying launch phase (§7d): a POT of `rate` per standing epoch, halving every `half-life` epochs from `start`, split by the epoch's STATEMENT among the accounts that proved keeping; each mints its line, locked as stake | the line's proof under the statement root (the contract) + that root accepted for the epoch (witnesses) |
 
 Deflation needs nothing global: a fixed genesis plus burns. Keeper issuance needs no global cap either: its rate decays
-by beacon height, and sybils gain only by holding real disk (REWARDS §4). It requires the storage PROOFS (deferred
+by beacon height, and sybils were to gain only by holding real disk (NOT SO as built: REWARDS §4, tried 12-25). It requires the storage PROOFS (deferred
 until money moves): they move ahead of payouts if this rule is chosen.
 
 ## 7. The Craftworks token
@@ -1103,6 +1103,18 @@ DID; only the sender and the recipient know who was paid.
   cannot spend).
 
 ## 8. Open in the architecture
+
+0. **BEFORE THE TOKEN IS SWITCHED ON** (owner 12-25: "token, reward and reputation wont be release until so much later
+   when we really make it stable"):
+   - PROOF OF STORAGE does not tell a storer from a cheat (REWARDS §4, tried on nodes): storers are not paid
+     (`usage.STORERS_PAID`), and the VOTES' "three accounts that each proved storage for a month" (§5b) guards nothing.
+     What a group must show instead is open; that a direct vouch of Wren starts it still holds.
+   - A contribution's SPLIT shows, under its payer's name, whose work they used: it must not.
+   - The identity delegate's level guard (`rules::guards`) trusts the card without checking the payment.
+   - Later vote tables are not signed by anyone yet; a one-way move to a corrected token version is not built.
+   - How WREN reaches people, and what PRO and VIP cost.
+   - PAYING ONESELF makes $CRAFT at about 0.11 WREN each (§7g). Reputation does not count towards rewards (owner 12-25);
+     a monthly limit on what one account is matched, by its reputation, is an option if it is ever abused.
 
 1. The BEACON's cadence (§5a) — mechanism designed, `K`/`S`/`s` calibrated from measurement; special hardware's
    speed-up unmeasured.

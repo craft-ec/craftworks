@@ -100,6 +100,36 @@ the keepers' share alone. Opens and views are never paid.
 
 ## 4. Carriers: keepers who prove they hold
 
+**NOT PAID YET (12-25). TRIED on private nodes, freenet 0.2.160, against storers who cheat** (`tools/token-live`, modes
+`storage-put` and `storage`: the real standing contract, the statement's own audit; a file of 40 pieces of 256 KiB):
+
+| Storer | Its proof |
+|---|---|
+| holds the file | taken |
+| has nothing, makes its hashes up | refused by the audit |
+| has nothing, gives another storer's hashes | refused by the audit (a hash is bound to its key) |
+| has nothing, reads each asked piece from the network when asked | TAKEN (34 pieces of 40 in 0.5 s) |
+| commits to ONE piece | TAKEN |
+| five accounts answering from one copy | TAKEN for each that was asked often enough (4 of 5) |
+
+Every record was made after its epoch was over, at once. About 4.5 s of one core a sampled height, four needed an epoch.
+Read in the code, the same: `kept` never looks at WHICH files a record commits to; `statement.proven > 0` is "ever
+proved", not "lately"; the challenge is 16 pieces a height whatever is claimed (it does not grow with the claim, as said
+below). In the app (`k121-storage`) two accounts were named keepers of a file put up minutes before that neither had kept.
+
+- **What can be fixed:** the commitment must be exactly what the assignment gave, the challenge must grow with it, the
+  proof must be of the epochs paid for, and answers must come within a beat.
+- **What no rule here fixes (not tried, judged):** a public piece can be read by anyone when asked, so a proof shows it
+  can be had, not that this account stores it; and accounts are free, so one copy answers for as many as its machine has
+  time to seal for. A copy unique to each keeper, slow to make, would serve no reader (Freenet serves the plain piece),
+  and is won by the fastest machine, which the owner ruled out (TOKEN §5b).
+- **SERVING RECEIPTS are not possible either** (read in freenet 0.2.160 and 0.2.181, `operations/get.rs`): a get is passed
+  from node to node, its answer names no peer, and nodes on the way keep a copy and answer the next reader.
+- **UNTIL A PROOF PASSES THAT TEST** the carriers' 30 goes as for a file nobody keeps: to the item's CREATOR (owner
+  10-07), so 90 to creators and 10 to Craftworks (`usage.STORERS_PAID`). Files are still kept as assigned, unpaid.
+- **The VOTES lean on the same proof** (a group counts by three accounts that each proved storage a month, TOKEN §5b):
+  it costs next to nothing to fake, so it is no guard. To be settled before the token is switched on.
+
 Freenet does not tell a reader which node answered (a get may be answered by any node that cached it on the way), so
 bandwidth cannot be paid per answer: **pay the holders, weighted by demand** (owner 2026-10-06). And Freenet does not
 keep data forever — a node holds a bounded number of contracts and drops the least recently read first, so a file

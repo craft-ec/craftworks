@@ -42,6 +42,10 @@ export function frame(cap, ctx) {
 // HOW A DAY'S MONEY IS SPLIT BY THAT DAY'S USE (rewards §2) — the one rule, in exact fractions of the day: `give(to, who,
 // num, den)`. `use`: { owned: [{ by, s }] — others' items and their seconds —, files: [{ b, by, keepers }] — the data
 // each file brought, its item's maker, who keeps it }. `me` is given nothing. What is given to nobody is the network's.
+// STORERS ARE NOT PAID YET (12-25): what a storer proves does not say it stored THIS file, nor that it stored anything
+// (docs/REWARDS.md §4, "TRIED"), so a file is as one nobody keeps: its part is its item's maker's. On again once a proof
+// passes `token-live … storage`.
+export const STORERS_PAID = false;
 const SPLIT = { creators: 60, carriers: 30 }; // of 100 (placeholders until the token's published rules)
 function splitDay({ owned, files }, me, give) {
   const time = owned.reduce((n, r) => n + tenths(r.s), 0n);
@@ -252,6 +256,7 @@ export async function start(ctx) {
     const t = await storage.table("usage");
     const held = new Map();
     async function keepers(day, root, key) {
+      if (!STORERS_PAID) return [];
       const k = `k:${day}:${root}`;
       const was = parse(t.rows().find(r => r.key === k)?.value);
       if (was) return was;
