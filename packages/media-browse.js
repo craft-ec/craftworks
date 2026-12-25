@@ -304,7 +304,7 @@ export async function start(ctx) {
     async function fromCatalog() {
       if (!at.guest && !ownRead) {
         const ks = one ? kindsOf(one.by) : kinds.inDomain(domain);
-        ownRead = ctx.background("media browse: your places", ctx.require("items").then(i => i.feed({ feed: true }, { kinds: ks, sort: "new", window: "all" })).then(its => (its?.length && ((own = its), view.refresh()))));
+        ownRead = ctx.background("media browse: your places", ctx.require("items").then(items => items.feed({ feed: true }, { kinds: ks, sort: "new", window: "all" })).then(its => (its?.length && ((own = its), view.refresh()))));
       }
       if (one) {
         await (next === undefined ? more() : arrived());
@@ -342,17 +342,23 @@ export async function start(ctx) {
       const g0 = { by, key, names, name: names.at(-1), sub: names.length > 1 ? names[0] : "", path: M.pathOf(by, ...names), items: [], cover: null };
       const set = g => (g ? draw(g) : null);
       if (seen.has(key)) return set(seen.get(key));
-      const tile = draw(g0);
-      tile.look = (tries = 0) => ctx.background("media browse: a name", (async () => {
+      let tile = draw(g0);
+      const look = (tries = 0) => ctx.background("media browse: a name", (async () => {
         // (Not answered in time: looked for again, like one still arriving.)
         const page = await catalog.read.strict(by, names, { kinds: kinds.inDomain(domain), n: 12 }).catch(e => ({ items: [], next: null, arriving: true, e }));
         if (page.e && tries >= 6) throw page.e;
         const g = M.of(page.items).find(by, names);
-        if (!g && page.arriving && tries < 6) return void setTimeout(() => tile.isConnected && tile.look(tries + 1), 1500 * (tries + 1));
-        seen.set(key, g ? { ...g, some: !!page.next } : null);
-        const now = set(seen.get(key));
-        now ? tile.replaceWith(now) : tile.remove();
+        // (Some of them on their way: what has come is drawn, and the rest looked for.)
+        const later = page.arriving && tries < 6;
+        if (g || !later) {
+          seen.set(key, g ? { ...g, some: !!page.next || later } : null);
+          const now = set(seen.get(key));
+          now ? tile.replaceWith(now) : tile.remove();
+          tile = now ?? tile;
+        }
+        if (later) setTimeout(() => tile.isConnected && look(tries + 1), 1500 * (tries + 1));
       })());
+      tile.look = look;
       near.observe(tile);
       return tile;
     }

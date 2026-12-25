@@ -204,6 +204,16 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   handles are not unique, the id is. One definition (`directory.shown`); no page formats a person itself.
 - **Indexes are one shape** with a visibility — public (directory, tag index, comments) or sealed (inbox) — as edges
   are (public tags, private labels).
+- **The public catalogs** (`catalog`, by the schemas in `kinds`): each item type declares which of its fields are browsed
+  by (artist, album, writer, genre, year …), and a public item is listed under each. One list per name, shared by every
+  type that has the field (a book and its audiobook: one writer), never one per month and never one for two fields
+  together: a page that wants both reads two lists and compares `ref`s. An entry is `{ ref, kind, at }` and nothing else,
+  as anyone may add one and nobody can take one back; the item itself, opened, says whether it belongs. Addresses are
+  `catalog/1/<catalog>/<key>`, the names of a catalog at `catalog/1/names/<catalog>`; a new format is a new number. A list
+  goes on into further bags when one is full and is read from its end (`index` `bag.long`). A large one is in PARTS, which
+  its own address lists before anything is put in them, so a page of any version finds every part: names by first letter,
+  genre, category, year, platform, format and license by item type. Not catalogued: a photo's place (it would say who was
+  where), an ISBN (one book), numbers within an album or show. Private, unlisted, PRO/VIP and members' items never are.
 - **Nothing is asked for that a record does not say exists.** A "not there" costs the network a whole search (a minute
   or more on a real network), so every read follows a record: a table's place in its writer's catalog (never made / at
   its blinded name), a space's writers in its sealed writers bag, a public space's act writers in its acts bag, a public
