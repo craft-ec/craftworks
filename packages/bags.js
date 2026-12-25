@@ -86,6 +86,9 @@ export async function start(ctx) {
   // `sure: false`: the node's word that it took it is enough (a report) — the bag is not read a second time.
   // `strict`: a bag that does not answer is not one with room (it throws: nothing dropped, asked again by the caller);
   // silent only AFTER the drop, the node took it — never dropped again in the bags after.
+  // (Only past a FULL bag: one not full keeps what it is given, so a read back without it is an older copy — asked before
+  // the drop, by another writer of this page. 12-25, four uploads at once: 120 of 1,400 went on to bags after one with
+  // room, where no reader looks.)
   async function chained(addressOf, epoch, item, what, { sure = true, strict = false } = {}) {
     const want = item.join(",");
     const has = items => items.some(i => i.join(",") === want);
@@ -100,7 +103,7 @@ export async function start(ctx) {
         if (e?.kind === "not-yet") return null;
         throw e;
       });
-      if (kept === null || has(kept)) return;
+      if (kept === null || has(kept) || !full(kept)) return;
     }
     throw new Error(`${what}: its bags are full`);
   }

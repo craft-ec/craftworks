@@ -36,10 +36,13 @@ const [enc, dec] = [new TextEncoder(), new TextDecoder()];
 const hex = b => Buffer.from(b).toString("hex");
 let silent = false; // the node does not answer a read
 let puts = 0;
+let slow = 0; // ms a read takes
 
 // A PAGE: its own copies of the bags it read (`held`), as `node.contract` keeps them.
 async function page(module) {
   const held = new Map();
+  const asked = new Map();
+  let reads = 0; // asked of the node
   const core = {
     bag_add: (_code, address, payload) => [hex(address), { address: hex(address), text: dec.decode(payload) }, null],
     bag_payloads: (_address, id) => [...(held.get(id)?.keys() ?? [])].map(t => enc.encode(t)),
@@ -55,17 +58,23 @@ async function page(module) {
     core,
     glue: { CraftworksCore, bag_open_epoch: () => 0 },
     WAIT: { hint: 20, answer: 50 },
-    ask: async frames => (add(frames.address, frames.text), (puts += 1), { kind: "put" }),
+    ask: async frames => (slow && (await new Promise(r => setTimeout(r, puts % 5))), add(frames.address, frames.text), (puts += 1), { kind: "put" }),
     within: (p, ms, dflt) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]),
     listen: () => {},
     onContract: () => {},
     changed: id => held.delete(id),
     contract: async id => {
       if (held.has(id)) return { held: true };
+      reads += 1;
       if (silent) return { kind: "silent" };
       if (!bags.has(id)) return { kind: "get-failed" };
-      held.set(id, new Map(bags.get(id)));
-      return { kind: "got", id };
+      // (What it holds as it is asked, one answer for all who ask meanwhile: `slow`, as a node is.)
+      if (!slow) return held.set(id, new Map(bags.get(id))), { kind: "got", id };
+      if (!asked.has(id)) {
+        const now = new Map(bags.get(id));
+        asked.set(id, new Promise(r => setTimeout(r, slow + (reads % 3) * 3)).then(() => (held.set(id, now), asked.delete(id), { kind: "got", id })));
+      }
+      return asked.get(id);
     },
     bytes: h => new Uint8Array(Buffer.from(h, "hex")),
     didBytes: x => x,
@@ -83,7 +92,7 @@ async function page(module) {
   parts.bags = await bagsMod.start(ctx);
   const index = await module.start(ctx);
   // What was pushed since: its copies are the old ones.
-  return { index, fresh: () => held.clear() };
+  return { index, fresh: () => held.clear(), reads: () => reads };
 }
 const AT = Date.UTC(2026, 11, 25);
 const MONTH = "2026-12";
@@ -134,6 +143,17 @@ test("a page from before and this one, both writing to a month that has continue
   assert.equal(lost.length, 176);
   for (const x of lost) await now.index.discoverPoint("audio", AT, x);
   assert.equal((await refs(now)).size, 1260);
+});
+
+test("several listed at once: none goes past a bag with room", async () => {
+  bags.clear();
+  slow = 2;
+  const p = await page(mod);
+  let i = 0;
+  await Promise.all(Array.from({ length: 8 }, async () => { while (i < 500) await p.index.discoverPoint("audio", AT, ptr("me", i++)); }));
+  slow = 0;
+  assert.equal(bags.size, 1);
+  assert.equal((await refs(await page(mod))).size, 500);
 });
 
 test("a node that does not answer: nothing dropped, and said", async () => {
