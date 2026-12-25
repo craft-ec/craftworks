@@ -46,3 +46,12 @@ pub fn random32() -> Result<[u8; 32]> {
 pub fn open_report(seed: &[u8; 32], payload: &[u8]) -> Option<serde_json::Value> {
     serde_json::from_slice(&craftworks_identity::open_with(seed, payload)?).ok()
 }
+/// What a PERSON reported (packages/report.js `letterOf`): `LOCK ‖ body` — the lock, sealed to this key, holds the secret
+/// the body opens with, which the reporter holds too. One from before 12-26 is sealed to this key whole.
+pub fn open_letter(seed: &[u8; 32], payload: &[u8]) -> Option<serde_json::Value> {
+    const LOCK: usize = 32 + 24 + 32 + 16;
+    open_report(seed, payload).or_else(|| {
+        let (lock, body) = payload.split_at_checked(LOCK)?;
+        open_report(&craftworks_identity::open_with(seed, lock)?.try_into().ok()?, body)
+    })
+}
