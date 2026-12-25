@@ -129,7 +129,8 @@ export async function start(ctx) {
     const t = await ctx.optional("video-studio: probe", probe(file), () => null);
     const tags = t ? Object.fromEntries(["title", "artist", "album", "year", "genre"].map(k => [k, t[k]]).filter(([, v]) => v)) : {};
     const ref = await made(file, opts);
-    return Object.keys(tags).length ? { ...ref, tags } : ref;
+    // (Sent as it is, it has only what was read here: its cover and its length.)
+    return { ...(t?.cover ? { preview: t.cover } : {}), ...(t?.duration ? { duration: t.duration } : {}), ...ref, ...(Object.keys(tags).length ? { tags } : {}) };
   }
   async function made(file, opts) {
     try {
@@ -266,7 +267,7 @@ export async function start(ctx) {
     const M = await mb();
     const input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
     const t = await ctx.optional("video-studio: input.getMetadataTags", input.getMetadataTags(), () => ({}));
-    return { title: t.title ?? null, artist: t.artist ?? null, album: t.album ?? null, genre: t.genre ?? null, year: t.date ? new Date(t.date).getFullYear() : null, lyrics: t.lyrics ?? null, cover: await coverOf(t), video: !!(await ctx.optional("video-studio: input.getPrimaryVideoTrack", input.getPrimaryVideoTrack(), () => null)) };
+    return { title: t.title ?? null, artist: t.artist ?? null, album: t.album ?? null, genre: t.genre ?? null, year: t.date ? new Date(t.date).getFullYear() : null, lyrics: t.lyrics ?? null, cover: await coverOf(t), duration: await ctx.optional("video-studio: input.computeDuration", input.computeDuration(), () => null), video: !!(await ctx.optional("video-studio: input.getPrimaryVideoTrack", input.getPrimaryVideoTrack(), () => null)) };
   }
   const widthFor = (w, h, hh) => Math.max(2, Math.round((hh * w) / h / 2) * 2);
   // ONE RENDITION made and stored: its manifest entry (null: this browser's encoder refused it).
