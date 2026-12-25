@@ -135,7 +135,7 @@ export function install(ctx, { handled, stateOf, theme }) {
       const key = (() => {
         try {
           if (data instanceof Node) return data.outerHTML ?? data.textContent; // (a built screen: as it reads)
-          return JSON.stringify([st ?? null, data]);
+          return JSON.stringify([st ?? null, data?.state?.more ?? null, data?.state?.page ?? null, !!data?.state?.arriving, data]); // (a list's next page, `feed-bar`: even one that added nothing)
         } catch {
           return String(Math.random());
         }

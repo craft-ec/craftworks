@@ -1,19 +1,23 @@
 // FEED BAR, a component: the one way every content app (Board, Videos, Audio, a composed app) chooses and orders what
-// it lists — as Grid's. A FEED picks the set: New (by date, a month at a time, older as the end is scrolled to), Hot
+// it lists — as Grid's. A FEED picks the set: New (by date, 20 at a time, more as the end is scrolled to), Hot
 // (every vote and comment), Best (net votes and comments), Rising (interactions per hour of age), Top (net votes, or
 // comments) or Popular (how many people viewed it) — the ranked ones over TODAY, THIS WEEK or THIS MONTH, their counts
 // over the same window (`items.list`). A SORT then only reorders what is shown: by time, votes, comments or views, ▲▼.
-// What is read is that window, never all.
+// Each shows 20 and more as its end is scrolled to; what is read is what holds those (New), or that window, never all.
 //
-//   const bar = (await ctx.require("feed-bar")).create({ onChange: draw, kinds: [{ id, label }] })   // one setup for all
+//   const bar = (await ctx.require("feed-bar")).create({ onChange: draw, onMore: refresh, kinds: [{ id, label }] })   // one setup for all
+//                                                  // (`onMore`: the list alone read again, the page and its place kept)
 //   bar.kind()                                     // the kind chosen (null: all)
 //   host.append(bar.el())                         // the controls (drawn again with each list)
 //   await items.list(where, bar.sort(), kind, bar.options())   // the feed and its window
 //   bar.reorder(list)                              // the shown set in the chosen sort
-//   bar.older(label, shown)                        // New: a button reaching a month further back — and, while the last
-//                                                  // month added items (`shown`: how many are listed), its end in view
-//                                                  // reaches further on its own; an empty or stalled list waits for a click
-//   bar.span()                                     // words for the window ("this week", "in the last 30 days")
+//                                                  // (given the list as it was read: it says whether there are more)
+//   bar.older(label, shown)                        // a button for the next 20 — null: these are all. Its end in view asks
+//                                                  // on its own; a list that keeps adding nothing (`shown`) waits for a click
+//   const cards = feedBar.keeper()   cards(list, make)   // a list's elements, made again only for an item that changed
+//   bar.span()                                     // words for the window ("this week"; New has none: "yet")
+const PAGE = 20;
+const STALL = 5;
 export async function start(ctx) {
   const { h, icon } = await ctx.require("theme");
   const style = document.createElement("style");
@@ -39,14 +43,15 @@ export async function start(ctx) {
   // to pagination and smart loading only"): no app picks its own start — every feed opens on New (paged: Older, and
   // more as its end is scrolled to — no period); the RANKED feeds have their period; an app's sub-kinds are the bar's
   // own KIND filter (`kinds`: e.g. movie, episode, short), never chips of its own.
-  function create({ onChange = () => {}, kinds = [] } = {}) {
-    const st = { sort: "new", window: "week", by: "votes", reorder: "ranked", desc: true, months: 1, counts: [], kind: null };
+  function create({ onChange = () => {}, onMore = onChange, kinds = [] } = {}) {
+    const st = { arriving: false, sort: "new", window: "week", by: "votes", reorder: "ranked", desc: true, count: PAGE, more: false, counts: [], kind: null };
+    const again = () => ((st.count = PAGE), (st.counts = []));
     const changed = () => onChange(st);
-    const pick = (ariaLabel, options, value, set) => h("select", { ariaLabel, onchange: e => (set(e.target.value), changed()) }, ...options.map(([v, t]) => h("option", { value: v, textContent: t, selected: v === value })));
+    const pick = (ariaLabel, options, value, set) => h("select", { ariaLabel, onchange: e => (set(e.target.value), again(), changed()) }, ...options.map(([v, t]) => h("option", { value: v, textContent: t, selected: v === value })));
     return {
       state: st,
       sort: () => st.sort,
-      options: () => ({ window: st.sort === "new" ? 30 * st.months : st.window, by: st.by }),
+      options: () => ({ ...(st.sort === "new" ? {} : { window: st.window }), by: st.by, count: st.count }),
       // The KIND chosen (null: all of the app's kinds).
       kind: () => st.kind,
       el: () =>
@@ -54,7 +59,7 @@ export async function start(ctx) {
           "div",
           { className: "cw-feedbar" },
           h("div", { className: "feeds", role: "group", ariaLabel: "Which ones" }, ...[["new", "New"], ["hot", "Hot"], ["best", "Best"], ["rising", "Rising"], ["top", "Top"], ["popular", "Popular"]].map(([v, t]) =>
-            h("button", { type: "button", textContent: t, ariaPressed: String(st.sort === v), onclick: () => ((st.sort = v), (st.months = 1), (st.counts = []), changed()) }))),
+            h("button", { type: "button", textContent: t, ariaPressed: String(st.sort === v), onclick: () => ((st.sort = v), again(), changed()) }))),
           h("div", { className: "narrow" },
             st.sort === "new" ? null : pick("Over", [["day", "Today"], ["week", "This week"], ["month", "This month"]], st.window, v => (st.window = v)),
             st.sort === "top" ? pick("Top by", [["votes", "By votes"], ["comments", "By comments"]], st.by, v => (st.by = v)) : null,
@@ -64,23 +69,44 @@ export async function start(ctx) {
           ),
         ),
       reorder: list => {
-        if (st.reorder === "ranked") return list;
+        st.more = !!list.state?.more;
+        st.arriving = !!list.state?.arriving;
         const key = { time: p => p.at, votes: p => p.score ?? 0, comments: p => p.comments ?? 0, views: p => p.counts?.view ?? 0 }[st.reorder];
-        return [...list].sort((a, b) => (st.desc ? key(b) - key(a) : key(a) - key(b)) || b.at - a.at);
+        const out = key ? [...list].sort((a, b) => (st.desc ? key(b) - key(a) : key(a) - key(b)) || b.at - a.at) : [...list];
+        return list.state ? ctx.stated(out, { ...list.state, page: st.count }) : out;
       },
-      // NEW reaches a month further back — on a click, or as the end comes into view, but only while reaching back
-      // still finds items (the month before added some): an empty list, or one a month added nothing to, would
-      // otherwise reach back forever on its own.
+      // THE NEXT PAGE — on a click, or as the end comes into view. (While some of this page is still arriving
+      // it waits: it is drawn again when it has. What is listed may be fewer than were asked for: an app
+      // shows only some of them. A few pages in a row that add nothing, and it waits for a click.)
       older: (label = "Older", shown = 0) => {
-        if (st.sort !== "new") return null;
-        st.counts[st.months] = shown;
-        const b = h("button", { type: "button", className: "cw-feedbar-older", textContent: label, onclick: () => ((st.months += 1), changed()) });
-        const grew = shown > 0 && shown > (st.counts[st.months - 1] ?? 0);
-        if (grew) new IntersectionObserver((es, io) => es.some(e => e.isIntersecting) && (io.disconnect(), b.click()), { rootMargin: "300px" }).observe(b);
+        if (!st.more) return null;
+        const page = st.count / PAGE;
+        st.counts[page] = shown;
+        const b = h("button", { type: "button", className: "cw-feedbar-older", textContent: label, onclick: () => ((st.count += PAGE), onMore(st)) });
+        b.dataset.page = page;
+        if (!st.arriving && (page <= STALL || shown > (st.counts[page - STALL] ?? 0))) new IntersectionObserver((es, io) => es.some(e => e.isIntersecting) && (io.disconnect(), b.click()), { rootMargin: "300px" }).observe(b);
         return b;
       },
-      span: () => (st.sort === "new" ? `in the last ${30 * st.months} days` : { day: "today", week: "this week", month: "this month" }[st.window]),
+      span: () => (st.sort === "new" ? "yet" : { day: "today", week: "this week", month: "this month" }[st.window]),
     };
   }
-  return { create };
+  // THE CARDS OF ONE LIST, each made once while its item stays the same: a list drawn again (its next page, a vote) makes
+  // only what is new. (Each card asks the page some ten things, and an app's frame may ask 400 a second: 120 posts drawn
+  // whole again took 4 to 6 s — 12-25.) `const cards = keeper()` for a list, then `cards(items, make)` at each draw.
+  const keeper = () => {
+    let had = new Map(); // ref → { as, el }
+    return (list, make) => {
+      const now = new Map();
+      const els = list.map(it => {
+        const as = JSON.stringify(it);
+        const was = had.get(it.ref);
+        const el = was?.as === as ? was.el : make(it);
+        now.set(it.ref, { as, el });
+        return el;
+      });
+      had = now;
+      return els;
+    };
+  };
+  return { create, keeper };
 }

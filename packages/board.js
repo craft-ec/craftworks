@@ -13,7 +13,8 @@ export async function mount(ctx, el) {
   const [posts, directory, person, theme, space, roles, cards] = await Promise.all(["items", "directory", "person", "theme", "space", "roles", "cards"].map(n => ctx.require(n)));
   const me = await space.me();
   // The FEED BAR (shared by every content app, as Grid's): the feed, its window, and a sort of what is shown.
-  const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw() });
+  const feedBar = await ctx.require("feed-bar");
+  const bar = feedBar.create({ onChange: () => draw(), onMore: () => listView?.refresh() });
   // WHERE Board is (`where`: the one reading of an address — yours, a space's, a person's, Discover), read at each draw.
   const whereCap = await ctx.require("where");
   let at = await whereCap.of({ kind: "post", app: "board" });
@@ -206,10 +207,11 @@ export async function mount(ctx, el) {
       return pub ? `No public posts ${span}.` : w.board ? `No posts ${span}.` : w.feed ? `Nothing ${span}: your spaces' boards, the people you follow and your friends post here.` : w.by === me ? `You have not posted ${span}.` : `No posts ${span}.`;
     };
     const host = h("div", { className: "posts" });
+    const cardsOf = feedBar.keeper();
     listView = ctx.view(host, {
       // SAVED: `where`'s (what you saved, of Board's kinds).
       read: async () => (w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", bar.options()))),
-      draw: list => h("div", { style: "display:contents" }, ...list.map(p => postCard(p)), w.saved ? null : bar.older("Older posts", list.length)),
+      draw: list => h("div", { style: "display:contents" }, ...cardsOf(list, p => postCard(p)), w.saved ? null : bar.older("Older posts", list.length)),
       looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty()), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
     });
     return [head, w.saved ? null : sortBar(), host].filter(Boolean);

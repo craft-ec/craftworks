@@ -8,6 +8,7 @@
 //
 //   const yours = await ctx.require("yours");
 //   await yours.held(kinds, since)     // the items listed ([{ ref, kind, title, … }]), or null: not whole for these
+//   await yours.newest(kinds, n)       // how far back the newest n go: { since, more }, or null: not held that far
 //   await yours.note(ref, item)        // one made or changed here (null: gone)
 //   await yours.keep(items, { kinds, since, whole, gone })   // the places read: the list made to match them
 //                                      // (`gone(entry)`: its place was read, so an entry not in `items` is dropped)
@@ -57,6 +58,16 @@ export async function start(ctx) {
     return entries(t).filter(e => kinds.includes(e.kind) && e.at >= since);
   }
 
+  // How far back the newest `n` of these kinds go, as far as the list holds them all: { since, more }, or null.
+  async function newest(kinds, n) {
+    const t = await tableOf();
+    if (!t) return null;
+    const mark = Math.max(...kinds.map(k => markOf(t, k)));
+    const ats = entries(t).filter(e => kinds.includes(e.kind) && e.at >= mark).map(e => e.at).sort((a, b) => b - a);
+    if (ats.length >= n) return { since: ats[n - 1], more: mark > 0 || ats.length > n };
+    return mark === 0 ? { since: 0, more: false } : null;
+  }
+
   // One write at a time: each compares with what the one before left.
   let queue = Promise.resolve();
   const inTurn = f => {
@@ -92,5 +103,5 @@ export async function start(ctx) {
         ];
       }),
     );
-  return { held, note, keep };
+  return { held, newest, note, keep };
 }

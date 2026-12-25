@@ -293,6 +293,7 @@ export async function start(ctx) {
       arriving = page.arriving;
     }
     let arriving = false;
+    let looks = 0;
     // (Listed and not there: gone, or its place still arriving: asked again when something has.)
     const missing = new Set();
     async function arrived() {
@@ -310,7 +311,10 @@ export async function start(ctx) {
         await (next === undefined ? more() : arrived());
         while (next && !arriving && (WHOLE.has(one.by) || !got.size) && got.size < MOST) await more();
         const its = [...got.values(), ...own.filter(i => !got.has(i.ref))];
-        return its.length ? its : arriving ? ctx.stated([], { s: "unknown", why: "its items are arriving" }) : null;
+        if (its.length) return its;
+        // (Looked for a few times, then drawn as it is: its place may be closed for good. What comes later is still drawn.)
+        if (arriving && looks < 6) return setTimeout(() => view.refresh(), 1500 * ++looks), ctx.stated([], { s: "unknown", why: "its items are arriving" });
+        return missing.size ? [] : null; // (what was listed is gone: nothing here. Nothing listed: read as before the catalogs)
       }
       if (!known.parts) await moreNames();
       return known.names.length || own.length ? { own, names: known.names.length } : null;
