@@ -20,8 +20,8 @@ export async function start(ctx) {
     .cw-find .art img { flex: 1 1 0; min-width: 0; height: 100%; object-fit: cover; transition: transform .25s; }
     .cw-find .art:hover img { transform: scale(1.04); }
     .cw-find .art > .cw-i { position: absolute; right: -14px; bottom: -22px; width: 116px; height: 116px; color: #fff; opacity: .2; }
-    .cw-find .what { display: grid; align-content: start; gap: 4px; padding: 0 var(--cw-space-4); min-width: 0; }
-    .cw-find .what > .cw-face { position: relative; margin: -28px 0 4px; box-shadow: 0 0 0 4px var(--cw-chrome); }
+    .cw-find .what { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 4px; padding: 0 var(--cw-space-4); min-width: 0; }
+    .cw-find .what > .cw-face { justify-self: start; position: relative; margin: -28px 0 4px; box-shadow: 0 0 0 4px var(--cw-chrome); }
     .cw-find .name { color: var(--cw-fg); text-decoration: none; font-size: 1.15rem; font-weight: 650; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
     .cw-find .name:hover { text-decoration: underline; }
     .cw-find .what p { margin: 0; color: var(--cw-muted); font-size: var(--cw-text-sm); }
