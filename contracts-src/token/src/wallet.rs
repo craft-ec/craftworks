@@ -12,7 +12,7 @@ use crate::{supply, timed, Body, ChainParams, Definition, Entry, State, Tok, Why
 pub const FRESH: u64 = supply::EPOCH;
 /// The heights at a table's start in which its holders witness nothing: the last signatures of the table before are on
 /// their way, and must not meet another entry accepted at the same place.
-pub const SETTLE: u64 = 3;
+pub const SETTLE: u64 = crate::MARGIN;
 
 /// Where a wallet (or a witness) reads from: the clock's VOTES (whose signature counts when), the witness signatures held
 /// for a place (chain id, seq), and what the entries name.

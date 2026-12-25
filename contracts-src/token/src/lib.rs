@@ -95,7 +95,7 @@ pub struct Definition {
     pub nonce: [u8; 16],
     /// Its CLOCK: the beacon contract whose height stamps every entry (TOKEN §5a).
     pub beacon: [u8; 32],
-    /// The FINALITY MARGIN, in beacon steps (TOKEN §3: 10 for real; tests use less).
+    /// The FINALITY MARGIN, in beacon steps (TOKEN §3: [`MARGIN`] for real; tests use less).
     pub margin: u64,
     /// The KEY LOG's code hash: every owner is a DID, its keys in its key log (TOKEN §1).
     pub idlog: [u8; 32],
@@ -345,6 +345,10 @@ impl Tok {
 /// 10¹²: at 18 decimals a large supply overflows; 0 for items: a copy is whole).
 pub const DECIMALS: u8 = 9;
 pub const UNIT: u128 = 1_000_000_000;
+/// THE FINALITY MARGIN every Craftworks token is made with, in heights of the clock — one BEAT of the network's (its height
+/// moves a beat at a time). An entry is taken while its stamp is within it: with less, one written just before a step was
+/// refused just after it, by whoever had seen the step (12-25, private nodes: a margin of 2 against a beat of 16).
+pub const MARGIN: u64 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChainParams {

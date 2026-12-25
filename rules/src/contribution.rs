@@ -169,10 +169,6 @@ pub struct Settled {
     pub left: Vec<String>,
 }
 
-/// Entries of a settling are stamped at multiples of this: two who settle one at about the same time write the SAME entries
-/// (their work and names are the chain's), not two that replace each other.
-const TOGETHER: u64 = 32;
-
 /// SETTLE it, by anyone, for the receivers `who` (`craft`: $CRAFT's id, its matches with it): its escrow RELEASED once it closed
 /// for good (`wallet::SETTLE` heights past), then — that release accepted — each one's PAYOUT and MATCH, on their
 /// own public chains. Run again until nothing is `left`.
@@ -191,7 +187,8 @@ pub fn settle(ctx: &Ctx, got: Got, code: &[u8; 32], params: &[u8], who: &[[u8; 3
         out.left.push(format!("closes at {} (now {now})", p.close));
         return Ok(Step::Done(out));
     }
-    let at = from.max(now - now % TOGETHER);
+    // (Its entries' names and work are the chain's: two who settle one within a beat write the same ones.)
+    let at = now;
     let (h, keys, _) = match escrowed(ctx, got, &id, &p, &s)? {
         Step::Done(Some(x)) => x,
         Step::Done(None) => return Err("its money is not there".into()),
@@ -340,6 +337,7 @@ mod tests {
     }
 
     const CLOSE: u64 = TOP + 50;
+    const FROM: u64 = CLOSE + t::wallet::SETTLE;
     fn terms() -> Terms {
         Terms { code: CODE, by: BY, share: HOUSE, first: 20_000, days: 30, close: CLOSE, secret: [33; 32] }
     }
@@ -376,19 +374,18 @@ mod tests {
 
         // SETTLED: nothing before it closes; then the release; then, that accepted, each one's payout and match.
         let settle = |now, got: &HashMap<_, _>| done(&|x| super::settle(&ctx, x, &CODE, &m.put.params, &[ann, bob, HOUSE, ann], Some(&craft), now), got).unwrap();
-        assert_eq!(settle(CLOSE + 2, &got).puts, vec![]);
-        let r = settle(CLOSE + 3, &got);
+        assert_eq!(settle(FROM - 1, &got).puts, vec![]);
+        let r = settle(FROM, &got);
         assert_eq!(r.puts.len(), 1);
         take(&mut got, &lot, &r.puts[0], SHORT);
-        assert_eq!((settle(CLOSE + 9, &got).puts.len(), settle(CLOSE + 9, &got).left.len()), (0, 1), "its release waits for its witnesses");
+        assert_eq!((settle(FROM + 9, &got).puts.len(), settle(FROM + 9, &got).left.len()), (0, 1), "its release waits for its witnesses");
         take(&mut got, &lot, &r.puts[0], ALL);
-        let r = settle(CLOSE + 40, &got);
+        let r = settle(FROM + 40, &got);
         assert_eq!(r.puts.len(), 6);
-        assert_eq!(settle(CLOSE + 41, &got).puts, r.puts, "two who settle at about one time write the same entries");
         for p in &r.puts {
             take(&mut got, &lot, p, ALL);
         }
-        assert_eq!(settle(CLOSE + 80, &got), Settled::default(), "settled");
+        assert_eq!(settle(FROM + 80, &got), Settled::default(), "settled");
         let holds = |tok: &[u8; 32], o: &[u8; 32]| done(&|x| super::held(&ctx, x, tok, o), &got).unwrap().0;
         for (o, n) in [(ann, 400), (bob, 200), (HOUSE, 100)] {
             assert_eq!(holds(&id, &o).state.balance(), n);

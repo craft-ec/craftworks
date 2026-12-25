@@ -3540,6 +3540,13 @@ mod js {
     fn token_ctx(token_code: &[u8], beacon: &[u8], idlog_code: &[u8]) -> Result<tokens::Ctx, JsValue> {
         Ok(tokens::Ctx { code_hash: *blake3::hash(token_code).as_bytes(), beacon: b32(beacon)?, idlog: *blake3::hash(idlog_code).as_bytes() })
     }
+    /// $CRAFT's definition on this site's network (`wallet::craft`).
+    fn craft_of(token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], contribution_code: &[u8], share: &[u8]) -> Result<(tokens::Ctx, craftworks_token_contract::Definition), JsValue> {
+        let ctx = token_ctx(token_code, beacon, idlog_code)?;
+        let matched = craftworks_token_contract::Matched { paid: b32(paid)?, program: *blake3::hash(contribution_code).as_bytes(), share: b32(share)? };
+        let d = craftworks_wallet::craft::definition(ctx.code_hash, ctx.beacon, ctx.idlog, matched);
+        Ok((ctx, d))
+    }
     /// The page's DEVICE (token entries, vouches): its node key, the account's credentials (its group's: this node's is picked, its key seq
     /// from the key log `did`'s, as read), and the signatures so far (`[[message, sig]]`). `None`: the key log not read.
     fn account_device(core: &Core, idlog_code: &[u8], did: &[u8; 32], public: &[u8], creds: &js_sys::Array, sigs: &js_sys::Array) -> Result<Option<tokens::Device>, JsValue> {
@@ -3976,10 +3983,13 @@ mod js {
         /// $CRAFT's token id on this site's network (hex): made as the match of what contributions (`contribution_code`) pay
         /// in the token `paid` (WREN), `share` Craftworks' account.
         pub fn craft_id(token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], contribution_code: &[u8], share: &[u8]) -> Result<String, JsValue> {
-            let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let matched = craftworks_token_contract::Matched { paid: b32(paid)?, program: *blake3::hash(contribution_code).as_bytes(), share: b32(share)? };
-            let d = craftworks_wallet::craft::definition(ctx.code_hash, ctx.beacon, ctx.idlog, matched);
+            let (ctx, d) = craft_of(token_code, beacon, idlog_code, paid, contribution_code, share)?;
             Ok(hex(&craftworks_token_contract::id(&ctx.code_hash, &d.encode())))
+        }
+        /// …and its contracts to PUT where they are not there yet (nobody's: the same from any page): `{ id, puts }`.
+        pub fn craft_puts(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], contribution_code: &[u8], share: &[u8]) -> Result<JsValue, JsValue> {
+            let (ctx, d) = craft_of(token_code, beacon, idlog_code, paid, contribution_code, share)?;
+            self.token_contract_puts(token_code, &ctx, &d)
         }
         /// The clock's OUTPUT at `height` (from its state as read; null: not there).
         pub fn beacon_out(&self, beacon: &[u8], height: f64) -> Result<JsValue, JsValue> {

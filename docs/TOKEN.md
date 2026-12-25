@@ -1106,7 +1106,8 @@ DID; only the sender and the recipient know who was paid.
 
 1. The BEACON's cadence (§5a) — mechanism designed, `K`/`S`/`s` calibrated from measurement; special hardware's
    speed-up unmeasured.
-2. The finality MARGIN — 10 beacon steps (measured: copies agreed in ≤ 6 s, n = 5; step 4).
+2. The finality MARGIN — `MARGIN`, 16 heights: one beat of the clock (80 s at 5 s a height; copies agreed in ≤ 6 s, n = 5,
+   step 4). Less than a beat refuses what was written just before a step.
 3. Lending — not built (owner 10-09); an app over escrow (§4) if ever wanted.
 4. The blocks door for a TREE BY ROOT: `blocks.fetch` races and rebuilds a table's blocks (the core knows their groups
    from the table's tail). A token history has a root, not a tail: the core gains a read-only tree session by root

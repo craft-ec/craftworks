@@ -179,6 +179,24 @@ export async function start(ctx) {
     }
     throw new Error("too many rounds");
   }
+  // $CRAFT's own contracts, PUT where the network does not have them (nobody's: any page may, the same bytes).
+  if (craft) ctx.background("tokens: craft", (async () => {
+    await read(craft);
+    if (!core.held_state(craft)?.length) await putAll(core.craft_puts(code, beacon, idlogCode, bytes(cfg.pay), contribution.code, contribution.share).puts);
+  })());
+  // WRITTEN AT A HEIGHT: `make(at)` builds and puts entries stamped `at`. A step of the clock meanwhile can leave them too
+  // old for a node that saw it (it refuses them, nothing written): made again at the new height — the same entries but
+  // for their stamps, so what was put of them already is only put again.
+  async function stamped(make) {
+    for (let n = 0; ; n++) {
+      const at = await now();
+      try {
+        return await make(at);
+      } catch (e) {
+        if (n >= 3 || (await now()) === at) throw e;
+      }
+    }
+  }
   // NOW: the beacon's height (every chain entry is stamped by it).
   async function now() {
     await read(clock.id);
@@ -271,10 +289,9 @@ export async function start(ctx) {
         const mine = left().filter(f => f.token === id && f.seed === seed.seed.slice(0, 16));
         if (!mine.length) continue;
         try {
-          const at = await now();
           const p = await run(() => core.wallet_private(code, beacon, idlogCode, bytes(id), mine.map(f => bytes(f.to))));
           if (BigInt(p.balance) > 0n) {
-            await payFrom({ seed: seed.seed, mine }, id, keys, BigInt(p.balance), at, null, current.seed);
+            await payFrom({ seed: seed.seed, mine }, id, keys, BigInt(p.balance), null, current.seed);
             ctx.log("wallet", { what: `what a removed device could spend of ${id.slice(0, 12)}… moved to the new wallet key` });
           }
           // (An edition's payee takes more sales: looked at again on every pass.)
@@ -340,8 +357,11 @@ export async function start(ctx) {
     // that does not read) stops no other.
     const take = async (a, what) => {
       try {
-        const r = await run(() => core.wallet_receive_private(code, beacon, idlogCode, a, at));
-        await putAll(r.puts);
+        const r = await stamped(async at => {
+          const r = await run(() => core.wallet_receive_private(code, beacon, idlogCode, a, at));
+          await putAll(r.puts);
+          return r;
+        });
         if (r.puts?.length) got++;
         pending += r.pending ?? 0;
         unwitnessed += r.unwitnessed ?? 0;
@@ -398,24 +418,25 @@ export async function start(ctx) {
   // PAY `amount` (smallest unit, a string) of the token `id` to the wallet whose card keys are `pay`, from this
   // wallet's private chains (every seed's, as many as it takes), each debit to a fresh one-time owner, announced.
   async function pay(id, pay, amount, to = null) {
-    const at = await now();
-    for (const g of await fromPrivate(id, BigInt(amount))) await payFrom(g, id, pay, g.amount, at, { token: id, kind: "send", to, at: Date.now() });
+    for (const g of await fromPrivate(id, BigInt(amount))) await payFrom(g, id, pay, g.amount, { token: id, kind: "send", to, at: Date.now() });
     await announceAll();
   }
   // ONE SEED's debits: `amount` of `id` from its chains `g.mine` to the card keys `pay`. `sent`: the row it leaves in the
   // wallet's history (null: none). `own`: the seed `pay` is of, when it is this wallet's own (what it takes kept found).
-  async function payFrom(g, id, pay, amount, at, sent, own = null) {
+  async function payFrom(g, id, pay, amount, sent, own = null) {
     const rand = crypto.getRandomValues(new Uint8Array(32));
-    const s = await run(() => core.wallet_send_private(code, beacon, idlogCode, bytes(id), bytes(g.seed), g.mine.map(f => bytes(f.a)), bytes(pay.scan), bytes(pay.spend), amount.toString(), rand, at));
-    // In the OUTBOX before the debit is put: the payment's announcements, and each chain's REST (moved to a fresh
-    // address of this wallet's own — a chain pays once: kept found now, announced so the account's other devices
-    // find it too).
-    for (const a of s.announces) {
-      if (own) await keepFound(a, own, id);
-      await outbox(a, at, sent);
-    }
-    await keepRest(s.rest, g.seed, id, at);
-    await putAll(s.puts);
+    await stamped(async at => {
+      const s = await run(() => core.wallet_send_private(code, beacon, idlogCode, bytes(id), bytes(g.seed), g.mine.map(f => bytes(f.a)), bytes(pay.scan), bytes(pay.spend), amount.toString(), rand, at));
+      // In the OUTBOX before the debit is put: the payment's announcements, and each chain's REST (moved to a fresh
+      // address of this wallet's own — a chain pays once: kept found now, announced so the account's other devices
+      // find it too).
+      for (const a of s.announces) {
+        if (own) await keepFound(a, own, id);
+        await outbox(a, at, sent);
+      }
+      await keepRest(s.rest, g.seed, id, at);
+      await putAll(s.puts);
+    });
   }
   // A one-time chain of this wallet's own, known before it is paid: kept found now, so the money is never lost sight of.
   async function keepFound(a, seed, token) {
@@ -433,14 +454,16 @@ export async function start(ctx) {
   // height `close`. A contribution a paying chain: each kept by `keep({ params, id, amount, secret })` and its contract put
   // BEFORE its money moves.
   async function give(amount, { first, days, close, keep }) {
-    const [{ me }, at] = [await device(), await now()];
+    const { me } = await device();
     for (const g of await fromPrivate(cfg.pay, amount)) {
       const [secret, rand] = [0, 0].map(() => crypto.getRandomValues(new Uint8Array(32)));
-      const s = await run(() => core.contribution_give(code, beacon, idlogCode, contribution.code, bytes(cfg.pay), me.didBytes, contribution.share, bytes(g.seed), g.mine.map(f => bytes(f.a)), g.amount.toString(), first, days, close, secret, rand, at));
-      for (const m of s.made) await keep({ params: m.params, id: m.id, amount: m.amount, secret: hexOf(secret) });
-      await putAll(s.made.map(m => m.put));
-      await keepRest(s.rest, g.seed, cfg.pay, at);
-      await putAll(s.puts);
+      await stamped(async at => {
+        const s = await run(() => core.contribution_give(code, beacon, idlogCode, contribution.code, bytes(cfg.pay), me.didBytes, contribution.share, bytes(g.seed), g.mine.map(f => bytes(f.a)), g.amount.toString(), first, days, close, secret, rand, at));
+        for (const m of s.made) await keep({ params: m.params, id: m.id, amount: m.amount, secret: hexOf(secret) });
+        await putAll(s.made.map(m => m.put));
+        await keepRest(s.rest, g.seed, cfg.pay, at);
+        await putAll(s.puts);
+      });
     }
     await announceAll();
   }
@@ -448,13 +471,14 @@ export async function start(ctx) {
   // step (§7f: a DID holds only stake), of what was already public.
   async function shield(me, id, amount) {
     const keys = Core.stealth_public(bytes((await seeds())[0].seed));
-    const at = await now();
     const { member, creds } = await device();
     // One random for the whole run: each round rebuilds the debit, and its one-time owner must stay the one signed.
     const rand = crypto.getRandomValues(new Uint8Array(32));
-    const s = await run(sigs => core.wallet_send(code, beacon, idlogCode, bytes(id), me.didBytes, bytes(keys.scan), bytes(keys.spend), amount, rand, at, member, creds, sigs));
-    await outbox(s.announce, at, { token: id, kind: "shield", to: me.did, at: Date.now() });
-    await putAll(s.puts);
+    await stamped(async at => {
+      const s = await run(sigs => core.wallet_send(code, beacon, idlogCode, bytes(id), me.didBytes, bytes(keys.scan), bytes(keys.spend), amount, rand, at, member, creds, sigs));
+      await outbox(s.announce, at, { token: id, kind: "shield", to: me.did, at: Date.now() });
+      await putAll(s.puts);
+    });
     await announceAll();
   }
   // A PAYEE: a fresh one-time owner of this wallet's own for the token `pay` — an edition's (it collects that

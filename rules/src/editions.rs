@@ -198,7 +198,7 @@ pub fn new_edition(ctx: &Ctx, item_ref: &str, payee: &[u8; 32], name: &str, cap:
         name: name.as_bytes().to_vec(),
         nonce,
         beacon: ctx.beacon,
-        margin: 2,
+        margin: t::MARGIN,
         idlog: ctx.idlog,
         mint: None,
         freeze: None,

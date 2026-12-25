@@ -1369,7 +1369,7 @@ async fn ondemand(w: &W) -> Result<()> {
 async fn serve(w: &W) -> Result<()> {
     let owner = std::env::var("PAY_OWNER").context("PAY_OWNER: the pay token's creator (hex DID)")?;
     let owner: [u8; 32] = (0..32).map(|i| u8::from_str_radix(&owner[2 * i..2 * i + 2], 16)).collect::<Result<Vec<_>, _>>()?.try_into().map_err(|_| anyhow::anyhow!("a DID is 32 bytes"))?;
-    let pd = T::Definition { genesis_owner: owner, decimals: 8, min_send: 1, genesis_amount: 1_000_000 * T::UNIT, ..w.def(1, b"WREN", 60) };
+    let pd = T::Definition { genesis_owner: owner, decimals: T::DECIMALS, margin: T::MARGIN, min_send: 1, genesis_amount: 1_000_000 * T::UNIT, ..w.def(1, b"WREN", 60) };
     let pay = w.put_def(&pd).await?;
     // (`SHARE`: Craftworks' account of the run, hex DID.)
     let share = std::env::var("SHARE").map(|s| format!(",\"share\":\"{s}\"")).unwrap_or_default();

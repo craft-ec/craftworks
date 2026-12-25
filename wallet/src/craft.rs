@@ -17,7 +17,7 @@ pub fn definition(code_hash: [u8; 32], beacon: [u8; 32], idlog: [u8; 32], matche
         name: b"CRAFT".to_vec(),
         nonce: *b"craftworks craft",
         beacon,
-        margin: 2,
+        margin: t::MARGIN,
         idlog,
         mint: None,
         freeze: None,
