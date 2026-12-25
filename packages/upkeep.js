@@ -223,9 +223,13 @@ export async function start(ctx) {
   // keys, so only its members read it): what this account's row says of it, written once a space (`about:<id>`, kept once).
   const ABOUT = "about";
   const describing = new Set(); // spaces whose description this page is writing now
+  // REFUSED (its table not answered for, no generation to write with yet): the space still works without it, so it is
+  // tried again later and later, 5 min doubling to an hour, never each tick (12-25, live: asked for 2 min and refused,
+  // begun again 30 s after, for as long as the page was open).
+  const describeAt = new Map(); // id → { at: not before, wait: the pause after the next refusal }
   function describeIn(sp, me) {
     const g = sp.governance;
-    if (!g?.owner || !g.nonce || describing.has(sp.id)) return;
+    if (!g?.owner || !g.nonce || describing.has(sp.id) || Date.now() < (describeAt.get(sp.id)?.at ?? 0)) return;
     describing.add(sp.id);
     // (In the background: a write waits for its group's tree to be clean — never the tick.)
     ctx.background(
@@ -236,10 +240,14 @@ export async function start(ctx) {
         await once.settled;
         if (once.rows().some(r => r.key === `about:${sp.id}` && r.value)) return;
         const d = { kind: sp.kind, name: sp.name, owner: g.owner, nonce: g.nonce, by: me.id, ...(sp.with ? { with: sp.with } : {}), ...(sp.circle ? { circle: sp.circle } : {}), ...(sp.group ? { group: sp.group } : {}) };
-        await (await storage.table(space.tableOf(sp, ABOUT), sp)).put(me.id, JSON.stringify(d));
-        await once.put(`about:${sp.id}`, String(Date.now()));
+        await (await storage.table(space.tableOf(sp, ABOUT), sp)).put(me.id, JSON.stringify(d), false); // (never the person's save, a click just before or not)
+        await once.put(`about:${sp.id}`, String(Date.now()), false);
       })()
-        .catch(e => ctx.failed("upkeep", e, `${sp.name}: its description: ${e?.message ?? e}`))
+        .catch(e => {
+          const wait = describeAt.get(sp.id)?.wait ?? 5 * 60000;
+          describeAt.set(sp.id, { at: Date.now() + wait, wait: Math.min(wait * 2, 60 * 60000) });
+          ctx.failed("upkeep", e, `${sp.name}: its description, tried again in ${wait / 60000} min: ${e?.message ?? e}`);
+        })
         .finally(() => describing.delete(sp.id)),
     );
   }
@@ -283,7 +291,7 @@ export async function start(ctx) {
       if (d.step === "listed") {
         await space.record(id, k.v);
         ctx.log("upkeep", { what: `${k.v.name}: put back on this person's list — its node read its list whole, naming this account` });
-      } else await (await (await ctx.require("storage")).table("keypacks")).put(`known-out:${id}|${k.ver}`, String(Date.now()));
+      } else await (await (await ctx.require("storage")).table("keypacks")).put(`known-out:${id}|${k.ver}`, String(Date.now()), false);
     }
   }
   // THE MANDATE: every shared space this person is in, NAMED (its id, name, owner, channel; a group of another space,

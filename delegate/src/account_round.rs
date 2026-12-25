@@ -477,7 +477,7 @@ fn step<H: Host>(h: &mut H, r: &Round, first: &mut Vec<Io>) -> Result<(Vec<Io>, 
         ops.len(),
         if saved { ", from its saved tree" } else { "" },
         // (WHAT WAITS, said — a merge left waiting marks nothing: G2c 3a.1, its mark stayed none and no line said why.)
-        if merged.waiting > 0 { format!("; {} waiting, at the root: {}", merged.waiting, root_waits(&merged.waits)) } else { String::new() },
+        if merged.waiting > 0 { format!("; {} waiting, at the root: {}", merged.waiting, root_waits(&merged.waits)) } else if !merged.aside.is_empty() { format!("; {} set aside for good ({})", merged.aside.len(), merged.aside[0]) } else { String::new() },
         if merged.refused.is_empty() { String::new() } else { format!("; {} refused: {}", merged.refused.len(), merged.refused[0].chars().take(120).collect::<String>()) }
     )]);
     let whole = pic.whole();

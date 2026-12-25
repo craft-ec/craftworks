@@ -64,7 +64,7 @@ Making, editing, moving or removing one updates it; the places themselves are st
 their answer replaces the list's and corrects it. An item is dropped only when its place was read without it, or the
 person is no longer in that space. A kind is answered from the list only from the time its `~<kind>` mark says it is
 whole; an item over 8 KB is listed cut (no cover, then a short text), and is not edited from there. What OTHERS wrote in one's spaces has no such
-list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k108-yours`.
+list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k109-yours`.
 
 **A feed is read by NUMBER** (12-25, `items.feed` `{ count }`; the feed bar asks 20 at a time, more as the end is scrolled
 to): New is the newest so many whenever they were made, never a span of days. Each place says down to what time it holds
@@ -72,7 +72,7 @@ every item; only the one that holds least far is read further (a space's next pa
 that many are known to be the newest — then only what holds them is opened, their comments and votes read. While a place
 has not answered yet, nothing older is read in its stead. An item that arrives late goes where its time puts it; one removed
 leaves its place to the next. Hot, Best, Rising, Top and Popular need every item of their period to rank it: they keep the
-period and show 20 of it at a time. Pages that sort a whole library (albums, artists) read it all. Check: `k109-by-number`.
+period and show 20 of it at a time. Pages that sort a whole library (albums, artists) read it all. Check: `k113-by-number`.
 
 **What shows first waits for nothing it does not show** (12-25): a person's posts are drawn from the newest page of their
 profile (`items.profilePosts` `soon`; `content.in` pages a public tail as it does a space's), said as still arriving; the
@@ -80,7 +80,7 @@ rest of the profile, whom one follows and who answered are read behind it, once,
 its counts. A ranked feed waits for them. Whatever looks something up in a profile, or changes it, asks for it read whole
 (`profileRoom`). What a feed needs is asked for together, by the page's address, while the app is still being drawn (whom
 one hides, one's own list, Home's list of this month): the feed joins those reads. A table's keys are asked for beside the
-reads that say who writes it, and stay held when the account's node looked and changed nothing. Checks: `k109-by-number`,
+reads that say who writes it, and stay held when the account's node looked and changed nothing. Checks: `k113-by-number`,
 `tools/identity-held.test.mjs`.
 
 A capability that applies to things applies to **every** kind of thing: moderation moderates a post, a comment, a vote or
@@ -224,7 +224,8 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
 - **Nothing is asked for that a record does not say exists.** A "not there" costs the network a whole search (a minute
   or more on a real network), so every read follows a record: a table's place in its writer's catalog (never made / at
   its blinded name), a space's writers in its sealed writers bag, a public space's act writers in its acts bag, a public
-  item in Discover's bag of its domain and month, an answer to one in that item's bag. Where no record says yet, the
+  item in Discover's bag of its domain and month (continued in further bags when it is full: `index` `discoverAddress`),
+  an answer to one in that item's bag. Where no record says yet, the
   thing is asked ONCE, the node's answer waited for (`node`'s `WAIT.answer`), and the answer recorded — a bag the node
   answers is not there is made, empty, by that reader; silence is never recorded. A page never waits on what it can
   show without (`WAIT.show`): the rest is merged as it comes. One bag read (`index`), one table read (`storage`), one

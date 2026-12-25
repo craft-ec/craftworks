@@ -32,24 +32,35 @@ const hex = buf => [...new Uint8Array(buf)].map(x => x.toString(16).padStart(2, 
 
 // A node answers 503 while it is still fetching a contract from the network ("Loading contract…"): that is "not yet",
 // never an answer. So a 503 is asked again, saying what it waits for, until LOADING_LIMIT; then it fails by name.
-// WANT (a sha256, hex): a body hashing otherwise is "not yet" too — the node still serves the version before (the
-// loader's site arrives apart from the app's: 11-03, v454 ran on the runtime before it).
+// WANT (a sha256, hex; the runtime's): `runtime/<sha256>.js` in THIS APP's OWN SITE comes before `url`. The manifest that
+// names the hash is in the same site, so the two always arrive together; the loader's site arrives apart from it. (12-25, v470: a node held the new app beside the loader's site of v469, whose runtime.js was another, and no
+// page opened there.) A body at `url` hashing otherwise is "not yet" too: the version before (11-03, v454).
 const LOADING_LIMIT = 120_000;
+const sha256 = async bytes => hex(await crypto.subtle.digest("SHA-256", bytes));
 async function get(url, what, want = null) {
   const t = performance.now();
+  const took = () => Math.round(performance.now() - t);
+  // (ASKED OF THE NODE every time — revalidated, a 304 when unchanged: the node sends no cache-control, so a browser
+  // reused the manifest by heuristic for a tenth of its age and ran the version before after a release; 10-30, k86-mls:
+  // the node served the build just published, the page ran the one before for 5 min.)
+  const ask = async from => {
+    const r = await fetch(from, { cache: "no-cache" });
+    return { status: r.status, bytes: r.ok ? new Uint8Array(await r.arrayBuffer()) : null };
+  };
+  if (want) {
+    const { bytes } = await ask(new URL(`runtime/${want}.js`, location.href)).catch(() => ({ bytes: null }));
+    if (bytes && (await sha256(bytes)) === want) return { bytes, ms: took() };
+    log("waiting", { what: `${what}: not in the app's own site${bytes ? " with the hash its manifest names" : ""}`, ms: took() });
+  }
   for (let tries = 1; ; tries++) {
-    // (ASKED OF THE NODE every time — revalidated, a 304 when unchanged: the node sends no cache-control, so a browser
-    // reused the manifest by heuristic for a tenth of its age and ran the version before after a release; 10-30, k86-mls:
-    // the node served the build just published, the page ran the one before for 5 min.)
-    const r = await fetch(url, { cache: "no-cache" });
-    const bytes = r.ok ? new Uint8Array(await r.arrayBuffer()) : null;
-    const got = bytes && want ? hex(await crypto.subtle.digest("SHA-256", bytes)) : null;
-    if (bytes && (!want || got === want)) return { bytes, ms: Math.round(performance.now() - t) };
-    const waited = Math.round(performance.now() - t);
+    const { status, bytes } = await ask(url);
+    const got = bytes && want ? await sha256(bytes) : null;
+    if (bytes && (!want || got === want)) return { bytes, ms: took() };
+    const waited = took();
     if (bytes && waited > LOADING_LIMIT) throw new Error(`${what}: the node serves ${got.slice(0, 12)}…, not ${want.slice(0, 12)}… after ${waited} ms`);
-    if (!bytes && (r.status !== 503 || waited > LOADING_LIMIT)) throw new Error(`${what}: HTTP ${r.status} from ${url.pathname} after ${waited} ms`);
+    if (!bytes && (status !== 503 || waited > LOADING_LIMIT)) throw new Error(`${what}: HTTP ${status} from ${url.pathname} after ${waited} ms`);
     log("waiting", { what: `${what}: ${bytes ? "the node serves the version before" : "the node is still fetching it"} (try ${tries})`, ms: waited });
-    say(`Your node is still getting Craftworks from the network (${Math.round(waited / 1000)} s)…`);
+    say(`${bytes ? "Your node still has an older copy of part of Craftworks and is getting the new one" : "Your node is still getting Craftworks from the network"} (${Math.round(waited / 1000)} s)…`);
     await new Promise(res => setTimeout(res, 1000));
   }
 }
@@ -64,7 +75,7 @@ try {
   const asked = get(new URL("manifest.json", location.href), "manifest");
   asked.catch(() => {}); // (met where the loader reads it)
   const { bytes, ms } = await get(new URL("loader.js", base), "loader");
-  log("loaded", { what: "loader", bytes: bytes.length, hash: hex(await crypto.subtle.digest("SHA-256", bytes)).slice(0, 12), ms });
+  log("loaded", { what: "loader", bytes: bytes.length, hash: (await sha256(bytes)).slice(0, 12), ms });
   const loader = await importBytes(bytes);
   const manifest = () => asked;
   await loader.run({ t0, params, log, on, get, manifest, importBytes, loaderBase: base });

@@ -50,13 +50,14 @@ const page = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
     find: async t => (await new Promise(r => setTimeout(r, 50)), !t.startsWith("did:craftec:") ? { unreadable: true } : names.has(t) ? { did: t, handle: names.get(t), passphrase: t === AWAY } : { missing: true }),
     open: async (did, p) => { if (p !== "a long passphrase here") throw new Error("that passphrase does not open this account's recovery"); return "ENTROPY"; },
   };
-  const mods = { auth, theme, recovery, keys: {}, node: { glue: { CraftworksCore: { entropy_of: w => { if (w.split(" ").length !== 12) throw "those are not recovery words"; return "WORDS"; } } } }, directory: { name: async did => shown(did) } };
+  const mods = { auth, theme, recovery, keys: {}, lifecycle: { carry: () => (window.carried = true) }, node: { glue: { CraftworksCore: { entropy_of: w => { if (w.split(" ").length !== 12) throw "those are not recovery words"; return "WORDS"; } } } }, directory: { name: async did => shown(did) } };
   const ctx = {
     require: async n => mods[n],
     background: (_, p) => p,
     optional: (_, p) => p,
     log: () => {},
     say: e => e.message,
+    every: (el, ms, fn) => { const t = setInterval(fn, ms); return () => clearInterval(t); },
   };
   Object.assign(window, { AWAY, NOPASS, accounts });
   const login = await (await import("/login.js")).start(ctx);
@@ -254,4 +255,21 @@ test("the PIN forgotten or locked: the proof of the account picked, its passphra
   await old.p.waitForFunction(() => window.said.unlock.length);
   assert.deepEqual((await old.p.evaluate(() => window.said.unlock))[0].slice(0, 2), ["246810", null]);
   await old.close();
+});
+
+test("the page left while the dialog was open: once logged in it starts again; not left, it is not", async () => {
+  for (const [left, loads] of [[true, 2], [false, 1]]) {
+    const p = await (await browser.newContext()).newPage();
+    let n = 0;
+    p.on("load", () => (n += 1));
+    await p.goto(`${base}?n=1`);
+    await p.waitForFunction(() => window.drawn === true, null, { timeout: 10000 });
+    if (left) await p.evaluate(() => (location.hash = "#/elsewhere"));
+    await p.locator(".auth-dialog .accounts button").first().click();
+    await p.locator("form.device input[name=pin]").fill("246810");
+    await p.locator("form.device button:has-text('Log in')").click();
+    await p.waitForTimeout(700);
+    assert.equal(n, loads, left ? "left: loaded again" : "not left: the asker goes on");
+    await p.context().close();
+  }
 });

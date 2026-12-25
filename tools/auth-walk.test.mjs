@@ -62,7 +62,7 @@ const fault = await faultMod.start({ ...base, require: async () => { throw new E
 fault.reportTo(() => {});
 // (The group's steps are not this test's: none.)
 const L = await lifeMod.start({ ...base, require: async n => (n === "fault" ? fault : n === "auth" ? { check: async () => null } : n === "node" ? { glue: { group_steps: () => "[]" } } : Promise.reject(new Error(`no ${n}`))) });
-const life = { ...L, MACHINES: L.MACHINES, state: L.state, transition: L.transition, accountsOf: L.accountsOf, keepNow: async () => true };
+const life = { ...L, MACHINES: L.MACHINES, state: L.state, transition: L.transition, accountsOf: L.accountsOf, keepNow: async () => true, job: () => {} };
 
 // A NODE of 200 earlier builds (`p<i>`, newest first) — the owner's on 11-05: one holds the member (`holder`), one other
 // lists another account, the rest were unregistered before (missing). Every ask of an earlier build counted.
@@ -265,6 +265,10 @@ test("the sweep never unregisters a build naming the account logged in that this
   const r = await auth.unlock("1234", DID);
   assert.ok(r.unlocked);
   assert.equal(firstOf(n.ev, "unregister", n.prior[0]), -1, "N (holding the account, not retired) not swept");
+  auth.accept({ unlocked: { did: "aa", member: "m1", data: null } });
+  await auth.houseKeep();
+  assert.equal(firstOf(n.ev, "unregister", n.prior[0]), -1, "…nor by the housekeeping after the login");
+  assert.ok(logs.some(l => /still holds keys/.test(l)), "…and that it still holds the account is said");
   assert.ok(firstOf(n.ev, "unregister", n.prior[1]) >= 0, "a build naming another account swept (the control)");
 });
 
@@ -494,7 +498,8 @@ test("silent until the account logs in: its list is read before it is unregister
   const auth = await authMod.start(n.ctx);
   assert.ok((await quickly(() => auth.unlock("1234", DID))).unlocked);
   assert.ok(firstOf(n.ev, "unregister", n.prior[0]) > firstOf(n.ev, "retire", n.prior[0]), JSON.stringify(n.ev));
-  assert.deepEqual(n.parks, [[n.prior[0], [DID, OTHER]]]);
+  // (Its keys are all here: this account has left it, the other is kept.)
+  assert.deepEqual(n.parks.at(-1), [n.prior[0], [OTHER]]);
 });
 test("a chosen account a build already lists waits for no OLDER silent build", async () => {
   const n = routed([{ lists: [DID], holds: "X" }, { lists: [OTHER], holds: "O", late: 1 }]);
@@ -562,6 +567,57 @@ test("an account moved before this release, its old build switched off: register
   const b = routed(builds(), { current: [DID], ownPin: true, kept: [[0, [OTHER]]] });
   await (await authMod.start(b.ctx)).unlock("1234", DID);
   assert.deepEqual(b.ev, []);
+});
+
+// A LOGIN ENDS AT ITS PIN (12-25, the owner's: 181 s from the PIN accepted to the page).
+test("no earlier build holds the account: the PIN's answer ends the login — nothing walked, swept or waited for; the sweep is the housekeeping's", async () => {
+  const n = routed([{ lists: [OTHER], holds: "O" }], { current: [DID], ownPin: true });
+  life.keepNow = () => new Promise(() => {}); // (a journal that is never kept)
+  const auth = await authMod.start(n.ctx);
+  const told = [];
+  const r = await auth.unlock("1234", DID, { tell: t => told.push(t) });
+  assert.ok(r.unlocked);
+  assert.deepEqual([n.ev, told], [[], []]);
+  auth.accept({ unlocked: { did: "aa", member: "m1", data: null } });
+  await auth.houseKeep();
+  assert.ok(firstOf(n.ev, "unregister", n.prior[0]) >= 0, JSON.stringify(n.ev));
+  assert.deepEqual(n.parks, [[n.prior[0], [OTHER]]]);
+  life.keepNow = async () => true;
+});
+test("a build silent as the PIN is given is not waited for; the housekeeping reads it, says it still holds the account, and leaves it on the node", async () => {
+  const n = routed([{ lists: [DID], holds: "X", late: 2 }], { current: [DID], ownPin: true });
+  const auth = await authMod.start(n.ctx);
+  const r = await auth.unlock("1234", DID);
+  assert.deepEqual(n.ev, []);
+  auth.accept({ unlocked: { did: "aa", member: "m1", data: null } });
+  logs.length = 0;
+  await quickly(() => auth.houseKeep());
+  assert.ok(logs.some(l => /still holds keys/.test(l)), JSON.stringify(logs));
+  assert.equal(firstOf(n.ev, "unregister", n.prior[0]), -1);
+});
+test("a build that asks for the account (it keeps its PIN) gives its keys ONCE: the login says so meanwhile, and the next one asks it nothing", async () => {
+  const builds = () => [{ gone: true, lists: [DID, OTHER], holds: "X" }];
+  const a = routed(builds(), { current: [DID], ownPin: true, kept: [[0, [DID, OTHER]]] });
+  const told = [];
+  await (await authMod.start(a.ctx)).unlock("1234", DID, { tell: t => told.push(t) });
+  assert.ok(firstOf(a.ev, "gather", a.prior[0]) >= 0 && told.length === 1, JSON.stringify([a.ev, told]));
+  assert.deepEqual(a.parks.at(-1), [a.prior[0], [OTHER]]);
+  const b = routed(builds(), { current: [DID], ownPin: true, kept: [[0, a.parks.at(-1)[1]]] });
+  await (await authMod.start(b.ctx)).unlock("1234", DID);
+  assert.deepEqual(b.ev, []);
+});
+test("housekeeping on a visit that is no login: the newest 8 builds asked, and no more where none is on the node; the oldest are swept first", async () => {
+  const gone = routed(Array.from({ length: 20 }, () => ({ gone: true })), { current: [DID], ownPin: true });
+  const auth = await authMod.start(gone.ctx);
+  auth.accept({ unlocked: { did: "aa", member: "m1", data: null } });
+  logs.length = 0;
+  await auth.houseKeep();
+  assert.ok(logs.some(l => /8 earlier build\(s\) read/.test(l)) && !logs.some(l => /every build/.test(l)), JSON.stringify(logs));
+  const cut = routed([{ lists: [OTHER] }, ...Array.from({ length: 19 }, () => ({ gone: true })), { lists: [OTHER] }], { current: [DID], ownPin: true });
+  const again = await authMod.start(cut.ctx);
+  again.accept({ unlocked: { did: "aa", member: "m1", data: null } });
+  await again.houseKeep();
+  assert.deepEqual(cut.ev.filter(e => e[0] === "unregister").map(e => e[1]), [cut.prior[20], cut.prior[0]]);
 });
 
 after(() => setTimeout(() => (failures.length && console.error(`${failures.length} failed: ${failures.join("; ")}`), process.exit(failures.length ? 1 : (process.exitCode ?? 0))), 0));

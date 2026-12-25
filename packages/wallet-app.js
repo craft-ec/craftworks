@@ -292,15 +292,17 @@ export async function mount(ctx, el) {
 
   const status = h("p", { className: "note", role: "status" });
   const body = h("div");
-  root.append(theme.head({ contribute: "Contribute", earnings: "Earnings" }[ctx.sub] ?? "Wallet"), status, body);
+  // CONTRIBUTE and EARNINGS come with the levels (`kinds.LEVELS_OPEN`): their addresses show the Tokens until then.
+  const { LEVELS_OPEN } = await ctx.require("kinds");
+  const tab = LEVELS_OPEN && (ctx.sub === "contribute" || ctx.sub === "earnings") ? ctx.sub : "";
+  root.append(theme.head({ contribute: "Contribute", earnings: "Earnings" }[tab] ?? "Wallet"), status, body);
   const me = await (await ctx.require("auth")).check();
   purse.ensureCard(me).catch(e => ctx.failed("wallet", e, `the card's pay keys: ${e.message ?? e}`));
   // The VIEW: a token's page (`#/wallet/t/<id>`) or the list.
   const opened = /^t\/([0-9a-f]{64})$/.exec(ctx.sub ?? "")?.[1] ?? null;
   // THE TABS: Tokens (balances, a token's page), Contribute (what you give: your level, its split), Earnings (the
   // contribution ledger's lines for you) — every one money.
-  const tab = ctx.sub === "contribute" || ctx.sub === "earnings" ? ctx.sub : "";
-  (await ctx.require("where")).menu([["", "Tokens"], ["contribute", "Contribute"], ["earnings", "Earnings"]].map(([k, label]) => ({ label, icon: { contribute: "star", earnings: "chart" }[k] ?? "wallet", href: k ? `#/wallet/${k}` : "#/wallet", on: k === tab })));
+  (await ctx.require("where")).menu([["", "Tokens"], ...(LEVELS_OPEN ? [["contribute", "Contribute"], ["earnings", "Earnings"]] : [])].map(([k, label]) => ({ label, icon: { contribute: "star", earnings: "chart" }[k] ?? "wallet", href: k ? `#/wallet/${k}` : "#/wallet", on: k === tab })));
   // A VIEW (`ctx.view`, render form): built again when the purse or the table change, put in place only when it differs.
   const view = ctx.view(body, { render: async () => (tab === "contribute" ? await contribute() : tab === "earnings" ? await earnings() : opened ? detail(opened, me) : await list(me)) });
   const draw = () => view.refresh();

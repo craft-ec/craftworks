@@ -27,7 +27,8 @@
 const shown = (did, handle) => `${handle ?? ""}#${String(did).replace(/^did:craftec:/, "").slice(0, 6)}`;
 // A person's NAME ON A PAGE — the one way one is drawn: an element showing what is known now (never waited on),
 // its text replaced when their card is read.
-// With their BADGE (rewards §5a): ⭐ PRO, 💎 VIP — their level now, from their public contributions.
+// With their BADGE (rewards §5a): ⭐ PRO, 💎 VIP — their level now, from their public contributions (none while levels
+// are not offered: `levelOf`).
 const BADGE = { pro: " ⭐ PRO", vip: " 💎 VIP" };
 const nameElOf =
   (ctx, { name, levelOf, known = () => null }) =>
@@ -155,7 +156,7 @@ export async function start(ctx) {
       const k = await auth.identity.inboxKey();
       if (!k.inboxKey) throw new Error(`no inbox key here: ${k.refused ?? JSON.stringify(k)}`);
       await (await ctx.require("index")).makeInbox();
-      await t.put("inbox", k.inboxKey);
+      await t.put("inbox", k.inboxKey, false); // (this and the two below: the page's own upkeep, never the person's save)
     }
     await putNodes(t);
     return { did: sp.id, ...read(t) };
@@ -176,9 +177,11 @@ export async function start(ctx) {
     await t.put("contrib", JSON.stringify(list.map(c => ({ at: c.at, amount: c.amount, days: c.days }))));
     levels.delete(sp.id);
   }
-  // A person's LEVEL now, from their card's contributions (once per page per person).
+  // A person's LEVEL now, from their card's contributions (once per page per person): what is SHOWN of them, so none
+  // while levels are not offered. (Who may open what is `usage`'s and the identity's, unchanged by it.)
   const levels = new Map();
-  function levelOf(did) {
+  async function levelOf(did) {
+    if (!(await ctx.require("kinds")).LEVELS_OPEN) return { id: "free", name: "Free" };
     return ctx.cache(levels, did, () => Promise.all([card(did), ctx.require("usage")]).then(([c, u]) => u.levelFrom(c?.contrib ?? [])), () => ({ id: "free", name: "Free" }));
   }
 
@@ -197,7 +200,7 @@ export async function start(ctx) {
     const there = named && me && (await ctx.optional("directory: the devices contract", devicesRead(glue.did_of(me.didBytes)), () => null))?.whole;
     if (me && !there) await devicesPut(me.didBytes, creds.map(bytes)).catch(e => ctx.failed("card", e, `the account's devices: ${e.message}`));
     if (named) return;
-    await t.put("nodes", JSON.stringify(creds));
+    await t.put("nodes", JSON.stringify(creds), false);
   }
 
   // THE ONE DOOR THAT MAKES THIS ACCOUNT's DEVICES CONTRACT (`identity.addDevices`) — and its card's `devices` MARK
@@ -217,7 +220,7 @@ export async function start(ctx) {
     if (sp && sp.id !== glue.did_of(didB)) return; // (another account's: not this card's to mark)
     if (!sp?.shared) throw new Error("the card's devices mark not written: this node does not hold the account's data key");
     const t = await storage.publicTail(CARD, sp.shared);
-    if (!read(t).hasDevices) await t.put("devices", "1");
+    if (!read(t).hasDevices) await t.put("devices", "1", false);
   }
 
   // A person's HANDLE, read once per page (a name to show; the id is what makes them them).

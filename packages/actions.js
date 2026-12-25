@@ -10,6 +10,7 @@
 //   el.append(actions.votes(item, { outside, row, post, may }))   // post: where its votes are kept (a comment's post)
 //   el.append(actions.bar(item, { outside, open, edit, removed, changed, discover }))
 //     // open: its page (Comments); edit: fn (its editor); removed / changed: after a removal, a hide, a flag;
+//     // short: its tools by their icons and counts alone (a tile);
 //     // extra: the app's own buttons, first; menu: its own entries in the ⋯
 //   actions.save(item)      // Save alone (☆/★: a card's tool)
 //   actions.saved()         // the refs this person saved, the latest saved first (any kind) — read by every app's Saved (`items.feed` { saved })
@@ -41,6 +42,7 @@ export async function start(ctx) {
     .cw-acts button.on .cw-i { fill: currentColor; }
     .cw-acts button .cw-i { width: 1.15em; height: 1.15em; margin-right: 5px; }
     @media (max-width: 480px) { .cw-acts button .w { display: none; } .cw-acts button { padding: 4px 6px; } }
+    .cw-acts.short button .w { display: none; }
     .cw-acts.tight { flex-wrap: nowrap; }
     .cw-acts.tight > button { background: var(--cw-accent-soft); color: var(--cw-accent); padding: 7px 14px; white-space: nowrap; }
     .cw-acts button.dots .cw-i { margin: 0; width: 1.35em; height: 1.35em; stroke-width: 2.75; }
@@ -231,12 +233,12 @@ export async function start(ctx) {
   // `extra`: the app's own, first (a comment's Reply).
   // `vote`: its VOTES first in the row (true, or `votes`' options: a comment's `post` and `may`) — the ONE row, votes
   // included, on every page: a list, an item's page, a comment, a tile.
-  function bar(it, { outside = null, open = null, edit = null, removed = null, changed = null, discover = false, comments = true, extra = [], vote = false, link = null, tight = false, menu: own = [] } = {}) {
+  function bar(it, { outside = null, open = null, edit = null, removed = null, changed = null, discover = false, comments = true, extra = [], vote = false, link = null, tight = false, short: iconic = false, menu: own = [] } = {}) {
     const voteEl = vote ? votes(it, { outside, row: true, ...(vote === true ? {} : vote) }) : null;
     const said = h("span", { className: "said", hidden: true });
     const fail = e => ((said.textContent = ctx.say(e)), (said.hidden = false));
     const btn = (textContent, run, extra = {}) => h("button", { type: "button", textContent, ...extra, onclick: e => (e.stopPropagation(), e.preventDefault(), run(e)) });
-    const el = h("div", { className: `cw-acts${tight ? " tight" : ""}` });
+    const el = h("div", { className: `cw-acts${tight ? " tight" : ""}${iconic ? " short" : ""}` });
 
     // SHARING (`share`: the one sharing piece): one's own personal item, or an item shared with chosen people.
     // (Yours — in your space or in a shared one, where its setting says with whom —, or one shared with you.)
@@ -252,7 +254,7 @@ export async function start(ctx) {
         save.replaceChildren(...saveLabel(on));
         save.className = on ? "on" : "";
         await setSaved(it.ref, on).catch(fail);
-      }, { className: isOn ? "on" : "", ariaLabel: "Save" });
+      }, { className: isOn ? "on" : "", ariaLabel: "Save", title: "Save" });
       save.append(...saveLabel());
       // SHARE: its LINK copied (`items.linkOf`: opens it in a browser with a node; pasted in the app, opens it here, or
       // embeds it through Insert) — and the share signal, counted where it is.
@@ -264,7 +266,7 @@ export async function start(ctx) {
             b.replaceChildren(...(tight ? [] : [icon("link")]), `Link copied${n("share")}`);
           }, fail),
         );
-        if (!tight) b.append(icon("link"), h("span", { className: "w", textContent: "Share" }), n("share")), (b.ariaLabel = "Share: copy its link");
+        if (!tight) b.append(icon("link"), h("span", { className: "w", textContent: "Share" }), n("share")), (b.ariaLabel = b.title = "Share: copy its link");
         return b;
       };
       // SHARE WITH PEOPLE: who has it, as owner, editor or viewer (`share`).
@@ -302,7 +304,7 @@ export async function start(ctx) {
           comments && open ? h("button", { type: "button", className: "count", title: "Comments", onclick: e => (e.stopPropagation(), e.preventDefault(), open(e)) }, icon("comment"), h("span", { textContent: String(it.comments ?? 0) }), h("span", { className: "w", textContent: ` Comment${it.comments === 1 ? "" : "s"}` })) : null,
           tight ? withPeople : linkBtn(),
           // VIEWS: how many people opened it (counted, never pressed).
-          countOf(it, "view") ? h("span", { className: "n", title: "People who opened it", textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,
+          !iconic && countOf(it, "view") ? h("span", { className: "n", title: "People who opened it", textContent: `${short(countOf(it, "view"))} view${countOf(it, "view") === 1 ? "" : "s"}` }) : null,
           tight ? null : save,
           menu,
           said,

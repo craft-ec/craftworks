@@ -169,13 +169,24 @@ export async function start(ctx) {
     async function older(n = 50) {
       if (!paged || !more) return 0;
       if (open && t.absent && t.state?.s === "unknown") return 0; // (not answered yet: nothing known of it)
-      const p = await pageOf({ lo: "t", before: oldest ?? "", limit: n });
+      const before = oldest;
+      const p = await pageOf({ lo: "t", before: before ?? "", limit: n });
       const got = p.rows;
       if (p.next ?? got.length) oldest = p.next || got.at(-1).key;
       if (!p.next) more = false;
-      for (const row of await withReactions(got)) loaded.set(row.key, row);
+      const whole = await withReactions(got);
+      for (const row of whole) loaded.set(row.key, row);
+      if (!before) takeOut(whole);
       changed.forEach(f => f());
       return got.length;
+    }
+    // WHAT WAS TAKEN OUT since it was read (a message deleted, a reaction taken back): held no longer — one the table says
+    // is deleted, and that the newest pages, read again, do not give (12-25: a deleted message stayed until a reload).
+    function takeOut(rows) {
+      const here = new Set(rows.map(r => r.key));
+      // (A public tail says nothing of what was removed; what its page no longer gives is.)
+      const out = open ? (t.absent ? [] : [...loaded.keys()].map(key => ({ key }))) : (t.removed?.() ?? []);
+      for (const { key } of out) if (loaded.has(key) && !here.has(key) && (!more || key.startsWith("r-") || key >= oldest)) loaded.delete(key);
     }
     // A TIME WINDOW read (paged): every item made since `ms` (its key range: ids sort by time), and their reactions.
     const timeKey = ms => `t${Math.max(0, Math.floor(ms)).toString(36).padStart(9, "0")}`;
@@ -205,7 +216,9 @@ export async function start(ctx) {
       (refreshing ??= ctx.background("content: async", (async () => {
         if (!paged || !oldest) return;
         const p = await pageOf({ lo: oldest, limit: 100000 });
-        for (const row of await withReactions(p.rows)) loaded.set(row.key, row);
+        const whole = await withReactions(p.rows);
+        for (const row of whole) loaded.set(row.key, row);
+        takeOut(whole);
       })())
         .finally(() => (refreshing = null)));
     // An extra source changed (an outsider wrote): drawn again.

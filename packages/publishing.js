@@ -69,11 +69,12 @@ export async function start(ctx) {
         const at = progressOf(e);
         j.said = at.said;
         j.p = Math.max(j.p, at.p);
-        j.task.update({ p: j.p });
+        j.task.update({ p: j.p, step: at.said });
         told(false);
       });
       j.said = "Finishing";
       j.p = Math.max(j.p, 0.97);
+      j.task.update({ step: "Adding it to the page" });
       told();
       j.item ??= await publish(j);
       await words(j);

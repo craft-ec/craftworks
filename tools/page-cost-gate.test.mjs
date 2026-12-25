@@ -352,6 +352,7 @@ async function livePage(mods = {}, { owner = false, newGeneration = false, write
       return { identity: id, check: Object.assign(async () => ({ did: ME, didBytes: glue.did_bytes(ME), member: "dev0" }), { strict: async () => ({ did: ME, didBytes: glue.did_bytes(ME), member: "dev0" }) }) };
     }
     if (name === "space") return { tables: { catalog: "catalog", members: "members", channel: "channel" }, tableOf: (_sp, n) => n, shared: s => !!s?.id, account: Object.assign(async () => null, { strict: async () => null }), mine: Object.assign(async () => [], { strict: async () => [] }) };
+    if (name === "health") return { report: async () => true };
     if (name === "index") return { health: async () => true, OPEN: "open", spacePointers: Object.assign(async () => [], { strict: async () => [] }), watchSpace: async () => {}, spacePoint: async () => {} };
     if (name === "feed-glue") return { default: async () => {}, merge_feeds: () => [] };
     if (name === "blocks") return { fetch: async () => {} };
@@ -617,7 +618,7 @@ test("an account's devices contract is made only through directory.devicesPut", 
   assert.deepEqual(bad, []);
   assert.equal(own, 2, "directory makes it in one place: devicesPut (credentials, or a prepared put)");
   assert.equal(inIdentity, 1, "identity puts it only inside addDevices: its words change and removal go through the door handed them");
-  assert.match(src("directory"), /async function devicesPut\([\s\S]{0,700}t\.put\("devices", "1"\)/, "devicesPut marks the card after the make");
+  assert.match(src("directory"), /async function devicesPut\([\s\S]{0,700}t\.put\("devices", "1"(, false)?\)/, "devicesPut marks the card after the make");
   const control = unmarkedMakes("    await auth.identity.addDevices(did, [cred]);");
   const controlIdentity = identityPuts("    await put(c.log, \"the account's key log\");\n    await putDevices(did, c.devices);\n    await putDevices(did, core.devices_put(devicesCode, idlogCode, did, creds));");
   console.log(`CONTROL devices made around the mark (a pre-fix keys.js line): ${control}; identity puts (pre-fix changeWords + addDevices): ${controlIdentity}`);
