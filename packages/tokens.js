@@ -30,7 +30,7 @@ export async function start(ctx) {
   const beacon = bytes(clock.id);
   const allowance = cfg.allowance ? { token: bytes(cfg.allowance), code: await ctx.require("allowance-wasm") } : null;
   // THE LOT a payment's acceptance is read from (TOKEN §7a): the stake pool — $CRAFT, keepers' earned stake (`craft_id`:
-  // one per network; while fewer than six claim, the baseline keeps its seat) — the bag's and beacon's codes.
+  // one per network; until enough stake is spread, the baseline keeps its seats) — the bag's and beacon's codes.
   const lot = { pool: bytes(node.glue.CraftworksCore.craft_id(code, beacon, idlogCode)), bag: await ctx.require("bag-wasm"), beacon: await ctx.require("beacon-wasm") };
 
   // READ a contract so the core holds it (`node.read`; a contract the node does not have: "read, not there").
@@ -129,7 +129,7 @@ export async function start(ctx) {
     }
     if (seed.length) {
       const f = found().find(f => f.to === q.owner);
-      if (f && !f.edition) await priv.put(`found/${f.to}`, JSON.stringify({ ...f, done: false }));
+      if (f && !f.edition) await priv.put(`found/${f.to}`, JSON.stringify({ ...f, done: false, moved: false }));
     } else {
       const from = Math.max(0, Math.floor(r.stamp / EPOCH) - 1);
       const allowed = Number(priv.rows().find(x => x.key === "allowed")?.value ?? from);
@@ -199,14 +199,16 @@ export async function start(ctx) {
 
   // THE PURSE (TOKEN §7f: a DID holds only stake; everything spendable is private) — the account's private table
   // `wallet` (sealed, on every device, recovered by the words):
-  //   `seed/<fp>` → { seed, epoch }   the wallet seeds (the first device makes one; racing devices keep both: every
-  //                                    seed is scanned, the card names the first; no scan before its epoch)
+  //   `seed/<fp>` → { seed, epoch, cut? }   the wallet seeds (the first device makes one; racing devices keep both: every
+  //                                    seed is scanned, the card names the first; no scan before its epoch). `cut`: the
+  //                                    device removal it was made after (below)
   //   `found/<to>` → { a, seed, token, to, done, edition?, taken? }   a one-time owner of this wallet's: a payment found
   //                                    by scanning (`a`: its announcement), or a PAYEE it made (an edition's: `edition`,
   //                                    the sales it took in `taken`)
   //   `sent/<announce>` → { token, kind: "send" | "shield", to, amount, at }   what this wallet paid (its HISTORY's half;
   //                                    `at`: wall-clock ms)
   //   `scanned` → the first epoch not yet scanned to its end
+  //   `moving` → { page, at }   the page moving what a removed device could still spend (`moveFromRemoved`)
   const [storage, index, directory] = await Promise.all(["storage", "index", "directory"].map(n => ctx.require(n)));
   const Core = node.glue.CraftworksCore;
   const EPOCH = Core.standing_epoch();
@@ -216,14 +218,80 @@ export async function start(ctx) {
     return index.bag.chained(addressOf, Math.floor(at / EPOCH), item, what);
   }
   const rows = prefix => priv.rows().filter(r => r.key.startsWith(prefix)).map(r => JSON.parse(r.value));
-  async function seeds() {
-    const have = rows("seed/").sort((a, b) => (a.seed < b.seed ? -1 : 1));
-    if (have.length) return have;
+  // THE NEWEST FIRST: the seed made after the latest removal, then those before it.
+  const heldSeeds = () => rows("seed/").sort((a, b) => (b.cut ?? 0) - (a.cut ?? 0) || (a.seed < b.seed ? -1 : 1));
+  async function makeSeed(cut) {
     const seed = hexOf(crypto.getRandomValues(new Uint8Array(32)));
-    const made = { seed, epoch: Math.floor((await now()) / EPOCH) };
+    const made = { seed, epoch: Math.floor((await now()) / EPOCH), ...(cut ? { cut } : {}) };
     await priv.put(`seed/${seed.slice(0, 16)}`, JSON.stringify(made));
-    return [made];
+    return made;
   }
+  async function seeds() {
+    const have = heldSeeds();
+    return have.length ? have : [await makeSeed((await removal())?.epoch ?? 0)];
+  }
+  // A REMOVED DEVICE KEEPS THE SEEDS IT HELD (review 12-25), and they spend whatever they own: so a removal is followed
+  // by a NEW SEED, sealed to the devices that stay, and everything the older ones hold MOVED to it. By ONE device, the
+  // one that removed it (its row in the members table says so): two moving one chain would sign two entries at one
+  // place, and that freezes the chain. Until it is moved nothing is paid from an older seed (`privately`).
+  async function removal() {
+    const { tables } = await ctx.require("space");
+    const all = (await storage.table(tables.members)).rows().filter(r => r.key.startsWith("x/")).flatMap(r => {
+      try {
+        const x = JSON.parse(r.value);
+        return x.epoch > 0 ? [x] : [];
+      } catch {
+        return [];
+      }
+    });
+    return all.sort((a, b) => b.epoch - a.epoch)[0] ?? null;
+  }
+  const MOVE_EVERY = 60 * 1000;
+  const PAGE = hexOf(crypto.getRandomValues(new Uint8Array(8)));
+  const exposed = (sd, cut) => (sd.cut ?? 0) < cut;
+  async function moveFromRemoved() {
+    if (!rows("seed/").length) return; // no wallet
+    const last = await removal();
+    if (!last) return;
+    const { me } = await device();
+    if (last.by !== me.member) return;
+    let current = heldSeeds()[0];
+    if (exposed(current, last.epoch)) {
+      current = await makeSeed(last.epoch);
+      ctx.log("wallet", { what: "a device was removed: a new wallet key made, what the older ones hold moves to it" });
+    }
+    await ensureCard(me);
+    const old = new Set(heldSeeds().filter(sd => exposed(sd, last.epoch)).map(sd => sd.seed.slice(0, 16)));
+    const left = () => found().filter(f => old.has(f.seed) && (f.done || f.edition) && !f.moved);
+    if (!left().length) return;
+    // ONE PAGE of this device: said on one pass, moved from the next on if it still stands (two pages open at once see
+    // each other's by then); another page takes over from one that is gone.
+    const said = JSON.parse(priv.rows().find(r => r.key === "moving")?.value ?? "null");
+    if (said && said.page !== PAGE && Date.now() - said.at < 5 * MOVE_EVERY) return;
+    await priv.put("moving", JSON.stringify({ page: PAGE, at: Date.now() }));
+    if (said?.page !== PAGE) return;
+    const keys = Core.stealth_public(bytes(current.seed));
+    for (const id of new Set(left().map(f => f.token))) {
+      for (const seed of heldSeeds().filter(sd => old.has(sd.seed.slice(0, 16)))) {
+        const mine = left().filter(f => f.token === id && f.seed === seed.seed.slice(0, 16));
+        if (!mine.length) continue;
+        try {
+          const at = await now();
+          const p = await run(() => core.wallet_private(code, beacon, idlogCode, bytes(id), mine.map(f => bytes(f.to))));
+          if (BigInt(p.balance) > 0n) {
+            await payFrom({ seed: seed.seed, mine }, id, keys, BigInt(p.balance), at, null, current.seed);
+            ctx.log("wallet", { what: `what a removed device could spend of ${id.slice(0, 12)}… moved to the new wallet key` });
+          }
+          // (An edition's payee takes more sales: looked at again on every pass.)
+          for (const f of mine.filter(f => !f.edition)) await priv.put(`found/${f.to}`, JSON.stringify({ ...f, moved: true }));
+        } catch (err) {
+          ctx.log("wallet", { what: `moving ${id.slice(0, 12)}… to the new wallet key, tried again later: ${err.message ?? err}` });
+        }
+      }
+    }
+    await announceAll();
+  }
+  ctx.background("tokens: moving", ctx.require("lifecycle").then(l => l.job("wallet-move", { every: MOVE_EVERY, delay: 20 * 1000, needs: async () => !!(await auth.check()) || "nobody is logged in", run: moveFromRemoved })));
   const found = () => rows("found/");
   // The card's PAY KEYS: the first seed's, published if the card does not have them.
   async function ensureCard(me) {
@@ -339,7 +407,8 @@ export async function start(ctx) {
   }
   // This wallet's spendable private chains of a token, by seed: [{ seed, mine: [found rows] }].
   async function privately(id) {
-    return (await seeds()).map(sd => ({ seed: sd.seed, mine: found().filter(f => f.token === id && f.seed === sd.seed.slice(0, 16) && (f.done || f.edition)) })).filter(g => g.mine.length);
+    const cut = (await removal())?.epoch ?? 0;
+    return (await seeds()).filter(sd => !exposed(sd, cut)).map(sd => ({ seed: sd.seed, mine: found().filter(f => f.token === id && f.seed === sd.seed.slice(0, 16) && (f.done || f.edition)) })).filter(g => g.mine.length);
   }
   // PAY `amount` (smallest unit, a string) of the token `id` to the wallet whose card keys are `pay`, from this
   // wallet's private chains (every seed's, as many as it takes), each debit to a fresh one-time owner, announced.
@@ -355,22 +424,30 @@ export async function start(ctx) {
       left -= take;
     }
     if (left > 0n) throw new Error(`not enough held privately (${left} short)`);
-    const announces = [];
-    for (const g of plan) {
-      const rand = crypto.getRandomValues(new Uint8Array(32));
-      const s = await run(() => core.wallet_send_private(code, beacon, idlogCode, bytes(id), bytes(g.seed), g.mine.map(f => bytes(f.a)), bytes(pay.scan), bytes(pay.spend), g.amount.toString(), rand, at));
-      // In the OUTBOX before the debit is put: the payment's announcements, and each chain's REST (moved to a fresh
-      // address of this wallet's own — a chain pays once: kept found now, announced so the account's other devices
-      // find it too).
-      for (const a of s.announces) await outbox(a, at, { token: id, kind: "send", to, at: Date.now() });
-      for (const r of s.rest ?? []) {
-        const rto = hexOf(r.slice(84, 116));
-        await priv.put(`found/${rto}`, JSON.stringify({ a: hexOf(r), seed: g.seed.slice(0, 16), token: id, to: rto, done: false, at: Date.now(), rest: true }));
-        await outbox(r, at, null);
-      }
-      await putAll(s.puts);
-    }
+    for (const g of plan) await payFrom(g, id, pay, g.amount, at, { token: id, kind: "send", to, at: Date.now() });
     await announceAll();
+  }
+  // ONE SEED's debits: `amount` of `id` from its chains `g.mine` to the card keys `pay`. `sent`: the row it leaves in the
+  // wallet's history (null: none). `own`: the seed `pay` is of, when it is this wallet's own (what it takes kept found).
+  async function payFrom(g, id, pay, amount, at, sent, own = null) {
+    const rand = crypto.getRandomValues(new Uint8Array(32));
+    const s = await run(() => core.wallet_send_private(code, beacon, idlogCode, bytes(id), bytes(g.seed), g.mine.map(f => bytes(f.a)), bytes(pay.scan), bytes(pay.spend), amount.toString(), rand, at));
+    // In the OUTBOX before the debit is put: the payment's announcements, and each chain's REST (moved to a fresh
+    // address of this wallet's own — a chain pays once: kept found now, announced so the account's other devices
+    // find it too).
+    const keep = async (a, seed) => {
+      const to = hexOf(a.slice(84, 116));
+      await priv.put(`found/${to}`, JSON.stringify({ a: hexOf(a), seed: seed.slice(0, 16), token: id, to, done: false, at: Date.now(), rest: true }));
+    };
+    for (const a of s.announces) {
+      if (own) await keep(a, own);
+      await outbox(a, at, sent);
+    }
+    for (const r of s.rest ?? []) {
+      await keep(r, g.seed);
+      await outbox(r, at, null);
+    }
+    await putAll(s.puts);
   }
   // MOVE TO PRIVATE: `amount` of the token `id` from this account's DID chain to its own card — the one DID → private
   // step (§7f: a DID holds only stake), of what was already public.
@@ -407,7 +484,7 @@ export async function start(ctx) {
     const at = await now();
     return run(() => core.wallet_payment_status(code, beacon, idlogCode, lot.pool, lot.bag, lot.beacon, bytes(a), at));
   }
-  const purse = { seeds, found, history, status, ensureCard, receiveAll, privately, pay, shield, payee, owners: () => found().map(f => bytes(f.to)), onChange: fn => priv.onChange(fn) };
+  const purse = { seeds, moveFromRemoved, found, history, status, ensureCard, receiveAll, privately, pay, shield, payee, owners: () => found().map(f => bytes(f.to)), onChange: fn => priv.onChange(fn) };
 
   return { on: true, purse, allowance, lot, beacon, pay: cfg.pay ? bytes(cfg.pay) : null, code, idlogCode, read, putAll, run, now, device, bytes, hexOf, remints, reminted };
 }

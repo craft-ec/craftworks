@@ -1131,7 +1131,7 @@ DID; only the sender and the recipient know who was paid.
 (A token's own ISSUANCE — its supply rule and size, who holds its genesis, what it does with fees — is that token's
 choice, made in its definition from the menu (§6), not the standard's: the Craftworks token's are in §7.)
 
-8. REVIEW 12-25 — OPEN. The first two block switching the token on; the third must be in its first live version:
+8. REVIEW 12-25 — OPEN. The clock blocks switching the token on; the way to a fixed version must be in the first live one:
    - **THE CLOCK CAN BE RUN AHEAD BY ANYONE** (measured on `contracts-src/beacon`, natively). (a) The live params are
      K = 2²⁰ (`node_io::beacon_params`), not §5a's ≈ 2³⁰: one ordinary core makes 14 steps a second where pages make one
      per 5 s — 72×. (b) K alone does not close it: outside the newest `window` (2) steps a copy holds only a step's
@@ -1144,13 +1144,19 @@ choice, made in its definition from the menu (§6), not the standard's: the Craf
      Direction: heights SIGNED against wall time — a clock set of 16 keys, 11 to sign a step, each refusing one ahead
      of its own clock; the set hands over to the next (drawn from valid stake) by its own signatures, starting from the
      baseline, so a fresh copy checks it from the start. It trusts no one the committees do not already trust.
-   - **LOST DEVICE, PRIVATE HOLDINGS:** the wallet seed (§7f) is made once and never replaced, so a removed device that
-     kept it can still spend them. Direction: removing a device makes a new seed and moves every holding to it.
+   - LOST DEVICE, PRIVATE HOLDINGS — BUILT 12-25 (`tokens.js` `moveFromRemoved`; tools/wallet-move.test.mjs): the wallet
+     seed (§7f) was made once and never replaced, so a removed device that kept it could still spend them. Now the
+     device that removed another makes a new seed (`cut`: the key log's height after that removal), publishes its card
+     keys and pays everything the older seeds own to it; nothing is paid from an older seed. LEFT: the removed device
+     may spend first (minutes; nothing on a network can take a key back); a numbered copy stays on its old owner (no
+     private transfer of copies); recovery words replaced with no device removed make no new seed.
    - **NO WAY TO A FIXED VERSION:** a token's id covers its code, beacon and key log, so any rebuild is another token
      and what people hold stays behind. Direction: an entry that BURNS a holding toward a successor the token's owner
      signed, credited once there; the old version's issuance ending at a set height.
    - A CREATOR PAID BY THEMSELVES: with a second account as creator and keeper a contributor gets back up to 90% of
      what a level costs (REWARDS §3's split of each contributor's own money): a level proves ~10% spent, no more.
+   - A PAID DAY IS PINNED: a contributor can rewrite its statement row after the day is final (the tail is its own), so
+     the payment (§7) names the HASH of the row it paid for (contributor, day) and refuses a second one.
 
 ## 9. Build order
 

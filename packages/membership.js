@@ -139,7 +139,7 @@ export async function start(ctx) {
     const stay = (now?.members ?? []).filter(m => m.cred && m.key !== node).map(m => bytes(m.cred));
     const { seq } = await auth.identity.removeDevice(me.didBytes, words, stay, seed, p => directory.devicesPut(me.didBytes, p));
     const st = await keys.remove(now?.members.find(m => m.key === node)?.index ?? index);
-    await (await storage.table(MEMBERS)).put(`x/${node}`, JSON.stringify({ epoch: st.epoch, at: Date.now() }));
+    await (await storage.table(MEMBERS)).put(`x/${node}`, JSON.stringify({ epoch: st.epoch, at: Date.now(), by: me.member }));
     // (Its writing in every SPACE recorded as departed, where it stood, by this account's NODE — `keys_round::retire_dropped`,
     // G2c 4a; owner 10-16.)
     ctx.log("members", { what: `${node.slice(0, 12)}… removed at epoch ${st.epoch}: told in this node's members feed` });
