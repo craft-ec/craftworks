@@ -12,7 +12,7 @@ const b = await chromium.launch({ headless: true, executablePath: process.env.CH
 const PAGES = [
   ["#/discover/board", p => p.frames().find(f => f.url() === "about:srcdoc"), () => document.getElementById("cw-app")?.innerText ?? ""],
   ["#/board", p => p.frames().find(f => f.url() === "about:srcdoc"), () => document.getElementById("cw-app")?.innerText ?? ""],
-  ["#/discover/board/spaces", p => p.frames().find(f => f !== p.mainFrame() && f.url() !== "about:srcdoc"), () => document.querySelector(".cw-discover-spaces")?.innerText ?? ""],
+  ["#/discover/board/spaces", p => p.frames().find(f => f !== p.mainFrame() && f.url() !== "about:srcdoc"), () => document.querySelector(".cw-find")?.innerText ?? ""],
 ];
 let failed = 0;
 for (const [hash, frameOf, read] of PAGES) {
