@@ -17,6 +17,7 @@ case $1 in
   token) crate=craftworks-token-contract ;;
   devices) crate=craftworks-devices-contract ;;
   beacon) crate=craftworks-beacon-contract ;;
+  clock) crate=craftworks-clock-contract ;;
   standing) crate=craftworks-standing-contract ;;
   pool) crate=craftworks-pool-contract ;;
   swap) crate=craftworks-swap-contract ;;

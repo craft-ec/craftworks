@@ -620,6 +620,45 @@ caught and the honest step back on both nodes, as before).
 - **Full verification is parallel:** the `S` intermediate points let a verifier check segments on all its cores at
   once — about 7.5 s per step on 8 cores; only EXTENDING is sequential.
 
+## 5b. The clock and the 16 votes (replaces §5a, the lots of §7a and the baseline of §7d)
+
+Owner 12-25: "i don't want to depend on a centralize party as a single point of failure"; "Wren as the seed is fine. But
+it should move to distributed system. No computing work as that work is not sustainable over longer period of time and
+someone with faster machine can abuse"; "build safety where Wren can step in if certain treshold are not met".
+
+BUILT 12-25 (`contracts-src/clock`, its header the reference; 12 tests). NOTHING USES IT YET: §5a's beacon, the per-entry
+lots and `witness::BASELINE` stay until their readers move (below). One contract holds:
+
+- **THE TABLE**: 16 votes, [group, key, 1–2 votes] a seat, 11 to act; each table signed by the one before, so a copy is
+  checked from the first. One committee a term signs everything (steps, entries, statements): no lot per entry.
+- **THE HAND-OVER**: a GROUP (a direct vouchee of the seed and all below it: `Tree::lineage`) takes 2 votes for good,
+  one group a table: 3 groups end the seed's say alone, 6 its veto, 8 its votes. The contract refuses a table giving any
+  back, whoever signs it.
+- **STEPS**: height = wall time (`Params::height_at`), signed by 11 votes, none ahead of the signer's own clock, one a
+  height; randomness from the proposer's reveal chain, fixed in the table. Steps do not chain: one unfinished is skipped.
+- **THE ABSENT**: 14 days without a step, 9 votes pass the missing ones on; 30 days, the seed's reserve key with two
+  groups borrows at most 10 votes, gone once 12 are others' again. Such a table NAMES the last step; one signed step
+  after it voids the table. A holder who signs "I am here" cannot be left out.
+
+RULES ITS USERS MUST KEEP (none is the contract's to check; each to be built):
+
+- WHO QUALIFIES (signers, `rules`): a group with ≥ `BASELINE_STAKE` / 6 of valid stake; after the eighth, 16 votes drawn
+  a term by stake, ≤ 2 a group; a NEW group needs vouches from 6 groups. Signers refuse any other table.
+- REPUTATION'S SOURCE moves with the votes: seed `16 − 2·given` parts; the groups' parts by each one's share of
+  reputation in the statement before, so making groups moves no trust and a quiet group's part decays.
+- NO ISSUANCE UNDER A LOAN: a statement accepted by a table with `loan ≠ 0` mints nothing; it is claimed once signed
+  again by a table without one.
+- A HOLDER MAKES A NEW KEY A TABLE and deletes the old one after it (`another_past_signed_later…` shows why); its last
+  one only once the next table holds (what "I am here" is signed with).
+- A reader with a clock refuses a height ahead of it: a fresh copy given a forged step-in sees it as being in the future.
+
+OPEN: a year of daily tables is 510 KB and 0.1 s natively to check whole (measured; in a node's wasm not yet) — a longer
+term once the groups are steady, or older tables in a log. Two signers of one height with two proposals can split the
+votes: that beat is skipped. Fewer than two groups left: a new version.
+
+THE FIRST VOUCHES are the owner's, from the seed's account (12-25: "I'll make the vouch for Wren at the start"): 10
+people, each a household, devices and recovery words of their own, from different communities.
+
 ## 6. Supply rules (the menu)
 
 | Rule | Supply | Mint checked by |
@@ -1100,7 +1139,7 @@ DID; only the sender and the recipient know who was paid.
    - THE BASELINE IS ONE KEY: Wren's tool device key is a constant; while the network bootstraps every acceptance
      needs it, and only a code release rotates it. Direction: the baseline's seats follow the ROOT's key log (Wren's
      DID: its current device credential), so a rotation by the owner key moves them without a release. (That the
-     bootstrap ends at a stake threshold, not a count: BUILT 12-25, §7d.)
+     bootstrap ends at a stake threshold, not a count: BUILT 12-25, §7d.) The baseline goes with §5b.
    - WITNESS FEES are an issuance slice (10% of the pot), not the per-debit fee §7d describes; as issuance halves,
      witness pay halves with it. Direction: `Definition.witness_fee` (each debit pays its seated signers), the issuance
      slice kept only as the bootstrap.
@@ -1132,7 +1171,7 @@ DID; only the sender and the recipient know who was paid.
 choice, made in its definition from the menu (§6), not the standard's: the Craftworks token's are in §7.)
 
 8. REVIEW 12-25 — OPEN. The clock blocks switching the token on; the way to a fixed version must be in the first live one:
-   - **THE CLOCK CAN BE RUN AHEAD BY ANYONE** (measured on `contracts-src/beacon`, natively). (a) The live params are
+   - **THE CLOCK CAN BE RUN AHEAD BY ANYONE** — replacement BUILT, not yet used: §5b (measured on `contracts-src/beacon`, natively). (a) The live params are
      K = 2²⁰ (`node_io::beacon_params`), not §5a's ≈ 2³⁰: one ordinary core makes 14 steps a second where pages make one
      per 5 s — 72×. (b) K alone does not close it: outside the newest `window` (2) steps a copy holds only a step's
      root, `check` re-runs only the newest step, and no fraud proof can be made of a step whose points are gone — so a
@@ -1141,9 +1180,6 @@ choice, made in its definition from the menu (§6), not the standard's: the Craf
      timed by height follows: epochs and halvings, unbonding, margins, `until`s, and storage answers honest nodes had
      no time to give. The merge is also led by whichever copy starts lower. Sampling does not fix it: a step's
      segments can be computed in parallel from invented points, a few bad links among 2,048 pass a small sample.
-     Direction: heights SIGNED against wall time — a clock set of 16 keys, 11 to sign a step, each refusing one ahead
-     of its own clock; the set hands over to the next (drawn from valid stake) by its own signatures, starting from the
-     baseline, so a fresh copy checks it from the start. It trusts no one the committees do not already trust.
    - LOST DEVICE, PRIVATE HOLDINGS — BUILT 12-25 (`tokens.js` `moveFromRemoved`; tools/wallet-move.test.mjs): the wallet
      seed (§7f) was made once and never replaced, so a removed device that kept it could still spend them. Now the
      device that removed another makes a new seed (`cut`: the key log's height after that removal), publishes its card
