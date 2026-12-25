@@ -74,7 +74,7 @@ fn after(s: &State, body: &Body) -> u128 {
         }).unwrap_or(0),
         Body::Payout { amount, .. } | Body::HolderPayout { amount, .. } => b + amount,
         Body::Stake { amount } => b.wrapping_sub(*amount),
-        Body::Unstake { .. } | Body::Claim { .. } | Body::Slash { .. } | Body::Misdeed { .. } | Body::FalseVerdict { .. } | Body::FalseMint { .. } => b,
+        Body::Unstake { .. } | Body::Slash { .. } | Body::Misdeed { .. } | Body::FalseVerdict { .. } | Body::FalseMint { .. } => b,
         Body::Match { .. } => b,
         Body::Release { unstake } => b + unbonding_of(s).into_iter().find(|u| &u.0 == unstake).map_or(0, |u| u.1),
         Body::Allow { .. } | Body::Cut { .. } | Body::Writer { .. } | Body::Members { .. } => b,
@@ -1701,10 +1701,8 @@ fn an_entry_counts_once_eleven_votes_of_one_table_signed_it() {
     assert_eq!(acc(&with(next(&[70, 71, 72, 73, 74, 75, 60]))), Ok((11, 1, true)));
     // Its holders' signatures dated before it began: they were not seated then.
     assert_eq!(acc(&[70, 71, 72, 73, 74, 75, 60].map(|k| sig(k, entry, 99))), not);
-    // Made before a height, or not in time; a clock not read.
-    let six = with(vec![sig(65, entry, 40)]);
-    assert!(witness::accepted_before(&votes, &chain, seq, &entry, &six, 41).is_ok() && witness::accepted_before(&votes, &chain, seq, &entry, &six, 40).is_err());
-    assert!(witness::accepted(&|_| None, &chain, seq, &entry, &six).is_err());
+    // A clock not read.
+    assert!(witness::accepted(&|_| None, &chain, seq, &entry, &with(vec![])).is_err());
 }
 
 // ---- FOUNDATION 6d: a wallet takes an entry its committee accepted; a witness signs only on an accepted past ----
@@ -1739,7 +1737,6 @@ impl Lot {
             freeze: Box::leak(Box::new(|_: &[u8; 32]| self.freeze.clone())),
             history: Box::leak(Box::new(|t: &Tok, o: &[u8; 32]| self.histories.iter().find(|x| x.0 == (*t, *o)).map(|x| x.1.clone()))),
             keys: Box::leak(Box::new(|o: &[u8; 32]| (1..=99u8).find(|n| did(*n) == *o).map(|n| self.rotated.contains(&n).then(|| rotated(n)).unwrap_or_else(|| log(n))))),
-            standing: &|_| None,
         }
     }
     /// `n` votes sign the entry at `e`'s place (`entry`: what they sign).
@@ -1854,16 +1851,7 @@ fn a_witness_refuses_a_forked_chain_and_what_it_does_not_hold() {
 
 #[test]
 fn the_shared_lot_records_round_trip_exactly() {
-    // A POINTER (TOKEN §7a, C2b): read back exactly; trailing bytes, a byte short, or too many signatures: refused.
     let s = wsig(60, 7, 3, 1);
-    let ptr = pointers::Pointer { owner: did(60), seq: 3, entry: s.entry, at: 4100, sigs: vec![(pk(60), 0, s.sig)] };
-    let b = ptr.encode();
-    assert_eq!(pointers::Pointer::decode(&b), Some(ptr.clone()));
-    assert!(pointers::Pointer::decode(&[&b[..], &[0]].concat()).is_none());
-    assert!(pointers::Pointer::decode(&b[..b.len() - 1]).is_none());
-    let many = pointers::Pointer { sigs: vec![(pk(60), 0, s.sig); pointers::SIGS_MAX + 1], ..ptr.clone() };
-    assert!(pointers::Pointer::decode(&many.encode()).is_none());
-    assert_eq!(ptr.witness_sigs(&s.chain), vec![s.clone()]);
     // A place's signatures, as its container holds them: read back exactly; trailing bytes, or out of order, refused.
     let wp = witness::Params { code_hash: CODE, clock: [7; 32], chain: s.chain, seq: s.seq };
     let b = wp.state(&[(pk(60), s.clone())]);
@@ -1916,7 +1904,7 @@ fn junk_never_evicts_a_places_genuine_witness_signatures() {
     assert!(holds(&p, &full).is_ok());
     let cleaned = merge(&p, &full, &set(&genuine), Some(&c));
     assert!(genuine.iter().all(|g| cleaned.items.contains(g)) && holds(&p, &cleaned).is_ok(), "junk put first kept a witness out");
-    let later = clock_at(900 + pointers::LEAD + 1, &[c.first.clone().unwrap()]);
+    let later = clock_at(900 + witness::LEAD + 1, &[c.first.clone().unwrap()]);
     assert_eq!(merge(&p, &full, &set(&genuine), Some(&later)), held);
     // A copy taken without the clock still holds only signatures that verify, at most two per key.
     let mut bad = held.clone();
@@ -1928,7 +1916,7 @@ fn junk_never_evicts_a_places_genuine_witness_signatures() {
 }
 
 /// WHEN A SIGNATURE WAS MADE: its `at` is signed, and the container takes a new one only near the clock's height — never
-/// dated ahead of it, never back across a freeze by more than `AT_SLACK` — by a key seated THEN; per (key, entry) the
+/// dated ahead of it, never back into an earlier period by more than `AT_SLACK` — by a key seated THEN; per (key, entry) the
 /// earliest `at` it took is kept: a replay dated otherwise never moves it earlier.
 #[test]
 fn a_witness_signatures_date_is_checked_against_the_clock_and_never_moved_earlier() {
@@ -1940,26 +1928,26 @@ fn a_witness_signatures_date_is_checked_against_the_clock_and_never_moved_earlie
     let none = Signatures::default();
     let seats = [(60u8, 2u8), (61, 2)];
     let take = |held: &Signatures, x: Signed, now: u64| merge(&p, held, &one(x), Some(&clock_at(now, &[table(0, 0, &seats)])));
-    let freeze = pointers::frozen_at(2);
+    let freeze = 2 * supply::EPOCH;
     // Ahead of the clock: refused. At it, and AT_SLACK below it: taken.
     assert!(take(&none, signed(1001), 1000).items.is_empty(), "a signature dated ahead of the clock taken");
     assert_eq!(take(&none, signed(1000), 1000).items, vec![signed(1000)]);
     assert_eq!(take(&none, signed(1000 - AT_SLACK), 1000).items, vec![signed(1000 - AT_SLACK)]);
-    // Dated back ACROSS A FREEZE by more than the slack: refused; within it: taken.
+    // Dated back INTO THE PERIOD BEFORE by more than the slack: refused; within it: taken.
     let late = freeze + AT_SLACK + 1;
-    assert!(take(&none, signed(freeze - 1), late).items.is_empty(), "a signature dated back across a freeze taken");
+    assert!(take(&none, signed(freeze - 1), late).items.is_empty(), "a signature dated back into the period before taken");
     assert_eq!(take(&none, signed(freeze - 1), freeze - 1 + AT_SLACK).items.len(), 1);
     assert!(fresh(freeze - 1, freeze - 1 + AT_SLACK) && !fresh(freeze - 1, freeze + AT_SLACK) && !fresh(5, 4));
-    // Older but within one freeze period (a lagging copy synced late, a delegate's round signing at the height it
-    // read): taken — no verdict at a freeze differs from had it arrived when made.
+    // Older but within one period (a lagging copy synced late, a delegate's round signing at the height it
+    // read): taken.
     assert_eq!(take(&none, signed(freeze), freeze + 3000).items.len(), 1);
     // Its seat gone from height 500 on: what it signed before counts, what it signs after does not.
     let left = clock_at(1000, &[table(0, 0, &seats), table(1, 500, &[(61, 2)])]);
     assert_eq!(merge(&p, &none, &one(signed(499)), Some(&left)).items.len(), 1);
     assert!(merge(&p, &none, &one(signed(500)), Some(&left)).items.is_empty(), "a key no longer seated signed");
-    // A REPLAY cannot move a held signature earlier: made after the freeze, re-sent dated before it — refused, kept as is.
+    // A REPLAY cannot move a held signature earlier: made in this period, re-sent dated before it — refused, kept as is.
     let held = take(&none, signed(late), late);
-    assert_eq!(take(&held, signed(freeze - 1), late), held, "a replay moved a signature back across the freeze");
+    assert_eq!(take(&held, signed(freeze - 1), late), held, "a replay moved a signature back into the period before");
     // A replay dated LATER changes nothing (the earliest kept), and needs nothing read.
     assert_eq!(take(&held, signed(late + 5), late + 5), held);
     assert!(!news(&held, &one(signed(late + 5))) && news(&held, &one(signed(late - 1))));
@@ -2044,46 +2032,11 @@ fn a_writer_key_retired_while_staked_stays_burnable_across_a_cut() {
 }
 
 #[test]
-fn stake_counts_as_held_before_a_height_with_the_keys_it_burns_for() {
-    let (p, d) = (params(1), def());
-    let mut a = staker(); // genesis at 0, writer device 1
-    at_stamp(&mut a, 2, Body::Stake { amount: 600 }, Some(1), 10);
-    at_stamp(&mut a, 3, Body::Unstake { amount: 200 }, Some(1), 20);
-    let e = writer_entry(&a, 1, 2, &owner_seed(1), 0, 2);
-    a.entries.push(Entry { stamp: 30, ..e });
-    let fix = |mut s: State| {
-        // Re-sign the writer entry after its stamp moved.
-        let i = s.entries.len() - 1;
-        s.entries[i] = sign(s.entries[i].clone(), 2);
-        s
-    };
-    let a = fix(a);
-    assert_eq!(check(&p, &d, &a, &|_, _| None, &|_| None, Some(&log(1)), &Extra::NONE), Ok(()));
-    assert_eq!(wallet::stake_at(&p, &d, &a, 10), Ok((0, vec![pk(1)])), "the stake at 10 is not before 10");
-    assert_eq!(wallet::stake_at(&p, &d, &a, 11), Ok((600, vec![pk(1)])));
-    assert_eq!(wallet::stake_at(&p, &d, &a, 21), Ok((400, vec![pk(1)])), "unbonding is not counted");
-    assert_eq!(wallet::stake_at(&p, &d, &a, 31), Ok((400, vec![pk(1), pk(2)])), "the retired key and the writer's");
-    // FORKED (audit 10-11): two owner entries at one place freeze the chain — its stake counts nothing (a fork over a
-    // pending burn would otherwise keep it counting).
-    let mut forked = a.clone();
-    forked.fork = Some((a.entries[1].clone(), a.entries[2].clone()));
-    assert_eq!(wallet::stake_at(&p, &d, &forked, 31), Ok((0, vec![pk(1), pk(2)])), "an equivocated chain stakes nothing");
-    // A chain held from a cut stamped after the height cannot say: read it whole.
-    let (body, _) = cut::make(&p, &d, &a, Some(&log(1))).unwrap();
-    let mut s = a.clone();
-    at_stamp(&mut s, 99, body, Some(2), 40);
-    let pruned = prune(&s);
-    assert_eq!(wallet::stake_at(&p, &d, &pruned, 31), Err("a stake before what is held"));
-    assert_eq!(wallet::stake_at(&p, &d, &pruned, 41), Ok((400, vec![pk(1), pk(2)])));
-}
-
-#[test]
 fn stake_counted_for_an_epoch_stays_burnable_a_full_epoch_after_it_ends() {
     let ck = |s: &State| check(&params(1), &def(), s, &|_, _| None, &|_| None, Some(&log(1)), &Extra::NONE);
     let e1 = supply::EPOCH; // epoch 1 starts here; claims of epoch 1 count the stake held before it
     let mut a = staker();
     at_stamp(&mut a, 2, Body::Stake { amount: 600 }, Some(1), e1 - 1);
-    assert_eq!(wallet::stake_at(&params(1), &def(), &a, e1), Ok((600, vec![pk(1)])));
     // Unstaked the moment epoch 1 starts: still unbonding — burnable — to the last step of epoch 2.
     at_stamp(&mut a, 3, Body::Unstake { amount: 600 }, Some(1), e1);
     let mut early = a.clone();
@@ -2332,67 +2285,6 @@ fn an_operators_list_only_extends_its_past_on_the_owners_current_key() {
     assert_eq!(operators::fresh(&x, &y, 51, m, 0), Err("an operator record that is not newer"));
 }
 
-/// THE POINTER BAGS FREEZE (review 10-12, as the claims registry did): a bag takes a pointer only while the beacon is
-/// below its epoch's freeze and only one dated at or below the beacon and below the freeze; from the freeze on it keeps
-/// what it holds. NEGATIVE CONTROL: the same merge with no freeze (the bag contract's own rule) takes the late pointer.
-#[test]
-fn a_pointer_bag_takes_nothing_from_its_epochs_freeze() {
-    let p = pointers::Params { code_hash: CODE, pool: id_a(), beacon: BEACON, epoch: 2, k: 0 };
-    assert_eq!(pointers::Params::decode(&p.encode()), Some(p));
-    let freeze = pointers::frozen_at(2);
-    let ptr = |n: u8, at: u64| pointers::Pointer { owner: did(n), seq: 1, entry: [n; 32], at, sigs: vec![] };
-    let items = |ps: &[pointers::Pointer]| pointers::read(&p, &p.state(ps)).unwrap();
-    let held = items(&[ptr(1, 100)]);
-    assert_eq!(pointers::read(&p, &craftworks_bag_contract::encode(&p.address(), &held)).map(|i| i.len()), Some(1));
-    // Before the freeze: taken, dated at or below the beacon.
-    assert_eq!(pointers::take(&p, &held, &items(&[ptr(2, freeze - 5)]), freeze - 1).len(), 2);
-    // Dated ahead of the beacon, or at the freeze: refused.
-    assert_eq!(pointers::take(&p, &held, &items(&[ptr(2, freeze - 1)]), freeze - 2).len(), 1, "dated ahead of the beacon");
-    // FROM THE FREEZE ON: nothing new, whatever its date.
-    let late = items(&[ptr(3, freeze - 100)]);
-    assert_eq!(pointers::take(&p, &held, &late, freeze), held, "a pointer arriving at the freeze taken");
-    assert_eq!(pointers::take(&p, &held, &late, freeze + 4096), held, "a pointer arriving after the freeze taken");
-    // NEGATIVE CONTROL: the bag's merge alone (no freeze) takes it.
-    let unfrozen = craftworks_bag_contract::merge(&p.address(), &held, &late);
-    println!("CONTROL (no freeze at admission): the bag holds {} pointer(s) after a late post — `== held` fails", unfrozen.len());
-    assert_ne!(unfrozen, held);
-    // A state whose items are not pointers does not read.
-    let junk = craftworks_bag_contract::encode(&p.address(), &[craftworks_bag_contract::grind(&p.address(), b"not a pointer")]);
-    assert!(pointers::read(&p, &junk).is_none());
-}
-
-/// A STAKE CLAIM (TOKEN §7a, C2b): an entry of the staker's OWN chain, by its device writer — for the NEXT epoch, before
-/// that epoch's freeze, of at most its stake. Nobody else writes it: a claim worked on by anyone, or by another key, is
-/// refused like any owner entry.
-#[test]
-fn a_stake_claim_is_its_writers_for_the_next_epoch_before_its_freeze() {
-    let ck = |s: &State| check(&params(1), &def(), s, &|_, _| None, &|_| None, Some(&log(1)), &Extra::NONE);
-    let mut a = staker();
-    signed(&mut a, 1, 2, Body::Stake { amount: 600 });
-    let claim = |a: &State, from_epoch: u64, amount: u128, stamp: u64, by: Option<u8>| {
-        let mut s = a.clone();
-        at_stamp(&mut s, 3, Body::Claim { from_epoch, amount }, by, stamp);
-        ck(&s)
-    };
-    assert_eq!(claim(&a, 1, 600, 10, Some(1)), Ok(()), "the next epoch, its whole stake");
-    assert_eq!(claim(&a, 1, 601, 10, Some(1)), Err("a stake claim over the stake"));
-    assert_eq!(claim(&a, 1, 0, 10, Some(1)), Err("a stake claim over the stake"));
-    assert_eq!(claim(&a, 2, 600, 10, Some(1)), Err("a stake claim not for the next epoch before its freeze"));
-    assert_eq!(claim(&a, 0, 600, 10, Some(1)), Err("a stake claim not for the next epoch before its freeze"));
-    // Frozen 512 steps (an eighth of an epoch) before epoch 1 starts: from then on no claim for it.
-    assert_eq!(pointers::frozen_at(1), 4096 - 512);
-    assert_eq!(claim(&a, 1, 600, pointers::frozen_at(1) - 1, Some(1)), Ok(()));
-    assert_eq!(claim(&a, 1, 600, pointers::frozen_at(1), Some(1)), Err("a stake claim not for the next epoch before its freeze"));
-    // Only its writer: another key's, or anyone's with work, is refused.
-    assert!(claim(&a, 1, 600, 10, Some(2)).is_err());
-    assert!(claim(&a, 1, 600, 10, None).is_err());
-    // A claim moves nothing.
-    let mut c = a.clone();
-    at_stamp(&mut c, 3, Body::Claim { from_epoch: 1, amount: 600 }, Some(1), 10);
-    assert_eq!(c.balance(), a.balance());
-    assert_eq!(Entry::decode(&c.entries.last().unwrap().encode()).as_ref(), c.entries.last());
-}
-
 // ---- A WITNESS'S MISDEED: signing a credit whose debit is not there burns its stake ----
 
 /// Token A: 1 genesis + RECENT sends of 10 to 3; 3: a FAKE receive of 5000 from 1 (nonce 99, no such send) buried under
@@ -2499,7 +2391,7 @@ fn a_witness_signs_no_entry_stamped_more_than_an_epoch_ago() {
 
 #[test]
 fn the_watch_finds_who_signed_two_entries_at_one_place() {
-    let claims: Vec<draw::StakeClaim> = (60..76).map(|n| draw::StakeClaim { owner: [n; 32], amount: 100, epoch: 0, key: pk(n) }).collect();
+    let claims: Vec<([u8; 32], [u8; 32])> = (60..76).map(|n| ([n; 32], pk(n))).collect();
     let (chain, seq) = ([7u8; 32], 3u64);
     let sig = |n: u8, e: u8| {
         let h = [e; 32];
@@ -3443,7 +3335,7 @@ fn payer(pays: &[([u8; 16], u8, u128)]) -> State {
     s
 }
 /// A paid mint to T of copies from `first` (`amount`), at `stamp`, citing T's payment `nonce`.
-fn paid_mint(d: &Definition, first: u128, amount: u128, stamp: u64, nonce: [u8; 16]) -> supply::Mint {
+fn paid_mint(_: &Definition, first: u128, amount: u128, stamp: u64, nonce: [u8; 16]) -> supply::Mint {
     let pc = at(id_b(), T).id();
     supply::Mint { to: did(T), item: [0; 32], amount, nonce: first.to_be_bytes(), stamp, sigs: vec![], paid: Some((pc, nonce)) }
 }
@@ -3785,9 +3677,9 @@ fn stranded() -> (Two, Lot) {
     (w, lot)
 }
 
-/// The first height a tail whose first entry is stamped 2 may be superseded at: past 2 + FRESH = 4098, and past the next
-/// registry freeze (heights 4096k − 512) by more than AT_SLACK — 7680.
-const SUPERSEDE_AT: u64 = 7680;
+/// The first height a tail whose first entry is stamped 2 may be superseded at: past 2 + FRESH = 4098, and into the
+/// period after that height's own (they start at 4096k) — 8192.
+const SUPERSEDE_AT: u64 = 8192;
 
 #[test]
 fn a_tail_stamped_past_fresh_is_wedged_for_good() {

@@ -4,9 +4,8 @@
 //! receive credits, the lock a fill names, the lock and fill a claim names) is accepted. So an accepted entry stands on
 //! an accepted past, and a wallet checks ONE entry — the one paying it — and walks nothing.
 
-use crate::draw::StakeClaim;
 use crate::witness::{self, Accepted, WitnessSig};
-use crate::{supply, timed, walk, Body, ChainParams, Definition, Entry, Signer, State, Tok, Why};
+use crate::{supply, timed, Body, ChainParams, Definition, Entry, State, Tok, Why};
 
 /// How far behind the clock a witness still signs an entry's stamp: one epoch. (One it never reached — its witnesses away
 /// — is not stuck: its owner SUPERSEDES it, TOKEN §3d, `crate::may_supersede`.)
@@ -30,9 +29,6 @@ pub struct Source<'a> {
     /// an escrow, its release or a sale behind a cut is still found (audit 10-10: a seller's cut hid its escrow from
     /// the buyer's payout).
     pub history: &'a dyn Fn(&Tok, &[u8; 32]) -> Option<State>,
-    /// A keeper's STANDING RECORD, by its key (the standing contract named by it: `standing::Params::keeper`) — what a
-    /// stake claim's witness reads for its LIVENESS ([`live`]).
-    pub standing: &'a dyn Fn(&[u8; 32]) -> Option<craftworks_standing::record::State>,
 }
 
 /// A place's SIGNATURES as read: (chain id, seq) → those its container holds.
@@ -68,162 +64,6 @@ pub fn payable(a: Accepted) -> Result<Accepted, Why> {
         return Err("a statement accepted while votes are lent to the seed");
     }
     Ok(a)
-}
-
-/// What VALID STAKE (TOKEN §7a) is read from: the POINTERS posted for an epoch (every bag of its chain, decoded), a
-/// staker's POOL CHAIN (its params and state, whole from seq 0), the clock's votes, a place's witness signatures. A
-/// read not there: `None` / empty.
-pub struct StakeReads<'a> {
-    pub pool: [u8; 32],
-    pub pool_def: &'a Definition,
-    pub pointers: &'a dyn Fn(u64) -> Vec<crate::pointers::Pointer>,
-    pub chain: &'a dyn Fn(&[u8; 32]) -> Option<(ChainParams, State)>,
-    pub votes: witness::Votes<'a>,
-    pub sigs: Sigs<'a>,
-}
-
-/// TESTS ONLY (`testlot`): each check of [`valid_stakers`] and the claim witness's liveness ([`live`]) can be turned
-/// off — the NEGATIVE CONTROLS that show a test fails without the mechanism it tests. Never in a build.
-#[cfg(any(test, feature = "testlot"))]
-pub mod switches {
-    use std::cell::Cell;
-    thread_local! {
-        /// The pointer PREFILTER (`Pointer::accepted`): off — every pointer's chain is read.
-        pub static PREFILTER: Cell<bool> = const { Cell::new(true) };
-        /// The ACCEPTANCE of a staker's last entry before the freeze: off — a claim nobody witnessed counts.
-        pub static ACCEPTANCE: Cell<bool> = const { Cell::new(true) };
-        /// The LIVENESS of a claim's writer (its standing record): off — a claim of a node that answered nothing is signed.
-        pub static LIVENESS: Cell<bool> = const { Cell::new(true) };
-        /// The FREEZE of pointers (a pointer dated at or past the epoch's freeze ignored): off — a late pointer counts.
-        pub static LATE: Cell<bool> = const { Cell::new(true) };
-    }
-}
-#[cfg(any(test, feature = "testlot"))]
-fn on(s: &'static std::thread::LocalKey<std::cell::Cell<bool>>) -> bool {
-    s.with(|c| c.get())
-}
-#[cfg(not(any(test, feature = "testlot")))]
-macro_rules! on {
-    ($x:expr) => {
-        true
-    };
-}
-#[cfg(any(test, feature = "testlot"))]
-macro_rules! on {
-    ($x:ident) => {
-        on(&switches::$x)
-    };
-}
-
-/// A staker's SEAT in claims epoch `epoch` as its pool chain (`cp`, `st`; the pool `d`) stands at the epoch's start —
-/// before any acceptance is asked: its last `Body::Claim` stamped before the start is for `epoch`, no unstake after it,
-/// its writer a device whose key the stake at the start burns for, and that stake at least the claim. `None`: no seat.
-/// (Also the index of the staker's LAST entry before the start: what must be ACCEPTED before the freeze.)
-pub fn seat_of(cp: &ChainParams, d: &Definition, st: &State, epoch: u64) -> Option<(StakeClaim, usize)> {
-    let start = epoch.checked_mul(supply::EPOCH)?;
-    if st.fork.is_some() {
-        return None;
-    }
-    let n = st.entries.iter().take_while(|e| e.stamp < start).count();
-    let j = n.checked_sub(1)?;
-    let c = st.entries[..n].iter().rposition(|e| matches!(e.body, Body::Claim { .. }))?;
-    let Body::Claim { from_epoch, amount } = st.entries[c].body else { return None };
-    if from_epoch != epoch || st.entries[c + 1..n].iter().any(|e| matches!(e.body, Body::Unstake { .. })) {
-        return None;
-    }
-    let Some(Signer::Device(key, _)) = crate::writer_at(st, c) else { return None };
-    let (staked, keys) = stake_at(cp, d, st, start).ok()?;
-    if staked < amount || !keys.contains(&key) {
-        return None;
-    }
-    Some((StakeClaim { owner: cp.owner, amount, epoch, key }, j))
-}
-
-/// The VALID STAKERS of claims epoch `epoch`, `V(E)` (TOKEN §7a; audit C2b, 10-12): whose stake counts in E. The
-/// CANDIDATES are `V(E−1)` and the stakers POINTED to for E before its freeze ([`crate::pointers`]: anyone posts one,
-/// the bags freeze, and a pointer dated at or past the freeze is ignored here too; so a pointer is
-/// first checked on CPU — its own signatures accept its claim before the freeze, `Pointer::accepted` — and only one that
-/// passes has its chain read: a flood of forged pointers costs readers CPU, never a read, and never a seat). A candidate
-/// counts if its pool chain gives it a SEAT ([`seat_of`]: a claim for E, its stake behind it, at E's start) and its LAST
-/// entry before E's start is ACCEPTED, counting only
-/// signatures made BEFORE E's FREEZE (`witness::accepted_before` at `pointers::frozen_at(E)`). A witness signs an entry
-/// only once its predecessor is accepted (`may_witness`), so that one acceptance vouches for the whole history — the
-/// claim among it, which its witnesses signed only on its writer's LIVENESS ([`live`]: its standing record answered in
-/// the epoch the claim is stamped in). So a sleeping node — no answer, no claim — is not seated, and a claim cannot be
-/// filled, replaced or crowded out: only the writer writes its chain. FIXED AT THE FREEZE (10-11): an acceptance arriving
-/// later never grows `V(E)`. `memo`: the epochs already computed in this evaluation.
-pub fn valid_stakers(r: &StakeReads, epoch: u64, memo: &std::cell::RefCell<std::collections::BTreeMap<u64, Vec<StakeClaim>>>) -> Vec<StakeClaim> {
-    if let Some(v) = memo.borrow().get(&epoch) {
-        return v.clone();
-    }
-    // (Marked before the recursion: an epoch never asks for itself, but a read loop must end.)
-    memo.borrow_mut().insert(epoch, Vec::new());
-    if epoch == 0 || epoch.checked_mul(supply::EPOCH).is_none() {
-        return Vec::new();
-    }
-    let freeze = crate::pointers::frozen_at(epoch);
-    let before = valid_stakers(r, epoch - 1, memo);
-    let pool_chain = |owner: &[u8; 32]| ChainParams { code_hash: r.pool_def.code_hash, definition: r.pool, owner: *owner, beacon: r.pool_def.beacon, idlog: r.pool_def.idlog, item: [0; 32] };
-    // THE CANDIDATES: last epoch's stakers, then each pointed-to staker whose pointer passes the prefilter.
-    let mut owners: Vec<[u8; 32]> = before.iter().map(|c| c.owner).collect();
-    for p in (r.pointers)(epoch) {
-        // FROZEN (review 10-12): a pointer dated at or past the freeze is nobody's candidate — every reader ignores it, as
-        // every bag refused it after the freeze (`pointers::take`): `V(E)` the same for all.
-        if owners.contains(&p.owner) || (p.at >= freeze && on!(LATE)) {
-            continue;
-        }
-        if !on!(PREFILTER) || p.accepted(&pool_chain(&p.owner).id(), epoch, r.votes) {
-            owners.push(p.owner);
-        }
-    }
-    owners.sort();
-    owners.dedup();
-    let mut out: Vec<StakeClaim> = Vec::new();
-    for owner in owners {
-        let Some((cp, st)) = (r.chain)(&owner) else { continue };
-        let Some((seat, j)) = seat_of(&cp, r.pool_def, &st, epoch) else { continue };
-        let e = &st.entries[j];
-        let id = cp.id();
-        if on!(ACCEPTANCE) && witness::accepted_before(r.votes, &id, e.seq, &e.hash(), &(r.sigs)(&id, e.seq), freeze).is_err() {
-            continue;
-        }
-        out.push(seat);
-    }
-    memo.borrow_mut().insert(epoch, out.clone());
-    out
-}
-
-/// LIVENESS (TOKEN §7a, owner 10-12: "stakers offline must not stall epochs"): did the writer of a stake claim stamped
-/// at `stamp` — its witness key `key`, its standing record `record` — ANSWER the beacon (a sampled height, checked from
-/// scratch by its standing contract) in the claims epoch the claim is stamped in, at or before the claim? What a
-/// claim's witness checks before it signs (`may_witness`): the record is read while it still holds that epoch (records
-/// keep the newest few standing epochs), and the acceptance it signs keeps the verdict for good.
-pub fn live(record: Option<&craftworks_standing::record::State>, key: &[u8; 32], stamp: u64) -> bool {
-    let from = supply::epoch(stamp) * supply::EPOCH;
-    record.is_some_and(|r| r.epochs.iter().any(|e| e.answers.iter().any(|a| a.key == *key && a.height >= from && a.height <= stamp)))
-}
-
-/// A staker's STAKE at beacon height `at` — what its chain (`p`, in the pool `d`) held staked after its entries stamped
-/// before `at` — and the keys that stake burns for: its device writer's then, and those it had retired while staked.
-/// (Unbonding amounts stay burnable but are not counted.) `Err`: the chain as given starts after `at` (a cut) — read it
-/// whole first (`cut::whole`).
-pub fn stake_at(p: &ChainParams, d: &Definition, s: &State, at: u64) -> Result<(u128, Vec<[u8; 32]>), Why> {
-    let n = s.entries.iter().take_while(|e| e.stamp < at).count();
-    if s.entries.first().is_some_and(|e| e.seq != 0 && e.stamp >= at) {
-        return Err("a stake before what is held");
-    }
-    let prefix = State { entries: s.entries[..n].to_vec(), fork: None };
-    let c = walk(p, d, &prefix, &|_, _| None, &|_| None, None, 0, n, &crate::Extra::NONE).map_err(|(_, w)| w)?;
-    let mut keys = c.retired;
-    if let Some(Signer::Device(node, _)) = c.writer {
-        keys.push(node);
-    }
-    // AN EQUIVOCATED CHAIN STAKES NOTHING (audit 10-11): a fork freezes the chain — no burn can be appended to it any
-    // more (forking over a pending burn would otherwise keep its stake counting): its signatures count for nothing.
-    if s.fork.is_some() {
-        return Ok((0, keys));
-    }
-    Ok((c.staked, keys))
 }
 
 /// The entries `e` (of `p`'s chain) CITES in other chains, found in them as `chain` reads them: a receive's send; a
@@ -309,13 +149,6 @@ pub fn may_witness(src: &Source, p: &ChainParams, d: &Definition, s: &State, seq
     taken(src, p, e)?;
     // A RELEASE or PAYOUT of a program: the program BACKED by real, accepted escrows to it.
     program_entry(src, p, s, i, chain)?;
-    // A STAKE CLAIM: its writer LIVE — its standing record answered in the epoch it is stamped in ([`live`]).
-    if matches!(e.body, Body::Claim { .. }) && on!(LIVENESS) {
-        let Some(Signer::Device(key, _)) = crate::writer_at(s, i) else { return Err("a stake claim with no device writer") };
-        if !live((src.standing)(&key).as_ref(), &key, e.stamp) {
-            return Err("a stake claim whose writer answered nothing this epoch");
-        }
-    }
     // NOTHING NEW UNDER A LOAN (TOKEN §5b).
     if matches!(e.body, Body::Match { .. }) && (src.votes)(now).is_none_or(|t| t.loan != 0) {
         return Err("a match while votes are lent to the seed");
@@ -499,18 +332,19 @@ pub fn sale_at(seller: &State, nonce: &[u8; 16]) -> Option<u64> {
     seller.entries.iter().find(|x| &x.nonce == nonce && matches!(x.body, Body::Escrow { .. })).map(|x| x.stamp)
 }
 
-/// THE WATCH (TOKEN §7a): the EQUIVOCATIONS in one place's witness signatures (`sigs`: its container) by the stakers of
-/// `claims` — a key that signed two different entries at that (chain, seq). Each: (its staker, the burn to append to
-/// that staker's chain of the pool — anyone may, with work). One per staker.
-pub fn equivocations(sigs: &[WitnessSig], claims: &[StakeClaim]) -> Vec<([u8; 32], Body)> {
+/// THE WATCH (TOKEN §7a): the EQUIVOCATIONS in one place's witness signatures (`sigs`: its container) by `holders` — each
+/// an account and the key it witnesses with (its device's: the seats' `by`): a key that signed two different entries at
+/// that (chain, seq). Each: (its account, the burn to append to its chain of the staked token — anyone may, with work).
+/// One per account.
+pub fn equivocations(sigs: &[WitnessSig], holders: &[([u8; 32], [u8; 32])]) -> Vec<([u8; 32], Body)> {
     let mut out: Vec<([u8; 32], Body)> = Vec::new();
-    for c in claims {
-        if out.iter().any(|(o, _)| *o == c.owner) {
+    for (owner, key) in holders {
+        if out.iter().any(|(o, _)| o == owner) {
             continue;
         }
-        let mine: Vec<&WitnessSig> = sigs.iter().filter(|s| s.signed_by(&c.key)).collect();
-        if let Some((a, b)) = mine.iter().flat_map(|a| mine.iter().map(move |b| (*a, *b))).find(|(a, b)| witness::equivocation(&c.key, a, b)) {
-            out.push((c.owner, Body::Slash { key: c.key, a: a.clone(), b: b.clone() }));
+        let mine: Vec<&WitnessSig> = sigs.iter().filter(|s| s.signed_by(key)).collect();
+        if let Some((a, b)) = mine.iter().flat_map(|a| mine.iter().map(move |b| (*a, *b))).find(|(a, b)| witness::equivocation(key, a, b)) {
+            out.push((*owner, Body::Slash { key: *key, a: a.clone(), b: b.clone() }));
         }
     }
     out

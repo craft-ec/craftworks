@@ -6,8 +6,8 @@ use crate::sig_ok;
 use craftworks_clock_contract::Table;
 
 /// "Chain `chain`'s entry at `seq` is `entry`", signed at height `at` by a witness's key (`Seat::by`). WHEN it was signed is
-/// signed too: it says which table's votes it is ([`accepted`]), and valid stake (`wallet::valid_stakers`) counts only
-/// signatures made before a freeze (its container takes it only near the clock's height then: [`AT_SLACK`]).
+/// signed too: it says which table's votes it is ([`accepted`]; its container takes it only near the clock's height
+/// then: [`fresh`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WitnessSig {
     pub chain: [u8; 32],
@@ -41,14 +41,6 @@ pub fn equivocation(key: &[u8; 32], a: &WitnessSig, b: &WitnessSig) -> bool {
     a.chain == b.chain && a.seq == b.seq && a.entry != b.entry && a.signed_by(key) && b.signed_by(key)
 }
 
-/// What a GROUP stakes together to take its two votes and its share of where trust starts (TOKEN §5b): one account at the
-/// issuance's cap (2% of an epoch's pot: 1,220 $CRAFT) for 512 standing epochs, a month at the live pace — what a crowd
-/// of unvouched accounts cannot have on the first day.
-#[cfg(not(any(test, feature = "testlot")))]
-pub const GROUP_STAKE: u128 = 625_000 * crate::UNIT;
-#[cfg(any(test, feature = "testlot"))]
-pub const GROUP_STAKE: u128 = 100;
-
 /// THE VOTES (TOKEN §5b): the clock's table in force at a height — who may witness then, each by its `Seat::by` key.
 /// `None`: the clock is not read, or has not started.
 pub type Votes<'a> = &'a dyn Fn(u64) -> Option<Table>;
@@ -66,16 +58,9 @@ pub struct Accepted {
 /// each signature under the table in force at its `at`? (Votes of two tables never add up: a place left half signed at a
 /// change is signed anew.) A signature by anyone else, for another entry, or twice, counts for nothing.
 pub fn accepted(votes: Votes, chain: &[u8; 32], seq: u64, entry: &[u8; 32], sigs: &[WitnessSig]) -> Result<Accepted, crate::Why> {
-    accepted_before(votes, chain, seq, entry, sigs, u64::MAX)
-}
-
-/// ACCEPTED BY HEIGHT `before` ([`accepted`], counting only signatures made below it — their signed `at`). What VALID
-/// STAKE asks (`wallet::valid_stakers`, TOKEN §7a): a staker counts in claims epoch E only if its last pre-E entry was
-/// accepted before E's freeze (`pointers::frozen_at`), so `V(E)` never changes once anyone read it.
-pub fn accepted_before(votes: Votes, chain: &[u8; 32], seq: u64, entry: &[u8; 32], sigs: &[WitnessSig], before: u64) -> Result<Accepted, crate::Why> {
     // By table: which seats signed.
     let mut tables: Vec<(Table, Vec<bool>)> = Vec::new();
-    for s in sigs.iter().filter(|s| s.chain == *chain && s.seq == seq && s.entry == *entry && s.at < before) {
+    for s in sigs.iter().filter(|s| s.chain == *chain && s.seq == seq && s.entry == *entry) {
         let Some(t) = votes(s.at) else { continue };
         let k = tables.iter().position(|x| x.0.n == t.n).unwrap_or_else(|| {
             let none = vec![false; t.seats.len()];
@@ -106,12 +91,10 @@ pub fn accepted_before(votes: Votes, chain: &[u8; 32], seq: u64, entry: &[u8; 32
 // table seated goes at the next update, once the clock is well past it ([`merge`]).
 //
 // WHEN A SIGNATURE WAS MADE: each carries the height `at` it was signed at, under its signature. The update never takes
-// `at` on trust: not above the clock's height, nor dated back across an epoch's FREEZE (`pointers::frozen_at`) by more
-// than [`AT_SLACK`] ([`fresh`]) — a signature cannot be dated into the past to join an epoch's valid stake after that
-// epoch froze. (Not a plain "at most AT_SLACK below the clock": copies sync by UPDATE too, so a lagging copy is sent
-// signatures taken long ago elsewhere, and a delegate's round signs at the height it read when it started — those would
-// be refused forever, and copies would differ on what is accepted.) Per (key, entry) the EARLIEST `at` taken is kept; a
-// replay dated later never replaces it.
+// `at` on trust: not above the clock's height, nor dated back into a PERIOD before ([`fresh`]) — a holder whose votes
+// went to others cannot sign as of when it held them. (Not a plain "at most AT_SLACK below the clock": copies sync by
+// UPDATE too, so a lagging copy is sent signatures taken long ago elsewhere, and a delegate's round signs at the height it
+// read when it started.) Per (key, entry) the EARLIEST `at` taken is kept; a replay dated later never replaces it.
 
 /// The kind tag of a place's witness-signature container (params' first byte).
 pub const WITNESSES: u8 = 8;
@@ -119,18 +102,17 @@ pub const WITNESSES: u8 = 8;
 pub const PER_KEY: usize = 2;
 /// The most signatures a place holds. (A place is signed under a table or two, of at most 16 seats.)
 pub const SIGNED_MAX: usize = 256;
-/// How far back across a freeze a new signature's `at` may be dated, below the clock's height as the taking node reads
-/// it: 16 steps (~16 minutes at ~60 s a step). Room for a signer's read of the clock lagging the node's and the update's trip
-/// around a freeze — and small beside [`crate::pointers::LEAD`] (512 steps between an epoch's freeze and its start).
+/// How far back into the period before a new signature's `at` may be dated, below the clock's height as the taking node
+/// reads it: room for a signer's read of the clock lagging the node's and the update's trip.
 pub const AT_SLACK: u64 = 16;
+/// Heights after which a held signature nobody seated made is dropped: any copy has caught up by then.
+pub const LEAD: u64 = crate::supply::EPOCH / 8;
 const MAGIC: &[u8; 4] = b"CWW4";
 
-/// May a signature dated `at` be taken while the clock is at `now`? Not dated ahead of it, and — unless within
-/// [`AT_SLACK`] — no freeze (`pointers::frozen_at` of any epoch) between `at` and `now`: what `at` decides
-/// (`accepted_before` at a freeze) is then the same as had it arrived when made.
+/// May a signature dated `at` be taken while the clock is at `now`? Not dated ahead of it, and made in the same period of
+/// [`EPOCH`](crate::supply::EPOCH) heights, or within [`AT_SLACK`].
 pub fn fresh(at: u64, now: u64) -> bool {
-    let period = |h: u64| h.saturating_add(crate::pointers::LEAD) / crate::supply::EPOCH; // freezes at or below h
-    at <= now && (now - at <= AT_SLACK || period(at) == period(now))
+    at <= now && (now - at <= AT_SLACK || crate::supply::epoch(at) == crate::supply::epoch(now))
 }
 
 /// A place's container PARAMS: the token code, the CLOCK (whose tables say who may sign, and when it is), and the
@@ -233,13 +215,13 @@ pub fn news(held: &Signatures, given: &Signatures) -> bool {
 /// THE MERGE — the same in every order for the same clock: the signatures HELD, and those of `given` that verify, are
 /// dated near the clock's height ([`fresh`]) and whose key is SEATED at their `at` (no clock read: nothing new is taken) —
 /// one per (key, entry) (the EARLIEST `at`), each key's [`PER_KEY`] lowest entries. One held that nobody seated signed
-/// goes once the clock is [`LEAD`](crate::pointers::LEAD) past it — a copy that has not caught up drops nothing another
+/// goes once the clock is [`LEAD`] past it — a copy that has not caught up drops nothing another
 /// took — and before any seated one if there is no room.
 pub fn merge(p: &Params, held: &Signatures, given: &Signatures, clock: Option<&craftworks_clock_contract::State>) -> Signatures {
     let Some(c) = clock else { return held.clone() };
     let now = c.height();
     let seated = |x: &Signed| c.table_at(x.at).is_some_and(|t| t.seats.iter().any(|s| s.by == x.key));
-    let settled = |x: &Signed| x.at.abs_diff(now) > crate::pointers::LEAD;
+    let settled = |x: &Signed| x.at.abs_diff(now) > LEAD;
     let mut all: Vec<Signed> = held.items.iter().filter(|x| seated(x) || !settled(x)).copied().collect();
     // (Read once each: the keys of a table are few, so a flood is refused before a signature is checked.)
     all.extend(given.items.iter().filter(|x| fresh(x.at, now) && seated(x) && !held.items.contains(x) && p.verifies(x)));

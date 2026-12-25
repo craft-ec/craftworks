@@ -1,8 +1,9 @@
 //! WHERE TRUST STARTS (TOKEN §5b; owner 12-25: "Wren as the seed is fine. But it should move to distributed system"):
 //! a LEDGER of shares, one a source, that every epoch's statement carries to the next. It starts whole with the seed.
 //!
-//! - A GROUP is a head and everyone whose trust reaches them through it. While the seed has any, a group whose stake
-//!   qualifies takes [`STEP`] of the seed's share, the steps of the 16 votes; after [`HANDED`] the seed has none.
+//! - A GROUP is a head and everyone whose trust reaches them through it. While the seed has any, a group with
+//!   [`KEEPERS`] accounts that each proved keeping others' data for a [`MONTH`] takes [`STEP`] of the seed's share, the
+//!   steps of the 16 votes (time and a disk, never stake: nobody buys a group ready); after [`HANDED`] the seed has none.
 //! - Then a NEW group starts by vouches from [`SPONSORS`] groups, and its share comes OUT OF THEIRS, by what each
 //!   voucher weighs in its group. Shares only ever move: making groups, or vouching in circles, adds nothing. (A share
 //!   that followed a group's reputation would: a ring keeps the trust it passes on, honest groups lose some at every
@@ -15,6 +16,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What a group takes of the seed's share, and how many may.
 pub const STEP: u128 = ONE / 8;
 pub const HANDED: usize = 8;
+/// The epochs an account must have proved keeping in, over its life, to count: thirty days of them, at 5 s a height.
+pub const MONTH: u64 = 30 * 86_400 / 5 / crate::EPOCH;
+/// The accounts of a group that must have, for it to be ready.
+pub const KEEPERS: usize = 3;
 /// The groups whose vouches start one after that.
 pub const SPONSORS: usize = 6;
 /// The part of its weight a voucher gives a group it helps start: one of its ten vouches, and itself.
@@ -34,9 +39,8 @@ pub struct Now<'a> {
     pub tree: &'a Tree,
     /// Reputation from the sources as they were.
     pub rep: &'a BTreeMap<Did, u128>,
-    /// Each account's valid stake, and what a group needs of it.
-    pub stake: &'a BTreeMap<Did, u128>,
-    pub least: u128,
+    /// The epochs each account proved keeping in, so far.
+    pub kept: &'a BTreeMap<Did, u64>,
     /// The epoch, and each account's last active one.
     pub epoch: u64,
     pub active: &'a BTreeMap<Did, u64>,
@@ -83,18 +87,20 @@ impl Sources {
                 s.quit(&d, have / 2);
             }
         }
-        let mut staked: BTreeMap<Did, u128> = BTreeMap::new();
-        for (a, x) in n.stake {
+        // Who counts: a month kept, and still here.
+        let counts = |a: &Did| n.kept.get(a).is_some_and(|k| *k >= MONTH) && crate::decay(n.epoch, n.active.get(a).copied().unwrap_or(0)) == ONE && !(n.cheats)(a);
+        let mut keepers: BTreeMap<Did, usize> = BTreeMap::new();
+        for a in n.kept.keys().filter(|a| counts(a)) {
             if let Some(g) = self.group(n.tree, a) {
-                *staked.entry(g).or_default() += x;
+                *keepers.entry(g).or_default() += 1;
             }
         }
-        let enough = |d: &Did| staked.get(d).copied().unwrap_or(0) >= n.least && !(n.cheats)(d) && !s.shares.contains_key(d);
+        let enough = |d: &Did| keepers.get(d).copied().unwrap_or(0) >= KEEPERS && !(n.cheats)(d) && !s.shares.contains_key(d);
         let left = s.shares.get(&self.seed).copied().unwrap_or(0);
         if left > 0 {
-            // FROM THE SEED: the group with the most stake.
+            // FROM THE SEED: the group with the most of them.
             let direct = n.tree.parent.iter().filter(|(d, p)| **p == Some(self.seed) && enough(d)).map(|(d, _)| *d);
-            if let Some(d) = direct.max_by_key(|d| (staked[d], std::cmp::Reverse(*d))) {
+            if let Some(d) = direct.max_by_key(|d| (keepers[d], std::cmp::Reverse(*d))) {
                 s.shares.insert(d, STEP);
                 if left > STEP {
                     s.shares.insert(self.seed, left - STEP);
@@ -104,7 +110,7 @@ impl Sources {
             }
             return s;
         }
-        // FROM OTHER GROUPS. What it stakes is its own: it is still counted in the group it came through.
+        // FROM OTHER GROUPS. It kept a month itself: those below it are still counted in the group it came through.
         let mut by: BTreeMap<Did, BTreeMap<Did, u128>> = BTreeMap::new();
         let mut weight: BTreeMap<Did, u128> = BTreeMap::new();
         for (a, r) in n.rep {
@@ -117,7 +123,7 @@ impl Sources {
                 *by.entry(v.to).or_default().entry(g).or_default() += n.rep.get(&v.from).copied().unwrap_or(0);
             }
         }
-        let new = |d: &Did| n.stake.get(d).copied().unwrap_or(0) >= n.least && !(n.cheats)(d) && !s.shares.contains_key(d);
+        let new = |d: &Did| counts(d) && !s.shares.contains_key(d);
         let best = by.iter().filter(|(d, gs)| new(d) && gs.values().filter(|r| **r > 0).count() >= SPONSORS).max_by_key(|(d, gs)| (gs.len(), std::cmp::Reverse(**d)));
         if let Some((d, gs)) = best {
             let mut got = 0;
@@ -180,17 +186,21 @@ mod tests {
     fn community() -> Vec<Vouch> {
         (1..=10).map(|i| v(0, i)).chain((1..=10).flat_map(|i| (0..4).map(move |j| v(i, 11 + 4 * (i - 1) + j)))).collect()
     }
+    /// Three accounts of each of these groups (the head and two it vouches for) kept a month.
+    fn three(groups: std::ops::RangeInclusive<u32>) -> BTreeMap<Did, u64> {
+        groups.flat_map(|i| [i, 7 + 4 * i, 8 + 4 * i]).map(|a| (d(a), MONTH)).collect()
+    }
     struct Net {
         s: Sources,
         vs: Vec<Vouch>,
-        stake: BTreeMap<Did, u128>,
+        kept: BTreeMap<Did, u64>,
         epoch: u64,
         quiet: BTreeSet<Did>,
         cheat: Option<Did>,
     }
     impl Net {
         fn new(vs: Vec<Vouch>) -> Self {
-            Self { s: Sources::start(d(0)), vs, stake: BTreeMap::new(), epoch: 100, quiet: BTreeSet::new(), cheat: None }
+            Self { s: Sources::start(d(0)), vs, kept: BTreeMap::new(), epoch: 100, quiet: BTreeSet::new(), cheat: None }
         }
         fn roots(&self) -> Vec<Did> {
             self.s.shares.keys().copied().collect()
@@ -204,14 +214,14 @@ mod tests {
             let active: BTreeMap<Did, u64> = t.parent.keys().map(|a| (*a, if self.quiet.contains(a) { 100 } else { self.epoch })).collect();
             let cheats = |x: &Did| Some(*x) == self.cheat;
             let rep = self.rep();
-            self.s = self.s.next(&Now { vouches: &vs, tree: &t, rep: &rep, stake: &self.stake, least: 100, epoch: self.epoch, active: &active, cheats: &cheats });
+            self.s = self.s.next(&Now { vouches: &vs, tree: &t, rep: &rep, kept: &self.kept, epoch: self.epoch, active: &active, cheats: &cheats });
             self.epoch += 1;
             assert_eq!(self.s.shares.values().sum::<u128>(), ONE, "shares only move");
             assert!(self.s.shares.values().all(|x| *x > 0));
         }
         fn handed() -> Self {
             let mut n = Net::new(community());
-            n.stake = (1..=8).map(|i| (d(i), 100)).collect();
+            n.kept = three(1..=8);
             (0..8).for_each(|_| n.step());
             n
         }
@@ -221,22 +231,32 @@ mod tests {
     fn the_seed_hands_over_a_group_a_step_and_then_starts_nothing() {
         let mut n = Net::new(community());
         n.step();
-        assert_eq!((n.s.given(), n.s.shares.len()), (0, 1), "nobody staked");
-        // A group qualifies by what its members stake together; a crowd in one group is one group.
-        n.stake = (11..=14).map(|i| (d(i), 25)).collect();
+        assert_eq!((n.s.given(), n.s.shares.len()), (0, 1), "nobody kept");
+        // A group is ready by three accounts that each kept a month: one short, or a day short, is not.
+        n.kept = [(d(11), MONTH), (d(12), 9 * MONTH), (d(13), MONTH - 1)].into();
+        n.step();
+        assert_eq!(n.s.given(), 0);
+        // Nor one whose keepers left.
+        n.kept.insert(d(13), MONTH);
+        n.epoch = 200;
+        n.quiet = [d(13)].into();
+        n.step();
+        assert_eq!(n.s.given(), 0);
+        n.quiet.clear();
         n.step();
         assert_eq!((n.s.given(), n.s.shares.get(&d(1)).copied()), (1, Some(STEP)));
-        n.stake = (11..=14).map(|i| (d(i), 1_000_000)).collect();
+        // A crowd in one group is one group.
+        n.kept.extend((11..=14).map(|i| (d(i), 1_000_000)));
         (0..20).for_each(|_| n.step());
         assert_eq!(n.s.given(), 1);
-        n.stake.extend((2..=10).map(|i| (d(i), 100)));
+        n.kept.extend(three(2..=10));
         (0..20).for_each(|_| n.step());
         assert_eq!((n.s.given(), n.s.shares.len(), n.s.shares.get(&d(0))), (8, 8, None));
         // The seed withdraws every vouch, or a thief of its key vouches for others: nothing of the groups moves.
         let before = n.rep();
         n.vs.retain(|x| x.from != d(0));
         n.vs.extend((900..910).map(|i| v(0, i)));
-        n.stake.extend((900..910).map(|i| (d(i), 1_000_000)));
+        n.kept.extend((900..910).map(|i| (d(i), 1_000_000)));
         (0..20).for_each(|_| n.step());
         let after = n.rep();
         assert_eq!((n.s.shares.len(), after.get(&d(900)), after.get(&d(0))), (8, None, None));
@@ -246,7 +266,7 @@ mod tests {
     #[test]
     fn a_new_group_needs_six_groups_and_takes_its_share_from_them() {
         let mut n = Net::handed();
-        n.stake.insert(d(500), 100);
+        n.kept.insert(d(500), MONTH);
         n.vs.extend((1..=5).map(|i| v(i, 500)));
         n.step();
         assert_eq!(n.s.shares.len(), 8, "five groups");
@@ -263,7 +283,7 @@ mod tests {
         for k in 0..60u32 {
             n.vs.retain(|x| x.to < d(500) || x.to >= d(900));
             n.vs.extend((1..=6).map(|i| v(i, 500 + k)));
-            n.stake.insert(d(500 + k), 1_000);
+            n.kept.insert(d(500 + k), MONTH);
             n.step();
         }
         let honest = n.s.shares[&d(7)] + n.s.shares[&d(8)];

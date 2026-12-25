@@ -23,8 +23,7 @@ pub const WORK_BITS: u32 = 16;
 /// A token's name, at most (its length is one byte on the wire).
 pub const NAME_MAX: usize = 64;
 /// Beacon steps an unstaked amount waits before its release — slashable all the while (a witness's equivocation is
-/// found and proved within it). TWO supply epochs: stake is counted for a lot as held at its epoch's START
-/// (`wallet::stake_at`), so whatever was counted stays burnable for at least a full epoch after that epoch ends.
+/// found and proved within it).
 pub const UNBOND: u64 = 2 * supply::EPOCH;
 /// What a chain's check reads beyond its chains, shard and key log: its owner's OPERATORS list (`operators`), and a
 /// PROGRAM's state by its contract id (an escrow's release is checked against its verdict: `escrow`). `Extra::NONE`:
@@ -499,13 +498,6 @@ pub enum Body {
     Unstake { amount: u128 },
     /// The unstake `unstake` (its entry's nonce) back into the balance, its delay over — appended by anyone.
     Release { unstake: [u8; 16] },
-    /// A STAKE CLAIM (TOKEN §7a, audit C2b): this chain's writer — a DEVICE, its node key the WITNESS KEY — stands in the
-    /// lots of claims epoch `from_epoch` (always the epoch after the one it is stamped in, written before that epoch's
-    /// FREEZE: `pointers::frozen_at`) with `amount` of its stake. Only the writer writes its chain, so nobody can fill,
-    /// replace or crowd it out; what it is worth is decided by `wallet::valid_stakers` (it, or a later entry, ACCEPTED
-    /// before the freeze) and by its witnesses (`wallet::may_witness`: the writer's standing record shows it ANSWERED
-    /// in the epoch it is stamped in — a sleeping node is not seated). One epoch's seat: written again each epoch.
-    Claim { from_epoch: u64, amount: u128 },
     /// A MATCH (TOKEN §7d, [`Matched`]): payout `key` of the contribution `program` (its `params`) to this account, `amount`
     /// of the token paid, matched here — LOCKED as stake. Appended by ANYONE with its work, once; its witnesses accept it
     /// as they do the payout itself: the contribution real, closed and released under this verdict.
@@ -810,11 +802,6 @@ impl Entry {
                 v.push(17);
                 v.extend_from_slice(unstake);
             }
-            Body::Claim { from_epoch, amount } => {
-                v.push(36);
-                v.extend_from_slice(&from_epoch.to_le_bytes());
-                v.extend_from_slice(&amount.to_le_bytes());
-            }
             Body::Slash { key, a, b } => {
                 v.push(18);
                 v.extend_from_slice(key);
@@ -983,7 +970,6 @@ impl Entry {
                 let n = r.u32()? as usize;
                 Body::Match { program, params: r.take(n)?.to_vec(), key: r.arr()?, amount: r.u128()?, verdict: r.arr()?, ev: read_ev(r)? }
             }
-            36 => Body::Claim { from_epoch: r.u64()?, amount: r.u128()? },
             18 => Body::Slash { key: r.arr()?, a: witness::WitnessSig::read(r)?, b: witness::WitnessSig::read(r)? },
             14 => Body::Members { set: authority::KeySet::read(r)?, set_seq: r.u32()? },
             19 => {
@@ -1282,7 +1268,7 @@ pub fn is_superseded(s: &State, seq: u64) -> bool {
 /// May a tail whose FIRST entry is stamped `first` be superseded by an entry stamped `stamp` (TOKEN §3d)? Only once no
 /// witness can ever sign that entry again: a witness signs nothing stamped more than [`wallet::FRESH`] behind the beacon,
 /// so the latest any signature of it is dated is `first + FRESH` — and a signature dated then is no longer TAKEN by its
-/// container (`witness::fresh`: a registry freeze between, past `AT_SLACK`) by the time the supersede is stamped. A
+/// container (`witness::fresh`: a new period since, past `AT_SLACK`) by the time the supersede is stamped. A
 /// tail that its witnesses may still sign (they were slow, not gone) waits; one they can never sign is never stuck.
 pub fn may_supersede(first: u64, stamp: u64) -> bool {
     let last = first.saturating_add(wallet::FRESH);
@@ -1900,19 +1886,6 @@ pub fn walk(p: &ChainParams, d: &Definition, s: &State, chain: &dyn Fn(&Tok, &[u
                     }
                     staked = staked.checked_sub(*amount).ok_or("an unstake over the stake")?;
                     unbonding.push((e.nonce, *amount, e.stamp.saturating_add(UNBOND)));
-                    balance
-                }
-                Body::Claim { from_epoch, amount } => {
-                    owner_signed(e, &writer)?;
-                    if !matches!(writer, Some(Signer::Device(..))) {
-                        return Err("a stake claim with no device writer");
-                    }
-                    if *amount == 0 || *amount > staked {
-                        return Err("a stake claim over the stake");
-                    }
-                    if *from_epoch != supply::epoch(e.stamp) + 1 || e.stamp >= pointers::frozen_at(*from_epoch) {
-                        return Err("a stake claim not for the next epoch before its freeze");
-                    }
                     balance
                 }
                 Body::Release { unstake } => {
@@ -2546,7 +2519,7 @@ pub fn clock_height(b: &[u8]) -> Option<u64> {
 
 #[cfg(feature = "freenet-main-contract")]
 mod contract {
-    use super::{accept, authority, clock_height, freeze, pointers, operators, supply, witness, check, cited_chains, cited_chains_from, id, merge, new_from, prune, ChainParams, Definition, DEFINITION};
+    use super::{accept, authority, clock_height, freeze, operators, supply, witness, check, cited_chains, cited_chains_from, id, merge, new_from, prune, ChainParams, Definition, DEFINITION};
     use freenet_stdlib::prelude::*;
 
     pub struct Token;
@@ -2798,47 +2771,6 @@ mod contract {
         Ok(UpdateModification::valid(State::from(merged.encode())))
     }
 
-    /// A POINTER BAG holds: the bag's rules, every item a pointer (`pointers::read`).
-    fn pointers_valid(params: &[u8], state: &[u8]) -> Result<ValidateResult, ContractError> {
-        let Some(p) = pointers::Params::decode(params) else { return Ok(ValidateResult::Invalid) };
-        Ok(if pointers::read(&p, state).is_some() { ValidateResult::Valid } else { ValidateResult::Invalid })
-    }
-
-    /// A pointer bag's UPDATE (`pointers::take`): new pointers taken only with the BEACON read in the same round, while
-    /// it is below the epoch's freeze; after, the bag keeps what it holds. What is given that does not read is ignored.
-    fn pointers_update(params: &[u8], state: &[u8], data: Vec<UpdateData<'static>>) -> Result<UpdateModification<'static>, ContractError> {
-        let p = pointers::Params::decode(params).ok_or(ContractError::InvalidState)?;
-        let held = pointers::read(&p, state).ok_or(ContractError::InvalidState)?;
-        let mut given: Vec<Vec<u8>> = Vec::new();
-        let mut beacon: Option<Vec<u8>> = None;
-        for d in data {
-            let b: &[u8] = match &d {
-                UpdateData::State(s) => s.as_ref(),
-                UpdateData::Delta(x) => x.as_ref(),
-                UpdateData::StateAndDelta { delta, .. } => delta.as_ref(),
-                UpdateData::RelatedState { related_to, state } => {
-                    if related_to.as_bytes() == p.beacon {
-                        beacon = Some(state.as_ref().to_vec());
-                    }
-                    continue;
-                }
-                _ => continue,
-            };
-            if let Some(items) = pointers::read(&p, b) {
-                given.extend(items.into_iter().filter(|i| !held.contains(i)));
-            }
-        }
-        let encode = |items: &[Vec<u8>]| State::from(craftworks_bag_contract::encode(&p.address(), items));
-        if given.is_empty() {
-            return Ok(UpdateModification::valid(encode(&held)));
-        }
-        let Some(bb) = beacon else {
-            return UpdateModification::requires(vec![RelatedContract { contract_instance_id: ContractInstanceId::new(p.beacon), mode: RelatedMode::StateOnce }]);
-        };
-        let now = clock_height(&bb).ok_or(ContractError::InvalidUpdate)?;
-        Ok(UpdateModification::valid(encode(&pointers::take(&p, &held, &given, now))))
-    }
-
     /// A PLACE'S WITNESS SIGNATURES hold (`witness::holds`): each verifies, few enough per key and in all.
     fn witnesses_valid(params: &[u8], state: &[u8]) -> Result<ValidateResult, ContractError> {
         let (Some(p), Some(s)) = (witness::Params::decode(params), witness::Signatures::decode(state)) else { return Ok(ValidateResult::Invalid) };
@@ -2895,9 +2827,6 @@ mod contract {
             if params.first() == Some(&witness::WITNESSES) {
                 return witnesses_valid(params, state.as_ref());
             }
-            if params.first() == Some(&super::pointers::POINTERS) {
-                return pointers_valid(params, state.as_ref());
-            }
             // A DEFINITION: its state is its params, and they read as one.
             if params.first() == Some(&DEFINITION) {
                 return Ok(if state.as_ref() == params && Definition::decode(params).is_some() { ValidateResult::Valid } else { ValidateResult::Invalid });
@@ -2948,9 +2877,6 @@ mod contract {
             }
             if parameters.as_ref().first() == Some(&witness::WITNESSES) {
                 return witnesses_update(parameters.as_ref(), state.as_ref(), data);
-            }
-            if parameters.as_ref().first() == Some(&super::pointers::POINTERS) {
-                return pointers_update(parameters.as_ref(), state.as_ref(), data);
             }
             let p = ChainParams::decode(parameters.as_ref()).ok_or(ContractError::InvalidState)?;
             let held = super::State::decode(state.as_ref()).ok_or(ContractError::InvalidState)?;
@@ -3040,12 +2966,10 @@ mod contract {
 pub mod authority;
 pub mod contribution;
 pub mod cut;
-pub mod pointers;
 pub mod escrow;
 pub mod freeze;
 pub mod operators;
 pub mod witness;
-pub mod draw;
 pub mod supply;
 pub mod wallet;
 
