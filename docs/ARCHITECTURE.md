@@ -83,6 +83,12 @@ one hides, one's own list, Home's list of this month): the feed joins those read
 reads that say who writes it, and stay held when the account's node looked and changed nothing. Checks: `k113-by-number`,
 `tools/identity-held.test.mjs`.
 
+**Behind the page, every space the person is in** (12-25): what is unread first (`activity.scan`), five spaces at once,
+each five when the node is idle; one slow to answer holds the next five for WAIT.show at most. Then the page's rounds
+(`upkeep`: each space's state here, its health, public copies), one space at a time. The newest key of every open table,
+asked again when keys move, is asked three at a time (`storage.sealTables`): never all the identity's places. The page still
+opens every space itself; only a list its node keeps would spare it that. Check: `k114-unread`.
+
 A capability that applies to things applies to **every** kind of thing: moderation moderates a post, a comment, a vote or
 a label alike; governance decides who controls one note or a whole company.
 
