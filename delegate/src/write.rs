@@ -441,6 +441,20 @@ mod tests {
         }
     }
 
+    /// A contract read NOT THERE is not asked again at once, until the node holds it: its page made it since.
+    #[test]
+    fn what_the_node_holds_by_now_is_read_again_at_once() {
+        let (_, mut h, ..) = kinds().remove(0);
+        let get = || vec![Io::Get { id: [7; 32], subscribe: true }];
+        assert_eq!(crate::door::issue(&mut h, get()).0.len(), 1);
+        crate::door::got(&mut h, &[7; 32], None);
+        crate::door::take_answered(&mut h);
+        h.1 = Some(None);
+        assert!(crate::door::issue(&mut h, get()).0.is_empty(), "read not there");
+        h.1 = Some(Some(vec![1]));
+        assert_eq!(crate::door::issue(&mut h, get()).0.len(), 1, "made meanwhile");
+    }
+
     /// A tail read NOT THERE that the node holds by now (its page made it meanwhile): read first.
     #[test]
     fn a_tail_made_meanwhile_is_read_first() {

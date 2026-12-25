@@ -189,6 +189,8 @@ t.onState(fn)
     node's own copy (§3 ONE READ PATH: no byte taken from a page). NOT THERE: answered to the round as the network's
     "none". One not answered in time is not said, and got again: silence is never NOT THERE. A `Decide` whose round waits
     on such reads names them (`wanted`) and is asked again once they are here.
+  - NOT THERE ENDS WHEN THE NODE HOLDS IT (`door::not_there_yet`): a contract read not there and made since by a page
+    (a new account's card, asked for a moment before its PUT) is read at the next ask, whatever its backoff.
   - NOTHING IS SUBSCRIBED THAT THE NODE DOES NOT HOLD. Held, a contract to follow is subscribed just BEFORE its GET, so
     no change falls between its answer and its subscription (the other way round, on d90aad2f, the node kept a card's
     step 1 as current while its page wrote step 2). Not held: once its GET found it, then read once more, and a
