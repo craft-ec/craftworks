@@ -22,7 +22,7 @@ export async function start(ctx) {
     .cw-lib .bar > h2 { flex: 1; min-width: 0; }
     .cw-lib .bar > a { color: var(--cw-muted); font-size: var(--cw-text-sm); font-weight: 600; text-decoration: none; }
     .cw-lib .bar > a:hover { color: var(--cw-fg); text-decoration: underline; }
-    .cw-lib .shelf { display: grid; gap: var(--cw-space-3); min-width: 0; }
+    .cw-lib .part { display: grid; gap: var(--cw-space-3); min-width: 0; }
     /* A ROW of the home: one line, moved sideways (by hand, or its two arrows where there is a pointer). */
     .cw-lib .line { display: grid; grid-auto-flow: column; grid-auto-columns: var(--tile, 176px); gap: var(--cw-space-4); overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-inline: var(--cw-gutter); scrollbar-width: none; margin-inline: calc(-1 * var(--cw-gutter)); padding: 2px var(--cw-gutter); }
     .cw-lib .line > * { scroll-snap-align: start; }
@@ -36,7 +36,7 @@ export async function start(ctx) {
     .cw-lib .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46%, 168px), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
     .cw-lib .tiles.wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
     .cw-lib .tile { display: grid; gap: 2px; align-content: start; min-width: 0; color: inherit; text-decoration: none; }
-    .cw-lib .art { position: relative; aspect-ratio: 1; border-radius: var(--cw-radius); overflow: hidden; background: var(--cw-accent-soft); margin-bottom: 8px; box-shadow: var(--cw-shadow); }
+    .cw-lib .art { display: block; position: relative; aspect-ratio: 1; border-radius: var(--cw-radius); overflow: hidden; background: var(--cw-accent-soft); margin-bottom: 8px; box-shadow: var(--cw-shadow); }
     .cw-lib .art.film { aspect-ratio: 16 / 9; }
     .cw-lib .art.round { border-radius: 50%; }
     .cw-lib .art img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .25s; }
@@ -79,7 +79,8 @@ export async function start(ctx) {
     }
     /* TRACKS: a number, or the cover, that plays it; its name, over who it is by; how long. */
     .cw-lib .tracks { display: grid; }
-    .cw-lib .track { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: var(--cw-space-3); padding: 7px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
+    .cw-lib .track { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; align-items: center; gap: var(--cw-space-3); padding: 7px var(--cw-space-2); border-radius: var(--cw-radius-sm); }
+    .cw-lib .track.on .n b, .cw-lib .track.on .at.no { color: var(--cw-accent); }
     .cw-lib .track:hover { background: var(--cw-hover); }
     .cw-lib .track.film { grid-template-columns: 168px minmax(0, 1fr) auto; align-items: start; padding-block: 10px; }
     .cw-lib .track .at { position: relative; width: 44px; height: 44px; padding: 0; border: 0; border-radius: var(--cw-radius-sm); overflow: hidden; background: none; color: var(--cw-muted); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; display: grid; place-items: center; }
@@ -121,7 +122,14 @@ export async function start(ctx) {
   const coverOf = it => it.files?.find(f => f?.preview)?.preview ?? null;
   const tintOf = seed => theme.face("", seed).style.getPropertyValue("--of");
   // The chips over every page of the library, the plain list's too.
-  const nav = (at, domain, on) => h("nav", { className: "cw-lib-nav", ariaLabel: "Browse" }, ...NAV[domain].map(([sub, label]) => h("a", { href: at.href(sub), textContent: label, ...(sub === on ? { ariaCurrent: "page" } : {}) })));
+  // (On a phone the one open is moved into sight.)
+  const nav = (at, domain, on) => {
+    const n = chips(at, domain, on);
+    const cur = n.querySelector("[aria-current]");
+    if (cur) requestAnimationFrame(() => (n.scrollLeft = cur.offsetLeft - n.offsetLeft - (n.clientWidth - cur.offsetWidth) / 2));
+    return n;
+  };
+  const chips = (at, domain, on) => h("nav", { className: "cw-lib-nav", ariaLabel: "Browse" }, ...NAV[domain].map(([sub, label]) => h("a", { href: at.href(sub), textContent: label, ...(sub === on ? { ariaCurrent: "page" } : {}) })));
 
   // PLAY a list from one of it on (`now-playing`: the page's one player, which goes on when this page is left).
   async function play(it, list, { outside }) {
@@ -146,6 +154,12 @@ export async function start(ctx) {
     const body = h("div", { className: "cw-lib-in" });
     const said = h("p", { className: "said", role: "alert", hidden: true });
     const failed = e => ((said.textContent = ctx.say(e)), (said.hidden = false));
+    // WHAT PLAYS NOW, marked on its rows.
+    const rows = new Map(); // a file's key → its rows here
+    let playing = null;
+    const keyOf = f => f?.root ?? f?.inline?.slice(0, 64) ?? null;
+    const mark = () => rows.forEach((rs, k) => rs.forEach(r => r.classList.toggle("on", !!k && k === playing)));
+    const told = ctx.optional("media browse: playing", ctx.require("now-playing").then(now => now.onChange(s => ((playing = s?.key ?? null), mark()))), () => null);
     const start = (it, list) => ((said.hidden = true), play(it, list, { outside }).catch(failed));
     const sub = at.sub;
     const one = M.readPath(sub);
@@ -193,9 +207,9 @@ export async function start(ctx) {
       arrows.hidden = false;
       line.addEventListener("scroll", sizes, { passive: true });
       new ResizeObserver(sizes).observe(line);
-      return h("section", { className: "shelf" }, bar(title, href, arrows), line);
+      return h("section", { className: "part" }, bar(title, href, arrows), line);
     }
-    const block = (title, kids, cls, href = null) => (kids.length ? h("section", { className: "shelf" }, title ? bar(title, href) : null, h("div", { className: cls }, ...kids)) : null);
+    const block = (title, kids, cls, href = null) => (kids.length ? h("section", { className: "part" }, title ? bar(title, href) : null, h("div", { className: cls }, ...kids)) : null);
 
     // A TRACK (or an episode, a film): `list` is what plays on after it; `no`: its number in place of its cover.
     function track(it, list, { no = undefined, sub: line = null } = {}) {
@@ -206,7 +220,10 @@ export async function start(ctx) {
         return h("div", { className: "track film" }, h("a", { href: pageOf(it), ariaLabel: it.title }, art(coverOf(it), { film: true })), h("a", { className: "n", href: pageOf(it) }, h("b", { textContent: it.title }), h("span", {}, line ?? by(it)), it.body ? h("span", { textContent: it.body.slice(0, 200) }) : null), len);
       const src = coverOf(it);
       const at_ = no !== undefined ? h("button", { type: "button", className: "at no", ariaLabel: name, onclick: () => start(it, list) }, no != null ? h("span", { textContent: no }) : null, icon("play")) : h("button", { type: "button", className: "at", ariaLabel: name, onclick: () => start(it, list) }, src ? h("img", { src, alt: "", loading: "lazy" }) : blank("audio"), h("span", { className: "go" }, icon("play")));
-      return h("div", { className: "track" }, at_, h("a", { className: "n", href: pageOf(it) }, h("b", { textContent: it.title }), line === "" ? null : h("span", {}, line ?? by(it))), len, h("span"));
+      const row = h("div", { className: "track" }, at_, h("a", { className: "n", href: pageOf(it) }, h("b", { textContent: it.title }), line === "" ? null : h("span", {}, line ?? by(it))), len);
+      const k = keyOf(f);
+      if (k) (rows.get(k) ?? rows.set(k, []).get(k)).push(row), row.classList.toggle("on", k === playing);
+      return row;
     }
     const tracks = (list, o = () => ({})) => h("div", { className: "tracks" }, ...list.map(it => track(it, list, o(it))));
 
@@ -214,6 +231,12 @@ export async function start(ctx) {
     let lib = M.of([]);
     let whole = false;
     let behind = null;
+    let going = []; // what was left part way (`now-playing`: podcasts, audiobooks, long videos), the last first
+    const begun = async () => {
+      if (at.guest || sub || !["mine", "discover"].includes(at.who)) return [];
+      const now = await ctx.require("now-playing");
+      return now.recent(kinds.inDomain(domain));
+    };
     const LATELY = 60;
     const readAll = async window => {
       const items = await ctx.require("items");
@@ -246,8 +269,12 @@ export async function start(ctx) {
         if (fresh.length >= n) break;
       }
       const wide = { wide: !audio };
+      const byRef = new Map(all.map(i => [i.ref, i]));
+      const left = going.filter(x => byRef.has(x.ref)).map(x => itemTile(byRef.get(x.ref), { done: x.of ? x.at / x.of : 0 }));
+      const carryOn = shelf(audio ? "Continue listening" : "Continue watching", left, wide);
       return audio
         ? [
+            carryOn,
             shelf("New", fresh, { href: at.href("all") }),
             pop.length > 3 ? shelf("Popular", pop.slice(0, n).map(i => itemTile(i))) : null,
             shelf("Albums", latest(g("album")).slice(0, n).map(tileOf), { href: at.href("albums") }),
@@ -259,6 +286,7 @@ export async function start(ctx) {
             loose(),
           ]
         : [
+            carryOn,
             shelf("New", fresh, { href: at.href("all"), ...wide }),
             pop.length > 3 ? shelf("Popular", pop.slice(0, n).map(i => itemTile(i)), wide) : null,
             shelf("Movies", latest(of("movie")).slice(0, n).map(i => itemTile(i)), { href: at.href("movies"), ...wide }),
@@ -295,7 +323,7 @@ export async function start(ctx) {
       told();
       return [
         theme.head("No details yet", { sub: "Nothing says who made these or what they are, so they are on no other page." }),
-        own.length ? h("section", { className: "shelf" }, h("div", { className: "fix" }, h("label", {}, all, " All"), count, add), h("div", { className: "tracks" }, ...own.map(row))) : null,
+        own.length ? h("section", { className: "part" }, h("div", { className: "fix" }, h("label", {}, all, " All"), count, add), h("div", { className: "tracks" }, ...own.map(row))) : null,
         rest.length ? block(own.length ? "From others" : null, rest.map(i => itemTile(i)), `tiles${audio ? "" : " wide"}`) : null,
       ];
     }
@@ -403,7 +431,7 @@ export async function start(ctx) {
         const showAll = extra.length ? h("button", { type: "button", className: "cw-btn", style: "justify-self:start", textContent: `Show all ${songs.length}`, onclick: e => ((rest.hidden = false), e.target.remove()) }) : null;
         return [
           top(g, [own.length ? plural(own.length, "album") : null, count], songs),
-          audio ? h("section", { className: "shelf" }, bar("Songs"), h("div", { className: "tracks" }, ...songs.slice(0, 5).map(it => track(it, songs, { sub: lib.details(it).album || "" }))), rest, showAll) : block("Videos", songs.map(i => itemTile(i)), "tiles wide"),
+          audio ? h("section", { className: "part" }, bar("Songs"), h("div", { className: "tracks" }, ...songs.slice(0, 5).map(it => track(it, songs, { sub: lib.details(it).album || "" }))), rest, showAll) : block("Videos", songs.map(i => itemTile(i)), "tiles wide"),
           shelf("Albums", own.map(tileOf)),
           shelf("Also on", on.map(tileOf)),
         ];
@@ -415,12 +443,13 @@ export async function start(ctx) {
         g.by === "author" ? null : shelf("Artists", most(lib.within("artist", list)).slice(0, 20).map(tileOf)),
         shelf(audio ? "Podcasts" : "Shows", most(lib.within("show", list)).slice(0, 20).map(tileOf), { wide: !audio }),
         shelf("Audiobooks", most(lib.within("book", list)).slice(0, 20).map(tileOf)),
-        audio ? h("section", { className: "shelf" }, bar(list.every(i => i.kind === "music") ? "Songs" : "Tracks"), tracks(list, it => ({ sub: subOf(it) }))) : block("Videos", list.map(i => itemTile(i)), `tiles${wide}`),
+        audio ? h("section", { className: "part" }, bar(list.every(i => i.kind === "music") ? "Songs" : "Tracks"), tracks(list, it => ({ sub: subOf(it) }))) : block("Videos", list.map(i => itemTile(i)), `tiles${wide}`),
       ];
     }
 
     const view = ctx.view(body, {
       read: async () => {
+        going = await ctx.optional("media browse: begun", begun(), () => []);
         if (!whole) {
           const got = await readAll(LATELY);
           // (Nothing lately, or not the one asked for: the whole is waited for, never "nothing here" from a part.)
@@ -436,6 +465,7 @@ export async function start(ctx) {
       empty: d => !d.length,
       draw: got => {
         lib = M.of(got);
+        rows.clear();
         return h("div", { className: "cw-lib-in" }, ...(one ? single() : sub ? listed() : home()).filter(Boolean));
       },
       looks: {
@@ -443,7 +473,7 @@ export async function start(ctx) {
         empty: () => theme.state(at.others ? "Nothing here yet." : `Nothing in ${yours.toLowerCase()} yet.`, { act: at.guest || at.others ? null : h("a", { className: "cw-btn primary", href: at.href("up") }, icon("upload"), " Upload") }),
       },
     });
-    return { el, stop: () => view.stop() };
+    return { el, stop: () => (view.stop(), told.then(off => typeof off === "function" && off())) };
   }
   return { open, reads, nav };
 }

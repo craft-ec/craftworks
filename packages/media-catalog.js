@@ -114,8 +114,8 @@ function compilations(all) {
   }
 }
 
-// AN ITEM THAT IS ALREADY THERE: the same song uploaded twice (its name and who made it) stands once in an album, the
-// first made kept; every copy is in the whole list.
+// AN ITEM THAT IS ALREADY THERE: the same song uploaded twice (its name and who made it) stands once in an album and on its artist's page,
+// the first made kept; every copy is in the whole list.
 const once = xs => {
   const first = new Map();
   for (const x of xs) {
@@ -146,7 +146,7 @@ export function of(items) {
     for (const [k, g] of m) {
       // Its name as most write it.
       const names = JSON.parse([...g.spelled].sort((a, b) => b[1] - a[1])[0][0]);
-      const xs = (by === "album" ? once(g.xs) : g.xs).sort(D.order);
+      const xs = (by === "album" || by === "artist" ? once(g.xs) : g.xs).sort(D.order);
       const years = xs.map(x => x.d.year).filter(Boolean);
       m.set(k, {
         by,
