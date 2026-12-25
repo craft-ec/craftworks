@@ -81,6 +81,8 @@ A node is up when `http://127.0.0.1:<ws>/v1/contract/web/$SITE/` answers 200 aft
   piece served by both). On an idle box: from 0.2.173 a node drops what it hosts by the TIME its contracts took to run
   (12-24: 405 of 1361 fresh pieces dropped with builds beside it, none without). The upgrade gate's `BEFORE_NEW`
   restarts the nodes on another binary between the two builds.
+  `tools/cloud/publish-empty.sh <binary> <tree> [times]` (12-25): one release to an EMPTY node, that many times over,
+  every piece taken; with `STALL=75`, while the other nodes stand still that long.
 
 - Per change: `./build.sh`, the affected delegate groups (never `sim_tests`), then the probes the change touches, at the
   same time: `tools/cloud/side-by-side.sh k88-join-kick k87-rot k68-erase` (joining and removing a person; adding and

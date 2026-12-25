@@ -166,23 +166,54 @@ async fn not_served_within(ws: &str, pieces: &[&Piece], wait: Duration) -> Resul
     Ok(owed)
 }
 
-/// Put every piece, all at once: the node queues them. The socket is SPLIT, so answers are read while PUTs are still
+/// Put every piece, a window of them at a time. The socket is SPLIT, so answers are read while PUTs are still
 /// going out (a client that sends everything before reading deadlocks: the node stops reading while its answers sit
 /// unread). Framing and reading are the SDK's (`wire::frame_put`, `wire::unframe`); answers are matched by the key
-/// each names, never by order. A PUT of the same container is the same PUT, so one the node leaves unanswered for
-/// 60 s after the last send is sent again, up to TRIES times, unless `enough` says the pieces still unanswered no
-/// longer matter. Returns the pieces still unanswered.
+/// each names, never by order. A PUT of the same container is the same PUT, so when the node has answered nothing for
+/// QUIET the pieces it still owes are sent again, up to TRIES times, unless `enough` says they no longer matter.
+/// EACH TRY IS A CONNECTION OF ITS OWN: freenet 0.2.180 runs 4 large PUTs of a connection at a time, queues 64 and
+/// refuses the rest without naming them; what an earlier try left queued goes with its connection, and never counts
+/// against the next (12-25: peers silent for 75 s, the second try sent on top of the first one's queue was refused).
+/// Returns the pieces still unanswered.
 async fn put_all(
     ws: &str,
     pieces: &[&Piece],
     enough: impl Fn(&std::collections::HashSet<String>) -> bool,
 ) -> Result<std::collections::HashSet<String>> {
+    const TRIES: u32 = 3;
+    let mut owed: std::collections::HashMap<String, &Piece> = pieces.iter().map(|p| (p.address.clone(), *p)).collect();
+    for attempt in 1..=TRIES {
+        if owed.is_empty() {
+            break;
+        }
+        let (silent, said) = put_once(ws, &mut owed).await?;
+        if owed.is_empty() {
+            break;
+        }
+        eprintln!("{} piece(s) not taken: {said} (try {attempt} of {TRIES})", owed.len());
+        // Every package can be rebuilt already: the rest are spares, not worth waiting out another silence.
+        if silent && enough(&owed.keys().cloned().collect()) {
+            break;
+        }
+    }
+    Ok(owed.into_keys().collect())
+}
+
+/// One try of [`put_all`], on a connection of its own: each piece in `owed` sent once, those the node took removed
+/// from it. Whether the node went silent over any, and how the rest ended.
+async fn put_once(ws: &str, owed: &mut std::collections::HashMap<String, &Piece>) -> Result<(bool, String)> {
     use futures::StreamExt;
     use std::sync::atomic::{AtomicU64, Ordering};
-    const TRIES: u32 = 3;
+    // LONGER THAN THE NODE's OWN WAIT for a silent peer (60 s an attempt, freenet 0.2.160 and 0.2.180), after which it
+    // answers: at 60 s too, every piece was sent again just as its answer came.
+    const QUIET: Duration = Duration::from_secs(90);
+    // AT MOST `WINDOW` PUTs IN FLIGHT: the next sent as each is answered (10-31, fx: 2,350 pieces sent at once — the
+    // release's 63 archived identity builds — left the node's contract queue full, 2,263 unanswered on every try, and
+    // the node serving nothing for 3 minutes after). Under the 68 large PUTs freenet 0.2.180 takes from a connection.
+    const WINDOW: usize = 64;
     let (mut tx, mut rx) = tokio_tungstenite::connect_async(ws).await.context("the pieces' connection")?.0.split();
     // THE SENDER, its own task: frames go out whole and in order (a chunked PUT is several frames), while this task
-    // reads answers. It stamps each send, so "unanswered" is counted from the last frame actually sent.
+    // reads answers. It stamps each send, so the node's silence is counted from the last frame actually sent.
     let t0 = Instant::now();
     let last_sent = std::sync::Arc::new(AtomicU64::new(0));
     let (queue, mut frames) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
@@ -195,73 +226,60 @@ async fn put_all(
         anyhow::Ok(())
     });
     let mut r = wire::Reassembler::new();
-    let mut owed: std::collections::HashMap<String, &Piece> = pieces.iter().map(|p| (p.address.clone(), *p)).collect();
-    let mut stream = 1u32;
-    let quiet = Duration::from_secs(60);
+    let mut todo: Vec<&Piece> = owed.values().copied().collect();
+    let mut in_flight: std::collections::HashSet<String> = Default::default();
     // REFUSED pieces: a peer on the way would not store one (a full peer's disk budget, say). A piece is one of a
     // package's n, any k of which rebuild it, so a refusal is a missing piece like an unanswered one: tried again
-    // next round, and the package is judged by the k it needs, never by one peer.
-    let mut refused: std::collections::HashMap<String, &Piece> = Default::default();
-    // AT MOST `WINDOW` PUTs IN FLIGHT: the next sent as each is answered (10-31, fx: 2,350 pieces sent at once — the
-    // release's 63 archived identity builds — left the node's contract queue full, 2,263 unanswered on every try, and
-    // the node serving nothing for 3 minutes after).
-    const WINDOW: usize = 64;
-    for attempt in 1..=TRIES {
-        owed.extend(refused.drain());
-        let mut todo: Vec<&Piece> = owed.values().copied().collect();
-        let mut in_flight = 0usize;
-        let mut send_next = |todo: &mut Vec<&Piece>, in_flight: &mut usize, stream: &mut u32| -> Result<()> {
-            while *in_flight < WINDOW {
-                let Some(p) = todo.pop() else { break };
-                *stream += 1;
-                for f in wire::frame_put(p.contract.clone(), WrappedState::new(p.state.clone()), *stream).map_err(|e| anyhow::anyhow!(e))? {
-                    queue.send(f).context("the sender stopped")?;
+    // next time, and the package is judged by the k it needs, never by one peer.
+    let mut refused = 0usize;
+    // Refusals that name no piece (every request here is a PUT, so each is one of the pieces in flight): its place in
+    // the window is not used again on this connection, so a node that refuses is sent fewer at a time.
+    let mut nameless = 0usize;
+    let mut stream = 1u32;
+    let mut heard = Duration::ZERO;
+    loop {
+        while in_flight.len() < WINDOW {
+            let Some(p) = todo.pop() else { break };
+            stream += 1;
+            for f in wire::frame_put(p.contract.clone(), WrappedState::new(p.state.clone()), stream).map_err(|e| anyhow::anyhow!(e))? {
+                queue.send(f).context("the sender stopped")?;
+            }
+            in_flight.insert(p.address.clone());
+        }
+        if in_flight.len() <= nameless {
+            break;
+        }
+        let since = Duration::from_millis(last_sent.load(Ordering::Relaxed)).max(heard);
+        let Some(left) = (since + QUIET).checked_sub(t0.elapsed()) else { break };
+        match tokio::time::timeout(left.min(Duration::from_secs(1)), rx.next()).await {
+            Err(_) => continue,
+            Ok(None) => bail!("the node closed the pieces' connection"),
+            Ok(Some(Err(e))) => bail!("the pieces' connection: {e}"),
+            Ok(Some(Ok(Message::Binary(b)))) => match wire::unframe(&mut r, &b) {
+                wire::Incoming::Ack(wire::AckKind::Put(key)) => {
+                    heard = t0.elapsed();
+                    in_flight.remove(&key);
+                    owed.remove(&key);
                 }
-                *in_flight += 1;
-            }
-            Ok(())
-        };
-        send_next(&mut todo, &mut in_flight, &mut stream)?;
-        let asked = t0.elapsed();
-        while !owed.is_empty() {
-            let since = Duration::from_millis(last_sent.load(Ordering::Relaxed)).max(asked);
-            let Some(left) = (since + quiet).checked_sub(t0.elapsed()) else { break };
-            match tokio::time::timeout(left.min(Duration::from_secs(1)), rx.next()).await {
-                Err(_) => continue,
-                Ok(None) => bail!("the node closed the pieces' connection"),
-                Ok(Some(Err(e))) => bail!("the pieces' connection: {e}"),
-                Ok(Some(Ok(Message::Binary(b)))) => match wire::unframe(&mut r, &b) {
-                    wire::Incoming::Ack(wire::AckKind::Put(key)) => {
-                        if owed.remove(&key).is_some() {
-                            in_flight = in_flight.saturating_sub(1);
-                            send_next(&mut todo, &mut in_flight, &mut stream)?;
-                        }
-                    }
-                    wire::Incoming::PutFailed { key, said } | wire::Incoming::PutFailedByText { key, said } if owed.contains_key(&key) => {
-                        eprintln!("piece {key} refused: {said}");
-                        if let Some(p) = owed.remove(&key) {
-                            refused.insert(key, p);
-                        }
-                        in_flight = in_flight.saturating_sub(1);
-                        send_next(&mut todo, &mut in_flight, &mut stream)?;
-                    }
-                    _ => {}
-                },
-                Ok(Some(Ok(_))) => {}
-            }
-        }
-        if owed.is_empty() && refused.is_empty() {
-            break;
-        }
-        eprintln!("{} piece(s) unanswered 60 s after the last send, {} refused (try {attempt} of {TRIES})", owed.len(), refused.len());
-        // Every package can be rebuilt already: the rest are spares, not worth another minute.
-        if enough(&owed.keys().chain(refused.keys()).cloned().collect()) {
-            break;
+                wire::Incoming::PutFailed { key, said } | wire::Incoming::PutFailedByText { key, said } if in_flight.contains(&key) => {
+                    heard = t0.elapsed();
+                    eprintln!("piece {key} refused: {said}");
+                    in_flight.remove(&key);
+                    refused += 1;
+                }
+                wire::Incoming::Refused(_) => {
+                    heard = t0.elapsed();
+                    nameless += 1;
+                }
+                _ => {}
+            },
+            Ok(Some(Ok(_))) => {}
         }
     }
     drop(queue);
     sender.abort();
-    Ok(owed.into_keys().chain(refused.into_keys()).collect())
+    let unanswered = in_flight.len().saturating_sub(nameless);
+    Ok((unanswered > 0, format!("{refused} refused, {nameless} refused without a name, {unanswered} unanswered for {} s, {} not sent", QUIET.as_secs(), todo.len())))
 }
 
 async fn follow(ws: &str, sites: &[String]) -> Result<()> {
