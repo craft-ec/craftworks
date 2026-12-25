@@ -51,6 +51,10 @@ had no use, so its share went to the network (§2). Within the grace only the co
 from its whole record; after it, nobody writes it again. No usage record is made public for this: the card's
 contributions and the rows already published are enough.
 
+- ONE CONTRIBUTION SO FAR (12-25, for the token's contribution contract): `usage.lines` gives who one contribution went to
+  through its day n, each a running total in whole units, by the same split as the statements (`splitDay`), added up over
+  the days and only then rounded down: never over the days' 90%, the payer never in it, the largest 4,095. What is left
+  out is Craftworks', by that contract's rule. Not signed or sent yet.
 - Unfakeable by others: only the contributor's account signs its statement; nobody can add usage to someone else's.
 - Self-dealing is zero-sum (§1). A creator buying contributions to watch their own work gets back less than they paid
   (the carriers' and network shares).

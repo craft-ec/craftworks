@@ -14,6 +14,8 @@
 //   await usage.flush()
 //   await usage.contribute(amount, days = 30)                // a contribution (SHADOW: a preview, nothing given;
 //                                                          // refused while `kinds.LEVELS_OPEN` is off)
+//   await usage.lines({ amount, days, first }, n)            // one contribution's receivers through its day n: [[account,
+//                                                            // units]] (amount: whole units, a BigInt; first: its day)
 //   await usage.contributions()                              // [{ at, amount, days }]
 //   await usage.level()                                      // { id: "free"|"pro"|"vip", name, perMonth, next }
 //   await usage.levelPlan()                                  // [{ id, name, until: "YYYY-MM-DD" }] — the level ahead
@@ -46,6 +48,43 @@ function watcher(count) {
 // IN AN APP's FRAME: the watcher there, its seconds told to the host (`played`).
 export function frame(cap, ctx) {
   return { watch: watcher((ref, info, s) => void ctx.background("usage: played", cap.played(ref, { kind: info?.kind ?? null, title: info?.title ?? null }, s))) };
+}
+
+// HOW A DAY'S MONEY IS SPLIT BY THAT DAY'S USE (rewards §2) — the one rule, in exact fractions of the day: `give(to, who,
+// num, den)`. `use`: { owned: [{ by, s }] — others' items and their seconds —, files: [{ b, by, keepers }] — the data
+// each file brought, its item's maker, who keeps it }. `me` is given nothing. What is given to nobody is the network's.
+const SPLIT = { creators: 60, carriers: 30 }; // of 100 (placeholders until the token's published rules)
+function splitDay({ owned, files }, me, give) {
+  const time = owned.reduce((n, r) => n + tenths(r.s), 0n);
+  const data = files.reduce((n, f) => n + BigInt(Math.round(f.b)), 0n);
+  const byTime = (to, num, den) => time && owned.forEach(r => give(to, r.by, num * tenths(r.s), den * time));
+  if (!time && !data) return;
+  byTime("creators", BigInt(SPLIT.creators), 100n);
+  if (!data) return byTime("unclaimed", BigInt(SPLIT.carriers), 100n);
+  for (const f of files) {
+    const [num, den] = [BigInt(SPLIT.carriers) * BigInt(Math.round(f.b)), 100n * data];
+    const ks = f.keepers.filter(x => x !== me);
+    if (ks.length) ks.forEach(x => give("carriers", x, num, den * BigInt(ks.length)));
+    else if (f.by && f.by !== me) give("unclaimed", f.by, num, den);
+    else byTime("unclaimed", num, den);
+  }
+}
+const tenths = s => BigInt(Math.round(s * 10));
+
+// ONE CONTRIBUTION SO FAR: who `amount` (whole units, a BigInt) over `days` days went to, given each day's use from its
+// first day on (`uses`, as `splitDay` takes it): [[account, units]], a running total each — added up over the days and
+// rounded DOWN once, so together never more than those days' 90%. The largest `most` stand (a tie: by account); what is
+// cut or rounded off is nobody's here, so Craftworks'.
+export function contributionLines({ amount, days }, uses, { me = null, most = 4095 } = {}) {
+  if (uses.length > days) throw new Error("more days of use than the contribution covers");
+  const FINE = 10n ** 24n; // (each day's part kept to 10^-24 of a unit, always down)
+  const to = new Map();
+  for (const use of uses) splitDay(use, me, (_, who, num, den) => to.set(who, (to.get(who) ?? 0n) + (amount * FINE * num) / (den * BigInt(days))));
+  return [...to]
+    .map(([who, n]) => [who, n / FINE])
+    .filter(x => x[1] > 0n)
+    .sort((a, b) => (a[1] === b[1] ? (a[0] < b[0] ? -1 : 1) : a[1] > b[1] ? -1 : 1))
+    .slice(0, most);
 }
 
 export async function start(ctx) {
@@ -199,7 +238,6 @@ export async function start(ctx) {
   const DAYS = 30;
   // THE TOKEN has 8 DECIMALS (owner 10-07): 0.00000001 is its smallest amount; every share is rounded to it.
   const DECIMALS = 8;
-  const SPLIT = { creators: 0.6, carriers: 0.3, network: 0.1 };
   async function contribute(amount, days = DAYS) {
     // (Refused while levels are not offered: a preview gives its maker PRO or VIP for nothing.)
     if (!(await ctx.require("kinds")).LEVELS_OPEN) throw Object.assign(new Error("PRO and VIP are not available yet"), { kind: "refused" });
@@ -280,40 +318,30 @@ export async function start(ctx) {
   // Added up EXACTLY, each share rounded once to the token's 8 decimals, the network taking what is left — so a day's
   // rows always add up to its amount, to the last 0.00000001.
   const UNIT = 10 ** DECIMALS;
-  async function dayStatement(day, { cs = null, me = null, byOf, keepers } = {}) {
-    cs ??= await contributions();
+  // A day's USE as the split takes it: every page's rows, one's own items left out.
+  async function dayUse(day, { me, byOf, keepers }) {
     const t = await storage.table("usage");
     await t.settled;
     const rows = p => summed(t.rows(), p);
+    const [owned, files] = await Promise.all([
+      Promise.all(rows(`d:${day}:`).filter(r => !r.key.startsWith("file:") && r.s > 0).map(async r => ({ s: r.s, by: await byOf(r.key) }))),
+      Promise.all(rows(`r:${day}:`).filter(r => r.b > 0).map(async r => ({ b: r.b, by: r.item ? await byOf(r.item) : null, keepers: await keepers(r.key) }))),
+    ]);
+    return { owned: owned.filter(r => r.by && r.by !== me), files };
+  }
+  // ONE CONTRIBUTION's receivers through its day `through` (1 = its first): `contributionLines` from this account's record.
+  async function lines({ amount, days, first }, through) {
+    const [l, day0] = [await lookups(), Date.parse(`${first}T00:00:00Z`)];
+    const uses = await Promise.all(Array.from({ length: through }, (_, i) => dayUse(dayOf(day0 + i * 86400000), l)));
+    return contributionLines({ amount, days }, uses, { me: l.me });
+  }
+  async function dayStatement(day, { cs = null, me = null, byOf, keepers } = {}) {
+    cs ??= await contributions();
     const out = { day, amount: 0, creators: {}, carriers: {}, unclaimed: {}, network: 0 };
-    const give = (to, who, n) => (to[who] = (to[who] ?? 0) + n);
     const fee = shareOn(cs, day);
     if (!fee) return out;
     out.amount = fee;
-    const owned = (await Promise.all(rows(`d:${day}:`).filter(r => !r.key.startsWith("file:") && r.s > 0).map(async r => ({ ...r, by: await byOf(r.key) })))).filter(r => r.by && r.by !== me);
-    const time = owned.reduce((n, r) => n + r.s, 0);
-    const files = rows(`r:${day}:`).filter(r => r.b > 0);
-    const data = files.reduce((n, r) => n + r.b, 0);
-    if (!time && !data) {
-      out.network = fee;
-    } else {
-      let unpaid = 0;
-      if (time) for (const r of owned) give(out.creators, r.by, (fee * SPLIT.creators * r.s) / time);
-      else unpaid += fee * SPLIT.creators;
-      const toCreators = async (share, item) => {
-        const by = item ? await byOf(item) : null;
-        if (by && by !== me) return give(out.unclaimed, by, share);
-        if (!time) return (unpaid += share);
-        for (const r of owned) give(out.unclaimed, r.by, (share * r.s) / time);
-      };
-      for (const f of files) {
-        const share = (fee * SPLIT.carriers * f.b) / data;
-        const ks = (await keepers(f.key)).filter(x => x !== me);
-        if (!ks.length) await toCreators(share, f.item);
-        else for (const x of ks) give(out.carriers, x, share / ks.length);
-      }
-      if (!data) await toCreators(fee * SPLIT.carriers, null);
-    }
+    splitDay(await dayUse(day, { me, byOf, keepers }), me, (to, who, num, den) => (out[to][who] = (out[to][who] ?? 0) + fee * (Number(num) / Number(den))));
     const units = n => Math.round(n * UNIT);
     const total = units(out.amount);
     let given = 0;
@@ -525,5 +553,5 @@ export async function start(ctx) {
     if (by && by === (await (await ctx.require("space")).account())?.id) return true;
     return reaches((await level()).id, lv);
   }
-  return { track, trackItem, watch, played, opened, reading, month, flush, monthOf, dayOf, statement, contribute, contributions: ctx.total("usage.contributions", () => [], contributions), level, levelFrom, levelPlan: ctx.total("usage.levelPlan", () => [], levelPlan), mayOpen, reaches, LEVELS, publishStatements, ledger, earnings };
+  return { track, trackItem, watch, played, opened, reading, month, flush, monthOf, dayOf, statement, contribute, contributions: ctx.total("usage.contributions", () => [], contributions), level, levelFrom, levelPlan: ctx.total("usage.levelPlan", () => [], levelPlan), mayOpen, reaches, LEVELS, publishStatements, lines, ledger, earnings };
 }
