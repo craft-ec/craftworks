@@ -1155,6 +1155,12 @@ fn a_waiting_operation_says_its_predecessor_was_refused() {
     assert_eq!((said.waiting, said.aside.len()), (0, 1), "{said:?}");
     let said = owner_card(&[members_root.clone(), direct]);
     assert_eq!((said.waiting, said.aside.len()), (1, 0), "{said:?}");
+    // …through an add on the stray root refused for want of an act, too (k108 on fz: B's add of A, named by no act read):
+    // what is built on that add is set aside with the root.
+    let mut l2 = list(&[(&owner, "did:owner"), (&member, "did:member"), (&reader, "did:reader")]);
+    l2.acts.retain(|_, (_, t)| *t != id(&reader));
+    let said = Group::empty(&SPACE, reader.clone()).merge_all(&[owners_root.clone(), members_root.clone(), on_stray.clone(), readers.clone()], &l2);
+    assert_eq!((said.applied, said.refused.len(), said.waiting, said.aside.len()), (1, 2, 0, 1), "{said:?}");
     // …and an add refused for want of an act (one a read may still bring): what is built on it waits.
     let (mut go, owners_root) = Group::create(&SPACE, owner.clone()).unwrap();
     let no_act = go.add_member(&id(&reader), &reader.leaf_key(), &[0xEE; 32]).unwrap().unwrap();

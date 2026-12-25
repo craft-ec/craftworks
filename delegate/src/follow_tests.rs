@@ -1488,7 +1488,7 @@ fn operations_built_on_a_refused_root_never_hold_the_writing_mark() {
         // B's own tree on its stray root; the owner, taken into it, changes its key twice there.
         let (mut stray, root) = groups::Group::create_by(&SPACE, b.bee(), &[0; 32]).unwrap();
         let owner = w.owner.bee();
-        let add = stray.add_member(&owner.id.0.to_bytes(), &owner.leaf_key(), &[0; 32]).unwrap().unwrap();
+        let add = stray.add_member_raw(&owner.id.0.to_bytes(), &owner.leaf_key().to_bytes(), &[0; 32]).unwrap().unwrap();
         let mut on_it = merged(&w.owner, &[root.clone(), add.clone()]);
         let ops = [add, on_it.rotate_seeded([1; 32]).unwrap(), on_it.rotate_seeded([2; 32]).unwrap()];
         if root_read {

@@ -667,25 +667,31 @@ impl Group {
         let rooted = ops.iter().zip(&out.results).any(|(op, said)| said == "applied" && op_info(op).is_some_and(|(_, _, preds, _)| preds.is_empty()));
         let mut ended: std::collections::BTreeSet<[u8; 32]> =
             ops.iter().zip(&out.results).filter(|(op, said)| said.starts_with("refused") && refused_for_good(op, check, rooted)).filter_map(|(op, _)| op_info(op).map(|x| x.0)).collect();
-        // SET ASIDE: each one built on an operation refused for good, or on one set aside (until a pass finds no more).
+        // SET ASIDE: each one built on an operation refused for good, or on one set aside — through one refused for ANOTHER
+        // reason too (an add no act here allows, on a stray root: a read may bring its act, never its root) — until a
+        // pass finds no more.
+        let mut rest: Vec<usize> = (0..ops.len()).filter(|&i| pending.contains(&i) || out.results[i].starts_with("refused")).collect();
         loop {
-            let before = pending.len();
-            pending.retain(|&i| {
-                let Some((h, _, preds, _)) = op_info(&ops[i]) else { return true };
+            let before = rest.len();
+            rest.retain(|&i| {
+                let Some((h, _, preds, _)) = op_info(&ops[i]) else { return false };
                 let on: Vec<String> = preds.iter().filter(|p| ended.contains(*p)).map(|p| ::hex::encode(&p[..4])).collect();
                 if on.is_empty() {
                     return true;
                 }
                 ended.insert(h);
-                let why = format!("built on {}, refused for good", on.join(", "));
-                out.results[i] = format!("set aside: {why}");
-                out.aside.push(why);
+                if pending.contains(&i) {
+                    let why = format!("built on {}, refused for good", on.join(", "));
+                    out.results[i] = format!("set aside: {why}");
+                    out.aside.push(why);
+                }
                 false
             });
-            if pending.len() == before {
+            if rest.len() == before {
                 break;
             }
         }
+        pending.retain(|&i| !out.results[i].starts_with("set aside"));
         out.waiting = pending.len();
         out.fresh = self.fresh - fresh0;
         let waiting: std::collections::BTreeSet<[u8; 32]> = pending.iter().filter_map(|&i| op_info(&ops[i]).map(|x| x.0)).collect();
