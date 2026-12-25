@@ -54,6 +54,14 @@ test("the same song uploaded twice stands once in its album", () => {
   assert.equal(lib.groups("album")[0].items.length, 1);
   assert.equal(lib.items.length, 2);
 });
+test("an album two people uploaded is as new as its newest copy, and holds both people's songs", () => {
+  const m = { artist: "A", album: "B", track: "1" };
+  const [first, again] = [item("music", "Song", m, { at: 10 }), item("music", "Song", m, { by: "did:b", at: 90 })];
+  const lib = of([again, first]);
+  assert.equal(lib.groups("album")[0].at, 90);
+  assert.deepEqual(lib.within("album", [again]).map(g => g.name), ["B"]);
+  assert.deepEqual(lib.within("album", [first]).map(g => g.name), ["B"]);
+});
 test("what nothing places is unsorted", () => {
   const lib = of([item("audio", "memo"), item("music", "x", { genre: "Pop" })]);
   assert.deepEqual(lib.unsorted.map(i => i.title), ["memo"]);

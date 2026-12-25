@@ -130,7 +130,8 @@ const once = xs => {
     const had = first.get(k);
     if (!had || (x.it.at ?? 0) < (had.it.at ?? 0)) first.set(k, x);
   }
-  return xs.filter(x => [...first.values()].includes(x));
+  const kept = new Set(first.values());
+  return xs.filter(x => kept.has(x));
 };
 
 // MADE FOR the schemas (`kinds`): what each kind is browsed by is theirs to say.
@@ -182,7 +183,9 @@ export function make(kinds) {
           path: pathOf(by, ...names),
           items: xs.map(x => x.it),
           cover: [...xs].sort((a, b) => (b.it.counts?.view ?? 0) - (a.it.counts?.view ?? 0)).map(x => x.it.files?.find(f => f?.preview)?.preview).find(Boolean) ?? null,
-          at: Math.max(0, ...xs.map(x => x.it.at ?? 0)),
+          // (Every copy counts here: an album somebody else had uploaded already is new again, and holds the new copy's songs.)
+          refs: new Set(g.xs.map(x => x.it.ref)),
+          at: g.xs.reduce((t, x) => Math.max(t, x.it.at ?? 0), 0),
           views: xs.reduce((n, x) => n + (x.it.counts?.view ?? 0), 0),
           year: years.length ? Math.max(...years) : null,
         });
@@ -198,8 +201,8 @@ export function make(kinds) {
       find: (by, names) => groupsOf(by).get(keyOf(names)) ?? null,
       // The groups of `by` that hold any of these items (an artist's albums, a genre's artists).
       within: (by, its) => {
-        const refs = new Set(its.map(i => i.ref));
-        return [...groupsOf(by).values()].filter(g => g.items.some(i => refs.has(i.ref)));
+        const refs = [...new Set(its.map(i => i.ref))];
+        return [...groupsOf(by).values()].filter(g => refs.some(r => g.refs.has(r)));
       },
       unsorted: all.filter(x => !x.d.artists.length && !x.d.show && !x.d.author && !x.d.genres.length && !x.d.categories.length && !x.d.people.length).map(x => x.it),
     };
