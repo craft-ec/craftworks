@@ -130,3 +130,31 @@ test("a build that cannot read the question answers for itself alone", async () 
   heard({ kind: "identity", delegate: NEW, answers: [{ id: asked.find(f => f.args?.[0] === `${NEW}:code`).n, answer: { accounts: ["X"] } }] });
   assert.deepEqual(await both, [{ accounts: ["X"] }, null]);
 });
+
+// THE ACCOUNT's NODE ASKED TO LOOK, as each page load does (12-25: every key its first tables had just asked for was
+// dropped by it, and asked again, two round trips a table): what the answer shows unchanged stays held.
+// (NEGATIVE CONTROL: ceb5754's identity.js — all three asked again.)
+test("a look that changes nothing keeps the keys held; another generation marked drops the newest one's", async () => {
+  let writing = 7;
+  const w = world(f => {
+    const is = answer => ({ kind: "identity", answers: [{ id: f.n, answer }] });
+    if (f.call === "frames_table_key_at" && f.args[0] === "sealed") return is({ refused: "no key" });
+    if (f.call === "frames_table_key_at") return is({ tableKey: "aa", epoch: f.args[1] === -1 ? writing : f.args[1] });
+    if (f.call === "frames_table_key") return is({ tableKey: "bb" });
+    if (f.call === "frames_decide") return is({ decided: { writing, placed: true } });
+    return is({ refused: "NoSession" });
+  });
+  w.ctx.require = (req => async n => (n === "node" ? { ...(await req(n)), bytes: x => x } : req(n)))(w.ctx.require);
+  const id = await (await load(IDENTITY)).start(w.ctx);
+  const ask = async () => (await id.tableKey("notes"), await id.tableKeyAt("notes"), await id.tableKeyAt("notes", 3), await id.tableKeyAt("sealed"));
+  const asked = async f => ((w.sent.length = 0), await f(), w.sent.map(x => x.call).filter(c => c.startsWith("frames_table_key")).length);
+  assert.equal(await asked(ask), 4);
+  assert.equal(await asked(ask), 0, "held");
+  await id.decide();
+  assert.equal(await asked(ask), 1, "only the one refused is asked again");
+  writing = 8;
+  await id.decide();
+  assert.equal(await asked(ask), 2, "the newest one's, and the one refused");
+  await id.grant(["notes"]);
+  assert.equal(await asked(ask), 4, "a grant drops them all");
+});
