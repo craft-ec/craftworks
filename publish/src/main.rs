@@ -1039,7 +1039,7 @@ async fn main() -> Result<()> {
     // `roles`/`audience` — and a guest is "anyone"), except these, which open only for someone logged in (the loader
     // asks `login` once, before the page).
     // (DOCS too: a document's text is its owner's or its group's sealed table — nothing of it reads for a guest.)
-    const LOGIN_ONLY: [&str; 16] = ["/reports", "/spaces", "/store", "/settings", "/note", "/docs", "/sheets", "/slides", "/chat", "/mail", "/contact", "/drive", "/nodes", "/usage", "/wallet", "/caption"];
+    const LOGIN_ONLY: [&str; 15] = ["/spaces", "/store", "/settings", "/note", "/docs", "/sheets", "/slides", "/chat", "/mail", "/contact", "/drive", "/nodes", "/usage", "/wallet", "/caption"];
     let pages: [(&str, &str); 32] = [("/reports", "reports"), ("/docs", "docs"), ("/sheets", "sheets"), ("/slides", "slides"), ("/bundle", "bundle-app"), ("/spaces", "spaces-app"), ("/store", "store"), ("/form", "form"), ("/blog", "blog"), ("/wiki", "wiki"), ("/vote", "vote"), ("/tag", "tag"), ("/nodes", "nodes-app"), ("/usage", "nodes-app"), ("/wallet", "wallet-app"), ("/network", "explorer-app"), ("/explorer", "explorer-app"), ("/paste", "paste"), ("/caption", "caption"), ("/video", "media"), ("/audio", "media"), ("/image", "media"), ("/book", "media"), ("/space", "space-home"), ("/", "home"), ("/settings", "settings"), ("/note", "note"), ("/chat", "chat"), ("/mail", "mail"), ("/contact", "contact"), ("/board", "board"), ("/drive", "drive")];
     let mut needs = Vec::new();
     for (route, page) in pages {
