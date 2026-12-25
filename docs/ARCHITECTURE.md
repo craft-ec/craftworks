@@ -57,6 +57,15 @@ view: they take a SCOPE (the account, a shared space, or the public index — ba
 themselves in), so one lens points at three scopes and no view gets a store of its own. Discover has no owner and no log:
 what shows there is filtered by the reader's own blocks and the signed moderation lists they follow.
 
+**Your own items, one private list** (12-25, `packages/yours.js`): an app's page of one's own things (`items.feed`
+`{ yours: true }`, a library) is drawn at once from the account table `yours`, sealed and the same on every device,
+instead of after every space the person is in has been opened. It is an INDEX, never a store: items stay where they are.
+Making, editing, moving or removing one updates it; the places themselves are still read behind it, once a page, and
+their answer replaces the list's and corrects it. An item is dropped only when its place was read without it, or the
+person is no longer in that space. A kind is answered from the list only from the time its `~<kind>` mark says it is
+whole; an item over 8 KB is not listed, and shows once its place is read. What OTHERS wrote in one's spaces has no such
+list: a page cannot see it while closed. Checks: `tools/yours-list.test.mjs`, `k108-yours`.
+
 A capability that applies to things applies to **every** kind of thing: moderation moderates a post, a comment, a vote or
 a label alike; governance decides who controls one note or a whole company.
 
