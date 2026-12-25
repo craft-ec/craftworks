@@ -45,6 +45,9 @@ export const APPS = {
 };
 // THE ICONS every page draws its controls with: lines on a 24 grid, in the text's own colour.
 const LINES = {
+  // (Linked to the others by a vouch; and from several sides.)
+  vouched: "M9 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM15 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z",
+  vouchedwide: "M12 3a4.6 4.6 0 1 0 0 9.2A4.6 4.6 0 0 0 12 3zM7.8 10.6a4.6 4.6 0 1 0 0 9.2 4.6 4.6 0 0 0 0-9.2zM16.2 10.6a4.6 4.6 0 1 0 0 9.2 4.6 4.6 0 0 0 0-9.2z",
   home: "M4 11l8-7 8 7v9h-5.5v-6h-5v6H4z",
   apps: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20.5 20.5L16 16",
@@ -339,6 +342,9 @@ export async function start(ctx) {
     .cw-state.failed p { color: var(--cw-danger); }
     /* A name's code (#abc123: names are not unique): there, and quieter than the name. */
     .cw-code { color: var(--cw-muted); font-weight: 400; font-size: .85em; }
+    /* VOUCHED FOR, beside a name (directory.nameEl): quiet; from several groups, in the accent. */
+    .cw-vouched { color: var(--cw-muted); margin-left: .3em; font-size: .9em; line-height: 0; }
+    .cw-vouched.wide { color: var(--cw-accent); }
     /* AN ICON (theme.icon): the text's size and colour. AN APP's TILE (theme.appIcon): its own colour, 1em square. */
     .cw-i { width: 1.25em; height: 1.25em; flex: none; vertical-align: -.25em; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
     .cw-app-i { display: inline-grid; place-items: center; flex: none; width: 1em; height: 1em; border-radius: .27em; background: var(--of); color: #fff; line-height: 1; vertical-align: -.15em; }

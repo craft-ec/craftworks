@@ -1,18 +1,21 @@
-// VOUCH, a capability: an account's public VOUCHES (docs/REPUTATION.md) — "I vouch for B" or its withdrawal — each a
+// VOUCH, a capability: an account's public VOUCHES (docs/REPUTATION.md §8) — "I vouch for B" or its withdrawal — each a
 // SIGNED ITEM (`reputation::item`: signed by this node, the account's device, through the identity's `TokenSign`)
-// stored as the row for B in the account's public tail `vouches` and dropped into the epoch's VOUCH REGISTRY (a bag).
-// Signed, it is anyone's to RELAY into the registry later (`relay`) — its voucher need not be online. An account's
-// earliest 10 standing vouches count; reputation is computed from verified items (`reputation`), never issued.
+// stored as the row for B in the account's public tail `vouches`, which only the account writes: what stands is what is
+// there. Dated by the voucher's own clock (unix seconds): a claim, used only to tell the newer of two statements by the
+// same person — no shared clock, so nobody has to be online for a vouch to be made. And B's LIST (`index.pointAbout`,
+// a public bag) told that this account has something about them: where a page finds B's vouchers, each then checked in
+// the voucher's own table.
 //
 //   const vouch = await ctx.require("vouch");
-//   vouch.has(did)  await vouch.set(did, on)  await vouch.of(did) → [item bytes]  await vouch.relay(items)  vouch.BUDGET
+//   vouch.has(did)  await vouch.set(did, on)  await vouch.mine() → [did]  vouch.BUDGET
+//   await vouch.of(did) → [item bytes]        // whom they vouch for (and whom no longer)
+//   await vouch.claims(did) → [did]           // who SAYS they vouch for them: to be checked with `of`
 export async function start(ctx) {
   const [directory, space, auth, node, membership, index, idlogCode] = await Promise.all(["directory", "space", "auth", "node", "membership", "index", "idlog-wasm"].map(n => ctx.require(n)));
   const { core, glue } = node;
   const Core = glue.CraftworksCore;
   const BUDGET = 10;
   const TABLE = "vouches";
-  const EPOCH = Core.standing_epoch(); // a vouch's registry is its height's epoch
   const bytes = (await ctx.require("node")).bytes;
   const hexOf = (await ctx.require("node")).hex;
   let mineOpen = null;
@@ -29,16 +32,13 @@ export async function start(ctx) {
       }
     });
 
-  async function height() {
-    const s = (await ctx.require("beacon")).status();
-    if (s.height != null) return s.height;
-    throw new Error("the beacon is not read yet — try again in a moment");
-  }
+  // (Newer than what it replaces, whatever this device's clock says: a withdrawal always wins over its vouch.)
+  const now = () => Math.floor(Date.now() / 1000);
+  const stamp = (t, did) => Math.max(now(), (items(t).find(v => v.to === did)?.at ?? 0) + 1);
 
   // SIGN one: this node signs the message, the core builds the item (reading the key log it needs first).
-  async function sign(to, on) {
+  async function sign(to, on, at) {
     const me = await auth.check.strict();
-    const at = await height();
     const toBytes = glue.did_bytes(to);
     const a = await auth.identity.tokenSign(Core.vouch_message(me.didBytes, toBytes, at, on));
     if (!a?.signed) throw new Error(`this node did not sign (${a?.refused ?? "no answer"})`);
@@ -51,33 +51,25 @@ export async function start(ctx) {
     throw new Error("the account's key log could not be read");
   }
 
-  // RELAY signed items into their epochs' registries (each epoch's bag read once; only what it lacks is added).
-  async function relay(list) {
-    const byEpoch = new Map();
-    for (const it of list) {
-      const v = Core.vouch_item_read(it);
-      if (!v) continue;
-      const e = Math.floor(v.at / EPOCH);
-      byEpoch.set(e, [...(byEpoch.get(e) ?? []), it]);
-    }
-    // (Chained: the epoch's first bag with room — `index.bag.chained` finds it, and skips an item already there.)
-    for (const [e, its] of byEpoch) for (const it of its) await index.bag.chained(Core.vouch_registry_address, e, it, "relaying a vouch");
-  }
+  const listOf = did => `vouches for ${did}`; // (its address: never changed once people have vouched)
 
   async function set(did, on) {
     const t = await mine();
     const standing = items(t).filter(v => v.on && v.to !== did).length;
     if (on && standing >= BUDGET) throw new Error(`you vouch for ${BUDGET} people at most — withdraw one first`);
-    (await ctx.require("reputation")).refresh();
-    const item = await sign(did, on);
+    const item = await sign(did, on, stamp(t, did));
     await t.put(did, hexOf(item));
-    await relay([item]).catch(e => ctx.failed("vouch", e, `relaying: ${e.message ?? e}`));
+    const me = await auth.check.strict();
+    if (on) await index.pointAbout(listOf(did), { from: glue.did_of(me.didBytes) }).catch(e => ctx.failed("vouch", e, `their list: ${e.message ?? e}`));
   }
   async function of(did) {
+    // (DECIDED: a table the network has not answered for is not one without vouches.)
     const t = await directory.publicOf.strict(did, TABLE);
-    await t?.answer?.();
-    return t && !t.absent ? items(t).map(v => v.item) : [];
+    const s = t ? ((await t.decided?.()) ?? t.state)?.s : "unknown";
+    if (s === "unknown") throw new Error("whom they vouch for has not been read yet");
+    return t.absent ? [] : items(t).map(v => v.item);
   }
+  const claims = async did => (await index.about(listOf(did), { bags: 2 })).from;
   let held = [];
   ctx.background("vouch: mine", mine().then(t => {
     held = items(t);
@@ -85,5 +77,12 @@ export async function start(ctx) {
   }));
   const has = did => held.some(v => v.to === did && v.on);
 
-  return { BUDGET, has, set, of: ctx.total("vouch.of", () => [], of), relay };
+  return {
+    BUDGET,
+    has,
+    set,
+    mine: ctx.total("vouch.mine", () => [], async () => items(await mine()).filter(v => v.on).map(v => v.to)),
+    of: ctx.total("vouch.of", () => [], of),
+    claims: ctx.total("vouch.claims", () => [], claims),
+  };
 }

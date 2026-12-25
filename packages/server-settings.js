@@ -6,7 +6,7 @@
 //   settings.render(host, server, { tab, left })   // one part, as the Space app's page
 //   await settings.parts(server)                   // its parts, for the side panel: [{ key, label, icon }]
 export async function start(ctx) {
-  const [roles, moderation, conversation, directory, theme, node] = await Promise.all(["roles", "moderation", "conversation", "directory", "theme", "node"].map(n => ctx.require(n)));
+  const [roles, moderation, conversation, directory, theme, node, person] = await Promise.all(["roles", "moderation", "conversation", "directory", "theme", "node", "person"].map(n => ctx.require(n)));
   const style = document.createElement("style");
   style.textContent = `@layer apps {
 
@@ -252,7 +252,7 @@ export async function start(ctx) {
             const how = c => (c === "open" ? "the open door" : c === "ask" ? "a request" : c === "level" ? "their level" : c === "added" ? "an invite" : c ? `code ${c}` : "an invite");
             asking.replaceChildren(
               waiting.length
-                ? el("ul", { className: "asks" }, ...waiting.map(q => el("li", {}, directory.nameEl(q.did), ` · ${when(q.at)} · by ${how(q.code)}${q.out ? ` · ${q.out}` : ""} `, act("Let in", () => conversation.letIn(server, q.did), "main"), " ", act("Reject", () => conversation.reject(server, q.did)))))
+                ? el("ul", { className: "asks" }, ...waiting.map(q => el("li", {}, directory.nameEl(q.did), ` · ${when(q.at)} · by ${how(q.code)}${q.out ? ` · ${q.out}` : ""} `, person.standing(q.did), act("Let in", () => conversation.letIn(server, q.did), "main"), " ", act("Reject", () => conversation.reject(server, q.did)))))
                 : el("p", { className: "note", textContent: "Nobody is waiting." }),
               el("h4", { textContent: "In lately" }),
               admitted.length

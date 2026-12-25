@@ -478,6 +478,36 @@ export async function mount(ctx, el) {
       };
     },
   };
+  // REPUTATION (docs/REPUTATION.md §8): who vouches for this person, whom they vouch for (taken back here), and how it grows.
+  sections.reputation = async () => {
+    const [vouch, person, directory] = await Promise.all(["vouch", "person", "directory"].map(n => ctx.require(n)));
+    const slot = h("div");
+    const said = h("p", { className: "line", role: "status" });
+    box.append(
+      h("section", {}, h("h3", { textContent: "Who vouches for you" }), person.standing(s.did)),
+      h("section", {}, h("h3", { textContent: "Whom you vouch for" }), slot, said),
+      h("section", {}, h("h3", { textContent: "How it grows" }),
+        h("p", { textContent: "Ask people who know you to press your name and choose Vouch. You are connected once someone who is connected already vouches for you, and more so when the people come from separate groups. Many vouches from one group count as one group." }),
+        h("p", { textContent: `Vouch only for people you know: you can vouch for ${vouch.BUDGET} at a time, and take one back whenever you like.` }),
+        h("p", { className: "note", textContent: "Vouches are public: anyone can see who vouches for whom, since when, and that one was taken back. For now this is only shown. It opens or closes nothing." })),
+    );
+    ctx.view(slot, {
+      read: () => vouch.mine(),
+      empty: () => false,
+      draw: dids =>
+        dids.length
+          ? h("div", { className: "cw-rows" }, ...dids.map(d => theme.row({
+              pic: directory.faceEl(d, 32),
+              name: directory.nameEl(d, "span", { onclick: e => person.open(e.currentTarget, d) }),
+              end: [h("button", { type: "button", className: "cw-btn", textContent: "Take back", onclick: async e => {
+                e.currentTarget.disabled = true;
+                said.textContent = "";
+                await vouch.set(d, false).catch(err => (said.textContent = `Not taken back: ${ctx.say(err)}`));
+              } })],
+            })))
+          : h("p", { className: "note", textContent: `Nobody yet. You can vouch for ${vouch.BUDGET} people.` }),
+    });
+  };
   // MODERATION: what this person sees in Discover — their own list (what they flagged) and the lists they apply.
   sections.moderation = async () => {
     const [moderation, directory] = await Promise.all(["moderation", "directory"].map(n => ctx.require(n)));
@@ -538,8 +568,8 @@ export async function mount(ctx, el) {
     sec.append(h("div", {}, theme.setting(h("span", {}, "Show adult content", said), "Off: hidden in lists, and asked about before it opens. Your own is always shown.", box_), theme.setting(h("span", {}, "Show diagnostics", dsaid), "For finding faults: who holds which keys, on a space's Members page.", dbg)));
     box.append(sec);
   };
-  const titles = { card: "Your card", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation" };
-  const ICON = { card: "person", permissions: "lock", nodes: "nodes", security: "shield", storage: "drive", apps: "apps", content: "hide", recovery: "key", moderation: "flag" };
+  const titles = { card: "Your card", reputation: "Reputation", permissions: "Permissions", nodes: "Nodes", security: "Security", storage: "Storage", apps: "Apps", content: "Content", recovery: "Recovery", moderation: "Moderation" };
+  const ICON = { card: "person", reputation: "vouched", permissions: "lock", nodes: "nodes", security: "shield", storage: "drive", apps: "apps", content: "hide", recovery: "key", moderation: "flag" };
   const [subName, focus] = String(ctx.sub ?? "").split("/");
   const sub = sections[subName] ? subName : "card";
   // The side panel: its parts, and Log out.

@@ -1175,6 +1175,7 @@ pub use craftworks_rules::{allowance, editions, keeper, tokens, wallet, witness}
 
 /// (Here, not in `reputation`: that is in the login build, whose bytes change with what it is made from.)
 pub mod tally;
+pub mod vouching;
 
 #[cfg(all(target_arch = "wasm32", feature = "page"))]
 mod js {
@@ -3713,6 +3714,22 @@ mod js {
                 Some(i) => js_obj(&[("from", account::did(&i.from).into()), ("to", account::did(&i.to).into()), ("at", JsValue::from(i.at as f64)), ("on", JsValue::from(i.on))]),
                 None => JsValue::NULL,
             }
+        }
+        /// WHERE EVERYONE STANDS from SIGNED vouch items (`reputation::item::standing` — each verified against its voucher's
+        /// key log, read into the core: `{ want: [hex] }` first) dated by `now` at the latest, trust starting at `roots`
+        /// (DID texts): `{ groups: { did: n } }` — everyone linked, and how many groups vouch for them (`vouching`).
+        pub fn vouch_groups(&self, idlog_code: &[u8], items: js_sys::Array, roots: js_sys::Array, now: f64) -> Result<JsValue, JsValue> {
+            use craftworks_reputation as R;
+            let items: Vec<R::item::Item> = bytes_list(&items).iter().filter_map(|b| R::item::Item::decode(b)).collect();
+            let log_id = |d: &R::Did| account::idlog_put(idlog_code, d, None).id_bytes;
+            let want: std::collections::BTreeSet<String> = items.iter().map(|i| log_id(&i.from)).filter(|id| self.0.got(id).is_none()).map(|id| hex(&id)).collect();
+            if !want.is_empty() {
+                return js_sys::JSON::parse(&json!({ "want": want }).to_string());
+            }
+            let log_of = |d: &R::Did| self.0.got(&log_id(d)).filter(|b| !b.is_empty()).and_then(|b| craftworks_idlog_contract::read(d, b));
+            let roots: Vec<R::Did> = roots.iter().filter_map(|r| r.as_string()).filter_map(|r| account::did_bytes(&r)).collect();
+            let at = super::vouching::groups(&roots, &R::item::standing(&items, now as u64, &log_of));
+            js_sys::JSON::parse(&json!({ "groups": at.iter().map(|(d, n)| (account::did(d), json!(n))).collect::<serde_json::Map<String, Value>>() }).to_string())
         }
         /// REPUTATION AS OF height `now` from SIGNED vouch items (`reputation::item::standing` — each verified against its
         /// voucher's key log, read into the core: `{ want: [hex] }` first — then `reputation_at` over the roots):

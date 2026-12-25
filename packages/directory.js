@@ -12,6 +12,7 @@
 //   await directory.setContributions(list)    // this person's contributions, PUBLIC on their card (rewards §5a)
 //   await directory.setPay({ scan, spend })   // this person's wallet pay keys on their card (TOKEN §7f); card(did).pay
 //   await directory.levelOf(did)              // their level now, from their card: { id, name } ("free"|"pro"|"vip")
+//   await directory.vouchedOf(did)            // "vouched" | "wide" | null: the mark beside their name (`reputation`)
 //   await directory.handle(did)               // their handle, or null (each card read once per page)
 //   directory.shown(did, handle)              // how a person is SHOWN everywhere: `pat#8r4orC`
 //   await directory.name(did)                 // the same, their handle looked up
@@ -30,11 +31,20 @@ const shown = (did, handle) => `${handle ?? ""}#${String(did).replace(/^did:craf
 // With their BADGE (rewards §5a): ⭐ PRO, 💎 VIP — their level now, from their public contributions (none while levels
 // are not offered: `levelOf`).
 const BADGE = { pro: " ⭐ PRO", vip: " 💎 VIP" };
+// And their VOUCHED mark (docs/REPUTATION.md §8), when it is read: after the name, which never waits on it.
+const VOUCHED = { vouched: ["vouched", "Vouched for: connected to others here by people who vouch for them"], wide: ["vouchedwide", "Vouched for by people from several separate groups"] };
 const nameElOf =
-  (ctx, { name, levelOf, known = () => null }) =>
+  (ctx, { name, levelOf, vouchedOf, known = () => null }) =>
   (did, tag = "span", props = {}) => {
     const e = Object.assign(document.createElement(tag), props, { textContent: shown(did, known(did)) });
-    ctx.background("directory: Promise.all", Promise.all([name(did), ctx.optional("directory: levelOf", levelOf(did), () => null), ctx.require("theme")]).then(([t, lv, theme]) => e.replaceChildren(...theme.named(t), BADGE[lv?.id] ?? "")));
+    ctx.background("directory: Promise.all", Promise.all([name(did), ctx.optional("directory: levelOf", levelOf(did), () => null), ctx.require("theme")]).then(([t, lv, theme]) => {
+      e.replaceChildren(...theme.named(t), BADGE[lv?.id] ?? "");
+      return ctx.optional("directory: vouchedOf", vouchedOf(did), () => null).then(v => {
+        if (!VOUCHED[v]) return;
+        const [icon, title] = VOUCHED[v];
+        e.append(theme.h("span", { className: `cw-vouched${v === "wide" ? " wide" : ""}`, title, role: "img", ariaLabel: title }, theme.icon(icon)));
+      });
+    }));
     return e;
   };
 // A person's MARK (`theme.face`: their name's first letter on their own colour), `size` px, filled once their name is read.
@@ -50,7 +60,7 @@ const faceElOf =
 // IN AN APP's FRAME (FOUNDATION §3, "THE FRAME RUNTIME"): the same helpers over the host's proxy (`cap`) — a name
 // shown at once by its id, then as read.
 export function frame(cap, ctx) {
-  return { shown, nameEl: nameElOf(ctx, { name: cap.name, levelOf: cap.levelOf }), faceEl: faceElOf(ctx, { name: cap.name }) };
+  return { shown, nameEl: nameElOf(ctx, { name: cap.name, levelOf: cap.levelOf, vouchedOf: cap.vouchedOf }), faceEl: faceElOf(ctx, { name: cap.name }) };
 }
 
 export async function start(ctx) {
@@ -243,8 +253,10 @@ export async function start(ctx) {
     return handles.get(did);
   }
 
+  // (Asked for when a name is drawn, not at the start: `reputation` reads through this one.)
+  const vouchedOf = async did => (await ctx.require("reputation")).level(did);
   const name = async did => shown(did, await handle(did));
-  const nameEl = nameElOf(ctx, { name, levelOf, known: did => knownHandles.get(did) });
+  const nameEl = nameElOf(ctx, { name, levelOf, vouchedOf, known: did => knownHandles.get(did) });
   const faceEl = faceElOf(ctx, { name, known: did => knownHandles.get(did) });
 
   // A person's DATA key, from their key log (once per page): what signs their member's credential in a space.
@@ -401,5 +413,5 @@ export async function start(ctx) {
     return cards.filter(c => c && (!handle || c.handle === handle)).map(c => c.did);
   }
 
-  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
+  return { credTable, named, card: ctx.total("directory.card", () => null, card), publish, setContributions, setPay, levelOf, vouchedOf, devicesEver: ctx.total("directory.devicesEver", () => [], devicesEver), handle: ctx.total("directory.handle", () => null, handle), shown, name, nameEl, faceEl, publicOf: ctx.total("directory.publicOf", () => null, publicOf), dataKey, devices: ctx.total("directory.devices", () => [], devices), devicesWhy, devicesRead, devicesPut, onDevices, listMe, isListed: ctx.total("directory.isListed", () => false, isListed), listed };
 }

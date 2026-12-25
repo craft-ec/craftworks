@@ -6,6 +6,7 @@
 //
 //   const person = await ctx.require("person");
 //   person.open(anchor, did, { space })   // a menu by `anchor` (the name clicked); `space`: the one it was clicked in
+//   person.standing(did)                  // an element: who vouches for them (docs/REPUTATION.md §8)
 //   person.openSpace(anchor, desc)        // a SPACE's card (its name clicked): about, members, apps, Join · Open
 //   await person.mentionable("pa", { extra })  // PEOPLE TO MENTION ([{ did, shown }]): the space open's members, this
 //                                            // account's conversations, friends and followed, and `extra` (a room's)
@@ -28,6 +29,11 @@ export async function start(ctx) {
     .cw-person button.main { background: var(--cw-accent); color: var(--cw-accent-fg); border-color: transparent; }
     .cw-person button.on { background: var(--cw-pressed); }
     .cw-person button.danger { color: var(--cw-danger); }
+    .cw-standing { display: grid; gap: 2px; font-size: var(--cw-text-xs); color: var(--cw-muted); }
+    .cw-standing p { margin: 0; }
+    .cw-standing .say { color: var(--cw-fg); font-size: var(--cw-text-sm); }
+    .cw-standing .say .cw-vouched { margin-left: 0; }
+    .cw-standing .voucher { color: var(--cw-accent); cursor: pointer; }
     .cw-person .said { color: var(--cw-danger); font-size: var(--cw-text-xs); min-height: 1em; margin: 0; }
 }`;
   document.head.append(style);
@@ -45,6 +51,37 @@ export async function start(ctx) {
   addEventListener("mousedown", e => openBox && !openBox.contains(e.target) && close(), true);
   addEventListener("hashchange", close);
 
+  // WHERE A PERSON STANDS (docs/REPUTATION.md §8), an element filled in as it is read: their level in words, who vouches
+  // for them (each opening their card) — those this person knows first — and, with `note`, the spaces both are in
+  // (worked out here, told to nobody).
+  const SHOWN = 6; // vouchers named; the rest counted
+  const COMMON = 20; // of this person's spaces, looked through at most
+  function standing(did, { note = false } = {}) {
+    const line = el("p", { className: "say", textContent: "Reading who vouches for them…" });
+    const box = el("div", { className: "cw-standing" }, line);
+    const names = dids =>
+      dids.flatMap((d, i) => [i ? ", " : "", directory.nameEl(d, "span", { role: "button", className: "voucher", onclick: e => open(e.currentTarget, d) })]);
+    const read = async () => {
+      const [r, me, people, spaces] = await Promise.all([reputation.of(did), space.me.strict(), edge.people(), space.mine()]);
+      const self = did === me;
+      const known = new Set([...people.list("friend"), ...people.list("follow"), ...spaces.filter(s => s.kind === "direct").map(s => s.with)]);
+      line.textContent = self && !r.by.length && !r.start && !r.unread ? "Nobody has vouched for you yet" : reputation.say(r);
+      if (r.by.some(b => b.did === me)) line.append(", you among them");
+      if (r.level) line.prepend(el("span", { className: `cw-vouched${r.level === "wide" ? " wide" : ""}` }, theme.icon(r.level === "wide" ? "vouchedwide" : "vouched")), " ");
+      const by = r.by.map(b => b.did);
+      const yours = by.filter(d => known.has(d));
+      const others = by.filter(d => !known.has(d) && d !== me);
+      if (yours.length) box.append(el("p", {}, "People you know: ", ...names(yours.slice(0, SHOWN)), yours.length > SHOWN ? ` and ${yours.length - SHOWN} more` : ""));
+      if (others.length) box.append(el("p", {}, yours.length || by.includes(me) ? "Others: " : "By ", ...names(others.slice(0, SHOWN)), others.length > SHOWN ? ` and ${others.length - SHOWN} more` : ""));
+      if (!note || self) return;
+      const both = [];
+      for (const s of spaces.filter(s => s.kind === "server").slice(0, COMMON)) if ((await conversation.members(s)).includes(did)) both.push(space.shown(s));
+      if (both.length) box.append(el("p", { textContent: `In ${both.length} space${both.length === 1 ? "" : "s"} with you: ${both.slice(0, 3).join(", ")}${both.length > 3 ? " and more" : ""}` }));
+    };
+    read().catch(e => (line.textContent = `Could not read who vouches for them: ${ctx.say(e)}`));
+    return box;
+  }
+
   async function open(anchor, did, { space: sp = null } = {}) {
     close();
     const me = await space.account.strict();
@@ -52,9 +89,14 @@ export async function start(ctx) {
     const box = el("div", { className: "cw-person", role: "dialog" });
     openBox = box;
     const at = anchor.getBoundingClientRect();
-    box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - 296))}px`;
-    box.style.top = `${Math.min(at.bottom + 6, innerHeight - 380)}px`;
     document.body.append(box);
+    // (Whole on the page, a phone's too, and again as it fills: who vouches is read after it is drawn.)
+    const place = () => {
+      box.style.left = `${Math.max(8, Math.min(at.left, innerWidth - box.offsetWidth - 8))}px`;
+      box.style.top = `${Math.max(8, Math.min(at.bottom + 6, innerHeight - box.offsetHeight - 8))}px`;
+    };
+    place();
+    new ResizeObserver(place).observe(box);
     const said = el("p", { className: "said" });
     // Roles, removal and bans only in a SHARED space (a server): a conversation is between equals.
     const shared = sp && (sp.parent ?? sp).kind === "server" ? sp.parent ?? sp : null;
@@ -117,10 +159,10 @@ export async function start(ctx) {
                   ? el("button", { type: "button", textContent: "Friend request sent", disabled: true })
                   : act("Add friend", () => conversation.befriend(did)),
               toggle("follow", "Follow", "Following ✓"),
-              // VOUCH (docs/REPUTATION.md): public, at most 10, a bet on them — their cheat costs you too.
+              // VOUCH (docs/REPUTATION.md §8): public, at most 10, taken back here too.
               vouch.has(did)
                 ? act("Vouched ✓ · withdraw", () => vouch.set(did, false), "on")
-                : act("Vouch", () => vouch.set(did, true), "", "vouch for them: public, at most 10 — if they cheat, you lose reputation too"),
+                : act("Vouch", () => vouch.set(did, true), "", `vouch for someone you know? Everyone can see it. ${vouch.BUDGET} people at most`),
               act("Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(did)}`))),
               posts,
               toggle("modlist", "Use their moderation list", "Their list applies ✓"),
@@ -151,16 +193,7 @@ export async function start(ctx) {
         if (rows.length) server.push(el("div", { className: "head", textContent: `In ${(sp.parent ?? sp).name}` }), el("div", { className: "grid" }, ...rows));
       }
       // REPUTATION (docs/REPUTATION.md): computed from everyone's vouches — filled in when the crawl answers.
-      const rep = el("p", { className: "id", textContent: "Reputation: reading…" });
-      reputation.of(did).then(
-        r => {
-          rep.textContent =
-            r.rep == null
-              ? "Reputation: none yet — nobody reached from the roots has vouched for them"
-              : `Reputation ${r.rep} · vouched by ${r.vouchedBy}${r.family ? " · heads a family" : ""} · of ${r.admitted} reached`;
-        },
-        e => (rep.textContent = `Reputation: not read (${ctx.say(e)})`),
-      );
+      const rep = standing(did, { note: true });
       box.replaceChildren(
         el("h3", { textContent: directory.shown(did, handle) }),
         el("div", { className: "id", textContent: did, title: "Copy the id", onclick: () => theme.copy(did) }),
@@ -244,5 +277,5 @@ export async function start(ctx) {
     const sp = (await space.mine()).find(s => s.id === ctx.space) ?? null;
     return open(anchor, who, { space: sp });
   }
-  return { open, openSpace, close, mentionable: ctx.total("person.mentionable", () => [], mentionable), openMention };
+  return { open, openSpace, standing, close, mentionable: ctx.total("person.mentionable", () => [], mentionable), openMention };
 }
