@@ -36,7 +36,7 @@ pub fn contract_deriver(code: &[u8]) -> impl Fn(&Cid) -> Cid {
 /// The Block contract, instantiated for the block whose id is `cid`.
 pub fn block_contract(code: &[u8], cid: &Cid) -> ContractContainer {
     ContractContainer::from(ContractWasmAPIVersion::V1(WrappedContract::new(
-        std::sync::Arc::new(ContractCode::from(code.to_vec())),
+        crate::puts::code_of(code),
         Parameters::from(cid.to_vec()),
     )))
 }

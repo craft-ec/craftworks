@@ -50,3 +50,22 @@ fn a_put_refusal_naming_its_contract_is_put_failed_with_its_key() {
     let bare = bincode::serialize(&Err::<HostResponse, ClientError>(wire::_test::client_error("no"))).expect("encodes");
     assert!(matches!(unframe(&mut Reassembler::new(), &bare), Incoming::Refused(_)));
 }
+
+/// A code named again (kept with its hash), or named after more codes than are kept, names the SAME contract as the
+/// stdlib's own derivation; two codes never share a name.
+#[test]
+fn a_code_kept_names_what_the_stdlib_names() {
+    use freenet_stdlib::prelude::{ContractCode, ContractInstanceId, Parameters};
+    let codes: Vec<Vec<u8>> = (0..40u8).map(|i| vec![i; 100 + (i % 3) as usize]).collect();
+    let mut named = std::collections::HashSet::new();
+    for round in 0..2 {
+        for code in &codes {
+            let of = |params: &[u8]| ContractInstanceId::from_params_and_code(Parameters::from(params.to_vec()), ContractCode::from(code.clone())).encode();
+            assert_eq!(contract(code, b"p", b"s").0, of(b"p"));
+            assert_eq!(contract(code, b"q", b"s").0, of(b"q"), "again, from the kept hash");
+            assert_eq!(contract(code, b"p", b"s").1.data(), &code[..], "the PUT carries the code itself");
+            assert_eq!(wire::block::contract_for(code, &[7; 32])[..], ContractInstanceId::from_params_and_code(Parameters::from(vec![7; 32]), ContractCode::from(code.clone())).as_bytes()[..32]);
+            assert_eq!(named.insert(contract(code, b"p", b"s").0), round == 0);
+        }
+    }
+}
