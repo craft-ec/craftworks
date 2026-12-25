@@ -20,7 +20,7 @@ const ONE = [
     // a tree block, a file piece: never changes, read once per page; blocks and files read through it, the sweep's
     // batch 4, 10-17); index, storage, upkeep (THE PAGE READS FIRST for its delegate, FOUNDATION §2): the frames each
     // hands the door. (The loader's newest version: through the door.)
-    { "node.js": 2, "index.js": 1, "storage.js": 1, "upkeep.js": 1 },
+    { "node.js": 2, "bags.js": 1, "storage.js": 1, "upkeep.js": 1 },
     "a GET built outside the door (`node.contract`)",
   ],
   [/\bcore\.take_got\(/g, { "node.js": 1, "blocks.js": 1, "files.js": 2 }, "a held copy TAKEN (`held_state` reads it; only immutable reads are freed)"],

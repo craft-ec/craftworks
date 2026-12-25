@@ -5,16 +5,20 @@
 // No UI. Only what the person did: a table they never see (read marks, drafts, keys, the network's records) is not named.
 //
 //   const tasks = await ctx.require("tasks");
-//   await tasks.list()     // [{ id, s: "doing" | "done" | "failed", what, where, why, at, open() }] failed first, then newest
+//   await tasks.list()     // [{ id, s: "doing" | "done" | "failed", what, where, why, at }] failed first, then newest
+//                          // …and for whoever opens one: steps [{ what, at }], said (a failure's own words), log (its lines in the trace), again()
 //   tasks.onChange(fn)     // when it may read otherwise
 //   tasks.putAway(id)      // a failure read: off the list (else it stays until the same thing is saved)
 //   // A PAGE'S OWN long work (a publish): one row, said by the page. The same id again replaces it (a retry).
 //   const t = tasks.add({ id, what, where, href, title, covers })   // covers: rows it stands for ("up|name|size", "video|ref");
-//   t.update({ what, where, p })  t.done({ what, where, href })      // (`what`: in words for it DONE); title: the saves of an item so titled are its own
+//   t.update({ what, where, p, step })  t.done({ what, where, href })      // (`what`: in words for it DONE); title: the saves of an item so titled are its own
 //   t.fail(why, { what, retry })  t.drop()
 const SPACE = /^x([0-9a-f]{12})-(?:pub-)?(.+)$/;
 // The account's own tables a person knows by what they hold (a space's: `ITS`).
 const OWN = { card: "your card", people: "the people you follow and your friends", tags: "your labels", installed: "your apps", spaces: "your list of spaces", blog: "your blog's front page", tokens: "your tokens", appdata: "an app's data", asks: "your request to join", spacemail: "a space's mail" };
+// SAVED WHOLE BY ITS ONE ROW: a save of it refused can be made again by itself. (Any other — a post, a message, a member
+// let in — is one step of more: only the page that asked can go on with the rest.)
+const WHOLE = new Set(["card", "people", "tags", "installed", "blog", "about", "channels"]);
 const ITS = { acts: "this space's settings", channels: "this space's channels", about: "this space's description" };
 // (An act that is not a setting; null: the delete says it.)
 const ACTS = { invite: "an invite", "revoke-invite": "an invite taken back", added: "a new member", admitted: "a new member", join: "that you joined", leave: "that you left", assign: "a member's role", role: "a role", hide: null, unban: "someone let back in", reject: "an answer to a request" };
@@ -46,7 +50,7 @@ export function nounOf(table, rows, { signalOf, labelOf }) {
     if (own === null && base === "files" && /^u\//.test(r.key) && !r.gone) return { verb: "save", noun: `your file${quoted(r)}` };
   }
   const noun = own === null ? OWN[base] : (ITS[base] ?? null);
-  return noun ? { verb: "save", noun } : null;
+  return noun ? { verb: "save", noun, whole: WHOLE.has(base) } : null;
 }
 // A DELETE in words, as it stands (`s`): `what` it is of ("item", "space", "device") and what was told of it (`about`).
 export function deleteOf(s, what, about, { labelOf }) {
@@ -64,13 +68,23 @@ export async function start(ctx) {
   const fire = () => changed.forEach(f => f());
   const names = { signalOf: e => signals.byMark(e)?.id ?? null, labelOf: k => kinds.of(k)?.label ?? null };
 
+  // THE LIST IS SAID WHILE THE NODE IS SILENT (12-25: a node that stopped answering held it at its last drawing — just when
+  // it is looked at): what is asked of the node for it is waited for a second, then taken as last known, and the list
+  // said again once it answers.
+  const known = new Map();
+  const soon = (key, asked, none) => {
+    let late = false;
+    const got = ctx.optional(`tasks: ${key}`, asked.then(v => (known.set(key, v), late && fire(), v)), () => known.get(key) ?? none);
+    return Promise.race([got, new Promise(r => setTimeout(() => ((late = true), r(known.get(key) ?? none)), 1000))]);
+  };
+  const mine = () => soon("spaces", space.mine(), []);
   // WHERE: the space by its name; a person's own, whether others see it.
   const PUBLIC = new Set(["posts", "card", "blog"]);
   async function whereOf(table) {
     const [, start] = SPACE.exec(table) ?? [];
     if (table === "mailbox") return "In Mail";
     if (!start) return PUBLIC.has(table) ? "On your public page" : "In your account";
-    const sp = (await space.mine()).find(s => s.id.startsWith(start));
+    const sp = (await mine()).find(s => s.id.startsWith(start));
     if (sp?.kind === "direct") return "In a private conversation";
     return sp ? `In ${sp.group ? sp.name : space.shown(sp)}` : "In a space";
   }
@@ -86,7 +100,7 @@ export async function start(ctx) {
   };
   // ONE PROCESS as it is said, or null (nothing a person would name).
   async function told(p) {
-    const base = { ids: [p.id], s: p.s, at: p.at, why: upper(p.why) || null, href: p.href };
+    const base = { ids: [p.id], s: p.s, at: p.at, why: upper(p.why) || null, href: p.href, steps: p.steps ?? [], log: { from: p.began ?? p.at, to: p.s === "doing" ? null : p.at, find: p.machine === "save" ? p.detail.what : null } };
     if (p.machine === "delete") {
       const { space: at, pub, why } = p.about ?? {};
       const where = p.detail.what !== "item" || !p.about?.kind ? "" : await whereOf(at ? `x${at.slice(0, 12)}-posts` : pub ? "posts" : "journal");
@@ -96,10 +110,12 @@ export async function start(ctx) {
     const rows = p.detail.rows ?? [];
     const n = nounOf(p.detail.what, rows, names);
     if (!n) return null;
-    const title = n.item ? await ctx.optional("tasks: a title", titleOf(p.detail.what, n.item), () => null) : null;
+    const title = n.item ? await soon(`title ${n.item}`, ctx.optional("tasks: a title", titleOf(p.detail.what, n.item), () => null), null) : null;
     // (The store's own words name its table first; the row says what it is.)
     const why = upper((p.why ?? "").replace(`${p.detail.what}: `, "")) || null;
-    return { ...base, why, what: `${SAID[n.verb][p.s]} ${n.noun}${title ? ` to “${title}”` : ""}`, noun: `${n.verb}|${n.noun}|${n.item ?? ""}`, where: await whereOf(p.detail.what), keys: rows.map(r => `${p.detail.what}|${r.key}`), item: n.item, titles: rows.map(r => r.title).filter(Boolean) };
+    // (What the store said, without its table's name; offered again only where the save is the whole of what was asked.)
+    const said = upper((p.said ?? "").replaceAll(`${p.detail.what}: `, "").replace(/^not saved( —|,|:)? */, "")) || null;
+    return { ...base, why, said, again: p.s === "failed" && n.whole && p.about?.again ? p.about.again : null, what: `${SAID[n.verb][p.s]} ${n.noun}${title ? ` to “${title}”` : ""}`, noun: `${n.verb}|${n.noun}|${n.item ?? ""}`, where: await whereOf(p.detail.what), keys: rows.map(r => `${p.detail.what}|${r.key}`), item: n.item, titles: rows.map(r => r.title).filter(Boolean) };
   }
   // The person's own saves and the rest of the page's processes: one line for the same thing in the same place (a post is
   // written to two tables of its space; a document at every pause in typing), as its NEWEST stands — but what failed stays
@@ -130,13 +146,21 @@ export async function start(ctx) {
   }
   // UPLOADS not finished and VIDEOS with versions still to make (this account's, from any page or device).
   let followed = false;
+  // (A queue says its stage alone: the steps are what this page saw it at.)
+  const stages = new Map();
+  const seenAt = (id, what) => {
+    const x = stages.get(id) ?? [];
+    if (x.at(-1)?.what !== what) x.push({ what, at: Date.now() });
+    stages.set(id, x);
+    return { steps: x, log: { from: x[0].at, to: null, find: null } };
+  };
   const pct = p => `${Math.round((p || 0) * 100)}%`;
   async function queued() {
     if (!followed || !(await ctx.require("auth")).current()) return [];
     const [files, studio] = await Promise.all([ctx.require("files"), ctx.require("video-studio")]);
-    const [ups, vids] = await Promise.all([ctx.optional("tasks: files.uploads", files.uploads(), () => []), ctx.optional("tasks: studio.queue", studio.queue(), () => [])]);
+    const [ups, vids] = await Promise.all([soon("uploads", ctx.optional("tasks: files.uploads", files.uploads(), () => []), []), soon("videos", ctx.optional("tasks: studio.queue", studio.queue(), () => []), [])]);
     return [
-      ...ups.map(u => ({ id: `up|${u.name}|${u.size}`, s: "doing", at: u.at ?? 0, what: `Uploading “${u.name}”`, where: `${pct(u.done)} of ${(u.size / 1e6).toFixed(u.size < 1e7 ? 1 : 0)} MB · if it stopped, pick the file again to go on` })),
+      ...ups.map(u => ({ id: `up|${u.name}|${u.size}`, s: "doing", at: u.at ?? 0, what: `Uploading “${u.name}”`, where: `${pct(u.done)} of ${(u.size / 1e6).toFixed(u.size < 1e7 ? 1 : 0)} MB · if it stopped, pick the file again to go on`, ...seenAt(`up|${u.name}|${u.size}`, "Sending the file in pieces") })),
       ...vids.map(v => ({
         id: `video|${v.ref}`,
         s: "doing",
@@ -144,6 +168,7 @@ export async function start(ctx) {
         what: `Preparing your video “${v.title}”`,
         where: `${v.done} of ${v.of} versions · ${v.stage}${v.p ? ` ${pct(v.p)}` : ""}${v.stalled ? " · an open page of yours takes it over within a minute" : ""}`,
         href: `#/video/p/${v.ref}`,
+        ...seenAt(`video|${v.ref}`, upper(v.stage)),
       })),
     ];
   }
@@ -160,18 +185,22 @@ export async function start(ctx) {
       fire();
     };
     own.delete(key);
-    own.set(key, { me, id: key, ids: [key], s: "doing", at: Date.now(), what, where, href, title, covers, p: null, why: null });
+    own.set(key, { me, id: key, ids: [key], s: "doing", at: Date.now(), what, where, href, title, covers, p: null, why: null, began: Date.now(), steps: [] });
     fire();
     // (Nothing moves once it was replaced or put away.)
     const move = x => own.get(key)?.me === me && put({ ...own.get(key), ...Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined)) });
     return {
-      update: ({ what, where, p } = {}) => move({ what, where, p }),
+      update: ({ what, where, p, step } = {}) => {
+        const x = own.get(key);
+        if (x?.me === me && step && x.steps.at(-1)?.what !== step) x.steps.push({ what: step, at: Date.now() });
+        move({ what, where, p });
+      },
       done: ({ what, where, href } = {}) => move({ s: "done", at: Date.now(), p: null, what, where, href }),
       fail: (why, { what, retry } = {}) => move({ s: "failed", at: Date.now(), p: null, why: String(why ?? ""), what, retry }),
       drop: () => own.get(key)?.me === me && (own.delete(key), fire()),
     };
   }
-  const pages = () => [...own.values()].map(({ me, p, title, covers, ...x }) => ({ ...x, where: [x.where, p === null ? "" : pct(p)].filter(Boolean).join(" · ") }));
+  const pages = () => [...own.values()].map(({ me, p, title, covers, began, retry, ...x }) => ({ ...x, again: retry ?? null, log: { from: began, to: x.s === "doing" ? null : x.at, find: null }, where: [x.where, p === null ? "" : pct(p)].filter(Boolean).join(" · ") }));
   async function list() {
     const [ps, qs] = await Promise.all([processes(), queued()]);
     const mine = [...own.values()];

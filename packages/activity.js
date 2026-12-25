@@ -32,6 +32,7 @@ export async function start(ctx) {
   const watched = new Map(); // container id → { container, kind, route, scope, marks, serverId, serverName, room, seen, settled }
   const alias = new Map(); // a restricted channel's id → its readers' group's container (where its messages are)
   const changed = [];
+  const others = [];
   // What is read now, worked out once for each change (`now`), however many ask.
   let held = null;
   const fire = () => {
@@ -197,6 +198,8 @@ export async function start(ctx) {
     // Notifications: offered once — the shell asks the person, in its own bar.
     parent.postMessage({ __freenet_shell__: true, type: "notification_enable_prompt" }, "*");
     await scan();
+    // (Answers to this person's reports, last of the background: it puts itself in the bell.)
+    ctx.background("activity: report-desk", ctx.require("report-desk"));
   }
   // A NOTIFICATION CLICKED: its entry opened — once it is known here (a page loaded again reads what it kept first).
   // (An address as a tag: shown by the build before, whole only where it was short.)
@@ -400,7 +403,14 @@ export async function start(ctx) {
   (await ctx.require("lifecycle")).job("activity", { every: 60000, delay: 60000, needs: () => !!me || "nobody is logged in", run: () => scan() });
   const shown = e => ({ ...e, open: () => open(e) });
   return {
-    recent: () => now().recent.map(shown),
+    // A SOURCE of its own (`report-desk`: an answer to a report): `f()` → [{ id, where, count, at, by, text, route }],
+    // what is unread there now; `fire` told when it may read otherwise. (Read, it is kept there, not here: opening it is
+    // what reads it, so `markAllRead` leaves it — `apart`.)
+    also: f => (others.push(f), fire),
+    recent: () => {
+      const more = others.flatMap(f => f()).map(({ id, route, ...x }) => ({ ...x, key: id, read: false, apart: true, open: async () => (go(route), null) }));
+      return [...more, ...now().recent.map(shown)].sort((a, b) => b.at - a.at);
+    },
     mentions: () => now().mentions.map(shown),
     markAllRead,
     ready: () => !me || (scanned && !looking),

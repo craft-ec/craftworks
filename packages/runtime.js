@@ -62,7 +62,18 @@ export function install(ctx, { handled, stateOf, theme }) {
   // `{ render }` in place of `{ read, draw }`: a screen that builds itself in one step (its reads and its elements
   // interleaved) — built again on each data change, put in place only when what it built differs (the same rules).
   // `hold()`: true while the screen must not be drawn again (an editor open in it, focused or not) — as the typing.
+  const reading = new Set();
+  // IS WHAT A PERSON CAME FOR ON THE SCREEN in `root` (12-25: a page's cover goes when it is mounted; on a slow node its
+  // app's list came 10 s later, and the reports said it was quick): something is drawn, nothing in it is loading, and
+  // no view on it still waits for its first read.
+  ctx.contentIn = root => {
+    for (const v of reading) if (v.isConnected && root.contains(v)) return false;
+    return !root.querySelector("[aria-busy=true], .cw-loading") && (/\S/.test(root.textContent) || !!root.querySelector("img, video, canvas, svg, input, textarea"));
+  };
   ctx.view = (el, { read, draw, render = null, hold = () => false, empty = d => Array.isArray(d) && d.length === 0, looks = {} }) => {
+    // (ON THE PAGE AND NOT DRAWN YET: what "its content is there" waits for — `ctx.contentIn`. Never an attribute: a
+    // screen built again is compared by what it holds.)
+    reading.add(el);
     if (render) ((read = render), (draw = n => n), (empty = () => false));
     let seen = null; // what was last drawn (its JSON), so an unchanged read draws nothing
     let drawnN = null; // how many entries the drawn list had (a list), so an arriving re-read never shows fewer
@@ -90,6 +101,11 @@ export function install(ctx, { handled, stateOf, theme }) {
       const a = document.activeElement;
       return !!a && el.contains(a) && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
     };
+    // CHANGED WHILE THEY TYPE: drawn once they stop (looked at twice a second; `focusout` says it sooner), and NOT read
+    // again before that. (12-25: read again at once, for as long as they typed: a page with its answer at hand never came
+    // back from it, and froze.)
+    let freeT = null;
+    const whenFree = () => (clearTimeout(freeT), void (freeT = setTimeout(() => ((freeT = null), !stopped && el.isConnected && (typing() ? whenFree() : refresh())), 500)));
     const once = async () => {
       const slow = setTimeout(async () => !seen && el.replaceChildren(await look("loading", "Loading…")), 300);
       let data;
@@ -112,6 +128,7 @@ export function install(ctx, { handled, stateOf, theme }) {
         }
         const b = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Try again", onclick: () => refresh() });
         const said = await look("failed", ctx.say(e), b);
+        reading.delete(el);
         return el.replaceChildren(said, ...(said.contains(b) ? [] : [b]));
       }
       clearTimeout(slow);
@@ -129,6 +146,7 @@ export function install(ctx, { handled, stateOf, theme }) {
       if (!stopped && !el.isConnected && !(await attached())) return;
       if (stopped || !el.isConnected) return;
       placed = true;
+      reading.delete(el);
       // (Still arriving and holding FEWER entries than the list on screen: what is shown stays until it answers.)
       if (arriving && seen && Array.isArray(data) && drawnN != null && data.length < drawnN) return;
       const st = data?.state?.s;
@@ -141,7 +159,7 @@ export function install(ctx, { handled, stateOf, theme }) {
         }
       })();
       if (key === seen) return;
-      if (typing()) return void (again = true); // drawn when they leave the field
+      if (typing()) return whenFree(); // drawn when they leave the field
       seen = key;
       if (st === "unknown" && empty(data)) return el.replaceChildren(await look("notRead", "Still arriving…"));
       if (st === "failed") return el.replaceChildren(await look("failed", data.state.why ?? "Could not be read"));
@@ -161,10 +179,10 @@ export function install(ctx, { handled, stateOf, theme }) {
     // (Off the page it has closed — not while it is still being built: data that came then ended it, and it stayed blank;
     // 12-25, a playlist opened by its link.)
     const onData = () => ((placed ||= el.isConnected), el.isConnected || !placed ? refresh() : stop());
-    const onLeave = () => again && setTimeout(refresh, 0); // (after focus has moved)
+    const onLeave = () => freeT && setTimeout(() => typing() || (clearTimeout(freeT), (freeT = null), refresh()), 0); // (after focus has moved)
     addEventListener("craftworks:data", onData);
     el.addEventListener("focusout", onLeave);
-    const stop = () => ((stopped = true), clearTimeout(retryT), removeEventListener("craftworks:data", onData), el.removeEventListener("focusout", onLeave));
+    const stop = () => ((stopped = true), clearTimeout(retryT), clearTimeout(freeT), removeEventListener("craftworks:data", onData), el.removeEventListener("focusout", onLeave));
     refresh();
     return { refresh, stop };
   };

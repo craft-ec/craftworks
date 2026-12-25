@@ -27,7 +27,7 @@ const SLEEP_HOMES = {
   "node.js": 2, // the door's reconnect; its deadline race (`within`)
   "beacon.js": 2, // the beacon's tick and its stall jitter (a clock protocol)
   "files.js": 1, // piece rounds (`files::ASK_ROUNDS`, the node's too): pieces are content-addressed, never pushed
-  "loader.js": 2, // the busy mark's cap (the machinery); how long a pack is waited for alone (a deadline, never a retry)
+  "loader.js": 3, // the busy mark's cap (the machinery); how long a pack is waited for alone (a deadline, never a retry); how long a report waits on what may hang (the same)
   "storage.js": 1, // A WRITE IS SPACED: a step held to freenet's 100 ms gap (a deadline, never a retry — FOUNDATION)
 };
 const SLEEP_NOT_YET = {

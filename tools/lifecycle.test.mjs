@@ -54,7 +54,7 @@ const ctx = {
       return { table: async n => (store.tables[n] ??= { rows: () => [...(store.rows[n] ??= new Map())].map(([key, value]) => ({ key, value })), put: async (k, v) => ((store.writes = (store.writes ?? 0) + 1), row(n, k, v)), putRows: async rows => { store.writes = (store.writes ?? 0) + 1; for (const [k, v] of rows) row(n, k, v); } }) };
     }
     if (name === "auth") return { check: async () => ({ member: "dev" }) };
-    if (name === "index") return { health: async item => (healths.push(item), true) };
+    if (name === "health") return { report: async item => (healths.push(item), true) };
     if (name === "node") return { glue: { group_steps: () => JSON.stringify(groupSteps) } };
     throw new Error(`no ${name}`);
   },
@@ -195,6 +195,15 @@ test("progress is the lifecycle's: one process each, how it ended kept, a failur
   } finally {
     globalThis.dispatchEvent = was;
   }
+});
+
+test("a report never names a space asked to join", async () => {
+  healths.length = 0;
+  L.transition("join", "s-named", "ask", { s: "5a5a5a", name: "Private Club" });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(healths.length, 1);
+  assert.equal(healths[0].d.s, "5a5a5a");
+  assert.doesNotMatch(JSON.stringify(healths), /Private Club/);
 });
 
 // A REQUEST TO JOIN never hangs (owner 10-17): asked; then CANCELLED by the asker, REJECTED by one who may invite, or

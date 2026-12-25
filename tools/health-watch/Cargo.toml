@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Support's read of the day's HEALTH bag (packages/index.js `health`): every page's reported problems, grouped."
+default-run = "health-watch"
 [workspace]
 [dependencies]
 node-io = { path = "../node-io" }
@@ -18,4 +19,6 @@ tokio = { version = "1", features = ["full"] }
 tokio-tungstenite = "0.27"
 futures = "0.3"
 anyhow = "1"
+ed25519-dalek = "2"
+base64 = "0.22"
 freenet-stdlib = { version = "0.10.0", features = ["net"] }

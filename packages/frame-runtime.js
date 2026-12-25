@@ -138,7 +138,15 @@ export const SOURCE = `
       });
       await require("theme");
       const m = await importB64(boot.app);
-      await m.mount(ctx, appEl);
+      const mounted = m.mount(ctx, appEl);
+      // ITS CONTENT THERE, told once (what a visit's "ready after" waits for): held for half a second, so the moment
+      // before a screen says it is loading is not taken for it.
+      let since = 0;
+      const stop = ctx.every(null, 100, () => {
+        since = ctx.contentIn(appEl) ? since + 1 : 0;
+        if (since >= 5) (stop(), parent.postMessage({ event: "seen" }, "*"));
+      });
+      await mounted;
     })().catch(e => call("say", String(e && e.message ? e.message : e), e && e.kind).then(t => {
       // (A refusal is an ANSWER, "for its members": said as it is. Only a failure is the app not starting.)
       const no = ["refused-expected", "login-needed"].includes(e && e.kind);

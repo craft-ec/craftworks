@@ -1,5 +1,5 @@
 // HEADER: a top bar like a Mac's menu bar. On the left: ⌂ (home) and the CURRENT APP's name; the search across every
-// app; on the right: notifications, mentions, tasks (what is being saved or sent). The app's MENU — its sub-pages and actions, what it put
+// app; on the right: notifications, mentions, tasks (what is being saved or sent), the trace. The app's MENU — its sub-pages and actions, what it put
 // under its route in `ctx.actions` — is the side panel's (`places-side`), never drawn here (owner 10-15: "remove the top
 // navigation and maintain only side navigation"; until 10-18 the header still drew it until the panel took it over —
 // the menu shown on top first, then moved to the side). The app's own component (the layout names it), so editing it is
@@ -30,7 +30,7 @@ export function mount(ctx, el) {
       .bar .find .results .none { color: var(--cw-muted); padding: 6px var(--cw-space-2); margin: 0; }
       /* A PHONE: one row — the search its icon, opened over the whole bar while it is used. */
       @media (max-width: 640px) {
-        .bar { gap: 6px; }
+        .bar { gap: 2px; }
         .bar .find > input { width: 40px; height: 40px; padding: 0; box-sizing: border-box; border-color: transparent; background: none; cursor: pointer; }
         .bar .find > input::placeholder { color: transparent; }
         .bar .find { position: relative; }
@@ -43,6 +43,7 @@ export function mount(ctx, el) {
         .bar .find:focus-within > input, .bar .find:has(.results:not([hidden])) > input { position: absolute; inset: 6px 8px; z-index: 61; width: auto; height: auto; padding: 0 12px 0 36px; background: var(--cw-surface); border-color: var(--cw-line); font-size: 1rem; }
         .bar .find .results { left: 8px; right: 8px; width: auto; }
       }
+      @media (max-width: 400px) { .bar .inbox > button { min-width: 36px; } .bar .find > input { width: 36px; } .bar .name { gap: 6px; } }
       .bar .inbox > button { white-space: nowrap; }
       .bar .find, .bar .inbox, .bar .end { flex: 0 0 auto; }
       .bar .inbox { position: relative; }
@@ -80,9 +81,21 @@ export function mount(ctx, el) {
       .bar .tasks .task .why { font-size: var(--cw-text-sm); }
       .bar .tasks .failed-row { display: flex; align-items: flex-start; }
       .bar .inbox .results .failed-row > .task { flex: 1; }
+      .bar .tasks .inside { padding: 0 var(--cw-space-2) 10px 38px; font-size: var(--cw-text-sm); }
+      .bar .tasks .inside ol { list-style: none; margin: 2px 0 8px; padding: 0; display: grid; gap: 6px; }
+      .bar .tasks .inside li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; gap: 8px; align-items: baseline; }
+      .bar .tasks .inside li .pic { display: grid; place-items: center; align-self: center; color: var(--cw-muted); }
+      .bar .tasks .inside li .pic .cw-i { width: 14px; height: 14px; }
+      .bar .tasks .inside li.failed, .bar .tasks .inside li.failed .pic { color: var(--cw-danger); }
+      .bar .tasks .inside .took { color: var(--cw-muted); font-variant-numeric: tabular-nums; }
+      .bar .tasks .inside .ring { width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--cw-line); border-top-color: var(--cw-accent); animation: bar-turn 1s linear infinite; }
+      .bar .tasks .inside p { margin: 0 0 8px; padding: 0; overflow-wrap: anywhere; }
+      .bar .tasks .inside .acts { display: flex; flex-wrap: wrap; gap: 6px; }
+      .bar .tasks .foot { position: sticky; bottom: calc(-1 * var(--cw-space-2)); display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; padding: 10px var(--cw-space-2); border-top: 1px solid var(--cw-line); background: var(--cw-surface); font-size: var(--cw-text-sm); }
+      .bar .inbox .results .act { display: inline-block; padding: 6px 12px; border: 1px solid var(--cw-line); background: var(--cw-surface); font-weight: 600; }
       .bar .inbox .results .again { flex: none; width: auto; margin-top: 4px; padding: 4px 10px; }
       .bar .inbox .results .put { flex: none; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; }
-      @media (prefers-reduced-motion: reduce) { .bar .tasks > button.doing::after, .bar .tasks .task .ring { animation: none; } }
+      @media (prefers-reduced-motion: reduce) { .bar .tasks > button.doing::after, .bar .tasks .task .ring, .bar .tasks .inside .ring { animation: none; } }
       .bar .inbox .results .none { color: var(--cw-muted); padding: 6px var(--cw-space-2); margin: 0; }
       /* On a phone a list goes by the SCREEN's edges: its button is not at the bar's end. */
       @media (max-width: 640px) {
@@ -97,16 +110,20 @@ export function mount(ctx, el) {
       <span class="inbox" data-of="recent"><button type="button" class="cw-flat" title="Notifications" aria-label="Notifications"></button><div class="results" hidden></div></span>
       <span class="inbox" data-of="mentions"><button type="button" class="cw-flat" title="Mentions" aria-label="Mentions"></button><div class="results" hidden></div></span>
       <span class="inbox tasks"><button type="button" class="cw-flat" title="Tasks" aria-label="Tasks"></button><span class="live" role="status"></span><div class="results" hidden></div></span>
+      <span class="inbox trace"><button type="button" class="cw-flat" title="Trace: what this page did" aria-label="Trace: what this page did"></button></span>
       <span class="find"><input type="search" placeholder="Search or paste a link" aria-label="Search everything" autocomplete="off"><div class="results" hidden></div></span>
     </nav>`;
   // Its icons, as soon as the theme is here (it is what every page starts with).
   ctx.background("header: icons", theme.then(t => {
-    for (const [at, name] of [[".inbox[data-of=recent] > button", "bell"], [".inbox[data-of=mentions] > button", "at"], [".tasks > button", "tasks"]]) {
+    for (const [at, name] of [[".inbox[data-of=recent] > button", "bell"], [".inbox[data-of=mentions] > button", "at"], [".tasks > button", "tasks"], [".trace > button", "pulse"]]) {
       const b = el.querySelector(at);
       if (b && !b.querySelector(".cw-i")) b.prepend(t.icon(name));
     }
     el.querySelector(".find")?.prepend(t.icon("search"));
   }));
+  // THE TRACE (the loader's: what this page did, what went wrong), beside the other three (owner 12-25). Its panel is the
+  // loader's own, over the page: pressed again, closed.
+  el.querySelector(".trace > button").onclick = () => document.getElementById("cw-trace")?.click();
   // NOTIFICATIONS (the bell: a conversation or channel with its newest message, a post or a comment on a board) and
   // MENTIONS (@: every message, post or comment that mentions this person), newest first, each opened at that very item —
   // with how many are not read (`activity`). READ ONES STAY, quieter: looking at the list clears nothing.
@@ -133,7 +150,7 @@ export function mount(ctx, el) {
         };
         const row = x =>
           h("button", { type: "button", className: x.read ? "" : "new", onclick: () => ctx.background("header: open", openOne(x)) },
-            h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : null, ` · ${x.where}${x.on ? ` · on ${x.on}` : ""}${x.count > 1 ? ` · ${x.count} new` : ""} · `, time(x.at), x.read ? null : h("span", { className: "unread", textContent: "Not read" })),
+            h("span", { className: "where" }, x.by ? directory.nameEl(x.by) : null, `${x.by ? " · " : ""}${x.where}${x.on ? ` · on ${x.on}` : ""}${x.count > 1 ? ` · ${x.count} new` : ""} · `, time(x.at), x.read ? null : h("span", { className: "unread", textContent: "Not read" })),
             h("span", { className: "what", textContent: x.text }),
             refused?.key === x.key ? h("span", { className: "why", role: "status", textContent: refused.why }) : null);
         const drawList = () => {
@@ -146,7 +163,7 @@ export function mount(ctx, el) {
           const focused = [...out.querySelectorAll("button")].indexOf(document.activeElement);
           const none = of === "recent" ? "Nothing yet. Messages, posts and comments from your spaces and conversations show here." : "Nobody has mentioned you yet.";
           out.replaceChildren(
-            ...(all.some(x => !x.read) ? [h("div", { className: "all" }, h("button", { type: "button", textContent: "Mark all as read", onclick: () => ctx.background("header: all read", activity.markAllRead(of)) }))] : []),
+            ...(all.some(x => !x.read && !x.apart) ? [h("div", { className: "all" }, h("button", { type: "button", textContent: "Mark all as read", onclick: () => ctx.background("header: all read", activity.markAllRead(of)) }))] : []),
             ...(all.length ? all.map(row) : activity.ready() ? [h("p", { className: "none", textContent: none })] : [loading("Looking in your spaces…")]),
           );
           out.scrollTop = top;
@@ -177,17 +194,63 @@ export function mount(ctx, el) {
     ctx.optional("header: tasks", (async () => {
       const [tasks, { h, icon, time }] = await Promise.all([ctx.require("tasks"), theme]);
       const LOOK = { failed: "alert", done: "check" };
-      const row = x => {
+      // ONE TASK OPENED (12-25, owner: "can we click on each item to see what is the list of action it does and what wrong
+      // with it?"): its steps in order, each with how long it took; what the last one waits for, or why it failed; and what
+      // can be done: again, the page it was started on, its lines in the trace.
+      const took = ms => (ms < 1000 ? "" : ms < 90000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60000)} min`);
+      let opened = null; // the ids of the one opened (a save that fails is another row of the list, of the same process)
+      const isOpen = x => !!opened && (x.ids ?? [x.id]).some(i => opened.includes(i));
+      const keyed = (b, k) => ((b.dataset.k = k), b); // (found again when the list is drawn again)
+      const button = (text, onclick, key) => keyed(h("button", { type: "button", className: "act", textContent: text, onclick }), key);
+      const steps = x => {
+        const all = x.steps ?? [];
+        const end = x.s === "doing" ? Date.now() : x.at;
+        return h("ol", {}, ...all.map((s, i) => {
+          const last = i === all.length - 1;
+          const how = !last || x.s === "done" ? "done" : x.s;
+          return h("li", { className: how }, h("span", { className: "pic" }, how === "doing" ? h("span", { className: "ring" }) : icon(LOOK[how])), h("span", { textContent: s.what }), h("span", { className: "took", textContent: took((all[i + 1]?.at ?? end) - s.at) }));
+        }));
+      };
+      const inside = x => {
+        const slow = x.s === "doing" && x.steps?.length && Date.now() - x.steps.at(-1).at > 10000;
         const go = x.href && x.href !== location.hash;
-        const line = h(go ? "button" : "div", { className: `task ${x.s}` },
+        return h("div", { className: "inside" },
+          x.steps?.length ? steps(x) : h("p", { className: "none", textContent: "No steps were noted for this one." }),
+          x.said && x.said !== x.why ? h("p", { className: "said", textContent: x.said }) : null,
+          slow ? h("p", { textContent: "This step is taking long. It goes on by itself; you can keep using Craftworks, but keep this page open." }) : null,
+          x.s === "failed" && !x.again ? h("p", { textContent: go ? "To try again, open the page it was started on and do it there." : "To try again, do it again on this page." }) : null,
+          h("div", { className: "acts" },
+            x.again ? button("Try again", () => ctx.background("header: again", again(x)), "again") : null,
+            go ? button("Open its page", () => ((out.hidden = true), (location.hash = x.href)), "page") : null,
+            x.log && ctx.openTrace ? button("See it in the trace", () => ((out.hidden = true), ctx.openTrace({ ...x.log, what: x.what, why: x.s === "failed" ? (x.why ?? x.said) : null })), "trace") : null,
+            x.s === "failed" || slow ? button("Report this", () => report({ from: "task", what: x.what, why: x.why ?? x.said ?? null, log: x.log ?? null }), "report") : null));
+      };
+      // A PROBLEM REPORTED, and what became of the ones before: under the list, whatever is in it (12-25, owner: "the better
+      // place to have it is in the trace / progress"). Theirs are kept in their account: shown once it is known.
+      const report = about => ((out.hidden = true), ctx.background("header: report", ctx.require("report").then(r => r.open(about))));
+      let known = false;
+      ctx.background("header: whose reports", ctx.optional("header: the account", ctx.require("space").then(s => s.account()), () => null).then(me => ((known = !!me), paint())));
+      const foot = () => h("div", { className: "foot" },
+        button("Report a problem", () => report({ from: "menu" }), "report-any"),
+        known ? button("Your reports", () => ((out.hidden = true), (location.hash = "#/reports/all")), "reports") : null);
+      // (Again: this failure is put away; how it goes now is a row of its own.)
+      const again = async x => {
+        const going = x.again();
+        await tasks.putAway(x.id);
+        await ctx.optional("header: tried again", Promise.resolve(going), () => null); // (refused again: said by its new row)
+      };
+      const row = x => {
+        const on = isOpen(x);
+        const line = keyed(h("button", { type: "button", className: `task ${x.s}`, title: on ? "Hide its steps" : "Show its steps", ariaExpanded: String(on), onclick: () => ((opened = on ? null : (x.ids ?? [x.id])), paint()) },
           h("span", { className: "pic" }, LOOK[x.s] ? icon(LOOK[x.s]) : h("span", { className: "ring" })),
           h("span", { className: "what", textContent: x.what }),
           x.why ? h("span", { className: "why", textContent: x.why }) : null,
-          h("span", { className: "where" }, [x.where, x.s === "doing" ? "in progress" : ""].filter(Boolean).join(" · "), x.s !== "doing" && x.at ? [x.where ? " · " : "", time(x.at)] : null));
-        if (go) (line.type = "button"), (line.title = "Open the page it was started on"), (line.onclick = () => ((out.hidden = true), (location.hash = x.href)));
-        return x.s === "failed" ? h("div", { className: "failed-row" }, line, x.retry ? h("button", { type: "button", className: "again", textContent: "Try again", onclick: () => x.retry() }) : null, h("button", { type: "button", className: "cw-flat put", title: "Put away", ariaLabel: `Put away: ${x.what}`, onclick: () => ctx.background("header: put away", tasks.putAway(x.id)) }, icon("close"))) : line;
+          h("span", { className: "where" }, [x.where, x.s === "doing" ? "in progress" : ""].filter(Boolean).join(" · "), x.s !== "doing" && x.at ? [x.where ? " · " : "", time(x.at)] : null)), `row|${x.id}`);
+        const top = x.s === "failed" ? h("div", { className: "failed-row" }, line, x.again && !on ? h("button", { type: "button", className: "again", textContent: "Try again", onclick: () => ctx.background("header: again", again(x)) }) : null, h("button", { type: "button", className: "cw-flat put", title: "Put away", ariaLabel: `Put away: ${x.what}`, onclick: () => ctx.background("header: put away", tasks.putAway(x.id)) }, icon("close"))) : line;
+        return on ? h("div", { className: "opened" }, top, inside(x)) : top;
       };
       let asked = 0;
+      let shown = null; // the list as last said
       const draw = async () => {
         const n = ++asked;
         const list = await tasks.list();
@@ -201,11 +264,20 @@ export function mount(ctx, el) {
         const fresh = failed.filter(x => !x.ids?.every(i => told.has(i)));
         for (const x of failed) x.ids?.forEach(i => told.add(i));
         if (fresh.length) live.textContent = fresh.map(x => `${x.what}. ${x.why ?? ""}`).join(" ");
-        if (!out.hidden) out.replaceChildren(...(list.length ? list.map(row) : [h("p", { className: "none", textContent: "Nothing is being saved or sent." })]));
+        shown = list;
+        paint();
+      };
+      const paint = () => {
+        const list = shown;
+        if (out.hidden || !list) return;
+        const held = out.contains(document.activeElement) ? document.activeElement.dataset.k : null; // (drawn again under the keyboard)
+        out.replaceChildren(...(list.length ? list.map(row) : [h("p", { className: "none", textContent: "Nothing is being saved or sent." })]), foot());
+        if (held) [...out.querySelectorAll("[data-k]")].find(b => b.dataset.k === held)?.focus();
       };
       const tick = () => ctx.background("header: tasks", draw());
       tasks.onChange(tick);
       tick();
+      ctx.every(el, 1000, () => opened && paint()); // (its seconds, and the steps it takes: nothing asked)
       btn.onclick = () => ((out.hidden = !out.hidden), tick());
     })(), () => (box.hidden = true));
     addEventListener("mousedown", e => !out.hidden && !box.contains(e.target) && (out.hidden = true), true);
@@ -288,7 +360,7 @@ export function mount(ctx, el) {
     const { icon, appIcon } = await theme;
     const box = el.querySelector(".name");
     const app = ctx.apps.find(a => a.route === ctx.route);
-    const here = ctx.route === "/" || ctx.route === "/space" ? "Home" : ctx.route === "/settings" ? "Settings" : (app?.name ?? "");
+    const here = ctx.route === "/" || ctx.route === "/space" ? "Home" : ctx.route === "/settings" ? "Settings" : ctx.route === "/reports" ? "Reports" : (app?.name ?? "");
     // CLOSE THE APP (×, beside its name): back where it was opened from — a space's home in a space, yours otherwise —
     // and out of the dock's open apps (`craftworks:close-app`: the footer drops it).
     const close = app && ctx.route !== "/" && ctx.route !== "/space"
