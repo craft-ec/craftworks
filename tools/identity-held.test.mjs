@@ -34,6 +34,7 @@ function world(answer) {
     core,
     glue: {},
     hex: b => b,
+    listen: () => {},
     ask: async (frames, match, what) => {
       if (!Array.isArray(frames) || !frames.every(f => f && typeof f === "object" && "call" in f)) {
         sent.push({ call: "UNREADABLE", what });

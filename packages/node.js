@@ -382,6 +382,18 @@ export async function start(ctx) {
     return oneGets.get(idHex);
   }
 
+  // A GET MADE FOR THE NODE ALONE (its delegate's, `identity`): its state let go here, unless this page reads the
+  // contract too — a little later, whoever joined the same GET having taken it.
+  const letGo = idHex => void setTimeout(() => !reads.has(idHex) && core.take_got(idHex), 5000);
+
+  // WHAT THIS NODE HOLDS NOW: the ids (hex) of every contract stored on it, by its own answer — nothing asked of the
+  // network. One question however many ask at once; null: it did not say.
+  let holding = null;
+  const holds = () =>
+    (holding ??= ctx
+      .optional("node: what it holds", ask(core.frames_node_self(), x => x.kind === "node-self", "what the node holds", WAIT.ask).then(a => new Set(a.hosted.map(([id]) => id))), () => null)
+      .finally(() => (holding = null)));
+
   // VERSIONED COPIES — THE READ RULE, the page's one door (FOUNDATION §2 "VERSIONED COPIES"; `data::behind` in the core,
   // the node's `versioned::want` the same rule): tail `idHex` held here below a step `named` some record names — its
   // COPY V(id, named) read (a plain GET: never held, so the network answers, never this node's stale copy) and, got,
@@ -546,5 +558,5 @@ export async function start(ctx) {
   // `drop()`: close the connection as a sleep or a network change does (to see the recovery work).
   // WHAT IS IN FLIGHT now — each request's label and how long it has waited (ms): to see what a page waits on.
   const inFlight = () => waiters.map(w => ({ what: w.what, ms: Math.round(performance.now() - w.at) })).sort((a, b) => b.ms - a.ms);
-  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
+  return { hex, bytes, newHex, didBytes, core, glue, ask, within, get, letGo, holds, read, versioned, versionedElement, setCopies, contract, onContract, changed, dataChanged, gets: () => new Map([...reads].map(([k, r]) => [k, { s: r.s, gets: r.gets ?? 0, what: r.what }])), slot, listen, url, drop: () => ws.close(), WAIT, idle, busy: () => waiters.length, inFlight, waits, answers };
 }

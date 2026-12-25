@@ -26,6 +26,7 @@ async function world(said) {
     hex: b => (b instanceof Uint8Array ? Buffer.from(b).toString("hex") : b),
     bytes: b => b,
     didBytes: d => d.slice(4),
+    listen: () => {},
     ask: async (frames, match) => {
       const f = frames[0];
       let s = { kind: "identity", answers: [{ id: f.n, answer: { refused: "NoSession" } }] };
