@@ -12,9 +12,9 @@ days, the default) — the giver's choice and each day's slice is split by what 
 days they share (10 over a month and 7 over a week: 1.33 a day for the week, then 0.33). A day with no use sends
 its slice to the network. Statements and the ledger are the sum of the days.
 
-**ONLY VERIFIED OWNERS ARE PAID, STORERS ARE NOT (owner, 2026-12-25: "perhaps we only reward the content owner. and only verified
-owner gets paid").** 90 to the owners of what was used, 10 to Craftworks. How: TOKEN §7i. What §2, §4 and §5 say of
-carriers' pay is over; files are still kept as assigned, unpaid.
+**UPLOADERS ARE PAID, STORERS ARE NOT (owner, 2026-12-25: "anybody upload get a piece. user naturally will support and make
+decision on which content they are supporting or viewing").** 90 to the uploaders of what was used, 10 to Craftworks (TOKEN §7i). What §2, §4
+and §5 say of carriers' pay is over; files are still kept as assigned, unpaid.
 
 ## 1. The rule
 
@@ -26,7 +26,7 @@ fetching your own pieces) moves your money back to you and earns nothing. There 
 
 | Share | To | Measured by |
 |---|---|---|
-| Creators (90%, verified ones: TOKEN §7i) | the owners of the items this contributor read, watched or listened to | the contributor's own usage record (§3) |
+| Creators (90%: TOKEN §7i) | the owners of the items this contributor read, watched or listened to | the contributor's own usage record (§3) |
 | (ENDED 12-25) Carriers (30%) | the keepers who held and served what this contributor read (§4) — a file with no keeper (but the contributor): its share to its item's CREATOR (owner 2026-10-07) | keepers' claims now, proofs before pay |
 | Network (default 10%) | upkeep of what nobody pays for yet: the free tier, the demo, shared infrastructure | — |
 

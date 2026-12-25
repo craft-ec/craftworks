@@ -697,7 +697,7 @@ The standard's first instance. What it changes in REWARDS:
 is not given to the paid actor. it is distributed to the receiver match the value." (11:54) … "10 is for craftworks."
 (11:56) … "we run craftworks. so it goes to us" (11:58) … "why no 10 craft ?" (11:59).
 
-- **For 100 WREN paid**: owners 90, only verified ones (§7i, which ended the storers' 30), Craftworks 10 — and each as much new $CRAFT, locked as stake: 100 paid
+- **For 100 WREN paid**: uploaders 90 (§7i ended the storers' 30), Craftworks 10 — and each as much new $CRAFT, locked as stake: 100 paid
   makes exactly 100. What nobody was said to be owed (days nothing was used) is Craftworks' too, matched alike.
   Nothing else makes $CRAFT: §7d's issuance to keepers and witnesses goes.
 - **In code**: `Definition::matched` names the token paid, the contribution contract's code and Craftworks' account;
@@ -805,47 +805,22 @@ contract with accepted deposits (`contracts-src/round`: BUILT); witnesses releas
 check only that its escrows are real: `wallet::program_entry`), and the match reads the round's params; ring and tally in the witness round (page,
 then delegate); the page; the per-payment contract out.
 
-## 7i. Only VERIFIED owners are paid, and storing is not (owner 2026-12-25; DESIGN, nothing built)
+## 7i. Whoever uploaded what a payer used is paid; storing is not (owner 2026-12-25; DESIGN, nothing built)
 
-"rewarding user who store is too complicated with the proof of storage. perhaps we only reward the content owner. and only
-verified owner gets paid. so it incentivize people to get verified." (17:43)
+17:43: "rewarding user who store is too complicated with the proof of storage. perhaps we only reward the content owner.
+and only verified owner gets paid." 17:47, which drops the second half: "perhaps we drop that requirement. anybody upload get a piece. user
+naturally will support and make decision on which content they are supporting or viewing."
 
-**The shares, for good: 90 to the owners of what the payer used, 10 to Craftworks**, each matched in $CRAFT (§7g). VERIFIED: a
-person whose ID was checked, or a company confirmed by its website. It says a real ID was shown for the account. NOT that the
-person is one of a kind (one ID may serve several accounts), and NOT that what they put up is theirs.
+**The shares, for good: 90 to the uploaders of what the payer used, 10 to Craftworks**, each matched in $CRAFT (§7g). Anyone who uploads,
+verified or not. So nobody decides who may be paid, no money waits, and the rounds stay as built (§7h).
 
-**Who checks the signed note: the VOTES, not a contract.** The holders already add up a round's notes, each by itself, and
-sign who is paid. They read each receiver's note at the same moment. So no contract knows a checker's key or a note's bytes, and both
-can change later. What a false note gains is little: the money is a payer's own, and paying oneself is possible anyway
-(§7g). What a REFUSED note does is the real harm, so the rule leans that way:
+**Someone else's work** is paid to whoever uploaded the copy that was used. The payer's own choice is the guard: what they do not open, or
+hide, or have hidden by a list they apply, earns nothing from them. A title's page helps by showing the confirmed account's version first
+(Titles; to be built). NOT added: a hold the votes could put on an account's pay. It would make the holders judges of
+ownership (Wren alone, at the start), and need money kept back after a round is released, which the token's section cannot do and could never be
+given once live. So a copy that viewers do use is paid for, and what was paid cannot be called back.
 
-- **THE PAY LIST**: one list the votes sign (11 of 16, as a ring, each new one replacing the last): the checkers' keys, notes no
-  longer good, accounts whose pay is on hold. ANY ONE checker on it is enough. A checker gone or refusing people is replaced or
-  added to without a new version, and an account it checked stays checked until its note ends.
-- **What this does not solve**: at the start all 16 votes are Wren's and the one checker is Craftworks', so whoever runs them
-  decides who can be paid, until groups hold the votes and a second checker exists. And a check itself rests on Self.
-- What the notes say and how they are shown: thread "Plan automatic verification for people".
-
-**The share of an owner not verified yet WAITS** (Claude's proposal: 6 months of the clock from the round's tally), and is paid as soon as they
-are. After that: the owner's to decide.
-
-- It cannot stay in the round as built: every release and payout names the HASH of the one section
-  (`wallet::program_entry`, `Section::hash`), so who is paid cannot change once the deposits are released. NEEDED, in the token's section, which
-  is fixed for good once the token is live: a verdict may KEEP AN AMOUNT BACK (`later`, in the hash), paid by later
-  PARTS, each signed by the votes at a place of its own; all parts together never past what was kept back, each payout key once.
-  One part a month: who was verified since. The last: what is left.
-- The payer cannot take it back meanwhile: a deposit once released is no longer theirs to reclaim. It is in nobody's account, Craftworks' neither.
-- **It shows nothing new about a payer.** What each receiver is owed in all is public already (the lists, the tally). The page
-  writes its notes the same for verified and unverified owners, and tells the payer nothing different.
-- An owner sees "waiting for you, until <day>": the reason to get verified. A note that ended: their share waits likewise.
-
-**Someone else's work.** Two layers, neither complete:
-1. AT THE SOURCE: the payer's page writes its notes up to 30 days after the ring closes. It gives none to an item marked as a copy by a list
-   its reader uses, and gives them to the confirmed owner's version where there is one (Titles). No vote needed.
-2. AN ACCOUNT ON HOLD, on the pay list: its shares wait as an unverified one's do. A report alone never does it (or
-   anyone could stop anyone's pay). What was paid out already cannot be called back.
-
-**The votes (§5b): what takes the place of a month of storage.** Not verification: one ID makes many accounts. The proof
+**The votes (§5b): what takes the place of a month of storage.** Not a checked ID: one ID makes many accounts. The proof
 never told people apart either. What stops one person holding many groups is WHO VOUCHES: the first eight groups are people Wren vouches
 for, each later one needs six groups. So a group is ready when its head and two more accounts below it have each been
 PRESENT for a month: a signed "here" an epoch from the account's own node, listed as keepers are now (`reputation::keepers`). That shows only
@@ -1252,7 +1227,6 @@ DID; only the sender and the recipient know who was paid.
    - PROOF OF STORAGE does not tell a storer from a cheat (REWARDS §4, tried on nodes): storers are not paid
      (`usage.STORERS_PAID`), and the VOTES' "three accounts that each proved storage for a month" (§5b) guards nothing.
      ANSWERED in §7i (12-25): storers are never paid, a group shows a month of presence, and the guard is who is vouched for.
-   - Only verified owners paid (§7i): the section's `later` and its parts must be in token.wasm BEFORE it is live.
    - A contribution's SPLIT shows, under its payer's name, whose work they used: it must not. Designed in §7h, not built.
    - One made-up order blocks a POOL's whole batch: the pool takes an order without checking its escrow is accepted
      (`pool::merge`), and witnesses pay out no program that lists one that is not there (`wallet::program_backed`, its test).
