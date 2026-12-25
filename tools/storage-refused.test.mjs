@@ -31,9 +31,13 @@ let did = [];
 let refusals = 0;
 let code = "operation_error";
 let kind = "update";
+// ANOTHER WRITER's step taken in this one's place, pushed to this page before its own is answered (once).
+let rival = false;
+let heard = () => {};
+let opened = null; // the last table opened: its id
 const core = new Proxy(
   {
-    tail_open: (_code, owner, label) => `t-${owner}-${label}`,
+    tail_open: (_code, owner, label) => (opened = `t-${owner}-${label}`),
     tail_view: id => JSON.stringify({ kind: "tail", id, tail: { rows: [], seq } }),
     tail_raw: () => [],
     tail_root_log: () => [],
@@ -43,6 +47,8 @@ const core = new Proxy(
     tail_prepare: prepared,
     tail_commit: () => ((seq += 1), [kind, [`step ${seq}`]]),
     tail_reset: () => void (resets += 1),
+    // (The step asked after, against what this page holds — none given — or the answer's summary, here always a later one's.)
+    tail_landed: (_id, at, _hash, summary) => (summary === undefined ? !(rival && at === seq) : null),
   },
   { get: (o, k) => (k === "then" ? undefined : o[k] ?? (() => undefined)) },
 );
@@ -52,11 +58,12 @@ const node = {
   glue: new Proxy({ CraftworksCore: { id_name: () => "name", flush_at: () => FLUSH_AT, flush_due: n => n >= FLUSH_AT } }, { get: (o, k) => (k === "then" ? undefined : o[k] ?? (() => undefined)) }),
   ask: async (frames, match) => {
     did.push(`sent ${frames[0]}`);
-    const said = refusals > 0 ? (refusals--, REFUSED(code)) : { kind: kind === "put" ? "put" : "updated", key: "name" };
+    if (rival) heard({ kind: "tail", id: opened, tail: { rows: [], seq } }), (rival = false);
+    const said = refusals > 0 ? (refusals--, REFUSED(code)) : { kind: kind === "put" ? "put" : "updated", key: "name", summary: "00" };
     assert.ok(match(said));
     return said;
   },
-  listen: () => {},
+  listen: f => void (heard = f),
   WAIT: { hint: 40, show: 80, ask: 1000, answer: 2000 },
   within: (p, ms, dflt = undefined) => Promise.race([p, new Promise(r => setTimeout(r, ms, dflt))]),
   contract: async id => ({ kind: "tail", id, tail: { rows: [], seq }, held: true }),
@@ -126,6 +133,17 @@ test("another refusal, or a table's first PUT: refused at once, as before", asyn
     assert.ok(r.e, label);
     assert.match(r.did, /^signed, sent step \d+$/);
   }
+});
+
+// Two writers of one tail at the same step (two devices): the other's kept, and pushed here before this one's answer. The
+// page took the answer to its own as "kept", and its row was nowhere. (Control: a87e4397's storage.js fails.)
+test("another writer's step pushed in this one's place before the answer: not kept, built again on it", async () => {
+  await storage.log("f", "owner1").then(t => t.settled);
+  rival = true;
+  const r = await put("f", 0);
+  assert.equal(r.e, null);
+  assert.match(r.did, /^signed, sent step (\d+), signed, sent step \d+$/);
+  assert.equal(resets, 1, "what this page held is dropped, and read again");
 });
 
 // (A table's quiet flush is a page timer: the file ends with its tests.)

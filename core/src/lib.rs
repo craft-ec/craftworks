@@ -2520,15 +2520,19 @@ mod js {
         }
 
         /// The key an open tail is under (its writer's), and the sequence its next write will have.
-        /// DID THIS TAIL's LAST STEP LAND (`tail::Writer::landed`), by the contract's summary the node gave with its
-        /// UPDATE answer (hex): `false` — it did not (another writer's step took it first and the contract ignored this
-        /// one: 11-26, k95, 28 steps answered "updated" and lost); `true` — it did; `null` — not known (no summary).
-        pub fn tail_landed(&mut self, id: &[u8], summary_hex: &str) -> Result<JsValue, JsValue> {
-            let summary = unhex(summary_hex).unwrap_or_default();
-            Ok(match self.0.tail(&b32(id)?).map_err(err)?.writer.landed(&summary) {
-                Some(b) => JsValue::from_bool(b),
-                None => JsValue::NULL,
-            })
+        /// DID A STEP OF THIS TAIL LAND (`tail::landed`, the one rule): the step as it was SIGNED (`seq`, `hash`: what
+        /// `tail_prepare` gave), never what this page holds by now — another writer's step pushed before the answer
+        /// takes its place here, and was then found "landed" for it (12-25: from the code and its test, not met live). Against the contract's summary the node gave with its UPDATE answer (hex), or with none given,
+        /// against what this page HOLDS of the tail. `false` — it did not (another writer's step took it first and the
+        /// contract ignored this one: 11-26, k95, 28 steps answered "updated" and lost); `true` — it did; `null` — not
+        /// known (no summary, or a later step's).
+        pub fn tail_landed(&mut self, id: &[u8], seq: f64, hash: &[u8], summary_hex: Option<String>) -> Result<JsValue, JsValue> {
+            let mine = [&(seq as u64).to_le_bytes()[..], hash].concat();
+            let against = match summary_hex {
+                Some(s) => unhex(&s).unwrap_or_default(),
+                None => self.0.tail(&b32(id)?).map_err(err)?.writer.summary(),
+            };
+            Ok(tail::landed(&mine, &against).map_or(JsValue::NULL, JsValue::from_bool))
         }
 
         pub fn tail_next(&mut self, id: &[u8]) -> Result<f64, JsValue> {
