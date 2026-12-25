@@ -194,8 +194,7 @@ t.onState(fn)
     taken as a notification: nothing is missed in between.
   - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by
     the next runs. The daily reading of what the node keeps (`kept.rs`) goes on either way: with a page open it reads
-    what is held, and the page gets back what was let go. A page hands it only what the node holds
-    (`identity.keepOnNode`), fetching the rest itself.
+    what is held, and the page gets back what was let go; with none it asks the network for it.
   WHAT ELSE PARKS: a PUT or UPDATE whose contract asks a RELATED contract the store lacks. Tails, bags, sealed blocks and
   pieces ask none; the keeper's and the witness's token-family UPDATEs ask what their round read first. An UPDATE of a
   contract the node does not hold is answered with an error at once.

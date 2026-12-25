@@ -464,7 +464,8 @@ mod entry {
                                 if let Some((id, identity::Answer::Decided { .. })) = identity::decode_answer(&answer) {
                                     let mut d = crate::node::decided_answer(&c, &member, space);
                                     if let identity::Answer::Decided { wanted, .. } = &mut d {
-                                        *wanted = identity::upkeep_first(&c);
+                                        // (What the node keeps, `kept`, is no round's: a decision never waits on it.)
+                                        *wanted = identity::upkeep_first(&c).into_iter().filter(|id| crate::door::waits(&c, id)).collect();
                                     }
                                     answer = identity::encode_answer(id, &d);
                                 }
