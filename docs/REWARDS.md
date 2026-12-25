@@ -81,7 +81,7 @@ the keepers' share alone. Opens and views are never paid.
   a public item is told in the item's own list, for an item in a public space read from outside in the space's list: one
   164-byte entry with the account, the device, the running time and data, signed by the device. A reader has the count
   from that one list, with no profile opened. The list continues past a full bag (`bags.chained`), so it has no limit at
-  1,024: a feed reads its first 4 bags (the views found there with a "+" when there are more), the item's page up to 64. Entries cannot be taken back,
+  1,024: a feed reads its first 4 bags (the views found there with a "+" when there are more), the item's page up to 64. Entries cannot be taken back (so: the hour, not the minute; the account's name stays for good),
   so a person's is added at their view and again only when a total doubled; a public time can be up to half behind.
   A member's use of their space's item stays in its room. Before, a pointer named each viewer and every reader opened
   every viewer's profile: with 1,024 made-up viewers a reader sent 1,090 messages, against 62 with one; now, with 1,101,

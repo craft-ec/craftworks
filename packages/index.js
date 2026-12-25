@@ -140,7 +140,8 @@ export async function start(ctx) {
   async function tallied(ref, item, { s = 0, b = 0 } = {}) {
     const me = await auth.check.strict();
     const did = me.didBytes;
-    const at = Math.floor(Date.now() / 60000);
+    // (To the HOUR: an entry is never taken back, and the minute someone watched is nothing a count needs.)
+    const at = Math.floor(Date.now() / 3600000) * 60;
     const [secs, data] = [Math.min(Math.round(s), 0xffffffff), Math.round(b)];
     const a = await auth.identity.tokenSign(Core.tally_message(item, did, secs, data, at));
     if (!a?.signed) throw new Error(`this node did not sign a tally entry (${a?.refused ?? "no answer"})`);

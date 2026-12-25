@@ -5,6 +5,9 @@
 //! An entry carries running totals: of several by one account the LARGEST stands. Nothing here says the use was real
 //! (accounts are free: what is counted is shown, never paid); the signature lets a reader who asks (`signed`, and the
 //! account's devices) know the entry is that account's — what a count of QUALIFIED accounts rests on.
+//!
+//! THE FORMAT IS FOR GOOD: what is dropped in a bag is never taken back, so every reader to come meets these. Another one
+//! gets another magic and domain; a reader skips what it does not know (`decode`: none).
 use crate::Did;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
@@ -21,7 +24,7 @@ pub struct Entry {
     pub key: [u8; 32],
     pub secs: u32,
     pub bytes: u64,
-    /// When, in minutes since 1970 (its writer's word).
+    /// When, in minutes since 1970 (its writer's word; index.js writes the hour).
     pub at: u32,
     pub sig: [u8; 64],
 }
