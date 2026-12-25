@@ -6,7 +6,7 @@
 // listed account and takes out whom the list no longer names (`members`; the account's node too, with every page closed:
 // asked to run now when that changes). The list says who is in.
 export async function start(ctx) {
-  const [space, conversation, roles, keys, auth, index] = await Promise.all(["space", "conversation", "roles", "keys", "auth", "index"].map(n => ctx.require(n)));
+  const [space, conversation, roles, keys, auth, index, storage] = await Promise.all(["space", "conversation", "roles", "keys", "auth", "index", "storage"].map(n => ctx.require(n)));
   // (Its jobs started with the page's upkeep: devices dropped from this account recorded in its spaces, `retire`.)
   ctx.background("upkeep: moderation", ctx.require("moderation"));
   let running = false;
@@ -29,6 +29,8 @@ export async function start(ctx) {
       if (!renewed) {
         renewed = true;
         await (await ctx.require("directory")).publish().catch(e => ((renewed = false), ctx.failed("upkeep", e, `the card: ${e.message}`)));
+        // …and its public tables listed on it (not waited for: a table its node has not answers slowly).
+        ctx.background("upkeep: public tables listed", storage.listPublicTables());
       }
       const joined = await conversation.accept().catch(e => (ctx.failed("upkeep", e, `the inbox: ${e.message}`), []));
       if (joined.length) ctx.log("upkeep", { what: `entered ${joined.length} space(s) this person was told of` });

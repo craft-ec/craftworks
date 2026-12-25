@@ -2276,7 +2276,7 @@ export async function start(ctx) {
   // A person's PUBLIC TABLES are listed on their CARD — a catalog (plain rows), read and written as every catalog is.
   // Another person's: one their card does not list is not asked for. This account's: listed on the card once made.
   const CARD = "card";
-  const PUBLIC = ["mail", "posts", "modlist"];
+  const PUBLIC = ["mail", "posts", "modlist", "statements"];
   const cardOf = async owner => {
     const c = await tail(owner, CARD, { public: true });
     await c.answer();
@@ -2303,6 +2303,22 @@ export async function start(ctx) {
     if (name === CARD) return cardOf(owner);
     const place = placeOf(await cardOf(owner), name);
     return tail(owner, name, { public: true, lazy, ...(place === "unlisted" || place === "none" ? { known: false } : {}) });
+  }
+
+  // THIS ACCOUNT's PUBLIC TABLES ITS CARD DOES NOT LIST, listed (`upkeep`, once a page): made — its directory names it and
+  // the node has it — and its listing lost (a page closed before it; 12-25, k118: the account's node wrote the card over it
+  // from an older copy), it was there and nobody else read it until its owner wrote it again. One not there: never listed.
+  async function listPublicTables() {
+    const sp = await space.account.strict();
+    if (!sp?.shared) return;
+    const [d, card] = await Promise.all([directory(), cardOf(sp.shared)]);
+    for (const name of PUBLIC) {
+      if (!["blinded", "listed"].includes(placeOf(d, name)) || placeOf(card, name) !== "unlisted") continue;
+      const t = await publicTail(name, sp.shared, { lazy: true });
+      if ((await t.decided()).s !== "present") continue;
+      await notePlace(card, name, "listed");
+      ctx.log("table listed", { what: `${name}: there and not on this account's card: listed` });
+    }
   }
 
   // THE ACCOUNT's CHANNEL AT ANOTHER ADDRESS (K8.7: the one the key log's head names after a rotation — read by a
@@ -2464,5 +2480,5 @@ export async function start(ctx) {
     const { d, v } = await directoryMark();
     if (v.upkeep?.[key] !== value) await d.put(CATALOG, JSON.stringify({ ...v, upkeep: { ...(v.upkeep ?? {}), [key]: value } }));
   };
-  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
+  return { decided, has, writersOf, currentWriters, setRoster, empty: guestTable, problemsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])], keyGapsIn: id => [...(problems.get(spaceKey(id))?.keys() ?? [])].filter(w => problemKinds.get(`${spaceKey(id)}|${w}`) === "key").length, own: ownTables, table, setRetention, log, publicTail, listPublicTables, readOnly, describe, describeSpaces: ctx.total("storage.describeSpaces", () => [], describeSpaces), nodes, feedsOf, adopt, sealNewest, refuse: why => (refusing = why), resealOwn, keepAlternates, channelAt, upkeepMark, setUpkeepMark, opens: () => opensLog.map(({ t0, ...x }) => ({ at: Math.round(t0), ...x })) };
 }
