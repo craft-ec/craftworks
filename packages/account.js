@@ -551,5 +551,7 @@ export async function mount(ctx, el) {
   box.replaceChildren(theme.head(titles[sub]));
   el.append(style, box);
   await sections[sub]();
-  if (focus) box.querySelector(`#settings-${focus}`)?.scrollIntoView({ block: "start" });
+  const at = focus && box.querySelector(`#settings-${focus}`);
+  if (at?.matches("details")) at.open = true;
+  if (at) at.scrollIntoView({ block: "start" });
 }

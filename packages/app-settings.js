@@ -25,6 +25,15 @@ export async function start(ctx) {
     .cw-appset .channel label { display: grid; gap: 3px; color: var(--cw-muted); font-size: var(--cw-text-xs); min-width: 0; }
     .cw-appset .channel :is(select, input), .cw-appset .row input { width: 100%; box-sizing: border-box; padding: 7px 9px; }
     @media (max-width: 720px) { .cw-appset .channel { grid-template-columns: 1fr 1fr; padding-bottom: var(--cw-space-3); border-bottom: 1px solid var(--cw-line); } }
+    .cw-appset > .sub { margin: 4px 0 var(--cw-space-2); color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-appset .app { border-bottom: 1px solid var(--cw-line); }
+    .cw-appset .app > summary { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: var(--cw-space-3); padding: 12px 0; cursor: pointer; list-style: none; }
+    .cw-appset .app > summary::-webkit-details-marker { display: none; }
+    .cw-appset .app > summary::after { content: ""; grid-column: 3; grid-row: 1 / span 2; width: 7px; height: 7px; margin: 0 6px; border: solid var(--cw-muted); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+    .cw-appset .app[open] > summary::after { transform: rotate(-135deg); }
+    .cw-appset .app > summary > .cw-app-i { grid-row: 1 / span 2; }
+    .cw-appset .app > summary > small { grid-column: 2; font-weight: 400; color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-appset .app > div { padding: 0 0 var(--cw-space-4) var(--cw-space-5); }
     .cw-appset .said { color: var(--cw-danger); font-size: var(--cw-text-sm); margin: 0; flex: 1; }
 }`;
   document.head.append(style);
@@ -68,7 +77,7 @@ export async function start(ctx) {
       "select",
       { ariaLabel: `${action} at ${path || "the space"}` },
       // Inherit, from where; or the built-in default (the space itself has nothing above it — a tenant, later, will).
-      ...(visibility ? [] : [h("option", { value: "", textContent: from == null ? `Default: ${named(inherited)}` : `As ${LEVEL(from)}: ${named(inherited)}` })]),
+      ...(visibility ? [] : [h("option", { value: "", textContent: r.personal && path && path !== "profile" ? `Same: ${named(inherited)}` : from == null ? `Default: ${named(inherited)}` : `As ${LEVEL(from)}: ${named(inherited)}` })]),
       ...options.map(w => h("option", { value: w, textContent: named(w) })),
     );
     sel.value = visibility ? (own === "anyone" ? "anyone" : "members") : own;
@@ -254,8 +263,43 @@ export async function start(ctx) {
   // YOUR SPACE's SETTINGS (your Home): who may comment and vote on what you post — everything, then each app, an
   // item's own setting over both; inherited and kept in time as a space's are. The same sections, read and written
   // through `roles.personal`.
-  // Each by its DOMAIN (what governs its items: `kinds.policyDomain`), titled as the app showing it.
-  const PERSONAL = { text: "Board", video: "Video", audio: "Audio", image: "Image", book: "Book" };
+  // EVERY APP whose items a person's page shows (its manifest's views: "person"), by the DOMAIN governing them
+  // (`kinds.policyDomain`): `[{ domain, apps }]`, apps sharing one together (Board and Blog). Read from the manifest,
+  // never listed here: a new app is there by itself.
+  async function personalDomains() {
+    const K = await ctx.require("kinds");
+    const by = new Map();
+    for (const a of ctx.apps.filter(a => a.views?.includes("person")))
+      for (const d of new Set(a.kinds?.map(K.policyDomain) ?? a.needs.filter(n => K.inDomain(n).length || K.policyDomain(n) === n))) by.set(d, [...(by.get(d) ?? []), a]);
+    return [...by].map(([domain, apps]) => ({ domain, apps }));
+  }
+  // What an action is called where it is not the usual word: a form is answered by its `comment` rule (`form`).
+  const WORDS = { form: { comment: "Answer" } };
+  // ONE APP's rules, folded: its line says what differs from everything you post, its fields made when it is opened.
+  function personalApp({ domain, apps }, r, me) {
+    const key = `me:${domain}`;
+    const title = [...apps].sort((a, b) => (b.route === "/board") - (a.route === "/board")).map(a => a.name).join(" and ");
+    const fields = SIGNAL_FIELDS(domain).map(f => ({ ...f, label: WORDS[domain]?.[f.action] ?? f.label }));
+    SECTIONS[key] = { title, fields, saved: () => say() };
+    const now = h("small", {});
+    const body = h("div", {});
+    const say = () => {
+      const own = r.policiesAt(domain);
+      now.textContent = fields.filter(f => own[f.action]).map(f => `${f.label}: ${NAMES[own[f.action]]}`).join(" · ") || "Same as everything you post";
+    };
+    const fill = async () => {
+      const form = await section(null, key, r, me);
+      form.removeAttribute("id"); // (the folded line has it)
+      form.querySelector("h3").hidden = true;
+      body.replaceChildren(form);
+    };
+    const el = h("details", { className: "app", id: `settings-${domain}` }, h("summary", {}, theme.appIcon(apps.find(a => a.route === "/board") ?? apps[0], 20), h("b", { textContent: title }), now), body);
+    el.addEventListener("toggle", () => el.open && !body.firstChild && ctx.background("app-settings: an app's rules", fill()));
+    say();
+    // EVERYTHING changed: what "Same as" names is read again — unless something here is chosen and not saved yet.
+    el.again = () => (el.open && [...body.querySelectorAll("select")].some(x => x.value !== x.dataset.was) ? null : el.open ? fill() : body.replaceChildren());
+    return el;
+  }
   async function personalPage() {
     const me = (await (await ctx.require("space")).account()).id;
     const r = roles.personal(me);
@@ -263,15 +307,12 @@ export async function start(ctx) {
     // You, as followed: the same rule and credential as a comment on your post (`roles.followable`).
     SECTIONS["me:profile"] ??= { title: "You", fields: [{ action: "follow", path: "profile", label: "Follow you" }] };
     // EVERYTHING you post (the space's own level: every app inherits it unless it says otherwise).
-    SECTIONS["me:"] ??= { title: "Everything you post", fields: SIGNAL_FIELDS("") };
-    const forms = await Promise.all([
-      section(null, "me:profile", r, me),
-      section(null, "me:", r, me),
-      ...Object.entries(PERSONAL).map(([key, title]) => {
-        SECTIONS[`me:${key}`] ??= { title, fields: SIGNAL_FIELDS(key) };
-        return section(null, `me:${key}`, r, me);
-      }),
-    ]);
+    const apps = (await personalDomains()).map(d => personalApp(d, r, me));
+    SECTIONS["me:"] = { title: "Everything you post", fields: SIGNAL_FIELDS(""), saved: () => Promise.all(apps.map(a => a.again())) };
+    const forms = [
+      ...(await Promise.all([section(null, "me:profile", r, me), section(null, "me:", r, me)])),
+      h("section", { className: "cw-appset" }, h("h3", { textContent: "By app" }), h("p", { className: "sub", textContent: "What a new post starts with. Each post can still say otherwise." }), ...apps),
+    ];
     // LET PEOPLE FIND ME (your profile public): the same control as Contact's (`directory.listedBox`) — 10-17, the
     // owner looked for it here.
     // (The choice is the card's — `directory.isListed` / `listMe`, Contact's checkbox the same.)

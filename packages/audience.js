@@ -106,6 +106,15 @@ export async function start(ctx) {
     const ACTS = S.interactions().map(a => [a.action, a.label]);
     const wsel = h("select", { className: "field", name: "write" }, ...writes.map(([value, textContent]) => h("option", { value, textContent })));
     const each = Object.fromEntries(ACTS.map(([a]) => [a, h("select", { className: "field", name: `write.${a}` }, h("option", { value: "", textContent: "As above" }), ...writes.map(([value, textContent]) => h("option", { value, textContent })))]));
+    // YOURS starts as your Settings say for this kind ("Permissions"), each action's own beside the one choice.
+    if (!sp) {
+      const domain = (await ctx.require("kinds")).policyDomain(kind);
+      const roles = await ctx.require("roles");
+      const mine = await Promise.all(ACTS.map(([a]) => ctx.optional("audience: personalPolicy", roles.personalPolicy(me, domain, a), () => null).then(x => x?.who ?? "anyone")));
+      const start = (s, v) => { for (const o of s.options) o.defaultSelected = o.value === v; s.value = v; };
+      start(wsel, mine[0]);
+      ACTS.forEach(([a], i) => start(each[a], mine[i] === mine[0] ? "" : mine[i]));
+    }
     const custom = h("details", {}, h("summary", { textContent: "Set each one apart" }), h("div", { className: "in" }, ...ACTS.map(([a, label]) => h("label", {}, label, each[a]))));
     // WHO CAN OPEN IT: a contribution LEVEL (rewards §5a), on top of who sees it.
     const lsel = h("select", { className: "field", name: "level" }, ...[["", "Anyone who sees it"], ["pro", "PRO and VIP"], ["vip", "VIP only"]].map(([value, textContent]) => h("option", { value, textContent })));
