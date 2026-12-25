@@ -1495,6 +1495,32 @@ fn a_history_ask_on_the_work_list_is_answered_in_the_run_it_arrives() {
     assert_eq!(control, (0, 1), "control: answered only at the next wake-up");
 }
 
+/// ANOTHER MEMBER'S NEW ASK WAITS FOR NO PAGE, one heard this moment neither (12-25: a page closed 1 s before the ask was
+/// still left its reads, the newcomer read the space at a wake-up): a list changed with no ask in it leaves the page its
+/// reads, an ask come on it takes them back.
+#[test]
+fn a_new_ask_waits_for_no_page() {
+    let mut g = Gate::with(1, 1);
+    let c = person(0x6C);
+    let sp = g.accts[0].spaces[0].id;
+    let list = crate::work::list_address(&sp);
+    let lid = upkeep::id_of(&contract_keys::code_hash(BAG), &list);
+    g.event(|g| {
+        g.net.st.insert(lid, craftworks_bag_contract::encode(&list, &[]));
+    });
+    g.settle();
+    let post = |g: &mut Gate, item| {
+        let Io::Put { state, .. } = crate::work::post(&list, &crate::work::Entry::Item(item), crate::work::Seal::Open(&sp)) else { panic!() };
+        let all: Vec<Vec<u8>> = [craftworks_bag_contract::read(&list, &g.net.st[&lid]).unwrap_or_default(), craftworks_bag_contract::read(&list, &state).expect("an item")].concat();
+        g.net.st.insert(lid, craftworks_bag_contract::encode(&list, &all));
+        crate::first::heard(&mut g.h.m);
+        g.notify();
+        crate::first::here(&g.h.m)
+    };
+    assert!(post(&mut g, crate::work::Item::new("admit", "nobody", &[])), "no ask: the page's");
+    assert!(!post(&mut g, crate::history_round::ask_item(&c.id(), 5, None)), "an ask: asked of the network now");
+}
+
 /// A LIST READ BUT NOT FOLLOWED IS STILL TAKEN (live k88 on 9e709b2, 12-23): at its subscription room fx read A's list
 /// by GET — B's history ask in it — at w91–w93 and took nothing, the copy never "current" unsubscribed (`door::held`);
 /// B was never placed by its own tree. A list's arrival is taken from the state it carried. Here the list's

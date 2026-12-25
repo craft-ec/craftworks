@@ -182,8 +182,8 @@ t.onState(fn)
   node's log). A SUBSCRIBE of a contract nobody has is the longest: its GET says NOT THERE in seconds, it tries ten peers.
   What the node HOLDS never leaves it and never parks. So, where a run's requests become the node's (`first.rs`, below the
   door: a round sees only a slower answer):
-  - WHILE A PAGE GETS FOR IT (it asked `Request::FirstReads` within 2 wake-ups; `upkeep.js`, every 10 s) no GET of a
-    contract the node lacks is sent (`get_contract_state` says whether it holds one). The ids are told to the page, with
+  - WHILE A PAGE GETS FOR IT (`first.rs` `here`: it asked something within 15 s; `upkeep.js` does every 10 s, and
+    `identity.js` every 0.7 s while it gets something) no GET of a contract the node lacks is sent (`get_contract_state` says whether it holds one). The ids are told to the page, with
     the answer of the run that wanted them (`FIRST_ID`) and to its own asks; the page GETs each once through its node
     (`identity.js` `getFor`, the plain GET's one door) and says only THERE or NOT THERE. THERE: the delegate reads the
     node's own copy (§3 ONE READ PATH: no byte taken from a page). NOT THERE: answered to the round as the network's
@@ -195,6 +195,12 @@ t.onState(fn)
     no change falls between its answer and its subscription (the other way round, on d90aad2f, the node kept a card's
     step 1 as current while its page wrote step 2). Not held: once its GET found it, then read once more, and a
     difference is taken as a notification; not there, its place is given back.
+  - A PAGE JUST CLOSED IS NOT WAITED FOR: a change from the network (a newcomer's ask) finds the page silent for 1.5 s and
+    takes it as gone, until it asks again; what was left to it goes out in that run. Judged by wake-ups before (12-25,
+    d4406eef), an owner's node left what the ask needed to its closed page for up to 2 minutes: a newcomer read the space
+    after 82 to 144 s, v472 6 to 36.
+    ANOTHER MEMBER'S NEW ASK on a space's list waits for no page at all (`first::asked`): it came from a peer, so the
+    reads its answer takes are short, and the page may have closed since its last word.
   - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by
     the next runs. The daily reading of what the node keeps (`kept.rs`) goes on either way: with a page open it reads
     what is held, and the page gets back what was let go; with none
@@ -1647,7 +1653,7 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    saved tree holds that NO FEED holds written again (`Group::unpublished`, space and account); WHERE A DEPARTED
    ACCOUNT's FEEDS STOOD recorded by the node that takes it out, beside its removal (`departed` and `pub-departed`, the
    page's row shape `{ did, heads, at }` from the feeds the round read of each of its devices — its acts, its key
-   operations: the tables a key decision reads; each table read before it is written, `Step::TableRead`; OWED until each
+   operations: the tables a key decision reads, the rest at once after — "A DEPARTURE's RECORD IS WHOLE", below; each table read before it is written, `Step::TableRead`; OWED until each
    write is taken, `identity_keys/departed-owed/` — written only in the removing round, a dropped read of `pub-departed`
    lost them in ~30 % of the simulation's kick seeds — THE RECORD TRAVELS WITH THE REMOVAL: each device's row also in
    the removal's own key-operations step, `d/<device>` (`members::departed_key`, the bytes owed); every node that removes
@@ -1658,7 +1664,20 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    heads converge on one record, and a remover away before writing leaves nothing undone (sim
    `kick-remover-leaves-early`, `kick-remover-early-back`: I-g's one record per device as merged, exactly the
    member's devices; control `RemoverOnly`) — and since G2c 3e NO PAGE records them: `moderation`'s removal
-   writes the act alone, its `enforce` and the upkeep tick's count of "put out, still in the tree" deleted); A DEVICE
+   writes the act alone, its `enforce` and the upkeep tick's count of "put out, still in the tree" deleted);
+   A DEPARTURE's RECORD IS WHOLE (12-25, live v472: a removed person's messages and posts gone from every page. A reader
+   counts a departed writer's feed only where the record names it; since 11-29 the record named the key tables alone):
+   the removal waits on nothing; the round run again at once reads EVERY feed the device's catalog lists for where it
+   stands (`Purpose::Stand`: one state each, no block — a row's sequence is its step's) and writes `d/<device>` again
+   with them all (`keys_round::stands`). The catalog's own sequence in it says it is whole: once so, never added to — a
+   feed made later counts for nobody; what it named already is never raised. A listed feed not there holds it up for six
+   readings, no more. A record from before this is made whole the same way, as its feeds stand then (test
+   `what_a_removed_person_wrote_is_in_their_departure_record`, control `NO_STANDS`; probe k122). And such a row
+   is judged by the roles its writer LEFT WITH: `content` judged who may post by the role held now, a person put out has
+   none, so every item of theirs was refused even where its row was read (`Gov::passes_did_stood`, `roles`
+   `passesWritten`; only for rows of the space's own tables, whose record says which are from before — an outsider's
+   item, or anything done now, is judged by the role held now; test `one_put_out_is_judged_by_the_roles_they_left_with`);
+   A DEVICE
    DROPPED FROM THE NODE's OWN ACCOUNT recorded departed by that node (G2c 4a; moderation.js `retire` + `storage.headsOf`
    before, deleted): the space round's reading takes its devices contract's ever-held less current devices, reads each the
    writers bag lists and no departed row caps for where it stands (`Purpose::Retired`, every listed feed at cap 0 — no
@@ -1939,6 +1958,21 @@ DCGKA, Weidner–Kleppmann 2021): keys never wait on another member answering.
    — still its history's author, taken out with no act, never in now); by a key the log never named, refused. The
    node keeps each account's data keys as it reads their key logs (grow-only, as the members a card named before), so
    checking a binding asks nothing new. Operations written before this carry none: they keep today's behaviour.
+   (e2) A SHORT LIST STILL READS (12-25, live v472: a member's new device never opened a space someone was removed from,
+   5 of 5 runs on private nodes). An act may be sealed with a generation MADE BY the very operation that names it: a
+   member's `join`, in the sealed `acts` table, is written again with the keys of the change that placed them. A device
+   that starts from the words holds none of them: the operation is refused for the act not held, the act stays unread
+   for the generation not reached, and every later change waits on that one. So where the check did not take every
+   operation, the node merges them in a tree of its own, thrown away after, with an act it does not HOLD taken as the
+   operation says (`Group::readable`; an act it holds is judged as ever), and keeps the generations it reaches FOR
+   READING ONLY (`keys_round::read_ahead`): one held already is not replaced, no mark, no tree kept, nothing decided on
+   that read; the round runs again and the list, read by them, is judged WHOLE as before. Nobody reads more by it: each
+   generation comes through the member's own leaf, so one taken out reaches nothing made after. It comes BEFORE the
+   list is judged whole: an `acts` table sealed wholly with a later generation reads as EMPTY, a list "whole" with its
+   owner alone, on which the new device made a key change of its own beside everyone's (simulation). AN ACCOUNT's OLDER
+   DEVICE ANSWERS ITS NEW ONE's history ask too (`history_round::asked_here`: a node skips its own DEVICE's asks, not
+   its account's — before, only another member's node could help). Test
+   `sim_tests::a_members_new_device_opens_a_space_someone_was_removed_from`, probe k121-new-device.
    (f) A SPACE's HISTORY IS ITS NODE's (#68 live, 11-03; G2c 3c, 12-01: the page asks, re-asks, answers and keeps
    none — conversation.js's history-gap listener, `REASKS`, its `history-ask` answer judged by `r.members()` (the list as
    the page last replayed it, with NO whole test) and `keepHistory` (a page `EpochHold`, which cleared the node's mark —

@@ -624,3 +624,27 @@ fn a_space_handed_on_keeps_its_vouches_and_its_new_owner_vouches_for_older_joins
     let v = act("v2", "no", 9, json!({ "act": "vouched", "did": M, "join": "j2" }));
     assert!(!gov(&[handed, late, v]).roster.contains(M));
 }
+
+/// WHAT A PERSON WROTE WHILE IN STAYS after they are put out (12-25, live v472: a removed person's messages and posts
+/// gone from every page, judged by the role held NOW — none): judged by the roles they held when put out, a composed one
+/// too — never above them, and only for one who is out.
+#[test]
+fn one_put_out_is_judged_by_the_roles_they_left_with() {
+    let acts = |out: &str| {
+        gov(&[
+            act("a", "no", 1, json!({"act":"added","did":M})),
+            act("b", "no", 1, json!({"act":"added","did":X})),
+            act("r", "no", 2, json!({"act":"role","role":"mods","name":"Mods","perms":["moderate"]})),
+            act("s", "no", 3, json!({"act":"assign","did":M,"role":"mods","on":true})),
+            act("o", "no", 9, json!({"act":out,"did":M})),
+        ])
+    };
+    for out in ["remove", "ban"] {
+        let g = acts(out);
+        assert!(g.role(M, true).is_none(), "{out}: no role now");
+        assert!(g.passes_did_stood("members", M) && g.passes_did_stood("role:mods", M), "{out}: as a member with the role, then");
+        assert!(!g.passes_did_stood("admins", M) && !g.passes_did_stood("owner", M), "{out}: never above it");
+        assert!(!g.passes_did_stood("members", X), "one who is in: judged by the role held now");
+        assert!(!g.passes_did_stood("members", A), "never listed");
+    }
+}

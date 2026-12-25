@@ -770,12 +770,9 @@ pub fn decided_for<H: Host>(h: &H, m: &[u8; KEY_LEN], space: Option<[u8; 32]>) -
     }
 }
 /// THE CONTRACTS THE PAGE GETS FOR ITS DELEGATE (`delegate::first`): the ids waited for; what a page said of some,
-/// taken by the run that answers it; and the wake-up a page last asked at — one reads for the delegate while it asked
-/// within `FIRST_AWAY` wake-ups.
+/// taken by the run that answers it.
 const UPKEEP_FIRST: &[u8] = b"identity_upkeep/first";
 const UPKEEP_FIRST_SAID: &[u8] = b"identity_upkeep/first-said";
-const UPKEEP_FIRST_PAGE: &[u8] = b"identity_upkeep/first-page";
-const FIRST_AWAY: u64 = 2;
 /// The id an unasked `FirstReads` is answered under: no question's (they count up from 1; 0 is an unreadable one's).
 pub const FIRST_ID: u32 = u32::MAX;
 pub fn upkeep_first<H: Host>(h: &H) -> Vec<[u8; 32]> {
@@ -790,15 +787,6 @@ pub fn upkeep_take_first_said<H: Host>(h: &mut H) -> Vec<([u8; 32], bool)> {
         h.set_secret(UPKEEP_FIRST_SAID, &[]);
     }
     said
-}
-pub fn upkeep_first_page<H: Host>(h: &mut H) {
-    let w = upkeep_wakeups(h).to_le_bytes();
-    if h.get_secret(UPKEEP_FIRST_PAGE).as_deref() != Some(&w[..]) {
-        h.set_secret(UPKEEP_FIRST_PAGE, &w);
-    }
-}
-pub fn upkeep_first_here<H: Host>(h: &H) -> bool {
-    u64_of(h.get_secret(UPKEEP_FIRST_PAGE)).is_some_and(|at| upkeep_wakeups(h).saturating_sub(at) < FIRST_AWAY)
 }
 /// A SPACE's EPOCH A PAGE's READ FOUND NO KEY FOR (G2c 3c — `Request::TableKeyAt` of that epoch answered `NoEpoch`): kept
 /// per member, `(space, the highest such epoch)`, until the node's history step asks the space's members for it
@@ -2549,7 +2537,6 @@ fn serve_for<H: Host>(h: &mut H, req: Request, app: [u8; 32], picked: Option<[u8
             if a.home != app {
                 return Refused(Why::NotHome);
             }
-            upkeep_first_page(h);
             let mut wanted = upkeep_first(h);
             let said: Vec<([u8; 32], bool)> = said.into_iter().map(|(id, there)| (id, there.is_some())).filter(|(id, _)| wanted.contains(id)).collect();
             if !said.is_empty() {

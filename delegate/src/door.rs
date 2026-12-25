@@ -312,13 +312,27 @@ pub fn pump<H: Host>(h: &mut H, io: Vec<Io>, answered: &mut dyn FnMut(&mut H, [u
 const SPACED: &[u8] = b"door/spaced";
 /// The run's clock (ms; 0 — none known: the tests' scheduler, where a later run is past the gap), set by the delegate
 /// at each run (`lib.rs`, `freenet_stdlib::time`).
+#[cfg(not(test))]
 static NOW_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+#[cfg(not(test))]
 pub fn set_now_ms(ms: u64) {
     NOW_MS.store(ms, std::sync::atomic::Ordering::Relaxed);
 }
 /// The run's clock (ms; 0: none known).
+#[cfg(not(test))]
 pub fn now_ms() -> u64 {
     NOW_MS.load(std::sync::atomic::Ordering::Relaxed)
+}
+// (Tests run side by side: a clock each.)
+#[cfg(test)]
+thread_local!(static NOW_MS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+#[cfg(test)]
+pub fn set_now_ms(ms: u64) {
+    NOW_MS.set(ms);
+}
+#[cfg(test)]
+pub fn now_ms() -> u64 {
+    NOW_MS.get()
 }
 
 thread_local! {
@@ -341,7 +355,7 @@ fn spaced<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     if NO_SPACING.with(|f| f.get()) {
         return out;
     }
-    let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let now = now_ms();
     let run = RUN.with(|r| {
         r.set(r.get() + 1);
         r.get()
@@ -501,7 +515,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
     let room = crate::duty::room(h);
     if queued.is_empty() && out.iter().map(ops_of).sum::<usize>() + INSTANCE_OPS.with(|s| s.get()) <= MAX_OPS_PER_RUN && out.iter().map(crate::duty::cap_of).sum::<usize>() <= room {
         // (The common run: within the limit, nothing waiting — as it is; its UPDATEs stamped.)
-        let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
+        let now = now_ms();
         let run = RUN.with(|r| r.get());
         for x in &out {
             if let Io::Update { id, .. } = x {
@@ -512,7 +526,7 @@ pub fn metered<H: Host>(h: &mut H, out: Vec<Io>) -> Vec<Io> {
         crate::duty::took(h, out.iter().map(crate::duty::cap_of).sum());
         return out;
     }
-    let now = NOW_MS.load(std::sync::atomic::Ordering::Relaxed);
+    let now = now_ms();
     let run = RUN.with(|r| r.get());
     let n_queued = queued.len();
     let (mut sent, mut high, mut lows) = (Vec::new(), Vec::new(), Vec::new());
