@@ -169,6 +169,47 @@ pub(crate) fn keep_tree<H: Host>(h: &mut H, member: &[u8; 32], space: &[u8; 32],
         h.set_secret(&[TREE_KNOWN, &member[..], &space[..]].concat(), &g.save_known());
     }
 }
+/// THE OPERATIONS LAST READ AHEAD OF THE LIST (`member ‖ space` → their digest, with the list's inputs): the same ones
+/// never merged twice.
+const AHEAD: &[u8] = b"identity_keys/read-ahead/";
+#[cfg(test)]
+thread_local! {
+    /// THE NEGATIVE CONTROL (d4406eef's rule): a short list reaches only what the check takes — a device starting from
+    /// the words waits for good on an act sealed with the keys of the operation naming it.
+    pub(crate) static NO_READ_AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// A SHORT LIST STILL READS (`Group::readable`): the generations past what the check takes HELD FOR READING — the acts
+/// sealed with them open, and the list is read whole by them. One held already is never replaced; the mark is not
+/// touched; the judged tree holds its own over them (`keep_generations`). New ones (true): the round run again at once.
+fn read_ahead<H: Host>(h: &mut H, r: &Round, g: &Group, ops: &[Vec<u8>], list: &ListCheck, name: &str) -> bool {
+    #[cfg(test)]
+    if NO_READ_AHEAD.with(|f| f.get()) {
+        return false;
+    }
+    let mut d = blake3::Hasher::new();
+    for op in ops {
+        d.update(blake3::hash(op).as_bytes());
+    }
+    // (What a card or an act read since can change: whose each member is, its leaf, which acts are held.)
+    d.update(&bincode::serialize(&(&list.by_member, &list.leaves, list.acts.keys().collect::<Vec<_>>())).expect("a list encodes"));
+    let now = d.finalize();
+    let key = [AHEAD, &r.member[..], &r.space[..]].concat();
+    if h.get_secret(&key).as_deref() == Some(&now.as_bytes()[..]) {
+        return false;
+    }
+    h.set_secret(&key, now.as_bytes());
+    let mut n = 0;
+    for (e, s) in g.readable(&r.space, ops, list) {
+        if identity::epoch_secret(h, &r.member, r.space, e).is_none() && identity::hold_epoch(h, &r.member, Some(r.space), e, &s) {
+            n += 1;
+        }
+    }
+    if n > 0 {
+        followed(h, &r.member, &r.space, "history-received", &format!("{name}: {n} generation(s) held for reading ahead of the list — read again with them"));
+        crate::upkeep::again(h, &r.member, &r.space);
+    }
+    n > 0
+}
 fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_ms: u64) -> Vec<Io> {
     let Some(gov) = governance(h, &r, now_ms) else { return next_space(h, c, r) };
     let Some(seed) = identity::upkeep_space_member(h, &r.member) else {
@@ -244,6 +285,14 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
     // reads it runs at once — 11-27, k90-kick-closed on fz: the round that first named C took B out on a tree without A's
     // add of C, refused "no act allowing it", and the round run again for C found two heads and made a SECOND key change).
     // No proof, no decision (`decide`).
+    // (FIRST, WHERE THE CHECK DID NOT TAKE EVERY OPERATION: the generations past them held for reading — `read_ahead`. New
+    // ones: this read was without them, whatever it judges itself, so nothing is decided on it. An acts feed written again
+    // with a later generation reads as holding no row at all: a list "whole" with its owner alone, on which a new device
+    // made a key change of its own beside everyone's.)
+    if (!merged.refused.is_empty() || merged.waiting > 0) && read_ahead(h, &r, &g, ops, list, &m.name) {
+        crate::decide::keep_generations::<_, ListCheck>(h, &r.member, Some(r.space), &mut g, None);
+        return next_space(h, c, r);
+    }
     let proof = match pic.whole() {
         crate::picture::Whole::Whole(p) => p,
         crate::picture::Whole::Short(missing) => {

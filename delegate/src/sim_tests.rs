@@ -3746,6 +3746,113 @@ fn a_node_with_no_wake_ups_decides_in_its_pages_requests() {
     assert_eq!(rest, None, "decided in the pages' requests alone: B placed, every listed member holds its keys");
 }
 
+/// A MEMBER's NEW DEVICE, STARTED FROM THE WORDS, AFTER SOMEONE WAS REMOVED (live v472, 12-25: k120 with `ONE=1`, stuck in
+/// 5 of 5 runs). A let B in, then removed B; the acts of it were written again with the generation B's add made. A's new
+/// device merges A's root, and the add names an act sealed past it. `helper`: A's older device is on, too; else nothing
+/// but the network is there. `all_later`: every act written again so, not that one alone. How many it lists, whether it
+/// writes with the space's NEWEST generation and holds it, and the key operations it made itself. `who`: whose new device.
+fn new_device_after_a_removal(helper: bool, ahead: bool, own_answered: bool, remove: bool, all_later: bool, who: usize) -> (usize, bool, bool, usize) {
+    let people = People::new();
+    let join = json!({ "act": "added", "did": people.did(1), "at": 10 });
+    let mut w = world(&people, &[join], &[1]);
+    let mut c = Count::default();
+    settle(&mut w, &people, &mut c, &[]);
+    let sp = |h: &Secrets, m: &[u8; 32]| identity::epochs_below(h, m, SPACE, u64::MAX);
+    let old = w.nodes[0].member;
+    let (with_b, with_b_secret) = *sp(&w.nodes[0].h, &old).last().expect("B's add made a generation");
+    assert!(with_b >= groups::FIRST_GENERATION && holds_its_keys(&w, &people).is_none(), "control: B placed, every listed member holds its keys");
+    if remove {
+        w.acts.push(("a1".into(), json!({ "act": "remove", "did": people.did(1), "at": 20, "deps": ["a0"] })));
+        write_acts(&mut w);
+        settle(&mut w, &people, &mut c, &[people.member(1)]);
+    }
+    let newest = *sp(&w.nodes[0].h, &old).last().unwrap();
+    assert_eq!(remove, newest.0 > with_b, "a removal makes a key change");
+    // (Sealed over upward, as a page does: the act that let B in under the generation its own add led to.)
+    let key = w.nodes[0].key.clone();
+    let t = table::table_name(&SPACE, "acts");
+    let mut a = Feed::new(&key, &t, &blinded("acts"), &[(0, S0)]);
+    if !all_later {
+        w.acts.iter().skip(1).for_each(|(k, act)| a.put(k, &act.to_string()));
+    }
+    a.o.epoch_key(with_b, Some(identity::epoch_table_key(&with_b_secret, &t)), true);
+    w.acts.iter().take(if all_later { usize::MAX } else { 1 }).for_each(|(k, act)| a.put(k, &act.to_string()));
+    w.net.seed_tail(&a.o);
+    // A's NEW DEVICE: a node of its own, credentialed beside the old one, holding what a login from the words gives it —
+    // the account, the space's name and its first epoch.
+    let new_key = dev_key(9);
+    let member = new_key.verifying_key().to_bytes();
+    let p = &people.0[who];
+    let owner = craftworks_account::owner_seed(&p.entropy).unwrap();
+    p.publish_member_with(&mut w.net, &[&w.nodes[who].member, &member].map(|m| identity::credential(&p.did, m, &p.mls_pub, &owner)), true);
+    let mut h = Secrets::default();
+    identity::serve(&mut h, Request::Provision { seed: new_key.to_bytes(), did: p.did, pin: "246810".into(), data: p.data.to_vec() }, [9; 32]);
+    assert!(identity::keep_epoch(&mut h, &member, Some(SPACE), 0, &S0));
+    let m = Mandate { space: SPACE, name: "Sim".into(), kind: "server".into(), owner: people.did(0), nonce: None, channel: "ch".into(), epoch: 0, state: Vec::new(), group: None };
+    identity::upkeep_set_mandate(&mut h, &member, &p.id(), &[m]);
+    identity::upkeep_set_tick(&mut h, &member);
+    h.set_secret(identity::UPKEEP_WAKEUPS, &30u64.to_le_bytes());
+    identity::upkeep_stir(&mut h, &[0x79; 32]);
+    identity::upkeep_set_clock(&mut h, w.clock);
+    for k in [identity::UPKEEP_TAIL, identity::UPKEEP_BAG, identity::UPKEEP_SEALED, identity::UPKEEP_PIECE, identity::UPKEEP_BLOCK, identity::UPKEEP_DEVICES, identity::UPKEEP_IDLOG, identity::UPKEEP_INBOX] {
+        let v = w.nodes[who].h.get_secret(k).expect("as every node's");
+        h.set_secret(k, &v);
+    }
+    w.nodes.push(Node { h, member, key: new_key, outbox: Vec::new(), told: BTreeMap::new(), subs: BTreeSet::new(), lost: BTreeMap::new() });
+    w.pages_open.push(false);
+    w.old_build.push(false);
+    let new = w.nodes.len() - 1;
+    // (A page of the new device read something it has no key for — its node asks.)
+    identity::upkeep_set_key_missing(&mut w.nodes[new].h, &member, &[(SPACE, newest.0)]);
+    crate::upkeep::keys_round::NO_READ_AHEAD.with(|f| f.set(!ahead));
+    crate::history_round::OWN_ACCOUNT_SKIPPED.with(|f| f.set(!own_answered));
+    let on: Vec<usize> = if helper { vec![who, new] } else { vec![new] };
+    let mut rng = Rng::new(7);
+    for _ in 0..24 {
+        for _ in 0..4000 {
+            let Some(&n) = on.iter().find(|n| !w.nodes[**n].outbox.is_empty()) else { break };
+            let io = w.nodes[n].outbox.remove(0);
+            deliver(&mut w, n, io, false, &mut rng);
+        }
+        for &n in &on {
+            notify(&mut w, n);
+            wake(&mut w, n);
+        }
+    }
+    crate::upkeep::keys_round::NO_READ_AHEAD.with(|f| f.set(false));
+    crate::history_round::OWN_ACCOUNT_SKIPPED.with(|f| f.set(false));
+    dump(&w);
+    let n = &w.nodes[new];
+    let held = identity::epoch_secret(&n.h, &member, SPACE, newest.0) == Some(newest.1);
+    (crate::upkeep::roster_kept(&n.h, &member, &SPACE).len(), identity::latest_epoch(&n.h, &member, SPACE).is_some_and(|e| e >= newest.0), held, ops_in(&w.net.st, &member).len())
+}
+#[test]
+fn a_members_new_device_opens_a_space_someone_was_removed_from() {
+    let run = new_device_after_a_removal;
+    // From the network alone, nothing else on: it lists who is in, holds and writes with the newest generation, and has no
+    // key operation to make — someone removed or not, that act alone or every one written again.
+    for all_later in [false, true] {
+        assert_eq!(run(false, true, true, true, all_later, 0), (1, true, true, 0), "someone removed (every act written again: {all_later})");
+        assert_eq!(run(false, true, true, false, all_later, 0), (2, true, true, 0), "nobody removed (every act written again: {all_later})");
+    }
+    // B, REMOVED, on a new device of its own with the same words: the generation of its removal never held — reading ahead
+    // reaches what B's own leaf opens, and that is what B was given before — and nothing written.
+    for all_later in [false, true] {
+        let (_, writes, held, ops) = run(true, true, true, true, all_later, 1);
+        assert!(!writes && !held && ops == 0, "the removed member's new device: {writes} {held} {ops}");
+    }
+    // Not reading ahead, its account's older device answers its ask.
+    let (list, writes, held, _) = run(true, false, true, true, false, 0);
+    assert!(list == 1 && writes && held, "its older device answers: {list} {writes} {held}");
+    // BEFORE (both rules off): never opened, its older device on or off…
+    for helper in [false, true] {
+        assert_eq!(run(helper, false, false, true, false, 0), (0, false, false, 0), "before (older device on: {helper}): stuck");
+    }
+    // …nor with nobody removed, the others away — and there it took itself for the space's only member, and made a key
+    // change of its own beside everyone's.
+    assert_eq!(run(false, false, false, false, false, 0), (1, false, false, 1), "before, nobody removed: alone, forked");
+}
+
 /// (Debugging a focused test: `SIM_DEBUG=1` — each node's trace and the operations at the end.)
 fn dump(w: &World) {
     if std::env::var("SIM_DEBUG").is_err() {
