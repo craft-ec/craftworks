@@ -344,6 +344,7 @@ export async function mount(ctx, el) {
     const m = V.normalizePoll(p.meta);
     return row({ pic: icon("vote"), name: p.title, sub: [m.options.join(" · "), at.others ? h("span", {}, " · ", directory.nameEl(p.by)) : null].filter(Boolean), end: [chip(m.open ? "Open" : "Closed", m.open)], href: at.href(`p/${encodeURIComponent(p.ref)}`) });
   };
+  const savedProposal = p => row({ pic: icon("people"), name: p.title, sub: [h("span", {}, "Proposal · ", directory.nameEl(p.by))], href: items.pageOf(p.ref, p.kind) });
   async function proposalCards(S, at, { openOnly = false } = {}) {
     const out = [];
     for (const p of S.proposals) {
@@ -385,16 +386,18 @@ export async function mount(ctx, el) {
       return;
     }
     // YOURS (and those for your followers or friends: your circles' places), or a PERSON's.
-    let polls = await at.read({ kinds: ["poll"] });
+    // (Saved: the proposals too, each opened in its space.)
+    let polls = await at.read({ kinds: at.saved ? ["poll", "proposal"] : ["poll"] });
     if (at.who === "mine" && !at.saved) {
       const circles = (await space.mine()).filter(s => s.circle && space.madeBy(s, me));
       if (circles.length) polls = [...polls, ...(await items.inPlaces({ spaces: circles }, "poll", { withVotes: false }))];
     }
     const seen = new Set();
-    polls = polls.filter(p => p.kind === "poll" && !seen.has(p.ref) && seen.add(p.ref)).sort((a, b) => b.at - a.at);
+    polls = polls.filter(p => (p.kind === "poll" || at.saved) && !seen.has(p.ref) && seen.add(p.ref));
+    if (!at.saved) polls.sort((a, b) => b.at - a.at);
     const parts = [
-      head(at.saved ? "Saved polls" : at.discover ? "Public polls" : at.who === "person" ? "Their polls" : "Your polls", { acts: at.who === "mine" && !at.saved ? [made("New poll", "new-poll")] : [] }),
-      polls.length ? section(null, polls.map(p => pollCard(p, at))) : theme.state(at.who === "mine" && !at.saved ? "No polls yet. Ask a question with New poll." : "No polls."),
+      head(at.saved ? "Saved" : at.discover ? "Public polls" : at.who === "person" ? "Their polls" : "Your polls", { acts: at.who === "mine" && !at.saved ? [made("New poll", "new-poll")] : [] }),
+      polls.length ? section(null, polls.map(p => (p.kind === "proposal" ? savedProposal(p) : pollCard(p, at)))) : theme.state(at.who === "mine" && !at.saved ? "No polls yet. Ask a question with New poll." : "No polls."),
     ];
     // The PERSONAL view gathers: every space you are in that uses Vote — its open proposals, your part in each.
     if (at.who === "mine" && !at.saved) {

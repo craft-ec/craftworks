@@ -809,10 +809,16 @@ export async function start(ctx) {
   //   { yours }             your items: your personal space's, and what you wrote in the spaces you are in
   //   { following }         who and what you follow (people's personal spaces, spaces' public)
   //   { friends }           your friends' personal spaces
-  //   { saved }             what you saved     { shared }   what is shared with you (`share`'s groups)
+  //   { saved }             what you saved, of these kinds: ALL of it, whenever it was made, the latest saved first
+  //   { shared }   what is shared with you (`share`'s groups)
   //   { feed }              your spaces, whom you follow, your friends, yourself (a person's home stream)
   // (Before: each place its own path, and the moderation lists applied to Discover alone — a post hidden still showed
   // in a space; a space's public post on its board and not in the public feed, 10-20.)
+  // Whether the place an item is in has not answered yet: "not found" there says nothing.
+  async function placeUnread(ref) {
+    if (!spaceIdOf(ref)) return (await profileRoom(whereOf(ref))).state?.s === "unknown";
+    return !(await boardOf(ref)) && (await publicSpaces()).state?.s === "unknown";
+  }
   async function fromSource(src, kinds, since, window) {
     // (A board read within the feed's window: what a list shows is that span of the place, never all of it.)
     // (A place still arriving marks what is read so: `arriving`, kept through the merge.)
@@ -840,7 +846,20 @@ export async function start(ctx) {
     if (src.friends) return profilePosts(people.list("friend").filter(d => d.startsWith("did:")), [], kinds, since);
     if (src.saved) {
       const refs = await (await ctx.require("actions")).saved();
-      return (await Promise.all(refs.map(async ref => ctx.optional("items: saved", get(ref, { outside: await outsideOf(ref) }), () => null)))).filter(Boolean);
+      let waiting = 0; // (those whose place has not answered yet: the list still arriving, never "not saved")
+      const got = await Promise.all(refs.map(ref => ctx.optional("items: saved", async () => {
+        try {
+          const it = await get(ref, { outside: await outsideOf(ref) });
+          if (!it && (await placeUnread(ref))) waiting += 1;
+          return it;
+        } catch (e) {
+          if (e?.kind !== "not-yet" && e?.kind !== "transient") throw e;
+          waiting += 1;
+          return null;
+        }
+      }, () => null)));
+      const mine = got.filter(it => it && kinds.includes(it.kind));
+      return ctx.stated(mine, waiting ? { s: "unknown", why: `${waiting} saved item(s) not read yet` } : { s: mine.length ? "present" : "absent" });
     }
     if (src.shared) return boardsOf(await (await ctx.require("share")).groups());
     if (src.feed) {
@@ -857,7 +876,9 @@ export async function start(ctx) {
   }
   async function feed(src = { home: true }, { kinds: kind = "post", sort = "hot", window = sort === "new" ? 30 : "week", by = "votes", tag = null } = {}) {
     const kinds = kindsFor(kind);
-    const since = sinceOf(window) ?? 0;
+    // SAVED IS NOT A WINDOW OF A FEED (12-24: a track made over 30 days ago was saved, and never on Audio's Saved: each app
+    // passed its feed's window and rank): everything saved, in the order it was saved, whatever the app asks.
+    const since = src.saved ? 0 : (sinceOf(window) ?? 0);
     const t0 = performance.now();
     const read = await fromSource(src, kinds, since, window);
     // NOTHING READ YET from a place still arriving: said as arriving (the view's "still arriving", drawn again when it
@@ -868,7 +889,8 @@ export async function start(ctx) {
     const lists = await (await ctx.require("moderation")).lists();
     const once = new Set();
     const kept = read.filter(p => p && !p.meta?.movedTo && !once.has(p.ref) && once.add(p.ref) && (since === 0 || p.at >= since) && !lists.flagged({ by: p.by, id: p.id, ref: p.ref, space: p.board?.id }));
-    return (await shownOf(kept, { tag })).sort(sorter(sort, by));
+    const shown = await shownOf(kept, { tag });
+    return src.saved ? ctx.stated(shown, read.state) : shown.sort(sorter(sort, by));
   }
   // A LIST, as it was asked before the one feed (`where`, every app): the same feed, its source named the old way.
   function list(where = {}, sort = "hot", kind = "post", opts = {}) {

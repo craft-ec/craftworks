@@ -12,12 +12,11 @@
 //     // open: its page (Comments); edit: fn (its editor); removed / changed: after a removal, a hide, a flag;
 //     // extra: the app's own buttons, first; menu: its own entries in the ⋯
 //   actions.save(item)      // Save alone (☆/★: a card's tool)
-//   actions.saved()         // the refs this person saved, newest first (any kind) — every app's Saved (`where`)
+//   actions.saved()         // the refs this person saved, the latest saved first (any kind) — read by every app's Saved (`items.feed` { saved })
 export async function start(ctx) {
   const [items, edge, space, signals, labelUI, history] = await Promise.all(["items", "edge", "space", "signals", "label-menu", "history"].map(n => ctx.require(n)));
   // A menu placed in the window by its button (`attachments.fitMenu`: never clipped by the card it is in).
   const fit = (menu, anchor) => ctx.background("actions: ctx.require", ctx.require("attachments").then(a => a.fitMenu(menu, anchor)));
-  const pins = await edge.pins();
   const me = async () => space.me.strict();
   const style = document.createElement("style");
   style.textContent = `@layer components {
@@ -191,12 +190,12 @@ export async function start(ctx) {
   // SAVED: any item, one key (`saved:<ref>`).
   const SAVED = ref => `saved:${ref}`;
   // (Read with `await`: the same in the page and in an app's frame.)
-  const isSaved = async ref => !!(await pins.has(SAVED(ref)));
-  const saved = async () => (await pins.refs("saved:")).map(k => k.slice(6));
+  const isSaved = async ref => !!(await (await edge.pins()).has(SAVED(ref)));
+  const saved = async () => (await (await edge.pins()).refs("saved:", { newest: true })).map(k => k.slice(6));
   // A SAVE is two things, written together: this person's own list of what they saved (`pins`: every app's Saved,
   // across every place) and the item's save SIGNAL (`items.signal`: counted where it is). The signal is best effort.
   const setSaved = async (ref, on) => {
-    await pins.set(SAVED(ref), on);
+    await (await edge.pins()).set(SAVED(ref), on);
     items.signal(ref, "save", on).catch(e => ctx.failed("actions", e, `save not counted: ${e.message ?? e}`));
   };
 

@@ -202,16 +202,17 @@ export async function mount(ctx, el) {
     if (w.by && w.by !== me) head.querySelector("h1").replaceChildren(who(w.by));
     const empty = () => {
       const span = bar.span();
+      if (w.saved) return "Nothing saved: “Save” on a post keeps it here.";
       return pub ? `No public posts ${span}.` : w.board ? `No posts ${span}.` : w.feed ? `Nothing ${span}: your spaces' boards, the people you follow and your friends post here.` : w.by === me ? `You have not posted ${span}.` : `No posts ${span}.`;
     };
     const host = h("div", { className: "posts" });
     listView = ctx.view(host, {
       // SAVED: `where`'s (what you saved, of Board's kinds).
-      read: async () => (w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", bar.options()))),
-      draw: list => h("div", { style: "display:contents" }, ...list.map(p => postCard(p)), bar.older("Older posts", list.length)),
-      looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty()), bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
+      read: async () => (w.saved ? at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await posts.list(w.discover ? { discover: true } : outside ? { outside } : w.board ? { board: w.board } : w.feed ? { feed: true } : { by: w.by }, bar.sort(), "post", bar.options()))),
+      draw: list => h("div", { style: "display:contents" }, ...list.map(p => postCard(p)), w.saved ? null : bar.older("Older posts", list.length)),
+      looks: { empty: () => h("div", { style: "display:contents" }, theme.state(empty()), w.saved ? null : bar.older("Older posts", 0)), loading: () => theme.loading("Reading the posts…") },
     });
-    return [head, sortBar(), host];
+    return [head, w.saved ? null : sortBar(), host].filter(Boolean);
   }
 
   // A public space's description (Discover): `items.publicSpace`.
