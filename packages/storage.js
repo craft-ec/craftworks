@@ -1719,7 +1719,12 @@ export async function start(ctx) {
       // `identity.heldKey`) — never one round trip after another.
       const keyOf = { catalog: !!scope.opts(name).catalogKey, space: scope.opts(name).space?.idBytes ?? null };
       if (!scope.opts(name).public) for (const ask of [() => access.key(name, keyOf), ...(UNGROUPED.has(name) || keyOf.catalog ? [] : [() => access.keyAt(name, -1, keyOf)])]) ctx.optional("storage: a table's key", Promise.resolve().then(ask), () => null);
-      const [mine, nowWriters] = await Promise.all([scope.catalogOf(scope.self).then(async c => (await c.answer(), c)), scope.writers(name)]);
+      // ITS OWN FEED ASKED FOR as soon as its catalog places it, never after the other writers are known (the ACCOUNT's
+      // tables: that is another table read first — 12-25, 310 ms an answer: 0.9 s before each of them). The open below joins it.
+      const openOwn = c => (ownKeys.add(scope.self), tail(scope.self, name, { ...scope.opts(name), lazy, catalog: c }));
+      const catalogAnswered = scope.catalogOf(scope.self).then(async c => (await c.answer(), c));
+      if (sp.kind === "account") ctx.optional("storage: its own feed", catalogAnswered.then(openOwn), () => null);
+      const [mine, nowWriters] = await Promise.all([catalogAnswered, scope.writers(name)]);
       // A space: its WRITERS BAG says whose catalogs exist — only those are read (the account: its directory's nodes).
       const bag = scope.bag ? await ctx.optional("storage: scope.bag", scope.bag(), () => null) : null;
       // THIS DEVICE's catalog made but not in the bag (its listing, written after the make, failed): listed now.
@@ -1773,8 +1778,7 @@ export async function start(ctx) {
         if (wantWhole && f.lazy) ctx.background("storage: f.whole", f.whole?.().then(remerge));
       };
       // This node's: listed in its catalog once it is MADE (`tail`, by its catalog). The table opens once it is open.
-      ownKeys.add(scope.self);
-      const me = await tail(scope.self, name, { ...opts, lazy, catalog: mine });
+      const me = await openOwn(mine);
       take(me);
       // The OTHER writers' feeds, in the background: each merged in as it arrives, never holding the table up. A writer
       // whose catalog is not there yet (a node that has not written here), or does not list this table yet, is asked
