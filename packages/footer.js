@@ -37,7 +37,7 @@ async function mountDock(ctx, el) {
     .cw-dock a:hover .tip, .cw-dock button:hover .tip, .cw-dock a:focus-visible .tip { opacity: 1; }
     /* A PHONE: the ☰ of the side panel has the bar's left end (places-side), the dock the rest — it scrolls, never covers. */
     @media (max-width: 760px) { .cw-dock-bar { padding: 0 8px 0 56px; } .cw-dock { overflow-x: auto; scrollbar-width: none; gap: 2px; } .cw-dock .sep { margin-inline: 2px; } .cw-dock .tip { display: none; } }
-    /* The page's TRACE is opened from the app viewer while there is a dock (its own button: only while it is open). */
+    /* The page's TRACE is opened from the header while there are bars (its own button: only on a page with none). */
     #cw-trace:not(.on) { display: none; }
     .cw-viewer { position: fixed; inset: 0; z-index: 2147482500; background: color-mix(in srgb, var(--cw-bg) 70%, transparent); backdrop-filter: blur(18px);
       overflow: auto; padding: 48px 24px 120px; }
@@ -50,7 +50,6 @@ async function mountDock(ctx, el) {
     .cw-viewer .cats h4 { max-width: 1000px; margin: 18px auto 10px; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-viewer .all { max-width: 1000px; margin: 0 auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 18px 8px; }
     .cw-viewer .all a { display: grid; justify-items: center; gap: 6px; text-decoration: none; color: inherit; font-size: 13px; }
-    .cw-viewer .foot { max-width: 1000px; margin: 32px auto 0; }
     .cw-viewer .none { max-width: 1000px; margin: 0 auto 32px; color: var(--cw-muted); }
   }</style><div class="cw-np-at"></div><div class="cw-dock-bar"><nav class="cw-dock" aria-label="Dock"></nav></div>`;
   const dock = el.querySelector(".cw-dock");
@@ -123,8 +122,7 @@ async function mountDock(ctx, el) {
         : h("p", { className: "none", textContent: "No app open yet." }),
       h("h3", { textContent: "All apps" }),
       grid,
-      // (For finding out what went wrong: the loader's trace.)
-      h("div", { className: "foot" }, h("button", { type: "button", className: "cw-btn", textContent: "Report a problem", onclick: () => (close(), ctx.background("footer: report", ctx.require("report").then(r => r.open({ from: "menu" })))) }), " ", h("button", { type: "button", className: "cw-btn", textContent: "Trace: what this page did", onclick: () => (close(), document.getElementById("cw-trace")?.click()) })),
+      h("div", { className: "foot" }, h("button", { type: "button", className: "cw-btn", textContent: "Report a problem", onclick: () => (close(), ctx.background("footer: report", ctx.require("report").then(r => r.open({ from: "menu" })))) })),
     );
     document.body.append(v);
     if (installed) ctx.optional("footer: installed.list", installed.list(), () => null).then(all => all?.length && v.isConnected && fill(all));

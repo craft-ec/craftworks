@@ -26,6 +26,9 @@ export async function run(boot) {
     if (!el) return null;
     el.classList.add("kept");
     const [title, text, fill] = [".b-say h2", ".b-say p", ".b-bar b"].map(q => el.querySelector(q));
+    // (Shown with "Load again", and once the page is stuck.)
+    const see = el.querySelector(".b-say").appendChild(seeWhy());
+    see.style.cssText = "background:none;color:var(--accent);margin-top:4px";
     let now = "Getting Craftworks from your node…";
     let step = 0;
     const words = () => {
@@ -82,11 +85,34 @@ export async function run(boot) {
         el.classList.add("failed");
         title.textContent = "Craftworks could not open this page";
         text.textContent = why;
-        document.getElementById("cw-trace")?.removeAttribute("hidden");
       },
       again: () => (el.classList.remove("failed"), words()),
+      stuck: () => (see.style.display = "block"),
     };
   })();
+  // "SEE WHAT'S WRONG": the trace, from a page that is stuck or failed (12-25, owner: "how to open the debug window?").
+  function openTrace() {
+    ctx.openTrace?.();
+  }
+  function seeWhy() {
+    return Object.assign(document.createElement("button"), { type: "button", textContent: "See what's wrong", onclick: openTrace });
+  }
+  const LINK = "font:inherit;font-weight:600;padding:4px 6px;margin:0 0 0 6px;border:0;background:none;color:var(--cw-accent,LinkText);cursor:pointer";
+  // A page shown whose content is stuck: a line over it, until it is there, it is left, or the line is put away.
+  function stuckLine() {
+    const n = document.createElement("div");
+    n.id = "cw-stuck";
+    n.setAttribute("role", "status");
+    n.style.cssText =
+      "position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:2147482400;box-sizing:border-box;width:max-content;max-width:calc(100vw - 24px);" +
+      "background:var(--cw-surface,Canvas);color:var(--cw-fg,CanvasText);border:1px solid var(--cw-line,#8886);border-radius:18px;box-shadow:0 4px 18px #0004;padding:4px 8px 4px 16px;font-size:.9rem";
+    const see = seeWhy();
+    const x = Object.assign(document.createElement("button"), { type: "button", textContent: "×", ariaLabel: "Close", onclick: () => n.remove() });
+    see.style.cssText = LINK;
+    x.style.cssText = `${LINK};color:inherit;margin:0`;
+    n.append("This page is still loading.", see, x);
+    document.body.append(n);
+  }
   let manifest;
 
   const ctx = { params: boot.params, log: boot.log, on: boot.on, require, route: "/", app: "", apps: [], uses: [], identityPrior: [], actions: {} };
@@ -231,6 +257,8 @@ export async function run(boot) {
     visit.routes.push(rec);
     const busy = () => [...slots.body.querySelectorAll("[aria-busy=true], .cw-cover, iframe[data-unseen]")].map(el => el.closest("[data-component]")?.dataset.component ?? "?");
     let reportedStuck = false;
+    let lined = false; // the "still loading" line shown (once: put away, it stays away)
+    document.getElementById("cw-stuck")?.remove();
     const born = performance.now();
     const check = async () => {
       if (ctx.route !== route && rec.settled === null) return; // left before it settled: its record says so (settled null)
@@ -243,6 +271,7 @@ export async function run(boot) {
       const now = rec.ready === null ? ["(mounting)", ...busy()] : busy();
       if (!now.length) {
         rec.settled = Math.round(performance.now() - t0);
+        if (lined) document.getElementById("cw-stuck")?.remove();
         if (rec.out === "stuck") rec.out = "late";
         // (One said stuck that opened after all: told, with how long it took.)
         if (visit.n === 0 || rec.out === "late") setTimeout(sendVisit, 2000);
@@ -250,12 +279,14 @@ export async function run(boot) {
       }
       if (!reportedStuck && performance.now() - t0 >= STUCK_MS) {
         reportedStuck = true;
-        document.getElementById("cw-trace")?.removeAttribute("hidden"); // (over the loading screen too: what it waits on is there)
+        if (!first) document.getElementById("cw-trace")?.removeAttribute("hidden"); // (the first screen has its own way there)
         rec.out = "stuck";
         const waits = (await nodeNow()).open ?? [];
         report("stuck", route, `${route} still working after ${STUCK_MS / 1000} s`, { on: [...new Set(now)].slice(0, 6), waits, steps: visit.steps, pid: visit.pid });
         if (visit.n === 0) sendVisit();
       }
+      if (reportedStuck && first) first.stuck();
+      else if (reportedStuck && !lined && ctx.route === route) (lined = true), stuckLine();
       next();
     };
     setTimeout(check, 300);
@@ -830,9 +861,9 @@ export async function run(boot) {
 
   function traceToggle() {
     const b = document.createElement("button");
-    b.id = "cw-trace"; // (hidden by the dock once it is up: the app viewer opens it)
+    b.id = "cw-trace"; // (hidden by the dock once it is up: the header's button opens it)
     b.textContent = "Trace";
-    b.hidden = !!first; // (not over the loading screen, unless it fails)
+    b.hidden = !!first; // (not over the loading screen, which has "See what's wrong")
     b.title = "What this page did, and what went wrong";
     b.style.cssText = "position:fixed;right:12px;bottom:66px;font-size:12px;padding:4px 8px;opacity:.7;z-index:2147483001";
     const panel = document.createElement("section");
@@ -858,6 +889,12 @@ export async function run(boot) {
         b.hidden = false;
         ctx.log("trace", { what: `not opened: ${e?.message ?? e}` });
       });
+    };
+    // Opened by whoever asks (never closed by it); `at`: { from, to, find, what }, the lines of one task (`trace.js`).
+    ctx.openTrace = async at => {
+      if (panel.hidden) b.onclick();
+      const t = await trace?.catch(() => null);
+      if (at) t?.at(at);
     };
   }
 
@@ -1128,6 +1165,7 @@ export async function run(boot) {
     boot.log("page failed", { what: `${location.hash}: ${said}${e?.stack ? ` — ${String(e.stack).split("\n").slice(0, 3).join(" | ")}` : ""}` });
     if (first) return first.failed(said);
     status.textContent = `Could not load: ${said}`;
+    status.append(Object.assign(seeWhy(), { style: LINK }));
     status.className = "bad";
     status.hidden = false;
   }

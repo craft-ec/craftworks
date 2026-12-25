@@ -2241,6 +2241,12 @@ Three faults of December were found in a person's pasted log, not here; what eac
   error's own words.
 - The person sees the same numbers: the trace's **Health** tab, with a copy to send (it opens on a page that never got
   past its login). `health-watch` prints **the releases side by side**, and `--json` gives every report to query.
+- **Where it opens from** (owner 12-25): the header, beside notifications, mentions and tasks; "See what's wrong" on a
+  page that is stuck (20 s) or failed; and a task in the list, at that task's own lines (`ctx.openTrace({ from, to, find, what })`).
+- **A task says its steps** (owner 12-25): whoever does the work says what it is doing now, in a person's words
+  (`lifecycle.step`, `task.update({ step })`); the list shows them with their times, and the store's own words for a
+  failure. A `not-yet` fault names what is still on its way (`d.still`). A save is OWED from the moment it is asked, not
+  from its turn. "Try again" only where the one row is all that was asked (`tasks.js` `WHOLE`), and never over a newer one.
 
 ## 5. No migration, no reset (owner 2026-10-12, 10-13)
 
