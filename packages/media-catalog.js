@@ -138,6 +138,17 @@ const once = xs => {
   return xs.filter(x => kept.has(x));
 };
 
+// A FEW FROM EACH: `n` of these, each place (`placeOf`) giving one in turn — its first, then its second … — so a busy one
+// fills only what the others leave. In that order: the firsts, the seconds …
+export function spread(items, placeOf, n = Infinity) {
+  const by = new Map();
+  for (const it of items) (by.get(placeOf(it)) ?? by.set(placeOf(it), []).get(placeOf(it))).push(it);
+  const lines = [...by.values()];
+  const out = [];
+  for (let k = 0; out.length < n && lines.some(l => k < l.length); k++) for (const l of lines) if (k < l.length && out.length < n) out.push(l[k]);
+  return out;
+}
+
 // MADE FOR the schemas (`kinds`): what each kind is browsed by is theirs to say.
 export function make(kinds) {
   const SPECS = kinds.catalogs();
@@ -223,7 +234,7 @@ export function make(kinds) {
     return kinds.catalogsOf(it?.kind).flatMap(by => entriesOf(by, it).map(names => ({ by, names, key: keyOf(names), name: nameOf(by, names), path: pathOf(by, ...names), field: fieldFor(by, it, names) })));
   }
   const DIMENSIONS = Object.fromEntries(Object.entries(SPECS).map(([by, c]) => [by, { one: c.label, many: c.plural }]));
-  return { details, of, tagFor, kindOf, placesOf, pathOf, readPath, norm, keyOf, artistsOf, number, DIMENSIONS };
+  return { details, of, tagFor, kindOf, placesOf, pathOf, readPath, norm, keyOf, artistsOf, number, spread, DIMENSIONS };
 }
 
 export async function start(ctx) {

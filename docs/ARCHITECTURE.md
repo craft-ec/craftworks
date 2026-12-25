@@ -74,6 +74,14 @@ before anything showed. Its newest 40 items are kept as they were last read, oth
 once (6.7 s there: the account's own tables are read first), still arriving, then corrected as each place answers. An entry
 leaves by the same rule as above, or hidden by a moderator there; never because it was not found. Check: `k116-home-list`.
 
+**A few from each place** (12-25, `items.front`): Audio's and Video's Home is not one list of the newest, which one busy
+space filled by itself. Each place is a part of its own (yours, each space you are in, the people and spaces you follow, those the
+public lists name lately), and only its newest 12 at most are read, ten places at a time. `media-browse` makes the rows
+of them: one that mixes them, a place giving one in turn (`media-catalog`'s `spread`); a row for a space with enough for one; whom you
+follow. Popular, a few names of each catalog and a genre's own list are read as their row comes near. What it was made of
+is kept in the account table `front` (`yours.front`) and shown first on the next page. "Everything" is still the one feed by
+time. Check: `k117-many-places`.
+
 **A feed is read by NUMBER** (12-25, `items.feed` `{ count }`; the feed bar asks 20 at a time, more as the end is scrolled
 to): New is the newest so many whenever they were made, never a span of days. Each place says down to what time it holds
 every item; only the one that holds least far is read further (a space's next page, the public lists' month before), until
