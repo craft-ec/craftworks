@@ -16,6 +16,8 @@
 //   who may read. Every settings page and the composer list every interaction from here (`interactions`, comment included), so a
 //   new one appears there by itself.
 // - `counted`: shown as a count (on cards, an item's page) to whoever reads the item; `noun`: its words.
+// - `tally`: told in the item's TALLY (`index.tallied`: one signed entry per person, all their totals), not by a pointer to
+//   the giver's profile: a count needs nobody's profile opened.
 // - `point`: an outsider's points them in the space's bag (so the space finds it); `activity`: counts toward Hot and
 //   Rising.
 //
@@ -30,10 +32,10 @@ export async function start() {
     // interaction's rule is declared in one place. `openWhereRead`: where anyone reads, anyone may (public participation).
     { id: "comment", mark: null, value: "item", action: "comment", label: "Who may comment", openWhereRead: true, counted: false, point: true, activity: false },
     { id: "vote", mark: ["▲", "▼"], value: "updown", action: "vote", label: "Who may vote", openWhereRead: true, counted: false, point: true, activity: true },
-    { id: "view", mark: "👁", value: "once", action: "read", counted: true, noun: ["view", "views"], point: true, activity: false },
+    { id: "view", mark: "👁", value: "once", action: "read", counted: true, noun: ["view", "views"], tally: true, point: false, activity: false },
     // TIME and DATA (`usage`: what played, else the time on its page; what its files brought): a person's running total.
-    { id: "time", mark: "⏱", value: "sum", unit: "seconds", most: 1, action: "read", counted: true, point: true, activity: false },
-    { id: "data", mark: "⇣", value: "sum", unit: "bytes", most: 12.5e6, action: "read", counted: true, point: true, activity: false },
+    { id: "time", mark: "⏱", value: "sum", unit: "seconds", most: 1, action: "read", counted: true, tally: true, point: false, activity: false },
+    { id: "data", mark: "⇣", value: "sum", unit: "bytes", most: 12.5e6, action: "read", counted: true, tally: true, point: false, activity: false },
     { id: "save", mark: "★", value: "once", action: "save", inherits: "read", label: "Who may save", counted: true, noun: ["save", "saves"], point: true, activity: true },
     { id: "share", mark: "↗", value: "once", action: "share", inherits: "read", label: "Who may share", counted: true, noun: ["share", "shares"], point: true, activity: true },
     // A REACTION: an emoji (`counts.react`: emoji → how many) — Chat's messages and every kind alike. `choices`: the
@@ -87,7 +89,8 @@ export async function start() {
     },
     summary: it =>
       CATALOG.filter(s => s.counted && it?.counts?.[s.id])
-        .map(s => ` · ${s.value === "sum" ? amount(s, it.counts[s.id]) : `${it.counts[s.id]} ${s.noun[it.counts[s.id] === 1 ? 0 : 1]}`}`)
+        // (`countsMore`: a list read the first of its tally only — at least so many.)
+        .map(s => ` · ${s.value === "sum" ? amount(s, it.counts[s.id]) : `${it.counts[s.id]}${s.tally && it.countsMore ? "+" : ""} ${s.noun[it.counts[s.id] === 1 ? 0 : 1]}`}`)
         .join(""),
   };
 }

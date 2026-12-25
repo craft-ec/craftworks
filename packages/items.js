@@ -453,7 +453,7 @@ export async function start(ctx) {
   // Each read bounded where it is read (`storage`): a silent profile shows as held, never waited on.
   const profiles = async dids =>
     (await Promise.all([...new Set(dids)].map(d => ctx.optional("items: profileRoom", profileRoom(d), () => null)))).filter(Boolean);
-  const pointersTo = async ref => (await index.pointers(ref)).map(p => p.from).filter(d => typeof d === "string" && d.startsWith("did:craftec:"));
+  const pointersTo = async ref => (await index.about(ref)).from;
   const idOf = ref => ref.slice(ref.lastIndexOf("/") + 1);
   const whereOf = ref => ref.slice(0, ref.lastIndexOf("/"));
 
@@ -478,6 +478,23 @@ export async function start(ctx) {
       votes.counts.set(x.item, of);
     }
     return votes;
+  }
+  // …and from an item's TALLY (`index.about`: a signed entry per person, REWARDS §3a) — its author's own never counted; a
+  // person both in it and by a reaction (a page from before), once.
+  function tallyIn(votes, key, { tally: entries = [], more = false } = {}, { by, since = 0 }) {
+    votes.counts ??= new Map();
+    if (more) (votes.more ??= new Set()).add(key);
+    const of = votes.counts.get(key) ?? new Map();
+    for (const e of entries) {
+      if (e.did === by || e.at < since) continue;
+      for (const [id, v] of [["view", true], ["time", e.s], ["data", e.b]]) {
+        if (!v) continue;
+        const people = of.get(id) ?? new Map();
+        people.set(e.did, (people.get(e.did) ?? new Set()).add(v));
+        of.set(id, people);
+      }
+    }
+    if (of.size) votes.counts.set(key, of);
   }
   // An item's counts: its votes (`score`, `ups`, `downs`, `mine`), and `counts` — per signal, how many people gave it
   // (a many-signal: per value) — and `signaled`: this person's own (a save's state, the tags they put).
@@ -505,7 +522,7 @@ export async function start(ctx) {
       } else counts[id] = by.size;
       if (by.has(self)) signaled[id] = many ? [...by.get(self)] : true;
     }
-    return { score: vs.reduce((n, v) => n + v, 0), ups: vs.filter(v => v > 0).length, downs: vs.filter(v => v < 0).length, mine: on?.get(self) ?? 0, counts, signaled };
+    return { score: vs.reduce((n, v) => n + v, 0), ups: vs.filter(v => v > 0).length, downs: vs.filter(v => v < 0).length, mine: on?.get(self) ?? 0, counts, signaled, ...(votes.more?.has(key) ? { countsMore: true } : {}) };
   };
   // Who may give a signal, by its policy action: a READ one (a view, a save, a share) whoever reads it — they read it.
   const signalPasses = (emoji, check) => {
@@ -550,6 +567,13 @@ export async function start(ctx) {
     const self = await me();
     const items = r.list();
     const votes = tally(r.reactions(), new Map(), since);
+    // (Its OUTSIDERS' use, from the space's list: `outsideSource`.)
+    const told = sources.get(sp.id)?.told();
+    if (told?.size)
+      for (const it of items) {
+        const entries = kinds.includes(it.kind) && told.get(index.tallyAbout(`space:${sp.id}/${it.id}`));
+        if (entries) tallyIn(votes, it.id, { tally: entries }, { by: it.by, since });
+      }
     const counts = new Map();
     for (const it of items) if (it.kind === "comment" && it.at >= since) counts.set(postOf(it), (counts.get(postOf(it)) ?? 0) + 1);
     const out = items
@@ -578,12 +602,14 @@ export async function start(ctx) {
       return m ? `~${m[1]}~${m[2]}` : s;
     };
     let rooms = [];
+    let told = new Map(); // an item's name in the tally → its entries
     const fns = [];
     const fire = () => fns.forEach(f => f());
     const seen = new Set();
     let loads = 0;
     const load = async () => {
-      const dids = (await index.pointers(spaceBag(sp), { show: true })).map(p => p?.from).filter(d => typeof d === "string" && d.startsWith("did:craftec:"));
+      const { from: dids, tally: entries } = await index.about(spaceBag(sp), { show: true });
+      told = Map.groupBy(entries, e => e.about);
       ctx.log("posts", { what: `${sp.name ?? sp.id.slice(0, 8)}: outsiders read (${++loads}) — ${dids.length} writer(s)` });
       rooms = await profiles(dids);
       for (const r of rooms) if (!seen.has(r)) seen.add(r), r.onChange(fire);
@@ -605,6 +631,7 @@ export async function start(ctx) {
             .filter(x => String(x.item).startsWith(base))
             .map(x => ({ kind: "reaction", id: `~${x.by}~r~${x.item}~${x.emoji}`, item: local(x.item), emoji: x.emoji, by: x.by, at: x.at, ...(x.cred ? { meta: { cred: x.cred } } : {}), outsider: true })),
         ]),
+      told: () => told,
       onChange: f => fns.push(f),
     };
     sources.set(sp.id, src);
@@ -614,24 +641,28 @@ export async function start(ctx) {
   async function pointToSpace(sp) {
     const self = await me();
     if (pointed.has(spaceBag(sp))) return;
-    await index.point(spaceBag(sp), { from: self });
+    await index.pointAbout(spaceBag(sp), { from: self });
     pointed.add(spaceBag(sp));
   }
 
   // PROFILE posts: from their authors' tails; comments and votes from the tails known here (the reader's, whom they
   // follow, and whoever `readers` names).
+  // `bags`: how much of each item's list is read (a feed: the first few bags, some thousand people; one item's page: all).
+  // `only`: the one item asked for — no other's list is read.
+  const LIST_BAGS = 4;
   // `withVotes: false`: the authors' profiles alone (a lens that shows no votes or comment counts: Notes, Drive).
-  async function profilePosts(authors, readers = [], kinds = ["post"], since = 0, { withVotes = true } = {}) {
+  async function profilePosts(authors, readers = [], kinds = ["post"], since = 0, { withVotes = true, bags = LIST_BAGS, only = null } = {}) {
     const self = await me();
     // Every profile opened ONCE (each bounded): the authors' among them — never a second wait on a slow one.
     let rs = await profiles(withVotes ? [...authors, self, ...(await following()), ...readers] : authors);
     const authorSet = new Set(authors);
+    const abouts = new Map(); // a post's ref → what its list says (`index.about`)
     // EVERYONE WHO ANSWERED the posts listed (their comments, votes and replies live in their own profiles, pointed in
     // each post's bag — as its thread reads them): opened too, so a count is the thread's, not only the followed's.
     if (withVotes) {
-      const listed = rs.flatMap(r => r.list().filter(it => kinds.includes(it.kind) && authorSet.has(it.by) && !it.meta?.space && it.at >= since).map(it => itemRef(it.by, it.id)));
+      const listed = rs.flatMap(r => r.list().filter(it => kinds.includes(it.kind) && authorSet.has(it.by) && !it.meta?.space && it.at >= since).map(it => itemRef(it.by, it.id))).filter(ref => !only || ref === only);
       const held = new Set([...authors, self, ...(await following()), ...readers]);
-      const more = [...new Set((await Promise.all(listed.map(ref => pointersTo(ref)))).flat())].filter(d => !held.has(d));
+      const more = [...new Set((await Promise.all([...new Set(listed)].map(async ref => (abouts.set(ref, await index.about(ref, { bags })), abouts.get(ref).from)))).flat())].filter(d => !held.has(d));
       if (more.length) rs = [...rs, ...(await profiles(more))];
     }
     const votes = new Map();
@@ -646,6 +677,7 @@ export async function start(ctx) {
       tally(r.reactions().filter(x => signalPasses(x.emoji, action => counts_(x.item, action, x.by, x.cred, x.at))), votes, since);
       for (const it of r.list()) if (it.kind === "comment" && it.at >= since && counts_(postOf(it), "comment", it.by, it.meta?.cred, it.at)) counts.set(postOf(it), (counts.get(postOf(it)) ?? 0) + 1);
     }
+    for (const [ref, x] of abouts) tallyIn(votes, ref, x, { by: whereOf(ref), since });
     const out = [];
     for (const r of rs)
       for (const it of r.list()) {
@@ -1013,7 +1045,7 @@ export async function start(ctx) {
     }
     // One of THIS person's own: their private items read first (a private note, a post "only you" is among them).
     if (whereOf(ref) === (await me())) await (await profileRoom(whereOf(ref))).whenPrivate?.();
-    return (await profilePosts([whereOf(ref)], await pointersTo(ref), ANY)).find(p => p.ref === ref) ?? null;
+    return (await profilePosts([whereOf(ref)], [], ANY, 0, { bags: 64, only: ref })).find(p => p.ref === ref) ?? null;
   }
 
   // WHERE AN ITEM GOES for who is to see it (the one routing: `submit`, and an item moved — `share.relocate`): the
@@ -1365,7 +1397,7 @@ export async function start(ctx) {
   async function pointTo(ref) {
     const self = await me();
     if (ref.startsWith(`${self}/`) || pointed.has(ref)) return;
-    await index.point(ref, { from: self });
+    await index.pointAbout(ref, { from: self });
     pointed.add(ref);
   }
 
@@ -1453,9 +1485,24 @@ export async function start(ctx) {
       const it = await ctx.optional("items: get", get(ref, { outside }), () => null);
       if (!it || it.by === (await me()) || it.signaled?.view) return;
       await signal(ref, "view", true, { outside });
+      await tell(ref, {}, outside);
     } catch (e) {
       ctx.failed("posts", e, `a view not kept: ${e.message ?? e}`);
     }
+  }
+
+  // TOLD IN ITS TALLY (`index.tallied`: view, time and data in one signed entry) — what someone reading the item from
+  // elsewhere counts: a person's item, in its own list; a public space's, from outside, in the space's (a member's use is in
+  // its room). Entries are never taken back, so one is added only once a total DOUBLED (and grew by a minute or 5 MB).
+  async function tell(ref, { s = 0, b = 0 }, outside) {
+    const inSpace = String(ref).startsWith("space:");
+    if (inSpace && (!outside || (await boardOf(ref)))) return;
+    const list = inSpace ? spaceBag(outside) : ref;
+    const [self, name] = [await me(), index.tallyAbout(ref)];
+    const had = (await index.about(list)).tally.find(e => e.did === self && e.about === name);
+    if (had && s - had.s < Math.max(60, had.s) && b - had.b < Math.max(5e6, had.b)) return;
+    // (A login build from before the tally does not sign it: found by a pointer to this person's profile, as before.)
+    await index.tallied(list, ref, { s, b }).catch(e => (ctx.failed("posts", e, `not in the tally: ${e.message ?? e}`), inSpace ? pointToSpace(outside) : pointTo(ref)));
   }
 
   // USED: this person's running TIME and DATA on an item (`usage`), as its public counts — never on one's own; best
@@ -1468,6 +1515,7 @@ export async function start(ctx) {
       if (!it || it.by === (await me())) return;
       if (s) await signal(ref, "time", s, { outside });
       if (b) await signal(ref, "data", b, { outside });
+      await tell(ref, { s, b }, outside);
     } catch (e) {
       ctx.failed("posts", e, `time and data not kept: ${e.message ?? e}`);
     }

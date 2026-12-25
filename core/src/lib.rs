@@ -3623,6 +3623,52 @@ mod js {
         pub fn vouch_message(from: &[u8], to: &[u8], at: f64, on: bool) -> Result<js_sys::Uint8Array, JsValue> {
             Ok(js_sys::Uint8Array::from(&craftworks_reputation::item::Item::message(&b32(from)?, &b32(to)?, at as u64, on)[..]))
         }
+        /// AN ITEM's name in its tally (`reputation::tally`), hex.
+        pub fn tally_about(item: &str) -> String {
+            hex(&craftworks_reputation::tally::about(item))
+        }
+        /// A TALLY ENTRY's message to sign (`TokenSign`, the tally domain): account `did` used `item`, `secs` and `bytes` in
+        /// all, at `at` (minutes since 1970).
+        pub fn tally_message(item: &str, did: &[u8], secs: f64, bytes: f64, at: f64) -> Result<js_sys::Uint8Array, JsValue> {
+            use craftworks_reputation::tally as T;
+            Ok(js_sys::Uint8Array::from(&T::message(&T::about(item), &b32(did)?, secs as u32, bytes as u64, at as u32)[..]))
+        }
+        /// …and the entry, signed (`sig`) by this node's key `key`.
+        pub fn tally_entry(item: &str, did: &[u8], key: &[u8], secs: f64, bytes: f64, at: f64, sig: &[u8]) -> Result<js_sys::Uint8Array, JsValue> {
+            use craftworks_reputation::tally as T;
+            let sig: [u8; 64] = sig.try_into().map_err(|_| err("a signature is 64 bytes".into()))?;
+            let e = T::Entry { about: T::about(item), did: b32(did)?, key: b32(key)?, secs: secs as u32, bytes: bytes as u64, at: at as u32, sig };
+            Ok(js_sys::Uint8Array::from(&e.encode()[..]))
+        }
+        /// THE TALLY of a list's items (what is not an entry left out): `[{ about, did, s, b, at }]`, one per item and
+        /// account — its largest totals, at its first entry's time (when it was viewed). `checked`: only entries signed by
+        /// the key they name, with it (`keys`, hex): whose device it is, the reader asks the account's card.
+        pub fn tally_read(items: js_sys::Array, checked: bool) -> Result<JsValue, JsValue> {
+            use craftworks_reputation::tally as T;
+            struct One {
+                s: u32,
+                b: u64,
+                at: u32,
+                keys: std::collections::BTreeSet<[u8; 32]>,
+            }
+            let mut out: std::collections::BTreeMap<([u8; 16], [u8; 32]), One> = std::collections::BTreeMap::new();
+            for e in items.iter().filter_map(|i| T::Entry::decode(&js_sys::Uint8Array::new(&i).to_vec())).filter(|e| !checked || e.signed()) {
+                let o = out.entry((e.about, e.did)).or_insert_with(|| One { s: 0, b: 0, at: e.at, keys: Default::default() });
+                (o.s, o.b, o.at) = (o.s.max(e.secs), o.b.max(e.bytes), o.at.min(e.at));
+                o.keys.insert(e.key);
+            }
+            let list: Vec<_> = out
+                .iter()
+                .map(|((about, did), o)| {
+                    let mut v = json!({ "about": hex(about), "did": account::did(did), "s": o.s, "b": o.b as f64, "at": o.at as f64 * 60_000.0 });
+                    if checked {
+                        v["keys"] = o.keys.iter().map(|k| hex(k)).collect();
+                    }
+                    v
+                })
+                .collect();
+            js_sys::JSON::parse(&serde_json::Value::from(list).to_string())
+        }
         /// The SIGNED VOUCH item (`reputation::item`): this node's credential and key seq picked from the account's
         /// credentials (the key log read: `{ want }` otherwise), the device's signature `sig` of `vouch_message`.
         /// `{ item: bytes }`.

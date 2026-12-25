@@ -77,12 +77,16 @@ the keepers' share alone. Opens and views are never paid.
   the time since the item was made (`signals`' `most`), which makes a false one smaller, not true.
 - **What a public total costs:** one row per person and item, replaced in place, and given again only once it grew by a
   tenth (two hours of play: under 35 times, not 120).
-- **OPEN, the limit on views:** a person's item finds its viewers by a bag of pointers. It holds 1,024 and is unsigned,
-  and each reader opens the profile of every one it names: measured, an item with 1,024 made-up viewers cost its reader
-  1,090 messages, against 62, and one page filled the bag in 25 s. So a public count neither passes about a thousand nor
-  is cheap near it. THE METHOD to build (ARCHITECTURE row 11): an entry per person in the item's tally that carries the
-  counts itself, SIGNED by its account, in a list that continues past a full bag (`bags.chained`), so one read gives
-  the count with no profile opened. It needs the login build to sign a tally entry, so it goes with that build's next change.
+- **THE TALLY (`reputation::tally`, `index.about`/`tallied`; needs the login build that signs `TALLY_DOMAIN`):** who used
+  a public item is told in the item's own list, for an item in a public space read from outside in the space's list: one
+  164-byte entry with the account, the device, the running time and data, signed by the device. A reader has the count
+  from that one list, with no profile opened. The list continues past a full bag (`bags.chained`), so it has no limit at
+  1,024: a feed reads its first 4 bags (the views found there with a "+" when there are more), the item's page up to 64. Entries cannot be taken back,
+  so a person's is added at their view and again only when a total doubled; a public time can be up to half behind.
+  A member's use of their space's item stays in its room. Before, a pointer named each viewer and every reader opened
+  every viewer's profile: with 1,024 made-up viewers a reader sent 1,090 messages, against 62 with one; now, with 1,101,
+  64 (`k112-tally`, two private nodes, freenet 0.2.180).
+  Still so: comments and votes are found by opening the profiles pointed to, so made-up pointers still cost a reader.
 - **QUALIFIED counts:** accounts are free, so no count of accounts can be trusted by itself, signed or not. Beside the
   raw number, show how many of them have REPUTATION above the gate (docs/REPUTATION.md). Reputation qualifies counts;
   counts never make reputation, or watching one's own items from many accounts would earn it.

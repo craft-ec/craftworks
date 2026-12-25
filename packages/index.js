@@ -17,6 +17,8 @@
 //   await index.pointers(ref)                        // the pointers in it (claims: the reader resolves each)
 //   await index.bag.chained(addressOf, epoch, item, what) // an item into an epoch's CHAINED list (`wallet::chained`)
 //   await index.bag.chain(addressOf, epoch, what)         // every item of an epoch's chained list
+//   await index.about(ref)                           // who has something about it, and its tally: { from, tally, more }
+//   await index.tallied(ref, item, { s, b })         // this person's signed entry in it
 //   await index.watch(ref, fn)                       // fn() whenever its bag changes (the node pushes it)
 //   await index.openSpaces()   // that list made, if nobody has (by the page of a public space's owner)
 //   await index.spaces()   // DISCOVER's list of public spaces: a space's description ({ id, name, kind, governance })
@@ -114,6 +116,36 @@ export async function start(ctx) {
   const openPointers = async ref => drop(await refAddress(ref), new Uint8Array(0), "making a pointer bag");
   const point = async (ref, item) => drop(await refAddress(ref), enc.encode(JSON.stringify(item)), "pointing");
   const pointers = async (ref, { show = false, strict = false } = {}) => parse(await read(await refAddress(ref), `the bag of ${ref}`, { show, strict }));
+  // WHAT AN ITEM's (or a space's) LIST SAYS: who has something about it in their profile (`from`: comments, votes), and
+  // its TALLY — a signed entry per person who used it (`reputation::tally`: `{ about, did, s, b, at }`; REWARDS §3a),
+  // which needs no profile read. One list for both (one read), CONTINUED past a full bag as Discover's is: its first bag
+  // at the address it always had. `bags`: how many of it are read (a long LIST of items: the first few — `more` says
+  // there are more; an item's page: all).
+  const partAddress = (ref, k) => refAddress(k ? `${ref} #${k}` : ref);
+  async function about(ref, { show = false, bags = 64, checked = false } = {}) {
+    const items = [];
+    let more = false;
+    for (let k = 0; k < bags; k++) {
+      const part = await read(await partAddress(ref, k), `the bag of ${ref}`, { show });
+      items.push(...part);
+      more = Core.chained_full(part);
+      if (!more) break;
+    }
+    const from = parse(items).map(p => p.from).filter(d => typeof d === "string" && d.startsWith("did:craftec:"));
+    return { from: [...new Set(from)], tally: Core.tally_read(items, checked), more };
+  }
+  const pointAbout = (ref, item) => chained(partAddress, ref, enc.encode(JSON.stringify(item)), "pointing");
+  // THIS PERSON's ENTRY in the tally of `item`, kept in the list of `ref` (the item's own, or its space's): signed by
+  // this device (the login build's `TALLY_DOMAIN`; one from before it refuses: no entry, said by the caller).
+  async function tallied(ref, item, { s = 0, b = 0 } = {}) {
+    const me = await auth.check.strict();
+    const did = me.didBytes;
+    const at = Math.floor(Date.now() / 60000);
+    const [secs, data] = [Math.min(Math.round(s), 0xffffffff), Math.round(b)];
+    const a = await auth.identity.tokenSign(Core.tally_message(item, did, secs, data, at));
+    if (!a?.signed) throw new Error(`this node did not sign a tally entry (${a?.refused ?? "no answer"})`);
+    await chained(partAddress, ref, Core.tally_entry(item, did, bytes(me.member), secs, data, at, bytes(a.signed)), "counting a use");
+  }
   // A THING's BAG WATCHED: followed (this node subscribed: its copy kept current), `fn` run each time the node says it
   // changed (its `changed`: what a followed contract that is not a tail pushes) — never read again on a timer.
   const watchers = new Map(); // the bag's address as the node names it → [fn]
@@ -243,5 +275,5 @@ export async function start(ctx) {
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }
