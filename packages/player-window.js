@@ -2,6 +2,7 @@
 // song, a podcast and a video: its cover or its picture, its name (which opens its page), the timeline, shuffle · before ·
 // play · next · repeat, speed, sound, and the QUEUE, opened in it. A press on the picture, or its arrow, opens the full player: the cover
 // or the video large with the same controls ON it, a song's words beside it. On a phone it is a card over the dock.
+// It is DRAGGED out of the way of what is under it, and stays there while the page is open.
 // ONE SET OF CONTROLS at a time: where the cover or the picture of what plays is on the screen with its own, there is no
 // window.
 //
@@ -12,7 +13,7 @@ export async function start(ctx) {
   const style = document.createElement("style");
   style.textContent = `@layer components {
     .cw-np.cw-np, .cw-np-open.cw-np-open, .cw-np-q.cw-np-q { margin: 0; }
-    .cw-np { position: fixed; z-index: 43; right: var(--cw-gutter); bottom: calc(var(--cw-dock-h) + 12px); width: 340px; overflow: hidden; box-sizing: border-box; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); box-shadow: var(--cw-shadow-lg); }
+    .cw-np { position: fixed; z-index: 43; right: var(--cw-np-x, var(--cw-gutter)); bottom: var(--cw-np-y, calc(var(--cw-dock-h) + 12px)); width: 340px; overflow: hidden; box-sizing: border-box; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); box-shadow: var(--cw-shadow-lg); }
     .cw-np.cw-np[hidden], .cw-np [hidden] { display: none; }
     .cw-np.cw-np .ctl button, .cw-np.cw-np .top button { display: inline-grid; flex: none; place-items: center; width: 38px; height: 38px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--cw-fg); font-size: 1.1rem; cursor: pointer; }
     .cw-np.cw-np .ctl button:hover, .cw-np.cw-np .top button:hover { background: var(--cw-hover); }
@@ -20,6 +21,7 @@ export async function start(ctx) {
     .cw-np .ctl button > span > svg:not(.cw-i) { width: 22px; height: 22px; fill: currentColor; }
     .cw-np.cw-np .ctl button.go { width: 42px; height: 42px; background: var(--cw-fg); color: var(--cw-bg); }
     .cw-np.cw-np .ctl button.on, .cw-np-more.cw-np-more button.on { color: var(--cw-accent); }
+    @media (min-width: 761px) { .cw-np:not(.big) { cursor: grab; touch-action: none; } .cw-np.moving.moving, .cw-np.moving.moving * { cursor: grabbing; user-select: none; } }
     /* ITS PICTURE: one shape for a cover and a video, so nothing under it moves from one to the next. */
     .cw-np .shot { position: relative; display: grid; aspect-ratio: 16 / 9; overflow: hidden; background: #000; }
     .cw-np .shot > * { grid-area: 1 / 1; min-width: 0; }
@@ -181,14 +183,14 @@ export async function start(ctx) {
       }));
     };
     // (In the window where that is shown; else over the page: from a cover's or a picture's own controls.)
-    if (!win.hidden && !win.classList.contains("big")) win.prepend(box);
+    if (!win.hidden && !win.classList.contains("big")) win.prepend(box), queueMicrotask(inside);
     else document.body.append(box);
     addEventListener("craftworks:queue", draw);
     draw();
     list.children[now.queue().pos]?.scrollIntoView({ block: "nearest" });
   }
   addEventListener("keydown", e => e.key === "Escape" && panel(false));
-  addEventListener("pointerdown", e => q && !q.contains(e.target) && !e.target.closest?.(".q, .cw-ask") && panel(false));
+  addEventListener("pointerdown", e => q && !q.contains(e.target) && !e.target.closest?.(".q, .cw-ask, .cw-np") && panel(false));
 
 
   // THE WINDOW: one for the page's life.
@@ -202,6 +204,45 @@ export async function start(ctx) {
   document.body.append(win);
   now.stage(pic);
   addEventListener("craftworks:queue-shown", () => panel());
+
+  // DRAGGED by anything on it that is not a control: held by its right and its foot, so that the queue opens upwards from
+  // there. Never out of the screen.
+  const card = matchMedia("(max-width: 760px)");
+  const place = (right, bottom) => {
+    const [w, tall] = [win.offsetWidth, win.offsetHeight];
+    win.style.setProperty("--cw-np-x", `${Math.max(8, Math.min(right, innerWidth - w - 8))}px`);
+    win.style.setProperty("--cw-np-y", `${Math.max(8, Math.min(bottom, innerHeight - tall - 8))}px`);
+  };
+  const inside = () => {
+    if (win.hidden || card.matches || win.classList.contains("big") || !win.style.getPropertyValue("--cw-np-x")) return;
+    const at = win.getBoundingClientRect();
+    place(innerWidth - at.right, innerHeight - at.bottom);
+  };
+  addEventListener("resize", inside);
+  win.addEventListener("dragstart", e => e.preventDefault());
+  win.addEventListener("pointerdown", e => {
+    if (e.button || card.matches || win.classList.contains("big") || e.target.closest("input, .cw-np-q, button:not(.open)")) return;
+    const at = win.getBoundingClientRect();
+    let moved = false;
+    const move = m => {
+      const [x, y] = [m.clientX - e.clientX, m.clientY - e.clientY];
+      if (!moved && Math.hypot(x, y) < 6) return;
+      if (!moved) (moved = true), win.classList.add("moving"), win.setPointerCapture(e.pointerId);
+      place(innerWidth - at.right - x, innerHeight - at.bottom - y);
+    };
+    const done = () => {
+      win.removeEventListener("pointermove", move);
+      win.classList.remove("moving");
+      if (!moved) return;
+      // (The press that moved it opens nothing.)
+      const stop = c => (c.preventDefault(), c.stopPropagation());
+      win.addEventListener("click", stop, { capture: true, once: true });
+      setTimeout(() => win.removeEventListener("click", stop, { capture: true }));
+    };
+    win.addEventListener("pointermove", move);
+    win.addEventListener("pointerup", done, { once: true });
+    win.addEventListener("pointercancel", done, { once: true });
+  });
 
   function mount(el) {
     const t = () => now.track();

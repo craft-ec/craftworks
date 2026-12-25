@@ -140,7 +140,7 @@ export async function mount(ctx, el) {
     const host = h("div");
     const href = ref => at.href(`lists/${ref}`);
     listView = ctx.view(host, {
-      read: async () => (await bundles.of(sp)).map(b => b.item).filter(look.isPlaylist),
+      read: async () => (await bundles.of.strict(sp)).map(b => b.item).filter(look.isPlaylist),
       draw: ls => look.tiles(ls, { href, by: !!sp }),
       looks: { empty: () => theme.state(`No playlists yet. Make one here, or choose “Add to a playlist” from the ⋯ menu of a song, a podcast or a video.`), loading: () => theme.loading("Reading the playlists…") },
     });
