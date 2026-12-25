@@ -231,6 +231,12 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   its own address lists before anything is put in them, so a page of any version finds every part: names by first letter,
   genre, category, year, platform, format and license by item type. Not catalogued: a photo's place (it would say who was
   where), an ISBN (one book), numbers within an album or show. Private, unlisted, PRO/VIP and members' items never are.
+  How a name is written into its key (`norm`: letter case, accents' composition, quotes and dashes made one, other
+  scripts' marks kept) is part of the ADDRESS, so a change to it needs a new number too.
+- **Who keeps the catalogs.** A list is on the network only while some node holds it, and a node drops what it was not
+  asked for once it holds too many. So once a day each owner's page reads the lists its own items belong in, writes what is
+  missing again (the names and the parts too), and hands their ids to its node to keep (`identity.keepOnNode`), which
+  reads them daily with no page open. It also lists public items of others found in no list, a few authors at a time.
 - **Nothing is asked for that a record does not say exists.** A "not there" costs the network a whole search (a minute
   or more on a real network), so every read follows a record: a table's place in its writer's catalog (never made / at
   its blinded name), a space's writers in its sealed writers bag, a public space's act writers in its acts bag, a public
