@@ -1,5 +1,5 @@
 // YOUR ITEMS, ONE PRIVATE LIST (`packages/yours.js`): an answer only once it holds every item of the kinds asked; made to
-// match the places read, dropping only what a place read shows gone; a write only where something differs.
+// match the places read, dropping only what was removed (not found is not removed); a write only where something differs.
 //   node --test tools/yours-list.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -37,7 +37,7 @@ test("no answer until every item of the kinds asked is listed, from then on", as
   await yours.keep([song("a", 50)], { kinds: ["music"], since: 0, whole: true });
   assert.equal((await yours.held(["music"], 0)).length, 1);
 });
-test("dropped only where its place was read; nothing written when nothing differs", async () => {
+test("dropped only where it was removed; nothing written when nothing differs", async () => {
   const { yours, writes } = await made();
   const all = [song("a", 50), there("b", 60, "S1"), there("c", 70, "S2")];
   await yours.keep(all, { kinds: ["music"], whole: true });
@@ -45,7 +45,7 @@ test("dropped only where its place was read; nothing written when nothing differ
   await yours.keep(all, { kinds: ["music"], whole: true });
   assert.equal(writes.length, n, "the same again writes nothing");
   await yours.keep([song("a", 50)], { kinds: ["music"], gone: e => e.board?.id === "S1" });
-  assert.deepEqual((await yours.held(["music"])).map(x => x.title).sort(), ["a", "c"], "S2 was not read: its item stays");
+  assert.deepEqual((await yours.held(["music"])).map(x => x.title).sort(), ["a", "c"], "not found in S2: its item stays");
 });
 test("made, changed and removed here", async () => {
   const { yours } = await made();

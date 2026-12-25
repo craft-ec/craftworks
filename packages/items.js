@@ -324,6 +324,9 @@ export async function start(ctx) {
         list: () => (learnKinds(), dedupe([...a.list(), ...b.list()], x => x.id).map(x => ({ ...x, pub: pubOfItem(x) }))),
         // A vote in both tables is one vote.
         reactions: () => dedupe([...a.reactions(), ...b.reactions()], x => `${x.item}|${x.emoji}|${x.by}`),
+        // (By its members' table: a public copy is also taken back when its item stops being public.)
+        removedBy: id => a.removedBy(id),
+        states: () => [a.state, b.state],
         mayRemove: it => a.mayRemove(it),
         mayEdit: it => a.mayEdit(it),
         mayAbout: (id, action) => a.mayAbout(id, action),
@@ -414,6 +417,8 @@ export async function start(ctx) {
       return {
         list: () => [...pub.list(), ...(priv?.list() ?? []).map(x => ({ ...x, private: true }))],
         reactions: () => [...pub.reactions(), ...(priv?.reactions() ?? [])],
+        // (By the table it was in: an item made private leaves the public one, and is not gone.)
+        removedBy: (id, { private: p = false } = {}) => (p ? priv?.removedBy(id) : pub.removedBy(id)) ?? null,
         mayRemove: it => it.by === acc.id,
         mayEdit: it => it.by === acc.id,
         onChange: f => (pub.onChange(f), changedHere.push(f)),
@@ -908,6 +913,7 @@ export async function start(ctx) {
       dids.length ? profilePosts(dids, [], kinds, since, { soon }) : [],
     ]);
     const all = [...listed, ...inProfiles, ...inRooms];
+    if (src.yours) all.push(...(await ctx.optional("items: your list", yoursUnread(kinds, since, all), () => [])));
     const out = ctx.stated(by ? all.filter(p => p.by === by) : all, sps.length ? inRooms.state : soon && !all.length ? inProfiles.state : null);
     // (Any of them not answered yet: what is missing may still come, so nothing older is read in its place.)
     out.arriving = [inRooms, listed, inProfiles].some(x => x.state?.s === "unknown");
@@ -1010,14 +1016,27 @@ export async function start(ctx) {
     if (it.asked > since) {
       const before = it.asked;
       it.asked = since;
-      ctx.background("items: your places read", readYours(list, ks, since).then(() => ((it.done = Math.min(it.done, since)), held && nodeDoor.dataChanged()), e => ((it.asked = before), Promise.reject(e))));
+      ctx.background("items: your places read", readYours(list, ks, since).then(rooms => ((it.rooms = rooms), (it.done = Math.min(it.done, since)), held && nodeDoor.dataChanged()), e => ((it.asked = before), Promise.reject(e))));
     }
     if (!held) return null;
     const self = await me();
     return ctx.stated(
-      held.map(e => ({ ...shape({ ...e, id: idOf(e.ref), by: self }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: !e.cut })),
+      held.map(e => listedAs(e, self)),
       { s: "unknown", why: "from your list: the places they are in are being read" },
     );
+  }
+  const listedAs = (e, self) => ({ ...shape({ ...e, id: idOf(e.ref), by: self }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: !e.cut });
+  // …and, once the places answer for themselves, those of a place that has NOT answered: listed still, never "none".
+  const answered = r => r.states().every(st => ["present", "absent"].includes(st?.s));
+  async function yoursUnread(ks, since, got) {
+    const rooms = placesRead.get(ks.join())?.rooms;
+    if (!rooms || ![...rooms.values()].some(r => !answered(r))) return [];
+    const [self, held] = [await me(), await (await ctx.require("yours")).held(ks, since)];
+    const here = new Set(got.map(p => p.ref));
+    return (held ?? []).filter(e => {
+      const r = rooms.get(e.board?.id ?? null);
+      return !here.has(e.ref) && r && !answered(r) && r.removedBy(idOf(e.ref), e) !== self;
+    }).map(e => listedAs(e, self));
   }
   // What the list keeps of an item (null: not one of this person's own that stand alone).
   const yoursOf = (it, ref, board, self) => (it.by === self && TOP.has(it.kind) && !it.meta?.space && !it.meta?.movedTo ? { ...shape(it, ref, board), pub: !!it.pub } : null);
@@ -1025,24 +1044,31 @@ export async function start(ctx) {
     const self = await me();
     const mine = await profileRoom(self);
     await Promise.all([mine.settled, mine.whenPrivate()]);
-    const inside = new Set((await space.mine.strict()).map(s => s.id));
-    const read = new Set();
+    const left = await space.left();
+    const read = new Map();
     const sps = await boards();
     const there = await Promise.all(
       sps.map(async sp => {
         const r = await boardRoom(sp);
         await r.settled;
         await (since ? r.since(since) : r.loadAll());
-        if (!["present", "absent"].includes(r.state?.s)) return [];
-        read.add(sp.id);
+        read.set(sp.id, r);
+        if (!answered(r)) return [];
         return r.list().map(it => yoursOf(it, `space:${sp.id}/${it.id}`, { id: sp.id, name: sp.name }, self));
       }),
     );
-    const own = mine.states().every(st => ["present", "absent"].includes(st?.s));
+    const own = answered(mine);
     const all = [...mine.list().map(it => yoursOf(it, itemRef(it.by, it.id), null, self)), ...there.flat()].filter(it => it && ks.includes(it.kind) && it.at >= since);
-    // (Dropped only on evidence: its place was read and does not hold it, or this person is not in that space any more.)
-    const gone = e => (e.board ? read.has(e.board.id) || !inside.has(e.board.id) : own);
-    await list.keep(all, { kinds: ks, since, whole: own && read.size === sps.length, gone });
+    // DROPPED ONLY WHERE IT WAS REMOVED: its place holds this person's deletion of it, or a pointer to where it moved, or
+    // they left that space. Not found is not removed (12-25, live v472: every node had lost someone's posts, and the list,
+    // the one record left of them, emptied itself).
+    const gone = e => {
+      const r = e.board ? read.get(e.board.id) : mine;
+      const id = idOf(e.ref);
+      return (e.board && left.has(e.board.id)) || r?.removedBy(id, e) === self || !!r?.list().find(it => it.id === id)?.meta?.movedTo;
+    };
+    await list.keep(all, { kinds: ks, since, whole: own && [...read.values()].every(answered), gone });
+    return new Map([[null, mine], ...read]);
   }
   // ONE MADE OR CHANGED HERE, listed as its place now holds it (behind the write, never waited on); `gone`: removed.
   const noteYours = (ref, gone = false) =>

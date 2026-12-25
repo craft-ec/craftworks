@@ -11,7 +11,7 @@
 //   await yours.newest(kinds, n)       // how far back the newest n go: { since, more }, or null: not held that far
 //   await yours.note(ref, item)        // one made or changed here (null: gone)
 //   await yours.keep(items, { kinds, since, whole, gone })   // the places read: the list made to match them
-//                                      // (`gone(entry)`: its place was read, so an entry not in `items` is dropped)
+//                                      // (`gone(entry)`: it was removed; one merely not found stays listed)
 const MOST = 8192; // a row at most this long: a bigger item is listed CUT (`cut`: no cover, then a short text), whole once its place is read
 const MARK = "~";
 const FIELDS = ["kind", "title", "body", "at", "edited", "aud", "private", "pub", "board", "files", "meta"];

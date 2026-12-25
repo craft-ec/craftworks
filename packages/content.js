@@ -156,15 +156,20 @@ export async function start(ctx) {
       const rs = await Promise.all(items.map(r => ctx.optional("content: t.page", t.page({ lo: `r-${r.key}-`, hi: `r-${r.key}.`, limit: 500 }).then(p => p.rows), () => [])));
       return [...rows, ...rs.flat()];
     };
+    // TAKEN OUT, as read: key → who did (a deletion is a row of its own; a row merely not found is not one — 12-25: nodes
+    // that had lost a person's posts made them look deleted).
+    const takenBy = new Map();
+    const pageSaid = p => (p.gone?.forEach(g => takenBy.set(g.key, r ? r.author(g) : me)), p.rows.forEach(x => takenBy.delete(x.key)), p);
     // (A person's public tail is one feed of plain rows: its page as stored, a removed row empty.)
     const text = new TextDecoder();
     const pageOf = open
       ? async ({ before = "", ...o }) => {
           if (t.absent) return { rows: [], next: null };
           const p = await t.page({ ...o, after: before });
-          return { rows: p.rows.filter(([, v]) => v.length).map(([k, v]) => ({ key: text.decode(k), value: text.decode(v) })), next: p.next };
+          const gone = p.rows.filter(([, v]) => !v.length).map(([k]) => ({ key: text.decode(k) }));
+          return pageSaid({ rows: p.rows.filter(([, v]) => v.length).map(([k, v]) => ({ key: text.decode(k), value: text.decode(v) })), next: p.next, gone });
         }
-      : o => t.page(o);
+      : async o => pageSaid(await t.page(o));
     // THE NEXT PAGE, older than what is held: items (time ids) newest first.
     async function older(n = 50) {
       if (!paged || !more) return 0;
@@ -303,6 +308,13 @@ export async function start(ctx) {
       return R.mayWrite({ action, item: root, writer: did, cred: it.meta?.cred ?? it.cred ?? null, r, at }) === true;
     };
     const reactionsOf = all => all.filter(x => x.kind === "reaction" && x.item && x.emoji && x.by).map(({ item, emoji, by, at, meta }) => ({ item, emoji, by, at, ...(meta?.cred ? { cred: meta.cred } : {}) }));
+    // WHO TOOK `id` OUT, where that was read here (their DID); null: it is here, or nothing says it was removed.
+    const removedBy = id => {
+      const row = rowsNow().find(x => x.key === id);
+      if (row) return open && !row.value ? container.did : null;
+      const at = open ? null : t.removed?.().find(x => x.key === id);
+      return (at ? (r ? r.author(at) : me) : takenBy.get(id)) ?? null;
+    };
     const list = () => {
       const all = every();
       // Reactions gathered onto the items they react to.
@@ -344,6 +356,7 @@ export async function start(ctx) {
     lists.onChange(() => changed.forEach(f => f()));
     return {
       list,
+      removedBy,
       // PAGED: the next older page (how many items it brought); whether any are left.
       older,
       since,
