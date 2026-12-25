@@ -3627,46 +3627,26 @@ mod js {
         pub fn tally_about(item: &str) -> String {
             hex(&craftworks_reputation::tally::about(item))
         }
-        /// A TALLY ENTRY's message to sign (`TokenSign`, the tally domain): account `did` used `item`, `secs` and `bytes` in
-        /// all, at `at` (minutes since 1970).
-        pub fn tally_message(item: &str, did: &[u8], secs: f64, bytes: f64, at: f64) -> Result<js_sys::Uint8Array, JsValue> {
-            use craftworks_reputation::tally as T;
-            Ok(js_sys::Uint8Array::from(&T::message(&T::about(item), &b32(did)?, secs as u32, bytes as u64, at as u32)[..]))
+        /// A viewer's MARK on `item`, hex (`secret`: 32 bytes only their account's devices hold).
+        pub fn tally_viewer(secret: &[u8], item: &str) -> Result<String, JsValue> {
+            Ok(hex(&craftworks_reputation::tally::viewer(&b32(secret)?, item)))
         }
-        /// …and the entry, signed (`sig`) by this node's key `key`.
-        pub fn tally_entry(item: &str, did: &[u8], key: &[u8], secs: f64, bytes: f64, at: f64, sig: &[u8]) -> Result<js_sys::Uint8Array, JsValue> {
+        /// A TALLY ENTRY: the viewer `secret` marks viewed `item` first on `day` (since 1970), for `secs` in all.
+        pub fn tally_entry(item: &str, secret: &[u8], day: u16, secs: f64) -> Result<js_sys::Uint8Array, JsValue> {
             use craftworks_reputation::tally as T;
-            let sig: [u8; 64] = sig.try_into().map_err(|_| err("a signature is 64 bytes".into()))?;
-            let e = T::Entry { about: T::about(item), did: b32(did)?, key: b32(key)?, secs: secs as u32, bytes: bytes as u64, at: at as u32, sig };
+            let e = T::Entry { about: T::about(item), viewer: T::viewer(&b32(secret)?, item), day, spent: T::spent(secs as u32) };
             Ok(js_sys::Uint8Array::from(&e.encode()[..]))
         }
-        /// THE TALLY of a list's items (what is not an entry left out): `[{ about, did, s, b, at }]`, one per item and
-        /// account — its largest totals, at its first entry's time (when it was viewed). `checked`: only entries signed by
-        /// the key they name, with it (`keys`, hex): whose device it is, the reader asks the account's card.
-        pub fn tally_read(items: js_sys::Array, checked: bool) -> Result<JsValue, JsValue> {
+        /// THE TALLY of a list's items (what is not an entry left out): `[{ about, viewer, s, day }]`, one per item and
+        /// mark — the largest time it says, at least (seconds), and its first day.
+        pub fn tally_read(items: js_sys::Array) -> Result<JsValue, JsValue> {
             use craftworks_reputation::tally as T;
-            struct One {
-                s: u32,
-                b: u64,
-                at: u32,
-                keys: std::collections::BTreeSet<[u8; 32]>,
+            let mut out: std::collections::BTreeMap<([u8; 16], [u8; 16]), (u8, u16)> = std::collections::BTreeMap::new();
+            for e in items.iter().filter_map(|i| T::Entry::decode(&js_sys::Uint8Array::new(&i).to_vec())) {
+                let o = out.entry((e.about, e.viewer)).or_insert((0, e.day));
+                *o = (o.0.max(e.spent), o.1.min(e.day));
             }
-            let mut out: std::collections::BTreeMap<([u8; 16], [u8; 32]), One> = std::collections::BTreeMap::new();
-            for e in items.iter().filter_map(|i| T::Entry::decode(&js_sys::Uint8Array::new(&i).to_vec())).filter(|e| !checked || e.signed()) {
-                let o = out.entry((e.about, e.did)).or_insert_with(|| One { s: 0, b: 0, at: e.at, keys: Default::default() });
-                (o.s, o.b, o.at) = (o.s.max(e.secs), o.b.max(e.bytes), o.at.min(e.at));
-                o.keys.insert(e.key);
-            }
-            let list: Vec<_> = out
-                .iter()
-                .map(|((about, did), o)| {
-                    let mut v = json!({ "about": hex(about), "did": account::did(did), "s": o.s, "b": o.b as f64, "at": o.at as f64 * 60_000.0 });
-                    if checked {
-                        v["keys"] = o.keys.iter().map(|k| hex(k)).collect();
-                    }
-                    v
-                })
-                .collect();
+            let list: Vec<_> = out.iter().map(|((about, viewer), (spent, day))| json!({ "about": hex(about), "viewer": hex(viewer), "s": T::secs(*spent), "day": day })).collect();
             js_sys::JSON::parse(&serde_json::Value::from(list).to_string())
         }
         /// The SIGNED VOUCH item (`reputation::item`): this node's credential and key seq picked from the account's

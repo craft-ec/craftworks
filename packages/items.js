@@ -255,6 +255,16 @@ export async function start(ctx) {
         }
       };
       const pubOfItem = it => isPublic(it);
+      // A VIEW, its time or data (`signals.unnamed`): never copied where anyone reads who gave it (`tell`); a copy from
+      // before 12-25 stays as it is.
+      const unnamed = v => {
+        try {
+          const x = JSON.parse(v);
+          return x.kind === "reaction" && signals.unnamed(x.emoji);
+        } catch {
+          return false;
+        }
+      };
       // THE SYNC: this person's rows — a public copy of each while ITS APP reads in public, none while it does not.
       let syncing = null;
       const sync = () =>
@@ -275,6 +285,7 @@ export async function start(ctx) {
           }
           for (const [k, v0] of inA) {
             if (pubOfValue(v0)) {
+              if (unnamed(v0)) continue;
               const v = await currentKeys(v0);
               if (inB.get(k) !== v) await b.putOwn(k, v);
             } else if (inB.has(k)) await b.dropOwn(k);
@@ -285,7 +296,7 @@ export async function start(ctx) {
           // DISCOVER: each public row listed where readers find it (this device's public board of the space).
           const where = { w: sp.self, t: space.board(sp, { pub: true }).messages, sp: { id: sp.id, name: sp.name } };
           for (const [k, v] of inA) {
-            if (!pubOfValue(v)) continue;
+            if (!pubOfValue(v) || unnamed(v)) continue;
             let x;
             try {
               x = JSON.parse(v);
@@ -479,18 +490,18 @@ export async function start(ctx) {
     }
     return votes;
   }
-  // …and from an item's TALLY (`index.about`: a signed entry per person, REWARDS §3a) — its author's own never counted; a
-  // person both in it and by a reaction (a page from before), once.
-  function tallyIn(votes, key, { tally: entries = [], more = false } = {}, { by, since = 0 }) {
+  // …and from an item's TALLY (`index.about`: an entry per person, by a mark that says nobody — REWARDS §3a). Its author's
+  // own view is never told, nor a person's who is counted by a reaction from before (`tell`).
+  function tallyIn(votes, key, { tally: entries = [], more = false } = {}, { since = 0 }) {
     votes.counts ??= new Map();
     if (more) (votes.more ??= new Set()).add(key);
     const of = votes.counts.get(key) ?? new Map();
     for (const e of entries) {
-      if (e.did === by || e.at < since) continue;
-      for (const [id, v] of [["view", true], ["time", e.s], ["data", e.b]]) {
+      if (e.day * 86400000 < since) continue;
+      for (const [id, v] of [["view", true], ["time", e.s]]) {
         if (!v) continue;
         const people = of.get(id) ?? new Map();
-        people.set(e.did, (people.get(e.did) ?? new Set()).add(v));
+        people.set(e.viewer, new Set([v]));
         of.set(id, people);
       }
     }
@@ -572,7 +583,7 @@ export async function start(ctx) {
     if (told?.size)
       for (const it of items) {
         const entries = kinds.includes(it.kind) && told.get(index.tallyAbout(`space:${sp.id}/${it.id}`));
-        if (entries) tallyIn(votes, it.id, { tally: entries }, { by: it.by, since });
+        if (entries) tallyIn(votes, it.id, { tally: entries }, { since });
       }
     const counts = new Map();
     for (const it of items) if (it.kind === "comment" && it.at >= since) counts.set(postOf(it), (counts.get(postOf(it)) ?? 0) + 1);
@@ -677,7 +688,7 @@ export async function start(ctx) {
       tally(r.reactions().filter(x => signalPasses(x.emoji, action => counts_(x.item, action, x.by, x.cred, x.at))), votes, since);
       for (const it of r.list()) if (it.kind === "comment" && it.at >= since && counts_(postOf(it), "comment", it.by, it.meta?.cred, it.at)) counts.set(postOf(it), (counts.get(postOf(it)) ?? 0) + 1);
     }
-    for (const [ref, x] of abouts) tallyIn(votes, ref, x, { by: whereOf(ref), since });
+    for (const [ref, x] of abouts) tallyIn(votes, ref, x, { since });
     const out = [];
     for (const r of rs)
       for (const it of r.list()) {
@@ -1484,40 +1495,43 @@ export async function start(ctx) {
     try {
       const it = await ctx.optional("items: get", get(ref, { outside }), () => null);
       if (!it || it.by === (await me()) || it.signaled?.view) return;
-      await signal(ref, "view", true, { outside });
-      await tell(ref, {}, outside);
+      await tell(it, {}, outside);
     } catch (e) {
       ctx.failed("posts", e, `a view not kept: ${e.message ?? e}`);
     }
   }
 
-  // TOLD IN ITS TALLY (`index.tallied`: view, time and data in one signed entry) — what someone reading the item from
-  // elsewhere counts: a person's item, in its own list; a public space's, from outside, in the space's (a member's use is in
-  // its room). Entries are never taken back, so one is added only once a total DOUBLED (and grew by a minute or 5 MB).
-  async function tell(ref, { s = 0, b = 0 }, outside) {
+  // A VIEW AND ITS TIME TOLD (owner 12-25: never who viewed). A PUBLIC item: in its TALLY alone (`index.tallied`: this
+  // person's mark on it, the day and the time as a power of two) — a person's item in its own list, a space's in the
+  // space's, its members' too — and never in their profile, which anyone reads. Entries are never taken back, so one is
+  // added only when it says more. One viewed before 12-25 is counted by the reaction it left then: not told twice.
+  // An item only its members read: their reaction in its room, sealed to them, as before.
+  async function tell(it, { s = 0 }, outside) {
+    const ref = it.ref;
     const inSpace = String(ref).startsWith("space:");
-    if (inSpace && (!outside || (await boardOf(ref)))) return;
-    const list = inSpace ? spaceBag(outside) : ref;
-    const [self, name] = [await me(), index.tallyAbout(ref)];
-    const had = (await index.about(list)).tally.find(e => e.did === self && e.about === name);
-    if (had && s - had.s < Math.max(60, had.s) && b - had.b < Math.max(5e6, had.b)) return;
-    // (A login build from before the tally does not sign it: found by a pointer to this person's profile, as before.)
-    await index.tallied(list, ref, { s, b }).catch(e => (ctx.failed("posts", e, `not in the tally: ${e.message ?? e}`), inSpace ? pointToSpace(outside) : pointTo(ref)));
+    if (inSpace ? !it.pub : it.private) {
+      await signal(ref, "view", true, { outside });
+      if (s) await signal(ref, "time", s, { outside });
+      return;
+    }
+    const mark = await index.markOn(ref);
+    if (!mark || it.signaled?.view) return;
+    const list = inSpace ? spaceBag({ id: spaceIdOf(ref) }) : ref;
+    const had = (await index.about(list)).tally.find(e => e.viewer === mark && e.about === index.tallyAbout(ref));
+    if (had && s < Math.max(60, had.s * 2)) return;
+    await index.tallied(list, ref, { s, day: had?.day });
   }
 
-  // USED: this person's running TIME and DATA on an item (`usage`), as its public counts — never on one's own; best
-  // effort, as a view.
-  async function used(ref, { s = 0, b = 0 } = {}) {
+  // USED: this person's running TIME on an item (`usage`), as its count — never on one's own; best effort, as a view.
+  async function used(ref, { s = 0 } = {}) {
     if (!(await me())) return; // a guest's: nobody's, as a view
     try {
       const outside = await ctx.optional("items: outsideOf", outsideOf(ref), () => null);
       const it = await ctx.optional("items: get", get(ref, { outside }), () => null);
       if (!it || it.by === (await me())) return;
-      if (s) await signal(ref, "time", s, { outside });
-      if (b) await signal(ref, "data", b, { outside });
-      await tell(ref, { s, b }, outside);
+      await tell(it, { s }, outside);
     } catch (e) {
-      ctx.failed("posts", e, `time and data not kept: ${e.message ?? e}`);
+      ctx.failed("posts", e, `time not kept: ${e.message ?? e}`);
     }
   }
 

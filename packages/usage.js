@@ -183,11 +183,10 @@ export async function start(ctx) {
     for (const a of out.values()) a.s = Math.round(a.s * 10) / 10;
     return [...out.values()];
   }
-  // THE PUBLIC COUNTS (`items.used`: an item's time and data, as its views — owner 10-06, a confidential roll-up
-  // later): this person's running total per item — every day's rows, and what `t:<ref>` held before days were all of it
-  // — given again once it grew by a minute or 5 MB, and by a TENTH, since it was last given (`gs`, `gb`: a long play
+  // THE PUBLIC COUNTS (`items.used`: an item's time, as its views; never whose — owner 12-25): this person's running total per item — every day's rows, and what `t:<ref>` held before days were all of it
+  // — given again once it grew by a minute, and by a TENTH, since it was last given (`gs`: a long play
   // is told a few times, not once a minute), or when the page goes.
-  const STEP = { s: 60, b: 5e6 };
+  const STEP = 60;
   const grown = (now, was, step) => now - was >= Math.max(step, was / 10);
   let writing = Promise.resolve();
   const flush = (leaving = false) =>
@@ -206,11 +205,11 @@ export async function start(ctx) {
       const items = await ctx.require("items");
       for (const ref of here) {
         const k = `t:${ref}`;
-        const was = { s: 0, b: 0, gs: 0, gb: 0, ...parse(t.rows().find(r => r.key === k)?.value) };
+        const was = { s: 0, b: 0, gs: 0, ...parse(t.rows().find(r => r.key === k)?.value) };
         const cur = { s: Math.round(was.s + (all.get(ref)?.s ?? 0)), b: was.b + (all.get(ref)?.b ?? 0) };
-        const due = grown(cur.s, was.gs, STEP.s) || grown(cur.b, was.gb, STEP.b) || (leaving && (cur.s > was.gs || cur.b > was.gb));
+        const due = grown(cur.s, was.gs, STEP) || (leaving && cur.s > was.gs);
         if (!due) continue;
-        await t.put(k, JSON.stringify({ ...was, gs: cur.s, gb: cur.b }));
+        await t.put(k, JSON.stringify({ ...was, gs: cur.s }));
         items.used(ref, cur);
       }
       if (failed) throw failed;

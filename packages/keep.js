@@ -29,7 +29,7 @@
 // THE KEEPERS BAG (rewards step 3): each file's public bag `keepers:<root>` (`index.point`), where a keeper says, once
 // a month, that it keeps the file (`{ did, m: "YYYY-MM" }`; the same claim again merges). A CLAIM, unsigned like every
 // pointer and public like a view count (owner 10-06: confidential later): it shows who keeps what; the proofs (step 4)
-// are what will make a claim count for pay. Its OWN files' and its spaces' files' holders claim too, once a pass finds
+// are what will make a claim count for pay. Never for a file it only WATCHED (12-25: it would say who). Its OWN files' and its spaces' files' holders claim too, once a pass finds
 // them whole (the uploader's node holds the original: the first keeper of anything).
 //
 // WITH NO PAGE OPEN (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
@@ -203,7 +203,7 @@ export async function start(ctx) {
       .catch(e => ({ error: e?.message ?? String(e) }))
       .finally(() => clearTimeout(timer));
     const { id: _id, ...rec } = await onNode(w.key, out);
-    if (!rec.error && rec.gens && rec.whole === rec.gens) await claim(w.root).catch(e => ctx.failed("keep", e, `not said in the keepers bag: ${e?.message ?? e}`));
+    // (Never said in its keepers bag: that would name who watched it — owner 12-25.)
     // A failure is retried within the hour, as a table's; a keep is good for a DAY.
     await (await keptTable()).put(w.key, JSON.stringify({ ...w.w, ...rec, at: rec.error ? Date.now() - DAY + RETRY : Date.now() }));
   }

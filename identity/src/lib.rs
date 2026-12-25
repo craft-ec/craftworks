@@ -71,15 +71,12 @@ pub const STANDING_DOMAIN: &[u8] = b"craftworks standing 2026-10-10\0";
 /// What every STAKE CLAIM's signed message begins with (TOKEN §7a: "I stake this much of the pool in this epoch, my
 /// witness key this one" — a claim cannot equivocate: one per staker per epoch, settled by the registry's merge).
 pub const CLAIM_DOMAIN: &[u8] = b"craftworks stake claim 2026-10-11\0";
-/// What every TALLY ENTRY's signed message begins with (REWARDS §3a: "I used this public item, this much" — shown beside
-/// it, never paid).
-pub const TALLY_DOMAIN: &[u8] = b"craftworks tally 2026-12-25\0";
 /// What every WITNESS SIGNATURE's message begins with (a chain entry's, or an epoch statement's root). NOT one of
 /// [`SIGN_DOMAINS`]: signing two entries at one place is the equivocation that burns the witness's stake, so only
 /// `WitnessSign` signs it — after recording the place durably, never a second entry there.
 pub const WITNESS_DOMAIN: &[u8] = b"craftworks witness 2026-10-11\0";
 /// The domains `TokenSign` signs under — and nothing else (a member's key signs its tables too).
-pub const SIGN_DOMAINS: &[&[u8]] = &[TOKEN_ENTRY_DOMAIN, VOUCH_DOMAIN, STANDING_DOMAIN, CLAIM_DOMAIN, TALLY_DOMAIN];
+pub const SIGN_DOMAINS: &[&[u8]] = &[TOKEN_ENTRY_DOMAIN, VOUCH_DOMAIN, STANDING_DOMAIN, CLAIM_DOMAIN];
 
 /// A STAKE CLAIM's message (the one form: the token's `StakeClaim` signs this).
 pub fn claim_message(definition: &[u8; 32], owner: &[u8; 32], amount: u128, epoch: u64, key: &[u8; 32]) -> Vec<u8> {
