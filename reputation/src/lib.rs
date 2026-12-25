@@ -38,7 +38,6 @@ pub mod item;
 pub mod keepers;
 pub mod misdeed;
 pub mod statement;
-pub mod tally;
 
 /// The most vouches of one account that count (its earliest).
 pub const BUDGET: usize = 10;

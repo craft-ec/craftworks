@@ -81,7 +81,7 @@ the keepers' share alone. Opens and views are never paid.
   45 and all of it (`tools/release-probes/k111-usage.mjs`, `tools/usage-count.test.mjs`).
 - **A public total is its giver's own word.** Nothing bounded it: a made-up 10^12 s would have been added in as given. Now it is bounded by
   the time since the item was made (`signals`' `most`), which makes a false one smaller, not true.
-- **THE TALLY (`reputation::tally`, `index.about`/`tallied`/`markOn`):** who used a public item is counted in the item's
+- **THE TALLY (`core::tally`, `index.about`/`tallied`/`markOn`):** who used a public item is counted in the item's
   own list (an item of a public space: in the space's), one 39-byte entry a person: which item, the viewer's MARK, the
   day they first viewed it, and the time as a power of two of minutes. A reader has the count from that one list, with no
   profile opened. It continues past a full bag (`bags.chained`), so it has no limit at 1,024: a feed reads its first 4

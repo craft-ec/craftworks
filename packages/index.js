@@ -118,7 +118,7 @@ export async function start(ctx) {
   const point = async (ref, item) => drop(await refAddress(ref), enc.encode(JSON.stringify(item)), "pointing");
   const pointers = async (ref, { show = false, strict = false } = {}) => parse(await read(await refAddress(ref), `the bag of ${ref}`, { show, strict }));
   // WHAT AN ITEM's (or a space's) LIST SAYS: who has something about it in their profile (`from`: comments, votes), and
-  // its TALLY — an entry per person who used it, by a mark that says nobody (`reputation::tally`: `{ about, viewer, s,
+  // its TALLY — an entry per person who used it, by a mark that says nobody (`core::tally`: `{ about, viewer, s,
   // day }`; REWARDS §3a), which needs no profile read. One list for both (one read), CONTINUED past a full bag as Discover's is: its first bag
   // at the address it always had. `bags`: how many of it are read (a long LIST of items: the first few — `more` says
   // there are more; an item's page: all).

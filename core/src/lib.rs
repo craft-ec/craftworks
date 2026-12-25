@@ -1206,6 +1206,9 @@ pub fn bytes32(what: &str, h: &str) -> Result<[u8; 32], String> {
 // THE RULES (crate `craftworks-rules`: the identity delegate runs them too) — re-exported, one implementation.
 pub use craftworks_rules::{allowance, editions, keeper, tokens, wallet, witness};
 
+/// (Here, not in `reputation`: that is in the login build, whose bytes change with what it is made from.)
+pub mod tally;
+
 #[cfg(all(target_arch = "wasm32", feature = "page"))]
 mod js {
     use super::*;
@@ -3623,24 +3626,24 @@ mod js {
         pub fn vouch_message(from: &[u8], to: &[u8], at: f64, on: bool) -> Result<js_sys::Uint8Array, JsValue> {
             Ok(js_sys::Uint8Array::from(&craftworks_reputation::item::Item::message(&b32(from)?, &b32(to)?, at as u64, on)[..]))
         }
-        /// AN ITEM's name in its tally (`reputation::tally`), hex.
+        /// AN ITEM's name in its tally (`core::tally`), hex.
         pub fn tally_about(item: &str) -> String {
-            hex(&craftworks_reputation::tally::about(item))
+            hex(&crate::tally::about(item))
         }
         /// A viewer's MARK on `item`, hex (`secret`: 32 bytes only their account's devices hold).
         pub fn tally_viewer(secret: &[u8], item: &str) -> Result<String, JsValue> {
-            Ok(hex(&craftworks_reputation::tally::viewer(&b32(secret)?, item)))
+            Ok(hex(&crate::tally::viewer(&b32(secret)?, item)))
         }
         /// A TALLY ENTRY: the viewer `secret` marks viewed `item` first on `day` (since 1970), for `secs` in all.
         pub fn tally_entry(item: &str, secret: &[u8], day: u16, secs: f64) -> Result<js_sys::Uint8Array, JsValue> {
-            use craftworks_reputation::tally as T;
+            use crate::tally as T;
             let e = T::Entry { about: T::about(item), viewer: T::viewer(&b32(secret)?, item), day, spent: T::spent(secs as u32) };
             Ok(js_sys::Uint8Array::from(&e.encode()[..]))
         }
         /// THE TALLY of a list's items (what is not an entry left out): `[{ about, viewer, s, day }]`, one per item and
         /// mark — the largest time it says, at least (seconds), and its first day.
         pub fn tally_read(items: js_sys::Array) -> Result<JsValue, JsValue> {
-            use craftworks_reputation::tally as T;
+            use crate::tally as T;
             let mut out: std::collections::BTreeMap<([u8; 16], [u8; 16]), (u8, u16)> = std::collections::BTreeMap::new();
             for e in items.iter().filter_map(|i| T::Entry::decode(&js_sys::Uint8Array::new(&i).to_vec())) {
                 let o = out.entry((e.about, e.viewer)).or_insert((0, e.day));
