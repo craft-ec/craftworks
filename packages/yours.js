@@ -11,7 +11,7 @@
 //   await yours.note(ref, item)        // one made or changed here (null: gone)
 //   await yours.keep(items, { kinds, since, whole, gone })   // the places read: the list made to match them
 //                                      // (`gone(entry)`: its place was read, so an entry not in `items` is dropped)
-const MOST = 8192; // a row at most this long: a bigger item (a long form, a book) shows once its place is read
+const MOST = 8192; // a row at most this long: a bigger item without its text, then without its pictures (`cut`) — whole once its place is read
 const MARK = "~";
 const FIELDS = ["kind", "title", "body", "at", "edited", "aud", "private", "pub", "board", "files", "meta"];
 export async function start(ctx) {
@@ -21,8 +21,11 @@ export async function start(ctx) {
   addEventListener("craftworks:auth", () => (table = null));
 
   const rowOf = it => {
-    const v = JSON.stringify(Object.fromEntries(FIELDS.filter(k => it[k] !== undefined && it[k] !== null && it[k] !== false && it[k] !== "").map(k => [k, it[k]])));
-    return v.length > MOST ? null : v;
+    const of = x => JSON.stringify(Object.fromEntries([...FIELDS, "cut"].filter(k => x[k] !== undefined && x[k] !== null && x[k] !== false && x[k] !== "").map(k => [k, x[k]])));
+    // (A cover is 10 KB and more: what has one was in no list. What it is — its kind, its fields, its files' tags — stays.)
+    const bare = { ...it, body: "", cut: true };
+    const less = [it, bare, { ...bare, files: (it.files ?? []).map(({ preview, inline, ...f }) => f) }];
+    return less.map(of).find(v => v.length <= MOST) ?? null;
   };
   const itemOf = row => {
     try {

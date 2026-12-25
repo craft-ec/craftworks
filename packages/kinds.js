@@ -18,6 +18,7 @@
 //   kinds.attaching()        // kinds that ATTACH to another item (`in`): a subtitle to a video or an audio item
 //   kinds.attachesTo("caption")   // the domains it attaches to: ["video", "audio"]
 //   kinds.attachLabel("caption", "music")   // "Lyrics" ("Transcript" on a podcast, "Captions" on a video)
+//   kinds.catalogsOf("music")     // ["artist", "album", …]: what it is browsed by, declared in its schema (`CATALOGS`)
 //   kinds.parts("movie")     // its PAGE's parts (`item-page`): { look: "player"|"card", votes, comments, about } — what
 //                            // shows around the item, declared once per domain, never per app
 //   kinds.action("ballot")   // the policy action a kind is written under when not the default ("vote"), else null
@@ -25,33 +26,64 @@
 //                             // "subtitle") — content decides, not the app showing it (one app may show every domain)
 // The domains kept private at first in their maker's own space (`yoursStartsAs`).
 const KEPT_PRIVATE = new Set(["file", "note", "doc", "sheet", "slides", "wiki", "bundle", "chat"]);
+// THE CATALOGS: what items are browsed by — an artist, a writer, a genre, a year … Each kind's schema below says, beside
+// its fields, which it goes in (its last column); kinds SHARE one (a book and an audiobook of one writer are under one
+// name). `media-catalog` sorts by them, `catalog` keeps the public ones as bags: a new kind, or a new field, is in both by
+// being declared here, never by code of its own. A catalog:
+// - `parts`: what names an entry in it — the fields each part is read from, and how (`as`): "credits" (who made it, "A
+//   feat. B" two), "list" ("a, b"), "text", "year". One part: the item goes under EVERY name its fields give. Several:
+//   under one, the first name of each (`or`: the first of its fields that says anything); the last must be there.
+// - `split`: a crowded one (a genre, a year) keeps each kind of item in a part of its own, so what shows songs never reads
+//   the movies. Parts of ONE catalog, and it lists them (`catalog`): whoever reads it finds every part there is.
+// ONE CATALOG A FIELD, never one for two together (a genre in a year): those are matched by the page that asks, by `ref`.
+// (NOT CATALOGUED, on purpose: a photo's `location` — a public list of who took pictures where; `isbn` — one book; a
+// number within something else — a track, a season; a caption's language and a paste's: nothing shows lists of them.)
+const CATALOGS = {
+  artist: { label: "Artist", plural: "Artists", parts: [{ of: ["artist", "albumArtist"], as: "credits" }] },
+  album: { label: "Album", plural: "Albums", parts: [{ or: ["albumArtist", "artist"], as: "credits" }, { or: ["album"], as: "text" }] },
+  show: { label: "Show", plural: "Shows", parts: [{ of: ["show"], as: "text" }] },
+  book: { label: "Audiobook", plural: "Audiobooks", parts: [{ or: ["author"], as: "text" }, { or: ["book", "title"], as: "text" }] },
+  author: { label: "Author", plural: "Authors", parts: [{ of: ["author", "writer"], as: "credits" }] },
+  person: { label: "Person", plural: "People", parts: [{ of: ["director", "cast", "host", "narrator"], as: "list" }] },
+  genre: { label: "Genre", plural: "Genres", parts: [{ of: ["genre"], as: "list" }], split: true },
+  category: { label: "Category", plural: "Categories", parts: [{ of: ["category"], as: "list" }], split: true },
+  year: { label: "Year", plural: "Years", parts: [{ of: ["year", "taken"], as: "year" }], split: true },
+  publisher: { label: "Publisher", plural: "Publishers", parts: [{ of: ["publisher"], as: "text" }] },
+  platform: { label: "Platform", plural: "Platforms", parts: [{ of: ["platform"], as: "list" }], split: true },
+  format: { label: "Format", plural: "Formats", parts: [{ of: ["format"], as: "list" }], split: true },
+  software: { label: "Software", plural: "Software", parts: [{ of: ["software"], as: "text" }] },
+  license: { label: "License", plural: "Licenses", parts: [{ of: ["license"], as: "text" }], split: true },
+  camera: { label: "Camera", plural: "Cameras", parts: [{ of: ["camera"], as: "text" }] },
+  medium: { label: "Medium", plural: "Media", parts: [{ of: ["medium"], as: "list" }] },
+};
 export async function start() {
+  // (A kind, its domain, its name, its fields — and the catalogs it goes in.)
   const CATALOG = [
     // Video
-    ["video", "video", "Video", ["category"]],
-    ["movie", "video", "Movie", ["year", "director", "cast", "genre"]],
-    ["episode", "video", "TV episode", ["show", "season", "episode", "year", "genre"]],
-    ["music-video", "video", "Music video", ["artist", "album", "year", "genre"]],
-    ["short", "video", "Short", ["category"]],
+    ["video", "video", "Video", ["category"], ["category", "artist", "album", "genre", "year"]],
+    ["movie", "video", "Movie", ["year", "director", "cast", "genre"], ["person", "genre", "year"]],
+    ["episode", "video", "TV episode", ["show", "season", "episode", "year", "genre"], ["show", "person", "genre", "year"]],
+    ["music-video", "video", "Music video", ["artist", "album", "year", "genre"], ["artist", "album", "genre", "year"]],
+    ["short", "video", "Short", ["category"], ["category", "artist"]],
     // Audio
-    ["audio", "audio", "Audio", ["category"]],
-    ["music", "audio", "Music", ["artist", "album", "track", "year", "genre", "albumArtist", "disc"]],
-    ["podcast", "audio", "Podcast", ["show", "season", "episode", "host", "category"]],
-    ["audiobook", "audio", "Audiobook", ["author", "book", "chapter", "narrator", "year", "genre"]],
+    ["audio", "audio", "Audio", ["category"], ["category", "artist", "album", "genre", "year"]],
+    ["music", "audio", "Music", ["artist", "album", "track", "year", "genre", "albumArtist", "disc"], ["artist", "album", "genre", "category", "year"]],
+    ["podcast", "audio", "Podcast", ["show", "season", "episode", "host", "category"], ["show", "person", "category", "genre", "year"]],
+    ["audiobook", "audio", "Audiobook", ["author", "book", "chapter", "narrator", "year", "genre"], ["author", "book", "person", "genre", "year"]],
     // Image
     ["image", "image", "Image", []],
-    ["photo", "image", "Photo", ["location", "taken", "camera"]],
-    ["artwork", "image", "Artwork", ["artist", "medium"]],
+    ["photo", "image", "Photo", ["location", "taken", "camera"], ["camera", "year"]],
+    ["artwork", "image", "Artwork", ["artist", "medium"], ["artist", "medium"]],
     // Book (Books: read in the reader — a PDF, an EPUB, a CBZ)
-    ["book", "book", "Book", ["author", "publisher", "year", "isbn"]],
-    ["comic", "book", "Comic", ["writer", "artist", "issue", "publisher"]],
+    ["book", "book", "Book", ["author", "publisher", "year", "isbn"], ["author", "publisher", "year"]],
+    ["comic", "book", "Comic", ["writer", "artist", "issue", "publisher"], ["author", "artist", "publisher"]],
     // File (Drive: what was uploaded, any type — `file`, the general one)
     ["file", "file", "File", []],
     ["folder", "file", "Folder", []],
-    ["asset", "file", "Asset", ["format", "software"]],
-    ["game", "file", "Game", ["platform", "genre", "version"]],
-    ["software", "file", "Software", ["platform", "version", "license"]],
-    ["dataset", "file", "Dataset", ["format", "schema"]],
+    ["asset", "file", "Asset", ["format", "software"], ["format", "software"]],
+    ["game", "file", "Game", ["platform", "genre", "version"], ["platform", "genre"]],
+    ["software", "file", "Software", ["platform", "version", "license"], ["platform", "license"]],
+    ["dataset", "file", "Dataset", ["format", "schema"], ["format"]],
     // Text
     ["post", "text", "Post", []],
     // Bundle (a set of items of any kind, an item of its own — its members in `meta.members`, kept by the Bundle app)
@@ -119,7 +151,7 @@ export async function start() {
   // The POLICY ACTION a kind is written under where it is not the default (an item stands: `post`; one attaches:
   // `comment`) — Vote's records are VOTING: a ballot, a delegation, a tally are checked against who may `vote`.
   const ACTION = { ballot: "vote", delegation: "vote", tally: "vote" };
-  const byKind = new Map(CATALOG.map(([kind, domain, label, fields]) => [kind, Object.freeze({ kind, domain, label, fields: Object.freeze(fields) })]));
+  const byKind = new Map(CATALOG.map(([kind, domain, label, fields, catalogs = []]) => [kind, Object.freeze({ kind, domain, label, fields: Object.freeze(fields), catalogs: Object.freeze(catalogs) })]));
   const onTo = new Map(ATTACHING.map(([kind, domain, label, fields, to]) => [kind, Object.freeze({ kind, domain, label, fields: Object.freeze(fields), to: Object.freeze(to), attaches: true })]));
   // A FIELD's USUAL ANSWERS, offered as it is typed (never the only ones), by the item's domain; and the fields that
   // differ from one item to the next (several uploaded or corrected at once share the others).
@@ -166,6 +198,10 @@ export async function start() {
     inDomain: domain => CATALOG.filter(c => c[1] === domain).map(c => c[0]),
     isBundle: kind => kind === "bundle",
     all: () => [...byKind.keys()],
+    // THE CATALOGS (above): all of them; those a kind goes in; the kinds that go in one.
+    catalogs: () => CATALOGS,
+    catalogsOf: kind => byKind.get(kind)?.catalogs ?? [],
+    inCatalog: by => CATALOG.filter(c => c[4]?.includes(by)).map(c => c[0]),
     fieldLabel: f => LABELS[f] ?? f,
     choices: (f, domain) => CHOICES[f]?.[domain] ?? [],
     oneEach: f => ONE_EACH.has(f),

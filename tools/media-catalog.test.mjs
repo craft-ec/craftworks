@@ -1,7 +1,9 @@
 // WHAT MEDIA IS BROWSED BY (`packages/media-catalog.js`): node --test tools/media-catalog.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { of, details, artistsOf, pathOf, readPath, placesOf } from "../packages/media-catalog.js";
+import { make } from "../packages/media-catalog.js";
+import { start as kindsOf } from "../packages/kinds.js";
+const { of, details, artistsOf, pathOf, readPath, placesOf } = make(await kindsOf());
 
 let n = 0;
 const item = (kind, title, meta = {}, more = {}) => ({ ref: `did:a/${++n}`, by: "did:a", kind, title, meta, at: n, files: [], ...more });
@@ -61,4 +63,18 @@ test("an address holds any name", () => {
   assert.equal(readPath("p/did:a/1"), null);
   assert.equal(readPath("artist"), null);
   assert.deepEqual(placesOf(item("music", "x", { artist: "AC/DC", album: "Back in Black", year: "1980" })).map(p => p.path), ["artist/AC%2FDC", "album/AC%2FDC/Back%20in%20Black", "year/1980"]);
+});
+
+test("every catalog is its schema's: a book, a comic and an audiobook of one writer are under one name", () => {
+  const its = [item("book", "The Dispossessed", { author: "Ursula K. Le Guin", publisher: "Harper", year: "1974" }), item("comic", "Earthsea", { writer: "URSULA K. LE GUIN" }), item("audiobook", "Part one", { author: "Ursula K. Le Guin", book: "The Left Hand of Darkness" })];
+  assert.equal(of(its).find("author", ["ursula k. le guin"]).items.length, 3);
+  assert.deepEqual(placesOf(its[0]).map(p => p.by), ["author", "publisher", "year"]);
+  assert.deepEqual(placesOf(item("movie", "Alien", { director: "Ridley Scott", cast: "Sigourney Weaver, John Hurt", genre: "Horror" })).filter(p => p.by === "person").map(p => p.field), ["director", "cast", "cast"]);
+  // (A photo's place is on no list.)
+  assert.deepEqual(placesOf(item("photo", "Home", { location: "12 Some Street", taken: "2024-05-01" })).map(p => p.path), ["year/2024"]);
+});
+test("every catalog a schema names is one there is", async () => {
+  const kinds = await kindsOf();
+  for (const k of kinds.all())
+    for (const by of kinds.catalogsOf(k)) assert.ok(kinds.catalogs()[by], `${k}: ${by}`);
 });

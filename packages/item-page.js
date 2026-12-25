@@ -77,7 +77,7 @@ export async function start(ctx) {
 
   // PLAYED LATER: an audio or a video put in the queue (`now-playing`), from its ⋯ menu.
   function queueing(it, outside) {
-    if (!["audio", "video"].includes(kinds.domain(it.kind))) return [];
+    if (!["audio", "video", "book"].includes(kinds.domain(it.kind))) return [];
     const put = (textContent, done, next) =>
       h("button", { type: "button", textContent, onclick: e => {
         e.stopPropagation();
@@ -180,7 +180,7 @@ export async function start(ctx) {
       const linked = new Set(mediaPlaces.map(p => p.field));
       const fields = [
         ...[...linked].map(f => h("span", {}, `${kinds.fieldLabel(f)}: `, ...mediaPlaces.filter(p => p.field === f).flatMap((p, i) => [i ? ", " : null, h("a", { href: `${back}/${p.path}`, textContent: p.name })]))),
-        ...(k?.fields ?? []).filter(x => it.meta?.[x] && !linked.has(x) && !(x === "director" && linked.has("cast"))).map(x => h("span", { textContent: `${kinds.fieldLabel(x)}: ${it.meta[x]}` })),
+        ...(k?.fields ?? []).filter(x => it.meta?.[x] && !linked.has(x)).map(x => h("span", { textContent: `${kinds.fieldLabel(x)}: ${it.meta[x]}` })),
       ];
       page.append(
         ...[

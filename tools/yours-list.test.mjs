@@ -50,11 +50,13 @@ test("made, changed and removed here", async () => {
   await yours.note("did:me/a", null);
   assert.deepEqual(await yours.held(["music"]), []);
 });
-test("a table not read yet writes nothing; an item too big for a row is not listed", async () => {
+test("a table not read yet writes nothing; an item too big for a row is listed without its text and pictures", async () => {
   const unread = await made("unknown");
   await unread.yours.keep([song("a", 50)], { kinds: ["music"], whole: true });
   assert.equal(unread.writes.length, 0);
   const { yours } = await made();
-  await yours.keep([song("a", 50, { body: "x".repeat(9000) }), song("b", 51)], { kinds: ["music"], whole: true });
-  assert.deepEqual((await yours.held(["music"])).map(x => x.title), ["b"]);
+  const cover = [{ key: "f", tags: { artist: "A" }, preview: "p".repeat(12000) }];
+  await yours.keep([song("a", 50, { body: "x".repeat(9000) }), song("b", 51), song("c", 52, { files: cover, meta: { album: "B" } })], { kinds: ["music"], whole: true });
+  const [a, b, c] = await yours.held(["music"]);
+  assert.deepEqual([a.title, a.cut, b.cut, c.cut, c.files, c.meta], ["a", true, undefined, true, [{ key: "f", tags: { artist: "A" } }], { album: "B" }]);
 });

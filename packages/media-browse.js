@@ -4,12 +4,15 @@
 // show with its seasons, a genre, a year …). Made from the items that place reads for this person (`where.read`): what
 // they may not open is in no list. What goes in which group is `media-catalog`'s; the plain list with its feed bar is
 // the app's own (`…/all`).
+// IN PUBLIC (`who` "discover") a page of one of them, and a list of their names, is read from that catalog's own public
+// list (`catalog`), the newest first and more on asking — never everybody's items sorted here; what this person's own
+// places hold beside it (their items, their spaces', whom they follow) is added as it is read.
 //
 //   const browse = await ctx.require("media-browse");
 //   browse.reads(sub)                       // this address (after the place's) is one of its pages
 //   const b = browse.open({ at, app, domain, yours });   host.append(b.el);   b.stop()
 export async function start(ctx) {
-  const [M, theme, kinds, cards, directory] = await Promise.all(["media-catalog", "theme", "kinds", "cards", "directory"].map(n => ctx.require(n)));
+  const [M, theme, kinds, cards, directory, catalog] = await Promise.all(["media-catalog", "theme", "kinds", "cards", "directory", "catalog"].map(n => ctx.require(n)));
   const { h, icon, blank } = theme;
   const style = h("style", { textContent: `@layer components {
     .cw-lib { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--cw-space-5); }
@@ -44,6 +47,11 @@ export async function start(ctx) {
     .cw-lib .art .cw-face { width: 100%; height: 100%; border-radius: inherit; }
     .cw-lib .art .len { position: absolute; right: 6px; bottom: 6px; background: rgba(0, 0, 0, .8); color: #fff; font-size: var(--cw-text-xs); padding: 1px 5px; border-radius: 4px; font-variant-numeric: tabular-nums; }
     .cw-lib .art .done { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--cw-accent); }
+    /* A WRITER, a publisher: their books, one over another (a face nobody gave would be a made-up one). */
+    .cw-lib .art.pile { background: none; box-shadow: none; overflow: visible; border-radius: 0; }
+    .cw-lib .art.pile img { position: absolute; bottom: 0; left: 50%; width: 58%; height: auto; max-height: 96%; aspect-ratio: 2 / 3; border-radius: 4px 8px 8px 4px; box-shadow: var(--cw-shadow); translate: calc(-50% + var(--n) * 34%) 0; scale: calc(1 - .12 * var(--n) * var(--n)); z-index: calc(3 - var(--z)); }
+    .cw-lib a:hover > .art.pile img { transform: none; }
+    .cw-lib .top > .art.pile { width: 230px; aspect-ratio: 1.15; box-shadow: none; }
     .cw-lib .tile b { font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
     .cw-lib .tile span.s { color: var(--cw-muted); font-size: var(--cw-text-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .cw-lib .tile.mid { text-align: center; }
@@ -112,10 +120,12 @@ export async function start(ctx) {
   document.head.append(style);
 
   // WHAT EACH APP IS BROWSED BY, in its order: a page of ONE KIND (`kind/movie`), or of a dimension (`media-catalog`).
-  const LISTS = { artists: "artist", albums: "album", shows: "show", podcasts: "show", books: "book", genres: "genre", categories: "category", years: "year", people: "person" };
+  const LISTS = { artists: "artist", albums: "album", shows: "show", podcasts: "show", books: "book", genres: "genre", categories: "category", years: "year", people: "person", authors: "author", publishers: "publisher" };
   const NAV = {
-    audio: [["", "Overview"], ["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["podcasts", "Podcasts"], ["books", "Audiobooks"], ["genres", "Genres"], ["categories", "Categories"], ["years", "Years"], ["all", "Everything"]],
+    audio: [["", "Overview"], ["songs", "Songs"], ["albums", "Albums"], ["artists", "Artists"], ["podcasts", "Podcasts"], ["books", "Audiobooks"], ["genres", "Genres"], ["categories", "Categories"], ["people", "People"], ["years", "Years"], ["all", "Everything"]],
     video: [["", "Overview"], ["movies", "Movies"], ["shows", "Shows"], ["music", "Music videos"], ["shorts", "Shorts"], ["artists", "Artists"], ["people", "Cast and directors"], ["genres", "Genres"], ["categories", "Categories"], ["years", "Years"], ["all", "Everything"]],
+    // (Book's first page is its shelf, the app's own list.)
+    book: [["", "Books"], ["authors", "Authors"], ["publishers", "Publishers"], ["years", "Years"]],
   };
   const OF_KIND = { songs: "music", movies: "movie", music: "music-video", shorts: "short" };
   const PAGES = new Set([...Object.keys(LISTS), ...Object.keys(OF_KIND), "unsorted"]);
@@ -123,7 +133,7 @@ export async function start(ctx) {
 
   const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const fileOf = it => it.files?.find(f => f?.duration || f?.preview) ?? it.files?.[0] ?? null;
-  const coverOf = it => it.files?.find(f => f?.preview)?.preview ?? null;
+  const coverOf = it => it?.files?.find(f => f?.preview)?.preview ?? null;
   const tintOf = seed => theme.face("", seed).style.getPropertyValue("--of");
   // The chips over every page of the library, the plain list's too.
   // (On a phone the one open is moved into sight.)
@@ -151,9 +161,14 @@ export async function start(ctx) {
 
   function open({ at, app, domain, yours = "Yours" }) {
     const audio = domain === "audio";
+    const video = domain === "video";
     const mine = it => it.by === at.me;
     const outside = async ref => (await ctx.require("items")).outsideOf(ref);
-    const pageOf = it => at.href(`p/${it.ref}`);
+    // (One of another app's — a writer's audiobook, on their page in Book: its page there.)
+    const APP = { audio: "audio", video: "video", book: "book", image: "image" };
+    const here = it => kinds.domain(it.kind) === domain;
+    const placeOf = (it, sub) => (here(it) ? at.href(sub) : `#/${at.who === "discover" ? "discover/" : ""}${APP[kinds.domain(it.kind)] ?? "drive"}/${sub}`);
+    const pageOf = it => placeOf(it, `p/${it.ref}`);
     const el = h("div", { className: "cw-lib" });
     const body = h("div", { className: "cw-lib-in" });
     const said = h("p", { className: "said", role: "alert", hidden: true });
@@ -167,7 +182,7 @@ export async function start(ctx) {
     const start = (it, list) => ((said.hidden = true), play(it, list, { outside }).catch(failed));
     const sub = at.sub;
     const one = M.readPath(sub);
-    const NAV_OF = { artist: "artists", album: "albums", show: audio ? "podcasts" : "shows", book: "books", author: "books", genre: "genres", category: "categories", year: "years", person: "people" };
+    const NAV_OF = { artist: "artists", album: "albums", show: audio ? "podcasts" : "shows", book: "books", author: audio ? "books" : "authors", publisher: "publishers", genre: "genres", category: "categories", year: "years", person: "people" };
     el.append(nav(at, domain, one ? NAV_OF[one.by] : sub), said, body);
 
     // ---- PARTS
@@ -177,9 +192,16 @@ export async function start(ctx) {
     const sized = f => ((f.style.fontSize = "120px"), f);
     // One of what it is browsed by, as a tile.
     const ROUND = new Set(["artist", "person", "author"]);
-    const unit = g => (g.by === "show" ? plural(g.items.length, "episode") : g.by === "book" ? plural(g.items.length, "part") : audio ? plural(g.items.length, g.items.every(i => i.kind === "music") ? "song" : "track") : plural(g.items.length, "video"));
+    // Of books: their covers (the first in front), or nothing where none has one.
+    const pile = g => {
+      const covers = domain === "book" && ["author", "publisher"].includes(g.by) ? [...new Set(byYear(g.items).map(coverOf).filter(Boolean))].slice(0, 3) : [];
+      return covers.length ? h("span", { className: "art pile" }, ...covers.map((src, i) => { const img = h("img", { src, alt: "", loading: "lazy" }); img.style.setProperty("--n", String([0, 1, -1][i])); img.style.setProperty("--z", String(i)); return img; })) : null;
+    };
+    const byYear = list => [...list].sort((a, b) => (lib.details(b).year ?? 0) - (lib.details(a).year ?? 0) || (b.at ?? 0) - (a.at ?? 0));
+    const unit = g => (!g.items.length ? "" : `${countOf(g)}${g.some ? " or more" : ""}`);
+    const countOf = g => (g.by === "show" ? plural(g.items.length, "episode") : g.by === "book" ? plural(g.items.length, "part") : domain === "book" ? plural(g.items.length, "book") : audio ? plural(g.items.length, g.items.every(i => i.kind === "music") ? "song" : "track") : plural(g.items.length, "video"));
     const tileOf = g =>
-      h("a", { className: `tile${ROUND.has(g.by) ? " mid" : ""}`, href: at.href(g.path) }, art(g.cover, { round: ROUND.has(g.by), film: !audio && !ROUND.has(g.by), seed: g.name }), h("b", { textContent: g.name }), h("span", { className: "s", textContent: [g.sub, g.by === "album" ? g.year : null, g.by === "album" && g.sub ? null : unit(g)].filter(Boolean).join(" · ") }));
+      h("a", { className: `tile${ROUND.has(g.by) ? " mid" : ""}`, href: at.href(g.path) }, pile(g) ?? art(g.cover, { round: ROUND.has(g.by), film: video && !ROUND.has(g.by), seed: g.name }), h("b", { textContent: g.name }), h("span", { className: "s", textContent: [g.sub, g.by === "album" ? g.year : null, g.by === "album" && g.sub ? null : unit(g)].filter(Boolean).join(" · ") }));
     const wordOf = g => {
       const w = h("a", { className: "word", href: at.href(g.path) }, h("b", { textContent: g.name }), h("span", { textContent: unit(g) }), g.cover ? h("img", { src: g.cover, alt: "", loading: "lazy" }) : null);
       w.style.setProperty("--of", tintOf(g.key));
@@ -192,10 +214,11 @@ export async function start(ctx) {
       return name ? cards.maker(it, pageOf(it), name) : directory.nameEl(it.by, "span");
     };
     const itemTile = (it, { done = null } = {}) => {
+      if (kinds.domain(it.kind) === "book") return cards.card(it, { href: pageOf(it), actions: [] });
       const f = fileOf(it);
       const d = lib.details(it);
       const line = it.kind === "movie" ? [d.year, d.genres[0]].filter(Boolean).join(" · ") : it.kind === "episode" && d.show ? [d.show, numbered(d)].filter(Boolean).join(" · ") : null;
-      return h("a", { className: "tile", href: pageOf(it) }, art(coverOf(it), { film: !audio, len: f?.duration, done }), h("b", { textContent: it.title }), h("span", { className: "s" }, line || by(it)));
+      return h("a", { className: "tile", href: pageOf(it) }, art(coverOf(it), { film: video, len: f?.duration, done }), h("b", { textContent: it.title }), h("span", { className: "s" }, line || by(it)));
     };
     const numbered = d => (d.season != null && d.episode != null ? `S${d.season} E${d.episode}` : d.episode != null ? `Episode ${d.episode}` : "");
     const bar = (title, href = null, extra = null) => h("div", { className: "bar" }, h("h2", { textContent: title }), href ? h("a", { href, textContent: "See all", ariaLabel: `See all: ${title}` }) : null, extra);
@@ -221,7 +244,7 @@ export async function start(ctx) {
       const f = fileOf(it);
       const len = f?.duration ? h("span", { className: "len", textContent: cards.clock(f.duration) }) : h("span");
       const name = `Play ${it.title}`;
-      if (!audio)
+      if (video)
         return h("div", { className: "track film" }, h("a", { href: pageOf(it), ariaLabel: it.title }, art(coverOf(it), { film: true })), h("a", { className: "n", href: pageOf(it) }, h("b", { textContent: it.title }), h("span", {}, line ?? by(it)), it.body ? h("span", { textContent: it.body.slice(0, 200) }) : null), len);
       const src = coverOf(it);
       const at_ = no !== undefined ? h("button", { type: "button", className: "at no", ariaLabel: name, onclick: () => start(it, list) }, no != null ? h("span", { textContent: no }) : null, icon("play")) : h("button", { type: "button", className: "at", ariaLabel: name, onclick: () => start(it, list) }, src ? h("img", { src, alt: "", loading: "lazy" }) : blank("audio"), h("span", { className: `go${src ? "" : " bare"}` }, icon("play")));
@@ -249,6 +272,95 @@ export async function start(ctx) {
       return at.who === "discover" ? items.feed({ open: true }, { kinds: kinds.inDomain(domain), sort: "new", window }) : at.read({ window });
     };
 
+    // ---- READ FROM THE PUBLIC CATALOGS
+    const listedBy = !one && !!LISTS[sub];
+    let fromLists = at.who === "discover" && (!!one || listedBy);
+    const got = new Map(); // ref → item: what was read of the one open
+    let next; // where to read on (undefined: not read yet; null: that is all)
+    let own = []; // this person's own places' items
+    let ownRead = null;
+    // Whose page shows what they made in every app (a writer's books and audiobooks; an artist's songs and music videos).
+    const EVERYWHERE = new Set(["artist", "author", "person"]);
+    const kindsOf = by => (EVERYWHERE.has(by) ? kinds.inCatalog(by) : kinds.inDomain(domain));
+    // (What stands in an order is read whole; of the rest, the newest, and more on asking.)
+    const WHOLE = new Set(["album", "show", "book"]);
+    const [PAGE, MOST] = [60, 1500];
+    async function more() {
+      const page = await catalog.read.strict(one.by, one.names, { kinds: kindsOf(one.by), n: PAGE, from: next ?? null });
+      for (const it of page.items) got.set(it.ref, it);
+      page.missing.forEach(ref => missing.add(ref));
+      next = page.next;
+      arriving = page.arriving;
+    }
+    let arriving = false;
+    // (Listed and not there: gone, or its place still arriving: asked again when something has.)
+    const missing = new Set();
+    async function arrived() {
+      if (!missing.size) return;
+      const its = await catalog.check.strict(one.by, one.names, [...missing], { kinds: kindsOf(one.by) });
+      arriving = its.state?.s === "unknown";
+      for (const it of its) missing.delete(it.ref), got.set(it.ref, it);
+    }
+    async function fromCatalog() {
+      if (!at.guest && !ownRead) {
+        const ks = one ? kindsOf(one.by) : kinds.inDomain(domain);
+        ownRead = ctx.background("media browse: your places", ctx.require("items").then(i => i.feed({ feed: true }, { kinds: ks, sort: "new", window: "all" })).then(its => (its?.length && ((own = its), view.refresh()))));
+      }
+      if (one) {
+        await (next === undefined ? more() : arrived());
+        while (next && !arriving && (WHOLE.has(one.by) || !got.size) && got.size < MOST) await more();
+        const its = [...got.values(), ...own.filter(i => !got.has(i.ref))];
+        return its.length ? its : arriving ? ctx.stated([], { s: "unknown", why: "its items are arriving" }) : null;
+      }
+      if (!known.parts) await moreNames();
+      return known.names.length || own.length ? { own, names: known.names.length } : null;
+    }
+    // THE NAMES, a part at a time (by first letter), until a page is full.
+    const known = { parts: null, at: 0, names: [] };
+    const NAMES = 60;
+    async function moreNames() {
+      const by = LISTS[sub];
+      const full = known.names.length + NAMES;
+      if (!known.parts) {
+        const first = await catalog.names.strict(by, domain);
+        known.parts = first.parts;
+        known.names.push(...first.names);
+        known.at = 1;
+      }
+      while (known.at < known.parts.length && known.names.length < full) {
+        const some = known.parts.slice(known.at, known.at + 6);
+        known.at += some.length;
+        for (const p of await Promise.all(some.map(part => catalog.names.strict(by, domain, { part })))) known.names.push(...p.names);
+      }
+    }
+    // ONE NAME's tile: its picture and how many, from the newest under it, read as it comes into sight; a name with
+    // nothing behind it now (what it named was removed, or was never there) goes.
+    const seen = new Map(); // a name's key → its group (null: nothing)
+    const near = new IntersectionObserver(es => es.forEach(e => e.isIntersecting && (near.unobserve(e.target), e.target.look?.())), { rootMargin: "300px" });
+    function nameTile(by, names, draw) {
+      const key = M.keyOf(names);
+      const g0 = { by, key, names, name: names.at(-1), sub: names.length > 1 ? names[0] : "", path: M.pathOf(by, ...names), items: [], cover: null };
+      const set = g => (g ? draw(g) : null);
+      if (seen.has(key)) return set(seen.get(key));
+      const tile = draw(g0);
+      tile.look = (tries = 0) => ctx.background("media browse: a name", (async () => {
+        const page = await catalog.read.strict(by, names, { kinds: kinds.inDomain(domain), n: 12 });
+        const g = M.of(page.items).find(by, names);
+        if (!g && page.arriving && tries < 6) return void setTimeout(() => tile.isConnected && tile.look(tries + 1), 1500 * (tries + 1));
+        seen.set(key, g ? { ...g, some: !!page.next } : null);
+        const now = set(seen.get(key));
+        now ? tile.replaceWith(now) : tile.remove();
+      })());
+      near.observe(tile);
+      return tile;
+    }
+    // More of what is open: read, and drawn.
+    const moreButton = (has, read) => {
+      if (!has) return null;
+      const b = h("button", { type: "button", className: "cw-btn", style: "justify-self:center", textContent: "Show more", onclick: () => ((b.disabled = true), read().then(() => view.refresh(), e => ((b.disabled = false), failed(e)))) });
+      return b;
+    };
+
     // ---- THE HOME
     const latest = list => [...list].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
     const viewed = list => [...list].sort((a, b) => (b.counts?.view ?? 0) - (a.counts?.view ?? 0) || (b.at ?? 0) - (a.at ?? 0));
@@ -269,7 +381,7 @@ export async function start(ctx) {
         else fresh.push(itemTile(it));
         if (fresh.length >= n) break;
       }
-      const wide = { wide: !audio };
+      const wide = { wide: video };
       const byRef = new Map(all.map(i => [i.ref, i]));
       const left = going.filter(x => byRef.has(x.ref)).map(x => itemTile(byRef.get(x.ref), { done: x.of ? x.at / x.of : 0 }));
       const carryOn = shelf(audio ? "Continue listening" : "Continue watching", left, wide);
@@ -301,7 +413,7 @@ export async function start(ctx) {
           ];
     }
     // WHAT NO PAGE PLACES (no artist, show, genre …): its own row, never out of sight.
-    const loose = () => shelf("No details yet", latest(lib.unsorted).slice(0, 20).map(i => itemTile(i)), { href: at.href("unsorted"), wide: !audio });
+    const loose = () => shelf("No details yet", latest(lib.unsorted).slice(0, 20).map(i => itemTile(i)), { href: at.href("unsorted"), wide: video });
     // …and its page: yours corrected there, several at once.
     function unsorted() {
       const list = latest(lib.unsorted);
@@ -336,6 +448,8 @@ export async function start(ctx) {
       podcasts: "No podcasts yet. An episode shows here once it says which show it is from.",
       shows: "No shows yet. An episode shows here once it says which show it is from.",
       books: "No audiobooks yet.",
+      authors: "No authors yet. A book shows here once it says who wrote it.",
+      publishers: "No publishers yet. They come from what each book says.",
       genres: "No genres yet. They come from what each upload says it is.",
       categories: "No categories yet. They come from what each upload says it is.",
       years: "No years yet. They come from what each upload says.",
@@ -356,6 +470,14 @@ export async function start(ctx) {
       }
       const by = LISTS[sub];
       const gs = lib.groups(by);
+      if (fromLists) {
+        const mine_ = new Map(gs.map(g => [g.key, g]));
+        const names = [...new Map([...known.names, ...gs.map(g => g.names)].map(n => [M.keyOf(n), n])).values()].sort((a, b) => (by === "year" ? Number(b[0]) - Number(a[0]) : M.norm(a.at(-1)).localeCompare(M.norm(b.at(-1)))));
+        const word = ["genre", "category", "year"].includes(by);
+        const tile = n => (mine_.has(M.keyOf(n)) ? (word ? wordOf : tileOf)(mine_.get(M.keyOf(n))) : nameTile(by, n, word ? wordOf : tileOf));
+        if (!names.length) return [top, theme.state(NONE[sub] ?? "Nothing yet.")];
+        return [top, block(null, names.map(tile).filter(Boolean), word ? "words" : `tiles${video && !ROUND.has(by) ? " wide" : ""}`), moreButton(known.at < (known.parts?.length ?? 0), moreNames)];
+      }
       if (!gs.length) return [top, theme.state(NONE[sub] ?? "Nothing yet.")];
       if (by === "year") {
         const decades = new Map();
@@ -363,7 +485,7 @@ export async function start(ctx) {
         return [top, ...[...decades].map(([d, xs]) => block(`${d}0s`, xs.map(wordOf), "words"))];
       }
       if (by === "genre" || by === "category") return [top, block(null, gs.map(wordOf), "words")];
-      return [top, block(null, gs.map(tileOf), `tiles${!audio && !ROUND.has(by) ? " wide" : ""}`)];
+      return [top, block(null, gs.map(tileOf), `tiles${video && !ROUND.has(by) ? " wide" : ""}`)];
     }
     // A song's line: who, and which album.
     const subOf = it => {
@@ -380,26 +502,46 @@ export async function start(ctx) {
     function top(g, facts, list) {
       const D = M.DIMENSIONS[g.by];
       const own = g.items.filter(mine);
-      const f = !audio && !ROUND.has(g.by);
+      const f = video && !ROUND.has(g.by);
       return h("header", { className: "top" },
         g.cover ? h("span", { className: "back" }, h("img", { src: g.cover, alt: "" })) : null,
-        art(g.cover, { round: ROUND.has(g.by), film: f, seed: g.name }),
+        pile(g) ?? art(g.cover, { round: ROUND.has(g.by), film: f, seed: g.name }),
         h("div", { className: "what" },
           h("span", { textContent: g.by === "show" && audio ? "Podcast" : D.one }),
           h("h1", { textContent: g.name }),
           h("span", {}, ...facts.filter(Boolean).flatMap((x, i) => [i ? " · " : null, x])),
           h("div", { className: "do" },
-            h("button", { type: "button", className: "main", onclick: () => start(list[0], list) }, icon("play"), "Play"),
+            domain !== "book" && list.length ? h("button", { type: "button", className: "main", onclick: () => start(list[0], list) }, icon("play"), "Play") : null,
             audio && list.length > 2 && !["show", "book"].includes(g.by) ? h("button", { type: "button", onclick: () => { const s = shuffled(list); start(s[0], s); } }, "Shuffle") : null,
             own.length && own.length === g.items.length && ["album", "show", "book"].includes(g.by) ? h("button", { type: "button", onclick: async () => (await (await ctx.require("media-details")).edit(own)) && view.refresh() }, icon("edit"), "Edit") : null)));
     }
+    // (An audiobook's parts, an album's songs: one tile, its own page.)
+    const wholes = list => {
+      const done = new Set();
+      return list.flatMap(it => {
+        const g = ["album", "show", "book"].flatMap(by => lib.within(by, [it]))[0];
+        if (!g || g.items.length < 2) return [itemTile(it)];
+        if (done.has(g.path)) return [];
+        done.add(g.path);
+        const t = tileOf(g);
+        t.href = placeOf(it, g.path);
+        return [t];
+      });
+    };
     const linkTo = (by, ...names) => (names[0] ? h("a", { href: at.href(M.pathOf(by, ...names)), textContent: names[0] }) : null);
     let season = null;
     function single() {
-      const g = lib.find(one.by, one.names);
-      if (!g) return [theme.state(`Nothing here for “${one.names.filter(Boolean).at(-1) ?? ""}” now.`)];
-      const list = g.items;
-      const wide = audio ? "" : " wide";
+      const whole_ = lib.find(one.by, one.names);
+      if (!whole_) return [theme.state(`Nothing here for “${one.names.filter(Boolean).at(-1) ?? ""}” now.`)];
+      // (What they made in other apps: beside it, each opened there.)
+      const others = whole_.items.filter(i => !here(i));
+      const g = others.length ? { ...whole_, items: whole_.items.filter(here), cover: coverOf(whole_.items.find(i => here(i) && coverOf(i))) } : whole_;
+      if (next) g.some = true;
+      const elsewhere = [...new Set(others.map(i => kinds.domain(i.kind)))].map(d => shelf({ audio: "Listen", video: "Watch", book: "Read" }[d] ?? "More", wholes(others.filter(i => kinds.domain(i.kind) === d)).slice(0, 40), { wide: d === "video" }));
+      const older = moreButton(!!next && fromLists, more);
+      const list = domain === "book" ? byYear(g.items) : g.items;
+      if (!list.length) return [top(g, [], list), ...elsewhere, older];
+      const wide = video ? " wide" : "";
       const count = unit(g);
       if (g.by === "album") {
         const discs = [...new Set(list.map(i => lib.details(i).disc ?? 1))];
@@ -435,6 +577,8 @@ export async function start(ctx) {
           audio ? h("section", { className: "part" }, bar("Songs"), h("div", { className: "tracks" }, ...songs.slice(0, 5).map(it => track(it, songs, { sub: lib.details(it).album || "" }))), rest, showAll) : block("Videos", songs.map(i => itemTile(i)), "tiles wide"),
           shelf("Albums", own.map(tileOf)),
           shelf("Also on", on.map(tileOf)),
+          ...elsewhere,
+          older,
         ];
       }
       // A GENRE, a category, a year, an author, a person: what is in it, by what it is.
@@ -442,14 +586,22 @@ export async function start(ctx) {
         top(g, [count, total(list)], list),
         shelf("Albums", most(lib.within("album", list)).slice(0, 20).map(tileOf), {}),
         g.by === "author" ? null : shelf("Artists", most(lib.within("artist", list)).slice(0, 20).map(tileOf)),
-        shelf(audio ? "Podcasts" : "Shows", most(lib.within("show", list)).slice(0, 20).map(tileOf), { wide: !audio }),
+        shelf(audio ? "Podcasts" : "Shows", most(lib.within("show", list)).slice(0, 20).map(tileOf), { wide: video }),
         shelf("Audiobooks", most(lib.within("book", list)).slice(0, 20).map(tileOf)),
-        audio ? h("section", { className: "part" }, bar(list.every(i => i.kind === "music") ? "Songs" : "Tracks"), tracks(list, it => ({ sub: subOf(it) }))) : block("Videos", list.map(i => itemTile(i)), `tiles${wide}`),
+        audio ? h("section", { className: "part" }, bar(list.every(i => i.kind === "music") ? "Songs" : "Tracks"), tracks(list, it => ({ sub: subOf(it) }))) : block(domain === "book" ? "Books" : "Videos", list.map(i => itemTile(i)), `tiles${wide}`),
+        ...elsewhere,
+        older,
       ];
     }
 
     const view = ctx.view(body, {
       read: async () => {
+        if (fromLists) {
+          const its = await fromCatalog();
+          if (its) return its;
+          // (Its list is empty: its items' authors have not opened the app since there were lists. Read as everywhere.)
+          fromLists = false;
+        }
         going = await ctx.optional("media browse: begun", begun(), () => []);
         if (!whole) {
           const got = await readAll(LATELY);
@@ -463,9 +615,9 @@ export async function start(ctx) {
         whole = true;
         return all;
       },
-      empty: d => !d.length,
+      empty: d => Array.isArray(d) && !d.length,
       draw: got => {
-        lib = M.of(got);
+        lib = M.of(Array.isArray(got) ? got : got.own);
         rows.clear();
         return h("div", { className: "cw-lib-in" }, ...(one ? single() : sub ? listed() : home()).filter(Boolean));
       },
@@ -474,7 +626,7 @@ export async function start(ctx) {
         empty: () => theme.state(at.who === "mine" ? `Nothing in ${yours.toLowerCase()} yet.` : "Nothing here yet.", { act: at.guest || (at.others && at.who !== "discover") ? null : h("a", { className: "cw-btn primary", href: at.who === "discover" ? `#/${app}/up` : at.href("up") }, icon("upload"), " Upload") }),
       },
     });
-    return { el, stop: () => (view.stop(), told.then(off => typeof off === "function" && off())) };
+    return { el, stop: () => (view.stop(), near.disconnect(), told.then(off => typeof off === "function" && off())) };
   }
   return { open, reads, nav };
 }
