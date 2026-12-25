@@ -443,6 +443,17 @@ sooner, the question takes another of the 8 places), asks again on a pause after
 said it lacks (or after two whole waits of silence), says so on the page after 8 s (`lifecycle` machine `login-build`),
 and opens by itself (`identity.js` `askWho`). Before: a Register after 10 s of silence, refused too — "Could not load".
 
+### Large writes at once (12-25)
+
+Since 0.2.180 freenet runs 4 PUTs over 64 KiB of one connection at a time (state, contract code and params counted: every
+file piece, a table's first PUT), queues 64 and refuses the rest, naming nobody (`client_put_admission.rs`, their #6679;
+0.2.160 has no such bound). A page sent 72 pieces for a 12 MB file, up to 144 for a larger one. A nameless refusal goes to
+the first question waiting that takes one: a write that landed read as refused, and the one refused was waited on for its
+60 s. Measured on v468, two private nodes: 12 MB in 62 s, a post saved meanwhile 60 s (0.2.160: 2 s and 1 s); k104-saved stopped the same way
+after a sign-up. So `node.ask` sends **at most 32 large writes at once** (24 of them a file's pieces, so a save made
+during an upload goes ahead), the rest in the page's own queue, whose wait counts against no deadline. Small writes are
+never held. Gate `tools/node-large-writes.test.mjs`.
+
 ### A page's first load (12-25)
 
 Measured with every answer 310 ms away, as the owner's node (his v468 trace), two private nodes, freenet 0.2.160, logged
