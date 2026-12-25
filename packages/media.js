@@ -117,7 +117,7 @@ export async function mount(ctx, el) {
     listView = ctx.view(host, {
       // SAVED: `where`'s (what you saved, of this app's kinds).
       read: async () => {
-        const vs = w.saved ? await at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await items.list(w, bar.sort(), VIDEO, bar.options()));
+        const vs = w.saved ? await at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await (w.discover && browse ? items.feed({ open: true }, { kinds: VIDEO, sort: bar.sort(), ...bar.options() }) : items.list(w, bar.sort(), VIDEO, bar.options())));
         return bar.kind() && !w.saved ? vs.filter(v => v.kind === bar.kind()) : vs;
       },
       draw: shown => (plays.clear(), (around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...shown.map(card)), w.saved ? null : bar.older("Older", shown.length))),

@@ -18,7 +18,7 @@
 //   await posts.submit({ board, title, body, kind })  // `board`: a space's id, or none (this person's profile): its ref
 //                                                     // (`kind`: "post", or "video")
 //   await items.feed(source, { kinds, sort, window, tag })   // THE ONE FEED: { home } { space } { person } { yours }
-//                                                     // { following } { friends } { saved } { shared } { feed }
+//                                                     // { following } { friends } { saved } { shared } { feed } { open }
 //   await items.list({ board } | { by } | { feed }, sort, kind, { window })   // (`kind`: a kind, or kinds — a domain's;
 //                                                     // `window`: "day" | "week" | "month" | days | "all" — what is read)
 //                                                     // a space's board, a profile, or the FEED (the PERSONAL
@@ -804,6 +804,7 @@ export async function start(ctx) {
   // items composed from its SOURCE — what it covers, nothing else; reading, what is shown (the moderation lists this
   // person applies, NSFW, a tag), the window and the order are this one pipeline for every feed of every app.
   //   { home }              the global public items (what public spaces and people list)
+  //   { open }              those, and this person's own feed: all they may open (Audio's and Video's Home)
   //   { space: id | desc }  a space's: its tables where this person is a member (its audiences' too), else its public
   //   { person: did }       a person's personal space (yours: your private items too)
   //   { yours }             your items: your personal space's, and what you wrote in the spaces you are in
@@ -827,6 +828,12 @@ export async function start(ctx) {
     const placeItems = ctx.total("items: a space's items", () => [], sp => roomItems(sp, kinds, since));
     const boardsOf = sps => Promise.all(sps.map(sp => placeItems(sp))).then(parts => ctx.stated(parts.flat(), ctx.least(parts.map(x => x.state))));
     if (src.home) return pointedPosts(kinds, since);
+    // ALL THIS PERSON MAY OPEN: what is public, and their own feed (their items, their spaces', whom they follow). A guest
+    // has the public alone. (One in both: once, as it is in public.)
+    if (src.open) {
+      const parts = await Promise.all([fromSource({ home: true }, kinds, since, window), ...((await me()) ? [fromSource({ feed: true }, kinds, since, window)] : [])]);
+      return ctx.stated(parts.flat(), ctx.least(parts.map(x => x.state).filter(Boolean)));
+    }
     if (src.space) {
       const id = typeof src.space === "string" ? src.space : src.space.id;
       const sp = (await space.mine.strict()).find(x => x.id === id);
