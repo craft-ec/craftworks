@@ -25,12 +25,13 @@ const idOf = async (owner, nonce) => hex(await crypto.subtle.digest("SHA-256", n
 // answers the KNOWN space it is handed with `said`. `marks`: the account's kept-once rows (`left:` — left on purpose).
 // THE OWNER's CASE (`owner`: this account is A, who made the DM — never invited, no earlier version of its row): its row
 // from the space's DESCRIPTION held in it (`about`: `abouts` — its rows, keyed by the describing account).
-async function ticks({ said, marks = [], early = false, owner = false, abouts = [], held = false, placed = null }) {
+async function ticks({ said, marks = [], early = false, owner = false, abouts = [], held = false, placed = null, refuse = 0, wait = 0 }) {
   const me = { id: owner ? "did:A" : "did:B" };
   const desc = { kind: "direct", name: "#7Qwvx6", owner: "did:A", nonce: "n1" };
   desc.id = await idOf(desc.owner, desc.nonce);
   const list = [];
   const described = [];
+  const tried = []; // each write of the description: whether it was said to be the person's
   const recorded = [];
   const handed = [];
   const decides = [];
@@ -45,7 +46,11 @@ async function ticks({ said, marks = [], early = false, owner = false, abouts = 
   const tables = {
     spaces: { settled: Promise.resolve(), removed: () => list.some(s => s.id === desc.id) ? [] : [{ key: desc.id, id: "del1" }], history: async () => [] },
     keypacks: { settled: Promise.resolve(), rows: () => kept, put: async (key, value) => void kept.push({ key, value }) },
-    [`x${desc.id.slice(0, 12)}-about`]: { settled: Promise.resolve(), rows: () => abouts, put: async (k, v) => void described.push([k, JSON.parse(v)]) },
+    [`x${desc.id.slice(0, 12)}-about`]: { settled: Promise.resolve(), rows: () => abouts, put: async (k, v, user) => {
+      tried.push(user);
+      if (tried.length <= refuse) throw new Error("not saved — your node has not answered whether it exists yet");
+      described.push([k, JSON.parse(v)]);
+    } },
   };
   const made = (id, v) => ({ id, idBytes: id, name: v.name, kind: v.kind, with: v.with ?? null, governance: { owner: v.owner, nonce: v.nonce }, tables: { channel: `x${id.slice(0, 12)}-log` } });
   // (`held`: the space on this list all along — its description written into it once.)
@@ -107,9 +112,12 @@ async function ticks({ said, marks = [], early = false, owner = false, abouts = 
   const { start } = await import(`${UPKEEP}?${Math.random()}`);
   await start(ctx);
   await run();
-  await run();
   await new Promise(r => setTimeout(r, 0));
-  return { desc, list: list.map(s => s.id), recorded, handed, decides, described, kept: kept.map(r => r.key) };
+  const now = Date.now;
+  if (wait) Date.now = () => now() + wait;
+  await run().finally(() => (Date.now = now));
+  await new Promise(r => setTimeout(r, 0));
+  return { desc, list: list.map(s => s.id), recorded, handed, decides, described, tried, kept: kept.map(r => r.key) };
 }
 
 test("a space its list lost, its node's whole picture listing this account: put back", async () => {
@@ -184,4 +192,16 @@ test("a space on the list its tree does not place this device in yet: no descrip
     assert.deepEqual(described, [], `placed ${placed}: nothing written`);
     assert.ok(!kept.some(k => k.startsWith("about:")), `placed ${placed}: not kept as written: ${kept}`);
   }
+});
+
+// 12-25, live v469: "Saving this space's description … Not saved" shown to a person who saved nothing, and the refused
+// write begun again every tick.
+test("its description refused: not tried again the next tick, tried again later, and never said to be the person's save", async () => {
+  const soon = await ticks({ said: "listed", held: true, placed: true, refuse: 1 });
+  assert.deepEqual(soon.tried, [false], "one try over two ticks, the page's own");
+  assert.ok(!soon.kept.some(k => k.startsWith("about:")), "not kept as written");
+  const later = await ticks({ said: "listed", held: true, placed: true, refuse: 1, wait: 6 * 60000 });
+  assert.deepEqual(later.tried, [false, false]);
+  assert.equal(later.described.length, 1, "written once its pause is over");
+  assert.ok(later.kept.some(k => k.startsWith("about:")));
 });

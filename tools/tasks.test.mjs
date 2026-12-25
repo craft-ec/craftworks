@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { deleteOf, nounOf, start } from "../packages/tasks.js";
-import { rowFacts } from "../packages/storage.js";
+import { rootFirst, rowFacts } from "../packages/storage.js";
 
 const S = "x0123456789ab-";
 const names = { signalOf: e => ({ "▲": "vote", "★": "save", "👁": "view" })[e] ?? null, labelOf: k => ({ post: "Post", note: "Note", episode: "TV episode" })[k] ?? null };
@@ -17,7 +17,7 @@ test("a save is named by what it is", () => {
   assert.equal(noun("doc-t1", ["k", { c: "AA" }]), "your changes");
 });
 test("what a person never asked for is not named", () => {
-  for (const [t, k, v] of [["reads", "a", { at: 1 }], ["drafts", "a", { v: "x" }], ["keypacks", "a", "1"], ["posts", "r-t1-1f441-me", { kind: "reaction", emoji: "👁" }], ["journal", "t1", null]]) assert.equal(noun(t, [k, v]), null, t);
+  for (const [t, k, v] of [[`${S}about`, "did:me", { name: "Harbour Club" }], ["reads", "a", { at: 1 }], ["drafts", "a", { v: "x" }], ["keypacks", "a", "1"], ["posts", "r-t1-1f441-me", { kind: "reaction", emoji: "👁" }], ["journal", "t1", null]]) assert.equal(noun(t, [k, v]), null, t);
 });
 test("a delete names what it is of, and changes its words as it ends", () => {
   const of = (s, what, about) => deleteOf(s, what, about, names);
@@ -64,4 +64,10 @@ test("a failure stays until the same thing is saved; a document's change is each
   assert.equal((await T.list())[0].s, "doing");
   b.done({ what: "Published “Hello”", href: "#/y" });
   assert.deepEqual((await T.list()).map(x => [x.s, x.what, x.href]), [["done", "Published “Hello”", "#/y"]]);
+});
+
+test("a report of a keys wait says its root before it is cut", () => {
+  const said = "x0-about: not saved (keys-in-step: Harbour: the tree places the list (6 placed, 3 waiting: key change by 11: on a waiting operation 22 / add 33 by 44: 1 predecessor(s) on no feed read here [55] / key change by 66: on a waiting operation 77, 0 refused); listed a,b)";
+  assert.ok(rootFirst(said).startsWith("waits at the root on add 33 by 44: 1 predecessor(s) on no feed read here [55] — x0-about"));
+  assert.equal(rootFirst("no answer"), "no answer");
 });

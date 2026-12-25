@@ -19,6 +19,13 @@ const HISTORY = { days: 7, roots: 200 };
 // A SPACE's own retention (its setting, `roles` hands it here): at most the plan's (HISTORY.days); 0: no history kept.
 const retention = new Map(); // space id → days
 const daysFor = sp => Math.min(HISTORY.days, retention.get(sp?.id ?? sp) ?? HISTORY.days);
+// A KEYS WAIT, its ROOT FIRST: the node's word lists what waits ("3 waiting: key change by a: on a waiting operation b /
+// …"), chains and root alike, and a report cuts it (12-25, live: six said the chain and were cut before the root).
+export function rootFirst(said) {
+  const waits = /\d+ waiting: (.*?), \d+ refused\)/s.exec(said)?.[1].split(" / ") ?? [];
+  const roots = waits.filter(w => !w.includes(": on a waiting operation"));
+  return roots.length ? `waits at the root on ${roots.join(" / ")} — ${said}` : said;
+}
 // WHAT A SAVED ROW IS, in a few facts: its key, and of a row that is an object its kind, title, first words, emoji and act.
 export function rowFacts(rows = []) {
   return rows.slice(0, 8).map(([key, value]) => {
@@ -736,7 +743,7 @@ export async function start(ctx) {
     // says it in ONE place (`tasks`) and reports a refusal; an update waits for nothing to be owed.
     // (`said`: the fault's OWN words, for the report — `why` is what a person reads, one wording a kind. 12-24, v467: a
     // save refused ×12 was reported as "Your node did not answer in time", and nothing said which step or why.)
-    const saidOf = e => [e?.message ?? e, e?.cause?.message ?? e?.cause].filter(Boolean).map(String).join(" ← ").slice(0, 200);
+    const saidOf = e => [e?.message ?? e, e?.cause?.message ?? e?.cause].filter(Boolean).map(x => rootFirst(String(x))).join(" ← ").slice(0, 300);
     // `rows`: what is written, for the person's own save — WHAT it is (a kind, a title, the first words: `rowFacts`), which
     // `tasks` names in the header. On the page only: a refusal's report never carries it.
     const saving = (p, user, rows) => {

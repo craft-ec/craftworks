@@ -156,7 +156,7 @@ export async function start(ctx) {
       const k = await auth.identity.inboxKey();
       if (!k.inboxKey) throw new Error(`no inbox key here: ${k.refused ?? JSON.stringify(k)}`);
       await (await ctx.require("index")).makeInbox();
-      await t.put("inbox", k.inboxKey);
+      await t.put("inbox", k.inboxKey, false); // (this and the two below: the page's own upkeep, never the person's save)
     }
     await putNodes(t);
     return { did: sp.id, ...read(t) };
@@ -195,7 +195,7 @@ export async function start(ctx) {
     const me = await auth.check();
     if (me && creds.length) await devicesPut(me.didBytes, creds.map(bytes)).catch(e => ctx.failed("card", e, `the account's devices: ${e.message}`));
     if (!creds.length || JSON.stringify(creds) === JSON.stringify(read(t).nodes.slice().sort())) return;
-    await t.put("nodes", JSON.stringify(creds));
+    await t.put("nodes", JSON.stringify(creds), false);
   }
 
   // THE ONE DOOR THAT MAKES THIS ACCOUNT's DEVICES CONTRACT (`identity.addDevices`) — and its card's `devices` MARK
@@ -215,7 +215,7 @@ export async function start(ctx) {
     if (sp && sp.id !== glue.did_of(didB)) return; // (another account's: not this card's to mark)
     if (!sp?.shared) throw new Error("the card's devices mark not written: this node does not hold the account's data key");
     const t = await storage.publicTail(CARD, sp.shared);
-    if (!read(t).hasDevices) await t.put("devices", "1");
+    if (!read(t).hasDevices) await t.put("devices", "1", false);
   }
 
   // A person's HANDLE, read once per page (a name to show; the id is what makes them them).
