@@ -1,0 +1,35 @@
+[package]
+name = "craftworks-note-contract"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "NOTES (TOKEN §7h): one list of a contribution round — each note pays one receiver a tenth of ONE of the round's deposits, and proves it without saying which."
+
+# Own workspace: own lockfile, so the wasm hash (= part of every list's id) is stable.
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+freenet-stdlib = { version = "0.10.0", features = ["contract"], optional = true }
+blake3 = { version = "1", default-features = false }
+curve25519-dalek = { version = "=4.1.3", default-features = false, features = ["alloc", "digest"] }
+merlin = { version = "3", default-features = false }
+rand_core = { version = "0.6", default-features = false }
+# EXPERIMENTAL by its authors' word: to be reviewed before real money rests on it (TOKEN §7h).
+triptych = { version = "=0.1.1", default-features = false }
+
+[features]
+default = ["freenet-main-contract"]
+freenet-main-contract = ["dep:freenet-stdlib"]
+
+# (Speed, not size: a full list is checked at every update.)
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

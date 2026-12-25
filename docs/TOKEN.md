@@ -717,7 +717,7 @@ What it does NOT stop — so NOTHING is decided by how much $CRAFT someone holds
 - **Free WREN** would be free $CRAFT: so nothing gives any away (the daily allowance of §7d was removed 12-25). How WREN
   reaches people is OPEN: only its treasury holds any.
 
-## 7h. A payment that does not say whose work its payer used (DESIGN 12-25; only its proof is tried)
+## 7h. A payment that does not say whose work its payer used (DESIGN 12-25; its lists of notes built, the rest not)
 
 Today a contribution shows, under its payer's name (`Params::by`: a level is public), each person paid and how much. So
 paying tells everyone what one watches and reads. What must stay public: that an account paid (its level), and what each
@@ -763,7 +763,12 @@ cases, from two 83%, from three 97%. So no two parts of one payment may be seen 
 
 Refused, as they must be: another receiver, another tag, another ring, a key outside the ring. One list each, not all nine in one
 contract: every update checks the whole state again, and 1,152 updates of 0.8 s are 15 minutes for every node that keeps it;
-nine lists of 120 KB at most take 11 s each over the whole round. NOT tried: any of it on a node; a phone (several times slower).
+nine lists of 120 KB at most take 11 s each over the whole round. NOT tried: a phone (several times slower).
+
+**On two private nodes** (12-25, freenet 0.2.160; `contracts-src/note`, `token-live … notes`): a round of 32 deposits with 9 notes each,
+written through both nodes in turn: 288 taken, the copies the same at once, the tally exactly what was given. A note with its
+receiver changed and a list with another ring: refused. A second note of one deposit: still one stands. A note was taken in 85 ms (the
+middle one) in lists of 32, in 290 ms in a list filled to 128.
 
 **Fairness, simulated** (300 months): every group of creators is paid what it is owed on average (0.998 to 1.001). In one month,
 128 payers of 100: someone owed over 100 is off by 10%, someone owed 10 to 100 by 26%; someone owed under 10 gets nothing in 59%
@@ -788,7 +793,7 @@ only possible while token.wasm is not live. The level guard (§8 item 0) gets wh
 Someone who knows this field must review it and our use of it first. The view score (REWARDS §3a) can use the same proof: a set of keys, a tag, a
 message; its key V = vG serves as it is, its tag becomes v⁻¹·U(item).
 
-**Build order**, one at a time: the note's proof in a crate of its own (`contracts-src/note`); the list's contract; the round's
+**Build order**, one at a time: the note and the list's contract (`contracts-src/note`: BUILT); the round's
 contract with accepted deposits; ring and tally in the witness round (page, then delegate); the page; the per-payment contract out.
 
 (SUPERSEDED by §7g, its code being removed: the issuance below. What it says of reputation and of the statement stands.)

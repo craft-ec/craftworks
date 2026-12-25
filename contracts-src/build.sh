@@ -21,6 +21,7 @@ case $1 in
   pool) crate=craftworks-pool-contract ;;
   swap) crate=craftworks-swap-contract ;;
   contribution) crate=craftworks-contribution-contract ;;
+  note) crate=craftworks-note-contract ;;
   *) echo "unknown contract: $1" >&2; exit 1 ;;
 esac
 # FROM ONE FIXED PATH (measured 10-09): Cargo's metadata for a PATH dependency (identity, standing, sdk — crates at
