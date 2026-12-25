@@ -589,6 +589,8 @@ async fn main() -> Result<()> {
         ("person", "service", app.join("packages/person.js")),
         ("people-list", "service", app.join("packages/people-list.js")),
         ("activity", "service", app.join("packages/activity.js")),
+        // TASKS: what this page is saving, sending and uploading, in words (the header lists it).
+        ("tasks", "service", app.join("packages/tasks.js")),
         ("recovery", "service", app.join("packages/recovery.js")),
         ("contact", "module", app.join("packages/contact.js")),
         ("items", "service", app.join("packages/items.js")),

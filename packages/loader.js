@@ -863,7 +863,7 @@ export async function run(boot) {
     if (why === headerSaid) return;
     headerSaid = why;
     ctx.log("layout", { what: `header cut off — ${why}` });
-    report("header-cut", ctx.route, why, { innerH: innerHeight, docH: document.documentElement.scrollHeight, pill: !!pill?.isConnected, bar: Math.round(h.getBoundingClientRect().height) });
+    report("header-cut", ctx.route, why, { innerH: innerHeight, docH: document.documentElement.scrollHeight, bar: Math.round(h.getBoundingClientRect().height) });
   };
   addEventListener("scroll", headerWatch, true);
   addEventListener("resize", headerWatch);
