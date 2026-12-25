@@ -92,7 +92,9 @@ export async function start(ctx) {
     .cw-lib .track.film .art { margin: 0; }
     .cw-lib .track .n { min-width: 0; display: grid; gap: 1px; color: inherit; text-decoration: none; }
     .cw-lib .track .n b { font-weight: 600; overflow-wrap: anywhere; }
-    .cw-lib .track .n span { color: var(--cw-muted); font-size: var(--cw-text-sm); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .cw-lib .by { cursor: pointer; }
+    .cw-lib .by:hover { text-decoration: underline; color: var(--cw-fg); }
+    .cw-lib .track .n > span { color: var(--cw-muted); font-size: var(--cw-text-sm); overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
     .cw-lib .track .len { color: var(--cw-muted); font-size: var(--cw-text-sm); font-variant-numeric: tabular-nums; }
     @media (max-width: 640px) { .cw-lib .track.film { grid-template-columns: 124px minmax(0, 1fr) auto; } }
     .cw-lib .disc { margin: var(--cw-space-3) 0 2px; font-size: var(--cw-text-sm); font-weight: 600; color: var(--cw-muted); }
@@ -184,7 +186,8 @@ export async function start(ctx) {
     // An item itself, as a tile.
     const by = it => {
       const d = lib.details(it);
-      return d.artist || d.show || d.book || d.author || directory.nameEl(it.by, "span");
+      const name = d.artist || d.show || d.book || d.author;
+      return name ? cards.maker(it, pageOf(it), name) : directory.nameEl(it.by, "span");
     };
     const itemTile = (it, { done = null } = {}) => {
       const f = fileOf(it);
@@ -367,7 +370,7 @@ export async function start(ctx) {
     // A song's line: who, and which album.
     const subOf = it => {
       const d = lib.details(it);
-      return [d.artist, d.album].filter(Boolean).join(" · ") || null;
+      return d.artist ? h("span", {}, cards.maker(it, pageOf(it), d.artist), d.album ? ` · ${d.album}` : "") : d.album || null;
     };
     const buttons = list => (audio ? h("div", { className: "seasons" }, h("button", { type: "button", className: "cw-btn primary", onclick: () => start(list[0], list) }, icon("play"), " Play all")) : null);
 

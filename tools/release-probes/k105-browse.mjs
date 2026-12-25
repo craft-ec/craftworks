@@ -81,6 +81,13 @@ for (const [sub, yes] of [["genres", "Folk"], ["genre/Folk", "Middle Song"], ["y
   t = await shows(A, `#/audio/${sub}`, [yes]);
   check(`its page ${sub}`, t.includes(yes), t);
 }
+// A NAME, in a list, opens its page: not the song's.
+for (const [where, inn] of [["#/audio/songs", ".cw-lib"], ["#/audio/all", ".cw-song"]]) {
+  await A.ev(h => { location.hash = h; }, where);
+  await until(`a name in ${where}`, async () => (await Promise.all(A.p.frames().map(f => f.evaluate(inn => { const x = [...document.querySelectorAll(`${inn} .by`)].find(x => x.textContent === "Ada Finch"); x?.click(); return !!x; }, inn).catch(() => false)))).some(Boolean), 20000).catch(() => null);
+  const at = await until("their page", async () => (/\/audio\/artist\/Ada/.test(await A.ev(() => location.hash)) ? "there" : null), 5000).catch(() => A.ev(() => location.hash));
+  check(`an artist's name in ${where} opens their page`, at === "there", at);
+}
 // A SPACE's: its own, and only its own.
 t = await shows(A, `#/s/${room}/audio`, ["Demos"]);
 check("a space's home holds what is in the space, and nothing of A's own", has(t, ["Demos", "The Band"], ["Night Garden", "Long Talks"]), t);
