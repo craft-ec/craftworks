@@ -1,17 +1,11 @@
 //! The tools' ONE way to a node's client API (Craftworks rule 1: one door) — a contract's container, a PUT and its
-//! answer, a GET — and the beacon's standard params. Every tool (token-live, token-ops, beacon-live, health-watch) uses
+//! answer, a GET. Every tool (token-live, token-ops, health-watch) uses
 //! these; none keeps its own copy.
 use anyhow::{bail, Context, Result};
-use craftworks_beacon_contract as B;
 use freenet_stdlib::prelude::*;
 use futures::{SinkExt, StreamExt};
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message;
-
-/// The beacon's STANDARD params (the shape every live beacon uses), from its seed.
-pub fn beacon_params(seed: [u8; 32]) -> B::Params {
-    B::Params { k: 1 << 20, segs: 256, sample: 8, window: 2, keep: 600, seed }
-}
 
 /// 32 bytes from a file holding them as hex — made fresh (and kept, 0600) when it does not exist.
 pub fn seed_file(path: &str) -> Result<[u8; 32]> {

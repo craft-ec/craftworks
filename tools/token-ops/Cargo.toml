@@ -3,7 +3,7 @@ name = "token-ops"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "The token's standing operations on a node: the beacon kept ticking (a service), and a token made for an account by its recovery words."
+description = "The token's standing operations on a node: the clock signed (a service), and a token made for an account by its recovery words."
 [workspace]
 [dependencies]
 # The token's network view and witnessing (TOKEN §7a): one place for every tool.
@@ -13,7 +13,7 @@ craftworks-bag-contract = { path = "../../contracts-src/bag", default-features =
 craftworks-reputation = { path = "../../reputation" }
 node-io = { path = "../node-io" }
 craftworks-token-contract = { path = "../../contracts-src/token", default-features = false }
-craftworks-beacon-contract = { path = "../../contracts-src/beacon", default-features = false }
+craftworks-clock-contract = { path = "../../contracts-src/clock", default-features = false }
 craftworks-idlog-contract = { path = "../../contracts-src/idlog", default-features = false }
 craftworks-wallet = { path = "../../wallet" }
 craftworks-standing = { path = "../../standing" }

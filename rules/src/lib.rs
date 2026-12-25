@@ -5,6 +5,7 @@
 
 pub mod admission;
 pub mod allowance;
+pub mod clock;
 pub mod editions;
 pub mod guards;
 pub mod history;

@@ -1,21 +1,26 @@
 //! TOKEN OPERATIONS on a node (owner 10-10: "handle the first token via Wren, and manage the beacon via B").
 //!
-//!   token-ops beacon <beacon.wasm> <ws> <seed file> [tick secs]
-//!       THE BEACON, kept ticking: its params from the seed file (made once: the same beacon after every restart), its
-//!       state read back from the node and extended — a step every tick, its final outputs into the outputs log. Run
-//!       as a service on the node's own box.
-//!   token-ops witness <token.wasm> <idlog.wasm> <bag.wasm> <ws> <beacon hex> <pool hex> <key seed file> [tick secs]
-//!       A WITNESS kept running: signs every queued entry it is seated for, by induction (TOKEN §7a).
-//!   token-ops make-token <token.wasm> <idlog.wasm> <ws> <beacon id hex> <words file> <device seed file> <name> <supply>
+//!   token-ops clock-params <seed file> <seed's account, DID hex> <witness key hex> <reserve key hex> [slot ms] [beat] [term]
+//!       A NEW CLOCK's params (a page's `beacon-config`): from now, every vote the seed file's. Keep them: a clock is
+//!       its params. (The reserve key's own seed file stays off the box that signs: `token-ops key` prints its key.)
+//!   token-ops clock <clock.wasm> <ws> <seed file> <params hex>
+//!       A HOLDER OF THE CLOCK'S VOTES, kept running: signs each step when it is due (`rules::clock`) and records the
+//!       signed ones in the outputs log. A service on the node's own box.
+//!   token-ops witness <NET> <key seed file> [tick secs]
+//!       A WITNESS kept running: while its key holds votes, signs every queued entry the rule takes (TOKEN §7a).
+//!   token-ops make-token <token.wasm> <idlog.wasm> <ws> <clock id hex> <words file> <device seed file> <name> <supply>
 //!       (`supply` in whole tokens: made with the standard 9 decimals, `T::DECIMALS`)
 //!       A TOKEN made by the account the words hold: its definition (the account its creator, the whole supply its
 //!       genesis), its authority chain and freeze list, and the account's chain begun — written by a device of the
 //!       account this tool keeps (its seed file; credentialed by the words' owner key). Prints the token's id.
-//!   token-ops misdeed <token.wasm> <idlog.wasm> <bag.wasm> <ws> <beacon hex> <pool hex | craft> <standing epoch>… [--post]
+//!   token-ops misdeed <NET> <standing epoch>… [--post]
 //!       THE MISDEED WATCH: witness equivocations in those epochs as self-proving proofs; --post puts each into the
 //!       misdeed registry of the epoch now (TOKEN §7d decision 3: reputation 0, direct vouchers charged).
+//!
+//! <NET>: <token.wasm> <idlog.wasm> <bag.wasm> <ws> <clock id hex> — clock.wasm, standing.wasm and block.wasm beside
+//! token.wasm.
 use anyhow::{bail, Context, Result};
-use craftworks_beacon_contract as B;
+use craftworks_clock_contract as C;
 use craftworks_token_contract as T;
 use ed25519_dalek::{Signer as _, SigningKey};
 use freenet_stdlib::prelude::*;
@@ -31,58 +36,98 @@ async fn put(ws: &str, c: ContractContainer, state: Vec<u8>) -> Result<String> {
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
+fn unhex(s: &str) -> Result<Vec<u8>> {
+    (0..s.len() / 2).map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2).unwrap_or(""), 16)).collect::<Result<_, _>>().context("hex")
+}
 fn unhex32(s: &str) -> Result<[u8; 32]> {
-    let v = (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16)).collect::<Result<Vec<_>, _>>()?;
-    v.try_into().map_err(|_| anyhow::anyhow!("32 bytes of hex"))
+    unhex(s)?.try_into().map_err(|_| anyhow::anyhow!("32 bytes of hex"))
 }
 
 
-
-
-/// Fresh mix for a step (the beacon's own rule takes any: its output is the VDF's).
-fn mix() -> [u8; 32] {
-    let mut b = [0u8; 32];
-    getrandom::getrandom(&mut b).expect("randomness");
-    b
+/// THE NETWORK a command reads (`<NET>`: see the top), from its arguments.
+fn net(a: &[String]) -> Result<token_net::Net> {
+    if a.len() < 7 {
+        bail!("<token.wasm> <idlog.wasm> <bag.wasm> <ws> <clock id hex>");
+    }
+    let hash = |b: &[u8]| *blake3::hash(b).as_bytes();
+    let beside = |name: &str| std::fs::read(std::path::Path::new(&a[2]).with_file_name(name)).with_context(|| format!("{name} beside {}", a[2]));
+    let code = std::fs::read(&a[2])?;
+    Ok(token_net::Net {
+        ws: a[5].clone(),
+        code_hash: hash(&code),
+        code,
+        idlog_hash: hash(&std::fs::read(&a[3])?),
+        bag_code: std::fs::read(&a[4])?,
+        clock_hash: hash(&beside("clock.wasm")?),
+        clock: unhex32(&a[6])?,
+        standing_hash: hash(&beside("standing.wasm")?),
+        block_code: beside("block.wasm")?,
+    })
 }
 
-/// The beacon's params — the same shape the token's live runs use — from its seed.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
 
+/// A clock holder's KEYS for its first table, from its seed.
+fn holder(seed: &[u8; 32], group: [u8; 32], by: [u8; 32]) -> (SigningKey, craftworks_rules::clock::Holder) {
+    let of = |what: &str| *blake3::hash(&[b"craftworks 2026-12-25 clock holder ", what.as_bytes(), seed].concat()).as_bytes();
+    let key = SigningKey::from_bytes(&of("key"));
+    let h = craftworks_rules::clock::Holder { group, key: key.verifying_key().to_bytes(), by, reveals: of("reveals") };
+    (key, h)
+}
 
-async fn beacon(code: &[u8], ws: &str, seed: [u8; 32], tick: Duration) -> Result<()> {
-    let p = node_io::beacon_params(seed);
+/// SIGN the clock `p` with `seed`'s votes, for as long as this runs.
+async fn clock(code: &[u8], ws: &str, seed: [u8; 32], p: C::Params) -> Result<()> {
+    let (key, me) = holder(&seed, p.seed.group, p.seed.by);
+    if me.key != p.seed.key {
+        bail!("this seed file is not the clock's");
+    }
     let c = || container(code, p.encode());
-    let id: [u8; 32] = c().key().id().as_bytes().try_into().unwrap();
-    // Where it is: read back (a restart continues it), else begun.
-    let mut s = match get(ws, id).await?.and_then(|b| B::wire::decode(&b)) {
-        Some(s) => s,
-        None => B::State::default().extend(&p, mix()),
-    };
-    println!("beacon {} — height {} (tick {:?})", hex(&id), s.height(), tick);
-    let mut last_report = Instant::now();
+    let id: [u8; 32] = c().key().id().as_bytes().try_into()?;
+    let read = || async { get(ws, id).await.map(|b| b.and_then(|b| C::wire::decode(&b)).unwrap_or_default()) };
+    println!("clock {} — a step every {} ms", hex(&id), p.beat as u64 * p.slot_ms as u64);
+    let look = Duration::from_millis((p.beat as u64 * p.slot_ms as u64 / 4).clamp(100, 5000));
+    let (mut said, mut last) = (String::new(), Instant::now());
     loop {
-        s = s.extend(&p, mix());
-        let said = put(ws, c(), B::wire::encode(&s)).await.unwrap_or_else(|e| format!("ERROR {e}"));
-        if said != "ACCEPTED" {
-            // The node holds another branch or a newer step: take the node's and go on from there.
-            println!("height {}: {said} — reading the node's", s.height());
-            if let Some(n) = get(ws, id).await.ok().flatten().and_then(|b| B::wire::decode(&b)) {
-                s = n;
+        let r: Result<()> = async {
+            let s = read().await?;
+            let Some(mut x) = craftworks_rules::clock::step(&p, &s, &me, now_ms()) else { return Ok(()) };
+            x.sigs.push(C::Sig { key: me.key, sig: key.sign(&x.message()).to_bytes() });
+            x.sigs.sort();
+            let h = x.h;
+            let s = C::merge(&p, &s, &C::State { open: vec![x], ..C::State::default() });
+            let answer = put(ws, c(), C::wire::encode(&s)).await?;
+            if answer != "ACCEPTED" {
+                bail!("height {h}: {answer}");
+            }
+            // Its logs: this step's, and — a step or two into a new one — the one before's last.
+            if s.height() == h {
+                let now = C::log::Params::of(id, h);
+                let before = C::log::Params::of(id, h.saturating_sub(2 * p.beat as u64).max(1));
+                for lp in if before == now { vec![now] } else { vec![before, now] } {
+                    let answer = put(ws, container(code, lp.encode()), C::log::record(&lp, &s).encode()).await?;
+                    if answer != "ACCEPTED" {
+                        bail!("height {h}: the log {}: {answer}", lp.index);
+                    }
+                }
+            }
+            if last.elapsed() > Duration::from_secs(600) {
+                println!("height {h}");
+                last = Instant::now();
+            }
+            said.clear();
+            Ok(())
+        }
+        .await;
+        if let Err(e) = r {
+            let e = format!("{e:#}");
+            if e != said {
+                println!("{e}");
+                said = e;
             }
         }
-        let fin = s.height().saturating_sub(p.window as u64);
-        for idx in [fin.saturating_sub(1) / B::log::SPAN, fin / B::log::SPAN] {
-            let lp = B::log::Params { beacon: id, index: idx };
-            let rec = B::log::record(&lp, &s);
-            if !rec.entries.is_empty() && (idx == fin / B::log::SPAN || fin % B::log::SPAN < 2) {
-                let _ = put(ws, container(code, lp.encode()), rec.encode()).await;
-            }
-        }
-        if last_report.elapsed() > Duration::from_secs(600) {
-            println!("height {}", s.height());
-            last_report = Instant::now();
-        }
-        tokio::time::sleep(tick).await;
+        tokio::time::sleep(look).await;
     }
 }
 
@@ -135,13 +180,13 @@ async fn make_token(code: &[u8], idlog_code: &[u8], ws: &str, beacon: [u8; 32], 
     getrandom::getrandom(&mut nonce).map_err(|e| anyhow::anyhow!("randomness: {e}"))?;
     let d = T::Definition {
         code_hash: ch, decimals: T::DECIMALS, min_send: 1, genesis_owner: did, genesis_amount: supply.checked_mul(T::UNIT).context("a supply too large")?, name: name.as_bytes().to_vec(), nonce, beacon, margin: 2, idlog: ih,
-        mint: None, freeze: None, ids: T::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, keepers: None,
+        mint: None, freeze: None, ids: T::Ids::None, royalty: None, cap: 0, item: [0; 32], version: [0; 32], soulbound: false, transfer_fee: None, sale: None, matched: None,
     };
     let id = T::id(&ch, &d.encode());
     for (what, (params, state)) in ["definition", "authority chain", "freeze list"].into_iter().zip(d.contracts(&ch)) {
         println!("{what}: {}", put(ws, container(code, params), state).await?);
     }
-    let now = get(ws, beacon).await?.and_then(|b| B::wire::decode(&b)).map(|s| s.height()).context("the beacon is not there")?;
+    let now = get(ws, beacon).await?.and_then(|b| C::wire::decode(&b)).map(|s| s.height()).context("the clock is not there")?;
     let params = T::ChainParams { code_hash: ch, definition: id, owner: did, beacon, idlog: ih, item: [0; 32] };
     let held = craftworks_wallet::Held { params: params.clone(), definition: d.clone(), state: T::State::default(), blocks: Default::default() };
     let w = craftworks_wallet::Wallet { device: &dev, keys: &log };
@@ -164,7 +209,7 @@ async fn fund_allowance(code: &[u8], idlog_code: &[u8], allowance_code: &[u8], w
     let d = get(ws, token).await?.and_then(|b| T::Definition::decode(&b)).context("the token's definition is not there")?;
     let params = T::ChainParams { code_hash: ch, definition: token, owner: did, beacon: d.beacon, idlog: ih, item: [0; 32] };
     let state = get(ws, params.id()).await?.and_then(|b| T::State::decode(&b)).context("the treasury's chain is not there")?;
-    let now = get(ws, beacon).await?.and_then(|b| B::wire::decode(&b)).map(|s| s.height()).context("the beacon is not there")?;
+    let now = get(ws, beacon).await?.and_then(|b| C::wire::decode(&b)).map(|s| s.height()).context("the clock is not there")?;
     let first = now / craftworks_standing::EPOCH;
     let mut held = craftworks_wallet::Held { params: params.clone(), definition: d.clone(), state, blocks: Default::default() };
     let w = craftworks_wallet::Wallet { device: &dev, keys: &log };
@@ -191,10 +236,23 @@ async fn fund_allowance(code: &[u8], idlog_code: &[u8], allowance_code: &[u8], w
 async fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
     match a.get(1).map(String::as_str) {
-        Some("beacon") => {
-            let code = std::fs::read(&a[2])?;
-            let tick = Duration::from_secs(a.get(5).map_or(Ok(5), |t| t.parse())?);
-            beacon(&code, &a[3], seed_file(&a[4])?, tick).await
+        Some("clock-params") => {
+            let (seed, group, by, reserve) = (seed_file(&a[2])?, unhex32(&a[3])?, unhex32(&a[4])?, unhex32(&a[5])?);
+            let n = |i: usize, d: u32| a.get(i).map_or(Ok(d), |x| x.parse::<u32>());
+            let (_, me) = holder(&seed, group, by);
+            let p = C::Params { start_ms: now_ms(), slot_ms: n(6, 5000)?, beat: n(7, 16)?, term: n(8, 16_384)?, keep: 64, seed: me.seat(C::VOTES as u8), reserve };
+            C::Params::decode(&p.encode()).context("a clock no copy would take: its beat must divide its term and 1024")?;
+            println!("{{\"params\":\"{}\"}}", hex(&p.encode()));
+            Ok(())
+        }
+        Some("clock-id") => {
+            // token-ops clock-id <clock.wasm> <params hex>
+            println!("{}", hex(container(&std::fs::read(&a[2])?, unhex(&a[3])?).key().id().as_bytes()));
+            Ok(())
+        }
+        Some("clock") => {
+            let p = C::Params::decode(&unhex(&a[5])?).context("not a clock's params")?;
+            clock(&std::fs::read(&a[2])?, &a[3], seed_file(&a[4])?, p).await
         }
         Some("registry") => {
             // token-ops registry <bag.wasm> <ws> <epoch>: the signed vouches in that epoch's vouch registry.
@@ -264,21 +322,9 @@ async fn main() -> Result<()> {
             Ok(())
         }
         Some("chains") => {
-            // token-ops chains <token.wasm> <idlog.wasm> <bag.wasm> <ws> <beacon hex> <epoch>…
-            // (beacon.wasm, standing.wasm beside token.wasm): every chain queued for its witnesses in those standing
-            // epochs, and whether the network still answers it (its entries) — a diagnosis for "not seen".
-            let net = token_net::Net {
-                ws: a[5].clone(),
-                code_hash: *blake3::hash(&std::fs::read(&a[2])?).as_bytes(),
-                code: std::fs::read(&a[2])?,
-                idlog_hash: *blake3::hash(&std::fs::read(&a[3])?).as_bytes(),
-                bag_code: std::fs::read(&a[4])?,
-                beacon_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("beacon.wasm"))?).as_bytes(),
-                beacon: unhex32(&a[6])?,
-                pool: [0; 32],
-                standing_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("standing.wasm"))?).as_bytes(),
-                block_code: std::fs::read(std::path::Path::new(&a[2]).with_file_name("block.wasm"))?,
-            };
+            // token-ops chains <NET> <epoch>…: every chain queued for its witnesses in those standing epochs, and whether
+            // the network still answers it (its entries) — a diagnosis for "not seen".
+            let net = net(&a)?;
             let epochs: Vec<u64> = a[7..].iter().map(|e| e.parse()).collect::<Result<_, _>>()?;
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let r = token_net::Reader::new(&net)?;
@@ -298,20 +344,8 @@ async fn main() -> Result<()> {
             .await?
         }
         Some("keepers") => {
-            // token-ops keepers <token.wasm> <idlog.wasm> <bag.wasm> <ws> <beacon hex> <epoch> (beacon.wasm, standing.wasm,
-            // block.wasm beside token.wasm): each keeper listed that epoch and the heights its record answered, by epoch.
-            let net = token_net::Net {
-                ws: a[5].clone(),
-                code_hash: *blake3::hash(&std::fs::read(&a[2])?).as_bytes(),
-                code: std::fs::read(&a[2])?,
-                idlog_hash: *blake3::hash(&std::fs::read(&a[3])?).as_bytes(),
-                bag_code: std::fs::read(&a[4])?,
-                beacon_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("beacon.wasm"))?).as_bytes(),
-                beacon: unhex32(&a[6])?,
-                pool: [0; 32],
-                standing_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("standing.wasm"))?).as_bytes(),
-                block_code: std::fs::read(std::path::Path::new(&a[2]).with_file_name("block.wasm"))?,
-            };
+            // token-ops keepers <NET> <epoch>: each keeper listed that epoch and the heights its record answered, by epoch.
+            let net = net(&a)?;
             let epoch: u64 = a[7].parse()?;
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let r = token_net::Reader::new(&net)?;
@@ -330,93 +364,33 @@ async fn main() -> Result<()> {
             .await?
         }
         Some("witnessed") => {
-            // token-ops witnessed <token.wasm> <idlog.wasm> <bag.wasm> <ws> <beacon hex> <pool hex | craft> <standing epoch>
-            // (beacon.wasm, standing.wasm, block.wasm beside token.wasm): each entry queued in that standing epoch, its
-            // stamp, and WHICH keys signed it (each claimant's of its claims epoch, and the baseline's) — what tells a
-            // closed page's delegate signing.
-            let (code_hash, idlog_hash, beacon) = (*blake3::hash(&std::fs::read(&a[2])?).as_bytes(), *blake3::hash(&std::fs::read(&a[3])?).as_bytes(), unhex32(&a[6])?);
-            let pool = if a[7] == "craft" { T::id(&code_hash, &craftworks_wallet::craft::definition(code_hash, beacon, idlog_hash).encode()) } else { unhex32(&a[7])? };
-            let net = token_net::Net {
-                ws: a[5].clone(),
-                code_hash,
-                code: std::fs::read(&a[2])?,
-                idlog_hash,
-                bag_code: std::fs::read(&a[4])?,
-                beacon_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("beacon.wasm"))?).as_bytes(),
-                beacon,
-                pool,
-                standing_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("standing.wasm"))?).as_bytes(),
-                block_code: std::fs::read(std::path::Path::new(&a[2]).with_file_name("block.wasm"))?,
-            };
-            let epoch: u64 = a[8].parse()?;
+            // token-ops witnessed <NET> <standing epoch>: each entry queued in that standing epoch, its stamp, WHICH of the
+            // clock's holders signed it, and whether the rule every page runs accepts it — what tells a closed page's
+            // delegate signing.
+            let net = net(&a)?;
+            let epoch: u64 = a[7].parse()?;
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let r = token_net::Reader::new(&net)?;
-                let mut shown = std::collections::HashSet::new();
+                let clock = r.clock().context("the clock is not there")?;
                 for q in r.queue(epoch) {
                     let Some(p) = r.params(&q.token, &q.owner) else { continue };
                     let Some(st) = r.chain(&q.token, &q.owner) else { continue };
-                    let Some(d) = r.definition(&q.token.definition) else { continue };
-                    let Some(i) = st.entries.iter().position(|e| e.seq == q.seq) else { continue };
-                    let e = &st.entries[i];
-                    // Its lot's claims epoch: whose claims may sign, and whose container holds its signatures.
-                    let Ok((ce, _)) = T::wallet::lot_of(e, i.checked_sub(1).map(|j| &st.entries[j]), d.margin) else { continue };
-                    // THE COMMITTEE it is drawn from (once per claims epoch): the pointers posted, the VALID stakers, the seats.
-                    if shown.insert(ce) {
-                        let pointed = r.pointers(ce);
-                        let valid = r.claims(ce);
-                        let (k, base, need) = T::witness::seats(&T::draw::valid(&net.pool, ce, &valid), T::wallet::COMMITTEE);
-                        println!("claims epoch {ce}: {} pointed [{}], {} valid [{}] — {k} drawn{}, {need} to accept", pointed.len(), pointed.iter().take(32).map(|p| format!("{}:{}", hex(&p.owner[..4]), p.seq)).collect::<Vec<_>>().join(" "), valid.len(), valid.iter().map(|c| format!("{}:{}", hex(&c.owner[..4]), hex(&c.key[..4]))).collect::<Vec<_>>().join(" "), if base > 0 { format!(" + {base} the baseline's") } else { String::new() });
-                    }
-                    let mut keys: Vec<[u8; 32]> = r.claims(ce).iter().map(|c| c.key).collect();
-                    keys.push(T::witness::BASELINE);
-                    let sigs = r.sigs(&p.id(), q.seq, ce);
-                    let by: Vec<String> = keys.iter().filter(|k| sigs.iter().any(|s| s.entry == e.hash() && s.signed_by(k))).map(|k| hex(&k[..4])).collect();
-                    // ACCEPTED by the rule every page runs (`rules::tokens::accepted`), over what this reader reads.
-                    let lot = craftworks_rules::tokens::Lot { pool: net.pool, bag: *blake3::hash(&net.bag_code).as_bytes(), beacon_code: net.beacon_hash, idlog: net.idlog_hash };
-                    let mut got: std::collections::HashMap<[u8; 32], Vec<u8>> = Default::default();
-                    let mut verdict = String::from("too many reads");
-                    for _ in 0..24 {
-                        let g = got.clone();
-                        match craftworks_rules::tokens::accepted(&lot, &|x| g.get(x).cloned(), &p, &d, &st, q.seq) {
-                            Err(w) => (verdict = format!("error: {w}"), ()).1,
-                            Ok(craftworks_rules::tokens::Step::Want(w)) => {
-                                for id in w {
-                                    got.insert(id, r.get(id).unwrap_or_default());
-                                }
-                                continue;
-                            }
-                            Ok(craftworks_rules::tokens::Step::Done(Ok(n))) => verdict = format!("ACCEPTED ({n})"),
-                            Ok(craftworks_rules::tokens::Step::Done(Err(w))) => verdict = format!("not accepted: {w}"),
-                            Ok(craftworks_rules::tokens::Step::Sign(_)) => verdict = "a status never signs".into(),
-                        }
-                        break;
-                    }
-                    let kind = match &e.body { T::Body::KeeperMint { epoch, root, .. } => format!("KeeperMint of epoch {epoch} root {}", hex(&root[..6])), b => format!("{b:?}").chars().take_while(|c| c.is_alphanumeric()).collect() };
-                    println!("{}…/{} seq {} {kind} stamp {} (claims epoch {ce}): signed by {:?} — {verdict}", hex(&q.token.definition[..4]), hex(&q.owner[..4]), q.seq, e.stamp, by);
+                    let Some(e) = st.entries.iter().find(|e| e.seq == q.seq) else { continue };
+                    let sigs: Vec<_> = r.sigs(&p.id(), q.seq).into_iter().filter(|s| s.entry == e.hash()).collect();
+                    let by: Vec<String> = sigs.iter().flat_map(|s| clock.table_at(s.at).into_iter().flat_map(|t| &t.seats).filter(|x| s.signed_by(&x.by)).map(|x| format!("{} ({} votes)", hex(&x.by[..4]), x.votes))).collect();
+                    let verdict = r.accepted(&p, &st, q.seq).map_or_else(|w| format!("not accepted: {w}"), |n| format!("ACCEPTED ({n} votes)"));
+                    let kind: String = format!("{:?}", e.body).chars().take_while(|c| c.is_alphanumeric()).collect();
+                    println!("{}…/{} seq {} {kind} stamp {}: signed by {by:?} — {verdict}", hex(&q.token.definition[..4]), hex(&q.owner[..4]), q.seq, e.stamp);
                 }
                 Ok(())
             })
             .await?
         }
         Some("statement-diff") => {
-            // token-ops statement-diff <token.wasm> <idlog.wasm> <bag.wasm> <ws> <beacon hex> <epoch>
-            // (beacon.wasm, standing.wasm, block.wasm beside token.wasm): the statement THIS tool builds for the epoch
-            // (rules::statement::build over its reads) against each POSTED root's lines — every account whose line
-            // differs, field by field: what two builders disagree on, measured.
-            let (code_hash, idlog_hash, beacon) = (*blake3::hash(&std::fs::read(&a[2])?).as_bytes(), *blake3::hash(&std::fs::read(&a[3])?).as_bytes(), unhex32(&a[6])?);
-            let pool = T::id(&code_hash, &craftworks_wallet::craft::definition(code_hash, beacon, idlog_hash).encode());
-            let net = token_net::Net {
-                ws: a[5].clone(),
-                code_hash,
-                code: std::fs::read(&a[2])?,
-                idlog_hash,
-                bag_code: std::fs::read(&a[4])?,
-                beacon_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("beacon.wasm"))?).as_bytes(),
-                beacon,
-                pool,
-                standing_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("standing.wasm"))?).as_bytes(),
-                block_code: std::fs::read(std::path::Path::new(&a[2]).with_file_name("block.wasm"))?,
-            };
+            // token-ops statement-diff <NET> <epoch>: the statement THIS tool builds for the epoch (rules::statement::build
+            // over its reads) against each POSTED root's lines — every account whose line differs, field by field: what two
+            // builders disagree on, measured.
+            let net = net(&a)?;
             let epoch: u64 = a[7].parse()?;
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let r = token_net::Reader::new(&net)?;
@@ -444,78 +418,28 @@ async fn main() -> Result<()> {
             .await?
         }
         Some("accepted") => {
-            // token-ops accepted <token.wasm> <bag.wasm> <ws> <beacon hex> <epoch> <root hex>
-            // (beacon.wasm beside token.wasm): an EPOCH STATEMENT root's acceptance by the rules' own check
-            // (`tokens::statement_accepted`, $CRAFT the pool), and what it read — the place's signatures and the claims.
-            let (code_hash, beacon) = (*blake3::hash(&std::fs::read(&a[2])?).as_bytes(), unhex32(&a[5])?);
-            let idlog_hash = *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("idlog.wasm"))?).as_bytes();
-            let pool = T::id(&code_hash, &craftworks_wallet::craft::definition(code_hash, beacon, idlog_hash).encode());
-            let bag_code = std::fs::read(&a[3])?;
-            let lot = craftworks_rules::tokens::Lot { pool, bag: *blake3::hash(&bag_code).as_bytes(), beacon_code: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("beacon.wasm"))?).as_bytes(), idlog: idlog_hash };
-            let (epoch, root): (u64, [u8; 32]) = (a[6].parse()?, unhex32(&a[7])?);
-            let mut got: std::collections::HashMap<[u8; 32], Vec<u8>> = Default::default();
-            for _ in 0..16 {
-                let g = got.clone();
-                match craftworks_rules::tokens::statement_accepted(&lot, &|x| g.get(x).cloned(), code_hash, beacon, epoch, &root).map_err(|e| anyhow::anyhow!(e))? {
-                    craftworks_rules::tokens::Step::Want(w) => {
-                        for id in w {
-                            got.insert(id, get(&a[4], id).await?.unwrap_or_default());
-                        }
-                    }
-                    craftworks_rules::tokens::Step::Done(r) => {
-                        println!("epoch {epoch} root {}: {r:?}", hex(&root[..6]));
-                        let place = craftworks_reputation::statement::witness_place(epoch);
-                        let h = craftworks_reputation::statement::lot_height(epoch);
-                        let sigs = craftworks_rules::tokens::witness_sigs(&|id| got.get(&id).cloned(), &craftworks_rules::tokens::witness_at(code_hash, &lot, beacon, &place, 0, h / T::supply::EPOCH));
-                        for w in &sigs {
-                            println!("  sig on {} by a key: {}", hex(&w.entry[..6]), if w.entry == root { "this root" } else { "another root" });
-                        }
-                        let ctx = craftworks_rules::tokens::Ctx { code_hash, beacon, idlog: idlog_hash };
-                        let valid = match craftworks_rules::tokens::valid_of(&ctx, &lot, &|x| got.get(x).cloned(), h / T::supply::EPOCH) {
-                            craftworks_rules::tokens::Step::Done(v) => v,
-                            _ => vec![],
-                        };
-                        for c in valid {
-                            let signed = sigs.iter().any(|w| w.entry == root && w.signed_by(&c.key));
-                            let pd = got.get(&pool).and_then(|b| T::Definition::decode(b));
-                            let stake = pd.as_ref().and_then(|pd| {
-                                let cp = T::ChainParams { code_hash, definition: pool, owner: c.owner, beacon: pd.beacon, idlog: pd.idlog, item: [0; 32] };
-                                got.get(&cp.id()).and_then(|b| T::State::decode(b)).map(|st| T::wallet::stake_at(&cp, pd, &st, (h / T::supply::EPOCH) * T::supply::EPOCH))
-                            });
-                            println!("  claim {} amount {} key {} signed {signed} stake at the epoch's start: {stake:?}", hex(&c.owner[..4]), c.amount, hex(&c.key[..4]));
-                        }
-                        return Ok(());
-                    }
-                    craftworks_rules::tokens::Step::Sign(_) => anyhow::bail!("a status never signs"),
+            // token-ops accepted <NET> <epoch>: each root posted for that EPOCH STATEMENT, and whether the rules' own check
+            // accepts it.
+            let net = net(&a)?;
+            let epoch: u64 = a[7].parse()?;
+            tokio::task::spawn_blocking(move || -> Result<()> {
+                let r = token_net::Reader::new(&net)?;
+                for root in r.posted_roots(epoch) {
+                    println!("epoch {epoch} root {}: {}", hex(&root[..6]), r.statement_accepted(epoch, &root).map_or_else(|w| format!("not accepted: {w}"), |n| format!("ACCEPTED ({n} votes)")));
                 }
-            }
-            anyhow::bail!("too many reads")
+                Ok(())
+            })
+            .await?
         }
         Some("witness") => {
-            // token-ops witness <token.wasm> <idlog.wasm> <bag.wasm> <ws> <beacon hex> <pool hex | craft> <key seed file> [tick secs]
-            // (the beacon's and the standing contract's code: beacon.wasm, standing.wasm beside token.wasm):
-            // A WITNESS (TOKEN §7a), kept running: every tick it reads the witness queue of this standing epoch and the
-            // last, and signs each entry it is SEATED for (drawn by lot, or the baseline's seat while the network is
-            // small) once the rule takes it (`wallet::may_witness`, by induction — an entry refused now, its past not yet
+            // token-ops witness <NET> <key seed file> [tick secs]: A WITNESS (TOKEN §7a), kept running: every tick it reads
+            // the witness queue of this standing epoch and the last, and — while its key holds votes of the clock — signs
+            // each entry the rule takes (`wallet::may_witness`, by induction: an entry refused now, its past not yet
             // accepted, is tried again until it is too old) into its place's signatures container (`witness::Params`).
-            let (code_hash, idlog_hash, beacon) = (*blake3::hash(&std::fs::read(&a[2])?).as_bytes(), *blake3::hash(&std::fs::read(&a[3])?).as_bytes(), unhex32(&a[6])?);
-            // The stake pool: `craft` — $CRAFT, keepers' earned stake (its one definition for this network).
-            let pool = if a[7] == "craft" { T::id(&code_hash, &craftworks_wallet::craft::definition(code_hash, beacon, idlog_hash).encode()) } else { unhex32(&a[7])? };
-            let net = token_net::Net {
-                ws: a[5].clone(),
-                code_hash,
-                code: std::fs::read(&a[2])?,
-                idlog_hash,
-                bag_code: std::fs::read(&a[4])?,
-                beacon_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("beacon.wasm"))?).as_bytes(),
-                beacon,
-                pool,
-                standing_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("standing.wasm"))?).as_bytes(),
-                block_code: std::fs::read(std::path::Path::new(&a[2]).with_file_name("block.wasm"))?,
-            };
-            let key = ed25519_dalek::SigningKey::from_bytes(&seed_file(&a[8])?);
-            let tick = Duration::from_secs(a.get(9).map_or(Ok(10), |t| t.parse())?);
-            println!("witness {} — pool {}, tick {:?}", hex(&key.verifying_key().to_bytes()[..6]), hex(&net.pool[..6]), tick);
+            let net = net(&a)?;
+            let key = SigningKey::from_bytes(&seed_file(&a[7])?);
+            let tick = Duration::from_secs(a.get(8).map_or(Ok(10), |t| t.parse())?);
+            println!("witness {} — tick {:?}", hex(&key.verifying_key().to_bytes()[..6]), tick);
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let r = token_net::Reader::new(&net)?;
                 let mut signed: std::collections::HashSet<Vec<u8>> = std::collections::HashSet::new();
@@ -571,27 +495,13 @@ async fn main() -> Result<()> {
             .await?
         }
         Some("misdeed") => {
-            // token-ops misdeed <token.wasm> <idlog.wasm> <bag.wasm> <ws> <beacon hex> <pool hex | craft> <standing epoch>… [--post]
-            // (beacon.wasm, standing.wasm, block.wasm beside token.wasm): THE MISDEED WATCH (TOKEN §7d decision 3) — every
-            // witness EQUIVOCATION on those epochs' queued entries and statements, as a self-proving proof; with --post,
-            // each posted into the MISDEED REGISTRY of the epoch now (anyone may: it counts from the next statement on —
-            // the account's reputation 0, its direct vouchers charged).
+            // token-ops misdeed <NET> <standing epoch>… [--post]: THE MISDEED WATCH (TOKEN §7d decision 3) — every witness
+            // EQUIVOCATION on those epochs' queued entries and statements, as a self-proving proof; with --post, each posted
+            // into the MISDEED REGISTRY of the epoch now (anyone may: it counts from the next statement on — the account's
+            // reputation 0, its direct vouchers charged).
             let post = a.iter().any(|x| x == "--post");
-            let (code_hash, idlog_hash, beacon) = (*blake3::hash(&std::fs::read(&a[2])?).as_bytes(), *blake3::hash(&std::fs::read(&a[3])?).as_bytes(), unhex32(&a[6])?);
-            let pool = if a[7] == "craft" { T::id(&code_hash, &craftworks_wallet::craft::definition(code_hash, beacon, idlog_hash).encode()) } else { unhex32(&a[7])? };
-            let net = token_net::Net {
-                ws: a[5].clone(),
-                code_hash,
-                code: std::fs::read(&a[2])?,
-                idlog_hash,
-                bag_code: std::fs::read(&a[4])?,
-                beacon_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("beacon.wasm"))?).as_bytes(),
-                beacon,
-                pool,
-                standing_hash: *blake3::hash(&std::fs::read(std::path::Path::new(&a[2]).with_file_name("standing.wasm"))?).as_bytes(),
-                block_code: std::fs::read(std::path::Path::new(&a[2]).with_file_name("block.wasm"))?,
-            };
-            let epochs: Vec<u64> = a[8..].iter().filter(|x| *x != "--post").map(|e| e.parse()).collect::<Result<_, _>>()?;
+            let net = net(&a)?;
+            let epochs: Vec<u64> = a[7..].iter().filter(|x| *x != "--post").map(|e| e.parse()).collect::<Result<_, _>>()?;
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let r = token_net::Reader::new(&net)?;
                 let now = r.height() / craftworks_reputation::EPOCH;
@@ -614,26 +524,17 @@ async fn main() -> Result<()> {
         }
         Some("key") => {
             // token-ops key <seed file>: the ed25519 PUBLIC key of a seed file (hex) — never the seed.
-            println!("{}", hex(&ed25519_dalek::SigningKey::from_bytes(&seed_file(&a[2])?).verifying_key().to_bytes()));
+            println!("{}", hex(&SigningKey::from_bytes(&seed_file(&a[2])?).verifying_key().to_bytes()));
             Ok(())
         }
         Some("height") => {
-            // token-ops height <ws> <beacon id hex>: its height now (0: not there).
-            let h = get(&a[2], unhex32(&a[3])?).await?.and_then(|b| B::wire::decode(&b)).map_or(0, |s| s.height());
+            // token-ops height <ws> <clock id hex>: its height now (0: not there).
+            let h = get(&a[2], unhex32(&a[3])?).await?.and_then(|b| C::wire::decode(&b)).map_or(0, |s| s.height());
             println!("{h}");
             Ok(())
         }
-        Some("params") => {
-            // token-ops params <beacon.wasm> <seed file>: the beacon's params (hex — a page's `beacon-config`) and its id.
-            let code = std::fs::read(&a[2])?;
-            let p = node_io::beacon_params(seed_file(&a[3])?);
-            let id = container(&code, p.encode()).key().id().as_bytes().to_vec();
-            println!("{{\"params\":\"{}\"}}", hex(&p.encode()));
-            eprintln!("beacon {}", hex(&id));
-            Ok(())
-        }
         Some("fund-allowance") => {
-            // token-ops fund-allowance <token.wasm> <idlog.wasm> <ws> <beacon hex> <words file> <device seed file> <token hex> <epochs ahead>
+            // token-ops fund-allowance <token.wasm> <idlog.wasm> <ws> <clock id hex> <words file> <device seed file> <token hex> <epochs ahead>
             // (allowance.wasm beside token.wasm; env DID: the treasury account)
             let (code, idlog) = (std::fs::read(&a[2])?, std::fs::read(&a[3])?);
             let acode = std::fs::read(std::path::Path::new(&a[2]).with_file_name("allowance.wasm"))?;
@@ -645,6 +546,6 @@ async fn main() -> Result<()> {
             let words = std::fs::read_to_string(&a[6])?;
             make_token(&code, &idlog, &a[4], unhex32(&a[5])?, words.trim(), seed_file(&a[7])?, &a[8], a[9].parse()?).await
         }
-        _ => bail!("token-ops beacon <beacon.wasm> <ws> <seed file> [tick secs] | make-token <token.wasm> <idlog.wasm> <ws> <beacon hex> <words file> <device seed file> <name> <supply> | fund-allowance <token.wasm> <idlog.wasm> <ws> <beacon hex> <words file> <device seed file> <token hex> <epochs ahead>"),
+        _ => bail!("token-ops clock-params | clock-id | clock | height | key | make-token | fund-allowance | witness | witnessed | accepted | misdeed | registry | statement | statement-diff | chains | keepers (arguments: the top of tools/token-ops/src/main.rs)"),
     }
 }
