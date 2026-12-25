@@ -5,7 +5,9 @@
 //
 //   const bundles = await ctx.require("bundles");
 //   await bundles.of(sp /* null: yours */)        // [{ ref, title, members, item }]
-//   await bundles.make("Course", sp)               // its ref
+//   await bundles.make("Course", sp, { audience, playlist, members })   // its ref; playlist: made to be played, and
+//                                                 // called so (`meta.playlist`): the same bundle otherwise
+//   await bundles.rename(bref, "New name")
 //   await bundles.add(bref, ref); await bundles.drop(bref, ref); await bundles.move(bref, ref, -1)
 //   await bundles.mineFor(ref)                    // the bundles this person may add `ref` to: theirs, and their own in its space
 export async function start(ctx) {
@@ -18,8 +20,8 @@ export async function start(ctx) {
     return (await items.list.strict(where, "new", [KIND], { window: "all" })).map(shape);
   }
   // (Who sees it, unless chosen: the one default — `audience.initialFor`.)
-  const make = async (title, sp = null, { audience = null } = {}) =>
-    items.submit({ kind: KIND, title: String(title ?? "").trim(), body: "", meta: { members: [] }, board: sp?.id ?? null, audience: audience ?? (await (await ctx.require("audience")).initialFor(KIND, sp)) });
+  const make = async (title, sp = null, { audience = null, playlist = false, members: first = [] } = {}) =>
+    items.submit({ kind: KIND, title: String(title ?? "").trim(), body: "", meta: { members: [...new Set(first)].slice(0, MAX), ...(playlist ? { playlist: true } : {}) }, board: sp?.id ?? null, audience: audience ?? (await (await ctx.require("audience")).initialFor(KIND, sp)) });
   async function members(bref, change) {
     const b = await items.get.strict(bref);
     if (!b || b.kind !== KIND) throw new Error("not a bundle");
@@ -28,6 +30,11 @@ export async function start(ctx) {
     if (next.length > MAX) throw new Error(`a bundle holds at most ${MAX} items`);
     if (next.length === now.length && next.every((x, i) => x === now[i])) return;
     await items.editItem(bref, b.body ?? "", { meta: { ...(b.meta ?? {}), members: next } });
+  }
+  async function rename(bref, title) {
+    const b = await items.get.strict(bref);
+    if (!b || b.kind !== KIND) throw new Error("not a bundle");
+    await items.editItem(bref, b.body ?? "", { title: String(title ?? "").trim(), meta: b.meta ?? {} });
   }
   const add = (bref, ref) => {
     if (ref === bref) return Promise.reject(new Error("a bundle cannot hold itself"));
@@ -50,7 +57,7 @@ export async function start(ctx) {
     if (!meId) return [];
     const sid = items.spaceIdOf(ref);
     const sp = sid ? await space.find(sid, { wait: 3000 }) : null;
-    return [...(await of(null)), ...(sp ? await of(sp) : [])].filter(b => b.item?.by === meId).map(b => ({ ref: b.ref, title: b.title, n: b.members.length, has: b.members.includes(ref) }));
+    return [...(await of(null)), ...(sp ? await of(sp) : [])].filter(b => b.item?.by === meId).map(b => ({ ref: b.ref, title: b.title, n: b.members.length, playlist: b.item?.meta?.playlist === true, has: b.members.includes(ref) }));
   }
-  return { KIND, of: ctx.total("bundles.of", () => [], of), mineFor: ctx.total("bundles.mineFor", () => [], mineFor), make, add, drop, move };
+  return { KIND, of: ctx.total("bundles.of", () => [], of), mineFor: ctx.total("bundles.mineFor", () => [], mineFor), make, rename, add, drop, move };
 }

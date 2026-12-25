@@ -19,6 +19,7 @@ export async function mount(ctx, el) {
   const C_ROUTE = APPS[ctx.route] ? ctx.route : "/video";
   const C = APPS[C_ROUTE];
   const VIDEO = kinds.inDomain(C.domain);
+  const LISTS = C.app === "audio" || C.app === "video";
   // The FEED BAR (shared by every content app, as Grid's): the feed, its window, and a sort of what is shown.
   const bar = (await ctx.require("feed-bar")).create({ onChange: () => draw(), kinds: VIDEO.map(k => ({ id: k, label: kinds.of(k).label })) });
   const me = await space.me();
@@ -27,11 +28,6 @@ export async function mount(ctx, el) {
       .vd { display: grid; gap: var(--cw-space-3); padding: var(--cw-space-3) var(--cw-gutter); }
       .vd h1 { overflow-wrap: anywhere; }
       .vd .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: var(--cw-space-5) var(--cw-space-4); }
-      .vd .song { position: relative; }
-      .vd .song .go { position: absolute; left: var(--cw-space-2); top: calc(50% - 22px); display: grid; place-items: center; width: 44px; height: 44px; min-height: 0; padding: 0; border: 0; border-radius: var(--cw-radius-sm); background: rgba(0, 0, 0, .45); color: #fff; font-size: 1.15rem; cursor: pointer; opacity: 0; }
-      .vd .song:hover .go, .vd .song .go:focus-visible, .vd .song.on .go { opacity: 1; }
-      @media (hover: none) { .vd .song .go { opacity: 1; } }
-      .vd .song.on .n > b { color: var(--cw-accent); }
       .vd .said { color: var(--cw-danger); margin: 0; }
       .vd .up { display: grid; gap: var(--cw-space-4); max-width: 1080px; width: 100%; margin-inline: auto; padding-top: var(--cw-space-2); }
       /* BOOKS stand on their shelf: covers of one height, the board under them. */
@@ -53,6 +49,8 @@ export async function mount(ctx, el) {
     const s = at.sub;
     if (s.startsWith("p/")) return { watch: decodeURIComponent(s.slice(2)) };
     if (s === "up") return { up: true };
+    // PLAYLISTS (yours; in a space, its members'): what plays in order, songs, podcasts and videos alike (`bundle-view`).
+    if (LISTS && /^lists(\/|$)/.test(s)) return { lists: true, one: decodeURIComponent(s.slice(6)) || null };
     if (at.who === "person") return { by: at.person };
     if (at.who === "discover") return { discover: true };
     if (at.who === "space") return { board: at.space.id };
@@ -63,12 +61,12 @@ export async function mount(ctx, el) {
   const outsideOf = items.outsideOf;
   function top(w) {
     // THE TABS (`where`'s, the same in every app): Home · Discover · You (yours, following, friends, saved, shared); Upload.
-    at.tabs([], {
+    at.tabs(LISTS && !at.guest ? [{ label: "Playlists", icon: "queue", href: `#/${C.app}/lists`, on: !!w.lists && !at.space }, ...(at.space && !at.outside ? [{ label: "Playlists", icon: "queue", href: at.href("lists"), on: !!w.lists, here: true }] : [])] : [], {
       yoursOn: !!w.via && !at.saved && !at.shared && !at.following && !at.friends,
       create: { label: "Upload", href: at.space ? `${base()}/up` : `#/${C.app}/up`, on: !!w.up },
     });
-    // (Its page, and the upload, have their own heading.)
-    if (w.watch || w.up) return [];
+    // (Its page, the upload and the playlists have their own heading.)
+    if (w.watch || w.up || w.lists) return [];
     const mayUp = !at.guest && at.who !== "person" && !at.outside;
     const title = w.via && !at.saved && !at.shared && !at.following && !at.friends ? C.mine : at.title;
     return [
@@ -97,32 +95,11 @@ export async function mount(ctx, el) {
   };
 
   // A TRACK: its row, and a ▶ on its cover that plays it here (the row itself opens its page).
-  const now = await ctx.require("now-playing");
-  let playing = null; // what plays now, as told
-  if (C.audio) ctx.background("media: playing", now.onChange(s => ((playing = s), songs.forEach((f, k) => f(s?.key === k ? s : null)))));
-  function song(v) {
-    const f = v.files?.find(x => kinds.mediaOf(x)?.domain === "audio");
-    const row = cards.track(v, { href: `${base()}/p/${v.ref}` });
-    if (!f) return row;
-    const go = h("button", { type: "button", className: "go" });
-    const wrap = h("div", { className: "song" }, row, go);
-    let m = null;
-    const draw = () => {
-      const on = !!m && !m.paused;
-      go.title = go.ariaLabel = `${on ? "Pause" : "Play"} ${v.title}`;
-      go.replaceChildren(icon(on ? "pause" : "play"));
-      wrap.classList.toggle("on", !!m);
-    };
-    draw();
-    if (playing && playing.key === (f.root ?? f.inline?.slice(0, 64))) (m = playing), draw();
-    songs.set(f.root ?? f.inline?.slice(0, 64), s => ((m = s), draw()));
-    go.onclick = () => ctx.background("media: play", (m ? now.toggle() : now.play({ file: f, item: v.ref, outside: null }, { list: around })).catch(e => ctx.failed("media", e)));
-    return wrap;
-  }
+  const plays = (await ctx.require("play-row")).create({ list: () => around });
+  const song = v => plays.on(cards.track(v, { href: `${base()}/p/${v.ref}` }), v);
 
   // THE LIST: a VIEW (`ctx.view` — loading, empty, redrawn when what it read changes); its own grid and cards.
   let listView = null;
-  const songs = new Map(); // a track's file → how its row is told it plays
   let around = []; // the list last shown, in order: what plays after a track opened from it
   function list(w) {
     const host = h("div");
@@ -136,7 +113,7 @@ export async function mount(ctx, el) {
         const vs = w.saved ? await at.read() : w.via ? bar.reorder(await at.read({ sort: bar.sort(), ...bar.options() })) : bar.reorder(await items.list(w, bar.sort(), VIDEO, bar.options()));
         return bar.kind() && !w.saved ? vs.filter(v => v.kind === bar.kind()) : vs;
       },
-      draw: shown => (songs.clear(), (around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...shown.map(card)), w.saved ? null : bar.older("Older", shown.length))),
+      draw: shown => (plays.clear(), (around = shown.map(v => v.ref)), h("div", {}, h("div", { className: C.picture ? "wall" : C.audio ? "cw-rows" : C.shelf ? "shelf" : "grid" }, ...shown.map(card)), w.saved ? null : bar.older("Older", shown.length))),
       looks: { empty: () => h("div", {}, theme.state(none()), w.saved ? null : bar.older("Older", 0)), loading: () => theme.loading(`Reading the ${C.ones}…`) },
     });
     return host;
@@ -145,6 +122,22 @@ export async function mount(ctx, el) {
   // ITS PAGE: the one item page (`item-page`) — its player, likes, comments — framed here.
   async function watch(ref) {
     return (await ctx.require("item-page")).show(ref, { outside: await outsideOf(ref), app: C.app, back: base(), discover: at.who === "discover", list: around });
+  }
+
+  // PLAYLISTS: each its covers and its name; one opened is its page (`item-page`: played, ordered, shared).
+  async function playlists(w) {
+    if (w.one) return h("div", { className: "up" }, theme.back(at.href("lists"), "Playlists"), await (await ctx.require("item-page")).show(w.one, { outside: await outsideOf(w.one), back: at.href("lists") }));
+    const [bundles, look] = await Promise.all(["bundles", "bundle-view"].map(n => ctx.require(n)));
+    const sp = at.space && !at.outside ? at.space : null;
+    const said = h("p", { className: "said", hidden: true });
+    const host = h("div");
+    const href = ref => at.href(`lists/${ref}`);
+    listView = ctx.view(host, {
+      read: async () => (await bundles.of(sp)).map(b => b.item).filter(look.isPlaylist),
+      draw: ls => look.tiles(ls, { href, by: !!sp }),
+      looks: { empty: () => theme.state(`No playlists yet. Make one here, or choose “Add to a playlist” from the ⋯ menu of a song, a podcast or a video.`), loading: () => theme.loading("Reading the playlists…") },
+    });
+    return h("div", { className: "up" }, head("Playlists", { sub: sp ? space.shown(sp) : null, acts: look.maker(sp, { playlist: true, made: ref => (location.hash = href(ref)), fail: e => ((said.textContent = ctx.say(e)), (said.hidden = false)) }) }), said, host);
   }
 
   // UPLOAD: the one form (`publisher`), several files at once; it stays, saying how far each is.
@@ -160,8 +153,8 @@ export async function mount(ctx, el) {
     at = await where.of({ kinds: VIDEO, app: C.app });
     const w = route();
     drawn = where.key();
-    root.replaceChildren(...top(w), theme.loading(w.watch ? `Opening the ${C.one}…` : `Reading the ${C.ones}…`));
-    const body = await Promise.resolve(w.watch ? watch(w.watch) : w.up ? upload() : list(w)).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
+    root.replaceChildren(...top(w), theme.loading(w.lists ? "Reading the playlists…" : w.watch ? `Opening the ${C.one}…` : `Reading the ${C.ones}…`));
+    const body = await Promise.resolve(w.watch ? watch(w.watch) : w.up ? upload() : w.lists ? playlists(w) : list(w)).catch(e => h("p", { className: "said", textContent: ctx.say(e) }));
     if (drawn === where.key()) root.replaceChildren(...top(w), body);
   }
   await draw();

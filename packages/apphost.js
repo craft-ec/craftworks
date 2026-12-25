@@ -276,17 +276,30 @@ export async function start(ctx) {
   // (`bytes`: a module given as it is — a probe's — in place of a package by name.)
   // A SYSTEM PICKER: a sheet of the host's — its choices (`choose(text)`: `[{ label, value }]`, searched as typed where
   // `search` is a string) — giving back the one chosen (null: cancelled). The app never sees the list.
-  async function pickSheet(title, choose, search = null) {
+  async function pickSheet(title, choose, search = null, make = null) {
     const sheet = Object.assign(document.createElement("dialog"), { className: "cw-sheet" });
     const box = search == null ? null : Object.assign(document.createElement("input"), { type: "search", className: "field", placeholder: "Find by title", value: search });
     const list = document.createElement("div");
     const close = Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => sheet.close() });
-    sheet.append(Object.assign(document.createElement("h3"), { textContent: title }), ...(box ? [box] : []), list, close);
-    document.body.append(sheet);
     let chosen = null;
+    // (`make` { label, run(name) → its value }: a new one, by its name, chosen at once.)
+    const form = make && Object.assign(document.createElement("form"), { style: "display:flex;gap:8px;margin:0 0 8px" });
+    if (form) {
+      const name = Object.assign(document.createElement("input"), { className: "field", placeholder: make.label, ariaLabel: make.label, required: true, maxLength: 120, style: "flex:1;min-width:0" });
+      const go = Object.assign(document.createElement("button"), { type: "submit", className: "cw-btn primary", textContent: "Create" });
+      form.append(name, go);
+      form.onsubmit = async e => {
+        e.preventDefault();
+        if (!name.value.trim()) return;
+        go.disabled = true;
+        await make.run(name.value.trim()).then(v => ((chosen = v), sheet.close()), err => ((go.disabled = false), (name.value = ""), (name.placeholder = ctx.say(err))));
+      };
+    }
+    sheet.append(Object.assign(document.createElement("h3"), { textContent: title }), ...(form ? [form] : []), ...(box ? [box] : []), list, close);
+    document.body.append(sheet);
     const fill = async () => {
       const got = await choose(box?.value ?? "");
-      list.replaceChildren(...(got.length ? got.map(c => Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", style: "display:block;width:100%;text-align:left;margin:2px 0", textContent: c.label, onclick: () => ((chosen = c.value), sheet.close()) })) : [Object.assign(document.createElement("p"), { className: "none", textContent: "Nothing to choose here." })]));
+      list.replaceChildren(...(got.length ? got.map(c => Object.assign(document.createElement("button"), { type: "button", className: "cw-btn", style: "display:block;width:100%;text-align:left;margin:2px 0", textContent: c.label, onclick: () => ((chosen = c.value), sheet.close()) })) : make ? [] : [Object.assign(document.createElement("p"), { className: "none", textContent: "Nothing to choose here." })]));
     };
     if (box) box.oninput = () => ctx.background("apphost: picker", fill());
     await fill();
@@ -403,7 +416,7 @@ export async function start(ctx) {
     // THE WRITES (the person's gesture): every call an app's frame makes that is not a READ is named here — the build's
     // frame rules (`tools/app-check.mjs`) fail a call on neither list, so a read is never refused for want of a name
     // (10-30: \`share.groups\`, \`editions.section\` were). The gate itself: anything not a READ.
-    const WRITES_DECLARED = new Set(["appPage", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue"]);
+    const WRITES_DECLARED = new Set(["appPage", "playAll", "rename", "approve", "publish", "saveDraft", "setFront", "create", "mark", "set", "splice", "cancelJoin", "joinLevel", "joinOpen", "adopt", "put", "attach", "comment", "editItem", "remove", "signal", "submit", "vote", "watched", "session", "open", "openMention", "moveTo", "track", "trackItem", "make", "createPoll", "setOpen", "copyToMine", "propose", "begin", "retry", "forget", "play", "toggle", "step", "seek", "enqueue"]);
     void WRITES_DECLARED;
     const WRITES = { test: name => !READS.has(name) };
     // The files this frame READ through its door (by their root), and the calls that read one.
@@ -480,7 +493,7 @@ export async function start(ctx) {
       say: async (message, kind) => ctx.say(Object.assign(new Error(message), { kind })),
       // A SYSTEM PAGE the host draws in the app's place: its SETTINGS in a space (`where.settings`, the same page an
       // app in the page shows) — the frame hidden while the address stays there.
-      system: async (page, { kind, yours, ref, outside = null, q = "" } = {}) => {
+      system: async (page, { kind, yours, ref, outside = null, q = "", playlist = false } = {}) => {
         // ONE OF YOURS, PICKED (the editor's Insert): a sheet of the host's — the search the page's editor uses
         // (`md-editor.findYours`); the app is given the one chosen, never the list.
         if (page === "pick-item") {
@@ -488,10 +501,17 @@ export async function start(ctx) {
           const finder = await ctx.require("md-editor");
           return pickSheet(`Insert one of yours into ${app}`, async text => (await finder.findYours(text, 12)).map(it => ({ label: `${K.of(it.kind)?.label ?? it.kind}: ${it.title || String(it.body ?? "").slice(0, 40) || "untitled"}`, value: { ref: it.ref, title: it.title ?? "" } })), String(q ?? ""));
         }
-        // A BUNDLE of yours to add an item to (an item page's "Add to a bundle"): the one chosen.
+        // A BUNDLE of yours to add an item to (an item page's "Add to a bundle", "… to a playlist"), or a new one with it:
+        // added here, by the person's choice in the sheet; the app is given its name (null: cancelled).
         if (page === "pick-bundle") {
-          const list = await (await ctx.require("bundles")).mineFor(String(ref));
-          return pickSheet("Add to a bundle", async () => list.map(b => ({ label: `${b.title} · ${b.n} item${b.n === 1 ? "" : "s"}${b.has ? " ✓" : ""}`, value: b.ref })), null);
+          const bundles = await ctx.require("bundles");
+          // (What plays goes in any; the playlists first. What doesn't, in no playlist.)
+          const list = (await bundles.mineFor(String(ref))).filter(b => playlist || !b.playlist).sort((a, b) => b.playlist - a.playlist);
+          const word = playlist ? "playlist" : "bundle";
+          const run = async title => (await bundles.make(title, null, { playlist: !!playlist, members: [String(ref)] }), { title });
+          const got = await pickSheet(`Add to a ${word}`, async () => list.map(b => ({ label: `${b.title} · ${b.n} item${b.n === 1 ? "" : "s"}${b.has ? " ✓" : ""}`, value: b })), null, { label: `New ${word}'s name`, run });
+          if (got?.ref && !got.has) await bundles.add(got.ref, String(ref));
+          return got?.title ?? null;
         }
         // AN ITEM's EDITIONS (bought and sold): a sheet over the app, the host's (`editions.section`).
         if (page === "editions") {

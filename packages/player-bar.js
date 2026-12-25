@@ -62,6 +62,8 @@ export async function start(ctx) {
     /* THE QUEUE. */
     .cw-np-q { position: fixed; z-index: 64; right: var(--cw-gutter); bottom: calc(var(--cw-dock-h) + var(--cw-np-h, 0px) + 8px); display: grid; grid-template-rows: auto minmax(0, 1fr); width: min(400px, 100vw - 16px); max-height: min(560px, 100dvh - 200px); box-sizing: border-box; border: 1px solid var(--cw-line); border-radius: var(--cw-radius); background: var(--cw-surface); box-shadow: var(--cw-shadow-lg); }
     .cw-np-q .head { display: flex; align-items: center; justify-content: space-between; padding: 6px 6px 6px var(--cw-space-3); border-bottom: 1px solid var(--cw-line); }
+    .cw-np-q.cw-np-q .keep { width: auto; height: 36px; align-self: center; padding: 0 12px; border-radius: 999px; font: inherit; font-size: var(--cw-text-sm); font-weight: 600; }
+    .cw-np-q.cw-np-q .keep[hidden] { display: none; }
     .cw-np-q ol { list-style: none; margin: 0; padding: 4px; overflow-y: auto; }
     .cw-np-q li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: var(--cw-radius-sm); }
     .cw-np-q li:hover { background: var(--cw-hover); }
@@ -130,7 +132,17 @@ export async function start(ctx) {
     if (!on) return;
     const list = h("ol");
     const w = ways();
-    const box = (q = h("section", { className: "cw-np-q", role: "dialog", ariaLabel: "Queue" }, h("div", { className: "head" }, h("b", { textContent: "Queue" }), h("span", { className: "cw-np-more" }, w.shuffle, w.repeat, h("button", { type: "button", title: "Close", ariaLabel: "Close the queue", onclick: () => panel(false) }, icon("close")))), list));
+    // KEPT as a playlist of one's own, by its name (`bundles`): what is in it, in the order it is in now.
+    const keep = h("button", { type: "button", className: "keep", textContent: "Save as playlist", hidden: true, onclick: async () => {
+      const name = await theme.ask(keep, { text: "The playlist's name", value: "", ok: "Save" });
+      if (!name?.trim()) return;
+      const refs = now.queue().list.map(e => e.item).filter(Boolean);
+      keep.disabled = true;
+      await (await ctx.require("bundles")).make(name, null, { playlist: true, members: refs }).then(() => (keep.textContent = "Saved ✓"), e => theme.ask(keep, { text: ctx.say(e) }));
+      keep.disabled = false;
+    } });
+    ctx.background("player-bar: mine", ctx.require("space").then(async s => (keep.hidden = !(await s.me()))));
+    const box = (q = h("section", { className: "cw-np-q", role: "dialog", ariaLabel: "Queue" }, h("div", { className: "head" }, h("b", { textContent: "Queue" }), h("span", { className: "cw-np-more" }, keep, w.shuffle, w.repeat, h("button", { type: "button", title: "Close", ariaLabel: "Close the queue", onclick: () => panel(false) }, icon("close")))), list));
     const small = (name, k, run, disabled = false) => h("button", { type: "button", title: name, ariaLabel: name, disabled, onclick: run }, icon(k));
     const rows = new Map(); // an entry's id → its row's words
     const draw = () => {
@@ -152,7 +164,7 @@ export async function start(ctx) {
     list.children[now.queue().pos]?.scrollIntoView({ block: "nearest" });
   }
   addEventListener("keydown", e => e.key === "Escape" && panel(false));
-  addEventListener("pointerdown", e => q && !q.contains(e.target) && !e.target.closest?.(".q") && panel(false));
+  addEventListener("pointerdown", e => q && !q.contains(e.target) && !e.target.closest?.(".q, .cw-ask") && panel(false));
 
   // A VIDEO's window: one for the page's life, so what plays in it is never moved (that would stop it).
   const pic = h("div");

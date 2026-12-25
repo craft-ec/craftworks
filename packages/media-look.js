@@ -145,8 +145,10 @@ export async function start(ctx) {
       if (f && !audio)
         ctx.background("media-look: taken back", (async () => {
           const now = await ctx.require("now-playing");
-          const was = await now.takeBack(now.keyOf(f));
+          const was = await now.takeBack(now.keyOf(f), { file: f, item: v.ref, outside });
           if (!was) return;
+          // (Left before now, half seen: from there once it is played.)
+          if (was.from) return void video.addEventListener("loadedmetadata", () => (video.currentTime = was.at), { once: true });
           video.addEventListener("loadedmetadata", () => ((video.currentTime = was.at), was.paused && video.pause()), { once: true });
           start.click();
         })());
