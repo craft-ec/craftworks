@@ -321,7 +321,7 @@ mod tests {
         let tl = crate::tokens::testlot::stakers(&ctx, &mut got);
         let take = |got: &HashMap<[u8; 32], Vec<u8>>| crate::tokens::testlot::done(&|g| crate::wallet::receive_private(&ctx, &tl.lot, g, &sold[0], e1 + 8), got);
         assert_eq!(take(&got).map(|r| (r.amount, r.unwitnessed)), Ok((0, 1)), "the sale is not value before its payment is witnessed");
-        crate::tokens::testlot::witness(&tl, &mut got, &pp, &base, &paid, paid.entries.last().unwrap().seq, 6);
+        crate::tokens::testlot::witness(&tl, &mut got, &pp, &base, &paid, paid.entries.last().unwrap().seq, crate::tokens::testlot::ALL);
         let r = take(&got).unwrap();
         assert_eq!(r.amount, 10);
         let ps2 = State::decode(&r.put.unwrap().state).unwrap();

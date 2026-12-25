@@ -1,7 +1,8 @@
 //! WITNESS FEES (TOKEN §7d: the pot's 10% to witnesses, by the signatures they gave): the ONE count every statement
 //! builder runs (pages and witnesses alike) — for each entry queued for its witnesses in the epoch, each signature in
-//! its place's container over THAT entry by a key SEATED for its place (the committee its lot drew from the claims), once per
-//! seat; counted for the seat's claimant (a DID). Spam signatures (unseated keys, other entries) count nothing.
+//! its place's container over THAT entry by a key SEATED for its place (the committee its lot drew from the claims), counted
+//! for the seat's claimant (a DID) once for EVERY seat it won there (income follows stake: a staker split over many
+//! accounts signs no more seats than it would as one). Spam signatures (unseated keys, other entries) count nothing.
 
 use crate::queue::Queued;
 use craftworks_token_contract::{draw, wallet, witness, Entry};
@@ -27,20 +28,20 @@ pub struct Statement {
     pub h: u64,
 }
 
-/// The claimants SEATED for (`chain`, `seq`) whose signature over `entry` is held there (each seat once), and how many
-/// of them acceptance still needs once the baseline's seat is counted.
+/// The claimants SEATED for (`chain`, `seq`) whose signature over `entry` is held there — once for each seat they won —, and
+/// how many seats acceptance still needs once the baseline's are counted.
 fn seated(r: &Reads, chain: &[u8; 32], seq: u64, entry: &[u8; 32], h: u64) -> Option<(Vec<[u8; 32]>, usize)> {
     let o = (r.out)(h)?;
     let epoch = craftworks_token_contract::supply::epoch(h);
     let claims = (r.claims)(epoch);
     let valid = draw::valid(&r.pool, epoch, &claims);
-    let (k, base, need) = witness::seats(valid.len(), wallet::COMMITTEE);
+    let (k, base, need) = witness::seats(&valid, wallet::COMMITTEE);
     let members = draw::committee_of(&o, chain, seq, &valid, k);
     let sigs = (r.sigs)(chain, seq, epoch);
     let signers: Vec<[u8; 32]> = members.iter().filter(|m| sigs.iter().any(|s| s.chain == *chain && s.seq == seq && s.entry == *entry && s.signed_by(&claims[**m].key))).map(|m| claims[*m].owner).collect();
     // (The baseline's seat counts toward acceptance — it earns nothing: the root never does.)
-    let baseline = base && sigs.iter().any(|s| s.chain == *chain && s.seq == seq && s.entry == *entry && s.signed_by(&witness::BASELINE));
-    Some((signers, need.saturating_sub(baseline as usize)))
+    let baseline = base > 0 && sigs.iter().any(|s| s.chain == *chain && s.seq == seq && s.entry == *entry && s.signed_by(&witness::BASELINE));
+    Some((signers, need.saturating_sub(if baseline { base } else { 0 })))
 }
 
 /// Is statement `st`'s root ACCEPTED by this count's rule (its seated signatures, with the baseline's, reach the
@@ -49,7 +50,7 @@ pub fn statement_accepted(r: &Reads, st: &Statement) -> bool {
     seated(r, &st.place, 0, &st.root, st.h).is_some_and(|(signers, need)| signers.len() >= need.max(1) || (need == 0))
 }
 
-/// The signatures each claimant gave on `queued` entries (each place once) and on the epoch STATEMENTS' roots
+/// The signed SEATS of each claimant on `queued` entries (each place once) and on the epoch STATEMENTS' roots
 /// (`statements`: each posted root — counted only where its seated signatures reach the committee's need, so a root
 /// nobody accepted pays nothing).
 pub fn count(queued: &[Queued], statements: &[Statement], r: &Reads) -> BTreeMap<[u8; 32], u64> {

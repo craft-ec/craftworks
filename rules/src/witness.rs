@@ -162,7 +162,7 @@ pub fn seat(ctx: &Ctx, lot: &Lot, got: Got, beacon: &[u8; 32], place: &[u8; 32],
         return Step::Want(w);
     }
     let valid = draw::valid(&lot.pool, epoch, &claims);
-    let (k, _, _) = witness::seats(valid.len(), wallet::COMMITTEE);
+    let (k, _, _) = witness::seats(&valid, wallet::COMMITTEE);
     Step::Done(Some(draw::committee_of(&out, place, seq, &valid, k).iter().find(|m| claims[**m].key == *me).map(|m| claims[*m].owner)))
 }
 

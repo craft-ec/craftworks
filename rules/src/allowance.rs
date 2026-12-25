@@ -198,9 +198,9 @@ mod tests {
         let tl = crate::tokens::testlot::stakers(&ctx, &mut got);
         let v = |got: &HashMap<[u8; 32], Vec<u8>>, epoch: u64| crate::tokens::testlot::done(&|g| verdict(&ctx, &tl.lot, g, &CODE, &tok, epoch, &root, &proofs, 10), got);
         assert_eq!(v(&got, 5), Ok(None), "a root its witnesses have not signed pays nothing");
-        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, 3);
-        assert_eq!(v(&got, 5), Ok(None), "three of six: short");
-        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, 4);
+        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, crate::tokens::testlot::SHORT);
+        assert_eq!(v(&got, 5), Ok(None), "ten of sixteen seats: short");
+        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, crate::tokens::testlot::ENOUGH);
         let Ok(Some(b)) = v(&got, 5) else { panic!("a verdict") };
         let (params, st) = b.program.clone().expect("the program's state");
         let ps = A::State::decode(&st).unwrap();
@@ -229,7 +229,7 @@ mod tests {
         g2.insert(tp.id(), rel.encode());
         assert_eq!(v(&g2, 5), Ok(Some(Built { program: None, release: None })));
         // An epoch nothing was escrowed to (its root witnessed): no verdict.
-        crate::tokens::testlot::witness_statement(&tl, &mut g2, ctx.code_hash, ctx.beacon, 6, &root, 6);
+        crate::tokens::testlot::witness_statement(&tl, &mut g2, ctx.code_hash, ctx.beacon, 6, &root, crate::tokens::testlot::ALL);
         assert_eq!(v(&g2, 6), Ok(None));
         // A VERDICT UNDER ANOTHER ROOT (audit 10-11): anyone may put one first (a verdict held is never replaced) — its
         // own tree paying itself.

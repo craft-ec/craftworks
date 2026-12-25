@@ -43,7 +43,7 @@ export async function start(ctx) {
     }
     return { at: Date.now(), items, result: result ?? { rep: {}, promoted: [], admitted: 0 } };
   }
-  // (The crawl HELD — `ctx.held`: given at once, crawled again behind it when what it read changed; never on a clock.)
+  // (The crawl HELD — `ctx.held`: given at once, crawled again behind it when what it read changed — a vouch of this person's too: its row is a write; never on a clock.)
   const current = ctx.held(() => crawl());
   async function of(did) {
     const { items, result } = await current();
@@ -57,5 +57,5 @@ export async function start(ctx) {
       admitted: result.admitted,
     };
   }
-  return { of, refresh: () => (last = null) };
+  return { of };
 }

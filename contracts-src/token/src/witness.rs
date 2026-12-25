@@ -44,16 +44,10 @@ pub fn equivocation(key: &[u8; 32], a: &WitnessSig, b: &WitnessSig) -> bool {
     a.chain == b.chain && a.seq == b.seq && a.entry != b.entry && a.signed_by(key) && b.signed_by(key)
 }
 
-/// ACCEPTED (TOKEN §7a): the entry `entry` at (`chain`, `seq`) carries at least `need` signatures from its committee —
-/// the `k` lowest tickets among the `claims` of `epoch` under the beacon output `out` — each by a member whose REAL
-/// stake covers its claim and whose claim's key is one its stake can be burned for (`stake_of`: its chain's staked
-/// amount and burnable keys — its writer's, and those it retired while staked — as of the epoch's start; read only for
-/// those who signed). Returns how many counted. A signature by anyone else, for another entry, by an over-claimer, or
-/// under a key its chain's stake does not answer for counts for nothing.
 /// THE BASELINE (owner 10-10: "wren account start as a baseline … so it scale from that"): Wren's witness key — the
-/// public key of the device Wren's words credentialed. While an epoch has fewer than [`BASELINE_UNTIL`] valid stake
-/// claims it holds a SEAT in every committee, its signature counted WITHOUT stake (it has none to burn: a visible
-/// bootstrap trust in Wren); from that many live stakers on it has no seat — stepping out by itself.
+/// public key of the device Wren's words credentialed. Until an epoch's valid stake is ENOUGH and SPREAD ([`bootstrap`]) it
+/// holds seats in every committee, its signature counted WITHOUT stake (it has none to burn: a visible bootstrap trust
+/// in Wren); from then on it has none — stepping out by itself.
 #[cfg(not(feature = "testlot"))]
 pub const BASELINE: [u8; 32] = [0xeb, 0x51, 0x44, 0x08, 0x05, 0xff, 0xd0, 0xe1, 0xb0, 0x92, 0x07, 0x4e, 0x4f, 0x16, 0x01, 0xd5, 0x3a, 0x66, 0x93, 0xc7, 0x4b, 0x92, 0x23, 0x2f, 0xa8, 0xd4, 0xc5, 0xa3, 0xce, 0xdc, 0x1b, 0x1c];
 /// (TESTS of what is drawn over VALID STAKE — `testlot`: a baseline whose seed is known, `BASELINE_SEED` — so a test lot
@@ -62,21 +56,45 @@ pub const BASELINE: [u8; 32] = [0xeb, 0x51, 0x44, 0x08, 0x05, 0xff, 0xd0, 0xe1, 
 pub const BASELINE: [u8; 32] = [0xca, 0x7d, 0x75, 0xb4, 0xea, 0x1d, 0x5a, 0x86, 0x1a, 0xa5, 0x83, 0x84, 0x06, 0x78, 0x2d, 0xfc, 0x62, 0xcd, 0xee, 0x7b, 0x05, 0x9a, 0x33, 0x4f, 0x0d, 0xa1, 0x53, 0xd5, 0x93, 0x86, 0xa0, 0x9a];
 #[cfg(feature = "testlot")]
 pub const BASELINE_SEED: [u8; 32] = [0xBA; 32];
-pub const BASELINE_UNTIL: usize = 6;
+/// The bootstrap ends once the valid stake is spread as if over this many equal stakers…
+pub const BASELINE_UNTIL: u128 = 6;
+/// …and is at least this much, in units: six accounts at the issuance's cap (2% of an epoch's pot: 1,220 $CRAFT) for 512
+/// standing epochs (a month at the live pace) — what a crowd of unvouched accounts cannot have on the first day.
+#[cfg(not(any(test, feature = "testlot")))]
+pub const BASELINE_STAKE: u128 = 3_750_000 * crate::UNIT;
+#[cfg(any(test, feature = "testlot"))]
+pub const BASELINE_STAKE: u128 = 600;
 
-/// An epoch's SEATS for `live` valid claims (TOKEN §7d, a small network: committees SCALE with the live stakers): drawn
-/// seats `min(max, live)`, the baseline's seat below [`BASELINE_UNTIL`], and the signatures needed — ⌈⅔⌉ of the seats.
-pub fn seats(live: usize, max: usize) -> (usize, bool, usize) {
-    let drawn = live.min(max);
-    let base = live < BASELINE_UNTIL;
-    let all = drawn + base as usize;
-    (drawn, base, (2 * all).div_ceil(3))
+/// Is the network still BOOTSTRAPPING over these valid claims (`draw::valid`)? Never judged by HEADS (review 12-25: six
+/// accounts with dust ended it): the stake must be [`BASELINE_STAKE`] in all, and spread over [`BASELINE_UNTIL`] EFFECTIVE
+/// stakers — (Σs)² / Σs², what n equal stakes give as n and a big stake beside any amount of dust as about 1.
+pub fn bootstrap(valid: &[([u8; 32], u128, usize)]) -> bool {
+    let total = valid.iter().fold(0u128, |n, v| n.saturating_add(v.1));
+    if total < BASELINE_STAKE {
+        return true;
+    }
+    // Each stake in 1/2²⁰ of the total, rounded down (no square overflows; dust is nothing).
+    let one = 1u128 << 20;
+    let squares: u128 = valid.iter().map(|v| (v.1.saturating_mul(one) / total).pow(2)).sum();
+    one * one < BASELINE_UNTIL * squares
+}
+
+/// A committee's SEATS over an epoch's `valid` claims (TOKEN §7d, a small network): (drawn by stake, the baseline's,
+/// needed to accept). Always `max` in all and ⌈⅔⌉ needed. While the network bootstraps the baseline holds one more
+/// than the seats acceptance can spare, so nothing is accepted without it — nor, once anyone stakes, by it alone.
+pub fn seats(valid: &[([u8; 32], u128, usize)], max: usize) -> (usize, usize, usize) {
+    let need = (2 * max).div_ceil(3);
+    match (valid.is_empty(), bootstrap(valid)) {
+        (true, _) => (0, max, need),
+        (_, true) => (need - 1, max + 1 - need, need),
+        (_, false) => (max, 0, need),
+    }
 }
 
 /// Is entry (`chain`, `seq`, `entry`) ACCEPTED — signed by enough of its COMMITTEE (the lot over `epoch`'s `claims` drawn
-/// from `out`; at most `max` drawn seats, and the BASELINE's seat while the network is small: [`seats`)? A claimer's
-/// signature counts only with its stake (`stake_of`: its real amount and burnable keys — its writer's, and those it
-/// retired while staked — as of the epoch's start; read only for those who signed). Returns how many counted. A
+/// from `out`; `max` seats, some the BASELINE's while the network bootstraps: [`seats`])? A claimer's signature counts for
+/// every seat it won, and only with its stake (`stake_of`: its real amount and burnable keys — its writer's, and those it
+/// retired while staked — as of the epoch's start; read only for those who signed). Returns how many SEATS signed. A
 /// signature by anyone else, for another entry, by an over-claimer, or under a key its chain's stake does not answer
 /// for counts for nothing.
 #[allow(clippy::too_many_arguments)]
@@ -115,7 +133,7 @@ pub fn accepted_before(
     before: u64,
 ) -> Result<usize, crate::Why> {
     let valid = crate::draw::valid(definition, epoch, claims);
-    let (k, base, need) = seats(valid.len(), max);
+    let (k, base, need) = seats(&valid, max);
     let members = crate::draw::committee_of(out, chain, seq, &valid, k);
     let mine = |s: &&WitnessSig| s.chain == *chain && s.seq == seq && s.entry == *entry && s.at < before;
     let mut counted: Vec<usize> = Vec::new();
@@ -125,8 +143,8 @@ pub fn accepted_before(
             counted.push(m);
         }
     }
-    let baseline = base && sigs.iter().filter(mine).any(|s| s.signed_by(&BASELINE));
-    let n = counted.len() + baseline as usize;
+    let baseline = base > 0 && sigs.iter().filter(mine).any(|s| s.signed_by(&BASELINE));
+    let n = members.iter().filter(|m| counted.contains(m)).count() + if baseline { base } else { 0 };
     if n < need {
         return Err("an entry its committee has not witnessed");
     }

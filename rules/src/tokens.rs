@@ -454,7 +454,26 @@ pub mod testlot {
         (craftworks_wallet::queue::Queued { token: t::Tok { definition: id, item: [0; 32] }, owner: did, seq: first.seq }, h.params.id(), first.hash())
     }
 
-    /// Entry `seq` of chain `p` (state `s`, token `d`) SIGNED by the first `n` members of its committee, into its
+    /// Seats short of, enough for, and all of a committee (`wallet::NEED` of `wallet::COMMITTEE`).
+    pub const SHORT: usize = wallet::NEED - 1;
+    pub const ENOUGH: usize = wallet::NEED;
+    pub const ALL: usize = wallet::COMMITTEE;
+
+    /// Members of a committee, each once, whose seats reach `n` — or, `n` short of acceptance, never pass it.
+    fn holding(members: &[usize], n: usize) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        let mut held = 0;
+        for m in members {
+            let seats = members.iter().filter(|x| *x == m).count();
+            if !out.contains(m) && held < n && (n >= wallet::NEED || held + seats <= n) {
+                out.push(*m);
+                held += seats;
+            }
+        }
+        out
+    }
+
+    /// Entry `seq` of chain `p` (state `s`, token `d`) SIGNED by members of its committee holding `n` seats, into its
     /// place's signatures container.
     pub fn witness(tl: &TestLot, got: &mut HashMap<[u8; 32], Vec<u8>>, p: &ChainParams, d: &Definition, s: &State, seq: u64, n: usize) {
         let i = s.entries.iter().position(|e| e.seq == seq).unwrap();
@@ -463,17 +482,17 @@ pub mod testlot {
         let out = *blake3::hash(&h.to_le_bytes()).as_bytes();
         let claims = seats(tl, got, p.code_hash, d.beacon, epoch);
         let valid = t::draw::valid(&tl.lot.pool, epoch, &claims);
-        let (k, _, _) = witness::seats(valid.len(), wallet::COMMITTEE);
+        let (k, _, _) = witness::seats(&valid, wallet::COMMITTEE);
         let members = t::draw::committee_of(&out, &p.id(), seq, &valid, k);
         let wp = witness_at(p.code_hash, &tl.lot, d.beacon, &p.id(), seq, epoch);
-        let items: Vec<([u8; 32], [u8; 32], witness::WitnessSig)> = members.iter().take(n).map(|m| {
+        let items: Vec<([u8; 32], [u8; 32], witness::WitnessSig)> = holding(&members, n).iter().map(|m| {
             let key = tl.keys.iter().find(|k| k.verifying_key().to_bytes() == claims[*m].key).unwrap();
             (claims[*m].key, claims[*m].owner, witness::WitnessSig { chain: p.id(), seq, entry: e.hash(), at: 0, sig: key.sign(&witness::WitnessSig::message(&p.id(), seq, &e.hash(), 0)).to_bytes() })
         }).collect();
         got.insert(wp.id(), wp.state(&items));
     }
 
-    /// The epoch STATEMENT `root` signed by the first `n` members of its committee (at its witness place).
+    /// The epoch STATEMENT `root` signed by members of its committee holding `n` seats (at its witness place).
     pub fn witness_statement(tl: &TestLot, got: &mut HashMap<[u8; 32], Vec<u8>>, code_hash: [u8; 32], beacon: [u8; 32], epoch: u64, root: &[u8; 32], n: usize) {
         use craftworks_reputation::statement::{lot_height, witness_place};
         let h = lot_height(epoch);
@@ -482,10 +501,10 @@ pub mod testlot {
         let place = witness_place(epoch);
         let claims = seats(tl, got, code_hash, beacon, ce);
         let valid = t::draw::valid(&tl.lot.pool, ce, &claims);
-        let (k, _, _) = witness::seats(valid.len(), wallet::COMMITTEE);
+        let (k, _, _) = witness::seats(&valid, wallet::COMMITTEE);
         let members = t::draw::committee_of(&out, &place, 0, &valid, k);
         let wp = witness_at(code_hash, &tl.lot, beacon, &place, 0, ce);
-        let items: Vec<([u8; 32], [u8; 32], witness::WitnessSig)> = members.iter().take(n).map(|m| {
+        let items: Vec<([u8; 32], [u8; 32], witness::WitnessSig)> = holding(&members, n).iter().map(|m| {
             let key = tl.keys.iter().find(|k| k.verifying_key().to_bytes() == claims[*m].key).unwrap();
             (claims[*m].key, claims[*m].owner, witness::WitnessSig { chain: place, seq: 0, entry: *root, at: 0, sig: key.sign(&witness::WitnessSig::message(&place, 0, root, 0)).to_bytes() })
         }).collect();
@@ -524,11 +543,14 @@ pub mod testlot {
         }
         let acc = |got: &HashMap<[u8; 32], Vec<u8>>| done(&|g| accepted(&tl.lot, g, &p, &pool_def, &s, 0), got);
         assert_eq!(acc(&got), Ok(Err("an entry its committee has not witnessed".into())));
-        // 6 seats (no baseline at 6 live), 4 needed: 3 short, 4 enough, all 6 counted.
-        for (n, want) in [(3, Err("an entry its committee has not witnessed".to_string())), (4, Ok(4)), (6, Ok(6))] {
+        // Sixteen seats drawn from the six (no baseline: enough stake, spread), eleven needed.
+        for n in [SHORT, ENOUGH, ALL] {
             let mut g = got.clone();
             witness(&tl, &mut g, &p, &pool_def, &s, 0, n);
-            assert_eq!(acc(&g), Ok(want), "{n} signed");
+            match acc(&g).unwrap() {
+                Ok(seats) => assert!(seats >= n && n >= ENOUGH, "{n}: {seats} seats"),
+                Err(w) => assert_eq!((w.as_str(), n), ("an entry its committee has not witnessed", SHORT)),
+            }
         }
     }
 }
@@ -588,12 +610,12 @@ mod baseline_check {
         let valid = |g: &HashMap<[u8; 32], Vec<u8>>| testlot::done(&|gg| Ok(valid_of(&ctx, &tl.lot, gg, 1)), g).unwrap().len();
         assert_eq!(valid(&got), 0, "no staker witnessed yet");
         baseline_signs_statement(&ctx, &tl, &mut got, epoch, &root, craftworks_reputation::statement::lot_height(epoch));
-        assert_eq!(verdict(&got), Ok(1), "accepted by the baseline's seat alone");
+        assert_eq!(verdict(&got), Ok(t::wallet::COMMITTEE), "accepted by the baseline's seats alone");
         // LATE: the stakers' last pre-epoch entries witnessed at the freeze, and hours after it.
         for at in [freeze, freeze + 1, 2 * t::supply::EPOCH] {
             tl.baseline_signs(&ctx, &mut got, at);
             assert_eq!(valid(&got), 0, "stake accepted at {at} (epoch 1 froze at {freeze}) grew V(1)");
-            assert_eq!(verdict(&got), Ok(1), "a late stake acceptance (at {at}) unaccepted the statement");
+            assert_eq!(verdict(&got), Ok(t::wallet::COMMITTEE), "a late stake acceptance (at {at}) unaccepted the statement");
         }
     }
 
@@ -777,7 +799,7 @@ mod baseline_check {
             let verdicts: Vec<crate::witness::Verdict> = tl.keys.iter().map(|k| testlot::done(&|g| crate::witness::entry(&ctx, &tl.lot, g, &q, &k.verifying_key().to_bytes(), stamp + 20, &standing), got).unwrap()).filter(|v| *v != crate::witness::Verdict::NotSeated).collect();
             let mut g = got.clone();
             if verdicts.iter().all(|v| matches!(v, crate::witness::Verdict::Sign { .. })) {
-                testlot::witness(&tl, &mut g, &cp, &pd, &s2, e.seq, verdicts.len());
+                testlot::witness(&tl, &mut g, &cp, &pd, &s2, e.seq, testlot::ALL);
                 let ptr = testlot::pointer_to(&tl, &g, &ctx, &cp, &s2, e.seq, stamp + 30);
                 testlot::post_pointers(&tl, &ctx, &mut g, 2, &[ptr]);
             }

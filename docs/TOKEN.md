@@ -702,7 +702,7 @@ ISSUANCE — and each piece of the loop has ONE job:
 - **Gaps closed (review 10-10):** (1) LAUNCH: until earned stake exists the lot is drawn by REPUTATION, handing over to
   stake as it accrues; (2) AGREEMENT: vouches enter a per-epoch VOUCH REGISTRY, and reputation is computed from it as of
   the epoch's start — the same numbers for every witness; (3) CONCENTRATION: at most 3 of a committee's 16 seats from
-  one lineage; (4) THE ROOT never earns, and witnesses only as the bootstrap baseline until 6 other live witnesses exist (below); (5) ONE NODE, ONE ACCOUNT: a standing record's
+  one lineage; (4) THE ROOT never earns, and witnesses only as the bootstrap baseline, until enough stake is spread over enough others (below); (5) ONE NODE, ONE ACCOUNT: a standing record's
   binding names the account it keeps for, and a KeeperMint must be that account's — witnesses also refuse a second
   claim citing one standing contract in an epoch. Also: vouches RAMP in over epochs, reputation is read from the
   epoch-start SNAPSHOT, absent accounts DECAY; a cheat charges its DIRECT vouchers by their vouch's weight; the beacon's
@@ -761,17 +761,23 @@ ISSUANCE — and each piece of the loop has ONE job:
       the window, or one that answered nothing, is simply not seated next epoch — its seat lapses after one missed
       epoch; returning is claiming again (§7a, the claim).
 - **A SMALL NETWORK (owner 10-10: "how does it work if we just have few node initially?") — SEATS BUILT 10-10
-  (`witness::seats`, `witness::BASELINE`):** committees SCALE with the
-  live stakers — size min(16, live), signatures needed ⌈⅔ of the size⌉ (6 live: all 6, 4 to sign; 16+: 16 and 11); the
-  lineage seat cap loosens to ⌈size ÷ lineages⌉. With very few nodes the security is those few nodes' honesty — the
+  (`witness::seats`, `witness::BASELINE`), REBUILT 12-25:** a committee is ALWAYS 16 seats, 11 to accept, each seat its
+  own draw by stake (§7a), so a staker holds as many seats as its share of the stake. (Built 10-10 as size min(16, live)
+  with one seat a staker: below 17 stakers every one of them sat whatever it staked. Measured on that code: one staker
+  of 1,000,000 beside five fakes of 1, or five real ones beside eleven fakes — 200 of 200 entries accepted by the fakes
+  alone.) With very few nodes the security is those few nodes' honesty — the
   bootstrap's truth, made VISIBLE: the monitor shows each epoch's committee size and wallets show "secured by N
   witnesses" beside a payment. The PRICE COMMITTEE (REWARDS §5a: a lot of 16 stakers per epoch reporting a USD rate,
   the stake-weighted median counting) switches on by itself only once there are ≥ 48 live stakers; until then levels
   are priced in tokens. All derived from counts anyone sees — nothing switched by a person.
   WREN IS THE BASELINE (owner 10-10: "wren account start as a baseline. and i occasionally online too. so it scale from
-  that"): Wren, always on (B), witnesses during the bootstrap ONLY — stepping out by itself once 6 OTHER live witnesses
-  exist — so payments never wait while the network is tiny; its fee share returns to the treasury (the root never
-  profits). Members (the owner's everyday account first) claim seats and sign when online; below 6 live witnesses a claim
+  that"): Wren, always on (B), witnesses during the bootstrap ONLY, stepping out by itself (`witness::bootstrap`,
+  rebuilt 12-25) once the valid stake is ENOUGH — `BASELINE_STAKE`, 3.75M $CRAFT: six accounts at the issuance's cap for
+  about a month — and SPREAD — as over six equal stakers, (Σs)² ÷ Σs² ≥ 6 — never by a count of accounts (six with dust
+  ended it before). Until then it holds 6 of the 16 seats and stakers draw the other 10: nothing is accepted without
+  Wren's key, and, once anyone stakes, nothing by it alone; with no staker at all it holds all 16. So THE BOOTSTRAP
+  TRUSTS ONE KEY, plainly: while Wren is off, no payment is accepted. Its fee share returns to the treasury (the root
+  never profits). Members (the owner's everyday account first) claim seats and sign when online; below 6 live witnesses a claim
   LAPSES after one missed epoch, so an absent witness never holds payments up for long. (Amends "the root never
   witnesses": it never does once the network can stand without it.)
 - **AN HONEST NODE IS NEVER BURNED** (owner 10-10: "any node that is non malicious has no worry of their stake being
@@ -810,7 +816,10 @@ receiving wallet (§3a), a fill and a refund both passing across a partition lon
   (`valid_stakers`) — a late pointer never splits readers' `V(E)`; for an entry (chain, seq) every claimer's TICKET is a hash of (the lot's beacon
   output, chain, seq, claimer) weighted by its claim — an exponential race (−ln u / stake, in fixed-point integers: the same on every
   machine), an exactly stake-proportional draw in which splitting stake across identities gains nothing. The
-  COMMITTEE is the k lowest tickets; anyone computes it, and nobody before the beacon output exists. A drawn witness
+  COMMITTEE is 16 SEATS, each its own race over every claimer (rebuilt 12-25; it was the 16 lowest tickets of one race,
+  one seat a claimer at most, which is by stake only when claimers far outnumber seats): the lowest ticket takes the
+  seat, a claimer may hold several, and its one signature counts for each. Anyone computes it, and nobody before the
+  beacon output exists. A drawn witness
   re-runs the chain's checks and signs ([`witness::WitnessSig`]); an entry counts once enough of its committee signed.
   WHO SIGNS (built 10-11): the drawn member's open PAGE (`witness.js`, `rules::witness::entry`); with the page CLOSED,
   its identity DELEGATE (`delegate/src/witness_round.rs`, the same rule, by a mandate the page handed over), through
@@ -1088,10 +1097,10 @@ DID; only the sender and the recipient know who was paid.
      where seated (§7a, WHO SIGNS). Left: the delegate does not POST a root of its own (not built; the epoch's bag and
      the signatures container are made by a posting page), so with every page closed an epoch's statement waits for
      some page to post it.
-   - THE BASELINE IS ONE KEY: Wren's tool device key is a constant; until six valid stakers exist every acceptance
-     leans on it, and only a code release rotates it. Direction: the baseline seat follows the ROOT's key log (Wren's
-     DID: its current device credential), so a rotation by the owner key moves it without a release; and the bootstrap
-     ends at a stake threshold, not a count.
+   - THE BASELINE IS ONE KEY: Wren's tool device key is a constant; while the network bootstraps every acceptance
+     needs it, and only a code release rotates it. Direction: the baseline's seats follow the ROOT's key log (Wren's
+     DID: its current device credential), so a rotation by the owner key moves them without a release. (That the
+     bootstrap ends at a stake threshold, not a count: BUILT 12-25, §7d.)
    - WITNESS FEES are an issuance slice (10% of the pot), not the per-debit fee §7d describes; as issuance halves,
      witness pay halves with it. Direction: `Definition.witness_fee` (each debit pays its seated signers), the issuance
      slice kept only as the bootstrap.
@@ -1121,6 +1130,27 @@ DID; only the sender and the recipient know who was paid.
 
 (A token's own ISSUANCE — its supply rule and size, who holds its genesis, what it does with fees — is that token's
 choice, made in its definition from the menu (§6), not the standard's: the Craftworks token's are in §7.)
+
+8. REVIEW 12-25 — OPEN. The first two block switching the token on; the third must be in its first live version:
+   - **THE CLOCK CAN BE RUN AHEAD BY ANYONE** (measured on `contracts-src/beacon`, natively). (a) The live params are
+     K = 2²⁰ (`node_io::beacon_params`), not §5a's ≈ 2³⁰: one ordinary core makes 14 steps a second where pages make one
+     per 5 s — 72×. (b) K alone does not close it: outside the newest `window` (2) steps a copy holds only a step's
+     root, `check` re-runs only the newest step, and no fraud proof can be made of a step whose points are gone — so a
+     copy with 598 INVENTED steps and one computed on top passes `check`, and an honest holder merges to it: 599
+     heights in 0.1 s at the live K, in the time of one step at K = 2³⁰, and again from there. Everything paid or
+     timed by height follows: epochs and halvings, unbonding, margins, `until`s, and storage answers honest nodes had
+     no time to give. The merge is also led by whichever copy starts lower. Sampling does not fix it: a step's
+     segments can be computed in parallel from invented points, a few bad links among 2,048 pass a small sample.
+     Direction: heights SIGNED against wall time — a clock set of 16 keys, 11 to sign a step, each refusing one ahead
+     of its own clock; the set hands over to the next (drawn from valid stake) by its own signatures, starting from the
+     baseline, so a fresh copy checks it from the start. It trusts no one the committees do not already trust.
+   - **LOST DEVICE, PRIVATE HOLDINGS:** the wallet seed (§7f) is made once and never replaced, so a removed device that
+     kept it can still spend them. Direction: removing a device makes a new seed and moves every holding to it.
+   - **NO WAY TO A FIXED VERSION:** a token's id covers its code, beacon and key log, so any rebuild is another token
+     and what people hold stays behind. Direction: an entry that BURNS a holding toward a successor the token's owner
+     signed, credited once there; the old version's issuance ending at a set height.
+   - A CREATOR PAID BY THEMSELVES: with a second account as creator and keeper a contributor gets back up to 90% of
+     what a level costs (REWARDS §3's split of each contributor's own money): a level proves ~10% spent, no more.
 
 ## 9. Build order
 
@@ -1221,7 +1251,7 @@ choice, made in its definition from the menu (§6), not the standard's: the Craf
    (M 0, T 1); M claimed 100 B and the creator 5; an outsider claiming the maker's 100 REFUSED.
 12. FOUNDATION 6, WITNESSES BY LOT, weighted by stake — BUILT 10-09 (§7a): stake entries (release after two epochs,
    burned on an equivocation, writer keys retired while staked still burnable); the public lot (stake claims,
-   exponential-race tickets, the k lowest); acceptance (enough of the committee, each signer's stake as held at its
+   exponential-race tickets, a race a seat since 12-25); acceptance (enough of the committee, each signer's stake as held at its
    epoch's start answering for its key); the wallet (`wallet::accept`) and the witness rule (`wallet::may_witness`);
    checkpoints, vouches and fraud proofs removed. LIVE fx/fy (`token-live witness`): 16 stakers; every honest entry
    drawn 16 / signed 16; a buried fake receive and the payment out of it refused by every member; the honest payment

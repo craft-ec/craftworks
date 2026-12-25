@@ -122,7 +122,7 @@ export async function mount(ctx, el) {
   // A payment's STATUS as a chip (its reason, when waiting, in its title).
   const chip = st => {
     if (!st || st.stage === "missing") return h("span", { className: "chip settling", textContent: "not seen yet", title: st?.why ?? "" });
-    if (st.stage === "accepted") return h("span", { className: "chip accepted", textContent: `accepted`, title: `${st.signed} witness signature(s)` });
+    if (st.stage === "accepted") return h("span", { className: "chip accepted", textContent: `accepted`, title: `signed for ${st.signed} of its 16 witness seats` });
     if (st.stage === "witnessing") return h("span", { className: "chip witnessing", textContent: "waiting for witnesses", title: st.why ?? "" });
     if (st.stage === "superseded") return h("span", { className: "chip settling", textContent: "returned to its sender", title: st.why ?? "" });
     return h("span", { className: "chip settling", textContent: "settling", title: "inside its margin: final in a few beacon steps" });

@@ -10,7 +10,12 @@ use std::collections::BTreeMap;
 /// each share rounded DOWN and capped at `cap`; what rounding and the cap leave is NEVER PAID (never minted or sent) —
 /// so moving weight around cannot gain anything the cap took. A zero weight gets nothing.
 pub fn shares(pot: u128, cap: u128, weights: &BTreeMap<Did, u128>) -> BTreeMap<Did, u128> {
-    let total: u128 = weights.values().sum();
+    shares_of(pot, cap, weights, weights.values().sum())
+}
+
+/// [`shares`] of a pot meant for `total` weight, of which `weights` are those there to take it: what the absent would
+/// have taken is not paid.
+pub fn shares_of(pot: u128, cap: u128, weights: &BTreeMap<Did, u128>, total: u128) -> BTreeMap<Did, u128> {
     if total == 0 {
         return BTreeMap::new();
     }
@@ -99,7 +104,10 @@ pub fn compute(x: &Inputs) -> Statement {
         x.kept.iter().filter(|d| eligible(d)).map(|d| (*d, x.rep[d])).collect()
     };
     let everyone: BTreeMap<Did, u128> = x.rep.iter().filter(|(d, _)| eligible(d)).map(|(d, r)| (*d, *r)).collect();
-    let k = shares(x.keeper_pot, x.keeper_cap, &keepers);
+    // IN BOOTSTRAP a keeper takes its trust share of ALL the network's trust, never of the trust that happened to keep
+    // (review 12-25: with no vouched keeper awake, accounts nobody vouched for split the whole pot — and the stake it
+    // lands as — among themselves). A thousand unvouched keepers take at most 1% of a pot together, whoever is away.
+    let k = shares_of(x.keeper_pot, x.keeper_cap, &keepers, keepers.values().sum::<u128>().max(if bootstrap { crate::ONE } else { 0 }));
     let a = shares(x.allowance_pot, x.allowance_cap, &everyone);
     // WITNESSES: by the signatures they gave (stake made them witnesses: no gate), the roots never.
     let signers: BTreeMap<Did, u128> = x.signed.iter().filter(|(d, n)| **n > 0 && !x.never.contains(d)).map(|(d, n)| (*d, *n as u128)).collect();
@@ -381,6 +389,27 @@ mod tests {
         let posted = Posted { epoch: 5, root: r1, parity: s.tree(&mut BTreeMap::new()).unwrap().1 };
         assert_eq!(Posted::decode(&posted.encode()), Some(posted.clone()));
         assert_ne!(bag_address(5), bag_address(6));
+    }
+
+    /// UNVOUCHED KEEPERS ALONE never take the pot: 900 accounts nobody vouched for, no vouched keeper awake — their floor's
+    /// share of the whole trust (900 × the gate: 0.9%), the same as with a vouched keeper beside them; a vouched one alone
+    /// is still paid its share, to the cap.
+    #[test]
+    fn keepers_nobody_vouched_for_never_split_the_whole_pot() {
+        let (pot, cap) = (1_000_000_000u128, 20_000_000u128);
+        let fakes: Vec<Did> = (0..900u32).map(|i| *blake3::hash(&i.to_le_bytes()).as_bytes()).collect();
+        let rep: BTreeMap<Did, u128> = [(d(1), ONE * 85 / 100)].into_iter().collect();
+        let none = BTreeMap::new();
+        let run = |kept: &[Did]| compute(&Inputs { epoch: 5, rep: &rep, kept, keeper_pot: pot, keeper_cap: cap, gate: crate::GATE, allowance_pot: 0, allowance_cap: 0, signed: &none, witness_pot: 0, witness_cap: 0, active: &BTreeMap::new(), never: &[] });
+        let paid = |s: &Statement| fakes.iter().map(|f| s.lines.get(f).map_or(0, |l| l.keeper)).sum::<u128>();
+        let alone = paid(&run(&fakes));
+        let with: Vec<Did> = fakes.iter().copied().chain([d(1)]).collect();
+        let beside = run(&with);
+        println!("900 unvouched keepers of a pot of {pot}: alone {alone}, beside one vouched keeper {} (it: {})", paid(&beside), beside.lines[&d(1)].keeper);
+        assert!(alone > 0 && alone <= pot / 100, "{alone}");
+        assert_eq!(alone, paid(&beside));
+        assert_eq!(beside.lines[&d(1)].keeper, cap);
+        assert_eq!(run(&[d(1)]).lines[&d(1)].keeper, cap, "a vouched keeper alone: its share, to the cap");
     }
 
     #[test]

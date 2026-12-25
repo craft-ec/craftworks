@@ -5,6 +5,7 @@
 // earliest 10 standing vouches count; reputation is computed from verified items (`reputation`), never issued.
 //
 //   const vouch = await ctx.require("vouch");
+//   vouch.on                     // the site has a beacon (what a vouch is stamped by): false, no vouching shown
 //   vouch.has(did)  await vouch.set(did, on)  await vouch.of(did) → [item bytes]  await vouch.relay(items)  vouch.BUDGET
 export async function start(ctx) {
   const [directory, space, auth, node, membership, index, idlogCode] = await Promise.all(["directory", "space", "auth", "node", "membership", "index", "idlog-wasm"].map(n => ctx.require(n)));
@@ -28,6 +29,8 @@ export async function start(ctx) {
         return [];
       }
     });
+
+  const on = !(await ctx.require("beacon")).status().off;
 
   async function height() {
     const s = (await ctx.require("beacon")).status();
@@ -68,7 +71,6 @@ export async function start(ctx) {
     const t = await mine();
     const standing = items(t).filter(v => v.on && v.to !== did).length;
     if (on && standing >= BUDGET) throw new Error(`you vouch for ${BUDGET} people at most — withdraw one first`);
-    (await ctx.require("reputation")).refresh();
     const item = await sign(did, on);
     await t.put(did, hexOf(item));
     await relay([item]).catch(e => ctx.failed("vouch", e, `relaying: ${e.message ?? e}`));
@@ -85,5 +87,5 @@ export async function start(ctx) {
   }));
   const has = did => held.some(v => v.to === did && v.on);
 
-  return { BUDGET, has, set, of: ctx.total("vouch.of", () => [], of), relay };
+  return { on, BUDGET, has, set, of: ctx.total("vouch.of", () => [], of), relay };
 }

@@ -128,7 +128,7 @@ fn world() -> World {
         got.insert(block_id(cid), contract_keys::block::block_state(cid, body).unwrap());
     }
     bag_put(&mut got, &tl.lot.bag, R::statement::bag_address(E - 1), &[R::statement::Posted { epoch: E - 1, root: root4, parity }.encode()]);
-    testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, E - 1, &root4, 4);
+    testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, E - 1, &root4, testlot::ENOUGH);
     World { ctx, tl, keep, got, items, keepers, posted_before: vec![root4], misdeeds }
 }
 

@@ -364,8 +364,8 @@ async fn main() -> Result<()> {
                     if shown.insert(ce) {
                         let pointed = r.pointers(ce);
                         let valid = r.claims(ce);
-                        let (k, base, need) = T::witness::seats(valid.len(), T::wallet::COMMITTEE);
-                        println!("claims epoch {ce}: {} pointed [{}], {} valid [{}] — {k} drawn{}, {need} to accept", pointed.len(), pointed.iter().take(32).map(|p| format!("{}:{}", hex(&p.owner[..4]), p.seq)).collect::<Vec<_>>().join(" "), valid.len(), valid.iter().map(|c| format!("{}:{}", hex(&c.owner[..4]), hex(&c.key[..4]))).collect::<Vec<_>>().join(" "), if base { " + the baseline" } else { "" });
+                        let (k, base, need) = T::witness::seats(&T::draw::valid(&net.pool, ce, &valid), T::wallet::COMMITTEE);
+                        println!("claims epoch {ce}: {} pointed [{}], {} valid [{}] — {k} drawn{}, {need} to accept", pointed.len(), pointed.iter().take(32).map(|p| format!("{}:{}", hex(&p.owner[..4]), p.seq)).collect::<Vec<_>>().join(" "), valid.len(), valid.iter().map(|c| format!("{}:{}", hex(&c.owner[..4]), hex(&c.key[..4]))).collect::<Vec<_>>().join(" "), if base > 0 { format!(" + {base} the baseline's") } else { String::new() });
                     }
                     let mut keys: Vec<[u8; 32]> = r.claims(ce).iter().map(|c| c.key).collect();
                     keys.push(T::witness::BASELINE);

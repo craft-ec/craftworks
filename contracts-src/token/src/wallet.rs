@@ -8,8 +8,8 @@ use crate::draw::StakeClaim;
 use crate::witness::{self, WitnessSig};
 use crate::{supply, timed, walk, Body, ChainParams, Definition, Entry, Signer, State, Tok, Why};
 
-/// The committee's most DRAWN seats; how many must sign follows the seats (`witness::seats`: ⌈⅔⌉ — 16 seats, 11; a
-/// small network fewer, with the baseline's seat).
+/// A committee's SEATS, each drawn by stake (`witness::seats`: 11 must sign; some are the baseline's while the network
+/// bootstraps).
 pub const COMMITTEE: usize = 16;
 /// How far behind the beacon a witness still signs an entry's stamp: one epoch. Further back, a writer could pick, among
 /// past epochs whose outputs are known, one whose committee for its place suits it (a first copy is taken without the

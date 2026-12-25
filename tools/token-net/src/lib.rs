@@ -290,10 +290,10 @@ impl<'a> Reader<'a> {
         let ce = h / T::supply::EPOCH;
         let claims = self.claims(ce);
         let valid = T::draw::valid(&self.net.pool, ce, &claims);
-        let (k, base, _) = witness::seats(valid.len(), wallet::COMMITTEE);
+        let (k, base, _) = witness::seats(&valid, wallet::COMMITTEE);
         let place = witness_place(epoch);
         let members = T::draw::committee_of(&out, &place, 0, &valid, k);
-        let Some(owner) = members.iter().find(|m| claims[**m].key == me).map(|m| claims[*m].owner).or((base && me == witness::BASELINE).then_some([0; 32])) else {
+        let Some(owner) = members.iter().find(|m| claims[**m].key == me).map(|m| claims[*m].owner).or((base > 0 && me == witness::BASELINE).then_some([0; 32])) else {
             return Ok(None);
         };
         let posted: Vec<[u8; 32]> = self.bag(bag_address(epoch)).iter().filter_map(|b| Posted::decode(b)).filter(|p| p.epoch == epoch).map(|p| p.root).collect();
@@ -375,9 +375,9 @@ impl<'a> Reader<'a> {
         let Some(out) = self.out_at(h) else { return Ok(None) };
         let claims = self.claims(epoch);
         let valid = T::draw::valid(&self.net.pool, epoch, &claims);
-        let (k, base, _) = witness::seats(valid.len(), wallet::COMMITTEE);
+        let (k, base, _) = witness::seats(&valid, wallet::COMMITTEE);
         let members = T::draw::committee_of(&out, &p.id(), q.seq, &valid, k);
-        let Some(owner) = members.iter().find(|m| claims[**m].key == me).map(|m| claims[*m].owner).or((base && me == witness::BASELINE).then_some([0; 32])) else {
+        let Some(owner) = members.iter().find(|m| claims[**m].key == me).map(|m| claims[*m].owner).or((base > 0 && me == witness::BASELINE).then_some([0; 32])) else {
             return Ok(None);
         };
         let claims_of = |ep: u64| self.claims(ep);

@@ -326,8 +326,19 @@ fn a_wallet_starts_its_token_and_credits_a_payment_only_once_witnessed() {
     let pred = &a.state.entries[a.state.entries.len() - 2];
     let (epoch, h) = t::wallet::lot_of(&send, Some(pred), def().margin).unwrap();
     let members = t::draw::committee(&pool, &out(h), &a.params.id(), send.seq, epoch, &stakers, t::wallet::COMMITTEE);
+    // Members (each once) holding `n` of its seats.
     let sign = |n: usize| {
-        members.iter().take(n).map(|m| {
+        let mut left = n;
+        let mut who: Vec<usize> = vec![];
+        for m in &members {
+            let seats = members.iter().filter(|x| *x == m).count();
+            if seats <= left && !who.contains(m) {
+                who.push(*m);
+                left -= seats;
+            }
+        }
+        assert_eq!(left, 0);
+        who.iter().map(|m| {
             let k = SigningKey::from_bytes(&[stakers[*m].owner[0]; 32]);
             t::witness::WitnessSig { chain: a.params.id(), seq: send.seq, entry: send.hash(), at: 0, sig: k.sign(&t::witness::WitnessSig::message(&a.params.id(), send.seq, &send.hash(), 0)).to_bytes() }
         }).collect::<Vec<_>>()

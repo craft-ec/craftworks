@@ -534,10 +534,10 @@ mod tests {
         let unwitnessed = Received { put: None, amount: 0, pending: 0, unwitnessed: 1, why: Some("an entry its committee has not witnessed".into()) };
         assert_eq!(take(&ann, e1 + 14, &got), Ok(unwitnessed.clone()), "not value before its witnesses");
         let debit = State::decode(&got[&pa.id()]).unwrap();
-        crate::tokens::testlot::witness(&tl, &mut got, &pa, &d, &debit, debit.entries.last().unwrap().seq, 3);
-        assert_eq!(take(&ann, e1 + 14, &got), Ok(unwitnessed), "three of six: short");
-        crate::tokens::testlot::witness(&tl, &mut got, &pa, &d, &debit, debit.entries.last().unwrap().seq, 4);
-        // WITNESS FEES' COUNT (`wallet::fees`): the four seated signatures, one each to its claimant; a signature by an
+        crate::tokens::testlot::witness(&tl, &mut got, &pa, &d, &debit, debit.entries.last().unwrap().seq, crate::tokens::testlot::SHORT);
+        assert_eq!(take(&ann, e1 + 14, &got), Ok(unwitnessed), "ten of sixteen seats: short");
+        crate::tokens::testlot::witness(&tl, &mut got, &pa, &d, &debit, debit.entries.last().unwrap().seq, crate::tokens::testlot::ENOUGH);
+        // WITNESS FEES' COUNT (`wallet::fees`): the seats of those who signed, to their claimants; a signature by an
         // unseated key, or over another entry, counts nothing.
         {
             let dseq = debit.entries.last().unwrap().seq;
@@ -563,8 +563,8 @@ mod tests {
             let out = |h: u64| Some(*blake3::hash(&h.to_le_bytes()).as_bytes());
             let sigs = |c: &[u8; 32], sq: u64, ep: u64| crate::tokens::witness_sigs(&|id| g4.get(&id).cloned(), &crate::tokens::witness_at(ctx.code_hash, &tl.lot, d.beacon, c, sq, ep));
             let counts = craftworks_wallet::fees::count(&[q, q], &[], &craftworks_wallet::fees::Reads { pool: tl.lot.pool, entry: &entry, claims: &claims, out: &out, sigs: &sigs });
-            assert_eq!((counts.len(), counts.values().sum::<u64>()), (4, 4), "{counts:?}");
-            assert!(counts.values().all(|n| *n == 1), "once a place, however often queued");
+            let total = counts.values().sum::<u64>() as usize;
+            assert!((t::wallet::NEED..=t::wallet::COMMITTEE).contains(&total) && counts.len() < 7, "each seat once, however often queued: {counts:?}");
         }
         let r = take(&ann, e1 + 14, &got).unwrap();
         assert_eq!((r.amount, r.pending, r.unwitnessed), (100, 0, 0));
@@ -579,13 +579,14 @@ mod tests {
             let signs: Vec<crate::witness::Verdict> = tl.keys.iter().map(|k| verdict(k.verifying_key().to_bytes())).collect();
             let (lot_epoch, _) = t::wallet::lot_of(&recv.entries[0], None, d.margin).unwrap();
             let at = crate::tokens::witness_at(ctx.code_hash, &tl.lot, d.beacon, &pb2.id(), recv.entries[0].seq, lot_epoch);
-            assert!(signs.iter().zip(&tl.staked).all(|(v, (cp, _))| *v == crate::witness::Verdict::Sign { at, entry: recv.entries[0].hash(), owner: cp.owner }), "{signs:?}");
+            let (seated, not): (Vec<_>, Vec<_>) = signs.iter().zip(&tl.staked).partition(|(v, _)| **v != crate::witness::Verdict::NotSeated);
+            assert!(seated.len() > not.len() && seated.iter().all(|(v, (cp, _))| **v == crate::witness::Verdict::Sign { at, entry: recv.entries[0].hash(), owner: cp.owner }), "{signs:?}");
             assert_eq!(verdict([77; 32]), crate::witness::Verdict::NotSeated);
         }
         // Its STATUS at each stage (what the history shows), from the same announcement.
         let st = |now: u64, got: &HashMap<[u8; 32], Vec<u8>>| crate::tokens::testlot::done(&|g| status(&ctx, &tl.lot, g, &ann, now), got).unwrap().map(|s| (s.amount, s.stage));
         assert_eq!(st(e1 + 13, &got), Some((100, Stage::Settling)));
-        assert_eq!(st(e1 + 14, &got), Some((100, Stage::Accepted(4))));
+        assert_eq!(st(e1 + 14, &got), Some((100, Stage::Accepted(t::wallet::NEED))));
         let mut unsigned = got.clone();
         crate::tokens::testlot::witness(&tl, &mut unsigned, &pa, &d, &debit, debit.entries.last().unwrap().seq, 0);
         assert_eq!(st(e1 + 14, &unsigned), Some((100, Stage::Unwitnessed("an entry its committee has not witnessed".into()))));
@@ -617,7 +618,7 @@ mod tests {
         got.insert(pb2.id(), back.puts[0].state.clone());
         got.insert(chain(&ctx, &d, &id, &back_ann.to, [0; 32]).id(), vec![]);
         let paid_seq = sb2.entries.iter().find(|e| e.nonce == back_ann.nonce).unwrap().seq;
-        crate::tokens::testlot::witness(&tl, &mut got, &pb2, &d, &sb2, paid_seq, 6);
+        crate::tokens::testlot::witness(&tl, &mut got, &pb2, &d, &sb2, paid_seq, crate::tokens::testlot::ALL);
         assert_eq!(take(&back_ann, e1 + 18, &got).map(|r| r.amount), Ok(30));
         // Neither stealth chain names a DID: their owners are one-time keys' sets.
         assert!(![pb2.owner, back_ann.to].contains(&a) && ![pb2.owner, back_ann.to].contains(&b));
@@ -652,7 +653,7 @@ mod tests {
         let seq = s.entries.last().unwrap().seq;
         // Its writer and genesis accepted; the payment never signed.
         for k in 0..seq {
-            crate::tokens::testlot::witness(&tl, &mut got, &pa, &d, &s, k, 6);
+            crate::tokens::testlot::witness(&tl, &mut got, &pa, &d, &s, k, crate::tokens::testlot::ALL);
         }
         crate::tokens::testlot::witness(&tl, &mut got, &pa, &d, &s, seq, 0);
         let ann = stealth::Announce { token: id, from: a, nonce: sent.nonce, to: paid.to, r: paid.r };
@@ -674,15 +675,15 @@ mod tests {
         // Its witnesses may still sign it: waits.
         let early = sup(e1 + 20, &got, &mut da).unwrap();
         assert!(matches!(&early, Err(w) if w.starts_with("its witnesses may still sign")), "{early:?}");
-        // Late enough — but ONE witness signed it: its committee's to finish, never the owner's to void.
+        // Late enough — but some witnesses signed it: its committee's to finish, never the owner's to void.
         let late = 3 * e1 - 512;
         let mut signed = got.clone();
-        crate::tokens::testlot::witness(&tl, &mut signed, &pa, &d, &s, seq, 1);
+        crate::tokens::testlot::witness(&tl, &mut signed, &pa, &d, &s, seq, crate::tokens::testlot::SHORT);
         let refused = sup(late, &signed, &mut da).unwrap();
         assert!(matches!(&refused, Err(w) if w.starts_with("a witness signed entry")), "{refused:?}");
-        // ACCEPTED (four of six): nothing to supersede.
+        // ACCEPTED: nothing to supersede.
         let mut accepted = got.clone();
-        crate::tokens::testlot::witness(&tl, &mut accepted, &pa, &d, &s, seq, 4);
+        crate::tokens::testlot::witness(&tl, &mut accepted, &pa, &d, &s, seq, crate::tokens::testlot::ENOUGH);
         assert_eq!(sup(late, &accepted, &mut da).unwrap(), Err("accepted".into()));
         // None signed, none can: superseded — the 100 back.
         let done = sup(late, &got, &mut da).unwrap().unwrap();

@@ -118,7 +118,10 @@ export async function start(ctx) {
                   : act("Add friend", () => conversation.befriend(did)),
               toggle("follow", "Follow", "Following ✓"),
               // VOUCH (docs/REPUTATION.md): public, at most 10, a bet on them — their cheat costs you too.
-              vouch.has(did)
+              // (Not shown on a site without the beacon: a vouch could not be made, and nobody has a reputation.)
+              !vouch.on
+                ? ""
+                : vouch.has(did)
                 ? act("Vouched ✓ · withdraw", () => vouch.set(did, false), "on")
                 : act("Vouch", () => vouch.set(did, true), "", "vouch for them: public, at most 10 — if they cheat, you lose reputation too"),
               act("Mail", () => (close(), (location.hash = `#/mail/to/${encodeURIComponent(did)}`))),
@@ -152,7 +155,8 @@ export async function start(ctx) {
       }
       // REPUTATION (docs/REPUTATION.md): computed from everyone's vouches — filled in when the crawl answers.
       const rep = el("p", { className: "id", textContent: "Reputation: reading…" });
-      reputation.of(did).then(
+      if (!vouch.on) rep.hidden = true;
+      else reputation.of(did).then(
         r => {
           rep.textContent =
             r.rep == null

@@ -409,17 +409,17 @@ mod tests {
         let now = 5 * craftworks_standing::EPOCH + 10;
         let m = |got: &HashMap<[u8; 32], Vec<u8>>, who: &[u8; 32]| crate::tokens::testlot::done(&|g| mint(&ctx, &tl.lot, g, who, 5, &root, &proof(who), now), got);
         assert_eq!(m(&got, &keeper), Ok(None), "its statement not accepted yet");
-        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, 4);
-        // WITNESS FEES for STATEMENTS (`wallet::fees`): the four seated signers of the accepted root each count once; a
-        // root only two signed (short of the committee's need) counts nothing.
+        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, crate::tokens::testlot::ENOUGH);
+        // WITNESS FEES for STATEMENTS (`wallet::fees`): the signers of the accepted root count each seat they won; a
+        // root signed short of the committee's need counts nothing.
         {
             use craftworks_reputation::statement::{lot_height, witness_place};
             let place = |r: [u8; 32]| craftworks_wallet::fees::Statement { place: witness_place(5), root: r, h: lot_height(5) };
             let count = |g: &HashMap<[u8; 32], Vec<u8>>, st: &[craftworks_wallet::fees::Statement]| crate::tokens::testlot::done(&|gg| Ok(crate::witness::signed(&ctx, &tl.lot, gg, &[], st)), g).unwrap();
             let c = count(&got, &[place(root)]);
-            assert_eq!((c.len(), c.values().sum::<u64>()), (4, 4), "{c:?}");
+            assert!((t::wallet::NEED..=t::wallet::COMMITTEE).contains(&(c.values().sum::<u64>() as usize)), "{c:?}");
             let mut g2 = got.clone();
-            crate::tokens::testlot::witness_statement(&tl, &mut g2, ctx.code_hash, ctx.beacon, 5, &[8; 32], 2);
+            crate::tokens::testlot::witness_statement(&tl, &mut g2, ctx.code_hash, ctx.beacon, 5, &[8; 32], crate::tokens::testlot::SHORT);
             assert!(count(&g2, &[place([8; 32])]).is_empty(), "a root not accepted pays nothing");
         }
         let minted = m(&got, &keeper).unwrap().expect("minted");
@@ -457,7 +457,7 @@ mod tests {
         let mut blocks = std::collections::BTreeMap::new();
         let (root, _) = Statement { epoch: 5, lines }.tree(&mut blocks).unwrap();
         let proof = freenet_prolly::proof::prove(&blocks, &root, &did).unwrap().encode();
-        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, 4);
+        crate::tokens::testlot::witness_statement(&tl, &mut got, ctx.code_hash, ctx.beacon, 5, &root, crate::tokens::testlot::ENOUGH);
         let minted_at = 5 * craftworks_standing::EPOCH + 40;
         let (d, token) = craft(&ctx);
         let cp = crate::tokens::chain(&ctx, &d, &token, &did, [0; 32]);

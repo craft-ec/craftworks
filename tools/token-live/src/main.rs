@@ -863,7 +863,8 @@ async fn witness_mode(w: &W) -> Result<()> {
                 out.borrow_mut().push(format!("   {who} seq {seq}: its lot is not drawn"));
                 return false;
             };
-            let members = draw::committee(&pool, &o_, &p.id(), seq, ep, &claims, wallet::COMMITTEE);
+            // Each member once, however many seats it holds.
+            let members: std::collections::BTreeSet<usize> = draw::committee(&pool, &o_, &p.id(), seq, ep, &claims, wallet::COMMITTEE).into_iter().collect();
             let holds = |st: &T::State| T::check(&p, &td2, st, &cited, &|_| None, Some(&log(o)), &T::Extra::NONE);
             let now = rt.block_on(get(&x, beacon)).ok().flatten().and_then(|b| B::wire::decode(&b)).map_or(0, |b| b.height());
             match wallet::may_witness(&src, &p, &td2, &s, seq, now, &holds, &cited) {
