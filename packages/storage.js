@@ -395,6 +395,7 @@ export async function start(ctx) {
   const ownKeys = new Set(); // this node's writer keys in the spaces opened (its own feeds)
   listen(said => {
     const t = (said.kind === "tail" || said.kind === "tail-need" || said.kind === "tail-keys") && live.get(said.id);
+    t?.pushed(); // (first: a step of it on its way may just have been passed over)
     // A LAZY tail (read by pages: phase 3) is only told; its readers page again (the blocks they hold are reused).
     if (t?.lazy) return void t.poke();
     if (t)
@@ -653,6 +654,9 @@ export async function start(ctx) {
       decided: () => decide(),
     };
     let answered = false; // the last read had the node's answer (the tail, or "not found"), not silence
+    // THE STEP ON ITS WAY (sent, not answered): `lost` once the node pushes ANOTHER writer's step in its place.
+    let sending = null;
+    t.pushed = () => sending && core.tail_landed(id, sending.seq, sending.hash) === false && (sending.lost = true);
     let listedHere = false; // its listing (`afterCreate`) ran to its end from this page
     let stopAbsent = null; // ABSENT and followed: the door asks again until it appears
     let st = { s: "unknown" }; // the read state (FOUNDATION.md §2)
@@ -1067,6 +1071,7 @@ export async function start(ctx) {
           throw Object.assign(new Error(`the write was refused: ${e?.message ?? e} (the table moved while it was signed)`), { forkedAt: p.seq - 1 });
         }
       }
+      const mine = (sending = refused ? null : { seq: p.seq, hash: p.valueHash, lost: false });
       if (!refused) {
         // A WRITE IS SPACED (FOUNDATION; `data::update_wait`, the node's too): an UPDATE within 100 ms of this page's last
         // one of the tail is HELD to the gap's end, then sent as its own delta — freenet drops a second UPDATE of one
@@ -1108,11 +1113,13 @@ export async function start(ctx) {
         // account's channel 171 ms before fx's; fx's 52 and its 28 steps after, each answered "updated", none kept — a
         // page opened afresh found the network at 52). The contract's summary with the answer says (`tail_landed`):
         // not landed is a fork — read again and built again on what the network has, as one the identity refuses.
-        else if (k !== "put" && said.summary && core.tail_landed(id, said.summary) === false) {
-          ctx.log("write refused", { what: `${app} seq ${p.seq}: answered "updated", not kept — the node holds another step (summary ${said.summary.slice(0, 24)}): built again on it`, ms: Math.round(performance.now() - t0) });
+        // (Or the node PUSHED the other step before it answered, `sending.lost`: the summary may be of a later one.)
+        else if (k !== "put" && (mine.lost || (said.summary && core.tail_landed(id, p.seq, p.valueHash, said.summary) === false))) {
+          const held = said.summary ? `summary ${said.summary.slice(0, 24)}` : "no summary";
+          ctx.log("write refused", { what: `${app} seq ${p.seq}: answered "updated", not kept — the node holds another step (${held}${mine.lost ? "; pushed before the answer" : ""}): built again on it`, ms: Math.round(performance.now() - t0) });
           core.tail_reset(id);
           await read(wait, { again: true });
-          throw Object.assign(new Error(`the write was refused: ${app} seq ${p.seq} answered but not kept — the node holds another writer's step (summary ${said.summary.slice(0, 24)})`), { forkedAt: p.seq - 1 });
+          throw Object.assign(new Error(`the write was refused: ${app} seq ${p.seq} answered but not kept — the node holds another writer's step (${held})`), { forkedAt: p.seq - 1 });
         }
         // MADE HERE by a PUT (which does not subscribe): read once through the door, so this page follows it — another
         // page's or device's writes then reach it (10-15: a table made here never heard of them, and after a reconnect
