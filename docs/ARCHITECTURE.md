@@ -221,6 +221,22 @@ uses the tokens, never its own colours or sizes — so a new look, or a second t
   handles are not unique, the id is. One definition (`directory.shown`); no page formats a person itself.
 - **Indexes are one shape** with a visibility — public (directory, tag index, comments) or sealed (inbox) — as edges
   are (public tags, private labels).
+- **The public catalogs** (`catalog`, by the schemas in `kinds`): each item type declares which of its fields are browsed
+  by (artist, album, writer, genre, year …), and a public item is listed under each. One list per name, shared by every
+  type that has the field (a book and its audiobook: one writer), never one per month and never one for two fields
+  together: a page that wants both reads two lists and compares `ref`s. An entry is `{ ref, kind, at }` and nothing else,
+  as anyone may add one and nobody can take one back; the item itself, opened, says whether it belongs. Addresses are
+  `catalog/1/<catalog>/<key>`, the names of a catalog at `catalog/1/names/<catalog>`; a new format is a new number. A list
+  goes on into further bags when one is full and is read from its end (`index` `bag.long`). A large one is in PARTS, which
+  its own address lists before anything is put in them, so a page of any version finds every part: names by first letter,
+  genre, category, year, platform, format and license by item type. Not catalogued: a photo's place (it would say who was
+  where), an ISBN (one book), numbers within an album or show. Private, unlisted, PRO/VIP and members' items never are.
+  How a name is written into its key (`norm`: letter case, accents' composition, quotes and dashes made one, other
+  scripts' marks kept) is part of the ADDRESS, so a change to it needs a new number too.
+- **Who keeps the catalogs.** A list is on the network only while some node holds it, and a node drops what it was not
+  asked for once it holds too many. So once a day each owner's page reads the lists its own items belong in, writes what is
+  missing again (the names and the parts too), and hands their ids to its node to keep (`identity.keepOnNode`), which
+  reads them daily with no page open. It also lists public items of others found in no list, a few authors at a time.
 - **Nothing is asked for that a record does not say exists.** A "not there" costs the network a whole search (a minute
   or more on a real network), so every read follows a record: a table's place in its writer's catalog (never made / at
   its blinded name), a space's writers in its sealed writers bag, a public space's act writers in its acts bag, a public

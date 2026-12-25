@@ -841,6 +841,34 @@ export async function start(ctx) {
     return ctx.stated([...inSpaces, ...profile].filter(p => listedRefs.has(p.ref)), ctx.least([inSpaces.state, profile.state].filter(Boolean)));
   }
 
+  // THESE ITEMS, by their references (a catalog's page: `catalog`): each place they are in read once — a space's from the
+  // oldest of them on. (Without their votes and comments: those are each item's own bag, for its page.)
+  async function namedPosts(refs, kinds_) {
+    const want = new Set(refs);
+    const [dids, bySpace] = [new Set(), new Map()];
+    for (const ref of want) {
+      const id = spaceIdOf(ref);
+      if (!id) whereOf(ref).startsWith("did:craftec:") && dids.add(whereOf(ref));
+      else bySpace.set(id, Math.min(bySpace.get(id) ?? Infinity, timeOf(idOf(ref))));
+    }
+    const parts = await Promise.all([
+      // (One whose posts are still arriving says so: what is missing is not gone.)
+      ...[...dids].map(async did => {
+        const [r] = await profiles([did]);
+        const st = r ? ctx.least(r.states?.() ?? [r.state]) : { s: "unknown", why: "a profile not read yet" };
+        return ctx.stated(await profilePosts([did], [], kinds_, 0, { withVotes: false }), st);
+      }),
+      ...[...bySpace].map(async ([id, since]) => {
+        const mine = await boardOf(id);
+        const sp = mine ?? (await publicSpace(id));
+        const unread = () => ctx.stated([], { s: "unknown", why: "a space not read yet" });
+        // (A space not among the public ones: just made and not heard of yet, or closed since: which one is not known here.)
+        return sp ? ctx.optional("items: a space's named items", roomItems(sp, kinds_, since, { outside: !mine }), unread) : unread();
+      }),
+    ]);
+    return ctx.stated(parts.flat().filter(p => want.has(p.ref)), ctx.least(parts.map(x => x.state).filter(Boolean)));
+  }
+
   // HOW MUCH: a `count` (New: the newest so many, whenever made), or a WINDOW, bounded unless asked for "all": New the last
   // 30 days, a rank the last week.
   // TAGS: an item's own (its author's: `meta.tags`, lowercase) — what it is, for everyone; `nsfw` marks adult content,
@@ -857,6 +885,7 @@ export async function start(ctx) {
   // items composed from its SOURCE — what it covers, nothing else; reading, what is shown (the moderation lists this
   // person applies, NSFW, a tag), the window and the order are this one pipeline for every feed of every app.
   //   { home }              the global public items (what public spaces and people list)
+  //   { refs }              these items, by reference (a catalog's page), where this person may open them
   //   { open }              those, and this person's own feed: all they may open (Audio's and Video's Home)
   //   { space: id | desc }  a space's: its tables where this person is a member (its audiences' too), else its public
   //   { person: did }       a person's personal space (yours: your private items too)
@@ -881,6 +910,7 @@ export async function start(ctx) {
     // none; 10-24, fx: a newcomer's first read of a space drew "no posts", the fault swallowed into a plain empty list.)
     const placeItems = ctx.total("items: a space's items", () => [], sp => roomItems(sp, kinds, since));
     const boardsOf = sps => Promise.all(sps.map(sp => placeItems(sp))).then(parts => ctx.stated(parts.flat(), ctx.least(parts.map(x => x.state))));
+    if (src.refs) return namedPosts(src.refs, kinds);
     if (src.yours) {
       const listed = await yoursListed(kinds, since);
       if (listed) return listed;
@@ -1013,7 +1043,7 @@ export async function start(ctx) {
     if (it.asked > since) {
       const before = it.asked;
       it.asked = since;
-      ctx.background("items: your places read", readYours(list, ks, since).then(() => ((it.done = Math.min(it.done, since)), held && nodeDoor.dataChanged()), e => ((it.asked = before), Promise.reject(e))));
+      it.read = ctx.background("items: your places read", readYours(list, ks, since).then(() => ((it.done = Math.min(it.done, since)), held && nodeDoor.dataChanged()), e => ((it.asked = before), Promise.reject(e))));
     }
     if (!held) return null;
     const self = await me();
@@ -1021,6 +1051,15 @@ export async function start(ctx) {
       held.map(e => ({ ...shape({ ...e, id: idOf(e.ref), by: self }, e.ref, e.board ?? null), pub: !!e.pub, comments: 0, ...scored(e.ref, new Map(), self), mayRemove: true, mayEdit: !e.cut })),
       { s: "unknown", why: "from your list: the places they are in are being read" },
     );
+  }
+  // ALL OF YOURS of these kinds, once the list is whole (what decides, never a part of them): null where it is not yet.
+  async function yoursWhole(ks) {
+    const list = await ctx.require("yours");
+    const held = await list.held(ks, 0);
+    if (held || !(await me())) return held;
+    await yoursListed(ks, 0);
+    await placesRead.get(ks.join())?.read;
+    return list.held(ks, 0);
   }
   // What the list keeps of an item (null: not one of this person's own that stand alone).
   const yoursOf = (it, ref, board, self) => (it.by === self && TOP.has(it.kind) && !it.meta?.space && !it.meta?.movedTo ? { ...shape(it, ref, board), pub: !!it.pub } : null);
@@ -1048,6 +1087,7 @@ export async function start(ctx) {
     await list.keep(all, { kinds: ks, since, whole: own && read.size === sps.length, gone });
   }
   // ONE MADE OR CHANGED HERE, listed as its place now holds it (behind the write, never waited on); `gone`: removed.
+  // (…and what it is browsed by, where it is public: `catalog`, written from that list.)
   const noteYours = (ref, gone = false) =>
     ctx.background("items: your list", (async () => {
       const self = await me();
@@ -1061,6 +1101,7 @@ export async function start(ctx) {
       const it = room.list().find(x => x.id === idOf(ref));
       // (Moved elsewhere: only a pointer is left here, so it leaves the list.)
       if (it) await list.note(ref, yoursOf(it, ref, sp ? { id: sp.id, name: sp.name } : null, self));
+      (await ctx.require("catalog")).due();
     })());
 
   // `count`: BY NUMBER (onlyabrak, 12-25: "would it be better if we paginated by number of post / item instead?"): the
@@ -1098,7 +1139,7 @@ export async function start(ctx) {
     // passed its feed's window and rank): everything saved, in the order it was saved, whatever the app asks.
     const { shown, state } = await seenSince(src.saved ? 0 : (sinceOf(window) ?? 0));
     slow();
-    if (src.saved) return ctx.stated(shown, state);
+    if (src.saved || src.refs) return ctx.stated(shown, state);
     const list = shown.sort(sorter(sort, by));
     if (count) return ctx.stated(list.slice(0, count), { ...((src.yours && state) || { s: list.length ? "present" : "absent" }), more: list.length > count });
     return src.yours ? ctx.stated(list, state) : list;
@@ -1832,5 +1873,5 @@ export async function start(ctx) {
     },
     // THE RANKING (a feed's sort), the one: what `list` orders by — for a list made of several (`tag`'s).
     rank: (list, sort = "new", by = null) => [...list].sort(sorter(sort, by)),
-    room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], threadShown), lookFor, vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
+    yoursWhole, room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], threadShown), lookFor, vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
 }
