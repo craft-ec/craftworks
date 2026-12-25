@@ -31,8 +31,7 @@ export function progressOf({ stage = "", p = 0 } = {}) {
 }
 
 export async function start(ctx) {
-  const [kinds, items, files] = await Promise.all(["kinds", "items", "files"].map(n => ctx.require(n)));
-  const tasks = await ctx.optional("publishing: tasks", ctx.require("tasks"), () => null);
+  const [kinds, items, files, tasks] = await Promise.all(["kinds", "items", "files", "tasks"].map(n => ctx.require(n)));
   const jobs = new Map(); // id → the job
   const fns = new Set();
   let n = 0;
@@ -62,7 +61,7 @@ export async function start(ctx) {
   async function run(j) {
     j.state = "running";
     j.said = "Reading the file";
-    j.task = tasks?.add({ id: `publishing:${j.id}`, what: `Uploading “${j.title}”`, where: j.where, href: j.up, title: j.title, covers: [`up|${j.file.name}|${j.file.size}`] });
+    j.task = tasks.add({ id: `publishing:${j.id}`, what: `Uploading “${j.title}”`, where: j.where, href: j.up, title: j.title, covers: [`up|${j.file.name}|${j.file.size}`] });
     told();
     try {
       // (Tried again after its file was up: the file is not sent twice.)
@@ -70,7 +69,7 @@ export async function start(ctx) {
         const at = progressOf(e);
         j.said = at.said;
         j.p = Math.max(j.p, at.p);
-        j.task?.update({ p: j.p });
+        j.task.update({ p: j.p });
         told(false);
       });
       j.said = "Finishing";
@@ -80,11 +79,11 @@ export async function start(ctx) {
       await words(j);
       j.href = j.page ? `${j.page}${encodeURIComponent(j.item)}` : await items.pageOf(j.item, j.kind);
       Object.assign(j, { state: "done", p: 1, said: j.missed.length ? `Published, but not added: ${j.missed.join(", ")}` : "Published" });
-      j.task?.done({ what: `Published “${j.title}”${j.missed.length ? `, but not added: ${j.missed.join(", ")}` : ""}`, href: j.href });
+      j.task.done({ what: `Published “${j.title}”${j.missed.length ? `, but not added: ${j.missed.join(", ")}` : ""}`, href: j.href });
     } catch (e) {
       ctx.failed("publishing", e, `${j.file.name}: ${e.message ?? e}`);
       Object.assign(j, { state: "failed", said: ctx.say(e) });
-      j.task?.fail(j.said, { what: `Not published: “${j.title}”`, retry: () => retry(j.id) });
+      j.task.fail(j.said, { what: `Not published: “${j.title}”`, retry: () => retry(j.id) });
     }
     told();
     next();
@@ -146,7 +145,7 @@ export async function start(ctx) {
   async function forget(id) {
     const j = jobs.get(id);
     if (!j || !["done", "failed"].includes(j.state)) return false;
-    if (j.state === "failed") j.task?.drop();
+    if (j.state === "failed") j.task.drop();
     jobs.delete(id);
     told();
     return true;

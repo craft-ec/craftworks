@@ -246,6 +246,10 @@ formatted as it reads, media shown as itself — with Markdown as the alternativ
 Markdown. 🖼 media inline (this device or Drive), 📎 files; posts, comments and messages (Chat, Messages: compact,
 Enter sends, "@" mentions) are written and edited in it.
 
+**Uploading.** One form (`publisher`), in an app's frame or over an editor; the work is the page's (`publishing`), so it goes on
+when the app is left, each file a task in the header's list (`tasks`). A book is opened in the app's frame and only stored by
+the page. A closed tab stops it.
+
 **Access.** A file belongs to a SPACE (the account: the personal space), and its current key has ONE owner: the row
 `k/<id>` of the space's table `files` — `{ key, root, b (its burn hash), x (its burn secret), h (the content's
 hash), pub, app, n (the salt it is keyed under; -1: public) }`, sealed like every row with the space's newest epoch. A reference names the file by `id` (its
