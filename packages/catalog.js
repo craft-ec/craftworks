@@ -92,7 +92,8 @@ export async function start(ctx) {
     const all = await (await ctx.require("items")).yoursWhole(ALL);
     if (!all) return 0;
     const own = new Set(all.map(it => it.ref));
-    const its = [...all.filter(open), ...(await others(self))];
+    // (Theirs that cannot be read stop none of one's own: made-up entries in a month's lists did, 12-25.)
+    const its = [...all.filter(open), ...(await ctx.optional("catalog: others' items", others(self), () => []))];
     const lib = M.of(its);
     // Each list (or its part), with these items that are not in it yet.
     const lists = new Map();
@@ -253,23 +254,51 @@ export async function start(ctx) {
     }
     return { names: [...by_].sort((a, b) => (M.norm(a[1].at(-1)) < M.norm(b[1].at(-1)) ? -1 : 1)).map(x => x[1]), parts, part };
   }
-  // ONE LIST, newest first. (`from`: in each of its parts read, the bag this one's turn is at and how many of it were given.)
+  // WHO THIS READER KNOWS: themself, whom they follow, their spaces. (Anyone may add to a list, namelessly, so what is false in it
+  // cannot be told apart unopened: 12-25, a thousand made-up entries, the newest of an artist's, and its page showed none
+  // of the real ones. What those one knows made is opened first, whatever else is there.)
+  let knows = null;
+  const known = () =>
+    (knows ??= ctx.optional("catalog: who is known here", (async () => {
+      const [me, followed, mine] = await Promise.all([space.me(), (await ctx.require("items")).following(), space.mine()]);
+      return new Set([me, ...followed, ...mine.map(s => `space:${s.id}`)].filter(Boolean));
+    })(), () => new Set()));
+  // ONE LIST: what those known here made, then the newest. (`from`: in each of its parts read, the bag this one's turn is at
+  // and how many of it were given.) Nothing of what was opened there: more of it is, twice as many each time.
+  const TRIES = 5;
   async function read(by, names, { kinds: ks = ALL, n = 40, from = null } = {}) {
     if (!SPECS[by]) throw new Error(`no such catalog: ${by}`);
+    const missing = [];
+    let arriving = false;
+    for (let tries = 1; ; tries++) {
+      const page = await readOnce(by, names, { ks, n, from });
+      missing.push(...page.missing);
+      arriving ||= page.arriving;
+      if (page.items.length || !page.next || tries === TRIES) return { ...page, missing, arriving };
+      from = page.next;
+      n *= 2;
+    }
+  }
+  async function readOnce(by, names, { ks, n, from }) {
     const key = M.keyOf(names);
     const list = listOf(by, key);
     const lists = from ? [] : SPECS[by].split ? [...(await partsOf(list))].filter(p => ks.includes(p)).map(p => inPart(list, p)) : [list];
     const at = from ?? lists.map(list => ({ list, k: null, i: 0 }));
+    const mine = await known();
+    const now = Date.now() + DAY;
+    // (One that says it is of a day to come is not the newest: last.)
+    const rank = x => (mine.has(x.ref.split("/")[0]) ? 2 : x.at <= now ? 1 : 0);
+    const first = (a, b) => rank(b) - rank(a) || b.at - a.at || (a.ref < b.ref ? -1 : 1);
     const parts = await Promise.all(
       at.map(async c => {
         const got = await long.read(c.list, c.k, { strict: true });
         const seen = new Set();
-        const its = got.items.filter(x => typeof x?.ref === "string" && ks.includes(x.kind) && Number.isFinite(x.at) && !seen.has(x.ref) && seen.add(x.ref)).sort((a, b) => b.at - a.at || (a.ref < b.ref ? -1 : 1));
+        const its = got.items.filter(x => typeof x?.ref === "string" && ks.includes(x.kind) && Number.isFinite(x.at) && !seen.has(x.ref) && seen.add(x.ref)).sort(first);
         return { ...c, k: got.k, before: got.before, its: its.slice(c.i) };
       }),
     );
-    // The newest n of what these bags hold.
-    const pick = parts.flatMap((p, j) => p.its.map(x => ({ x, j }))).sort((a, b) => b.x.at - a.x.at).slice(0, n);
+    // The first n of what these bags hold.
+    const pick = parts.flatMap((p, j) => p.its.map(x => ({ x, j }))).sort((a, b) => first(a.x, b.x)).slice(0, n);
     const next = parts
       .map((p, j) => {
         const given = pick.filter(y => y.j === j).length;
@@ -277,7 +306,8 @@ export async function start(ctx) {
       })
       .filter(Boolean);
     const refs = [...new Set(pick.map(y => y.x.ref))];
-    const its = await check(by, names, refs, { kinds: ks });
+    // (None of them there yet is said, not thrown: there may be more to open.)
+    const its = await check(by, names, refs, { kinds: ks }).catch(e => (e?.kind === "not-yet" ? ctx.stated([], { s: "unknown", why: e.message }) : Promise.reject(e)));
     const there = new Set(its.map(it => it.ref));
     const missing = refs.filter(r => !there.has(r));
     return { items: its, missing, arriving: !!missing.length && its.state?.s === "unknown", next: next.length ? next : null };

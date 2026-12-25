@@ -198,6 +198,19 @@ test("a long list: marks and bags put there by somebody else hide nothing", asyn
   await w.index.bag.long.add(LIST, [song(9999)]);
   assert.ok((await whole(await page(mod))).some(x => x.at === AT + 9999));
 });
+test("a long list: its very last bags filled by somebody else: what is added after is still found", async () => {
+  const w = await page(mod);
+  const top = 4096;
+  await w.index.bag.add(await w.index.addressOf(`${LIST}/last`), enc.encode(JSON.stringify({ k: top - 1 })));
+  for (const k of [top - 2, top - 1, top]) {
+    const address = await w.index.addressOf(`${LIST}/${k}`);
+    for (let i = 0; i < 1024; i++) await w.index.bag.add(address, enc.encode(JSON.stringify({ ref: "x", kind: "music", at: i })));
+  }
+  await (await page(mod)).index.bag.long.add(LIST, [song(20000)]);
+  const all = await whole(await page(mod));
+  assert.ok(all.some(x => x.at === AT + 20000));
+  assert.equal(new Set(all.map(x => x.ref).filter(x => x !== "x")).size, 5002);
+});
 
 // THE PUBLIC SPACES' LIST (`openSpaces`, `spaces`): its items are the owners' NODES' (`acts::listing`), its bags pages make.
 test("the public spaces' list: the next bag made before the one before is full, and read past it", async () => {
