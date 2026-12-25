@@ -88,7 +88,7 @@ const looked = async (app, how = "") => {
 for (const app of Object.keys(KINDS)) await looked(app);
 // THE FEED's OWN CHOICE (Hot: this week's) is not Saved's.
 for (const app of ["audio", "board"]) {
-  await go(A, `#/${app}`);
+  await go(A, `#/${app}${app === "audio" ? "/all" : ""}`); // (Audio's own address is its library: the feed is in Everything)
   await until("the feed's bar", async () => (await Promise.all(A.p.frames().map(f => f.evaluate(() => { const b = [...document.querySelectorAll(".cw-feedbar .feeds button")].find(b => b.innerText === "Hot"); b?.click(); return !!b; }).catch(() => false)))).some(Boolean), 20000);
   await looked(app, " after Hot");
 }
