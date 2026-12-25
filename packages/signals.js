@@ -7,7 +7,9 @@
 //   person, each counted: an emoji REACTION — any emoji not another signal's mark, its value the emoji; a tag someone
 //   puts on another's item — its value the tag), "sum" (one running NUMBER per person, the latest replacing the last;
 //   counted as the sum over people: the TIME spent on an item, the DATA its files took — owner 10-06: public as a view
-//   count for now, a confidential roll-up later).
+//   count for now, a confidential roll-up later). `most`: the most one person can have added per second since the item
+//   was made (a second; 100 Mbit) — a larger claim counts as that. A bound on a false claim, not a proof: these counts
+//   are shown, never paid (REWARDS §4a).
 // - `action`: the POLICY action it is checked against — inherited as every policy is (the item's own rule, else its
 //   domain's in its space, else the space's). A signal with its OWN action names its parent (`inherits`): where no
 //   rule is set for it, its parent's applies — save and share as who may READ, react and tag as who may VOTE; a view is
@@ -30,8 +32,8 @@ export async function start() {
     { id: "vote", mark: ["▲", "▼"], value: "updown", action: "vote", label: "Who may vote", openWhereRead: true, counted: false, point: true, activity: true },
     { id: "view", mark: "👁", value: "once", action: "read", counted: true, noun: ["view", "views"], point: true, activity: false },
     // TIME and DATA (`usage`: what played, else the time on its page; what its files brought): a person's running total.
-    { id: "time", mark: "⏱", value: "sum", unit: "seconds", action: "read", counted: true, point: true, activity: false },
-    { id: "data", mark: "⇣", value: "sum", unit: "bytes", action: "read", counted: true, point: true, activity: false },
+    { id: "time", mark: "⏱", value: "sum", unit: "seconds", most: 1, action: "read", counted: true, point: true, activity: false },
+    { id: "data", mark: "⇣", value: "sum", unit: "bytes", most: 12.5e6, action: "read", counted: true, point: true, activity: false },
     { id: "save", mark: "★", value: "once", action: "save", inherits: "read", label: "Who may save", counted: true, noun: ["save", "saves"], point: true, activity: true },
     { id: "share", mark: "↗", value: "once", action: "share", inherits: "read", label: "Who may share", counted: true, noun: ["share", "shares"], point: true, activity: true },
     // A REACTION: an emoji (`counts.react`: emoji → how many) — Chat's messages and every kind alike. `choices`: the

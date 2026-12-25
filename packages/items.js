@@ -518,7 +518,10 @@ export async function start(ctx) {
       const many = signals.of(id)?.value === "many";
       // A SUM: each person's latest (their largest: a replacement half-made counts once), added up.
       if (signals.of(id)?.value === "sum") {
-        const latest = values => Math.max(0, ...[...values].map(Number));
+        // (Each is its giver's own word: never more than could have been since the item was made — `signals`' `most`.)
+        const made = timeOf(String(key).split(/[/~]/).pop());
+        const most = made ? (Math.max(0, Date.now() - made) / 1000 + 60) * signals.of(id).most : Infinity;
+        const latest = values => Math.min(Math.floor(most), Math.max(0, ...[...values].map(Number)));
         counts[id] = [...by.values()].reduce((n, v) => n + latest(v), 0);
         if (by.has(self)) signaled[id] = latest(by.get(self));
         continue;
@@ -1543,8 +1546,6 @@ export async function start(ctx) {
         : [[signals.markFor(id, value), s.value === "many" ? !!on : !!value]],
     );
     const adding = [...want.values()].some(Boolean);
-    // A SUM replaces this person's last value: every other value of it they gave, taken back.
-    const replacing = had => (s.value === "sum" ? new Map([...[...had].filter(e => signals.byMark(e)?.id === id && !want.has(e)).map(e => [e, false]), ...want]) : want);
     const self = await me();
     const inSpace = String(post).startsWith("space:");
     const sp = inSpace ? await boardOf(post) : null;
@@ -1555,7 +1556,7 @@ export async function start(ctx) {
       if (s.action !== "read" && !(await mayWriteOn(await get(post, { outside }), s.action, { outside }))) throw new Error(`only its members ${s.action} here`);
       const mine = await profileRoom(self);
       const had = new Set(mine.reactions().filter(x => x.item === ref && x.by === self).map(x => x.emoji));
-      for (const [e, v] of replacing(had)) if (v !== had.has(e)) await mine.react(ref, e, v, {});
+      for (const [e, v] of want) if (v !== had.has(e)) await mine.react(ref, e, v, {});
       if (adding && s.point) await pointToSpace(outside);
       return;
     }
@@ -1564,7 +1565,7 @@ export async function start(ctx) {
     const item = onBoard && ref.startsWith("space:") ? idOf(ref) : ref;
     const had = new Set(r.reactions().filter(x => x.item === item && x.by === self).map(x => x.emoji));
     const cred = onBoard || s.action === "read" ? null : await writeCred(ref, s.action);
-    for (const [e, v] of replacing(had)) if (v !== had.has(e)) await r.react(item, e, v, { cred });
+    for (const [e, v] of want) if (v !== had.has(e)) await r.react(item, e, v, { cred });
     if (adding && !onBoard) await r.whenPrivate?.();
     if (adding && s.point && !onBoard && !r.isPrivate?.(post)) await pointTo(post);
   }
