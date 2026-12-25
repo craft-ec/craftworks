@@ -142,23 +142,6 @@ export async function run(boot) {
     const ix = await (healthIndex ??= require("index").catch(() => ((healthIndex = null), null)));
     await ix?.health?.({ k: "visit", s: "page", to: `${visit.pid}#${visit.n}`, why: "", d: { member: me === undefined ? "unknown" : !!me, spaces, boot: visit.boot, up: Math.round(performance.now() - t00), routes: visit.routes.slice(-12), faults: visit.faults, reconnects: visit.reconnects, waits, life } }).catch(() => {});
   }
-  // PROGRESS (`craftworks:progress` { lines }: the lifecycle's, one line per process in progress — FOUNDATION.md §1):
-  // drawn in one pill at the top; no lines, no pill.
-  // (Listening BEFORE the first page is shown: that waits for the login build, which says here why it is slow — 12-24.)
-  let pill = null;
-  addEventListener("craftworks:progress", ({ detail }) => {
-    const lines = first ? [] : (detail?.lines ?? []); // (the first screen says them itself)
-    if (!lines.length) return void pill?.remove();
-    if (!pill) {
-      pill = document.createElement("div");
-      pill.setAttribute("role", "status");
-      pill.style.cssText =
-        "position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483002;background:Canvas;color:CanvasText;max-width:min(90vw,640px);" +
-        "border:1px solid #8886;border-radius:12px;box-shadow:0 4px 18px #0004;padding:8px 14px;font-size:.9rem;text-align:center";
-    }
-    pill.replaceChildren(...lines.map(t => Object.assign(document.createElement("div"), { textContent: `⏳ ${t}` })));
-    if (!pill.isConnected) document.body.append(pill);
-  });
   // THE PAGE MACHINE (FOUNDATION §3 `page`): RUNNING once a page is shown, HIDDEN while out of view (drafts send what
   // is owed then), UPDATING when a newer version is taken. Moved only along its own edges.
   let lifeNow = null; // the lifecycle, once loaded (read synchronously by an update's wait)
@@ -1011,7 +994,7 @@ export async function run(boot) {
     if (why === headerSaid) return;
     headerSaid = why;
     ctx.log("layout", { what: `header cut off — ${why}` });
-    report("header-cut", ctx.route, why, { innerH: innerHeight, docH: document.documentElement.scrollHeight, pill: !!pill?.isConnected, bar: Math.round(h.getBoundingClientRect().height) });
+    report("header-cut", ctx.route, why, { innerH: innerHeight, docH: document.documentElement.scrollHeight, bar: Math.round(h.getBoundingClientRect().height) });
   };
   addEventListener("scroll", headerWatch, true);
   addEventListener("resize", headerWatch);
