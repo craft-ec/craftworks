@@ -31,7 +31,7 @@ function account() {
     const core = {
       beacon_height: () => 5000,
       wallet_private: (_c, _b, _i, _t, owners) => ({ done: { balance: String([...owners].reduce((n, o) => n + (balances.get(hex(o)) ?? 0), 0)) } }),
-      wallet_send_private: (_c, _b, _i, id, seed, mine, scan, _spend, amount) => {
+      wallet_send_private: (_c, _b, _i, id, seed, mine, scan, _spend, amount, _one) => {
         const from = [...mine].map(a => hex(a.slice(84, 116)));
         const to = (++clock).toString(16).padStart(64, "0");
         sends.push({ member, from, to, amount: Number(amount), card: hex(scan), seed: hex(seed) });

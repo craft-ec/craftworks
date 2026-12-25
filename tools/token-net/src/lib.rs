@@ -282,6 +282,25 @@ impl<'a> Reader<'a> {
         anyhow::bail!("every bag of epoch {epoch} is full")
     }
 
+    /// WITNESS the contribution ROUNDS (TOKEN §7h) with `key`: each one's keys once it is ready, then its totals as this reader adds
+    /// them up. What was signed (for a log), or why a round was refused.
+    pub fn witness_rounds(&self, rounds: &craftworks_rules::rounds::Rounds, key: &SigningKey) -> Vec<Result<String, String>> {
+        let (me, now) = (key.verifying_key().to_bytes(), self.height());
+        let period = (now / rounds.len as u64) as u32;
+        let mut out = Vec::new();
+        for back in 0..=(rounds.len + rounds.noted).div_ceil(rounds.len) + 1 {
+            let Some(period) = period.checked_sub(back) else { break };
+            for (p, _) in self.run(&|got| Ok(rounds.of(&self.ctx(), got, period))).unwrap_or_default() {
+                match self.run(&|got| craftworks_rules::rounds::sign(rounds, &self.ctx(), got, &p, &me, now)) {
+                    Ok(Verdict::Sign { at, entry }) => out.push(self.sign(&at, entry, now, key).map(|_| format!("round {}/{} (try {}): {}", p.period, p.n, at.seq, hex6(&entry)))),
+                    Ok(Verdict::Refused(why)) | Err(why) => out.push(Err(format!("round {}/{}: {why}", p.period, p.n))),
+                    Ok(Verdict::NotSeated | Verdict::Later(_)) => {}
+                }
+            }
+        }
+        out
+    }
+
     /// WITNESS one queued entry with `key`: `Ok(Some(sig))` signed (and put into its place's container), `Ok(None)` this
     /// key holds no votes, `Err(why)` refused by the rule, or not decidable yet.
     pub fn witness(&self, q: &Queued, key: &SigningKey) -> Result<Option<witness::WitnessSig>, String> {

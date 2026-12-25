@@ -10,15 +10,17 @@
 
 //   tokens.craft                 // $CRAFT's id (hex), or null: no account set for Craftworks' share yet
 //   (a payment is RECEIVED only once its debit is ACCEPTED by its witnesses — `purse.receiveAll`'s `unwitnessed`)
-//   tokens.contribution          // { code, share } (a contribution's contract, Craftworks' account; bytes), or null with it
+//   tokens.contribution          // { code, notes, share, net } (a round's and a note list's code, Craftworks' account; `net`: what the
+//                                // core's `round_*` take), or null with it
 //   tokens.code  tokens.idlogCode
 //   await tokens.read(idHex)  await tokens.putAll(puts)  await tokens.run(sigs => core.…(…, sigs))  await tokens.now()
 //   await tokens.device()        // { member, creds }: this node and the account's credentials (what a step signs with)
 //   tokens.purse                 // THE PRIVATE WALLET (TOKEN §7f), below: seeds, what it found, pay, receive, payees
 //
-// ON when the page has a beacon (`beacon`, from its `beacon-config`); the `tokens-config` package (`{ pay, share }`,
+// ON when the page has a beacon (`beacon`, from its `beacon-config`); the `tokens-config` package (`{ pay, share, round? }`,
 // hex) names the token editions and contributions are paid in and the account Craftworks'
-// share of a contribution goes to — part of what $CRAFT is: fixed once the token is live.
+// share of a contribution goes to — part of what $CRAFT is: fixed once the token is live (`round`: `{ unit, len, noted,
+// people }`, each with its default: a test network's are smaller).
 export async function start(ctx) {
   let cfg = {};
   try {
@@ -32,8 +34,14 @@ export async function start(ctx) {
   const hexOf = b => [...b].map(x => x.toString(16).padStart(2, "0")).join("");
   const beacon = bytes(clock.id);
 
+  // CONTRIBUTION ROUNDS (TOKEN §7h): the round's and the note list's code, Craftworks' account, and the network's set-up of them.
+  async function rounds() {
+    const [round, notes] = await Promise.all(["round-wasm", "note-wasm"].map(n => ctx.require(n)));
+    const share = bytes(cfg.share);
+    return { code: round, notes, share, net: node.glue.CraftworksCore.rounds(round, notes, bytes(cfg.pay), share, JSON.stringify(cfg.round ?? {})) };
+  }
   // $CRAFT (TOKEN §7g): made only as the match of what contributions pay, so its id names them (`craft_id`).
-  const contribution = cfg.pay && cfg.share ? { code: await ctx.require("contribution-wasm"), share: bytes(cfg.share) } : null;
+  const contribution = cfg.pay && cfg.share ? await rounds() : null;
   const craft = contribution && node.glue.CraftworksCore.craft_id(code, beacon, idlogCode, bytes(cfg.pay), contribution.code, contribution.share);
 
   // READ a contract so the core holds it (`node.read`; a contract the node does not have: "read, not there").
@@ -215,7 +223,7 @@ export async function start(ctx) {
   //   `seed/<fp>` → { seed, epoch, cut? }   the wallet seeds (the first device makes one; racing devices keep both: every
   //                                    seed is scanned, the card names the first; no scan before its epoch). `cut`: the
   //                                    device removal it was made after (below)
-  //   `found/<to>` → { a, seed, token, to, done, edition?, taken? }   a one-time owner of this wallet's: a payment found
+  //   `found/<to>` → { a, seed, token, to, done, more?, edition?, taken? }   a one-time owner of this wallet's: a payment found
   //                                    by scanning (`a`: its announcement), or a PAYEE it made (an edition's: `edition`,
   //                                    the sales it took in `taken`)
   //   `sent/<announce>` → { token, kind: "send" | "shield", to, amount, at }   what this wallet paid (its HISTORY's half;
@@ -343,7 +351,7 @@ export async function start(ctx) {
       const items = await index.bag.chain(Core.stealth_payments_address, e, "reading the payments bags", { strict: true });
       for (const sd of all) {
         for (const f of Core.stealth_scan(bytes(sd.seed), items)) {
-          if (priv.rows().some(r => r.key === `found/${f.to}`)) continue;
+          if (await keepMore(f.to, hexOf(f.bytes))) continue;
           await priv.put(`found/${f.to}`, JSON.stringify({ a: hexOf(f.bytes), seed: sd.seed.slice(0, 16), token: f.token, to: f.to, done: false, at: Date.now() }));
           await onToken?.(f.token);
         }
@@ -374,6 +382,13 @@ export async function start(ctx) {
     };
     for (const f of found().filter(f => !f.done && !f.edition)) {
       if (await take(bytes(f.a), f.to.slice(0, 12))) await priv.put(`found/${f.to}`, JSON.stringify({ ...f, done: true }));
+    }
+    // (One that never comes, or is not real, keeps back nothing that is there already.)
+    for (const { to } of found().filter(f => f.done && f.more?.some(x => !x.done))) {
+      const next = () => found().find(f => f.to === to);
+      for (const { a } of next().more.filter(x => !x.done)) {
+        if (await take(bytes(a), to.slice(0, 12))) await priv.put(`found/${to}`, JSON.stringify({ ...next(), more: next().more.map(x => (x.a === a ? { a, done: true } : x)) }));
+      }
     }
     // What CONTRIBUTIONS paid this account (public: a payout), and $CRAFT UNLOCKED (its delay passed): moved to private like
     // any payment (TOKEN §7f: a DID chain holds only stake).
@@ -426,7 +441,7 @@ export async function start(ctx) {
   async function payFrom(g, id, pay, amount, sent, own = null) {
     const rand = crypto.getRandomValues(new Uint8Array(32));
     await stamped(async at => {
-      const s = await run(() => core.wallet_send_private(code, beacon, idlogCode, bytes(id), bytes(g.seed), g.mine.map(f => bytes(f.a)), bytes(pay.scan), bytes(pay.spend), amount.toString(), rand, at));
+      const s = await run(() => core.wallet_send_private(code, beacon, idlogCode, bytes(id), bytes(g.seed), g.mine.map(f => bytes(f.a)), bytes(pay.scan), bytes(pay.spend), amount.toString(), !!own, rand, at));
       // In the OUTBOX before the debit is put: the payment's announcements, and each chain's REST (moved to a fresh
       // address of this wallet's own — a chain pays once: kept found now, announced so the account's other devices
       // find it too).
@@ -438,9 +453,19 @@ export async function start(ctx) {
       await putAll(s.puts);
     });
   }
+  // An address found ALREADY, paid again (this wallet's money brought together: several chains pay one address): kept beside
+  // its first payment, taken after it. False: an address not found yet.
+  async function keepMore(to, a) {
+    const f = found().find(f => f.to === to);
+    if (!f) return false;
+    const more = f.more ?? [];
+    if (f.a !== a && !f.edition && !more.some(x => x.a === a) && more.length < 64) await priv.put(`found/${to}`, JSON.stringify({ ...f, more: [...more, { a }] }));
+    return true;
+  }
   // A one-time chain of this wallet's own, known before it is paid: kept found now, so the money is never lost sight of.
   async function keepFound(a, seed, token) {
     const to = hexOf(a.slice(84, 116));
+    if (await keepMore(to, hexOf(a))) return;
     await priv.put(`found/${to}`, JSON.stringify({ a: hexOf(a), seed: seed.slice(0, 16), token, to, done: false, at: Date.now(), rest: true }));
   }
   async function keepRest(rest, seed, token, at) {
@@ -449,24 +474,38 @@ export async function start(ctx) {
       await outbox(r, at, null);
     }
   }
-  // CONTRIBUTE (TOKEN §7g; `contributions` is what calls it): `amount` (smallest unit, a BigInt) of the token contributions
-  // are paid in, from this wallet's private chains, for this account's `days` from day `first` (since 1970), closing at
-  // height `close`. A contribution a paying chain: each kept by `keep({ params, id, amount, secret })` and its contract put
-  // BEFORE its money moves.
-  async function give(amount, { first, days, close, keep }) {
+  // CONTRIBUTE (TOKEN §7h; `contributions` is what calls it): `units` deposits of `unit` (smallest unit, a BigInt) into the round
+  // `params`, from ONE of this wallet's private chains; `secret`: this payment's own. `keep(deposits)` runs BEFORE the money
+  // moves. "given", or "gathering": the money is in several places, so it was sent to this wallet's own first (`gather()` runs
+  // before that): asked again once it arrived.
+  async function deposit(params, units, secret, unit, { gather, keep }) {
     const { me } = await device();
-    for (const g of await fromPrivate(cfg.pay, amount)) {
-      const [secret, rand] = [0, 0].map(() => crypto.getRandomValues(new Uint8Array(32)));
-      await stamped(async at => {
-        const s = await run(() => core.contribution_give(code, beacon, idlogCode, contribution.code, bytes(cfg.pay), me.didBytes, contribution.share, bytes(g.seed), g.mine.map(f => bytes(f.a)), g.amount.toString(), first, days, close, secret, rand, at));
-        for (const m of s.made) await keep({ params: m.params, id: m.id, amount: m.amount, secret: hexOf(secret) });
-        await putAll(s.made.map(m => m.put));
+    for (const g of await privately(cfg.pay)) {
+      const rand = crypto.getRandomValues(new Uint8Array(32));
+      const given = await stamped(async at => {
+        const s = await run(() => core.round_give(code, beacon, idlogCode, bytes(params), me.didBytes, units, secret, bytes(g.seed), g.mine.map(f => bytes(f.a)), rand, at));
+        await keep(s.deposits);
         await keepRest(s.rest, g.seed, cfg.pay, at);
         await putAll(s.puts);
+        return true;
+      }).catch(e => {
+        if (!/^(the money is in pieces|not enough)/.test(e.message ?? String(e))) throw e;
+        return false;
       });
+      if (given) {
+        await announceAll();
+        return "given";
+      }
     }
+    const own = (await seeds())[0].seed;
+    const parts = await fromPrivate(cfg.pay, BigInt(units) * unit);
+    await gather();
+    for (const g of parts) await payFrom(g, cfg.pay, Core.stealth_public(bytes(own)), g.amount, null, own);
     await announceAll();
+    return "gathering";
   }
+  // …and is there that much (throws: how much is short).
+  const enough = amount => fromPrivate(cfg.pay, amount);
   // MOVE TO PRIVATE: `amount` of the token `id` from this account's DID chain to its own card — the one DID → private
   // step (§7f: a DID holds only stake), of what was already public.
   async function shield(me, id, amount) {
@@ -503,7 +542,7 @@ export async function start(ctx) {
     const at = await now();
     return run(() => core.wallet_payment_status(code, beacon, idlogCode, bytes(a), at));
   }
-  const purse = { seeds, moveFromRemoved, found, history, status, ensureCard, receiveAll, privately, pay, give, shield, payee, owners: () => found().map(f => bytes(f.to)), onChange: fn => priv.onChange(fn) };
+  const purse = { seeds, moveFromRemoved, found, history, status, ensureCard, receiveAll, privately, pay, deposit, enough, shield, payee, owners: () => found().map(f => bytes(f.to)), onChange: fn => priv.onChange(fn) };
 
   return { on: true, purse, craft, contribution, beacon, pay: cfg.pay ? bytes(cfg.pay) : null, code, idlogCode, read, putAll, run, now, device, bytes, hexOf };
 }

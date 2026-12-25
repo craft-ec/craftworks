@@ -65,6 +65,14 @@ fn net(a: &[String]) -> Result<token_net::Net> {
     })
 }
 
+/// The network's contribution rounds, from the pages' set-up (`{ pay, share, round? }`) and the codes beside the token's.
+fn rounds(config: &str, token: &str) -> Result<craftworks_rules::rounds::Rounds> {
+    let c: serde_json::Value = serde_json::from_slice(&std::fs::read(config)?)?;
+    let hash = |name: &str| -> Result<[u8; 32]> { Ok(*blake3::hash(&std::fs::read(std::path::Path::new(token).with_file_name(name))?).as_bytes()) };
+    let id = |k: &str| unhex32(c[k].as_str().unwrap_or_default());
+    Ok(craftworks_rules::rounds::Rounds::set_up(hash("round.wasm")?, hash("note.wasm")?, id("pay")?, id("share")?, &c["round"]))
+}
+
 /// The tool's DEVICE of an account: its key, and the credential the words' owner key gave it.
 struct Dev {
     key: SigningKey,
@@ -334,9 +342,11 @@ async fn main() -> Result<()> {
             // the witness queue of this standing epoch and the last, and — while its key holds votes of the clock — signs
             // each entry the rule takes (`wallet::may_witness`, by induction: an entry refused now, its past not yet
             // accepted, is tried again until it is too old) into its place's signatures container (`witness::Params`).
+            // TOKENS_CONFIG (the pages' `tokens-config`): the contribution rounds too (`rules::rounds::sign`).
             let net = net(&a)?;
             let key = SigningKey::from_bytes(&seed_file(&a[7])?);
             let tick = Duration::from_secs(a.get(8).map_or(Ok(10), |t| t.parse())?);
+            let rounds = std::env::var("TOKENS_CONFIG").ok().map(|f| rounds(&f, &a[2])).transpose()?;
             println!("witness {} — tick {:?}", hex(&key.verifying_key().to_bytes()[..6]), tick);
             tokio::task::spawn_blocking(move || -> Result<()> {
                 let r = token_net::Reader::new(&net)?;
@@ -359,6 +369,16 @@ async fn main() -> Result<()> {
                                 if said.get(&k) != Some(&why) {
                                     println!("refused the statement of epoch {se}: {why}");
                                     said.insert(k, why);
+                                }
+                            }
+                        }
+                    }
+                    for x in rounds.iter().flat_map(|x| r.witness_rounds(x, &key)) {
+                        match x {
+                            Ok(what) => println!("signed  {what}"),
+                            Err(why) => {
+                                if said.insert(why.clone().into_bytes(), String::new()).is_none() {
+                                    println!("refused {why}");
                                 }
                             }
                         }

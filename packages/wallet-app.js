@@ -185,7 +185,7 @@ export async function mount(ctx, el) {
         hist.append(tb);
         const line = (pic, name, sub, amount, st) => theme.row({ pic: icon(pic), name, sub, end: [h("span", { className: "line" }, amount, st)] });
         // MATCHED (TOKEN §7g): as much new $CRAFT as each contribution paid this account, locked.
-        for (const m of matches) tb.append(line("star", "Matched what you were paid", `Contribution ${m.contribution.slice(0, 8)}`, h("span", { className: "amount in", textContent: `+${shown(m.amount, v.decimals)}` }), h("span", { className: "chip accepted", textContent: "locked" })));
+        for (const m of matches) tb.append(line("star", "Matched what you were paid", "From contributions", h("span", { className: "amount in", textContent: `+${shown(m.amount, v.decimals)}` }), h("span", { className: "chip accepted", textContent: "locked" })));
         for (const it of items) {
           const what = it.kind === "send" ? `Sent to ${it.to ? directory.shown(it.to) : "someone"}` : it.kind === "shield" ? "Moved to private" : it.kind === "sale" ? "A sale of your edition" : "Received (private)";
           const out = it.kind === "send";
@@ -235,62 +235,70 @@ export async function mount(ctx, el) {
     return out;
   }
 
-  // CONTRIBUTE (TOKEN §7g; `contributions`): your LEVEL, what you give, and who it went to so far — creators by your time
-  // and data on their items, Craftworks the rest (its storers' part is theirs too while storers are not paid: `usage.STORERS_PAID`). EARNINGS: what pays you.
-  const grid = (head, rows, foot) => {
+  // CONTRIBUTE (TOKEN §7h; `contributions`): your LEVEL, and each payment with where it stands. Who it goes to is said nowhere by
+  // name: not to others, and not here either, beyond how much of it. EARNINGS: what pays you.
+  const grid = (head, rows) => {
     const td = (v, i) => h("td", { className: i ? "num" : "" }, v instanceof Node ? v : String(v));
-    return theme.table(head.map((x, i) => [x, i ? "num" : ""]), rows.map(r => r.map(td)), foot ? foot.map(td) : null);
+    return theme.table(head.map((x, i) => [x, i ? "num" : ""]), rows.map(r => r.map(td)), null);
   };
-  const dayAt = n => new Date(n * 86400000).toISOString().slice(0, 10);
+  const dayAt = t => new Date(t).toISOString().slice(0, 10);
+  const STATES = {
+    gathering: () => "getting the money together",
+    sending: () => "on its way",
+    waiting: () => "waiting to be approved",
+    open: () => "waiting for others to join",
+    sharing: c => `being shared out until ${dayAt(c.until)}`,
+    counting: () => "being counted",
+    paying: () => "being paid out",
+    paid: () => "paid out",
+    late: () => "came too late: the money comes back",
+    back: () => "came too late: the money is back",
+  };
   async function contribute() {
     const contributions = await ctx.require("contributions");
     if (!contributions.on) return theme.state("Contributing is not set up on this site.");
-    const dec = await contributions.decimals();
-    const amount = h("input", { type: "text", inputMode: "decimal", value: "10", size: 8 });
-    amount.setAttribute("aria-label", "Amount");
-    const days = h("select", {}, ...[["7", "over a week"], ["30", "over a month"]].map(([v, t]) => h("option", { value: v, textContent: t, selected: v === "30" })));
-    days.setAttribute("aria-label", "Spread over");
+    const [dec, lv, plan, cs, part] = await Promise.all([contributions.decimals(), ctx.optional("wallet-app: contributions.level", contributions.level(), () => null), contributions.levelPlan(), contributions.list(), contributions.whole(contributions.unit)]);
+    // THE AMOUNTS: whole parts of a fixed size, so that no amount tells one payer from another.
+    const levelAt = n => contributions.levelFrom([{ at: Date.now(), amount: part * n, days: 30 }]);
+    const much = h("select", {}, ...[1, 2, 4, 10, 20].map(n => h("option", { value: String(n), textContent: `${shown(contributions.unit * BigInt(n), dec)} for 30 days (${levelAt(n).name})` })));
+    much.setAttribute("aria-label", "Amount");
     const give = h("button", { type: "submit", className: "cw-btn primary", textContent: "Contribute" });
     const said = h("p", { className: "said", role: "alert" });
-    const form = h("form", { className: "give" }, amount, days, give);
+    const form = h("form", { className: "give" }, much, give);
     form.onsubmit = async e => {
       e.preventDefault();
       give.disabled = true;
       said.textContent = "";
       try {
-        const n = BigInt(units(amount.value, dec));
-        if (n === 0n) throw new Error("contribute more than nothing");
-        await contributions.give(n, Number(days.value));
+        await contributions.give(Number(much.value));
         draw();
       } catch (err) {
         said.textContent = ctx.say(err);
       }
       give.disabled = false;
     };
-    const [cs, lv, plan] = await Promise.all([contributions.list(), ctx.optional("wallet-app: contributions.level", contributions.level(), () => null), contributions.levelPlan()]);
-    const read = await Promise.all(cs.map(c => ctx.optional("wallet-app: contributions.given", contributions.given(c.p), () => null)));
-    // WHO IT WENT TO, every contribution of yours added up.
-    const to = new Map();
-    let house = 0n;
-    for (const c of read.filter(c => c && !c.why)) {
-      for (const [d, n] of c.lines) to.set(d, (to.get(d) ?? 0n) + BigInt(n));
-      house += BigInt(c.share);
-    }
-    const state = (c, r) => (c.settled ? "paid out" : !r || r.why ? "waiting for witnesses" : `closes ${dayAt(r.first + r.days)}`);
+    // TOO FEW TO HIDE AMONG: asked, once a payment.
+    const asks = cs.filter(c => c.few).map(c => {
+      const yes = h("button", { type: "button", className: "cw-btn primary", textContent: "Share it anyway" });
+      const no = h("button", { type: "button", className: "cw-btn", textContent: "Leave it to Craftworks" });
+      yes.onclick = () => ctx.background("wallet-app: goOn", contributions.goOn(c.key, true).then(draw));
+      no.onclick = () => ctx.background("wallet-app: goOn", contributions.goOn(c.key, false).then(draw));
+      return h("div", {}, h("p", { className: "note", textContent: `Only ${c.people} ${c.people === 1 ? "person" : "people"} paid in the same round as your payment of ${usage.dayOf(c.at)}, so others could guess whose work you use. Nothing is shared until you choose.` }), h("div", { className: "give" }, yes, no));
+    });
     return h("div", { className: "wl" },
       h("section", {}, h("h3", { textContent: "Your level" }), grid(["Level", "Per month", "Until"], lv ? [[lv.name, String(lv.perMonth), plan.find(p => p.id === lv.id)?.until ?? "—"], ...plan.filter(p => p.id !== lv.id).map(p => [p.name, "", p.until])] : [])),
-      h("section", {}, h("h3", { textContent: "Contribute" }), h("p", { className: "note", textContent: "Of 100: 90 to the people whose work you use, 10 to Craftworks. It can't be taken back." }), form, said),
-      cs.length ? h("section", {}, h("h3", { textContent: "What you gave" }), grid(["From", "To", "Amount", ""], cs.map((c, i) => [usage.dayOf(c.at), usage.dayOf(c.at + (c.days - 1) * 86400000), String(c.amount), state(c, read[i])]))) : null,
-      cs.length ? h("section", {}, h("h3", { textContent: "Who it went to so far" }), h("p", { className: "note", textContent: "Craftworks' part is what nobody else is owed yet; it shrinks as you use things." }), grid(["To", "Amount"], [...[...to].map(([d, n]) => [directory.nameEl(d), shown(n, dec)]), ["Craftworks", shown(house, dec)]])) : null);
+      h("section", {}, h("h3", { textContent: "Contribute" }), h("p", { className: "note", textContent: "Of 100: 90 to the people whose work you use, 10 to Craftworks. Everyone can see that you paid, but not who it goes to. It can't be taken back." }), form, said),
+      ...asks,
+      cs.length ? h("section", {}, h("h3", { textContent: "What you gave" }), grid(["From", "To", "Amount", "Shared so far", ""], cs.map(c => [usage.dayOf(c.at), usage.dayOf(c.at + (c.days - 1) * 86400000), String(c.amount), c.notes ? `${c.written} of ${c.notes} parts` : "", STATES[c.state](c)]).reverse())) : null);
   }
   async function earnings() {
     const contributions = await ctx.require("contributions");
     if (!contributions.on) return theme.state("Contributing is not set up on this site.");
     const [dec, list] = [await contributions.decimals(), await contributions.paid()];
-    if (!list.length) return theme.state("Nothing pays you yet. When someone who contributes uses what you made or keep, it shows here.");
+    if (!list.length) return theme.state("Nothing has paid you yet. When people who contribute use what you made, their part for you is added up every few weeks and shows here.");
     return h("div", { className: "wl" },
-      h("p", { className: "note", textContent: "Each pays out a day after it ends, with as much new $CRAFT, locked." }),
-      grid(["From", "Until", "You so far", ""], list.map(c => [directory.nameEl(c.by), dayAt(c.first + c.days - 1), shown(c.amount, dec), c.settled ? "paid" : "running"])));
+      h("p", { className: "note", textContent: "What everyone who used your work gave you, added up. You get as much new $CRAFT with it, locked." }),
+      grid(["Counted", "Yours", ""], list.map(c => [dayAt(c.at), shown(c.amount, dec), c.settled ? "paid" : "being paid out"])));
   }
 
   const status = h("p", { className: "note", role: "status" });

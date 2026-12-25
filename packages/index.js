@@ -257,12 +257,6 @@ export async function start(ctx) {
     return out;
   };
 
-  // WHAT PAYS SOMEONE (TOKEN §7g): each contribution whose split names them, told to a public bag of theirs by who gives
-  // it — in the month they were first named, continued when full. A claim: its contract says what it pays.
-  const paidAddress = did => (month, k) => refAddress(`paid:${did}:${month}${k ? ` #${k}` : ""}`);
-  const tellPaid = (did, params) => chained(paidAddress(did), monthOf(), enc.encode(JSON.stringify({ params })), "telling someone they are paid", { strict: true });
-  const paidTo = async (did, month) => parse(await chain(paidAddress(did), month, "what pays an account", { strict: true })).map(x => x?.params).filter(p => typeof p === "string" && /^([0-9a-f]{2}){1,512}$/.test(p));
-
   const SPACES = "discover:spaces";
   // CONTINUED past a full bag, as a month's list is (12-25: past 1,024 spaces the one bag kept the most-worked items and
   // the rest were in no Discover): the first where it always was, the next `… #1`, `… #2` (the node's too:
@@ -293,5 +287,5 @@ export async function start(ctx) {
   const reports = await ctx.require("health");
   reports.whose(() => space.account());
   const health = reports.report;
-  return { bag, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, tellPaid, paidTo, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
+  return { bag, onChange, send, inbox: ctx.total("index.inbox", () => [], inbox), sendTo, inboxWith, makeInbox, request, requests: ctx.total("index.requests", () => [], requests), invite, openRequests, openPointers, openSpaces, point, about: ctx.total("index.about", () => ({ from: [], tally: [], more: false }), about), pointAbout, tallied, tallyAbout: item => Core.tally_about(item), pointers: ctx.total("index.pointers", () => [], pointers), watch, spaces: ctx.total("index.spaces", () => [], spaces), health, spacePoint, workPost, watchSpace, spacePointers: ctx.total("index.spacePointers", () => [], spacePointers), discoverPoint, discoverPointers: ctx.total("index.discoverPointers", () => [], discoverPointers), monthOf, monthBefore, monthsSince, OPEN };
 }

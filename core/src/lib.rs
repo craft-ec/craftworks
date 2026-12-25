@@ -1204,7 +1204,7 @@ pub fn bytes32(what: &str, h: &str) -> Result<[u8; 32], String> {
 
 
 // THE RULES (crate `craftworks-rules`: the identity delegate runs them too) — re-exported, one implementation.
-pub use craftworks_rules::{contribution, editions, keeper, tokens, wallet, witness};
+pub use craftworks_rules::{editions, keeper, rounds, tokens, wallet, witness};
 
 #[cfg(all(target_arch = "wasm32", feature = "page"))]
 mod js {
@@ -3540,10 +3540,20 @@ mod js {
     fn token_ctx(token_code: &[u8], beacon: &[u8], idlog_code: &[u8]) -> Result<tokens::Ctx, JsValue> {
         Ok(tokens::Ctx { code_hash: *blake3::hash(token_code).as_bytes(), beacon: b32(beacon)?, idlog: *blake3::hash(idlog_code).as_bytes() })
     }
+    /// The network's rounds, as `CraftworksCore::rounds` gives them.
+    fn rounds_of(net: &str) -> Result<rounds::Rounds, JsValue> {
+        let v: serde_json::Value = serde_json::from_str(net).map_err(|e| err(e.to_string()))?;
+        let id = |k: &str| bytes32(k, v[k].as_str().unwrap_or_default()).map_err(err);
+        let n = |k: &str| v[k].as_u64().ok_or_else(|| err(format!("the rounds' set-up has no {k}")));
+        Ok(rounds::Rounds { code: id("code")?, notes: id("notes")?, token: id("token")?, share: id("share")?, unit: n("unit")? as u128, len: n("len")?.max(1) as u32, noted: n("noted")? as u32, people: n("people")? as u8 })
+    }
+    fn round_params(params: &[u8]) -> Result<rounds::Params, JsValue> {
+        rounds::Params::decode(params).ok_or_else(|| err("not a round's params".into()))
+    }
     /// $CRAFT's definition on this site's network (`wallet::craft`).
-    fn craft_of(token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], contribution_code: &[u8], share: &[u8]) -> Result<(tokens::Ctx, craftworks_token_contract::Definition), JsValue> {
+    fn craft_of(token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], round_code: &[u8], share: &[u8]) -> Result<(tokens::Ctx, craftworks_token_contract::Definition), JsValue> {
         let ctx = token_ctx(token_code, beacon, idlog_code)?;
-        let matched = craftworks_token_contract::Matched { paid: b32(paid)?, program: *blake3::hash(contribution_code).as_bytes(), share: b32(share)? };
+        let matched = craftworks_token_contract::Matched { paid: b32(paid)?, program: *blake3::hash(round_code).as_bytes(), share: b32(share)? };
         let d = craftworks_wallet::craft::definition(ctx.code_hash, ctx.beacon, ctx.idlog, matched);
         Ok((ctx, d))
     }
@@ -3980,15 +3990,15 @@ mod js {
                 tokens::Step::Done(Err(why)) => js_sys::JSON::parse(&json!({ "done": { "waiting": why } }).to_string()),
             }
         }
-        /// $CRAFT's token id on this site's network (hex): made as the match of what contributions (`contribution_code`) pay
+        /// $CRAFT's token id on this site's network (hex): made as the match of what contributions' rounds (`round_code`) pay
         /// in the token `paid` (WREN), `share` Craftworks' account.
-        pub fn craft_id(token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], contribution_code: &[u8], share: &[u8]) -> Result<String, JsValue> {
-            let (ctx, d) = craft_of(token_code, beacon, idlog_code, paid, contribution_code, share)?;
+        pub fn craft_id(token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], round_code: &[u8], share: &[u8]) -> Result<String, JsValue> {
+            let (ctx, d) = craft_of(token_code, beacon, idlog_code, paid, round_code, share)?;
             Ok(hex(&craftworks_token_contract::id(&ctx.code_hash, &d.encode())))
         }
         /// …and its contracts to PUT where they are not there yet (nobody's: the same from any page): `{ id, puts }`.
-        pub fn craft_puts(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], contribution_code: &[u8], share: &[u8]) -> Result<JsValue, JsValue> {
-            let (ctx, d) = craft_of(token_code, beacon, idlog_code, paid, contribution_code, share)?;
+        pub fn craft_puts(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], paid: &[u8], round_code: &[u8], share: &[u8]) -> Result<JsValue, JsValue> {
+            let (ctx, d) = craft_of(token_code, beacon, idlog_code, paid, round_code, share)?;
             self.token_contract_puts(token_code, &ctx, &d)
         }
         /// The clock's OUTPUT at `height` (from its state as read; null: not there).
@@ -4253,17 +4263,17 @@ mod js {
             })
         }
         /// SEND PRIVATELY from this wallet's stealth chains (`wallet::send_private`; `mine`: the announcements it found,
-        /// bytes each): `{ done: { announces: [bytes], rest: [bytes], puts } }` — `rest`: each paying chain's rest, moved
+        /// bytes each; `one`: all to one address): `{ done: { announces: [bytes], rest: [bytes], puts } }` — `rest`: each paying chain's rest, moved
         /// to a fresh address of this wallet's own (a chain pays once).
         #[allow(clippy::too_many_arguments)]
-        pub fn wallet_send_private(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], id: &[u8], seed: &[u8], mine: js_sys::Array, pay_scan: &[u8], pay_spend: &[u8], amount: &str, rand: &[u8], now: f64) -> Result<JsValue, JsValue> {
+        pub fn wallet_send_private(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], id: &[u8], seed: &[u8], mine: js_sys::Array, pay_scan: &[u8], pay_spend: &[u8], amount: &str, one: bool, rand: &[u8], now: f64) -> Result<JsValue, JsValue> {
             let ctx = token_ctx(token_code, beacon, idlog_code)?;
             let amount: u128 = amount.trim().parse().map_err(|_| err("an amount is a whole number".into()))?;
             let mine: Vec<([u8; 32], [u8; 32])> = mine.iter().filter_map(|m| craftworks_wallet::stealth::Announce::decode(&js_sys::Uint8Array::new(&m).to_vec())).map(|a| (a.r, a.to)).collect();
             let card = craftworks_wallet::stealth::Public { scan: b32(pay_scan)?, spend: b32(pay_spend)? };
             let step = {
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                wallet::send_private(&ctx, &got, &b32(id)?, &b32(seed)?, &mine, &card, amount, &b32(rand)?, now as u64)
+                wallet::send_private(&ctx, &got, &b32(id)?, &b32(seed)?, &mine, &card, amount, one, &b32(rand)?, now as u64)
             };
             let mut puts = Vec::new();
             let mut anns = Vec::new();
@@ -4284,89 +4294,155 @@ mod js {
             }
             Ok(v)
         }
-        /// CONTRIBUTE (`contribution::give`): `amount` of the token `id` from this wallet's stealth chains (`seed`, `mine`,
-        /// `rand`: as `wallet_send_private`), given by the account `by` over `days` from the day `first` (since 1970), closing
-        /// at height `close`; `share`: Craftworks' account; `secret`: this contribution's own. `{ done: { made: [{ params, id,
-        /// amount, put }], rest: [bytes], puts } }` — each `made` put first.
+        /// THE NETWORK's ROUNDS (TOKEN §7h) as every `round_*` takes them, JSON: the round's and the list's code, the token `paid`, `share`
+        /// Craftworks' account, and the set-up's `cfg` (`{ unit, len, noted, people }`, each with its default: a test network's are
+        /// smaller).
+        pub fn rounds(round_code: &[u8], note_code: &[u8], paid: &[u8], share: &[u8], cfg: &str) -> Result<String, JsValue> {
+            let hash = |b: &[u8]| *blake3::hash(b).as_bytes();
+            let r = rounds::Rounds::set_up(hash(round_code), hash(note_code), b32(paid)?, b32(share)?, &serde_json::from_str(cfg).unwrap_or_default());
+            Ok(json!({ "code": hex(&r.code), "notes": hex(&r.notes), "token": hex(&r.token), "share": hex(&r.share), "unit": r.unit as u64, "len": r.len, "noted": r.noted, "people": r.people }).to_string())
+        }
+        /// WHERE A PAYMENT GOES at height `now` (`Rounds::open`): `{ done: { params } }` (hex).
+        pub fn round_open(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], net: &str, now: f64) -> Result<JsValue, JsValue> {
+            let (ctx, net) = (token_ctx(token_code, beacon, idlog_code)?, rounds_of(net)?);
+            let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+            token_step(Ok(net.open(&ctx, &got, now as u64)), |p| Ok(json!({ "params": hex(&p.encode()) })))
+        }
+        /// The rounds of the period `back` before the one of height `now`, as read: `{ done: [params] }`.
+        pub fn round_list(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], net: &str, now: f64, back: u32) -> Result<JsValue, JsValue> {
+            let (ctx, net) = (token_ctx(token_code, beacon, idlog_code)?, rounds_of(net)?);
+            let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+            let Some(period) = ((now as u64 / net.len as u64) as u32).checked_sub(back) else { return js_sys::JSON::parse(r#"{"done":[]}"#) };
+            token_step(Ok(net.of(&ctx, &got, period)), |l| Ok(json!(l.iter().map(|x| hex(&x.0.encode())).collect::<Vec<_>>())))
+        }
+        /// GIVE `units` deposits to the round `params` (`rounds::give`), for the account `by`, out of one of this wallet's stealth chains
+        /// (`seed`, `mine`, `rand`: as `wallet_send_private`); `secret`: this payment's own. `{ done: { deposits: [[owner, nonce]],
+        /// rest: [bytes], puts } }`.
         #[allow(clippy::too_many_arguments)]
-        pub fn contribution_give(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], code: &[u8], id: &[u8], by: &[u8], share: &[u8], seed: &[u8], mine: js_sys::Array, amount: &str, first: u32, days: u16, close: f64, secret: &[u8], rand: &[u8], now: f64) -> Result<JsValue, JsValue> {
-            let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let amount: u128 = amount.trim().parse().map_err(|_| err("an amount is a whole number".into()))?;
+        pub fn round_give(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], params: &[u8], by: &[u8], units: u32, secret: &[u8], seed: &[u8], mine: js_sys::Array, rand: &[u8], now: f64) -> Result<JsValue, JsValue> {
+            let (ctx, p) = (token_ctx(token_code, beacon, idlog_code)?, round_params(params)?);
             let mine: Vec<([u8; 32], [u8; 32])> = mine.iter().filter_map(|m| craftworks_wallet::stealth::Announce::decode(&js_sys::Uint8Array::new(&m).to_vec())).map(|a| (a.r, a.to)).collect();
-            let terms = contribution::Terms { code: *blake3::hash(code).as_bytes(), by: b32(by)?, share: b32(share)?, first, days, close: close as u64, secret: b32(secret)? };
             let step = {
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                contribution::give(&ctx, &got, &terms, &b32(id)?, &b32(seed)?, &mine, amount, &b32(rand)?, now as u64)
+                rounds::give(&ctx, &got, &p, &b32(by)?, units, &b32(secret)?, &b32(seed)?, &mine, &b32(rand)?, now as u64)
             };
             let mut given = None;
             let v = token_step(step, |g| {
+                let d = json!({ "deposits": g.deposits.iter().map(|(o, n)| json!([hex(o), hex(n)])).collect::<Vec<_>>() });
                 given = Some(g);
-                Ok(json!({}))
+                Ok(d)
             })?;
             let Some(g) = given else { return Ok(v) };
             let v = self.attach_puts(v, token_code, &g.puts)?;
-            let done = js_sys::Reflect::get(&v, &"done".into())?;
-            let made = js_sys::Array::new();
-            for m in &g.made {
-                let put = self.program_put(code, &m.put)?;
-                made.push(&js_obj(&[("params", JsValue::from(hex(&m.put.params))), ("id", JsValue::from(hex(&m.id))), ("amount", JsValue::from(m.amount.to_string())), ("put", put)]));
-            }
-            js_sys::Reflect::set(&done, &"made".into(), &made)?;
-            js_sys::Reflect::set(&done, &"rest".into(), &g.rest.iter().map(|a| JsValue::from(js_sys::Uint8Array::from(&a.encode()[..]))).collect::<js_sys::Array>())?;
+            js_sys::Reflect::set(&js_sys::Reflect::get(&v, &"done".into())?, &"rest".into(), &g.rest.iter().map(|a| JsValue::from(js_sys::Uint8Array::from(&a.encode()[..]))).collect::<js_sys::Array>())?;
             Ok(v)
         }
-        /// A contribution REALLY GIVEN (`contribution::given`; `params`: its contract's): `{ done: { by, amount, first, days,
-        /// close, day, lines: [[account, amount]], share } }` (accounts as DIDs; `day`: the last its split covers; `share`:
-        /// what is Craftworks' of it, as split so far) or `{ done: { why } }`: not (yet).
+        /// A deposit SHOWN to its round (`rounds::show`): `{ done: { put | null } }` (null: there already), or `{ done: { why } }`.
         #[allow(clippy::too_many_arguments)]
-        pub fn contribution_given(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], code: &[u8], id: &[u8], share: &[u8], params: &[u8]) -> Result<JsValue, JsValue> {
-            let ctx = token_ctx(token_code, beacon, idlog_code)?;
-            let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-            token_step(contribution::given(&ctx, &got, blake3::hash(code).as_bytes(), &b32(id)?, &b32(share)?, params), |r| {
-                Ok(match r {
-                    Err(why) => json!({ "why": why }),
-                    Ok((p, s)) => json!({
-                        "by": account::did(&p.by), "amount": s.amount.to_string(), "first": p.first, "days": p.days, "close": p.close, "day": s.day,
-                        "lines": s.lines.iter().map(|(d, a)| json!([account::did(d), a.to_string()])).collect::<Vec<_>>(),
-                        "share": (s.amount - s.lines.iter().map(|x| x.1).sum::<u128>()).to_string(),
-                    }),
-                })
-            })
-        }
-        /// SIGN a contribution's split through day `day` (`contribution::split`; `totals`: `[[account DID, units]]`, `secret`: the one it was
-        /// given with): `{ done: { put: { … } | null } }` (null: as it stands, or closed).
-        pub fn contribution_split(&mut self, code: &[u8], params: &[u8], day: u16, totals: &str, secret: &[u8], now: f64) -> Result<JsValue, JsValue> {
-            let totals: Vec<(String, String)> = serde_json::from_str(totals).map_err(|e| err(e.to_string()))?;
-            let totals: Vec<([u8; 32], u128)> = totals.iter().map(|(d, n)| Ok((account::did_bytes(d).ok_or("not a DID")?, n.parse().map_err(|_| "an amount is a whole number")?))).collect::<Result<_, &str>>().map_err(|w| err(w.into()))?;
+        pub fn round_show(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], code: &[u8], params: &[u8], owner: &str, nonce: &str) -> Result<JsValue, JsValue> {
+            let (ctx, p) = (token_ctx(token_code, beacon, idlog_code)?, round_params(params)?);
+            let nonce: [u8; 16] = unhex(nonce).and_then(|b| b.try_into().ok()).ok_or_else(|| err("a nonce is 16 bytes".into()))?;
             let step = {
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                contribution::split(&got, blake3::hash(code).as_bytes(), params, day, &totals, &b32(secret)?, now as u64)
+                rounds::show(&ctx, &got, &p, &bytes32("owner", owner).map_err(err)?, &nonce)
             };
-            let mut put = None;
-            let v = token_step(step, |p| {
-                put = p;
-                Ok(json!({ "put": null }))
-            })?;
-            if let Some(p) = put {
-                let o = self.program_put(code, &p)?;
-                js_sys::Reflect::set(&js_sys::Reflect::get(&v, &"done".into())?, &"put".into(), &o)?;
+            let mut why = None;
+            let v = self.round_put(step.map(|s| s.map(|r| r.unwrap_or_else(|w| {
+                why = Some(w);
+                None
+            }))), code)?;
+            if let Some(w) = why {
+                js_sys::Reflect::set(&js_sys::Reflect::get(&v, &"done".into())?, &"why".into(), &w.into())?;
             }
             Ok(v)
         }
-        /// SETTLE a contribution, by anyone (`contribution::settle`): `who`: the receivers to pay now (DIDs); `craft`: $CRAFT's id. `{ done:
+        /// A ROUND as anyone reads it: `{ done: null }` (not there), or `{ done: { period, n, people, deposits: [[account, height]], ring: height |
+        /// null (its keys signed), until (its notes' time ends), paid: [[account, units]] | null (its verdict: what each is paid,
+        /// Craftworks among them) } }`.
+        pub fn round_read(&self, params: &[u8]) -> Result<JsValue, JsValue> {
+            let p = round_params(params)?;
+            let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+            token_step(Ok(rounds::read(&got, &p)), |s| {
+                let Some(s) = s else { return Ok(serde_json::Value::Null) };
+                let by: Vec<([u8; 32], u64)> = s.deposits.iter().filter_map(|d| Some((d.terms()?.0, d.entry.stamp))).collect();
+                let ring = s.ring.as_ref().map(|r| r.sigs.iter().map(|x| x.at).max().unwrap_or(0));
+                Ok(json!({
+                    "period": p.period, "n": p.n, "unit": p.unit.to_string(),
+                    "people": by.iter().map(|x| x.0).collect::<std::collections::BTreeSet<_>>().len(),
+                    "deposits": by.iter().map(|x| json!([account::did(&x.0), x.1])).collect::<Vec<_>>(),
+                    "ring": ring, "until": ring.map(|r| r + p.noted as u64),
+                    "paid": s.tally.as_ref().map(|_| s.section(&p).pays.iter().map(|x| json!([account::did(&x.2), x.3.to_string()])).collect::<Vec<_>>()),
+                }))
+            })
+        }
+        /// When deposit `i` of the payment `secret` writes its note of each list, and its points (`rounds::plan`): `[[blocks after the ring,
+        /// point]]` (the point as text: a u64).
+        pub fn round_plan(params: &[u8], secret: &[u8], i: u32) -> Result<String, JsValue> {
+            Ok(json!(rounds::plan(&round_params(params)?, &rounds::secret(&b32(secret)?, i)).iter().map(|x| json!([x.0, x.1.to_string()])).collect::<Vec<_>>()).to_string())
+        }
+        /// WHO a point falls on (`rounds::pick`; `shares`: `[[account DID, units]]` of `whole`): their DID, or null (nobody).
+        pub fn round_pick(point: &str, whole: &str, shares: &str) -> Result<Option<String>, JsValue> {
+            let bad = |_| err("a point and an amount are whole numbers".into());
+            let shares: Vec<(String, String)> = serde_json::from_str(shares).map_err(|e| err(e.to_string()))?;
+            let shares: Vec<([u8; 32], u128)> = shares.iter().filter_map(|(d, n)| Some((account::did_bytes(d)?, n.parse().ok()?))).collect();
+            Ok(rounds::pick(point.parse().map_err(bad)?, whole.parse().map_err(bad)?, &shares).map(|d| account::did(&d)))
+        }
+        /// The NOTE of deposit `i` of the payment `secret` in list `list` of its round, to `to` (a DID): `{ done: { put | null } }`
+        /// (null: written already).
+        #[allow(clippy::too_many_arguments)]
+        pub fn round_note(&mut self, note_code: &[u8], params: &[u8], secret: &[u8], i: u32, list: u8, to: &str, rand: &[u8]) -> Result<JsValue, JsValue> {
+            let p = round_params(params)?;
+            let to = account::did_bytes(to).ok_or_else(|| err("not a DID".into()))?;
+            let step = {
+                let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+                rounds::note(&got, &p, &rounds::secret(&b32(secret)?, i), list, &to, &b32(rand)?)
+            };
+            self.round_put(step, note_code)
+        }
+        /// THE VERDICT on a round for witness key `me` (`rounds::sign`): its ring, then its totals — as `witness_entry` answers.
+        #[allow(clippy::too_many_arguments)]
+        pub fn round_sign(&self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], net: &str, params: &[u8], me: &[u8], now: f64) -> Result<JsValue, JsValue> {
+            let (ctx, net) = (token_ctx(token_code, beacon, idlog_code)?, rounds_of(net)?);
+            let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+            verdict_js(rounds::sign(&net, &ctx, &got, &round_params(params)?, &b32(me)?, now as u64).map_err(err)?)
+        }
+        /// What the votes signed of a round, put into it by anyone (`rounds::seal`): `{ done: { put | null } }`.
+        pub fn round_seal(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], code: &[u8], params: &[u8], now: f64) -> Result<JsValue, JsValue> {
+            let (ctx, p) = (token_ctx(token_code, beacon, idlog_code)?, round_params(params)?);
+            let step = {
+                let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+                rounds::seal(&ctx, &got, &p, now as u64)
+            };
+            self.round_put(step, code)
+        }
+        /// SETTLE a round, by anyone (`rounds::settle`): `who`: the receivers to pay now (DIDs); `craft`: $CRAFT's id. `{ done:
         /// { puts, left: [why] } }`: run again until nothing is left.
         #[allow(clippy::too_many_arguments)]
-        pub fn contribution_settle(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], code: &[u8], params: &[u8], who: Vec<String>, craft: &[u8], now: f64) -> Result<JsValue, JsValue> {
-            let ctx = token_ctx(token_code, beacon, idlog_code)?;
+        pub fn round_settle(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], params: &[u8], who: Vec<String>, craft: &[u8], now: f64) -> Result<JsValue, JsValue> {
+            let (ctx, p) = (token_ctx(token_code, beacon, idlog_code)?, round_params(params)?);
             let who: Vec<[u8; 32]> = who.iter().map(|d| account::did_bytes(d).ok_or_else(|| err("not a DID".into()))).collect::<Result<_, _>>()?;
             let step = {
                 let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
-                contribution::settle(&ctx, &got, blake3::hash(code).as_bytes(), params, &who, Some(&b32(craft)?), now as u64)
+                rounds::settle(&ctx, &got, &p, &who, Some(&b32(craft)?), now as u64)
             };
             let mut puts = Vec::new();
             let v = token_step(step, |s| {
                 puts = s.puts;
                 Ok(json!({ "left": s.left }))
+            })?;
+            self.attach_puts(v, token_code, &puts)
+        }
+        /// A deposit its round closed WITHOUT, taken back (`rounds::take_back`; `owner`: its chain's): `{ done: { back, puts } }`.
+        pub fn round_take_back(&mut self, token_code: &[u8], beacon: &[u8], idlog_code: &[u8], params: &[u8], owner: &str, now: f64) -> Result<JsValue, JsValue> {
+            let (ctx, p) = (token_ctx(token_code, beacon, idlog_code)?, round_params(params)?);
+            let step = {
+                let got = |x: &[u8; 32]| self.0.got(x).map(<[u8]>::to_vec);
+                rounds::take_back(&ctx, &got, &p, &bytes32("owner", owner).map_err(err)?, now as u64)
+            };
+            let mut puts = Vec::new();
+            let v = token_step(step, |s| {
+                puts = s.into_iter().collect();
+                Ok(json!({ "back": !puts.is_empty() }))
             })?;
             self.attach_puts(v, token_code, &puts)
         }
@@ -4553,7 +4629,20 @@ mod js {
             }
             Ok(v)
         }
-        /// A PROGRAM's put (a contribution's contract: `code`, not the token's), its state as built.
+        /// A step's put into a round or a list (`code`: its contract's): `{ done: { put | null } }`.
+        fn round_put(&mut self, step: Result<tokens::Step<Option<tokens::Put>>, String>, code: &[u8]) -> Result<JsValue, JsValue> {
+            let mut put = None;
+            let v = token_step(step, |p| {
+                put = p;
+                Ok(json!({ "put": null }))
+            })?;
+            if let Some(p) = put {
+                let o = self.program_put(code, &p)?;
+                js_sys::Reflect::set(&js_sys::Reflect::get(&v, &"done".into())?, &"put".into(), &o)?;
+            }
+            Ok(v)
+        }
+        /// A PROGRAM's put (a round's or a list's contract: `code`, not the token's), its state as built.
         fn program_put(&mut self, code: &[u8], p: &tokens::Put) -> Result<JsValue, JsValue> {
             let (id, contract, state) = wire::puts::contract(code, &p.params, &p.state);
             let id_bytes: [u8; 32] = contract.key().id().as_bytes().try_into().map_err(|_| err("a contract id".into()))?;

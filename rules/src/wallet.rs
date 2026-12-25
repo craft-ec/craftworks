@@ -234,12 +234,13 @@ pub(crate) fn out_of_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32]
 }
 
 /// SEND PRIVATELY (TOKEN §7f): `amount` of the token `id` from this wallet's stealth chains to the card keys `to` — each
-/// paying chain to a fresh one-time owner of theirs (`rand`: 32 fresh bytes), named (the debit) and announced.
+/// paying chain to a fresh one-time owner of theirs (`rand`: 32 fresh bytes), named (the debit) and announced. `one`: all to ONE
+/// owner (this wallet's own: money brought together, so one chain holds it).
 #[allow(clippy::too_many_arguments)]
-pub fn send_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &[([u8; 32], [u8; 32])], to: &stealth::Public, amount: u128, rand: &[u8; 32], now: u64) -> Result<Step<SentPrivately>, String> {
+pub fn send_private(ctx: &Ctx, got: Got, id: &[u8; 32], seed: &[u8; 32], mine: &[([u8; 32], [u8; 32])], to: &stealth::Public, amount: u128, one: bool, rand: &[u8; 32], now: u64) -> Result<Step<SentPrivately>, String> {
     let mut paid = Vec::new();
     let step = out_of_private(ctx, got, id, seed, mine, amount, rand, now, &mut |i, _, part| {
-        let p = stealth::pay(to, blake3::Hasher::new_derive_key("craftworks wallet private send").update(rand).update(&(i as u32).to_le_bytes()).finalize().as_bytes()).ok_or("the recipient's card keys are not keys")?;
+        let p = stealth::pay(to, blake3::Hasher::new_derive_key("craftworks wallet private send").update(rand).update(&(if one { 0 } else { i as u32 }).to_le_bytes()).finalize().as_bytes()).ok_or("the recipient's card keys are not keys")?;
         let b = Body::Send { to: p.to, amount: part };
         paid.push(p);
         Ok(vec![(b, part)])
@@ -586,9 +587,9 @@ mod tests {
         let mine = [(paid.r, paid.to)];
         let Ok(Step::Done(v)) = private(&ctx, &|x| g.get(x).cloned(), &id, &[paid.to]) else { panic!("private") };
         assert_eq!(v.balance(), 100);
-        assert_eq!(send_private(&ctx, &|x| g.get(x).cloned(), &id, &[22; 32], &mine, &ka.public(), 101, &[2; 32], e1 + 15), Err("not enough: 1 short".into()));
-        assert_eq!(send_private(&ctx, &|x| g.get(x).cloned(), &id, &[21; 32], &mine, &ka.public(), 10, &[2; 32], e1 + 15), Err("a chain that is not this wallet's".into()));
-        let Ok(Step::Done(back)) = send_private(&ctx, &|x| g.get(x).cloned(), &id, &[22; 32], &mine, &ka.public(), 30, &[2; 32], e1 + 15) else { panic!("sent") };
+        assert_eq!(send_private(&ctx, &|x| g.get(x).cloned(), &id, &[22; 32], &mine, &ka.public(), 101, false, &[2; 32], e1 + 15), Err("not enough: 1 short".into()));
+        assert_eq!(send_private(&ctx, &|x| g.get(x).cloned(), &id, &[21; 32], &mine, &ka.public(), 10, false, &[2; 32], e1 + 15), Err("a chain that is not this wallet's".into()));
+        let Ok(Step::Done(back)) = send_private(&ctx, &|x| g.get(x).cloned(), &id, &[22; 32], &mine, &ka.public(), 30, false, &[2; 32], e1 + 15) else { panic!("sent") };
         assert_eq!((back.puts.len(), back.announces.len(), back.rest.len()), (1, 1, 1));
         let sb2 = State::decode(&back.puts[0].state).unwrap();
         let alice_chain = State::decode(&got[&pa.id()]).unwrap();

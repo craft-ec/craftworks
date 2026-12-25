@@ -38,6 +38,15 @@ export async function start(ctx) {
     return true;
   }
 
+  // The rounds that may still wait for a signature: this period's, and those before it whose notes' time may just have ended.
+  async function roundsNow(tokens, h) {
+    if (!tokens.contribution) return [];
+    const { len, noted } = JSON.parse(tokens.contribution.net);
+    const all = [];
+    for (let back = 0; back <= Math.ceil((len + noted) / len) + 1; back++) all.push(...(await tokens.run(() => core.round_list(tokens.code, tokens.beacon, tokens.idlogCode, tokens.contribution.net, h, back))));
+    return all;
+  }
+
   async function pass(h) {
     if (busy || h - lastPass < EVERY) return;
     busy = true;
@@ -102,6 +111,19 @@ export async function start(ctx) {
           continue;
         }
         if (await signInto(v.sign, h, tokens, me, `the statement of epoch ${e}: root ${root.slice(0, 12)}…`)) done.set(k, "signed");
+      }
+      // THE CONTRIBUTION ROUNDS (TOKEN §7h): each one's ring once it is full or its period over, then its totals as THIS page adds
+      // them up; and what enough votes signed put into it. (One looked at again after a while: a round waits for weeks.)
+      for (const params of await roundsNow(tokens, h)) {
+        const k = `round ${params}`;
+        if (h - (done.get(k) ?? -Infinity) < 16) continue;
+        done.set(k, h);
+        const p = bytes(params);
+        const v = await run(() => core.round_sign(tokens.code, tokens.beacon, tokens.idlogCode, tokens.contribution.net, p, bytes(me.member), h)).catch(x => ({ refused: x.message ?? String(x) }));
+        if (v?.refused) ctx.log("witness", { what: `a contribution round: ${v.refused}` });
+        if (v?.sign) await signInto(v.sign, h, tokens, me, `a contribution round (try ${v.sign.seq})`);
+        const { put } = await run(() => core.round_seal(tokens.code, tokens.beacon, tokens.idlogCode, tokens.contribution.code, p, h));
+        if (put) await tokens.putAll([put]);
       }
     } catch (e) {
       ctx.log("witness", { what: e.message ?? String(e) });

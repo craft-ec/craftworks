@@ -33,6 +33,12 @@ pub struct Rounds {
 }
 
 impl Rounds {
+    /// A network's, from its two contract codes (hashes) and its set-up (`{ unit, len, noted, people }`, each with its default: a
+    /// test network's are smaller).
+    pub fn set_up(code: Id, notes: Id, token: Id, share: Id, cfg: &serde_json::Value) -> Self {
+        let n = |k: &str, d: u64| cfg.get(k).and_then(|x| x.as_u64()).unwrap_or(d);
+        Rounds { code, notes, token, share, unit: n("unit", 5 * 10u64.pow(t::DECIMALS as u32)) as u128, len: n("len", round::PERIOD as u64).max(1) as u32, noted: n("noted", round::NOTED as u64) as u32, people: n("people", round::PEOPLE as u64) as u8 }
+    }
     pub fn at(&self, ctx: &Ctx, period: u32, n: u32) -> Params {
         Params { code: self.code, token: t::Tok { definition: self.token, item: [0; 32] }, token_code: ctx.code_hash, clock: ctx.beacon, idlog: ctx.idlog, notes: self.notes, share: self.share, unit: self.unit, len: self.len, noted: self.noted, people: self.people, period, n }
     }
@@ -407,6 +413,51 @@ pub fn settle(ctx: &Ctx, got: Got, p: &Params, who: &[Id], craft: Option<&Id>, n
     pay_out(ctx, got, &id, &p.encode(), &state, who, craft, now, out)
 }
 
+/// A deposit its round closed WITHOUT, taken back by its owner's wallet once its time came (`until`). `None`: nothing to
+/// take back (not yet, or the round has it).
+pub fn take_back(ctx: &Ctx, got: Got, p: &Params, owner: &Id, now: u64) -> Result<Step<Option<Put>>, String> {
+    let s = match read(got, p) {
+        Step::Done(s) => s.unwrap_or_default(),
+        Step::Want(w) => return Ok(Step::Want(w)),
+        Step::Sign(m) => return Ok(Step::Sign(m)),
+    };
+    let (h, keys) = match held(ctx, got, &p.token.definition, owner)? {
+        Step::Done(x) => x,
+        Step::Want(w) => return Ok(Step::Want(w)),
+        Step::Sign(m) => return Ok(Step::Sign(m)),
+    };
+    let more = collect(&p.id(), &s.encode(p), &h, &keys, now)?;
+    Ok(Step::Done((!more.is_empty()).then(|| put(&h, more))))
+}
+
+/// WHEN a deposit's note of each list is written, and for WHICH POINT of its receivers' shares: a pure function of its
+/// secret, so every device of the account writes the same note. `(blocks after the ring, point)`, by list: the times anywhere in
+/// the first seven eighths of the notes' time; the points a ninth of the whole apart, from one random start, in random order.
+pub fn plan(p: &Params, secret: &Id) -> Vec<(u64, u64)> {
+    let mut r = blake3::Hasher::new_derive_key("craftworks round note plan").update(secret).finalize_xof();
+    let mut next = || {
+        let mut b = [0; 8];
+        r.fill(&mut b);
+        u64::from_le_bytes(b)
+    };
+    let start = next() >> 32;
+    let mut order: Vec<u64> = (0..round::NOTES as u64).collect();
+    for i in (1..order.len()).rev() {
+        order.swap(i, (next() % (i as u64 + 1)) as usize);
+    }
+    order.into_iter().map(|x| (next() % (p.noted as u64 * 7 / 8).max(1), (x << 32) | start)).collect()
+}
+/// WHO a point falls on: `shares` laid end to end over `whole` (what they would be were nothing left over). `None`: on what
+/// is nobody's, so Craftworks'.
+pub fn pick(point: u64, whole: u128, shares: &[(Id, u128)]) -> Option<Id> {
+    let at = (point as u128 * whole) / ((round::NOTES as u128) << 32);
+    let mut sum = 0;
+    shares.iter().find(|x| {
+        sum += x.1;
+        at < sum
+    }).map(|x| x.0)
+}
+
 /// The LEVEL's word: the deposits the account `by` has in the round `p`, each accepted (`units`), and what they are together.
 /// (A chain it names is read by whoever wants more than the round's own copy: `due` does.)
 pub fn given(s: &K::State, p: &Params, by: &Id) -> u128 {
@@ -514,6 +565,10 @@ mod tests {
         w
     }
 
+    fn world_params() -> Params {
+        let w = world();
+        w.rounds.at(&w.ctx, 3, 0)
+    }
     /// Two payments, for two accounts, in the network's first round: 2 deposits and 1.
     fn paid(w: &mut World) -> Params {
         let p = done(&|g| Ok(w.rounds.open(&w.ctx, g, TOP)), &w.got).unwrap();
@@ -624,6 +679,58 @@ mod tests {
                 assert_eq!(h.state.balance() + k.staked, n);
             }
         }
+    }
+
+    #[test]
+    fn money_in_pieces_is_brought_to_one_address_and_then_given() {
+        let mut w = world();
+        let p = w.rounds.at(&w.ctx, 3, 0);
+        let give = |w: &World, mine: &[(Id, Id)]| done(&|g| super::give(&w.ctx, g, &p, &BY, 8, &OF, &SEED, mine, &[5; 32], TOP), &w.got);
+        assert_eq!(give(&w, &w.mine), Err(IN_PIECES.into()));
+        let own = stealth::Keys::from_seed(&SEED).public();
+        let s = done(&|g| crate::wallet::send_private(&w.ctx, g, &w.rounds.token, &SEED, &w.mine, &own, 800, true, &[6; 32], TOP), &w.got).unwrap();
+        assert!(s.announces.len() == 2 && s.announces[0].to == s.announces[1].to);
+        for x in &s.puts {
+            w.take(x, TOP + 1);
+        }
+        for a in &s.announces {
+            let r = done(&|g| crate::wallet::receive_private(&w.ctx, g, a, TOP + 10), &w.got).unwrap();
+            w.take(&r.put.unwrap(), TOP + 10);
+        }
+        assert_eq!(give(&w, &[(s.announces[0].r, s.announces[0].to)]).unwrap().deposits.len(), 8);
+    }
+
+    #[test]
+    fn notes_go_to_each_by_its_share_at_times_of_their_own() {
+        let p = Params { noted: 800, ..world_params() };
+        let (shares, mut got) = ([([1; 32], 45), ([2; 32], 30), ([3; 32], 5)], HashMap::new());
+        for i in 0..2_000u32 {
+            let l = plan(&p, &secret(&OF, i));
+            assert!(l.len() == 9 && l.iter().all(|x| x.0 < 700));
+            for x in &l {
+                *got.entry(pick(x.1, 90, &shares)).or_insert(0) += 1;
+            }
+        }
+        // (Of 18,000 notes: 9,000, 6,000 and 1,000; 2,000 nobody's.)
+        for (who, n) in [(Some([1; 32]), 9_000), (Some([2; 32]), 6_000), (Some([3; 32]), 1_000), (None, 2_000)] {
+            assert!((got[&who] as i32 - n).abs() < 150, "{who:?}: {} of {n}", got[&who]);
+        }
+        assert_eq!(plan(&p, &OF), plan(&p, &OF));
+    }
+
+    #[test]
+    fn what_a_round_closed_without_comes_back_in_time() {
+        let mut w = world();
+        let p = paid(&mut w);
+        let s = K::State::decode(&p, &w.got[&p.id()]).unwrap();
+        let o = s.deposits[0].owner;
+        let back = |w: &World, at| done(&|g| take_back(&w.ctx, g, &p, &o, at), &w.got).unwrap();
+        let late = TOP + p.hold() + 1;
+        assert_eq!(back(&w, late), None, "the round has it");
+        w.got.insert(p.id(), K::State::default().encode(&p));
+        assert_eq!(back(&w, late - 2), None, "too early");
+        let st = State::decode(&back(&w, late).unwrap().state).unwrap();
+        assert!(matches!(st.entries.last().unwrap().body, Body::Reclaim { .. }));
     }
 
     #[test]

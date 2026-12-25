@@ -1,9 +1,10 @@
-// A CONTRIBUTION FROM WALLET TO PAYOUT (TOKEN §7g), on a site published with the token on, a payment token owned by A and
-// contributions open (`kinds.LEVELS_OPEN`): A (fx) uses what B (fy) posted and contributes 100 for a day, closing early
-// (`close`); the split names B; A's level shows to B; once closed A's page settles it — B is paid 90 and Craftworks 10,
-// each matched in $CRAFT, locked.
+// A CONTRIBUTION FROM WALLET TO PAYOUT (TOKEN §7h), on a site published with the token on, a payment token owned by A,
+// contributions open (`kinds.LEVELS_OPEN`) and small rounds (`tokens-config` `round`: 2 people): A (fx) and B (fy) each use what the
+// other posted; A gives 4 parts, B 1 (its money in two places: brought together first). A's level shows to B. The round closes,
+// both are asked (too few to hide among) and say yes; every note written, the votes count them, the pages settle: B is
+// paid 18, A 4.5, Craftworks 2.5, each matched in $CRAFT, locked.
 //   node k120-contribute.mjs did             // A logged in on fx: its account (hex), for the payment token
-//   HEIGHTS=1500 node k120-contribute.mjs <fresh>
+//   node k120-contribute.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
@@ -40,61 +41,78 @@ try {
     const priv = async id => (of(id).length ? (await t.run(() => core.wallet_private(t.code, t.beacon, t.idlogCode, t.bytes(id), of(id)))).balance : "0");
     const v = id => t.run(() => core.wallet_view(t.code, t.beacon, t.idlogCode, t.bytes(id), me.didBytes));
     const [w, c] = [await v(H), await v(t.craft)];
-    return { height: await t.now(), wren: { priv: await priv(H), did: w.balance, begun: w.begun }, craft: { staked: c.staked, matches: c.matches.length }, rec };
+    return { height: await t.now(), wren: Number(await priv(H)), onId: Number(w.balance), craft: Number(c.staked), matches: c.matches.length, rec };
   });
-  // MONEY: some of A's own token made private.
+  // (Payments an earlier run left, on another token: forgotten, or they would be counted among these.)
+  for (const u of [A, B]) await u.ev(async () => { const t = await (await app.require("storage")).table("gave"); await t.settled; for (const r of t.rows()) if (/^[rp]\//.test(r.key)) await t.remove(r.key); });
+  // MONEY: some of A's own token made private; two payments of 3 to B, who has nothing.
   let a = await held(A);
-  say("A holds", a);
-  if (Number(a.wren.priv) < 200 * U) {
+  if (a.wren < 200 * U) {
     await A.ev(async () => { const t = await app.require("tokens"); await t.purse.shield(await (await app.require("auth")).check.strict(), t.hexOf(t.pay), String(1000n * 1000000000n)); });
-    a = await until("A's money is private", async () => { const x = await held(A); return Number(x.wren.priv) >= 1000 * U ? x : null; }, 300000, { every: 5000 });
+    a = await until("A's money is private", async () => { const x = await held(A); return x.wren >= 1000 * U ? x : null; }, 300000, { every: 5000 });
   }
-  check("A has money to give", true, a);
-  // USE: A reads what B posted.
-  const ref = await B.ev(async () => (await app.require("items")).submit({ title: "something good", body: "read me", kind: "post", audience: "public" }));
-  await A.ev(async ref => {
-    const u = await app.require("usage");
+  let bh = await held(B);
+  if (bh.wren < 5 * U) {
+    await B.ev(async () => (await app.require("tokens")).purse.ensureCard(await (await app.require("auth")).check.strict()));
+    const keys = await until("B's card has its pay keys", () => A.ev(async d => (await (await app.require("directory")).card(d, { fresh: true }))?.pay ?? null, B.did), 120000, { every: 4000 });
+    for (let i = 1; i <= 2; i++) {
+      await A.ev(async ([k, d]) => { const t = await app.require("tokens"); await t.purse.pay(t.hexOf(t.pay), k, "3000000000", d); }, [keys, B.did]);
+      bh = await until(`B has payment ${i}`, async () => { const x = await held(B); return x.wren >= 3 * i * U ? x : null; }, 300000, { every: 5000 });
+      a = await until("A's rest is back", async () => { const x = await held(A); return x.wren >= 200 * U ? x : null; }, 300000, { every: 5000 });
+    }
+  }
+  check("both have money to give", a.wren >= 200 * U && bh.wren >= 5 * U, [a, bh]);
+  // USE: each reads what the other posted.
+  const post = (u, title) => u.ev(async title => (await app.require("items")).submit({ title, body: "read me", kind: "post", audience: "public" }), title);
+  const use = (u, ref) => u.ev(async ref => {
+    const s = await app.require("usage");
     const m = Object.assign(new EventTarget(), { currentTime: 0, paused: false, seeking: false, playbackRate: 1 });
-    u.watch(m, ref, { kind: "post", title: "something good" });
+    s.watch(m, ref, { kind: "post", title: "something good" });
     for (let i = 0; i <= 30; i++) { m.currentTime = i; m.dispatchEvent(new Event("timeupdate")); }
-    await u.flush();
+    await s.flush();
   }, ref);
-  // (What B and Craftworks held before: these accounts may have been paid by an earlier run.)
-  const house = () => A.ev(async () => { const t = await app.require("tokens"), core = (await app.require("node")).core; const v = id => t.run(() => core.wallet_view(t.code, t.beacon, t.idlogCode, id, t.contribution.share)); return [(await v(t.pay)).balance, (await v(t.bytes(t.craft))).staked]; });
-  const [b0, h0] = [await held(B), await house()];
-  const more = (now, was) => Number(now) - Number(was);
-  // GIVE.
-  const close = await A.ev(async ([n]) => { const c = await app.require("contributions"); const at = await (await app.require("tokens")).now() + n; await c.give(100n * 1000000000n, 1, { close: at }); return at; }, [Number(process.env.HEIGHTS ?? 1500)]);
-  say("given, closes at", close);
-  const mine = () => A.ev(async () => { const c = await app.require("contributions"); const l = (await c.list()).at(-1); return { ...l, p: undefined, given: await c.given(l.p) }; });
-  let g = await until("its money is accepted", async () => { const x = await mine(); return x.given.why ? null : x; }, 180000, { every: 4000 }).catch(() => null);
-  g ??= await mine();
-  check("given for real", !g.given.why && g.given.by === A.did && g.given.amount === String(100 * U), g);
-  await A.ev(async () => (await app.require("contributions")).work());
-  g = await mine();
-  const to = d => g.given.lines?.find(l => l[0] === d)?.[1];
-  check("split: 90 to B, 10 Craftworks'", to(B.did) === String(90 * U) && g.given.share === String(10 * U), g.given);
+  await use(A, await post(B, "something good by B"));
+  await use(B, await post(A, "something good by A"));
+  const house = () => A.ev(async () => { const t = await app.require("tokens"), core = (await app.require("node")).core; const v = id => t.run(() => core.wallet_view(t.code, t.beacon, t.idlogCode, id, t.contribution.share)); return [Number((await v(t.pay)).balance), Number((await v(t.bytes(t.craft))).staked)]; });
+  const h0 = await house();
+  // GIVE, both into one round: early enough in its period.
+  const net = await A.ev(async () => JSON.parse((await app.require("tokens")).contribution.net));
+  await until("a period with time left", async () => net.len - ((await A.ev(async () => (await app.require("tokens")).now())) % net.len) > 1600, 600000, { every: 5000 });
+  const give = (u, n) => u.ev(async n => (await app.require("contributions")).give(n), n);
+  const work = u => u.ev(async () => (await app.require("contributions")).work());
+  const mine = u => u.ev(async () => (await (await app.require("contributions")).list()).at(-1));
+  const to = (u, what, states, ms = 400000) => until(what, async () => { await work(u); const x = await mine(u); return states.includes(x?.state) ? x : null; }, ms, { every: 3000 });
+  const refused = await B.ev(async () => (await app.require("contributions")).give(3).then(() => null, e => e.message));
+  check("more than one has is refused, and nothing kept", /not enough/.test(refused ?? "") && !(await mine(B)), refused);
+  await give(A, 4);
+  await give(B, 1);
+  const together = await mine(B);
+  check("B's money, in two places, is brought together first", together.state === "gathering", together);
+  const ga = await to(A, "A's payment is in its round", ["open", "sharing"]);
+  check("A gave 20", ga.amount === 20, ga);
   const level = await until("A's level read by B", () => B.ev(async d => { const c = (await (await app.require("directory")).card(d, { fresh: true }))?.contrib ?? []; const l = await (await app.require("contributions")).levelOf(d, c); return l.id !== "free" ? l : null; }, A.did), 120000, { every: 4000 }).catch(() => null);
-  check("A's level shows to B", level?.id === "vip", level);
-  const lie = await B.ev(async d => { const c = (await (await app.require("directory")).card(d, { fresh: true }))?.contrib ?? []; const k = await app.require("contributions"); const me = (await (await app.require("space")).account()).id; return [await k.levelOf(me, c), await k.levelOf(me, [{ at: Date.now(), amount: 1000, days: 30 }])].map(x => x.id); }, A.did);
-  check("another's contribution, or a made-up one, makes no level", lie.every(x => x === "free"), lie);
-  const paid = () => B.ev(async () => { const c = await app.require("contributions"); await c.work(); return c.paid(); });
-  const p0 = await until("B sees what pays it", async () => { const l = await paid(); return l.length ? l : null; }, 120000, { every: 5000 }).catch(() => []);
-  check("B sees 90 coming", p0[0]?.amount === String(90 * U) && !p0[0].settled, p0);
+  check("A's level shows to B", level?.id === "vip" && level.perMonth === 20, level);
+  const lie = await B.ev(async d => { const c = (await (await app.require("directory")).card(d, { fresh: true }))?.contrib ?? []; const k = await app.require("contributions"); return [await k.levelOf("did:craftworks:nobody", c), await k.levelOf(d, [{ at: Date.now(), amount: 1000, days: 30 }])].map(x => x.id); }, A.did);
+  check("another's payment, or a made-up one, makes no level", lie.every(x => x === "free"), lie);
+  await to(B, "B's payment is in its round", ["open", "sharing"], 600000);
+  const [sa, sb] = [await to(A, "the round closed", ["sharing"], 600000), await to(B, "…for B too", ["sharing"])];
+  check("both are asked first: only two paid", sa.few && sb.few && sa.people === 2 && sa.written === 0 && sb.written === 0, [sa, sb]);
+  await A.go("/wallet/contribute"); await A.p.waitForTimeout(12000); await A.p.screenshot({ path: `${process.env.SHOTS ?? TRACE}/k120-asked.png` });
+  for (const u of [A, B]) await u.ev(async () => { const c = await app.require("contributions"); await c.goOn((await c.list()).at(-1).key, true); });
+  // (What each held before the payouts.)
+  const before = [await held(A), await held(B)];
+  const seen = [];
+  const [ca, cb] = await Promise.all([A, B].map((u, i) => until(`${"AB"[i]}'s notes are written`, async () => { await work(u); const x = await mine(u); seen.push(`${"AB"[i]}${x.written}`); return x.written + x.none === x.notes || x.state !== "sharing" ? x : null; }, 900000, { every: 3000 })));
+  check("every note written: 36 and 9", ca.written === 36 && cb.written === 9, [ca, cb, seen.length]);
+  const [da, db] = await Promise.all([A, B].map((u, i) => to(u, `${"AB"[i]}'s payment is paid out`, ["paid"], 900000).catch(() => mine(u))));
+  check("counted and paid out", da.state === "paid" && db.state === "paid", [da, db]);
+  const gain = async (u, i, n) => { const f = async () => { const x = await held(u); return [x.wren - before[i].wren, x.craft - before[i].craft]; }; return until(`${"AB"[i]} holds it`, async () => { const x = await f(); return x[0] >= n && x[1] >= n ? x : null; }, 300000, { every: 5000 }).catch(f); };
+  const [gA, gB] = [await gain(A, 0, 4.5 * U), await gain(B, 1, 18 * U)];
+  check("B was paid 18, A 4.5, each as much $CRAFT locked", gB.every(x => x === 18 * U) && gA.every(x => x === 4.5 * U), [gA, gB]);
+  const h1 = await house();
+  check("Craftworks was paid 2.5, and 2.5 $CRAFT locked", h1.every((x, i) => x - h0[i] === 2.5 * U), [h0, h1]);
   await A.go("/wallet/contribute"); await A.p.waitForTimeout(12000); await A.p.screenshot({ path: `${process.env.SHOTS ?? TRACE}/k120-contribute.png` });
   await B.go("/wallet/earnings"); await B.p.waitForTimeout(12000); await B.p.screenshot({ path: `${process.env.SHOTS ?? TRACE}/k120-earnings.png` });
-  // CLOSED, then settled by A's page.
-  await until("it closed", async () => (await A.ev(async () => (await app.require("tokens")).now())) > close + 4, 900000, { every: 5000 });
-  say("closed");
-  const done = await until("settled", async () => { await A.ev(async () => (await app.require("contributions")).work()); const x = await mine(); return x.settled ? x : null; }, 400000, { every: 5000 }).catch(() => null);
-  check("A's page settled it", !!done, done?.settled);
-  const gain = x => [more(x.wren.priv, b0.wren.priv), more(x.craft.staked, b0.craft.staked)];
-  const got = await until("B holds it", async () => { const x = gain(await held(B)); return x.every(n => n >= 90 * U) ? x : null; }, 300000, { every: 5000 }).catch(async () => gain(await held(B)));
-  check("B was paid 90, now private, and 90 $CRAFT locked", got.every(n => n === 90 * U), got);
-  const h1 = await house();
-  check("Craftworks was paid 10, and 10 $CRAFT locked", h1.every((x, i) => more(x, h0[i]) === 10 * U), [h0, h1]);
-  const rest = await held(A);
-  check("A was paid nothing and matched nothing", rest.craft.staked === "0", rest);
 } catch (e) {
   fails.push(String(e.stack ?? e).slice(0, 700));
 }
