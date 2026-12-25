@@ -14,6 +14,9 @@ export async function start(ctx) {
   // 72 were refused, the page did not load. Waiting here, nothing is refused.
   const LANE_LIMIT = 4;
   const lanes = new Map(); // delegate key → { n, q }
+  // (What this build tells unasked — the reads it waits on, `FIRST_ID` — may come in the message of an answer, and a
+  // message a question took reaches no listener: heard here, `toldFirst`.)
+  let toldFirst = () => {};
   const laneAsk = (key, ...args) => {
     const l = lanes.get(key) ?? (lanes.set(key, { n: 0, q: [] }), lanes.get(key));
     return new Promise((res, rej) => {
@@ -21,6 +24,7 @@ export async function start(ctx) {
         l.n += 1;
         Promise.resolve()
           .then(() => ask(...args))
+          .then(said => (key === "this" && toldFirst(said), said))
           .then(res, rej)
           .finally(() => {
             l.n -= 1;
@@ -436,7 +440,8 @@ export async function start(ctx) {
   };
   // Before what makes the delegate read much (a mandate, a decision): it knows a page gets for it.
   const readsHere = async () => void (performance.now() - askedAt > 30000 && (await ctx.optional("identity: reads for the node", firstReads(), () => null)));
-  node.listen(s => s.kind === "identity" && s.delegate === thisKey && getNow(s.answers.find(a => a.id === FIRST_ID)?.answer?.firstReads));
+  toldFirst = said => getNow(said.answers?.find(a => a.id === FIRST_ID)?.answer?.firstReads);
+  node.listen(s => s.kind === "identity" && s.delegate === thisKey && toldFirst(s));
   // THE NODE DECIDES, IN THIS REQUEST (`Decide`): its round run on what the node reads itself (the space's keys may
   // move in it: `changing`, as any call that moves them).
   // (A space the node is NOT HANDED — its mandate does not name it yet, a space made a moment ago: said by the identity
