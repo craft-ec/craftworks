@@ -2,6 +2,7 @@
 // its viewer may open. A (fx) publishes an album, a song for A alone, an episode, one that says nothing, and an album in a
 // space for its members. A sees all of A's own, each on its pages, the album in its order. B (fy), a GUEST and then logged
 // in, sees A's public ones and never the private one, nor the space's; no Edit on another's. What A corrects, B sees.
+// A's playlist is listed in both apps.
 //   node k105-browse.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
@@ -105,6 +106,14 @@ await A.ev(h => { location.hash = h; }, "#/audio/all");
 await until("a person's name", async () => (await Promise.all(A.p.frames().map(f => f.evaluate(() => { const x = [...document.querySelectorAll(".cw-song .by")].find(x => x.textContent.startsWith("#")); x?.click(); return !!x; }).catch(() => false)))).some(Boolean), 20000).catch(() => null);
 await new Promise(r => setTimeout(r, 1500));
 check("a person's name in a card leaves the list open", (await A.ev(() => location.hash)) === "#/audio/all", await A.ev(() => location.hash));
+// PLAYLISTS: one made is listed in both apps (an app reads only the kinds it is granted: 12-25, a merge dropped it, and
+// the page said there were none).
+await A.ev(async refs => (await app.require("bundles")).make("Rainy Walk", null, { playlist: true, members: refs }), [refs["Opening Song"], refs["First Talk"]]);
+for (const where of ["#/audio/lists", "#/video/lists"]) {
+  await A.ev(h => { location.hash = h; }, where);
+  const listed = await until(`the playlist in ${where}`, async () => (await Promise.all(A.p.frames().map(f => f.evaluate(() => /Rainy Walk/.test(document.querySelector(".vd")?.innerText ?? "")).catch(() => false)))).some(Boolean), 15000).catch(() => false);
+  check(`a playlist is listed in ${where}`, !!listed, listed);
+}
 // A SPACE's: its own, and only its own.
 t = await shows(A, `#/s/${room}/audio`, ["Demos"]);
 check("a space's home holds what is in the space, and nothing of A's own", has(t, ["Demos", "The Band"], ["Night Garden", "Long Talks"]), t);
