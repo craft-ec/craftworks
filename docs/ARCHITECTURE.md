@@ -170,7 +170,7 @@ a domain: Board shows posts, Videos the video kinds, Subtitles the subtitles.
 | Kind | Items |
 |---|---|
 | App shell | `wrapper`, `loader`, `trace` |
-| Components | `theme`, `header`, `footer`, `login`, `pin-button`, `label-menu` |
+| Components | `theme`, `header`, `footer`, `login`, `pin-drag`, `label-menu` |
 | Pages | `home`, `account`, `notes`, `chat` |
 
 **`theme`** is the one place the look is decided: design tokens as CSS variables (colours, surfaces, lines, accent,
