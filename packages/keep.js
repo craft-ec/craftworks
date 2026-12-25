@@ -32,9 +32,9 @@
 // are what will make a claim count for pay. Its OWN files' and its spaces' files' holders claim too, once a pass finds
 // them whole (the uploader's node holds the original: the first keeper of anything).
 //
-// WITH NO PAGE OPEN (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
+// PAGE OPEN OR NOT (12-24): a freenet node since 0.2.175 keeps at most 8,192 contracts nobody subscribes to, those read
 // least let go first. So what a pass read here is handed to this node's identity (`identity.keepOnNode`: the ids, as a
-// list per table, file, and the app itself), which reads each again once a day while no page is open. Bounded there
+// list per table, file, and the app itself), which reads each again once a day. Bounded there
 // (`KEPT_MAX`): a list that does not fit is not kept (`onNode: false` in its record).
 export async function start(ctx) {
   const [storage, space, files] = await Promise.all(["storage", "space", "files"].map(n => ctx.require(n)));
@@ -71,22 +71,43 @@ export async function start(ctx) {
   // Its record, by the table's contract id (a space's feed and the account's table may share a name).
   const hexOf = (await ctx.require("node")).hex;
   const idOf = t => hexOf(t.id);
-  // Handed to this node (WITH NO PAGE OPEN, above): the record says whether it took the list. An identity that does not
+  // Handed to this node (PAGE OPEN OR NOT, above): the record says whether it took the list. An identity that does not
   // know the request, or no session: not kept so, said once by its record.
   const identity = await ctx.require("identity");
   async function onNode(name, { ids, ...rec }) {
     if (rec.error) return rec;
     const a = ids && await ctx.optional("keep: on this node", identity.keepOnNode(name, ids), () => null);
-    return { ...rec, onNode: a?.kept === true };
+    return { ...rec, onNode: a?.kept === true, ...(a ? { here: a.here } : {}) };
   }
-  // THE APP ITSELF, once a version a page: every node that uses it keeps it.
-  let appKept = false;
+  // THE APP ITSELF, once a version a page: every node that uses it keeps it. What it lacks is fetched here (the login
+  // build never waits on the network for it: `identity.keepOnNode`), one piece at a time, `APP_A_TURN` a turn so the
+  // tables and files wait for no more than that, then handed with the rest. `APP_MISSES` in a row not there, or not
+  // answered: enough for this page.
+  const APP_A_TURN = 60;
+  const APP_MISSES = 3;
+  let app = null; // { ids, lacking }
   async function keepApp() {
-    if (appKept || !ctx.sitePieces) return;
-    const { CraftworksCore } = (await ctx.require("node")).glue;
-    const ids = (await ctx.sitePieces()).map(a => hexOf(CraftworksCore.id_bytes(a)));
-    await onNode("app", { ids });
-    appKept = true;
+    if (!ctx.sitePieces) return;
+    const { glue, holds } = await ctx.require("node");
+    if (!app) {
+      const ids = (await ctx.sitePieces()).map(a => hexOf(glue.CraftworksCore.id_bytes(a)));
+      await onNode("app", { ids });
+      const held = await holds();
+      app = { ids, lacking: held ? ids.filter(i => !held.has(i)) : [] };
+    }
+    if (!app.lacking.length) return;
+    const blocks = await ctx.require("blocks");
+    const turn = app.lacking.splice(0, APP_A_TURN);
+    let [fetched, misses] = [0, 0];
+    for (const id of turn) {
+      if (await blocks.probe(id, "a piece of the app")) [fetched, misses] = [fetched + 1, 0];
+      else if (++misses >= APP_MISSES) {
+        app.lacking = [];
+        break;
+      }
+    }
+    ctx.log("keep", { what: `the app: ${fetched} of ${turn.length} piece(s) this node lacked fetched, ${app.lacking.length} left` });
+    if (fetched) await onNode("app", { ids: app.ids });
   }
   // ONE table kept — within LIMIT: a table whose blocks the network lost can take any time to load or ask; past it, it
   // is said so and left due (tried again later), never holding up the tables after it.
@@ -138,8 +159,10 @@ export async function start(ctx) {
       // A FAILED attempt is not a keep. "Not found" can be a search that missed (asked again within the hour) or a
       // loss (no node holds it — this one neither): after TRIES failures it is LOST, said so, and never asked again.
       if (r?.lost) return false;
-      // (Kept before this node's identity took lists: due now, its list handed over with it.)
-      return !r || (!r.error && r.onNode === undefined && k !== all) || Date.now() - r.at > (r.error ? RETRY : every);
+      // (Kept before this node's identity took lists: due now, its list handed over with it. So is one handed WITH
+      // what was missing, before 12-25: its list handed again, only of what this node holds.)
+      const again = r && !r.error && k !== all && (r.onNode === undefined || (r.onNode && r.here === undefined && (r.missing?.length ?? r.missing) > 0));
+      return !r || again || Date.now() - r.at > (r.error ? RETRY : every);
     };
     return { tables: catalogFirst((await storage.own()).filter(t => stale(idOf(t), TABLE_EVERY))), files: (await allFiles()).filter(f => stale(f.key, EVERY)), all: stale(all, EVERY) };
   }

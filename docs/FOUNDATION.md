@@ -175,58 +175,32 @@ t.onState(fn)
   node; the identity delegate PARKS on its own GETs, and every request to it — a loading page's first — queues
   behind them (10-25, owner's node: registering waited 99.5 s behind upkeep's reads of absent feeds and an absent
   devices contract, then ran in 3 ms; its minute wake-up skipped 23–25 times an hour).
-  THE PAGE READS FIRST (11-26). A delegate's secrets are its BUILD's, so a new identity build starts with no decision —
-  and the build before cannot hand them over (its handover answers are pinned; it answers no new request). Measured
-  11-25 on the owner's node (0.2.146), the first login on v459: the new build GOT the account's listed-but-never-made
-  `pub-` tables (≥15) one by one, 4 parks past the duty budget and 15 page requests refused, its queue (8) full; 0 from
-  the next minute on (v457's first login: 11 parks, 65 refused). So WHILE A PAGE OF THIS NODE IS OPEN NO DELEGATE RUN
-  MAKES A NETWORK READ (11-27): a park lasts as long as its operation, FOUND OR NOT — measured 11-27 on the owner's
-  node after their v460 login (freenet 0.2.146), whose first reads the page said THERE and the door then asked of the
-  network: 4 parks back to back, each to freenet's `PARK_WORK_BUDGET` (75 s) with 1–2 operations unanswered, 8
-  requests queued and 3 refused, the page's identity retries spent and the page quiet until a reload. A PAGE IS OPEN
-  WHILE IT ASKS (`door::page_open`: a request from a web app of this node answered within `PAGE_AWAY` wake-ups —
-  `door::page_here`, at the one entry every answered page request passes, `node::page_asked`; a tool on the node's own
-  socket has no app origin and is no page) — never the mandate alone (11-28, the owner's node on v461: the page asked
-  its delegate 79–141 times a minute while its mandate — one step of `upkeep.js`'s tick, which never overlaps itself and
-  on a first login runs for minutes, a 60 s not-found per read before it — aged past `PAGE_AWAY`; the door judged the
-  page away and one run no page request started sent 4 GETs that parked and 2 SUBSCRIBEs refused past
-  `MAX_NETWORK_CONTRACT_OPS_PER_PARK`: 2 parks to `PARK_WORK_BUDGET` back to back, 14 page requests refused). Its door
-  sends NO GET and NO SUBSCRIBE: whatever it cannot answer from its copies — a first read, a block a head names, a not-there
-  due again, a held-back write's bag, a round a page's request began — waits on the page (`Request::FirstReads`: the
-  ids, asked by the page's own 30 s job, `upkeep.js` — never behind its tick), which reads each ONCE through its own node (`node.get`, the
-  plain GET's one door: not followed — the delegate's read, no follow budget spent) and hands it over as soon as it is
-  answered WITH ITS STATE, as the node sent it (`core.first_read` keeps it; one contract's state, ≤ 257 KiB — a tail,
-  a sealed block, a piece — in one request: under the wire's 4 MiB frame and freenet's 64 MiB park bytes): THERE — held
-  by the door as if it had got it (`node::page_said` → `got`); NOT THERE — answered to the round as the network's
-  "none", so the round DECIDES IT ABSENT under its listing as before. Nothing is asked of the network for either. A
-  contract that can change held so is answered from that copy while a page is open; the SUBSCRIPTIONS the delegate
-  already holds are unchanged, and a NEW one it needs is taken at the next wake-up with NO PAGE OPEN (`door/later`:
-  read again with its subscription — the page's own reads keep the person's view current meanwhile, and the delegate's
-  upkeep is for when no page is open; the page cannot subscribe for the delegate: freenet pushes to the subscriber).
-  No page open: the door asks as before — nobody's request waits behind it — and what still waited on a page that
-  left is asked at the next wake-up. ONE rule, in the door every round's read passes (`door::issue`, the one issuer).
-  The cost gate counts it (`cost_gate_tests.rs`): a new build, one account, 16 spaces each listing a never-made
-  `pub-acts`, its page open — the delegate's GETs answered NOT THERE 16 on 5900ac8 → 0, every one decided absent by
-  wake-up 17; control — the page gone, a listing moves: 1. And the OWNER's SHAPE
-  (`cost_gate_owner_shape_with_a_page_open_the_delegate_reads_nothing_itself`: a new build's first login, 4 spaces
-  listing never-made tables, a newcomer's history ask whose answer is a held-back bag write, the journal flushing ~80
-  UPDATEs a minute, follow-now requests, a listing moving — 12 minutes with the page open): the delegate's network
-  reads with the page open 27 on 3a5501f (all the page's THERE asked again: 26 GET+SUBSCRIBE of rounds' reads, 1 the
-  held-back write's bag; 0 from a page's follow-now) → 0, every listed table decided, every round run, the newcomer
-  answered; the page closed, what its word made held subscribed at the next wake-up (21 GET+SUBSCRIBE); control — the
-  page away throughout: 30. And the owner's shape with its MANDATE LATE (`cost_gate_owner_shape_with_a_page_open_and_
-  its_mandate_late_nothing_parks`: the page open 12 minutes, its mandate every 4, its other requests flowing): the
-  network operations that can park, counted per run with the page open, 60 in 17 runs (up to 10 in one: past freenet's
-  4, refused) on 5c94fb9 → 0; control — the page away: 60. WHAT PARKS (freenet 0.2.146 `contract.rs`): a delegate's
-  GET or SUBSCRIBE of a contract its node's store lacks (parked, at most 4 a round trip, the rest refused), and a PUT or
-  UPDATE whose contract asks a RELATED contract the store lacks (`DeferRelated`); a PUT or UPDATE otherwise completes on
-  the node at once (an UPDATE of a contract it does not hold is answered with an error and a background fetch — not
-  parked). So WRITES pass the door with a page open: tails, bags, sealed blocks and pieces ask no related contract; the
-  keeper's and the witness's token-family UPDATEs ask what their round read first through this door (the definition,
-  the beacon) — with a page open read by the page through this same node, so held in its store. (Not taken: carrying decisions in a field future builds read costs THIS release its parks
-  and keeps a second copy of a fact; never GETting what the node does not hold has no way to know what the node holds;
-  "THERE, so nothing to park on" — a delegate's GET answers from its node's store only where it holds the state, and
-  the park lasts as long as the operation whatever it finds.)
+  THE PAGE ASKS THE NETWORK (12-25). A delegate's GET or SUBSCRIBE of a contract its node does not hold PARKS it until
+  the operation ends, FOUND OR NOT, up to freenet's 75 s: it runs nothing else, 8 requests queue, the rest are refused. A
+  new identity build starts with no decision and no copy, so its first login is when it reads most (v459: 15 page requests
+  refused; v472, the owner's first login: five waits in 7 minutes, each with one operation unfinished, SUBSCRIBEs in the
+  node's log). A SUBSCRIBE of a contract nobody has is the longest: its GET says NOT THERE in seconds, it tries ten peers.
+  What the node HOLDS never leaves it and never parks. So, where a run's requests become the node's (`first.rs`, below the
+  door: a round sees only a slower answer):
+  - WHILE A PAGE GETS FOR IT (it asked `Request::FirstReads` within 2 wake-ups; `upkeep.js`, every 10 s) no GET of a
+    contract the node lacks is sent (`get_contract_state` says whether it holds one). The ids are told to the page, with
+    the answer of the run that wanted them (`FIRST_ID`) and to its own asks; the page GETs each once through its node
+    (`identity.js` `getFor`, the plain GET's one door) and says only THERE or NOT THERE. THERE: the delegate reads the
+    node's own copy (§3 ONE READ PATH: no byte taken from a page). NOT THERE: answered to the round as the network's
+    "none". One not answered in time is not said, and got again: silence is never NOT THERE. A `Decide` whose round waits
+    on such reads names them (`wanted`) and is asked again once they are here.
+  - NOTHING IS SUBSCRIBED WITH ITS GET: a contract to follow is subscribed once its GET found it, so held; not there, its
+    place is given back. One that came from the network is read once more after its subscription, and a difference is
+    taken as a notification: nothing is missed in between.
+  - NO PAGE: the network is asked as before, nobody waiting behind it; what a page that left did not say is let out by
+    the next runs. The daily reading of what the node keeps (`kept.rs`) goes on either way: with a page open it reads
+    what is held, and the page gets back what was let go. A page hands it only what the node holds
+    (`identity.keepOnNode`), fetching the rest itself.
+  WHAT ELSE PARKS: a PUT or UPDATE whose contract asks a RELATED contract the store lacks. Tails, bags, sealed blocks and
+  pieces ask none; the keeper's and the witness's token-family UPDATEs ask what their round read first. An UPDATE of a
+  contract the node does not hold is answered with an error at once.
+  (History: 11-26 to 12-22 the page read first and handed its STATE over, two copies of a fact with two clocks; 919dd753
+  removed the page's word and with it the rule, and v467 to v472 parked again. This keeps one read path and the rule.)
 - **A WRITE IS SPACED (12-05, G2c 3c/3d.5).** freenet 0.2.146 DROPS a routed UPDATE that reaches a peer within 100 ms
   of the same sender's previous UPDATE of the same contract (`node.rs:1763-1772`, `update_rate_limit.rs:429-437`, class
   `request`) and never repairs it (`node.rs:1876-1881`) — live k92 (12-02, new-r1): B's card seq 2 and 3 sent 87 ms
@@ -306,7 +280,7 @@ t.onState(fn)
     ("its copy not there after N asks — left to freenet's own heal") and not asked again for that step for `GONE_FOR` (8)
     wake-ups (the page: 8 minutes) — and when that runs out the rounds that read X judge again (`versioned::woke`): the
     evidence, if it stands, asks it again (sim self-enter seed 305 at 1000 seeds: a copy let go mid-round, its four asks
-    unanswered, was never asked again — the node held a feed one step behind at rest). With a page open the node's ask is the page's plain read (§2 "THE PAGE READS FIRST"), as every first read.
+    unanswered, was never asked again — the node held a feed one step behind at rest). With a page open the page gets what the node lacks (§2 "THE PAGE ASKS THE NETWORK").
   - THIS NODE's OWN COPY: the state a node wrote, once its write is ANSWERED TAKEN (`node::put`/`updated` ok), is never
     read back as less — an answer below it, or NOT THERE for a contract it made, merges with it by X's rank
     (`versioned::own_over`, in `door::got`/`notified`); a write refused or still out is not (a step never landed is never
@@ -436,7 +410,7 @@ waited ~20 s while each table open on the page asked the identity for its key, o
 ### A busy login build (12-24)
 
 A delegate waiting on the network runs NOTHING else, up to 75 s a wait, wait after wait (freenet 0.2.160; v468, the
-owner's node after a login: four in 6 minutes, on subscribes peers did not answer). Meanwhile the node keeps 8 requests
+owner's node after a login: four in 6 minutes, on subscribes peers did not answer; since 12-25 only with no page open, §2 "THE PAGE ASKS THE NETWORK"). Meanwhile the node keeps 8 requests
 for it and refuses the rest, naming nobody ("operation_error"). So a page asking its login build reads **silence and a
 refusal as BUSY, never as missing** — a build the node lacks, it says so at once. It waits 80 s for an answer (asked again
 sooner, the question takes another of the 8 places), asks again on a pause after a refusal, registers only what the node
@@ -663,9 +637,8 @@ correlated request/response (an answer moves only the step that asked for it).
   binding(s) written") — the door never asks it again
   (11-05, the owner's node on v457: a listed contract asked 6 times on the backoff, ≥15 of them nobody made, parked the
   delegate 11 times in 15 min and the node refused 65 page requests, its queue full; the 11-01 retry stood in for a
-  catalog that noted a table before its make). EVERY read while a page of this node is open is the PAGE's (§2 "THE
-  PAGE READS FIRST", 11-26, 11-27): not sent, its word awaited — its STATE held as if got, NOT THERE answered as above;
-  a subscription it needs taken at the next wake-up with no page open. REFUSED by the node's budget: asked again at the
+  catalog that noted a table before its make). While a page of this node is open, a read
+  of what the node lacks is GOT BY THE PAGE, then read here (§2 "THE PAGE ASKS THE NETWORK"). REFUSED by the node's budget: asked again at the
   next wake-up. Nothing else runs a round again — no pass every N wake-ups, no round's own retry clock.
   ONE ISSUE A CALL (11-26): what a wake-up's door lets go (`door::woke` — the reads past the last wake-up's budget, the
   first reads a page gone left) is handed back as the rounds' asks and ISSUED ONCE, with every other ask, by that
