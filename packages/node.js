@@ -1,7 +1,7 @@
 // NODE, a service: the connection to this machine's freenet node, started once, the first time a package asks for it.
 // It gives callers `{ core, ask, listen, url }`: the wasm core (framing), one way to send frames and wait for an answer,
 // and `listen(fn)` for what the node sends unasked (a followed contract that changed).
-// It needs `core-glue`, `core-wasm` and `identity-wasm` (the core is built around the identity delegate's code).
+// It needs `core-glue`, `core-wasm` and `identity-build` (which build of the identity delegate the core talks to).
 export async function start(ctx) {
   const { Fault } = await ctx.require("fault");
   const glue = await ctx.require("core-glue");
@@ -19,7 +19,7 @@ export async function start(ctx) {
   // The node that served this page — at its own origin, so a gateway on https (try.freenet.org) is reached over wss —
   // unless `?node=` names another on this machine.
   const other = ctx.params.get("node");
-  const core = new glue.CraftworksCore(await ctx.require("identity-wasm"));
+  const core = new glue.CraftworksCore(new TextDecoder().decode(await ctx.require("identity-build")));
   const url = other
     ? glue.ws_url(location.hostname, Number(other))
     : `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/v1/contract/command?encodingProtocol=native`;

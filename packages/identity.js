@@ -160,8 +160,10 @@ export async function start(ctx) {
     ctx.log("identity", { what: held?.answer ? `the node answered "identity" after ${secs()}` : held ? `the node answered "delegate-missing" after ${secs()}` : `no answer (${secs()}): registering` });
     if (held?.answer) return;
     silent = 0;
+    // (The build's code, 3.2 MB, fetched only here: a node that holds the build is never sent it, so no page brings it.)
+    const code = await ctx.require("identity-wasm");
     const r0 = performance.now();
-    const reg = await laneAsk("this", core.frames_register_identity(), s => s.kind === "registered" || s.kind === "refused", "registering the identity delegate", 180000);
+    const reg = await laneAsk("this", core.frames_register_identity(code), s => s.kind === "registered" || s.kind === "refused", "registering the identity delegate", 180000);
     ctx.log("identity", { what: `registering answered "${reg.kind}" after ${((performance.now() - r0) / 1000).toFixed(1)} s` });
     // (Refused again and again by a node that says it lacks the build: not busy, and said as it is.)
     if (reg.kind !== "registered") throw new fault.Fault(held && (refused += 1) >= 8 ? "refused" : "not-yet", "registering the identity delegate", { message: `the node refused the identity delegate: ${reg.said}` });
