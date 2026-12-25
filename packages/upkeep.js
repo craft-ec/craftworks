@@ -42,6 +42,9 @@ export async function start(ctx) {
       let follow = false;
       // TELEMETRY: this page's state in each space (the HEARTBEAT, hourly), and what it sees of the other members.
       const seen = [];
+      // (WHAT IS UNREAD FIRST: it is what the person waits for, and both read the same spaces — side by side, each kept
+      // the other from ever finding the node idle, 12-25. Bounded: a page whose places never answer is upkept still.)
+      await node.within(ctx.optional("upkeep: what is unread", ctx.require("activity").then(a => a.looked()), () => null), 60000);
       // The space open first.
       for (const sp of [...servers.filter(s => s.id === ctx.space), ...servers.filter(s => s.id !== ctx.space)]) {
         await node.idle();

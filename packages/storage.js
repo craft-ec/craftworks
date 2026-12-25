@@ -264,34 +264,40 @@ export async function start(ctx) {
     resealing = sealTables(live).finally(() => ((resealing = null), resealAgain && ((resealAgain = false), sealNewest())));
     return resealing;
   };
-  const sealTables = tables =>
-    (async () => {
-      for (const [idHex, t] of tables) {
-        if (!t) continue;
-        const w = t.sealing;
-        if (!w) continue;
-        const e = await ctx.optional("storage: access.keyAt", access.keyAt(w.app, -1, { catalog: w.catalog, space: w.space }), () => ({}));
-        // NO GENERATION TO WRITE WITH (the mark cleared: the tree places one the list puts out): nothing written until
-        // the node marks one (asked by the next write: `identity.writing`).
-        if (!e.key) {
-          // (WHY none, kept: a write still unmarked names it — `identity.writing`'s wait never said what refused it.)
-          w.why = String(e.why ?? "no key");
-          if (w.epoch !== -1) (core.tail_no_writing(bytes(idHex)), (w.epoch = -1), (w.key = null));
-          continue;
-        }
-        w.why = null;
-        // ANOTHER generation to write with — the mark moves either way (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE
-        // WHO SEALS": a clean tree's current one may be below one held to read) — or the SAME epoch with another key (a
-        // fork healed: the winner's key for that epoch).
-        if (e.epoch === w.epoch && e.key === w.key) continue;
-        core.tail_epoch_key(bytes(idHex), e.epoch, bytes(e.key), true);
-        const healed = e.epoch === w.epoch;
-        if (healed && w.sp) await ctx.background("storage: alternates", alternates(bytes(idHex), w.app, w.sp));
-        w.epoch = e.epoch;
-        w.key = e.key;
-        ctx.log("table sealing", { what: `${w.app}: writes now with epoch ${e.epoch}${healed ? " (its winning key: a fork healed)" : ""}` });
-      }
-    })();
+  // (THREE TABLES AT ONCE, each sealed as its own answer comes — never the identity's four places, so what a person does
+  // is asked beside it. 12-25, 20 spaces open and each answer 310 ms away: one after another, a keys event kept the node
+  // busy for 25 s, and what waits for an idle node — every other space's unread — with it.)
+  const sealTables = tables => {
+    const left = [...tables];
+    const three = async () => {
+      for (let x; (x = left.shift()); ) await sealTable(x);
+    };
+    return Promise.all([three(), three(), three()]);
+  };
+  const sealTable = async ([idHex, t]) => {
+    const w = t?.sealing;
+    if (!w) return;
+    const e = await ctx.optional("storage: access.keyAt", access.keyAt(w.app, -1, { catalog: w.catalog, space: w.space }), () => ({}));
+    // NO GENERATION TO WRITE WITH (the mark cleared: the tree places one the list puts out): nothing written until
+    // the node marks one (asked by the next write: `identity.writing`).
+    if (!e.key) {
+      // (WHY none, kept: a write still unmarked names it — `identity.writing`'s wait never said what refused it.)
+      w.why = String(e.why ?? "no key");
+      if (w.epoch !== -1) (core.tail_no_writing(bytes(idHex)), (w.epoch = -1), (w.key = null));
+      return;
+    }
+    w.why = null;
+    // ANOTHER generation to write with — the mark moves either way (FOUNDATION "WHO RECEIVES IS DECIDED BY THE ONE
+    // WHO SEALS": a clean tree's current one may be below one held to read) — or the SAME epoch with another key (a
+    // fork healed: the winner's key for that epoch).
+    if (e.epoch === w.epoch && e.key === w.key) return;
+    core.tail_epoch_key(bytes(idHex), e.epoch, bytes(e.key), true);
+    const healed = e.epoch === w.epoch;
+    if (healed && w.sp) await ctx.background("storage: alternates", alternates(bytes(idHex), w.app, w.sp));
+    w.epoch = e.epoch;
+    w.key = e.key;
+    ctx.log("table sealing", { what: `${w.app}: writes now with epoch ${e.epoch}${healed ? " (its winning key: a fork healed)" : ""}` });
+  };
   addEventListener("craftworks:keys", () => sealNewest());
   // THE TABLES WAITING FOR AN EPOCH's KEY given it when keys arrive (R3) — ONE pass at a time, and keys arriving DURING
   // a pass run another after it (`rekeyAgain`): never dropped (11-06, v458, the owner's first page after login: a

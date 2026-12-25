@@ -49,6 +49,8 @@ export async function start(ctx) {
   let onScreen = new Set(); // container ids on screen now
   let looking = 0; // places being read for the first time
   let scanned = false;
+  let lookedAt = null;
+  const looked = new Promise(r => (lookedAt = r)); // every place looked at once on this page (upkeep's rounds come after)
 
   const parsed = v => {
     try {
@@ -137,18 +139,21 @@ export async function start(ctx) {
 
   // WHAT TO WATCH: this person's conversations, and every channel of their servers — looked at again every minute (a
   // conversation joined, a channel added).
-  // One space AT A TIME, each once the node is idle — BACKGROUND work: a page's own reads never wait behind it (a slow
-  // space holds the next one's count only, never the page).
+  // A FEW SPACES AT ONCE (`AT_ONCE`), each few once the node is idle — BACKGROUND work: a page's own reads never wait
+  // behind it. One slow to answer goes on by itself: it holds the next few for WAIT.show at most. (12-25, 20 spaces, each
+  // answer 310 ms away: one space at a time, each after its own pause, the last one's unread was known after 149 s.)
+  const AT_ONCE = 5;
   async function scan() {
     const node = await ctx.require("node");
     ctx.background("activity: readTold", readTold());
     // The space open first (moved to another: it goes to the front of the next pass).
     const all = await space.mine();
-    for (const sp of [...all.filter(s => s.id === ctx.space), ...all.filter(s => s.id !== ctx.space)]) {
+    const next = [...all.filter(s => s.id === ctx.space), ...all.filter(s => s.id !== ctx.space)];
+    while (next.length) {
       await node.idle();
-      await ctx.background("activity: scanOne", scanOne(sp, all));
+      await node.within(Promise.all(next.splice(0, AT_ONCE).map(sp => ctx.background("activity: scanOne", scanOne(sp, all)))), node.WAIT.show);
     }
-    if (!scanned) ((scanned = true), fire());
+    if (!scanned) ((scanned = true), lookedAt(), fire());
   }
   async function scanOne(sp, all) {
     if (sp.kind === "direct" || sp.kind === "group") ctx.background("activity: watch", watch(sp, "chat", { scope: sp.id, route: `#/chat/${sp.id}` }));
@@ -413,6 +418,7 @@ export async function start(ctx) {
     },
     mentions: () => now().mentions.map(shown),
     markAllRead,
+    looked: () => looked,
     ready: () => !me || (scanned && !looking),
     unread,
     // PERSONAL only (direct and group conversations): a space's channels count in that space (`of`), never here.
