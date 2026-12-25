@@ -22,7 +22,7 @@ async function open(port) {
 try {
   const [A, B] = await Promise.all([open(17691), open(17692)]);
   [A.did, B.did] = await Promise.all([register(A, `${fresh}1`, { say }), register(B, `${fresh}2`, { say })]);
-  const on = await A.ev(async () => (await app.require("vouch")).on);
+  const on = !(await A.ev(async () => (await app.require("beacon")).status().off));
   say(`the token is ${on ? "ON" : "OFF"} on this site`);
   const card = async () => {
     await A.ev(async did => { const person = await app.require("person"); person.close(); await person.open({ getBoundingClientRect: () => ({ left: 300, bottom: 200 }) }, did); }, B.did);

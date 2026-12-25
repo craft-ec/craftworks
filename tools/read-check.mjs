@@ -58,6 +58,7 @@ const CLOCK_HOMES = {
   "storage.js": 1, // the reopen event, at most every 30 s (a redraw's pace, not a read)
   "doc-editor.js": 2, "sheet-grid.js": 1, "slide-deck.js": 1, // typing in progress; an undo step's grouping
   "now-playing.js": 5, // what plays: its place between two tellings, how often a place is told or kept
+  "tokens.js": 1, // which page moves a removed device's holdings: another takes over from one gone (no read waits on it)
   "usage.js": 1, // a view's clock (time on the page)
   "apphost.js": 1, // a gesture's credit: one action's writes, 2 minutes at most (CREDIT_WRITES)
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
