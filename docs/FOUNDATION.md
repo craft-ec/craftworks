@@ -443,6 +443,21 @@ sooner, the question takes another of the 8 places), asks again on a pause after
 said it lacks (or after two whole waits of silence), says so on the page after 8 s (`lifecycle` machine `login-build`),
 and opens by itself (`identity.js` `askWho`). Before: a Register after 10 s of silence, refused too — "Could not load".
 
+### A page's first load (12-25)
+
+Measured with every answer 310 ms away, as the owner's node (his v468 trace), two private nodes, freenet 0.2.160, logged
+in, Home: a first load 34.8 s and 820 requests, a repeat 11.9 s and 207; after the below 4.2 s and 3.1 s.
+
+- **THE PACKS**: `pack-code` (every package of our own JavaScript, 4 + 8 pieces) and `pack-wasm` (the compiled code a
+  logged-in page needs, 16 + 8), gzipped, named by `manifest.packs` with their entries (`publish/src/main.rs`). Both are
+  asked for as the manifest is read; a package comes out of its pack, checked against its own sha256. Every package is
+  still published by itself: a pack 10 s late or wrong, its packages are raced one by one as before (`loader.js` `fromPack`).
+- **The bars and the page fill at the same time**: a side panel waiting on the login no longer keeps the page's body from
+  starting; a bar that fails is filled again by itself and never fails the page.
+- **The first screen** (`wrapper/index.html` `#boot`, moved by the loader's `first`): the page's shape at once, a bar that
+  follows what arrived, words after 2.5 s, and after 3 min that it is taking unusually long and what the person can do,
+  while it goes on being tried. A failure is said there with a button to load again.
+
 ### Earlier builds on a node (10-31)
 
 Every identity build a node ever registered wakes every minute, all on ONE node-wide duty budget (freenet 0.2.146:

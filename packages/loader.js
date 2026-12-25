@@ -7,7 +7,7 @@
 // edited by publishing the app, never the loader. Only the current page's packages are fetched; everything else
 // loads the first time something asks for it (`ctx.require(name)`), once. The node's code is loaded after the first
 // page is up even where the page needs none: to FOLLOW the app's and the loader's sites (below).
-const VERSION = "31";
+const VERSION = "32";
 
 // THE APPS, as a phone lists them: by NAME (A–Z), each with its CATEGORY (the manifest's) — every list of apps (Home,
 // the header's menus, the spaces panel) in this one order.
@@ -16,6 +16,77 @@ export async function run(boot) {
   const status = document.getElementById("status");
   const root = document.getElementById("app");
   const loaded = new Map(); // name -> Promise of what `require` gives
+  // THE FIRST SCREEN (the wrapper's `#boot`: the page's shape, a bar, words when it is slow), from the first moment until
+  // the first page is drawn. Its bar follows what has really arrived: the packs, then the node's connection and the login.
+  // NEVER A SCREEN THAT WAITS FOR EVER WITHOUT SAYING SO (12-25): after LONG_MS it says it is taking unusually long and
+  // what the person can do, while everything goes on being tried. (Null with a wrapper from before, or once it is gone.)
+  const LONG_MS = 3 * 60000;
+  let first = (() => {
+    const el = document.getElementById("boot");
+    if (!el) return null;
+    el.classList.add("kept");
+    const [title, text, fill] = [".b-say h2", ".b-say p", ".b-bar b"].map(q => el.querySelector(q));
+    let now = "Getting Craftworks from your node…";
+    let step = 0;
+    const words = () => {
+      if (el.classList.contains("failed")) return;
+      const long = el.classList.contains("long");
+      title.textContent = long ? "This is taking unusually long" : "";
+      text.textContent = long ? "Your node has not finished answering. Craftworks keeps trying, and opens by itself when it does. If nothing changes, check that Freenet is running on this computer, or restart it, then load this page again." : now;
+    };
+    const say = t => t !== now && ((now = t), words());
+    const bar = () => {
+      const got = [...packing.values()];
+      if (!step && got.length && got.every(x => x === 1)) say("Connecting to your node…");
+      const part = 0.08 + 0.62 * (got.length ? got.reduce((a, b) => a + b, 0) / got.length : 0) + 0.1 * step;
+      fill.style.transform = `scaleX(${Math.min(part, 0.98)})`;
+    };
+    let timer = 0;
+    const watch = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        // (A dialog open is the person's turn, not the node's.)
+        if (document.querySelector("dialog[open]") || el.classList.contains("failed")) return watch();
+        el.classList.add("long");
+        words();
+        boot.log("waiting", { what: `the first page is not drawn after ${LONG_MS / 60000} min: ${now}` });
+      }, LONG_MS);
+    };
+    watch();
+    const end = () => (clearTimeout(timer), (first = null), document.getElementById("cw-trace")?.removeAttribute("hidden"));
+    boot.on(e => {
+      const at = { connected: 1, "identity ready": 2, "logged in": 2.7 }[e.step] ?? 0;
+      if (at <= step || !first) return;
+      step = at;
+      if (at === 1) say("Asking your node who is logged in…");
+      if (at >= 2) say("Opening your page…");
+      bar();
+    });
+    // What the login says while it waits (`lifecycle`: its lines, or its processes under way).
+    addEventListener("craftworks:progress", async ({ detail }) => {
+      const said = detail?.lines ?? (await require("lifecycle").then(l => (l.procs?.() ?? []).filter(p => p.s === "doing").map(p => p.text), () => []));
+      if (first) say(said.find(t => !/^Opening /.test(t)) ?? "Opening your page…");
+    });
+    return {
+      bar,
+      fetching: () => say("Your node is still getting a part of Craftworks from the network…"),
+      drawn: slot => el.classList.add(slot === "header" ? "head" : "foot"),
+      done() {
+        end();
+        el.classList.add("gone");
+        setTimeout(() => el.remove(), 250);
+      },
+      // (A failure tried again by itself: said, and the screen kept until the page is there. `retry`: more tries coming.)
+      failed(why) {
+        el.classList.remove("long");
+        el.classList.add("failed");
+        title.textContent = "Craftworks could not open this page";
+        text.textContent = why;
+        document.getElementById("cw-trace")?.removeAttribute("hidden");
+      },
+      again: () => (el.classList.remove("failed"), words()),
+    };
+  })();
   let manifest;
 
   const ctx = { params: boot.params, log: boot.log, on: boot.on, require, route: "/", app: "", apps: [], uses: [], identityPrior: [], actions: {} };
@@ -76,7 +147,7 @@ export async function run(boot) {
   // (Listening BEFORE the first page is shown: that waits for the login build, which says here why it is slow — 12-24.)
   let pill = null;
   addEventListener("craftworks:progress", ({ detail }) => {
-    const lines = detail?.lines ?? [];
+    const lines = first ? [] : (detail?.lines ?? []); // (the first screen says them itself)
     if (!lines.length) return void pill?.remove();
     if (!pill) {
       pill = document.createElement("div");
@@ -255,16 +326,23 @@ export async function run(boot) {
   function racing() {
     racingParts ??= (async () => {
       const t = performance.now();
-      // (Imported by URL — served.js imports its neighbours — after each is asked of the node once, which puts the
-      // version served into the browser's cache: never one kept by heuristic from the release before.)
-      for (const f of ["rto.js", "instrument-vocab.js", "served.js", "pieces.js"]) await boot.get(new URL(f, boot.loaderBase), "racing");
-      const served = await import(new URL("served.js", boot.loaderBase).href);
-      const pieces = await import(new URL("pieces.js", boot.loaderBase).href);
-      const d = await boot.get(new URL("decoder.wasm", boot.loaderBase), "decoder");
+      // ALL AT ONCE, each asked of the node once and run from the bytes it answered: what one imports from its neighbours
+      // (`from "./rto.js"`) is pointed at those same bytes. (By URL, after the asking, was five waits one after another and
+      // every file fetched twice — 12-25: 1.2 s of a load on a node answering in 0.15 s.)
+      const names = ["rto.js", "instrument-vocab.js", "served.js", "pieces.js"];
+      const [d, ...src] = await Promise.all(["decoder.wasm", ...names].map(f => boot.get(new URL(f, boot.loaderBase), "racing")));
+      const urls = new Map();
+      for (const [i, f] of names.entries()) {
+        const text = new TextDecoder().decode(src[i].bytes).replace(/(from\s*|import\s*\(?\s*)"\.\/([\w-]+\.js)"/g, (all, how, g) => (urls.has(g) ? `${how}"${urls.get(g)}"` : all));
+        urls.set(f, URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
+      }
+      const [served, pieces] = await Promise.all(["served.js", "pieces.js"].map(f => import(urls.get(f))));
       const dec = await pieces.decoder(d.bytes);
       ctx.log("loaded", { what: "racing (the loader's: served.js, pieces.js, decoder.wasm)", bytes: d.bytes.length, ms: Math.round(performance.now() - t) });
       return { raceK: served.raceK, openPieces: pieces.openPieces, dec };
     })();
+    // (Not kept as failed: asked again by the next package.)
+    racingParts.catch(() => (racingParts = undefined));
     return racingParts;
   }
 
@@ -275,7 +353,48 @@ export async function run(boot) {
   // ONE FETCH PER PACKAGE HASH: fetched once a page, when the page first requires it (a failure kept for nobody: `ctx.cache`).
   const fetched = new Map();
   const packageBytes = (p, name) => ctx.cache(fetched, p.sha256, () => fetchPackage(p, name));
-  async function fetchPackage(p, name, fresh = false) {
+
+  // THE PACKS (12-25: a first load sent 880 requests, a chain of ~20 waits, for 8 MB of code that never changes between
+  // two releases): the code every page runs, published a second time as a few piece sets — `manifest.packs`: name → the
+  // pack's own entry and `holds`, `[package, bytes]` in order. Asked for as the manifest is read; a package held by one is
+  // taken from it, checked against its own sha256. A pack late (PACK_WAIT) or wrong holds nothing up: its packages are
+  // then fetched one by one as well, and whichever comes first is run.
+  const PACK_WAIT = 10000;
+  const packs = new Map(); // pack → { got: Promise<Map name → bytes>, late: Promise }
+  const packing = new Map(); // pack → the part of it here, 0..1 (what the loading screen's bar shows)
+  function startPacks() {
+    for (const [id, e] of Object.entries(manifest.packs ?? {})) {
+      packing.set(id, 0);
+      let seen = 0;
+      const got = fetchPackage(e, id, false, () => (packing.set(id, Math.min(++seen / e.k, 0.95)), first?.bar())).then(({ bytes, ms }) => {
+        const holds = new Map();
+        let at = 0;
+        for (const [name, len] of e.holds) holds.set(name, bytes.subarray(at, (at += len)));
+        packing.set(id, 1);
+        first?.bar();
+        ctx.log("loaded", { what: `${id}: ${e.holds.length} packages in ${e.k}+${e.m} pieces`, bytes: bytes.length, hash: e.sha256.slice(0, 12), ms });
+        return holds;
+      });
+      got.catch(e => ctx.log("waiting", { what: `${id}: ${e.message ?? e} — its packages are fetched one by one` }));
+      packs.set(id, { got, late: new Promise(r => setTimeout(r, PACK_WAIT, null)) });
+    }
+  }
+  // A package's bytes from its pack: null where no pack holds it, or its pack has not come in time.
+  async function fromPack(name) {
+    const id = Object.keys(manifest.packs ?? {}).find(id => packs.has(id) && manifest.packs[id].holds.some(([n]) => n === name));
+    if (!id) return null;
+    const { got, late } = packs.get(id);
+    const mine = got.then(async holds => {
+      // (A copy: a package handed out never shares its buffer with its neighbours.)
+      const bytes = holds.get(name).slice();
+      if (hex(await crypto.subtle.digest("SHA-256", bytes)) !== manifest.packages[name].sha256) throw new Error(`${name}: not in ${id} as this release names it`);
+      return { bytes, pack: id };
+    });
+    mine.catch(() => {});
+    const soon = await Promise.race([mine.catch(() => null), late]);
+    return soon ?? Promise.any([mine, entry(name).then(async p => ({ ...(await packageBytes(p, name)), p }))]);
+  }
+  async function fetchPackage(p, name, fresh = false, onPiece = null) {
     const { raceK, openPieces, dec } = await racing();
     const t = performance.now();
     const cache = fresh ? "reload" : "force-cache";
@@ -289,12 +408,14 @@ export async function run(boot) {
       // served it) is asked for again from the node, which replaces it — never replayed on every load.
       fetch: async (u, init) => {
         const r = await fetch(u, { ...(init ?? {}), cache });
-        return r.ok || cache === "reload" ? r : fetch(u, { ...(init ?? {}), cache: "reload" });
+        const given = r.ok || cache === "reload" ? r : await fetch(u, { ...(init ?? {}), cache: "reload" });
+        if (given.ok) onPiece?.();
+        return given;
       },
       onWait: w => {
-        const what = `${w.verified} of ${w.k} pieces`;
-        ctx.log("waiting", { what: `${name}: ${what}` });
-        for (const p of placeholders.values()) p.say(`Loading ${p.dataset.name}: ${name}, ${what}…`);
+        ctx.log("waiting", { what: `${name}: ${w.verified} of ${w.k} pieces` });
+        first?.fetching();
+        for (const p of placeholders.values()) p.say(`Loading ${p.dataset.shown}: your node is still fetching a part of it…`);
       },
     });
     const { files } = openPieces(dec, { k: p.k, m: p.m, payload: p.payload, bundle_len: p.bundle_len }, raced.pieces);
@@ -304,7 +425,7 @@ export async function run(boot) {
     if (p.pack === "gzip") bytes = new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
     const got = hex(await crypto.subtle.digest("SHA-256", bytes));
     if (got !== p.sha256) {
-      if (!fresh) return fetchPackage(p, name, true);
+      if (!fresh) return fetchPackage(p, name, true, onPiece);
       throw new Error(`${name}: decoded to bytes hashing ${got.slice(0, 12)}…, not ${p.sha256.slice(0, 12)}…`);
     }
     return { bytes, ms: Math.round(performance.now() - t), used: raced.pieces.filter(Boolean).length, asked: raced.asked.length };
@@ -337,16 +458,16 @@ export async function run(boot) {
   const bytesOf = new Map();
   ctx.packageOf = name =>
     ctx.cache(bytesOf, name, async () => {
-      const p = await entry(name);
-      const { bytes } = await packageBytes(p, name);
-      return { kind: p.kind, bytes, sha256: p.sha256 };
+      const { kind, sha256 } = manifest.packages[name] ?? (await entry(name)); // (`entry` refuses a name not in the manifest)
+      const { bytes } = (await fromPack(name)) ?? (await packageBytes(await entry(name), name));
+      return { kind, bytes, sha256 };
     });
   ctx.runtimeBytes = () => Promise.resolve(runtimeBytes);
   async function load(name) {
-    const p = await entry(name);
-    for (const d of p.needs ?? []) await require(d);
-    const { bytes, ms, used, asked } = await packageBytes(p, name);
-    ctx.log("loaded", { what: `${name} (${used} of ${p.k}+${p.m} pieces; asked ${asked})`, bytes: bytes.length, hash: p.sha256.slice(0, 12), ms });
+    const packed = await fromPack(name);
+    const p = packed?.pack ? manifest.packages[name] : (packed?.p ?? (await entry(name)));
+    const { bytes, ms, used, asked } = packed ?? (await packageBytes(p, name));
+    ctx.log("loaded", { what: packed?.pack ? `${name} (from ${packed.pack})` : `${name} (${used} of ${p.k}+${p.m} pieces; asked ${asked})`, bytes: bytes.length, hash: p.sha256.slice(0, 12), ms });
     if (p.kind === "bytes") return bytes;
     const mod = await boot.importBytes(bytes);
     if (p.kind === "service") {
@@ -440,8 +561,9 @@ export async function run(boot) {
       el.dataset.component = name;
       // The body's components and the side's (the rail) show the theme's placeholder until drawn.
       if (theme?.loading && (slot === "body" || slot === "side")) {
-        const p = theme.loading(`Loading ${name}…`);
-        p.dataset.name = name;
+        const shown = slot === "body" ? ((manifest.apps ?? []).find(a => a.route === ctx.route)?.name ?? "this page") : "the side panel";
+        const p = theme.loading(`Loading ${shown}…`);
+        p.dataset.shown = shown;
         p.classList.add("cw-cover");
         placeholders.set(el, p);
         el.append(p);
@@ -524,6 +646,19 @@ export async function run(boot) {
     inShow += 1;
     return showNow(at).finally(() => (inShow -= 1));
   }
+  // A BAR (header, side, footer) that did not draw: reported by its kind, and filled again by the page shown then — after
+  // a pause, 4 times (as a page's own, `fail`).
+  const barTries = {};
+  function barFailed(slot, key, e) {
+    met(slot, e, "bar-failed");
+    boot.log("page", { what: `the ${slot} did not draw: ${e?.message ?? e}` });
+    const n = (barTries[slot] = (barTries[slot] ?? 0) + 1);
+    if (n > 4) return;
+    setTimeout(() => {
+      if (filled[slot] !== key) return;
+      fill(slot, JSON.parse(key)).then(() => (barTries[slot] = 0), e => filled[slot] === key && barFailed(slot, key, e));
+    }, 5000 * n);
+  }
   // THE LAST MOVE ALONE is drawn: a show overtaken by the next (a login still being checked on a slow node, while a page
   // open to all was drawn) stops there — it used to draw its own app over the one opened after it.
   let moves = 0;
@@ -543,6 +678,7 @@ export async function run(boot) {
     const page = Array.isArray(raw) ? { body: raw } : raw;
     const t0 = performance.now();
     const rec = beginPage(route, t0);
+    first?.again();
     ctx.log("page", { what: full });
     // The wrapper's "Loading…" line: gone once a page starts (its components show their own placeholders, and how long
     // it took is in the trace); it comes back for a failure.
@@ -550,16 +686,21 @@ export async function run(boot) {
     ctx.route = route;
     ctx.sub = full.slice(route.length).replace(/^\//, "");
     // Every entry this page will need, asked for at once (the manifest lists them): no chain of one-by-one reads.
-    for (const n of manifest.needs?.[route] ?? []) entry(n).catch(() => {});
+    // (A site with packs: only what no pack holds has an entry to read, and nothing of that is needed to draw a page.)
+    if (!manifest.packs) for (const n of manifest.needs?.[route] ?? []) entry(n).catch(() => {});
+    // THE BARS AND THE PAGE FILL AT THE SAME TIME (12-25: one after another, a side panel waiting on the login kept the
+    // page's own body from starting, and one that failed kept it from ever being drawn). A bar that fails is tried again
+    // by itself (`barFailed`); the page stands without it.
     for (const slot of ["header", "side", "footer"]) {
       const names = page[slot] ?? manifest.layout?.[slot] ?? [];
       const key = JSON.stringify(names);
       // A header or footer the new page shares is kept, not rebuilt; each shown component hears the new route.
       if (filled[slot] !== key) {
-        filled[slot] = null; // (neither, until it is filled: a move meanwhile fills it itself)
-        await fill(slot, names);
-        if (left()) return;
         filled[slot] = key;
+        fill(slot, names).then(
+          () => ((barTries[slot] = 0), first?.drawn(slot)),
+          e => filled[slot] === key && barFailed(slot, key, e),
+        );
       }
     }
     // ACCESS (the manifest's, per page, as any website's routes): a `login` page opens only for someone logged in — the
@@ -574,6 +715,7 @@ export async function run(boot) {
     if (rec.out === "login") rec.out = "loading";
     await fill("body", page.body ?? []);
     if (left()) return;
+    first?.done();
     dispatchEvent(new CustomEvent("craftworks:route", { detail: route }));
     shellAddress();
     ctx.appsOpened.add(route);
@@ -619,6 +761,7 @@ export async function run(boot) {
     const b = document.createElement("button");
     b.id = "cw-trace"; // (hidden by the dock once it is up: the app viewer opens it)
     b.textContent = "trace";
+    b.hidden = !!first; // (not over the loading screen, unless it fails)
     b.title = "Show what this page loaded, in order";
     b.style.cssText = "position:fixed;right:12px;bottom:66px;font-size:12px;padding:4px 8px;opacity:.7;z-index:2147483001";
     const panel = document.createElement("section");
@@ -672,11 +815,13 @@ export async function run(boot) {
   const routeIn = (man, full) => Object.keys(man.pages).filter(r => full === r || full.startsWith(r === "/" ? "/" : `${r}/`)).sort((a, b) => b.length - a.length)[0] ?? "/";
   try {
     ctx.log("loader started", { what: `loader v${VERSION}` });
+    racing().catch(() => {}); // (asked beside the manifest; a failure is met by the first package)
     const m = await boot.manifest();
     manifest = JSON.parse(new TextDecoder().decode(m.bytes));
     // The SITE's version (its manifest's hash): what every health report names — one package's hash cannot tell two
     // releases apart that left it unchanged.
     ctx.siteV = hex(await crypto.subtle.digest("SHA-256", m.bytes)).slice(0, 12);
+    startPacks();
     await installRuntime(manifest.runtime);
     // THE LATEST VERSION, AT ONCE (owner 10-25): the page starts with the manifest served, each package fetched as
     // the page requires it — never held for all of them, never an older version run instead (a release is published
@@ -736,11 +881,14 @@ export async function run(boot) {
       // (A new RUNTIME is a reload: the one installed stays this page's.)
       if (!["uses", "identity_prior", "theme", "layout", "runtime"].every(same)) return false;
       const names = [...new Set([...Object.keys(manifest.packages), ...Object.keys(next.packages)])];
-      const changed = names.filter(n => manifest.packages[n]?.sha256 !== next.packages[n]?.sha256);
+      // (A PACK is the same packages a second time: those are compared one by one.)
+      const changed = names.filter(n => manifest.packages[n]?.sha256 !== next.packages[n]?.sha256 && (next.packages[n] ?? manifest.packages[n]).kind !== "pack");
       if (changed.some(n => (next.packages[n] ?? manifest.packages[n]).kind !== "module")) return false;
       manifest = next;
       ctx.apps = appsOf(manifest);
       for (const n of changed) loaded.delete(n), entries.delete(n), read.delete(n);
+      // (Each changed one fetched by itself: the new packs would bring all of them again.)
+      packs.clear();
       for (const slot of Object.keys(filled)) filled[slot] = null;
       ctx.log("newest", { what: `taken in place (no reload): ${changed.join(", ") || "the manifest"}` });
       show(route()).catch(fail);
@@ -884,6 +1032,7 @@ export async function run(boot) {
       if (r?.out === "loading") r.out = "said";
       else visit.routes.push({ r: ctx.route, out: "said" });
       ctx.log("page", { what: `${location.hash}: ${said}` });
+      first?.done(); // (the page's answer, said on it)
       status.textContent = faultNow?.say(e) ?? said;
       status.className = "said";
       status.hidden = false;
@@ -900,6 +1049,7 @@ export async function run(boot) {
     }
     if (visit.n === 0) setTimeout(sendVisit, 2000);
     boot.log("page failed", { what: `${location.hash}: ${said}${e?.stack ? ` — ${String(e.stack).split("\n").slice(0, 3).join(" | ")}` : ""}` });
+    if (first) return first.failed(said);
     status.textContent = `Could not load: ${said}`;
     status.className = "bad";
     status.hidden = false;
