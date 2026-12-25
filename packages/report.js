@@ -260,21 +260,27 @@ export async function start(ctx) {
       foot.replaceChildren(...(r.mine ? [h("button", { type: "button", className: "cw-btn", textContent: "Your reports", onclick: () => (d.close(), (location.hash = "#/reports")) })] : []), h("button", { type: "button", className: "cw-btn primary", textContent: "Done", onclick: () => d.close() }));
       ctx.background("report: its parts said", r.parts.then(all => (more.textContent = !all ? "Your words went, but the rest of it did not." : picture ? "The picture went too." : "")));
     };
+    // (Another way out, where the node is slow or refuses.)
+    const offerCopy = () =>
+      foot.querySelector(".copy") || cancel.before(h("button", { type: "button", className: "cw-btn copy", textContent: "Copy it instead", onclick: e => ctx.background("report: copied", theme.copy([what, why, say.value.trim(), on.checked ? details : null].filter(Boolean).join("\n\n")).then(() => (e.target.textContent = "Copied"))) }));
     go.onclick = async () => {
       go.disabled = say.disabled = on.disabled = true;
       go.textContent = "Sending…";
       note("Sending…");
+      // SLOW (12-25, a login stuck on frozen peers: sent after 5 s, 64 s, more): said, never a bare "Sending…".
+      const slow = setTimeout(() => (note("Your node is busy, so this is taking longer. Still trying: keep this page open."), offerCopy()), 10000);
       try {
         if (on.checked) await reading;
-        sent(await send({ from, what, why, text: say.value.trim(), details: on.checked ? details : null, picture: picture?.bytes ?? null }, () => note("Your node is busy. Trying again…")));
+        sent(await send({ from, what, why, text: say.value.trim(), details: on.checked ? details : null, picture: picture?.bytes ?? null }, () => note("Your node is busy. Still trying: keep this page open.")));
       } catch (e) {
         // (Kept as typed; copied, it can go another way: a node that takes nothing takes no report either.)
         note(`Not sent, and nothing you wrote is lost. ${ctx.say(e).replace(/^sending a report: /, "").replace(/^./, c => c.toUpperCase())}`, true);
         say.disabled = on.disabled = false;
         go.textContent = "Try again";
         ready();
-        if (!foot.querySelector(".copy"))
-          cancel.before(h("button", { type: "button", className: "cw-btn copy", textContent: "Copy it instead", onclick: e => ctx.background("report: copied", theme.copy([what, why, say.value.trim(), on.checked ? details : null].filter(Boolean).join("\n\n")).then(() => (e.target.textContent = "Copied"))) }));
+        offerCopy();
+      } finally {
+        clearTimeout(slow);
       }
     };
     shown = d;
