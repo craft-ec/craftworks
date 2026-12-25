@@ -74,7 +74,7 @@ async function ticks({ said, marks = [], early = false, owner = false, abouts = 
     },
     roles: { of: async () => ({ settled: Promise.resolve(), left: false, namesMe: true, roster: () => [], role: () => null, policy: () => "members" }) },
     keys: { writable: async () => true },
-    storage: { table: async n => tables[n] ?? { settled: Promise.resolve(), rows: () => [], put: nop } },
+    storage: { listPublicTables: nop, table: async n => tables[n] ?? { settled: Promise.resolve(), rows: () => [], put: nop } },
     auth: {
       identity: {
         upkeepStatus: async () => ({ upkeep: { decided: [...decided] } }),
