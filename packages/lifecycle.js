@@ -23,7 +23,8 @@ export async function start(ctx) {
   // implementation and standard for all lifecycle?"): `progress: { STATE: text | (key, detail) => text }` — said while
   // the process is in that state; `after` (ms): only once it has lasted that long (a quick step never flickers);
   // `ended: { STATE: { text } }` — it FAILED, with this said until it is put away; `{ text, ms, then }` — still working for
-  // `ms` more, then done with `then` said; `kept`: a finished one stays on the list. The list: `procs()`, said by `tasks`.
+  // `ms` more, then done with `then` said; `kept`: a finished one stays on the list, in
+  // `tasks`' words for it done (its text is the one it was under way with). The list: `procs()`, said by `tasks`.
   // A BUILD's accounts as its state says them (`build` machine): the list, or null when it cannot say whom it holds.
 const accountsOf = at => (at.s === "LISTS" || at.s === "UNREGISTERED" || at.s === "RETIRED" ? at.detail?.accounts ?? null : null);
 const names = (at, did) => !!did && Array.isArray(accountsOf(at)) && accountsOf(at).includes(did);
@@ -61,9 +62,8 @@ const MACHINES = {
       },
       ended: {
         MEMBER: { from: ["WALKING", "JOINING", "CREATING"], text: "Recovering your account (4 of 4): opening your spaces and tables — keep this page open a minute", ms: 90000, then: "Your account is ready on this device" },
-        JOIN_FAILED: { text: "Recovery stopped — try the recovery words again (the trace says why)" },
+        JOIN_FAILED: { text: "Recovery stopped — try the recovery words again" },
       },
-      kept: true,
       events: {
         login: { from: "*", to: "CONFIRMING_CHANNEL" },
         walk: {
@@ -412,7 +412,7 @@ const MACHINES = {
       .then(ix => ix.health({ k: `lifecycle-${machine}`, s: String(key).slice(0, 12), to: `${from}>${to}`, why: `${event}: ${from} → ${to}${detail?.why ? ` — ${String(detail.why).slice(0, 160)}` : ""}`, d: detail })));
 
   // THE PROCESSES SHOWN: one per process in progress, and how the last ones ended (`machine|key` → { id, machine, s:
-  // "doing" | "done" | "failed", text, why, at, after, detail, href }). `craftworks:progress` on every change; the `tasks`
+  // "doing" | "done" | "failed", text, why, at, after, detail, about, href }). `craftworks:progress` on every change; the `tasks`
   // service says them in words and the header lists them (owner 12-24: the floating bubble covered the page and named
   // nothing). `href`: the page it was started on. Kept: what failed, until it is put away; of the others the newest 40.
   const procs = new Map();
@@ -423,10 +423,12 @@ const MACHINES = {
     const m = MACHINES[machine];
     if (!m.progress && !m.ended) return;
     const id = `${machine}|${key}`;
+    // (Its last stage still under way, and the state said again — an account loaded within it: nothing changed.)
+    if (from === to && timers.has(id)) return;
     clearTimeout(timers.get(id));
     timers.delete(id);
     const was = procs.get(id);
-    const put = p => (procs.delete(id), procs.set(id, { id, machine, href: globalThis.location?.hash ?? "", after: 0, detail, ...was, at: Date.now(), ...p }), prune(), say());
+    const put = p => (procs.delete(id), procs.set(id, { id, machine, href: globalThis.location?.hash ?? "", after: 0, detail, ...was, why: "", at: Date.now(), ...p }), prune(), say());
     const now = textOf(m.progress?.[to], key, detail);
     // (A text function may say nothing for this one: a background save.)
     if (now) return put({ s: "doing", text: now, after: m.after ?? 0 });
@@ -442,6 +444,12 @@ const MACHINES = {
   function prune() {
     const over = [...procs.values()].filter(p => p.s === "done");
     for (const p of over.slice(0, Math.max(0, over.length - 40))) procs.delete(p.id);
+  }
+  // WHAT a process is about (a title, a place), for its words: on the page only — a move's detail is reported and kept in
+  // the journal, this never is.
+  function tellAbout(machine, key, about) {
+    const p = procs.get(`${machine}|${key}`);
+    if (p) (p.about = { ...p.about, ...about }), say();
   }
   // Put away (a failure the person has read).
   const putAway = ids => {
@@ -575,15 +583,19 @@ const MACHINES = {
     return handle;
   }
   // DELETE `what` (a kind: "item", "space", "device") through its machine: `fn()` does it; `ends` says how it ends
-  // ("hidden" or "gone"). A refusal is recorded with why, and thrown on.
+  // ("hidden" or "gone"). A refusal is recorded with why, and thrown on. `fn` is given `tell({ kind, title, text, space,
+  // pub })`: what it is, told before it goes, for the list alone (`tellAbout`).
+  // (Its key by the id's END: an item's starts with its account or space, so two of one place were one process — the second
+  // of two at once failed as a move not allowed.)
   async function deleting(what, id, fn, ends = "gone") {
-    const key = `${what}:${String(id).slice(0, 24)}`;
+    const key = `${what}:${String(id).slice(-24)}`;
     transition("delete", key, "request", { what });
     try {
-      const r = await fn();
+      const r = await fn(about => tellAbout("delete", key, about));
       transition("delete", key, ends, { what });
       return r;
     } catch (e) {
+      tellAbout("delete", key, { why: ctx.say?.(e) });
       transition("delete", key, "refuse", { what, why: String(e?.message ?? e).slice(0, 120) });
       throw e;
     }

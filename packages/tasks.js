@@ -10,25 +10,27 @@
 //   tasks.putAway(id)      // a failure read: off the list (else it stays until the same thing is saved)
 //   // A PAGE'S OWN long work (a publish): one row, said by the page. The same id again replaces it (a retry).
 //   const t = tasks.add({ id, what, where, href, title, covers })   // covers: rows it stands for ("up|name|size", "video|ref");
-//   t.update({ what, where, p })  t.done({ what, where, href })      // title: the saves of an item so titled are its own
+//   t.update({ what, where, p })  t.done({ what, where, href })      // (`what`: in words for it DONE); title: the saves of an item so titled are its own
 //   t.fail(why, { what, retry })  t.drop()
 const SPACE = /^x([0-9a-f]{12})-(?:pub-)?(.+)$/;
 // The account's own tables a person knows by what they hold (a space's: `ITS`).
 const OWN = { card: "your card", people: "the people you follow and your friends", tags: "your labels", installed: "your apps", spaces: "your list of spaces", blog: "your blog's front page", tokens: "your tokens", appdata: "an app's data", asks: "your request to join", spacemail: "a space's mail" };
 const ITS = { acts: "this space's settings", channels: "this space's channels", about: "this space's description" };
-// (An act that is not a setting.)
-const ACTS = { invite: "an invite", "revoke-invite": "an invite taken back", added: "a new member", admitted: "a new member", join: "that you joined", leave: "that you left", assign: "a member's role", role: "a role", hide: "something hidden", unban: "someone let back in", reject: "an answer to a request" };
+// (An act that is not a setting; null: the delete says it.)
+const ACTS = { invite: "an invite", "revoke-invite": "an invite taken back", added: "a new member", admitted: "a new member", join: "that you joined", leave: "that you left", assign: "a member's role", role: "a role", hide: null, unban: "someone let back in", reject: "an answer to a request" };
 const SIGNALS = { vote: "your vote", save: "an item on your Saved page", share: "your share of an item", react: "your reaction", tag: "your tag" };
 
 // WHAT A SAVE IS, from its table and rows: { verb: "save" | "send", noun, item? } or null (nothing a person would name).
 // `signalOf(emoji)`: the signal's id; `labelOf(kind)`: the kind's name, or null.
+const quoted = r => {
+  const t = String(r.title || r.text || "").replace(/\s+/g, " ").trim();
+  return t ? ` “${t.length > 48 ? `${t.slice(0, 47).trimEnd()}…` : t}”` : "";
+};
+const upper = s => String(s ?? "").replace(/^./, c => c.toUpperCase());
+const lower = label => (/^[A-Z]{2}/.test(label) ? label : label[0].toLowerCase() + label.slice(1));
 export function nounOf(table, rows, { signalOf, labelOf }) {
   const [, , own = null] = SPACE.exec(table) ?? [];
   const base = own ?? table;
-  const quoted = r => {
-    const t = String(r.title || r.text || "").replace(/\s+/g, " ").trim();
-    return t ? ` “${t.length > 48 ? `${t.slice(0, 47).trimEnd()}…` : t}”` : "";
-  };
   if (/^doc-/.test(base)) return { verb: "save", noun: "your changes", item: base.slice(4) };
   for (const r of rows) {
     if (r.kind === "message") return { verb: "send", noun: `your message${quoted(r)}` };
@@ -37,14 +39,21 @@ export function nounOf(table, rows, { signalOf, labelOf }) {
     if (r.kind === "reaction") return SIGNALS[signalOf(r.emoji)] ? { verb: "save", noun: SIGNALS[signalOf(r.emoji)] } : null;
     // (Of the account's own tables only these two hold its items: another keeps copies — what was opened, what is kept.)
     const label = r.kind && (own !== null || base === "journal" || base === "posts") && labelOf(r.kind);
-    if (label) return { verb: "save", noun: `your ${/^[A-Z]{2}/.test(label) ? label : label[0].toLowerCase() + label.slice(1)}${quoted(r)}` };
-    if (r.act && ACTS[r.act]) return { verb: "save", noun: ACTS[r.act] };
+    if (label) return { verb: "save", noun: `your ${lower(label)}${quoted(r)}` };
+    if (r.act in ACTS) return ACTS[r.act] && { verb: "save", noun: ACTS[r.act] };
     if (own === null && base === "mailbox" && !r.gone && /^sent\//.test(r.key)) return { verb: "send", noun: `your mail${quoted(r)}` };
     if (own === null && base === "pins") return { verb: "save", noun: /^pref:/.test(r.key) ? "your preferences" : "your pins" };
     if (own === null && base === "files" && /^u\//.test(r.key) && !r.gone) return { verb: "save", noun: `your file${quoted(r)}` };
   }
   const noun = own === null ? OWN[base] : (ITS[base] ?? null);
   return noun ? { verb: "save", noun } : null;
+}
+// A DELETE in words, as it stands (`s`): `what` it is of ("item", "space", "device") and what was told of it (`about`).
+export function deleteOf(s, what, about, { labelOf }) {
+  const label = about?.kind && (labelOf(about.kind) ?? (["message", "comment"].includes(about.kind) ? about.kind : null));
+  if (what === "space") return `${{ doing: "Removing", done: "Removed", failed: "Not removed:" }[s]} ${about?.title ? `the space${quoted(about)}` : "a space"} from your list`;
+  if (what === "device") return `${{ doing: "Removing", done: "Removed", failed: "Not removed:" }[s]} a device from your account`;
+  return `${{ doing: "Deleting", done: "Deleted", failed: "Not deleted:" }[s]} ${label ? `the ${lower(label)}` : "an item"}${quoted(about ?? {})}`;
 }
 const SAID = { save: { doing: "Saving", done: "Saved", failed: "Not saved:" }, send: { doing: "Sending", done: "Sent", failed: "Not sent:" } };
 
@@ -77,14 +86,19 @@ export async function start(ctx) {
   };
   // ONE PROCESS as it is said, or null (nothing a person would name).
   async function told(p) {
-    const base = { ids: [p.id], s: p.s, at: p.at, why: p.why || null, href: p.href };
-    if (p.machine !== "save") return { ...base, what: p.text.replace(/…$/, ""), where: "", why: null };
+    const base = { ids: [p.id], s: p.s, at: p.at, why: upper(p.why) || null, href: p.href };
+    if (p.machine === "delete") {
+      const { space: at, pub, why } = p.about ?? {};
+      const where = p.detail.what !== "item" || !p.about?.kind ? "" : await whereOf(at ? `x${at.slice(0, 12)}-posts` : pub ? "posts" : "journal");
+      return { ...base, why: p.s === "failed" ? upper(why || p.why) || null : null, what: deleteOf(p.s, p.detail.what, p.about, names), where };
+    }
+    if (p.machine !== "save") return { ...base, what: p.text.replace(/…$/, ""), where: "" };
     const rows = p.detail.rows ?? [];
     const n = nounOf(p.detail.what, rows, names);
     if (!n) return null;
     const title = n.item ? await ctx.optional("tasks: a title", titleOf(p.detail.what, n.item), () => null) : null;
     // (The store's own words name its table first; the row says what it is.)
-    const why = (p.why ?? "").replace(`${p.detail.what}: `, "").replace(/^./, c => c.toUpperCase()) || null;
+    const why = upper((p.why ?? "").replace(`${p.detail.what}: `, "")) || null;
     return { ...base, why, what: `${SAID[n.verb][p.s]} ${n.noun}${title ? ` to “${title}”` : ""}`, noun: `${n.verb}|${n.noun}|${n.item ?? ""}`, where: await whereOf(p.detail.what), keys: rows.map(r => `${p.detail.what}|${r.key}`), item: n.item, titles: rows.map(r => r.title).filter(Boolean) };
   }
   // The person's own saves and the rest of the page's processes: one line for the same thing in the same place (a post is
