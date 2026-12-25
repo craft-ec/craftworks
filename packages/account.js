@@ -50,91 +50,6 @@ export async function mount(ctx, el) {
     .acc .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: var(--cw-space-2) 0 var(--cw-space-3); }
   }` });
 
-  // YOUR ADDRESSES ELSEWHERE (`confirm`): a website or a GitHub name this account says is its own, what to put there, and
-  // whether a list this person uses has found it.
-  async function alsoOn() {
-    const confirm = await ctx.require("confirm");
-    const sec = h("section");
-    const slot = h("div");
-    const said = h("p", { className: "line said note" });
-    const day = at => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-    const copy = (label, value) => {
-      const b = h("button", { type: "button", className: "cw-btn", textContent: "Copy", onclick: () => theme.copy(value).then(() => (b.textContent = "Copied"), e => (b.textContent = ctx.say(e))) });
-      return h("div", { className: "id" }, h("b", { textContent: label }), h("code", { textContent: value }), b);
-    };
-    const how = x => {
-      const git = x.key.startsWith("github:");
-      const name = x.key.slice(x.key.indexOf(":") + 1);
-      return h(
-        "details",
-        { open: !x.seen },
-        h("summary", { textContent: "What to put there" }),
-        ...(git
-          ? [h("p", { className: "note", textContent: `On GitHub, make a public repository named “${name}”, the same as your account. Add a file named craftworks.txt to it, with this line:` }), copy("Line", confirm.lineOf(s.did))]
-          : [
-              h("p", { className: "note", textContent: "Add this tag to your front page, inside its head:" }),
-              copy("Tag", confirm.tagOf(s.did)),
-              h("p", { className: "note", textContent: `Or serve a file at ${x.shown}/.well-known/craftworks.txt with this line:` }),
-              copy("Line", confirm.lineOf(s.did)),
-            ]),
-      );
-    };
-    const view = ctx.view(slot, {
-      read: () => confirm.mine(),
-      empty: () => false,
-      draw: list =>
-        h(
-          "div",
-          { className: "cw-rows" },
-          ...list.map(x => {
-            const off = h("button", { type: "button", className: "cw-btn", textContent: "Remove" });
-            off.onclick = async () => {
-              off.disabled = true;
-              said.textContent = "";
-              try {
-                await confirm.remove(x.key);
-                view.refresh();
-              } catch (e) {
-                said.textContent = `Not removed: ${ctx.say(e)}`;
-                off.disabled = false;
-              }
-            };
-            return h("div", {}, theme.row({ pic: icon("globe"), name: x.shown, sub: x.seen ? `Checked ${day(x.seen.at)}. Shown on your card.` : "Not checked yet. Not shown on your card.", end: [off] }), how(x));
-          }),
-        ),
-    });
-    const form = h(
-      "form",
-      { className: "card-form" },
-      h("label", {}, "Your website or GitHub", h("input", { name: "address", maxLength: 200, autocomplete: "off", placeholder: "example.com or github.com/name", spellcheck: false })),
-      h("button", { className: "cw-btn primary", textContent: "Add" }),
-    );
-    form.onsubmit = async e => {
-      e.preventDefault();
-      const at = form.elements.address;
-      if (!confirm.parse(at.value)) return void (said.textContent = "Type a website's front address, like example.com, or github.com/ and a name.");
-      form.querySelector("button").disabled = true;
-      said.textContent = "Saving…";
-      try {
-        const a = await confirm.add(at.value);
-        at.value = "";
-        said.textContent = `${a.shown} is added. Put the line there next.`;
-        view.refresh();
-      } catch (err) {
-        said.textContent = `Not added: ${ctx.say(err)}`;
-      }
-      form.querySelector("button").disabled = false;
-    };
-    sec.append(
-      h("h3", { textContent: "Also on" }),
-      h("p", { className: "note", textContent: "Show that a website or GitHub account is yours too. This is public: anyone can see that they belong together, and may remember it after you remove it here." }),
-      slot,
-      form,
-      said,
-    );
-    return sec;
-  }
-
   // Each sub-page: made only when it is the one shown.
   const sections = {
     // PERMISSIONS: who may comment and vote on what you post, by default (each post can say otherwise), and who may
@@ -177,7 +92,6 @@ export async function mount(ctx, el) {
           cardSaid.textContent = `Could not publish: ${ctx.say(err)}`;
         }
       };
-      box.append(await alsoOn());
     },
 
     async nodes() {
@@ -566,9 +480,8 @@ export async function mount(ctx, el) {
   };
   // MODERATION: what this person sees in Discover — their own list (what they flagged) and the lists they apply.
   sections.moderation = async () => {
-    const [moderation, directory, confirm] = await Promise.all(["moderation", "directory", "confirm"].map(n => ctx.require(n)));
+    const [moderation, directory] = await Promise.all(["moderation", "directory"].map(n => ctx.require(n)));
     const lists = await moderation.lists();
-    const checks = await confirm.lists();
     const sec = document.createElement("section");
     const el = (tag, props = {}, ...kids) => {
       const e = Object.assign(document.createElement(tag), props);
@@ -596,16 +509,10 @@ export async function mount(ctx, el) {
               return el("li", { className: "id" }, n, " ", el("button", { type: "button", className: "cw-btn", textContent: "Stop applying", onclick: async () => ((await (await (await ctx.require("edge")).people()).set("modlist", did, false)), draw()) }));
             }))
           : el("p", { className: "note", textContent: "None. Press a person's name to apply their list." }),
-        // WHOSE CHECKS OF ADDRESSES count for this person (`confirm`): the “Also on” lines on people's cards.
-        el("h3", { textContent: "Address checks you use" }),
-        checks.list().length
-          ? el("ul", {}, ...checks.list().map(did => el("li", { className: "id" }, directory.nameEl(did), " ", el("button", { type: "button", className: "cw-btn", textContent: "Stop using", onclick: () => checks.set(did, false).then(draw) }))))
-          : el("p", { className: "note", textContent: "None, so no “Also on” lines are shown on people's cards." }),
       );
     };
     draw();
     lists.onChange(draw);
-    checks.onChange(draw);
     box.append(sec);
   };
   // CONTENT: what this person chooses to see — adult content (items tagged NSFW), off unless turned on; kept with the
