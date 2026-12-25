@@ -86,6 +86,7 @@ export async function start(ctx) {
     .cw-rep .pic label:focus-within { outline: 2px solid var(--cw-accent); outline-offset: 1px; }
     .cw-rep .pic img { max-width: 160px; max-height: 100px; border: 1px solid var(--cw-line); border-radius: var(--cw-radius-sm); display: block; }
     .cw-rep .pic span { color: var(--cw-muted); font-size: var(--cw-text-sm); }
+    .cw-rep .mine { justify-self: start; color: var(--cw-muted); font-size: var(--cw-text-sm); }
     .cw-rep details summary { cursor: pointer; font-weight: 600; font-size: var(--cw-text-sm); padding: 2px 0; }
     .cw-rep pre { margin: var(--cw-space-2) 0 0; padding: var(--cw-space-3); max-height: 260px; overflow: auto; background: var(--cw-chrome); border-radius: var(--cw-radius-sm); font-size: var(--cw-text-xs); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
     .cw-rep footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--cw-space-2); padding: var(--cw-space-3) var(--cw-space-5) var(--cw-space-4); border-top: 1px solid var(--cw-line); }
@@ -230,11 +231,15 @@ export async function start(ctx) {
     const ready = () => (go.disabled = !say.value.trim() && !what);
     ready();
     const title = h("h2", { textContent: "Report a problem", id: "cw-rep-title" });
+    // (What they reported before, and what became of it: once this page knows who they are.)
+    const mine = h("button", { type: "button", className: "cw-flat mine", hidden: true, textContent: "Your reports", onclick: () => (d.close(), (location.hash = "#/reports")) });
+    ctx.background("report: your reports", ctx.optional("report: the account", ctx.require("space").then(s => s.account()), () => null).then(me => (mine.hidden = !me)));
     const inside = h("div", { className: "in" },
       what ? h("p", { className: "about" }, icon("alert"), h("b", { textContent: what }), h("span", { textContent: why ?? "" })) : null,
       h("label", { className: "say" }, what ? "Anything to add?" : "What went wrong?", say),
       pic,
       h("div", {}, theme.setting("Include what this page did", "It helps find the cause. It can name your spaces, files and people.", on), sees),
+      mine,
     );
     const cancel = h("button", { type: "button", className: "cw-btn", textContent: "Cancel", onclick: () => d.close() });
     const foot = h("footer", {}, said, cancel, go);
