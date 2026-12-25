@@ -1815,6 +1815,19 @@ export async function start(ctx) {
     const dids = [...new Set([...String(body ?? "").matchAll(/\(person:(did:craftec:[1-9A-HJ-NP-Za-km-z]{20,64})\)/g)].map(m => m[1]))].filter(d => d !== me);
     for (const did of dids) await index.send(did, { kind: "mention", ref, itemKind: kind, from: me, text: String(body).slice(0, 280), at: Date.now() }).catch(e => ctx.failed("posts", e, `telling ${did.slice(12, 20)}… of a mention: ${e.message}`));
   };
+  // A COMMENT to be shown where its thread opens (a mention or a notification opened at it: `activity`): marked `sought` in
+  // what `thread` gives (`comments` goes to it), for as long as a slow page may take to come.
+  let sought = null;
+  const lookFor = ref => {
+    const mine = (sought = { ref });
+    setTimeout(() => sought === mine && (sought = null), 60000);
+  };
+  const threadShown = async (ref, o) => {
+    const cs = await thread(ref, o);
+    const mark = xs => xs.forEach(c => ((c.sought = c.ref === sought.ref), mark(c.replies ?? [])));
+    if (sought) mark(cs);
+    return cs;
+  };
   const told = (p, ref, kind, body) => (ref && ctx.background("items: mentionsTold", mentionsTold(ref, kind, body)), p);
   // What changes one of this person's items keeps their list in step (`yours`).
   const listing = f => async (ref, ...a) => {
@@ -1859,5 +1872,5 @@ export async function start(ctx) {
     },
     // THE RANKING (a feed's sort), the one: what `list` orders by — for a list made of several (`tag`'s).
     rank: (list, sort = "new", by = null) => [...list].sort(sorter(sort, by)),
-    yoursWhole, room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], thread), vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
+    yoursWhole, room: roomOf, route, placeOf, homeIdOf, uploadPlace, setAudienceHere: listing(setAudienceHere), mayWriteOn: ctx.total("items.mayWriteOn", () => false, mayWriteOn), pageOf, linkOf, refOf, appOf, list: ctx.total("items.list", () => [], list), feed: ctx.total("items.feed", () => [], feed), get: ctx.total("items.get", () => null, get), setFiles: listing(setFiles), attach, attached: ctx.total("items.attached", () => [], attached), history, publicIn: ctx.total("items.publicIn", () => [], publicIn), inPlaces: ctx.total("items.inPlaces", () => [], inPlaces), following, thread: ctx.total("items.thread", () => [], threadShown), lookFor, vote, remove: async ref => { const out = await remove(ref); noteYours(ref, true); return out; }, boards: ctx.total("items.boards", () => [], boards), boardOf: ctx.total("items.boardOf", () => null, boardOf), spaceIdOf, publicSpaces: ctx.total("items.publicSpaces", () => [], publicSpaces), publicSpace: ctx.total("items.publicSpace", () => null, publicSpace), outsideOf: ctx.total("items.outsideOf", () => null, outsideOf), syncPublic, settleSaid, settleAll, refsAbout, signal, view, used, tagsOf, normalTags, isNsfw, nsfwShown, visible: (list, where = {}) => shownOf(list, where), onChange: f => changed.push(f) };
 }

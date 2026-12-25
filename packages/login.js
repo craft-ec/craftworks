@@ -17,15 +17,25 @@ export async function start(ctx) {
   await ctx.require("keys");
   const { glue } = await ctx.require("node");
   const theme = await ctx.require("theme");
+  const life = await ctx.require("lifecycle");
 
+  const again = () => location.reload();
   async function session({ tab = "login" } = {}) {
-    return (await auth.check.strict()) ?? dialog(tab);
+    const already = await auth.check.strict();
+    if (already) return already;
+    const at = location.hash;
+    const s = await dialog(tab);
+    // THE PAGE LEFT WHILE THE DIALOG WAS OPEN (the browser's Back, a link): what is on screen was drawn for a guest, and
+    // whoever asked no longer shows anything — the page starts again, as after a guest's login-needed (below). (12-25,
+    // k105: it only ever did by chance, when some read of the guest page asked for a login just then.)
+    if (s && location.hash !== at) again();
+    return s;
   }
   // A GUEST tried what needs someone logged in (`space.loginNeeded`): the dialog, once at a time; logged in, the page
   // starts again (as at Log out: nothing made for the guest reaches the session).
   let asking = null;
   addEventListener("craftworks:login-needed", () => {
-    asking ??= ctx.background("login: async", (async () => (await auth.check.strict()) ?? dialog("login"))().then(s => s && location.reload())).finally(() => (asking = null));
+    asking ??= ctx.background("login: async", (async () => (await auth.check.strict()) ?? dialog("login"))().then(s => s && again())).finally(() => (asking = null));
   });
 
   // ONE DIALOG at a time, whichever path asks (`session`, a guest's login-needed): a second asker is given the one open
@@ -179,7 +189,10 @@ export async function start(ctx) {
       const done = a => {
         moves += 1;
         box.remove();
-        resolve(auth.accept(a));
+        const s = auth.accept(a);
+        // (Who asked for the login loads the page again, at once: what the journal owes goes over with it.)
+        life.carry();
+        resolve(s);
       };
       // BUSY: while a step runs (making the account, joining, logging in), nothing in the dialog can be pressed — not
       // even ✕: closing half-way would leave a member made and a session open behind a closed dialog.
@@ -218,9 +231,19 @@ export async function start(ctx) {
           const go = form.querySelector("button:not(.swap)");
           free ? (go.disabled = true) : hold(true);
           let r;
+          // HOW LONG IT HAS TAKEN, AND AT WHAT, once it is slow (owner 12-25: "Working…" and nothing else for 3 minutes).
+          // (`tell`: the step it is at, by who runs it; none yet: the node has not answered.)
+          const t0 = performance.now();
+          let at = form === device ? "Your node is busy and has not checked your PIN yet" : null;
+          const tell = what => (at = what);
+          const clock = ctx.every(box, 1000, () => {
+            const s = Math.round((performance.now() - t0) / 1000);
+            if (at && s >= 5) say(form, `Working… ${at} (${s} s).`);
+          });
           try {
-            r = await run().catch(err => ({ error: ctx.say(err) }));
+            r = await run(tell).catch(err => ({ error: ctx.say(err) }));
           } finally {
+            clock();
             free ? (go.disabled = false) : hold(false);
           }
           ctx.log("login", { what: `${form.className || "form"}: ${r?.unlocked ? "logged in" : r ? `said: ${why(r)}` : "next step shown"}` });
@@ -305,7 +328,7 @@ export async function start(ctx) {
         // (Not while an earlier version has not answered: the note says one may be here.)
         if (!saved.size && !pick.hidden && !auth.unread()) show("find");
       })());
-      on(device, async () => auth.unlock(device.pin.value, chosen, { another: !chosen && saved.size > 0 }));
+      on(device, async tell => auth.unlock(device.pin.value, chosen, { another: !chosen && saved.size > 0, tell }));
 
       // 2. AN ACCOUNT NOT SAVED HERE: found by its id, shown, then its proof — its passphrase where it set one, else its
       // words. (`found`: null — the words alone, which name their account themselves.)

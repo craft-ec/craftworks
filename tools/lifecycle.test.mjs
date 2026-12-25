@@ -54,7 +54,7 @@ const ctx = {
       return { table: async n => (store.tables[n] ??= { rows: () => [...(store.rows[n] ??= new Map())].map(([key, value]) => ({ key, value })), put: async (k, v) => ((store.writes = (store.writes ?? 0) + 1), row(n, k, v)), putRows: async rows => { store.writes = (store.writes ?? 0) + 1; for (const [k, v] of rows) row(n, k, v); } }) };
     }
     if (name === "auth") return { check: async () => ({ member: "dev" }) };
-    if (name === "index") return { health: async item => (healths.push(item), true) };
+    if (name === "health") return { report: async item => (healths.push(item), true) };
     if (name === "node") return { glue: { group_steps: () => JSON.stringify(groupSteps) } };
     throw new Error(`no ${name}`);
   },
@@ -195,6 +195,15 @@ test("progress is the lifecycle's: one process each, how it ended kept, a failur
   } finally {
     globalThis.dispatchEvent = was;
   }
+});
+
+test("a report never names a space asked to join", async () => {
+  healths.length = 0;
+  L.transition("join", "s-named", "ask", { s: "5a5a5a", name: "Private Club" });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(healths.length, 1);
+  assert.equal(healths[0].d.s, "5a5a5a");
+  assert.doesNotMatch(JSON.stringify(healths), /Private Club/);
 });
 
 // A REQUEST TO JOIN never hangs (owner 10-17): asked; then CANCELLED by the asker, REJECTED by one who may invite, or
@@ -479,6 +488,36 @@ test("a move this device recorded already — same event, same state — is not 
   assert.equal(await L.keepNow(), true);
   const mine = [...store.rows[day].values()].map(v => JSON.parse(v)).filter(v => v.key.startsWith("again-") && v.device === "dev" && v.at >= now);
   assert.deepEqual(mine.map(v => `${v.key}:${v.event}`).sort(), ["again-moved:lists", "again-other:absent"], "only the moves not recorded by this device written");
+  store = null;
+});
+
+// ACROSS A LOGIN's RELOAD (12-25, the owner's: 60 s behind an accepted PIN, asking whether the moves were kept): what is
+// owed, in flight or not, rides in the frame's name; the page after it writes it — for that account alone, once.
+test("a login's owed moves are carried over its reload, taken by that account's session only, and the name emptied", async () => {
+  const page = async () => lifeMod.start(ctx);
+  store = { tables: {}, rows: {}, puts: 0, failAt: 0 };
+  globalThis.name = "";
+  const before = await page();
+  assert.equal(before.cameFromLogin, false);
+  before.transition("build", "carried-1", "lists", { accounts: ["did:a"] });
+  before.carry();
+  assert.equal(globalThis.name, "", "nobody logged in: nothing named");
+  before.transition("session", "me", "open", { did: "did:a" });
+  before.carry();
+  const name = globalThis.name;
+  const kept = () => Object.values(store.rows).flatMap(m => [...m.values()].map(v => JSON.parse(v).key)).filter(k => k === "carried-1").length;
+  const other = await page();
+  assert.equal(globalThis.name, "", "read once");
+  assert.equal(other.cameFromLogin, true);
+  other.transition("session", "me", "open", { did: "did:b" });
+  await other.keepNow();
+  assert.equal(kept(), 0, "another account's session never takes them");
+  globalThis.name = name;
+  const after_ = await page();
+  after_.transition("session", "me", "open", { did: "did:a" });
+  assert.equal(await after_.keepNow(), true);
+  assert.equal(kept(), 1, "written by the page after the reload");
+  await before.keepNow();
   store = null;
 });
 

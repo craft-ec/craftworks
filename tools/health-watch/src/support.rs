@@ -1,0 +1,48 @@
+//! SUPPORT's KEY and what it opens: shared by both tools here (`health-watch`: the pages' own reports; `reports`: what
+//! people report).
+use anyhow::{bail, Context, Result};
+use sha2::Digest;
+
+/// The bag a page's `index.point(ref)` writes: `inbox_address(sha256("craftworks pointers " + ref))`.
+pub fn pointer_address(r: &str) -> [u8; 32] {
+    let h: [u8; 32] = sha2::Sha256::digest(format!("craftworks pointers {r}").as_bytes()).into();
+    craftworks_identity::inbox_address(&h)
+}
+
+/// The support key file: the one given, else HEALTH_KEY, else ~/.config/craftworks/health.key.
+pub fn key_path(given: Option<&str>) -> std::path::PathBuf {
+    given
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::var_os("HEALTH_KEY").map(std::path::PathBuf::from))
+        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".config/craftworks/health.key"))
+}
+pub fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+/// The support key's secret seed, from its file (64 hex).
+pub fn read_key(path: &std::path::Path) -> Result<[u8; 32]> {
+    let t = std::fs::read_to_string(path).with_context(|| format!("the support key {} (HEALTH_KEY; `health-watch keygen` makes one)", path.display()))?;
+    let t = t.trim();
+    if t.len() != 64 || !t.is_ascii() {
+        bail!("the support key {}: not 64 hex", path.display());
+    }
+    let mut k = [0u8; 32];
+    for (i, b) in k.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&t[2 * i..2 * i + 2], 16).with_context(|| format!("the support key {}: not hex", path.display()))?;
+    }
+    Ok(k)
+}
+/// The PUBLIC half of a support key (what pages seal reports to: `support-config`'s `support`).
+pub fn public_of(seed: &[u8; 32]) -> [u8; 32] {
+    x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(*seed)).to_bytes()
+}
+pub fn random32() -> Result<[u8; 32]> {
+    use std::io::Read;
+    let mut b = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(b)
+}
+/// One bag item OPENED with the support key: its report, or `None` (not sealed to this key, or not a report).
+pub fn open_report(seed: &[u8; 32], payload: &[u8]) -> Option<serde_json::Value> {
+    serde_json::from_slice(&craftworks_identity::open_with(seed, payload)?).ok()
+}

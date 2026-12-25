@@ -20,7 +20,7 @@ const ONE = [
     // a tree block, a file piece: never changes, read once per page; blocks and files read through it, the sweep's
     // batch 4, 10-17); index, storage, upkeep (THE PAGE READS FIRST for its delegate, FOUNDATION §2): the frames each
     // hands the door. (The loader's newest version: through the door.)
-    { "node.js": 2, "index.js": 1, "storage.js": 1, "upkeep.js": 1 },
+    { "node.js": 2, "bags.js": 1, "storage.js": 1, "upkeep.js": 1 },
     "a GET built outside the door (`node.contract`)",
   ],
   [/\bcore\.take_got\(/g, { "node.js": 1, "blocks.js": 1, "files.js": 2 }, "a held copy TAKEN (`held_state` reads it; only immutable reads are freed)"],
@@ -63,7 +63,6 @@ const CLOCK_HOMES = {
   "video-studio.js": 4, // an encode lease: quiet for LEASE_QUIET, another device takes it; progress said every 5 s
 };
 const CLOCK_NOT_YET = {
-  "auth.js": 2, // a login waits up to 60 s for its journal moves kept — restored 11-01 (its removal lost a retirement, gate)
   "storage.js": 2, // an undecided tail not read again within a minute; a forked write's step polled FORK_WAIT — restored 11-01 (its rework broke k87-three)
   };
 // A READ's OWN TIMER, by name: `card_due` (a card's re-read by clock, A1) — page and node.

@@ -14,6 +14,8 @@ import { pathToFileURL } from "node:url";
 const load = p => import(p ? pathToFileURL(p).href : new URL("../packages/index.js", import.meta.url).href);
 const [mod, beforeMod] = [await load(process.env.INDEX_JS), process.env.INDEX_BEFORE ? await load(process.env.INDEX_BEFORE) : null];
 
+const bagsMod = await import("../packages/bags.js");
+
 // THE BAG CONTRACT (contracts-src/bag): a union, then the most work first within its two caps. (An item's work here is
 // its hash's order: which items stay is as good as drawn by lot, as with a real nonce.)
 const [ITEMS_MAX, STATE_MAX, ITEM_MAX, ROOM] = [1024, 256 * 1024, 16 * 1024, 1024 - 64];
@@ -77,7 +79,7 @@ async function page(module) {
     bytes: h => new Uint8Array(Buffer.from(h, "hex")),
     didBytes: x => x,
   };
-  const parts = { node, "bag-wasm": new Uint8Array(0) };
+  const parts = { node, "bag-wasm": new Uint8Array(0), health: { whose: () => {}, report: async () => true } };
   const ctx = {
     log: () => {},
     failed: () => {},
@@ -86,6 +88,8 @@ async function page(module) {
     optional: (_w, f, d) => Promise.resolve(typeof f === "function" ? f() : f).catch(() => d()),
     total: (_w, empty, read) => Object.assign((...a) => Promise.resolve().then(() => read(...a)).catch(empty), { strict: async (...a) => read(...a) }),
   };
+  // (The one bag read and write, its own service: the page's real one too.)
+  parts.bags = await bagsMod.start(ctx);
   const index = await module.start(ctx);
   // What was pushed since: its copies are the old ones.
   return { index, fresh: () => held.clear(), reads: () => reads };

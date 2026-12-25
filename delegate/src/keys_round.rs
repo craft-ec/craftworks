@@ -415,7 +415,9 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
             // removal, any listed node's.)
             crate::upkeep::mark(h, vec![(r.member, r.space)]);
         }
-        let waits_said = if merged.waits.is_empty() { String::new() } else { format!(": {}", merged.waits.iter().take(3).map(|w| w.chars().take(90).collect::<String>()).collect::<Vec<_>>().join(" / ")) };
+        let waits_said = if merged.waits.is_empty() { String::new() } else { format!(": {}", crate::account_round::root_waits(&merged.waits)) };
+        // (Set aside for good: said, held up by nothing.)
+        let aside_said = if merged.aside.is_empty() { String::new() } else { format!(", {} set aside for good ({})", merged.aside.len(), merged.aside[0]) };
         let cards_said = if r.reading.card_says.is_empty() { String::new() } else { format!("; cards: {}", r.reading.card_says.join(", ")) };
         // (WHOM it reads by — the list, the members learned with their ids, this read's cards: where a card is lost, said.)
         let short = |d: &str| d.get(12..20).unwrap_or(d).to_string();
@@ -426,7 +428,7 @@ fn keys_reconcile<H: Host>(h: &mut H, c: &Held, mut r: Round, m: &Mandate, now_m
             members.iter().map(|(d, id, _)| format!("{}={}", short(d), hex8(id))).collect::<Vec<_>>().join(","),
             r.reading.beekem.iter().map(|(d, id, _)| format!("{}={}", short(d), hex8(id))).collect::<Vec<_>>().join(","),
         );
-        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_IN_STEP, &format!("{}: the tree places the list ({} placed, {} waiting{waits_said}, {refused} refused){cards_said}{}", m.name, placed.len(), waiting, if owed.is_empty() { String::new() } else { format!("; {} binding(s) written (#68)", owed.len()) }));
+        followed(h, &r.member, &r.space, craftworks_rules::steps::KEYS_IN_STEP, &format!("{}: the tree places the list ({} placed, {} waiting{waits_said}, {refused} refused{aside_said}){cards_said}{}", m.name, placed.len(), waiting, if owed.is_empty() { String::new() } else { format!("; {} binding(s) written (#68)", owed.len()) }));
         // (In step, but bindings owed, the tree made or entered, or operations no feed holds: written alone — no key
         // change of the reconcile's.)
         let mut rows = extra;

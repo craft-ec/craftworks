@@ -251,7 +251,10 @@ export async function start(ctx) {
         msgs.replaceChildren(el("li", { className: "empty", textContent: title ? `This is the start of ${title}.` : "This is the start of your conversation." }));
         return;
       }
-      const atEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
+      // (Where the person has gone to stays where it is as the room is drawn again; at the end, the end.)
+      const top = msgs.getBoundingClientRect().top;
+      const anchor = atEnd ? null : [...msgs.querySelectorAll("li[data-id]")].find(li => li.getBoundingClientRect().bottom > top);
+      const from = anchor && anchor.getBoundingClientRect().top;
       const byId = new Map(items.map(m => [m.id, m]));
       const shown = items.slice(-limit);
       const earlier = items.length - shown.length;
@@ -270,18 +273,47 @@ export async function start(ctx) {
           : []),
         ...blocks(shown, byId),
       );
-      // A MESSAGE asked for (`focus`: a mention opened): shown — earlier ones brought in until it is — and marked.
-      if (focusOn && items.some(m => m.id === focusOn)) {
-        const at = msgs.querySelector(`li[data-id="${CSS.escape(focusOn)}"]`);
-        if (!at) return (limit = items.length), draw();
-        focusOn = null;
-        at.scrollIntoView({ block: "center" });
-        at.classList.add("flash");
-        setTimeout(() => at.classList.remove("flash"), 2500);
-        return;
+      // A MESSAGE asked for (`focus`: a notification or a mention opened): shown — earlier ones brought in until it is —,
+      // marked, and KEPT IN VIEW as the room is drawn again (names, reactions arriving), until the person moves.
+      if (wanted?.in === conversation.id) {
+        const at = msgs.querySelector(`li[data-id="${CSS.escape(wanted.id)}"]`);
+        if (at) {
+          atEnd = false;
+          at.scrollIntoView({ block: "center" });
+          if (!wanted.marked) {
+            const mine = Object.assign(wanted, { marked: true, flash: true });
+            setTimeout(() => ((mine.flash = false), msgs.querySelector(".flash")?.classList.remove("flash")), 2500);
+          }
+          at.classList.toggle("flash", wanted.flash);
+          return;
+        }
+        if (items.some(m => m.id === wanted.id)) return (limit = items.length), draw();
+        // (Its id says when it was written: older than what is held, the next page is read.)
+        const when = parseInt(/^t([0-9a-z]{9})/.exec(wanted.id)?.[1] ?? "", 36) || 0;
+        if (room.hasMore?.() && when <= items[0].at) {
+          bringing ??= ctx.optional("room: to the message", room.older(200), () => 0).then(n => ((bringing = null), (limit += n || 0), n ? open && draw() : missing()));
+        } else if (settled) missing();
       }
-      if (atEnd || !editing) msgs.scrollTop = msgs.scrollHeight;
+      const kept = anchor && msgs.querySelector(`li[data-id="${CSS.escape(anchor.dataset.id)}"]`);
+      if (kept) msgs.scrollTop += kept.getBoundingClientRect().top - from;
+      else if (atEnd) msgs.scrollTop = msgs.scrollHeight;
     }
+    let bringing = null;
+    const missing = () => {
+      if (wanted?.in !== conversation.id) return;
+      wanted = null;
+      say("That message is not here any more: it was deleted, or hidden.");
+    };
+    let atEnd = true;
+    let moving = null;
+    const moved = () => {
+      clearTimeout(moving);
+      moving = setTimeout(() => (moving = null), 3000);
+      if (wanted?.marked) wanted = null;
+    };
+    for (const e of ["wheel", "touchmove", "pointerdown", "keydown"]) box.addEventListener(e, moved, { passive: true });
+    // (Moved by the person, never by the room growing under them; a scrollbar held, or a flick, goes on a while.)
+    msgs.addEventListener("scroll", () => moving && (atEnd = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40));
     function drawReplying() {
       replying.hidden = !replyTo;
       if (!replyTo) return;
@@ -318,6 +350,8 @@ export async function start(ctx) {
     const send = theme.action(
       sendBtn,
       async (text, withFiles) => {
+        if (wanted?.marked) wanted = null;
+        atEnd = true;
         await room.post("message", text, { re: replyTo?.id ?? null, files: withFiles });
         // (Cleared only if nothing new was typed meanwhile.)
         if (ed.value() === text) ed.clear();
@@ -340,17 +374,26 @@ export async function start(ctx) {
     // On screen: read as it arrives (`activity`), until closed.
     const activity = await ctx.require("activity");
     activity.showing(conversation);
+    const mine = (redraw = () => open && (say(null), draw()));
     // Its messages still arriving (every author's feed tried): whoever shows the room waits on it with it.
     return {
       close: () => {
         open = false;
+        if (redraw === mine) redraw = null;
+        if (wanted?.in === conversation.id && wanted.marked) wanted = null;
         activity.showing(null);
       },
       settled: room.settled,
     };
   }
 
-  // FOCUS: the next room drawn shows message `id` (a mention opened at it: `activity.mentions`).
-  let focusOn = null;
-  return { show, focus: id => (focusOn = id) };
+  // FOCUS: the room of the container `place` shows message `id` (`activity`: a notification or a mention opened at it) —
+  // now if it is on screen, else once it is drawn.
+  let wanted = null;
+  let redraw = null;
+  function focus(id, place) {
+    wanted = { id, in: place };
+    redraw?.();
+  }
+  return { show, focus };
 }

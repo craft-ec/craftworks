@@ -121,6 +121,8 @@ export async function start(ctx) {
   const say = e => {
     const f = classify(e);
     // (A failure with no words of its kind says its own: the refusals apps throw as plain errors read as they were.)
+    // (What is still on its way, where whoever threw it knows: `d.still`, in a person's words.)
+    if (f.kind === "not-yet" && f.d?.still) return `${f.d.still} — try again in a moment.`;
     return WORDS[f.kind] ?? f.message;
   };
   const present = (el, e) => ((el.textContent = say(e)), el);

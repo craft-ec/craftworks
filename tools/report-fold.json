@@ -1,0 +1,32 @@
+{
+  "reports": [
+    { "id": "a1", "g": "aaaa", "at": 100, "v": "one" },
+    { "id": "a2", "g": "aaaa", "at": 300, "v": "one" },
+    { "id": "a2", "g": "aaaa", "at": 300, "v": "one" },
+    { "id": "b1", "g": "bbbb", "at": 110, "v": "one" },
+    { "id": "b2", "g": "bbbb", "at": 400, "v": "two" },
+    { "id": "c1", "g": "cccc", "at": 120, "v": "one" },
+    { "id": "d1", "g": "dddd", "at": 500, "v": "one" },
+    { "id": "e1", "g": "eeee", "at": 90, "v": "one" },
+    { "id": "f1", "g": "ffff", "at": 95, "v": "one" }
+  ],
+  "events": [
+    { "id": "2", "g": "aaaa", "at": 200, "s": "fixed", "vs": ["one"], "fix": "https://example.org/1" },
+    { "id": "3", "g": "bbbb", "at": 200, "s": "fixed", "vs": ["one"] },
+    { "id": "4", "g": "cccc", "at": 210, "into": "dddd" },
+    { "id": "5", "g": "cccc", "at": 220, "note": "seen on two nodes" },
+    { "id": "6", "g": "eeee", "at": 230, "s": "looking" },
+    { "id": "7", "g": "eeee", "at": 240, "s": "closed", "vs": ["one"], "say": "Not a fault" },
+    { "id": "7", "g": "eeee", "at": 240, "s": "closed", "vs": ["one"], "say": "Not a fault" },
+    { "id": "8", "g": "ffff", "at": 250, "into": "aaaa" },
+    { "id": "9", "g": "ffff", "at": 260, "into": null },
+    { "id": "10", "g": "nobody", "at": 270, "s": "fixed" }
+  ],
+  "problems": [
+    { "g": "bbbb", "s": "again", "reports": ["b2", "b1"], "notes": ["3"], "fix": null, "at": 400 },
+    { "g": "dddd", "s": "new", "reports": ["d1", "c1"], "notes": ["5"], "fix": null, "at": 500 },
+    { "g": "ffff", "s": "new", "reports": ["f1"], "notes": [], "fix": null, "at": 260 },
+    { "g": "aaaa", "s": "fixed", "reports": ["a2", "a1"], "notes": ["2"], "fix": "https://example.org/1", "at": 300 },
+    { "g": "eeee", "s": "closed", "reports": ["e1"], "notes": ["6", "7"], "fix": null, "at": 240 }
+  ]
+}

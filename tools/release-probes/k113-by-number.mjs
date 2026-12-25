@@ -3,7 +3,7 @@
 // order as everything read whole, and end when there are no more. One removed: the next takes its place. One arriving late:
 // in its place by time. Board's page shows posts older than 30 days without a press, and the next as its end is scrolled to.
 // B (fz, another account) sees A's public ones in Home the same way.
-//   node k109-by-number.mjs <fresh>
+//   node k113-by-number.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, nodeTrace, pageReady, until, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);
@@ -105,7 +105,7 @@ for (const [name, src] of [["its own", { yours: true }], ["Home", { home: true }
   const x = await settledPage(A, src, 20, x => x.n >= 3 && x.same);
   check(`quiet: ${name} shows them, and says these are all`, x.titles.filter(t => /^old/.test(t)).join() === "old 1,old 2,old 3" && x.same && x.more === false, brief(x));
 }
-const shown = u => Promise.all(u.p.frames().map(f => f.evaluate(() => [...document.querySelectorAll(".posts > div > *")].filter(e => /about /.test(e.innerText)).length).catch(() => 0))).then(ns => Math.max(...ns));
+const shown = u => Promise.all(u.p.frames().map(f => f.evaluate(() => [...document.querySelectorAll(".bd .wall > *")].filter(e => /about /.test(e.innerText)).length).catch(() => 0))).then(ns => Math.max(...ns));
 A.ev(() => (location.hash = "#/board")).catch(() => null);
 await until("Board's page shows the three", async () => (await shown(A)) === 3, 60000).catch(() => null);
 check("quiet: Board's page shows them without a press", (await shown(A)) === 3, await shown(A));

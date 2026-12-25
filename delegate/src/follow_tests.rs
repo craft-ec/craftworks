@@ -1475,6 +1475,41 @@ fn page_writes(w: &mut World, ops: &[Vec<u8>]) {
     o.commit(key.sign(&p.signed_message(false, seq, &h)).to_bytes()).unwrap();
     w.net.st.insert(o.id_bytes(), o.state());
 }
+/// A BRANCH OUR CHECK REFUSES HOLDS NOBODY'S WRITES (12-25, live: Craftworks' owner could save nothing in the space —
+/// "keys-in-step: … 6 placed, 3 waiting: key change by 649a2d9e: on a waiting operation 909f888a"): a member's stray root,
+/// refused by the creator rule, and three of the owner's own operations built on it before that rule. They can never be
+/// merged; the node's tree places the list, one current generation — it is MARKED, and a space's save is sealed. CONTROL:
+/// the same three with the root on NO feed (missing, not refused — it may still arrive): not marked.
+#[test]
+fn operations_built_on_a_refused_root_never_hold_the_writing_mark() {
+    for root_read in [true, false] {
+        let b = person(0x55);
+        let mut w = bee_world(&[json!({ "act": "added", "did": b.id(), "at": 10 })], &b);
+        // B's own tree on its stray root; the owner, taken into it, changes its key twice there.
+        let (mut stray, root) = groups::Group::create_by(&SPACE, b.bee(), &[0; 32]).unwrap();
+        let owner = w.owner.bee();
+        let add = stray.add_member_raw(&owner.id.0.to_bytes(), &owner.leaf_key().to_bytes(), &[0; 32]).unwrap().unwrap();
+        let mut on_it = merged(&w.owner, &[root.clone(), add.clone()]);
+        let ops = [add, on_it.rotate_seeded([1; 32]).unwrap(), on_it.rotate_seeded([2; 32]).unwrap()];
+        if root_read {
+            page_writes(&mut w, &[root]);
+        }
+        page_writes(&mut w, &ops);
+        w.run();
+        w.run();
+        let (mark, said) = (identity::latest_epoch(&w.h, &w.member, SPACE), w.said());
+        // (Below `FIRST_GENERATION`: the epoch 0 this world starts with, never a tree's.)
+        assert_eq!(mark.is_some_and(|n| n >= groups::FIRST_GENERATION), root_read, "marked: {mark:?}, the root read: {root_read} — {said:?}");
+        let last = said.iter().rfind(|s| s.starts_with("keys-in-step: ")).expect("in step");
+        if root_read {
+            assert!(last.contains("2 placed, 0 waiting") && last.contains("3 set aside for good"), "{last}");
+        } else {
+            // (THE ROOT of the wait first: a report keeps 200 characters.)
+            assert!(last.contains("2 placed, 3 waiting: ") && last.chars().take(200).collect::<String>().contains("on no feed read here"), "{last}");
+        }
+    }
+}
+
 /// The key changes among `ops` (updates).
 fn key_changes(ops: &[Vec<u8>]) -> usize {
     ops.iter().filter(|o| groups::op_info(o).is_some_and(|(_, kind, _, _)| kind == "update")).count()

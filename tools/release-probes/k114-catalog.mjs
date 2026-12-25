@@ -2,7 +2,7 @@
 // schema, and only that. A (fx) publishes a song, a book and an audiobook of one writer, a film, and in a public space a
 // song for everyone and one for its members; keeps one to itself and one unlisted. B (fy), a GUEST, reads the lists as they
 // are (a pointer, nothing else) and the pages made from them; then A renames, hides and removes, and B lists falsely.
-//   node k110-catalog.mjs <fresh>
+//   node k114-catalog.mjs <fresh>
 const { chromium } = await import(process.env.PLAYWRIGHT ?? `${process.env.HOME}/dev/atelier/node_modules/playwright-core/index.mjs`);
 const { SITE, traced, traceDir, pageReady, until, register, CROSS_DEVICE_MS } = await import(new URL("./trace.mjs", import.meta.url));
 const TRACE = traceDir(import.meta.url);

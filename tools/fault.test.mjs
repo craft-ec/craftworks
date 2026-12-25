@@ -112,3 +112,8 @@ test("an error that carries a known kind keeps it (a refusal back from an app's 
   assert.equal(F.classify(Object.assign(new Error("x"), { kind: "no such kind" })).kind, "bug", "an unknown kind is not taken");
   assert.equal(F.classify(new Error("x")).kind, "bug");
 });
+
+test("what is still on its way is named, where whoever threw it knows", () => {
+  assert.equal(F.say(new F.Fault("not-yet", "x: not saved", { d: { still: "Your node has not answered yet" } })), "Your node has not answered yet — try again in a moment.");
+  assert.equal(F.say(new F.Fault("not-yet", "x: not saved")), "Still arriving — try again in a moment.");
+});

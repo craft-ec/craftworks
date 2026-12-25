@@ -100,6 +100,9 @@ export async function start(ctx) {
     return [b];
   }
 
+  // Where to give, for one below an item's level — or that nobody can yet, while levels are not offered.
+  const toGive = () => (kinds.LEVELS_OPEN ? h("a", { href: "#/wallet/contribute", textContent: "Contribute (Wallet)" }) : h("p", { className: "note", textContent: "PRO and VIP are not available yet." }));
+
   async function show(ref, { outside = null, app = null, back = null, discover = false, item = null, shown = false, list = null } = {}) {
     const it = item ?? (await items.get.strict(ref, { outside }));
     if (!it) return (await ctx.require("theme")).state("This is not here: removed, or not found yet.");
@@ -134,7 +137,7 @@ export async function start(ctx) {
           if (inNow) return show(gate.ref, { app, back, discover });
         }
         about.append(h("p", { textContent: `${name} · you: ${mine.name} · ${gate.owner ? "could not enter yet — try again shortly" : "made before levels could be entered: ask its author"}` }));
-      } else about.append(h("p", { textContent: `${name} · you: ${mine.name}` }), h("a", { href: "#/wallet/contribute", textContent: "Contribute (Wallet)" }));
+      } else about.append(h("p", { textContent: `${name} · you: ${mine.name}` }), toGive());
       return h("div", { className: "cw-page" }, h("h1", { textContent: it.title || "" }), about);
     }
     // A LEVEL'S ITEM from before sealing (rewards §5a) for someone below it: said, with where to contribute — its
@@ -148,7 +151,7 @@ export async function start(ctx) {
           "div",
           { className: "cw-page" },
           h("h1", { textContent: it.title || "" }),
-          h("div", { className: "about" }, h("p", { textContent: `${lv === "vip" ? "VIP" : "PRO · VIP"} · you: ${mine.name}` }), h("a", { href: "#/wallet/contribute", textContent: "Contribute (Wallet)" })),
+          h("div", { className: "about" }, h("p", { textContent: `${lv === "vip" ? "VIP" : "PRO · VIP"} · you: ${mine.name}` }), toGive()),
         );
       }
     }
